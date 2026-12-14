@@ -1,0 +1,6 @@
+- The docstring of ``mosaic`` is corrected: ``data`` is any ``array_like``,
+  ``gap`` and ``label_rotation`` accept any sequence, ``index`` is a list of
+  int or of column names, and the description of ``statistic`` says that tiles
+  are hatched beyond 2 standard deviations (not 3) and that the color changes
+  continuously with the deviation. ``rects`` holds the position and size of
+  each tile, not the ``Rectangle``. :pr:`11503`

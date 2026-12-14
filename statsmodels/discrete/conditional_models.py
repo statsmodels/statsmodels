@@ -1,0 +1,1087 @@
+"""
+Conditional logistic, Poisson, and multinomial logit regression
+"""
+
+import collections
+import itertools
+import warnings
+
+import numpy as np
+from scipy.special import logsumexp
+
+import statsmodels.base.model as base
+import statsmodels.base.wrapper as wrap
+from statsmodels.discrete.discrete_model import (
+    MultinomialResults,
+    MultinomialResultsWrapper,
+)
+from statsmodels.formula.formulatools import advance_eval_env
+import statsmodels.regression.linear_model as lm
+from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import ModelWarning
+from statsmodels.tools.validation import array_like, string_like
+
+
+def _check_cov_type(kwargs):
+    """
+    Raise if a robust covariance type is requested.
+
+    The conditional likelihood is computed by group and there is no
+    observation level score, so only the nonrobust covariance is available.
+    """
+    cov_type = kwargs.get("cov_type", "nonrobust")
+    if cov_type != "nonrobust":
+        raise NotImplementedError(
+            f"cov_type={cov_type!r} is not available for conditional models, "
+            "only cov_type='nonrobust' is supported."
+        )
+
+
+class _ConditionalModel(base.LikelihoodModel):
+
+    _drop_reason = "having no within-group variance"
+
+    def _drop_group(self, y):
+        # A group in which endog is constant does not contribute to the
+        # conditional likelihood
+        return np.std(y) == 0
+
+    def __init__(self, endog, exog, missing="none", **kwargs):
+
+        if "groups" not in kwargs:
+            raise ValueError("'groups' is a required argument")
+        groups = array_like(kwargs["groups"], "groups", ndim=1, dtype=None)
+        kwargs["groups"] = groups
+        if kwargs.get("offset") is None:
+            # An offset that is None is the same as no offset
+            kwargs.pop("offset", None)
+        else:
+            kwargs["offset"] = array_like(kwargs["offset"], "offset", ndim=1)
+
+        # With a formula, the rows with missing values are dropped later
+        if kwargs.get("missing_idx") is None:
+            if groups.size != np.size(endog):
+                msg = "'endog' and 'groups' should have the same dimensions"
+                raise ValueError(msg)
+
+            if np.shape(exog)[0] != np.size(endog):
+                msg = (
+                    "The leading dimension of 'exog' should equal the length of "
+                    "'endog'"
+                )
+                raise ValueError(msg)
+
+        super().__init__(endog, exog, missing=missing, **kwargs)
+
+        if self.data.const_idx is not None:
+            msg = "Conditional models should not have an intercept in the design matrix"
+            raise ValueError(msg)
+
+        # The data, without the rows that have missing values if they were
+        # dropped
+        endog, exog, groups = self.endog, self.exog, self.groups
+        self.k_params = exog.shape[1]
+
+        # Get the row indices for each group
+        row_ix = {}
+        for i, g in enumerate(groups):
+            if g not in row_ix:
+                row_ix[g] = []
+            row_ix[g].append(i)
+
+        # Split the data into groups and remove the groups that do not
+        # contribute to the conditional likelihood
+        offset = getattr(self, "offset", None)
+        self._endog_grp = []
+        self._exog_grp = []
+        self._groupsize = []
+        if offset is not None:
+            offset = np.asarray(offset)
+            self._offset_grp = []
+        self._offset = []
+        self._sumy = []
+        self.nobs = 0
+        drops = [0, 0]
+        for _, ix in row_ix.items():
+            y = endog[ix].flat
+            if self._drop_group(y):
+                drops[0] += 1
+                drops[1] += len(y)
+                continue
+            self.nobs += len(y)
+            self._endog_grp.append(y)
+            if offset is not None:
+                self._offset_grp.append(offset[ix])
+            self._groupsize.append(len(y))
+            self._exog_grp.append(exog[ix, :])
+            self._sumy.append(np.sum(y))
+
+        if drops[0] > 0:
+            msg = (
+                f"Dropped {drops[0]} groups and {drops[1]} observations for "
+                f"{self._drop_reason}"
+            )
+            warnings.warn(msg, ModelWarning, stacklevel=2)
+
+        # This can be pre-computed
+        if offset is not None:
+            self._endofs = []
+            for k, ofs in enumerate(self._offset_grp):
+                self._endofs.append(np.dot(self._endog_grp[k], ofs))
+
+        # Number of groups
+        self._n_groups = len(self._endog_grp)
+
+        # Used by the elastic net when it refits a model
+        self.df_model = self.k_params
+        self.df_resid = self.nobs - self.df_model
+
+        # These are the sufficient statistics
+        self._xy = []
+        self._n1 = []
+        for g in range(self._n_groups):
+            self._xy.append(np.dot(self._endog_grp[g], self._exog_grp[g]))
+            self._n1.append(np.sum(self._endog_grp[g]))
+
+    def hessian(self, params):
+        """
+        Returns numerical approximation to the Hessian.
+
+        Parameters
+        ----------
+        params : array_like
+            The model parameters.
+
+        Returns
+        -------
+        ndarray
+            The Hessian matrix, approximated numerically from the
+            score function.
+        """
+
+        from statsmodels.tools.numdiff import approx_fprime
+
+        params = array_like(params, "params", ndim=1)
+        hess = approx_fprime(params, self.score)
+        hess = np.atleast_2d(hess)
+        return hess
+
+    def fit(
+        self,
+        start_params=None,
+        method="BFGS",
+        maxiter=100,
+        full_output=True,
+        disp=False,
+        fargs=(),
+        callback=None,
+        retall=False,
+        skip_hessian=False,
+        **kwargs,
+    ):
+        """
+        Fit the conditional model.
+
+        Parameters
+        ----------
+        start_params : array_like, optional
+            Initial guess of the solution for the loglikelihood
+            maximization. The default is an array of zeros.
+        method : str, optional
+            The `method` determines which solver from `scipy.optimize`
+            is used, see `LikelihoodModel.fit` for more information.
+        maxiter : int, optional
+            The maximum number of iterations to perform.
+        full_output : bool, optional
+            Set to True to have all available output in the Results
+            object's mle_retvals attribute.
+        disp : bool, optional
+            Set to True to print convergence messages.
+        fargs : tuple, optional
+            Extra arguments passed to the likelihood function, its score and
+            its Hessian. The conditional models do not take any, so this is
+            only useful in a subclass that overrides these methods.
+        callback : callable, optional
+            Called after each iteration, as callback(xk), where xk is
+            the current parameter vector.
+        retall : bool, optional
+            Set to True to return list of solutions at each iteration.
+        skip_hessian : bool, optional
+            If False, the covariance matrix is calculated using the
+            numerical Hessian after the optimization.  If True, the
+            Hessian is not calculated and the returned results have
+            no covariance matrix.
+        **kwargs
+            Additional keyword arguments used by the solver, see
+            `LikelihoodModel.fit`. This includes ``warn_convergence``.
+            Robust covariance estimators are not available, so ``cov_type``
+            must be "nonrobust" if it is passed. The results always use
+            the normal distribution, so ``use_t`` is ignored.
+
+            .. versionchanged:: 0.16.0
+
+               ``fargs``, ``callback``, ``retall`` and the additional
+               keyword arguments are forwarded to the solver. They were
+               previously ignored.
+
+            .. deprecated:: 0.16.0
+
+               ``use_t=True`` is ignored. After statsmodels 0.18 is
+               released, it will raise a NotImplementedError.
+
+        Returns
+        -------
+        ConditionalResultsWrapper
+            The fitted model results.
+        """
+
+        _check_cov_type(kwargs)
+        if kwargs.get("use_t"):
+            warnings.warn(
+                "use_t=True is ignored by conditional models, the p-values and "
+                "confidence intervals use the normal distribution. After "
+                "statsmodels 0.18 is released, use_t=True will raise a "
+                "NotImplementedError.",
+                FutureWarning,
+                stacklevel=2,
+            )
+        rslt = super().fit(
+            start_params=start_params,
+            method=method,
+            maxiter=maxiter,
+            full_output=full_output,
+            disp=disp,
+            fargs=fargs,
+            callback=callback,
+            retall=retall,
+            skip_hessian=skip_hessian,
+            **kwargs,
+        )
+
+        if skip_hessian:
+            cov_params = None
+        else:
+            cov_params = rslt.cov_params()
+
+        crslt = ConditionalResults(self, rslt.params, cov_params, 1)
+        crslt.mle_retvals = rslt.mle_retvals
+        crslt.mle_settings = rslt.mle_settings
+        crslt.method = method
+        rslt = ConditionalResultsWrapper(crslt)
+        return rslt
+
+    def fit_regularized(
+        self, method="elastic_net", alpha=0.0, start_params=None, refit=False, **kwargs
+    ):
+        """
+        Return a regularized fit to the conditional model.
+
+        Parameters
+        ----------
+        method : {'elastic_net'}, optional
+            Only the `elastic_net` approach is currently implemented.
+        alpha : scalar or array_like, optional
+            The penalty weight.  If a scalar, the same penalty weight
+            applies to all variables in the model.  If a vector, it
+            must have the same length as `params`, and contains a
+            penalty weight for each coefficient.
+        start_params : array_like, optional
+            Starting values for `params`.
+        refit : bool, optional
+            If True, the model is refit using only the variables that
+            have non-zero coefficients in the regularized fit.  The
+            refitted model is not regularized.
+        **kwargs
+            Additional keyword arguments for the elastic net fit, see
+            `statsmodels.base.elastic_net.fit_elasticnet`. The defaults
+            of these are ``maxiter=50``, ``L1_wt=1`` (the lasso),
+            ``cnvrg_tol=1e-10`` and ``zero_tol=1e-10``.
+
+        Returns
+        -------
+        RegularizedResultsWrapper or ConditionalResultsWrapper
+            The results of the regularized fit. If `refit` is True, the
+            results of the refitted model, as returned by `fit`.
+
+        Notes
+        -----
+        The penalized objective function uses the number of observations
+        of the groups that contribute to the conditional likelihood,
+        ``nobs``, see `statsmodels.base.elastic_net.fit_elasticnet`.
+        """
+
+        from statsmodels.base.elastic_net import fit_elasticnet
+
+        method = string_like(method, "method", options=("elastic_net",), lower=False)
+
+        defaults = {"maxiter": 50, "L1_wt": 1, "cnvrg_tol": 1e-10, "zero_tol": 1e-10}
+        defaults.update(kwargs)
+
+        return fit_elasticnet(
+            self,
+            method=method,
+            alpha=alpha,
+            start_params=start_params,
+            refit=refit,
+            **defaults,
+        )
+
+    # Override to allow groups to be passed as a variable name.
+    @classmethod
+    def from_formula(cls, formula, data, subset=None, drop_cols=None, *args, **kwargs):
+        """
+        Create a conditional model from a formula and dataframe.
+
+        Parameters
+        ----------
+        formula : str
+            The formula specifying the model. It must not include an
+            intercept, for example "y ~ 0 + x1 + x2".
+        data : DataFrame
+            The data for the model.
+        subset : array_like, optional
+            An array-like object of booleans, integers, or index values
+            that indicate the subset of `data` to use in the model.
+
+            .. versionchanged:: 0.16.0
+
+               `subset` is used. It was ignored before. The column named
+               by `groups` is taken from the same rows as the variables of
+               the formula. An array given for `groups` has one value per
+               selected row.
+        drop_cols : array_like, optional
+            Columns to drop from the design matrix. Cannot be used to drop
+            terms involving categoricals.
+
+            .. versionchanged:: 0.16.0
+
+               The columns are dropped. `drop_cols` was ignored before.
+        *args
+            Additional positional arguments that are passed to the model.
+        groups : str or array_like
+            The codes that define the groups. If a str, this is the name
+            of the column of `data` that contains the codes. This is a
+            required keyword argument.
+        **kwargs
+            These are passed to the model, with one exception:
+            ``eval_env``, the namespace in which variables of the formula
+            that are not in `data` are looked up, see
+            `statsmodels.base.model.Model.from_formula`.
+
+        Returns
+        -------
+        ConditionalLogit, ConditionalPoisson or ConditionalMNLogit
+            The model instance, of the class this method is called on.
+        """
+
+        try:
+            groups = kwargs["groups"]
+            del kwargs["groups"]
+        except KeyError as err:
+            raise ValueError("'groups' is a required argument") from err
+
+        if subset is not None:
+            # Take the column of groups from the rows of the formula
+            data = data.loc[subset]
+
+        if isinstance(groups, str):
+            groups = data[groups]
+
+        if "0+" not in formula.replace(" ", ""):
+            warnings.warn(
+                "Conditional models should not include an intercept",
+                ModelWarning,
+                stacklevel=2,
+            )
+        advance_eval_env(kwargs)
+        model = super().from_formula(
+            formula, data, None, drop_cols, *args, groups=groups, **kwargs
+        )
+
+        return model
+
+
+class ConditionalLogit(_ConditionalModel):
+    """
+    Fit a conditional logistic regression model to grouped data.
+
+    Every group is implicitly given an intercept, but the model is fit using
+    a conditional likelihood in which the intercepts are not present.  Thus,
+    intercept estimates are not given, but the other parameter estimates can
+    be interpreted as being adjusted for any group-level confounders.
+
+    Parameters
+    ----------
+    endog : array_like
+        The response variable, must contain only 0 and 1.
+    exog : array_like
+        The array of covariates.  Do not include an intercept
+        in this array.
+    groups : array_like
+        Codes defining the groups. This is a required keyword parameter.
+    offset : array_like, optional
+        A keyword parameter. The offset is added to the linear predictor,
+        one value per observation.
+    missing : {'none', 'drop', 'raise'}, optional
+        If 'none', no nan checking is done. If 'drop', any observations
+        with nans are dropped. If 'raise', an error is raised.
+    """
+
+    def __init__(self, endog, exog, missing="none", **kwargs):
+
+        super().__init__(endog, exog, missing=missing, **kwargs)
+
+        if np.any(np.unique(self.endog) != np.r_[0, 1]):
+            msg = "endog must be coded as 0, 1"
+            raise ValueError(msg)
+
+        self.K = self.exog.shape[1]
+        # i.e., self.k_params, for compatibility with MNLogit
+
+    def loglike(self, params):
+        """
+        Log-likelihood of the conditional logistic model.
+
+        Parameters
+        ----------
+        params : array_like
+            The parameters of the model.
+
+        Returns
+        -------
+        float
+            The log-likelihood value at `params`, summed over all
+            groups.
+        """
+
+        ll = 0
+        for g in range(len(self._endog_grp)):
+            ll += self.loglike_grp(g, params)
+
+        return ll
+
+    def score(self, params):
+        """
+        Score vector of the conditional logistic model.
+
+        Parameters
+        ----------
+        params : array_like
+            The parameters of the model.
+
+        Returns
+        -------
+        ndarray
+            The score vector at `params`, summed over all groups.
+        """
+
+        score = 0
+        for g in range(self._n_groups):
+            score += self.score_grp(g, params)
+
+        return score
+
+    def _denom(self, grp, params, ofs=None):
+
+        if ofs is None:
+            ofs = 0
+
+        exb = np.exp(np.dot(self._exog_grp[grp], params) + ofs)
+
+        # In the recursions, f may be called multiple times with the
+        # same arguments, so we memoize the results.
+        memo = {}
+
+        def f(t, k):
+            if t < k:
+                return 0
+            if k == 0:
+                return 1
+
+            try:
+                return memo[(t, k)]
+            except KeyError:
+                pass
+
+            v = f(t - 1, k) + f(t - 1, k - 1) * exb[t - 1]
+            memo[(t, k)] = v
+
+            return v
+
+        return f(self._groupsize[grp], self._n1[grp])
+
+    def _denom_grad(self, grp, params, ofs=None):
+
+        if ofs is None:
+            ofs = 0
+
+        ex = self._exog_grp[grp]
+        exb = np.exp(np.dot(ex, params) + ofs)
+
+        # s may be called multiple times in the recursions with the
+        # same arguments, so memoize the results.
+        memo = {}
+
+        def s(t, k):
+
+            if t < k:
+                return 0, np.zeros(self.k_params)
+            if k == 0:
+                return 1, 0
+
+            try:
+                return memo[(t, k)]
+            except KeyError:
+                pass
+
+            h = exb[t - 1]
+            a, b = s(t - 1, k)
+            c, e = s(t - 1, k - 1)
+            d = c * h * ex[t - 1, :]
+
+            u, v = a + c * h, b + d + e * h
+            memo[(t, k)] = (u, v)
+
+            return u, v
+
+        return s(self._groupsize[grp], self._n1[grp])
+
+    def loglike_grp(self, grp, params):
+
+        ofs = None
+        if hasattr(self, "offset"):
+            ofs = self._offset_grp[grp]
+
+        llg = np.dot(self._xy[grp], params)
+
+        if ofs is not None:
+            llg += self._endofs[grp]
+
+        llg -= np.log(self._denom(grp, params, ofs))
+
+        return llg
+
+    def score_grp(self, grp, params):
+
+        ofs = 0
+        if hasattr(self, "offset"):
+            ofs = self._offset_grp[grp]
+
+        d, h = self._denom_grad(grp, params, ofs)
+        return self._xy[grp] - h / d
+
+
+class ConditionalPoisson(_ConditionalModel):
+    """
+    Fit a conditional Poisson regression model to grouped data.
+
+    Every group is implicitly given an intercept, but the model is fit using
+    a conditional likelihood in which the intercepts are not present.  Thus,
+    intercept estimates are not given, but the other parameter estimates can
+    be interpreted as being adjusted for any group-level confounders.
+
+    Parameters
+    ----------
+    endog : array_like
+        The response variable
+    exog : array_like
+        The covariates
+    groups : array_like
+        Codes defining the groups. This is a required keyword parameter.
+    offset : array_like, optional
+        A keyword parameter. The offset is added to the linear predictor,
+        one value per observation.
+    missing : {'none', 'drop', 'raise'}, optional
+        If 'none', no nan checking is done. If 'drop', any observations
+        with nans are dropped. If 'raise', an error is raised.
+
+    Notes
+    -----
+    Groups in which every count is zero do not contribute to the conditional
+    likelihood and are dropped.
+
+    .. versionchanged:: 0.16.0
+
+       Groups in which every count is the same positive number are used.
+       They contribute to the conditional likelihood, but were dropped
+       before, which gave wrong estimates.
+    """
+
+    _drop_reason = "having only zero counts"
+
+    def _drop_group(self, y):
+        # A group with a constant positive count contributes to the
+        # conditional likelihood, only a group without counts does not
+        return np.sum(y) == 0
+
+    def loglike(self, params):
+        """
+        Log-likelihood of the conditional Poisson model.
+
+        Parameters
+        ----------
+        params : array_like
+            The parameters of the model.
+
+        Returns
+        -------
+        float
+            The log-likelihood value at `params`, summed over all
+            groups.
+        """
+
+        ofs = None
+        if hasattr(self, "offset"):
+            ofs = self._offset_grp
+
+        ll = 0.0
+
+        for i in range(len(self._endog_grp)):
+
+            xb = np.dot(self._exog_grp[i], params)
+            if ofs is not None:
+                xb += ofs[i]
+            exb = np.exp(xb)
+            y = self._endog_grp[i]
+            ll += np.dot(y, xb)
+            s = exb.sum()
+            ll -= self._sumy[i] * np.log(s)
+
+        return ll
+
+    def score(self, params):
+        """
+        Score vector of the conditional Poisson model.
+
+        Parameters
+        ----------
+        params : array_like
+            The parameters of the model.
+
+        Returns
+        -------
+        ndarray
+            The score vector at `params`, summed over all groups.
+        """
+
+        ofs = None
+        if hasattr(self, "offset"):
+            ofs = self._offset_grp
+
+        score = 0.0
+
+        for i in range(len(self._endog_grp)):
+
+            x = self._exog_grp[i]
+            xb = np.dot(x, params)
+            if ofs is not None:
+                xb += ofs[i]
+            exb = np.exp(xb)
+            s = exb.sum()
+            y = self._endog_grp[i]
+            score += np.dot(y, x)
+            score -= self._sumy[i] * np.dot(exb, x) / s
+
+        return score
+
+
+class ConditionalResults(base.LikelihoodModelResults):
+    """
+    Results of a conditional logit or conditional Poisson model.
+
+    Parameters
+    ----------
+    model : ConditionalLogit or ConditionalPoisson
+        The model instance used to estimate the parameters.
+    params : ndarray
+        The estimated parameters.
+    normalized_cov_params : ndarray or None
+        The covariance matrix of the estimated parameters, None if it was
+        not computed.
+    scale : float
+        The scale of the covariance matrix, 1 for conditional models.
+
+    Attributes
+    ----------
+    nobs : int
+        The number of observations in the groups that contribute to the
+        conditional likelihood.
+    n_groups : int
+        The number of groups that contribute to the conditional likelihood.
+    method : str
+        The name of the optimizer.
+    mle_retvals : dict
+        The values returned by the optimizer.
+    mle_settings : dict
+        The settings of the optimizer.
+    """
+
+    def __init__(self, model, params, normalized_cov_params, scale):
+
+        super().__init__(
+            model, params, normalized_cov_params=normalized_cov_params, scale=scale
+        )
+        self.nobs = model.nobs
+        self.n_groups = model._n_groups
+        self._group_stats = [
+            f"{min(model._groupsize):d}",
+            f"{max(model._groupsize):d}",
+            f"{np.mean(model._groupsize):.1f}",
+        ]
+
+    def summary(self, yname=None, xname=None, title=None, alpha=0.05):
+        """
+        Summarize the fitted model.
+
+        Parameters
+        ----------
+        yname : str, optional
+            Default is `y`
+        xname : list of str, optional
+            Names for the exogenous variables, default is "var_xx".
+            Must match the number of parameters in the model
+        title : str, optional
+            Title for the top table. If not None, then this replaces the
+            default title
+        alpha : float, optional
+            Significance level for the confidence intervals
+
+        Returns
+        -------
+        smry : Summary instance
+            This holds the summary tables and text, which can be printed or
+            converted to various output formats.
+
+        See Also
+        --------
+        statsmodels.iolib.summary.Summary : class to hold summary
+            results
+        """
+
+        top_left = [
+            ("Dep. Variable:", None),
+            ("Model:", None),
+            ("Log-Likelihood:", None),
+            ("Method:", [self.method]),
+            ("Date:", None),
+            ("Time:", None),
+        ]
+
+        top_right = [
+            ("No. Observations:", None),
+            ("No. groups:", [self.n_groups]),
+            ("Min group size:", [self._group_stats[0]]),
+            ("Max group size:", [self._group_stats[1]]),
+            ("Mean group size:", [self._group_stats[2]]),
+        ]
+
+        if title is None:
+            kind = "Poisson" if isinstance(self.model, ConditionalPoisson) else "Logit"
+            title = f"Conditional {kind} Model Regression Results"
+
+        # create summary tables
+        from statsmodels.iolib.summary import Summary
+
+        smry = Summary()
+        smry.add_table_2cols(
+            self,
+            gleft=top_left,
+            gright=top_right,  # [],
+            yname=yname,
+            title=title,
+        )
+        smry.add_table_params(
+            self, yname=yname, xname=xname, alpha=alpha, use_t=self.use_t
+        )
+
+        return smry
+
+
+class ConditionalMNLogit(_ConditionalModel):
+    """
+    Fit a conditional multinomial logit model to grouped data.
+
+    Parameters
+    ----------
+    endog : array_like
+        The dependent variable, must be integer-valued, coded
+        0, 1, ..., c-1, where c is the number of response
+        categories.
+    exog : array_like
+        The independent variables.
+    groups : array_like
+        Codes defining the groups. This is a required keyword parameter.
+    missing : {'none', 'drop', 'raise'}, optional
+        If 'none', no nan checking is done. If 'drop', any observations
+        with nans are dropped. If 'raise', an error is raised.
+
+    Notes
+    -----
+    Equivalent to femlogit in Stata.
+
+    References
+    ----------
+    Gary Chamberlain (1980).  Analysis of covariance with qualitative
+    data. The Review of Economic Studies.  Vol. 47, No. 1, pp. 225-238.
+    """
+
+    def __init__(self, endog, exog, missing="none", **kwargs):
+
+        super().__init__(endog, exog, missing=missing, **kwargs)
+
+        # endog must be integers
+        self.endog = self.endog.astype(int)
+
+        self.k_cat = self.endog.max() + 1
+        self.df_model = (self.k_cat - 1) * self.exog.shape[1]
+        self.df_resid = self.nobs - self.df_model
+        self._ynames_map = {j: str(j) for j in range(self.k_cat)}
+        self.J = self.k_cat  # Unfortunate name, needed for results
+        self.K = self.exog.shape[1]  # for compatibility with MNLogit
+
+        if self.endog.min() < 0:
+            msg = "endog may not contain negative values"
+            raise ValueError(msg)
+
+        grx = collections.defaultdict(list)
+        for k, v in enumerate(self.groups):
+            grx[v].append(k)
+        self._group_labels = list(grx.keys())
+        self._group_labels.sort()
+        self._grp_ix = [grx[k] for k in self._group_labels]
+
+    def fit(
+        self,
+        start_params=None,
+        method="BFGS",
+        maxiter=100,
+        full_output=True,
+        disp=False,
+        fargs=(),
+        callback=None,
+        retall=False,
+        skip_hessian=False,
+        rng=None,
+        **kwargs,
+    ):
+        """
+        Fit the conditional multinomial logit model.
+
+        Parameters
+        ----------
+        start_params : array_like, optional
+            Initial guess of the solution for the loglikelihood
+            maximization.  If None, random values are drawn using
+            `rng`.
+        method : str, optional
+            The `method` determines which solver from `scipy.optimize`
+            is used, see `LikelihoodModel.fit` for more information.
+        maxiter : int, optional
+            The maximum number of iterations to perform.
+        full_output : bool, optional
+            Set to True to have all available output in the Results
+            object's mle_retvals attribute.
+        disp : bool, optional
+            Set to True to print convergence messages.
+        fargs : tuple, optional
+            Extra arguments passed to the likelihood function, its score and
+            its Hessian. The conditional models do not take any, so this is
+            only useful in a subclass that overrides these methods.
+        callback : callable, optional
+            Called after each iteration, as callback(xk), where xk is
+            the current parameter vector.
+        retall : bool, optional
+            Set to True to return list of solutions at each iteration.
+        skip_hessian : bool, optional
+            If False, the covariance matrix is calculated using the
+            numerical Hessian after the optimization.  If True, the
+            Hessian is not calculated and the returned results have
+            no covariance matrix.
+        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            Used to draw random starting values for `start_params` when
+            `start_params` is None. If `rng` is None, the legacy global
+            (singleton) ``RandomState`` provided by ``numpy.random`` is
+            used; this behavior is deprecated and will change to
+            creating a new ``Generator`` using fresh entropy from the
+            operating system in a future release. If `rng` is an int or
+            array of ints, a new ``Generator`` is created, seeded with
+            `rng`. If `rng` is already a ``Generator`` or ``RandomState``
+            instance, that instance is used.
+
+            .. deprecated:: 0.15
+
+               After statsmodels 0.16 is released, the default
+               (``rng=None``) method for producing random start_params
+               will change to a new instance of a
+               ``numpy.random.Generator``. To obtain deterministic
+               starting values today, either pass a ``Generator`` or
+               ``RandomState`` explicitly using `rng`, or call
+               ``numpy.random.seed()`` beforehand.
+
+        **kwargs
+            Additional keyword arguments used by the solver, see
+            `LikelihoodModel.fit`. This includes ``warn_convergence``.
+            Robust covariance estimators are not available, so ``cov_type``
+            must be "nonrobust" if it is passed.
+
+            .. versionchanged:: 0.16.0
+
+               ``fargs``, ``callback``, ``retall`` and the additional
+               keyword arguments are forwarded to the solver. They were
+               previously ignored.
+
+        Returns
+        -------
+        MultinomialResultsWrapper
+            The fitted model results.
+        """
+
+        _check_cov_type(kwargs)
+
+        if start_params is None:
+            q = self.exog.shape[1]
+            c = self.k_cat - 1
+            if rng is not None:
+                generator = check_random_state(rng)
+                start_params = generator.normal(size=q * c)
+            else:
+                warnings.warn(
+                    "When start_params is not specified, random values are "
+                    "used. After statsmodels 0.16 is released, the default method "
+                    "for producing random values will be a new instance of a "
+                    "numpy.random.Generator. To control the generation of "
+                    "start_param using random values, pass a Generator or "
+                    "RandomState using the ``generator`` keyword argument. ",
+                    FutureWarning,
+                    stacklevel=2,
+                )
+                start_params = np.random.normal(size=q * c)
+
+        # Do not call super(...).fit because it cannot handle the 2d-params.
+        rslt = base.LikelihoodModel.fit(
+            self,
+            start_params=start_params,
+            method=method,
+            maxiter=maxiter,
+            full_output=full_output,
+            disp=disp,
+            fargs=fargs,
+            callback=callback,
+            retall=retall,
+            skip_hessian=skip_hessian,
+            **kwargs,
+        )
+
+        rslt.params = rslt.params.reshape((self.exog.shape[1], -1))
+        rslt = MultinomialResults(self, rslt)
+
+        # Not clear what the null likelihood should be, there is no intercept
+        # so the null model is not clearly defined.  This is needed for summary
+        # to work.
+        rslt.set_null_options(llnull=np.nan)
+
+        return MultinomialResultsWrapper(rslt)
+
+    def loglike(self, params):
+        """
+        Log-likelihood of the conditional multinomial logit model.
+
+        Parameters
+        ----------
+        params : ndarray
+            The flattened parameter array, of length
+            ``exog.shape[1] * (k_cat - 1)``.
+
+        Returns
+        -------
+        float
+            The log-likelihood value at `params`, summed over all
+            groups.
+        """
+
+        q = self.exog.shape[1]
+        c = self.k_cat - 1
+
+        pmat = params.reshape((q, c))
+        pmat = np.concatenate((np.zeros((q, 1)), pmat), axis=1)
+        lpr = np.dot(self.exog, pmat)
+
+        ll = 0.0
+
+        # denom - immediately calculate the sums for the selected elements
+
+        for ii in self._grp_ix:
+            x = lpr[ii, :]
+            jj = np.arange(x.shape[0], dtype=int)
+            y = self.endog[ii]
+            denom = np.sum(x[jj, list(itertools.permutations(y))], axis=1)
+            ll += x[(jj, y)].sum() - logsumexp(denom)
+
+        return ll
+
+    def score(self, params):
+        """
+        Score vector of the conditional multinomial logit model.
+
+        Parameters
+        ----------
+        params : ndarray
+            The flattened parameter array, of length
+            ``exog.shape[1] * (k_cat - 1)``.
+
+        Returns
+        -------
+        ndarray
+            The flattened score vector at `params`, summed over all
+            groups.
+        """
+
+        q = self.exog.shape[1]
+        c = self.k_cat - 1
+
+        pmat = params.reshape((q, c))
+        pmat = np.concatenate((np.zeros((q, 1)), pmat), axis=1)
+        lpr = np.dot(self.exog, pmat)
+
+        grad = np.zeros((q, c))
+        for ii in self._grp_ix:
+            x = lpr[ii, :]
+            jj = np.arange(x.shape[0], dtype=int)
+            y = self.endog[ii]
+            denomg = np.zeros((q, c)).T
+
+            # Extract itertools.permutations(y) to the list
+            iter_ = np.array(list(itertools.permutations(y)))
+
+            # Instead of iterative exponential value of sums of
+            # selected elements and their product by selected
+            # elements from self.exog, we calculate them at
+            # once (exp_sum, exog_exp_multy).
+            exp_sum = np.exp(np.sum(x[jj, iter_], axis=1))
+            denom = np.sum(exp_sum)
+
+            ind_exog = np.arange(iter_.shape[1], dtype=np.int32)
+            hist = len(iter_)
+            mask = iter_ != 0
+            iexog = np.take(ind_exog, mask.nonzero()[1])
+            iexog = iexog.reshape((hist, int(len(iexog) / hist)))
+            ii_ = np.take(ii, iexog)
+            exog_exp_multy = self.exog[ii_, :] * exp_sum[:, np.newaxis, np.newaxis]
+            ind_iter = iter_[mask].reshape((hist, int(len(iter_[mask]) / hist))) - 1
+            np.add.at(denomg, ind_iter, exog_exp_multy)
+            denomg = denomg.T
+
+            for i, r in enumerate(y):
+                if r != 0:
+                    grad[:, r - 1] += self.exog[ii[i], :]
+
+            grad -= denomg / denom
+
+        return grad.flatten()
+
+
+class ConditionalResultsWrapper(lm.RegressionResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(ConditionalResultsWrapper, ConditionalResults)

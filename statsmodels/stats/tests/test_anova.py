@@ -1,0 +1,815 @@
+from io import StringIO
+
+import numpy as np
+import pandas as pd
+from pandas import read_csv
+import pytest
+from scipy import stats
+
+from statsmodels.formula.api import gls, glsar, ols, wls
+from statsmodels.stats.anova import anova_lm
+from statsmodels.tools.sm_exceptions import SingularMatrixWarning
+
+kidney_table = StringIO("""Days      Duration Weight ID
+    0.0      1      1      1
+    2.0      1      1      2
+    1.0      1      1      3
+    3.0      1      1      4
+    0.0      1      1      5
+    2.0      1      1      6
+    0.0      1      1      7
+    5.0      1      1      8
+    6.0      1      1      9
+    8.0      1      1     10
+    2.0      1      2      1
+    4.0      1      2      2
+    7.0      1      2      3
+   12.0      1      2      4
+   15.0      1      2      5
+    4.0      1      2      6
+    3.0      1      2      7
+    1.0      1      2      8
+    5.0      1      2      9
+   20.0      1      2     10
+   15.0      1      3      1
+   10.0      1      3      2
+    8.0      1      3      3
+    5.0      1      3      4
+   25.0      1      3      5
+   16.0      1      3      6
+    7.0      1      3      7
+   30.0      1      3      8
+    3.0      1      3      9
+   27.0      1      3     10
+    0.0      2      1      1
+    1.0      2      1      2
+    1.0      2      1      3
+    0.0      2      1      4
+    4.0      2      1      5
+    2.0      2      1      6
+    7.0      2      1      7
+    4.0      2      1      8
+    0.0      2      1      9
+    3.0      2      1     10
+    5.0      2      2      1
+    3.0      2      2      2
+    2.0      2      2      3
+    0.0      2      2      4
+    1.0      2      2      5
+    1.0      2      2      6
+    3.0      2      2      7
+    6.0      2      2      8
+    7.0      2      2      9
+    9.0      2      2     10
+   10.0      2      3      1
+    8.0      2      3      2
+   12.0      2      3      3
+    3.0      2      3      4
+    7.0      2      3      5
+   15.0      2      3      6
+    4.0      2      3      7
+    9.0      2      3      8
+    6.0      2      3      9
+    1.0      2      3     10
+""")
+
+kidney_table.seek(0)
+kidney_table = read_csv(kidney_table, sep=r"\s+", engine="python").astype(int)
+
+
+class TestAnovaLM:
+    @classmethod
+    def setup_class(cls):
+        # kidney data taken from JT's course
+        # do not know the license
+
+        cls.data = kidney_table
+        cls.kidney_lm = ols(
+            "np.log(Days+1) ~ C(Duration) * C(Weight)", data=cls.data
+        ).fit()
+
+    def test_results(self):
+        Df = np.array([1, 2, 2, 54])
+        sum_sq = np.array([2.339693, 16.97129, 0.6356584, 28.9892])
+        # mean_sq = np.array([2.339693, 8.485645, 0.3178292, 0.536837])
+        f_value = np.array([4.358293, 15.80674, 0.5920404, np.nan])
+        pr_f = np.array([0.0415617, 3.944502e-06, 0.5567479, np.nan])
+
+        results = anova_lm(self.kidney_lm)
+        np.testing.assert_equal(results["df"].values, Df)
+        np.testing.assert_almost_equal(results["sum_sq"].values, sum_sq, 4)
+        np.testing.assert_almost_equal(results["F"].values, f_value, 4)
+        np.testing.assert_almost_equal(results["PR(>F)"].values, pr_f)
+
+
+class TestAnovaLMNoconstant:
+    @classmethod
+    def setup_class(cls):
+        # kidney data taken from JT's course
+        # do not know the license
+
+        cls.data = kidney_table
+        cls.kidney_lm = ols(
+            "np.log(Days+1) ~ C(Duration) * C(Weight) - 1", data=cls.data
+        ).fit()
+
+    def test_results(self):
+        Df = np.array([2, 2, 2, 54])
+        sum_sq = np.array([158.6415227, 16.97129, 0.6356584, 28.9892])
+        # mean_sq = np.array([79.3207613, 8.485645, 0.3178292, 0.536837])
+        f_value = np.array([147.7557648, 15.80674, 0.5920404, np.nan])
+        pr_f = np.array([1.262324e-22, 3.944502e-06, 0.5567479, np.nan])
+
+        results = anova_lm(self.kidney_lm)
+        np.testing.assert_equal(results["df"].values, Df)
+        np.testing.assert_almost_equal(results["sum_sq"].values, sum_sq, 4)
+        np.testing.assert_almost_equal(results["F"].values, f_value, 4)
+        np.testing.assert_almost_equal(results["PR(>F)"].values, pr_f)
+
+        # > sum2.lm = lm(logDays ~ Duration * Weight - 1, contrasts=list(Duration=contr.sum, Weight=contr.sum))
+        # > anova.lm.sum2 <- anova(sum2.lm)
+        # > anova.lm.sum2
+        # Analysis of Variance Table
+        #
+        # Response: logDays
+        #                 Df  Sum Sq Mean Sq F value    Pr(>F)
+        # Duration         2 158.642  79.321 147.756 < 2.2e-16 ***
+        # Weight           2  16.971   8.486  15.807 3.945e-06 ***
+        # Duration:Weight  2   0.636   0.318   0.592    0.5567
+        # Residuals       54  28.989   0.537
+        # ---
+        # Signif. codes:  0`***` 0.001`**` 0.01`*` 0.05`.` 0.1` ` 1
+
+
+class TestAnovaLMCompare(TestAnovaLM):
+    def test_results(self):
+        new_model = ols("np.log(Days+1) ~ C(Duration) + C(Weight)", self.data).fit()
+        results = anova_lm(new_model, self.kidney_lm)
+
+        Res_Df = np.array([56, 54])
+        RSS = np.array([29.62486, 28.9892])
+        Df = np.array([0, 2])
+        Sum_of_Sq = np.array([np.nan, 0.6356584])
+        F = np.array([np.nan, 0.5920404])
+        PrF = np.array([np.nan, 0.5567479])
+
+        np.testing.assert_equal(results["df_resid"].values, Res_Df)
+        np.testing.assert_almost_equal(results["ssr"].values, RSS, 4)
+        np.testing.assert_almost_equal(results["df_diff"].values, Df)
+        np.testing.assert_almost_equal(results["ss_diff"].values, Sum_of_Sq)
+        np.testing.assert_almost_equal(results["F"].values, F)
+        np.testing.assert_almost_equal(results["Pr(>F)"].values, PrF)
+
+
+class TestAnovaLMCompareNoconstant(TestAnovaLM):
+    def test_results(self):
+        new_model = ols("np.log(Days+1) ~ C(Duration) + C(Weight) - 1", self.data).fit()
+        results = anova_lm(new_model, self.kidney_lm)
+
+        Res_Df = np.array([56, 54])
+        RSS = np.array([29.62486, 28.9892])
+        Df = np.array([0, 2])
+        Sum_of_Sq = np.array([np.nan, 0.6356584])
+        F = np.array([np.nan, 0.5920404])
+        PrF = np.array([np.nan, 0.5567479])
+
+        np.testing.assert_equal(results["df_resid"].values, Res_Df)
+        np.testing.assert_almost_equal(results["ssr"].values, RSS, 4)
+        np.testing.assert_almost_equal(results["df_diff"].values, Df)
+        np.testing.assert_almost_equal(results["ss_diff"].values, Sum_of_Sq)
+        np.testing.assert_almost_equal(results["F"].values, F)
+        np.testing.assert_almost_equal(results["Pr(>F)"].values, PrF)
+
+
+class TestAnova2(TestAnovaLM):
+    # drop some observations to make an unbalanced, disproportionate panel
+    # to make sure things are okay
+
+    def test_results(self):
+        data = self.data.drop([0, 1, 2])
+        anova_ii = ols("np.log(Days+1) ~ C(Duration, Sum)*C(Weight, Sum)", data).fit()
+
+        Sum_Sq = np.array([3.067066, 13.27205, 0.1905093, 27.60181])
+        Df = np.array([1, 2, 2, 51])
+        F_value = np.array([5.667033, 12.26141, 0.1760025, np.nan])
+        PrF = np.array([0.02106078, 4.487909e-05, 0.8391231, np.nan])
+
+        results = anova_lm(anova_ii, typ="II")
+        np.testing.assert_equal(results["df"].values, Df)
+        np.testing.assert_almost_equal(results["sum_sq"].values, Sum_Sq, 4)
+        np.testing.assert_almost_equal(results["F"].values, F_value, 4)
+        np.testing.assert_almost_equal(results["PR(>F)"].values, PrF)
+
+
+class TestAnova2Noconstant(TestAnovaLM):
+    # drop some observations to make an unbalanced, disproportionate panel
+    # to make sure things are okay
+
+    def test_results(self):
+        data = self.data.drop([0, 1, 2])
+        anova_ii = ols(
+            "np.log(Days+1) ~ C(Duration, Sum)*C(Weight, Sum) - 1", data
+        ).fit()
+
+        Sum_Sq = np.array([154.7131692, 13.27205, 0.1905093, 27.60181])
+        Df = np.array([2, 2, 2, 51])
+        F_value = np.array([142.9321191, 12.26141, 0.1760025, np.nan])
+        PrF = np.array([1.238624e-21, 4.487909e-05, 0.8391231, np.nan])
+
+        results = anova_lm(anova_ii, typ="II")
+        np.testing.assert_equal(results["df"].values, Df)
+        np.testing.assert_almost_equal(results["sum_sq"].values, Sum_Sq, 4)
+        np.testing.assert_almost_equal(results["F"].values, F_value, 4)
+        np.testing.assert_almost_equal(results["PR(>F)"].values, PrF)
+
+        # > sum2.lm.dropped <- lm(logDays ~ Duration * Weight - 1,  dta.dropped,
+        #                 contrasts=list(Duration=contr.sum, Weight=contr.sum))
+        # > anova.ii.dropped2 <- Anova(sum2.lm.dropped, type='II')
+        # > anova.ii.dropped2
+        # Anova Table (Type II tests)
+        #
+        # Response: logDays
+        #                  Sum Sq Df F value    Pr(>F)
+        # Duration        154.713  2 142.932 < 2.2e-16 ***
+        # Weight           13.272  2  12.261 4.488e-05 ***
+        # Duration:Weight   0.191  2   0.176    0.8391
+        # Residuals        27.602 51
+
+
+class TestAnova2HC0(TestAnovaLM):
+    # NOTE: R does not return SSq with robust covariance. Why?
+    # drop some observations to make an unbalanced, disproportionate panel
+    # to make sure things are okay
+
+    def test_results(self):
+        data = self.data.drop([0, 1, 2])
+        anova_ii = ols("np.log(Days+1) ~ C(Duration, Sum)*C(Weight, Sum)", data).fit()
+
+        # Sum_Sq = np.array([
+        #      151.4065, 2.904723, 13.45718, 0.1905093, 27.60181
+        #     ])
+
+        Df = np.array([1, 2, 2, 51])
+        F = np.array([6.972744, 13.7804, 0.1709936, np.nan])
+        PrF = np.array([0.01095599, 1.641682e-05, 0.8433081, np.nan])
+
+        results = anova_lm(anova_ii, typ="II", robust="hc0")
+        np.testing.assert_equal(results["df"].values, Df)
+        # np.testing.assert_almost_equal(results['sum_sq'].values, Sum_Sq, 4)
+
+        np.testing.assert_almost_equal(results["F"].values, F, 4)
+        np.testing.assert_almost_equal(results["PR(>F)"].values, PrF)
+
+
+class TestAnova2HC1(TestAnovaLM):
+    # drop some observations to make an unbalanced, disproportionate panel
+    # to make sure things are okay
+
+    def test_results(self):
+        data = self.data.drop([0, 1, 2])
+        anova_ii = ols("np.log(Days+1) ~ C(Duration, Sum)*C(Weight, Sum)", data).fit()
+
+        # Sum_Sq = np.array([
+        #      151.4065, 2.904723, 13.45718, 0.1905093, 27.60181
+        #     ])
+
+        Df = np.array([1, 2, 2, 51])
+        F = np.array([6.238771, 12.32983, 0.1529943, np.nan])
+        PrF = np.array([0.01576555, 4.285456e-05, 0.858527, np.nan])
+
+        results = anova_lm(anova_ii, typ="II", robust="hc1")
+        np.testing.assert_equal(results["df"].values, Df)
+        # np.testing.assert_almost_equal(results['sum_sq'].values, Sum_Sq, 4)
+
+        np.testing.assert_almost_equal(results["F"].values, F, 4)
+        np.testing.assert_almost_equal(results["PR(>F)"].values, PrF)
+
+
+class TestAnova2HC2(TestAnovaLM):
+    # drop some observations to make an unbalanced, disproportionate panel
+    # to make sure things are okay
+
+    def test_results(self):
+        data = self.data.drop([0, 1, 2])
+        anova_ii = ols("np.log(Days+1) ~ C(Duration, Sum)*C(Weight, Sum)", data).fit()
+
+        # Sum_Sq = np.array([
+        #      151.4065, 2.904723, 13.45718, 0.1905093, 27.60181
+        #     ])
+
+        Df = np.array([1, 2, 2, 51])
+        F = np.array([6.267499, 12.25354, 0.1501224, np.nan])
+        PrF = np.array([0.01554009, 4.511826e-05, 0.8609815, np.nan])
+
+        results = anova_lm(anova_ii, typ="II", robust="hc2")
+        np.testing.assert_equal(results["df"].values, Df)
+        # np.testing.assert_almost_equal(results['sum_sq'].values, Sum_Sq, 4)
+
+        np.testing.assert_almost_equal(results["F"].values, F, 4)
+        np.testing.assert_almost_equal(results["PR(>F)"].values, PrF)
+
+
+class TestAnova2HC3(TestAnovaLM):
+    # drop some observations to make an unbalanced, disproportionate panel
+    # to make sure things are okay
+
+    def test_results(self):
+        data = self.data.drop([0, 1, 2])
+        anova_ii = ols("np.log(Days+1) ~ C(Duration, Sum)*C(Weight, Sum)", data).fit()
+
+        # Sum_Sq = np.array([
+        #      151.4065, 2.904723, 13.45718, 0.1905093, 27.60181
+        #     ])
+
+        Df = np.array([1, 2, 2, 51])
+        F = np.array([5.633786, 10.89842, 0.1317223, np.nan])
+        PrF = np.array([0.02142223, 0.0001145965, 0.8768817, np.nan])
+
+        results = anova_lm(anova_ii, typ="II", robust="hc3")
+        np.testing.assert_equal(results["df"].values, Df)
+        # np.testing.assert_almost_equal(results['sum_sq'].values, Sum_Sq, 4)
+
+        np.testing.assert_almost_equal(results["F"].values, F, 4)
+        np.testing.assert_almost_equal(results["PR(>F)"].values, PrF)
+
+
+class TestAnova3(TestAnovaLM):
+    # drop some observations to make an unbalanced, disproportionate panel
+    # to make sure things are okay
+
+    def test_results(self):
+        data = self.data.drop([0, 1, 2])
+        anova_iii = ols("np.log(Days+1) ~ C(Duration, Sum)*C(Weight, Sum)", data).fit()
+
+        Sum_Sq = np.array([151.4065, 2.904723, 13.45718, 0.1905093, 27.60181])
+        Df = np.array([1, 1, 2, 2, 51])
+        F_value = np.array([279.7545, 5.367071, 12.43245, 0.1760025, np.nan])
+        PrF = np.array([2.379855e-22, 0.02457384, 3.999431e-05, 0.8391231, np.nan])
+
+        results = anova_lm(anova_iii, typ="III")
+        np.testing.assert_equal(results["df"].values, Df)
+        np.testing.assert_almost_equal(results["sum_sq"].values, Sum_Sq, 4)
+        np.testing.assert_almost_equal(results["F"].values, F_value, 4)
+        np.testing.assert_almost_equal(results["PR(>F)"].values, PrF)
+
+
+class TestAnova3HC0(TestAnovaLM):
+    # NOTE: R does not return SSq with robust covariance. Why?
+    # drop some observations to make an unbalanced, disproportionate panel
+    # to make sure things are okay
+
+    def test_results(self):
+        data = self.data.drop([0, 1, 2])
+        anova_iii = ols("np.log(Days+1) ~ C(Duration, Sum)*C(Weight, Sum)", data).fit()
+
+        # Sum_Sq = np.array([
+        #      151.4065, 2.904723, 13.45718, 0.1905093, 27.60181
+        #     ])
+
+        Df = np.array([1, 1, 2, 2, 51])
+        F = np.array([298.3404, 5.723638, 13.76069, 0.1709936, np.nan])
+        PrF = np.array([5.876255e-23, 0.02046031, 1.662826e-05, 0.8433081, np.nan])
+
+        results = anova_lm(anova_iii, typ="III", robust="hc0")
+        np.testing.assert_equal(results["df"].values, Df)
+        # np.testing.assert_almost_equal(results['sum_sq'].values, Sum_Sq, 4)
+
+        np.testing.assert_almost_equal(results["F"].values, F, 4)
+        np.testing.assert_almost_equal(results["PR(>F)"].values, PrF)
+
+
+class TestAnova3HC1(TestAnovaLM):
+    # drop some observations to make an unbalanced, disproportionate panel
+    # to make sure things are okay
+
+    def test_results(self):
+        data = self.data.drop([0, 1, 2])
+        anova_iii = ols("np.log(Days+1) ~ C(Duration, Sum)*C(Weight, Sum)", data).fit()
+
+        # Sum_Sq = np.array([
+        #      151.4065, 2.904723, 13.45718, 0.1905093, 27.60181
+        #     ])
+
+        Df = np.array([1, 1, 2, 2, 51])
+        F = np.array([266.9361, 5.12115, 12.3122, 0.1529943, np.nan])
+        PrF = np.array([6.54355e-22, 0.02792296, 4.336712e-05, 0.858527, np.nan])
+
+        results = anova_lm(anova_iii, typ="III", robust="hc1")
+        np.testing.assert_equal(results["df"].values, Df)
+        # np.testing.assert_almost_equal(results['sum_sq'].values, Sum_Sq, 4)
+
+        np.testing.assert_almost_equal(results["F"].values, F, 4)
+        np.testing.assert_almost_equal(results["PR(>F)"].values, PrF)
+
+
+class TestAnova3HC2(TestAnovaLM):
+    # drop some observations to make an unbalanced, disproportionate panel
+    # to make sure things are okay
+
+    def test_results(self):
+        data = self.data.drop([0, 1, 2])
+        anova_iii = ols("np.log(Days+1) ~ C(Duration, Sum)*C(Weight, Sum)", data).fit()
+
+        # Sum_Sq = np.array([
+        #      151.4065, 2.904723, 13.45718, 0.1905093, 27.60181
+        #     ])
+
+        Df = np.array([1, 1, 2, 2, 51])
+        F = np.array([264.5137, 5.074677, 12.19158, 0.1501224, np.nan])
+        PrF = np.array([7.958286e-22, 0.02860926, 4.704831e-05, 0.8609815, np.nan])
+
+        results = anova_lm(anova_iii, typ="III", robust="hc2")
+        np.testing.assert_equal(results["df"].values, Df)
+        # np.testing.assert_almost_equal(results['sum_sq'].values, Sum_Sq, 4)
+
+        np.testing.assert_almost_equal(results["F"].values, F, 4)
+        np.testing.assert_almost_equal(results["PR(>F)"].values, PrF)
+
+
+class TestAnova3HC3(TestAnovaLM):
+    # drop some observations to make an unbalanced, disproportionate panel
+    # to make sure things are okay
+
+    def test_results(self):
+        data = self.data.drop([0, 1, 2])
+        anova_iii = ols("np.log(Days+1) ~ C(Duration, Sum)*C(Weight, Sum)", data).fit()
+
+        # Sum_Sq = np.array([
+        #      151.4065, 2.904723, 13.45718, 0.1905093, 27.60181
+        #     ])
+
+        Df = np.array([1, 1, 2, 2, 51])
+        F = np.array([234.4026, 4.496996, 10.79903, 0.1317223, np.nan])
+        PrF = np.array([1.037224e-20, 0.03883841, 0.0001228716, 0.8768817, np.nan])
+
+        results = anova_lm(anova_iii, typ="III", robust="hc3")
+        np.testing.assert_equal(results["df"].values, Df)
+        # np.testing.assert_almost_equal(results['sum_sq'].values, Sum_Sq, 4)
+
+        np.testing.assert_almost_equal(results["F"].values, F, 4)
+        np.testing.assert_almost_equal(results["PR(>F)"].values, PrF)
+
+
+def test_anova_lm_model_order_error():
+    # Models passed in decreasing order of complexity should raise,
+    # rather than silently producing NaN via negative df_diff.
+    rs = np.random.RandomState(42)
+    df = pd.DataFrame(
+        {
+            "y": rs.randn(50),
+            "x1": rs.randn(50),
+            "x2": rs.randn(50),
+        }
+    )
+
+    model_small = ols("y ~ x1", data=df).fit()
+    model_large = ols("y ~ x1 + x2", data=df).fit()
+
+    error_msg = "Models must be passed in order of increasing complexity"
+    with pytest.raises(ValueError, match=error_msg):
+        anova_lm(model_large, model_small)
+
+
+def test_anova_lm_model_order_correct():
+    # Correct order should not raise and should produce a real p-value.
+    rs = np.random.RandomState(42)
+    df = pd.DataFrame(
+        {
+            "y": rs.randn(50),
+            "x1": rs.randn(50),
+            "x2": rs.randn(50),
+        }
+    )
+
+    model_small = ols("y ~ x1", data=df).fit()
+    model_large = ols("y ~ x1 + x2", data=df).fit()
+
+    result = anova_lm(model_small, model_large)
+    assert not np.isnan(result["Pr(>F)"].iloc[-1])
+
+
+def test_anova_lm_compare_scale():
+    # R 4.6.2, kidney data with Duration and Weight as factors:
+    # m2 <- lm(log(Days + 1) ~ Duration + Weight, data = d)
+    # m3 <- lm(log(Days + 1) ~ Duration * Weight, data = d)
+    # anova(m2, m3, scale = 0.5)
+    m2 = ols("np.log(Days+1) ~ C(Duration) + C(Weight)", kidney_table).fit()
+    m3 = ols("np.log(Days+1) ~ C(Duration) * C(Weight)", kidney_table).fit()
+    table = anova_lm(m2, m3, scale=0.5)
+    np.testing.assert_allclose(
+        table["ssr"], [29.6248563709286, 28.9891979451953], rtol=1e-10
+    )
+    np.testing.assert_allclose(table.loc[1, "ss_diff"], 0.635658425733308, rtol=1e-10)
+    # F = ss_diff / df_diff / scale
+    np.testing.assert_allclose(table.loc[1, "F"], 0.635658425733308, rtol=1e-10)
+    np.testing.assert_allclose(table.loc[1, "Pr(>F)"], 5.33502666953672e-01, rtol=1e-10)
+    assert np.isnan(table.loc[0, "F"])
+    assert np.isnan(table.loc[0, "Pr(>F)"])
+
+
+def test_anova_lm_invalid_typ():
+    res = ols("np.log(Days+1) ~ C(Duration) + C(Weight)", kidney_table).fit()
+    for typ in (4, "IV"):
+        with pytest.raises(NotImplementedError, match="Type IV not yet implemented"):
+            anova_lm(res, typ=typ)
+    small = ols("np.log(Days+1) ~ C(Duration)", kidney_table).fit()
+    for typ in (2, "II", 3, "III"):
+        with pytest.raises(ValueError, match="Multiple models only supported for type I"):
+            anova_lm(small, res, typ=typ)
+
+
+ANOVA_TYPES = [
+    (1, "I"),
+    ("I", "I"),
+    (2, "II"),
+    ("II", "II"),
+    (3, "III"),
+    ("III", "III"),
+]
+
+
+def fit_rank_deficient(model_func, formula, data, **kwargs):
+    with pytest.warns(SingularMatrixWarning):
+        return model_func(formula, data=data, **kwargs).fit()
+
+
+def nested_data(label_within):
+    # Factor B has nB levels in each of the nA levels of factor A. The labels
+    # of B are reused in every level of A if label_within is True and are
+    # unique to the level of A that contains them otherwise.
+    nA, nB, nobs = 3, 4, 5
+    a = [f"A{i}" for i in range(nA) for _ in range(nB * nobs)]
+    if label_within:
+        b = [f"B{j}" for _ in range(nA) for j in range(nB) for _ in range(nobs)]
+    else:
+        b = [f"B{i}{j}" for i in range(nA) for j in range(nB) for _ in range(nobs)]
+    rng = np.random.default_rng(8506)
+    data = pd.DataFrame({"A": a, "B": b, "y": rng.standard_normal(len(a))})
+    return data.astype({"A": "category", "B": "category"})
+
+
+@pytest.mark.parametrize("robust", [None, "hc3"])
+@pytest.mark.parametrize("typ, label", ANOVA_TYPES)
+@pytest.mark.parametrize("formula", ["y ~ x + duplicate", "y ~ x + zero"])
+def test_rank_deficient(formula, typ, label, robust):
+    # The duplicate or the zero column would be assigned an arbitrary sum of
+    # squares, for Type I because the effects of the QR decomposition are
+    # mapped back to the terms, and for Type II and III because the
+    # hypothesis on the redundant column is not testable.
+    data = pd.DataFrame(
+        {
+            "y": [0, 1, 0, -1] * 3,
+            "x": np.arange(12),
+            "duplicate": np.arange(12),
+            "zero": np.zeros(12),
+        }
+    )
+    res = fit_rank_deficient(ols, formula, data)
+    msg = f"Type {label} ANOVA requires a full-rank design matrix.*3 columns and rank 2"
+    with pytest.raises(ValueError, match=msg):
+        anova_lm(res, typ=typ, robust=robust)
+
+
+@pytest.mark.parametrize("typ, label", ANOVA_TYPES)
+def test_more_columns_than_observations(typ, label):
+    data = pd.DataFrame({"y": [1.0, 2.0, 4.0], "x": [0.0, 1.0, 2.0]})
+    res = fit_rank_deficient(ols, "y ~ x + I(x**2) + I(x**3)", data)
+    with pytest.raises(ValueError, match=f"Type {label} ANOVA requires a full-rank"):
+        anova_lm(res, typ=typ)
+
+
+@pytest.mark.parametrize("typ, label", ANOVA_TYPES)
+@pytest.mark.parametrize("formula", ["y ~ C(a) * C(b)", "y ~ C(a):C(b)"])
+def test_empty_cell(formula, typ, label):
+    # No observation in the cell (a="u", b="q"), so one interaction column is
+    # identically zero. This used to give a negative sum of squares for Type
+    # II and too many degrees of freedom for the interaction.
+    rng = np.random.default_rng(5398)
+    cells = [("u", "p"), ("v", "p"), ("v", "q"), ("w", "p"), ("w", "q")]
+    data = pd.DataFrame(
+        {
+            "a": [a for a, _ in cells for _ in range(4)],
+            "b": [b for _, b in cells for _ in range(4)],
+            "y": rng.standard_normal(20),
+        }
+    )
+    res = fit_rank_deficient(ols, formula, data)
+    with pytest.raises(ValueError, match=f"Type {label} ANOVA requires a full-rank"):
+        anova_lm(res, typ=typ)
+
+
+@pytest.mark.parametrize("typ, label", ANOVA_TYPES)
+def test_nested_factor_crossed_with_unique_labels(typ, label):
+    # GH 8506. If the labels of B are unique to a level of A, A + A:B contains
+    # the interactions of B with the levels of A that do not contain it.
+    data = nested_data(label_within=False)
+    res = fit_rank_deficient(ols, "y ~ A + A:B", data)
+    assert res.model.exog.shape[1] == 36
+    with pytest.raises(ValueError, match=f"Type {label} ANOVA requires a full-rank"):
+        anova_lm(res, typ=typ)
+
+
+@pytest.mark.parametrize("typ", [1, 2, 3])
+def test_nested_factor_labeled_within(typ):
+    # Reusing the labels of B in every level of A gives a full-rank design.
+    data = nested_data(label_within=True)
+    res = ols("y ~ A/B", data=data).fit()
+    table = anova_lm(res, typ=typ)
+    assert table.loc["Residual", "df"] == 48
+    # The sum of squares of the last term is the same for all types and
+    # is the reduction in the residual sum of squares from adding A:B to A.
+    ssr_a = ols("y ~ A", data=data).fit().ssr
+    ssr_nested = ols("y ~ A + A:B", data=data).fit().ssr
+    assert table.loc["A:B", "df"] == 9
+    np.testing.assert_allclose(table.loc["A:B", "sum_sq"], ssr_a - ssr_nested)
+    if typ in (1, 2):
+        # A is not adjusted for A:B
+        ssr_const = ols("y ~ 1", data=data).fit().ssr
+        assert table.loc["A", "df"] == 2
+        np.testing.assert_allclose(table.loc["A", "sum_sq"], ssr_const - ssr_a)
+
+
+@pytest.mark.parametrize("typ, label", ANOVA_TYPES)
+def test_zero_weights_rank_deficient(typ, label):
+    # The design matrix has full column rank, but all of the observations of
+    # level "u" have zero weight, so the weighted design matrix does not.
+    rng = np.random.default_rng(10340)
+    data = pd.DataFrame(
+        {
+            "a": np.repeat(["u", "v", "w"], 8),
+            "b": np.tile(["p", "q"], 12),
+            "y": rng.standard_normal(24),
+        }
+    )
+    weights = np.where(data["a"] == "u", 0.0, 1.0)
+    res = fit_rank_deficient(wls, "y ~ C(a) + C(b)", data, weights=weights)
+    assert np.linalg.matrix_rank(res.model.exog) == res.model.exog.shape[1]
+    with pytest.raises(ValueError, match=f"Type {label} ANOVA requires a full-rank"):
+        anova_lm(res, typ=typ)
+
+
+@pytest.mark.parametrize("typ", [1, "I", 2, "II", 3, "III"])
+def test_full_rank_control(typ):
+    # Dropping the redundant column leaves the fit unchanged and the table
+    # of the model without it is available.
+    data = pd.DataFrame(
+        {
+            "y": [0, 1, 0, -1] * 3,
+            "x": np.arange(12),
+            "duplicate": np.arange(12),
+        }
+    )
+    res = ols("y ~ x", data=data).fit()
+    table = anova_lm(res, typ=typ)
+    pvalue = "PR(>F)"
+    np.testing.assert_allclose(table.loc["x", pvalue], res.pvalues["x"])
+    np.testing.assert_allclose(table.loc["Residual", "sum_sq"], res.ssr)
+    assert table.loc["Residual", "df"] == res.df_resid
+    redundant = fit_rank_deficient(ols, "y ~ x + duplicate", data)
+    np.testing.assert_allclose(redundant.fittedvalues, res.fittedvalues, atol=1e-12)
+
+
+def test_type1_wls():
+    # The Type I sums of squares were computed from the unweighted data,
+    # while the residual sum of squares was weighted.
+    # R 4.5.2, Duration and Weight as factors, without rows 1 to 3
+    # > anova(lm(log(Days + 1) ~ Duration * Weight, data, weights = ID))
+    data = kidney_table.drop([0, 1, 2])
+    res = wls(
+        "np.log(Days+1) ~ C(Duration) * C(Weight)", data, weights=data["ID"]
+    ).fit()
+    table = anova_lm(res, typ=1)
+
+    sum_sq = [20.65379078, 52.97251292, 3.255092624, 179.9735181]
+    f_value = [5.852768458, 7.505543559, 0.4612059752, np.nan]
+    pvalue = [0.01915790471, 0.00138934122, 0.633126655, np.nan]
+    np.testing.assert_equal(table["df"].values, [1, 2, 2, 51])
+    np.testing.assert_allclose(table["sum_sq"].values, sum_sq, rtol=1e-8)
+    np.testing.assert_allclose(table["F"].values, f_value, rtol=1e-8)
+    np.testing.assert_allclose(table["PR(>F)"].values, pvalue, rtol=1e-8)
+
+
+@pytest.mark.parametrize("model", ["wls", "gls", "glsar", "ols_offset"])
+def test_type1_whitened_sequential_ssr(model):
+    # A Type I sum of squares is the reduction in the residual sum of
+    # squares, ssr, when the term is added to the preceding terms
+    rng = np.random.default_rng(11497)
+    nobs = 40
+    data = pd.DataFrame(
+        {
+            "a": rng.choice(["u", "v", "w"], size=nobs),
+            "x": rng.standard_normal(nobs),
+        }
+    )
+    data["y"] = 0.5 * data["x"] + rng.standard_normal(nobs)
+    if model == "wls":
+        kwargs = {"weights": rng.uniform(0.2, 5, size=nobs)}
+    elif model == "gls":
+        sigma = np.diag(rng.uniform(0.2, 5, size=nobs))
+        sigma[0, 1] = sigma[1, 0] = 0.1
+        kwargs = {"sigma": sigma}
+    elif model == "glsar":
+        # all fits use the AR(1) coefficient of the iterative fit of the
+        # full model, with which its data are whitened
+        full = glsar("y ~ a + x", data, rho=1)
+        full_res = full.iterative_fit(maxiter=5)
+        kwargs = {"rho": full.rho}
+    else:
+        kwargs = {"offset": rng.standard_normal(nobs)}
+    func = {"wls": wls, "gls": gls, "glsar": glsar, "ols_offset": ols}[model]
+    ssr = [
+        func(formula, data, **kwargs).fit().ssr
+        for formula in ["y ~ 1", "y ~ a", "y ~ a + x"]
+    ]
+    if model != "glsar":
+        full_res = func("y ~ a + x", data, **kwargs).fit()
+    table = anova_lm(full_res, typ=1)
+    np.testing.assert_allclose(
+        table["sum_sq"].values, [ssr[0] - ssr[1], ssr[1] - ssr[2], ssr[2]], rtol=1e-10
+    )
+
+
+def kidney_models():
+    data = kidney_table
+    formulas = [
+        "np.log(Days+1) ~ 1",
+        "np.log(Days+1) ~ C(Duration)",
+        "np.log(Days+1) ~ C(Duration) + C(Weight)",
+        "np.log(Days+1) ~ C(Duration) * C(Weight)",
+    ]
+    return [ols(formula, data).fit() for formula in formulas]
+
+
+# R 4.5.2, the sequence of models of kidney_models
+# d <- read.table("kidney.txt", header = TRUE)  # kidney_table
+# d$logDays <- log(d$Days + 1)
+# d$Duration <- factor(d$Duration); d$Weight <- factor(d$Weight)
+# m0 <- lm(logDays ~ 1, d); m1 <- lm(logDays ~ Duration, d)
+# m2 <- lm(logDays ~ Duration + Weight, d); m3 <- lm(logDays ~ Duration * Weight, d)
+# a <- anova(m0, m1, m2, m3, test = "Chisq")
+# a[["Sum of Sq"]] / (deviance(m3) / df.residual(m3)); a[["Pr(>Chi)"]]
+kidney_chisq = np.array([4.358292810, 31.613489565, 1.184080879])
+kidney_chisq_pvalue = np.array([3.682919577e-02, 1.365268167e-07, 5.531973666e-01])
+
+
+def test_anova_lm_chisq_compare():
+    table = anova_lm(*kidney_models(), test="Chisq")
+    np.testing.assert_allclose(
+        table["Chisq"].values, np.r_[np.nan, kidney_chisq], rtol=1e-8
+    )
+    np.testing.assert_allclose(
+        table["Pr(>Chisq)"].values, np.r_[np.nan, kidney_chisq_pvalue], rtol=1e-8
+    )
+    # anova(m2, m3, test = "Chisq")
+    table = anova_lm(*kidney_models()[2:], test="Chisq")
+    np.testing.assert_allclose(
+        table["Pr(>Chisq)"].values, [np.nan, 0.5531973666], rtol=1e-8
+    )
+
+
+def test_anova_lm_chisq_scale():
+    # a <- anova(m0, m1, m2, m3, test = "Chisq", scale = 1.7)
+    # a[["Sum of Sq"]] / 1.7; a[["Pr(>Chi)"]]
+    table = anova_lm(*kidney_models(), test="Chisq", scale=1.7)
+    np.testing.assert_allclose(
+        table["Chisq"].values,
+        [np.nan, 1.376289901795394, 9.983112273796037, 0.373916721019593],
+        rtol=1e-8,
+    )
+    np.testing.assert_allclose(
+        table["Pr(>Chisq)"].values,
+        [np.nan, 0.240734124289468, 0.00679508218249545, 0.829478274718814],
+        rtol=1e-8,
+    )
+
+
+def test_anova_lm_chisq_typ1():
+    # The sequential sums of squares are the reductions of the ssr of the
+    # nested models, so the statistics are the same as in R's comparison
+    table = anova_lm(kidney_models()[-1], typ=1, test="Chisq")
+    np.testing.assert_allclose(
+        table["Chisq"].values, np.r_[kidney_chisq, np.nan], rtol=1e-8
+    )
+    np.testing.assert_allclose(
+        table["PR(>Chisq)"].values, np.r_[kidney_chisq_pvalue, np.nan], rtol=1e-8
+    )
+
+
+@pytest.mark.parametrize("test", ["Chisq", "Cp", None])
+@pytest.mark.parametrize("typ", [2, 3])
+@pytest.mark.parametrize("robust", [None, "hc3"])
+def test_anova_lm_typ23_test(typ, robust, test):
+    # The sums of squares are the same for every test, and the Wald
+    # chi-square statistic is df times the F statistic
+    data = kidney_table.drop([0, 1, 2])
+    res = ols("np.log(Days+1) ~ C(Duration, Sum)*C(Weight, Sum)", data).fit()
+    table_f = anova_lm(res, typ=typ, robust=robust)
+    table = anova_lm(res, typ=typ, robust=robust, test=test)
+    np.testing.assert_allclose(table["sum_sq"], table_f["sum_sq"], rtol=1e-12)
+    np.testing.assert_equal(table["df"].values, table_f["df"].values)
+    if test == "Chisq":
+        chisq = table_f["F"].values * table_f["df"].values
+        np.testing.assert_allclose(table["Chisq"].values, chisq, rtol=1e-12)
+        pvalue = stats.chi2.sf(chisq, table_f["df"].values)
+        np.testing.assert_allclose(table["PR(>Chisq)"].values, pvalue, rtol=1e-12)
+        assert np.isnan(table["Chisq"].iloc[-1])

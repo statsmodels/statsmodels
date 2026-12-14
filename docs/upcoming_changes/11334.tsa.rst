@@ -1,0 +1,7 @@
+- :meth:`~statsmodels.tsa.ardl.ARDL.predict`, and so ``predict``,
+  ``forecast``, ``get_prediction`` and ``plot_predict`` of
+  :class:`~statsmodels.tsa.ardl.ARDLResults`, raised "TypeError: '<' not
+  supported between instances" for any replacement ``exog`` or
+  ``exog_oos`` DataFrame when the column names of the exog had
+  different types, such as 0 and ``"b"``. The names are compared as
+  sets. :pr:`11334`

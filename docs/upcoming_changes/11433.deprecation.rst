@@ -1,0 +1,5 @@
+- A str as ``headers`` or ``stubs`` of ``csv2st``, which is split
+  into characters, and a ``title`` that is not a str or None are
+  deprecated. They are used as before and give a
+  ``FutureWarning``, and will raise a ``TypeError`` after
+  statsmodels 0.18 is released. :pr:`11433`

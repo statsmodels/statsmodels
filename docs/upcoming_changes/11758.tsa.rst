@@ -1,0 +1,12 @@
+- State space models with the univariate Kalman filter
+  (``filter_univariate=True``, the exact diffuse periods, and the
+  fallback of the conventional filter when the forecast error
+  covariance matrix is singular): on Linux and macOS, the
+  complex-step derivatives of the loglikelihood, such as ``score``,
+  ``score_obs`` and ``hessian``, and the covariance matrices
+  computed from them had a rounding error that does not shrink with
+  the step, so that it was larger for smaller steps, such as those
+  of parameters far below 0.1 in absolute value. Their results
+  change on these platforms, for example by 1.5e-5 (relative) for
+  the ``"approx"`` standard errors of an ARMA(1, 1) model of data
+  in small units. :pr:`11758`

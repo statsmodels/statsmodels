@@ -1,0 +1,3 @@
+- ``lm_test_glm`` raises NotImplementedError for GLMs with ``freq_weights`` or
+  ``var_weights``. Its auxiliary regressions do not use the weights, so it
+  returned wrong statistics. :pr:`11779`

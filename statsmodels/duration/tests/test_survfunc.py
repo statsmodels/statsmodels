@@ -1,0 +1,926 @@
+from pathlib import Path
+
+import numpy as np
+from numpy.testing import assert_allclose
+import pandas as pd
+import pytest
+
+from statsmodels.duration.survfunc import (
+    CumIncidenceRight,
+    SurvfuncRight,
+    plot_survfunc,
+    survdiff,
+)
+
+try:
+    import matplotlib.pyplot as plt
+except ImportError:
+    pass
+
+
+"""
+library(survival)
+ti1 = c(3, 1, 2, 3, 2, 1, 5, 3)
+st1 = c(0, 1, 1, 1, 0, 0, 1, 0)
+ti2 = c(1, 1, 2, 3, 7, 1, 5, 3, 9)
+st2 = c(0, 1, 0, 0, 1, 0, 1, 0, 1)
+
+ti = c(ti1, ti2)
+st = c(st1, st2)
+ix = c(rep(1, length(ti1)), rep(2, length(ti2)))
+sd = survdiff(Surv(ti, st) ~ ix)
+"""
+
+ti1 = np.r_[3, 1, 2, 3, 2, 1, 5, 3]
+st1 = np.r_[0, 1, 1, 1, 0, 0, 1, 0]
+times1 = np.r_[1, 2, 3, 5]
+surv_prob1 = np.r_[0.8750000, 0.7291667, 0.5468750, 0.0000000]
+surv_prob_se1 = np.r_[0.1169268, 0.1649762, 0.2005800, np.nan]
+n_risk1 = np.r_[8, 6, 4, 1]
+n_events1 = np.r_[1.0, 1.0, 1.0, 1.0]
+
+ti2 = np.r_[1, 1, 2, 3, 7, 1, 5, 3, 9]
+st2 = np.r_[0, 1, 0, 0, 1, 0, 1, 0, 1]
+times2 = np.r_[1, 5, 7, 9]
+surv_prob2 = np.r_[0.8888889, 0.5925926, 0.2962963, 0.0000000]
+surv_prob_se2 = np.r_[0.1047566, 0.2518034, 0.2444320, np.nan]
+n_risk2 = np.r_[9, 3, 2, 1]
+n_events2 = np.r_[1.0, 1.0, 1.0, 1.0]
+
+cur_dir = Path(__file__).resolve().parent
+fp = Path(cur_dir).joinpath("results", "bmt.csv")
+bmt = pd.read_csv(fp)
+
+
+def test_survfunc1():
+    # Test where all times have at least 1 event.
+
+    sr = SurvfuncRight(ti1, st1)
+    assert_allclose(sr.surv_prob, surv_prob1, atol=1e-5, rtol=1e-5)
+    assert_allclose(sr.surv_prob_se, surv_prob_se1, atol=1e-5, rtol=1e-5)
+    assert_allclose(sr.surv_times, times1)
+    assert_allclose(sr.n_risk, n_risk1)
+    assert_allclose(sr.n_events, n_events1)
+
+    df = sr.summary()
+    assert list(df.index) == list(sr.surv_times)
+    assert_allclose(df["Surv prob"].values, sr.surv_prob)
+    assert_allclose(df["Surv prob SE"].values, sr.surv_prob_se)
+    assert_allclose(df["num at risk"].values, sr.n_risk)
+    assert_allclose(df["num events"].values, sr.n_events)
+
+    # quantile(p): first time where the survival curve drops below 1-p.
+    # The curve is 0.875, 0.7292, 0.5469, 0 at the times 1, 2, 3, 5.
+    for p, expected in {0.1: 1, 0.2: 2, 0.4: 3, 0.5: 5, 0.9: 5}.items():
+        assert sr.quantile(p) == expected
+
+    # p beyond the lowest observed survival probability: no such time
+    p_beyond = 1 - sr.surv_prob.min() + 0.01
+    assert np.isnan(sr.quantile(p_beyond))
+
+
+def test_survfunc2():
+    # Test where some times have no events.
+
+    sr = SurvfuncRight(ti2, st2)
+    assert_allclose(sr.surv_prob, surv_prob2, atol=1e-5, rtol=1e-5)
+    assert_allclose(sr.surv_prob_se, surv_prob_se2, atol=1e-5, rtol=1e-5)
+    assert_allclose(sr.surv_times, times2)
+    assert_allclose(sr.n_risk, n_risk2)
+    assert_allclose(sr.n_events, n_events2)
+
+
+def test_survdiff_basic():
+
+    # Constants taken from R, code above
+    ti = np.concatenate((ti1, ti2))
+    st = np.concatenate((st1, st2))
+    groups = np.ones(len(ti))
+    groups[0 : len(ti1)] = 0
+    z, p = survdiff(ti, st, groups)
+    assert_allclose(z, 2.14673, atol=1e-4, rtol=1e-4)
+    assert_allclose(p, 0.14287, atol=1e-4, rtol=1e-4)
+
+
+def test_simultaneous_cb():
+
+    # Reference values: Klein and Moeschberger (2003), eqs. 4.4.4-4.4.5,
+    # n = 38, k = 1.3581; they agree with the Hall-Wellner helper
+    # functions of the R package km.ci at k = 1.3581.
+
+    df = bmt.loc[bmt["Group"] == "ALL", :]
+    sf = SurvfuncRight(df["T"], df["Status"])
+    lcb1, ucb1 = sf.simultaneous_cb(transform="log")
+    lcb2, ucb2 = sf.simultaneous_cb(transform="arcsin")
+
+    ti = sf.surv_times.tolist()
+    ix = [ti.index(x) for x in (110, 122, 129, 172)]
+    assert_allclose(lcb1[ix], np.r_[0.4631510444, 0.4435539365, 0.4288155411, 0.4120798226])
+    assert_allclose(ucb1[ix], np.r_[0.9299736078, 0.8916180109, 0.8711562469, 0.8500641135])
+
+    assert_allclose(lcb2[ix], np.r_[0.5384788593, 0.4965766434, 0.47442075, 0.4517477403])
+    assert_allclose(ucb2[ix], np.r_[0.9579692632, 0.9190485398, 0.8979194877, 0.8760606392])
+
+    with pytest.raises(ValueError, match="method"):
+        sf.simultaneous_cb(method="not-a-method")
+    with pytest.raises(ValueError, match="transform"):
+        sf.simultaneous_cb(transform="not-a-transform")
+
+
+def test_simultaneous_cb_uses_total_sample_size():
+    # Hall-Wellner band: the factor n**(-1/2) * (1 + n * sigma_S**2(t)) uses
+    # the total sample size n.  Using the number at risk instead makes the
+    # band too wide early and too narrow in the tail (about 87% simultaneous
+    # coverage instead of 95% for n=100 uncensored exponential data).
+    df = bmt.loc[bmt["Group"] == "ALL", :]
+    sf = SurvfuncRight(df["T"], df["Status"])
+    ix = sf.surv_times.tolist().index(466)
+    lcb, ucb = sf.simultaneous_cb(transform="log")
+    assert_allclose([lcb[ix], ucb[ix]], [0.2404046938, 0.6655467336], rtol=1e-7)
+    lcb, ucb = sf.simultaneous_cb(transform="arcsin")
+    assert_allclose([lcb[ix], ucb[ix]], [0.2545953816, 0.6855519801], rtol=1e-7)
+
+
+@pytest.mark.parametrize("transform", ["log", "arcsin"])
+def test_simultaneous_cb_freq_weights_equal_expanded_data(transform):
+    rng = np.random.default_rng(10649)
+    time = rng.integers(1, 30, size=40).astype(np.float64)
+    status = rng.integers(0, 2, size=40)
+    status[:5] = 1
+    weights = rng.integers(1, 5, size=40)
+    # np.repeat needs counts that cast safely to intp (int32 on Pyodide)
+    counts = weights.astype(np.intp)
+
+    sf_w = SurvfuncRight(time, status, freq_weights=weights)
+    sf_x = SurvfuncRight(np.repeat(time, counts), np.repeat(status, counts))
+    assert_allclose(sf_w.surv_times, sf_x.surv_times)
+
+    lcb_w, ucb_w = sf_w.simultaneous_cb(transform=transform)
+    lcb_x, ucb_x = sf_x.simultaneous_cb(transform=transform)
+    assert_allclose(lcb_w, lcb_x, rtol=1e-12, atol=1e-14)
+    assert_allclose(ucb_w, ucb_x, rtol=1e-12, atol=1e-14)
+
+
+@pytest.mark.parametrize("n", [8, 10, 12, 18, 24])
+def test_quantile_exact_tie_does_not_depend_on_rounding(n):
+    # n uncensored distinct times 1..n: S(n/2) is exactly 1/2, so the first
+    # time with S(t) < 1/2 (strict, as documented) is n/2 + 1.  Before the
+    # fix, rounding of exp(cumsum(log(...))) returned n/2 for n = 12 and 18.
+    tm = np.arange(1, n + 1, dtype=float)
+    sf = SurvfuncRight(tm, np.ones(n))
+    assert sf.quantile(0.5) == n / 2 + 1
+    if n % 4 == 0:
+        assert sf.quantile(0.25) == n / 4 + 1
+        assert sf.quantile(0.75) == 3 * n / 4 + 1
+    # duplicating every subject leaves the curve unchanged
+    sf2 = SurvfuncRight(np.repeat(tm, 2), np.ones(2 * n))
+    assert sf2.quantile(0.5) == sf.quantile(0.5)
+
+
+# The expected values below are the first event time with S(t) < 1 - p,
+# computed with exact rational arithmetic (fractions.Fraction) for the
+# Kaplan-Meier product, and checked by hand as described in the comments.
+# The estimate is exactly 1 - p at the event time before the expected time.
+# In R, quantile(survfit(...), p, conf.int=FALSE) (survival 3.8-6) returns the
+# midpoint of the two times at an exact tie, which is not used here.
+tie_cases = {
+    # Events at 1, ..., 6 with 12, ..., 7 at risk: S(6) = 6/12 = 1/2.
+    # S(8) = 1/2 * 4/5 = 2/5.  S(3) = 9/12 = 3/4 and S(4) = 8/12.
+    "censored-p50": (
+        np.arange(1.0, 13.0),
+        [1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1, 1],
+        None,
+        0.5,
+        8,
+    ),
+    "censored-p25": (
+        np.arange(1.0, 13.0),
+        [1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1, 1],
+        None,
+        0.25,
+        4,
+    ),
+    # 8 at risk at time 1: S(1) = 7/8.  At time 2, 7 at risk with 3 events:
+    # S(2) = 7/8 * 4/7 = 1/2.  At time 3, 4 at risk: S(3) = 1/2 * 3/4 = 3/8.
+    "weighted": ([1.0, 2.0, 3.0, 4.0], [1, 1, 1, 1], [1, 3, 1, 3], 0.5, 3),
+    # S(t) = (10 - t) / 10 and 1 - p = 1/10 for p = 0.9
+    "decimal-p": (np.arange(1.0, 11.0), np.ones(10), None, 0.9, 10),
+    # S(1) = 1/2 and the single later observation is censored: the curve
+    # equals 1 - p but never gets below it.
+    "never-below": ([1.0, 2.0], [1, 0], None, 0.5, np.nan),
+}
+
+
+@pytest.mark.parametrize("case", list(tie_cases))
+def test_quantile_exact_tie_censoring_weights(case):
+    time, status, weights, p, expected = tie_cases[case]
+    sf = SurvfuncRight(time, status, freq_weights=weights)
+    q = sf.quantile(p)
+    if np.isnan(expected):
+        assert np.isnan(q)
+    else:
+        assert q == expected
+
+
+def test_bmt():
+    # All tests against SAS
+    # Results taken from here:
+    # http://support.sas.com/documentation/cdl/en/statug/68162/HTML/default/viewer.htm#statug_lifetest_details03.htm
+
+    # Confidence intervals for 25% percentile of the survival
+    # distribution (for "ALL" subjects), taken from the SAS web site
+    cb = {
+        "linear": [107, 276],
+        "cloglog": [86, 230],
+        "log": [107, 332],
+        "asinsqrt": [104, 276],
+        "logit": [104, 230],
+    }
+
+    dfa = bmt[bmt.Group == "ALL"]
+
+    cur_dir = Path(__file__).resolve().parent
+    fp = Path(cur_dir).joinpath("results", "bmt_results.csv")
+    rslt = pd.read_csv(fp)
+
+    sf = SurvfuncRight(dfa["T"].values, dfa.Status.values)
+
+    assert_allclose(sf.surv_times, rslt.t)
+    assert_allclose(sf.surv_prob, rslt.s, atol=1e-4, rtol=1e-4)
+    assert_allclose(sf.surv_prob_se, rslt.se, atol=1e-4, rtol=1e-4)
+
+    for method in "linear", "cloglog", "log", "logit", "asinsqrt":
+        lcb, ucb = sf.quantile_ci(0.25, method=method)
+        assert_allclose(cb[method], np.r_[lcb, ucb])
+
+    with pytest.raises(ValueError, match="method"):
+        sf.quantile_ci(0.25, method="not-a-method")
+
+
+def test_survdiff():
+    # Results come from R survival and survMisc packages (survMisc is
+    # used for non G-rho family tests but does not seem to support
+    # stratification)
+
+    full_df = bmt.copy()
+    df = bmt[bmt.Group != "ALL"].copy()
+
+    # Not stratified
+    stat, p = survdiff(df["T"], df.Status, df.Group)
+    assert_allclose(stat, 13.44556, atol=1e-4, rtol=1e-4)
+    stat, p = survdiff(df["T"], df.Status, df.Group, weight_type="gb")
+    assert_allclose(stat, 15.38787, atol=1e-4, rtol=1e-4)
+    stat, p = survdiff(df["T"], df.Status, df.Group, weight_type="tw")
+    assert_allclose(stat, 14.98382, atol=1e-4, rtol=1e-4)
+    stat, p = survdiff(df["T"], df.Status, df.Group, weight_type="fh", fh_p=0.5)
+    assert_allclose(stat, 14.46866, atol=1e-4, rtol=1e-4)
+    stat, p = survdiff(df["T"], df.Status, df.Group, weight_type="fh", fh_p=1)
+    assert_allclose(stat, 14.84500, atol=1e-4, rtol=1e-4)
+
+    # Not stratified, >2 groups
+    stat, p = survdiff(
+        full_df["T"], full_df.Status, full_df.Group, weight_type="fh", fh_p=1
+    )
+    assert_allclose(stat, 15.67247, atol=1e-4, rtol=1e-4)
+
+    # 5 strata
+    strata = np.arange(df.shape[0]) % 5
+    df["strata"] = strata
+    stat, p = survdiff(df["T"], df.Status, df.Group, strata=df.strata)
+    assert_allclose(stat, 11.97799, atol=1e-4, rtol=1e-4)
+    stat, p = survdiff(
+        df["T"], df.Status, df.Group, strata=df.strata, weight_type="fh", fh_p=0.5
+    )
+    assert_allclose(stat, 12.6257, atol=1e-4, rtol=1e-4)
+    stat, p = survdiff(
+        df["T"], df.Status, df.Group, strata=df.strata, weight_type="fh", fh_p=1
+    )
+    assert_allclose(stat, 12.73565, atol=1e-4, rtol=1e-4)
+
+    # 5 strata, >2 groups
+    full_strata = np.arange(full_df.shape[0]) % 5
+    full_df["strata"] = full_strata
+    stat, p = survdiff(
+        full_df["T"],
+        full_df.Status,
+        full_df.Group,
+        strata=full_df.strata,
+        weight_type="fh",
+        fh_p=0.5,
+    )
+    assert_allclose(stat, 13.56793, atol=1e-4, rtol=1e-4)
+
+    # 8 strata
+    df["strata"] = np.arange(df.shape[0]) % 8
+    stat, p = survdiff(df["T"], df.Status, df.Group, strata=df.strata)
+    assert_allclose(stat, 12.12631, atol=1e-4, rtol=1e-4)
+    stat, p = survdiff(
+        df["T"], df.Status, df.Group, strata=df.strata, weight_type="fh", fh_p=0.5
+    )
+    assert_allclose(stat, 12.9633, atol=1e-4, rtol=1e-4)
+    stat, p = survdiff(
+        df["T"], df.Status, df.Group, strata=df.strata, weight_type="fh", fh_p=1
+    )
+    assert_allclose(stat, 13.35259, atol=1e-4, rtol=1e-4)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_plot_km(close_figures):
+
+    sr1 = SurvfuncRight(ti1, st1)
+    sr2 = SurvfuncRight(ti2, st2)
+
+    fig = plot_survfunc(sr1)
+
+    fig = plot_survfunc(sr2)
+
+    fig = plot_survfunc([sr1, sr2])
+
+    # Plot the SAS BMT data
+    gb = bmt.groupby("Group")
+    sv = []
+    for g in gb:
+        s0 = SurvfuncRight(g[1]["T"], g[1]["Status"], title=g[0])
+        sv.append(s0)
+    fig = plot_survfunc(sv)
+    ax = fig.get_axes()[0]
+    ax.set_position([0.1, 0.1, 0.64, 0.8])
+    ha, lb = ax.get_legend_handles_labels()
+    fig.legend(
+        [ha[k] for k in (0, 2, 4)], [lb[k] for k in (0, 2, 4)], loc="center right"
+    )
+
+    # Simultaneous CB for BMT data
+    ii = bmt.Group == "ALL"
+    sf = SurvfuncRight(bmt.loc[ii, "T"], bmt.loc[ii, "Status"])
+    fig = sf.plot()
+    ax = fig.get_axes()[0]
+    ax.set_position([0.1, 0.1, 0.64, 0.8])
+    ha, lb = ax.get_legend_handles_labels()
+    lcb, ucb = sf.simultaneous_cb(transform="log")
+    plt.fill_between(sf.surv_times, lcb, ucb, color="lightgrey")
+    lcb, ucb = sf.simultaneous_cb(transform="arcsin")
+    plt.plot(sf.surv_times, lcb, color="darkgrey")
+    plt.plot(sf.surv_times, ucb, color="darkgrey")
+    plt.plot(sf.surv_times, sf.surv_prob - 2 * sf.surv_prob_se, color="red")
+    plt.plot(sf.surv_times, sf.surv_prob + 2 * sf.surv_prob_se, color="red")
+    plt.xlim(100, 600)
+
+
+def test_weights1():
+    # tm = c(1, 3, 5, 6, 7, 8, 8, 9, 3, 4, 1, 3, 2)
+    # st = c(1, 1, 0, 1, 1, 0, 0, 1, 0, 0, 1, 1, 0)
+    # wt = c(1, 2, 3, 2, 3, 1, 2, 1, 1, 2, 2, 3, 1)
+    # library(survival)  # 3.5.8
+    # sf = survfit(Surv(tm, st) ~ 1, weights=wt, robust=FALSE)
+    # summary(sf)$std.err  # the same with the rows repeated by wt
+
+    tm = np.r_[1, 3, 5, 6, 7, 8, 8, 9, 3, 4, 1, 3, 2]
+    st = np.r_[1, 1, 0, 1, 1, 0, 0, 1, 0, 0, 1, 1, 0]
+    wt = np.r_[1, 2, 3, 2, 3, 1, 2, 1, 1, 2, 2, 3, 1]
+
+    sf = SurvfuncRight(tm, st, freq_weights=wt)
+    assert_allclose(sf.surv_times, np.r_[1, 3, 6, 7, 9])
+    assert_allclose(sf.surv_prob, np.r_[0.875, 0.65625, 0.51041667, 0.29166667, 0.0])
+    assert_allclose(
+        sf.surv_prob_se,
+        np.r_[0.0675077156, 0.0986975731, 0.1190103850, 0.1172151459, np.nan],
+        rtol=1e-8,
+    )
+
+
+def test_weights2():
+    # tm = c(1, 3, 5, 6, 7, 2, 4, 6, 8, 10)
+    # st = c(1, 1, 0, 1, 1, 1, 1, 0, 1, 1)
+    # wt = c(1, 1, 1, 1, 1, 2, 2, 2, 2, 2)
+    # library(survival)  # 3.5.8
+    # sf = survfit(Surv(tm, st) ~ 1, weights=wt, robust=FALSE)
+    # summary(sf)$std.err
+
+    tm = np.r_[1, 3, 5, 6, 7, 2, 4, 6, 8, 10]
+    st = np.r_[1, 1, 0, 1, 1, 1, 1, 0, 1, 1]
+    wt = np.r_[1, 1, 1, 1, 1, 2, 2, 2, 2, 2]
+    tm0 = np.r_[1, 3, 5, 6, 7, 2, 4, 6, 8, 10, 2, 4, 6, 8, 10]
+    st0 = np.r_[1, 1, 0, 1, 1, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1]
+
+    sf0 = SurvfuncRight(tm, st, freq_weights=wt)
+    sf1 = SurvfuncRight(tm0, st0)
+
+    assert_allclose(sf0.surv_times, sf1.surv_times)
+    assert_allclose(sf0.surv_prob, sf1.surv_prob)
+
+    assert_allclose(
+        sf0.surv_prob_se,
+        np.r_[
+            0.0644061189,
+            0.1032795559,
+            0.1141798451,
+            0.1264911064,
+            0.1310415011,
+            0.1407480018,
+            0.1264021361,
+            np.nan,
+        ],
+        rtol=1e-8,
+    )
+    assert_allclose(sf0.surv_prob_se, sf1.surv_prob_se, rtol=1e-12)
+
+
+# Frequency weights: R reference.  The weighted fit equals the fit of the data
+# with each row repeated by its weight, in R and here.
+#
+# library(survival)  # 3.5.8
+# time <- c(2, 3, 3, 5, 6, 6, 7, 8, 9, 10, 11, 12, 12, 14, 15, 17, 18, 20,
+#           22, 25)
+# status <- c(1, 1, 0, 1, 1, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1, 1, 0, 1, 0, 0)
+# w <- c(2, 1, 3, 1, 2, 1, 2, 3, 1, 2, 1, 2, 1, 3, 2, 1, 1, 2, 1, 1)
+# entry <- c(0, 0, 0.5, 0, 1.5, 0, 0.5, 3.5, 0, 2.5, 4.5, 0, 1.5, 5.5, 3.5,
+#            0, 7.5, 9.5, 0.5, 11.5)
+# i <- rep(seq_along(time), w)
+# f <- survfit(Surv(time[i], status[i]) ~ 1)
+# # or survfit(Surv(time, status) ~ 1, weights = w, robust = FALSE)
+# # with entry: Surv(entry[i], time[i], status[i])
+# s <- summary(f, censored = FALSE)
+# sprintf("%.10f", s$surv); sprintf("%.10f", s$std.err)
+# for (ct in c("log-log", "plain", "log", "logit", "arcsin")) {
+#   print(quantile(update(f, conf.type = ct), c(0.25, 0.5, 0.75)))
+# }
+wtime = np.r_[2, 3, 3, 5, 6, 6, 7, 8, 9, 10, 11, 12, 12, 14, 15, 17, 18, 20, 22, 25]
+wstatus = np.r_[1, 1, 0, 1, 1, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1, 1, 0, 1, 0, 0]
+wweights = np.r_[2, 1, 3, 1, 2, 1, 2, 3, 1, 2, 1, 2, 1, 3, 2, 1, 1, 2, 1, 1]
+wentry = np.r_[
+    0, 0, 0.5, 0, 1.5, 0, 0.5, 3.5, 0, 2.5, 4.5, 0, 1.5, 5.5, 3.5, 0, 7.5, 9.5, 0.5, 11.5
+]
+weighted_r = {
+    False: {
+        "surv_prob": [
+            0.9393939394, 0.9090909091, 0.8754208754, 0.7744107744, 0.6637806638,
+            0.6269039602, 0.5851103629, 0.4597295708, 0.3447971781, 0.2873309818,
+            0.1436654909,
+        ],
+        "surv_prob_se": [
+            0.0415360253, 0.0500438075, 0.0584293724, 0.0753670271, 0.0875788968,
+            0.0901434895, 0.0933208170, 0.0974349435, 0.1014577632, 0.0995005380,
+            0.0873786735,
+        ],
+        # (lower, upper) for p = 0.25, 0.5, 0.75; R gives NA for inf
+        "cloglog": [(3, 11), (8, 17), (15, np.inf)],
+        "linear": [(6, 12), (8, 17), (15, np.inf)],
+        "log": [(6, 12), (9, 20), (15, np.inf)],
+        "logit": [(5, 11), (8, 20), (15, np.inf)],
+        "asinsqrt": [(5, 12), (8, 17), (15, np.inf)],
+    },
+    True: {
+        "surv_prob": [
+            0.8888888889, 0.8395061728, 0.7975308642, 0.6887766554, 0.5739805462,
+            0.5357151765, 0.4974498067, 0.3908534196, 0.2931400647, 0.2442833872,
+            0.1221416936,
+        ],
+        "surv_prob_se": [
+            0.0740740741, 0.0848375643, 0.0903852578, 0.0974589292, 0.1012748651,
+            0.1014951199, 0.1012020671, 0.0964300195, 0.0938669725, 0.0900438876,
+            0.0758724176,
+        ],
+        "cloglog": [(2, 8), (6, 15), (12, np.inf)],
+        "linear": [(2, 9), (6, 15), (12, np.inf)],
+        "log": [(3, 11), (8, 20), (12, np.inf)],
+        "logit": [(2, 9), (6, 17), (12, np.inf)],
+        "asinsqrt": [(2, 9), (6, 15), (12, np.inf)],
+    },
+}
+
+
+METHODS = ("cloglog", "linear", "log", "logit", "asinsqrt")
+
+
+@pytest.mark.parametrize("use_entry", [False, True])
+@pytest.mark.parametrize("method", METHODS)
+def test_freq_weights_r(use_entry, method):
+    entry = wentry if use_entry else None
+    sf = SurvfuncRight(wtime, wstatus, entry=entry, freq_weights=wweights)
+    expected = weighted_r[use_entry]
+    assert_allclose(sf.surv_times, [2, 3, 5, 6, 8, 9, 11, 12, 15, 17, 20])
+    # R prints 10 digits and the smallest probability is 0.14
+    assert_allclose(sf.surv_prob, expected["surv_prob"], rtol=1e-9)
+    assert_allclose(sf.surv_prob_se, expected["surv_prob_se"], rtol=1e-8)
+    for p, ci in zip((0.25, 0.5, 0.75), expected[method], strict=True):
+        assert_allclose(sf.quantile_ci(p, method=method), ci)
+
+
+def _weighted_data(use_entry):
+    rng = np.random.default_rng(3271)
+    nobs = 50
+    time = rng.integers(1, 30, size=nobs).astype(np.float64)
+    status = rng.integers(0, 2, size=nobs)
+    status[:5] = 1
+    weights = rng.integers(1, 5, size=nobs)
+    entry = None
+    if use_entry:
+        entry = np.where(rng.uniform(size=nobs) < 0.5, 0, rng.uniform(0, time))
+    return time, status, weights, entry
+
+
+def _repeated_rows(time, status, weights, entry):
+    # np.repeat needs counts that cast safely to intp (int32 on Pyodide)
+    counts = weights.astype(np.intp)
+    entry = None if entry is None else np.repeat(entry, counts)
+    return np.repeat(time, counts), np.repeat(status, counts), entry
+
+
+@pytest.mark.parametrize("use_entry", [False, True])
+def test_freq_weights_equal_repeated_rows(use_entry):
+    time, status, weights, entry = _weighted_data(use_entry)
+    sf_w = SurvfuncRight(time, status, entry=entry, freq_weights=weights)
+    time_x, status_x, entry_x = _repeated_rows(time, status, weights, entry)
+    sf_x = SurvfuncRight(time_x, status_x, entry=entry_x)
+    assert_allclose(sf_w.surv_times, sf_x.surv_times)
+    assert_allclose(sf_w.surv_prob, sf_x.surv_prob, rtol=1e-12)
+    assert_allclose(sf_w.surv_prob_se, sf_x.surv_prob_se, rtol=1e-12)
+    assert_allclose(sf_w.summary().values, sf_x.summary().values, rtol=1e-12)
+
+
+@pytest.mark.parametrize("use_entry", [False, True])
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("p", [0.25, 0.5, 0.75])
+def test_freq_weights_quantile_ci_equal_repeated_rows(use_entry, method, p):
+    time, status, weights, entry = _weighted_data(use_entry)
+    sf_w = SurvfuncRight(time, status, entry=entry, freq_weights=weights)
+    time_x, status_x, entry_x = _repeated_rows(time, status, weights, entry)
+    sf_x = SurvfuncRight(time_x, status_x, entry=entry_x)
+    assert_allclose(
+        sf_w.quantile_ci(p, method=method), sf_x.quantile_ci(p, method=method)
+    )
+
+
+@pytest.mark.parametrize("use_entry", [False, True])
+def test_freq_weights_of_one_surv_prob_se(use_entry):
+    time, status, _, entry = _weighted_data(use_entry)
+    sf_1 = SurvfuncRight(time, status, entry=entry, freq_weights=np.ones(len(time)))
+    sf_0 = SurvfuncRight(time, status, entry=entry)
+    assert_allclose(sf_1.surv_prob_se, sf_0.surv_prob_se, rtol=1e-12)
+
+
+@pytest.mark.parametrize("use_entry", [False, True])
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("p", [0.25, 0.5, 0.75])
+def test_freq_weights_of_one_quantile_ci(use_entry, method, p):
+    time, status, _, entry = _weighted_data(use_entry)
+    sf_1 = SurvfuncRight(time, status, entry=entry, freq_weights=np.ones(len(time)))
+    sf_0 = SurvfuncRight(time, status, entry=entry)
+    assert_allclose(
+        sf_1.quantile_ci(p, method=method), sf_0.quantile_ci(p, method=method)
+    )
+
+
+def test_incidence():
+    # Check estimates in R:
+    # ftime = c(1, 1, 2, 4, 4, 4, 6, 6, 7, 8, 9, 9, 9, 1, 2, 2, 4, 4)
+    # fstat = c(1, 1, 1, 2, 2, 2, 3, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    # cuminc(ftime, fstat)
+    #
+    # The standard errors agree with Stata, not with R (cmprisk
+    # package), which uses a different SE formula from Aalen (1978)
+    #
+    # To check with Stata:
+    # stset ftime failure(fstat==1)
+    # stcompet ci=ci, compet1(2)
+
+    ftime = np.r_[1, 1, 2, 4, 4, 4, 6, 6, 7, 8, 9, 9, 9, 1, 2, 2, 4, 4]
+    fstat = np.r_[1, 1, 1, 2, 2, 2, 3, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+    ci = CumIncidenceRight(ftime, fstat)
+
+    cinc = [
+        np.array(
+            [
+                0.11111111,
+                0.17037037,
+                0.17037037,
+                0.17037037,
+                0.17037037,
+                0.17037037,
+                0.17037037,
+            ]
+        ),
+        np.array(
+            [0.0, 0.0, 0.20740741, 0.20740741, 0.20740741, 0.20740741, 0.20740741]
+        ),
+        np.array([0.0, 0.0, 0.0, 0.17777778, 0.26666667, 0.26666667, 0.26666667]),
+    ]
+    assert_allclose(cinc[0], ci.cinc[0])
+    assert_allclose(cinc[1], ci.cinc[1])
+    assert_allclose(cinc[2], ci.cinc[2])
+
+    cinc_se = [
+        np.array(
+            [
+                0.07407407,
+                0.08976251,
+                0.08976251,
+                0.08976251,
+                0.08976251,
+                0.08976251,
+                0.08976251,
+            ]
+        ),
+        np.array(
+            [0.0, 0.0, 0.10610391, 0.10610391, 0.10610391, 0.10610391, 0.10610391]
+        ),
+        np.array([0.0, 0.0, 0.0, 0.11196147, 0.12787781, 0.12787781, 0.12787781]),
+    ]
+    assert_allclose(cinc_se[0], ci.cinc_se[0])
+    assert_allclose(cinc_se[1], ci.cinc_se[1])
+    assert_allclose(cinc_se[2], ci.cinc_se[2])
+
+    # Simple check for frequency weights
+    weights = np.ones(len(ftime))
+    ciw = CumIncidenceRight(ftime, fstat, freq_weights=weights)
+    assert_allclose(ci.cinc[0], ciw.cinc[0])
+    assert_allclose(ci.cinc[1], ciw.cinc[1])
+    assert_allclose(ci.cinc[2], ciw.cinc[2])
+
+
+def test_survfunc_entry_1():
+    # times = c(1, 3, 3, 5, 5, 7, 7, 8, 8, 9, 10, 10)
+    # status = c(1, 1, 0, 1, 1, 1, 0, 0, 1, 1, 0, 1)
+    # entry = c(0, 1, 1, 2, 2, 2, 3, 4, 4, 4, 4, 0)
+    # sv = Surv(entry, times, event=status)
+    # sdf = survfit(coxph(sv ~ 1), type='kaplan-meier')
+
+    times = np.r_[1, 3, 3, 5, 5, 7, 7, 8, 8, 9, 10, 10]
+    status = np.r_[1, 1, 0, 1, 1, 1, 0, 0, 1, 1, 0, 1]
+    entry = np.r_[0, 1, 1, 2, 2, 2, 3, 4, 4, 4, 4, 0]
+
+    sf = SurvfuncRight(times, status, entry=entry)
+
+    assert_allclose(sf.n_risk, np.r_[2, 6, 9, 7, 5, 3, 2])
+    assert_allclose(sf.surv_times, np.r_[1, 3, 5, 7, 8, 9, 10])
+    assert_allclose(
+        sf.surv_prob,
+        np.r_[0.5000, 0.4167, 0.3241, 0.2778, 0.2222, 0.1481, 0.0741],
+        atol=1e-4,
+    )
+    assert_allclose(
+        sf.surv_prob_se,
+        np.r_[0.3536, 0.3043, 0.2436, 0.2132, 0.1776, 0.1330, 0.0846],
+        atol=1e-4,
+    )
+
+
+def test_survfunc_entry_2():
+    # entry = 0 is equivalent to no entry time
+
+    times = np.r_[1, 3, 3, 5, 5, 7, 7, 8, 8, 9, 10, 10]
+    status = np.r_[1, 1, 0, 1, 1, 1, 0, 0, 1, 1, 0, 1]
+    entry = np.r_[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+    sf = SurvfuncRight(times, status, entry=entry)
+    sf0 = SurvfuncRight(times, status)
+
+    assert_allclose(sf.n_risk, sf0.n_risk)
+    assert_allclose(sf.surv_times, sf0.surv_times)
+    assert_allclose(sf.surv_prob, sf0.surv_prob)
+    assert_allclose(sf.surv_prob_se, sf0.surv_prob_se)
+
+
+def test_survfunc_entry_3():
+    # times = c(1, 2, 5, 6, 6, 6, 6, 6, 9)
+    # status = c(0, 0, 1, 1, 1, 0, 1, 1, 0)
+    # entry = c(0, 1, 1, 2, 2, 2, 3, 4, 4)
+    # sv = Surv(entry, times, event=status)
+    # sdf = survfit(coxph(sv ~ 1), type='kaplan-meier')
+
+    times = np.r_[1, 2, 5, 6, 6, 6, 6, 6, 9]
+    status = np.r_[0, 0, 1, 1, 1, 0, 1, 1, 0]
+    entry = np.r_[0, 1, 1, 2, 2, 2, 3, 4, 4]
+
+    sf = SurvfuncRight(times, status, entry=entry)
+
+    assert_allclose(sf.n_risk, np.r_[7, 6])
+    assert_allclose(sf.surv_times, np.r_[5, 6])
+    assert_allclose(sf.surv_prob, np.r_[0.857143, 0.285714], atol=1e-5)
+    assert_allclose(sf.surv_prob_se, np.r_[0.13226, 0.170747], atol=1e-5)
+
+
+def test_freq_weights_entry_all_at_risk_fail():
+    # Everyone at risk fails at the last time. With fractional weights and
+    # entry times the size of the risk set is a difference of cumulative sums
+    # that is not exactly the number of deaths, which left a standard error of
+    # 0 there instead of NaN.
+    # R 4.6.2, survival 3.8-12:
+    # entry <- c(0, 0, 0.5, 1.0, 1.5, 0, 2.0, 2.5)
+    # time <- c(3, 4, 5, 6, 7, 8, 9, 10)
+    # w <- c(1.3, 0.7, 2.2, 1.1, 0.6, 1.9, 0.8, 1.4)
+    # f <- survfit(Surv(entry, time, rep(1, 8)) ~ 1, weights = w, robust = FALSE)
+    # s <- summary(f, censored = FALSE)
+    # sprintf("%.12f", s$surv); sprintf("%.12f", s$std.err)
+    entry = np.r_[0, 0, 0.5, 1.0, 1.5, 0, 2.0, 2.5]
+    time = np.r_[3, 4, 5, 6, 7, 8, 9, 10.0]
+    weights = np.r_[1.3, 0.7, 2.2, 1.1, 0.6, 1.9, 0.8, 1.4]
+    surv_prob = [0.87, 0.80, 0.58, 0.47, 0.41, 0.22, 0.14]
+    surv_prob_se = [
+        0.106348483769, 0.126491106407, 0.156076904121, 0.157829021412,
+        0.155531347323, 0.130996183151, 0.109726933795,
+    ]
+
+    sf = SurvfuncRight(time, np.ones(8), entry=entry, freq_weights=weights)
+    assert_allclose(sf.surv_times, time)
+    assert_allclose(sf.surv_prob[:-1], surv_prob, rtol=1e-12)
+    assert_allclose(sf.surv_prob_se[:-1], surv_prob_se, rtol=1e-9)
+    # The probability is set to 0, and the standard error to NaN as R does,
+    # whenever everyone at risk fails
+    assert sf.surv_prob[-1] == 0
+    assert np.isnan(sf.surv_prob_se[-1])
+
+
+@pytest.mark.parametrize("scale", [1e-6, 1.0, 1e9])
+def test_freq_weights_entry_all_at_risk_fail_scale(scale):
+    # The rounding error of the risk set is relative to the size of the
+    # weights, so the same must hold for weights of any size. Every data
+    # set has events only and fractional weights.
+    for seed in range(20):
+        rng = np.random.default_rng(seed)
+        nobs = 12
+        entry = rng.uniform(0, 1, nobs)
+        time = entry + rng.uniform(0.1, 2, nobs)
+        weights = scale * rng.uniform(0.5, 3, nobs)
+        sf = SurvfuncRight(time, np.ones(nobs), entry=entry, freq_weights=weights)
+        assert sf.surv_prob[-1] == 0
+        assert np.isnan(sf.surv_prob_se[-1])
+        assert np.all(sf.surv_prob[:-1] > 0)
+        assert np.all(np.isfinite(sf.surv_prob_se[:-1]))
+
+
+def test_freq_weights_almost_all_at_risk_fail():
+    # One subject of weight 1 stays at risk after a group of weight 1e6 fails,
+    # so the survival probability is small but not zero and has a standard
+    # error. rtol: 1 - d / n loses about six digits of the probability.
+    sf = SurvfuncRight([1.0, 2.0], [1, 1], freq_weights=[1e6, 1])
+    surv = 1 / (1e6 + 1)
+    se = surv * np.sqrt(1e6 / ((1e6 + 1) * 1))
+    assert_allclose(sf.surv_prob, [surv, 0], rtol=1e-8)
+    assert_allclose(sf.surv_prob_se[0], se, rtol=1e-8)
+    assert np.isnan(sf.surv_prob_se[1])
+
+
+def test_survdiff_entry_1():
+    # entry times = 0 is equivalent to no entry times
+    ti = np.r_[1, 3, 4, 2, 5, 4, 6, 7, 5, 9]
+    st = np.r_[1, 1, 0, 1, 1, 0, 1, 1, 0, 0]
+    gr = np.r_[0, 0, 0, 0, 0, 1, 1, 1, 1, 1]
+    entry = np.r_[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    z1, p1 = survdiff(ti, st, gr, entry=entry)
+    z2, p2 = survdiff(ti, st, gr)
+    assert_allclose(z1, z2)
+    assert_allclose(p1, p2)
+
+
+def test_survdiff_entry_2():
+    # Tests against Stata:
+    #
+    # stset time, failure(status) entry(entry)
+    # sts test group, logrank
+
+    ti = np.r_[5, 3, 4, 2, 5, 4, 6, 7, 5, 9]
+    st = np.r_[1, 1, 0, 1, 1, 0, 1, 1, 0, 0]
+    gr = np.r_[0, 0, 0, 0, 0, 1, 1, 1, 1, 1]
+    entry = np.r_[1, 2, 2, 1, 3, 3, 5, 4, 2, 5]
+
+    # Check with no entry times
+    z, p = survdiff(ti, st, gr)
+    assert_allclose(z, 6.694424)
+    assert_allclose(p, 0.00967149)
+
+    # Check with entry times
+    z, p = survdiff(ti, st, gr, entry=entry)
+    assert_allclose(z, 3.0)
+    assert_allclose(p, 0.083264516)
+
+
+def test_survdiff_entry_3():
+    # Tests against Stata:
+    #
+    # stset time, failure(status) entry(entry)
+    # sts test group, logrank
+
+    ti = np.r_[2, 1, 5, 8, 7, 8, 8, 9, 4, 9]
+    st = np.r_[1, 1, 1, 1, 1, 0, 1, 0, 0, 0]
+    gr = np.r_[0, 0, 0, 0, 0, 1, 1, 1, 1, 1]
+    entry = np.r_[1, 1, 2, 2, 3, 3, 2, 1, 2, 0]
+
+    # Check with no entry times
+    z, p = survdiff(ti, st, gr)
+    assert_allclose(z, 6.9543024)
+    assert_allclose(p, 0.008361789)
+
+    # Check with entry times
+    z, p = survdiff(ti, st, gr, entry=entry)
+    assert_allclose(z, 6.75082959)
+    assert_allclose(p, 0.00937041)
+
+
+def test_incidence2():
+    # Check that the cumulative incidence functions for all competing
+    # risks sum to the complementary survival function.
+
+    rs = np.random.RandomState(2423)
+    n = 200
+    time = -np.log(rs.uniform(size=n))
+    status = rs.randint(0, 3, size=n)
+    ii = np.argsort(time)
+    time = time[ii]
+    status = status[ii]
+    ci = CumIncidenceRight(time, status)
+    statusa = 1 * (status >= 1)
+    sf = SurvfuncRight(time, statusa)
+    x = 1 - sf.surv_prob
+    y = (ci.cinc[0] + ci.cinc[1])[np.flatnonzero(statusa)]
+    assert_allclose(x, y)
+
+
+def test_kernel_survfunc1():
+    # Regression test
+    n = 100
+    rs = np.random.RandomState(3434)
+    x = rs.normal(size=(n, 3))
+    time = rs.uniform(size=n)
+    status = rs.randint(0, 2, size=n)
+
+    result = SurvfuncRight(time, status, exog=x)
+
+    timex = np.r_[0.30721103, 0.0515439, 0.69246897, 0.16446079, 0.31308528]
+    sprob = np.r_[0.98948277, 0.98162275, 0.97129237, 0.96044668, 0.95030368]
+
+    assert_allclose(result.time[0:5], timex)
+    assert_allclose(result.surv_prob[0:5], sprob)
+
+
+def test_kernel_survfunc2():
+    # Check that when bandwidth is very large, the kernel procedure
+    # agrees with standard KM. (Note: the results do not agree
+    # perfectly when there are tied times).
+
+    n = 100
+    rs = np.random.RandomState(3434)
+    x = rs.normal(size=(n, 3))
+    time = rs.uniform(0, 10, size=n)
+    status = rs.randint(0, 2, size=n)
+
+    resultkm = SurvfuncRight(time, status)
+    result = SurvfuncRight(time, status, exog=x, bw_factor=10000)
+
+    assert_allclose(resultkm.surv_times, result.surv_times)
+    assert_allclose(resultkm.surv_prob, result.surv_prob, rtol=1e-6, atol=1e-6)
+
+
+@pytest.mark.smoke
+def test_kernel_survfunc3():
+    # cases with tied times
+
+    n = 100
+    rs = np.random.RandomState(3434)
+    x = rs.normal(size=(n, 3))
+    time = rs.randint(0, 10, size=n)
+    status = rs.randint(0, 2, size=n)
+    sf = SurvfuncRight(time, status, exog=x, bw_factor=10000)
+    # the standard errors and the risk set are not available, and not an integer
+    for attr in ("surv_prob_se", "n_risk", "n_events"):
+        assert np.isnan(getattr(sf, attr)).all()
+    SurvfuncRight(time, status, exog=x, bw_factor=np.r_[10000, 10000])
+
+
+def test_kernel_cumincidence1():
+    # Check that when the bandwidth is very large, the kernel
+    # procedure agrees with standard cumulative incidence
+    # calculations. (Note: the results do not agree perfectly when
+    # there are tied times).
+
+    n = 100
+    rs = np.random.RandomState(3434)
+    x = rs.normal(size=(n, 3))
+    time = rs.uniform(0, 10, size=n)
+    status = rs.randint(0, 3, size=n)
+
+    result1 = CumIncidenceRight(time, status)
+
+    for dimred in False, True:
+        result2 = CumIncidenceRight(
+            time, status, exog=x, bw_factor=10000, dimred=dimred
+        )
+
+        assert_allclose(result1.times, result2.times)
+        for k in 0, 1:
+            assert_allclose(result1.cinc[k], result2.cinc[k], rtol=1e-5)
+
+
+@pytest.mark.smoke
+def test_kernel_cumincidence2():
+    # cases with tied times
+
+    n = 100
+    rs = np.random.RandomState(3434)
+    x = rs.normal(size=(n, 3))
+    time = rs.randint(0, 10, size=n)
+    status = rs.randint(0, 3, size=n)
+    CumIncidenceRight(time, status, exog=x, bw_factor=10000)

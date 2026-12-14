@@ -1,0 +1,4 @@
+- ``GEE`` accepts a ``time`` with several columns, as documented, which raised
+  a ``ValueError``, and uses an ``offset`` or ``exposure`` with one column,
+  such as ``df[["off"]]``, as a 1-d array instead of failing in ``fit`` with a
+  broadcast error. :pr:`11800`

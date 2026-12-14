@@ -1,0 +1,9 @@
+- State space models: the complex-step derivatives ``score``,
+  ``score_obs``, ``observed_information_matrix``,
+  ``opg_information_matrix`` and ``hessian``, and the covariance
+  matrices computed from them, were wrong for parameters far below 0.1
+  in absolute value, such as the variances of data in small units,
+  because their steps were those of a parameter of 0.1. For an AR(1)
+  model of data scaled by 0.001, the ``"approx"`` covariance matrix was
+  off by more than 100%. The steps are now relative to such parameters.
+  :pr:`11403`

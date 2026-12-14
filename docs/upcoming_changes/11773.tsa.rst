@@ -1,0 +1,12 @@
+- State space models: the univariate Kalman filter
+  (``filter_univariate=True``, the exact diffuse periods, and the
+  fallback of the conventional filter when the Cholesky
+  factorization of the forecast error covariance matrix fails)
+  left out an observation whose forecast error variance is NaN,
+  as one with a zero variance, so that NaN parameters gave a
+  finite loglikelihood instead of NaN: exactly 0.0 for
+  :class:`~statsmodels.tsa.statespace.structural.UnobservedComponents`
+  and :class:`~statsmodels.tsa.statespace.sarimax.SARIMAX` with
+  ``filter_univariate=True``. LAPACK libraries that reject a NaN
+  pivot, as on macOS, make the conventional filter take that
+  fallback for any NaN. The loglikelihood is now NaN. :pr:`11773`

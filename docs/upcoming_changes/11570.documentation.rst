@@ -1,0 +1,11 @@
+- Correct docstrings in ``statsmodels.robust.scale``,
+  :class:`~statsmodels.robust.robust_linear_model.RLM` and
+  :class:`~statsmodels.robust.resistant_linear_model.RLMDetS`: the
+  constant ``h`` and the iteration formula of
+  :class:`~statsmodels.robust.scale.HuberScale`, ``start_scale`` of
+  ``MScale.fit``, the range of ``alpha`` in ``scale_trimmed``, that
+  ``scale_est`` of ``RLM.fit`` takes a ``HuberScale`` instance and not the
+  string ``"HuberScale"``, the keys of ``fit_history``, that ``RLMDetS``
+  and ``RLMDetSMM`` need a norm with ``get_tuning`` and accept only the
+  tabulated breakdown points and efficiencies, and the meaning of
+  ``scale_binding`` in ``RLMDetSMM.fit``, which was reversed. :pr:`11570`

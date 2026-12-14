@@ -1,0 +1,5 @@
+- Unknown keyword arguments of ``fit`` of OLS, WLS, GLS and GLSAR warn with
+  a ``FutureWarning`` and will raise ``TypeError`` in statsmodels 0.17.0.
+  :issue:`8758`, :pr:`11577`
+- ``endog`` with more than one column in OLS, WLS, GLS and GLSAR is
+  deprecated and will raise in statsmodels 0.17.0. :pr:`11577`

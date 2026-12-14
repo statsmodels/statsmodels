@@ -1,0 +1,3 @@
+- Standard errors computed with ``use_weights=True`` of
+  ``GMMResults.calc_cov_params`` change; they were 17 to 203 times too large
+  in an example. The default covariance does not change. :pr:`11906`

@@ -1,0 +1,7 @@
+- For DataFrame data, ``eigenvecs`` of
+  :class:`~statsmodels.multivariate.pca.PCA` and
+  :func:`~statsmodels.multivariate.pca.pca` is labeled like ``loadings``,
+  with the columns of the data as its index and the columns ``comp_0``,
+  ``comp_1``, ... It had a ``RangeIndex`` and the columns ``eigenvec_0``,
+  ``eigenvec_1``, ..., so code that selects its columns by name has to use
+  the new names. The values do not change. :pr:`11651`

@@ -1,0 +1,6 @@
+- Reading, or appending to, a file whose name ends in ``.gz`` but
+  that is not gzip compressed (as statsmodels wrote such files
+  before) is deprecated. The file is used as an uncompressed file
+  and gives a ``FutureWarning``, and will raise an error after
+  statsmodels 0.18 is released. Remove the ``.gz`` extension to read
+  such a file without the warning. :pr:`11429`

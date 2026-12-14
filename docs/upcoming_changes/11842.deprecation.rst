@@ -1,0 +1,4 @@
+- A bool ``frac``, ``it`` or ``delta`` of
+  :func:`~statsmodels.nonparametric.smoothers_lowess.lowess` is deprecated. It
+  is used as 0 or 1 as before with a ``FutureWarning``, and will raise a
+  ``TypeError`` after statsmodels 0.18 is released. :pr:`11842`

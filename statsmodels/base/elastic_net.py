@@ -1,0 +1,617 @@
+import numpy as np
+
+from statsmodels.base.l1_slsqp import fit_l1_slsqp
+from statsmodels.base.model import Results
+import statsmodels.base.wrapper as wrap
+from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools.validation import array_like, string_like
+
+"""
+Elastic net regularization.
+
+Routines for fitting regression models using elastic net
+regularization.  The elastic net minimizes the objective function
+
+-llf / nobs + alpha((1 - L1_wt) * sum(params**2) / 2 +
+    L1_wt * sum(abs(params)))
+
+where nobs is the number of observations, or the sum of the frequency
+weights if the model has a ``wnobs`` attribute (GLM).
+
+The algorithm implemented here closely follows the coordinate descent
+algorithm of
+
+Friedman, J., Hastie, T. and Tibshirani, R. (2010). Regularization paths
+for generalized linear models via coordinate descent. Journal of
+Statistical Software, 33(1), 1-22.
+
+http://www.jstatsoft.org/v33/i01/paper
+
+This routine should work for any regression model that implements
+loglike, score, and hess.
+"""
+
+
+def _nobs(model):
+    """
+    Return the number of observations used to scale the log-likelihood.
+
+    Models with frequency weights (GLM) count each row as many times
+    as its weight, so the penalized objective matches a fit on the
+    expanded data.
+    """
+    return getattr(model, "wnobs", model.nobs)
+
+
+def _gen_npfuncs(k, L1_wt, alpha, loglike_kwds, score_kwds, hess_kwds):
+    """
+    Negative penalized log-likelihood functions.
+
+    Returns the negative penalized log-likelihood, its derivative, and
+    its Hessian.  The penalty only includes the smooth (L2) term.
+
+    All three functions have argument signature (x, model), where
+    ``x`` is a point in the parameter space and ``model`` is an
+    arbitrary statsmodels regression model.
+
+    Parameters
+    ----------
+    k : int
+        Index of the coefficient being optimized in the current
+        coordinate descent step.
+    L1_wt : scalar
+        The fraction of the penalty given to the L1 penalty term.
+    alpha : array_like
+        The penalty weight for each coefficient.
+    loglike_kwds : dict
+        Keyword arguments for the log-likelihood function.
+    score_kwds : dict
+        Keyword arguments for the score function.
+    hess_kwds : dict
+        Keyword arguments for the Hessian function.
+
+    Returns
+    -------
+    nploglike : callable
+        The negative penalized log-likelihood function.
+    npscore : callable
+        The derivative of `nploglike`.
+    nphess : callable
+        The Hessian of `nploglike`.
+    """
+
+    def nploglike(params, model):
+        nobs = _nobs(model)
+        pen_llf = alpha[k] * (1 - L1_wt) * np.sum(params**2) / 2
+        llf = model.loglike(np.r_[params], **loglike_kwds)
+        return - llf / nobs + pen_llf
+
+    def npscore(params, model):
+        nobs = _nobs(model)
+        pen_grad = alpha[k] * (1 - L1_wt) * params
+        gr = -model.score(np.r_[params], **score_kwds)[0] / nobs
+        return gr + pen_grad
+
+    def nphess(params, model):
+        nobs = _nobs(model)
+        pen_hess = alpha[k] * (1 - L1_wt)
+        h = -model.hessian(np.r_[params], **hess_kwds)[0, 0] / nobs + pen_hess
+        return h
+
+    return nploglike, npscore, nphess
+
+
+def _coord_descent(model, alpha, L1_wt, start_params, maxiter, cnvrg_tol,
+                   zero_tol, check_step, loglike_kwds, score_kwds,
+                   hess_kwds):
+    """
+    Minimize the penalized negative log-likelihood using coordinate
+    descent.
+
+    Helper for `fit_elasticnet`; ``alpha`` must be a vector with one
+    penalty weight per coefficient.  Returns the estimated parameters,
+    the number of sweeps through the coordinates that were completed,
+    and the convergence status.
+    """
+    k_exog = model.exog.shape[1]
+
+    # Define starting params
+    if start_params is None:
+        params = np.zeros(k_exog)
+    else:
+        params = start_params.copy()
+
+    btol = 1e-4
+    params_zero = np.zeros(len(params), dtype=bool)
+
+    init_args = model._get_init_kwds()
+    # we do not need a copy of init_args b/c get_init_kwds provides new dict
+    init_args["hasconst"] = False
+    model_offset = init_args.pop("offset", None)
+    if "exposure" in init_args and init_args["exposure"] is not None:
+        if model_offset is None:
+            model_offset = np.log(init_args.pop("exposure"))
+        else:
+            model_offset += np.log(init_args.pop("exposure"))
+
+    fgh_list = [
+        _gen_npfuncs(k, L1_wt, alpha, loglike_kwds, score_kwds, hess_kwds)
+        for k in range(k_exog)]
+
+    converged = False
+
+    for itr in range(maxiter):
+
+        # Sweep through the parameters
+        params_save = params.copy()
+        full_sweep = not params_zero.any()
+        for k in range(k_exog):
+
+            # Under the active set method, a parameter that becomes zero
+            # is skipped until the other parameters converge.
+            if params_zero[k]:
+                continue
+
+            # Set the offset to account for the variables that are
+            # being held fixed in the current coordinate
+            # optimization.
+            params0 = params.copy()
+            params0[k] = 0
+            offset = np.dot(model.exog, params0)
+            if model_offset is not None:
+                offset += model_offset
+
+            # Create a one-variable model for optimization.
+            model_1var = model.__class__(
+                model.endog, model.exog[:, k], offset=offset, **init_args)
+
+            # Do the one-dimensional optimization.
+            func, grad, hess = fgh_list[k]
+            params[k] = _opt_1d(
+                func, grad, hess, model_1var, params[k], alpha[k]*L1_wt,
+                tol=btol, check_step=check_step)
+
+            # Update the active set
+            if itr > 0 and np.abs(params[k]) < zero_tol:
+                params_zero[k] = True
+                params[k] = 0.
+
+        # Check for convergence
+        pchange = np.max(np.abs(params - params_save))
+        if pchange < cnvrg_tol:
+            if full_sweep:
+                converged = True
+                break
+            # The parameters that are zero were skipped, so the next sweep
+            # goes through all parameters, and a parameter that does not
+            # stay zero is in the active set again.
+            params_zero[:] = False
+
+    # Set approximate zero coefficients to be exactly zero
+    params[np.abs(params) < zero_tol] = 0
+
+    # itr is the zero-based index of the last sweep that was run;
+    # itr + 1 is the number of sweeps completed.
+    return params, itr + 1, converged
+
+
+def _l1_slsqp(model, alpha, start_params, maxiter, loglike_kwds, score_kwds,
+              trim_mode="auto", auto_trim_tol=0.01, size_trim_tol=1e-4,
+              qc_tol=0.03, qc_verbose=False, acc=1e-10):
+    """
+    Minimize the L1 penalized negative log-likelihood using slsqp.
+
+    Helper for `fit_elasticnet`; ``alpha`` must be a vector with one
+    penalty weight per coefficient.  The non-smooth L1 problem is
+    reformulated as a smooth constrained problem that is solved with
+    slsqp (an interior point style method), in contrast to the
+    coordinate descent algorithm of `_coord_descent`.  Returns the
+    estimated parameters, the number of iterations, and the
+    convergence status.
+    """
+    if np.min(alpha) < 0:
+        raise ValueError("alpha must be non-negative")
+
+    if start_params is None:
+        start_params = np.zeros(model.exog.shape[1])
+
+    nobs = _nobs(model)
+
+    def f(params, *args):
+        return -model.loglike(params, **loglike_kwds) / nobs
+
+    def score(params, *args):
+        return -model.score(params, **score_kwds) / nobs
+
+    # The objective function is the average (per observation) penalized
+    # negative log-likelihood, so alpha does not need to be rescaled.
+    kwargs = {
+        "alpha": alpha,
+        "alpha_rescaled": alpha,
+        "trim_mode": trim_mode,
+        "size_trim_tol": size_trim_tol,
+        "auto_trim_tol": auto_trim_tol,
+        "qc_tol": qc_tol,
+        "qc_verbose": qc_verbose,
+        "acc": acc,
+    }
+
+    params, retvals = fit_l1_slsqp(
+        f, score, start_params, args=(), kwargs=kwargs, maxiter=maxiter,
+        full_output=1)
+
+    return params, retvals["iterations"], retvals["converged"]
+
+
+def fit_elasticnet(model, method="coord_descent", maxiter=100,
+                   alpha=0., L1_wt=1., start_params=None, cnvrg_tol=1e-7,
+                   zero_tol=1e-8, refit=False, check_step=True,
+                   loglike_kwds=None, score_kwds=None, hess_kwds=None,
+                   trim_mode="auto", auto_trim_tol=0.01, size_trim_tol=1e-4,
+                   qc_tol=0.03, qc_verbose=False, acc=1e-10):
+    """
+    Return an elastic net regularized fit to a regression model.
+
+    Parameters
+    ----------
+    model : model object
+        A statsmodels object implementing ``loglike``, ``score``, and
+        ``hessian``.
+    method : {'coord_descent', 'elastic_net', 'l1_slsqp'}, optional
+        The algorithm used to fit the model.  'coord_descent' and
+        'elastic_net' are synonyms and use coordinate descent, which
+        supports the full elastic net penalty.  'l1_slsqp' solves a
+        smooth constrained reformulation of the L1 problem with slsqp,
+        an interior point style method, and only supports the lasso
+        penalty (``L1_wt`` must be 1).
+    maxiter : int, optional
+        The maximum number of iteration cycles (an iteration cycle
+        involves running coordinate descent on all variables).
+    alpha : scalar or array_like, optional
+        The penalty weight.  If a scalar, the same penalty weight
+        applies to all variables in the model.  If a vector, it
+        must have the same length as `params`, and contains a
+        penalty weight for each coefficient.
+    L1_wt : scalar, optional
+        The fraction of the penalty given to the L1 penalty term.
+        Must be between 0 and 1 (inclusive).  If 0, the fit is
+        a ridge fit, if 1 it is a lasso fit.
+    start_params : array_like, optional
+        Starting values for `params`, one for each column of ``exog``.
+
+        .. versionchanged:: 0.16.0
+
+           A list or tuple is accepted, and integer values are converted to
+           float. Before, a list or tuple raised, and integer starting values
+           truncated the estimates of the coordinate descent to integers.
+    cnvrg_tol : scalar, optional
+        If `params` changes by less than this amount (in sup-norm)
+        in one iteration cycle, the algorithm terminates with
+        convergence.
+    zero_tol : scalar, optional
+        Any estimated coefficient smaller than this value is
+        replaced with zero.
+    refit : bool, optional
+        If True, the model is refit using only the variables that have
+        non-zero coefficients in the regularized fit.  The refitted
+        model is not regularized.
+
+        .. versionchanged:: 0.16.0
+
+           If the model's ``fit`` returns a results wrapper, the refit
+           results are wrapped in the same class, so that they use the
+           names of pandas data. Before, they were not wrapped.
+    check_step : bool, optional
+        If True, confirm that the first step is an improvement and search
+        further if it is not.
+    loglike_kwds : dict, optional
+        Keyword arguments for the log-likelihood function.
+    score_kwds : dict, optional
+        Keyword arguments for the score function.
+    hess_kwds : dict, optional
+        Keyword arguments for the Hessian function.
+    trim_mode : {'auto', 'size', 'off'}, optional
+        (for method='l1_slsqp')
+        If not 'off', trim (set to zero) parameters that would have
+        been zero if the solver reached the theoretical minimum.  If
+        'auto', trim params using the theoretical optimality
+        conditions.  If 'size', trim params if they have very small
+        absolute value.
+    auto_trim_tol : float, optional
+        (for method='l1_slsqp')
+        Tolerance used when trim_mode is 'auto'.
+    size_trim_tol : float, optional
+        (for method='l1_slsqp')
+        Tolerance used when trim_mode is 'size'.
+    qc_tol : float, optional
+        (for method='l1_slsqp')
+        Print warning and do not allow auto trim when the optimality
+        conditions are violated by this much.
+    qc_verbose : bool, optional
+        (for method='l1_slsqp')
+        If True, print out a full QC report upon failure.
+    acc : float, optional
+        (for method='l1_slsqp')
+        Requested accuracy for slsqp.
+
+    Returns
+    -------
+    Results
+        A results object.
+
+    Notes
+    -----
+    The ``elastic net`` penalty is a combination of L1 and L2
+    penalties.
+
+    The function that is minimized is:
+
+    -loglike/n + alpha*((1-L1_wt)*|params|_2^2/2 + L1_wt*|params|_1)
+
+    where |*|_1 and |*|_2 are the L1 and L2 norms, and ``n`` is the number of
+    observations, ``model.nobs``. If the model has a ``wnobs`` attribute,
+    which is the sum of the ``freq_weights`` for GLM, ``n`` is ``model.wnobs``.
+    The ``var_weights`` of GLM are not part of ``n``.
+
+    Every element of ``params`` is penalized, including the coefficient of
+    the constant, and the columns of ``exog`` are used as they are. Elastic
+    net fits often leave the intercept unpenalized and standardize the
+    columns. A vector ``alpha`` gives the estimates of such a fit, with the
+    same penalty weight ``alpha`` and share ``L1_wt`` of the L1 penalty:
+
+    * To leave the constant unpenalized, give it the penalty weight 0. If the
+      constant is the first of the ``k`` columns of ``exog``, use
+      ``alpha * np.r_[0.0, np.ones(k - 1)]``.
+    * To standardize the columns, let ``sd`` be the standard deviations of
+      the columns other than the constant, with the divisor ``n`` (and the
+      ``freq_weights`` as weights, if the model has them). Use the weights
+      ``alpha * np.r_[0.0, sd]`` for the lasso (``L1_wt=1``). For other
+      values of ``L1_wt``, divide the columns of
+      ``exog`` by ``sd``, fit with the weights
+      ``alpha * np.r_[0.0, np.ones(k - 1)]`` and divide the estimated
+      coefficients other than the constant by ``sd``. For the ridge penalty
+      (``L1_wt=0``) the weights ``alpha * np.r_[0.0, sd**2]`` are the same fit
+      as the standardized columns.
+
+    The estimates agree with those of such a fit up to the convergence
+    tolerances of the two algorithms. Fits of the Gaussian family that also
+    standardize the response, fitting ``endog / sd_y`` with the penalty
+    weight ``alpha / sd_y`` and multiplying the coefficients by ``sd_y``,
+    where ``sd_y`` is the standard deviation of ``endog`` computed as ``sd``
+    above, divide the weight of the L2 penalty, ``(1 - L1_wt) * alpha``, by
+    ``sd_y`` and leave that of the L1 penalty unchanged.
+
+    When ``method`` is 'coord_descent', the computational approach
+    used is to obtain a quadratic approximation to the smooth part of
+    the target function:
+
+    -loglike/n + alpha*(1-L1_wt)*|params|_2^2/2
+
+    then repeatedly optimize the L1 penalized version of this function
+    along coordinate axes. A coefficient that becomes zero is skipped until
+    the other coefficients converge, and the fit converges only in a sweep
+    through all coefficients.
+
+    .. versionchanged:: 0.16.0
+
+       A coefficient that became zero is updated again once the other
+       coefficients converge. Before, it stayed zero, and the fit could
+       stop, with ``converged`` true and no warning, at estimates that do
+       not minimize the objective function, for example with an unpenalized
+       constant and regressors whose mean is not zero.
+
+    When ``method`` is 'l1_slsqp', the L1 penalized problem (L1_wt
+    must be 1) is reformulated as a smooth constrained problem in
+    twice as many variables that is solved with slsqp.
+    """
+
+    k_exog = model.exog.shape[1]
+    start_params = array_like(
+        start_params, "start_params", optional=True, ndim=1, shape=(k_exog,)
+    )
+
+    loglike_kwds = {} if loglike_kwds is None else loglike_kwds
+    score_kwds = {} if score_kwds is None else score_kwds
+    hess_kwds = {} if hess_kwds is None else hess_kwds
+
+    if np.isscalar(alpha):
+        alpha = alpha * np.ones(k_exog)
+
+    method = string_like(
+        method,
+        "method",
+        options=("coord_descent", "elastic_net", "l1_slsqp"),
+        lower=False,
+    )
+    if method in ("coord_descent", "elastic_net"):
+        params, itr, converged = _coord_descent(
+            model, alpha, L1_wt, start_params, maxiter, cnvrg_tol,
+            zero_tol, check_step, loglike_kwds, score_kwds, hess_kwds)
+    else:  # method == "l1_slsqp"
+        if L1_wt != 1.:
+            raise ValueError("L1_wt must be 1 when method is 'l1_slsqp'")
+        params, itr, converged = _l1_slsqp(
+            model, alpha, start_params, maxiter, loglike_kwds, score_kwds,
+            trim_mode=trim_mode, auto_trim_tol=auto_trim_tol,
+            size_trim_tol=size_trim_tol, qc_tol=qc_tol,
+            qc_verbose=qc_verbose, acc=acc)
+
+    if not refit:
+        results = RegularizedResults(model, params)
+        results.converged = converged
+        return RegularizedResultsWrapper(results)
+
+    # Fit the reduced model to get standard errors and other
+    # post-estimation results.
+    ii = np.flatnonzero(params)
+    cov = np.zeros((k_exog, k_exog))
+    init_args = {k: getattr(model, k, None) for k in model._init_keys}
+    if len(ii) > 0:
+        model1 = model.__class__(
+            model.endog, model.exog[:, ii], **init_args)
+        rslt = model1.fit()
+        params[ii] = rslt.params
+        cov[np.ix_(ii, ii)] = rslt.normalized_cov_params
+    else:
+        # Hack: no variables were selected but we need to run fit in
+        # order to get the correct results class.  So just fit a model
+        # with one variable.
+        model1 = model.__class__(model.endog, model.exog[:, 0], **init_args)
+        rslt = model1.fit(maxiter=0)
+
+    # fit may return a results or a results wrapper; the refit results
+    # get the same wrapper, which uses the names of the model's data
+    wrapper = None
+    if issubclass(rslt.__class__, wrap.ResultsWrapper):
+        wrapper = rslt.__class__
+        klass = rslt._results.__class__
+    else:
+        klass = rslt.__class__
+
+    # Not all models have a scale
+    if hasattr(rslt, "scale"):
+        scale = rslt.scale
+    else:
+        scale = 1.
+
+    # The degrees of freedom should reflect the number of parameters
+    # in the refit model, not including the zeros that are displayed
+    # to indicate which variables were dropped.  See issue #1723 for
+    # discussion about setting df parameters in model and results
+    # classes.
+    p, q = model.df_model, model.df_resid
+    model.df_model = len(ii)
+    model.df_resid = model.nobs - model.df_model
+
+    # Assuming a standard signature for creating results classes.
+    refit = klass(model, params, cov, scale=scale)
+    refit.regularized = True
+    refit.converged = converged
+    refit.method = method
+    refit.fit_history = {"iteration": itr}
+
+    # Restore df in model class, see issue #1723 for discussion.
+    model.df_model, model.df_resid = p, q
+
+    if wrapper is not None:
+        refit = wrapper(refit)
+    return refit
+
+
+def _opt_1d(func, grad, hess, model, start, L1_wt, tol,
+            check_step=True):
+    """
+    One-dimensional helper for elastic net.
+
+    Parameters
+    ----------
+    func : callable
+        A smooth function of a single variable to be optimized
+        with L1 penalty.
+    grad : callable
+        The gradient of `func`.
+    hess : callable
+        The Hessian of `func`.
+    model : statsmodels model
+        The model being fit.
+    start : float
+        A starting value for the function argument
+    L1_wt : float
+        The weight for the L1 penalty function.  Must be non-negative.
+    tol : float
+        A convergence threshold.  Must be non-negative.
+    check_step : bool, optional
+        If True, check that the first step is an improvement and
+        use bisection if it is not.  If False, return after the
+        first step regardless.
+
+    Notes
+    -----
+    ``func``, ``grad``, and ``hess`` have argument signature (x,
+    model), where ``x`` is a point in the parameter space and
+    ``model`` is the model being fit.
+
+    If the log-likelihood for the model is exactly quadratic, the
+    global minimum is returned in one step.  Otherwise numerical
+    bisection is used.
+
+    Returns
+    -------
+    float
+        The argmin of the objective function.
+    """
+
+    # Overview:
+    # We want to minimize L(x) + L1_wt*abs(x), where L() is a smooth
+    # loss function that includes the log-likelihood and L2 penalty.
+    # This is a 1-dimensional optimization.  If L(x) is exactly
+    # quadratic we can solve for the argmin exactly.  Otherwise we
+    # approximate L(x) with a quadratic function Q(x) and try to use
+    # the minimizer of Q(x) + L1_wt*abs(x).  But if this yields an
+    # uphill step for the actual target function L(x) + L1_wt*abs(x),
+    # then we fall back to a expensive line search.  The line search
+    # is never needed for OLS.
+
+    x = start
+    f = func(x, model)
+    b = grad(x, model)
+    c = hess(x, model)
+    d = b - c*x
+
+    # The optimum is achieved by hard thresholding to zero
+    if L1_wt > np.abs(d):
+        return 0.
+
+    # x + h is the minimizer of the Q(x) + L1_wt*abs(x)
+    if d >= 0:
+        h = (L1_wt - b) / c
+    elif d < 0:
+        h = -(L1_wt + b) / c
+    else:
+        return np.nan
+
+    # If the new point is not uphill for the target function, take it
+    # and return.  This check is a bit expensive and un-necessary for
+    # OLS
+    if not check_step:
+        return x + h
+    f1 = func(x + h, model) + L1_wt*np.abs(x + h)
+    if f1 <= f + L1_wt*np.abs(x) + 1e-10:
+        return x + h
+
+    # Fallback for models where the loss is not quadratic
+    from scipy.optimize import brent
+    x_opt = brent(func, args=(model,), brack=(x-1, x+1), tol=tol)
+    return x_opt
+
+
+class RegularizedResults(Results):
+    """
+    Results for models estimated using regularization
+
+    Parameters
+    ----------
+    model : Model
+        The model instance used to estimate the parameters.
+    params : ndarray
+        The estimated (regularized) parameters.
+    """
+    def __init__(self, model, params):
+        super().__init__(model, params)
+
+    @cache_readonly
+    def fittedvalues(self):
+        """The predicted values from the model at the estimated parameters"""
+        return self.model.predict(self.params)
+
+
+class RegularizedResultsWrapper(wrap.ResultsWrapper):
+    _attrs = {
+        "params": "columns",
+        "resid": "rows",
+        "fittedvalues": "rows",
+    }
+    _wrap_attrs = _attrs
+
+
+wrap.populate_wrapper(RegularizedResultsWrapper, RegularizedResults)

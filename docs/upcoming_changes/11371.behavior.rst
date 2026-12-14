@@ -1,0 +1,6 @@
+- ``Grouping.transform_array`` uses a DataFrame or Series by
+  position; it aligned it to the grouping index by label, which
+  gave wrong values for any other index. :pr:`11371`
+- ``Grouping.transform_dataframe``, ``transform_array`` and
+  ``check_index`` raise a ``ValueError`` instead of a bare
+  ``Exception``. :pr:`11371`

@@ -1,0 +1,2209 @@
+# pylint: disable-msg=W0142
+"""
+Statistical power, solving for nobs, ... - trial version
+
+Created on Sat Jan 12 21:48:06 2013
+
+Author: Josef Perktold
+
+Examples
+--------
+roundtrip - root with respect to all variables
+
+       calculated, desired
+nobs   33.367204205 33.367204205
+effect 0.5 0.5
+alpha  0.05 0.05
+power   0.8 0.8
+
+
+TODO:
+refactoring
+ - rename beta -> power,    beta (type 2 error is beta = 1-power)  DONE
+ - I think the current implementation can handle any kinds of extra keywords
+   (except for maybe raising meaningful exceptions
+ - streamline code, I think internally classes can be merged
+   how to extend to k-sample tests?
+   user interface for different tests that map to the same (internal) test class
+ - sequence of arguments might be inconsistent,
+   arg and/or kwds so python checks what's required and what can be None.
+ - templating for docstrings ?
+
+
+"""
+
+import warnings
+
+import numpy as np
+from scipy import optimize, special, stats
+
+from statsmodels.graphics.utils import _import_mpl
+from statsmodels.tools.rootfinding import brentq_expanding
+from statsmodels.tools.validation import string_like
+
+# Undocumented short form accepted for backwards compatibility by
+# ttest_power, normal_power and normal_power_het. Deprecated in favor of
+# the documented spelling.
+_ALTERNATIVE_ALIASES = {"2s": "two-sided"}
+
+# Largest absolute value of the power equation, ``power(x) - target``, at which
+# ``Power.solve_power`` accepts a root. It must exceed the roughly 1e-5
+# accuracy of the CDFLIB functions in scipy.special, which are used to compute
+# the power, or valid roots are rejected.
+_POWER_ROOT_TOL = 1e-4
+
+
+def _asarray_sequence(*args):
+    """
+    Convert lists and tuples to arrays
+
+    Scalars, arrays and pandas objects are returned as they are, so that the
+    results of the arithmetic have the types of the arguments. Python
+    arithmetic with lists and tuples fails or repeats the sequence.
+
+    Parameters
+    ----------
+    *args
+        The arguments to convert.
+
+    Returns
+    -------
+    tuple
+        The arguments, lists and tuples converted with ``np.asarray``.
+    """
+    return tuple(np.asarray(x) if isinstance(x, (list, tuple)) else x for x in args)
+
+
+def nct_cdf(x, df, nc):
+    """
+    Cumulative distribution function of the noncentral t distribution
+
+    Parameters
+    ----------
+    x : array_like
+        Quantiles.
+    df : array_like
+        Degrees of freedom.
+    nc : array_like
+        Noncentrality parameter.
+
+    Returns
+    -------
+    cdf : float or ndarray
+        The cdf at ``x``, with the type of the input if it is a pandas Series.
+
+    Notes
+    -----
+    This uses ``scipy.special.nctdtr``. Its absolute accuracy is about 1e-15
+    and it can return nan far in the tail opposite to the sign of ``nc``. The
+    reflection ``cdf(x; nc) = 1 - cdf(-x; -nc)`` is tried for those values. If
+    that is nan too, then the probability is below the resolution of the
+    function and 0 (``x < 0 < nc``) or 1 (``nc < 0 < x``) is returned.
+    Values in the tails are therefore not accurate in a relative sense.
+    """
+    res = special.nctdtr(df, nc, x)
+    nan = np.asarray(np.isnan(res))
+    if not nan.any():
+        return res
+    # CDFLIB can return nan far in the tail opposite to the sign of ``nc``.
+    # Retry with the reflection cdf(x; nc) = 1 - cdf(-x; -nc), which leaves
+    # already finite values unchanged.
+    x_, df_, nc_ = np.broadcast_arrays(
+        np.asarray(x, dtype=float),
+        np.asarray(df, dtype=float),
+        np.asarray(nc, dtype=float),
+    )
+    alt = 1 - special.nctdtr(df_, -nc_, -x_)
+    # If the reflection is nan too, the probability is below the resolution
+    # of CDFLIB (absolute error of about 1e-15; the exact values in all such
+    # cases we checked are smaller than 1e-17), so use the limit 0 or 1.
+    # Invalid arguments stay nan.
+    valid = np.isfinite(x_) & np.isfinite(nc_) & (df_ > 0)
+    alt = np.where(np.isnan(alt) & valid & (x_ < 0) & (nc_ > 0), 0.0, alt)
+    alt = np.where(np.isnan(alt) & valid & (x_ > 0) & (nc_ < 0), 1.0, alt)
+    if np.ndim(res) == 0:
+        return np.asarray(np.where(nan, alt, res))[()]
+    # assign in place to keep the type of the input, e.g. a pandas Series
+    res[nan] = alt[nan]
+    return res
+
+
+def nct_sf(x, df, nc):
+    """
+    Survival function of the noncentral t distribution
+
+    Parameters
+    ----------
+    x : array_like
+        Quantiles.
+    df : array_like
+        Degrees of freedom.
+    nc : array_like
+        Noncentrality parameter.
+
+    Returns
+    -------
+    sf : float or ndarray
+        The survival function at ``x``, with the type of the input if it is a
+        pandas Series.
+
+    Notes
+    -----
+    This is ``nct_cdf(-x, df, -nc)``, which keeps the relative accuracy in the
+    upper tail, where ``1 - nct_cdf(x, df, nc)`` cancels most digits. See
+    `nct_cdf` for the handling of nan in the far tail.
+    """
+    return nct_cdf(np.negative(x), df, np.negative(nc))
+
+
+def ncf_cdf(x, dfn, dfd, nc):
+    """
+    Cumulative distribution function of the noncentral F distribution
+
+    Parameters
+    ----------
+    x : array_like
+        Quantiles.
+    dfn : array_like
+        Numerator degrees of freedom.
+    dfd : array_like
+        Denominator degrees of freedom.
+    nc : array_like
+        Noncentrality parameter.
+
+    Returns
+    -------
+    cdf : float or ndarray
+        The cdf at ``x``, with the type of the input if it is a pandas Series
+        or DataFrame.
+
+    Notes
+    -----
+    This uses ``scipy.special.ncfdtr``.
+    """
+    return special.ncfdtr(dfn, dfd, nc, x)
+
+
+def ncf_sf(x, dfn, dfd, nc):
+    """
+    Survival function of the noncentral F distribution
+
+    Parameters
+    ----------
+    x : array_like
+        Quantiles.
+    dfn : array_like
+        Numerator degrees of freedom.
+    dfd : array_like
+        Denominator degrees of freedom.
+    nc : array_like
+        Noncentrality parameter.
+
+    Returns
+    -------
+    sf : float or ndarray
+        The survival function at ``x``, with the type of the input if it is a
+        pandas Series or DataFrame.
+
+    Notes
+    -----
+    This uses ``scipy.stats.ncf.sf``, which keeps the relative accuracy in
+    the upper tail, where ``1 - ncf_cdf(x, dfn, dfd, nc)`` cancels most
+    digits and returns 0 in the far tail. For ``nc == 0`` the central F
+    survival function is used, because ``scipy.stats.ncf.sf`` can return
+    invalid values there.
+
+    .. versionchanged:: 0.16.0
+       The upper tail keeps its relative accuracy, where
+       ``1 - ncf_cdf(x, dfn, dfd, nc)`` returned 0 or lost all digits.
+       ``x < 0`` returns 1.0 instead of nan.
+    """
+    res = 1 - special.ncfdtr(dfn, dfd, nc, x)
+    x_, dfn_, dfd_, nc_ = np.broadcast_arrays(x, dfn, dfd, nc)
+    sf = np.where(
+        nc_ == 0, stats.f.sf(x_, dfn_, dfd_), stats.ncf.sf(x_, dfn_, dfd_, nc_)
+    )
+    if np.ndim(res) == 0:
+        return sf[()]
+    # assign in place to keep the type of the input, e.g. a pandas Series
+    res[:] = sf
+    return res
+
+
+def ncf_ppf(q, dfn, dfd, nc):
+    """
+    Quantile function of the noncentral F distribution
+
+    Parameters
+    ----------
+    q : array_like
+        Probabilities.
+    dfn : array_like
+        Numerator degrees of freedom.
+    dfd : array_like
+        Denominator degrees of freedom.
+    nc : array_like
+        Noncentrality parameter.
+
+    Returns
+    -------
+    ppf : float or ndarray
+        The quantile at ``q``, with the type of the input if it is a pandas
+        Series or DataFrame.
+
+    Notes
+    -----
+    This uses ``scipy.special.ncfdtri``.
+    """
+    return special.ncfdtri(dfn, dfd, nc, q)
+
+
+def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
+    """
+    Calculate power of a ttest
+
+    Parameters
+    ----------
+    effect_size : float or array_like
+        Standardized effect size, mean divided by the standard deviation.
+    nobs : int, float or array_like
+        Sample size, number of observations.
+    alpha : float or array_like in interval (0,1)
+        Significance level, e.g., 0.05, is the probability of a type I
+        error, that is wrong rejections if the Null Hypothesis is true.
+    df : int, float or array_like, optional
+        Degrees of freedom. By default this is None, and ``df = nobs - 1``
+        is used.
+    alternative : {'two-sided', 'larger', 'smaller'}, optional
+        Extra argument to choose whether the power is calculated for a
+        two-sided (default) or one sided test. The one-sided test can be
+        either 'larger', 'smaller'.
+
+    Returns
+    -------
+    power : float
+        Power of the test, e.g., 0.8, is one minus the probability of a
+        type II error. Power is the probability that the test correctly
+        rejects the Null Hypothesis if the Alternative Hypothesis is true.
+    """
+    effect_size, nobs, alpha, df = _asarray_sequence(effect_size, nobs, alpha, df)
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    d = effect_size
+    if df is None:
+        df = nobs - 1
+
+    alternative = string_like(
+        alternative,
+        "alternative",
+        options=("two-sided", "larger", "smaller"),
+        lower=False,
+        deprecated=_ALTERNATIVE_ALIASES,
+        removed_after="0.17",
+    )
+    if alternative == "two-sided":
+        alpha_ = alpha / 2.0  # no inplace changes, does not work
+    else:
+        alpha_ = alpha
+
+    pow_ = 0
+    if alternative in ["two-sided", "larger"]:
+        crit_upp = stats.t.isf(alpha_, df)
+        # print crit_upp, df, d*np.sqrt(nobs)
+        # use private methods, generic methods return nan with negative d
+        if np.any(np.isnan(crit_upp)):
+            # avoid endless loop, https://github.com/scipy/scipy/issues/2667
+            pow_ = np.nan
+        else:
+            # pow_ = stats.nct._sf(crit_upp, df, d*np.sqrt(nobs))
+            # use scipy.special
+            pow_ = nct_sf(crit_upp, df, d * np.sqrt(nobs))
+    if alternative in ["two-sided", "smaller"]:
+        crit_low = stats.t.ppf(alpha_, df)
+        # print crit_low, df, d*np.sqrt(nobs)
+        if np.any(np.isnan(crit_low)):
+            pow_ = np.nan
+        else:
+            # pow_ += stats.nct._cdf(crit_low, df, d*np.sqrt(nobs))
+            pow_ += nct_cdf(crit_low, df, d * np.sqrt(nobs))
+    return pow_
+
+
+def normal_power(effect_size, nobs, alpha, alternative="two-sided", sigma=1.0):
+    """
+    Calculate power of a normal distributed test statistic
+
+    Parameters
+    ----------
+    effect_size : float or array_like
+        difference in the estimated means or statistics under the alternative
+        normalized by the standard deviation (without division by sqrt(nobs).
+    nobs : float, int or array_like
+        number of observations
+    alpha : float or array_like in interval (0,1)
+        significance level, e.g., 0.05, is the probability of a type I
+        error, that is wrong rejections if the Null Hypothesis is true.
+    alternative : {'two-sided', 'larger', 'smaller'}, optional
+        extra argument to choose whether the power is calculated for a
+        two-sided (default) or one sided test. The one-sided test can be
+        either 'larger', 'smaller'.
+    sigma : float or array_like, optional
+        The standard deviation used to standardize the effect size.
+
+    Returns
+    -------
+    power : float
+        Power of the test, e.g., 0.8, is one minus the probability of a
+        type II error. Power is the probability that the test correctly
+        rejects the Null Hypothesis if the Alternative Hypothesis is true.
+    """
+    effect_size, nobs, alpha, sigma = _asarray_sequence(
+        effect_size, nobs, alpha, sigma
+    )
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+
+    d = effect_size
+
+    alternative = string_like(
+        alternative,
+        "alternative",
+        options=("two-sided", "larger", "smaller"),
+        lower=False,
+        deprecated=_ALTERNATIVE_ALIASES,
+        removed_after="0.17",
+    )
+    if alternative == "two-sided":
+        alpha_ = alpha / 2.0  # no inplace changes, does not work
+    else:
+        alpha_ = alpha
+
+    pow_ = 0
+    if alternative in ["two-sided", "larger"]:
+        crit = stats.norm.isf(alpha_)
+        pow_ = stats.norm.sf(crit - d * np.sqrt(nobs) / sigma)
+    if alternative in ["two-sided", "smaller"]:
+        crit = stats.norm.ppf(alpha_)
+        pow_ += stats.norm.cdf(crit - d * np.sqrt(nobs) / sigma)
+    return pow_
+
+
+def normal_power_het(
+    diff, nobs, alpha, std_null=1.0, std_alternative=None, alternative="two-sided"
+):
+    """
+    Calculate power of a normal distributed test statistic
+
+    This is a generalization of `normal_power` when variance under Null and
+    Alternative differ.
+
+    Parameters
+    ----------
+    diff : float or array_like
+        difference in the estimated means or statistics under the alternative.
+    nobs : float, int or array_like
+        number of observations
+    alpha : float or array_like in interval (0,1)
+        significance level, e.g., 0.05, is the probability of a type I
+        error, that is wrong rejections if the Null Hypothesis is true.
+    std_null : float or array_like, optional
+        standard deviation under the Null hypothesis without division by
+        sqrt(nobs)
+    std_alternative : float or array_like, optional
+        standard deviation under the Alternative hypothesis without division
+        by sqrt(nobs). If None, ``std_alternative`` is set to the value of
+        ``std_null``.
+    alternative : {'two-sided', 'larger', 'smaller'}, optional
+        extra argument to choose whether the power is calculated for a
+        two-sided (default) or one sided test. The one-sided test can be
+        either 'larger', 'smaller'.
+
+    Returns
+    -------
+    power : float
+        Power of the test, e.g., 0.8, is one minus the probability of a
+        type II error. Power is the probability that the test correctly
+        rejects the Null Hypothesis if the Alternative Hypothesis is true.
+    """
+    diff, nobs, alpha, std_null, std_alternative = _asarray_sequence(
+        diff, nobs, alpha, std_null, std_alternative
+    )
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+
+    d = diff
+    if std_alternative is None:
+        std_alternative = std_null
+
+    alternative = string_like(
+        alternative,
+        "alternative",
+        options=("two-sided", "larger", "smaller"),
+        lower=False,
+        deprecated=_ALTERNATIVE_ALIASES,
+        removed_after="0.17",
+    )
+    if alternative == "two-sided":
+        alpha_ = alpha / 2.0  # no inplace changes, does not work
+    else:
+        alpha_ = alpha
+
+    std_ratio = std_null / std_alternative
+    pow_ = 0
+    if alternative in ["two-sided", "larger"]:
+        crit = stats.norm.isf(alpha_)
+        pow_ = stats.norm.sf(crit * std_ratio - d * np.sqrt(nobs) / std_alternative)
+    if alternative in ["two-sided", "smaller"]:
+        crit = stats.norm.ppf(alpha_)
+        pow_ += stats.norm.cdf(crit * std_ratio - d * np.sqrt(nobs) / std_alternative)
+    return pow_
+
+
+def normal_sample_size_one_tail(diff, power, alpha, std_null=1.0, std_alternative=None):
+    """
+    Explicit sample size computation if only one tail is relevant
+
+    The sample size is based on the power in one tail assuming that the
+    alternative is in the tail where the test has power that increases
+    with sample size.
+    Use alpha/2 to compute the one tail approximation to the two-sided
+    test, i.e., consider only one tail of two-sided test.
+
+    Parameters
+    ----------
+    diff : float or array_like
+        difference in the estimated means or statistics under the alternative.
+    power : float or array_like in interval (0,1)
+        power of the test, e.g., 0.8, is one minus the probability of a type II
+        error. Power is the probability that the test correctly rejects the
+        Null Hypothesis if the Alternative Hypothesis is true.
+    alpha : float or array_like in interval (0,1)
+        significance level, e.g., 0.05, is the probability of a type I
+        error, that is wrong rejections if the Null Hypothesis is true.
+        Note: alpha is used for one tail. Use alpha/2 for two-sided
+        alternative.
+    std_null : float or array_like, optional
+        standard deviation under the Null hypothesis without division by
+        sqrt(nobs)
+    std_alternative : float or array_like, optional
+        standard deviation under the Alternative hypothesis without division
+        by sqrt(nobs). Defaults to None. If None, ``std_alternative`` is set
+        to the value of ``std_null``.
+
+    Returns
+    -------
+    nobs : float
+        Sample size to achieve (at least) the desired power.
+        If the minimum power is satisfied for all positive sample sizes, then
+        ``nobs`` will be zero. This will be the case when power <= alpha if
+        std_alternative is equal to std_null.
+
+    """
+    diff, power, alpha, std_null, std_alternative = _asarray_sequence(
+        diff, power, alpha, std_null, std_alternative
+    )
+    if std_alternative is None:
+        std_alternative = std_null
+
+    crit_power = stats.norm.isf(power)
+    crit = stats.norm.isf(alpha)
+    n1 = (np.maximum(crit * std_null - crit_power * std_alternative, 0) / diff) ** 2
+    return n1
+
+
+def ftest_anova_power(effect_size, nobs, alpha, k_groups=2, df=None):
+    """
+    Power for ftest for one way anova with k equal sized groups
+
+    nobs total sample size, sum over all groups
+
+    should be general nobs observations, k_groups restrictions ???
+
+    Parameters
+    ----------
+    effect_size : float or array_like
+        Standardized effect size, according to Cohen's f definition.
+    nobs : int, float or array_like
+        Total sample size, sum over all groups.
+    alpha : float or array_like in interval (0,1)
+        Significance level, e.g., 0.05, is the probability of a type I
+        error, that is wrong rejections if the Null Hypothesis is true.
+    k_groups : int or array_like, optional
+        Number of groups in the one-way ANOVA. Default is 2.
+    df : None
+        Unused. Included for compatibility; degrees of freedom are
+        computed internally from ``nobs`` and ``k_groups``.
+
+    Returns
+    -------
+    power : float
+        Power of the test, e.g., 0.8, is one minus the probability of a
+        type II error. Power is the probability that the test correctly
+        rejects the Null Hypothesis if the Alternative Hypothesis is true.
+    """
+    effect_size, nobs, alpha, k_groups = _asarray_sequence(
+        effect_size, nobs, alpha, k_groups
+    )
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    df_num = k_groups - 1
+    df_denom = nobs - k_groups
+    crit = stats.f.isf(alpha, df_num, df_denom)
+    pow_ = ncf_sf(crit, df_num, df_denom, effect_size**2 * nobs)
+    return pow_
+
+
+def ftest_power(effect_size, df2, df1, alpha, ncc=1):
+    """
+    Calculate the power of a F-test
+
+    Parameters
+    ----------
+    effect_size : float or array_like
+        The effect size is here Cohen's ``f``, the square root of ``f2``.
+    df2 : int, float or array_like
+        Denominator degrees of freedom.
+        This corresponds to the df_resid in Wald tests.
+    df1 : int, float or array_like
+        Numerator degrees of freedom.
+        This corresponds to the number of constraints in Wald tests.
+    alpha : float or array_like in interval (0,1)
+        significance level, e.g., 0.05, is the probability of a type I
+        error, that is wrong rejections if the Null Hypothesis is true.
+    ncc : int, optional
+        degrees of freedom correction for non-centrality parameter.
+        see Notes
+
+    Returns
+    -------
+    power : float
+        Power of the test, e.g., 0.8, is one minus the probability of a
+        type II error. Power is the probability that the test correctly
+        rejects the Null Hypothesis if the Alternative Hypothesis is true.
+
+    Notes
+    -----
+    changed in 0.14: use df2, df1 instead of df_num, df_denom as arg names.
+    The latter had reversed meaning.
+
+    The sample size is given implicitly by ``df2`` with fixed number of
+    constraints given by numerator degrees of freedom ``df1``:
+
+        nobs = df2 + df1 + ncc
+
+    Set ncc=0 to match t-test, or f-test in LikelihoodModelResults.
+    ncc=1 matches the non-centrality parameter in R::pwr::pwr.f2.test
+
+    ftest_power with ncc=0 should also be correct for f_test in regression
+    models, with df_num (df1) as number of constraints and d_denom (df2) as
+    df_resid.
+    """
+    effect_size, df2, df1, alpha = _asarray_sequence(effect_size, df2, df1, alpha)
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    df_num, df_denom = df1, df2
+    nc = effect_size**2 * (df_denom + df_num + ncc)
+    crit = stats.f.isf(alpha, df_num, df_denom)
+    # pow_ = stats.ncf.sf(crit, df_num, df_denom, nc)
+    # use scipy.special for ncf
+    pow_ = ncf_sf(crit, df_num, df_denom, nc)
+    return pow_  # , crit, nc
+
+
+def ftest_power_f2(effect_size, df_num, df_denom, alpha, ncc=1):
+    """
+    Calculate the power of a F-test
+
+    Based on Cohen's `f^2` effect size.
+
+    This assumes
+
+        df_num : numerator degrees of freedom, (number of constraints)
+        df_denom : denominator degrees of freedom (df_resid in regression)
+        nobs = df_denom + df_num + ncc
+        nc = effect_size * nobs  (noncentrality index)
+
+    Power is computed one-sided in the upper tail.
+
+    Parameters
+    ----------
+    effect_size : float or array_like
+        Cohen's f2 effect size or noncentrality divided by nobs.
+    df_num : int, float or array_like
+        Numerator degrees of freedom.
+        This corresponds to the number of constraints in Wald tests.
+    df_denom : int, float or array_like
+        Denominator degrees of freedom.
+        This corresponds to the df_resid in Wald tests.
+    alpha : float or array_like in interval (0,1)
+        significance level, e.g., 0.05, is the probability of a type I
+        error, that is wrong rejections if the Null Hypothesis is true.
+    ncc : int, optional
+        degrees of freedom correction for non-centrality parameter.
+        see Notes
+
+    Returns
+    -------
+    power : float
+        Power of the test, e.g., 0.8, is one minus the probability of a
+        type II error. Power is the probability that the test correctly
+        rejects the Null Hypothesis if the Alternative Hypothesis is true.
+
+    Notes
+    -----
+    The sample size is given implicitly by ``df_denom`` with fixed number of
+    constraints given by numerator degrees of freedom ``df_num``:
+
+        nobs = df_denom + df_num + ncc
+
+    Set ncc=0 to match t-test, or f-test in LikelihoodModelResults.
+    ncc=1 matches the non-centrality parameter in R::pwr::pwr.f2.test
+
+    ftest_power with ncc=0 should also be correct for f_test in regression
+    models, with df_num (df1) as number of constraints and d_denom (df2) as
+    df_resid.
+    """
+    # a list effect_size used to be repeated by the multiplication below
+    effect_size, df_num, df_denom, alpha = _asarray_sequence(
+        effect_size, df_num, df_denom, alpha
+    )
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+
+    nc = effect_size * (df_denom + df_num + ncc)
+    crit = stats.f.isf(alpha, df_num, df_denom)
+    # pow_ = stats.ncf.sf(crit, df_num, df_denom, nc)
+    # use scipy.special for ncf
+    pow_ = ncf_sf(crit, df_num, df_denom, nc)
+    return pow_
+
+
+# class based implementation
+# --------------------------
+
+
+class Power:
+    """
+    Statistical Power calculations, Base Class
+
+    so far this could all be class methods
+    """
+
+    def __init__(self):
+        # Populated by `solve_power`; declared here so they exist (as
+        # None) even before `solve_power` has been called.
+        self._counter = None
+        self.cache_fit_res = None
+
+        # used only for instance level start values
+        self.start_ttp = {
+            "effect_size": 0.01,
+            "nobs": 10.0,
+            "alpha": 0.15,
+            "power": 0.6,
+            "nobs1": 10.0,
+            "ratio": 1,
+            "df_num": 10,
+            "df_denom": 3,  # for FTestPower
+        }
+        # TODO: nobs1 and ratio are for ttest_ind,
+        #      need start_ttp for each test/class separately,
+        # possible rootfinding problem for effect_size, starting small seems to
+        # work
+        from collections import defaultdict
+
+        self.start_bqexp = defaultdict(dict)
+        for key in ["nobs", "nobs1", "df_num", "df_denom"]:
+            self.start_bqexp[key] = {"low": 2.0, "start_upp": 50.0}
+        for key in ["df_denom"]:
+            self.start_bqexp[key] = {"low": 1.0, "start_upp": 50.0}
+        for key in ["ratio"]:
+            # a float, the expanding bracket search multiplies the upper bound
+            # by 10, and an int overflows int64 if there is no solution
+            self.start_bqexp[key] = {"low": 1e-8, "start_upp": 2.0}
+        for key in ["alpha"]:
+            self.start_bqexp[key] = {
+                "low": 1e-12,
+                "upp": 1 - 1e-12,
+                # roots can be far below the default xtol of 1e-5 of brentq_expanding
+                "xtol": 1e-18,
+            }
+
+    def power(self, *args, **kwds):
+        """
+        Calculate the power of the test
+
+        The base class has no power function, it is defined by the subclasses
+        for the specific test.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments of the power function of the subclass.
+        **kwds
+            Keyword arguments of the power function of the subclass.
+
+        Returns
+        -------
+        power : float or ndarray
+            Power of the test, see the ``power`` method of the subclass.
+
+        Raises
+        ------
+        NotImplementedError
+            Always for the base class.
+        """
+        raise NotImplementedError
+
+    def _power_identity(self, *args, **kwds):
+        power_ = kwds.pop("power")
+        return self.power(*args, **kwds) - power_
+
+    def solve_power(self, **kwds):
+        """
+        Solve for any one of the parameters of a t-test
+
+        for t-test the keywords are:
+            effect_size, nobs, alpha, power
+
+        exactly one needs to be ``None``, all others need numeric values
+
+        Parameters
+        ----------
+        **kwds
+            The keyword arguments of the power function for the specific
+            test, exactly one of which must be ``None``; the others must
+            be given numeric values.
+
+        Returns
+        -------
+        value : float
+            The value of the parameter that was set to None in the call.
+            The value solves the power equation given the remaining
+            parameters.
+
+        Notes
+        -----
+        This method attaches the following to the instance:
+
+        cache_fit_res : list
+            Cache of the result of the root finding procedure for the latest
+            call to ``solve_power``, mainly for debugging purposes.
+            The first element is the success indicator, one if successful.
+            The remaining elements contain the return information of the up to
+            three solvers that have been tried.
+
+        If no solver finds a value that solves the power equation, for example
+        because the equation has no solution, a ``ConvergenceWarning`` is
+        issued and ``nan`` is returned.
+
+        """
+        # TODO: maybe use explicit kwds,
+        #    nicer but requires inspect? and not generic across tests
+        #    I'm duplicating this in the subclass to get informative docstring
+        key = [k for k, v in kwds.items() if v is None]
+        # print kwds, key
+        if len(key) != 1:
+            raise ValueError("need exactly one keyword that is None")
+        key = key[0]
+
+        if key == "power":
+            del kwds["power"]
+            return self.power(**kwds)
+
+        if kwds["effect_size"] == 0:
+            import warnings
+
+            from statsmodels.tools.sm_exceptions import HypothesisTestWarning
+
+            warnings.warn(
+                "Warning: Effect size of 0 detected",
+                HypothesisTestWarning,
+                stacklevel=2,
+            )
+            if key == "power":
+                return kwds["alpha"]
+            if key == "alpha":
+                return kwds["power"]
+            else:
+                raise ValueError(
+                    "Cannot detect an effect-size of 0. Try changing your effect-size."
+                )
+
+        # GH#9378 intercept impossible one-sided cases before root finding:
+        # if the effect size points into the tail opposite to the
+        # alternative, the attained power is smaller than alpha for any
+        # sample size, so no solution exists unless the requested power is
+        # also smaller than alpha.
+        alternative = kwds.get("alternative")
+        if key in ("nobs", "nobs1", "ratio") and alternative in (
+            "larger",
+            "smaller",
+        ):
+            effect_size = kwds["effect_size"]
+            wrong_sign = (
+                effect_size < 0
+                if alternative == "larger"
+                else effect_size > 0
+            )
+            if wrong_sign and kwds["power"] >= kwds["alpha"]:
+                raise ValueError(
+                    f"No solution exists for {key}: with alternative="
+                    f"{alternative!r} the attained power is smaller than "
+                    f"alpha for any {key} because effect_size is "
+                    f"{'negative' if effect_size < 0 else 'positive'}. A "
+                    "one-sided alternative requires an effect size with "
+                    "matching sign: positive for 'larger', negative for "
+                    "'smaller'."
+                )
+
+        self._counter = 0
+
+        def func(x):
+            kwds[key] = x
+            fval = self._power_identity(**kwds)
+            self._counter += 1
+            # print self._counter,
+            if self._counter > 500:
+                raise RuntimeError("possible endless loop (500 NaNs)")
+            if np.isnan(fval):
+                return np.inf
+            else:
+                return fval
+
+        # TODO: I'm using the following so I get a warning when start_ttp is not defined
+        try:
+            start_value = self.start_ttp[key]
+        except KeyError:
+            start_value = 0.9
+            import warnings
+
+            from statsmodels.tools.sm_exceptions import ValueWarning
+
+            warnings.warn(
+                f"Warning: using default start_value for {key}",
+                ValueWarning,
+                stacklevel=2,
+            )
+
+        fit_kwds = self.start_bqexp[key]
+        fit_res = []
+        # print vars()
+        # ensure ``val`` is bound for the warning below even if the first
+        # solver raises before assigning it and no backup solver runs
+        val = np.nan
+        try:
+            val, res = brentq_expanding(func, full_output=True, **fit_kwds)
+            failed = False
+            fit_res.append(res)
+        except ValueError:
+            failed = True
+            fit_res.append(None)
+
+        success = None
+        if (not failed) and res.converged and np.abs(func(val)) < _POWER_ROOT_TOL:
+            success = 1
+        else:
+            # try backup
+            # TODO: check more cases to make this robust
+            if not np.isnan(start_value):
+                try:
+                    val, infodict, ier, msg = optimize.fsolve(
+                        func, start_value, full_output=True
+                    )  # scalar
+                except ValueError:
+                    # fsolve left the range of valid arguments of the power
+                    # function, for example alpha outside (0, 1)
+                    ier = -1
+                    fval = 1
+                    fit_res.append([None])
+                else:
+                    # val = optimize.newton(func, start_value) # scalar
+                    fval = infodict["fvec"]
+                    fit_res.append(infodict)
+            else:
+                ier = -1
+                fval = 1
+                fit_res.append([None])
+
+            if ier == 1 and np.abs(fval) < _POWER_ROOT_TOL:
+                success = 1
+            # print infodict
+            elif key in ["alpha", "power", "effect_size"]:
+                try:
+                    val, r = optimize.brentq(
+                        func, 1e-8, 1 - 1e-8, full_output=True
+                    )  # scalar
+                except ValueError:
+                    # func has the same sign at both bounds, so the bracket
+                    # contains no root, or an even number of them
+                    success = 0
+                    fit_res.append(None)
+                else:
+                    # brentq also "converges" to a jump of func, e.g. to the
+                    # boundary where power returns nan (mapped to inf above),
+                    # so require that val actually solves the power equation
+                    solved = r.converged and np.abs(func(val)) < _POWER_ROOT_TOL
+                    success = 1 if solved else 0
+                    fit_res.append(r)
+            else:
+                success = 0
+
+        if not success == 1:
+            import warnings
+
+            from statsmodels.tools.sm_exceptions import (
+                ConvergenceWarning,
+                convergence_doc,
+            )
+
+            # the root finder did not converge, so ``val`` is not a solution
+            # (it is the last point the solver evaluated, e.g., a bracket
+            # bound). Report it in the warning for diagnostics, but return
+            # nan instead so it cannot masquerade as a valid answer.
+            warnings.warn(
+                convergence_doc
+                + f"The last value evaluated by the root finder was {val}; "
+                "returning nan instead. Solver details are stored in the "
+                "``cache_fit_res`` attribute.",
+                ConvergenceWarning,
+                stacklevel=2,
+            )
+            val = np.nan
+
+        # attach fit_res, for reading only, should be needed only for debugging
+        fit_res.insert(0, success)
+        self.cache_fit_res = fit_res
+        return val
+
+    def plot_power(
+        self,
+        dep_var="nobs",
+        nobs=None,
+        effect_size=None,
+        alpha=0.05,
+        ax=None,
+        title=None,
+        plt_kwds=None,
+        **kwds,
+    ):
+        """
+        Plot power with number of observations or effect size on x-axis
+
+        Parameters
+        ----------
+        dep_var : {'nobs', 'effect_size', 'alpha'}, optional
+            This specifies which variable is used for the horizontal axis.
+            If dep_var='nobs' (default), then one curve is created for each
+            value of ``effect_size``. If dep_var='effect_size' or alpha, then
+            one curve is created for each value of ``nobs``.
+        nobs : array_like, optional
+            specifies the values of the number of observations in the plot
+        effect_size : array_like, optional
+            specifies the values of the effect_size in the plot
+        alpha : float or array_like, optional
+            The significance level (type I error) used in the power
+            calculation. Can only be more than a scalar, if ``dep_var='alpha'``
+        ax : AxesSubplot, optional
+            If ax is None, than a matplotlib figure is created. If ax is a
+            matplotlib axis instance, then it is reused, and the plot elements
+            are created with it.
+        title : str, optional
+            Title for the axis. Use an empty string, ``''``, to avoid a
+            title. If not given, the default title "Power of Test" is used.
+        plt_kwds : dict, optional
+            Not used yet.
+        **kwds
+            These remaining keyword arguments are used as arguments to the
+            power function. Many power functions support ``alternative`` as
+            a keyword argument, two-sample tests support ``ratio``.
+
+        Returns
+        -------
+        Figure
+            If `ax` is None, the created figure.  Otherwise the figure to which
+            `ax` is connected.
+
+        Notes
+        -----
+        This works only for classes where the ``power`` method has
+        ``effect_size``, ``nobs`` and ``alpha`` as the first three arguments.
+        If the second argument is ``nobs1``, then the number of observations
+        in the plot are those for the first sample.
+        TODO: fix this for FTestPower and GofChisquarePower
+
+        TODO: maybe add line variable, if we want more than nobs and effectsize
+        """
+        # if pwr_kwds is None:
+        #    pwr_kwds = {}
+        from statsmodels.graphics import utils
+        from statsmodels.graphics.plottools import rainbow
+
+        plt = _import_mpl()
+        fig, ax = utils.create_mpl_ax(ax)
+
+        colormap = plt.cm.Dark2  # pylint: disable-msg=E1101
+        plt_alpha = 1  # 0.75
+        lw = 2
+        if dep_var == "nobs":
+            colors = rainbow(len(effect_size))
+            colors = [colormap(i) for i in np.linspace(0, 0.9, len(effect_size))]
+            for ii, es in enumerate(effect_size):
+                power = self.power(es, nobs, alpha, **kwds)
+                ax.plot(
+                    nobs,
+                    power,
+                    lw=lw,
+                    alpha=plt_alpha,
+                    color=colors[ii],
+                    label=f"es={es:4.2F}",
+                )
+                xlabel = "Number of Observations"
+        elif dep_var in ["effect size", "effect_size", "es"]:
+            colors = rainbow(len(nobs))
+            colors = [colormap(i) for i in np.linspace(0, 0.9, len(nobs))]
+            for ii, n in enumerate(nobs):
+                power = self.power(effect_size, n, alpha, **kwds)
+                ax.plot(
+                    effect_size,
+                    power,
+                    lw=lw,
+                    alpha=plt_alpha,
+                    color=colors[ii],
+                    label=f"N={n:4.2F}",
+                )
+                xlabel = "Effect Size"
+        elif dep_var == "alpha":
+            # experimental nobs as defining separate lines
+            colors = rainbow(len(nobs))
+
+            for ii, n in enumerate(nobs):
+                power = self.power(effect_size, n, alpha, **kwds)
+                ax.plot(
+                    alpha,
+                    power,
+                    lw=lw,
+                    alpha=plt_alpha,
+                    color=colors[ii],
+                    label=f"N={n:4.2F}",
+                )
+                xlabel = "alpha"
+        else:
+            raise ValueError("depvar not implemented")
+
+        if title is None:
+            title = "Power of Test"
+        ax.set_xlabel(xlabel)
+        ax.set_title(title)
+        ax.legend(loc="lower right")
+        return fig
+
+
+class TTestPower(Power):
+    """Statistical Power calculations for one sample or paired sample t-test"""
+
+    def power(self, effect_size, nobs, alpha, df=None, alternative="two-sided"):
+        """
+        Calculate the power of a t-test for one sample or paired samples
+
+        Parameters
+        ----------
+        effect_size : float
+            standardized effect size, mean divided by the standard deviation.
+            effect size has to be positive.
+        nobs : int or float
+            sample size, number of observations.
+        alpha : float or array_like in interval (0,1)
+            significance level, e.g., 0.05, is the probability of a type I
+            error, that is wrong rejections if the Null Hypothesis is true.
+        df : int or float, optional
+            degrees of freedom. By default this is None, and the df from the
+            one sample or paired ttest is used, ``df = nobs1 - 1``
+        alternative : {'two-sided', 'larger', 'smaller'}, optional
+            extra argument to choose whether the power is calculated for a
+            two-sided (default) or one sided test. The one-sided test can be
+            either 'larger', 'smaller'.
+
+        Returns
+        -------
+        power : float
+            Power of the test, e.g., 0.8, is one minus the probability of a
+            type II error. Power is the probability that the test correctly
+            rejects the Null Hypothesis if the Alternative Hypothesis is true.
+
+        """
+        if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        # for debugging
+        # print 'calling ttest power with', (effect_size, nobs, alpha, df, alternative)
+        return ttest_power(effect_size, nobs, alpha, df=df, alternative=alternative)
+
+    # method is only added to have explicit keywords and docstring
+    def solve_power(
+        self,
+        effect_size=None,
+        nobs=None,
+        alpha=None,
+        power=None,
+        alternative="two-sided",
+    ):
+        """
+        Solve for any one parameter of the power of a one sample t-test
+
+        for the one sample t-test the keywords are:
+            effect_size, nobs, alpha, power
+
+        Exactly one needs to be ``None``, all others need numeric values.
+
+        This test can also be used for a paired t-test, where effect size is
+        defined in terms of the mean difference, and nobs is the number of
+        pairs.
+
+        Parameters
+        ----------
+        effect_size : None or float
+            Standardized effect size, mean divided by the standard
+            deviation.
+        nobs : None or int or float
+            sample size, number of observations.
+        alpha : None or float in interval (0,1)
+            significance level, e.g., 0.05, is the probability of a type I
+            error, that is wrong rejections if the Null Hypothesis is true.
+        power : None or float in interval (0,1)
+            power of the test, e.g., 0.8, is one minus the probability of a
+            type II error. Power is the probability that the test correctly
+            rejects the Null Hypothesis if the Alternative Hypothesis is true.
+        alternative : {'two-sided', 'larger', 'smaller'}, optional
+            extra argument to choose whether the power is calculated for a
+            two-sided (default) or one sided test. The one-sided test can be
+            either 'larger', 'smaller'.
+
+        Returns
+        -------
+        value : float
+            The value of the parameter that was set to None in the call. The
+            value solves the power equation given the remaining parameters.
+
+        Notes
+        -----
+        This method attaches the following to the instance:
+
+        cache_fit_res : list
+            Cache of the result of the root finding procedure for the latest
+            call to ``solve_power``, mainly for debugging purposes.
+            The first element is the success indicator, one if successful.
+            The remaining elements contain the return information of the up to
+            three solvers that have been tried.
+
+        The function uses scipy.optimize for finding the value that satisfies
+        the power equation. It first uses ``brentq`` with a prior search for
+        bounds. If this fails to find a root, ``fsolve`` is used. If ``fsolve``
+        also fails, then, for ``alpha``, ``power`` and ``effect_size``,
+        ``brentq`` with fixed bounds is used. If these also fail to find a solution
+        of the power equation, for example because it has no solution, a
+        ``ConvergenceWarning`` is issued and ``nan`` is returned.
+
+        """
+        # Validate `alternative` up front so an invalid value raises a clear
+        # error instead of being swallowed by the root finder (GH#9378).
+        # Otherwise e.g. ``alternative="one-sided"`` returns ``nan`` with a
+        # confusing ``ConvergenceWarning``.
+        alternative = string_like(
+            alternative,
+            "alternative",
+            options=("two-sided", "larger", "smaller"),
+            lower=False,
+            deprecated=_ALTERNATIVE_ALIASES,
+            removed_after="0.17",
+        )
+
+        # for debugging
+        # print 'calling ttest solve with', (effect_size, nobs, alpha, power, alternative)
+        return super().solve_power(
+            effect_size=effect_size,
+            nobs=nobs,
+            alpha=alpha,
+            power=power,
+            alternative=alternative,
+        )
+
+
+def _validate_ratio(ratio):
+    """
+    Check that ``ratio`` of ``TTestIndPower`` is non-negative and not NaN.
+
+    Parameters
+    ----------
+    ratio : float or array_like
+        Ratio of the number of observations in sample 2 relative to sample 1.
+
+    Raises
+    ------
+    ValueError
+        If any element of ``ratio`` is negative or NaN.
+    """
+    if not np.all(np.greater_equal(ratio, 0)):
+        raise ValueError(f"ratio must be non-negative and not NaN, got {ratio}")
+
+
+class TTestIndPower(Power):
+    """
+    Statistical Power calculations for t-test for two independent sample
+
+    currently only uses pooled variance
+
+    """
+
+    def power(
+        self, effect_size, nobs1, alpha, ratio=1, df=None, alternative="two-sided"
+    ):
+        """
+        Calculate the power of a t-test for two independent sample
+
+        Parameters
+        ----------
+        effect_size : float
+            standardized effect size, difference between the two means divided
+            by the standard deviation. `effect_size` has to be positive.
+        nobs1 : int or float
+            number of observations of sample 1. The number of observations of
+            sample two is ratio times the size of sample 1,
+            i.e., ``nobs2 = nobs1 * ratio``
+        alpha : float in interval (0,1)
+            significance level, e.g., 0.05, is the probability of a type I
+            error, that is wrong rejections if the Null Hypothesis is true.
+        ratio : float or array_like, optional
+            ratio of the number of observations in sample 2 relative to
+            sample 1. see description of nobs1. ``ratio`` must be
+            non-negative and not NaN.
+            ``ratio`` can be set to zero in order to get the power of the
+            one sample t-test with ``nobs1`` observations, in which case the
+            default degrees of freedom are ``df = nobs1 - 1``. This is a
+            convention and not the limit of ``ratio`` going to zero: a ratio
+            close to zero, e.g. ``1e-9``, means that sample 2 has almost no
+            observations and the power is close to alpha, while ``ratio=0``
+            returns the one sample power.
+        df : int or float, optional
+            degrees of freedom. By default this is None, and the df from the
+            ttest with pooled variance is used, ``df = (nobs1 - 1 + nobs2 - 1)``
+            or ``df = nobs1 - 1`` if ``ratio=0``.
+        alternative : {'two-sided', 'larger', 'smaller'}, optional
+            extra argument to choose whether the power is calculated for a
+            two-sided (default) or one sided test. The one-sided test can be
+            either 'larger', 'smaller'.
+
+        Returns
+        -------
+        power : float or ndarray
+            Power of the test, e.g., 0.8, is one minus the probability of a
+            type II error. Power is the probability that the test correctly
+            rejects the Null Hypothesis if the Alternative Hypothesis is true.
+            The result is a float for scalar arguments and an array if
+            ``ratio`` or another argument is array_like.
+
+        Raises
+        ------
+        ValueError
+            If any element of ``ratio`` is negative or NaN.
+
+        Notes
+        -----
+        If ``ratio`` is an array_like, then the one sample convention for
+        ``ratio=0`` is applied to the elements that are zero.
+
+        .. versionchanged:: 0.16.0
+
+           ``ratio=0`` returns the power of the one sample t-test, it used to
+           raise a ``ZeroDivisionError`` or to return alpha with a
+           ``RuntimeWarning``. A negative or NaN ``ratio`` raises a
+           ``ValueError``.
+
+        """
+
+        # negative ratios have no sample-size interpretation and used to
+        # crash with a bare ZeroDivisionError or return nan
+        _validate_ratio(ratio)
+        if isinstance(ratio, (list, tuple)):
+            ratio = np.asarray(ratio, dtype=float)
+
+        is_one_sample = np.equal(ratio, 0)
+        if np.any(is_one_sample):
+            # ratio == 0 is the convention for the one-sample t-test with nobs1
+            # observations (see the docstring), applied elementwise. It is not
+            # the limit of ratio -> 0, where nobs2 -> 0 and the power -> alpha.
+            # asarray, so that division by zero gives inf instead of an
+            # exception for Python scalars
+            nobs2 = np.asarray(nobs1 * ratio, dtype=float)
+            with np.errstate(divide="ignore"):
+                nobs = np.where(
+                    is_one_sample, nobs1, 1.0 / (1.0 / nobs1 + 1.0 / nobs2)
+                )
+            if df is None:
+                df = np.where(is_one_sample, nobs1 - 1, nobs1 - 1 + nobs2 - 1)
+            res = ttest_power(effect_size, nobs, alpha, df=df, alternative=alternative)
+            # return a scalar for scalar input
+            return res[()] if isinstance(res, np.ndarray) else res
+
+        nobs2 = nobs1 * ratio
+        # pooled variance
+        if df is None:
+            df = nobs1 - 1 + nobs2 - 1
+
+        nobs = 1.0 / (1.0 / nobs1 + 1.0 / nobs2)
+        # print 'calling ttest power with', (effect_size, nobs, alpha, df, alternative)
+        return ttest_power(effect_size, nobs, alpha, df=df, alternative=alternative)
+
+    # method is only added to have explicit keywords and docstring
+    def solve_power(
+        self,
+        effect_size=None,
+        nobs1=None,
+        alpha=None,
+        power=None,
+        ratio=1.0,
+        alternative="two-sided",
+    ):
+        """
+        Solve for any one parameter of the power of a two sample t-test
+
+        for t-test the keywords are:
+            effect_size, nobs1, alpha, power, ratio
+
+        exactly one needs to be ``None``, all others need numeric values
+
+        Parameters
+        ----------
+        effect_size : None or float
+            standardized effect size, difference between the two means divided
+            by the standard deviation. `effect_size` has to be positive.
+        nobs1 : None or int or float
+            number of observations of sample 1. The number of observations of
+            sample two is ratio times the size of sample 1,
+            i.e., ``nobs2 = nobs1 * ratio``
+        alpha : None or float in interval (0,1)
+            significance level, e.g., 0.05, is the probability of a type I
+            error, that is wrong rejections if the Null Hypothesis is true.
+        power : None or float in interval (0,1)
+            power of the test, e.g., 0.8, is one minus the probability of a
+            type II error. Power is the probability that the test correctly
+            rejects the Null Hypothesis if the Alternative Hypothesis is true.
+        ratio : None or float, optional
+            ratio of the number of observations in sample 2 relative to
+            sample 1. see description of nobs1. ``ratio`` must be
+            non-negative and not NaN.
+            ``ratio`` can be set to zero in order to get the power of the
+            one sample t-test with ``nobs1`` observations (``df = nobs1 - 1``).
+            This is a convention and not the limit of ``ratio`` going to
+            zero: a ratio close to zero, e.g. ``1e-9``, means that sample 2
+            has almost no observations and the power is close to alpha.
+            The default for ratio is 1; to solve for ratio given the other
+            arguments it has to be explicitly set to None.
+        alternative : {'two-sided', 'larger', 'smaller'}, optional
+            extra argument to choose whether the power is calculated for a
+            two-sided (default) or one sided test. The one-sided test can be
+            either 'larger', 'smaller'.
+
+        Returns
+        -------
+        value : float
+            The value of the parameter that was set to None in the call. The
+            value solves the power equation given the remaining parameters.
+
+        Raises
+        ------
+        ValueError
+            If ``ratio`` is negative or NaN.
+
+        Notes
+        -----
+        The function uses scipy.optimize for finding the value that satisfies
+        the power equation. It first uses ``brentq`` with a prior search for
+        bounds. If this fails to find a root, ``fsolve`` is used. If ``fsolve``
+        also fails, then, for ``alpha``, ``power`` and ``effect_size``,
+        ``brentq`` with fixed bounds is used. If these also fail to find a solution
+        of the power equation, for example because it has no solution, a
+        ``ConvergenceWarning`` is issued and ``nan`` is returned.
+
+        .. versionchanged:: 0.16.0
+
+           ``ratio=0`` solves the power equation of the one sample t-test, it
+           used to raise a ``ZeroDivisionError`` or to give wrong results. A
+           negative or NaN ``ratio`` raises a ``ValueError``, it used to
+           return nan with a ``ConvergenceWarning``.
+
+        """
+        if ratio is not None:
+            # validate before the root finding, which swallows ValueError and
+            # returns nan with a ConvergenceWarning instead
+            _validate_ratio(ratio)
+        # Validate `alternative` up front so an invalid value raises a clear
+        # error instead of being swallowed by the root finder (GH#9378).
+        alternative = string_like(
+            alternative,
+            "alternative",
+            options=("two-sided", "larger", "smaller"),
+            lower=False,
+            deprecated=_ALTERNATIVE_ALIASES,
+            removed_after="0.17",
+        )
+
+        return super().solve_power(
+            effect_size=effect_size,
+            nobs1=nobs1,
+            alpha=alpha,
+            power=power,
+            ratio=ratio,
+            alternative=alternative,
+        )
+
+
+class NormalIndPower(Power):
+    """
+    Statistical Power calculations for z-test for two independent samples
+
+    currently only uses pooled variance
+
+    Parameters
+    ----------
+    ddof : int, optional
+        Degrees of freedom correction for the standard deviation used in
+        computing the effective sample size. Used, e.g., for a correlation
+        coefficient where ddof=3.
+    **kwds
+        Additional keyword arguments passed to the ``Power`` base class.
+
+    """
+
+    def __init__(self, ddof=0, **kwds):
+        self.ddof = ddof
+        super().__init__(**kwds)
+
+    def power(self, effect_size, nobs1, alpha, ratio=1, alternative="two-sided"):
+        """
+        Calculate the power of a z-test for two independent sample
+
+        Parameters
+        ----------
+        effect_size : float
+            standardized effect size, difference between the two means divided
+            by the standard deviation. effect size has to be positive.
+        nobs1 : int or float
+            number of observations of sample 1. The number of observations of
+            sample two is ratio times the size of sample 1,
+            i.e., ``nobs2 = nobs1 * ratio``
+            ``ratio`` can be set to zero in order to get the power for a
+            one sample test.
+        alpha : float or array_like in interval (0,1)
+            significance level, e.g., 0.05, is the probability of a type I
+            error, that is wrong rejections if the Null Hypothesis is true.
+        ratio : float, optional
+            ratio of the number of observations in sample 2 relative to
+            sample 1. see description of nobs1
+        alternative : {'two-sided', 'larger', 'smaller'}, optional
+            extra argument to choose whether the power is calculated for a
+            two-sided (default) or one sided test. The one-sided test can be
+            either 'larger', 'smaller'.
+
+        Returns
+        -------
+        power : float
+            Power of the test, e.g., 0.8, is one minus the probability of a
+            type II error. Power is the probability that the test correctly
+            rejects the Null Hypothesis if the Alternative Hypothesis is true.
+
+        """
+        if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+
+        ddof = self.ddof  # for correlation, ddof=3
+
+        # get effective nobs, factor for std of test statistic
+        if ratio > 0:
+            nobs2 = nobs1 * ratio
+            # equivalent to nobs = n1*n2/(n1+n2)=n1*ratio/(1+ratio)
+            nobs = 1.0 / (1.0 / (nobs1 - ddof) + 1.0 / (nobs2 - ddof))
+        else:
+            nobs = nobs1 - ddof
+        return normal_power(effect_size, nobs, alpha, alternative=alternative)
+
+    # method is only added to have explicit keywords and docstring
+    def solve_power(
+        self,
+        effect_size=None,
+        nobs1=None,
+        alpha=None,
+        power=None,
+        ratio=1.0,
+        alternative="two-sided",
+    ):
+        """
+        Solve for any one parameter of the power of a two sample z-test
+
+        for z-test the keywords are:
+            effect_size, nobs1, alpha, power, ratio
+
+        exactly one needs to be ``None``, all others need numeric values
+
+        Parameters
+        ----------
+        effect_size : None or float
+            standardized effect size, difference between the two means divided
+            by the standard deviation.
+            If ratio=0, then this is the standardized mean in the one sample
+            test.
+        nobs1 : None or int or float
+            number of observations of sample 1. The number of observations of
+            sample two is ratio times the size of sample 1,
+            i.e., ``nobs2 = nobs1 * ratio``
+            ``ratio`` can be set to zero in order to get the power for a
+            one sample test.
+        alpha : None or float in interval (0,1)
+            significance level, e.g., 0.05, is the probability of a type I
+            error, that is wrong rejections if the Null Hypothesis is true.
+        power : None or float in interval (0,1)
+            power of the test, e.g., 0.8, is one minus the probability of a
+            type II error. Power is the probability that the test correctly
+            rejects the Null Hypothesis if the Alternative Hypothesis is true.
+        ratio : None or float, optional
+            ratio of the number of observations in sample 2 relative to
+            sample 1. see description of nobs1
+            The default for ratio is 1; to solve for ratio given the other
+            arguments it has to be explicitly set to None.
+        alternative : {'two-sided', 'larger', 'smaller'}, optional
+            extra argument to choose whether the power is calculated for a
+            two-sided (default) or one sided test. The one-sided test can be
+            either 'larger', 'smaller'.
+
+        Returns
+        -------
+        value : float
+            The value of the parameter that was set to None in the call. The
+            value solves the power equation given the remaining parameters.
+
+
+        Notes
+        -----
+        The function uses scipy.optimize for finding the value that satisfies
+        the power equation. It first uses ``brentq`` with a prior search for
+        bounds. If this fails to find a root, ``fsolve`` is used. If ``fsolve``
+        also fails, then, for ``alpha``, ``power`` and ``effect_size``,
+        ``brentq`` with fixed bounds is used. If these also fail to find a solution
+        of the power equation, for example because it has no solution, a
+        ``ConvergenceWarning`` is issued and ``nan`` is returned.
+
+        """
+        return super().solve_power(
+            effect_size=effect_size,
+            nobs1=nobs1,
+            alpha=alpha,
+            power=power,
+            ratio=ratio,
+            alternative=alternative,
+        )
+
+
+class FTestPower(Power):
+    """
+    Statistical Power calculations for generic F-test of a constraint
+
+    This class is not recommended, use `FTestPowerF2` with corrected interface.
+
+    This is based on Cohen's f as effect size measure.
+
+    Warning: Methods in this class have the names df_num and df_denom reversed.
+
+    See Also
+    --------
+    FTestPowerF2 :
+        Class with Cohen's f-squared as effect size, corrected keyword names.
+
+    Examples
+    --------
+    Sample size and power for multiple regression base on R-squared
+
+    Compute effect size from R-squared
+
+    >>> r2 = 0.1
+    >>> f2 = r2 / (1 - r2)
+    >>> f = np.sqrt(f2)
+    >>> r2, f2, f
+    (0.1, 0.11111111111111112, 0.33333333333333337)
+
+    Find sample size by solving for denominator df, wrongly named ``df_num``
+
+    >>> df1 = 1  # number of constraints in hypothesis test
+    >>> df2 = FTestPower().solve_power(effect_size=f, alpha=0.1, power=0.9,
+    ...                                df_denom=df1)
+    >>> ncc = 1  # default
+    >>> nobs = df2 + df1 + ncc
+    >>> df2, nobs
+    (76.46459758305376, 78.46459758305376)
+
+    verify power at df2
+
+    >>> FTestPower().power(effect_size=f, alpha=0.1, df_denom=df1, df_num=df2)
+    0.8999999972109698
+
+    """
+
+    def power(self, effect_size, df_num, df_denom, alpha, ncc=1):
+        """
+        Calculate the power of a F-test
+
+        The effect size is Cohen's ``f``, square root of ``f2``.
+
+        The sample size is given by ``nobs = df_denom + df_num + ncc``
+
+        Warning: The meaning of df_num and df_denom is reversed.
+
+        Parameters
+        ----------
+        effect_size : float
+            Standardized effect size. The effect size is here Cohen's ``f``,
+            square root of ``f2``.
+        df_num : int or float
+            Warning incorrect name
+            denominator degrees of freedom,
+            This corresponds to the number of constraints in Wald tests.
+        df_denom : int or float
+            Warning incorrect name
+            numerator degrees of freedom.
+            This corresponds to the df_resid in Wald tests.
+        alpha : float or array_like in interval (0,1)
+            significance level, e.g., 0.05, is the probability of a type I
+            error, that is wrong rejections if the Null Hypothesis is true.
+        ncc : int, optional
+            degrees of freedom correction for non-centrality parameter.
+            see Notes
+
+        Returns
+        -------
+        power : float
+            Power of the test, e.g., 0.8, is one minus the probability of a
+            type II error. Power is the probability that the test correctly
+            rejects the Null Hypothesis if the Alternative Hypothesis is true.
+
+        Notes
+        -----
+
+        sample size is given implicitly by df_num
+
+        set ncc=0 to match t-test, or f-test in LikelihoodModelResults.
+        ncc=1 matches the non-centrality parameter in R::pwr::pwr.f2.test
+
+        ftest_power with ncc=0 should also be correct for f_test in regression
+        models, with df_num and d_denom as defined there. (not verified yet)
+        """
+        if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        if np.any(np.asarray(df_num) <= 0) or np.any(np.asarray(df_denom) <= 0):
+            raise ValueError("df_num and df_denom must be positive")
+
+        pow_ = ftest_power(effect_size, df_num, df_denom, alpha, ncc=ncc)
+        # print effect_size, df_num, df_denom, alpha, pow_
+        return pow_
+
+    # method is only added to have explicit keywords and docstring
+    def solve_power(
+        self,
+        effect_size=None,
+        df_num=None,
+        df_denom=None,
+        alpha=None,
+        power=None,
+        ncc=1,
+        **kwargs,
+    ):
+        """
+        Solve for any one parameter of the power of a F-test
+
+        for the one sample F-test the keywords are:
+            effect_size, df_num, df_denom, alpha, power
+
+        Exactly one needs to be ``None``, all others need numeric values.
+
+        The effect size is Cohen's ``f``, square root of ``f2``.
+
+        The sample size is given by ``nobs = df_denom + df_num + ncc``.
+
+        Warning: The meaning of df_num and df_denom is reversed.
+
+        Parameters
+        ----------
+        effect_size : None or float
+            Standardized effect size. The effect size is here Cohen's ``f``,
+            square root of ``f2``.
+        df_num : None or int or float
+            Warning incorrect name
+            denominator degrees of freedom,
+            This corresponds to the number of constraints in Wald tests.
+            Sample size is given by ``nobs = df_denom + df_num + ncc``
+        df_denom : None or int or float
+            Warning incorrect name
+            numerator degrees of freedom.
+            This corresponds to the df_resid in Wald tests.
+        alpha : None or float in interval (0,1)
+            significance level, e.g., 0.05, is the probability of a type I
+            error, that is wrong rejections if the Null Hypothesis is true.
+        power : None or float in interval (0,1)
+            power of the test, e.g., 0.8, is one minus the probability of a
+            type II error. Power is the probability that the test correctly
+            rejects the Null Hypothesis if the Alternative Hypothesis is true.
+        ncc : int, optional
+            degrees of freedom correction for non-centrality parameter.
+            see Notes
+        **kwargs
+            ``kwargs`` are not used and included for backwards compatibility.
+            If ``nobs`` is used as keyword, then a warning is issued. All
+            other keywords in ``kwargs`` raise a ValueError.
+
+        Returns
+        -------
+        value : float
+            The value of the parameter that was set to None in the call. The
+            value solves the power equation given the remaining parameters.
+
+
+        Notes
+        -----
+        The method uses scipy.optimize for finding the value that satisfies
+        the power equation. It first uses ``brentq`` with a prior search for
+        bounds. If this fails to find a root, ``fsolve`` is used. If ``fsolve``
+        also fails, then, for ``alpha``, ``power`` and ``effect_size``,
+        ``brentq`` with fixed bounds is used. If these also fail to find a solution
+        of the power equation, for example because it has no solution, a
+        ``ConvergenceWarning`` is issued and ``nan`` is returned.
+
+        """
+        if kwargs:
+            if "nobs" in kwargs:
+                warnings.warn("nobs is not used", stacklevel=2)
+            else:
+                raise ValueError(f"incorrect keyword(s) {kwargs}")
+        return super().solve_power(
+            effect_size=effect_size,
+            df_num=df_num,
+            df_denom=df_denom,
+            alpha=alpha,
+            power=power,
+            ncc=ncc,
+        )
+
+
+class FTestPowerF2(Power):
+    """
+    Statistical Power calculations for generic F-test of a constraint
+
+    This is based on Cohen's f^2 as effect size measure.
+
+    Examples
+    --------
+    Sample size and power for multiple regression base on R-squared
+
+    Compute effect size from R-squared
+
+    >>> r2 = 0.1
+    >>> f2 = r2 / (1 - r2)
+    >>> f = np.sqrt(f2)
+    >>> r2, f2, f
+    (0.1, 0.11111111111111112, 0.33333333333333337)
+
+    Find sample size by solving for denominator degrees of freedom.
+
+    >>> df1 = 1  # number of constraints in hypothesis test
+    >>> df2 = FTestPowerF2().solve_power(effect_size=f2, alpha=0.1, power=0.9,
+    ...                                  df_num=df1)
+    >>> ncc = 1  # default
+    >>> nobs = df2 + df1 + ncc
+    >>> df2, nobs
+    (76.46459758305376, 78.46459758305376)
+
+    verify power at df2
+
+    >>> FTestPowerF2().power(effect_size=f2, alpha=0.1, df_num=df1, df_denom=df2)
+    0.8999999972109698
+
+    """
+
+    def power(self, effect_size, df_num, df_denom, alpha, ncc=1):
+        """
+        Calculate the power of a F-test
+
+        The effect size is Cohen's ``f^2``.
+
+        The sample size is given by ``nobs = df_denom + df_num + ncc``
+
+        Parameters
+        ----------
+        effect_size : float
+            The effect size is here Cohen's ``f2``. This is equal to
+            the noncentrality of an F-test divided by nobs.
+        df_num : int or float
+            Numerator degrees of freedom,
+            This corresponds to the number of constraints in Wald tests.
+        df_denom : int or float
+            Denominator degrees of freedom.
+            This corresponds to the df_resid in Wald tests.
+        alpha : float or array_like in interval (0,1)
+            Significance level, e.g., 0.05, is the probability of a type I
+            error, that is wrong rejections if the Null Hypothesis is true.
+        ncc : int, optional
+            Degrees of freedom correction for non-centrality parameter.
+            see Notes
+
+        Returns
+        -------
+        power : float
+            Power of the test, e.g., 0.8, is one minus the probability of a
+            type II error. Power is the probability that the test correctly
+            rejects the Null Hypothesis if the Alternative Hypothesis is true.
+
+        Notes
+        -----
+        The sample size is given implicitly by df_denom
+
+        set ncc=0 to match t-test, or f-test in LikelihoodModelResults.
+        ncc=1 matches the non-centrality parameter in R::pwr::pwr.f2.test
+
+        ftest_power with ncc=0 should also be correct for f_test in regression
+        models, with df_num and d_denom as defined there. (not verified yet)
+        """
+        if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        if np.any(np.asarray(df_num) <= 0) or np.any(np.asarray(df_denom) <= 0):
+            raise ValueError("df_num and df_denom must be positive")
+
+        pow_ = ftest_power_f2(effect_size, df_num, df_denom, alpha, ncc=ncc)
+        return pow_
+
+    # method is only added to have explicit keywords and docstring
+    def solve_power(
+        self,
+        effect_size=None,
+        df_num=None,
+        df_denom=None,
+        alpha=None,
+        power=None,
+        ncc=1,
+    ):
+        """
+        Solve for any one parameter of the power of a F-test
+
+        for the one sample F-test the keywords are:
+            effect_size, df_num, df_denom, alpha, power
+
+        Exactly one needs to be ``None``, all others need numeric values.
+
+        The effect size is Cohen's ``f2``.
+
+        The sample size is given by ``nobs = df_denom + df_num + ncc``, and
+        can be found by solving for df_denom.
+
+        Parameters
+        ----------
+        effect_size : None or float
+            The effect size is here Cohen's ``f2``. This is equal to
+            the noncentrality of an F-test divided by nobs.
+        df_num : None or int or float
+            Numerator degrees of freedom,
+            This corresponds to the number of constraints in Wald tests.
+        df_denom : None or int or float
+            Denominator degrees of freedom.
+            This corresponds to the df_resid in Wald tests.
+        alpha : None or float in interval (0,1)
+            significance level, e.g., 0.05, is the probability of a type I
+            error, that is wrong rejections if the Null Hypothesis is true.
+        power : None or float in interval (0,1)
+            power of the test, e.g., 0.8, is one minus the probability of a
+            type II error. Power is the probability that the test correctly
+            rejects the Null Hypothesis if the Alternative Hypothesis is true.
+        ncc : int, optional
+            degrees of freedom correction for non-centrality parameter.
+            see Notes
+
+        Returns
+        -------
+        value : float
+            The value of the parameter that was set to None in the call. The
+            value solves the power equation given the remaining parameters.
+
+
+        Notes
+        -----
+        The function uses scipy.optimize for finding the value that satisfies
+        the power equation. It first uses ``brentq`` with a prior search for
+        bounds. If this fails to find a root, ``fsolve`` is used. If ``fsolve``
+        also fails, then, for ``alpha``, ``power`` and ``effect_size``,
+        ``brentq`` with fixed bounds is used. If these also fail to find a solution
+        of the power equation, for example because it has no solution, a
+        ``ConvergenceWarning`` is issued and ``nan`` is returned.
+
+        """
+
+        return super().solve_power(
+            effect_size=effect_size,
+            df_num=df_num,
+            df_denom=df_denom,
+            alpha=alpha,
+            power=power,
+            ncc=ncc,
+        )
+
+
+class FTestAnovaPower(Power):
+    """
+    Statistical Power calculations F-test for one factor balanced ANOVA
+
+    This is based on Cohen's f as effect size measure.
+
+    See Also
+    --------
+    statsmodels.stats.oneway.effectsize_oneway
+
+    """
+
+    def power(self, effect_size, nobs, alpha, k_groups=2):
+        """
+        Calculate the power of a F-test for one factor ANOVA
+
+        Parameters
+        ----------
+        effect_size : float
+            standardized effect size. The effect size is here Cohen's f, square
+            root of "f2".
+        nobs : int or float
+            sample size, number of observations.
+        alpha : float in interval (0,1)
+            significance level, e.g., 0.05, is the probability of a type I
+            error, that is wrong rejections if the Null Hypothesis is true.
+        k_groups : int or float
+            number of groups in the ANOVA or k-sample comparison. Default is 2.
+
+        Returns
+        -------
+        power : float
+            Power of the test, e.g., 0.8, is one minus the probability of a
+            type II error. Power is the probability that the test correctly
+            rejects the Null Hypothesis if the Alternative Hypothesis is true.
+
+        """
+        return ftest_anova_power(effect_size, nobs, alpha, k_groups=k_groups)
+
+    # method is only added to have explicit keywords and docstring
+    def solve_power(
+        self, effect_size=None, nobs=None, alpha=None, power=None, k_groups=2
+    ):
+        """
+        Solve for any one parameter of the power of a F-test
+
+        for the one sample F-test the keywords are:
+            effect_size, nobs, alpha, power
+
+        Exactly one needs to be ``None``, all others need numeric values.
+
+
+        Parameters
+        ----------
+        effect_size : None or float
+            standardized effect size. The effect size is here Cohen's f,
+            square root of "f2". effect size has to be positive.
+        nobs : None or int or float
+            sample size, number of observations.
+        alpha : None or float in interval (0,1)
+            significance level, e.g., 0.05, is the probability of a type I
+            error, that is wrong rejections if the Null Hypothesis is true.
+        power : None or float in interval (0,1)
+            power of the test, e.g., 0.8, is one minus the probability of a
+            type II error. Power is the probability that the test correctly
+            rejects the Null Hypothesis if the Alternative Hypothesis is true.
+        k_groups : int or float, optional
+            number of groups in the ANOVA or k-sample comparison. Default is 2.
+
+        Returns
+        -------
+        value : float
+            The value of the parameter that was set to None in the call. The
+            value solves the power equation given the remaining parameters.
+
+
+        Notes
+        -----
+        The function uses scipy.optimize for finding the value that satisfies
+        the power equation. It first uses ``brentq`` with a prior search for
+        bounds. If this fails to find a root, ``fsolve`` is used. If ``fsolve``
+        also fails, then, for ``alpha``, ``power`` and ``effect_size``,
+        ``brentq`` with fixed bounds is used. If these also fail to find a solution
+        of the power equation, for example because it has no solution, a
+        ``ConvergenceWarning`` is issued and ``nan`` is returned.
+
+        The effect size is found with ``brentq``, starting with the bracket
+        (1e-8, 1 - 1e-8), whose upper bound is doubled up to 1000 while the
+        power at it is below the target.
+
+        .. versionchanged:: 0.16.0
+
+           Effect sizes larger than 1 are found, and nan with a
+           ``ConvergenceWarning`` is returned if there is no solution. Both
+           cases used to raise a ``ValueError``.
+        """
+        # update start values for root finding
+        if k_groups is not None:
+            self.start_ttp["nobs"] = k_groups * 10
+            self.start_bqexp["nobs"] = {"low": k_groups * 2, "start_upp": k_groups * 10}
+        # first attempt at special casing
+        if effect_size is None:
+            return self._solve_effect_size(
+                effect_size=effect_size,
+                nobs=nobs,
+                alpha=alpha,
+                k_groups=k_groups,
+                power=power,
+            )
+
+        return super().solve_power(
+            effect_size=effect_size,
+            nobs=nobs,
+            alpha=alpha,
+            k_groups=k_groups,
+            power=power,
+        )
+
+    def _solve_effect_size(
+        self, effect_size=None, nobs=None, alpha=None, power=None, k_groups=2
+    ):
+        """experimental, test failure in solve_power for effect_size"""
+
+        def func(x):
+            effect_size = x
+            return self._power_identity(
+                effect_size=effect_size,
+                nobs=nobs,
+                alpha=alpha,
+                k_groups=k_groups,
+                power=power,
+            )
+
+        # Cohen's f is not bounded by 1. The power increases with f, so the
+        # upper bound is doubled until the power at it exceeds the target.
+        upp = 1 - 1e-8
+        while func(upp) < 0 and upp < 1000:
+            upp *= 2
+        try:
+            val, r = optimize.brentq(func, 1e-8, upp, full_output=True)
+        except ValueError:
+            # no sign change in the bracket, e.g. for a power below alpha
+            from statsmodels.tools.sm_exceptions import (
+                ConvergenceWarning,
+                convergence_doc,
+            )
+
+            warnings.warn(
+                convergence_doc
+                + "The power equation has no solution for the effect size in "
+                f"(1e-8, {upp}); returning nan.",
+                ConvergenceWarning,
+                stacklevel=3,
+            )
+            return np.nan
+        if not r.converged:
+            print(r)
+        return val
+
+
+class GofChisquarePower(Power):
+    """Statistical Power calculations for one sample chisquare test"""
+
+    def power(
+        self, effect_size, nobs, alpha, n_bins, ddof=0
+    ):  # alternative='two-sided'):
+        """
+        Calculate the power of a chisquare test for one sample
+
+        Only two-sided alternative is implemented
+
+        Parameters
+        ----------
+        effect_size : float
+            standardized effect size, according to Cohen's definition.
+            see :func:`statsmodels.stats.gof.chisquare_effectsize`
+        nobs : int or float
+            sample size, number of observations.
+        alpha : float in interval (0,1)
+            significance level, e.g., 0.05, is the probability of a type I
+            error, that is wrong rejections if the Null Hypothesis is true.
+        n_bins : int
+            number of bins or cells in the distribution.
+        ddof : int, optional
+            Degrees of freedom correction for the chisquare distribution.
+
+        Returns
+        -------
+        power : float
+            Power of the test, e.g., 0.8, is one minus the probability of a
+            type II error. Power is the probability that the test correctly
+            rejects the Null Hypothesis if the Alternative Hypothesis is true.
+
+        """
+        from statsmodels.stats.gof import chisquare_power
+
+        return chisquare_power(effect_size, nobs, n_bins, alpha, ddof=ddof)
+
+    # method is only added to have explicit keywords and docstring
+    def solve_power(
+        self, effect_size=None, nobs=None, alpha=None, power=None, n_bins=2
+    ):
+        """
+        Solve for any one parameter of the power of a one sample chisquare-test
+
+        for the one sample chisquare-test the keywords are:
+            effect_size, nobs, alpha, power
+
+        Exactly one needs to be ``None``, all others need numeric values.
+
+        n_bins needs to be defined, a default=2 is used.
+
+
+        Parameters
+        ----------
+        effect_size : None or float
+            standardized effect size, according to Cohen's definition.
+            see :func:`statsmodels.stats.gof.chisquare_effectsize`
+        nobs : None or int or float
+            sample size, number of observations.
+        alpha : None or float in interval (0,1)
+            significance level, e.g., 0.05, is the probability of a type I
+            error, that is wrong rejections if the Null Hypothesis is true.
+        power : None or float in interval (0,1)
+            power of the test, e.g., 0.8, is one minus the probability of a
+            type II error. Power is the probability that the test correctly
+            rejects the Null Hypothesis if the Alternative Hypothesis is true.
+        n_bins : int, optional
+            number of bins or cells in the distribution
+
+        Returns
+        -------
+        value : float
+            The value of the parameter that was set to None in the call. The
+            value solves the power equation given the remaining parameters.
+
+
+        Notes
+        -----
+        The function uses scipy.optimize for finding the value that satisfies
+        the power equation. It first uses ``brentq`` with a prior search for
+        bounds. If this fails to find a root, ``fsolve`` is used. If ``fsolve``
+        also fails, then, for ``alpha``, ``power`` and ``effect_size``,
+        ``brentq`` with fixed bounds is used. If these also fail to find a solution
+        of the power equation, for example because it has no solution, a
+        ``ConvergenceWarning`` is issued and ``nan`` is returned.
+
+        """
+        return super().solve_power(
+            effect_size=effect_size, nobs=nobs, n_bins=n_bins, alpha=alpha, power=power
+        )
+
+
+# shortcut functions
+tt_solve_power = TTestPower().solve_power
+tt_ind_solve_power = TTestIndPower().solve_power
+zt_ind_solve_power = NormalIndPower().solve_power

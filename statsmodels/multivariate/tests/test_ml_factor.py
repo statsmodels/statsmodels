@@ -1,0 +1,416 @@
+import warnings
+
+import numpy as np
+from numpy.testing import assert_allclose, assert_equal
+import pytest
+from scipy.optimize import approx_fprime
+
+from statsmodels.multivariate.factor import Factor
+from statsmodels.tools.numdiff import approx_fprime as approx_fprime_num
+from statsmodels.tools.sm_exceptions import ConvergenceWarning, EstimationWarning
+from statsmodels.tools.testing import warns_or_none
+
+
+# A small model for basic testing
+def _toy():
+    uniq = np.r_[4, 9, 16]
+    load = np.asarray([[3, 1, 2], [2, 5, 8]]).T
+    par = np.r_[2, 3, 4, 3, 1, 2, 2, 5, 8]
+    corr = np.asarray([[1, 0.5, 0.25], [0.5, 1, 0.5], [0.25, 0.5, 1]])
+    return uniq, load, corr, par
+
+
+def test_loglike():
+
+    uniq, load, corr, par = _toy()
+    fa = Factor(n_factor=2, corr=corr)
+
+    # Two ways of passing the parameters to loglike
+    ll1 = fa.loglike((load, uniq))
+    ll2 = fa.loglike(par)
+
+    assert_allclose(ll1, ll2)
+
+
+def test_score():
+
+    uniq, load, corr, par = _toy()
+    fa = Factor(n_factor=2, corr=corr)
+
+    def f(par):
+        return fa.loglike(par)
+
+    par2 = np.r_[0.1, 0.2, 0.3, 0.4, 0.3, 0.1, 0.2, -0.2, 0, 0.8, 0.5, 0]
+
+    for pt in (par, par2):
+        g1 = approx_fprime(pt, f, 1e-8)
+        g2 = fa.score(pt)
+        assert_allclose(g1, g2, atol=1e-3)
+
+
+def test_score_tuple_params():
+    # With the (loadings, uniquenesses) tuple, score is still the derivative
+    # with respect to the packed parameters (the square roots of the
+    # uniquenesses, then the loadings one factor at a time)
+    uniq, load, corr, par = _toy()
+    fa = Factor(n_factor=2, corr=corr)
+    score = fa.score((load, uniq))
+    assert_allclose(score, fa.score(par), rtol=1e-13)
+    assert_allclose(score, approx_fprime_num(par, fa.loglike, centered=True), rtol=1e-6)
+
+
+def test_exact():
+    # Test if we can recover exact factor-structured matrices with
+    # default starting values.
+
+    rs = np.random.RandomState(3427)
+
+    # Works for larger k_var but slow for routine testing.
+    for k_var in 5, 10, 25:
+        for n_factor in 1, 2, 3:
+            load = rs.normal(size=(k_var, n_factor))
+            uniq = np.linspace(1, 2, k_var)
+            c = np.dot(load, load.T)
+            c.flat[:: c.shape[0] + 1] += uniq
+            s = np.sqrt(np.diag(c))
+            c /= np.outer(s, s)
+            fa = Factor(corr=c, n_factor=n_factor, method="ml")
+            rslt = fa.fit(rng=np.random.RandomState(3427))
+            assert_allclose(rslt.fitted_cov, c, rtol=1e-4, atol=1e-4)
+            rslt.summary()  # smoke test
+
+
+def test_exact_em():
+    # Test if we can recover exact factor-structured matrices with
+    # default starting values using the EM algorithm.
+
+    rs = np.random.RandomState(23324)
+
+    # Works for larger k_var but slow for routine testing.
+    for k_var in 5, 10, 25:
+        for n_factor in 1, 2, 3:
+            load = rs.normal(size=(k_var, n_factor))
+            uniq = np.linspace(1, 2, k_var)
+            c = np.dot(load, load.T)
+            c.flat[:: c.shape[0] + 1] += uniq
+            s = np.sqrt(np.diag(c))
+            c /= np.outer(s, s)
+            fa = Factor(corr=c, n_factor=n_factor, method="ml")
+            load_e, uniq_e = fa._fit_ml_em(2000, rng=np.random.RandomState(3427))
+            c_e = np.dot(load_e, load_e.T)
+            c_e.flat[:: c_e.shape[0] + 1] += uniq_e
+            assert_allclose(c_e, c, rtol=1e-4, atol=1e-4)
+
+
+def test_fit_ml_em_random_state():
+    # Ensure Factor._fit_ml_em doesn't change numpy's singleton random state
+    # see #7357
+
+    T = 10
+    rs = np.random.RandomState(3427)
+    epsilon = rs.multivariate_normal(np.zeros(3), np.eye(3), size=T).T
+    initial = np.random.get_state()
+    rs = np.random.RandomState(3427)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="Fitting did not converge")
+        Factor(endog=epsilon, n_factor=2, method="ml").fit(rng=rs)
+    final = np.random.get_state()
+
+    assert initial[0] == final[0]
+    assert_equal(initial[1], final[1])
+    assert initial[2:] == final[2:]
+
+
+def _stderr_structure(n_factor):
+    # Exact factor structures with communalities from 0.2 to 0.8
+    load = np.array(
+        [
+            [0.8, 0.2, 0.1],
+            [0.7, 0.3, -0.2],
+            [0.6, -0.1, 0.4],
+            [0.5, -0.4, 0.2],
+            [0.6, 0.5, 0.0],
+            [0.4, 0.3, 0.5],
+            [0.5, -0.3, -0.4],
+            [0.3, 0.6, -0.1],
+            [0.7, 0.0, 0.3],
+        ]
+    )[: 3 * n_factor + 2, :n_factor]
+    uniq = 1 - (load**2).sum(1)
+    return load, uniq
+
+
+def _delta_method_jacobian(load, uniq):
+    # Derivative of the estimates with respect to the elements of the upper
+    # triangle of the covariance matrix, by central differences of Factor.fit
+    p, k = load.shape
+    sigma = load @ load.T + np.diag(uniq)
+    rows, cols = np.triu_indices(p)
+
+    def estimate(cov):
+        sd = np.sqrt(np.diag(cov))
+        mod = Factor(corr=cov / np.outer(sd, sd), n_factor=k, method="ml")
+        res = mod.fit(start=(load, uniq), opt={"gtol": 1e-8})
+        # Match the order and the signs of the factors to load
+        dots = res.loadings.T @ load
+        order = np.abs(dots).argmax(0)
+        est = res.loadings[:, order] * np.sign(dots[order, np.arange(k)])
+        return np.r_[est.T.ravel(), res.uniqueness]
+
+    step = 1e-3
+    jac = []
+    for r, c in zip(rows, cols, strict=True):
+        delta = np.zeros((p, p))
+        delta[r, c] = delta[c, r] = step
+        jac.append((estimate(sigma + delta) - estimate(sigma - delta)) / (2 * step))
+    return np.array(jac).T
+
+
+def _delta_method_stderr(jac, load, uniq, nobs, kurt):
+    # Delta method standard errors with the asymptotic covariance of the
+    # sample covariance matrix for normal factors and independent unique
+    # errors with excess kurtosis kurt:
+    # Cov(s_rc, s_tu) = sigma_rt sigma_cu + sigma_ru sigma_ct, and the fourth
+    # cumulants of the unique errors add kurt * uniq**2 to Var(s_ii)
+    p, k = load.shape
+    sigma = load @ load.T + np.diag(uniq)
+    rows, cols = np.triu_indices(p)
+    gamma = sigma[np.ix_(rows, rows)] * sigma[np.ix_(cols, cols)]
+    gamma += sigma[np.ix_(rows, cols)] * sigma[np.ix_(cols, rows)]
+    diag = np.flatnonzero(rows == cols)
+    gamma[diag, diag] += kurt * uniq**2
+    se = np.sqrt(np.diag(jac @ gamma @ jac.T) / nobs)
+    return se[: p * k].reshape(k, p).T, se[p * k :]
+
+
+@pytest.mark.parametrize("n_factor", [1, 2, 3])
+def test_stderr_delta_method(n_factor):
+    # The standard errors are the delta method standard errors of the
+    # estimates as functions of the sample covariance matrix
+    load, uniq = _stderr_structure(n_factor)
+    nobs = 250
+    corr = load @ load.T + np.diag(uniq)
+    res = Factor(corr=corr, n_factor=n_factor, method="ml", nobs=nobs).fit(
+        start=(load, uniq)
+    )
+    assert_allclose(res.fitted_cov, corr, rtol=1e-10)
+    jac = _delta_method_jacobian(res.loadings, uniq)
+    p = load.shape[0]
+    kurts = [0.0, 1.5, np.linspace(-1, 4, p)]
+    # The precision of the optimizer's solutions in the central differences
+    # limits rtol
+    for kurt in kurts:
+        load_se, uniq_se = _delta_method_stderr(jac, res.loadings, uniq, nobs, kurt)
+        assert_allclose(res.uniq_stderr(kurt), uniq_se, rtol=2e-3)
+    load_se, _ = _delta_method_stderr(jac, res.loadings, uniq, nobs, 0.0)
+    assert_allclose(res.load_stderr, load_se, rtol=2e-3)
+    # Excess kurtosis as a list
+    assert_allclose(res.uniq_stderr(list(kurts[2])), res.uniq_stderr(kurts[2]))
+
+
+def test_stderr_kurt_invalid():
+    load, uniq = _stderr_structure(1)
+    corr = load @ load.T + np.diag(uniq)
+    res = Factor(corr=corr, n_factor=1, method="ml", nobs=100).fit(start=(load, uniq))
+    with pytest.raises(ValueError, match="one value per variable"):
+        res.uniq_stderr(np.ones(3))
+
+
+def test_em():
+    rs = np.random.RandomState(3427)
+    n_factor = 1
+    cor = np.asarray([[1, 0.5, 0.3], [0.5, 1, 0], [0.3, 0, 1]])
+
+    fa = Factor(corr=cor, n_factor=n_factor, method="ml")
+    rslt = fa.fit(opt={"gtol": 1e-3}, rng=rs)
+    # Should add tests for these
+    # load_opt = rslt.loadings
+    # uniq_opt = rslt.uniqueness
+
+    load_em, uniq_em = fa._fit_ml_em(1000, rng=np.random.RandomState(3427))
+    cc = np.dot(load_em, load_em.T)
+    cc.flat[:: cc.shape[0] + 1] += uniq_em
+
+    assert_allclose(cc, rslt.fitted_cov, rtol=1e-2, atol=1e-2)
+
+
+def _exact_two_factor():
+    # An exact two-factor structure (communalities 0.25 to 0.73)
+    load = np.array(
+        [[0.8, 0.3], [0.7, 0.4], [0.75, -0.2], [0.6, -0.4], [0.5, 0.5], [0.65, 0.0]]
+    )
+    uniq = 1 - (load**2).sum(1)
+    corr = load @ load.T + np.diag(uniq)
+    return load, uniq, corr
+
+
+def test_fit_start_values():
+    load, uniq, corr = _exact_two_factor()
+    res = Factor(corr=corr, n_factor=2, method="ml").fit(start=(load, uniq))
+    # The start is the maximum of the likelihood.  It is returned, rotated so
+    # that loadings.T @ diag(1 / uniq) @ loadings is diagonal (IC3 of Bai
+    # and Li).
+    assert_allclose(res.uniqueness, uniq, rtol=1e-10)
+    assert_allclose(res.loadings @ res.loadings.T, load @ load.T, rtol=1e-10)
+    assert_allclose(res.fitted_cov, corr, rtol=1e-10)
+    lul = res.loadings.T @ (res.loadings / uniq[:, None])
+    # The off-diagonal element is zero
+    assert_allclose(lul[0, 1], 0, atol=1e-12)
+    # and the diagonal holds the (rotation invariant) eigenvalues
+    eigenvals = np.linalg.eigvalsh(load.T @ (load / uniq[:, None]))
+    assert_allclose(np.sort(np.diag(lul)), eigenvals, rtol=1e-10)
+
+    # The default start reaches the same covariance up to the optimizer's
+    # tolerance
+    res = Factor(corr=corr, n_factor=2, method="ml").fit(rng=0)
+    assert_allclose(res.fitted_cov, corr, rtol=1e-5)
+
+
+@pytest.mark.parametrize(
+    "case, match",
+    [("short", "incompatible dimensions"), ("three", "Invalid starting values")],
+)
+def test_fit_start_values_invalid(case, match):
+    load, uniq, corr = _exact_two_factor()
+    start = (load, uniq[:-1]) if case == "short" else (load, uniq, uniq)
+    mod = Factor(corr=corr, n_factor=2, method="ml")
+    with pytest.raises(ValueError, match=match):
+        mod.fit(start=start)
+
+
+def test_near_zero_uniqueness_warns():
+    # The factor explains the first variable almost perfectly: the maximum of
+    # the likelihood has a uniqueness of 1e-12 (a Heywood case)
+    load = np.array([np.sqrt(1 - 1e-12), 0.8, 0.7, 0.6, 0.5])
+    uniq = 1 - load**2
+    corr = np.outer(load, load)
+    np.fill_diagonal(corr, 1)
+    mod = Factor(corr=corr, n_factor=1, method="ml")
+    # The optimizer can stop at the maximum on the boundary without reporting
+    # convergence, as it does on Pyodide
+    with (
+        pytest.warns(EstimationWarning, match="nearly zero"),
+        warns_or_none(ConvergenceWarning, match="Fitting did not converge"),
+    ):
+        res = mod.fit(start=(load[:, None], uniq))
+    assert res.uniqueness[0] < 1e-10
+    assert_allclose(res.uniqueness[1:], uniq[1:], rtol=1e-6)
+
+
+def test_1factor():
+    """
+    # R code:
+    r = 0.4
+    p = 4
+    ii = seq(0, p-1)
+    ii = outer(ii, ii, "-")
+    ii = abs(ii)
+    cm = r^ii
+    fa = factanal(covmat=cm, factors=1)
+    print(fa, digits=10)
+    """
+    r = 0.4
+    p = 4
+    ii = np.arange(p)
+    cm = r ** np.abs(np.subtract.outer(ii, ii))
+
+    fa = Factor(corr=cm, n_factor=1, method="ml")
+    rs = np.random.RandomState(3427)
+    rslt = fa.fit(rng=rs)
+
+    if rslt.loadings[0, 0] < 0:
+        rslt.loadings[:, 0] *= -1
+
+    # R solution, but our likelihood is higher
+    # uniq = np.r_[0.8392472054, 0.5820958187, 0.5820958187, 0.8392472054]
+    # load = np.asarray([[0.4009399224, 0.6464550935, 0.6464550935,
+    #                     0.4009399224]]).T
+    # l1 = fa.loglike(fa._pack(load, uniq))
+    # l2 = fa.loglike(fa._pack(rslt.loadings, rslt.uniqueness))
+
+    # So use a smoke test
+    uniq = np.r_[0.85290232, 0.60916033, 0.55382266, 0.82610666]
+    load = np.asarray([[0.38353316], [0.62517171], [0.66796508], [0.4170052]])
+
+    assert_allclose(load, rslt.loadings, rtol=1e-3, atol=1e-3)
+    assert_allclose(uniq, rslt.uniqueness, rtol=1e-3, atol=1e-3)
+
+    assert_equal(rslt.df, 2)
+
+
+@pytest.mark.parametrize("stderr", ["uniq_stderr", "load_stderr"])
+def test_stderr_requires_ml_and_nobs(stderr):
+    def get_stderr(res):
+        if stderr == "uniq_stderr":
+            return res.uniq_stderr()
+        return res.load_stderr
+
+    ii = np.arange(4)
+    cm = 0.4 ** np.abs(np.subtract.outer(ii, ii))
+    res = Factor(corr=cm, n_factor=1, nobs=100).fit()
+    with pytest.raises(ValueError, match="only available under ML"):
+        get_stderr(res)
+    res = Factor(corr=cm, n_factor=1, method="ml").fit(rng=0)
+    with pytest.raises(ValueError, match="nobs is required"):
+        get_stderr(res)
+
+
+def test_2factor():
+    """
+    # R code:
+    r = 0.4
+    p = 6
+    ii = seq(0, p-1)
+    ii = outer(ii, ii, "-")
+    ii = abs(ii)
+    cm = r^ii
+    factanal(covmat=cm, factors=2)
+    """
+    rs = np.random.RandomState(328921)
+    r = 0.4
+    p = 6
+    ii = np.arange(p)
+    cm = r ** np.abs(np.subtract.outer(ii, ii))
+
+    fa = Factor(corr=cm, n_factor=2, nobs=100, method="ml")
+    rslt = fa.fit(rng=rs)
+
+    for j in 0, 1:
+        if rslt.loadings[0, j] < 0:
+            rslt.loadings[:, j] *= -1
+
+    uniq = np.r_[0.782, 0.367, 0.696, 0.696, 0.367, 0.782]
+    assert_allclose(uniq, rslt.uniqueness, rtol=1e-3, atol=1e-3)
+
+    loads = [
+        np.r_[0.323, 0.586, 0.519, 0.519, 0.586, 0.323],
+        np.r_[0.337, 0.538, 0.187, -0.187, -0.538, -0.337],
+    ]
+    for k in 0, 1:
+        if np.dot(loads[k], rslt.loadings[:, k]) < 0:
+            loads[k] *= -1
+        assert_allclose(loads[k], rslt.loadings[:, k], rtol=1e-3, atol=1e-3)
+
+    assert_equal(rslt.df, 4)
+
+    # Standard errors, the method is checked in test_stderr_delta_method.
+    # The two factors are weakly separated (the diagonal of
+    # L' diag(1/U) L is 2.91 and 1.97), so the standard errors of the
+    # loadings are large.  A simulation with 400 samples of 4000
+    # observations from the fitted model gave standard deviations of the
+    # estimates within 8% of these values (after scaling to nobs=100).
+    e = np.asarray(
+        [0.10719077, 0.22229029, 0.11356493, 0.11356492, 0.22229013, 0.10719081]
+    )
+    assert_allclose(rslt.uniq_stderr(), e, rtol=1e-4)
+    e = np.asarray(
+        [
+            [0.38576508, 0.40962322],
+            [0.68392277, 0.59850048],
+            [0.22147930, 0.63356080],
+            [0.22148029, 0.63356052],
+            [0.68392340, 0.59849938],
+            [0.38576614, 0.40962237],
+        ]
+    )
+    assert_allclose(rslt.load_stderr, e, rtol=1e-4)

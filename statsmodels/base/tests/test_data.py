@@ -1,0 +1,1452 @@
+from statsmodels.compat.pandas import (
+    assert_frame_equal,
+    assert_series_equal,
+    make_dataframe,
+)
+from statsmodels.compat.python import PYTHON_IMPL_WASM
+
+import json
+import pickle
+import subprocess
+import sys
+
+import numpy as np
+from numpy.testing import assert_allclose, assert_equal
+import pandas as pd
+import pytest
+
+from statsmodels.base import data as sm_data
+from statsmodels.discrete.discrete_model import Logit
+from statsmodels.formula import handle_formula_data, options as formula_options
+from statsmodels.genmod import families
+from statsmodels.genmod.generalized_linear_model import GLM
+from statsmodels.othermod.betareg import BetaModel
+from statsmodels.regression.linear_model import OLS
+from statsmodels.tools.sm_exceptions import MissingDataError
+
+# FIXME: do not leave commented-out, enable or move/remove
+# class TestDates:
+#    @classmethod
+#    def setup_class(cls):
+#        nrows = 10
+#        cls.dates_result = cls.dates_results = rs.random(nrows)
+#
+#    def test_dates(self):
+#        np.testing.assert_equal(data.wrap_output(self.dates_input, 'dates'),
+#                                self.dates_result)
+
+
+class TestArrays:
+    @classmethod
+    def setup_class(cls):
+        rs = np.random.RandomState(8643652)
+        cls.endog = rs.random(10)
+        cls.exog = np.c_[np.ones(10), rs.random((10, 2))]
+        cls.data = sm_data.handle_data(cls.endog, cls.exog)
+        nrows = 10
+        nvars = 3
+        cls.col_result = cls.col_input = rs.random(nvars)
+        cls.row_result = cls.row_input = rs.random(nrows)
+        cls.cov_result = cls.cov_input = rs.random((nvars, nvars))
+        cls.xnames = ["const", "x1", "x2"]
+        cls.ynames = "y"
+        cls.row_labels = None
+
+    def test_orig(self):
+        np.testing.assert_equal(self.data.orig_endog, self.endog)
+        np.testing.assert_equal(self.data.orig_exog, self.exog)
+
+    def test_endogexog(self):
+        np.testing.assert_equal(self.data.endog, self.endog)
+        np.testing.assert_equal(self.data.exog, self.exog)
+
+    def test_attach(self):
+        data = self.data
+        # this makes sure what the wrappers need work but not the wrapped
+        # results themselves
+        np.testing.assert_equal(
+            data.wrap_output(self.col_input, "columns"), self.col_result
+        )
+        np.testing.assert_equal(
+            data.wrap_output(self.row_input, "rows"), self.row_result
+        )
+        np.testing.assert_equal(
+            data.wrap_output(self.cov_input, "cov"), self.cov_result
+        )
+
+    def test_names(self):
+        data = self.data
+        np.testing.assert_equal(data.xnames, self.xnames)
+        np.testing.assert_equal(data.ynames, self.ynames)
+
+    def test_labels(self):
+        # HACK: because numpy main after NA stuff assert_equal fails on
+        # pandas indices
+        # FIXME: see if this can be de-hacked
+        assert np.all(self.data.row_labels == self.row_labels)
+
+
+class TestArrays2dEndog(TestArrays):
+    @classmethod
+    def setup_class(cls):
+        super().setup_class()
+        rs = np.random.RandomState(8643652)
+        cls.endog = rs.random((10, 1))
+        cls.exog = np.c_[np.ones(10), rs.random((10, 2))]
+        cls.data = sm_data.handle_data(cls.endog, cls.exog)
+
+    def test_endogexog(self):
+        np.testing.assert_equal(self.data.endog, self.endog.squeeze())
+        np.testing.assert_equal(self.data.exog, self.exog)
+
+
+class TestArrays1dExog(TestArrays):
+    @classmethod
+    def setup_class(cls):
+        rs = np.random.RandomState(8643652)
+        super().setup_class()
+        cls.endog = rs.random(10)
+        exog = rs.random(10)
+        cls.data = sm_data.handle_data(cls.endog, exog)
+        cls.exog = exog[:, None]
+        cls.xnames = ["x1"]
+        cls.ynames = "y"
+
+    def test_orig(self):
+        np.testing.assert_equal(self.data.orig_endog, self.endog)
+        np.testing.assert_equal(self.data.orig_exog, self.exog.squeeze())
+
+
+class TestDataFrames(TestArrays):
+    @classmethod
+    def setup_class(cls):
+        rs = np.random.RandomState(8643652)
+        cls.endog = pd.DataFrame(rs.random(10), columns=["y_1"])
+        exog = pd.DataFrame(rs.random((10, 2)), columns=["x_1", "x_2"])
+        exog.insert(0, "const", 1)
+        cls.exog = exog
+        cls.data = sm_data.handle_data(cls.endog, cls.exog)
+        nrows = 10
+        nvars = 3
+        cls.col_input = rs.random(nvars)
+        cls.col_result = pd.Series(cls.col_input, index=exog.columns)
+        cls.row_input = rs.random(nrows)
+        cls.row_result = pd.Series(cls.row_input, index=exog.index)
+        cls.cov_input = rs.random((nvars, nvars))
+        cls.cov_result = pd.DataFrame(
+            cls.cov_input, index=exog.columns, columns=exog.columns
+        )
+        cls.xnames = ["const", "x_1", "x_2"]
+        cls.ynames = "y_1"
+        cls.row_labels = cls.exog.index
+
+    def test_orig(self):
+        assert_frame_equal(self.data.orig_endog, self.endog)
+        assert_frame_equal(self.data.orig_exog, self.exog)
+
+    def test_endogexog(self):
+        np.testing.assert_equal(self.data.endog, self.endog.values.squeeze())
+        np.testing.assert_equal(self.data.exog, self.exog.values)
+
+    def test_attach(self):
+        data = self.data
+        # this makes sure what the wrappers need work but not the wrapped
+        # results themselves
+        assert_series_equal(
+            data.wrap_output(self.col_input, "columns"), self.col_result
+        )
+        assert_series_equal(data.wrap_output(self.row_input, "rows"), self.row_result)
+        assert_frame_equal(data.wrap_output(self.cov_input, "cov"), self.cov_result)
+
+
+class TestDataFramesWithMultiIndex(TestDataFrames):
+    @classmethod
+    def setup_class(cls):
+        rs = np.random.RandomState(8643652)
+        cls.endog = pd.DataFrame(rs.random(10), columns=["y_1"])
+        mi = pd.MultiIndex.from_product([["x"], ["1", "2"]])
+        exog = pd.DataFrame(rs.random((10, 2)), columns=mi)
+        exog_flattened_idx = pd.Index(["const", "x_1", "x_2"])
+        exog.insert(0, ("", "const"), 1)
+        cls.exog = exog
+        cls.data = sm_data.handle_data(cls.endog, cls.exog)
+        nrows = 10
+        nvars = 3
+        cls.col_input = rs.random(nvars)
+        cls.col_result = pd.Series(cls.col_input, index=exog_flattened_idx)
+        cls.row_input = rs.random(nrows)
+        cls.row_result = pd.Series(cls.row_input, index=exog.index)
+        cls.cov_input = rs.random((nvars, nvars))
+        cls.cov_result = pd.DataFrame(
+            cls.cov_input, index=exog_flattened_idx, columns=exog_flattened_idx
+        )
+        cls.xnames = ["const", "x_1", "x_2"]
+        cls.ynames = "y_1"
+        cls.row_labels = cls.exog.index
+
+
+class TestLists(TestArrays):
+    @classmethod
+    def setup_class(cls):
+        super().setup_class()
+        rs = np.random.RandomState(8643652)
+        cls.endog = rs.random(10).tolist()
+        cls.exog = np.c_[np.ones(10), rs.random((10, 2))].tolist()
+        cls.data = sm_data.handle_data(cls.endog, cls.exog)
+
+
+class TestListDataFrame(TestDataFrames):
+    @classmethod
+    def setup_class(cls):
+        rs = np.random.RandomState(8643652)
+        cls.endog = rs.random(10).tolist()
+
+        exog = pd.DataFrame(rs.random((10, 2)), columns=["x_1", "x_2"])
+        exog.insert(0, "const", 1)
+        cls.exog = exog
+        cls.data = sm_data.handle_data(cls.endog, cls.exog)
+        nrows = 10
+        nvars = 3
+        cls.col_input = rs.random(nvars)
+        cls.col_result = pd.Series(cls.col_input, index=exog.columns)
+        cls.row_input = rs.random(nrows)
+        cls.row_result = pd.Series(cls.row_input, index=exog.index)
+        cls.cov_input = rs.random((nvars, nvars))
+        cls.cov_result = pd.DataFrame(
+            cls.cov_input, index=exog.columns, columns=exog.columns
+        )
+        cls.xnames = ["const", "x_1", "x_2"]
+        cls.ynames = "y"
+        cls.row_labels = cls.exog.index
+
+    def test_endogexog(self):
+        np.testing.assert_equal(self.data.endog, self.endog)
+        np.testing.assert_equal(self.data.exog, self.exog.values)
+
+    def test_orig(self):
+        np.testing.assert_equal(self.data.orig_endog, self.endog)
+        assert_frame_equal(self.data.orig_exog, self.exog)
+
+
+class TestDataFrameList(TestDataFrames):
+    @classmethod
+    def setup_class(cls):
+        rs = np.random.RandomState(8643652)
+        cls.endog = pd.DataFrame(rs.random(10), columns=["y_1"])
+
+        exog = pd.DataFrame(rs.random((10, 2)), columns=["x1", "x2"])
+        exog.insert(0, "const", 1)
+        cls.exog = exog.values.tolist()
+        cls.data = sm_data.handle_data(cls.endog, cls.exog)
+        nrows = 10
+        nvars = 3
+        cls.col_input = rs.random(nvars)
+        cls.col_result = pd.Series(cls.col_input, index=exog.columns)
+        cls.row_input = rs.random(nrows)
+        cls.row_result = pd.Series(cls.row_input, index=exog.index)
+        cls.cov_input = rs.random((nvars, nvars))
+        cls.cov_result = pd.DataFrame(
+            cls.cov_input, index=exog.columns, columns=exog.columns
+        )
+        cls.xnames = ["const", "x1", "x2"]
+        cls.ynames = "y_1"
+        cls.row_labels = cls.endog.index
+
+    def test_endogexog(self):
+        np.testing.assert_equal(self.data.endog, self.endog.values.squeeze())
+        np.testing.assert_equal(self.data.exog, self.exog)
+
+    def test_orig(self):
+        assert_frame_equal(self.data.orig_endog, self.endog)
+        np.testing.assert_equal(self.data.orig_exog, self.exog)
+
+
+class TestArrayDataFrame(TestDataFrames):
+    @classmethod
+    def setup_class(cls):
+        rs = np.random.RandomState(8643652)
+        cls.endog = rs.random(10)
+
+        exog = pd.DataFrame(rs.random((10, 2)), columns=["x_1", "x_2"])
+        exog.insert(0, "const", 1)
+        cls.exog = exog
+        cls.data = sm_data.handle_data(cls.endog, exog)
+        nrows = 10
+        nvars = 3
+        cls.col_input = rs.random(nvars)
+        cls.col_result = pd.Series(cls.col_input, index=exog.columns)
+        cls.row_input = rs.random(nrows)
+        cls.row_result = pd.Series(cls.row_input, index=exog.index)
+        cls.cov_input = rs.random((nvars, nvars))
+        cls.cov_result = pd.DataFrame(
+            cls.cov_input, index=exog.columns, columns=exog.columns
+        )
+        cls.xnames = ["const", "x_1", "x_2"]
+        cls.ynames = "y"
+        cls.row_labels = cls.exog.index
+
+    def test_endogexog(self):
+        np.testing.assert_equal(self.data.endog, self.endog)
+        np.testing.assert_equal(self.data.exog, self.exog.values)
+
+    def test_orig(self):
+        np.testing.assert_equal(self.data.orig_endog, self.endog)
+        assert_frame_equal(self.data.orig_exog, self.exog)
+
+
+class TestDataFrameArray(TestDataFrames):
+    @classmethod
+    def setup_class(cls):
+        rs = np.random.RandomState(8643652)
+        cls.endog = pd.DataFrame(rs.random(10), columns=["y_1"])
+
+        exog = pd.DataFrame(
+            rs.random((10, 2)), columns=["x1", "x2"]
+        )  # names mimic defaults
+        exog.insert(0, "const", 1)
+        cls.exog = exog.values
+        cls.data = sm_data.handle_data(cls.endog, cls.exog)
+        nrows = 10
+        nvars = 3
+        cls.col_input = rs.random(nvars)
+        cls.col_result = pd.Series(cls.col_input, index=exog.columns)
+        cls.row_input = rs.random(nrows)
+        cls.row_result = pd.Series(cls.row_input, index=exog.index)
+        cls.cov_input = rs.random((nvars, nvars))
+        cls.cov_result = pd.DataFrame(
+            cls.cov_input, index=exog.columns, columns=exog.columns
+        )
+        cls.xnames = ["const", "x1", "x2"]
+        cls.ynames = "y_1"
+        cls.row_labels = cls.endog.index
+
+    def test_endogexog(self):
+        np.testing.assert_equal(self.data.endog, self.endog.values.squeeze())
+        np.testing.assert_equal(self.data.exog, self.exog)
+
+    def test_orig(self):
+        assert_frame_equal(self.data.orig_endog, self.endog)
+        np.testing.assert_equal(self.data.orig_exog, self.exog)
+
+
+class TestSeriesDataFrame(TestDataFrames):
+    @classmethod
+    def setup_class(cls):
+        rs = np.random.RandomState(8643652)
+        cls.endog = pd.Series(rs.random(10), name="y_1")
+
+        exog = pd.DataFrame(rs.random((10, 2)), columns=["x_1", "x_2"])
+        exog.insert(0, "const", 1)
+        cls.exog = exog
+        cls.data = sm_data.handle_data(cls.endog, cls.exog)
+        nrows = 10
+        nvars = 3
+        cls.col_input = rs.random(nvars)
+        cls.col_result = pd.Series(cls.col_input, index=exog.columns)
+        cls.row_input = rs.random(nrows)
+        cls.row_result = pd.Series(cls.row_input, index=exog.index)
+        cls.cov_input = rs.random((nvars, nvars))
+        cls.cov_result = pd.DataFrame(
+            cls.cov_input, index=exog.columns, columns=exog.columns
+        )
+        cls.xnames = ["const", "x_1", "x_2"]
+        cls.ynames = "y_1"
+        cls.row_labels = cls.exog.index
+
+    def test_orig(self):
+        assert_series_equal(self.data.orig_endog, self.endog)
+        assert_frame_equal(self.data.orig_exog, self.exog)
+
+
+class TestSeriesSeries(TestDataFrames):
+    @classmethod
+    def setup_class(cls):
+        rs = np.random.RandomState(8643652)
+        cls.endog = pd.Series(rs.random(10), name="y_1")
+
+        exog = pd.Series(rs.random(10), name="x_1")
+        cls.exog = exog
+        cls.data = sm_data.handle_data(cls.endog, cls.exog)
+        nrows = 10
+        nvars = 1
+        cls.col_input = rs.random(nvars)
+        cls.col_result = pd.Series(cls.col_input, index=[exog.name])
+        cls.row_input = rs.random(nrows)
+        cls.row_result = pd.Series(cls.row_input, index=exog.index)
+        cls.cov_input = rs.random((nvars, nvars))
+        cls.cov_result = pd.DataFrame(
+            cls.cov_input, index=[exog.name], columns=[exog.name]
+        )
+        cls.xnames = ["x_1"]
+        cls.ynames = "y_1"
+        cls.row_labels = cls.exog.index
+
+    def test_orig(self):
+        assert_series_equal(self.data.orig_endog, self.endog)
+        assert_series_equal(self.data.orig_exog, self.exog)
+
+    def test_endogexog(self):
+        np.testing.assert_equal(self.data.endog, self.endog.values.squeeze())
+        np.testing.assert_equal(self.data.exog, self.exog.values[:, None])
+
+
+def test_alignment():
+    # Fix Issue GH#206
+    from statsmodels.datasets.macrodata import load_pandas
+
+    d = load_pandas().data
+    # growth rates
+    gs_l_realinv = 400 * np.log(d["realinv"]).diff().dropna()
+    gs_l_realgdp = 400 * np.log(d["realgdp"]).diff().dropna()
+    lint = d["realint"][:-1]  # incorrect indexing for test purposes
+
+    endog = gs_l_realinv
+
+    # re-index because they will not conform to lint
+    realgdp = gs_l_realgdp.reindex(lint.index, method="bfill")
+    data = dict(const=np.ones_like(lint), lrealgdp=realgdp, lint=lint)
+    exog = pd.DataFrame(data)
+
+    # TODO: which index do we get??
+    with pytest.raises(ValueError):
+        OLS(endog, exog)
+
+
+class TestMultipleEqsArrays(TestArrays):
+    @classmethod
+    def setup_class(cls):
+        rs = np.random.RandomState(8643652)
+        cls.endog = rs.random((10, 4))
+        cls.exog = np.c_[np.ones(10), rs.random((10, 2))]
+        cls.data = sm_data.handle_data(cls.endog, cls.exog)
+        nrows = 10
+        nvars = 3
+        neqs = 4
+        cls.col_result = cls.col_input = rs.random(nvars)
+        cls.row_result = cls.row_input = rs.random(nrows)
+        cls.cov_result = cls.cov_input = rs.random((nvars, nvars))
+        cls.cov_eq_result = cls.cov_eq_input = rs.random((neqs, neqs))
+        cls.col_eq_result = cls.col_eq_input = np.array((neqs, nvars))
+        cls.xnames = ["const", "x1", "x2"]
+        cls.ynames = ["y1", "y2", "y3", "y4"]
+        cls.row_labels = None
+
+    def test_attach(self):
+        data = self.data
+        # this makes sure what the wrappers need work but not the wrapped
+        # results themselves
+        np.testing.assert_equal(
+            data.wrap_output(self.col_input, "columns"), self.col_result
+        )
+        np.testing.assert_equal(
+            data.wrap_output(self.row_input, "rows"), self.row_result
+        )
+        np.testing.assert_equal(
+            data.wrap_output(self.cov_input, "cov"), self.cov_result
+        )
+        np.testing.assert_equal(
+            data.wrap_output(self.cov_eq_input, "cov_eq"), self.cov_eq_result
+        )
+        np.testing.assert_equal(
+            data.wrap_output(self.col_eq_input, "columns_eq"), self.col_eq_result
+        )
+
+
+class TestMultipleEqsDataFrames(TestDataFrames):
+    @classmethod
+    def setup_class(cls):
+        rs = np.random.RandomState(8643652)
+        cls.endog = endog = pd.DataFrame(
+            rs.random((10, 4)), columns=["y_1", "y_2", "y_3", "y_4"]
+        )
+        exog = pd.DataFrame(rs.random((10, 2)), columns=["x_1", "x_2"])
+        exog.insert(0, "const", 1)
+        cls.exog = exog
+        cls.data = sm_data.handle_data(cls.endog, cls.exog)
+        nrows = 10
+        nvars = 3
+        neqs = 4
+        cls.col_input = rs.random(nvars)
+        cls.col_result = pd.Series(cls.col_input, index=exog.columns)
+        cls.row_input = rs.random(nrows)
+        cls.row_result = pd.Series(cls.row_input, index=exog.index)
+        cls.cov_input = rs.random((nvars, nvars))
+        cls.cov_result = pd.DataFrame(
+            cls.cov_input, index=exog.columns, columns=exog.columns
+        )
+        cls.cov_eq_input = rs.random((neqs, neqs))
+        cls.cov_eq_result = pd.DataFrame(
+            cls.cov_eq_input, index=endog.columns, columns=endog.columns
+        )
+        cls.col_eq_input = rs.random((nvars, neqs))
+        cls.col_eq_result = pd.DataFrame(
+            cls.col_eq_input, index=exog.columns, columns=endog.columns
+        )
+        cls.xnames = ["const", "x_1", "x_2"]
+        cls.ynames = ["y_1", "y_2", "y_3", "y_4"]
+        cls.row_labels = cls.exog.index
+
+    def test_attach(self):
+        data = self.data
+        assert_series_equal(
+            data.wrap_output(self.col_input, "columns"), self.col_result
+        )
+        assert_series_equal(data.wrap_output(self.row_input, "rows"), self.row_result)
+        assert_frame_equal(data.wrap_output(self.cov_input, "cov"), self.cov_result)
+        assert_frame_equal(
+            data.wrap_output(self.cov_eq_input, "cov_eq"), self.cov_eq_result
+        )
+        assert_frame_equal(
+            data.wrap_output(self.col_eq_input, "columns_eq"), self.col_eq_result
+        )
+
+
+class TestMissingArray:
+    @classmethod
+    def setup_class(cls):
+        rs = np.random.RandomState(8643652)
+        X = rs.random((25, 4))
+        y = rs.random(25)
+        y[10] = np.nan
+        X[2, 3] = np.nan
+        X[14, 2] = np.nan
+        cls.y, cls.X = y, X
+
+    @pytest.mark.smoke
+    def test_raise_no_missing(self):
+        # GH#1700
+        rs = np.random.RandomState(8643652)
+        sm_data.handle_data(rs.random(20), rs.random((20, 2)), "raise")
+
+    def test_raise(self):
+        with pytest.raises(MissingDataError):
+            # TODO: be more specific about exception
+            sm_data.handle_data(self.y, self.X, "raise")
+
+    def test_drop(self):
+        y = self.y
+        X = self.X
+        combined = np.c_[y, X]
+        idx = ~np.isnan(combined).any(axis=1)
+        y = y[idx]
+        X = X[idx]
+        data = sm_data.handle_data(self.y, self.X, "drop")
+        np.testing.assert_array_equal(data.endog, y)
+        np.testing.assert_array_equal(data.exog, X)
+
+    def test_none(self):
+        data = sm_data.handle_data(self.y, self.X, "none", hasconst=False)
+        np.testing.assert_array_equal(data.endog, self.y)
+        np.testing.assert_array_equal(data.exog, self.X)
+        assert data.k_constant == 0
+
+    def test_endog_only_raise(self):
+        with pytest.raises(MissingDataError):
+            # TODO: be more specific about exception
+            sm_data.handle_data(self.y, None, "raise")
+
+    def test_endog_only_drop(self):
+        y = self.y
+        y = y[~np.isnan(y)]
+        data = sm_data.handle_data(self.y, None, "drop")
+        np.testing.assert_array_equal(data.endog, y)
+
+    def test_mv_endog(self):
+        y = self.X
+        y = y[~np.isnan(y).any(axis=1)]
+        data = sm_data.handle_data(self.X, None, "drop")
+        np.testing.assert_array_equal(data.endog, y)
+
+    def test_extra_kwargs_2d(self):
+        rs = np.random.RandomState(8643652)
+        sigma = rs.random((25, 25))
+        sigma = sigma + sigma.T - np.diag(np.diag(sigma))
+        data = sm_data.handle_data(self.y, self.X, "drop", sigma=sigma)
+        idx = ~np.isnan(np.c_[self.y, self.X]).any(axis=1)
+        sigma = sigma[idx][:, idx]
+        np.testing.assert_array_equal(data.sigma, sigma)
+
+    def test_extra_kwargs_1d(self):
+        rs = np.random.RandomState(8643652)
+        weights = rs.random(25)
+        data = sm_data.handle_data(self.y, self.X, "drop", weights=weights)
+        idx = ~np.isnan(np.c_[self.y, self.X]).any(axis=1)
+        weights = weights[idx]
+        np.testing.assert_array_equal(data.weights, weights)
+
+
+class TestMissingPandas:
+    @classmethod
+    def setup_class(cls):
+        rs = np.random.RandomState(8643652)
+        X = rs.random((25, 4))
+        y = rs.random(25)
+        y[10] = np.nan
+        X[2, 3] = np.nan
+        X[14, 2] = np.nan
+        cls.y = pd.Series(y)
+        cls.X = pd.DataFrame(X)
+
+    @pytest.mark.smoke
+    def test_raise_no_missing(self):
+        # GH#1700
+        rs = np.random.RandomState(8643652)
+        sm_data.handle_data(
+            pd.Series(rs.random(20)),
+            pd.DataFrame(rs.random((20, 2))),
+            "raise",
+        )
+
+    def test_raise(self):
+        with pytest.raises(MissingDataError):
+            # TODO: be more specific about exception
+            sm_data.handle_data(self.y, self.X, "raise")
+
+    def test_drop(self):
+        y = self.y
+        X = self.X
+        combined = np.c_[y, X]
+        idx = ~np.isnan(combined).any(axis=1)
+        y = y.loc[idx]
+        X = X.loc[idx]
+        data = sm_data.handle_data(self.y, self.X, "drop")
+        np.testing.assert_array_equal(data.endog, y.values)
+        assert_series_equal(data.orig_endog, self.y.loc[idx])
+        np.testing.assert_array_equal(data.exog, X.values)
+        assert_frame_equal(data.orig_exog, self.X.loc[idx])
+
+    def test_none(self):
+        data = sm_data.handle_data(self.y, self.X, "none", hasconst=False)
+        np.testing.assert_array_equal(data.endog, self.y.values)
+        np.testing.assert_array_equal(data.exog, self.X.values)
+        assert data.k_constant == 0
+
+    def test_endog_only_raise(self):
+        with pytest.raises(MissingDataError):
+            # TODO: be more specific about exception
+            sm_data.handle_data(self.y, None, "raise")
+
+    def test_endog_only_drop(self):
+        y = self.y
+        y = y.dropna()
+        data = sm_data.handle_data(self.y, None, "drop")
+        np.testing.assert_array_equal(data.endog, y.values)
+
+    def test_mv_endog(self):
+        y = self.X
+        y = y.loc[~np.isnan(y.values).any(axis=1)]
+        data = sm_data.handle_data(self.X, None, "drop")
+        np.testing.assert_array_equal(data.endog, y.values)
+
+    def test_labels(self):
+        labels = pd.Index(
+            [
+                0,
+                1,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9,
+                11,
+                12,
+                13,
+                15,
+                16,
+                17,
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+            ]
+        )
+        data = sm_data.handle_data(self.y, self.X, "drop")
+        assert data.row_labels.equals(labels)
+
+
+class TestConstant:
+    @classmethod
+    def setup_class(cls):
+        from statsmodels.datasets.longley import load_pandas
+
+        cls.data = load_pandas()
+
+    def test_array_constant(self):
+        exog = self.data.exog.copy()
+        exog["const"] = 1
+        data = sm_data.handle_data(self.data.endog.values, exog.values)
+        np.testing.assert_equal(data.k_constant, 1)
+        np.testing.assert_equal(data.const_idx, 6)
+
+    def test_pandas_constant(self):
+        exog = self.data.exog.copy()
+        exog["const"] = 1
+        data = sm_data.handle_data(self.data.endog, exog)
+        np.testing.assert_equal(data.k_constant, 1)
+        np.testing.assert_equal(data.const_idx, 6)
+
+    def test_pandas_noconstant(self):
+        exog = self.data.exog.copy()
+        data = sm_data.handle_data(self.data.endog, exog)
+        np.testing.assert_equal(data.k_constant, 0)
+        np.testing.assert_equal(data.const_idx, None)
+
+    def test_array_noconstant(self):
+        exog = self.data.exog.copy()
+        data = sm_data.handle_data(self.data.endog.values, exog.values)
+        np.testing.assert_equal(data.k_constant, 0)
+        np.testing.assert_equal(data.const_idx, None)
+
+
+class TestHandleMissing:
+
+    def test_pandas(self):
+
+        df = make_dataframe()
+        df.iloc[[2, 5, 10], [2, 3, 1]] = np.nan
+        y, X = df[df.columns[0]], df[df.columns[1:]]
+        data, _ = sm_data.handle_missing(y, X, missing="drop")
+
+        df = df.dropna()
+        y_exp, X_exp = df[df.columns[0]], df[df.columns[1:]]
+        assert_frame_equal(data["exog"], X_exp)
+        assert_series_equal(data["endog"], y_exp)
+
+    def test_arrays(self):
+        rs = np.random.RandomState(8643652)
+        arr = rs.randn(20, 4)
+        arr[[2, 5, 10], [2, 3, 1]] = np.nan
+        y, X = arr[:, 0], arr[:, 1:]
+        data, _ = sm_data.handle_missing(y, X, missing="drop")
+
+        bools_mask = np.ones(20, dtype=bool)
+        bools_mask[[2, 5, 10]] = False
+        y_exp = arr[bools_mask, 0]
+        X_exp = arr[bools_mask, 1:]
+        np.testing.assert_array_equal(data["endog"], y_exp)
+        np.testing.assert_array_equal(data["exog"], X_exp)
+
+    def test_pandas_array(self):
+        df = make_dataframe()
+        df.iloc[[2, 5, 10], [2, 3, 1]] = np.nan
+        y, X = df[df.columns[0]], df[df.columns[1:]].values
+        data, _ = sm_data.handle_missing(y, X, missing="drop")
+
+        df = df.dropna()
+        y_exp, X_exp = df[df.columns[0]], df[df.columns[1:]].values
+        np.testing.assert_array_equal(data["exog"], X_exp)
+        assert_series_equal(data["endog"], y_exp)
+
+    def test_array_pandas(self):
+        df = make_dataframe()
+        df.iloc[[2, 5, 10], [2, 3, 1]] = np.nan
+        y, X = df[df.columns[0]].values, df[df.columns[1:]]
+        data, _ = sm_data.handle_missing(y, X, missing="drop")
+
+        df = df.dropna()
+        y_exp, X_exp = df[df.columns[0]].values, df[df.columns[1:]]
+        assert_frame_equal(data["exog"], X_exp)
+        np.testing.assert_array_equal(data["endog"], y_exp)
+
+    def test_noop(self):
+        df = make_dataframe()
+        df.iloc[[2, 5, 10], [2, 3, 1]] = np.nan
+        y, X = df[df.columns[0]], df[df.columns[1:]]
+        data, _ = sm_data.handle_missing(y, X, missing="none")
+
+        y_exp, X_exp = df[df.columns[0]], df[df.columns[1:]]
+        assert_frame_equal(data["exog"], X_exp)
+        assert_series_equal(data["endog"], y_exp)
+
+
+class CheckHasConstant:
+
+    def test_hasconst(self):
+        for x, result in zip(self.exogs, self.results, strict=True):
+            mod = self.mod(self.y, x)
+            assert_equal(mod.k_constant, result[0])
+            assert_equal(mod.data.k_constant, result[0])
+            if result[1] is None:
+                assert mod.data.const_idx is None
+            else:
+                assert_equal(mod.data.const_idx, result[1])
+
+            # extra check after fit, some models raise on singular
+            fit_kwds = getattr(self, "fit_kwds", {})
+            try:
+                res = mod.fit(**fit_kwds)
+            except np.linalg.LinAlgError:
+                pass
+            else:
+                assert_equal(res.model.k_constant, result[0])
+                assert_equal(res.model.data.k_constant, result[0])
+
+    @classmethod
+    def setup_class(cls):
+        # create data
+        rs = np.random.RandomState(0)
+        cls.y_c = rs.randn(20)
+        cls.y_bin = (cls.y_c > 0).astype(int)
+        x1 = np.column_stack((np.ones(20), rs.standard_normal(20)))
+        result1 = (1, 0)
+        x2 = np.column_stack((np.arange(20) < 10.5, np.arange(20) > 10.5)).astype(float)
+        result2 = (1, None)
+        x3 = np.column_stack((np.arange(20), rs.standard_normal(20)))
+        result3 = (0, None)
+        x4 = np.column_stack((np.arange(20), rs.standard_normal((20, 2))))
+        result4 = (0, None)
+        x5 = np.column_stack((rs.standard_normal(20), 0.5 * np.ones(20)))
+        result5 = (1, 1)
+        x5b = np.column_stack((np.arange(20), np.ones((20, 1))))
+        result5b = (1, 1)
+        x5c = np.column_stack((rs.standard_normal(20), np.arange(20), np.ones(20) * (-2)))
+        result5c = (1, 2)
+        # implicit and zero column
+        x6 = np.column_stack(
+            (np.arange(20) < 10.5, np.arange(20) > 10.5, rs.standard_normal(20))
+        ).astype(float)
+        result6 = (1, None)
+        x7 = np.column_stack(
+            (np.arange(20) < 10.5, np.arange(20) > 10.5, rs.standard_normal((20, 2)))
+        ).astype(float)
+        result7 = (1, None)
+
+        cls.exogs = (x1, x2, x3, x4, x5, x5b, x5c, x6, x7)
+        cls.results = (
+            result1,
+            result2,
+            result3,
+            result4,
+            result5,
+            result5b,
+            result5c,
+            result6,
+            result7,
+        )
+        cls._initialize()
+
+
+class TestHasConstantOLS(CheckHasConstant):
+
+    @classmethod
+    def _initialize(cls):
+
+        cls.mod = OLS
+        cls.y = cls.y_c
+
+
+class TestHasConstantGLM(CheckHasConstant):
+
+    @staticmethod
+    def mod(y, x):
+        return GLM(y, x, family=families.Binomial())
+
+    @classmethod
+    def _initialize(cls):
+        cls.y = cls.y_bin
+
+
+class TestHasConstantLogit(CheckHasConstant):
+
+    @classmethod
+    def _initialize(cls):
+        cls.mod = Logit
+        cls.y = cls.y_bin
+        cls.fit_kwds = {"disp": False}
+
+
+@pytest.mark.parametrize("hasconst, k_constant", [(None, 0), (False, 0), (True, 1)])
+@pytest.mark.parametrize("pandas", [False, True])
+def test_handle_constant_exog_without_columns(hasconst, k_constant, pandas):
+    # matrix_rank of an exog without columns raised on older NumPy
+    y = np.arange(10.0)
+    x = np.empty((10, 0))
+    if pandas:
+        y, x = pd.Series(y), pd.DataFrame(x)
+    data = sm_data.handle_data(y, x, hasconst=hasconst)
+    assert data.k_constant == k_constant
+    assert data.const_idx is None
+    assert OLS(y, x, hasconst=hasconst).k_constant == k_constant
+
+
+def _fit_empty_exog(name, y, x):
+    import statsmodels.api as sm
+
+    groups = np.repeat(np.arange(10), 3)
+    models = {
+        "OLS": lambda: sm.OLS(y, x).fit(),
+        "WLS": lambda: sm.WLS(y, x, weights=np.ones(len(y))).fit(),
+        "GLM": lambda: sm.GLM(y, x).fit(),
+        "GEE": lambda: sm.GEE(y, x, groups=groups).fit(),
+        "PHReg": lambda: sm.PHReg(np.abs(y) + 1, x).fit(),
+        "RLM": lambda: sm.RLM(y, x).fit(),
+        "QuantReg": lambda: sm.QuantReg(y, x).fit(0.5, bandwidth_scale="resid"),
+    }
+    return models[name]()
+
+
+@pytest.mark.parametrize(
+    "name", ["OLS", "WLS", "GLM", "GEE", "PHReg", "RLM", "QuantReg"]
+)
+def test_fit_exog_without_columns(name):
+    # numpy.linalg.matrix_rank and the pseudo-inverse raised for an exog
+    # without columns on NumPy < 2.3
+    y = np.random.default_rng(0).standard_normal(30)
+    x = np.empty((30, 0))
+    res = _fit_empty_exog(name, y, x)
+    assert np.asarray(res.params).shape == (0,)
+    assert res.model.df_resid == 30
+
+
+def test_generic_likelihood_exog_without_columns():
+    from statsmodels.base.model import GenericLikelihoodModel
+
+    mod = GenericLikelihoodModel(np.zeros(30), np.empty((30, 0)))
+    assert mod.df_resid == 30
+
+
+def test_dtype_object():
+    # see GH#880
+    rs = np.random.RandomState(8643652)
+    X = rs.random((40, 2))
+    df = pd.DataFrame(X)
+    df[2] = rs.randint(2, size=40).astype("object")
+    df["constant"] = 1
+
+    y = pd.Series(rs.randint(2, size=40))
+    out = sm_data.handle_data(y, df)
+    assert isinstance(out, sm_data.PandasData)
+    assert_equal(out.endog, np.array(y))
+    assert_equal(out.exog, np.array(df))
+
+
+def test_dtype_actual_object():
+    rs = np.random.RandomState(8643652)
+    X = rs.random((40, 2))
+    df = pd.DataFrame(X)
+    df[2] = rs.randint(2, size=40).astype("object")
+    df["constant"] = "A"
+    y = pd.Series(rs.randint(2, size=40))
+    with pytest.raises(ValueError):
+        sm_data.handle_data(y, df)
+
+
+def test_formula_missing_extra_arrays_1d_and_2d():
+    # Missing values in a 1-d extra array changed the mask that selected the
+    # rows of endog and exog from the rows of the square 2-d arrays, which
+    # raised a broadcast error
+    rng = np.random.default_rng(20261208)
+    nobs = 10
+    data = pd.DataFrame(
+        {"y": rng.standard_normal(nobs), "x": rng.standard_normal(nobs)}
+    )
+    data.loc[2, "y"] = np.nan
+    weights = rng.uniform(size=nobs)
+    weights[6] = np.nan
+    sigma = np.eye(nobs) + 0.5
+    (endog, exog), missing_idx, _ = handle_formula_data(
+        data, None, "y ~ x", depth=2, missing="drop"
+    )
+
+    model_data = sm_data.handle_data(
+        endog,
+        exog,
+        missing="drop",
+        missing_idx=missing_idx,
+        weights=weights,
+        sigma=sigma,
+    )
+
+    keep = np.ones(nobs, dtype=bool)
+    keep[[2, 6]] = False
+    assert_equal(np.asarray(model_data.endog), data["y"].to_numpy()[keep])
+    assert_equal(np.asarray(model_data.exog)[:, 1], data["x"].to_numpy()[keep])
+    assert_equal(model_data.weights, weights[keep])
+    assert_equal(model_data.sigma, sigma[np.ix_(keep, keep)])
+
+
+def test_formula_missing_extra_arrays():
+    rs = np.random.RandomState(1)
+    # because patsy cannot turn off missing data-handling as of 0.3.0, we need
+    # separate tests to make sure that missing values are handled correctly
+    # when going through formulas
+
+    # there is a handle_formula_data step
+    # then there is the regular handle_data step
+    # see GH#2083
+
+    # the untested cases are endog/exog have missing. extra has missing.
+    # endog/exog are fine. extra has missing.
+    # endog/exog do or do not have missing and extra has wrong dimension
+    y = rs.randn(10)
+    y_missing = y.copy()
+    y_missing[[2, 5]] = np.nan
+    X = rs.randn(10)
+    X_missing = X.copy()
+    X_missing[[1, 3]] = np.nan
+
+    weights = rs.uniform(size=10)
+    weights_missing = weights.copy()
+    weights_missing[[6]] = np.nan
+
+    weights_wrong_size = rs.randn(12)
+
+    data = {
+        "y": y,
+        "X": X,
+        "y_missing": y_missing,
+        "X_missing": X_missing,
+        "weights": weights,
+        "weights_missing": weights_missing,
+    }
+    data = pd.DataFrame.from_dict(data)
+    data["constant"] = 1
+
+    formula = "y_missing ~ X_missing"
+
+    (endog, exog), missing_idx, model_spec = handle_formula_data(
+        data, None, formula, depth=2, missing="drop"
+    )
+
+    kwargs = {
+        "missing_idx": missing_idx,
+        "missing": "drop",
+        "weights": data["weights_missing"],
+    }
+
+    model_data = sm_data.handle_data(endog, exog, **kwargs)
+    data_nona = data.dropna()
+    assert_equal(data_nona["y"].values, model_data.endog)
+    assert_equal(data_nona[["constant", "X"]].values, model_data.exog)
+    assert_equal(data_nona["weights"].values, model_data.weights)
+
+    tmp = handle_formula_data(data, None, formula, depth=2, missing="drop")
+    (endog, exog), missing_idx, model_spec = tmp
+    weights_2d = rs.randn(10, 10)
+    weights_2d[[8, 7], [7, 8]] = np.nan  # symmetric missing values
+    kwargs.update({"weights": weights_2d, "missing_idx": missing_idx})
+
+    model_data2 = sm_data.handle_data(endog, exog, **kwargs)
+
+    good_idx = [0, 4, 6, 9]
+    assert_equal(data.loc[good_idx, "y"], model_data2.endog)
+    assert_equal(data.loc[good_idx, ["constant", "X"]], model_data2.exog)
+    assert_equal(weights_2d[good_idx][:, good_idx], model_data2.weights)
+
+    tmp = handle_formula_data(data, None, formula, depth=2, missing="drop")
+    (endog, exog), missing_idx, model_spec = tmp
+
+    kwargs.update({"weights": weights_wrong_size, "missing_idx": missing_idx})
+    with pytest.raises(ValueError):
+        sm_data.handle_data(endog, exog, **kwargs)
+
+
+def _data_2d_extra(pandas):
+    rng = np.random.default_rng(20261208)
+    nobs = 10
+    endog = rng.standard_normal(nobs)
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal(nobs)])
+    # an array with one row for each observation, such as more regressors,
+    # and a square nobs x nobs array, such as sigma of GLS
+    extra = rng.standard_normal((nobs, 2))
+    sigma = rng.standard_normal((nobs, nobs))
+    if pandas:
+        endog = pd.Series(endog, name="y")
+        exog = pd.DataFrame(exog, columns=["const", "x"])
+        extra = pd.DataFrame(extra, columns=["z1", "z2"])
+    return endog, exog, extra, sigma
+
+
+@pytest.mark.parametrize("pandas", [False, True])
+@pytest.mark.parametrize("nan_in", ["exog", "extra", "sigma"])
+def test_missing_drop_2d_extra_arrays(pandas, nan_in):
+    # Every 2-d extra array was treated as an nobs x nobs matrix, so that
+    # dropping the columns of an array with two columns raised an IndexError.
+    # Only the rows of an array that is not square are dropped.
+    endog, exog, extra, sigma = _data_2d_extra(pandas)
+    if nan_in == "exog":
+        if pandas:
+            exog.iloc[[2, 5], 1] = np.nan
+        else:
+            exog[[2, 5], 1] = np.nan
+    elif nan_in == "extra":
+        if pandas:
+            extra.iloc[2, 0] = extra.iloc[5, 1] = np.nan
+        else:
+            extra[2, 0] = extra[5, 1] = np.nan
+    else:
+        sigma[[2, 5], [5, 2]] = np.nan
+    keep = np.ones(10, dtype=bool)
+    keep[[2, 5]] = False
+
+    data = sm_data.handle_data(endog, exog, "drop", extra=extra, sigma=sigma)
+    assert_equal(data.missing_row_idx, [2, 5])
+    assert_equal(np.asarray(data.endog), np.asarray(endog)[keep])
+    assert_equal(np.asarray(data.exog), np.asarray(exog)[keep])
+    assert_equal(data.extra, np.asarray(extra)[keep])
+    assert_equal(data.sigma, sigma[np.ix_(keep, keep)])
+
+
+def test_missing_drop_3d_extra_array_raises():
+    endog, exog, _, _ = _data_2d_extra(False)
+    exog[2, 1] = np.nan
+    with pytest.raises(ValueError, match="more than 2 dimensions"):
+        sm_data.handle_data(endog, exog, "drop", extra=np.ones((10, 2, 2)))
+
+
+@pytest.mark.parametrize("nan_in_extra", [False, True])
+def test_formula_missing_2d_extra_arrays(nan_in_extra):
+    # With the formula interface, the rows with missing values are dropped
+    # from endog and exog before the data handling. An extra array with two
+    # columns raised "Shape mismatch between endog/exog and extra 2d arrays".
+    endog, exog, extra, sigma = _data_2d_extra(False)
+    data = pd.DataFrame({"y": endog, "x": exog[:, 1]})
+    data.loc[[2, 5], "y"] = np.nan
+    keep = np.ones(10, dtype=bool)
+    keep[[2, 5]] = False
+    extra_arrays = {"extra": extra, "sigma": sigma}
+    if nan_in_extra:
+        extra[7, 1] = np.nan
+        keep[7] = False
+        del extra_arrays["sigma"]
+
+    (endog, exog), missing_idx, _ = handle_formula_data(
+        data, None, "y ~ x", depth=2, missing="drop"
+    )
+    model_data = sm_data.handle_data(
+        endog, exog, "drop", missing_idx=missing_idx, **extra_arrays
+    )
+    assert_equal(np.asarray(model_data.endog), data["y"].to_numpy()[keep])
+    assert_equal(np.asarray(model_data.exog)[:, 1], data["x"].to_numpy()[keep])
+    assert_equal(model_data.extra, extra[keep])
+    if not nan_in_extra:
+        assert_equal(model_data.sigma, sigma[np.ix_(keep, keep)])
+
+
+@pytest.mark.parametrize("nan_in", ["x", "z"])
+@pytest.mark.parametrize("pandas", [False, True])
+def test_missing_drop_beta_exog_precision_2d(pandas, nan_in):
+    # BetaModel with missing="drop" and an exog_precision with two columns
+    # raised an IndexError if a row had a missing value
+    rng = np.random.default_rng(20261208)
+    nobs = 40
+    x = rng.standard_normal(nobs)
+    z = rng.uniform(1, 3, nobs)
+    mu = 1 / (1 + np.exp(-0.3 - 0.5 * x))
+    data = pd.DataFrame({"y": rng.beta(20 * mu, 20 * (1 - mu)), "x": x, "z": z})
+    data["const"] = 1.0
+    data.loc[[3, 17], nan_in] = np.nan
+    complete = data.dropna()
+    endog, exog, exog_precision = data["y"], data[["const", "x"]], data[["const", "z"]]
+    if not pandas:
+        endog, exog, exog_precision = map(np.asarray, (endog, exog, exog_precision))
+
+    res = BetaModel(endog, exog, exog_precision=exog_precision, missing="drop").fit()
+    res_complete = BetaModel(
+        complete["y"].to_numpy(),
+        complete[["const", "x"]].to_numpy(),
+        exog_precision=complete[["const", "z"]].to_numpy(),
+    ).fit()
+    assert_equal(res.nobs, 38)
+    assert_equal(res.model.exog_precision, complete[["const", "z"]].to_numpy())
+    assert_allclose(res.params, res_complete.params, rtol=1e-10)
+    assert_allclose(res.bse, res_complete.bse, rtol=1e-10)
+
+
+@pytest.mark.parametrize("nan_in", ["y", "x"])
+def test_formula_missing_beta_exog_precision_formula(nan_in):
+    # BetaModel.from_formula with a precision formula with two columns and a
+    # missing value in the variables of the mean formula raised "Shape
+    # mismatch between endog/exog and extra 2d arrays"
+    rng = np.random.default_rng(1208)
+    nobs = 40
+    x = rng.standard_normal(nobs)
+    z = rng.uniform(1, 3, nobs)
+    mu = 1 / (1 + np.exp(-0.3 - 0.5 * x))
+    data = pd.DataFrame({"y": rng.beta(20 * mu, 20 * (1 - mu)), "x": x, "z": z})
+    data.loc[[3, 17], nan_in] = np.nan
+
+    res = BetaModel.from_formula("y ~ x", data, exog_precision_formula="~ z").fit()
+    res_complete = BetaModel.from_formula(
+        "y ~ x", data.dropna(), exog_precision_formula="~ z"
+    ).fit()
+    assert_equal(res.nobs, 38)
+    assert_equal(res.model.exog_precision, res_complete.model.exog_precision)
+    assert_allclose(res.params, res_complete.params, rtol=1e-10)
+    assert_allclose(res.bse, res_complete.bse, rtol=1e-10)
+
+
+@pytest.mark.parametrize("use_formula", [True, False])
+def test_cov_params_subset_pandas(use_formula):
+    # cov_params with r_matrix, other or column is not k x k, so it cannot be
+    # labelled with the parameter names. Pandas and formula results raised a
+    # ValueError (shape mismatch), and a scalar column gave a k x k frame
+    # filled with that one variance
+    from statsmodels.formula.api import ols
+    from statsmodels.stats.contrast import wald_test_noncent
+
+    rng = np.random.default_rng(1)
+    df = pd.DataFrame(
+        {"a": np.repeat(["x", "y", "z", "w"], 10), "x": rng.standard_normal(40)}
+    )
+    df["y"] = df["x"] + (df["a"] == "y") + rng.standard_normal(40)
+    if use_formula:
+        res = ols("y ~ C(a) + x", df).fit()
+    else:
+        exog = pd.get_dummies(df["a"], prefix="a", drop_first=True, dtype=float)
+        exog.insert(0, "const", 1.0)
+        exog["x"] = df["x"]
+        res = OLS(df["y"], exog).fit()
+    cov = res.cov_params()
+    assert isinstance(cov, pd.DataFrame)
+    assert cov.shape == (5, 5)
+    cov_arr = cov.to_numpy()
+
+    r_matrix = np.eye(5)[[1, 2]]
+    other = np.eye(5)[[3]]
+    cov_r = res.cov_params(r_matrix=r_matrix)
+    assert isinstance(cov_r, np.ndarray)
+    assert_allclose(cov_r, r_matrix @ cov_arr @ r_matrix.T, rtol=1e-12)
+    cov_ro = res.cov_params(r_matrix=r_matrix, other=other)
+    assert_allclose(cov_ro, r_matrix @ cov_arr @ other.T, rtol=1e-12)
+    assert_allclose(res.cov_params(column=[1, 2]), cov_arr[1:3, 1:3], rtol=1e-12)
+    assert_allclose(res.cov_params(column=1), cov_arr[1, 1], rtol=1e-12)
+    assert np.ndim(res.cov_params(column=1)) == 0
+    # a k x k result keeps the parameter names
+    assert_frame_equal(res.cov_params(r_matrix=np.eye(5)), cov)
+
+    # wald_test_noncent uses cov_params(r_matrix=...), with value 0 it is the
+    # chi2 Wald statistic
+    stat = wald_test_noncent(res.params.to_numpy(), r_matrix, 0, res)
+    wald = res.wald_test(r_matrix, use_f=False, scalar=True)
+    assert_allclose(stat, wald.statistic, rtol=1e-10)
+
+
+def test_raise_nonfinite_exog():
+    # we raise now in the has constant check before hitting the linear algebra
+    from statsmodels.tools.sm_exceptions import MissingDataError
+
+    x = np.arange(10)[:, None] ** ([0.0, 1.0])
+    # random numbers for y
+    y = np.array([-0.6, -0.1, 0.0, -0.7, -0.5, 0.5, 0.1, -0.8, -2.0, 1.1])
+
+    # -inf is only found by the column minimum, and raised a LinAlgError in the
+    # rank computation of the implicit constant check
+    for bad_value in [np.inf, -np.inf, np.nan]:
+        x[1, 1] = bad_value
+        with pytest.raises(MissingDataError, match="exog contains inf or nans"):
+            OLS(y, x)
+
+
+def test_nan_rows_bool_first():
+    # a boolean array is data, not a mask of missing rows
+    nan_rows = sm_data._nan_rows(
+        np.array([True, False, True]), np.array([1.0, np.nan, 2.0])
+    )
+    assert_equal(nan_rows, [False, True, False])
+
+
+@pytest.mark.parametrize("pandas", [False, True])
+@pytest.mark.parametrize("missing_exog", [False, True])
+def test_missing_drop_bool_endog(pandas, missing_exog):
+    # GH 5445: a boolean endog failed with missing="drop"
+    rng = np.random.default_rng(5445)
+    x = np.linspace(0, 1, 50)
+    endog = (5 * x - 3 + rng.standard_normal(50)) > 0
+    exog = np.column_stack([np.ones(50), x])
+    if missing_exog:
+        exog[[3, 20], 1] = np.nan
+    keep = ~np.isnan(exog).any(axis=1)
+    endog_cc = endog[keep]
+    exog_cc = exog[keep]
+    if pandas:
+        endog = pd.Series(endog, name="y")
+        exog = pd.DataFrame(exog, columns=["const", "x"])
+
+    data = sm_data.handle_data(endog, exog, "drop")
+    assert_equal(np.asarray(data.endog), endog_cc)
+    assert_equal(np.asarray(data.exog), exog_cc)
+
+    res = Logit(endog, exog, missing="drop").fit(disp=0)
+    res_cc = Logit(endog_cc.astype(float), exog_cc).fit(disp=0)
+    assert_allclose(np.asarray(res.params), res_cc.params, rtol=1e-10)
+    assert_equal(res.nobs, keep.sum())
+
+
+@pytest.mark.parametrize("pandas", [False, True])
+def test_nan_rows_single_row(pandas):
+    # GH 4417: the mask for a single row was squeezed to a scalar
+    endog = np.array([1.0])
+    exog = np.array([[np.nan]])
+    if pandas:
+        index = pd.DatetimeIndex(["2017-01-01"])
+        endog = pd.Series(endog, index=index)
+        exog = pd.DataFrame(exog, index=index)
+    nan_rows = sm_data._nan_rows(endog, exog)
+    assert nan_rows.shape == (1,)
+    assert_equal(nan_rows, [True])
+
+
+@pytest.mark.parametrize("pandas", [False, True])
+@pytest.mark.parametrize("nobs", [1, 3])
+def test_missing_drop_all_rows(pandas, nobs):
+    # GH 4417: dropping every row gave a KeyError or a zero-size reduction
+    endog = np.full(nobs, np.nan)
+    exog = np.column_stack([np.ones(nobs), np.arange(nobs, dtype=float)])
+    if pandas:
+        index = pd.date_range("2017-01-01", periods=nobs, freq="YS")
+        endog = pd.Series(endog, index=index)
+        exog = pd.DataFrame(exog, index=index, columns=["const", "x"])
+    with pytest.raises(MissingDataError, match="All observations"):
+        OLS(endog, exog, missing="drop")
+
+
+# Load a pickle of formula results at the top level of a script, where the
+# call stack is shorter than the frame depths that the formula is evaluated in
+TOP_LEVEL_LOAD = """
+import json
+import pickle
+import sys
+
+res = pickle.loads(sys.stdin.buffer.read())
+print(json.dumps(res.predict(res.model.data.frame.iloc[:3]).tolist()))
+"""
+
+
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="no subprocesses in Pyodide")
+def test_formula_pickle_load_top_level():
+    rs = np.random.RandomState(0)
+    df = pd.DataFrame(rs.standard_normal((50, 2)), columns=["x1", "x2"])
+    df["y"] = df["x1"] + rs.standard_normal(50)
+    df["g"] = np.where(rs.random_sample(50) < 0.5, "a", "b")
+    res = OLS.from_formula("y ~ x1 + np.log(x2 ** 2) + C(g)", data=df).fit()
+    proc = subprocess.run(
+        [sys.executable, "-c", TOP_LEVEL_LOAD],
+        input=pickle.dumps(res),
+        capture_output=True,
+        timeout=300,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr.decode()
+    predicted = json.loads(proc.stdout.decode().strip().splitlines()[-1])
+    assert_allclose(predicted, res.predict(df.iloc[:3]), rtol=1e-13)
+
+
+def formula_pickle(monkeypatch, change):
+    # Pickle formula results with the state changed by change(state)
+    rs = np.random.RandomState(0)
+    df = pd.DataFrame(rs.standard_normal((50, 2)), columns=["x1", "x2"])
+    df["y"] = df["x1"] + rs.standard_normal(50)
+    df["g"] = np.where(rs.random_sample(50) < 0.5, "a", "b")
+    res = OLS.from_formula("y ~ x1 + np.log(x2 ** 2) + C(g)", data=df).fit()
+    getstate = sm_data.ModelData.__getstate__
+
+    def getstate_changed(self):
+        state = getstate(self)
+        change(state)
+        return state
+
+    with monkeypatch.context() as m:
+        m.setattr(sm_data.ModelData, "__getstate__", getstate_changed)
+        return res, df, pickle.dumps(res)
+
+
+def test_formula_pickle_014(monkeypatch):
+    # Pickles written by statsmodels 0.14 mark the design to build again with
+    # restore_design_info
+    def as_014(state):
+        state["restore_design_info"] = state.pop("restore_model_spec")
+
+    res, df, pkl = formula_pickle(monkeypatch, as_014)
+    res2 = pickle.loads(pkl)
+    data = res2.model.data
+    assert data.model_spec is not None
+    assert "restore_design_info" not in data.__dict__
+    assert_allclose(res2.predict(df.iloc[:5]), res.predict(df.iloc[:5]), rtol=1e-13)
+
+
+def test_formula_pickle_other_columns(monkeypatch):
+    def rename(state):
+        state["orig_exog"] = state["orig_exog"].add_suffix(" old")
+
+    _, _, pkl = formula_pickle(monkeypatch, rename)
+    with pytest.raises(ValueError, match="model was estimated with"):
+        pickle.loads(pkl)
+
+
+@pytest.fixture(params=["patsy", "formulaic"])
+def formula_engine(request, monkeypatch):
+    pytest.importorskip(request.param)
+    monkeypatch.setattr(formula_options, "formula_engine", request.param)
+    return request.param
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+def test_formula_pickle_drop_cols(formula_engine):
+    # PHReg.from_formula drops the intercept with drop_cols; the pickle loads
+    # and predicts with the same columns
+    from statsmodels.duration.hazard_regression import PHReg
+
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(rng.standard_normal((50, 2)), columns=["x1", "x2"])
+    df["t"] = rng.exponential(size=50)
+    res = PHReg.from_formula("t ~ x1 + x2", data=df).fit()
+    res2 = pickle.loads(pickle.dumps(res))
+    assert res2.model.exog_names == ["x1", "x2"]
+    assert_allclose(res2.params, res.params, rtol=1e-13)
+    assert_allclose(
+        res2.predict(exog=df.iloc[:5]).predicted_values,
+        res.predict(exog=df.iloc[:5]).predicted_values,
+        rtol=1e-13,
+    )
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+def test_formula_pickle_drop_several_cols(formula_engine):
+    # Several dropped terms, one of them not leading, are all removed again
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(rng.standard_normal((50, 3)), columns=["x1", "x2", "x3"])
+    df["y"] = df["x1"] + rng.standard_normal(50)
+    res = OLS.from_formula(
+        "y ~ x1 + x2 + x3", data=df, drop_cols=["Intercept", "x2"]
+    ).fit()
+    assert res.model.exog_names == ["x1", "x3"]
+    res2 = pickle.loads(pickle.dumps(res))
+    assert res2.model.exog_names == ["x1", "x3"]
+    assert_allclose(res2.params, res.params, rtol=1e-13)
+    assert_allclose(res2.predict(df.iloc[:5]), res.predict(df.iloc[:5]), rtol=1e-13)
+
+
+def test_formula_pickle_reordered_columns(monkeypatch):
+    # The rebuilt design holds every estimated column, but in another order
+    def reverse(state):
+        state["orig_exog"] = state["orig_exog"].iloc[:, ::-1]
+
+    _, _, pkl = formula_pickle(monkeypatch, reverse)
+    with pytest.raises(ValueError, match="model was estimated with"):
+        pickle.loads(pkl)
+
+
+def test_formula_pickle_extra_column(monkeypatch):
+    # The model was estimated with a column the rebuilt design does not have
+    def extra(state):
+        state["orig_exog"] = state["orig_exog"].assign(extra=1.0)
+
+    _, _, pkl = formula_pickle(monkeypatch, extra)
+    with pytest.raises(ValueError, match="model was estimated with"):
+        pickle.loads(pkl)
+
+
+def test_formula_pickle_dropped_and_reordered(monkeypatch):
+    # Columns left out and the rest reordered: not what drop_cols produces
+    def drop_and_reverse(state):
+        state["orig_exog"] = state["orig_exog"].iloc[:, 1:].iloc[:, ::-1]
+
+    _, _, pkl = formula_pickle(monkeypatch, drop_and_reverse)
+    with pytest.raises(ValueError, match="model was estimated with"):
+        pickle.loads(pkl)

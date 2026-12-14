@@ -1,0 +1,2 @@
+- ``statsmodels.tools.catadd.add_indep`` is deprecated and will be
+  removed after statsmodels 0.18 is released. :pr:`11355`

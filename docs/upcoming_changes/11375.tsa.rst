@@ -1,0 +1,7 @@
+- After ``filter`` of a state space model raised an error, for
+  example the ``LinAlgError`` of the stationary initialization at a
+  unit root, ``smooth`` and ``simulate`` of the same model raised
+  ``ValueError: Cannot perform smoothing without all smoothing
+  variables``, and a memory conservation option set on the model was
+  replaced. The model's memory conservation options are restored
+  also when the filter raises. :pr:`11375`

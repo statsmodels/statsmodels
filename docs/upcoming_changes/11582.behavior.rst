@@ -1,0 +1,3 @@
+- ``weights_quantile`` in ``statsmodels.robust.covariance`` returns an
+  ndarray for a pandas Series of distances, as documented. It returned a
+  Series. :pr:`11582`

@@ -1,0 +1,38 @@
+name: Test Emscripten/Pyodide build using CIBW
+
+on:
+  pull_request:
+    branches:
+      - main
+      - maintenance/**
+
+env:
+  FORCE_COLOR: 3
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+
+jobs:
+  build-wasm-emscripten:
+    permissions:
+      contents: read  # to fetch code (actions/checkout)
+    name: Pyodide test
+    runs-on: ubuntu-latest
+    # To enable this workflow on a fork, comment out:
+    if: github.repository == 'statsmodels/statsmodels'
+    steps:
+      - name: Checkout statsmodels
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: recursive
+          fetch-tags: true
+          persist-credentials: false
+
+      - uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e #v4.3.5
+        env:
+          CIBW_PLATFORM: pyodide
+          CIBW_BUILD: "cp314-*"
+          CIBW_TEST_COMMAND: python -c "import statsmodels; statsmodels.test(['-ra', '--skip-examples', '--skip-slow'], exit=True)"
+          CIBW_TEST_REQUIRES: pytest pytest-cov pytest-run-parallel pytest-randomly matplotlib
