@@ -118,6 +118,40 @@ def test_bernstein_distribution_1d():
         bpd.rvs(100, random_state=rs)
 
 
+def test_bernstein_rvs_distribution_1d():
+    # The draws are from the distribution with the Bernstein polynomial cdf.
+    # Cell probabilities are 0.1, 0.3, 0.15, 0.45, hand computed differences
+    # of the cdf grid. With nobs draws, the standard error of the empirical
+    # cdf is at most 0.5 / sqrt(nobs) = 0.0011, the largest difference over
+    # 19 points and 40 other seeds was 0.0034, a tolerance of 0.01 is more
+    # than 8 standard errors. The cdf of the draws before the fix differs
+    # by up to 0.03.
+    cdf_g = np.array([0, 0.1, 0.4, 0.55, 1.0])
+    bpd = BernsteinDistributionUV(cdf_g)
+    rvs = bpd.rvs(200000, rng=np.random.default_rng(7365))
+    assert rvs.shape == (200000, 1)
+    x = np.linspace(0.05, 0.95, 19)
+    emp_cdf = (rvs <= x).mean(0)
+    assert_allclose(emp_cdf, bpd.cdf(x), atol=0.01)
+    # mean of the mixture of Beta(i + 1, 4 - i) with the cell probabilities
+    mean = (1 * 0.1 + 2 * 0.3 + 3 * 0.15 + 4 * 0.45) / 5
+    assert_allclose(rvs.mean(), mean, atol=0.005)
+
+
+def test_bernstein_rvs_distribution_2d():
+    # 3 x 4 cells, the largest difference of the empirical cdf was 0.0036
+    # over 40 other seeds, tolerance 0.01, 100000 draws. Before the fix the
+    # difference is up to 0.056.
+    probs = np.array([[1, 2, 1, 3], [2, 1, 3, 1], [1, 3, 2, 2]]) / 22
+    cdf_g = np.zeros((4, 5))
+    cdf_g[1:, 1:] = probs.cumsum(0).cumsum(1)
+    bpd = BernsteinDistributionBV(cdf_g)
+    rvs = bpd.rvs(100000, rng=np.random.default_rng(1186))
+    assert rvs.shape == (100000, 2)
+    pts = np.array([[a, b] for a in (0.2, 0.5, 0.8) for b in (0.2, 0.5, 0.8)])
+    emp_cdf = [np.mean((rvs[:, 0] <= a) & (rvs[:, 1] <= b)) for a, b in pts]
+    assert_allclose(emp_cdf, bpd.cdf(pts), atol=0.01)
+
 def test_bernstein_distribution_2d():
     grid = dt._Grid([51, 51])
 

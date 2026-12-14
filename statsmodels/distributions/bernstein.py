@@ -220,6 +220,14 @@ class BernsteinDistribution:
     def rvs(self, nobs, rng=None):
         """Generate random numbers from distribution.
 
+        .. versionchanged:: 0.16.0
+
+           The random numbers are draws from the distribution with the cdf
+           and pdf of this class. Before, the shape parameters of the beta
+           distributions that are mixed over the grid cells were off by
+           one cell, so that the draws were slightly more concentrated
+           towards 0 than the distribution.
+
         Parameters
         ----------
         nobs : int
@@ -251,14 +259,14 @@ class BernsteinDistribution:
                 idx = np.unravel_index(i, self.prob_grid.shape)
                 rvsi = []
                 for j in range(k_comp):
-                    n = self.k_grid[j]
-                    xgi = self._grid.x_marginal[j][idx[j]]
-                    # Note: x_marginal starts at 0
-                    #       x_marginal ends with 1 but that is not used by idx
+                    # The pdf is the mixture of the beta densities
+                    # Beta(idx + 1, n - idx) over the n = k_grid - 1 cells
+                    # of the variable, with the cell probabilities as weights
+                    n = self.k_grid[j] - 1
                     rvsi.append(
                         stats.beta.rvs(
-                            n * xgi + 1,
-                            n * (1 - xgi) + 0,
+                            idx[j] + 1,
+                            n - idx[j],
                             size=rvs_mnl[i],
                             random_state=rng,
                         )
