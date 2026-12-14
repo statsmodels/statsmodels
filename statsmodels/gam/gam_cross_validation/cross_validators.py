@@ -68,7 +68,7 @@ class KFold(BaseCrossValidator):
 
         Parameters
         ----------
-        X : array_like
+        X : ndarray
             Data used only to determine the number of observations.
         y : array_like, optional
             Unused, present for signature compatibility.

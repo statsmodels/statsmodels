@@ -638,9 +638,10 @@ class GLMGam(PenalizedMixin, GLM):
         include a linear part.
     smoother : instance of additive smoother class
         Examples of smoother instances include Bsplines or CyclicCubicSplines.
-    alpha : float or list of floats
-        Penalization weights for smooth terms. The length of the list needs
-        to be the same as the number of smooth terms in the ``smoother``.
+    alpha : float or sequence of float, optional
+        Penalization weights for smooth terms. The length of the sequence
+        needs to be the same as the number of smooth terms in the
+        ``smoother``. A float is used for all smooth terms.
     family : family class instance, optional
         See GLM.
     offset : array_like, optional
@@ -1120,10 +1121,11 @@ class GLMGam(PenalizedMixin, GLM):
             the minimization is with respect to ``exp(alpha)``
         start_model_params : array_like, optional
             starting parameter for the ``model._fit_pirls``.
-        method : 'basinhopping', 'nm' or 'minimize', optional
+        method : {"basinhopping", "nm", "minimize"}, optional
             'basinhopping' and 'nm' directly use the underlying scipy.optimize
             functions `basinhopping` and `fmin`. 'minimize' provides access
-            to the high level interface, `scipy.optimize.minimize`.
+            to the high level interface, `scipy.optimize.minimize`, with its
+            default method.
         **fit_kwds
             additional keyword arguments will be used in the call to the
             scipy optimizer. Which keywords are supported depends on the
@@ -1134,8 +1136,9 @@ class GLMGam(PenalizedMixin, GLM):
         alpha : ndarray
             penalization parameter found by minimizing the criterion.
             Note that this can be only a local (near) optimum.
-        fit_res : tuple
-            results returned by the scipy optimization routine. The
+        fit_res : tuple or OptimizeResult
+            results returned by the scipy optimization routine, a tuple for
+            "nm" and an OptimizeResult otherwise. The
             parameters in the optimization problem are `log(alpha)`
         history : dict
             history of calls to pirls and contains alpha, the fit
@@ -1252,8 +1255,9 @@ class GLMGam(PenalizedMixin, GLM):
 
         Returns
         -------
-        alpha_cv : list of float
-            Best alpha in grid according to cross-validation
+        alpha_cv : tuple of float
+            Best alpha in grid according to cross-validation, one for each
+            smooth term
         res_cv : instance of MultivariateGAMCVPath
             The instance was used for cross-validation and holds the results
 
@@ -1301,8 +1305,8 @@ class LogitGam(PenalizedMixin, Logit):
     smoother : instance of additive smoother class
         Examples of smoother instances include Bsplines or
         CyclicCubicSplines.
-    alpha : float or list of floats
-        Penalization weights for smooth terms. The length of the list
+    alpha : float or sequence of float
+        Penalization weights for smooth terms. The length of the sequence
         needs to be the same as the number of smooth terms in the
         ``smoother``.
     *args
