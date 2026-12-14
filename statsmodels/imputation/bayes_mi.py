@@ -25,21 +25,34 @@ class BayesGaussMI:
         NaN are imputed.
     mean_prior : array_like, optional
         The covariance matrix of the Gaussian prior distribution for
-        the mean vector.  If not provided, the identity matrix is
-        used.
+        the mean vector, whose mean is zero.  If not provided, the
+        identity matrix is used.
     cov_prior : array_like, optional
         The center matrix for the inverse Wishart prior distribution
         for the covariance matrix.  If not provided, the identity
         matrix is used.
-    cov_prior_df : positive float, optional
+    cov_prior_df : float, optional
         The degrees of freedom of the inverse Wishart prior
-        distribution for the covariance matrix.  Defaults to 1.
+        distribution for the covariance matrix, a positive number.
+        Defaults to 1.  The degrees of freedom of the posterior, the
+        number of observations plus `cov_prior_df`, are rounded up to an
+        integer.
     rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
         If `rng` is None, a new ``Generator`` is created using fresh
         entropy from the operating system. If `rng` is an int or array
         of ints, a new ``Generator`` is created, seeded with `rng`. If
         `rng` is already a ``Generator`` or ``RandomState`` instance,
         that instance is used.
+
+    Attributes
+    ----------
+    data : ndarray or DataFrame
+        The current imputed data set.  After the first update, it is a
+        DataFrame with the columns of `data` if `data` is a DataFrame.
+    mean : ndarray
+        The current draw of the mean vector.
+    cov : ndarray
+        The current draw of the covariance matrix.
 
     Examples
     --------
@@ -204,10 +217,12 @@ class MI:
     model : model class
         Any statsmodels model class.
     model_args_fn : callable, optional
-        A function taking an imputed dataset as input and returning
-        endog, exog.  If the model is fit using a formula, returns
-        a DataFrame used to build the model.  Optional when a formula
-        is used.
+        A function taking an imputed dataset as input and returning a
+        sequence of the positional arguments of the model, for example
+        ``(endog, exog)``.  If `formula` is given, the arguments follow
+        the formula in the call of `from_formula`, for example
+        ``(data,)``.  If not provided, no positional arguments are
+        passed, and the data can be passed with `model_kwds_fn`.
     model_kwds_fn : callable, optional
         A function taking an imputed dataset as input and returning
         a dictionary of model keyword arguments.
@@ -216,7 +231,7 @@ class MI:
         class method, otherwise the `__init__` method is used.
     fit_args : callable, optional
         A function taking an imputed dataset as input and returning a
-        list of arguments to be passed to the fit method.
+        sequence of positional arguments to be passed to the fit method.
     fit_kwds : callable, optional
         A function taking an imputed dataset as input and returning a
         dictionary of keyword arguments to be passed to the fit method.
@@ -224,7 +239,8 @@ class MI:
         A function that is applied to the complete data matrix
         prior to fitting the model
     burn : int, optional
-        Number of burn-in iterations
+        Number of burn-in iterations, which are run when the MI instance
+        is created.
     nrep : int, optional
         Number of imputed data sets to use in the analysis
     skip : int, optional
@@ -402,10 +418,31 @@ class MIResults(LikelihoodModelResults):
         This can be any instance from the multiple imputation runs.
         It is used to get class information, the specific parameter
         and data values are not used.
-    params : array_like
+    params : ndarray
         The overall multiple imputation parameter estimates.
     normalized_cov_params : ndarray
         The overall variance covariance matrix of the estimates.
+
+    Attributes
+    ----------
+    fmi : ndarray
+        The fraction of missing information for each parameter.  See
+        Notes.
+    results : list
+        The results of the fits to the imputed data sets, passed through
+        the `results_cb` argument of `MI.fit`.  Empty if `results_cb` is
+        not provided.
+
+    Notes
+    -----
+    The results of the :math:`m` imputed data sets are pooled with
+    Rubin's rules.  The covariance matrix of the pooled estimates is
+    :math:`T = W + (1 + 1/m) B`, where :math:`W` is the average of the
+    covariance matrices of the fits and :math:`B` is the sample
+    covariance matrix of their parameter estimates.  The fraction of
+    missing information of a parameter is estimated by
+    :math:`(1 + 1/m) B_{jj} / T_{jj}`, which does not include a
+    small-sample adjustment for the degrees of freedom.
     """
 
     def __init__(self, mi, model, params, normalized_cov_params):
@@ -429,7 +466,7 @@ class MIResults(LikelihoodModelResults):
 
         Returns
         -------
-        smry : Summary instance
+        Summary
             This holds the summary tables and text, which can be
             printed or converted to various output formats.
         """
