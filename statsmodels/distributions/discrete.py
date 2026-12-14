@@ -1,4 +1,3 @@
-from statsmodels.compat.pandas import deprecate_kwarg
 from statsmodels.compat.scipy import apply_where
 
 import numpy as np
@@ -539,8 +538,7 @@ class DiscretizedCount(rv_discrete):
             scale = 1
         return args, scale
 
-    @deprecate_kwarg("random_state", "rng")
-    def _rvs(self, *args, size=None, rng=None):
+    def _rvs(self, *args, size=None, random_state=None):
         """Generate random variates.
 
         Parameters
@@ -550,17 +548,9 @@ class DiscretizedCount(rv_discrete):
             continuous distribution.
         size : int or tuple of ints, optional
             Number of random variates to generate.
-        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
-            If `rng` is None, a new ``Generator`` is created using fresh
-            entropy from the operating system. If `rng` is an int or array
-            of ints, a new ``Generator`` is created, seeded with `rng`. If
-            `rng` is already a ``Generator`` or ``RandomState`` instance,
-            that instance is used.
-        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
-            .. deprecated:: 0.15
-
-               random_state has been deprecated. In-line with SPEC-007, use
-               rng for passing a random number generator or seed.
+        random_state : numpy.random.Generator or numpy.random.RandomState
+            The random number generator that is used. This is the argument
+            that ``rvs`` of scipy's distributions passes to this method.
 
         Returns
         -------
@@ -568,15 +558,12 @@ class DiscretizedCount(rv_discrete):
             Random variates from the discretized distribution.
         """
         args, scale = self._unpack_args(args)
-        if size is None:
-            size = getattr(self, "_size", 1)
-        rng = check_random_state(rng)
+        random_state = check_random_state(random_state)
         rv = np.trunc(
-            self.distr.rvs(*args, scale=scale, size=size, random_state=rng)
+            self.distr.rvs(*args, scale=scale, size=size, random_state=random_state)
             + self.d_offset
         )
         return rv
-
     def _pmf(self, x, *args):
         distr = self.distr
         if self.d_offset != 0:
