@@ -11,6 +11,7 @@ def test_nile_endog(loader):
     endog = ds.endog
     assert endog.name == "volume"
     assert endog.index.name == "year"
+    assert endog.index.dtype.kind == "i"
     assert_array_equal(endog.index, np.arange(1871, 1971))
     assert_allclose(endog, ds.data["volume"], rtol=1e-12)
     # R: datasets::Nile; sum(Nile), sum(seq_along(Nile) * Nile)
