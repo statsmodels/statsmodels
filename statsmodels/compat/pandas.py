@@ -83,8 +83,8 @@ def infer_freq(index) -> str | None:
 
     Parameters
     ----------
-    index : pd.Index
-        An index to infer the frequency of.
+    index : DatetimeIndex or TimedeltaIndex
+        The dates or time deltas to infer the frequency of.
 
     Returns
     -------
@@ -107,13 +107,15 @@ def is_int_index(index: pd.Index) -> bool:
 
     Parameters
     ----------
-    index : pd.Index
-        Any numeric index
+    index : Index
+        The index to check.
 
     Returns
     -------
     bool
-        True if is an index with a standard integral type
+        True if `index` is an Index with a NumPy integer dtype. False for
+        other dtypes, including the nullable integer dtypes of pandas, and
+        for a value that is not an Index.
     """
     return (
         isinstance(index, pd.Index)
@@ -128,13 +130,15 @@ def is_float_index(index: pd.Index) -> bool:
 
     Parameters
     ----------
-    index : pd.Index
-        Any numeric index
+    index : Index
+        The index to check.
 
     Returns
     -------
     bool
-        True if an index with a standard numpy floating dtype
+        True if `index` is an Index with a NumPy floating dtype. False for
+        other dtypes, including the nullable floating dtypes of pandas, and
+        for a value that is not an Index.
     """
     return (
         isinstance(index, pd.Index)
@@ -195,13 +199,13 @@ def make_dataframe(generator=None):
     return pd.DataFrame(data)
 
 
-def to_numpy(po: pd.DataFrame) -> np.ndarray:
+def to_numpy(po: pd.DataFrame | pd.Series | pd.Index) -> np.ndarray:
     """
     Convert a pandas object to a NumPy array
 
     Parameters
     ----------
-    po : DataFrame
+    po : DataFrame, Series or Index
         A pandas object.
 
     Returns
