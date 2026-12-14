@@ -67,6 +67,9 @@ class genpoisson_p_gen(rv_discrete):
         logpmf_ -= x * np.log(a1) + gammaln(x + 1.0) + a2 / a1
         return logpmf_
 
+    def _ppf(self, q, mu, alpha, p):
+        return _ppf_from_pmf(self, q, mu, alpha, p)
+
     def _pmf(self, x, mu, alpha, p):
         return np.exp(self._logpmf(x, mu, alpha, p))
 
@@ -206,6 +209,9 @@ class zigeneralizedpoisson_gen(rv_discrete):
             ),
             fill_value=np.log(w + (1.0 - w) * genpoisson_p.pmf(x, mu, alpha, p)),
         )
+
+    def _ppf(self, q, mu, alpha, p, w):
+        return _ppf_from_pmf(self, q, mu, alpha, p, w)
 
     def _pmf(self, x, mu, alpha, p, w):
         return np.exp(self._logpmf(x, mu, alpha, p, w))
@@ -365,6 +371,9 @@ class truncatedpoisson_gen(rv_discrete):
     def _pmf(self, x, mu, truncation):
         return np.exp(self._logpmf(x, mu, truncation))
 
+    def _ppf(self, q, mu, truncation):
+        return _ppf_from_pmf(self, q, mu, truncation)
+
 
 truncatedpoisson = truncatedpoisson_gen(
     name="truncatedpoisson", longname="Truncated Poisson"
@@ -420,6 +429,9 @@ class truncatednegbin_gen(rv_discrete):
     def _pmf(self, x, mu, alpha, p, truncation):
         return np.exp(self._logpmf(x, mu, alpha, p, truncation))
 
+    def _ppf(self, q, mu, alpha, p, truncation):
+        return _ppf_from_pmf(self, q, mu, alpha, p, truncation)
+
     def convert_params(self, mu, alpha, p):
         size = 1.0 / alpha * mu ** (2 - p)
         prob = size / (size + mu)
@@ -429,6 +441,56 @@ class truncatednegbin_gen(rv_discrete):
 truncatednegbin = truncatednegbin_gen(
     name="truncatednegbin", longname="Truncated Generalized Negative Binomial"
 )
+
+
+def _ppf_from_pmf(dist, q, *args):
+    """Quantile function of a count distribution by adding up the pmf.
+
+    Parameters
+    ----------
+    dist : rv_discrete
+        A distribution with a ``_pmf`` and ``_get_support`` method. The pmf
+        is added up from the lower end of the support.
+    q : array_like
+        Probabilities strictly between zero and one.
+    *args : array_like
+        Shape parameters of `dist`, broadcast against `q`.
+
+    Returns
+    -------
+    ndarray
+        The smallest integer k in the support with cdf(k) >= q.
+
+    Notes
+    -----
+    The method of scipy's `rv_discrete` that is used if the subclass has no
+    ppf raises a RuntimeError for some probabilities if the support starts
+    above zero or the quantile is large relative to ``100 * q``.
+    """
+    q, *args = np.broadcast_arrays(q, *args)
+    shape = q.shape
+    out = np.empty(q.size)
+    q = q.ravel()
+    args = np.column_stack([arg.ravel() for arg in args])
+    # q is a random sample in rvs and the shape parameters are often all
+    # the same, so process each distinct set of shape parameters once
+    unique_args, inverse = np.unique(args, axis=0, return_inverse=True)
+    inverse = inverse.reshape(-1)
+    for i, row in enumerate(unique_args):
+        sel = inverse == i
+        lower = int(dist._get_support(*row)[0])
+        q_max = q[sel].max()
+        n = 64
+        while True:
+            k = np.arange(lower, lower + n)
+            pmf = dist._pmf(k, *[np.full(n, value) for value in row])
+            cdf = np.cumsum(pmf)
+            # stop when the quantile is covered or the pmf has underflowed
+            if cdf[-1] >= q_max or pmf[-1] == 0:
+                break
+            n *= 2
+        out[sel] = lower + np.searchsorted(cdf, q[sel], side="left")
+    return out.reshape(shape)
 
 
 class DiscretizedCount(rv_discrete):
