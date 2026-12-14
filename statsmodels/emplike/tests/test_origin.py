@@ -84,6 +84,13 @@ class TestOrigin(GenRes):
         assert_allclose(mod.predict(res.params), np.asarray(exog).squeeze() *
                         res.params[1], rtol=1e-12)
 
+    def test_nvar_two_regressors(self):
+        data = cancer.load()
+        exog = data.exog.iloc[:, 0].to_numpy()
+        mod = ELOriginRegress(data.endog, np.column_stack([exog, exog**2]))
+        assert mod.nobs == 301
+        assert_allclose(mod.nvar, 2.0, rtol=1e-15)
+
     def test_llf(self):
         assert_almost_equal(self.res1.llf_el, self.res2.test_llf_hat, 4)
 
@@ -113,6 +120,15 @@ class TestOrigin(GenRes):
             opted_in = self.res1.el_test([.0034], [1], result_object=True)
         assert isinstance(opted_in, EmpLikeTestResult)
         assert opted_in.weights is None
+
+    @pytest.mark.parametrize(
+        "bounds", [{"upper_bound": 0.0036}, {"lower_bound": 0.0034}]
+    )
+    def test_ci_beta_bounds_used(self, bounds):
+        # the bounds are inside the 95% interval (0.003397, 0.003637), so the
+        # root search between the estimate and the bound has no sign change
+        with pytest.raises(ValueError, match="different signs"):
+            self.res1.conf_int_el(1, **bounds)
 
     def test_ci_beta(self):
         ci = self.res1.conf_int_el(1)
