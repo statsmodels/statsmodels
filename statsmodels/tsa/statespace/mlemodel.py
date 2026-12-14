@@ -6187,12 +6187,7 @@ class MLEResults(tsbase.TimeSeriesModelResults):
                     index=endog_names,
                     columns=columns,
                 )
-                try:
-                    data = data.map(lambda num: "" if pd.isna(num) else f"{num:.2f}")
-                except AttributeError:
-                    data = data.applymap(
-                        lambda num: "" if pd.isna(num) else f"{num:.2f}"
-                    )
+                data = data.map(lambda num: "" if pd.isna(num) else f"{num:.2f}")
                 data.index.name = "Residual of\nDep. variable"
                 data = data.reset_index()
 
