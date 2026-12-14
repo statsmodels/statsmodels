@@ -80,10 +80,3 @@ def _get_data():
         data.loc[data.index[i], "period"] = f"{parts[0]}-{month:02d}-01"
     data["period"] = pd.to_datetime(data.period)
     return data.set_index("period").astype(float)
-
-
-variable_names = ["lrm", "lry", "lpy", "ibo", "ide"]
-
-
-def __str__():
-    return "danish_data"
