@@ -424,7 +424,8 @@ def _simulate_grouped(count, seed, n_groups=25):
     """
     rng = np.random.default_rng(seed)
     sizes = rng.integers(2, 7, size=n_groups)
-    groups = np.repeat(np.arange(n_groups), sizes)
+    # the repeat counts must be intp (int64 raises on 32-bit Pyodide)
+    groups = np.repeat(np.arange(n_groups), sizes.astype(np.intp))
     exog = rng.normal(size=(len(groups), 2))
     offset = rng.normal(scale=0.5, size=len(groups))
     eta = exog @ [0.5, -0.3] + offset + rng.normal(size=n_groups)[groups]
