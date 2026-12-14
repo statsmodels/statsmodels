@@ -29,9 +29,6 @@ NOTE = """::
         R         - nominal long term interest rate
 """
 
-variable_names = ["Dp", "R"]
-first_season = 1  # 1 stands for: first observation in Q2 (0 would mean Q1)
-
 
 def load():
     """

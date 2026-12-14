@@ -67,10 +67,3 @@ def _get_data():
     data = pd.read_csv(curr_dir / "elec_equip.csv")
     data.index = pd.to_datetime(data.pop("DATE"))
     return data
-
-
-variable_names = ["elec_equip"]
-
-
-def __str__():
-    return "elec_equip"
