@@ -3,6 +3,7 @@ import pandas as pd
 
 from statsmodels.base.model import LikelihoodModelResults
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.validation import array_like
 
 
 class BayesGaussMI:
@@ -21,8 +22,14 @@ class BayesGaussMI:
     Parameters
     ----------
     data : array_like
-        The array of data to be imputed.  Values in the array equal to
-        NaN are imputed.
+        The 2-d array of data to be imputed.  Values in the array equal to
+        NaN are imputed.  The data are copied, so `data` is not modified.
+
+        .. versionchanged:: 0.16.0
+
+           `data` is copied.  Before, the imputed values were written into
+           `data` if it was a writeable ndarray, or a DataFrame without
+           copy-on-write (pandas before 3.0).
     mean_prior : array_like, optional
         The covariance matrix of the Gaussian prior distribution for
         the mean vector.  If not provided, the identity matrix is
@@ -66,7 +73,8 @@ class BayesGaussMI:
         if type(data) is pd.DataFrame:
             self.exog_names = data.columns
 
-        data = np.require(data, requirements="W")
+        # Copy, so that the imputations do not fill in the caller's data
+        data = array_like(data, "data", ndim=2).copy()
         self.data = data
         self._data = data
         self.mask = np.isnan(data)
