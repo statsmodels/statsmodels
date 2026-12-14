@@ -214,8 +214,9 @@ def ncf_sf(x, dfn, dfd, nc):
     invalid values there.
 
     .. versionchanged:: 0.16.0
-       Computed with ``scipy.stats.ncf.sf`` instead of
-       ``1 - ncf_cdf(x, dfn, dfd, nc)``.
+       The upper tail keeps its relative accuracy, where
+       ``1 - ncf_cdf(x, dfn, dfd, nc)`` returned 0 or lost all digits.
+       ``x < 0`` returns 1.0 instead of nan.
     """
     res = 1 - special.ncfdtr(dfn, dfd, nc, x)
     x_, dfn_, dfd_, nc_ = np.broadcast_arrays(x, dfn, dfd, nc)
