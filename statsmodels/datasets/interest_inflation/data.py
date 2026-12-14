@@ -17,9 +17,10 @@ inflation rate 1972Q2 - 1998Q4
 
 
 NOTE = """::
+
     Number of Observations - 107
 
-    Number of Variables - 2
+    Number of Variables - 4
 
     Variable name definitions::
 

@@ -22,7 +22,8 @@ DESCRSHORT = """Danish Money Demand Data"""
 DESCRLONG = DESCRSHORT
 
 NOTE = """::
-    Number of Observations - 55
+
+    Number of Observations - 55 (quarterly, 1974Q1 - 1987Q3)
 
     Number of Variables - 5
 
