@@ -209,15 +209,13 @@ class _IPWGMM(_TEGMMGeneric1):
         prob_sel = np.clip(prob_sel, *ra.ps_bounds)
         prob = prob_sel
 
+        # ipw has standardized effect_group to "all", 1 or 0
         if effect_group == "all":
             probt = None
-        elif effect_group in [1, "treated"]:
+        elif effect_group == 1:
             probt = prob
-        elif effect_group in [0, "untreated", "control"]:
+        else:
             probt = 1 - prob
-        elif not isinstance(effect_group, np.ndarray):
-            raise ValueError("incorrect option for effect_group")
-        # default else probt = probt
 
         w = tind / prob + (1 - tind) / (1 - prob)
         # Are we supposed to use scaled weights? doesn't cloesely match Stata
@@ -863,9 +861,6 @@ class TreatmentEffect:
         elif effect_group in [0, "untreated", "control"]:
             probt = 1 - prob
             effect_group = 0  # standardize effect_group name
-        elif isinstance(effect_group, np.ndarray):
-            probt = effect_group
-            effect_group = "user"  # standardize effect_group name
         else:
             raise ValueError("incorrect option for effect_group")
 
@@ -912,10 +907,6 @@ class TreatmentEffect:
         elif effect_group in [0, "untreated", "control"]:
             probt = 1 - tind
             effect_group = 0  # standardize effect_group name
-        elif isinstance(effect_group, np.ndarray):
-            # TODO: do we keep this?
-            probt = effect_group
-            effect_group = "user"  # standardize effect_group name
         else:
             raise ValueError("incorrect option for effect_group")
 
