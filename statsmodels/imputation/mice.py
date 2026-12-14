@@ -126,6 +126,7 @@ from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import ValueWarning
 from statsmodels.tools.tools import maybe_unwrap_results
+from statsmodels.tools.validation import int_like
 
 _mice_data_example_1 = """
     >>> imp = mice.MICEData(data)
@@ -155,7 +156,8 @@ class MICEData:
         The default perturbation method
     k_pmm : int, optional
         The number of nearest neighbors to use during predictive mean
-        matching.  Can also be specified in `set_imputer`.
+        matching, for the variables without their own value from
+        `set_imputer`.
     history_callback : callable, optional
         A function that is called after each complete imputation
         cycle.  The return value is appended to `history`.  The
@@ -230,6 +232,10 @@ class MICEData:
 
         self.rng = check_random_state(rng)
         self.regularized = {}
+        # The default number of PMM donors, and the numbers set for single
+        # variables with set_imputer
+        self.k_pmm = k_pmm
+        self._k_pmm = {}
 
         # Drop observations where all variables are missing.  ``copy()``
         # ensures we never modify the user's frame in place (see the
@@ -298,8 +304,6 @@ class MICEData:
         self._cycle_order = [vnames[i] for i in ii]
 
         self._initial_imputation()
-
-        self.k_pmm = k_pmm
 
     def next_sample(self):
         """
@@ -379,12 +383,23 @@ class MICEData:
         init_kwds=None,
         fit_kwds=None,
         predict_kwds=None,
-        k_pmm=20,
+        k_pmm=None,
         perturbation_method=None,
         regularized=False,
     ):
         """
         Specify the imputation process for a single variable
+
+        `k_pmm` sets the number of donors in predictive mean matching for
+        `endog_name` only.  If it is None, the variable keeps its number of
+        donors, which is initially the `k_pmm` of `MICEData`.
+
+        .. versionchanged:: 0.16.0
+
+           `k_pmm` sets the number of donors of `endog_name` only.  Before,
+           it set the number for all variables, and its default of 20
+           replaced the `k_pmm` of `MICEData` for all variables whenever
+           `set_imputer` was called.
 
         Parameters
         ----------
@@ -452,7 +467,9 @@ class MICEData:
         if perturbation_method is not None:
             self.perturbation_method[endog_name] = perturbation_method
 
-        self.k_pmm = k_pmm
+        k_pmm = int_like(k_pmm, "k_pmm", optional=True)
+        if k_pmm is not None:
+            self._k_pmm[endog_name] = k_pmm
         self.regularized[endog_name] = regularized
 
     def _store_changes(self, col, vals):
@@ -1162,7 +1179,7 @@ class MICEData:
         model.
         """
 
-        k_pmm = self.k_pmm
+        k_pmm = self._k_pmm.get(vname, self.k_pmm)
 
         endog_obs, exog_obs, exog_miss, predict_obs_kwds, predict_miss_kwds = (
             self.get_split_data(vname)
