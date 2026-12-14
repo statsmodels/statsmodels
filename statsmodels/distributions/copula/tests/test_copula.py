@@ -2516,13 +2516,77 @@ def test_student_t_copula_dependence_tail_limits():
     assert lower_high > 0.9
 
 
-@pytest.mark.parametrize("corr", [-0.7, -0.2, 0.0, 0.4, 0.9])
-def test_student_t_copula_spearmans_rho_formula(corr):
-    # hand-computed closed form, Joe (2014) p. 182:
-    # rho_s = (6 / pi) * arcsin(rho / 2)
-    copula = StudentTCopula(corr=corr, df=5)
+# Spearman's rho of the t copula, 12 E[F(X) F(Y)] - 3, by two dimensional
+# numerical integration of the bivariate t density, scipy.integrate.dblquad
+# with the substitution x = tan(a), y = tan(b), epsabs=epsrel=1e-10.
+# corr, df, rho_s
+spearman_t_ref = [
+    (0.5, 4, 0.46902017002423646),
+    (-0.3, 3, -0.2754816709875909),
+    (0.8, 2, 0.7565275365769772),
+    (0.99, 5, 0.9879896892299387),
+    (0.9, 1, 0.8450153307170778),
+    (-0.95, 30, -0.9447436138346554),
+    (0.5, 300, 0.482419019666243),
+    (0.2, 1.5, 0.17541950432390951),
+]
+
+
+@pytest.mark.parametrize("corr, df, expected", spearman_t_ref)
+def test_student_t_copula_spearmans_rho_reference(corr, df, expected):
+    # the numerical integration has an absolute error smaller than 1e-5, the
+    # largest for df = 1 and corr close to one
+    copula = StudentTCopula(corr=corr, df=df)
     rho_s = copula.spearmans_rho()
+    assert_allclose(rho_s, expected, rtol=0, atol=1e-5)
+    # explicit corr argument and 2 by 2 matrix
+    assert_allclose(copula.spearmans_rho(corr), expected, rtol=0, atol=1e-5)
+    mat = np.array([[1.0, corr], [corr, 1.0]])
+    assert_allclose(copula.spearmans_rho(mat), expected, rtol=0, atol=1e-5)
+
+
+def test_student_t_copula_spearmans_rho_not_gaussian():
+    # the Gaussian formula 6 / pi * arcsin(corr / 2) = 0.48258 is not correct
+    # for a small number of degrees of freedom
+    copula = StudentTCopula(corr=0.5, df=4)
+    gaussian = 6 * np.arcsin(0.5 / 2) / np.pi
+    assert abs(copula.spearmans_rho() - gaussian) > 0.01
+
+
+@pytest.mark.parametrize("corr", [-0.7, -0.2, 0.0, 0.4, 0.9])
+def test_student_t_copula_spearmans_rho_gaussian_limit(corr):
+    # Joe (2014) p. 182: rho_s = (6 / pi) * arcsin(rho / 2) for the Gaussian
+    # copula, the limit of the t copula for large df. The difference to the
+    # limit is of order 1 / df, 1e-8 for df = 1e8, the error of the numerical
+    # integration is smaller than 1e-5.
+    copula = StudentTCopula(corr=corr, df=1e8)
     expected = 6 * np.arcsin(corr / 2) / np.pi
+    assert_allclose(copula.spearmans_rho(), expected, rtol=0, atol=1e-5)
+
+
+def test_student_t_copula_spearmans_rho_symmetry_and_limits():
+    # independence, perfect dependence and the sign
+    copula = StudentTCopula(corr=0.0, df=3)
+    assert_allclose(copula.spearmans_rho(), 0.0, rtol=0, atol=1e-12)
+    # atol: exact zero up to rounding in the quadrature
+    pos = StudentTCopula(corr=0.6, df=3).spearmans_rho()
+    neg = StudentTCopula(corr=-0.6, df=3).spearmans_rho()
+    assert_allclose(neg, -pos, rtol=0, atol=1e-12)
+    # the copula cannot be created with a singular scatter matrix
+    one = copula.spearmans_rho(1.0)
+    assert_allclose(one, 1.0, rtol=1e-14)
+    minus_one = copula.spearmans_rho(-1.0)
+    assert_allclose(minus_one, -1.0, rtol=1e-14)
+
+
+def test_student_t_copula_spearmans_rho_array_corr():
+    copula = StudentTCopula(corr=0.5, df=4)
+    corr = np.array([-0.3, 0.5, 0.8])
+    rho_s = copula.spearmans_rho(corr)
+    assert rho_s.shape == (3,)
+    expected = [
+        StudentTCopula(corr=c, df=4).spearmans_rho() for c in corr
+    ]
     assert_allclose(rho_s, expected, rtol=1e-12)
 
 
