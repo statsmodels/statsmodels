@@ -223,30 +223,6 @@ def test_ra_float_treatment(effect_group):
     assert_allclose(res.results_gmm.bse[:2], table[:2, 1], rtol=1e-3)
 
 
-@pytest.mark.parametrize("effect_group", ["all", 1, 0])
-def test_ra_saturated_cell_means(effect_group):
-    # With a single binary covariate, the outcome regression of each treatment
-    # group is saturated and predicts the cell means. The potential outcome
-    # means of RA are then the cell means averaged over the covariate
-    # distribution of the target population. The point estimates need no
-    # selection model.
-    endog = dta_cat["bweight"].to_numpy(dtype=float)
-    married = dta_cat["mmarried_"].to_numpy(dtype=float)
-    tind = dta_cat["mbsmoke_"].to_numpy()
-    mod = OLS(endog, np.column_stack((np.ones(len(endog)), married)))
-    teff = TreatmentEffect(mod, tind)
-
-    cells = dta_cat.groupby(["mbsmoke_", "mmarried_"])["bweight"].mean()
-    if effect_group == "all":
-        share = married.mean()
-    else:
-        share = married[tind == effect_group].mean()
-    pom = [(1 - share) * cells[(t, 0)] + share * cells[(t, 1)]
-           for t in (0, 1)]
-    res = teff.ra(return_results=False, effect_group=effect_group)
-    assert_allclose(res, [pom[1] - pom[0], pom[0], pom[1]], rtol=1e-12)
-
-
 def test_aipw_pom_terms_invalid():
     x = np.full(3, 0.5)
     with pytest.raises(ValueError, match="incorrect option"):
@@ -366,6 +342,30 @@ def test_constant_prob_equals_ra(teff_constant_prob, meth, effect_group):
     res = getattr(teff, meth)(effect_group=effect_group)
     # numerical derivatives of the moment conditions, error about 5e-10
     assert_allclose(res.sd, res_ra.sd, rtol=1e-7)
+
+
+@pytest.mark.parametrize("effect_group", ["all", 1, 0])
+def test_ra_saturated_cell_means(effect_group):
+    # With a single binary covariate, the outcome regression of each treatment
+    # group is saturated and predicts the cell means. The potential outcome
+    # means of RA are then the cell means averaged over the covariate
+    # distribution of the target population. The point estimates need no
+    # selection model.
+    endog = dta_cat["bweight"].to_numpy(dtype=float)
+    married = dta_cat["mmarried_"].to_numpy(dtype=float)
+    tind = dta_cat["mbsmoke_"].to_numpy()
+    mod = OLS(endog, np.column_stack((np.ones(len(endog)), married)))
+    teff = TreatmentEffect(mod, tind)
+
+    cells = dta_cat.groupby(["mbsmoke_", "mmarried_"])["bweight"].mean()
+    if effect_group == "all":
+        share = married.mean()
+    else:
+        share = married[tind == effect_group].mean()
+    pom = [(1 - share) * cells[(t, 0)] + share * cells[(t, 1)]
+           for t in (0, 1)]
+    res = teff.ra(return_results=False, effect_group=effect_group)
+    assert_allclose(res, [pom[1] - pom[0], pom[0], pom[1]], rtol=1e-12)
 
 
 @pytest.mark.parametrize("meth", ["ipw_ra", "aipw_wls"])
