@@ -41,177 +41,25 @@ from statsmodels.tools.docstring import indent
 from statsmodels.tools.validation import array_like
 
 
-def _mom_ate(params, endog, tind, prob, weighted=True):
+def _mom_olsex(params, model):
     """
-    Moment condition for average treatment effect
-
-    This does not include a moment condition for potential outcome mean (POM).
-
-    Parameters
-    ----------
-    params : ndarray
-        Parameter at which the moment condition is evaluated, the average
-        treatment effect.
-    endog : ndarray
-        Outcome variable.
-    tind : ndarray
-        Treatment indicator, 1 for treated and 0 for untreated observations.
-    prob : ndarray
-        Estimated propensity score, probability of treatment.
-    weighted : bool, optional
-        If True, weights are normalized so that each of the treated and
-        untreated weights average to one.
-
-    Returns
-    -------
-    ndarray
-        Moment condition, evaluated at each observation.
-    """
-    w1 = (tind / prob)
-    w0 = (1. - tind) / (1. - prob)
-    if weighted:
-        w0 /= w0.mean()
-        w1 /= w1.mean()
-
-    wdiff = w1 - w0
-
-    return endog * wdiff - params
-
-
-def _mom_atm(params, endog, tind, prob, weighted=True):
-    """
-    Moment conditions for average treatment means (POM)
-
-    Moment conditions are POM0 and POM1.
-
-    Parameters
-    ----------
-    params : ndarray
-        Parameters, POM0 and POM1, at which the moment conditions are
-        evaluated.
-    endog : ndarray
-        Outcome variable.
-    tind : ndarray
-        Treatment indicator, 1 for treated and 0 for untreated observations.
-    prob : ndarray
-        Estimated propensity score, probability of treatment.
-    weighted : bool, optional
-        If True, weights are normalized so that each of the treated and
-        untreated weights average to one.
-
-    Returns
-    -------
-    ndarray
-        Moment conditions, evaluated at each observation, 2 columns for
-        POM0 and POM1.
-    """
-    w1 = (tind / prob)
-    w0 = (1. - tind) / (1. - prob)
-    if weighted:
-        w1 /= w1.mean()
-        w0 /= w0.mean()
-
-    return np.column_stack((endog * w0 - params[0], endog * w1 - params[1]))
-
-
-def _mom_ols(params, endog, tind, prob, weighted=True):
-    """
-    Moment condition for average treatment mean based on OLS dummy regression
-
-    Moment conditions are POM0 and POM1.
-
-    Parameters
-    ----------
-    params : ndarray
-        Parameters, POM0 and POM1, at which the moment conditions are
-        evaluated.
-    endog : ndarray
-        Outcome variable.
-    tind : ndarray
-        Treatment indicator, 1 for treated and 0 for untreated observations.
-    prob : ndarray
-        Estimated propensity score, probability of treatment.
-    weighted : bool, optional
-        Not used. Kept for signature compatibility with other moment
-        condition functions.
-
-    Returns
-    -------
-    ndarray
-        Moment conditions, evaluated at each observation, 2 columns for
-        POM0 and POM1.
-    """
-    w = tind / prob + (1-tind) / (1 - prob)
-
-    treat_ind = np.column_stack((1 - tind, tind))
-    mom = (w * (endog - treat_ind.dot(params)))[:, None] * treat_ind
-
-    return mom
-
-
-def _mom_ols_te(tm, endog, tind, prob, weighted=True):
-    """
-    Moment condition for average treatment mean based on OLS dummy regression
-
-    First moment is ATE, second moment is POM0 (control).
-
-    Parameters
-    ----------
-    tm : ndarray
-        Parameters, ATE and POM0, at which the moment conditions are
-        evaluated.
-    endog : ndarray
-        Outcome variable.
-    tind : ndarray
-        Treatment indicator, 1 for treated and 0 for untreated observations.
-    prob : ndarray
-        Estimated propensity score, probability of treatment.
-    weighted : bool, optional
-        Not used. Kept for signature compatibility with other moment
-        condition functions.
-
-    Returns
-    -------
-    ndarray
-        Moment conditions, evaluated at each observation, 2 columns for
-        ATE and POM0.
-    """
-    w = tind / prob + (1-tind) / (1 - prob)
-
-    treat_ind = np.column_stack((tind, np.ones(len(tind))))
-    mom = (w * (endog - treat_ind.dot(tm)))[:, None] * treat_ind
-
-    return mom
-
-
-def _mom_olsex(params, model=None, exog=None, scale=None):
-    """
-    Moment condition for OLS with an optionally external exog and scale
+    Moment condition for OLS
 
     Parameters
     ----------
     params : ndarray
         Parameters of the outcome model.
     model : instance of a model class
-        Model with ``endog`` and, if `exog` is None, ``exog`` attributes,
-        and a ``predict`` method.
-    exog : ndarray, optional
-        Explanatory variables used to compute fitted values. If None, then
-        ``model.exog`` is used instead.
-    scale : float, optional
-        If provided, the residual based moment condition is divided by
-        this scale.
+        Model with ``endog`` and ``exog`` attributes and a ``predict`` method.
 
     Returns
     -------
     ndarray
         Moment condition, evaluated at each observation, weighted by exog.
     """
-    exog = exog if exog is not None else model.exog
+    exog = model.exog
     fitted = model.predict(params, exog)
     resid = model.endog - fitted
-    if scale is not None:
-        resid /= scale
     mom = resid[:, None] * exog
     return mom
 
@@ -306,113 +154,34 @@ class _TEGMMGeneric1(GMM):
 
     This also matches standard errors of ATE and POM in Stata.
 
+    Subclasses define the moment conditions in ``momcond``.
+
     Parameters
     ----------
     endog : ndarray
         Outcome variable, endog of the outcome model.
-    res_select : results instance
-        Results instance of the treatment or selection model.
-    mom_outcome : callable
-        Function that computes the moment conditions of the outcome model.
-    exclude_tmoms : bool, optional
-        If True, then the moment conditions of the treatment or selection
-        model are not included and `params` does not contain the
-        parameters of the selection model.
+    res_select : results instance or None
+        Results instance of the treatment or selection model, or None if the
+        moment conditions do not include the selection model.
     **kwargs
         Additional keyword arguments that are attached to the instance,
         e.g., `teff` and `effect_group` used by the subclasses.
     """
 
-    def __init__(self, endog, res_select, mom_outcome, exclude_tmoms=False,
-                 **kwargs):
+    def __init__(self, endog, res_select, **kwargs):
         super().__init__(endog, None, None)
         self.results_select = res_select
-        self.mom_outcome = mom_outcome
-        self.exclude_tmoms = exclude_tmoms
         self.__dict__.update(kwargs)
 
-        # add xnames so it's not None
-        # we don't have exog in init in this version
-        if self.data.xnames is None:
-            self.data.xnames = []
+        # there is no exog, set xnames so it is not None
+        self.data.xnames = []
 
         # need information about decomposition of parameters
-        if exclude_tmoms or res_select is None:
+        if res_select is None:
             # no moment conditions of a selection model, as in ra
             self.k_select = 0
         else:
             self.k_select = len(res_select.model.data.param_names)
-
-        if exclude_tmoms:
-            # fittedvalues is still linpred
-            self.prob = self.results_select.predict()
-        else:
-            self.prob = None
-
-    def momcond(self, params):
-        k_outcome = len(params) - self.k_select
-        tm = params[:k_outcome]
-        p_tm = params[k_outcome:]
-
-        tind = self.results_select.model.endog
-
-        if self.exclude_tmoms:
-            prob = self.prob
-        else:
-            prob = self.results_select.model.predict(p_tm)
-
-        moms_list = []
-        mom_o = self.mom_outcome(tm, self.endog, tind, prob, weighted=True)
-        moms_list.append(mom_o)
-
-        if not self.exclude_tmoms:
-            mom_t = self.results_select.model.score_obs(p_tm)
-            moms_list.append(mom_t)
-
-        moms = np.column_stack(moms_list)
-        return moms
-
-
-class _TEGMM(GMM):
-    """
-    GMM class to get cov_params for treatment effects
-
-    This combines moment conditions for the selection/treatment model and the
-    outcome model to get the standard errors for the treatment effect that
-    takes the first step estimation of the treatment model into account.
-
-    This also matches standard errors of ATE and POM in Stata.
-
-    Parameters
-    ----------
-    endog : ndarray
-        Outcome variable, endog of the outcome model.
-    res_select : results instance
-        Results instance of the treatment or selection model.
-    mom_outcome : callable
-        Function that computes the moment conditions of the outcome model.
-    """
-
-    def __init__(self, endog, res_select, mom_outcome):
-        super().__init__(endog, None, None)
-        self.results_select = res_select
-        self.mom_outcome = mom_outcome
-
-        # add xnames so it's not None
-        # we don't have exog in init in this version
-        if self.data.xnames is None:
-            self.data.xnames = []
-
-    def momcond(self, params):
-        tm = params[:2]
-        p_tm = params[2:]
-
-        tind = self.results_select.model.endog
-        prob = self.results_select.model.predict(p_tm)
-        momt = self.mom_outcome(tm, self.endog, tind, prob)  # weighted=True)
-        moms = np.column_stack((momt,
-                                self.results_select.model.score_obs(p_tm)))
-        return moms
 
 
 class _IPWGMM(_TEGMMGeneric1):
@@ -686,14 +455,13 @@ class _IPWRAGMM(_TEGMMGeneric1):
             w1 = prob1 / prob1
             # for averaging effect on treated
             sind = tind / tind.mean()
-        elif effect_group in [0, "untreated", "control"]:
+        else:
+            # ipw_ra has standardized effect_group to "all", 1 or 0
             w0 = (1 - prob0) / (1 - prob0)
             w1 = (1 - prob1) / prob1
 
             sind = (1 - tind)
             sind /= sind.mean()
-        else:
-            raise ValueError("incorrect option for effect_group")
 
         # outcome models by treatment using IPW weights
         fitted0 = mod0.predict(p0, exog)
@@ -1106,9 +874,7 @@ class TreatmentEffect:
         if not return_results:
             return res_ipw
 
-        # gmm = _TEGMMGeneric1(endog, self.results_select, _mom_ols_te,
-        #                     probt=probt)
-        gmm = _IPWGMM(endog, self.results_select, None, teff=self,
+        gmm = _IPWGMM(endog, self.results_select, teff=self,
                       effect_group=effect_group)
         start_params = np.concatenate((res_ipw[:2],
                                        self.results_select.params))
@@ -1168,7 +934,7 @@ class TreatmentEffect:
 
         endog = self.model_pool.endog
         # regression adjustment does not use the selection model
-        mod_gmm = _RAGMM(endog, None, None, teff=self, probt=probt)
+        mod_gmm = _RAGMM(endog, None, teff=self, probt=probt)
         start_params = np.concatenate((
             # ate, tt0.effect,
             [pom1 - pom0, pom0],
@@ -1211,7 +977,7 @@ class TreatmentEffect:
 
         p2_aipw = np.asarray([ate, tmean0])
 
-        mag_aipw1 = _AIPWGMM(endog, self.results_select, None, teff=self,
+        mag_aipw1 = _AIPWGMM(endog, self.results_select, teff=self,
                              effect_group=effect_group)
         start_params = np.concatenate((
             p2_aipw,
@@ -1276,7 +1042,7 @@ class TreatmentEffect:
         p2_aipw_wls = np.asarray([ate, tmean0]).squeeze()
 
         # GMM
-        mod_gmm = _AIPWWLSGMM(endog, self.results_select, None,
+        mod_gmm = _AIPWWLSGMM(endog, self.results_select,
                               teff=self, effect_group=effect_group)
         start_params = np.concatenate((
             p2_aipw_wls,
@@ -1345,7 +1111,7 @@ class TreatmentEffect:
             return mean1_ipwra - mean0_ipwra, mean0_ipwra, mean1_ipwra
 
         # GMM
-        mod_gmm = _IPWRAGMM(endog, self.results_select, None, teff=self,
+        mod_gmm = _IPWRAGMM(endog, self.results_select, teff=self,
                             effect_group=effect_group)
         start_params = np.concatenate((
             [mean1_ipwra - mean0_ipwra, mean0_ipwra],
