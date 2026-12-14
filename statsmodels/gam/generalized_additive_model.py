@@ -873,6 +873,10 @@ class GLMGam(PenalizedMixin, GLM):
         -----
         .. versionchanged:: 0.16.0
 
+           PIRLS now checks the latest change in deviance rather than the
+           previous change. This can affect the number of iterations, the
+           convergence flag and the fitted estimates.
+
            If some weights of the observed hessian are negative, then the
            hat matrix and ``edf`` of the results use the expected hessian
            and a ``SpecificationWarning`` is issued. Before, ``edf``,
@@ -1067,8 +1071,8 @@ class GLMGam(PenalizedMixin, GLM):
                 raise PerfectSeparationError(msg)
 
             # TODO need atol, rtol
-            # args of _check_convergence: (criterion, iteration, atol, rtol)
-            converged = _check_convergence(criterion, iteration, tol, 0)
+            # History starts with infinity and the initial deviance.
+            converged = _check_convergence(criterion, iteration + 1, tol, 0)
             if converged:
                 break
         self.mu = mu

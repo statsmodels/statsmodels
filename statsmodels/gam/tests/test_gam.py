@@ -995,6 +995,23 @@ def test_glmgam_hat_matrix_penalized(family, alpha):
     assert_allclose(res.scale, scale, rtol=1e-8)
 
 
+def test_pirls_convergence_at_iteration_limit():
+    # GH-12136: only the last update meets the deviance tolerance.
+    from statsmodels.genmod.families import Poisson
+
+    x = np.linspace(0, 1, 100)
+    y = np.random.default_rng(42).poisson(np.exp(1 + x))
+    smoother = BSplines(x, df=[6], degree=[3])
+    model = GLMGam(
+        y, np.ones((len(x), 1)), smoother=smoother, alpha=0.1, family=Poisson()
+    )
+    tol = 1e-8
+    res = model.fit(maxiter=5, tol=tol)
+    changes = np.abs(np.diff(res.fit_history["deviance"]))
+    assert changes[-1] < tol < changes[-2]
+    assert res.converged
+
+
 @pytest.mark.parametrize("method", ["pirls", "bfgs"])
 def test_glmgam_observed_hat_warns_once_per_fit(method):
     # The weights of the observed information of the Gaussian log model,
