@@ -1,0 +1,3 @@
+- ``score_test`` with ``exog_extra`` and ``cov_type="HC0"`` of ``MNLogit``
+  tested the wrong parameters, so the statistic and the p-value were wrong.
+  The nonrobust test is unchanged. :pr:`12088`
