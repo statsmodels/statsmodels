@@ -1,11 +1,38 @@
-from numpy.testing import assert_almost_equal
+import numpy as np
+from numpy.testing import assert_allclose, assert_almost_equal
 import pytest
+from scipy import stats
 
 from statsmodels.datasets import stackloss
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools import add_constant
 
 from .results.el_results import RegressionResults
+
+
+def el_llr(z):
+    """
+    -2 log empirical likelihood ratio that the columns of z have mean 0
+
+    Written independently of statsmodels.emplike: maximizes the concave dual
+    sum(log(1 + lam @ z_i)) by Newton steps that are halved until every
+    1 + lam @ z_i stays positive (Owen, 2001, section 3.14).  Returns the
+    statistic and the empirical likelihood weights.
+    """
+    nobs, k = z.shape
+    lam = np.zeros(k)
+    for _ in range(100):
+        arg = 1 + z @ lam
+        grad = z.T @ (1 / arg)
+        step = np.linalg.solve((z.T / arg**2) @ z, grad)
+        t = 1.0
+        while np.any(1 + z @ (lam + t * step) <= 0):
+            t /= 2
+        lam = lam + t * step
+        if np.max(np.abs(t * step)) <= 1e-15 * (1 + np.max(np.abs(lam))):
+            break
+    arg = 1 + z @ lam
+    return 2 * np.sum(np.log(arg)), 1 / (nobs * arg)
 
 
 class GenRes:
@@ -18,6 +45,35 @@ class GenRes:
         data.exog = add_constant(data.exog)
         cls.res1 = OLS(data.endog, data.exog).fit()
         cls.res2 = RegressionResults()
+
+
+@pytest.mark.parametrize("stochastic_exog", [True, False])
+def test_el_test_all_params(stochastic_exog):
+    # Testing every parameter leaves no nuisance parameter, so the statistic
+    # is the empirical likelihood ratio of the estimating equations at b0.
+    # Nonstochastic regressors add the constraints that the weighted first
+    # and second moments of the regressors equal the sample moments.
+    data = stackloss.load()
+    endog = np.asarray(data.endog)
+    exog = add_constant(np.asarray(data.exog))
+    res = OLS(endog, exog).fit()
+    # a point about one standard deviation from the estimate
+    b0 = res.params + np.linalg.cholesky(res.cov_params()) @ [0.5, -0.4, 0.3, 0.6]
+    out = res.el_test(
+        b0,
+        [0, 1, 2, 3],
+        return_weights=True,
+        stochastic_exog=stochastic_exog,
+        result_object=True,
+    )
+    z = exog * (endog - exog @ b0)[:, None]
+    if not stochastic_exog:
+        x = exog[:, 1:]
+        z = np.column_stack([z, x - x.mean(0), x**2 - (x**2).mean(0)])
+    llr, weights = el_llr(z)
+    assert_allclose(out.statistic, llr, rtol=1e-9)
+    assert_allclose(out.pvalue, stats.chi2.sf(llr, 4), rtol=1e-9)
+    assert_allclose(out.weights, weights, rtol=1e-9)
 
 
 @pytest.mark.slow

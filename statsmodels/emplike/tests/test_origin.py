@@ -3,6 +3,7 @@ import warnings
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pytest
+from scipy import stats
 
 from statsmodels.datasets import cancer
 from statsmodels.emplike.descriptive import EmpLikeTestResult
@@ -102,3 +103,15 @@ class TestOrigin(GenRes):
                                                    return_weights=1)[2]))
         assert_almost_equal(llf_low, self.res2.test_llf_conf, 4)
         assert_almost_equal(llf_high, self.res2.test_llf_conf, 4)
+
+    @pytest.mark.parametrize("sig", [0.05, 0.1])
+    def test_ci_beta_bounds(self, sig):
+        ci = self.res1.conf_int_el(1, upper_bound=0.0038, lower_bound=0.0032, sig=sig)
+        for limit in ci:
+            res = self.res1.el_test([limit], [1], return_weights=True)
+            assert_allclose(res.llr, stats.chi2.ppf(1 - sig, 1), rtol=1e-6)
+            if sig == 0.05:
+                # the log-likelihood at the limits from MATLAB, see
+                # OriginResults in results/el_results.py
+                llf = np.sum(np.log(res.weights))
+                assert_allclose(llf, self.res2.test_llf_conf, rtol=1e-7)
