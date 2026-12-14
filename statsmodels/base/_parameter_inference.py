@@ -273,15 +273,16 @@ def score_test(
         the Wald cov_type given in fit.
     cov_kwds : dict, optional
         Keyword arguments for the specified `cov_type`.
-    k_constraints : int or None, optional
+    k_constraints : int, optional
         Number of constraints that were used in the estimation of params
         restricted relative to the number of exog in the model.
-        This must be provided if no exog_extra are given. If exog_extra is
-        not None, then k_constraints is assumed to be zero if it is None.
-    r_matrix : array_like or None, optional
+        This must be provided if exog_extra is None and the results are not
+        those of fit_constrained. With exog_extra, the number of constraints
+        is the rank of exog_extra given the exog of the model, see Notes.
+    r_matrix : array_like, optional
         Restriction matrix for the constraints. If not provided, it is
         constructed from `self.constraints` or from `exog_extra`.
-    scale : float or None, optional
+    scale : float, optional
         Optional scale to use in the score and Hessian calculation, for
         example for the results of a fit_constrained estimation with fixed
         scale.
@@ -324,8 +325,13 @@ def score_test(
 
     cov_type is 'HC0'
 
-    The covariance matrix of the score is the simple empirical covariance of
-    score_obs without degrees of freedom correction.
+    The covariance matrix of the score is nobs times the sample covariance
+    of score_obs, that is, the outer product of the scores of the
+    observations centered at their mean and divided by nobs - 1. The
+    statistic is (nobs - 1) / nobs times the robust score statistic that
+    uses the centered outer product of the scores. Under the null
+    hypothesis the mean of the scores converges to zero, and the centered
+    and the uncentered outer product have the same limit.
 
     Redundant columns in `exog_extra`
 
