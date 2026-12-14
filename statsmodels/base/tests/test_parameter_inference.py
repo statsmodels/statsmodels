@@ -197,6 +197,77 @@ def test_score_test_exog_extra_invalid(poisson_data):
 
 
 @pytest.mark.parametrize("model", ["glm", "poisson"])
+def test_score_test_separate(poisson_data, model):
+    # The z-test of each extra column is the score test of adding that column
+    # alone, so its square is the joint statistic for that column.
+    endog, exog, exog_extra = poisson_data
+    if model == "glm":
+        res = GLM(endog, exog, family=families.Poisson()).fit(tol=1e-12)
+    else:
+        res = Poisson(endog, exog).fit(disp=0, method="newton", tol=1e-12)
+    st = res.score_test(exog_extra=exog_extra, hypothesis="separate")
+    assert st.distribution == "norm"
+    assert st.k_constraint is None
+    for j in range(2):
+        st_j = res.score_test(exog_extra=exog_extra[:, j])
+        assert_allclose(st.statistic[3 + j] ** 2, st_j.statistic, rtol=1e-10)
+        assert_allclose(st.pvalue[3 + j], st_j.pvalue, rtol=1e-9)
+    # the score of the estimated parameters is zero at the estimates, up to
+    # the tolerance of the optimizer
+    assert_allclose(st.statistic[:3], 0, atol=1e-6)
+    assert_allclose(st.pvalue, 2 * stats.norm.sf(np.abs(st.statistic)), rtol=1e-12)
+
+
+def test_score_test_separate_constrained(poisson_data):
+    endog, exog, exog_extra = poisson_data
+    res = GLM(endog, exog, family=families.Poisson()).fit(tol=1e-12)
+    st = res.score_test(exog_extra=exog_extra, hypothesis="separate")
+    exog_full = np.column_stack((exog, exog_extra))
+    mod_full = GLM(endog, exog_full, family=families.Poisson())
+    res_c = mod_full.fit_constrained("x3 = 0, x4 = 0")
+    st_c = res_c.score_test(hypothesis="separate")
+    assert_allclose(st_c.statistic[3:], st.statistic[3:], rtol=1e-6)
+
+    # with a single constraint that restricts two parameters, both z-tests
+    # are the joint test
+    res_c1 = mod_full.fit_constrained("x1 - x2 = 0")
+    st1 = res_c1.score_test(hypothesis="separate")
+    st_joint = res_c1.score_test()
+    assert_allclose(st1.statistic[1:3] ** 2, st_joint.statistic[0], rtol=1e-10)
+    assert_allclose(st1.statistic[1], -st1.statistic[2], rtol=1e-10)
+    assert_allclose(st1.pvalue[1:3], st_joint.pvalue[0], rtol=1e-9)
+
+
+def test_score_test_separate_in_span(poisson_data):
+    # the score of a column in the span of exog has no variance
+    endog, exog, exog_extra = poisson_data
+    res = GLM(endog, exog, family=families.Poisson()).fit(tol=1e-12)
+    extra = np.column_stack((exog_extra[:, 0], exog[:, 1] - 2))
+    st = res.score_test(exog_extra=extra, hypothesis="separate")
+    st_0 = res.score_test(exog_extra=exog_extra[:, 0])
+    assert_allclose(st.statistic[3] ** 2, st_0.statistic, rtol=1e-10)
+    assert np.isnan(st.statistic[4])
+    assert np.isnan(st.pvalue[4])
+
+
+def test_score_test_separate_params_constrained_warns(poisson_data):
+    # without the constraints, the variance of the score cannot account for
+    # the estimation of the free parameters
+    endog, exog, exog_extra = poisson_data
+    exog_full = np.column_stack((exog, exog_extra))
+    mod_full = GLM(endog, exog_full, family=families.Poisson())
+    params_c = mod_full.fit_constrained("x3 = 0, x4 = 0").params
+    res = mod_full.fit()
+    with pytest.warns(FutureWarning, match="hypothesis='separate'"):
+        st = res.score_test(
+            params_constrained=params_c, k_constraints=2, hypothesis="separate"
+        )
+    score = mod_full.score(params_c)
+    bse = np.sqrt(np.diag(-mod_full.hessian(params_c)))
+    assert_allclose(st.statistic[3:], score[3:] / bse[3:], rtol=1e-10)
+
+
+@pytest.mark.parametrize("model", ["glm", "poisson"])
 def test_score_test_hc0_auxiliary_regression(poisson_data, model):
     # Robust score test against the auxiliary regression of Wooldridge:
     # u_i = resid_i * r_i where r_i are the residuals of the weighted
