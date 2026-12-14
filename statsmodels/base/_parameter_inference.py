@@ -143,12 +143,14 @@ def _full_rank_exog_extra(exog, exog_extra, tol=1e-7):
         Relative tolerance for the rank. The columns of `exog_extra` are
         projected on `exog` and the residuals divided by the norms of the
         columns of `exog_extra`. The rank is the number of singular values of
-        the scaled residuals larger than `tol`. For a single column this is
-        the criterion of R's ``lm`` with its default tolerance: the column is
-        redundant if its norm after projecting out `exog` is less than `tol`
-        times its norm. For several columns it differs from the sequential
-        rule of ``lm``. R's ``glm`` uses a tighter tolerance, 1e-11 by
-        default.
+        the scaled residuals larger than `tol`. For a single column, the
+        column is redundant if its norm after projecting out `exog` is less
+        than `tol` times its norm. For several columns it differs from the
+        sequential rule of a pivoted QR decomposition, which drops a column
+        if its norm after projecting out `exog` and the columns kept before
+        it is less than `tol` times its norm. A tighter tolerance, such as
+        1e-11, keeps columns that are linearly dependent on other columns up
+        to noise of relative size 1e-9 or 1e-8.
 
     Returns
     -------
@@ -331,15 +333,15 @@ def score_test(
     out the `exog` of the model. The rank is the number of singular values
     larger than 1e-7 of the matrix of the residuals of this projection, with
     each column divided by the norm of the corresponding column of
-    `exog_extra`. For a single column this is the tolerance of R's ``lm``:
-    the column is redundant if the norm of its residual is less than 1e-7
-    times its norm. For several columns this is not the sequential rule of
-    ``lm``, so a column can be dropped here that ``lm`` keeps and the other
-    way round. R's ``glm``, and so ``anova(..., test="Rao")``, uses the
-    tighter tolerance ``min(1e-7, epsilon / 1000)``, which is 1e-11 with the
-    default ``epsilon``. It keeps columns that are linearly dependent on
-    other columns up to noise of relative size 1e-9 or 1e-8, which are
-    dropped here.
+    `exog_extra`. For a single column, the column is redundant if the norm
+    of its residual is less than 1e-7 times its norm. For several columns
+    this is not the sequential rule of a pivoted QR decomposition with the
+    same tolerance, which drops a column if the norm of its residual after
+    projecting out `exog` and the columns kept before it is less than 1e-7
+    times its norm, so a column can be dropped here that the sequential
+    rule keeps and the other way round. A tighter tolerance, such as 1e-11,
+    keeps columns that are linearly dependent on other columns up to noise
+    of relative size 1e-9 or 1e-8, which are dropped here.
 
     If `exog_extra` has redundant columns and `hypothesis` is "joint", then
     it is replaced by an orthonormal basis of its columns after projecting

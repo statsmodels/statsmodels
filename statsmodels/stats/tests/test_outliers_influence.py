@@ -1,14 +1,26 @@
 import numpy as np
-from numpy.testing import assert_almost_equal
+from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
+import pandas as pd
 import pytest
+from scipy import stats
 
 from statsmodels.datasets import statecrime
-from statsmodels.regression.linear_model import OLS
+from statsmodels.regression.linear_model import GLS, OLS
 from statsmodels.stats.outliers_influence import (
+    outlier_test,
     reset_ramsey,
+    summary_table,
     variance_inflation_factor,
 )
 from statsmodels.tools import add_constant
+
+# Data for the comparisons with R
+R_ENDOG = np.array(
+    [2.1, 3.9, 6.2, 7.8, 10.1, 12.2, 13.8, 16.5, 17.2, 21.9, 22.1, 24.6]
+)
+R_EXOG = np.column_stack(
+    [np.ones(12), np.arange(1.0, 13.0), [1.0, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0]]
+)
 
 
 def test_reset_stata():
@@ -29,6 +41,27 @@ def test_reset_stata():
     assert_almost_equal(vif_df, 16.4394, decimal=4)
 
 
+@pytest.mark.parametrize(
+    "degree, fvalue, df_num, df_denom, pvalue",
+    [
+        (3, 0.272007744948947, 2, 7, 0.76954521121271),
+        (4, 0.245084531046962, 3, 6, 0.862066859220738),
+    ],
+)
+def test_reset_ramsey_lmtest(degree, fvalue, df_num, df_denom, pvalue):
+    # R 4.6.2, lmtest 0.9.40
+    #   y <- c(2.1, 3.9, 6.2, 7.8, 10.1, 12.2, 13.8, 16.5, 17.2, 21.9, 22.1,
+    #          24.6)
+    #   x1 <- 1:12
+    #   x2 <- c(1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0)
+    #   resettest(y ~ x1 + x2, power = 2:3, type = "fitted")
+    #   resettest(y ~ x1 + x2, power = 2:4, type = "fitted")
+    res = reset_ramsey(OLS(R_ENDOG, R_EXOG).fit(), degree=degree)
+    assert_allclose(res.fvalue, fvalue, rtol=1e-8)
+    assert_allclose(res.pvalue, pvalue, rtol=1e-8)
+    assert_equal((res.df_num, res.df_denom), (df_num, df_denom))
+
+
 def test_reset_ramsey_degree_validation():
     # degrees below 2 have no powers to test and used to leak a bare numpy
     # error from the empty vander matrix
@@ -42,6 +75,107 @@ def test_reset_ramsey_degree_validation():
         reset_ramsey(res, degree=1)
     with pytest.raises(TypeError, match="degree"):
         reset_ramsey(res, degree=2.5)
+
+
+# R 4.6.2, car 3.1.5, data as in test_reset_ramsey_lmtest
+#   fit <- lm(y ~ x1 + x2)
+#   outlierTest(fit, cutoff = Inf, n.max = Inf)
+# The observations (1-based) ordered by the absolute studentized residuals,
+# the studentized residuals and the unadjusted p-values. car reports the
+# Bonferroni p-values n * p without truncation at one.
+R_OUTLIER_ORDER = np.array([10, 9, 7, 4, 1, 8, 3, 11, 2, 5, 6, 12]) - 1
+R_OUTLIER_RSTUDENT = np.array(
+    [
+        3.725739799264, -1.98910047677008, -0.96559593528341,
+        -0.693802348843339, 0.652170054441289, 0.601147018072471,
+        0.578597731106942, -0.358189917952445, -0.356055705931549,
+        0.209912780151721, -0.192335706308342, -0.0944751989370382,
+    ]
+)  # fmt: skip
+R_OUTLIER_P = np.array(
+    [
+        0.00582322726606596, 0.0818869706606235, 0.362524799601249,
+        0.507447656854934, 0.532577885586137, 0.56438263148107,
+        0.578781431876511, 0.72946869440789, 0.731005894028625,
+        0.838983064978994, 0.852271897913629, 0.927055122076933,
+    ]
+)  # fmt: skip
+
+
+def test_outlier_test_car_order_without_labels():
+    # a model with ndarray data has no row labels, the result is an ndarray
+    res = OLS(R_ENDOG, R_EXOG).fit()
+    table = outlier_test(res, order=True)
+    assert isinstance(table, np.ndarray)
+    bonf = np.minimum(len(R_ENDOG) * R_OUTLIER_P, 1)
+    expected = np.column_stack([R_OUTLIER_RSTUDENT, R_OUTLIER_P, bonf])
+    assert_allclose(table, expected, rtol=1e-8)
+
+    # in the original order of the observations
+    table = outlier_test(res)
+    assert_allclose(table[R_OUTLIER_ORDER], expected, rtol=1e-8)
+    # the unadjusted p-value uses df_resid - 1 degrees of freedom
+    assert_allclose(
+        table[:, 1], 2 * stats.t.sf(np.abs(table[:, 0]), 12 - 3 - 1), rtol=1e-12
+    )
+
+
+@pytest.mark.parametrize("container", [list, tuple, pd.Series, np.asarray])
+@pytest.mark.parametrize("method", ["bonf", "holm", "fdr_bh"])
+def test_outlier_test_labels(container, method):
+    res = OLS(R_ENDOG, R_EXOG).fit()
+    names = [f"obs{i}" for i in range(12)]
+    labels = container(names)
+    table = outlier_test(res, method=method, labels=labels, order=True)
+    assert isinstance(table, pd.DataFrame)
+    assert_equal(list(table.columns), ["student_resid", "unadj_p", f"{method}(p)"])
+    assert_equal(table.index.tolist(), [names[i] for i in R_OUTLIER_ORDER])
+    assert_allclose(table["student_resid"], R_OUTLIER_RSTUDENT, rtol=1e-8)
+    assert_allclose(table["unadj_p"], R_OUTLIER_P, rtol=1e-8)
+    if method == "bonf":
+        bonf = np.minimum(len(R_ENDOG) * R_OUTLIER_P, 1)
+        assert_allclose(table.iloc[:, 2], bonf, rtol=1e-8)
+
+    # only the observations with an adjusted p-value below the cutoff
+    table = outlier_test(res, method=method, labels=labels, cutoff=0.1)
+    assert_equal(table.index.tolist(), ["obs9"])
+
+
+def test_outlier_test_requires_get_influence():
+    # GLS results have no influence measures
+    sigma = np.linspace(1, 2, 12)
+    res = GLS(R_ENDOG, R_EXOG, sigma=sigma).fit()
+    with pytest.raises(AttributeError, match="does not have a get_influence"):
+        outlier_test(res)
+
+
+@pytest.mark.parametrize("alpha", [0.05, 0.1])
+def test_summary_table_prediction(alpha):
+    # columns of the table against the prediction results and closed forms
+    res = OLS(R_ENDOG, R_EXOG).fit()
+    _, data, colnames = summary_table(res, alpha=alpha)
+    assert data.shape == (12, len(colnames))
+    frame = res.get_prediction().summary_frame(alpha=alpha)
+    q, _ = np.linalg.qr(R_EXOG)
+    hat = (q**2).sum(1)
+    resid_se = np.sqrt(res.mse_resid * (1 - hat))
+    expected = np.column_stack(
+        [
+            np.arange(1, 13),
+            R_ENDOG,
+            frame["mean"],
+            frame["mean_se"],
+            frame["mean_ci_lower"],
+            frame["mean_ci_upper"],
+            frame["obs_ci_lower"],
+            frame["obs_ci_upper"],
+            res.resid,
+            resid_se,
+            res.resid / resid_se,
+            (res.resid / resid_se) ** 2 / 3 * hat / (1 - hat),
+        ]
+    )
+    assert_allclose(data, expected, rtol=1e-10)
 
 
 def test_variance_inflation_factor_invalid_exog_idx_raises():

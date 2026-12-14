@@ -7,35 +7,6 @@ from scipy.interpolate import interp1d
 from statsmodels.tools.validation import array_like
 
 
-def _conf_set(F, alpha=.05):
-    r"""
-    Constructs a Dvoretzky-Kiefer-Wolfowitz confidence band for the eCDF.
-
-    Parameters
-    ----------
-    F : array_like
-        The empirical distributions
-    alpha : float, optional
-        Set alpha for a (1 - alpha) % confidence band.
-
-    Notes
-    -----
-    Based on the DKW inequality.
-
-    .. math:: P \left( \sup_x \left| F(x) - \hat(F)_n(X) \right| >
-       \epsilon \right) \leq 2e^{-2n\epsilon^2}
-
-    References
-    ----------
-    Wasserman, L. 2006. `All of Nonparametric Statistics`. Springer.
-    """
-    nobs = len(F)
-    epsilon = np.sqrt(np.log(2./alpha) / (2 * nobs))
-    lower = np.clip(F - epsilon, 0, 1)
-    upper = np.clip(F + epsilon, 0, 1)
-    return lower, upper
-
-
 class StepFunction:
     """
     A basic step function.
@@ -47,9 +18,10 @@ class StepFunction:
     Parameters
     ----------
     x : array_like
-        The x-values of the step function.
+        The x-values of the step function, 1-dimensional.
     y : array_like
-        The y-values of the step function, one for each value in `x`.
+        The y-values of the step function, one for each value in `x`,
+        1-dimensional.
     ival : float, optional
         ival is the value given to the values to the left of x[0]. Default
         is 0.
@@ -129,7 +101,7 @@ class ECDF(StepFunction):
     Parameters
     ----------
     x : array_like
-        Observations
+        Observations, 1-dimensional.
     side : {'left', 'right'}, optional
         Default is 'right'. Defines the shape of the intervals constituting the
         steps. 'right' correspond to [a, b) intervals and 'left' to (a, b].

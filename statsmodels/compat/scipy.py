@@ -19,6 +19,19 @@ BASINHOPPING_RNG = "seed" if SP_LT_115 else "rng"
 if SP_LT_2:
     from scipy.stats.mstats import mquantiles as _sp_mquantiles
 
+# Sparse classes that work in all supported versions of SciPy: the sparse
+# array classes in SciPy 2, which deprecates the sparse matrix classes, and
+# the sparse matrix classes before
+if SP_LT_2:
+    from scipy.sparse import (
+        csr_matrix as csr_array,
+        dia_matrix as dia_array,
+        diags as diags_array,
+        eye as eye_array,
+    )
+else:
+    from scipy.sparse import csr_array, dia_array, diags_array, eye_array
+
 
 def _mquantiles_numpy(
     x: ArrayLike,
@@ -275,4 +288,8 @@ __all__ = [
     "SP_LT_118",
     "SP_VERSION",
     "apply_where",
+    "csr_array",
+    "dia_array",
+    "diags_array",
+    "eye_array",
 ]

@@ -1,0 +1,6 @@
+- The rule-of-thumb bandwidths of
+  :meth:`~statsmodels.nonparametric.kde.KDEUnivariate.fit` ignore ``weights``.
+  Fitting with weights and ``bw`` set to ``"scott"``, ``"silverman"`` or
+  ``"normal_reference"`` gives a ``FutureWarning``; after statsmodels 0.18 is
+  released these bandwidths will use the weights. Pass a numeric bandwidth to
+  keep the current value. :pr:`11933`

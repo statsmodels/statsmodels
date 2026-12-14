@@ -204,7 +204,7 @@ def pval_lf(d_max, n):
 
     Parameters
     ----------
-    d_max : array_like
+    d_max : float or ndarray
         two-sided Kolmogorov-Smirnov test statistic
     n : int or float
         sample size
@@ -230,7 +230,8 @@ def pval_lf(d_max, n):
     """
     # todo: check boundaries, valid range for n and Dmax
     if n > 100:
-        d_max *= (n / 100.0) ** 0.49
+        # not in place, an array of the caller must not change
+        d_max = d_max * (n / 100.0) ** 0.49
         n = 100
     pval = np.exp(
         -7.01256 * d_max**2 * (n + 2.78019)

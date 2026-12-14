@@ -1,0 +1,9 @@
+- The docstring of :func:`~statsmodels.nonparametric.smoothers_lowess.lowess`
+  says that each local regression uses the ``int(frac * N)`` closest points,
+  but at least two, that ``missing`` drops inf as well as nan, that
+  ``return_sorted=False`` gives nan for dropped observations, and that
+  robustness iterations are done for ``it > 0``. It writes out the tricube and
+  bisquare weights, says that ``xvals`` uses the robustness weights of the
+  iterations at the points of ``exog``, and says that the fit is nan at a
+  point of ``xvals`` and the observed ``endog`` at a point of ``exog`` if too
+  few neighbors have positive weight. :pr:`11828`

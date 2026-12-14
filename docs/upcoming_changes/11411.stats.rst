@@ -1,0 +1,3 @@
+- ``test_mvmean_2indep`` works with a single variable, where it raised a
+  ``LinAlgError``. ``runstest_2samp`` accepts integer data with ties, which
+  raised a ``TypeError``. :pr:`11411`

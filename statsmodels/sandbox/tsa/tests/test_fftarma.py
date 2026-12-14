@@ -6,6 +6,37 @@ from numpy.testing import assert_allclose, assert_array_almost_equal
 import pytest
 
 from statsmodels.sandbox.tsa.fftarma import ArmaFft, spdar1
+from statsmodels.tsa.arima_process import ArmaProcess, arma_periodogram
+
+pytestmark = pytest.mark.filterwarnings(
+    r"ignore:statsmodels\.sandbox\.tsa\.fftarma\.(ArmaFft|spdar1) is "
+    "deprecated:FutureWarning"
+)
+
+
+def test_armafft_deprecated():
+    with pytest.warns(
+        FutureWarning, match=r"statsmodels\.sandbox\.tsa\.fftarma\.ArmaFft is"
+    ) as rec:
+        arma = ArmaFft([1, -0.5], [1.0, 0.4], 40)
+    assert rec[0].filename == __file__
+    # the replacements named in the message give the same values
+    proc = ArmaProcess([1, -0.5], [1.0, 0.4])
+    spd, _ = arma.spddirect(64)
+    _, spd_proc = proc.periodogram(32, normalization="2pi")
+    assert_allclose(spd[:32], spd_proc, rtol=1e-13)
+    assert_allclose(arma.invpowerspd(2**10)[:10], proc.acovf(10), rtol=1e-13)
+
+
+def test_spdar1_deprecated():
+    w = np.linspace(0, np.pi, 9)
+    with pytest.warns(
+        FutureWarning, match=r"statsmodels\.sandbox\.tsa\.fftarma\.spdar1 is"
+    ) as rec:
+        spd = spdar1(0.6, w)
+    assert rec[0].filename == __file__
+    _, spd_proc = arma_periodogram([1, -0.6], [1], worN=w, normalization="2pi")
+    assert_allclose(spd, spd_proc, rtol=1e-13)
 
 
 def test_padarr_atend():

@@ -31,12 +31,12 @@ def violinplot(
 
     Parameters
     ----------
-    data : sequence[array_like]
+    data : sequence of array_like
         Data arrays, one array per value in `positions`.
     ax : AxesSubplot, optional
         If given, this subplot is used to plot in instead of a new figure being
         created.
-    labels : list[str], optional
+    labels : sequence of str, optional
         Tick labels for the horizontal axis.  If not given, integers
         ``1..len(data)`` are used.
     positions : array_like, optional
@@ -52,7 +52,7 @@ def violinplot(
         A dictionary with plotting options.  Any of the following can be
         provided, if not present in `plot_opts` the defaults will be used::
 
-          - 'violin_fc', MPL color.  Fill color for violins.  Default is 'y'.
+          - 'violin_fc', MPL color.  Fill color for violins.  Default is '#66c2a5'.
           - 'violin_ec', MPL color.  Edge color for violins.  Default is 'k'.
           - 'violin_lw', scalar.  Edge linewidth for violins.  Default is 1.
           - 'violin_alpha', float.  Transparency of violins.  Default is 0.5.
@@ -264,12 +264,12 @@ def beanplot(
 
     Parameters
     ----------
-    data : sequence[array_like]
+    data : sequence of array_like
         Data arrays, one array per value in `positions`.
     ax : AxesSubplot, optional
         If given, this subplot is used to plot in instead of a new figure being
         created.
-    labels : list[str], optional
+    labels : sequence of str, optional
         Tick labels for the horizontal axis.  If not given, integers
         ``1..len(data)`` are used.
     positions : array_like, optional
@@ -306,7 +306,8 @@ def beanplot(
           - 'jitter_marker', MPL marker.  Marker type for ``jitter=True``.
                 Default is 'o'.
           - 'jitter_marker_size', int.  Marker size.  Default is 4.
-          - 'jitter_fc', MPL color.  Jitter marker face color.  Default is None.
+          - 'jitter_fc', MPL color.  Jitter marker face color.  Default is
+                'none' (no fill).
           - 'bean_legend_text', str.  If given, add a legend with given text.
     rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
         If `rng` is None, a new ``Generator`` is created using fresh
@@ -460,7 +461,6 @@ def _show_legend(ax):
     leg = ax.legend(loc=1, shadow=True, fancybox=True, labelspacing=0.2, borderpad=0.15)
     ltext = leg.get_texts()
     llines = leg.get_lines()
-    leg.get_frame()
 
     from matplotlib.artist import setp
 

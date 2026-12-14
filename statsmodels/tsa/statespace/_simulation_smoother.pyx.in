@@ -104,7 +104,9 @@ cdef class {{prefix}}SimulationSmoother(object):
                              ' positive.')
 
         self.nobs = nobs
-        nobs_endog = self.nobs * model.k_endog
+        # A simulation can be longer than the model: copy the observations
+        # (below) only for the periods that the model has
+        nobs_endog = min(self.nobs, model.nobs) * model.k_endog
 
         self.pretransformed_measurement_disturbance_variates = False
         self.pretransformed_state_disturbance_variates = False
@@ -132,13 +134,22 @@ cdef class {{prefix}}SimulationSmoother(object):
         # )
 
         # Simulated model objects
+        # A simulation shorter than the model uses the first nobs periods of
+        # the time-varying matrices (only a time-invariant model, whose
+        # matrices have a single period, allows a longer one). Each memoryview
+        # is converted on its own: Cython 3.3 rejects a tuple of them.
+        matrices = [
+            np.asarray(model.design)[..., :self.nobs],
+            np.asarray(model.obs_intercept)[..., :self.nobs],
+            np.asarray(model.obs_cov)[..., :self.nobs],
+            np.asarray(model.transition)[..., :self.nobs],
+            np.asarray(model.state_intercept)[..., :self.nobs],
+            np.asarray(model.selection)[..., :self.nobs],
+            np.asarray(model.state_cov)[..., :self.nobs],
+        ]
         dim2[0] = model.k_endog; dim2[1] = self.nobs;
         obs = np.PyArray_ZEROS(2, dim2, {{typenum}}, FORTRAN)
-        self.simulated_model = {{prefix}}Statespace(
-            obs, model.design, model.obs_intercept, model.obs_cov,
-            model.transition, model.state_intercept, model.selection,
-            model.state_cov
-        )
+        self.simulated_model = {{prefix}}Statespace(obs, *matrices)
         self.simulated_model.identity_transition = self.model.identity_transition
         if not self.simulate_only:
             self.simulated_model.has_missing = model.has_missing
@@ -166,10 +177,7 @@ cdef class {{prefix}}SimulationSmoother(object):
             secondary_obs = np.PyArray_ZEROS(2, dim2, {{typenum}}, FORTRAN)
             blas.{{prefix}}copy(&nobs_endog, &model.obs[0,0], &inc, &secondary_obs[0,0], &inc)
             self.secondary_simulated_model = {{prefix}}Statespace(
-                secondary_obs, model.design, model.obs_intercept, model.obs_cov,
-                model.transition, model.state_intercept, model.selection,
-                model.state_cov
-            )
+                secondary_obs, *matrices)
             self.secondary_simulated_model.identity_transition = self.model.identity_transition
             if not self.simulate_only:
                 self.secondary_simulated_model.has_missing = model.has_missing
@@ -651,11 +659,31 @@ cdef class {{prefix}}SimulationSmoother(object):
             blas_int n2 = n**2
             blas_int info
             blas_int blas_n = n
+            int i, j
+            {{cython_type}} scale
         if n == 1:
             destination[0] = source[0]**0.5
         else:
             blas.{{prefix}}copy(&n2, source, &inc, destination, &inc)
             lapack.{{prefix}}potrf("L", &blas_n, destination, &blas_n, &info)
+            # potrf stops at the first pivot that is not positive and leaves
+            # the later columns unfactored, which is only right if that pivot
+            # is the last one. For a positive semidefinite matrix (a zero
+            # variance, or a singular matrix), the LDL' decomposition gives a
+            # zero column for each zero pivot, so that L D^(1/2) times its
+            # transpose is the matrix. An indefinite matrix keeps the result of
+            # potrf.
+            if info > 0:
+                blas.{{prefix}}copy(&n2, source, &inc, destination, &inc)
+                if tools._{{prefix}}ldl(destination, n) >= 0:
+                    for j in range(n):
+                        scale = destination[j + j*n]**0.5
+                        destination[j + j*n] = scale
+                        for i in range(j + 1, n):
+                            destination[i + j*n] = destination[i + j*n] * scale
+                else:
+                    blas.{{prefix}}copy(&n2, source, &inc, destination, &inc)
+                    lapack.{{prefix}}potrf("L", &blas_n, destination, &blas_n, &info)
 
     cdef void transform_variates(self, {{cython_type}} * variates, {{cython_type}} * cholesky_factor, int n):
         cdef:

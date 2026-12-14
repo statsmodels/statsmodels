@@ -1,0 +1,2 @@
+- ``plot_corr_grid`` accepts any iterable of matrices as ``dcorrs``, as
+  documented. A generator raised ``TypeError``. :pr:`11538`

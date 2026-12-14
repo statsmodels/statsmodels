@@ -1,280 +1,31 @@
-"""runstest
+"""
+Deprecated location of the runs tests
 
-formulas for mean and var of runs taken from SAS manual NPAR tests, also idea
-for runstest_1samp and runstest_2samp
-
-Description in NIST handbook and dataplot does not explain their expected
-values, or variance
-
-Note:
-There are (at least) two definitions of runs used in literature. The classical
-definition which is also used here, is that runs are sequences of identical
-observations separated by observations with different realizations.
-The second definition allows for overlapping runs, or runs where counting a
-run is also started after a run of a fixed length of the same kind.
-
-
-TODO
-* add one-sided tests where possible or where it makes sense
-
+Runs, runstest_1samp and runstest_2samp have moved to statsmodels.stats.runs.
+Importing them from here is deprecated and stops working in statsmodels 0.18.0.
+TotalRunsProb, RunsProb and median_test_ksample are deprecated. All of these
+names warn when they are accessed here.
 """
 
+import warnings
 
 import numpy as np
 from scipy import stats
 from scipy.special import comb
 
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.stats import runs as _runs
 
-
-class Runs:
-    """class for runs in a binary sequence
-
-
-    Parameters
-    ----------
-    x : array_like, 1d
-        data array,
-
-
-    Notes
-    -----
-    This was written as a more general class for runs. This has some redundant
-    calculations when only the runs_test is used.
-
-    TODO: make it lazy
-
-    The runs test could be generalized to more than 1d if there is a use case
-    for it.
-
-    This should be extended once I figure out what the distribution of runs
-    of any length k is.
-
-    The exact distribution for the runs test is also available but not yet
-    verified.
-
-    """
-
-    def __init__(self, x):
-        self.x = np.asarray(x)
-
-        self.runstart = runstart = np.nonzero(np.diff(np.r_[[-np.inf], x, [np.inf]]))[0]
-        self.runs = runs = np.diff(runstart)
-        self.runs_sign = runs_sign = x[runstart[:-1]]
-        self.runs_pos = runs[runs_sign == 1]
-        self.runs_neg = runs[runs_sign == 0]
-        self.runs_freqs = np.bincount(runs)
-        self.n_runs = len(self.runs)
-        self.n_pos = (x == 1).sum()
-
-    def runs_test(self, correction=True):
-        """basic version of runs test
-
-        Parameters
-        ----------
-        correction : bool
-            Following the SAS manual, for samplesize below 50, the test
-            statistic is corrected by 0.5. This can be turned off with
-            correction=False, and was included to match R, tseries, which
-            does not use any correction.
-
-        pvalue based on normal distribution, with integer correction
-        if a single run is detected, pvalue is based on the Binomial distribition
-
-        """
-        self.npo = npo = (self.runs_pos).sum()
-        self.nne = nne = (self.runs_neg).sum()
-
-        n_r = self.n_runs
-        n = npo + nne
-        if n_r == 1:
-            pval = 1 / (2.0 ** (min(n, 1024) - 1))
-            z = -stats.norm.isf(pval)
-            return z, pval * 2
-        npn = npo * nne
-        rmean = 2.0 * npn / n + 1
-        rvar = 2.0 * npn * (2.0 * npn - n) / n**2.0 / (n - 1.0)
-        rstd = np.sqrt(rvar)
-        rdemean = n_r - rmean
-        if n >= 50 or not correction:
-            z = rdemean
-        elif rdemean > 0.5:
-            z = rdemean - 0.5
-        elif rdemean < 0.5:
-            z = rdemean + 0.5
-        else:
-            z = 0.0
-
-        z /= rstd
-        pval = 2 * stats.norm.sf(np.abs(z))
-        return z, pval
-
-
-def runstest_1samp(x, cutoff="mean", correction=True):
-    """use runs test on binary discretized data above/below cutoff
-
-    Parameters
-    ----------
-    x : array_like
-        data, numeric
-    cutoff : {'mean', 'median'} or number
-        This specifies the cutoff to split the data into large and small
-        values.
-    correction : bool
-        Following the SAS manual, for samplesize below 50, the test
-        statistic is corrected by 0.5. This can be turned off with
-        correction=False, and was included to match R, tseries, which
-        does not use any correction.
-
-    Returns
-    -------
-    z_stat : float
-        test statistic, asymptotically normally distributed
-    p-value : float
-        p-value, reject the null hypothesis if it is below an type 1 error
-        level, alpha .
-
-    """
-
-    x = array_like(x, "x")
-    if isinstance(cutoff, str):
-        cutoff = string_like(cutoff, "cutoff", options=("mean", "median"), lower=False)
-    if cutoff == "mean":
-        cutoff = np.mean(x)
-    elif cutoff == "median":
-        cutoff = np.median(x)
-    else:
-        cutoff = float(cutoff)
-    xindicator = (x >= cutoff).astype(int)
-    return Runs(xindicator).runs_test(correction=correction)
-
-
-def runstest_2samp(x, y=None, groups=None, correction=True):
-    """Wald-Wolfowitz runstest for two samples
-
-    This tests whether two samples come from the same distribution.
-
-    Parameters
-    ----------
-    x : array_like
-        data, numeric, contains either one group, if y is also given, or
-        both groups, if additionally a group indicator is provided
-    y : array_like (optional)
-        data, numeric
-    groups : array_like
-        group labels or indicator the data for both groups is given in a
-        single 1-dimensional array, x. If group labels are not [0,1], then
-        the unique values found in groups are used as the two group labels.
-
-        .. versionchanged:: 0.16.0
-
-           Any two distinct labels are accepted, for example 1 and 2, or
-           strings. Labels other than 0 and 1 used to give a wrong result
-           or raise an error.
-    correction : bool
-        Following the SAS manual, for samplesize below 50, the test
-        statistic is corrected by 0.5. This can be turned off with
-        correction=False, and was included to match R, tseries, which
-        does not use any correction.
-
-    Returns
-    -------
-    z_stat : float
-        test statistic, asymptotically normally distributed
-    p-value : float
-        p-value, reject the null hypothesis if it is below an type 1 error
-        level, alpha .
-
-
-    Notes
-    -----
-    Wald-Wolfowitz runs test.
-
-    If there are ties, then the test statistic and p-value that is
-    reported, is based on the higher p-value between sorting all tied
-    observations of the same group
-
-
-    This test is intended for continuous distributions
-    SAS has treatment for ties, but not clear, and sounds more complicated
-    (minimum and maximum possible runs prevent use of argsort)
-    (maybe it's not so difficult, idea: add small positive noise to first
-    one, run test, then to the other, run test, take max(?) p-value - DONE
-    This gives not the minimum and maximum of the number of runs, but should
-    be close. Not true, this is close to minimum but far away from maximum.
-    maximum number of runs would use alternating groups in the ties.)
-    Maybe adding random noise would be the better approach.
-
-    SAS has exact distribution for sample size <=30, does not look standard
-    but should be easy to add.
-
-    currently two-sided test only
-
-    This has not been verified against a reference implementation. In a short
-    Monte Carlo simulation where both samples are normally distribute, the test
-    seems to be correctly sized for larger number of observations (30 or
-    larger), but conservative (i.e., reject less often than nominal) with a
-    sample size of 10 in each group.
-
-    See Also
-    --------
-    runs_test_1samp
-    Runs
-    RunsProb
-
-    """
-    x = np.asarray(x)
-    if y is not None:
-        y = np.asarray(y)
-        groups = np.concatenate((np.zeros(len(x)), np.ones(len(y))))
-        # note reassigning x
-        x = np.concatenate((x, y))
-        gruni = np.arange(2)
-    elif groups is not None:
-        groups = np.asarray(groups)
-        gruni = np.unique(groups)
-        if gruni.size != 2:  # pylint: disable=E1103
-            raise ValueError("not exactly two groups specified")
-    else:
-        raise ValueError("either y or groups is necessary")
-
-    # Runs encodes the two samples as 0 and 1, so map the two actual group
-    # labels onto those codes. This also handles non-numeric labels and
-    # python lists of labels.
-    groups = np.where(groups == gruni[1], 1, 0)
-    gruni = np.arange(2)
-
-    xargsort = np.argsort(x)
-    # check for ties
-    x_sorted = x[xargsort]
-    x_diff = np.diff(x_sorted)  # used for detecting and handling ties
-    if x_diff.min() == 0:
-        print("ties detected")  # replace with warning
-        x_mindiff = x_diff[x_diff > 0].min()
-        eps = x_mindiff / 2.0
-        xx = x.copy()  # do not change original, just in case
-
-        xx[groups == gruni[0]] += eps
-        xargsort = np.argsort(xx)
-        xindicator = groups[xargsort]
-        z0, p0 = Runs(xindicator).runs_test(correction=correction)
-
-        xx[groups == gruni[0]] -= eps  # restore xx = x
-        xx[groups == gruni[1]] += eps
-        xargsort = np.argsort(xx)
-        xindicator = groups[xargsort]
-        z1, p1 = Runs(xindicator).runs_test(correction=correction)
-
-        idx = np.argmax([p0, p1])
-        return [z0, z1][idx], [p0, p1][idx]
-
-    else:
-        xindicator = groups[xargsort]
-        return Runs(xindicator).runs_test(correction=correction)
+_MOVED = ("Runs", "runstest_1samp", "runstest_2samp")
 
 
 class TotalRunsProb:
     """class for the probability distribution of total runs
+
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.runs.TotalRunsProb is not used by
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0.
 
     This is the exact probability distribution for the (Wald-Wolfowitz)
     runs test. The random variable is the total number of runs if the
@@ -339,6 +90,12 @@ class TotalRunsProb:
 class RunsProb:
     """distribution of success runs of length k or more (classical definition)
 
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.runs.RunsProb is not used by statsmodels
+       and is deprecated. It will be removed in statsmodels 0.18.0.
+       Its method ``pdf_nb`` is a stub that returns None.
+
     The underlying process is assumed to be a sequence of Bernoulli trials
     of a given length n.
 
@@ -399,24 +156,16 @@ class RunsProb:
         # y = np.arange(m-1, n-mk+1
 
 
-"""
->>> [np.sum([RunsProb().pdf(xi, k, 16, 10/16.) for xi in range(0,16)]) for k in range(16)]
-[0.99999332193894064, 0.99999999999999367, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
->>> [(np.arange(0,16) * [RunsProb().pdf(xi, k, 16, 10/16.) for xi in range(0,16)]).sum() for k in range(16)]
-[6.9998931510341809, 4.1406249999999929, 2.4414062500000075, 1.4343261718749996, 0.83923339843749856, 0.48875808715820324, 0.28312206268310569, 0.1629814505577086, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
->>> np.array([(np.arange(0,16) * [RunsProb().pdf(xi, k, 16, 10/16.) for xi in range(0,16)]).sum() for k in range(16)])/11
-array([ 0.63635392,  0.37642045,  0.22194602,  0.13039329,  0.07629395,
-        0.04443255,  0.02573837,  0.0148165 ,  0.        ,  0.        ,
-        0.        ,  0.        ,  0.        ,  0.        ,  0.        ,  0.        ])
->>> np.diff([(np.arange(0,16) * [RunsProb().pdf(xi, k, 16, 10/16.) for xi in range(0,16)]).sum() for k in range(16)][::-1])
-array([ 0.        ,  0.        ,  0.        ,  0.        ,  0.        ,
-        0.        ,  0.        ,  0.16298145,  0.12014061,  0.20563602,
-        0.35047531,  0.59509277,  1.00708008,  1.69921875,  2.85926815])
-"""
-
-
 def median_test_ksample(x, groups):
     """chisquare test for equality of median/location
+
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.runs.median_test_ksample is deprecated and
+       will be removed in statsmodels 0.18.0. Use
+       scipy.stats.median_test(..., correction=False) instead. It is known
+       to compute the p-value with the wrong degrees of freedom, 2k - 2
+       instead of k - 1 for k groups; the statistic is correct.
 
     This tests whether all groups have the same fraction of observations
     above the median.
@@ -464,3 +213,45 @@ def median_test_ksample(x, groups):
 
     # check ddof
     return stats.chisquare(table.ravel(), expected.ravel(), ddof=1), table, expected
+
+
+# name: (object, replacement); no replacement for the unused names
+_DEPRECATED = {
+    "TotalRunsProb": (TotalRunsProb, None),
+    "RunsProb": (RunsProb, None),
+    "median_test_ksample": (
+        median_test_ksample,
+        "scipy.stats.median_test(..., correction=False)",
+    ),
+}
+# Not module attributes, so that accessing them goes through __getattr__,
+# which warns
+del TotalRunsProb, RunsProb, median_test_ksample
+
+
+def __getattr__(name):
+    if name in _MOVED:
+        obj = getattr(_runs, name)
+        msg = (
+            f"statsmodels.sandbox.stats.runs.{name} has moved to "
+            f"statsmodels.stats.runs.{name}. The old location is deprecated and "
+            "will be removed in statsmodels 0.18.0."
+        )
+    elif name in _DEPRECATED:
+        obj, replacement = _DEPRECATED[name]
+        if replacement is None:
+            msg = (
+                f"statsmodels.sandbox.stats.runs.{name} is not used by "
+                "statsmodels and is deprecated. It will be removed in "
+                "statsmodels 0.18.0."
+            )
+        else:
+            msg = (
+                f"statsmodels.sandbox.stats.runs.{name} is deprecated and will "
+                "be removed in statsmodels 0.18.0. Use "
+                f"{replacement} instead."
+            )
+    else:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    warnings.warn(msg, FutureWarning, stacklevel=2)
+    return obj

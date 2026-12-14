@@ -14,6 +14,7 @@ from scipy import optimize, stats
 
 from statsmodels.datasets import engel, nile, sunspots
 from statsmodels.distributions.mixture_rvs import mixture_rvs
+from statsmodels.nonparametric import kde_kernels as kernels
 from statsmodels.nonparametric.bandwidths import (
     _bw_isj,
     _isj_fixed_point,
@@ -23,7 +24,6 @@ from statsmodels.nonparametric.bandwidths import (
     select_bandwidth,
 )
 from statsmodels.nonparametric.kde import KDEUnivariate
-from statsmodels.sandbox.nonparametric import kernels
 
 # setup test data
 RANDOM_STATE = np.random.RandomState(12345)
@@ -79,6 +79,225 @@ def test_select_sigma_default_normalization():
     assert_allclose(_select_sigma(x), expected, rtol=0, atol=0)
 
 
+# sigma = min(sd(x), IQR(x) / 1.349) and bw.nrd0(x) from R 4.6.2. R's IQR
+# interpolates the quartiles linearly, as here. bw.nrd0 is
+# 0.9 * min(sd(x), IQR(x) / 1.34) * n ** (-1/5), with sd(x) if the IQR is
+# zero, so it is Silverman's rule here up to the factor 1.34 / 1.349 when the
+# IQR is the smaller of the two.
+R_RULES_OF_THUMB = {
+    # bimodal, sd(x) < IQR(x) / 1.349
+    "sd": (
+        [-2.31, -1.87, -1.62, -1.45, -1.12, -0.98, 0.41, 0.77, 0.93, 1.08]
+        + [1.26, 1.44, 1.71, 1.95, 2.38],
+        1.5624029112693234,
+        0.81812054151717739,
+    ),
+    # heavy tails, IQR(x) / 1.34 < sd(x)
+    "iqr": (
+        [-6.2, -1.9, -0.71, -0.42, -0.28, -0.15, -0.04, 0.03, 0.12, 0.25]
+        + [0.37, 0.58, 0.86, 2.1, 7.4],
+        0.6115641215715345,
+        0.32238394676930654 * 1.34 / 1.349,
+    ),
+    # more than half of the observations are tied, IQR(x) = 0
+    "iqr0": (
+        [4.6] * 10 + [5.67, 6.2, 7.43],
+        0.88444318279341372,
+        0.47656679319236483,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(R_RULES_OF_THUMB))
+def test_rules_of_thumb_r(case):
+    x, sigma, bw_nrd0 = R_RULES_OF_THUMB[case]
+    n = len(x)
+    kern = kernels.Gaussian()
+    assert_allclose(select_bandwidth(x, "silverman", kern), bw_nrd0, rtol=1e-13)
+    assert_allclose(
+        select_bandwidth(np.array(x), "Silverman", None),
+        0.9 * sigma * n ** (-0.2),
+        rtol=1e-13,
+    )
+    assert_allclose(
+        select_bandwidth(x, "scott", kern), 1.059 * sigma * n ** (-0.2), rtol=1e-13
+    )
+    # the gaussian kernel's constant is 2 * (1 / 24) ** (1 / 5) = 1.0592
+    expected = 2 * (1 / 24) ** 0.2 * sigma * n ** (-0.2)
+    assert_allclose(bw_normal_reference(x), expected, rtol=1e-13)
+    assert_allclose(select_bandwidth(x, "normal_reference", kern), expected, rtol=1e-13)
+
+
+def test_select_bandwidth_unknown():
+    with pytest.raises(ValueError, match="Bandwidth bogus not understood"):
+        select_bandwidth(Xi, "bogus", kernels.Gaussian())
+
+
+def test_weighted_quantiles_hand_computed():
+    from statsmodels.nonparametric.bandwidths import (
+        _effective_nobs,
+        _weighted_quantiles,
+    )
+
+    # x = 1, 2, 3 with weights 1, 1, 2: normalized weights 1/4, 1/4, 1/2,
+    # n = 1 / (1/16 + 1/16 + 1/4) = 8/3 and cumulative weights
+    # t = 0, 1/4, 1/2, 1. For p = 1/2, h = (n - 1) * p + 1 = 11/6, and
+    # F(t) = clip(n * t - h + 1, 0, 1) is 0, 0, 1/2, 1, so that the quantile
+    # is (2 + 3) / 2. p = 1/4 and 3/4 give 11/6 and 35/12 in the same way.
+    x = np.array([3.0, 1.0, 2.0])
+    weights = np.array([2.0, 1.0, 1.0])
+    assert_allclose(_effective_nobs(weights), 8 / 3, rtol=1e-14)
+    assert_allclose(
+        _weighted_quantiles(x, weights, [0.25, 0.5, 0.75]),
+        [11 / 6, 5 / 2, 35 / 12],
+        rtol=1e-14,
+    )
+
+
+@pytest.mark.parametrize("value", [1.0, 3.7])
+def test_weighted_quantiles_equal_and_zero_weights(value):
+    from statsmodels.nonparametric.bandwidths import (
+        _effective_nobs,
+        _weighted_quantiles,
+    )
+
+    rng = np.random.default_rng(10741)
+    x = rng.standard_normal(57)
+    probs = [0.05, 0.25, 0.5, 0.75, 0.95]
+    # equal weights give the linear interpolation of np.quantile, and the
+    # effective number of observations is the number of observations. atol
+    # for the median close to 0: the interpolation weights are computed from
+    # cumulative weights, with rounding errors of 1e-15 times the data.
+    weights = np.full(57, value)
+    assert_allclose(
+        _weighted_quantiles(x, weights, probs),
+        np.quantile(x, probs),
+        rtol=1e-13,
+        atol=1e-14,
+    )
+    assert_allclose(_effective_nobs(weights), 57, rtol=1e-14)
+    # observations with weight zero have no effect
+    weights[::3] = 0
+    keep = weights > 0
+    assert_allclose(
+        _weighted_quantiles(x, weights, probs),
+        np.quantile(x[keep], probs),
+        rtol=1e-13,
+        atol=1e-14,
+    )
+    assert_allclose(_effective_nobs(weights), keep.sum(), rtol=1e-14)
+
+
+def test_weighted_select_sigma():
+    from statsmodels.nonparametric.bandwidths import _weighted_select_sigma
+
+    rng = np.random.default_rng(10742)
+    # uniform data, whose std is smaller than the normalized IQR
+    x = rng.uniform(size=80)
+    weights = rng.uniform(0.5, 2.0, size=80)
+    mean = np.sum(weights * x) / weights.sum()
+    denom = weights.sum() - np.sum(weights**2) / weights.sum()
+    std = np.sqrt(np.sum(weights * (x - mean) ** 2) / denom)
+    assert_allclose(_weighted_select_sigma(x, weights), std, rtol=1e-13)
+    # the variance of reliability weights of np.cov
+    assert_allclose(std**2, np.cov(x, aweights=weights), rtol=1e-13)
+    # Cauchy data, whose normalized IQR is smaller than the std, with equal
+    # weights and with weight zero for every fourth observation
+    x = rng.standard_cauchy(size=80)
+    assert _select_sigma(x) < np.std(x, ddof=1)
+    assert_allclose(
+        _weighted_select_sigma(x, np.full(80, 2.5)), _select_sigma(x), rtol=1e-13
+    )
+    weights = np.ones(80)
+    weights[::4] = 0
+    keep = weights > 0
+    assert _select_sigma(x[keep]) < np.std(x[keep], ddof=1)
+    assert_allclose(
+        _weighted_select_sigma(x, weights), _select_sigma(x[keep]), rtol=1e-13
+    )
+    # 20 of the total weight 23 on one value: the weighted IQR is 0 and the
+    # std is used, as without weights
+    x = np.array([4.6] * 10 + [5.67, 6.2, 7.43])
+    weights = np.array([2.0] * 10 + [1.0, 1.0, 1.0])
+    assert_allclose(
+        _weighted_select_sigma(x, weights),
+        np.sqrt(np.cov(x, aweights=weights)),
+        rtol=1e-13,
+    )
+    # the percentile is validated as without weights
+    for percentile in [0, 50]:
+        with pytest.raises(ValueError, match="between 0 and 50"):
+            _weighted_select_sigma(x, weights, percentile=percentile)
+
+
+@pytest.mark.parametrize("rule", ["scott", "silverman", "normal_reference"])
+def test_select_bandwidth_weights(rule):
+    from statsmodels.nonparametric.bandwidths import _weighted_quantiles
+
+    rng = np.random.default_rng(10743)
+    x = rng.standard_normal(70)
+    weights = rng.uniform(0.5, 2.0, size=70)
+    kern = kernels.Epanechnikov()
+    constant = {"scott": 1.059, "silverman": 0.9}.get(
+        rule, kern.normal_reference_constant
+    )
+    nobs = weights.sum() ** 2 / np.sum(weights**2)
+    std = np.sqrt(np.cov(x, aweights=weights))
+    lower, upper = _weighted_quantiles(x, weights, [0.25, 0.75])
+    expected = constant * min(std, (upper - lower) / 1.349) * nobs ** (-0.2)
+    actual = select_bandwidth(x, rule, kern, weights=weights)
+    assert_allclose(actual, expected, rtol=1e-13)
+    # only the relative weights matter
+    assert_allclose(select_bandwidth(x, rule, kern, weights=7 * weights), actual)
+    # equal weights give exactly the bandwidth without weights, since they
+    # use the rule without weights; the weighted formulas differ in the last
+    # digits
+    unweighted = select_bandwidth(x, rule, kern)
+    for value in [1.0, 3.7]:
+        equal = np.full(70, value)
+        np.testing.assert_equal(
+            select_bandwidth(x, rule, kern, weights=equal), unweighted
+        )
+    # observations with weight zero have no effect
+    weights = np.ones(70)
+    weights[:10] = 0
+    assert_allclose(
+        select_bandwidth(x, rule, kern, weights=weights),
+        select_bandwidth(x[10:], rule, kern),
+        rtol=1e-13,
+    )
+    if rule == "normal_reference":
+        # the Gaussian kernel is the default
+        assert_allclose(
+            select_bandwidth(x, rule, None, weights=weights),
+            select_bandwidth(x[10:], rule, kernels.Gaussian()),
+            rtol=1e-13,
+        )
+
+
+@pytest.mark.parametrize(
+    "weights, match",
+    [
+        ([1.0, 2.0, -1.0, 1.0, 1.0], "finite and non-negative"),
+        ([1.0, np.nan, 1.0, 1.0, 1.0], "finite and non-negative"),
+        ([0.0] * 5, "positive sum"),
+        ([1.0, 2.0, 3.0], "shape"),
+    ],
+)
+def test_select_bandwidth_weights_invalid(weights, match):
+    with pytest.raises(ValueError, match=match):
+        select_bandwidth(Xi[:5], "scott", None, weights=weights)
+
+
+def test_select_bandwidth_weights_unsupported_rule(monkeypatch):
+    from statsmodels.nonparametric import bandwidths
+
+    monkeypatch.setitem(bandwidths.bandwidth_funcs, "custom", lambda x, kern: 1.0)
+    weights = np.linspace(1.0, 2.0, 5)
+    with pytest.raises(ValueError, match="Bandwidth custom does not support"):
+        select_bandwidth(Xi[:5], "custom", None, weights=weights)
+
+
 class CheckNormalReferenceConstant:
 
     def test_calculate_normal_reference_constant(self):
@@ -109,6 +328,53 @@ class TestTriweight(CheckNormalReferenceConstant):
 
     kern = kernels.Triweight()
     constant = 3.15
+
+
+# Rule of thumb constants of Hansen (2009), Table 1, to two decimals
+HANSEN_CONSTANTS = {
+    "Gaussian": 1.06,
+    "Uniform": 1.84,
+    "Epanechnikov": 2.34,
+    "Biweight": 2.78,
+    "Triweight": 3.15,
+}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Gaussian",
+        "Uniform",
+        "Triangular",
+        "Epanechnikov",
+        "Biweight",
+        "Triweight",
+        "Cosine",
+        "Cosine2",
+        "Tricube",
+    ],
+)
+def test_normal_reference_constant_closed_form(name):
+    # C = 2 * (sqrt(pi) * R(k) / (12 * kappa(k) ** 2)) ** (1 / 5) for a
+    # second order kernel k with roughness R(k), the integral of k ** 2, and
+    # second moment kappa(k), both integrated here with the trapezoidal rule
+    kern = getattr(kernels, name)()
+    lo, hi = (-10.0, 10.0) if kern.domain is None else kern.domain
+    u = np.linspace(lo, hi, 400001)
+    k = kern(u)
+    assert_allclose(np.trapezoid(k, u), 1, rtol=1e-9)
+    roughness = np.trapezoid(k**2, u)
+    kappa = np.trapezoid(u**2 * k, u)
+    const = 2 * (np.sqrt(np.pi) * roughness / (12 * kappa**2)) ** 0.2
+    assert_allclose(kern.normal_reference_constant, const, rtol=1e-9)
+    if name in HANSEN_CONSTANTS:
+        # the published constants are rounded to two decimals
+        assert_allclose(const, HANSEN_CONSTANTS[name], atol=0.005)
+    # the second use of the constant reads its cached value
+    x, sigma, _ = R_RULES_OF_THUMB["iqr"]
+    assert_allclose(
+        bw_normal_reference(x, kern), const * sigma * len(x) ** (-0.2), rtol=1e-9
+    )
 
 
 class BandwidthZero:

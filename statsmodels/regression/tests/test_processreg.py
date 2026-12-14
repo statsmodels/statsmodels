@@ -1,20 +1,30 @@
 """Tests for process regression models."""
 
 from statsmodels.compat.platform import PLATFORM_OSX
+from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import collections
 import inspect
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
+import scipy.stats
 
+import statsmodels.formula
+from statsmodels.formula._manager import HAVE_FORMULAIC, HAVE_PATSY
 from statsmodels.iolib.summary2 import Summary
 from statsmodels.regression.process_regression import GaussianCovariance, ProcessMLE
 from statsmodels.tools.docstring import Docstring
 import statsmodels.tools.numdiff as nd
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    MissingDataError,
+    SingularMatrixWarning,
+    ValueWarning,
+)
 from statsmodels.tools.testing import warns_or_none
 
 
@@ -88,6 +98,39 @@ def run_arrays(n, get_model, noise, rng):
     preg = ProcessMLE(y, x_mean, x_sc, x_sm, x_no, time, groups)
 
     return preg.fit()
+
+
+@pytest.mark.parametrize("form", ["ndarray", "list", "series"])
+def test_gaussian_covariance_jac(form):
+    # jac is the derivative of get_cov. With lists jac raised TypeError, and
+    # with Series both raised (pandas does not support ufunc.outer)
+    time = np.array([0.0, 0.7, 1.5, 3.0])
+    sc = np.array([1.0, 2.0, 1.5, 0.5])
+    sm = np.array([0.8, 0.5, 2.0, 1.2])
+    gc = GaussianCovariance()
+    if form == "list":
+        args = (time.tolist(), sc.tolist(), sm.tolist())
+    elif form == "series":
+        index = np.arange(10, 14)
+        args = tuple(pd.Series(v, index=index) for v in (time, sc, sm))
+    else:
+        args = (time, sc, sm)
+    jsc, jsm = gc.jac(*args)
+    assert_allclose(gc.get_cov(*args), gc.get_cov(time, sc, sm), rtol=1e-14)
+    eps = 1e-6
+    for i in range(4):
+        step = np.zeros(4)
+        step[i] = eps
+        dsc = (gc.get_cov(time, sc + step, sm) - gc.get_cov(time, sc - step, sm)) / (
+            2 * eps
+        )
+        dsm = (gc.get_cov(time, sc, sm + step) - gc.get_cov(time, sc, sm - step)) / (
+            2 * eps
+        )
+        # atol: the entries outside row and column i are exactly zero, and
+        # the central difference leaves rounding noise of about 1e-10 there
+        assert_allclose(jsc[i], dsc, rtol=1e-6, atol=1e-8)
+        assert_allclose(jsm[i], dsm, rtol=1e-6, atol=1e-8)
 
 
 @pytest.mark.slow
@@ -237,6 +280,60 @@ def test_score_numdiff(noise):
         assert_allclose(score, score_nd, atol=atol, rtol=1e-4)
 
 
+@pytest.mark.parametrize(
+    "method, maxiter",
+    [("Powell", 1), ("nelder-mead", 12), ("Nelder-Mead", 12), ("cobyla", 12)],
+)
+def test_fit_gradient_free_methods(method, maxiter):
+    # Gradient-free methods get no jac (SciPy warned that it is unused), and
+    # when they stop early the warning has no gradient norm (it raised an
+    # AttributeError, since their results have no jac)
+    rng = np.random.default_rng(20261129)
+    mod = ProcessMLE(*setup1(50, model1, False, rng=rng))
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        res = mod.fit(method=method, maxiter=maxiter)
+    assert [str(wi.message) for wi in w] == ["Fitting did not converge"]
+    assert issubclass(w[0].category, ConvergenceWarning)
+    assert not res.optim_retvals.success
+    # The estimates improve on the start values
+    start = mod._get_start()
+    assert mod.loglike(res.params) > mod.loglike(start)
+    assert_allclose(res.optim_retvals.fun, -mod.loglike(res.params), rtol=1e-12)
+
+
+@pytest.mark.parametrize("noise", [False, True])
+def test_hessian(noise):
+    # The Hessian is the symmetrized central difference of the score. It
+    # was a forward difference, which is not symmetric.
+    rng = np.random.default_rng(20261203)
+    y, x_mean, x_sc, x_sm, x_no, time, groups = setup1(100, model1, noise, rng=rng)
+    mod = ProcessMLE(y, x_mean, x_sc, x_sm, x_no, time, groups)
+    par = mod._get_start() + 0.1 * rng.standard_normal(mod._get_start().shape[0])
+    hess = mod.hessian(par)
+    assert_equal(hess, hess.T)
+
+    # The log-likelihood is quadratic in the mean parameters: their block is
+    # -sum_i X_i' C_i^-1 X_i
+    _, scpar, smpar, nopar = mod.unpack(par)
+    sc = np.exp(x_sc @ scpar)
+    sm = np.exp(x_sm @ smpar)
+    expected = np.zeros((x_mean.shape[1], x_mean.shape[1]))
+    for ix in mod._groups_ix.values():
+        cm = GaussianCovariance().get_cov(time[ix], sc[ix], sm[ix])
+        if noise:
+            cm += np.diag(np.exp(x_no[ix] @ nopar) ** 2)
+        expected -= x_mean[ix].T @ np.linalg.solve(cm, x_mean[ix])
+    k = x_mean.shape[1]
+    assert_allclose(hess[:k, :k], expected, rtol=1e-6)
+
+    # Second differences of the log-likelihood. Both are numerical, so the
+    # tolerance only catches a wrong element, sign or scale.
+    hess_nd = nd.approx_hess3(par, mod.loglike)
+    atol = 1e-4 * np.max(np.abs(hess))
+    assert_allclose(hess, hess_nd, rtol=1e-3, atol=atol)
+
+
 @pytest.mark.parametrize("noise", [False, True])
 def test_pandas_inputs(noise):
     # pandas inputs, with an index that is not 0, 1, ..., give the same model
@@ -270,6 +367,62 @@ def test_pandas_inputs(noise):
     assert names[-1] == ("no1" if noise else "sm1")
 
 
+@pytest.mark.parametrize("missing", ["none", "drop"])
+@pytest.mark.parametrize("noise", [False, True])
+def test_list_inputs(noise, missing):
+    # Nested lists give the same model as arrays; the names used to call
+    # .shape on the raw arguments
+    rng = np.random.default_rng(20261211)
+    y, x_mean, x_sc, x_sm, x_no, time, groups = setup1(50, model1, noise, rng=rng)
+    arrays = ProcessMLE(y, x_mean, x_sc, x_sm, x_no, time, groups)
+
+    def tolist(x):
+        return None if x is None else x.tolist()
+
+    mod = ProcessMLE(
+        tolist(y),
+        tolist(x_mean),
+        tolist(x_sc),
+        tolist(x_sm),
+        tolist(x_no),
+        tolist(time),
+        tolist(groups),
+        missing=missing,
+    )
+    assert mod.data.param_names == arrays.data.param_names
+    assert mod.k_scale == x_sc.shape[1]
+    assert mod.k_smooth == x_sm.shape[1]
+    params = arrays._get_start() + 0.1
+    assert_allclose(mod.loglike(params), arrays.loglike(params), rtol=1e-12)
+    assert_allclose(mod.score(params), arrays.score(params), rtol=1e-10)
+
+
+@pytest.mark.parametrize("noise", [False, True])
+@pytest.mark.parametrize("const", [False, True])
+def test_degrees_of_freedom(const, noise):
+    # With a constant in exog, fit warned "df_resid differs from nobs -
+    # k_params" and left the model with df_resid = nobs - k_params + 1
+    rng = np.random.default_rng(20261129)
+    y, x_mean, x_sc, x_sm, x_no, time, groups = setup1(50, model1, noise, rng=rng)
+    nobs = y.shape[0]
+    if const:
+        x_mean = np.column_stack([np.ones(nobs), x_mean])
+    mod = ProcessMLE(y, x_mean, x_sc, x_sm, x_no, time, groups)
+    k_params = x_mean.shape[1] + x_sc.shape[1] + x_sm.shape[1]
+    if noise:
+        k_params += x_no.shape[1]
+    assert mod.k_constant == int(const)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message="df_", category=UserWarning)
+        # Only the optimizer's convergence is not checked here
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        res = mod.fit(method="bfgs", maxiter=50)
+    assert_equal(res.params.shape[0], k_params)
+    assert_allclose(mod.df_resid, nobs - k_params, rtol=1e-12)
+    assert_allclose(res.df_resid, nobs - k_params, rtol=1e-12)
+    assert_allclose(res.df_model, k_params - int(const), rtol=1e-12)
+
+
 def test_summary_after_remove_data():
     # summary() must still work after remove_data() has been called
     rs = np.random.RandomState(8234)
@@ -280,10 +433,15 @@ def test_summary_after_remove_data():
     assert isinstance(res.summary(), Summary)
 
 
-def test_split_param_names_partitions_xnames():
+@pytest.mark.parametrize("k_noise", [1, 2, 3])
+def test_split_param_names_partitions_xnames(k_noise):
+    # The noise names started k_noise instead of k_smooth names after the
+    # scale names, which only gave the right names when k_noise == k_smooth
     rs = np.random.RandomState(8234)
     y, x_mean, x_sc, x_sm, x_no, time, groups = setup1(50, model1, True, rs)
+    x_no = np.column_stack([x_no, x_no[:, 1] ** 2])[:, :k_noise]
     mod = ProcessMLE(y, x_mean, x_sc, x_sm, x_no, time, groups)
+    assert mod.k_smooth == 2
 
     mean_names, scale_names, smooth_names, noise_names = mod._split_param_names()
     assert list(mean_names) + list(scale_names) + list(smooth_names) + \
@@ -364,6 +522,22 @@ def test_covariance_matches_gaussian_kernel_formula():
     assert_allclose(cv_res, cv, rtol=1e-12)
 
 
+def test_fit_does_not_change_minim_opts():
+    # fit stored maxiter in the minim_opts dict it was given, so that a
+    # later fit with the same dict and no maxiter stopped after maxiter
+    # iterations
+    rng = np.random.default_rng(20261129)
+    mod = ProcessMLE(*setup1(50, model1, False, rng=rng))
+    opts = {"gtol": 1e-5}
+    with pytest.warns(ConvergenceWarning, match="did not converge"):
+        res = mod.fit(method="bfgs", maxiter=2, minim_opts=opts)
+    assert res.optim_retvals.nit == 2
+    assert opts == {"gtol": 1e-5}
+    res = mod.fit(method="bfgs", minim_opts=opts)
+    assert res.optim_retvals.success
+    assert res.optim_retvals.nit > 2
+
+
 def test_predict_matches_mean_structure_formula():
     # ProcessMLE.predict and ProcessMLEResults.predict had no direct test
     # coverage of their own: they were previously only exercised inside the
@@ -388,6 +562,180 @@ def test_predict_matches_mean_structure_formula():
 
     # default exog (None) falls back to the model's own exog.
     assert_allclose(res.predict(), mod.exog @ np.asarray(res.mean_params), rtol=1e-10)
+
+    # The mean parameters alone are enough
+    yhat_mean = mod.predict(res.mean_params, exog=exog0)
+    assert_allclose(yhat_mean, expected, rtol=1e-10)
+
+
+def test_results_predict_ignored_arguments():
+    rng = np.random.default_rng(20231)
+    res = run_arrays(50, model1, False, rng=rng)
+    expected = res.model.exog @ np.asarray(res.mean_params)
+    with pytest.warns(ValueWarning, match="'transform=False' is ignored"):
+        yhat = res.predict(transform=False)
+    assert_allclose(yhat, expected, rtol=1e-10)
+    with pytest.warns(ValueWarning, match="extra arguments ignored"):
+        yhat = res.predict(None, True, "extra")
+    assert_allclose(yhat, expected, rtol=1e-10)
+    with pytest.warns(ValueWarning, match="extra arguments ignored"):
+        yhat = res.predict(extra=1)
+    assert_allclose(yhat, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "short", ["exog_scale", "exog_smooth", "exog_noise", "time", "groups"]
+)
+def test_mismatched_lengths_raise(short):
+    rng = np.random.default_rng(20261129)
+    y, x_mean, x_sc, x_sm, x_no, time, groups = setup1(50, model1, True, rng=rng)
+    args = dict(
+        exog=x_mean,
+        exog_scale=x_sc,
+        exog_smooth=x_sm,
+        exog_noise=x_no,
+        time=time,
+        groups=groups,
+    )
+    args[short] = args[short][:-1]
+    with pytest.raises(ValueError, match="leading dimensions"):
+        ProcessMLE(y, **args)
+
+
+def test_verbose_prints(capsys):
+    rng = np.random.default_rng(20261129)
+    y, x_mean, x_sc, x_sm, x_no, time, groups = setup1(50, model1, False, rng=rng)
+    mod = ProcessMLE(y, x_mean, x_sc, x_sm, x_no, time, groups)
+    params = mod._get_start() + 0.1
+    llf = mod.loglike(params)
+    score = mod.score(params)
+    assert capsys.readouterr().out == ""
+
+    mod.verbose = True
+    assert_allclose(mod.loglike(params), llf, rtol=1e-12)
+    out = capsys.readouterr().out.split()
+    assert out[0] == "L="
+    assert_allclose(float(out[1]), llf, rtol=1e-12)
+
+    assert_allclose(mod.score(params), score, rtol=1e-12)
+    out = capsys.readouterr().out.split()
+    assert out[0] == "|G|="
+    assert_allclose(float(out[1]), np.linalg.norm(score), rtol=1e-12)
+
+    # fit(verbose=...) sets the attribute
+    mod.fit(method="bfgs", verbose=False)
+    assert mod.verbose is False
+    assert capsys.readouterr().out == ""
+
+
+def _fit_data():
+    rng = np.random.default_rng(20261129)
+    return setup1(50, model1, False, rng=rng)
+
+
+def test_fit_method_string():
+    mod = ProcessMLE(*_fit_data())
+    res_str = mod.fit(method="bfgs")
+    res_list = mod.fit(method=["bfgs"])
+    assert res_str.optim_retvals.success
+    # The same optimizer from the same start
+    assert_allclose(res_str.params, res_list.params, rtol=1e-10)
+    # The default runs Powell first, then BFGS, to the same maximum (the two
+    # optimizer runs agree to their tolerance only)
+    res_default = mod.fit()
+    assert_allclose(
+        mod.loglike(res_default.params), mod.loglike(res_str.params), rtol=1e-6
+    )
+
+
+def test_fit_start_params():
+    mod = ProcessMLE(*_fit_data())
+    res = mod.fit(method="bfgs")
+    # Starting at the maximum, BFGS stays there
+    res2 = mod.fit(start_params=res.params, method="bfgs")
+    assert res2.optim_retvals.success
+    assert res2.optim_retvals.nit <= 2
+    assert_allclose(res2.params, res.params, rtol=1e-4)
+    assert_allclose(mod.loglike(res2.params), mod.loglike(res.params), rtol=1e-10)
+
+
+@pytest.mark.parametrize("maxiter, nit", [(1, 1), ([2, 1], 1), ([1, 3], 3)])
+def test_fit_maxiter(maxiter, nit):
+    # A scalar maxiter applies to every method, a list one value per method
+    mod = ProcessMLE(*_fit_data())
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        res = mod.fit(maxiter=maxiter)
+    messages = [str(wi.message) for wi in w]
+    assert all(issubclass(wi.category, ConvergenceWarning) for wi in w)
+    assert len(messages) == 2
+    # Powell has no gradient to report
+    assert messages[0] == "Fitting did not converge, trying bfgs next..."
+    assert messages[1].startswith("Fitting did not converge, |gradient|=")
+    gnorm = float(messages[1].split("=")[1])
+    jac = res.optim_retvals.jac
+    assert_allclose(gnorm, np.sqrt(np.sum(jac**2)), rtol=1e-5)
+    # The last method is BFGS
+    assert res.optim_retvals.nit == nit
+
+
+def test_fit_minim_opts():
+    mod = ProcessMLE(*_fit_data())
+    with pytest.warns(ConvergenceWarning, match=r"\|gradient\|"):
+        res = mod.fit(method="bfgs", minim_opts={"maxiter": 2})
+    assert res.optim_retvals.nit == 2
+
+
+@pytest.mark.parametrize(
+    "kwargs, names",
+    [
+        ({"disp": True}, "disp"),
+        ({"maxfun": 5, "callback": None, "verbose": False}, "callback, maxfun"),
+    ],
+)
+def test_fit_unknown_kwargs_warn(kwargs, names):
+    # Unknown keywords were silently ignored; they will raise in 0.17.0.
+    # verbose and minim_opts are used and do not warn.
+    mod = ProcessMLE(*_fit_data())
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        expected = mod.fit(method="bfgs", minim_opts={"gtol": 1e-6}, verbose=False)
+    match = f"keyword arguments {names}, which"
+    with pytest.warns(FutureWarning, match=match) as rec:
+        res = mod.fit(method="bfgs", minim_opts={"gtol": 1e-6}, **kwargs)
+    # The fit can also warn that it did not converge, as it does on Windows
+    future = [w for w in rec if issubclass(w.category, FutureWarning)]
+    assert len(future) == 1
+    assert future[0].filename == __file__
+    assert "TypeError in statsmodels 0.17.0" in str(future[0].message)
+    # Still ignored: the same optimizer run
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+
+
+@pytest.mark.skipif(
+    PYTHON_IMPL_WASM,
+    reason="np.linalg.inv does not raise for a singular matrix on WASM",
+)
+def test_fit_singular_hessian():
+    # A column of zeros in exog has a zero score, so the Hessian has a zero
+    # row and column and cannot be inverted: there is no covariance matrix
+    y, x_mean, x_sc, x_sm, x_no, time, groups = _fit_data()
+    nobs = y.shape[0]
+    exog = np.column_stack([x_mean, np.zeros(nobs)])
+    mod = ProcessMLE(y, exog, x_sc, x_sm, x_no, time, groups)
+    # from the OLS starting values
+    with pytest.warns(SingularMatrixWarning, match="rank-deficient"):
+        res = mod.fit(method="bfgs")
+    assert res.normalized_cov_params is None
+    assert np.isnan(res.bse).all()
+    summ = res.summary()
+    assert np.isnan(summ.tables[0]["std err"].to_numpy(dtype=float)).all()
+    assert_allclose(summ.tables[0]["coef"], res.params, rtol=1e-12)
+    # The zero column does not change the maximum
+    res_full = ProcessMLE(y, x_mean, x_sc, x_sm, x_no, time, groups).fit(method="bfgs")
+    assert_allclose(
+        mod.loglike(res.params), res_full.model.loglike(res_full.params), rtol=1e-6
+    )
 
 
 class _DoubledCovariance(GaussianCovariance):
@@ -454,6 +802,65 @@ def test_from_formula_passes_other_keywords():
     assert mod.k_constant == 0
 
 
+def test_from_formula_arrays_and_ignored_arguments():
+    # time and groups can be arrays instead of column names; subset and
+    # drop_cols are ignored with a warning
+    data = _formula_data()
+    kwargs = dict(scale_formula="0 + x", smooth_formula="0 + x")
+    by_name = ProcessMLE.from_formula("y ~ x", data, time="time", groups="g", **kwargs)
+    by_array = ProcessMLE.from_formula(
+        "y ~ x",
+        data,
+        time=data["time"].to_numpy(),
+        groups=data["g"].to_numpy(),
+        **kwargs,
+    )
+    params = np.array([0.1, -0.2, 0.3, 0.2])
+    assert_allclose(by_array.loglike(params), by_name.loglike(params), rtol=1e-12)
+    assert_equal(by_array.time, data["time"].to_numpy())
+    with pytest.warns(ValueWarning, match="'subset' is ignored"):
+        mod = ProcessMLE.from_formula(
+            "y ~ x", data, data.index[:10], time="time", groups="g", **kwargs
+        )
+    assert mod.endog.shape[0] == data.shape[0]
+    with pytest.warns(ValueWarning, match="'drop_cols' is ignored"):
+        mod = ProcessMLE.from_formula(
+            "y ~ x", data, None, ["x"], time="time", groups="g", **kwargs
+        )
+    assert mod.exog_names == ["Intercept", "x"]
+    assert_allclose(mod.loglike(params), by_name.loglike(params), rtol=1e-12)
+
+
+def test_summary_title():
+    rng = np.random.default_rng(20231)
+    res = run_arrays(50, model1, False, rng=rng)
+    assert res.summary().title == "Gaussian process regression results"
+    assert res.summary(title="Process fit").title == "Process fit"
+
+
+def test_summary_normal_labels():
+    # The statistics use the normal distribution and are labelled z and
+    # P>|z|; they were labelled tvalues and P>|t|
+    rng = np.random.default_rng(20231)
+    res = run_arrays(50, model1, False, rng=rng)
+    table = res.summary(alpha=0.1).tables[0]
+    assert list(table.columns) == [
+        "Type",
+        "coef",
+        "std err",
+        "z",
+        "P>|z|",
+        "[0.050",
+        "0.950]",
+    ]
+    bse = np.sqrt(np.diag(res.cov_params()))
+    z = res.params / bse
+    assert_allclose(table["z"], z, rtol=1e-12)
+    assert_allclose(table["P>|z|"], 2 * scipy.stats.norm.sf(np.abs(z)), rtol=1e-10)
+    crit = scipy.stats.norm.ppf(0.95)
+    assert_allclose(table["0.950]"], res.params + crit * bse, rtol=1e-12)
+
+
 def test_from_formula_passes_model_keywords():
     # cov, and keywords that from_formula does not use itself, are passed to
     # the model
@@ -483,3 +890,195 @@ def test_from_formula_passes_model_keywords():
     assert_allclose(mod.loglike(params), expected, rtol=1e-12)
     # The covariance changes the log-likelihood
     assert abs(expected - default.loglike(params)) > 1.0
+
+
+def _missing_data():
+    data = _formula_data()
+    data["z"] = np.random.default_rng(11231).standard_normal(data.shape[0])
+    return data
+
+
+@pytest.fixture(
+    params=(["patsy"] if HAVE_PATSY else []) + (["formulaic"] if HAVE_FORMULAIC else [])
+)
+def engine(request, monkeypatch):
+    monkeypatch.setattr(statsmodels.formula.options, "formula_engine", request.param)
+    return request.param
+
+
+@pytest.mark.parametrize(
+    "nan_cells, scale, smooth, noise",
+    [
+        # A missing value in the mean formula, with one- and two-column
+        # scale and smoothness formulas
+        ([(3, "y")], "0 + x", "0 + x", None),
+        ([(3, "y")], "x", "x", None),
+        # Missing values only in the scale, smoothness or noise formula
+        ([(7, "z")], "z", "x", None),
+        ([(7, "z")], "x", "z", None),
+        ([(7, "z")], "x", "x", "z"),
+        # Missing values in several formulas, in the same and other rows
+        ([(3, "y"), (7, "z"), (7, "x"), (12, "z")], "z", "x", "x"),
+    ],
+)
+def test_from_formula_drops_missing(nan_cells, scale, smooth, noise, engine):
+    # The rows with a missing value in any of the formulas are dropped from
+    # all of the arrays, as if they were dropped from the data
+    data = _missing_data()
+    for row, col in nan_cells:
+        data.loc[row, col] = np.nan
+    dropped = sorted({row for row, _ in nan_cells})
+    kwargs = dict(
+        scale_formula=scale,
+        smooth_formula=smooth,
+        noise_formula=noise,
+        time="time",
+        groups="g",
+    )
+    mod = ProcessMLE.from_formula("y ~ x", data, **kwargs)
+    expected = ProcessMLE.from_formula("y ~ x", data.drop(index=dropped), **kwargs)
+
+    nobs = data.shape[0] - len(dropped)
+    assert mod.endog.shape[0] == nobs
+    for name in ("exog", "exog_scale", "exog_smooth", "time", "groups"):
+        assert_allclose(getattr(mod, name), getattr(expected, name))
+    if noise is not None:
+        assert_allclose(mod.exog_noise, expected.exog_noise)
+    assert_equal(dict(mod._groups_ix), dict(expected._groups_ix))
+    params = np.linspace(-0.3, 0.3, len(mod.data.param_names))
+    assert_allclose(mod.loglike(params), expected.loglike(params), rtol=1e-12)
+
+
+def test_from_formula_missing_raise(engine):
+    data = _missing_data()
+    data.loc[7, "z"] = np.nan
+    with pytest.raises(MissingDataError):
+        ProcessMLE.from_formula(
+            "y ~ x",
+            data,
+            scale_formula="z",
+            smooth_formula="x",
+            time="time",
+            groups="g",
+            missing="raise",
+        )
+
+
+def _missing_arrays(k, noise):
+    data = _missing_data()
+    nobs = data.shape[0]
+    return {
+        "endog": data["y"].to_numpy(),
+        "exog": np.column_stack([np.ones(nobs), data["x"]]),
+        "exog_scale": np.column_stack([np.ones(nobs), data["z"]])[:, :k],
+        "exog_smooth": np.column_stack([np.ones(nobs), data["x"]])[:, :k],
+        "exog_noise": np.column_stack([np.ones(nobs), data["z"]])[:, :k]
+        if noise
+        else None,
+        "time": data["time"].to_numpy(),
+        "groups": data["g"].to_numpy(dtype=float),
+    }
+
+
+@pytest.mark.parametrize("pandas", [False, True])
+@pytest.mark.parametrize("k", [1, 2])
+@pytest.mark.parametrize(
+    "nan_in",
+    ["endog", "exog", "exog_scale", "exog_smooth", "exog_noise", "time", "groups"],
+)
+def test_arrays_drop_missing(k, nan_in, pandas):
+    noise = nan_in == "exog_noise"
+    arrays = _missing_arrays(k, noise)
+    nobs = arrays["endog"].shape[0]
+    keep = np.ones(nobs, dtype=bool)
+    keep[5] = False
+    expected = ProcessMLE(
+        **{key: None if v is None else v[keep] for key, v in arrays.items()}
+    )
+    arr = arrays[nan_in].copy()
+    if arr.ndim == 2:
+        arr[5, -1] = np.nan
+    else:
+        arr[5] = np.nan
+    arrays[nan_in] = arr
+    if pandas:
+        # An index that is not 0, 1, ..., as in test_pandas_inputs
+        index = np.arange(100, 100 + nobs)
+        arrays = {
+            key: None
+            if v is None
+            else pd.DataFrame(v, index=index)
+            if v.ndim == 2
+            else pd.Series(v, index=index)
+            for key, v in arrays.items()
+        }
+    mod = ProcessMLE(**arrays, missing="drop")
+
+    assert mod.endog.shape[0] == nobs - 1
+    if pandas:
+        expected_names = [0, 1] + list(range(k)) * (3 if noise else 2)
+        assert mod.data.param_names == expected_names
+        assert_equal(mod.data.row_labels, index[keep])
+    assert_equal(dict(mod._groups_ix), dict(expected._groups_ix))
+    params = np.linspace(-0.3, 0.3, 2 + (3 if noise else 2) * k)
+    assert_allclose(mod.loglike(params), expected.loglike(params), rtol=1e-12)
+    with pytest.raises(MissingDataError):
+        ProcessMLE(**arrays, missing="raise")
+
+
+def test_list_groups_str_and_time_drop_missing():
+    arrays = _missing_arrays(1, False)
+    nobs = arrays["endog"].shape[0]
+    keep = np.ones(nobs, dtype=bool)
+    keep[5] = False
+    str_groups = [f"g{int(g)}" for g in arrays["groups"]]
+    expected_arrays = {
+        key: None if v is None else v[keep] for key, v in arrays.items()
+    }
+    expected_arrays["groups"] = [g for g, flag in zip(str_groups, keep, strict=True) if flag]
+    expected = ProcessMLE(**expected_arrays)
+
+    str_groups[5] = np.nan
+    time_list = arrays["time"].tolist()
+    time_list[5] = np.nan
+    arrays["groups"] = str_groups
+    arrays["time"] = time_list
+    mod = ProcessMLE(**arrays, missing="drop")
+
+    assert mod.endog.shape[0] == nobs - 1
+    assert_equal(dict(mod._groups_ix), dict(expected._groups_ix))
+
+
+def test_all_rows_dropped_raises():
+    arrays = _missing_arrays(1, False)
+    arrays["endog"] = np.full_like(arrays["endog"], np.nan)
+    with pytest.raises(MissingDataError):
+        ProcessMLE(**arrays, missing="drop")
+
+
+def test_missing_none_keeps_rows():
+    arrays = _missing_arrays(1, False)
+    nobs = arrays["endog"].shape[0]
+    arrays["endog"] = arrays["endog"].copy()
+    arrays["endog"][5] = np.nan
+    mod = ProcessMLE(**arrays, missing="none")
+    assert mod.endog.shape[0] == nobs
+
+
+@pytest.mark.parametrize("nan", [False, True])
+def test_invalid_missing_raises(nan):
+    arrays = _missing_arrays(1, False)
+    if nan:
+        arrays["endog"] = arrays["endog"].copy()
+        arrays["endog"][5] = np.nan
+    with pytest.raises(ValueError, match="missing must be one of"):
+        ProcessMLE(**arrays, missing="Drop")
+
+
+@pytest.mark.parametrize("missing", ["none", "drop", "raise"])
+def test_exog_length_mismatch(missing):
+    # The base class reports endog and exog of different lengths
+    arrays = _missing_arrays(1, False)
+    arrays["exog"] = arrays["exog"][:-1]
+    with pytest.raises(ValueError, match="different sizes"):
+        ProcessMLE(**arrays, missing=missing)

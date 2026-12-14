@@ -21,8 +21,14 @@ class _StationaryInitializationError(np.linalg.LinAlgError):
 
     The initial state covariance of a stationary component solves a discrete
     Lyapunov equation, which is singular if the transition matrix has a unit
-    root. This is a subclass of LinAlgError, so existing code that catches
-    that error is not affected.
+    root; filtering raises this error then. If the transition matrix is
+    explosive, the equation has a solution, but it is not a covariance matrix
+    if it has a negative eigenvalue. Filtering starts from it (the
+    loglikelihood is NaN where a forecast error variance is not positive),
+    MLEModel.loglike turns this error into -inf as at a unit root, and a
+    simulation that draws the initial state from it raises this error.
+    This is a subclass of LinAlgError, so existing code that catches that
+    error is not affected.
     """
 
 

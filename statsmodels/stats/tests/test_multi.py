@@ -21,12 +21,10 @@ import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
-from packaging import version
+import pandas as pd
 import pytest
-import scipy
 from scipy.stats.distributions import norm
 
-from statsmodels.stats.multicomp import tukeyhsd
 from statsmodels.stats.multitest import (
     NullDistribution,
     fdrcorrection,
@@ -34,6 +32,7 @@ from statsmodels.stats.multitest import (
     local_fdr,
     local_fdr_correction,
     multipletests,
+    multitest_alias,
     multitest_methods_names,
 )
 
@@ -369,6 +368,85 @@ def test_local_fdr_correction_against_r_fdrtool(
     assert_allclose(res.lfdr, expected_lfdr, rtol=0, atol=1e-10)
 
 
+@pytest.mark.parametrize(
+    "pvals, null_proportion, expected_fdr, expected_lfdr",
+    [
+        # two zeros, sorted, with ties among the positive p-values
+        (
+            [0, 0, 0.001, 0.02, 0.02, 0.15, 0.4, 0.4, 0.8, 0.95],
+            0.9,
+            [0, 0, 0.0030000000000000005, 0.036000000000000004,
+             0.036000000000000004, 0.22401746724890831, 0.45000000000000001,
+             0.45000000000000001, 0.7615384615384615, 0.85499999999999998],
+            [0, 0, 0.0090000000000000028, 0.085499999999999993,
+             0.085499999999999993, 1, 1, 1, 1, 1],
+        ),
+        # one zero, unsorted
+        (
+            [0.3, 0, 0.012, 0.6, 0.002, 0.25, 0.9],
+            1.0,
+            [0.42000000000000004, 0, 0.028000000000000001,
+             0.70000000000000007, 0.0070000000000000001,
+             0.37611940298507462, 0.90000000000000002],
+            [1, 0, 0.070000000000000007, 1, 0.014000000000000002, 1, 1],
+        ),
+    ],
+)
+def test_local_fdr_correction_zero_pvalues(
+    pvals, null_proportion, expected_fdr, expected_lfdr
+):
+    # p-values of 0 are an atom of the empirical cdf with fdr = lfdr = 0, and
+    # the majorant starts at the mass of the atom, as fdrtool's grenander
+    # (R 4.6.2, fdrtool 1.2.18), whose x.knots start at (0, F(0)):
+    #
+    #   library(fdrtool)
+    #   options(digits = 17)
+    #   ref <- function(pvals, null_proportion = 1.0) {
+    #     g <- grenander(ecdf(pvals), type = "decreasing")
+    #     knots <- g$x.knots
+    #     heights <- g$F.knots
+    #     lcm_cdf <- approx(knots, heights, xout = pvals, rule = 2,
+    #                       ties = "ordered")$y
+    #     slope_at <- function(p) {
+    #       if (p == 0) return(Inf)
+    #       j <- which(knots >= p)[1]
+    #       (heights[j] - heights[j - 1]) / (knots[j] - knots[j - 1])
+    #     }
+    #     slopes <- vapply(pvals, slope_at, numeric(1))
+    #     list(fdr = pmin(1, null_proportion * pvals / lcm_cdf),
+    #          lfdr = pmin(1, null_proportion / slopes))
+    #   }
+    #   ref(c(0, 0, 0.001, 0.02, 0.02, 0.15, 0.4, 0.4, 0.8, 0.95), 0.9)
+    #   ref(c(0.3, 0, 0.012, 0.6, 0.002, 0.25, 0.9))
+    res = local_fdr_correction(pvals, null_proportion=null_proportion)
+    assert_allclose(res.fdr, expected_fdr, rtol=0, atol=1e-10)
+    assert_allclose(res.lfdr, expected_lfdr, rtol=0, atol=1e-10)
+
+    # the density of the positive p-values is that of the positive p-values
+    # alone times their share, so their lfdr is the lfdr of the positive
+    # p-values alone with null_proportion scaled by the inverse share
+    pvals = np.asarray(pvals)
+    pos = pvals > 0
+    share = pos.mean()
+    res_pos = local_fdr_correction(pvals[pos], null_proportion=null_proportion / share)
+    assert_allclose(res.lfdr[pos], res_pos.lfdr, rtol=1e-12)
+
+
+def test_multipletests_lfdr_zero_pvalue():
+    # the second case of test_local_fdr_correction_zero_pvalues
+    pvals = [0.3, 0, 0.012, 0.6, 0.002, 0.25, 0.9]
+    expected = [1, 0, 0.070000000000000007, 1, 0.014000000000000002, 1, 1]
+    reject, lfdr = multipletests(pvals, alpha=0.05, method="lfdr")[:2]
+    assert_allclose(lfdr, expected, rtol=0, atol=1e-10)
+    assert_equal(reject, [False, True, False, False, True, False, False])
+
+
+def test_local_fdr_correction_all_zero_pvalues():
+    res = local_fdr_correction([0.0, 0.0, 0.0])
+    assert_equal(res.fdr, np.zeros(3))
+    assert_equal(res.lfdr, np.zeros(3))
+
+
 class TestMultiTests2(CheckMultiTestsMixin):
     # case: all hypothesis rejected (except 'b' and 's'
     @classmethod
@@ -536,12 +614,72 @@ def test_fdr_twostage():
     assert_allclose(res3[1], res1[1])  # check default maxiter
 
 
+@pytest.mark.parametrize("maxiter", [-1, None, 2, 15])
+@pytest.mark.parametrize("method", ["bky", "bh"])
+def test_fdr_twostage_iterated(maxiter, method):
+    # Example from BKY: the iterated two-stage procedure rejects 9
+    # hypotheses, after 4 in the first and 8 in the second stage. The
+    # iteration stops when the number of rejections does not change, so
+    # maxiter >= 3, -1 and None (all len(pvals)) give the same result.
+    pvals = np.array([
+        0.0001, 0.0004, 0.0019, 0.0095, 0.0201, 0.0278, 0.0298, 0.0344, 0.0459,
+        0.3240, 0.4262, 0.5719, 0.6528, 0.7590, 1.000])
+    alpha = 0.05
+    reject, pvals_corr, m0, alpha_stages = fdrcorrection_twostage(
+        pvals, alpha=alpha, method=method, maxiter=maxiter
+    )
+    assert_equal(reject, np.arange(15) < 9)
+    assert m0 == 6
+    # alpha_star = alpha' * m / (m - r) with the rejections r of the stage
+    # before; maxiter=2 stops after the stage that gives r = 9
+    fact = 1 + alpha if method == "bky" else 1.0
+    alpha_prime = alpha / fact
+    n_stages = 3 if maxiter == 2 else 4
+    expected = alpha_prime * 15 / (15 - np.array([0, 4, 8, 9]))
+    assert_allclose(alpha_stages, expected[:n_stages], rtol=1e-12)
+    # the corrected p-values are the BH p-values scaled by the estimated
+    # fraction of true hypotheses of the last stage, m0 / m
+    m0_last = 15 - (8 if maxiter == 2 else 9)
+    bh = multipletests(pvals, method="fdr_bh")[1]
+    expected = np.minimum(bh * m0_last / 15 * fact, 1)
+    assert_allclose(pvals_corr, expected, rtol=1e-12)
+    res = multipletests(pvals, alpha=alpha, method=f"fdr_ts{method}", maxiter=maxiter)
+    assert_equal(res[0], reject)
+    assert_allclose(res[1], pvals_corr, rtol=1e-12)
+
+
+def test_fdr_twostage_iter_removed():
+    with pytest.raises(TypeError, match="iter keyword is not longer allowed"):
+        fdrcorrection_twostage(np.array([0.01, 0.2]), iter=True)
+
+
 def test_fdrcorrection_invalid_method_raises():
     pvals = np.array([0.01, 0.02, 0.3, 0.04, 0.5])
     with pytest.raises(ValueError, match="method"):
         fdrcorrection(pvals, method="not-a-method")
     with pytest.raises(ValueError, match="method"):
         fdrcorrection_twostage(pvals, method="not-a-method")
+
+
+@pytest.mark.parametrize("shape", [(3, 3), (9, 1), (1, 9)])
+def test_fdrcorrection_pvals_not_1d_raises(shape):
+    # fdrcorrection checked the dimension with an assert, which python -O
+    # removes; fdrcorrection_twostage calls fdrcorrection. multipletests
+    # validates pvals with array_like since #11411.
+    pvals = np.linspace(0.01, 0.9, 9).reshape(shape)
+    with pytest.raises(ValueError, match="pvals must be 1-dimensional"):
+        fdrcorrection(pvals)
+    with pytest.raises(ValueError, match="pvals must be 1-dimensional"):
+        fdrcorrection_twostage(pvals)
+
+
+def test_pvals_scalar():
+    # a scalar is one p-value in multipletests, fdrcorrection requires 1-d
+    res = multipletests(0.02, method="b")
+    assert_equal(res[0], [True])
+    assert_allclose(res[1], [0.02], rtol=1e-12)
+    with pytest.raises(ValueError, match="pvals must be 1-dimensional"):
+        fdrcorrection(0.02)
 
 
 @pytest.mark.parametrize("method", sorted(multitest_methods_names))
@@ -570,51 +708,34 @@ def test_floating_precision(method):
     assert multipletests(pvals, method=method)[1][0] > 1e-60
 
 
-def test_tukeyhsd():
-    # example multicomp in R p 83
-
-    res = """\
-    pair      diff        lwr        upr       p adj
-    P-M   8.150000 -10.037586 26.3375861 0.670063958
-    S-M  -3.258333 -21.445919 14.9292527 0.982419709
-    T-M  23.808333   5.620747 41.9959194 0.006783701
-    V-M   4.791667 -13.395919 22.9792527 0.931020848
-    S-P -11.408333 -29.595919  6.7792527 0.360680099
-    T-P  15.658333  -2.529253 33.8459194 0.113221634
-    V-P  -3.358333 -21.545919 14.8292527 0.980350080
-    T-S  27.066667   8.879081 45.2542527 0.002027122
-    V-S   8.050000 -10.137586 26.2375861 0.679824487
-    V-T -19.016667 -37.204253 -0.8290806 0.037710044
-    """
-
-    res = np.array([
-        [8.150000,  -10.037586, 26.3375861, 0.670063958],
-        [-3.258333,  -21.445919, 14.9292527, 0.982419709],
-        [23.808333,    5.620747, 41.9959194, 0.006783701],
-        [4.791667,  -13.395919, 22.9792527, 0.931020848],
-        [-11.408333, -29.595919,  6.7792527, 0.360680099],
-        [15.658333,  -2.529253,  33.8459194, 0.113221634],
-        [-3.358333, -21.545919,  14.8292527, 0.980350080],
-        [27.066667,   8.879081,  45.2542527, 0.002027122],
-        [8.050000, -10.137586,  26.2375861, 0.679824487],
-        [-19.016667, -37.204253, -0.8290806, 0.037710044]])
-
-    m_r = [94.39167, 102.54167,  91.13333, 118.20000,  99.18333]
-    myres = tukeyhsd(m_r, 6, 110.8254416667, alpha=0.05, df=4)
-    pairs, reject, meandiffs, std_pairs, confint, q_crit = myres[:6]
-    assert_almost_equal(meandiffs, res[:, 0], decimal=5)
-    assert_almost_equal(confint, res[:, 1:3], decimal=2)
-    assert_equal(reject, res[:, 3] < 0.05)
-
-    # check p-values (divergence of high values is expected)
-    small_pvals_idx = [2, 5, 7, 9]
-
-    # Remove this check when minimum SciPy version is 1.7+ (gh-8035)
-    scipy_version = (version.parse(scipy.version.version) >=
-                     version.parse("1.7.0"))
-    rtol = 1e-5 if scipy_version else 1e-2
-    assert_allclose(myres[8][small_pvals_idx], res[small_pvals_idx, 3],
-                    rtol=rtol)
+@pytest.mark.parametrize("method", sorted(multitest_methods_names))
+def test_pvalue_one_no_warning(method):
+    # A p-value of exactly 1 warned "divide by zero" for the Sidak and
+    # Holm-Sidak methods (and GBS, fixed in #11383), although the corrected
+    # p-values are right
+    pvals = np.array([0.3, 0.01, 1.0, 0.04])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        reject, pvals_corrected = multipletests(pvals, method=method)[:2]
+    assert not reject[2]
+    p_sorted = np.sort(pvals)
+    m = len(pvals)
+    if method == "s":
+        expected = 1 - (1 - pvals) ** m
+    elif method == "hs":
+        # step-down Sidak, 1 - (1 - p_(i)) ** (m - i + 1), made monotone
+        raw = 1 - (1 - p_sorted) ** np.arange(m, 0, -1)
+        expected = np.maximum.accumulate(raw)[np.argsort(np.argsort(pvals))]
+    elif method == "fdr_gbs":
+        i = np.arange(1, m + 1)
+        with np.errstate(divide="ignore"):
+            q = (m + 1 - i) / i * p_sorted / (1 - p_sorted)
+        q = np.minimum.accumulate(np.maximum.accumulate(q)[::-1])[::-1]
+        expected = np.minimum(q, 1)[np.argsort(np.argsort(pvals))]
+    else:
+        return
+    assert_allclose(pvals_corrected, expected, rtol=1e-12)
+    assert_allclose(pvals_corrected[2], 1.0, rtol=1e-12)
 
 
 def test_local_fdr():
@@ -638,6 +759,21 @@ def test_local_fdr():
             fdr = local_fdr(zs, alpha=alpha)
         fdr1 = fdr[len(z0):]
         assert_allclose(f1, fdr1, rtol=0.05, atol=0.1)
+
+
+def test_local_fdr_null_pdf():
+    grid = np.linspace(0.001, 0.999, 1000)
+    zs = np.concatenate((norm.ppf(grid), np.linspace(3, 4, 20)))
+    fdr = local_fdr(zs)
+    # the standard normal null density is the default
+    assert_allclose(local_fdr(zs, null_pdf=norm.pdf), fdr, rtol=1e-12)
+    # the fdr is proportional to the null density where it is not clipped
+    null_pdf = norm(loc=0.2, scale=1.1).pdf
+    fdr_shift = local_fdr(zs, null_pdf=null_pdf, null_proportion=0.5)
+    ratio = 0.5 * null_pdf(zs) / norm.pdf(zs)
+    keep = (fdr < 1) & (fdr * ratio < 1) & (fdr > 0)
+    assert keep.sum() > 200
+    assert_allclose(fdr_shift[keep], fdr[keep] * ratio[keep], rtol=1e-10)
 
 
 def test_null_distribution():
@@ -691,6 +827,23 @@ def test_null_constrained(estimate_mean, estimate_scale, estimate_prob):
                     rtol=1e-13)
 
 
+def test_null_distribution_empty_null_region():
+    zs = np.array([1.5, 2.0, -3.0, 4.0])
+    with pytest.raises(RuntimeError, match="No Z-scores fall between"):
+        NullDistribution(zs)
+    with pytest.raises(RuntimeError, match="No Z-scores fall between"):
+        NullDistribution(zs, null_lb=-2.5, null_ub=1.0)
+
+
+def test_null_distribution_pdf_array_like():
+    zs = norm.ppf(np.linspace(0.001, 0.999, 500))
+    emp_null = NullDistribution(zs)
+    points = [-1.0, 0.0, 0.5]
+    expected = norm.pdf(points, loc=emp_null.mean, scale=emp_null.sd)
+    assert_allclose(emp_null.pdf(points), expected, rtol=1e-13)
+    assert_allclose(emp_null.pdf(0.5), expected[-1], rtol=1e-13)
+
+
 @pytest.mark.parametrize("method", sorted(multitest_methods_names))
 def test_multipletests_empty(method):
     # An empty p-value array used to raise "float division by zero" for every
@@ -715,6 +868,142 @@ def test_multipletests_rejects_out_of_range_pvals():
     # NaN keeps the previous pass-through behavior
     res = multipletests(np.array([0.5, np.nan]), method="bonferroni")
     assert np.isnan(res[1][-1])
+
+
+_PVALS_ARGS = np.array([0.04, 0.001, 0.2, 0.03, 0.5])
+
+
+@pytest.mark.parametrize("method", sorted(multitest_alias))
+def test_multipletests_method_aliases(method):
+    # all aliases, in any case, give the result of the formal name
+    expected = multipletests(_PVALS_ARGS, method=multitest_alias[method])
+    res = multipletests(_PVALS_ARGS, method=method.upper())
+    for r, e in zip(res, expected, strict=True):
+        assert_allclose(r, e, rtol=1e-13)
+
+
+@pytest.mark.parametrize("method", ["foo", "", "fdr", "bonferroni "])
+def test_multipletests_method_unknown(method):
+    with pytest.raises(ValueError, match="method must be one of"):
+        multipletests(_PVALS_ARGS, method=method)
+
+
+@pytest.mark.parametrize("method", [None, 5, ["b"], b"b"])
+def test_multipletests_method_not_string(method):
+    with pytest.raises(TypeError, match="method must be a string"):
+        multipletests(_PVALS_ARGS, method=method)
+
+
+@pytest.mark.parametrize(
+    "pvals, exc, match",
+    [
+        (np.array([[0.1, 0.2], [0.3, 0.4]]), ValueError, "pvals is required"),
+        (np.array([[0.1, 0.2, 0.3]]), ValueError, "pvals is required"),
+        (np.full((2, 2, 2), 0.1), ValueError, "pvals is required"),
+        (["a", "b"], ValueError, "could not convert"),
+        (None, TypeError, "pvals must be array_like"),
+    ],
+)
+def test_multipletests_pvals_invalid(pvals, exc, match):
+    with pytest.raises(exc, match=match):
+        multipletests(pvals)
+
+
+@pytest.mark.parametrize("kind", ["list", "series", "column", "frame", "int", "0d"])
+@pytest.mark.parametrize("method", ["b", "h", "fdr_bh"])
+def test_multipletests_pvals_array_like(kind, method):
+    pvals = _PVALS_ARGS if kind != "int" else np.array([0, 1, 1, 0, 1])
+    if kind == "0d":
+        pvals = _PVALS_ARGS[1]
+    expected = multipletests(np.atleast_1d(pvals).astype(float), method=method)
+    conv = {
+        "list": list,
+        "series": pd.Series,
+        "column": lambda v: np.asarray(v)[:, None],
+        "frame": lambda v: pd.DataFrame({"p": v}),
+        "int": np.asarray,
+        "0d": np.asarray,
+    }[kind]
+    res = multipletests(conv(pvals), method=method)
+    for r, e in zip(res, expected, strict=True):
+        assert_allclose(r, e, rtol=1e-13)
+    assert res[1].dtype == np.float64
+
+
+@pytest.mark.parametrize("flag", ["is_sorted", "returnsorted"])
+@pytest.mark.parametrize("value", [True, False, 1, 0, np.True_, np.False_])
+def test_multipletests_bool_arguments(flag, value):
+    pvals = np.sort(_PVALS_ARGS)[::-1]  # not sorted
+    sorted_pvals = np.sort(_PVALS_ARGS)
+    if flag == "is_sorted":
+        pvals = sorted_pvals
+    kwargs = {flag: value}
+    res = multipletests(pvals, method="holm", **kwargs)
+    expected = multipletests(sorted_pvals, method="holm")
+    if flag == "returnsorted" and value:
+        # the corrected p-values are in the order of the sorted p-values
+        assert_allclose(res[1], expected[1], rtol=1e-13)
+    elif flag == "returnsorted":
+        assert_allclose(res[1], expected[1][::-1], rtol=1e-13)
+    else:
+        assert_allclose(res[1], expected[1], rtol=1e-13)
+
+
+@pytest.mark.parametrize("flag", ["is_sorted", "returnsorted"])
+@pytest.mark.parametrize("value", ["no", None, 2.0])
+def test_multipletests_bool_arguments_not_bool_warns(flag, value):
+    # these used to be converted by truth value, "no" and 2.0 were True
+    kwargs = {flag: value}
+    expected = multipletests(np.sort(_PVALS_ARGS), **{flag: bool(value)})
+    with pytest.warns(FutureWarning, match=flag):
+        res = multipletests(np.sort(_PVALS_ARGS), **kwargs)
+    assert_allclose(res[1], expected[1], rtol=1e-13)
+
+
+@pytest.mark.parametrize("flag", ["is_sorted", "returnsorted"])
+def test_multipletests_bool_arguments_invalid(flag):
+    with pytest.raises(TypeError, match=flag):
+        multipletests(_PVALS_ARGS, **{flag: np.array([True, False])})
+
+
+@pytest.mark.parametrize("alpha", ["a", None, [0.1, 0.2], (0.1,)])
+def test_multipletests_alpha_not_float(alpha):
+    with pytest.raises(TypeError, match="alpha must be float_like"):
+        multipletests(_PVALS_ARGS, alpha=alpha)
+
+
+_NAN_PVALS = np.array([0.01, 0.2, np.nan, 0.03, 0.5])
+
+
+@pytest.mark.parametrize("method", sorted(multitest_methods_names))
+def test_multipletests_nan_pvalues(method):
+    # NaN p-values are not rejected by the validation. This pins the current
+    # behavior, which is not designed: the NaN is counted as a test and its
+    # corrected p-value is NaN and not rejected; the other corrected p-values
+    # are NaN as well, except for the methods that work on one p-value at a
+    # time after the sorting.
+    reject, corrected, _, _ = multipletests(_NAN_PVALS, method=method)
+    assert reject.dtype == bool
+    assert not reject[2]
+    assert np.isnan(corrected[2])
+    others = np.delete(corrected, 2)
+    if method in ("b", "s", "h", "hs", "lfdr"):
+        # same as a p-value of 1 in the place of the NaN, which is sorted last
+        filled = np.where(np.isnan(_NAN_PVALS), 1.0, _NAN_PVALS)
+        ref = multipletests(filled, method=method)
+        assert np.isfinite(others).all()
+        assert_allclose(others, np.delete(ref[1], 2), rtol=1e-12)
+        assert_equal(reject, np.where(np.isnan(_NAN_PVALS), False, ref[0]))
+    else:
+        assert np.isnan(others).all()
+
+
+def test_multipletests_nan_pvalues_sorted():
+    # is_sorted=True with the NaN at the end: the same as the NaN sorted last
+    sorted_p = np.array([0.01, 0.03, 0.2, 0.5, np.nan])
+    res = multipletests(sorted_p, method="b", is_sorted=True)
+    assert_allclose(res[1][:4], [0.05, 0.15, 1.0, 1.0], rtol=1e-13)
+    assert np.isnan(res[1][4])
 
 
 def test_multitest_alpha_range():

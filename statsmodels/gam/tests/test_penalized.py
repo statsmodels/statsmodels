@@ -25,7 +25,6 @@ from statsmodels.gam.generalized_additive_model import (
 from statsmodels.gam.smooth_basis import BSplines, CyclicCubicSplines
 from statsmodels.genmod.families import family
 from statsmodels.genmod.generalized_linear_model import GLM
-from statsmodels.sandbox.regression.penalized import TheilGLS
 from statsmodels.tools.linalg import matrix_sqrt, transf_constraints
 
 from .results import results_mpg_bs, results_mpg_bs_poisson, results_pls
@@ -100,39 +99,6 @@ class CheckGAMMixin:
     @pytest.mark.smoke
     def test_null_smoke(self):
         assert isinstance(self.res1.llnull, float)
-
-
-class TestTheilPLS5(CheckGAMMixin):
-
-    cov_type = "data-prior"
-
-    @classmethod
-    def setup_class(cls):
-        exog, penalty_matrix, restriction = cls._init()
-        endog = data_mcycle["accel"]
-        modp = TheilGLS(endog, exog, r_matrix=restriction)
-        # scaling of penweith in R mgcv
-        s_scale_r = 0.02630734
-        # Theil penweight uses preliminary sigma2_e to scale penweight
-        sigma_e = 1405.7950179165323
-        cls.pw = pw = 1 / sigma_e / s_scale_r
-        cls.res1 = modp.fit(pen_weight=pw, cov_type=cls.cov_type)
-        cls.res2 = results_pls.pls5
-
-        cls.rtol_fitted = 1e-7
-        cls.covp_corrfact = 0.99786932844203202
-
-    def test_cov_robust(self):
-        res1 = self.res1
-        res2 = self.res2
-        pw = res1.penalization_factor
-        res1 = res1.model.fit(pen_weight=pw, cov_type="sandwich")
-        assert_allclose(
-            np.asarray(res1.cov_params()), res2.Ve * self.covp_corrfact, rtol=1e-4
-        )
-
-    def test_null_smoke(self):
-        pytest.skip("llnull not available")
 
 
 class TestGLMPenalizedPLS5(CheckGAMMixin):

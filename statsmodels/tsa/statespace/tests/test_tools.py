@@ -5,6 +5,8 @@ Author: Chad Fulton
 License: Simplified-BSD
 """
 
+from types import SimpleNamespace
+
 import numpy as np
 from numpy.testing import (
     assert_allclose,
@@ -1622,3 +1624,20 @@ def test_initialization_from_components_vector_selection():
     )
     mod.ssm.initialize(init)
     assert_allclose(mod.ssm.loglike(), desired, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "units", [(1.0, 1.0), (1e-12, 1.0), (1e-12, 1e-12), (1e12, 1.0)]
+)
+@pytest.mark.parametrize(
+    "rho, desired", [(1.001, True), (0.999, False), (1 + 1e-12, False)]
+)
+def test_cov_params_not_psd_scale_free(units, rho, desired):
+    # A correlation above one makes the covariance matrix indefinite, in any
+    # units of the parameters. In the units (1e-12, 1) the negative
+    # eigenvalue of the covariance matrix itself is about -2e-27. A
+    # correlation of one up to rounding, a singular matrix, is not reported.
+    corr = np.array([[1.0, rho], [rho, 1.0]])
+    cov = np.outer(units, units) * corr
+    results = SimpleNamespace(cov_params_default=cov, fixed_params=[])
+    assert tools._cov_params_not_psd(results) is desired

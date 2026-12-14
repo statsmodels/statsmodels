@@ -1,0 +1,14 @@
+- ``TableDist`` blends the table and asymptotic critical values for sizes
+  between ``min_nobs`` and ``max_nobs``, as documented; every such call raised
+  TypeError. :pr:`11780`
+- ``TableDist.prob`` accepts lists and tuples; they raised AttributeError.
+  :pr:`11780`
+- ``TableDist`` re-raises an error of the asymptotic function with its message
+  (an error without arguments became an IndexError), and the error messages of
+  ``TableDist`` and ``Description`` are corrected. :pr:`11780`
+- ``describe`` and ``Description`` accept a pandas Categorical, a single
+  statistic as a str (``stats="mean"``), and print the summaries of categories
+  that are not numbers, such as Intervals or Timestamps. They raised ValueError
+  or TypeError. :pr:`11780`
+- ``distance_statistics`` accepts array_like distance matrices; lists raised
+  AttributeError and DataFrames ValueError. :pr:`11780`

@@ -1,0 +1,4 @@
+- ``SimpleTable.as_csv`` applies the formats added to a row for
+  the ``"csv"`` output, not those added for ``"txt"``. The CSV
+  of a table whose rows have no added formats is unchanged.
+  :pr:`11436`

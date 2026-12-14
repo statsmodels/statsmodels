@@ -806,8 +806,10 @@ cdef int _{{prefix}}ldl({{cython_type}} * A, int n) except *:
             break
 
         # Pivot within the tolerance of zero: positive semi-definite if the
-        # rest of the column is zero, too
-        if not v[j].real > tol:
+        # rest of the column is zero, too. A NaN pivot is not zero: it is
+        # stored as a positive one is, so that NaN values carry through to
+        # the factors instead of a zero column.
+        if v[j].real <= tol:
             zero_column = 1
             for i in range(j+1, n):
                 w = A[i + j*n]

@@ -82,6 +82,10 @@ def normal_ad(x, axis=0):
     ----------
     x : array_like
         The data array.
+
+        .. versionchanged:: 0.16.0
+
+           A list or a tuple is accepted. It used to raise an AttributeError.
     axis : int, optional
         The axis to perform the test along.
 
@@ -101,6 +105,7 @@ def normal_ad(x, axis=0):
         Kolmogorov-Smirnov test with estimated parameters for Normal or
         Exponential distributions.
     """
+    x = array_like(x, "x", mindim=None)
     ad2 = anderson_statistic(x, dist="norm", fit=True, axis=axis)
     n = x.shape[axis]
 

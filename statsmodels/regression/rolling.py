@@ -14,6 +14,7 @@ from statsmodels.compat.pandas import (
 )
 
 from typing import NamedTuple
+import warnings
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
@@ -33,6 +34,7 @@ from statsmodels.tools.validation import (
     array_like,
     bool_like,
     int_like,
+    is_bool_like,
     is_int_like,
     string_like,
 )
@@ -40,6 +42,37 @@ from statsmodels.tools.validation import (
 # Target number of float64 values in each work array of the batched fit.
 # Windows are processed in groups so that memory use does not grow with nobs.
 _BATCH_SIZE = 2**18
+
+
+def _bool_like_deprecated(value, name, optional=False):
+    """
+    Convert a bool argument, warning for values that are not bools
+
+    True, False, NumPy bools and the integers 0 and 1 are bools, and None is
+    allowed if `optional`. Anything else that Python converts to a bool,
+    such as a string, warns and is converted as before; it will raise a
+    TypeError in statsmodels 0.17.0.
+    """
+    if optional and value is None:
+        return None
+    if is_bool_like(value):
+        return bool(value)
+    legacy = value
+    if callable(getattr(legacy, "squeeze", None)):
+        legacy = legacy.squeeze()
+    try:
+        legacy = bool(legacy)
+    except Exception as exc:
+        extra = " or None" if optional else ""
+        raise TypeError(f"{name} must be a bool{extra}") from exc
+    warnings.warn(
+        f"Passing {name} of type {type(value).__name__} is deprecated and "
+        f"will raise a TypeError in statsmodels 0.17.0. Pass {name}={legacy} "
+        "as a bool instead.",
+        FutureWarning,
+        stacklevel=3,
+    )
+    return legacy
 
 
 def _batched_inverse(a):
@@ -64,13 +97,73 @@ def _batched_inverse(a):
         return ainv, ok
 
 
-def strip4(line):
+def _strip4(line):
+    # Remove the indentation of a line of a docstring parameter section
     if line.startswith(" "):
         return line[4:]
     return line
 
 
+def strip4(line):
+    """
+    Remove the first four characters of an indented line
+
+    .. deprecated:: 0.16.0
+
+       strip4 is a helper used to build docstrings and will be removed in
+       statsmodels 0.17.0.
+
+    Parameters
+    ----------
+    line : str
+        A line of a docstring.
+
+    Returns
+    -------
+    str
+        ``line`` without its first four characters if it starts with a
+        space, otherwise ``line`` unchanged.
+    """
+    warnings.warn(
+        "strip4 is deprecated and will be removed in statsmodels 0.17.0.",
+        FutureWarning,
+        stacklevel=2,
+    )
+    return _strip4(line)
+
+
 class RollingStore(NamedTuple):
+    """
+    Container for the raw estimates of every window
+
+    Element ``i`` of each field holds the result of the window that ends
+    at observation ``i``, and is nan (0 for ``nobs``) for windows that are
+    not estimated.
+
+    Parameters
+    ----------
+    params : ndarray
+        Estimated parameters, (nobs, k).
+    ssr : ndarray
+        Weighted sum of squared residuals, (nobs,).
+    llf : ndarray
+        Log-likelihood, (nobs,).
+    nobs : ndarray
+        Number of observations used in each window, (nobs,).
+    s2 : ndarray
+        Residual variance estimate ``ssr / (nobs - k)``, (nobs,).
+    xpxi : ndarray
+        Inverse of the weighted cross-product of the regressors, (nobs, k, k).
+    xeex : ndarray
+        Middle term ``X'diag(e**2)X`` of the heteroskedasticity-robust
+        covariance, (nobs, k, k). Only filled when a robust covariance is
+        requested.
+    centered_tss : ndarray
+        Weighted centered total sum of squares, (nobs,).
+    uncentered_tss : ndarray
+        Weighted uncentered total sum of squares, (nobs,).
+    """
+
     params: np.ndarray
     ssr: np.ndarray
     llf: np.ndarray
@@ -82,35 +175,43 @@ class RollingStore(NamedTuple):
     uncentered_tss: np.ndarray
 
 
-common_params = "\n".join(map(strip4, model._model_params_doc.split("\n")))
+common_params = "\n".join(map(_strip4, model._model_params_doc.split("\n")))
 window_parameters = """\
-window : {int, None}, optional
-    Length of the rolling window. Must be strictly larger than the number
-    of variables in the model. If None, the entire sample is used.
+window : int, optional
+    Length of the rolling window. Must be at least the number of variables
+    in the model, and at most the number of observations unless
+    ``expanding`` is True. If None, the entire sample is used.
 """
 
 weight_parameters = """
 weights : array_like, optional
     A 1d array of weights.  If you supply 1/W then the variables are
     pre-multiplied by 1/sqrt(W).  If no weights are supplied the
-    default value is 1 and WLS results are the same as OLS.
+    default value is 1 and WLS results are the same as OLS. Observations
+    with a nan weight are treated as missing.
 """
 
 _missing_param_doc = """\
-min_nobs : {int, None}, optional
+min_nobs : int, optional
     Minimum number of observations required to estimate a model when
-    data are missing.  If None, the minimum depends on the number of
-    regressors in the model. Must be smaller than window.
-missing : str, default "drop"
-    Available options are "drop", "skip" and "raise". If "drop", any
-    observations with nans are dropped and the estimates are computed using
-    only the non-missing values in each window. If 'skip' blocks containing
-    missing values are skipped and the corresponding results contain NaN.
-    If 'raise', an error is raised. Default is 'drop'.
-expanding : bool, default False
+    data are missing.  If None, the minimum is the number of regressors in
+    the model. Must be at least the number of regressors and at most
+    window.
+missing : {"drop", "skip", "raise"}, optional
+    If "drop", any observations with nans are dropped and the estimates are
+    computed using only the non-missing values in each window. If "skip",
+    windows containing missing values are skipped and the corresponding
+    results contain NaN. If "raise", an error is raised. Default is "drop".
+expanding : bool, optional
     If True, then the initial observations after min_nobs are filled using
     an expanding scheme until ``window`` observations are available, after
-    which rolling is used.
+    which rolling is used. Default is False.
+
+    .. deprecated:: 0.16.0
+
+       Values other than True, False, a NumPy bool, 0 and 1 are deprecated
+       and will raise a TypeError in statsmodels 0.17.0. They were
+       converted to a bool, so that the string "False" was True.
 """
 
 
@@ -197,7 +298,6 @@ class RollingWLS:
         window = int_like(window, "window", optional=True)
         weights = array_like(weights, "weights", optional=True, shape=(nobs,))
         self._window = window if window is not None else self._y.shape[0]
-        self._weighted = weights is not None
         self._weights = np.ones(nobs) if weights is None else weights
         w12 = np.sqrt(self._weights)
         self._wy = w12 * self._y
@@ -211,6 +311,7 @@ class RollingWLS:
                 "regressors in the model and less than window"
             )
 
+        expanding = _bool_like_deprecated(expanding, "expanding")
         self._expanding = expanding
         if not expanding and self._window > nobs:
             raise ValueError(
@@ -596,12 +697,27 @@ class RollingWLS:
             improve accuracy, although in practice this setting is not required
             to be set. The inner products are always recomputed at least once
             every ``window`` observations.
-        use_t : bool, optional
+        use_t : bool or None, optional
             Flag indicating to use the Student's t distribution when computing
-            p-values.
+            p-values and confidence intervals. If None, the t distribution is
+            used when cov_type is "nonrobust" and the normal otherwise.
+            Default is False.
+
+            .. deprecated:: 0.16.0
+
+               Values other than True, False, None, a NumPy bool, 0 and 1
+               are deprecated and will raise a TypeError in statsmodels
+               0.17.0. They were used as given.
         params_only : bool, optional
             Flag indicating that only parameters should be computed. Avoids
             calculating all other statistics or performing inference.
+
+            .. deprecated:: 0.16.0
+
+               Values other than True, False, a NumPy bool, 0 and 1 are
+               deprecated and will raise a TypeError in statsmodels 0.17.0.
+               They were converted to a bool, so that the string "False"
+               was True.
 
         Returns
         -------
@@ -623,6 +739,8 @@ class RollingWLS:
         cov_type = string_like(
             cov_type, "cov_type", options=("nonrobust", "HCCM", "HC0"), lower=False
         )
+        use_t = _bool_like_deprecated(use_t, "use_t", optional=True)
+        params_only = _bool_like_deprecated(params_only, "params_only")
         reset = int_like(reset, "reset", optional=True)
         reset = self._y.shape[0] if reset is None else reset
         if reset < 1:
@@ -652,18 +770,69 @@ class RollingWLS:
         )
 
     @classmethod
-    @Appender(Model.from_formula.__doc__)
     def from_formula(
         cls, formula, data, window, weights=None, subset=None, *args, **kwargs
     ):
+        """
+        Create a model from a formula and dataframe
+
+        Parameters
+        ----------
+        formula : str or generic Formula object
+            The formula specifying the model.
+        data : DataFrame
+            The data for the model.
+        window : int or None
+            Length of the rolling window. See the model for details. None uses
+            the entire sample.
+        weights : array_like, optional
+            A 1d array of weights with one value for each row of ``data``,
+            or for each row selected by ``subset`` when it is given. See
+            ``RollingWLS``.
+        subset : array_like, optional
+            An array-like object of booleans, integers, or index values that
+            indicate the subset of ``data`` to use in the model.
+        *args
+            Additional positional arguments that are passed to the model.
+        **kwargs
+            Keyword arguments passed to the model, such as ``min_nobs``,
+            ``missing`` and ``expanding``, with one exception: ``eval_env``,
+            the namespace in which variables of the formula that are not in
+            ``data`` are looked up. None (the default) or 1 is the namespace
+            that calls ``from_formula``, an integer k the namespace k stack
+            frames above it, -1 an empty namespace, and a dict maps names to
+            values.
+
+        Returns
+        -------
+        RollingWLS or RollingOLS
+            The model instance.
+
+        Notes
+        -----
+        Rows of ``data`` with missing values are not removed when the formula
+        is evaluated, so that the windows keep their positions in the data.
+        The model handles them according to ``missing``, which is "skip" by
+        default here, unlike the "drop" default of the model.
+
+        .. versionchanged:: 0.16.0
+
+           With the formulaic engine, missing values are kept as with patsy.
+           They raised an error.
+        """
         if subset is not None:
             data = data.loc[subset]
         eval_env = get_matrices_eval_env(kwargs.pop("eval_env", None))
         missing = kwargs.get("missing", "skip")
 
-        na_action = FormulaManager().get_na_action(action="raise", types=[])
-
+        # Keep rows with missing values so that the windows keep their
+        # positions; the model handles them according to missing
         mgr = FormulaManager()
+        if mgr.engine == "patsy":
+            # No value counts as missing
+            na_action = mgr.get_na_action(action="raise", types=[])
+        else:
+            na_action = "ignore"
         result = mgr.get_matrices(
             formula,
             data,
@@ -712,6 +881,7 @@ class RollingOLS(RollingWLS):
         missing="drop",
         expanding=False
     ):
+        expanding = _bool_like_deprecated(expanding, "expanding")
         super().__init__(
             endog,
             exog,
@@ -795,9 +965,48 @@ class RollingRegressionResults:
             return self._wrap(call_cached_func(RegressionResults.bic, self))
 
     def info_criteria(self, crit, dk_params=0):
-        return self._wrap(
-            RegressionResults.info_criteria(self, crit, dk_params=dk_params)
-        )
+        """
+        Return an information criterion for each window
+
+        .. versionchanged:: 0.16.0
+
+           "aicc" works; it raised a ValueError. "bic" and "hqic" no longer
+           warn about the windows that are not estimated.
+
+        Parameters
+        ----------
+        crit : {"aic", "bic", "aicc", "hqic"}
+            The information criterion.
+        dk_params : int or float, optional
+            Correction to the number of parameters used in the information
+            criterion. By default, only mean parameters are included, the
+            scale parameter is not included in the parameter count.
+            Use ``dk_params=1`` to include scale in the parameter count.
+
+        Returns
+        -------
+        ndarray or Series
+            The criterion of each window, computed as in
+            ``RegressionResults.info_criteria``, and nan for the windows that
+            are not estimated. "aicc" is inf for windows whose number of
+            observations is not larger than the number of parameters plus
+            one. A Series if the model was created using pandas inputs.
+        """
+        crit = string_like(crit, "crit", options=("aic", "bic", "aicc", "hqic"))
+        if crit == "aicc":
+            k_params = self.df_model + self.k_constant + dk_params
+            dof_eff = self._nobs - k_params - 1.0
+            with np.errstate(divide="ignore", invalid="ignore"):
+                value = -2.0 * self._llf + 2.0 * k_params * self._nobs / dof_eff
+            # inf without positive degrees of freedom, as eval_measures.aicc
+            value = np.where(dof_eff > 0, value, np.inf)
+            value[np.isnan(self._llf)] = np.nan
+            return self._wrap(value)
+        # log(nobs) of the windows that are not estimated, where nobs is 0
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return self._wrap(
+                RegressionResults.info_criteria(self, crit, dk_params=dk_params)
+            )
 
     @cache_readonly
     def params(self):
@@ -825,14 +1034,33 @@ class RollingRegressionResults:
         return self._k_constant
 
     @cache_readonly
-    @Appender(get_cached_doc(RegressionResults.centered_tss))
     def centered_tss(self):
-        return self._centered_tss
+        """
+        The total (weighted) sum of squares centered about the mean
+
+        An ndarray, or a Series if the model was created using pandas
+        inputs.
+
+        .. versionchanged:: 0.16.0
+
+           A Series for pandas inputs. It was an ndarray.
+        """
+        return self._wrap(self._centered_tss)
 
     @cache_readonly
-    @Appender(get_cached_doc(RegressionResults.uncentered_tss))
     def uncentered_tss(self):
-        return self._uncentered_tss
+        """
+        Uncentered sum of squares
+
+        The sum of the squared values of the (whitened) endogenous response
+        variable. An ndarray, or a Series if the model was created using
+        pandas inputs.
+
+        .. versionchanged:: 0.16.0
+
+           A Series for pandas inputs. It was an ndarray.
+        """
+        return self._wrap(self._uncentered_tss)
 
     @cache_readonly
     @Appender(get_cached_doc(RegressionResults.rsquared))
@@ -957,10 +1185,25 @@ class RollingRegressionResults:
             )
 
     @cache_readonly
-    @Appender(get_cached_doc(RegressionResults.fvalue))
     def fvalue(self):
+        """
+        F-statistic of the fully specified model
+
+        Calculated as the mean squared error of the model divided by the mean
+        squared error of the residuals if the nonrobust covariance is used.
+        Otherwise computed using a Wald-like quadratic form that tests whether
+        all coefficients (excluding the constant) are zero. An ndarray, or a
+        Series if the model was created using pandas inputs.
+
+        .. versionchanged:: 0.16.0
+
+           A Series for pandas inputs with every ``cov_type``. It was an
+           ndarray for "HC0" and "HCCM".
+        """
         if self._cov_type == "nonrobust":
-            return self.mse_model / self.mse_resid
+            return self._wrap(
+                np.asarray(self.mse_model) / np.asarray(self.mse_resid)
+            )
         else:
             nobs = self._params.shape[0]
             stat = np.full(nobs, np.nan)
@@ -970,7 +1213,7 @@ class RollingRegressionResults:
             if self.k_constant:
                 locs.pop(self.model.const_idx)
             if not locs:
-                return stat
+                return self._wrap(stat)
             r = r[locs]
             vcv = self._cov_params
             rvcvr = r @ vcv @ r.T
@@ -980,7 +1223,7 @@ class RollingRegressionResults:
                 denom = rp.shape[1]
                 inv_cov = np.linalg.inv(rvcvr[i])
                 stat[i] = np.squeeze(rp @ inv_cov @ rp.T) / denom
-            return stat
+            return self._wrap(stat)
 
     @cache_readonly
     @Appender(get_cached_doc(RegressionResults.bse))
@@ -997,15 +1240,25 @@ class RollingRegressionResults:
             )
 
     @cache_readonly
-    @Appender(get_cached_doc(LikelihoodModelResults.pvalues))
     def pvalues(self):
-        if self.use_t:
-            df_resid = np.asarray(self.df_resid)[:, None]
-            with np.errstate(invalid="ignore"):
-                return stats.t.sf(np.abs(self.tvalues), df_resid) * 2
-        else:
-            with np.errstate(invalid="ignore"):
-                return stats.norm.sf(np.abs(self.tvalues)) * 2
+        """
+        The two-tailed p values for the t-stats of the params
+
+        An ndarray, or a DataFrame if the model was created using pandas
+        inputs.
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame for pandas inputs. It was an ndarray.
+        """
+        tvalues = np.abs(np.asarray(self.tvalues))
+        with np.errstate(invalid="ignore"):
+            if self.use_t:
+                df_resid = np.asarray(self.df_resid)[:, None]
+                pvalues = stats.t.sf(tvalues, df_resid) * 2
+            else:
+                pvalues = stats.norm.sf(tvalues) * 2
+        return self._wrap(pvalues)
 
     def _conf_int(self, alpha):
         bse = np.asarray(self.bse)
@@ -1023,8 +1276,32 @@ class RollingRegressionResults:
         upper = params + q * bse
         return np.asarray(list(zip(lower, upper, strict=True)))
 
-    @Appender(LikelihoodModelResults.conf_int.__doc__)
     def conf_int(self, alpha=0.05):
+        """
+        Construct confidence intervals for the rolling parameters
+
+        Parameters
+        ----------
+        alpha : float, optional
+            The significance level for the confidence interval. The default
+            `alpha` = .05 returns a 95% confidence interval.
+
+        Returns
+        -------
+        ndarray or DataFrame
+            If the model was created using ndarrays, an array with shape
+            (nobs, 2, nvar) where ``ci[i, 0]`` holds the lower and ``ci[i, 1]``
+            the upper limits of the window that ends at observation ``i``. If
+            the model was created using pandas inputs, a DataFrame with one
+            row per observation and a column MultiIndex with keys
+            (variable, "lower") and (variable, "upper").
+
+        Notes
+        -----
+        The confidence interval is based on the standard normal distribution
+        if self.use_t is False. If self.use_t is True, then uses a Student's t
+        with the df_resid of each window as degrees of freedom.
+        """
         ci = self._conf_int(alpha)
         if not self._use_pandas:
             return ci

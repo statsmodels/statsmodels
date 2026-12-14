@@ -1,0 +1,4 @@
+- ``IV2SLS``, ``IVRegressionResults``, ``LinearIVGMM``, ``spec_hausman`` and
+  ``DistQuantilesGMM`` in ``statsmodels.sandbox.regression.gmm`` are
+  deprecated and will be removed in statsmodels 0.18.0. Use ``IV2SLS``,
+  ``IVGMM`` and the Wu-Hausman test of ``linearmodels.iv``. :pr:`11910`

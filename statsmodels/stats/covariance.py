@@ -15,31 +15,6 @@ pi2 = np.pi**2
 pi2i = 1. / pi2
 
 
-def _term_integrate(rho):
-    # needs other terms for spearman rho var calculation
-    # TODO: streamline calculation and save to linear interpolation, maybe
-    sin, cos = np.sin, np.cos
-
-    def f1(t, x):
-        return np.arcsin(sin(x) / (1 + 2 * cos(2 * x)))
-
-    def f2(t, x):
-        return np.arcsin(sin(2 * x) / np.sqrt(1 + 2 * cos(2 * x)))
-
-    def f3(t, x):
-        return np.arcsin(sin(2 * x) / (2 * np.sqrt(cos(2 * x))))
-
-    def f4(t, x):
-        return np.arcsin((3 * sin(x) - sin(3 * x)) / (4 * cos(2 * x)))
-
-    fact = pi2i * (f1(None, rho) +
-                   2 * pi2i * f2(None, rho) +
-                   f3(None, rho) +
-                   0.5 * f4(None, rho))
-
-    return fact
-
-
 class TransformCorrNormalResult(NamedTuple):
     """
     Result of :func:`transform_corr_normal` when a NamedTuple is returned.
@@ -69,10 +44,9 @@ def transform_corr_normal(
     corr : array_like
         correlation matrix, either Pearson, Gaussian-rank, Spearman, Kendall
         or quadrant correlation matrix
-    method : str
-        type of covariance matrix
-        supported types are 'pearson', 'gauss_rank', 'kendal', 'spearman' and
-        'quadrant'
+    method : {"pearson", "gauss_rank", "kendall", "spearman", "quadrant"}
+        Type of the correlation matrix `corr`. The name is not case
+        sensitive, and "kendal" is accepted for "kendall".
     return_var : bool, optional
         If true, then the asymptotic variance of the normalized correlation
         is also returned. The variance of the spearman correlation requires
@@ -146,18 +120,19 @@ def transform_corr_normal(
             var = (1 - rho**2)**2
 
     elif method.startswith("kendal"):
-        corr_n = np.sin(np.pi / 2 * corr)
+        # np.multiply converts a list and keeps a Series
+        corr_n = np.sin(np.multiply(np.pi / 2, corr))
         if return_var:
             var = (1 - rho**2) * np.pi**2 * (
                   1./9 - 4 / np.pi**2 * np.arcsin(rho / 2)**2)
 
     elif method == "quadrant":
-        corr_n = np.sin(np.pi / 2 * corr)
+        corr_n = np.sin(np.multiply(np.pi / 2, corr))
         if return_var:
             var = (1 - rho**2) * (np.pi**2 / 4 - np.arcsin(rho)**2)
 
     elif method.startswith("spearman"):
-        corr_n = 2 * np.sin(np.pi / 6 * corr)
+        corr_n = 2 * np.sin(np.multiply(np.pi / 6, corr))
         # not clear which rho is in formula, should be normalized rho,
         # but original corr coefficient seems to match results in articles
         # rho = corr_n
@@ -165,8 +140,12 @@ def transform_corr_normal(
             # odeint only works if grid of rho is large, i.e., many points
             # e.g., rho = np.linspace(0, 1, 101)
             rho = np.atleast_1d(rho)
-            idx = np.argsort(rho)
-            rhos = rho[idx]
+            # The variance is an even function of rho, and odeint needs
+            # monotonic time points: integrate over the sorted absolute
+            # values of all elements, e.g. of a correlation matrix.
+            rho_abs = np.abs(rho).ravel()
+            idx = np.argsort(rho_abs)
+            rhos = rho_abs[idx]
             rhos = np.concatenate(([0], rhos))
             t = np.arcsin(rhos / 2)
             # drop np namespace here
@@ -196,9 +175,9 @@ def transform_corr_normal(
                               2 * pi2i * rf2 + pi2i * rf3 +
                               0.5 * pi2i * rf4)
             # fact = 1 - 9 / 4 * pi2i * np.arcsin(rhos / 2)**2
-            fact2 = np.zeros_like(var) * np.nan
+            fact2 = np.zeros_like(rho_abs) * np.nan
             fact2[idx] = fact[1:]
-            var *= fact2
+            var *= fact2.reshape(rho.shape)
     else:
         raise ValueError("method not recognized")
 

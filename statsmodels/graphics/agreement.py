@@ -7,6 +7,8 @@ License: BSD-3
 
 import numpy as np
 
+from statsmodels.tools.validation import array_like
+
 from . import utils
 
 
@@ -33,13 +35,20 @@ def mean_diff_plot(
     ----------
     m1 : array_like
         A 1-d array.
+
+        .. versionchanged:: 0.16.0
+           A list is accepted and a single column is treated as a 1-d array.
+           Pandas objects are converted to arrays, so that the means and the
+           differences use the observations by position.
     m2 : array_like
         A 1-d array.
     sd_limit : float, optional
         The limits of agreement expressed in terms of the standard deviation of
         the differences. If `md` is the mean of the differences, and `sd` is
-        the standard deviation of those differences, then the limits of
-        agreement that will be plotted are md +/- sd_limit * sd.
+        the standard deviation of those differences (computed without a
+        degrees-of-freedom correction, that is, dividing by the number of
+        observations), then the limits of agreement that will be plotted are
+        md +/- sd_limit * sd.
         The default of 1.96 will produce approximate 95% limits of agreement
         when the differences are approximately normally distributed. If
         sd_limit = 0, no limits will be plotted, and the ylimit of the plot
@@ -92,6 +101,8 @@ def mean_diff_plot(
 
     .. plot:: plots/graphics-mean_diff_plot.py
     """
+    m1 = array_like(m1, "m1", ndim=1)
+    m2 = array_like(m2, "m2", ndim=1)
     fig, ax = utils.create_mpl_ax(ax)
 
     if len(m1) != len(m2):

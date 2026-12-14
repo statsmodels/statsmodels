@@ -1263,6 +1263,59 @@ def test_dynamic_prediction_variance(model, start, end, dynamic, first_recursive
     assert_allclose(pred.var_pred_mean, expected)
 
 
+@pytest.mark.parametrize("model", [AutoReg, ARDL])
+@pytest.mark.parametrize(
+    "lags",
+    [2, [1, 3], [2]],
+    ids=["lags-2", "lags-1-3", "lag-2-only"],
+)
+@pytest.mark.parametrize(
+    "start,end,dynamic,first_recursive",
+    [
+        (10, 20, True, 10),
+        (10, 20, 3, 13),
+        (0, 12, True, 4),  # predictions start after hold_back
+        (30, 45, True, 30),  # recursive steps cross into the out-of-sample period
+        (45, 50, True, 40),  # the window starts after the first recursive step
+        (10, 45, False, 40),
+    ],
+)
+def test_dynamic_prediction_variance_ar_polynomial(
+    model, lags, start, end, dynamic, first_recursive
+):
+    nobs, hold_back = 40, 4
+    rng = np.random.default_rng(20261128)
+    y = arma_generate_sample(
+        [1, -0.5, -0.2, 0.3], [1], nobs, distrvs=rng.standard_normal
+    )
+    index = pd.date_range("2000-01-01", periods=nobs, freq="MS")
+    res = model(pd.Series(y, index=index), lags, hold_back=hold_back).fit()
+    pred = res.get_prediction(start, end, dynamic=dynamic)
+
+    ar_lags = [1, 2] if lags == 2 else lags
+    phi = dict(zip(ar_lags, res.params.iloc[1 : 1 + len(ar_lags)], strict=True))
+    # The test is only informative if every AR coefficient is clearly non-zero.
+    assert min(abs(value) for value in phi.values()) > 0.1
+
+    # The psi-weights of the AR polynomial: psi_0 = 1 and
+    # psi_j = sum_i phi_i psi_{j-i}. Variances accumulate from the first
+    # recursive prediction.
+    n_steps = end - first_recursive + 1
+    psi = [1.0]
+    for j in range(1, max(n_steps, 1)):
+        psi.append(sum(value * psi[j - lag] for lag, value in phi.items() if j >= lag))
+    cumulative = res.sigma2 * np.cumsum(np.square(psi))
+    expected = []
+    for t in range(start, end + 1):
+        if t < hold_back:
+            expected.append(np.nan)
+        elif t < first_recursive:
+            expected.append(res.sigma2)
+        else:
+            expected.append(cumulative[t - first_recursive])
+    assert_allclose(pred.var_pred_mean, expected)
+
+
 def test_invalid_dynamic(ar2):
     mod = AutoReg(ar2, 2, trend="c")
     res = mod.fit()

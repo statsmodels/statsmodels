@@ -41,29 +41,45 @@ def mixture_rvs(prob, size, dist, kwargs=None, rng=None):
     Parameters
     ----------
     prob : array_like
-        Probability of sampling from each distribution in dist
+        Probability of sampling from each distribution in dist. It must have
+        one element for each distribution in `dist` and sum to one.
     size : int
         The length of the returned sample.
-    dist : array_like
-        An iterable of distributions objects from scipy.stats.
-    kwargs : tuple of dicts, optional
-        A tuple of dicts.  Each dict in kwargs can have keys loc, scale, and
-        args to be passed to the respective distribution in dist.  If not
-        provided, the distribution defaults are used.
+    dist : sequence of rv_continuous
+        The component distributions: continuous distributions of
+        `scipy.stats`, such as `scipy.stats.norm`, not frozen distributions.
+        They are called with the keywords ``loc`` and ``scale``, which discrete
+        distributions do not have.
+    kwargs : sequence of dict, optional
+        One dict for each distribution in `dist`. A dict can have the keys
+        ``loc`` (default 0), ``scale`` (default 1) and ``args`` (a tuple of
+        shape parameters, default empty), which are passed to the respective
+        distribution. Other keys are ignored. If not provided, each
+        distribution is used with ``loc=0`` and ``scale=1`` and without shape
+        parameters.
     rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
-        If `rng` is None, the legacy global (singleton) ``RandomState``
-        provided by ``numpy.random`` is used; this behavior is
-        deprecated and will change to creating a new ``Generator``
-        using fresh entropy from the operating system in a future
-        release. If `rng` is an int or array of ints, a new
-        ``RandomState`` instance is created, seeded with `rng`. If `rng`
-        is already a ``Generator`` or ``RandomState`` instance, that
-        instance is used.
+        If `rng` is None, a new ``Generator`` is created using fresh
+        entropy from the operating system. If `rng` is an int or array
+        of ints, a new ``Generator`` is created, seeded with `rng`. If
+        `rng` is already a ``Generator`` or ``RandomState`` instance,
+        that instance is used.
 
     Returns
     -------
     ndarray
         Sample from the mixture distribution, with length `size`.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       An integer or array of integers `rng` seeds one ``Generator``, which
+       chooses the components and draws from all of them. It used to seed a
+       new generator for each component, so that all components were drawn
+       from the same sequence of standard random numbers and the draws of
+       different components were not independent; an array of integers
+       raised a ValueError. With ``rng=None``, the components were chosen
+       with a new ``Generator`` and the values were drawn from the global
+       ``RandomState`` of numpy.
 
     Examples
     --------
@@ -84,6 +100,7 @@ def mixture_rvs(prob, size, dist, kwargs=None, rng=None):
     if kwargs is None:
         kwargs = ({},) * len(prob)
 
+    rng = check_random_state(rng)
     idx = _make_index(prob, size, rng)
     sample = np.empty(size)
     for i in range(len(prob)):
@@ -118,22 +135,26 @@ class MixtureDistribution:
         Parameters
         ----------
         prob : array_like
-            Probability of sampling from each distribution in dist
+            Probability of sampling from each distribution in dist. It must have
+            one element for each distribution in `dist` and sum to one.
         size : int
             The length of the returned sample.
-        dist : array_like
-            An iterable of distributions objects from scipy.stats.
-        kwargs : tuple of dicts, optional
-            A tuple of dicts.  Each dict in kwargs can have keys loc, scale, and
-            args to be passed to the respective distribution in dist.  If not
-            provided, the distribution defaults are used.
+        dist : sequence of rv_continuous
+            The component distributions: continuous distributions of
+            `scipy.stats`, such as `scipy.stats.norm`, not frozen distributions.
+            They are called with the keywords ``loc`` and ``scale``, which discrete
+            distributions do not have.
+        kwargs : sequence of dict, optional
+            One dict for each distribution in `dist`. A dict can have the keys
+            ``loc`` (default 0), ``scale`` (default 1) and ``args`` (a tuple of
+            shape parameters, default empty), which are passed to the respective
+            distribution. Other keys are ignored. If not provided, each
+            distribution is used with ``loc=0`` and ``scale=1`` and without shape
+            parameters.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
-            If `rng` is None, the legacy global (singleton) ``RandomState``
-            provided by ``numpy.random`` is used; this behavior is
-            deprecated and will change to creating a new ``Generator``
-            using fresh entropy from the operating system in a future
-            release. If `rng` is an int or array of ints, a new
-            ``RandomState`` instance is created, seeded with `rng`. If
+            If `rng` is None, a new ``Generator`` is created using fresh
+            entropy from the operating system. If `rng` is an int or array
+            of ints, a new ``Generator`` is created, seeded with `rng`. If
             `rng` is already a ``Generator`` or ``RandomState`` instance,
             that instance is used.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
@@ -146,6 +167,19 @@ class MixtureDistribution:
         -------
         ndarray
             Sample from the mixture distribution.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+           An integer or array of integers `rng` seeds one ``Generator``, which
+           chooses the components and draws from all of them. It used to seed a
+           new generator for each component, so that all components were drawn
+           from the same sequence of standard random numbers and the draws of
+           different components were not independent; an array of integers
+           raised a ValueError. With ``rng=None``, the components were
+           chosen with a new ``Generator`` and the values were drawn from
+           the global ``RandomState`` of numpy.
+
         """
         return mixture_rvs(prob, size, dist, kwargs=kwargs, rng=rng)
 
@@ -158,18 +192,26 @@ class MixtureDistribution:
         x : array_like
             Array containing locations where the PDF should be evaluated
         prob : array_like
-            Probability of sampling from each distribution in dist
-        dist : array_like
-            An iterable of distributions objects from scipy.stats.
-        kwargs : tuple of dicts, optional
-            A tuple of dicts.  Each dict in kwargs can have keys loc, scale, and
-            args to be passed to the respective distribution in dist.  If not
-            provided, the distribution defaults are used.
+            Probability of sampling from each distribution in dist. It must have
+            one element for each distribution in `dist` and sum to one.
+        dist : sequence of rv_continuous
+            The component distributions: continuous distributions of
+            `scipy.stats`, such as `scipy.stats.norm`, not frozen distributions.
+            They are called with the keywords ``loc`` and ``scale``, which discrete
+            distributions do not have.
+        kwargs : sequence of dict, optional
+            One dict for each distribution in `dist`. A dict can have the keys
+            ``loc`` (default 0), ``scale`` (default 1) and ``args`` (a tuple of
+            shape parameters, default empty), which are passed to the respective
+            distribution. Other keys are ignored. If not provided, each
+            distribution is used with ``loc=0`` and ``scale=1`` and without shape
+            parameters.
 
         Returns
         -------
-        ndarray
-            Pdf of the mixture distribution evaluated at `x`.
+        ndarray or float
+            Pdf of the mixture distribution evaluated at `x`, with the shape of `x`
+            (a float if `x` is a scalar).
 
         Examples
         --------
@@ -213,18 +255,26 @@ class MixtureDistribution:
         x : array_like
             Array containing locations where the CDF should be evaluated
         prob : array_like
-            Probability of sampling from each distribution in dist
-        dist : array_like
-            An iterable of distributions objects from scipy.stats.
-        kwargs : tuple of dicts, optional
-            A tuple of dicts.  Each dict in kwargs can have keys loc, scale, and
-            args to be passed to the respective distribution in dist.  If not
-            provided, the distribution defaults are used.
+            Probability of sampling from each distribution in dist. It must have
+            one element for each distribution in `dist` and sum to one.
+        dist : sequence of rv_continuous
+            The component distributions: continuous distributions of
+            `scipy.stats`, such as `scipy.stats.norm`, not frozen distributions.
+            They are called with the keywords ``loc`` and ``scale``, which discrete
+            distributions do not have.
+        kwargs : sequence of dict, optional
+            One dict for each distribution in `dist`. A dict can have the keys
+            ``loc`` (default 0), ``scale`` (default 1) and ``args`` (a tuple of
+            shape parameters, default empty), which are passed to the respective
+            distribution. Other keys are ignored. If not provided, each
+            distribution is used with ``loc=0`` and ``scale=1`` and without shape
+            parameters.
 
         Returns
         -------
-        ndarray
-            Cdf of the mixture distribution evaluated at `x`.
+        ndarray or float
+            Cdf of the mixture distribution evaluated at `x`, with the shape of `x`
+            (a float if `x` is a scalar).
 
         Examples
         --------
@@ -267,22 +317,25 @@ def mv_mixture_rvs(prob, size, dist, nvars, rng=None, **kwargs):
     Parameters
     ----------
     prob : array_like
-        Probability of sampling from each distribution in dist
+        Probability of sampling from each distribution in dist. It must have
+        one element for each distribution in `dist` and sum to one.
     size : int
         The length of the returned sample.
-    dist : array_like
-        An iterable of distributions instances with callable method rvs.
+    dist : sequence of object
+        The component distributions, one for each element of `prob`. Each
+        needs a method ``rvs`` that is called as ``rvs(size=n, rng=rng)`` for
+        the number n of draws from it or, if that raises a TypeError, as
+        ``rvs(size=n, random_state=rng)``, and returns an array with shape
+        (n, `nvars`). An example is a frozen
+        ``scipy.stats.multivariate_normal``.
     nvars : int
         dimension of the multivariate distribution, could be inferred instead
     rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
-        If `rng` is None, the legacy global (singleton) ``RandomState``
-        provided by ``numpy.random`` is used; this behavior is
-        deprecated and will change to creating a new ``Generator``
-        using fresh entropy from the operating system in a future
-        release. If `rng` is an int or array of ints, a new
-        ``RandomState`` instance is created, seeded with `rng`. If `rng`
-        is already a ``Generator`` or ``RandomState`` instance, that
-        instance is used.
+        If `rng` is None, a new ``Generator`` is created using fresh
+        entropy from the operating system. If `rng` is an int or array
+        of ints, a new ``Generator`` is created, seeded with `rng`. If
+        `rng` is already a ``Generator`` or ``RandomState`` instance,
+        that instance is used.
     **kwargs
         Ignored.
 
@@ -292,23 +345,31 @@ def mv_mixture_rvs(prob, size, dist, nvars, rng=None, **kwargs):
         Sample from the mixture of multivariate distributions, with shape
         (`size`, `nvars`).
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       An integer or array of integers `rng` seeds one ``Generator``, which
+       chooses the components and draws from all of them. It used to seed a
+       new generator for each component, so that all components were drawn
+       from the same sequence of standard random numbers and the draws of
+       different components were not independent.
+
     Examples
     --------
     Say we want 2000 random variables from mixture of normals with two
     multivariate normal distributions, and we want to sample from the
     first with probability .4 and the second with probability .6.
 
-    import statsmodels.sandbox.distributions.mv_normal as mvd
-
-    cov3 = np.array([[ 1.  ,  0.5 ,  0.75],
-                       [ 0.5 ,  1.5 ,  0.6 ],
-                       [ 0.75,  0.6 ,  2.  ]])
-
-    mu = np.array([-1, 0.0, 2.0])
-    mu2 = np.array([4, 2.0, 2.0])
-    mvn3 = mvd.MVNormal(mu, cov3)
-    mvn32 = mvd.MVNormal(mu2, cov3/2., 4)
-    rvs = mix.mv_mixture_rvs([0.4, 0.6], 2000, [mvn3, mvn32], 3)
+    >>> import numpy as np
+    >>> from scipy import stats
+    >>> from statsmodels.distributions.mixture_rvs import mv_mixture_rvs
+    >>> cov3 = np.array([[1.0, 0.5, 0.75],
+    ...                  [0.5, 1.5, 0.6],
+    ...                  [0.75, 0.6, 2.0]])
+    >>> mvn3 = stats.multivariate_normal([-1.0, 0.0, 2.0], cov3)
+    >>> mvn32 = stats.multivariate_normal([4.0, 2.0, 2.0], cov3 / 2)
+    >>> rvs = mv_mixture_rvs([0.4, 0.6], 2000, [mvn3, mvn32], 3,
+    ...                      rng=np.random.default_rng(0))
     """
     if len(prob) != len(dist):
         raise ValueError("You must provide as many probabilities as distributions")
@@ -318,6 +379,7 @@ def mv_mixture_rvs(prob, size, dist, nvars, rng=None, **kwargs):
     # if kwargs is None:
     #     kwargs = ({},) * len(prob)
 
+    rng = check_random_state(rng)
     idx = _make_index(prob, size, rng)
     sample = np.empty((size, nvars))
     for i in range(len(prob)):

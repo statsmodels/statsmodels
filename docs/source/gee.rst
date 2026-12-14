@@ -76,6 +76,16 @@ Model Class
    NominalGEE
    OrdinalGEE
 
+.. module:: statsmodels.genmod.distributed_gee
+   :synopsis: Divide-and-conquer GEE
+
+.. currentmodule:: statsmodels.genmod.distributed_gee
+
+.. autosummary::
+   :toctree: generated/
+
+   DistributedGEE
+
 .. module:: statsmodels.genmod.qif
    :synopsis: Quadratic inference functions
 
@@ -95,7 +105,16 @@ Results Classes
    :toctree: generated/
 
    GEEResults
+   NominalGEEResults
+   OrdinalGEEResults
    GEEMargins
+
+.. currentmodule:: statsmodels.genmod.distributed_gee
+
+.. autosummary::
+   :toctree: generated/
+
+   DistributedGEEResults
 
 .. currentmodule:: statsmodels.genmod.qif
 
@@ -118,6 +137,7 @@ The dependence structures currently implemented are
    :toctree: generated/
 
    CovStruct
+   CategoricalCovStruct
    Autoregressive
    Equivalence
    Exchangeable
@@ -125,8 +145,22 @@ The dependence structures currently implemented are
    Independence
    Nested
    NominalIndependence
+   OrdinalIndependence
    Stationary
    Unstructured
+
+The working covariances for the ``cov_struct`` argument of
+:class:`~statsmodels.genmod.qif.QIF` are
+
+.. currentmodule:: statsmodels.genmod.qif
+
+.. autosummary::
+   :toctree: generated/
+
+   QIFCovariance
+   QIFAutoregressive
+   QIFExchangeable
+   QIFIndependence
 
 
 Families
