@@ -651,13 +651,12 @@ class LikelihoodModel(Model):
 
         warn_convergence = kwargs.pop("warn_convergence", True)
 
-        # Remove covariance args before calling fir to allow strict checking
+        # Remove covariance args before calling fit to allow strict checking
         if "cov_type" in kwargs:
-            cov_kwds = kwargs.get("cov_kwds", {})
-            kwds = {"cov_type": kwargs["cov_type"], "cov_kwds": cov_kwds}
-            if cov_kwds:
-                del kwargs["cov_kwds"]
-            del kwargs["cov_type"]
+            kwds = {
+                "cov_type": kwargs.pop("cov_type"),
+                "cov_kwds": kwargs.pop("cov_kwds", {}),
+            }
         else:
             kwds = {}
         if "use_t" in kwargs:
