@@ -207,17 +207,6 @@ def _next_regular(target):
     return match
 
 
-def _valarray(shape, value=np.nan, typecode=None):
-    """Return an array of all value."""
-
-    out = np.ones(shape, dtype=bool) * value
-    if typecode is not None:
-        out = out.astype(typecode)
-    if not isinstance(out, np.ndarray):
-        out = np.asarray(out)
-    return out
-
-
 def apply_where(  # type: ignore[explicit-any] # numpydoc ignore=PR01,PR02
     cond, args, f1, f2=None, /, *, fill_value=None
 ):

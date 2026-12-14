@@ -1,15 +1,11 @@
 """Compatibility functions for NumPy versions"""
 
 import numpy as np
-from packaging.version import Version, parse
 
 __all__ = [
-    "NP_LT_24",
     "inplace_reshape",
     "np_matrix_rank",
 ]
-
-NP_LT_24 = parse(np.__version__) < Version("2.3.99")
 
 
 def inplace_reshape(arr: np.ndarray, shape: tuple[int, ...]) -> np.ndarray:

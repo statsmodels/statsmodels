@@ -10,26 +10,6 @@ PYTHON_IMPL_WASM = sys.platform == "emscripten" or platform.machine() in [
     "wasm64",
 ]
 
-
-def asunicode(x, _):
-    """
-    Convert an object to a unicode string
-
-    Parameters
-    ----------
-    x : object
-        The object to convert.
-    _ : str
-        Unused, retained for signature compatibility.
-
-    Returns
-    -------
-    str
-        The unicode string representation of `x`.
-    """
-    return str(x)
-
-
 __all__ = [
     "PYTHON_IMPL_WASM",
     "asbytes",
@@ -57,25 +37,6 @@ def asbytes(s):
     if isinstance(s, bytes):
         return s
     return s.encode("latin1")
-
-
-def asstr(s):
-    """
-    Convert bytes to a string using latin1 encoding
-
-    Parameters
-    ----------
-    s : bytes or str
-        The value to convert.
-
-    Returns
-    -------
-    str
-        The string representation of `s`.
-    """
-    if isinstance(s, str):
-        return s
-    return s.decode("latin1")
 
 
 # list-producing versions of the major Python iterating functions
