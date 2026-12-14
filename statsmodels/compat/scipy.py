@@ -229,18 +229,20 @@ def apply_where(  # type: ignore[explicit-any] # numpydoc ignore=PR01,PR02
 
     Parameters
     ----------
-    cond : array
-        The condition, expressed as a boolean array.
-    args : Array or tuple of Arrays
-        Argument(s) to `f1` (and `f2`). Must be broadcastable with `cond`.
+    cond : ndarray of bool
+        The condition.
+    args : tuple of ndarray
+        Arguments to `f1` (and `f2`), a tuple also for a single argument.
+        Must be broadcastable with `cond`.
     f1 : callable
         Elementwise function of `args`, returning a single array.
         Where `cond` is True, output will be ``f1(arg0[cond], arg1[cond], ...)``.
     f2 : callable, optional
         Elementwise function of `args`, returning a single array.
-        Where `cond` is False, output will be ``f2(arg0[cond], arg1[cond], ...)``.
+        Where `cond` is False, output will be
+        ``f2(arg0[~cond], arg1[~cond], ...)``.
         Mutually exclusive with `fill_value`.
-    fill_value : Array or scalar, optional
+    fill_value : ndarray or scalar, optional
         If provided, value with which to fill output array where `cond` is False.
         It does not need to be scalar; it needs however to be broadcastable with
         `cond` and `args`.
@@ -248,7 +250,7 @@ def apply_where(  # type: ignore[explicit-any] # numpydoc ignore=PR01,PR02
 
     Returns
     -------
-    Array
+    ndarray
         An array with elements from the output of `f1` where `cond` is True and either
         the output of `f2` or `fill_value` where `cond` is False. The returned array has
         data type determined by type promotion rules between the output of `f1` and

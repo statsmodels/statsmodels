@@ -20,7 +20,7 @@ def inplace_reshape(arr: np.ndarray, shape: tuple[int, ...]) -> np.ndarray:
     ----------
     arr : ndarray
         The array to reshape. It is not changed.
-    shape : tuple[int, ...]
+    shape : tuple of int
         The new shape.
 
     Returns
