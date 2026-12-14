@@ -17,7 +17,7 @@ from statsmodels.genmod.cov_struct import Exchangeable
 from statsmodels.genmod.families import Binomial
 from statsmodels.genmod.generalized_estimating_equations import GEE
 from statsmodels.genmod.generalized_linear_model import GLM
-from statsmodels.regression.linear_model import OLS
+from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.robust.robust_linear_model import RLM
 
 
@@ -334,6 +334,124 @@ def test_fit_joblib_single_partition_matches_sequential():
     )
 
     assert_allclose(fit_par.params, fit_seq.params)
+
+
+@pytest.fixture
+def ols_data():
+    rng = np.random.default_rng(73519)
+    exog = rng.normal(size=(120, 4))
+    endog = exog @ np.array([1.0, 0.0, -0.5, 0.0]) + rng.normal(size=120)
+    weights = rng.uniform(0.5, 2.0, size=120)
+    return endog, exog, weights
+
+
+@pytest.mark.parametrize(
+    "estimation_method",
+    [_est_regularized_naive, _est_unregularized_naive, _est_regularized_debiased],
+)
+def test_fit_sequential_fit_kwds_none(ols_data, estimation_method):
+    endog, exog, _ = ols_data
+    mod = DistributedModel(2, model_class=OLS, estimation_method=estimation_method)
+    with pytest.raises(ValueError, match="requires that fit_kwds not be None"):
+        mod.fit_sequential(_data_gen(endog, exog, 2), None)
+
+
+def test_fit_debiased_default_l1_wt(ols_data):
+    # Without L1_wt the debiased method uses the lasso, L1_wt=1. With
+    # alpha=0 and a single partition, the estimate is the OLS estimate.
+    endog, exog, _ = ols_data
+    mod = DistributedModel(1, model_class=OLS)
+    fit = mod.fit(_data_gen(endog, exog, 1), fit_kwds={"alpha": 0.0})
+    assert_allclose(fit.params, OLS(endog, exog).fit().params, rtol=1e-8)
+    mod = DistributedModel(2, model_class=OLS)
+    fit_l1 = mod.fit(_data_gen(endog, exog, 2), fit_kwds={"alpha": 0.1})
+    fit_l1_wt = mod.fit(
+        _data_gen(endog, exog, 2), fit_kwds={"alpha": 0.1, "L1_wt": 1.0}
+    )
+    assert_allclose(fit_l1.params, fit_l1_wt.params, rtol=1e-12)
+
+
+def test_fit_estimation_and_results_kwds(ols_data):
+    # estimation_kwds are passed to the estimation method and results_kwds
+    # to the results class
+
+    class LabeledResults(DistributedResults):
+        def __init__(self, model, params, label):
+            super().__init__(model, params)
+            self.label = label
+
+    endog, exog, _ = ols_data
+    kwds = {"score_kwds": {"scale": 1.0}, "hess_kwds": {"scale": 1.0}}
+    fit_kwds = {"alpha": 0.1}
+    mod = DistributedModel(
+        2,
+        model_class=OLS,
+        estimation_kwds=kwds,
+        results_class=LabeledResults,
+        results_kwds={"label": "ols"},
+    )
+    fit = mod.fit(_data_gen(endog, exog, 2), fit_kwds=fit_kwds)
+    assert isinstance(fit, LabeledResults)
+    assert fit.label == "ols"
+    results_l = [
+        _est_regularized_debiased(OLS(y, x), pnum, 2, fit_kwds=fit_kwds, **kwds)
+        for pnum, (y, x) in enumerate(_data_gen(endog, exog, 2))
+    ]
+    assert_allclose(fit.params, _join_debiased(results_l), rtol=1e-12)
+    # the scale changes the debiased estimate
+    fit_default = DistributedModel(2, model_class=OLS).fit(
+        _data_gen(endog, exog, 2), fit_kwds=fit_kwds
+    )
+    assert not np.allclose(fit.params, fit_default.params, rtol=1e-6)
+
+
+@pytest.mark.joblib
+@pytest.mark.parametrize("backend", [False, True])
+@pytest.mark.parametrize("weighted", [False, True])
+def test_fit_joblib_backend_init_kwds(ols_data, backend, weighted):
+    # joblib with a backend and with partition-specific init_kwds gives the
+    # same estimates as the sequential fit. WLS has no score for the
+    # debiased method.
+    joblib = pytest.importorskip("joblib")
+    endog, exog, weights = ols_data
+    model_class = WLS if weighted else OLS
+    mod = DistributedModel(
+        3,
+        model_class=model_class,
+        estimation_method=_est_regularized_naive,
+        join_method=_join_naive,
+    )
+    fit_kwds = {"alpha": 0.05}
+
+    def init_kwds_gen():
+        for part in np.array_split(weights, 3):
+            yield {"weights": part}
+
+    def data_gen():
+        for idx in np.array_split(np.arange(len(endog)), 3):
+            yield endog[idx], exog[idx]
+
+    init_kwds = init_kwds_gen() if weighted else None
+    fit_seq = mod.fit(data_gen(), fit_kwds=fit_kwds, init_kwds_generator=init_kwds)
+    init_kwds = init_kwds_gen() if weighted else None
+    fit_par = mod.fit(
+        data_gen(),
+        fit_kwds=fit_kwds,
+        parallel_method="joblib",
+        parallel_backend=joblib.parallel_backend("sequential") if backend else None,
+        init_kwds_generator=init_kwds,
+    )
+    assert_allclose(fit_par.params, fit_seq.params, rtol=1e-12)
+    if weighted:
+        # the weights are used
+        mod_ols = DistributedModel(
+            3,
+            model_class=OLS,
+            estimation_method=_est_regularized_naive,
+            join_method=_join_naive,
+        )
+        fit_ols = mod_ols.fit(data_gen(), fit_kwds=fit_kwds)
+        assert not np.allclose(fit_seq.params, fit_ols.params, rtol=1e-6)
 
 
 def test_distributed_results_predict():
