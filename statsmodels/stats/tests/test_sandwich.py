@@ -598,3 +598,43 @@ def test_cluster_freq_weights_scale():
 
     # Scaling all weights cancels between the scores and the inverse Hessian.
     assert_allclose(res_w.bse, res.bse, rtol=1e-8)
+
+
+@pytest.mark.parametrize("cov_type", ["cluster", "hac-panel"])
+def test_demeaned_regression_matches_dummy_regression(cov_type):
+    # GH 9253: with df_resid reduced by the number of absorbed fixed effects,
+    # the robust covariance of the demeaned regression is the one of the
+    # regression with the dummies (Frisch-Waugh-Lovell), which does not need
+    # the adjustment
+    rs = np.random.default_rng(9253)
+    n_groups, n_periods = 10, 12
+    nobs = n_groups * n_periods
+    group = np.repeat(np.arange(n_groups), n_periods)
+    exog = rs.standard_normal((nobs, 2))
+    endog = (
+        exog @ np.array([0.5, -0.25])
+        + rs.standard_normal(n_groups)[group]
+        + rs.standard_normal(nobs)
+    )
+    dummies = (group[:, None] == np.arange(n_groups)).astype(float)
+
+    def demean(a):
+        a = np.asarray(a, dtype=float).reshape(n_groups, n_periods, -1)
+        return (a - a.mean(1, keepdims=True)).reshape(nobs, -1).squeeze()
+
+    cov_kwds = {"groups": group}
+    if cov_type == "hac-panel":
+        cov_kwds["maxlags"] = 2
+
+    res_dummy = OLS(endog, np.column_stack([exog, dummies])).fit(
+        cov_type=cov_type, cov_kwds=cov_kwds
+    )
+
+    mod = OLS(demean(endog), demean(exog))
+    mod.df_model += n_groups
+    mod.df_resid -= n_groups
+    res = mod.fit(cov_type=cov_type, cov_kwds=cov_kwds)
+
+    assert res.df_resid == res_dummy.df_resid
+    assert_allclose(res.params, res_dummy.params[:2], rtol=1e-10)
+    assert_allclose(res.bse, res_dummy.bse[:2], rtol=1e-10)
