@@ -37,7 +37,7 @@ from statsmodels.gam.smooth_basis import (
     UnivariateCubicSplines,
     UnivariatePolynomialSmoother,
 )
-from statsmodels.genmod.families.family import Gaussian
+from statsmodels.genmod.families.family import Gaussian, Poisson
 from statsmodels.genmod.generalized_linear_model import GLM, lm
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools.linalg import matrix_sqrt
@@ -642,6 +642,18 @@ def test_multivariate_cubic_splines():
     # plt.show()
 
     assert_allclose(y_est, y0, atol=0.04)
+
+
+@pytest.mark.parametrize("start, converged", [(0.0, True), (0.5, False)])
+def test_pirls_convergence_at_maxiter(start, converged):
+    # At each x the mean count is 1, so zero coefficients are already optimal.
+    x = np.arange(6).repeat(2)
+    y = np.tile([0, 2], 6)
+    smoother = BSplines(x, df=[4], degree=[3], include_intercept=True)
+    model = GLMGam(y, smoother=smoother, alpha=0.1, family=Poisson())
+    result = model.fit(start_params=np.full(smoother.dim_basis, start), maxiter=1)
+
+    assert result.converged == converged
 
 
 def test_glm_pirls_compatibility():
