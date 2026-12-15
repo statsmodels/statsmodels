@@ -9,7 +9,7 @@ from typing import ClassVar
 import warnings
 
 import numpy as np
-from scipy import stats
+from scipy import linalg, stats
 
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.tools.validation import array_like, string_like
@@ -250,9 +250,27 @@ def score_test(
     hypothesis : {'joint', 'separate'}, optional
         If hypothesis is 'joint', then the chisquare test results for the
         joint hypothesis that all constraints hold is returned.
-        If hypothesis is 'separate', then z-test results for each constraint
-        is returned.
+        If hypothesis is 'separate', then z-test results for each parameter
+        are returned. The z-statistic of a parameter that the constraints
+        restrict is its score divided by the standard deviation of the score
+        at the constrained estimates, which accounts for the estimation of
+        the parameters that the constraints do not restrict. It is nan if
+        that standard deviation is zero, for example for a column of
+        exog_extra that is in the span of exog. The scores of the other
+        parameters are zero at the constrained estimates.
         This is currently only implemented for cov_type="nonrobust".
+
+        .. versionchanged:: 0.16.0
+
+           The standard deviation of the score accounts for the estimation
+           of the parameters that the constraints do not restrict. Before,
+           it was the square root of the diagonal of the information matrix,
+           so that the z-statistics were too small, and a single constraint
+           did not give the same p-value as the joint test. This requires
+           exog_extra or the results of fit_constrained. With
+           params_constrained, the old statistics are returned with a
+           FutureWarning, and an exception will be raised after statsmodels
+           0.18 is released.
     cov_type : str, optional
         Warning: only partially implemented so far, currently only "nonrobust"
         and "HC0" are supported.
@@ -535,9 +553,35 @@ def score_test(
             distribution="chi2",
         )
     else:  # hypothesis == "separate"
-        diff = score
         bse = np.sqrt(np.diag(cov_score_test))
-        stat = diff / bse
+        if r_matrix is None:
+            warnings.warn(
+                "hypothesis='separate' without exog_extra and without the "
+                "results of fit_constrained does not account for the "
+                "estimation of the parameters that the constraints do not "
+                "restrict, so that the z-statistics are too small. This will "
+                "raise an exception after statsmodels 0.18 is released. Use "
+                "the results of fit_constrained instead.",
+                FutureWarning,
+                stacklevel=3,
+            )
+        else:
+            # covariance of the score at the constrained estimates,
+            # A - A N (N' A N)^{-1} N' A, where the columns of N are a basis
+            # of the directions that the constraints do not restrict
+            r_matrix = np.asarray(r_matrix)
+            null_basis = linalg.null_space(r_matrix)
+            a_n = cov_score_test @ null_basis
+            cov_score = cov_score_test - a_n @ np.linalg.solve(
+                null_basis.T @ a_n, a_n.T
+            )
+            restricted = np.any(r_matrix != 0, axis=0)
+            var = np.diag(cov_score)[restricted]
+            # the score has no variance, for example, for a column of
+            # exog_extra in the span of exog
+            no_var = var <= 1e-14 * bse[restricted] ** 2
+            bse[restricted] = np.where(no_var, np.nan, np.sqrt(np.abs(var)))
+        stat = score / bse
         pval = stats.norm.sf(np.abs(stat)) * 2
         return ScoreTestResult(
             statistic=stat,
