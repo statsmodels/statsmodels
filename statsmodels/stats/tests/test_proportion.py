@@ -1940,6 +1940,38 @@ def test_confint_2indep_ratio_score_ratesci(
 
 
 @pytest.mark.parametrize("correction", [True, False])
+@pytest.mark.parametrize(
+    "counts, upp_corr, upp_nocorr",
+    [
+        ((0, 10, 0, 10), np.inf, np.inf),
+        ((0, 15, 0, 25), np.inf, np.inf),
+        ((0, 20, 5, 20), 0.704847323721, 0.688270027317),
+        ((0, 12, 3, 9), 0.871195759814, 0.831993769074),
+    ],
+)
+def test_confint_2indep_ratio_score_count1_zero(
+    counts, upp_corr, upp_nocorr, correction
+):
+    # If count1 is 0, the lower limit is 0. Koopman's closed form gave it only
+    # up to rounding (8.9e-16, and -8.9e-16 without the correction for the
+    # third table), and nan for both limits with a RuntimeWarning if count2 is
+    # 0 too. R 4.6.2, with the correction ratesci 1.1.1
+    # > scoreci(x1, n1, x2, n2, contrast = "RR", skew = FALSE, bcf = TRUE,
+    # +         rr_tang = FALSE, precis = 12)$estimates[, c("lower", "upper")]
+    # and without it PropCIs 0.3.0
+    # > riskscoreci(x1, n1, x2, n2, conf.level = 0.95)$conf.int
+    # Both give (0, Inf) if both counts are 0.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        low, upp = confint_proportions_2indep(
+            *counts, compare="ratio", method="score", correction=correction
+        )
+    assert_equal(low, 0)
+    # ratesci solves to about 1e-10
+    assert_allclose(upp, upp_corr if correction else upp_nocorr, rtol=1e-9)
+
+
+@pytest.mark.parametrize("correction", [True, False])
 @pytest.mark.parametrize("alpha", [0.05, 0.5, 0.8])
 @pytest.mark.parametrize("nobs1, nobs2", [(1, 1), (2, 5), (6, 9)])
 def test_confint_2indep_ratio_score_all_tables(nobs1, nobs2, alpha, correction):

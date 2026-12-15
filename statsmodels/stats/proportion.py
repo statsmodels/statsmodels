@@ -1896,6 +1896,13 @@ def confint_proportions_2indep(
          - 'logit-adjusted' (default)
          - 'score'
 
+        .. versionchanged:: 0.16.0
+
+           The 'score' interval of the ratio has the lower limit 0 if
+           ``count1`` is 0 and the upper limit inf if ``count2`` is 0. The
+           lower limit was 0 only up to rounding, possibly negative, and
+           both limits were nan if both counts are 0.
+
     compare : str in ['diff', 'ratio', 'odds-ratio'], optional
         If compare is diff, then the confidence interval is for diff = p1 - p2.
         If compare is ratio, then the confidence interval is for the risk ratio
@@ -3622,9 +3629,17 @@ def _confint_riskratio_koopman(
     p_roots = p_roots_[:2][::-1]
 
     # equ 5
-    # If count2 is 0, a root is 0 and the upper limit is inf
-    with np.errstate(divide="ignore"):
+    # If count2 is 0, a root is 0 and the upper limit is inf. If both counts
+    # are 0, both roots are 0 and the limits are 0 / 0.
+    with np.errstate(divide="ignore", invalid="ignore"):
         ci = (1 - (n1 - x1) * (1 - p_roots) / (x0 + n1 - n * p_roots)) / p_roots
+    # The lower limit is 0 if count1 is 0, and the upper limit is inf if count2
+    # is 0. The roots give the lower limit only up to rounding, and neither
+    # limit if both counts are 0.
+    if x1 == 0:
+        ci[0] = 0
+    if x0 == 0:
+        ci[1] = np.inf
 
     return KoopmanConfintResult(confint=ci, p_roots=p_roots_)
 
