@@ -1187,15 +1187,24 @@ class AdditiveGamSmoother(with_metaclass(ABCMeta)):
         Parameters
         ----------
         x_new : ndarray
-            observations of the underlying explanatory variable
+            One column per smooth variable. With a single variable, a 1-D
+            array contains one value per observation.
+
+            .. versionchanged:: 0.16.0
+
+               With multiple variables, a 1-D array can now supply one
+               observation with one value per variable.
 
         Returns
         -------
         basis : ndarray
             design matrix for the spline basis for given ``x_new``.
         """
-        if x_new.ndim == 1 and self.k_variables == 1:
-            x_new = x_new.reshape(-1, 1)
+        if x_new.ndim == 1:
+            if self.k_variables == 1:
+                x_new = x_new.reshape(-1, 1)
+            else:
+                x_new = x_new.reshape(1, self.k_variables)
         exog = np.hstack(
             [self.smoothers[i].transform(x_new[:, i])
              for i in range(self.k_variables)]

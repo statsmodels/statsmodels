@@ -234,7 +234,6 @@ class GLMGamResults(GLMResults):
                 if exog is None:
                     ex = ex_smooth
                 else:
-                    # TODO: there might be problems is exog_smooth is 1-D
                     ex = np.column_stack((exog, ex_smooth))
             else:
                 ex = exog
@@ -263,10 +262,16 @@ class GLMGamResults(GLMResults):
                A design matrix created from the fitted model's design info is
                no longer passed through the formula a second time.
         exog_smooth : array_like, optional
-            values for the variables in the smooth terms
+            Values for the smooth terms, one column per variable. With one
+            smooth variable, a 1-D array gives one value per observation.
+
+            .. versionchanged:: 0.16.0
+
+               With multiple smooth variables and ``transform=True``, a 1-D
+               array can now supply one observation in the fitted order.
         transform : bool, optional
             If transform is True, then the basis representation of the smooth
-            term will be constructed from the provided ``exog``.
+            term will be constructed from the provided ``exog_smooth``.
         **kwargs
             Some models can take additional arguments or keywords, see the
             predict method of the model for the details.
@@ -349,10 +354,16 @@ class GLMGamResults(GLMResults):
                A design matrix created from the fitted model's design info is
                no longer passed through the formula a second time.
         exog_smooth : array_like, optional
-            values for the variables in the smooth terms
+            Values for the smooth terms, one column per variable. With one
+            smooth variable, a 1-D array gives one value per observation.
+
+            .. versionchanged:: 0.16.0
+
+               With multiple smooth variables and ``transform=True``, a 1-D
+               array can now supply one observation in the fitted order.
         transform : bool, optional
             If transform is True, then the basis representation of the smooth
-            term will be constructed from the provided ``exog``.
+            term will be constructed from the provided ``exog_smooth``.
         **kwargs
             Some models can take additional arguments or keywords, see the
             predict method of the model for the details.
