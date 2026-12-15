@@ -342,6 +342,20 @@ def test_lilliefors_table_monotone(dist):
         assert np.all(np.diff(crit) < 0)
 
 
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("tail", ["sf", "cdf"])
+def test_tabledist_critv_bounds_deprecated(tail):
+    # critv_bounds is no longer set in __init__, so that only its use warns
+    lf = _dw_table(tail)
+    match = r"critv_bounds is deprecated and will be removed in statsmodels 0\.18"
+    with pytest.warns(FutureWarning, match=match):
+        bounds = lf.critv_bounds
+    # columns 0 and 1, swapped for the sf table whose rows decrease
+    crit = DW_CRIT if tail == "sf" else DW_CRIT[:, ::-1]
+    expected = crit[:, [1, 0]] if tail == "sf" else crit[:, [0, 1]]
+    assert_allclose(bounds, expected, rtol=1e-15)
+
+
 def test_no_interp2d():
     # GH#8909: scipy.interpolate.interp2d was removed in SciPy 1.14.0. Its only
     # usage was the unused TableDist.poly2d method, which raised

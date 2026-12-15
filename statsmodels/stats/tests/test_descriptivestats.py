@@ -5,8 +5,10 @@ import pytest
 import scipy.stats
 
 from statsmodels.iolib.table import SimpleTable
+from statsmodels.stats import descriptivestats
 from statsmodels.stats.descriptivestats import (
     PERCENTILES,
+    Describe,
     Description,
     describe,
     nancount,
@@ -93,7 +95,35 @@ def test_nan_helpers(func, reference, axis):
     expected = np.array([reference(line[~np.isnan(line)]) for line in lines])
     # nanpercentile puts the percentiles first
     expected = np.moveaxis(expected, 0, -1)
-    assert_allclose(np.asarray(func(x, axis=axis)), expected, rtol=1e-12)
+    # deprecated, but still working
+    match = rf"{func.__name__} is deprecated and will be removed in statsmodels"
+    with pytest.warns(FutureWarning, match=match):
+        res = func(x, axis=axis)
+    assert_allclose(np.asarray(res), expected, rtol=1e-12)
+
+
+def test_deprecated_constants():
+    match = r"QUANTILES is deprecated and will be removed in statsmodels 0\.18"
+    with pytest.warns(FutureWarning, match=match):
+        quantiles = descriptivestats.QUANTILES
+    expected = [0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95, 0.99]
+    assert_allclose(quantiles, expected, rtol=1e-15)
+    with pytest.warns(FutureWarning, match="MISSING is deprecated"):
+        from statsmodels.stats.descriptivestats import MISSING
+    keys = ["obs", "mean", "std", "max", "min", "ptp", "var", "skew", "uss"]
+    assert list(MISSING) == keys + ["kurtosis", "percentiles"]
+    x = np.array([[1.0, 2.0], [np.nan, 5.0], [4.0, -1.0]])
+    assert_allclose(MISSING["mean"](x, axis=0), [2.5, 2.0], rtol=1e-15)
+    with pytest.warns(FutureWarning, match="nanptp is deprecated"):
+        assert_allclose(MISSING["ptp"](x), [3.0, 6.0], rtol=1e-15)
+    with pytest.raises(AttributeError, match="has no attribute 'NOT_A_NAME'"):
+        descriptivestats.NOT_A_NAME  # noqa: B018
+
+
+def test_describe_deprecated():
+    with pytest.warns(FutureWarning, match="Describe is deprecated"):
+        with pytest.raises(NotImplementedError, match="Describe has been removed"):
+            Describe(pd.DataFrame({"a": [1.0, 2.0]}))
 
 
 data5 = [

@@ -3,6 +3,7 @@ from __future__ import annotations
 from statsmodels.compat.pandas import is_numeric_dtype
 
 from typing import TYPE_CHECKING
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -30,7 +31,7 @@ def is_categorical_dtype(dtype):
 
 
 PERCENTILES = (1, 5, 10, 25, 50, 75, 90, 95, 99)
-QUANTILES = np.array(PERCENTILES) / 100.0
+_QUANTILES = np.array(PERCENTILES) / 100.0
 
 
 def _rounded_labels_are_valid(percentiles, decimals):
@@ -57,31 +58,97 @@ def pd_ptp(df):
     return df.max() - df.min()
 
 
+def _deprecated(name, alternative):
+    warnings.warn(
+        f"{name} is deprecated and will be removed in statsmodels 0.18.0. "
+        f"Use {alternative} instead.",
+        FutureWarning,
+        stacklevel=3,
+    )
+
+
 def nancount(x, axis=0):
+    """
+    Number of non-missing values along an axis
+
+    .. deprecated:: 0.16.0
+
+       nancount is deprecated and will be removed in statsmodels 0.18.0. Use
+       ``np.sum(~np.isnan(x), axis=axis)`` instead.
+    """
+    _deprecated("nancount", "np.sum(~np.isnan(x), axis=axis)")
     return (1 - np.isnan(x)).sum(axis=axis)
 
 
 def nanptp(arr, axis=0):
+    """
+    Range of the non-missing values along an axis
+
+    .. deprecated:: 0.16.0
+
+       nanptp is deprecated and will be removed in statsmodels 0.18.0. Use
+       ``np.nanmax(arr, axis=axis) - np.nanmin(arr, axis=axis)`` instead.
+    """
+    _deprecated("nanptp", "np.nanmax(arr, axis=axis) - np.nanmin(arr, axis=axis)")
     return np.nanmax(arr, axis=axis) - np.nanmin(arr, axis=axis)
 
 
 def nanuss(arr, axis=0):
+    """
+    Sum of the squared non-missing values along an axis
+
+    .. deprecated:: 0.16.0
+
+       nanuss is deprecated and will be removed in statsmodels 0.18.0. Use
+       ``np.nansum(arr**2, axis=axis)`` instead.
+    """
+    _deprecated("nanuss", "np.nansum(arr**2, axis=axis)")
     return np.nansum(arr**2, axis=axis)
 
 
 def nanpercentile(arr, axis=0):
+    """
+    Percentiles 1, 5, 10, 25, 50, 75, 90, 95 and 99 of the non-missing values
+
+    .. deprecated:: 0.16.0
+
+       nanpercentile is deprecated and will be removed in statsmodels 0.18.0.
+       Use ``np.nanpercentile(arr, PERCENTILES, axis=axis)`` instead.
+    """
+    _deprecated("nanpercentile", "np.nanpercentile(arr, PERCENTILES, axis=axis)")
     return np.nanpercentile(arr, PERCENTILES, axis=axis)
 
 
 def nankurtosis(arr, axis=0):
+    """
+    Excess kurtosis of the non-missing values along an axis
+
+    .. deprecated:: 0.16.0
+
+       nankurtosis is deprecated and will be removed in statsmodels 0.18.0.
+       Use ``scipy.stats.kurtosis(arr, axis=axis, nan_policy="omit")``
+       instead.
+    """
+    _deprecated(
+        "nankurtosis", 'scipy.stats.kurtosis(arr, axis=axis, nan_policy="omit")'
+    )
     return stats.kurtosis(arr, axis=axis, nan_policy="omit")
 
 
 def nanskewness(arr, axis=0):
+    """
+    Skewness of the non-missing values along an axis
+
+    .. deprecated:: 0.16.0
+
+       nanskewness is deprecated and will be removed in statsmodels 0.18.0.
+       Use ``scipy.stats.skew(arr, axis=axis, nan_policy="omit")`` instead.
+    """
+    _deprecated("nanskewness", 'scipy.stats.skew(arr, axis=axis, nan_policy="omit")')
     return stats.skew(arr, axis=axis, nan_policy="omit")
 
 
-MISSING = {
+_MISSING = {
     "obs": nancount,
     "mean": np.nanmean,
     "std": np.nanstd,
@@ -694,7 +761,36 @@ def describe(
 
 
 class Describe:
-    """Removed"""
+    """
+    Removed, use Description or describe
+
+    .. deprecated:: 0.16.0
+
+       Describe is deprecated and will be removed in statsmodels 0.18.0. It
+       raises NotImplementedError. Use :class:`Description` or
+       :func:`describe` instead.
+    """
 
     def __init__(self, dataset):
+        warnings.warn(
+            "Describe is deprecated and will be removed in statsmodels 0.18.0. "
+            "Use Description or describe instead.",
+            FutureWarning,
+            stacklevel=2,
+        )
         raise NotImplementedError("Describe has been removed")
+
+
+_DEPRECATED_CONSTANTS = {"MISSING": _MISSING, "QUANTILES": _QUANTILES}
+
+
+def __getattr__(name):
+    # MISSING and QUANTILES are deprecated and warn when they are used
+    if name in _DEPRECATED_CONSTANTS:
+        warnings.warn(
+            f"{name} is deprecated and will be removed in statsmodels 0.18.0.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        return _DEPRECATED_CONSTANTS[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
