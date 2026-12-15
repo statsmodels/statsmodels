@@ -3,6 +3,8 @@ Created on Sun Nov  5 14:48:19 2017
 
 Author: Josef Perktold
 """
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
@@ -127,10 +129,11 @@ def test_mv_mean():
     ci0 = dw.tconfint_mean(alpha=0.05)
 
     nobs = len(x[:, 1:])
+    # DescrStatsW has ddof=0
     ci1 = confint_mvmean_fromstats(dw.mean, np.diag(dw.var), nobs,
-                                   lin_transf=np.eye(4), alpha=0.05)
+                                   lin_transf=np.eye(4), alpha=0.05, ddof=0)
     ci2 = confint_mvmean_fromstats(dw.mean, dw.cov, nobs,
-                                   lin_transf=np.eye(4), alpha=0.05)
+                                   lin_transf=np.eye(4), alpha=0.05, ddof=0)
 
     assert_allclose(ci1[:2], ci0, rtol=1e-13)
     assert_allclose(ci2[:2], ci0, rtol=1e-13)
@@ -184,14 +187,17 @@ def test_confint_mvmean_fromstats_default_identity(k_vars, simult, alpha):
         [[4.0, 1.5, -0.5], [1.5, 9.0, 2.25], [-0.5, 2.25, 2.25]]
     )[:k_vars, :k_vars]
     nobs = 12
+    # the current default convention of cov, without the FutureWarning
+    ddof = 1 if simult else 0
     omitted = confint_mvmean_fromstats(
-        mean, cov, nobs, alpha=alpha, simult=simult
+        mean, cov, nobs, alpha=alpha, simult=simult, ddof=ddof
     )
     explicit_none = confint_mvmean_fromstats(
-        mean, cov, nobs, lin_transf=None, alpha=alpha, simult=simult
+        mean, cov, nobs, lin_transf=None, alpha=alpha, simult=simult, ddof=ddof
     )
     explicit_eye = confint_mvmean_fromstats(
-        mean, cov, nobs, lin_transf=np.eye(k_vars), alpha=alpha, simult=simult
+        mean, cov, nobs, lin_transf=np.eye(k_vars), alpha=alpha, simult=simult,
+        ddof=ddof,
     )
     if not simult:
         expected = _confint_mvmean_oracle(mean, cov, nobs, np.eye(k_vars), alpha)
@@ -213,8 +219,10 @@ def test_confint_mvmean_fromstats_nonunit_contrast(simult, alpha):
     )
     contrast = np.array([[1.0, 2.0, -1.0], [-0.5, 0.0, 1.5]])
     nobs = 12
+    # the current default convention of cov, without the FutureWarning
+    ddof = 1 if simult else 0
     actual = confint_mvmean_fromstats(
-        mean, cov, nobs, lin_transf=contrast, alpha=alpha, simult=simult
+        mean, cov, nobs, lin_transf=contrast, alpha=alpha, simult=simult, ddof=ddof
     )
     if not simult:
         expected = _confint_mvmean_oracle(mean, cov, nobs, contrast, alpha)
@@ -239,6 +247,7 @@ def test_confint_mvmean_fromstats_explicit_identity_unchanged():
         [[4.0, 1.5, -0.5], [1.5, 9.0, 2.25], [-0.5, 2.25, 2.25]],
         12,
         lin_transf=np.eye(3),
+        ddof=0,
     )
     # SciPy inverse-CDF rounding varies by about 1e-11 across supported versions.
     assert_allclose(actual, expected, rtol=1e-12, atol=1e-10)
@@ -257,7 +266,7 @@ def test_confint_mvmean_default_matches_fromstats(simult):
     ddof = 1 if simult else 0
     expected = confint_mvmean_fromstats(
         data.mean(0), np.cov(data, rowvar=False, ddof=ddof), nobs,
-        lin_transf=np.eye(3), simult=simult,
+        lin_transf=np.eye(3), simult=simult, ddof=ddof,
     )
     assert_allclose(actual, expected, rtol=1e-13)
 
@@ -810,11 +819,59 @@ def test_confint_mvmean_simult_false_values(simult):
     assert_allclose(upp, ci[1], rtol=1e-12)
 
     mean, cov = x.mean(0), np.cov(x, rowvar=False, ddof=0)
-    ci_stats = confint_mvmean_fromstats(mean, cov, 15, np.eye(2), 0.1, simult=simult)
+    ci_stats = confint_mvmean_fromstats(
+        mean, cov, 15, np.eye(2), 0.1, simult=simult, ddof=0
+    )
     assert_allclose(ci_stats[:2], ci, rtol=1e-12)
     ci_none = smmv.confint_mvmean(x, alpha=0.1, simult=None)
     ci_simult = smmv.confint_mvmean(x, alpha=0.1, simult=True)
     assert_allclose(ci_none, ci_simult, rtol=1e-13)
+
+
+@pytest.mark.parametrize("lin_transf", [np.eye(3), [0, 1, -1]], ids=["eye", "diff"])
+def test_confint_mvmean_fromstats_ddof(lin_transf):
+    # The pointwise interval of a'mu is the t interval
+    # a'xbar +- t(n - 1) sqrt(a'Sa / n), Johnson and Wichern (5-21), and the
+    # simultaneous one a'xbar +- sqrt(p (n - 1) / (n - p) F(p, n - p) a'Sa / n),
+    # Result 5.3, both with the sample covariance S (denominator n - 1). ddof
+    # gives the denominator of cov. The pointwise interval takes ddof=0 by
+    # default and warns that the default becomes 1 in statsmodels 0.18.0.
+    from scipy import stats
+
+    rs = np.random.default_rng(4473)
+    nobs, k_vars = 12, 3
+    x = rs.normal(size=(nobs, k_vars)) @ [[1.0, 0.5, 0.0], [0, 1, 0.3], [0, 0, 1]]
+    mean = x.mean(0)
+    s_cov = np.cov(x, rowvar=False, ddof=1)
+    s_cov0 = np.cov(x, rowvar=False, ddof=0)
+    a = np.atleast_2d(lin_transf)
+    center = a @ mean
+    se = np.sqrt(np.diag(a @ s_cov @ a.T) / nobs)
+    half_t = stats.t.isf(0.05, nobs - 1) * se
+    f_crit = stats.f.isf(0.1, k_vars, nobs - k_vars)
+    half_f = np.sqrt(k_vars * (nobs - 1) / (nobs - k_vars) * f_crit) * se
+
+    def check(ci, half):
+        assert_allclose(ci[2], center, rtol=1e-13)
+        assert_allclose(ci[0], center - half, rtol=1e-12)
+        assert_allclose(ci[1], center + half, rtol=1e-12)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        for cov, ddof in [(s_cov, 1), (s_cov0, 0)]:
+            ci = confint_mvmean_fromstats(mean, cov, nobs, a, 0.1, ddof=ddof)
+            check(ci, half_t)
+            ci = confint_mvmean_fromstats(mean, cov, nobs, a, 0.1, True, ddof=ddof)
+            check(ci, half_f)
+        check(confint_mvmean_fromstats(mean, s_cov, nobs, a, 0.1, True), half_f)
+        check(smmv.confint_mvmean(x, a, 0.1), half_t)
+
+    with pytest.warns(FutureWarning, match="In statsmodels 0.18.0 it will take"):
+        ci = confint_mvmean_fromstats(mean, s_cov0, nobs, a, 0.1)
+    check(ci, half_t)
+
+    with pytest.raises(ValueError, match="ddof must be 0, 1 or None"):
+        confint_mvmean_fromstats(mean, s_cov, nobs, a, 0.1, ddof=2)
 
 
 def test_confint_mvmean_alpha_out_of_range_raises():
@@ -830,7 +887,7 @@ def test_confint_mvmean_alpha_out_of_range_raises():
 
     # sanity check: valid alpha still works, low <= upp
     low, upp, values = confint_mvmean_fromstats(
-        mean, cov, 30, lin_transf=np.eye(2, dtype=float), alpha=0.05
+        mean, cov, 30, lin_transf=np.eye(2, dtype=float), alpha=0.05, ddof=1
     )
     assert np.all(low <= values)
     assert np.all(values <= upp)

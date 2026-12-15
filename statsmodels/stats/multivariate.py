@@ -7,6 +7,7 @@ License: BSD-3
 
 from dataclasses import dataclass
 from typing import ClassVar
+import warnings
 
 import numpy as np
 from scipy import stats
@@ -262,20 +263,16 @@ def confint_mvmean(data, lin_transf=None, alpha=0.05, simult=False):
     x = array_like(data, "data", ndim=2)
     nobs, k_vars = x.shape
     mean = x.mean(0)
-    # confint_mvmean_fromstats expects the covariance with denominator nobs
-    # for the pointwise and with nobs - 1 for the simultaneous interval
-    pointwise = simult is not None and not simult
-    ddof = 0 if pointwise else 1
-    cov = np.cov(x, rowvar=False, ddof=ddof)
+    cov = np.cov(x, rowvar=False, ddof=1)
 
     ci = confint_mvmean_fromstats(
-        mean, cov, nobs, lin_transf=lin_transf, alpha=alpha, simult=simult
+        mean, cov, nobs, lin_transf=lin_transf, alpha=alpha, simult=simult, ddof=1
     )
     return ci
 
 
 def confint_mvmean_fromstats(
-    mean, cov, nobs, lin_transf=None, alpha=0.05, simult=False
+    mean, cov, nobs, lin_transf=None, alpha=0.05, simult=False, ddof=None
 ):
     """
     Confidence interval for linear transformation of a multivariate mean
@@ -288,12 +285,8 @@ def confint_mvmean_fromstats(
     mean : array_like
         Mean of the multivariate data.
     cov : array_like
-        Covariance matrix of the multivariate data.  The pointwise interval
-        (``simult=False``) treats `cov` as a population covariance (``ddof=0``),
-        while the simultaneous interval (``simult=True``) treats it as a sample
-        covariance (``ddof=1``).  ``confint_mvmean`` constructs `cov` to
-        match, with ``ddof=0`` for the pointwise and ``ddof=1`` for the
-        simultaneous interval.
+        Covariance matrix of the multivariate data, with the denominator
+        ``nobs - ddof``.
     nobs : int
         Number of observations used in the estimation of mean and cov.
     lin_transf : array_like or None, optional
@@ -314,6 +307,20 @@ def confint_mvmean_fromstats(
 
             Other false values than False, such as 0 or numpy.False_, give
             the pointwise interval. They gave the simultaneous interval.
+    ddof : {0, 1}, optional
+        The denominator of `cov` is ``nobs - ddof``: 1 for the sample
+        covariance, 0 for the covariance with denominator ``nobs``. If None
+        (default), it is 0 for the pointwise and 1 for the simultaneous
+        interval.
+
+        .. versionadded:: 0.16.0
+
+        .. versionchanged:: 0.16.0
+
+            The default for the pointwise interval will change to 1 in
+            statsmodels 0.18.0, the denominator ``nobs - 1`` that the
+            simultaneous interval uses. Until then the pointwise interval
+            issues a FutureWarning if `ddof` is not given.
 
     Returns
     -------
@@ -332,6 +339,9 @@ def confint_mvmean_fromstats(
     Simultaneous confidence interval is based on Johnson and Wichern
     Result 5.3 page 225.
     This looks like Sheffe simultaneous confidence intervals.
+
+    Both use the sample covariance, the covariance with denominator
+    ``nobs - 1``, which is `cov` rescaled by ``(nobs - ddof) / (nobs - 1)``.
 
     Bonferroni corrected simultaneous confidence interval might be added in
     future
@@ -353,6 +363,9 @@ def confint_mvmean_fromstats(
     nobs = float_like(nobs, "nobs")
     if not nobs > 0:
         raise ValueError(f"nobs must be positive, got {nobs}")
+    ddof = int_like(ddof, "ddof", optional=True)
+    if ddof not in (None, 0, 1):
+        raise ValueError(f"ddof must be 0, 1 or None, got {ddof}")
     mean = np.asarray(mean)
     cov = np.asarray(cov)
     k_vars = len(mean)
@@ -362,15 +375,30 @@ def confint_mvmean_fromstats(
 
     if simult is not None and not simult:
         values = c.dot(mean)
-        quad_form = (c * cov.dot(c.T).T).sum(1)
+        if ddof is None:
+            warnings.warn(
+                "The pointwise interval of confint_mvmean_fromstats takes cov "
+                "to have the denominator nobs (ddof=0). In statsmodels 0.18.0 "
+                "it will take the denominator nobs - 1 (ddof=1) of the sample "
+                "covariance, as the simultaneous interval does. Pass ddof=1 "
+                "for the future behavior, or ddof=0 to keep the current one, "
+                "and silence this warning.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            ddof = 0
+        # quadratic form of the sample covariance, denominator nobs - 1
+        quad_form = (c * cov.dot(c.T).T).sum(1) * (nobs - ddof) / (nobs - 1)
         df = nobs - 1
         t_critval = stats.t.isf(alpha / 2, df)
-        ci_diff = np.sqrt(quad_form / df) * t_critval
+        ci_diff = np.sqrt(quad_form / nobs) * t_critval
         low = values - ci_diff
         upp = values + ci_diff
     else:
+        if ddof is None:
+            ddof = 1
         values = c.dot(mean)
-        quad_form = (c * cov.dot(c.T).T).sum(1)
+        quad_form = (c * cov.dot(c.T).T).sum(1) * (nobs - ddof) / (nobs - 1)
         factor = (nobs - 1) * k_vars / (nobs - k_vars) / nobs
         df = (k_vars, nobs - k_vars)
         f_critval = stats.f.isf(alpha, df[0], df[1])
