@@ -1214,6 +1214,10 @@ _SOLVE_POWER_CASES = [
     (smp.TTestIndPower, "effect_size"),
     (smp.TTestIndPower, "alpha"),
     (smp.TTestIndPower, "power"),
+    (smp.NormalIndPower, "nobs1"),
+    (smp.NormalIndPower, "effect_size"),
+    (smp.NormalIndPower, "alpha"),
+    (smp.NormalIndPower, "power"),
 ]
 
 
@@ -1586,6 +1590,25 @@ def test_ttest_ind_ratio_invalid(bad):
     ]:
         with pytest.raises(ValueError, match="ratio must be non-negative"):
             ind.solve_power(*args, ratio=bad)
+
+
+@pytest.mark.parametrize("bad", [-1, -1e-10, -40, np.nan])
+def test_normal_ind_ratio_invalid(bad):
+    # a negative or NaN ratio used to give the power of the one sample test,
+    # which is the documented result of ratio=0 only
+    nip = smp.NormalIndPower()
+    # R 4.6.2, pwr 1.3-0, pwr.norm.test(d = 0.5, n = 20)$power
+    assert_allclose(nip.power(0.5, 20, 0.05, ratio=0), 0.608779484645457, rtol=1e-12)
+    with pytest.raises(ValueError, match="ratio must be non-negative"):
+        nip.power(0.5, 20, 0.05, ratio=bad)
+    for args in [
+        (0.5, None, 0.05, 0.8),
+        (None, 50, 0.05, 0.8),
+        (0.5, 50, None, 0.8),
+        (0.5, 50, 0.05, None),
+    ]:
+        with pytest.raises(ValueError, match="ratio must be non-negative"):
+            nip.solve_power(*args, ratio=bad)
 
 
 @pytest.mark.parametrize(

@@ -1498,7 +1498,13 @@ class NormalIndPower(Power):
             error, that is wrong rejections if the Null Hypothesis is true.
         ratio : float, optional
             ratio of the number of observations in sample 2 relative to
-            sample 1. see description of nobs1
+            sample 1. see description of nobs1. ``ratio`` must be
+            non-negative and not NaN.
+
+            .. versionchanged:: 0.16.0
+
+               A negative or NaN ``ratio`` raises a ``ValueError``, it used
+               to return the power of the one sample test.
         alternative : {'two-sided', 'larger', 'smaller'}, optional
             extra argument to choose whether the power is calculated for a
             two-sided (default) or one sided test. The one-sided test can be
@@ -1511,9 +1517,15 @@ class NormalIndPower(Power):
             type II error. Power is the probability that the test correctly
             rejects the Null Hypothesis if the Alternative Hypothesis is true.
 
+        Raises
+        ------
+        ValueError
+            If ``ratio`` is negative or NaN.
         """
         if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        # a negative or NaN ratio used to fall into the one sample case below
+        _validate_ratio(ratio)
 
         ddof = self.ddof  # for correlation, ddof=3
 
@@ -1566,7 +1578,8 @@ class NormalIndPower(Power):
             rejects the Null Hypothesis if the Alternative Hypothesis is true.
         ratio : None or float, optional
             ratio of the number of observations in sample 2 relative to
-            sample 1. see description of nobs1
+            sample 1. see description of nobs1. ``ratio`` must be
+            non-negative and not NaN.
             The default for ratio is 1; to solve for ratio given the other
             arguments it has to be explicitly set to None.
         alternative : {'two-sided', 'larger', 'smaller'}, optional
@@ -1580,6 +1593,11 @@ class NormalIndPower(Power):
             The value of the parameter that was set to None in the call. The
             value solves the power equation given the remaining parameters.
 
+        Raises
+        ------
+        ValueError
+            If ``ratio`` is negative or NaN, or ``alternative`` is not one of
+            the options.
 
         Notes
         -----
@@ -1591,7 +1609,25 @@ class NormalIndPower(Power):
         of the power equation, for example because it has no solution, a
         ``ConvergenceWarning`` is issued and ``nan`` is returned.
 
+        .. versionchanged:: 0.16.0
+
+           A negative or NaN ``ratio`` and an invalid ``alternative`` raise a
+           ``ValueError``. The root finding used to swallow the error and
+           return nan with a ``ConvergenceWarning``, or the power of the one
+           sample test was used for a negative ``ratio``.
         """
+        if ratio is not None:
+            # validate before the root finding, which swallows ValueError and
+            # returns nan with a ConvergenceWarning instead
+            _validate_ratio(ratio)
+        alternative = string_like(
+            alternative,
+            "alternative",
+            options=("two-sided", "larger", "smaller"),
+            lower=False,
+            deprecated=_ALTERNATIVE_ALIASES,
+            removed_after="0.17",
+        )
         return super().solve_power(
             effect_size=effect_size,
             nobs1=nobs1,
