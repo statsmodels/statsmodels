@@ -44,6 +44,8 @@ def _kernel_cumincidence(time, status, exog, kfunc, freq_weights,
     time = time[ii]
     status = status[ii]
     exog = exog[ii, :]
+    if freq_weights is not None:
+        freq_weights = freq_weights[ii]
     nobs = len(time)
 
     # Convert the unique times to ranks (0, 1, 2, ...)
@@ -179,6 +181,8 @@ def _kernel_survfunc(time, status, exog, kfunc, freq_weights):
     time = time[ii]
     status = status[ii]
     exog2d = exog2d[ii, :]
+    if freq_weights is not None:
+        freq_weights = freq_weights[ii]
 
     # Last index where each evaluation time occurs.
     ie = np.searchsorted(time, utime, side="right") - 1

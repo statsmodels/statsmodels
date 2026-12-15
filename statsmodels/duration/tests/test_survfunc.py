@@ -1183,6 +1183,47 @@ def test_kernel_survfunc3():
     SurvfuncRight(time, status, exog=x, bw_factor=np.r_[10000, 10000])
 
 
+@pytest.mark.parametrize("estimator", ["survfunc", "cuminc", "cuminc-nodimred"])
+def test_kernel_freq_weights_row_order(estimator):
+    # The kernel estimators sort the observations by time. The frequency
+    # weights were not sorted with them, so that each weight was applied to
+    # another observation unless the times were already sorted. The estimate
+    # must not depend on the order of the rows.
+    rng = np.random.default_rng(2894)
+    n = 60
+    x = rng.normal(size=(n, 2))
+    time = rng.exponential(np.exp(-0.5 * x[:, 0]))
+    status = (rng.uniform(size=n) < 0.7).astype(int)
+    weights = rng.integers(1, 5, size=n).astype(np.float64)
+
+    def fit(ix, freq_weights):
+        if estimator == "survfunc":
+            sf = SurvfuncRight(
+                time[ix], status[ix], exog=x[ix], freq_weights=freq_weights
+            )
+            return sf.surv_times, [sf.surv_prob]
+        cause = status * (1 + (x[:, 1] > 0))
+        ci = CumIncidenceRight(
+            time[ix],
+            cause[ix],
+            exog=x[ix],
+            freq_weights=freq_weights,
+            dimred=estimator == "cuminc",
+        )
+        return ci.times, ci.cinc
+
+    ordered = np.argsort(time)
+    times, est = fit(ordered, weights[ordered])
+    for ix in (np.arange(n), rng.permutation(n), ordered[::-1]):
+        times_ix, est_ix = fit(ix, weights[ix])
+        assert_allclose(times_ix, times)
+        for a, b in zip(est_ix, est, strict=True):
+            assert_allclose(a, b, rtol=1e-10)
+    # the weights change the estimate
+    _, est_unweighted = fit(ordered, None)
+    assert np.max(np.abs(est_unweighted[0] - est[0])) > 1e-3
+
+
 def test_kernel_cumincidence1():
     # Check that when the bandwidth is very large, the kernel
     # procedure agrees with standard cumulative incidence
