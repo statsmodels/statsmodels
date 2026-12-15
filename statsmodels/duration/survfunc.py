@@ -800,6 +800,11 @@ def survdiff(time, status, group, weight_type=None, strata=None,
         - gb : Gehan-Breslow, weights by the number at risk
         - tw : Tarone-Ware, weights by the square root of the number at risk
 
+        .. versionchanged:: 0.16.0
+
+           With `entry`, S of the Fleming-Harrington weights is the pooled
+           survival function with delayed entry. Before, the weights, the
+           statistic and the p-value were NaN.
     strata : array_like, optional
         Optional stratum indicators for a stratified test
     entry : array_like, optional
@@ -908,11 +913,13 @@ def _survdiff(time, status, group, weight_type, gr, entry=None,
                 raise ValueError(msg)
             fh_p = kwargs["fh_p"]
             # Calculate the survivor function directly to avoid the
-            # overhead of creating a SurvfuncRight object
-            sp = 1 - obs / nrisk_tot.astype(np.float64)
-            sp = np.log(sp)
-            sp = np.cumsum(sp)
-            sp = np.exp(sp)
+            # overhead of creating a SurvfuncRight object. With entry
+            # times nobody is at risk at the first entry time, where
+            # there are no events.
+            haz = np.divide(
+                obs, nrisk_tot, out=np.zeros(ml), where=nrisk_tot > 0
+            )
+            sp = np.cumprod(1 - haz)
             weights = sp**fh_p
             weights = np.roll(weights, 1)
             weights[0] = 1

@@ -1,9 +1,11 @@
 from pathlib import Path
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
+from scipy.stats import chi2
 
 from statsmodels.duration.survfunc import (
     CumIncidenceRight,
@@ -418,6 +420,83 @@ def test_survdiff():
         df["T"], df.Status, df.Group, strata=df.strata, weight_type="fh", fh_p=1
     )
     assert_allclose(stat, 13.35259, atol=1e-4, rtol=1e-4)
+
+
+def _fh_logrank_by_hand(time, status, group, entry, fh_p):
+    # Two-group Fleming-Harrington statistic computed from the risk sets
+    # entry < t <= time at each event time t. The weight is the pooled
+    # Kaplan-Meier estimate with delayed entry just before t to the power fh_p.
+    if entry is None:
+        entry = np.zeros(len(time))
+    oe, var, surv = 0.0, 0.0, 1.0
+    for t in np.unique(time[status == 1]):
+        at_risk = (entry < t) & (t <= time)
+        n, n1 = at_risk.sum(), (at_risk & (group == 1)).sum()
+        fail = (time == t) & (status == 1)
+        d, d1 = fail.sum(), (fail & (group == 1)).sum()
+        w = surv**fh_p
+        # A risk set of one subject has no variance and is not used
+        if n > 1:
+            oe += w * (d1 - n1 * d / n)
+            var += w**2 * n1 * (n - n1) * d * (n - d) / (n**2 * (n - 1))
+        surv *= 1 - d / n
+    return oe**2 / var
+
+
+def _fh_entry_random_data():
+    rng = np.random.default_rng(11381)
+    nobs = 40
+    time = rng.integers(2, 15, size=nobs).astype(np.float64)
+    status = (rng.uniform(size=nobs) < 0.7).astype(int)
+    group = rng.integers(0, 2, size=nobs)
+    entry = np.where(rng.uniform(size=nobs) < 0.5, 0, np.floor(time * 0.6))
+    return time, status, group, entry
+
+
+fh_entry_data = {
+    # The data of test_survdiff_entry_2
+    "entry_2": (
+        np.r_[5, 3, 4, 2, 5, 4, 6, 7, 5, 9],
+        np.r_[1, 1, 0, 1, 1, 0, 1, 1, 0, 0],
+        np.r_[0, 0, 0, 0, 0, 1, 1, 1, 1, 1],
+        np.r_[1, 2, 2, 1, 3, 3, 5, 4, 2, 5],
+    ),
+    # Tied times and entry times equal to event and censoring times
+    "random": _fh_entry_random_data(),
+    # Everyone at risk fails at the last time, so that the pooled survival
+    # function is 0 there
+    "last_event": (
+        np.r_[3, 1, 2, 3, 2, 1, 5, 3, 4],
+        np.r_[0, 1, 1, 1, 0, 0, 1, 0, 1],
+        np.r_[0, 0, 0, 0, 1, 1, 1, 1, 1],
+        np.r_[0, 0, 1, 2, 0, 0.5, 1, 0, 2],
+    ),
+}
+
+
+@pytest.mark.parametrize("data", list(fh_entry_data))
+@pytest.mark.parametrize("use_entry", [False, True])
+@pytest.mark.parametrize("fh_p", [0, 0.5, 1, 2])
+def test_survdiff_fh_entry(data, use_entry, fh_p):
+    # With entry times the pooled risk set is empty at the first entry time,
+    # which made the Fleming-Harrington weights NaN. The weights are the pooled
+    # survival function with delayed entry, so the statistic changes with fh_p.
+    time, status, group, entry = fh_entry_data[data]
+    entry = entry if use_entry else None
+    expected = _fh_logrank_by_hand(time, status, group, entry, fh_p)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        stat, pvalue = survdiff(
+            time, status, group, weight_type="fh", fh_p=fh_p, entry=entry
+        )
+    assert_allclose(stat, expected, rtol=1e-12)
+    assert_allclose(pvalue, chi2.sf(expected, 1), rtol=1e-10)
+    if fh_p == 0:
+        # equal weights, the logrank test
+        assert_allclose(stat, survdiff(time, status, group, entry=entry)[0])
+    if data == "entry_2" and use_entry:
+        # Stata: stset time, failure(status) entry(entry); sts test group
+        assert_allclose(survdiff(time, status, group, entry=entry)[0], 3.0)
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
