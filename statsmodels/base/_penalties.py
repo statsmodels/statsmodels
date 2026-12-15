@@ -592,6 +592,11 @@ class PSD(CovariancePenalty):
             cy = np.linalg.cholesky(mat)
         except np.linalg.LinAlgError:
             return np.inf
+        if not np.isfinite(cy).all():
+            # Pyodide has no floating point exception flags, so there the
+            # Cholesky factorization of a matrix that is not positive definite
+            # returns NaN instead of raising
+            return np.inf
         return -2 * self.weight * np.sum(np.log(np.diag(cy)))
 
     def deriv(self, mat, mat_inv):

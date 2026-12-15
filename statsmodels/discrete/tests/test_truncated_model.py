@@ -1436,7 +1436,7 @@ def test_hurdle_zero_model_is_cloglog():
 def test_hurdle_singular_zero_model_hessian():
     # The dispersion parameter of a negative binomial zero model is not
     # identified without variation in the predicted mean, see the Notes of
-    # HurdleCountModel. The covariance of the zero model is not available
+    # HurdleCountModel. The covariance of the zero model is not reliable
     # but the probability of a zero count and the count model are estimated.
     rng = np.random.default_rng(1)
     nobs = 300
@@ -1444,9 +1444,16 @@ def test_hurdle_singular_zero_model_hessian():
     endog = rng.poisson(3.0, size=nobs)
     endog[rng.random(nobs) < 0.2] = 0
     model = HurdleCountModel(endog, exog, zerodist="negbin")
-    with pytest.warns(HessianInversionWarning, match="Inverting hessian failed"):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
         res = model.fit(disp=False, maxiter=200)
-    assert np.isnan(res.bse[:2]).all()
+    # The Hessian of the zero model is singular. Its smallest eigenvalue is
+    # slightly negative or slightly positive depending on where the optimizer
+    # stops, which differs between platforms. If it is not positive, the
+    # inversion warns and there is no covariance. Otherwise the covariance is
+    # very large.
+    warned = any(issubclass(w.category, HessianInversionWarning) for w in caught)
+    assert np.isnan(res.bse[:2]).all() == warned
     assert np.isfinite(res.bse[2:]).all()
 
     # the probability of a zero is the frequency of zeros
