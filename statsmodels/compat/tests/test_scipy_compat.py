@@ -1,8 +1,13 @@
 from statsmodels.compat.scipy import (
+    BASINHOPPING_RNG,
     SP_LT_2,
+    SP_LT_115,
+    SP_LT_116,
+    SP_LT_118,
     _mquantiles,
     _mquantiles_numpy,
     _next_regular,
+    apply_where,
     csr_array,
     dia_array,
     diags_array,
@@ -14,7 +19,11 @@ import warnings
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pytest
-from scipy import sparse
+import scipy
+from scipy import optimize, sparse
+from scipy.special import gammaln
+
+from statsmodels.distributions.discrete import zipoisson
 
 PROBS = np.array([0, 0.001, 0.01, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99, 0.999, 1])
 
@@ -56,6 +65,80 @@ def test_sparse_array_classes(make, expected):
         value = make()
     assert isinstance(value, sparse.spmatrix if SP_LT_2 else sparse.sparray)
     assert_allclose(value.toarray(), expected, rtol=1e-15)
+
+
+def test_version_flags():
+    version = tuple(int(part) for part in scipy.__version__.split(".")[:2])
+    assert SP_LT_115 is (version < (1, 15))
+    assert SP_LT_116 is (version < (1, 16))
+    assert SP_LT_118 is (version < (1, 18))
+    assert SP_LT_2 is (version < (2, 0))
+
+
+@pytest.mark.parametrize("seed", [1234, 4321])
+def test_basinhopping_rng(seed):
+    # basinhopping accepts the keyword without a warning, and the seed sets
+    # the random displacements, so the points evaluated
+    def run(seed):
+        evaluated = []
+
+        def func(x):
+            evaluated.append(float(x[0]))
+            return float((x[0] - 1.0) ** 2)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            optimize.basinhopping(func, [3.0], niter=3, **{BASINHOPPING_RNG: seed})
+        return evaluated
+
+    first = run(seed)
+    assert_equal(run(seed), first)
+    other = run(seed + 1)
+    assert len(other) != len(first) or not np.allclose(other, first)
+
+
+@pytest.mark.parametrize("other", ["scalar", "array", "f2"])
+def test_apply_where(other):
+    x = np.array([-2.0, 0.0, 0.5, 3.0])
+    w = np.array([0.1, 0.2, 0.3, 0.4])
+    cond = x > 0
+    seen = []
+
+    def f1(a, b):
+        seen.append(a.copy())
+        return np.log(a) * b
+
+    if other == "f2":
+        res = apply_where(cond, (x, w), f1, lambda a, b: a + b)
+        alternative = x + w
+    else:
+        fill_value = -1.0 if other == "scalar" else np.log(w)
+        res = apply_where(cond, (x, w), f1, fill_value=fill_value)
+        alternative = np.broadcast_to(fill_value, x.shape)
+    expected = alternative.copy()
+    expected[cond] = np.log(x[cond]) * w[cond]
+    assert_allclose(res, expected, rtol=1e-15)
+    # f1 is only evaluated where cond is True
+    assert len(seen) == 1
+    assert_equal(seen[0], x[cond])
+
+
+def test_apply_where_broadcast():
+    x = np.array([[1.0, -1.0], [4.0, 2.0]])
+    scale = np.asarray(2.0)
+    res = apply_where(x > 0, (x, scale), lambda a, s: np.sqrt(a) * s, fill_value=0.0)
+    assert_allclose(res, [[2.0, 0.0], [4.0, 2.0 * np.sqrt(2.0)]], rtol=1e-15)
+
+
+def test_apply_where_zipoisson():
+    # The zero-inflated Poisson log pmf, which uses apply_where
+    x = np.array([0.0, 1.0, 2.0, 0.0, 5.0])
+    mu = np.array([1.5, 1.5, 0.5, 3.0, 3.0])
+    w = 0.25
+    expected = np.log(1 - w) + x * np.log(mu) - gammaln(x + 1) - mu
+    zero = x == 0
+    expected[zero] = np.log(w + (1 - w) * np.exp(-mu[zero]))
+    assert_allclose(zipoisson.logpmf(x, mu, w), expected, rtol=1e-13)
 
 
 def test_next_regular():
