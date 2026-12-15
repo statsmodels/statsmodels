@@ -21,7 +21,7 @@ def monkey_patch_cat_dtype():
         pass
 
 
-# Vendored from patsy.util
+# Vendored from patsy.mgcv_cubic_splines._get_all_sorted_knots
 def get_all_sorted_knots(
     x, n_inner_knots=None, inner_knots=None, lower_bound=None, upper_bound=None
 ):
