@@ -9,6 +9,59 @@ import statsmodels.api as sm
 from statsmodels.imputation.bayes_mi import MI, BayesGaussMI
 
 
+def test_pat_all_patterns():
+    # Every one of the 2**10 - 1 patterns with a missing value is distinct.
+    # The patterns were identified by a weighted sum of the missing value
+    # indicators, which is the same for some distinct patterns of six or
+    # more variables.
+    p = 10
+    codes = np.arange(2**p)
+    mask = (codes[:, None] >> np.arange(p)) & 1 == 1
+    x = np.where(mask, np.nan, 1.0 + codes[:, None])
+    bm = BayesGaussMI(x)
+    assert len(bm.patterns) == 2**p - 1
+    assert_equal([pat.tolist() for pat in bm.patterns], [[i] for i in codes[1:]])
+
+
+def test_pat_six_variables():
+    # Rows missing variables 2, 3 and 4 and rows missing variables 1, 4 and
+    # 5 were one pattern, so the Gibbs sampler imputed the wrong cells, left
+    # missing values in the data and made the mean and covariance NaN.
+    rng = np.random.default_rng(4528)
+    cov = 0.5 * np.eye(6) + 0.5
+    x = rng.multivariate_normal(np.zeros(6), cov, size=100)
+    x[:20, [2, 3, 4]] = np.nan
+    x[20:40, [1, 4, 5]] = np.nan
+    x_orig = x.copy()
+    mask = np.isnan(x_orig)
+    bm = BayesGaussMI(x, rng=np.random.default_rng(1))
+    assert_equal(bm.patterns[0], np.arange(20))
+    assert_equal(bm.patterns[1], np.arange(20, 40))
+    bm.update()
+    assert np.isfinite(bm.mean).all()
+    assert np.isfinite(bm.cov).all()
+
+    # Each pattern is drawn from its conditional normal distribution
+    mean, cov = bm.mean.copy(), bm.cov.copy()
+    rng = copy.deepcopy(bm.rng)
+    bm.update_data()
+    assert_equal(bm.data[~mask], x_orig[~mask])
+    for rows, miss in ((np.arange(20), [2, 3, 4]), (np.arange(20, 40), [1, 4, 5])):
+        obs = [j for j in range(6) if j not in miss]
+        coef = np.linalg.solve(cov[np.ix_(obs, obs)], cov[np.ix_(obs, miss)])
+        cmean = mean[miss] + (x_orig[np.ix_(rows, obs)] - mean[obs]) @ coef
+        ccov = cov[np.ix_(miss, miss)] - cov[np.ix_(miss, obs)] @ coef
+        u = rng.normal(size=(len(rows), len(miss)))
+        expected = cmean + u @ np.linalg.cholesky(ccov).T
+        assert_allclose(bm.data[np.ix_(rows, miss)], expected, rtol=1e-10)
+
+    # The analysis through MI has finite estimates
+    mi = MI(bm, sm.OLS, lambda d: (d[:, 0], d[:, 1:]), burn=0, nrep=3, skip=1)
+    r = mi.fit()
+    assert np.isfinite(r.params).all()
+    assert np.isfinite(r.bse).all()
+
+
 def test_pat():
 
     x = np.asarray(

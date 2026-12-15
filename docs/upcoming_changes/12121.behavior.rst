@@ -1,0 +1,5 @@
+- ``BayesGaussMI`` treated some distinct patterns of missing values of six or
+  more variables as one, so it wrote draws into observed values and left
+  missing values, and the mean and covariance became NaN. Patterns are now
+  identified exactly; data whose patterns were distinct before give the same
+  results. :pr:`12121`
