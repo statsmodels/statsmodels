@@ -1205,8 +1205,14 @@ class AdditiveGamSmoother(with_metaclass(ABCMeta)):
         if x_new.ndim == 1:
             if self.k_variables == 1:
                 x_new = x_new.reshape(-1, 1)
-            else:
+            elif x_new.size == self.k_variables:
                 x_new = x_new.reshape(1, self.k_variables)
+            else:
+                raise ValueError(
+                    "A 1-D array must have one value per smooth variable "
+                    f"({self.k_variables}) for one observation, got "
+                    f"{x_new.size}."
+                )
         exog = np.hstack(
             [self.smoothers[i].transform(x_new[:, i])
              for i in range(self.k_variables)]
