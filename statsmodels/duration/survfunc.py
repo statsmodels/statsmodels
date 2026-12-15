@@ -243,6 +243,13 @@ class CumIncidenceRight:
     exog : array_like, optional
         Optional, if present used to account for violation of
         independent censoring.
+
+        .. versionchanged:: 0.16.0
+
+           With tied times, the local estimates use the weighted numbers at
+           risk and of failures at each time. Before, the number at risk at
+           a tied time only included the last of the tied observations, so
+           that the estimates were too large and could exceed 1.
     bw_factor : float, optional
         Band-width multiplier for kernel-based estimation.  Only
         used if exog is provided.
@@ -361,6 +368,13 @@ class SurvfuncRight:
     exog : array_like, optional
         Optional, if present used to account for violation of
         independent censoring.
+
+        .. versionchanged:: 0.16.0
+
+           With tied times, the local estimates use the weighted numbers at
+           risk and of failures at each time. Before, each of the tied
+           observations had its own number at risk, so that the estimates
+           depended on the order of the tied observations.
     bw_factor : float, optional
         Band-width multiplier for kernel-based estimation.  Only used
         if exog is provided.
