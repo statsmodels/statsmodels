@@ -105,8 +105,6 @@ def rmse(x1, x2, axis=0):
        narrow integer types such as int16 and uint8 are no longer wrong.
 
     """
-    x1 = array_like(x1, "x1", mindim=None)
-    x2 = array_like(x2, "x2", mindim=None)
     return np.sqrt(mse(x1, x2, axis=axis))
 
 

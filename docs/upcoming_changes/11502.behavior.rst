@@ -13,4 +13,8 @@
   int16 and uint8 wrapped around and gave wrong results. The inputs are now
   converted to a float64 ndarray, so results for integer and boolean inputs
   change, ``maxabs`` and ``iqr`` return a float dtype for integer input, and
-  boolean input is accepted. :issue:`11500`, :pr:`11502`
+  boolean input is accepted. ``mse``, ``rmse``, ``maxabs``, ``meanabs``,
+  ``medianabs``, ``bias``, ``medianbias``, ``vare`` and ``stde`` now convert a
+  masked array or a ``numpy.matrix`` to a plain ndarray, so the mask of a
+  masked array is ignored. Integer values above 2**53 lose the exact
+  difference in float64. :issue:`11500`, :pr:`11502`
