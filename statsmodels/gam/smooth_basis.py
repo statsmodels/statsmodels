@@ -878,7 +878,8 @@ class UnivariateCubicSplines(UnivariateGamSmoother):
         # ctransf = np.eye(basis.shape[1])
 
         if self.constraints == "no-const":
-            ctransf = ctransf[1:]
+            # drop the column of the constant
+            ctransf = ctransf[:, 1:]
 
         self.ctransf = ctransf
 

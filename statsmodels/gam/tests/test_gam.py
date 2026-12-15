@@ -772,6 +772,40 @@ def test_cyclic_cubic_splines():
     assert_allclose(s1, s_mgcv[:, 1], atol=0.33)
 
 
+def test_cubic_splines_no_const():
+    # constraints="no-const" drops the constant from the basis of the cubic
+    # splines, which are demeaned and rescaled. A GLMGam with a constant
+    # gives the fit of the basis with the "center" constraint. Before, it
+    # raised a ValueError.
+    from statsmodels.gam.smooth_basis import CubicSplines
+
+    def rk(x, z):
+        # reproducing kernel of the cubic spline on [0, 1], Wood (2006),
+        # Generalized Additive Models, section 3.2.1
+        d = np.abs(x - z) - 0.5
+        p1 = ((z - 0.5) ** 2 - 1 / 12) * ((x - 0.5) ** 2 - 1 / 12) / 4
+        return p1 - (d**4 - d**2 / 2 + 7 / 240) / 24
+
+    rng = np.random.default_rng(20261214)
+    nobs = 100
+    x = np.sort(rng.uniform(0, 1, nobs))
+    y = 1 + np.sin(5 * x) + rng.normal(0, 0.2, nobs)
+    smoother = CubicSplines(x[:, None], df=[6], constraints="no-const")
+    knots = np.linspace(0, 1, 6 - 2)[:-1]
+    unit = (x - x.min()) / (x.max() - x.min())
+    raw = np.column_stack([unit, rk(unit[:, None], knots)])
+    raw -= raw.mean(0)
+    assert_allclose(smoother.basis, raw / np.abs(raw).max(0), rtol=1e-10)
+    assert smoother.col_names == [f"x0_s{i}" for i in range(4)]
+
+    exog = np.ones((nobs, 1))
+    res = GLMGam(y, exog, smoother=smoother, alpha=[0.1]).fit()
+    smoother_center = CubicSplines(x[:, None], df=[6], constraints="center")
+    res_center = GLMGam(y, exog, smoother=smoother_center, alpha=[0.1]).fit()
+    assert_allclose(res.fittedvalues, res_center.fittedvalues, rtol=1e-10)
+    assert_allclose(res.edf.sum(), res_center.edf.sum(), rtol=1e-10)
+
+
 def test_multivariate_cubic_splines():
     rs = np.random.RandomState(0)
     from statsmodels.gam.smooth_basis import CubicSplines
