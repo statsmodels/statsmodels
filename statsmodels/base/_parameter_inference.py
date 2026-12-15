@@ -243,6 +243,13 @@ def score_test(
         of constraints is the rank of `exog_extra` after projecting out
         `exog`, and the joint test statistic is computed from a basis of
         that space, see Notes. This is not implemented for the 2-tuple.
+
+        .. versionchanged:: 0.16.0
+
+           For models with a second parameter component, such as
+           NegativeBinomialP and GeneralizedPoisson, an array_like
+           exog_extra is added to the mean, as with ``(exog_extra, None)``.
+           Before, it raised an AttributeError.
     params_constrained : array_like, optional
         estimated parameter of the restricted model. This can be the
         parameter estimate for the current when testing for omitted
@@ -480,7 +487,16 @@ def score_test(
             if isinstance(model, GLM):
                 hessian_factor *= -1
 
-            if hessian_factor.ndim == 3:
+            if isinstance(score_factor, tuple):
+                # models with a second parameter component, such as
+                # NegativeBinomialP and GeneralizedPoisson, have score and
+                # Hessian factors for both components; exog_extra is added
+                # to the mean component
+                sh = _scorehess_extra(
+                    self, params_constrained, exog_extra, None, hess_kwds=hess_kwd
+                )
+                score_obs, hessian, k_constraints, r_matrix = sh
+            elif hessian_factor.ndim == 3:
                 # Multinomial-type model: score_factor is (n, J-1),
                 # hessian_factor is (n, J-1, J-1).
                 # Each extra exog column adds J-1 parameters.
@@ -511,18 +527,13 @@ def score_test(
                             (ex.T * hessian_factor[:, j, ll]) @ ex
                         )
             else:
-                # Scalar or two-parameter models
+                # models with a single linear predictor
                 k_constraints = k_extra
                 # TODO use diag instead of full np.eye
                 r_matrix = np.eye(len(self.params) + k_constraints
                                   )[-k_constraints:]
-                if score_factor.ndim == 1:
-                    score_obs = (score_factor[:, None] * ex)
-                else:
-                    sf = score_factor
-                    score_obs = np.column_stack(
-                        (sf[:, :1] * ex, sf[:, 1:]))
-                hessian = np.dot(ex.T * hessian_factor, ex)
+                score_obs = (score_factor[:, None] * ex)
+                hessian =np.dot(ex.T * hessian_factor, ex)
 
             score = score_obs.sum(0)
 
