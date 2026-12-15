@@ -176,8 +176,8 @@ class GLMGamResults(GLMResults):
         self.scale = scale
         edf = self.edf.sum()
         self.df_model = edf - 1  # assume constant
-        # need to use nobs or wnobs attribute
-        self.df_resid = self.model.endog.shape[0] - edf
+        # frequency weights count observations
+        self.df_resid = self.model.wnobs - edf
 
         # we are setting the model df for the case when super is using it
         # df in model will be incorrect state when alpha/pen_weight changes
@@ -950,7 +950,6 @@ class GLMGam(PenalizedMixin, GLM):
         cov_type="nonrobust",
         cov_kwds=None,
         use_t=None,
-        weights=None,
     ):
         """
         Fit model with penalized reweighted least squares
@@ -976,9 +975,6 @@ class GLMGam(PenalizedMixin, GLM):
             parameter estimates.
         use_t : bool, optional
             If True, the Student t-distribution is used for inference.
-        weights : array_like, optional
-            Case weights to be used in the WLS updates. If None, then
-            unit weights are used.
 
         Returns
         -------
@@ -999,11 +995,8 @@ class GLMGam(PenalizedMixin, GLM):
 
         nobs, n_columns = wlsexog.shape
 
-        # TODO what are these values?
-        if weights is None:
-            self.data_weights = np.array([1.0] * nobs)
-        else:
-            self.data_weights = weights
+        # prior weights of GLM, freq_weights * var_weights
+        self.data_weights = self.iweights
 
         if not hasattr(self, "_offset_exposure"):
             self._offset_exposure = 0
