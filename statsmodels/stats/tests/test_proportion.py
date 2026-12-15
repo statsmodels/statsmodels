@@ -276,19 +276,33 @@ def test_multinomial_proportions_errors():
             (multinomial_proportions_confint([5] * 50, method=method))
 
 
-def test_confint_multinomial_proportions_tiny_alpha():
-    # gh-11772: chi2.ppf(1 - alpha / k, 1) is inf when alpha / k underflows
-    # the resolution of 1 - alpha / k, which made every bound nan.
-    counts = [50, 60, 700]
-    for alpha in [1e-18, 1e-16, 0.05]:
-        cis = multinomial_proportions_confint(counts, alpha=alpha, method="goodman")
-        assert np.isfinite(cis).all(), f"non-finite bound for alpha={alpha}"
-        assert (cis[:, 0] <= cis[:, 1]).all()
-    # A smaller alpha gives a wider interval, and the narrower one is nested.
-    tight = multinomial_proportions_confint(counts, alpha=1e-18, method="goodman")
-    loose = multinomial_proportions_confint(counts, alpha=0.05, method="goodman")
-    assert (tight[:, 0] <= loose[:, 0]).all()
-    assert (tight[:, 1] >= loose[:, 1]).all()
+# Reference values: R 4.6.2, Goodman (1965) with the quantile
+# ``qchisq(alpha / k, 1, lower.tail = FALSE)``, counts (50, 60, 700)
+GOODMAN_R = {
+    0.05: (
+        [0.044401709308600136, 0.054911802462478655, 0.83281008329939066],
+        [0.085213471711718239, 0.099221260782619489, 0.89046744233161235],
+    ),
+    1e-16: (
+        [0.020118884574858987, 0.026486869961493437, 0.73311239572372999],
+        [0.17410364462361802, 0.1904336161609701, 0.93647733353387352],
+    ),
+    1e-18: (
+        [0.018886894899730399, 0.024968522709326736, 0.72342109698618862],
+        [0.18356606045617266, 0.19995054658021288, 0.93932926405608885],
+    ),
+}
+
+
+@pytest.mark.parametrize("alpha", list(GOODMAN_R))
+def test_confint_multinomial_proportions_goodman_small_alpha(alpha):
+    # gh-11772: chi2.ppf(1 - alpha / k, 1) is inf when alpha / k is below the
+    # resolution of 1 - alpha / k, which made every bound nan, and it loses
+    # digits for alpha below about 1e-8
+    cis = multinomial_proportions_confint([50, 60, 700], alpha=alpha, method="goodman")
+    lower, upper = GOODMAN_R[alpha]
+    assert_allclose(cis[:, 0], lower, rtol=1e-12)
+    assert_allclose(cis[:, 1], upper, rtol=1e-12)
 
 
 def test_confint_multinomial_proportions_zeros():
