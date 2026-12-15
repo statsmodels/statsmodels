@@ -27,7 +27,7 @@ from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import SpecificationWarning
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation import array_like, bool_like, string_like
 
 _predict_docstring = """
     Returns predicted values from the proportional hazards
@@ -82,6 +82,13 @@ _predict_docstring = """
 
     Types `surv` and `cumhaz` require estimation of the cumulative
     hazard function.
+
+    .. versionchanged:: 0.16.0
+
+       `endog`, `strata` and `offset` are used by position. Before, with
+       pred_type 'surv' or 'cumhaz', a list of `endog` values or a pandas
+       Series `endog` or `offset` with an index other than 0, ..., n - 1
+       raised an error, and a list of `strata` values gave NaN.
 """
 
 _predict_params_doc = """
@@ -553,6 +560,11 @@ class PHReg(model.LikelihoodModel):
     `endog`, `status`, `strata`, `entry`, `weights`, and the first
     dimension of `exog` all must have the same length.
 
+    .. versionchanged:: 0.16.0
+
+       `status`, `entry`, `strata` and `offset` can be lists. Before, a
+       list raised an ``AttributeError``.
+
     With case weights, the Efron approximation for tied failure times uses
     the mean weight of the subjects that fail at a time, as R does. The model
     based covariance is the inverse of the weighted information matrix. It is
@@ -613,6 +625,11 @@ class PHReg(model.LikelihoodModel):
         # Default is no censoring
         if status is None:
             status = np.ones(len(endog))
+        # The missing data handling needs arrays, not lists
+        status = array_like(status, "status", dtype=None)
+        entry = array_like(entry, "entry", dtype=None, optional=True)
+        strata = array_like(strata, "strata", dtype=None, optional=True)
+        offset = array_like(offset, "offset", dtype=None, optional=True)
 
         # Convert and check the weights before the missing data handling,
         # which would otherwise drop rows before the lengths are compared.
@@ -1971,10 +1988,16 @@ class PHReg(model.LikelihoodModel):
         # This function breaks mediation, because it does not simply
         # return the predicted values as an array.
 
-        pred_type = pred_type.lower()
-        if pred_type not in ["lhr", "hr", "surv", "cumhaz"]:
-            msg = f"Type {pred_type} not allowed for prediction"
-            raise ValueError(msg)
+        pred_type = string_like(
+            pred_type, "pred_type", options=("lhr", "hr", "surv", "cumhaz")
+        )
+        params = array_like(params, "params", ndim=1)
+        cov_params = array_like(cov_params, "cov_params", ndim=2, optional=True)
+        pred_only = bool_like(pred_only, "pred_only")
+        # pandas inputs are used by position, not by their index
+        endog = array_like(endog, "endog", ndim=1, optional=True)
+        strata = array_like(strata, "strata", dtype=None, ndim=1, optional=True)
+        offset = array_like(offset, "offset", ndim=1, optional=True)
 
         class bunch:
             predicted_values = None

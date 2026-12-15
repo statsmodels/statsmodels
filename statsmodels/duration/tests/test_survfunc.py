@@ -896,6 +896,37 @@ def test_survfunc_entry_2():
     assert_allclose(sf.surv_prob_se, sf0.surv_prob_se)
 
 
+@pytest.mark.parametrize("container", [list, tuple])
+def test_survfunc_array_like_inputs(container):
+    # The arguments were checked before they were converted to arrays. An
+    # exog list raised AttributeError, and with lists the check of the entry
+    # times compared the lists, not their elements, so that an entry time
+    # after the event time was not detected.
+    times = np.r_[1, 3, 3, 5, 5, 7, 7, 8, 8, 9, 10, 10]
+    status = np.r_[1, 1, 0, 1, 1, 1, 0, 0, 1, 1, 0, 1]
+    entry = np.r_[0, 1, 1, 2, 2, 2, 3, 4, 4, 4, 4, 0]
+    sf = SurvfuncRight(container(times), container(status), entry=container(entry))
+    # R, see test_survfunc_entry_1
+    assert_allclose(sf.n_risk, np.r_[2, 6, 9, 7, 5, 3, 2])
+    for name, value in [("time", times), ("status", status), ("entry", entry)]:
+        assert isinstance(getattr(sf, name), np.ndarray)
+        assert_allclose(getattr(sf, name), value)
+
+    bad = entry.copy()
+    bad[0] = 2
+    with pytest.raises(ValueError, match="Entry times must not occur"):
+        SurvfuncRight(container(times), container(status), entry=container(bad))
+
+    rng = np.random.default_rng(671)
+    x = rng.normal(size=(len(times), 2))
+    sf = SurvfuncRight(times, status, exog=x)
+    sf_x = SurvfuncRight(times, status, exog=container(map(container, x)))
+    assert_allclose(sf_x.surv_prob, sf.surv_prob, rtol=1e-12)
+    assert_allclose(sf_x.exog, x)
+    with pytest.raises(ValueError, match="the rows of exog"):
+        SurvfuncRight(times, status, exog=container(map(container, x[:-1])))
+
+
 def test_survfunc_entry_3():
     # times = c(1, 2, 5, 6, 6, 6, 6, 6, 9)
     # status = c(0, 0, 1, 1, 1, 0, 1, 1, 0)
