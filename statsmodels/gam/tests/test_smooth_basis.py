@@ -276,6 +276,25 @@ def test_univariate_bsplines_column_input():
     assert_allclose(ub.transform(x[:5, None]), design[:5], rtol=1e-12, atol=1e-15)
 
 
+def test_bsplines_bounds_per_variable():
+    # GH-7484, GH-7808: widen the first range and keep the second unchanged.
+    x = np.column_stack((np.linspace(1, 3, 40), np.linspace(10, 20, 40)))
+    bounds = [{"lower_bound": -1, "upper_bound": 4}, {}]
+    bs = BSplines(x, df=[5, 4], degree=[3, 3], knot_kwds=bounds)
+    new = np.array([[-1, 10], [0.5, 12], [3.5, 18], [4, 20]])
+
+    # The interior knot is the sample median, not the midpoint of the bounds.
+    knots1 = [-1] * 4 + [2] + [4] * 4
+    knots2 = [10] * 4 + [20] * 4
+    first = BSpline.design_matrix(new[:, 0], knots1, 3).toarray()[:, 1:]
+    second = BSpline.design_matrix(new[:, 1], knots2, 3).toarray()[:, 1:]
+    assert_allclose(bs.transform(new), np.column_stack((first, second)), rtol=1e-12)
+
+    for point in ([-1.5, 15], [4.5, 15], [2, 21]):
+        with pytest.raises(NotImplementedError, match="outermost knots"):
+            bs.transform(np.array([point]))
+
+
 def test_bsplines_all_knots():
     x = np.linspace(1, 3, 40)
     all_knots = np.r_[[1.0] * 4, 1.5, 2.0, 2.5, [3.0] * 4]
