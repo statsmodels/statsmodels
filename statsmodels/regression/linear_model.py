@@ -809,6 +809,16 @@ class RegressionModel(base.LikelihoodModel):
                 cov_kwds=cov_kwds,
                 use_t=use_t,
             )
+        elif isinstance(self, WLS):
+            lfit = WLSResults(
+                self,
+                beta,
+                normalized_cov_params=self.normalized_cov_params,
+                cov_type=cov_type,
+                cov_kwds=cov_kwds,
+                use_t=use_t,
+                **kwargs,
+            )
         else:
             lfit = RegressionResults(
                 self,
@@ -4432,6 +4442,67 @@ class RegressionResults(base.LikelihoodModelResults):
         return smry
 
 
+class WLSResults(RegressionResults):
+    """
+    Results class for a WLS model.
+
+    .. versionadded:: 0.16.0
+
+       WLS results were RegressionResults instances.
+
+    Parameters
+    ----------
+    model : RegressionModel
+        The regression model instance.
+    params : ndarray
+        The estimated parameters.
+    normalized_cov_params : ndarray
+        The normalized covariance parameters.
+    scale : float
+        The estimated scale of the residuals.
+    cov_type : str
+        The covariance estimator used in the results.
+    cov_kwds : dict
+        Additional keywords used in the covariance specification.
+    use_t : bool
+        Flag indicating to use the Student's t in inference.
+    **kwargs
+        Additional keyword arguments used to initialize the results.
+
+    See Also
+    --------
+    RegressionResults
+        Results store for WLS and GLS models.
+
+    Notes
+    -----
+    Most of the methods and attributes are inherited from RegressionResults.
+    The special method that is available for WLS, and not for GLS, is
+    get_influence.
+    """
+
+    def get_influence(self):
+        """
+        Calculate influence and outlier measures.
+
+        .. versionadded:: 0.16.0
+
+        Returns
+        -------
+        OLSInfluence
+            The instance containing methods to calculate the main influence and
+            outlier measures for the WLS regression.
+
+        See Also
+        --------
+        statsmodels.stats.outliers_influence.OLSInfluence
+            A class that exposes methods to examine observation influence.
+        """
+        from statsmodels.stats.outliers_influence import OLSInfluence
+
+        return OLSInfluence(self)
+
+
 class OLSResults(RegressionResults):
     """
     Results class for an OLS model.
@@ -4472,7 +4543,7 @@ class OLSResults(RegressionResults):
     Most of the methods and attributes are inherited from RegressionResults.
     The special methods that are only available for OLS are:
 
-    - get_influence
+    - get_influence (also available for WLS)
     - outlier_test
     - el_test
     - conf_int_el

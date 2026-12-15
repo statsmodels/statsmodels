@@ -35,12 +35,17 @@ def outlier_test(
     """
     Outlier Tests for RegressionResults instances
 
+    .. versionchanged:: 0.16.0
+
+       WLS results are supported. They raised an AttributeError because
+       they had no ``get_influence`` method.
+
     Parameters
     ----------
     model_results : RegressionResults
-        Linear model results. The results instance must have a
-        ``get_influence`` method that returns an ``OLSInfluence`` instance,
-        as OLS results do.
+        Linear model results, for example of OLS or WLS. The results instance
+        must have a ``get_influence`` method that returns an ``OLSInfluence``
+        instance, as OLS and WLS results do. GLS results do not have it.
     method : str, optional
         - `bonferroni` : one-step correction
         - `sidak` : one-step correction
