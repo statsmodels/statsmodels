@@ -61,8 +61,8 @@ class PredictionResultsBase:
         ----------
         value : array_like, optional
             Value under the null hypothesis.
-        alternative : str, optional
-            'two-sided', 'larger', 'smaller'.
+        alternative : {"two-sided", "larger", "smaller"}, optional
+            The alternative hypothesis. The default is "two-sided".
 
         Returns
         -------
@@ -84,7 +84,7 @@ class PredictionResultsBase:
                 "l": "larger",
                 "s": "smaller",
             },
-            removed_after="0.16",
+            removed_after="0.17",
         )
         # assumes symmetric distribution
         stat = (self.predicted - value) / self.se
@@ -116,6 +116,18 @@ class PredictionResultsBase:
     def conf_int(self, *, alpha=0.05, **kwds):
         """Confidence interval for the predicted value
 
+        For the results of ``get_prediction``, the t distribution is used if
+        ``use_t`` is True, with ``df_resid_inference`` degrees of freedom if
+        the results have it (``n_groups - 1`` with ``cov_type="cluster"``,
+        for example) and ``df_resid`` otherwise. The normal distribution is
+        used if ``use_t`` is False and for results based on the delta method
+        (for example with ``average=True``).
+
+        .. versionchanged:: 0.16.0
+
+           The t distribution uses ``df_resid_inference`` instead of
+           ``df_resid`` if the results have it.
+
         Parameters
         ----------
         alpha : float, optional
@@ -127,9 +139,9 @@ class PredictionResultsBase:
 
         Returns
         -------
-        ci : ndarray, (k_constraints, 2)
-            The array has the lower and the upper limit of the confidence
-            interval in the columns.
+        ci : ndarray
+            Array of shape (n, 2) with the lower and the upper limit of the
+            confidence interval of each of the n predictions in the columns.
         """
 
         ci = self._conf_int_generic(
@@ -167,6 +179,36 @@ class PredictionResultsBase:
 
 
 class PredictionResultsMonotonic(PredictionResultsBase):
+    """
+    Prediction results of a monotonic transformation of a linear predictor
+
+    The confidence intervals can be computed by transforming the endpoints
+    of the confidence interval of the linear predictor, or by the delta
+    method.
+
+    Parameters
+    ----------
+    predicted : ndarray
+        The predicted values.
+    var_pred : ndarray
+        The variance of the predicted values, based on the delta method.
+    linpred : ndarray, optional
+        The linear predictor.
+    linpred_se : ndarray, optional
+        The standard error of the linear predictor.
+    func : callable, optional
+        The monotonic function that maps the linear predictor to the
+        predicted values, for example the inverse of a link function.
+    deriv : callable, optional
+        The derivative of `func`.
+    df : int, optional
+        The degrees of freedom of the t distribution.
+    dist : {"norm", "t"}, optional
+        The distribution of the test statistics and confidence intervals. The
+        default is the normal distribution.
+    row_labels : list of str, optional
+        Labels of the predictions.
+    """
 
     def __init__(
         self,
@@ -221,6 +263,17 @@ class PredictionResultsMonotonic(PredictionResultsBase):
 
         This is currently only available for t and z tests.
 
+        For the results of ``get_prediction``, the t distribution is used if
+        ``use_t`` is True, with ``df_resid_inference`` degrees of freedom if
+        the results have it (``n_groups - 1`` with ``cov_type="cluster"``,
+        for example) and ``df_resid`` otherwise. The normal distribution is
+        used if ``use_t`` is False.
+
+        .. versionchanged:: 0.16.0
+
+           The t distribution uses ``df_resid_inference`` instead of
+           ``df_resid`` if the results have it.
+
         Parameters
         ----------
         method : {"endpoint", "delta"}, optional
@@ -239,9 +292,9 @@ class PredictionResultsMonotonic(PredictionResultsBase):
 
         Returns
         -------
-        ci : ndarray, (k_constraints, 2)
-            The array has the lower and the upper limit of the confidence
-            interval in the columns.
+        ci : ndarray
+            Array of shape (n, 2) with the lower and the upper limit of the
+            confidence interval of each of the n predictions in the columns.
         """
         method = string_like(
             method, "method", options=("endpoint", "delta"), lower=False
@@ -331,6 +384,17 @@ class PredictionResultsMean(PredictionResultsBase):
 
         This is currently only available for t and z tests.
 
+        For the results of ``get_prediction``, the t distribution is used if
+        ``use_t`` is True, with ``df_resid_inference`` degrees of freedom if
+        the results have it (``n_groups - 1`` with ``cov_type="cluster"``,
+        for example) and ``df_resid`` otherwise. The normal distribution is
+        used if ``use_t`` is False.
+
+        .. versionchanged:: 0.16.0
+
+           The t distribution uses ``df_resid_inference`` instead of
+           ``df_resid`` if the results have it.
+
         Parameters
         ----------
         method : {"endpoint", "delta"}, optional
@@ -349,9 +413,9 @@ class PredictionResultsMean(PredictionResultsBase):
 
         Returns
         -------
-        ci : ndarray, (k_constraints, 2)
-            The array has the lower and the upper limit of the confidence
-            interval in the columns.
+        ci : ndarray
+            Array of shape (n, 2) with the lower and the upper limit of the
+            confidence interval of each of the n predictions in the columns.
         """
         method = string_like(
             method, "method", options=("endpoint", "delta"), lower=False
@@ -483,7 +547,7 @@ def get_prediction_glm(
         the stored offset and exposure are not used unless they are
         passed explicitly.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Without exog, the stored offset and exposure are now used.
     transform : bool, optional
@@ -543,6 +607,8 @@ def get_prediction_glm(
         var_resid = self.cov_kwds["scale"]
 
     dist = ["norm", "t"][self.use_t]
+    # same df as conf_int, e.g. n_groups - 1 with cluster robust cov_type
+    df = getattr(self, "df_resid_inference", self.df_resid)
     if linpred is None:
         linpred = self.get_prediction_linear(
             exog=exog, transform=transform, row_labels=row_labels, pred_kwds=pred_kwds
@@ -552,7 +618,7 @@ def get_prediction_glm(
         predicted_mean,
         var_pred_mean,
         var_resid,
-        df=self.df_resid,
+        df=df,
         dist=dist,
         row_labels=row_labels,
         linpred=linpred,
@@ -575,7 +641,7 @@ def get_prediction_linear(
         the stored offset and exposure are not used unless they are
         passed explicitly.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Without exog, the stored offset and exposure are now used.
     transform : bool, optional
@@ -633,8 +699,10 @@ def get_prediction_linear(
     )
 
     dist = ["norm", "t"][self.use_t]
+    # same df as conf_int, e.g. n_groups - 1 with cluster robust cov_type
+    df = getattr(self, "df_resid_inference", self.df_resid)
     res = PredictionResultsBase(
-        predicted, var_pred, df=self.df_resid, dist=dist, row_labels=row_labels
+        predicted, var_pred, df=df, dist=dist, row_labels=row_labels
     )
     return res
 
@@ -660,7 +728,7 @@ def get_prediction_monotonic(
         the stored offset and exposure are not used unless they are
         passed explicitly.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Without exog, the stored offset and exposure are now used.
     transform : bool, optional
@@ -723,10 +791,12 @@ def get_prediction_monotonic(
     var_pred = link_deriv**2 * linpred_var
 
     dist = ["norm", "t"][self.use_t]
+    # same df as conf_int, e.g. n_groups - 1 with cluster robust cov_type
+    df = getattr(self, "df_resid_inference", self.df_resid)
     res = PredictionResultsMonotonic(
         predicted,
         var_pred,
-        df=self.df_resid,
+        df=df,
         dist=dist,
         row_labels=row_labels,
         linpred=linpred,
@@ -759,7 +829,7 @@ def get_prediction_delta(
         the stored offset and exposure are not used unless they are
         passed explicitly.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Without exog, the stored offset and exposure are now used.
     which : str, optional
@@ -836,7 +906,7 @@ def get_prediction(
     pred_kwds=None,
 ):
     """
-    Compute prediction results when endpoint transformation is valid.
+    Compute prediction results for the statistic given by `which`.
 
     Parameters
     ----------
@@ -847,7 +917,7 @@ def get_prediction(
         the stored offset and exposure are not used unless they are
         passed explicitly.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Without exog, the stored offset and exposure are now used.
     transform : bool, optional
@@ -889,6 +959,17 @@ def get_prediction(
     Notes
     -----
     Status: new in 0.14, experimental
+
+    The confidence intervals use the t distribution if ``use_t`` is True, with
+    ``df_resid_inference`` degrees of freedom if the results have it
+    (``n_groups - 1`` with ``cov_type="cluster"``, for example) and
+    ``df_resid`` otherwise. They use the normal distribution if ``use_t`` is
+    False, if ``average`` is True and if ``which`` is not "mean" or "linear".
+
+    .. versionchanged:: 0.16.0
+
+       The t distribution uses ``df_resid_inference`` instead of ``df_resid``
+       if the results have it.
     """
     use_endpoint = getattr(self.model, "_use_endpoint", True)
 
@@ -903,7 +984,16 @@ def get_prediction(
 
     elif (which == "mean") and (use_endpoint is True) and (average is False):
         # endpoint transformation
-        k1 = self.model.exog.shape[1]
+        if exog is None:
+            k1 = self.model.exog.shape[1]
+        else:
+            # the columns of exog, which do not need the exog of the model
+            # that remove_data deletes
+            exog, row_labels = _get_exog_predict(
+                self, exog=exog, transform=transform, row_labels=row_labels
+            )
+            transform = False
+            k1 = exog.shape[1]
         if len(self.params) > k1:
             # TODO: we allow endpoint transformation only for the first link
             index = np.arange(k1)

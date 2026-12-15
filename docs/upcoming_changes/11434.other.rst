@@ -1,0 +1,4 @@
+- Copying a ``Cell`` of ``statsmodels.iolib.table`` that has no
+  row and no datatype no longer raises ``AttributeError``, and
+  formatting options given to the copy no longer change how the
+  original cell is formatted. :pr:`11434`

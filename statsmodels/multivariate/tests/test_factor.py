@@ -1,3 +1,4 @@
+from itertools import pairwise
 from pathlib import Path
 import warnings
 
@@ -14,6 +15,7 @@ import pandas as pd
 import pytest
 
 from statsmodels.multivariate.factor import Factor
+from statsmodels.multivariate.factor_rotation import promax
 from statsmodels.tools.sm_exceptions import SpecificationWarning
 
 try:
@@ -69,6 +71,23 @@ def test_auto_col_name():
     )
 
 
+def test_corr_dataframe_names():
+    # The column names of a DataFrame correlation matrix name the variables
+    endog = X.iloc[:, 1:-1]
+    names = ["Basal", "Occ", "Max", "id"]
+    mod = Factor(corr=endog.corr(), n_factor=2, smc=False)
+    assert_equal(list(mod.endog_names), names)
+    res = mod.fit()
+    assert_equal(list(res.get_loadings_frame(style="raw").index), names)
+    assert_equal(list(res.summary().tables[1].columns), names)
+    # Given names take precedence
+    mod = Factor(corr=endog.corr(), n_factor=2, endog_names=list("abcd"))
+    assert_equal(list(mod.endog_names), list("abcd"))
+    # A correlation matrix without names gets default names
+    mod = Factor(corr=endog.corr().to_numpy(), n_factor=2)
+    assert_equal(list(mod.endog_names), ["var0", "var1", "var2", "var3"])
+
+
 def test_direct_corr_matrix():
     # Test specifying the correlation matrix directly
     mod = Factor(None, 2, corr=np.corrcoef(X.iloc[:, 1:-1], rowvar=0), smc=False)
@@ -91,6 +110,16 @@ def test_direct_corr_matrix():
         mod.endog_names = X.iloc[:, :1].columns
 
 
+def test_endog_names_given():
+    # endog_names replaces the column names of endog
+    names = ["a", "b", "c", "d"]
+    mod = Factor(X.iloc[:, 1:-1], 2, endog_names=names)
+    assert_equal(list(mod.endog_names), names)
+    res = mod.fit()
+    assert_equal(list(res.get_loadings_frame(style="raw").index), names)
+    assert_equal(list(res.summary().tables[1].columns), names)
+
+
 def test_no_endog_no_corr_raises():
     # Providing neither endog nor corr must raise, and must not first emit
     # a warning claiming that both were provided
@@ -109,11 +138,107 @@ def test_both_endog_and_corr_warns():
     assert_allclose(mod.corr, np.corrcoef(endog, rowvar=0))
 
 
+@pytest.mark.parametrize(
+    "n_factor, corr, match",
+    [
+        (0, np.eye(3), "n_factor must be larger than 0"),
+        (4, np.eye(3), "n_factor cannot be greater than the number"),
+        (1, 2 * np.eye(3), "corr must be a correlation matrix"),
+        (1, np.eye(3, 4), "must be a square"),
+    ],
+    ids=["n_factor_zero", "n_factor_too_large", "not_correlation", "not_square"],
+)
+def test_invalid_arguments_raise(n_factor, corr, match):
+    with pytest.raises(ValueError, match=match):
+        Factor(None, n_factor, corr=corr)
+
+
+def test_nobs_ignored_with_endog():
+    endog = X.iloc[:, 1:-1]
+    with pytest.warns(UserWarning, match="nobs is ignored"):
+        mod = Factor(endog, 2, nobs=100)
+    assert_equal(mod.nobs, endog.shape[0])
+
+
 def test_unknown_fa_method_error():
     # Test raise error if an unkonwn FA method is specified in fa.method
     mod = Factor(X.iloc[:, 1:-1], 2, method="ab")
     with pytest.raises(ValueError):
         mod.fit()
+
+
+def _exact_corr(load):
+    # Correlation matrix with an exact factor structure
+    corr = load @ load.T
+    np.fill_diagonal(corr, 1.0)
+    return corr
+
+
+# Loadings of an exact two-factor structure (communalities 0.25 to 0.73)
+LOAD2 = np.array(
+    [[0.8, 0.3], [0.7, 0.4], [0.75, -0.2], [0.6, -0.4], [0.5, 0.5], [0.65, 0.0]]
+)
+
+
+def test_pa_rank_raises():
+    # Rows of unit length: the correlation matrix has rank 2
+    load = np.array([[1.0, 0.0], [0.0, 1.0], [0.6, 0.8], [0.8, 0.6]])
+    mod = Factor(corr=_exact_corr(load), n_factor=3)
+    with pytest.raises(ValueError, match="smaller or equal to the rank"):
+        mod.fit()
+
+
+@pytest.mark.parametrize(
+    "fit_kwargs, match",
+    [
+        ({"maxiter": 0}, "n_max_iter must be larger than 0"),
+        ({"tol": 0.0}, "tolerance must be larger than 0"),
+        ({"tol": 0.1}, "tolerance must be larger than 0"),
+    ],
+    ids=["maxiter", "tol_zero", "tol_large"],
+)
+def test_pa_invalid_fit_arguments(fit_kwargs, match):
+    mod = Factor(corr=_exact_corr(LOAD2), n_factor=2)
+    with pytest.raises(ValueError, match=match):
+        mod.fit(**fit_kwargs)
+
+
+@pytest.mark.parametrize("smc", [True, False])
+def test_pa_exact_structure(smc):
+    # For an exact two-factor structure the true communalities are the fixed
+    # point of the principal axis iterations.  There the reduced correlation
+    # matrix is LOAD2 @ LOAD2.T, and the loadings are its eigenvectors scaled
+    # by the square roots of the eigenvalues.
+    res = Factor(corr=_exact_corr(LOAD2), n_factor=2, smc=smc).fit(
+        maxiter=5000, tol=1e-12
+    )
+    comm = (LOAD2**2).sum(1)
+    assert_allclose(res.communality, comm, rtol=1e-9)
+    assert_allclose(res.uniqueness, 1 - comm, rtol=1e-9)
+    assert_allclose(res.loadings @ res.loadings.T, LOAD2 @ LOAD2.T, rtol=1e-9)
+    eigenvals = np.linalg.eigvalsh(LOAD2.T @ LOAD2)[::-1]
+    assert_allclose(res.eigenvals[:2], eigenvals, rtol=1e-9)
+    # The remaining eigenvalues of the rank 2 matrix are zero
+    assert_allclose(res.eigenvals[2:], 0, atol=1e-9)
+    # Orthogonal columns: the off-diagonal elements are zero
+    lpl = res.loadings.T @ res.loadings
+    assert_allclose(lpl, np.diag(eigenvals), rtol=1e-9, atol=1e-12)
+
+
+def test_pa_stopping_rule():
+    # fit stops at the first iteration m with
+    # norm(communality_m - communality_(m-1)) < tol.  A tolerance that is
+    # never met gives the communalities after exactly maxiter iterations.
+    mod = Factor(X.iloc[:, 1:-1], 2, smc=False)
+    tol = 1e-4
+    comm = [mod.fit(maxiter=m, tol=1e-300).communality for m in range(1, 51)]
+    steps = [np.linalg.norm(c1 - c0) for c0, c1 in pairwise(comm)]
+    stop = 1 + next(i for i, step in enumerate(steps) if step < tol)
+    res = mod.fit(maxiter=50, tol=tol)
+    assert_allclose(res.communality, comm[stop], rtol=1e-14)
+    # The rule stops before maxiter, at a different point
+    assert stop < 40
+    assert np.max(np.abs(comm[stop] - comm[-1])) > 1e-6
 
 
 def test_example_compare_to_R_output():
@@ -195,6 +320,10 @@ def test_example_compare_to_R_output():
     results.rotate("equamax")  # Not the same as R fa
 
     results.rotate("promax")  # Not the same as R fa
+    # promax applied to the unrotated loadings
+    loadings, rotation = promax(results.loadings_no_rot)
+    assert_allclose(results.loadings, loadings, rtol=1e-13)
+    assert_allclose(results.rotation_matrix, rotation, rtol=1e-13)
 
     results.rotate("biquartimin")  # Not the same as R fa
 
@@ -253,6 +382,24 @@ id            0.2060        -0.5556
     assert_equal(actual, desired)
 
 
+@pytest.mark.parametrize("first", [None, "varimax"])
+def test_rotate_unknown_method_keeps_state(first):
+    # A failed rotation leaves the rotation method, the loadings and the
+    # summary as they were, so the summary does not label the loadings as
+    # rotated by the unknown method
+    res = Factor(X.iloc[:, 1:-1], 2).fit()
+    if first is not None:
+        res.rotate(first)
+    loadings = res.loadings.copy()
+    text = res.summary().as_text()
+    with pytest.raises(ValueError, match="Unknown rotation method"):
+        res.rotate("foo")
+    assert res.rotation_method == first
+    assert_equal(res.loadings, loadings)
+    assert res.summary().as_text() == text
+    assert "foo" not in text
+
+
 @pytest.mark.skipif(missing_matplotlib, reason="matplotlib not available")
 def test_plots(close_figures):
     mod = Factor(X.iloc[:, 1:], 3)
@@ -262,6 +409,104 @@ def test_plots(close_figures):
 
     fig_loadings = results.plot_loadings()
     assert_equal(3, len(fig_loadings))
+
+
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "rotation, prerotated",
+    [(None, False), ("varimax", True), ("varimax", False)],
+    ids=["no_rotation", "prerotated", "rotated"],
+)
+def test_plot_loadings_points(close_figures, rotation, prerotated):
+    res = Factor(X.iloc[:, 1:-1], 2, smc=True).fit()
+    if rotation is not None:
+        res.rotate(rotation)
+    figs = res.plot_loadings(plot_prerotated=prerotated)
+    assert_equal(len(figs), 1)
+    ax = figs[0].axes[0]
+    if rotation is None or prerotated:
+        expected, title = res.loadings_no_rot, "Prerotated Factor Pattern"
+    else:
+        expected, title = res.loadings, "varimax Rotated Factor Pattern"
+    assert_equal(ax.get_title(), title)
+    assert_allclose(ax.lines[0].get_xydata(), expected, rtol=1e-13)
+    assert_equal([t.get_text() for t in ax.texts], list(res.endog_names))
+    assert_allclose([t.get_position() for t in ax.texts], expected, rtol=1e-13)
+
+
+@pytest.mark.matplotlib
+def test_plot_loadings_pairs(close_figures):
+    res = Factor(X.iloc[:, 1:], 3).fit()
+    res.rotate("varimax")
+    figs = res.plot_loadings(loading_pairs=[(0, 2), (2, 1)])
+    assert_equal(len(figs), 2)
+    for fig, (i, j) in zip(figs, [(0, 2), (2, 1)], strict=True):
+        ax = fig.axes[0]
+        assert_allclose(ax.lines[0].get_xydata(), res.loadings[:, [i, j]], rtol=1e-13)
+        assert ax.get_xlabel().startswith(f"factor {i} (")
+        assert ax.get_ylabel().startswith(f"factor {j} (")
+
+
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("ncomp", [None, 2])
+def test_plot_scree_eigenvalues(close_figures, ncomp):
+    res = Factor(X.iloc[:, 1:-1], 2, smc=True).fit()
+    fig = res.plot_scree(ncomp=ncomp)
+    n = len(res.eigenvals) if ncomp is None else ncomp
+    ax = fig.axes[0]
+    assert_equal(ax.get_title(), "Scree Plot")
+    assert_allclose(ax.lines[0].get_xdata(), np.arange(n))
+    assert_allclose(ax.lines[0].get_ydata(), res.eigenvals[:n], rtol=1e-13)
+
+
+@pytest.mark.matplotlib
+def test_plots_module_functions(close_figures):
+    from statsmodels.multivariate.plots import plot_loadings, plot_scree
+
+    load = np.array(
+        [[0.9, 0.1, -0.2], [0.2, 0.8, 0.1], [-0.3, 0.2, 0.7], [0.5, 0.5, 0]]
+    )
+    # Default names, no variance explained
+    figs = plot_loadings(load, loading_pairs=[(0, 2), (1, 2)])
+    assert_equal(len(figs), 2)
+    for fig, (i, j) in zip(figs, [(0, 2), (1, 2)], strict=True):
+        ax = fig.axes[0]
+        assert_allclose(ax.lines[0].get_xydata(), load[:, [i, j]], rtol=1e-13)
+        assert_equal(ax.get_xlabel(), f"factor {i}")
+        assert_equal(ax.get_ylabel(), f"factor {j}")
+        assert_equal(ax.get_title(), "Factor patterns")
+        assert_equal(
+            [t.get_text() for t in ax.texts], ["var 0", "var 1", "var 2", "var 3"]
+        )
+
+    # All pairs, given names and variance explained
+    figs = plot_loadings(
+        load,
+        col_names=["a", "b", "c"],
+        row_names=["w", "x", "y", "z"],
+        percent_variance=[50.0, 25.0, 12.5],
+        title="Loadings",
+    )
+    labels = [(fig.axes[0].get_xlabel(), fig.axes[0].get_ylabel()) for fig in figs]
+    assert_equal(
+        labels,
+        [
+            ("a (50.0%)", "b (25.0%)"),
+            ("a (50.0%)", "c (12.5%)"),
+            ("b (25.0%)", "c (12.5%)"),
+        ],
+    )
+    assert_equal([t.get_text() for t in figs[0].axes[0].texts], ["w", "x", "y", "z"])
+
+    eigenvals = np.array([2.0, 1.0, 0.5, 0.5])
+    fig = plot_scree(eigenvals, 4.0, ncomp=3, x_label="component")
+    ax0, ax1 = fig.axes[:2]
+    assert_allclose(ax0.lines[0].get_ydata(), [2.0, 1.0, 0.5], rtol=1e-13)
+    assert_equal(ax0.get_xlabel(), "component")
+    assert_equal(ax1.get_title(), "Variance Explained")
+    assert_allclose(ax1.lines[0].get_ydata(), [0.5, 0.25, 0.125], rtol=1e-13)
+    assert_allclose(ax1.lines[1].get_ydata(), [0.5, 0.75, 0.875], rtol=1e-13)
+    assert_allclose(ax1.lines[0].get_xdata(), np.arange(3))
 
 
 @pytest.mark.smoke
@@ -302,6 +547,129 @@ def test_getframe_smoke():
     )
 
 
+def _simple_structure_results():
+    # Varimax rotation of an exact structure in which the variables load
+    # mainly on one factor each, in mixed order
+    load = np.array(
+        [[0.8, 0.1], [0.2, 0.7], [0.7, 0.2], [0.1, 0.8], [0.6, 0.0], [0.3, 0.6]]
+    )
+    res = Factor(corr=_exact_corr(load), n_factor=2).fit(maxiter=5000, tol=1e-12)
+    res.rotate("varimax")
+    return res
+
+
+def _sorted_rows(loadings):
+    # Sorted by the factor with the largest absolute loading, then by
+    # decreasing largest absolute loading
+    absl = np.abs(loadings)
+    return sorted(range(len(absl)), key=lambda i: (absl[i].argmax(), -absl[i].max()))
+
+
+def test_loadings_frame_dataframes():
+    res = _simple_structure_results()
+    names = list(res.endog_names)
+    order = _sorted_rows(res.loadings)
+    assert order != list(range(len(order)))
+
+    raw = res.get_loadings_frame(style="raw")
+    assert_allclose(raw.to_numpy(), res.loadings, rtol=1e-13)
+    assert_equal(list(raw.index), names)
+    assert_equal(list(raw.columns), ["factor 0", "factor 1"])
+
+    # Without styling, "display" returns the (sorted) DataFrame
+    df = res.get_loadings_frame(style="display", highlight_max=False, threshold=0)
+    assert isinstance(df, pd.DataFrame)
+    assert_allclose(df.to_numpy(), res.loadings[order], rtol=1e-13)
+    assert_equal(list(df.index), [names[i] for i in order])
+
+    df = res.get_loadings_frame(
+        style="display", sort_=False, highlight_max=False, threshold=0
+    )
+    assert_allclose(df.to_numpy(), res.loadings, rtol=1e-13)
+    assert_equal(list(df.index), names)
+
+
+@pytest.mark.parametrize("sort_", [True, False])
+@pytest.mark.parametrize("decimals", [None, 2])
+@pytest.mark.parametrize("threshold", [0, 0.3])
+def test_loadings_frame_strings(sort_, decimals, threshold):
+    res = _simple_structure_results()
+    lds = res.get_loadings_frame(
+        style="strings", sort_=sort_, decimals=decimals, threshold=threshold
+    )
+    order = _sorted_rows(res.loadings) if sort_ else list(range(6))
+    load = res.loadings[order]
+    shown = load if decimals is None else np.round(load, decimals)
+    expected = [
+        [
+            "" if abs(v) < threshold else str(float(s))
+            for v, s in zip(lrow, srow, strict=True)
+        ]
+        for lrow, srow in zip(load, shown, strict=True)
+    ]
+    assert_equal(lds.to_numpy().tolist(), expected)
+    assert_equal(list(lds.index), [res.endog_names[i] for i in order])
+    if threshold > 0:
+        assert any("" in row for row in expected)
+
+
+def _styler_cells(sty):
+    # CSS properties and displayed text of each data cell of a Styler
+    import re
+
+    html = sty.to_html()
+    style_block, table = html.split("</style>")
+    css = {}
+    for selectors, body in re.findall(r"([^{}]+)\{([^}]*)\}", style_block):
+        props = dict(
+            tuple(part.strip() for part in prop.split(":"))
+            for prop in body.split(";")
+            if prop.strip()
+        )
+        for row, col in re.findall(r"_row(\d+)_col(\d+)", selectors):
+            css.setdefault((int(row), int(col)), {}).update(props)
+    cells = re.findall(r'<td id="T_\w+?_row(\d+)_col(\d+)"[^>]*>([^<]*)</td>', table)
+    text = {(int(row), int(col)): val.strip() for row, col, val in cells}
+    return css, text
+
+
+@pytest.mark.parametrize(
+    "threshold, highlight_max, decimals",
+    [(0.3, True, None), (0.3, False, 3), (0, True, 3), (0, False, 2), (0.5, True, 1)],
+)
+def test_loadings_frame_styler(threshold, highlight_max, decimals):
+    pytest.importorskip("jinja2")
+    res = _simple_structure_results()
+    sty = res.get_loadings_frame(
+        style="display",
+        threshold=threshold,
+        highlight_max=highlight_max,
+        decimals=decimals,
+        color_max="gainsboro",
+    )
+    css, text = _styler_cells(sty)
+    load = res.loadings[_sorted_rows(res.loadings)]
+    assert_allclose(sty.data.to_numpy(), load, rtol=1e-13)
+    assert_equal(len(text), load.size)
+    for (row, col), val in np.ndenumerate(load):
+        props = css.get((row, col), {})
+        if threshold > 0:
+            color = "white" if abs(val) < threshold else "black"
+            assert_equal(props.get("color"), color)
+        else:
+            assert "color" not in props
+        is_max = abs(val) == np.abs(load[row]).max()
+        if highlight_max and is_max:
+            assert_equal(props.get("background-color"), "gainsboro")
+        else:
+            assert "background-color" not in props
+        if decimals is None:
+            # pandas' default display precision is 6 decimals
+            assert_allclose(float(text[row, col]), val, rtol=0, atol=5e-7)
+        else:
+            assert_equal(text[row, col], f"{val:.{decimals}f}")
+
+
 def test_factor_missing():
     xm = X.iloc[:, 1:-1].copy()
     nobs, k_endog = xm.shape
@@ -310,6 +678,100 @@ def test_factor_missing():
     assert_equal(mod.nobs, nobs - 1)
     assert_equal(mod.k_endog, k_endog)
     assert_equal(mod.endog.shape, (nobs - 1, k_endog))
+
+
+def _label_percent(label):
+    # The number in "factor 0 (12.3%)"
+    return float(label.split("(")[1].rstrip("%)"))
+
+
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("method", ["pa", "ml"])
+def test_plot_variance_explained(close_figures, method):
+    rng = np.random.default_rng(0)
+    load = np.array([[0.8, 0.1], [0.7, 0.3], [0.6, 0.0], [0.2, 0.7], [0.1, 0.8]])
+    y = rng.standard_normal((500, 2)) @ load.T + 0.6 * rng.standard_normal((500, 5))
+    k_endog = 5
+    res = Factor(y, 2, method=method).fit(rng=0)
+    res.rotate("varimax")
+    # Percent of the total variance of the standardized variables explained
+    # by each unrotated factor
+    pct = 100 * (res.loadings_no_rot**2).sum(0) / k_endog
+    # All factors together explain the mean communality (up to the
+    # optimizer's tolerance for ML)
+    assert_allclose(pct.sum(), 100 * res.communality.mean(), rtol=1e-5)
+    figs = res.plot_loadings()
+    assert_equal(len(figs), 1)
+    ax = figs[0].axes[0]
+    # The labels are rounded to one decimal
+    assert_allclose(_label_percent(ax.get_xlabel()), pct[0], atol=0.051)
+    assert_allclose(_label_percent(ax.get_ylabel()), pct[1], atol=0.051)
+
+    if method == "pa":
+        # The squared loadings add to the largest reduced eigenvalues
+        assert_allclose(pct, 100 * res.eigenvals[:2] / k_endog, rtol=1e-10)
+        ax = res.plot_scree().axes[1]
+        prop = res.eigenvals / k_endog
+        assert_allclose(ax.lines[0].get_ydata(), prop, rtol=1e-13)
+        assert_allclose(ax.lines[1].get_ydata(), np.cumsum(prop), rtol=1e-13)
+
+
+def _scree_data():
+    rng = np.random.default_rng(1)
+    load = np.array([[0.8, 0.1], [0.7, 0.3], [0.6, 0.0], [0.2, 0.7], [0.1, 0.8]])
+    return rng.standard_normal((300, 2)) @ load.T + 0.6 * rng.standard_normal((300, 5))
+
+
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("method, ncomp, n", [("ml", None, 5), ("ML", 2, 2)])
+def test_plot_scree_ml(close_figures, method, ncomp, n):
+    # ML estimation has no eigenvalues: the plot shows those of the
+    # correlation matrix
+    data = _scree_data()
+    res = Factor(data, 2, method=method).fit(rng=0)
+    eigenvals = np.linalg.eigvalsh(np.corrcoef(data, rowvar=False))[::-1]
+    fig = res.plot_scree(ncomp=ncomp)
+    xy = fig.axes[0].lines[0].get_xydata()
+    assert_allclose(xy[:, 0], np.arange(n))
+    assert_allclose(xy[:, 1], eigenvals[:n], rtol=1e-12)
+    prop = eigenvals[:n] / 5
+    assert_allclose(fig.axes[1].lines[0].get_ydata(), prop, rtol=1e-12)
+    assert_allclose(fig.axes[1].lines[1].get_ydata(), np.cumsum(prop), rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "ncomp, error, match",
+    [
+        (0, ValueError, "ncomp must be between 1 and 5, got 0"),
+        (-1, ValueError, "ncomp must be between 1 and 5, got -1"),
+        (6, ValueError, "ncomp must be between 1 and 5, got 6"),
+        (2.5, TypeError, "ncomp"),
+    ],
+)
+def test_plot_scree_invalid_ncomp(ncomp, error, match):
+    res = Factor(_scree_data(), 2).fit()
+    with pytest.raises(error, match=match):
+        res.plot_scree(ncomp=ncomp)
+
+
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("ncomp, n", [(None, 5), (1, 1), (3.0, 3), (5, 5)])
+def test_plot_scree_ncomp(close_figures, ncomp, n):
+    # method is not case sensitive; an integral float ncomp is accepted
+    res = Factor(_scree_data(), 2, method="PA").fit(maxiter=500)
+    # eigenvalues of the correlation matrix with the communalities on the
+    # diagonal; atol from the stopping rule of the principal axis iterations
+    # (change in the communalities below 1e-8), for the eigenvalues near 0
+    reduced = res.model.corr.copy()
+    np.fill_diagonal(reduced, res.communality)
+    eigenvals = np.sort(np.linalg.eigvalsh(reduced))[::-1]
+    assert_allclose(res.eigenvals, eigenvals, rtol=1e-6, atol=1e-8)
+    fig = res.plot_scree(ncomp=ncomp)
+    xy = fig.axes[0].lines[0].get_xydata()
+    assert_allclose(xy[:, 0], np.arange(n))
+    assert_allclose(xy[:, 1], res.eigenvals[:n], rtol=1e-13)
+    prop = res.eigenvals[:n] / 5
+    assert_allclose(fig.axes[1].lines[0].get_ydata(), prop, rtol=1e-13)
 
 
 def _zscore(x):
@@ -366,6 +828,40 @@ def test_factor_scoring():
     # check provided endog
     f_ols2 = res.factor_scoring(method="ols", endog=res.model.endog)
     assert_allclose(f_ols2, f_ols, rtol=1e-13)
+
+
+@pytest.mark.parametrize("method", ["bartlett", "reg"])
+def test_factor_scoring_transform(method):
+    csv_path = Path(__file__).resolve().parent / "results" / "factor_data.csv"
+    y = pd.read_csv(csv_path)
+    z = (y - y.mean()) / y.std(ddof=1)
+    res = Factor(y, 2).fit()
+    f = res.factor_scoring(method=method)
+    # The scores are O(1); atol for the rounding of the two standardizations
+    tols = {"rtol": 1e-10, "atol": 1e-12}
+    assert_allclose(res.factor_scoring(z, method=method, transform=False), f, **tols)
+    assert_allclose(res.factor_scoring(y, method=method), f, **tols)
+
+    # A model built from the correlation matrix has the same loadings, and
+    # needs standardized data
+    res_corr = Factor(corr=np.corrcoef(y, rowvar=False), n_factor=2).fit()
+    f_corr = res_corr.factor_scoring(z, method=method, transform=False)
+    assert_allclose(f_corr, f, **tols)
+    for endog in (None, z):
+        with pytest.raises(ValueError, match="needs to be available"):
+            res_corr.factor_scoring(endog, method=method)
+
+
+def test_rotate_unknown_method_raises():
+    res = Factor(X.iloc[:, 1:-1], 2).fit()
+    with pytest.raises(ValueError, match="Unknown rotation method"):
+        res.rotate("unknown")
+
+
+def test_str_is_summary():
+    res = Factor(X.iloc[:, 1:-1], 2).fit()
+    res.rotate("varimax")
+    assert_equal(str(res), res.summary().as_text())
 
 
 def test_ml_loadings_are_real():

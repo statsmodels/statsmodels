@@ -1,0 +1,9 @@
+- ``load_stderr`` and ``uniq_stderr`` of
+  :class:`~statsmodels.multivariate.factor.FactorResults` were standard
+  errors for the factor model of a covariance matrix with fixed factors.
+  They did not apply to the estimates, which are fit to the correlation
+  matrix, and were wrong by large factors on realistic data. They are now
+  the asymptotic standard errors of the maximum likelihood estimates, which
+  account for the estimation from the correlation matrix and for random
+  factors, so their values change. ``kurt`` of ``uniq_stderr`` can also hold
+  one value per variable. :pr:`11584`

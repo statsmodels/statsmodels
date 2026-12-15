@@ -1,0 +1,4 @@
+- ``GEE.from_formula`` drops the rows with a missing value in a variable of
+  the formula from ``weights`` and ``dep_data`` too. With such data and
+  ``weights`` or ``dep_data`` it raised a broadcasting ``ValueError``.
+  :pr:`11705`

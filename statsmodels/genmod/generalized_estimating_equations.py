@@ -21,17 +21,28 @@ http://www.sph.umn.edu/faculty1/wp-content/uploads/2012/11/rr2002-013.pdf
 
 LA Mancl LA, TA DeRouen (2001). A covariance estimator for GEE with
 improved small-sample properties.  Biometrics. 2001 Mar;57(1):126-34.
+
+G Kauermann and RJ Carroll (2001). A note on the efficiency of sandwich
+covariance matrix estimation. Journal of the American Statistical
+Association, 96(456), 1387-1396.
+
+P Li and DT Redden (2015). Small sample performance of bias-corrected
+sandwich estimators for cluster-randomized trials with binary outcomes.
+Statistics in Medicine, 34(2), 281-296.
 """
 
+from statsmodels.compat.numpy import np_matrix_rank
 from statsmodels.compat.python import lzip
 
 from collections import defaultdict
+import inspect
 import warnings
 
 import numpy as np
 import pandas as pd
-from scipy import stats
+from scipy import linalg, special, stats
 
+from statsmodels.base.data import handle_data
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
 from statsmodels.discrete.discrete_margins import (
@@ -46,7 +57,7 @@ from statsmodels.discrete.discrete_margins import (
     margeff_cov_with_se,
 )
 from statsmodels.formula._manager import FormulaManager
-from statsmodels.formula.formulatools import advance_eval_env
+from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval_env
 from statsmodels.genmod import cov_struct as cov_structs, families
 from statsmodels.genmod.families import varfuncs
 from statsmodels.genmod.families.links import Link
@@ -59,8 +70,8 @@ from statsmodels.graphics._regressionplots_doc import (
 
 # used for wrapper:
 import statsmodels.regression.linear_model as lm
-from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.docstring_helpers import Appender, Substitution
+from statsmodels.tools._decorators import cache_readonly, cached_data
+from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     DomainWarning,
@@ -69,6 +80,12 @@ from statsmodels.tools.sm_exceptions import (
     SingularMatrixWarning,
     SpecificationWarning,
     ValueWarning,
+)
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    is_float_like,
+    string_like,
 )
 
 
@@ -90,7 +107,7 @@ class ParameterConstraint:
           A 1-dimensional vector of length q which is the right hand
           side of the constraint equation.
         exog : ndarray
-          The n x p exognenous data for the full model.
+          The n x p exogenous data for the full model.
         """
 
         # In case a row or column vector is passed (patsy linear
@@ -182,6 +199,11 @@ _gee_init_doc = """
     endog : array_like
         1d array of endogenous values (i.e., responses, outcomes,
         dependent variables, or 'Y' values).
+
+        .. versionchanged:: 0.16.0
+           A binomial endog with two columns (successes, failures) raises
+           a ``ValueError``. Before, the proportions of successes were fit
+           and the numbers of trials ignored.
     exog : array_like
         2d array of exogenous values (i.e., covariates, predictors,
         independent variables, regressors, or 'X' values). A `nobs x
@@ -192,9 +214,19 @@ _gee_init_doc = """
     groups : array_like
         A 1d array of length `nobs` containing the group labels.
     time : array_like, optional
-        A 2d array of time (or other index) values, used by some
-        dependence structures to define similarity relationships among
-        observations within a cluster.
+        A 1d or 2d array of time (or other index) values, with one row
+        per observation, used by some dependence structures to define
+        similarity relationships among observations within a cluster.
+        If not given, ``GEE`` uses the position of each observation among
+        the rows of its group (0, 1, 2, ...), and ``OrdinalGEE`` and
+        ``NominalGEE`` use zeros.
+
+        .. versionchanged:: 0.16.0
+           The default time of ``GEE`` is the position within the group
+           also when the rows are not sorted by group. Before, it was not
+           in the order of the rows then, so ``Stationary`` with
+           ``grid=False`` and ``GEEResults.plot_isotropic_dependence``
+           used wrong times.
     family : family class instance, optional
 %(family_doc)s
     cov_struct : CovStruct class instance, optional
@@ -205,6 +237,11 @@ _gee_init_doc = """
     offset : array_like, optional
         An offset to be included in the fit.  If provided, must be
         an array whose length is the number of rows in exog.
+
+        .. versionchanged:: 0.16.0
+           ``OrdinalGEE`` and ``NominalGEE`` use an offset with one
+           column, such as ``df[["off"]]``, as a 1d array. It raised a
+           ``ValueError``.
     dep_data : array_like, optional
         Additional data passed to the dependence structure.
     constraint : tuple of ndarray, optional
@@ -214,6 +251,11 @@ _gee_init_doc = """
         q-dimensional vector.  If constraint is provided, a score
         test is performed to compare the constrained model to the
         unconstrained model.
+
+        .. versionchanged:: 0.16.0
+           With an offset, the fitted values and residuals no longer count
+           the part of the linear predictor fixed by the constraint twice,
+           and the offset that is passed in is no longer modified.
     update_dep : bool, optional
         If true, the dependence parameters are optimized, otherwise
         they are held fixed at their starting values.
@@ -254,7 +296,7 @@ _gee_init_doc = """
     estimator.
 
     The robust covariance provided here follows Liang and Zeger (1986)
-    and agrees with R's gee implementation.  To obtain the robust
+    and has no small-sample correction.  To obtain the robust
     standard errors reported in Stata, multiply by sqrt(N / (N - g)),
     where N is the total sample size, and g is the average group size.
     %(notes)s
@@ -264,9 +306,20 @@ _gee_init_doc = """
 """
 
 _gee_nointercept = """
-    The nominal and ordinal GEE models should not have an intercept
-    (either implicit or explicit).  Use "0 + " in a formula to
-    suppress the intercept.
+    The ordinal GEE model should not have an intercept (either implicit
+    or explicit), since it has an intercept for each threshold.  Use
+    "0 + " in a formula to suppress the intercept.
+"""
+
+_gee_nominal_intercept = """
+    The covariates of the nominal GEE model should include a constant.
+    Each value of the response except the largest has its own coefficient
+    for every covariate, so the constant gives each value its own
+    intercept, the log-odds of the value against the largest value when
+    the other covariates are zero.  Without a constant, these log-odds
+    are fixed at zero, so that all values of the response are equally
+    likely when the covariates are zero.  A formula includes the
+    constant unless it is removed with "0 + ".
 """
 
 _gee_family_doc = """\
@@ -274,6 +327,12 @@ _gee_family_doc = """\
         distribution use `family=sm.families.Binomial()`. Each family
         can take a link instance as an argument.  See
         statsmodels.genmod.families.family for more information."""
+
+_gee_exposure_doc = """\
+exposure : array_like, optional
+        Exposure values, only used with the log link. The logarithm of
+        `exposure` is added to the offset.
+    """
 
 _gee_ordinal_family_doc = """\
         The only family supported is `Binomial`.  The default `Logit`
@@ -297,7 +356,13 @@ _gee_fit_doc = """
         iterations
     start_params : array_like, optional
         A vector of starting values for the regression
-        coefficients.  If None, a default is chosen.
+        coefficients.  If None, a default is chosen.  With a
+        constraint, the values are projected onto the constraint.
+
+        .. versionchanged:: 0.16.0
+           With a constraint, the starting values of all regression
+           coefficients are accepted, for example the estimates of
+           another fit. They raised a ``ValueError``.
     params_niter : int, optional
         The number of Gauss-Seidel updates of the mean structure
         parameters that take place prior to each update of the
@@ -306,7 +371,16 @@ _gee_fit_doc = """
         No dependence structure updates occur before this
         iteration number.
     cov_type : str, optional
-        One of "robust", "naive", or "bias_reduced".
+        One of "robust", "naive", "bias_reduced", "kauermann_carroll",
+        "fay_graubard" or "morel_bokossa_neerchal". The last four are
+        small-sample corrections of the robust covariance by Mancl and
+        DeRouen, Kauermann and Carroll, Fay and Graubard, and Morel,
+        Bokossa and Neerchal. See Notes.
+
+        .. versionchanged:: 0.16.0
+           Added "kauermann_carroll", "fay_graubard" and
+           "morel_bokossa_neerchal".
+
     ddof_scale : int, optional
         The scale parameter is estimated as the sum of squared
         Pearson residuals divided by `N - ddof_scale`, where N
@@ -324,11 +398,37 @@ _gee_fit_doc = """
         The default value is None, which uses `X2` (Pearson's
         chi-square) for Gamma, Gaussian, and Inverse Gaussian.
         The default is 1 for the Binomial and Poisson families.
+    use_t : bool, optional
+        If True, use the t distribution for inference, with the number
+        of groups minus the number of parameters as degrees of freedom.
+        The default is False, which uses the normal distribution.
+        The number of parameters is subtracted, not 1 as for ``OLS`` with
+        ``cov_type="cluster"`` or Stata's ``vce(cluster)``, so the t
+        distribution has fewer degrees of freedom, and heavier tails, the
+        more parameters the model has. Li and Redden (2015) found that,
+        with a t distribution, the Kauermann-Carroll covariance keeps the
+        size of the test close to its nominal level when there are few
+        groups. A ``ValueError`` is raised if the number of groups is not
+        larger than the number of parameters.
+
+        .. versionadded:: 0.16.0
 
     Returns
     -------
     results : GEEResultsWrapper
         An instance of the GEEResults class or subclass.
+
+    Raises
+    ------
+    ValueError
+        If `cov_type` is "bias_reduced" or "kauermann_carroll" and a group
+        has leverage 1, for example a single observation with its own dummy
+        variable, or if the covariance of the parameter estimates is not
+        finite, so that the leverages cannot be computed.
+
+        .. versionchanged:: 0.16.0
+           The ``ValueError`` replaces a ``LinAlgError`` and, for some
+           families, a meaningless covariance.
 
     Notes
     -----
@@ -341,6 +441,65 @@ _gee_fit_doc = """
     For the Gaussian family, there is no benefit to setting
     `params_niter` to a value greater than 1, since the mean
     structure parameters converge in one step.
+
+    The small-sample covariances adjust the residuals of each group
+    with its leverage matrix ``H``. ``cov_type="bias_reduced"`` (Mancl
+    and DeRouen, 2001) uses ``(I - H)^{-1}`` and
+    ``cov_type="kauermann_carroll"`` (Kauermann and Carroll, 2001) uses
+    ``(I - H)^{-1/2}``. ``I - H`` is not symmetric unless the family is
+    Gaussian and the working correlation is independence, and the
+    principal square root is used. Its eigenvalues are positive, so the
+    root is real, unless a group has leverage 1, for example a single
+    observation with its own dummy variable. Both corrections are then
+    not defined and a ``ValueError`` is raised. A leverage larger than
+    ``1 - 1e-8`` counts as 1. Each group needs an
+    ``O(m^3)`` matrix root, where ``m`` is the group size, which can be
+    slow for large groups.
+
+    ``cov_type="fay_graubard"`` (Fay and Graubard, 2001) multiplies the
+    score of group ``i`` elementwise by
+    ``(1 - min(b, diag(Omega_i Omega^{-1})))^{-1/2}``, where ``Omega_i``
+    is the contribution of the group to the information ``Omega`` and
+    ``b = 0.75``. ``cov_type="morel_bokossa_neerchal"`` (Morel, Bokossa
+    and Neerchal, 2003) is ``c * cov_robust + delta * xi * cov_naive``
+    with ``c = (N - 1) / (N - p) * K / (K - 1)``, ``delta = p / (K - p)``
+    if ``K > (d + 1) p`` and ``1 / d`` otherwise, and
+    ``xi = max(r, trace(cov_naive^{-1} cov_robust) / p)``, where ``N`` is
+    the number of observations, ``K`` the number of groups and ``p`` the
+    number of parameters. Here ``cov_robust`` is the uncorrected robust
+    covariance and ``c`` multiplies only the robust term, not the trace
+    in ``xi``. ``N`` is the number of rows of the data, also if weights
+    are used, and for `OrdinalGEE` and `NominalGEE` the number of rows
+    after the expansion to binary indicators. The formulas are those of
+    the two papers, with the constants ``b = 0.75``, ``d = 2`` and
+    ``r = 1``, which cannot be changed.
+
+    ``cov_type="fay_graubard"`` and ``"morel_bokossa_neerchal"`` have
+    been compared with other implementations of the two covariances for
+    `GEE` with the Gaussian, Poisson and binomial families and the
+    independence and exchangeable working correlations. `OrdinalGEE` and
+    `NominalGEE` accept both values and return covariances, which have
+    not been compared with another implementation.
+
+    References
+    ----------
+    LA Mancl and TA DeRouen (2001). A covariance estimator for GEE with
+    improved small-sample properties. Biometrics, 57(1), 126-134.
+
+    G Kauermann and RJ Carroll (2001). A note on the efficiency of
+    sandwich covariance matrix estimation. Journal of the American
+    Statistical Association, 96(456), 1387-1396.
+
+    P Li and DT Redden (2015). Small sample performance of bias-corrected
+    sandwich estimators for cluster-randomized trials with binary
+    outcomes. Statistics in Medicine, 34(2), 281-296.
+
+    MP Fay and BI Graubard (2001). Small-sample adjustments for Wald-type
+    tests using sandwich estimators. Biometrics, 57(4), 1198-1206.
+
+    JG Morel, MC Bokossa and NK Neerchal (2003). Small sample correction
+    for the variance of GEE estimators. Biometrical Journal, 45(4),
+    395-409. doi:10.1002/bimj.200390021
 """
 
 _gee_results_doc = """
@@ -349,26 +508,40 @@ _gee_results_doc = """
 
     cov_params_default : ndarray
         default covariance of the parameter estimates. Is chosen among one
-        of the following three based on `cov_type`
+        of the following six based on `cov_type`
     cov_robust : ndarray
         covariance of the parameter estimates that is robust
     cov_naive : ndarray
         covariance of the parameter estimates that is not robust to
         correlation or variance misspecification
-    cov_robust_bc : ndarray
+    cov_robust_bc : ndarray or None
         covariance of the parameter estimates that is robust and bias
-        reduced
+        reduced. None unless `cov_type` is "bias_reduced".
+    cov_robust_kc : ndarray or None
+        Kauermann-Carroll robust covariance of the parameter estimates.
+        None unless `cov_type` is "kauermann_carroll".
+    cov_robust_fg : ndarray or None
+        Fay-Graubard robust covariance of the parameter estimates. None
+        unless `cov_type` is "fay_graubard".
+    cov_robust_mbn : ndarray or None
+        Morel-Bokossa-Neerchal robust covariance of the parameter
+        estimates. None unless `cov_type` is "morel_bokossa_neerchal".
     converged : bool
         indicator for convergence of the optimization.
         True if the norm of the score is smaller than a threshold
     cov_type : str
-        string indicating whether a "robust", "naive" or "bias_reduced"
+        string indicating whether a "robust", "naive", "bias_reduced",
+        "kauermann_carroll", "fay_graubard" or "morel_bokossa_neerchal"
         covariance is used as default
     fit_history : dict
         Contains information about the iterations.
     fittedvalues : ndarray
-        Linear predicted values for the fitted model.
-        dot(exog, params)
+        The fitted mean of `endog`, the inverse of the link function at
+        the linear predictor, dot(exog, params) plus the offset and the
+        log of the exposure.  For OrdinalGEE and NominalGEE, `endog` and
+        `exog` are those of the model, with one row per observation and
+        value of the response except the largest, and the fitted values
+        are the probabilities of the binary indicators in `endog`.
     model : class instance
         Pointer to GEE model instance that called `fit`.
     normalized_cov_params : ndarray
@@ -439,19 +612,21 @@ _gee_ordinal_example = """
 """
 
 _gee_nominal_example = """
-    Fit a nominal regression model using GEE:
+    Fit a nominal regression model using GEE, with a constant added to
+    the covariates:
 
     >>> import statsmodels.api as sm
     >>> import statsmodels.formula.api as smf
     >>> gor = sm.cov_struct.GlobalOddsRatio("nominal")
+    >>> exog = sm.add_constant(exog)
     >>> model = sm.NominalGEE(endog, exog, groups, cov_struct=gor)
     >>> result = model.fit()
     >>> print(result.summary())
 
-    Using formulas:
+    Using formulas, which include the constant:
 
     >>> import statsmodels.api as sm
-    >>> model = sm.NominalGEE.from_formula("y ~ 0 + x1 + x2", groups,
+    >>> model = sm.NominalGEE.from_formula("y ~ x1 + x2", groups,
                      data, cov_struct=gor)
     >>> result = model.fit()
     >>> print(result.summary())
@@ -459,7 +634,7 @@ _gee_nominal_example = """
     Using the formula API:
 
     >>> import statsmodels.formula.api as smf
-    >>> model = smf.nominal_gee("y ~ 0 + x1 + x2", groups, data,
+    >>> model = smf.nominal_gee("y ~ x1 + x2", groups, data,
                                 cov_struct=gor)
     >>> result = model.fit()
     >>> print(result.summary())
@@ -476,11 +651,12 @@ def _check_args(endog, exog, groups, time, offset, exposure):
     if groups.size != endog.size:
         raise ValueError("'groups' and 'endog' should have the same size")
 
-    if time is not None and (time.size != endog.size):
-        raise ValueError("'time' and 'endog' should have the same size")
+    # time can have several columns, with one row per observation
+    if time is not None and (time.shape[0] != endog.size):
+        raise ValueError("'time' and 'endog' should have the same number of rows")
 
     if offset is not None and (offset.size != endog.size):
-        raise ValueError("'offset and 'endog' should have the same size")
+        raise ValueError("'offset' and 'endog' should have the same size")
 
     if exposure is not None and (exposure.size != endog.size):
         raise ValueError("'exposure' and 'endog' should have the same size")
@@ -493,10 +669,22 @@ class GEE(GLM):
         "Equations.\n"
         + _gee_init_doc
         % {
-            "extra_params": base._missing_param_doc,
+            "extra_params": _gee_exposure_doc + base._missing_param_doc,
             "family_doc": _gee_family_doc,
             "example": _gee_example,
-            "notes": "",
+            "notes": """
+    .. versionchanged:: 0.16.0
+
+       ``from_formula`` drops the rows with a missing value in a variable
+       of the formula from ``weights`` and ``dep_data``, as from the other
+       variables. Data with missing values raised a ``ValueError``.
+
+    .. versionchanged:: 0.16.0
+
+       ``time`` can have several columns, as documented, and an ``offset``
+       or ``exposure`` with one column, such as ``df[["off"]]``, is used as
+       a 1d array. Both raised a ``ValueError``.
+""",
         }
     )
 
@@ -537,6 +725,16 @@ class GEE(GLM):
                 )
 
         groups = np.asarray(groups)  # in case groups is pandas
+        # keep the dtype of time, Unstructured needs integer times
+        time = array_like(time, "time", dtype=None, maxdim=2, optional=True)
+        weights = array_like(weights, "weights", ndim=1, optional=True)
+        # An offset or exposure with one column, such as df[["off"]], is used
+        # as a 1d array, as weights are. Other shapes keep their names and
+        # are checked by GLM and _check_args.
+        if np.shape(offset)[1:] == (1,):
+            offset = array_like(offset, "offset", ndim=1)
+        if np.shape(exposure)[1:] == (1,):
+            exposure = array_like(exposure, "exposure", ndim=1)
 
         if "missing_idx" in kwargs and kwargs["missing_idx"] is not None:
             # If here, we are entering from super.from_formula; missing
@@ -550,6 +748,10 @@ class GEE(GLM):
                 offset = offset[ii]
             if exposure is not None:
                 exposure = exposure[ii]
+            if weights is not None:
+                weights = weights[ii]
+            if dep_data is not None:
+                dep_data = dep_data[ii]
             del kwargs["missing_idx"]
 
         self.missing = missing
@@ -564,19 +766,34 @@ class GEE(GLM):
         # Calling super creates self.exog, self.endog, etc. as
         # ndarrays and the original exog, endog, etc. are
         # self.data.endog, etc.
-        super().__init__(
-            endog,
-            exog,
-            groups=groups,
-            time=time,
-            offset=offset,
-            exposure=exposure,
-            weights=weights,
-            dep_data=dep_data,
-            missing=missing,
-            family=family,
-            **kwargs,
-        )
+        with warnings.catch_warnings():
+            # GEE has warned about the link above, GLM would warn again
+            warnings.filterwarnings(
+                "ignore", "The .* link function does not respect", DomainWarning
+            )
+            super().__init__(
+                endog,
+                exog,
+                groups=groups,
+                time=time,
+                offset=offset,
+                exposure=exposure,
+                weights=weights,
+                dep_data=dep_data,
+                missing=missing,
+                family=family,
+                **kwargs,
+            )
+
+        # GLM turns a binomial endog with two columns into proportions and
+        # keeps the numbers of trials, which the estimating equations of GEE
+        # do not use
+        if np.any(self.n_trials != 1):
+            raise ValueError(
+                "GEE does not use the numbers of trials of a binomial endog "
+                "with two columns (successes, failures). Use the proportions "
+                "of successes as endog and the numbers of trials as weights."
+            )
 
         _check_args(
             self.endog,
@@ -589,11 +806,8 @@ class GEE(GLM):
 
         self._init_keys.extend(["update_dep", "constraint", "family", "cov_struct"])
         # remove keys added by super that are not supported
-        try:
-            self._init_keys.remove("freq_weights")
-            self._init_keys.remove("var_weights")
-        except ValueError:
-            pass
+        self._init_keys.remove("freq_weights")
+        self._init_keys.remove("var_weights")
 
         # Handle the family argument
         if family is None:
@@ -626,10 +840,11 @@ class GEE(GLM):
                 constraint[0], constraint[1], self.exog
             )
 
-            if self._offset_exposure is not None:
-                self._offset_exposure += self.constraint.offset_increment()
-            else:
-                self._offset_exposure = self.constraint.offset_increment().copy()
+            # Not in place: without exposure, _offset_exposure is the offset
+            # of the model, which can share its memory with the user's data.
+            self._offset_exposure = (
+                self._offset_exposure + self.constraint.offset_increment()
+            )
             self.exog = self.constraint.reduced_exog()
 
         # Create list of row indices for each group
@@ -650,16 +865,16 @@ class GEE(GLM):
 
         self.num_group = len(self.endog_li)
 
-        # Time defaults to a 1d grid with equal spacing
+        # Time defaults to a 1d grid with equal spacing within each group,
+        # in the order of the rows like the time that is given
         if self.time is not None:
             if self.time.ndim == 1:
                 self.time = self.time[:, None]
-            self.time_li = self.cluster_list(self.time)
         else:
-            self.time_li = [
-                np.arange(len(y), dtype=np.float64)[:, None] for y in self.endog_li
-            ]
-            self.time = np.concatenate(self.time_li)
+            self.time = np.empty((len(self.endog), 1))
+            for ix in self.group_indices.values():
+                self.time[ix, 0] = np.arange(len(ix))
+        self.time_li = self.cluster_list(self.time)
 
         if self._offset_exposure is None or (
             np.isscalar(self._offset_exposure) and self._offset_exposure == 0.0
@@ -681,7 +896,7 @@ class GEE(GLM):
         self.nobs = sum(group_ns)
         # Rank based, matching the other models, so that a singular design
         # cannot give a negative df_resid or a negative scale, see #1928
-        rank = np.linalg.matrix_rank(self.exog)
+        rank = np_matrix_rank(self.exog)
         self.df_model = rank - 1  # assumes constant
         self.df_resid = self.nobs - rank
 
@@ -694,7 +909,6 @@ class GEE(GLM):
     # Override to allow groups and time to be passed as variable
     # names.
     @classmethod
-    @Substitution(missing_param_doc=base._missing_param_doc)
     def from_formula(
         cls,
         formula,
@@ -723,6 +937,14 @@ class GEE(GLM):
             An array-like object of booleans, integers, or index
             values that indicate the subset of the data to used when
             fitting the model.
+
+            .. versionchanged:: 0.16.0
+
+               The columns named by `groups`, `time`, `offset`,
+               `exposure` and `dep_data` are taken from the same rows.
+               Naming them raised an error when `subset` was given.
+               Arrays given for `groups`, `time`, `offset` or `exposure`
+               have one value per selected row, as before.
         time : array_like or str, optional
             The time values, used for dependence structures involving
             distances between observations.  If a string, this is the
@@ -736,27 +958,34 @@ class GEE(GLM):
             The exposure values, only used if the link function is the
             logarithm function, in which case the log of `exposure`
             is added to the offset (if any).  If a string, this is the
-            name of a variable in `data` that contains the offset
+            name of a variable in `data` that contains the exposure
             values.
-        {missing_param_doc}
-        args : extra arguments
+        missing : str, optional
+            Available options are 'none', 'drop', and 'raise'. If 'none',
+            no nan checking is done. If 'drop', any observations with nans
+            are dropped. If 'raise', an error is raised. Default is 'none'.
+        *args
             These are passed to the model
-        kwargs : extra keyword arguments
+        **kwargs
             These are passed to the model with two exceptions. `dep_data`
-            is processed as described below.  The ``eval_env`` keyword is
-            passed to patsy. It can be either a
-            :class:`patsy:patsy.EvalEnvironment` object or an integer
-            indicating the depth of the namespace to use. For example, the
-            default ``eval_env=0`` uses the calling namespace.
-            If you wish to use a "clean" environment set ``eval_env=-1``.
-        dep_data : str or array_like, optional
+            is processed as described below. ``eval_env`` is the namespace
+            in which variables of the formula that are not in ``data`` are
+            looked up. None (the default) or 1 is the namespace that calls
+            ``from_formula``, and an integer k is the namespace k stack
+            frames above ``from_formula``. -1 is an empty namespace, and a
+            dict maps names to values.
+
+            .. versionchanged:: 0.16.0
+
+               An integer counts stack frames as in other models. Before, it
+               referred to one frame lower: 2 was the calling namespace.
+        dep_data : str or sequence of str, optional
             Data used for estimating the dependence structure.  See
             specific dependence structure classes (e.g., Nested) for
             details.  If `dep_data` is a string, it is interpreted as
-            a formula that is applied to `data`. If it is an array, it
-            must be an array of strings corresponding to column names in
-            `data`.  Otherwise it must be an array-like with the same
-            number of rows as data.
+            a formula that is applied to `data`, with the same
+            ``eval_env`` as the formula. Otherwise it is a sequence
+            of names of columns in `data`.
 
         Returns
         -------
@@ -769,6 +998,12 @@ class GEE(GLM):
         instantiation. E.g., a numpy structured or rec array, a
         dictionary, or a pandas DataFrame.
         """
+
+        if subset is not None:
+            # Take the columns named by groups, time, offset, exposure and
+            # dep_data from the same rows as the variables of the formula
+            data = data.loc[subset]
+            subset = None
 
         groups_name = "Groups"
         if isinstance(groups, str):
@@ -788,7 +1023,10 @@ class GEE(GLM):
         dep_data_names = None
         if dep_data is not None:
             if isinstance(dep_data, str):
-                dep_data = FormulaManager().get_matrices(dep_data, data, pandas=True)
+                eval_env = get_matrices_eval_env(kwargs.get("eval_env"))
+                dep_data = FormulaManager().get_matrices(
+                    dep_data, data, eval_env=eval_env, pandas=True
+                )
                 dep_data_names = dep_data.columns.tolist()
             else:
                 dep_data_names = list(dep_data)
@@ -824,6 +1062,17 @@ class GEE(GLM):
         """
         Returns `array` split into subarrays corresponding to the
         cluster structure.
+
+        Parameters
+        ----------
+        array : ndarray
+            A 1d or 2d array with one row per observation.
+
+        Returns
+        -------
+        list of ndarray
+            The rows of `array` for each group, in the order of
+            `group_labels`.
         """
 
         if array.ndim == 1:
@@ -844,9 +1093,10 @@ class GEE(GLM):
 
         Returns
         -------
-        A dictionary with keys "statistic", "p-value", and "df",
-        containing the score test statistic, its chi^2 p-value,
-        and the degrees of freedom used to compute the p-value.
+        dict
+            A dictionary with keys "statistic", "p-value", and "df",
+            containing the score test statistic, its chi^2 p-value,
+            and the degrees of freedom used to compute the p-value.
 
         Notes
         -----
@@ -997,8 +1247,8 @@ class GEE(GLM):
                 ),
             ):
                 return 1.0
-        elif isinstance(self.scaletype, float):
-            return np.array(self.scaletype)
+        elif is_float_like(self.scaletype):
+            return np.array(float(self.scaletype))
 
         endog = self.endog_li
         cached_means = self.cached_means
@@ -1008,9 +1258,6 @@ class GEE(GLM):
         scale = 0.0
         fsum = 0.0
         for i in range(self.num_group):
-
-            if len(endog[i]) == 0:
-                continue
 
             expval, _ = cached_means[i]
             sdev = np.sqrt(varfunc(expval))
@@ -1041,8 +1288,9 @@ class GEE(GLM):
 
         Returns
         -------
-        The value of the derivative of the expected endog with respect
-        to the parameter vector.
+        ndarray
+            The value of the derivative of the expected endog with respect
+            to the parameter vector.
 
         Notes
         -----
@@ -1070,7 +1318,8 @@ class GEE(GLM):
 
         Returns
         -------
-        The derivative of the expected endog with respect to exog.
+        ndarray
+            The derivative of the expected endog with respect to exog.
         """
 
         lin_pred = np.dot(exog, params)
@@ -1144,9 +1393,13 @@ class GEE(GLM):
         of the group-wise mean vectors.  This function should be
         called every time the regression parameters are changed, to
         keep the cached means up to date.
+
+        Parameters
+        ----------
+        mean_params : array_like
+            The regression parameters at which the means are computed.
         """
 
-        endog = self.endog_li
         exog = self.exog_li
         offset = self.offset_li
 
@@ -1155,9 +1408,6 @@ class GEE(GLM):
         self.cached_means = []
 
         for i in range(self.num_group):
-
-            if len(endog[i]) == 0:
-                continue
 
             lpr = np.dot(exog[i], mean_params)
             if offset is not None:
@@ -1214,7 +1464,7 @@ class GEE(GLM):
                 expval, i, sdev, (wdmat, wresid)
             )
             if rslt is None:
-                return None, None, None, None
+                return None, None, None
             vinv_d, vinv_resid = tuple(rslt)
 
             bmat += np.dot(dmat.T, vinv_d)
@@ -1237,9 +1487,16 @@ class GEE(GLM):
 
     # Calculate the bias-corrected sandwich estimate of Mancl and
     # DeRouen.
-    def _bc_covmat(self, cov_naive):
+    def _bc_covmat(self, cov_naive, method="md"):
+        """Mancl-DeRouen ("md") or Kauermann-Carroll ("kc") covariance."""
 
         cov_naive = cov_naive / self.scaling_factor
+        if not np.isfinite(cov_naive).all():
+            name = {"md": "bias_reduced", "kc": "kauermann_carroll"}[method]
+            raise ValueError(
+                f"The covariance of the parameters is not finite, so the "
+                f'leverages needed by cov_type="{name}" cannot be computed.'
+            )
         endog = self.endog_li
         exog = self.exog_li
         varfunc = self.family.variance
@@ -1265,7 +1522,23 @@ class GEE(GLM):
 
             f = self.weights_li[i] if self.weights is not None else 1.0
 
-            aresid = np.linalg.solve(np.eye(len(resid)) - hmat, resid)
+            # a leverage of 1 leaves the correction undefined; the nonzero
+            # eigenvalues of hmat are those of this p x p matrix
+            lev = np.linalg.eigvals(cov_naive @ (vinv_d.T @ dmat)).real
+            if lev.max() > 1 - 1e-8:
+                name = {"md": "bias_reduced", "kc": "kauermann_carroll"}[method]
+                raise ValueError(
+                    f"Group {self.group_labels[i]} has leverage 1, for example a "
+                    f"single observation with its own dummy variable, so "
+                    f'cov_type="{name}" is not defined. Use cov_type="robust" or '
+                    f"drop the group."
+                )
+
+            imh = np.eye(len(resid)) - hmat
+            if method == "kc":
+                # principal root, since I - H is not symmetric in general
+                imh = linalg.sqrtm(imh).real
+            aresid = np.linalg.solve(imh, resid)
             rslt = self.cov_struct.covariance_matrix_solve(expval, i, sdev, (aresid,))
             if rslt is None:
                 return None
@@ -1278,6 +1551,75 @@ class GEE(GLM):
 
         return cov_robust_bc
 
+    def _fg_mbn_covmat(self, method):
+        """Fay-Graubard ("fg") or Morel-Bokossa-Neerchal ("mbn") covariance."""
+
+        endog = self.endog_li
+        exog = self.exog_li
+        weights = getattr(self, "weights_li", None)
+        varfunc = self.family.variance
+
+        bmats, scores = [], []
+        for i in range(self.num_group):
+            expval, lpr = self.cached_means[i]
+            resid = endog[i] - expval
+            dmat = self.mean_deriv(exog[i], lpr)
+            sdev = np.sqrt(varfunc(expval))
+            if weights is not None:
+                w = weights[i]
+                resid = resid * w
+                wdmat = dmat * w[:, None]
+            else:
+                wdmat = dmat
+            rslt = self.cov_struct.covariance_matrix_solve(
+                expval, i, sdev, (wdmat, resid)
+            )
+            if rslt is None:
+                return None
+            vinv_d, vinv_resid = rslt
+            bmats.append(np.dot(dmat.T, vinv_d))
+            scores.append(np.dot(dmat.T, vinv_resid))
+
+        bmat = sum(bmats)
+        try:
+            bmati = np.linalg.inv(bmat)
+        except np.linalg.LinAlgError:
+            bmati = np.linalg.pinv(bmat)
+        scores = np.asarray(scores)
+
+        if method == "fg":
+            # scale each score by (1 - min(b, diag(Omega_i Omega^{-1})))^{-1/2}
+            bound = 0.75
+            lev = np.array([np.diag(bm @ bmati) for bm in bmats])
+            scores = scores / np.sqrt(1 - np.minimum(bound, lev))
+            cov = bmati @ (scores.T @ scores) @ bmati
+        else:
+            # c * robust + delta * xi * naive, with d = 2 and r = 1
+            d, r = 2.0, 1.0
+            k_params = bmati.shape[0]
+            n_groups = self.num_group
+            nobs = self.nobs
+            if n_groups < 2:
+                raise ValueError(
+                    'cov_type="morel_bokossa_neerchal" requires more than one group'
+                )
+            if nobs <= k_params:
+                raise ValueError(
+                    'cov_type="morel_bokossa_neerchal" requires more observations '
+                    "than parameters"
+                )
+            meat = scores.T @ scores
+            scale = self.estimate_scale()
+            c = (nobs - 1) / (nobs - k_params) * n_groups / (n_groups - 1)
+            if n_groups > (d + 1) * k_params:
+                delta = k_params / (n_groups - k_params)
+            else:
+                delta = 1 / d
+            xi = max(r, np.trace(bmati @ meat) / (k_params * scale))
+            cov = c * (bmati @ meat @ bmati) + delta * xi * scale * bmati
+
+        return cov * self.scaling_factor
+
     def _starting_params(self):
 
         if np.isscalar(self._offset_exposure):
@@ -1285,13 +1627,18 @@ class GEE(GLM):
         else:
             offset = self._offset_exposure
 
-        model = GLM(
-            self.endog,
-            self.exog,
-            family=self.family,
-            offset=offset,
-            freq_weights=self.weights,
-        )
+        with warnings.catch_warnings():
+            # GEE has warned about the link when the model was created
+            warnings.filterwarnings(
+                "ignore", "The .* link function does not respect", DomainWarning
+            )
+            model = GLM(
+                self.endog,
+                self.exog,
+                family=self.family,
+                offset=offset,
+                freq_weights=self.weights,
+            )
         result = model.fit()
         return result.params
 
@@ -1307,7 +1654,16 @@ class GEE(GLM):
         ddof_scale=None,
         scaling_factor=1.0,
         scale=None,
+        use_t=False,
     ):
+
+        cov_type = cov_type.lower()
+        k_params = self.nobs - self.df_resid
+        if use_t and self.num_group <= k_params:
+            raise ValueError(
+                f"use_t requires more groups ({self.num_group}) than "
+                f"parameters ({k_params:g})."
+            )
 
         self.scaletype = scale
 
@@ -1327,10 +1683,25 @@ class GEE(GLM):
         if self.weights is not None and cov_type == "naive":
             raise ValueError("when using weights, cov_type may not be naive")
 
+        if self.constraint is not None:
+            # A previous fit restored the full design for its results, see
+            # _handle_constraint; the fit uses the design reduced by the
+            # constraint, as exog_li does
+            self.exog = self.constraint.reduced_exog()
+
         if start_params is None:
             mean_params = self._starting_params()
         else:
-            start_params = np.asarray(start_params)
+            start_params = array_like(start_params, "start_params", ndim=1)
+            if (
+                self.constraint is not None
+                and len(start_params) == self.constraint.lhs0.shape[0]
+            ):
+                # Values of the full model, as in the results. The fit uses
+                # the design reduced by the constraint, with params = param0 +
+                # lhs0 @ reduced params and lhs0' param0 = 0, so this projects
+                # them onto the constraint.
+                start_params = np.dot(self.constraint.lhs0.T, start_params)
             mean_params = start_params.copy()
 
         self.update_cached_means(mean_params)
@@ -1381,12 +1752,6 @@ class GEE(GLM):
                 stacklevel=2,
             )
 
-        if mean_params is None:
-            warnings.warn(
-                "Unable to estimate GEE parameters.", ConvergenceWarning, stacklevel=2
-            )
-            return None
-
         bcov, ncov, _ = self._covmat()
         if bcov is None:
             warnings.warn(
@@ -1395,9 +1760,15 @@ class GEE(GLM):
                 stacklevel=2,
             )
             return None
-        bc_cov = None
+        bc_cov = kc_cov = fg_cov = mbn_cov = None
         if cov_type == "bias_reduced":
             bc_cov = self._bc_covmat(ncov)
+        elif cov_type == "kauermann_carroll":
+            kc_cov = self._bc_covmat(ncov, method="kc")
+        elif cov_type == "fay_graubard":
+            fg_cov = self._fg_mbn_covmat("fg")
+        elif cov_type == "morel_bokossa_neerchal":
+            mbn_cov = self._fg_mbn_covmat("mbn")
 
         if self.constraint is not None:
             x = mean_params.copy()
@@ -1421,19 +1792,38 @@ class GEE(GLM):
 
             if bc_cov is not None:
                 y, bc_cov = self._handle_constraint(x, bc_cov)
-                if x is None:
+                if y is None:
                     warnings.warn(
                         "Unable to estimate constrained GEE parameters.",
                         ConvergenceWarning,
                         stacklevel=2,
                     )
                     return None
+            if kc_cov is not None:
+                y, kc_cov = self._handle_constraint(x, kc_cov)
+                if y is None:
+                    warnings.warn(
+                        "Unable to estimate constrained GEE parameters.",
+                        ConvergenceWarning,
+                        stacklevel=2,
+                    )
+                    return None
+            if fg_cov is not None:
+                y, fg_cov = self._handle_constraint(x, fg_cov)
+            if mbn_cov is not None:
+                y, mbn_cov = self._handle_constraint(x, mbn_cov)
 
         scale = self.estimate_scale()
 
         # kwargs to add to results instance, need to be available in __init__
         res_kwds = dict(
-            cov_type=cov_type, cov_robust=bcov, cov_naive=ncov, cov_robust_bc=bc_cov
+            cov_type=cov_type,
+            cov_robust=bcov,
+            cov_naive=ncov,
+            cov_robust_bc=bc_cov,
+            cov_robust_kc=kc_cov,
+            cov_robust_fg=fg_cov,
+            cov_robust_mbn=mbn_cov,
         )
 
         # The superclass constructor will multiply the covariance
@@ -1445,7 +1835,7 @@ class GEE(GLM):
             bcov / scale,
             scale,
             cov_type=cov_type,
-            use_t=False,
+            use_t=use_t,
             attr_kwds=res_kwds,
         )
 
@@ -1468,6 +1858,9 @@ class GEE(GLM):
             "cov_robust",
             "cov_naive",
             "cov_robust_bc",
+            "cov_robust_kc",
+            "cov_robust_fg",
+            "cov_robust_mbn",
             "fit_history",
             "score_norm",
             "converged",
@@ -1656,9 +2049,7 @@ class GEE(GLM):
         res_kwds = dict(cov_type="robust", cov_robust=cov)
 
         scale = self.estimate_scale()
-        rslt = GEEResults(
-            self, mean_params, cov, scale, regularized=True, attr_kwds=res_kwds
-        )
+        rslt = GEEResults(self, mean_params, cov, scale, attr_kwds=res_kwds)
         rslt.fit_history = fit_history
 
         return GEEResultsWrapper(rslt)
@@ -1757,7 +2148,7 @@ class GEE(GLM):
         self.cov_struct.update(params)
 
     def _derivative_exog(
-        self, params, exog=None, transform="dydx", dummy_idx=None, count_idx=None
+        self, params, exog, transform="dydx", dummy_idx=None, count_idx=None
     ):
         """
         For computing marginal effects, returns dF(XB) / dX where F(.)
@@ -1770,12 +2161,7 @@ class GEE(GLM):
         """
         # This form should be appropriate for group 1 probit, logit,
         # logistic, cloglog, heckprob, xtprobit.
-        offset_exposure = None
-        if exog is None:
-            exog = self.exog
-            offset_exposure = self._offset_exposure
-
-        margeff = self.mean_deriv_exog(exog, params, offset_exposure)
+        margeff = self.mean_deriv_exog(exog, params)
 
         if "ex" in transform:
             margeff *= exog
@@ -1806,13 +2192,15 @@ class GEE(GLM):
         Parameters
         ----------
         params : array_like
-            The GEE estimates of the regression parameters.
+            The GEE estimates of the regression parameters. For a model
+            with a constraint, those of the full model, as in the results.
         scale : float
             Estimated scale parameter
         cov_params : array_like
             An estimate of the covariance matrix for the
             model parameters.  Conventionally this is the robust
-            covariance matrix.
+            covariance matrix. For a model with a constraint, that of the
+            parameters of the full model, as in the results.
         n_step : int, optional
             The number of points in the trapezoidal approximation
             to the quasi-likelihood function.
@@ -1845,6 +2233,20 @@ class GEE(GLM):
         When using the QIC for models with unknown scale parameter, use a
         common estimate of the scale parameter for all models being compared.
 
+        .. versionchanged:: 0.16.0
+
+           The penalty of the QIC uses the model-based information under
+           independence, which includes the inverse of the variance function
+           of the family.  It was only correct for the Gaussian family.
+
+        .. versionchanged:: 0.16.0
+
+           The quasi-likelihood and the penalty are evaluated at `params`.
+           They used the means of the last fit of the model, whatever
+           `params` was. For a model with a constraint, QICu counts the
+           parameters that the constraint does not fix; such a model
+           raised an error.
+
         References
         ----------
         .. [Pan2001] W. Pan (2001).  Akaike's information criterion in generalized
@@ -1853,15 +2255,27 @@ class GEE(GLM):
 
         varfunc = self.family.variance
 
+        if self.constraint is not None:
+            # params and cov_params are those of the full model, as in the
+            # results. The fit uses the design reduced by the constraint, with
+            # params = param0 + lhs0 @ reduced params and lhs0' param0 = 0.
+            lhs0 = self.constraint.lhs0
+            params = np.dot(lhs0.T, params)
+            cov_params = np.dot(lhs0.T, np.dot(cov_params, lhs0))
+
         means = []
         omega = 0.0
-        # omega^-1 is the model-based covariance assuming independence
+        # omega^-1 is the model-based covariance assuming independence,
+        # omega = D' V^-1 D with V = scale * diag(varfunc(mean))
 
         for i in range(self.num_group):
-            expval, lpr = self.cached_means[i]
+            lpr = np.dot(self.exog_li[i], params)
+            if self.offset_li is not None:
+                lpr += self.offset_li[i]
+            expval = self.family.link.inverse(lpr)
             means.append(expval)
             dmat = self.mean_deriv(self.exog_li[i], lpr)
-            omega += np.dot(dmat.T, dmat) / scale
+            omega += np.dot(dmat.T, dmat / varfunc(expval)[:, None]) / scale
 
         means = np.concatenate(means)
 
@@ -1881,17 +2295,58 @@ class GEE(GLM):
 
         ql = trapezoid(qv, dx=xv[1] - xv[0])
 
-        qicu = -2 * ql + 2 * self.exog.shape[1]
+        # the number of parameters that are not fixed by a constraint
+        qicu = -2 * ql + 2 * len(params)
         qic = -2 * ql + 2 * np.trace(np.dot(omega, cov_params))
 
         return ql, qic, qicu
+
+
+class _ExpandedMeanModel:
+    """
+    View of a GEE model whose predict is GLM.predict.
+
+    NominalGEE.predict returns the probabilities of all categories, with one
+    row per observation. The fitted values, the prediction results and the
+    marginal effects use the mean of the expanded design, with one indicator
+    row per observation and category except the largest, which GLM.predict
+    returns. For other GEE models the view behaves as the model.
+    """
+
+    def __init__(self, model):
+        self._model = model
+
+    def __getattr__(self, name):
+        return getattr(self._model, name)
+
+    def predict(self, params, exog=None, *args, **kwargs):
+        return GLM.predict(self._model, params, exog, *args, **kwargs)
+
+
+class _ExpandedMeanResults:
+    """
+    View of GEE results whose model is an _ExpandedMeanModel.
+    """
+
+    def __init__(self, results):
+        self._results = results
+        self.model = _ExpandedMeanModel(results.model)
+
+    def __getattr__(self, name):
+        return getattr(self._results, name)
 
 
 class GEEResults(GLMResults):
 
     __doc__ = (
         "This class summarizes the fit of a marginal regression model "
-        "using GEE.\n" + _gee_results_doc
+        "using GEE.\n"
+        """
+    .. deprecated:: 0.16.0
+
+       The argument ``regularized`` is not used. It will be removed after
+       statsmodels 0.18 is released.
+""" + _gee_results_doc
     )
 
     def __init__(
@@ -1902,16 +2357,28 @@ class GEEResults(GLMResults):
         scale,
         cov_type="robust",
         use_t=False,
-        regularized=False,
+        regularized=None,
         **kwds,
     ):
 
-        super().__init__(model, params, normalized_cov_params=cov_params, scale=scale)
+        if regularized is not None:
+            warnings.warn(
+                "regularized is not used and is deprecated. It will be removed "
+                "after statsmodels 0.18 is released.",
+                FutureWarning,
+                stacklevel=2,
+            )
+        cov_type = cov_type.lower()
+        super().__init__(
+            model, params, normalized_cov_params=cov_params, scale=scale, use_t=use_t
+        )
 
         # not added by super
         self.df_resid = model.df_resid
         self.df_model = model.df_model
         self.family = model.family
+        # t inference uses clusters, not observations
+        self.df_resid_inference = model.num_group - (model.nobs - model.df_resid)
 
         attr_kwds = kwds.pop("attr_kwds", {})
         self.__dict__.update(attr_kwds)
@@ -1921,7 +2388,14 @@ class GEEResults(GLMResults):
         if not (hasattr(self, "cov_type") and hasattr(self, "cov_params_default")):
             self.cov_type = cov_type  # keep alias
             covariance_type = self.cov_type.lower()
-            allowed_covariances = ["robust", "naive", "bias_reduced"]
+            allowed_covariances = [
+                "robust",
+                "naive",
+                "bias_reduced",
+                "kauermann_carroll",
+                "fay_graubard",
+                "morel_bokossa_neerchal",
+            ]
             if covariance_type not in allowed_covariances:
                 msg = "GEE: `cov_type` must be one of " + ", ".join(allowed_covariances)
                 raise ValueError(msg)
@@ -1932,13 +2406,55 @@ class GEEResults(GLMResults):
                 cov = self.cov_naive
             elif cov_type == "bias_reduced":
                 cov = self.cov_robust_bc
+            elif cov_type == "kauermann_carroll":
+                cov = self.cov_robust_kc
+            elif cov_type == "fay_graubard":
+                cov = self.cov_robust_fg
+            elif cov_type == "morel_bokossa_neerchal":
+                cov = self.cov_robust_mbn
 
             self.cov_params_default = cov
-        elif self.cov_type != cov_type:
-            raise ValueError(
-                "cov_type in argument is different from "
-                "already attached cov_type"
-            )
+
+    @cached_data
+    def mu(self):
+        """
+        The fitted mean of ``model.endog``.
+
+        For ``NominalGEE`` these are the probabilities of the categories
+        except the largest one, with one value per observation and
+        category, in the order of the rows of ``model.endog``. ``predict``
+        returns the probabilities of all categories, with one row per
+        observation.
+        """
+        return GLM.predict(self.model, self.params)
+
+    def get_prediction(
+        self,
+        exog=None,
+        exposure=None,
+        offset=None,
+        transform=True,
+        which=None,
+        average=False,
+        agg_weights=None,
+        row_labels=None,
+    ):
+        # The predictions are those of the mean of the expanded design, as
+        # mu, also for NominalGEE, whose predict returns the probabilities
+        # of all categories
+        return GLMResults.get_prediction(
+            _ExpandedMeanResults(self),
+            exog=exog,
+            exposure=exposure,
+            offset=offset,
+            transform=transform,
+            which=which,
+            average=average,
+            agg_weights=agg_weights,
+            row_labels=row_labels,
+        )
+
+    get_prediction.__doc__ = GLMResults.get_prediction.__doc__
 
     @cache_readonly
     def resid(self):
@@ -1956,15 +2472,35 @@ class GEEResults(GLMResults):
 
         Parameters
         ----------
-        cov_type : str, optional
-            One of "robust", "naive", or "bias_reduced".  Determines
-            the covariance used to compute standard errors.  Defaults
-            to "robust".
+        cov_type : {"robust", "naive", "bias_reduced", "kauermann_carroll", \
+"fay_graubard", "morel_bokossa_neerchal"}, optional
+            Determines the covariance used to compute standard errors.
+            Defaults to "robust". The case is ignored.
+
+        Returns
+        -------
+        ndarray
+            The standard errors of the parameter estimates.
+
+        Raises
+        ------
+        ValueError
+            If `cov_type` is not one of the values above, or if the
+            covariance is not available. "bias_reduced", "kauermann_carroll",
+            "fay_graubard" and "morel_bokossa_neerchal" are only computed by
+            a fit with that `cov_type`.
         """
 
         # Check covariance_type
         covariance_type = cov_type.lower()
-        allowed_covariances = ["robust", "naive", "bias_reduced"]
+        allowed_covariances = [
+            "robust",
+            "naive",
+            "bias_reduced",
+            "kauermann_carroll",
+            "fay_graubard",
+            "morel_bokossa_neerchal",
+        ]
         if covariance_type not in allowed_covariances:
             msg = "GEE: `covariance_type` must be one of " + ", ".join(
                 allowed_covariances
@@ -1979,6 +2515,20 @@ class GEEResults(GLMResults):
             if self.cov_robust_bc is None:
                 raise ValueError("GEE: `bias_reduced` covariance not available")
             return np.sqrt(np.diag(self.cov_robust_bc))
+        elif covariance_type == "kauermann_carroll":
+            if getattr(self, "cov_robust_kc", None) is None:
+                raise ValueError("GEE: `kauermann_carroll` covariance not available")
+            return np.sqrt(np.diag(self.cov_robust_kc))
+        elif covariance_type == "fay_graubard":
+            if getattr(self, "cov_robust_fg", None) is None:
+                raise ValueError("GEE: `fay_graubard` covariance not available")
+            return np.sqrt(np.diag(self.cov_robust_fg))
+        elif covariance_type == "morel_bokossa_neerchal":
+            if getattr(self, "cov_robust_mbn", None) is None:
+                raise ValueError(
+                    "GEE: `morel_bokossa_neerchal` covariance not available"
+                )
+            return np.sqrt(np.diag(self.cov_robust_mbn))
 
     # Need to override to allow for different covariance types.
     @cache_readonly
@@ -1991,8 +2541,15 @@ class GEEResults(GLMResults):
 
         Returns
         -------
-        A dictionary containing the p-value, the test statistic,
-        and the degrees of freedom for the score test.
+        dict
+            A dictionary containing the p-value ("p-value"), the test
+            statistic ("statistic") and the degrees of freedom ("df") of the
+            score test.
+
+        Raises
+        ------
+        ValueError
+            If the model was not fit with a constraint.
 
         Notes
         -----
@@ -2057,7 +2614,26 @@ class GEEResults(GLMResults):
         """
         Returns the QIC and QICu information criteria.
 
-        See GEE.qic for documentation.
+        Parameters
+        ----------
+        scale : float, optional
+            The scale parameter. If None, the scale estimate of the fit is
+            used and a ``ModelWarning`` is issued, since QIC values obtained
+            with different scale estimates cannot be compared.
+        n_step : int, optional
+            The number of points in the trapezoidal approximation to the
+            quasi-likelihood function.
+
+        Returns
+        -------
+        qic : float
+            The QIC, which compares the mean and the covariance structures.
+        qicu : float
+            The QICu, which only compares the mean structures.
+
+        See Also
+        --------
+        GEE.qic : The quasi-likelihood and the two criteria.
         """
 
         # It is easy to forget to set the scale parameter.  Sometimes
@@ -2132,14 +2708,24 @@ class GEEResults(GLMResults):
         alpha : float, optional
              The `alpha` level for the confidence interval.  i.e., The
              default `alpha` = .05 returns a 95% confidence interval.
-        cov_type : str, optional
-             The covariance type used for computing standard errors;
-             must be one of 'robust', 'naive', and 'bias reduced'.
-             See `GEE` for details.
+        cov_type : {"robust", "naive", "bias_reduced", "kauermann_carroll", \
+"fay_graubard", "morel_bokossa_neerchal"}, optional
+             The covariance type used for computing standard errors. If
+             None, the `cov_type` of the fit is used. See `GEE` and
+             `standard_errors` for details.
+
+        Returns
+        -------
+        ndarray or DataFrame
+            The lower and upper limits in the two columns, one row per
+            parameter. A DataFrame if the data of the model are pandas
+            objects.
 
         Notes
         -----
-        The confidence interval is based on the Gaussian distribution.
+        The confidence interval is based on the t distribution with
+        ``df_resid_inference`` degrees of freedom if ``use_t`` is True,
+        and on the normal distribution otherwise.
         """
         # super does not allow to specify cov_type and method is not
         # implemented,
@@ -2149,8 +2735,10 @@ class GEEResults(GLMResults):
         else:
             bse = self.standard_errors(cov_type=cov_type)
         params = self.params
-        dist = stats.norm
-        q = dist.ppf(1 - alpha / 2)
+        if self.use_t:
+            q = stats.t.ppf(1 - alpha / 2, self.df_resid_inference)
+        else:
+            q = stats.norm.ppf(1 - alpha / 2)
 
         lower = params - q * bse
         upper = params + q * bse
@@ -2163,19 +2751,20 @@ class GEEResults(GLMResults):
         Parameters
         ----------
         yname : str, optional
-            Default is `y`
+            The name of the endogenous variable. Default is the name in the
+            model.
         xname : list of str, optional
-            Names for the exogenous variables, default is `var_#` for ## in
-            the number of regressors. Must match the number of parameters in
-            the model
+            Names for the exogenous variables. Default is the names in the
+            model. Must match the number of parameters in the model
         title : str, optional
             Title for the top table. If not None, then this replaces
             the default title
         alpha : float, optional
             significance level for the confidence intervals
+
         Returns
         -------
-        smry : Summary instance
+        Summary
             this holds the summary tables and text, which can be
             printed or converted to various output formats.
 
@@ -2213,11 +2802,21 @@ class GEEResults(GLMResults):
             ("Time:", None),
         ]
 
-        # The skew of the residuals
-        skew1 = stats.skew(self.resid)
-        kurt1 = stats.kurtosis(self.resid)
-        skew2 = stats.skew(self.centered_resid)
-        kurt2 = stats.kurtosis(self.centered_resid)
+        # The skew and kurtosis of the residuals, kept for a summary after
+        # remove_data(), which deletes the residuals
+        def _resid_moments():
+            resid = self.resid
+            centered = self.centered_resid
+            return (
+                stats.skew(resid),
+                stats.kurtosis(resid),
+                stats.skew(centered),
+                stats.kurtosis(centered),
+            )
+
+        skew1, kurt1, skew2, kurt2 = self._summary_cache(
+            "resid_moments", _resid_moments
+        )
 
         diagn_left = [
             ("Skew:", [f"{skew1:12.4f}"]),
@@ -2249,16 +2848,16 @@ class GEEResults(GLMResults):
             gleft=top_left,
             gright=top_right,
             yname=yname,
-            xname=xname,
             title=title,
         )
-        smry.add_table_params(self, yname=yname, xname=xname, alpha=alpha, use_t=False)
+        smry.add_table_params(
+            self, yname=yname, xname=xname, alpha=alpha, use_t=self.use_t
+        )
         smry.add_table_2cols(
             self,
             gleft=diagn_left,
             gright=diagn_right,
             yname=yname,
-            xname=xname,
             title="",
         )
 
@@ -2270,9 +2869,20 @@ class GEEResults(GLMResults):
         """
         Get marginal effects of the fitted model
 
+        .. versionchanged:: 0.16.0
+
+           P-values and confidence intervals follow ``use_t`` of the results.
+
+        .. versionchanged:: 0.16.0
+
+           ``dummy=True`` and ``count=True`` are available for a binary
+           ``OrdinalGEE`` or ``NominalGEE`` without an offset. They raised
+           ``NotImplementedError``, because these models had an offset of
+           zeros when none was given; their ``offset`` is now None.
+
         Parameters
         ----------
-        at : str, optional
+        at : {"overall", "mean", "median", "zero", "all"}, optional
             Options are:
 
             - 'overall', The average of the marginal effects at each
@@ -2283,10 +2893,10 @@ class GEEResults(GLMResults):
             - 'all', The marginal effects at each observation. If `at` is 'all'
               only margeff will be available.
 
-            Note that if `exog` is specified, then marginal effects for all
-            variables not specified by `exog` are calculated using the `at`
+            Note that if `atexog` is specified, then marginal effects for all
+            variables not specified by `atexog` are calculated using the `at`
             option.
-        method : str, optional
+        method : {"dydx", "eyex", "dyex", "eydx"}, optional
             Options are:
 
             - 'dydx' - dy/dx - No transformation is made and marginal effects
@@ -2300,10 +2910,11 @@ class GEEResults(GLMResults):
             calculated.  Semi-elasticities for binary variables are computed
             using the midpoint method. 'dyex' and 'eyex' do not make sense
             for discrete variables.
-        atexog : array_like, optional
+        atexog : dict or ndarray, optional
             Optionally, you can provide the exogenous variables over which to
-            get the marginal effects.  This should be a dictionary with the key
-            as the zero-indexed column number and the value of the dictionary.
+            get the marginal effects.  A dictionary maps the zero-indexed
+            column number to the value, or the values, of that column. An
+            ndarray with the same number of columns as exog replaces exog.
             Default is None for all independent variables less the constant.
         dummy : bool, optional
             If False, treats binary variables (if present) as continuous.  This
@@ -2313,8 +2924,9 @@ class GEEResults(GLMResults):
             for now.
         count : bool, optional
             If False, treats count variables (if present) as continuous.  This
-            is the default.  Else if True, the marginal effect is the
-            change in probabilities when each observation is increased by one.
+            is the default.  Else if True, the marginal effect is half the
+            change in the prediction when the variable changes from its value
+            minus one to its value plus one.
 
         Returns
         -------
@@ -2325,6 +2937,10 @@ class GEEResults(GLMResults):
         -----
         When using after Poisson, returns the expected number of events
         per period, assuming that the model is loglinear.
+
+        If the model was fit with ``use_t=True``, p-values and confidence
+        intervals use the t distribution with ``df_resid_inference``
+        degrees of freedom, as for the parameters.
         """
 
         if self.model.constraint is not None:
@@ -2343,7 +2959,7 @@ class GEEResults(GLMResults):
 
         Parameters
         ----------
-        ax : AxesSubplot, optional
+        ax : matplotlib.axes.Axes, optional
             An axes on which to draw the graph.  If None, new
             figure and axes objects are created
         xpoints : int or array_like, optional
@@ -2354,6 +2970,11 @@ class GEEResults(GLMResults):
         min_n : int, optional
             The minimum sample size in a bin for the mean residual
             product to be included on the plot.
+
+        Returns
+        -------
+        matplotlib.figure.Figure
+            The figure that contains `ax`, or a new figure if `ax` is None.
         """
 
         from statsmodels.graphics import utils as gutils
@@ -2410,9 +3031,9 @@ class GEEResults(GLMResults):
 
         Parameters
         ----------
-        dep_params_first : array_like
+        dep_params_first : float or ndarray
             The first dep_params in the sequence
-        dep_params_last : array_like
+        dep_params_last : float or ndarray
             The last dep_params in the sequence
         num_steps : int
             The number of dep_params in the sequence
@@ -2469,6 +3090,17 @@ class GEEResultsWrapper(lm.RegressionResultsWrapper):
 wrap.populate_wrapper(GEEResultsWrapper, GEEResults)
 
 
+def _drop_scale_params_doc(doc):
+    # OrdinalGEE.fit and NominalGEE.fit have no ddof_scale, scaling_factor
+    # and scale, which are documented in this order before use_t
+    start = doc.index("    ddof_scale :")
+    end = doc.index("    use_t :")
+    return doc[:start] + doc[end:]
+
+
+_gee_multicategory_fit_doc = _drop_scale_params_doc(_gee_fit_doc)
+
+
 class OrdinalGEE(GEE):
 
     __doc__ = (
@@ -2478,7 +3110,39 @@ class OrdinalGEE(GEE):
             "extra_params": base._missing_param_doc,
             "family_doc": _gee_ordinal_family_doc,
             "example": _gee_ordinal_example,
-            "notes": _gee_nointercept,
+            "notes": _gee_nointercept
+            + """
+    .. versionchanged:: 0.16.0
+
+       ``constraint``, ``dep_data``, ``update_dep`` and ``weights`` are
+       used. ``constraint`` and ``dep_data`` were passed on as other
+       arguments of GEE, and ``update_dep`` and ``weights`` were ignored.
+
+    .. versionchanged:: 0.16.0
+
+       ``from_formula`` drops the rows with missing values from the
+       groups, time, offset, weights and dependence data, as from the
+       response and the covariates. Data with missing values raised a
+       ``ValueError``.
+
+    .. versionchanged:: 0.16.0
+
+       A 1d ``time`` is accepted, as documented. It raised an
+       ``IndexError``.
+
+    .. versionchanged:: 0.16.0
+
+       ``fit`` returns None with a ``ConvergenceWarning`` when the
+       parameters cannot be estimated, as ``NominalGEE.fit`` does. It
+       raised an ``AttributeError``.
+
+    .. versionchanged:: 0.16.0
+
+       The values of the response in the names of the threshold
+       parameters have one decimal, or as many as are needed to tell them
+       apart. With one decimal, values such as 1.0 and 1.04 gave the same
+       name.
+""",
         }
     )
 
@@ -2494,8 +3158,20 @@ class OrdinalGEE(GEE):
         offset=None,
         dep_data=None,
         constraint=None,
+        update_dep=True,
+        weights=None,
         **kwargs,
     ):
+        update_dep = bool_like(update_dep, "update_dep")
+        weights = array_like(weights, "weights", ndim=1, optional=True)
+        dep_data = array_like(dep_data, "dep_data", dtype=None, maxdim=2, optional=True)
+        # An offset with one column, such as df[["off"]], is used as a 1d
+        # array, as weights are
+        if np.shape(offset)[1:] == (1,):
+            offset = array_like(offset, "offset", ndim=1)
+        groups, time, offset, dep_data, weights = _drop_formula_missing(
+            kwargs.pop("missing_idx", None), groups, time, offset, dep_data, weights
+        )
 
         if family is None:
             family = families.Binomial()
@@ -2508,24 +3184,68 @@ class OrdinalGEE(GEE):
         endog, exog, groups, time, offset = self.setup_ordinal(
             endog, exog, groups, time, offset
         )
+        if self.offset_orig is None:
+            # setup_ordinal returns zeros, but the model has no offset, as a
+            # GEE without one (the marginal effects of dummy and count
+            # regressors are not available with an offset)
+            offset = None
+
+        # One row per observation and threshold, as in setup_ordinal
+        ncut = len(self.endog_values) - 1
+        if weights is not None:
+            weights = np.repeat(weights, ncut)
+        if dep_data is not None:
+            dep_data = np.repeat(dep_data, ncut, axis=0)
 
         super().__init__(
             endog,
             exog,
             groups,
-            time,
-            family,
-            cov_struct,
-            missing,
-            offset,
-            dep_data,
-            constraint,
+            time=time,
+            family=family,
+            cov_struct=cov_struct,
+            missing=missing,
+            offset=offset,
+            dep_data=dep_data,
+            constraint=constraint,
+            update_dep=update_dep,
+            weights=weights,
         )
 
     def setup_ordinal(self, endog, exog, groups, time, offset):
         """
         Restructure ordinal data as binary indicators so that they can
         be analyzed using Generalized Estimating Equations.
+
+        Parameters
+        ----------
+        endog : array_like
+            The ordinal response.
+        exog : array_like
+            The covariates, without an intercept.
+        groups : array_like
+            The group labels.
+        time : None or array_like
+            The 1d or 2d array of time values, with one row per
+            observation. If None, the time is zero.
+        offset : None or array_like
+            The offset. If None, the offset is zero.
+
+        Returns
+        -------
+        endog : ndarray or Series
+            The indicators ``I(endog > c)`` for each value ``c`` of endog
+            except the largest, with one row per observation and value. A
+            Series if `endog` is a Series.
+        exog : DataFrame
+            An intercept column for each value ``c``, followed by the rows
+            of `exog`, each repeated once per value.
+        groups : ndarray
+            The group labels, repeated in the same way.
+        time : ndarray
+            The time values, repeated in the same way.
+        offset : ndarray
+            The offset, repeated in the same way.
         """
 
         self.endog_orig = endog.copy()
@@ -2545,7 +3265,10 @@ class OrdinalGEE(GEE):
         exog = np.asarray(exog)
         endog = np.asarray(endog)
         groups = np.asarray(groups)
-        time = np.asarray(time)
+        # One row per observation, as in GEE
+        time = array_like(time, "time", dtype=None, maxdim=2)
+        if time.ndim == 1:
+            time = time[:, None]
         offset = np.asarray(offset)
 
         # The unique outcomes, except the greatest one.
@@ -2579,7 +3302,7 @@ class OrdinalGEE(GEE):
         exog_out = np.concatenate((intercepts, exog_out), axis=1)
 
         # exog column names, including intercepts
-        xnames = [f"I(y>{v:.1f})" for v in endog_cuts]
+        xnames = [f"I(y>{v})" for v in _level_names(endog_cuts)]
         if type(self.exog_orig) is pd.DataFrame:
             xnames.extend(self.exog_orig.columns)
         else:
@@ -2606,7 +3329,7 @@ class OrdinalGEE(GEE):
         result = model.fit()
         return result.params
 
-    @Appender(_gee_fit_doc)
+    @Appender(_gee_multicategory_fit_doc)
     def fit(
         self,
         maxiter=60,
@@ -2615,6 +3338,7 @@ class OrdinalGEE(GEE):
         params_niter=1,
         first_dep_update=0,
         cov_type="robust",
+        use_t=False,
     ):
 
         rslt = super().fit(
@@ -2624,7 +3348,13 @@ class OrdinalGEE(GEE):
             params_niter,
             first_dep_update,
             cov_type=cov_type,
+            use_t=use_t,
         )
+        if rslt is None:
+            warnings.warn(
+                "GEE updates did not converge", ConvergenceWarning, stacklevel=2
+            )
+            return None
 
         rslt = rslt._results  # use unwrapped instance
         res_kwds = {k: getattr(rslt, k) for k in rslt._props}
@@ -2635,6 +3365,7 @@ class OrdinalGEE(GEE):
             rslt.cov_params() / rslt.scale,
             rslt.scale,
             cov_type=cov_type,
+            use_t=use_t,
             attr_kwds=res_kwds,
         )
         # for k in rslt._props:
@@ -2644,21 +3375,68 @@ class OrdinalGEE(GEE):
         return OrdinalGEEResultsWrapper(ord_rslt)
 
 
+_ordinal_margeff_deprecation = """\
+.. deprecated:: 0.16.0
+
+   For a response with more than two categories, the marginal effects
+   are deprecated and will raise ``NotImplementedError`` after
+   statsmodels 0.18 is released. They have rows for the indicators of
+   the thresholds, and the effect of a covariate is the derivative of
+   ``P(y > c)`` averaged over the thresholds ``c``, not its effect on
+   the probability of a category. The marginal effects of a binary
+   response do not change.
+"""
+
+
+def _ordinal_margeff_doc():
+    # The docstring of GEEResults.get_margeff with the deprecation after its
+    # summary line. Docstrings are None under python -OO.
+    doc = inspect.cleandoc(GEEResults.get_margeff.__doc__ or "")
+    summary, _, rest = doc.partition("\n\n")
+    return f"{summary}\n\n{_ordinal_margeff_deprecation}\n{rest}"
+
+
 class OrdinalGEEResults(GEEResults):
 
     __doc__ = (
-        "This class summarizes the fit of a marginal regression model"
+        "This class summarizes the fit of a marginal regression model "
         "for an ordinal response using GEE.\n" + _gee_results_doc
     )
+
+    def get_margeff(
+        self, at="overall", method="dydx", atexog=None, dummy=False, count=False
+    ):
+        if len(self.model.endog_values) > 2:
+            warnings.warn(
+                "get_margeff of OrdinalGEE with more than two response "
+                "categories is deprecated and will raise NotImplementedError "
+                "after statsmodels 0.18 is released. The marginal effects "
+                "include the threshold indicators, and the effect of a "
+                "covariate is the derivative of P(y > c) averaged over the "
+                "thresholds c.",
+                FutureWarning,
+                stacklevel=2,
+            )
+        return super().get_margeff(
+            at=at, method=method, atexog=atexog, dummy=dummy, count=count
+        )
+
+    get_margeff.__doc__ = _ordinal_margeff_doc()
 
     def plot_distribution(self, ax=None, exog_values=None):
         """
         Plot the fitted probabilities of endog in an ordinal model,
         for specified values of the predictors.
 
+        .. versionchanged:: 0.16.0
+
+           A covariate whose name starts with "I(", such as a formula term
+           ``I(x ** 2)``, is no longer taken for the intercept of a
+           threshold, which raised a ``ValueError``.
+
         Parameters
         ----------
-        ax : AxesSubplot, optional
+        ax : matplotlib.axes.Axes, optional
             An axes on which to draw the graph.  If None, new
             figure and axes objects are created
         exog_values : list of dict, optional
@@ -2669,6 +3447,11 @@ class OrdinalGEEResults(GEEResults):
             not included in a dictionary are held fixed at the mean
             value.
 
+        Returns
+        -------
+        matplotlib.figure.Figure
+            The figure that contains `ax`, or a new figure if `ax` is None.
+
         Examples
         --------
         We have a model with covariates 'age' and 'sex', and wish to
@@ -2678,7 +3461,7 @@ class OrdinalGEEResults(GEEResults):
         its mean value.
 
         >>> ev = [{"sex": 1}, {"sex": 0}]
-        >>> rslt.distribution_plot(exog_values=ev)
+        >>> rslt.plot_distribution(exog_values=ev)
         """
 
         from statsmodels.graphics import utils as gutils
@@ -2696,9 +3479,8 @@ class OrdinalGEEResults(GEEResults):
             ]
 
         exog_means = self.model.exog.mean(0)
-        ix_icept = [
-            i for i, x in enumerate(self.model.exog_names) if x.startswith("I(")
-        ]
+        # The intercepts of the thresholds are the first columns
+        ix_icept = list(range(len(self.model.endog_values) - 1))
 
         for ev in exog_values:
 
@@ -2792,11 +3574,71 @@ def _score_test_submodel(par, sub):
     return qm, qc
 
 
+def _drop_formula_missing(missing_idx, *arrays):
+    # from_formula drops the rows with missing values in the variables of the
+    # formula from endog and exog and passes their positions as missing_idx.
+    # Drop the same rows from the other variables, which have one row per
+    # observation.
+    if missing_idx is None:
+        return arrays
+    keep = ~np.asarray(missing_idx)
+    return tuple(None if x is None else np.asarray(x)[keep] for x in arrays)
+
+
+def _level_names(levels):
+    # The levels of the response in the parameter names of OrdinalGEE and
+    # NominalGEE, with one decimal, or with as many as are needed to tell
+    # them apart
+    digits = 1
+    names = [f"{v:.{digits}f}" for v in levels]
+    while len(set(names)) < len(names):
+        digits += 1
+        names = [f"{v:.{digits}f}" for v in levels]
+    return names
+
+
 class OrdinalGEEResultsWrapper(GEEResultsWrapper):
     pass
 
 
 wrap.populate_wrapper(OrdinalGEEResultsWrapper, OrdinalGEEResults)
+
+
+_gee_nominal_notes = (
+    _gee_nominal_intercept
+    + """
+    .. versionchanged:: 0.16.0
+
+       The estimates and standard errors of a response with more than two
+       categories changed, because the derivative of the mean left out
+       terms. With NominalIndependence, the default, the estimates are the
+       maximum likelihood estimates of the multinomial logit model.
+
+    .. versionchanged:: 0.16.0
+
+       ``constraint``, ``dep_data``, ``update_dep`` and ``weights`` are
+       used. ``constraint`` and ``dep_data`` were passed on as other
+       arguments of GEE, and ``update_dep`` and ``weights`` were ignored.
+
+    .. versionchanged:: 0.16.0
+
+       ``from_formula`` drops the rows with missing values from the
+       groups, time, offset, weights and dependence data, as from the
+       response and the covariates. Data with missing values raised a
+       ``ValueError``.
+
+    .. versionchanged:: 0.16.0
+
+       A 1d ``time`` is accepted, as documented. It raised an
+       ``IndexError``.
+
+    .. versionchanged:: 0.16.0
+
+       The values of the response in the parameter names have one
+       decimal, or as many as are needed to tell them apart. With one
+       decimal, values such as 1.0 and 1.04 gave the same names.
+"""
+)
 
 
 class NominalGEE(GEE):
@@ -2808,7 +3650,7 @@ class NominalGEE(GEE):
             "extra_params": base._missing_param_doc,
             "family_doc": _gee_nominal_family_doc,
             "example": _gee_nominal_example,
-            "notes": _gee_nointercept,
+            "notes": _gee_nominal_notes,
         }
     )
 
@@ -2824,12 +3666,34 @@ class NominalGEE(GEE):
         offset=None,
         dep_data=None,
         constraint=None,
+        update_dep=True,
+        weights=None,
         **kwargs,
     ):
+        update_dep = bool_like(update_dep, "update_dep")
+        weights = array_like(weights, "weights", ndim=1, optional=True)
+        dep_data = array_like(dep_data, "dep_data", dtype=None, maxdim=2, optional=True)
+        # An offset with one column, such as df[["off"]], is used as a 1d
+        # array, as weights are
+        if np.shape(offset)[1:] == (1,):
+            offset = array_like(offset, "offset", ndim=1)
+        groups, time, offset, dep_data, weights = _drop_formula_missing(
+            kwargs.pop("missing_idx", None), groups, time, offset, dep_data, weights
+        )
 
         endog, exog, groups, time, offset = self.setup_nominal(
             endog, exog, groups, time, offset
         )
+        if self.offset_orig is None:
+            # setup_nominal returns zeros, but the model has no offset, as a
+            # GEE without one
+            offset = None
+
+        # One row per observation and category, as in setup_nominal
+        if weights is not None:
+            weights = np.repeat(weights, self.ncut)
+        if dep_data is not None:
+            dep_data = np.repeat(dep_data, self.ncut, axis=0)
 
         if family is None:
             family = _Multinomial(self.ncut + 1)
@@ -2841,14 +3705,49 @@ class NominalGEE(GEE):
             endog,
             exog,
             groups,
-            time,
-            family,
-            cov_struct,
-            missing,
-            offset,
-            dep_data,
-            constraint,
+            time=time,
+            family=family,
+            cov_struct=cov_struct,
+            missing=missing,
+            offset=offset,
+            dep_data=dep_data,
+            constraint=constraint,
+            update_dep=update_dep,
+            weights=weights,
         )
+        if "model_spec" in kwargs:
+            # The data of the model are the expanded design. The data of the
+            # design used to create the model keep the formula, which
+            # transforms the exog of predict, and build it again when a
+            # pickle is loaded
+            self.data_orig = handle_data(
+                self.endog_orig,
+                self.exog_orig,
+                model_spec=kwargs["model_spec"],
+                formula=kwargs.get("formula"),
+            )
+
+    @classmethod
+    @Appender(GEE.from_formula.__doc__)
+    def from_formula(cls, *args, **kwargs):
+        advance_eval_env(kwargs)
+        model = super().from_formula(*args, **kwargs)
+        # The data frame builds the formula of the design again when a
+        # pickle is loaded
+        model.data_orig.frame = model.data.frame
+        return model
+
+    @property
+    def model_spec(self):
+        """
+        The formula specification of the design used to create the model.
+
+        It is None if the model was not created from a formula.
+
+        .. versionadded:: 0.16.0
+        """
+        data_orig = getattr(self, "data_orig", None)
+        return getattr(data_orig, "model_spec", None)
 
     def _starting_params(self):
         exposure = getattr(self, "exposure", None)
@@ -2868,6 +3767,37 @@ class NominalGEE(GEE):
         """
         Restructure nominal data as binary indicators so that they can
         be analyzed using Generalized Estimating Equations.
+
+        Parameters
+        ----------
+        endog : array_like
+            The nominal response.
+        exog : array_like
+            The covariates.
+        groups : array_like
+            The group labels.
+        time : None or array_like
+            The 1d or 2d array of time values, with one row per
+            observation. If None, the time is zero.
+        offset : None or array_like
+            The offset. If None, the offset is zero.
+
+        Returns
+        -------
+        endog : ndarray or Series
+            The indicators ``I(endog == c)`` for each value ``c`` of endog
+            except the largest, with one row per observation and value. A
+            Series if `endog` is a Series.
+        exog : DataFrame
+            One block of columns per value ``c``. The row of an observation
+            and a value holds the covariates in the block of that value and
+            zeros elsewhere.
+        groups : ndarray
+            The group labels, repeated once per value.
+        time : ndarray
+            The time values, repeated once per value.
+        offset : ndarray
+            The offset, repeated once per value.
         """
 
         self.endog_orig = endog.copy()
@@ -2887,7 +3817,10 @@ class NominalGEE(GEE):
         exog = np.asarray(exog)
         endog = np.asarray(endog)
         groups = np.asarray(groups)
-        time = np.asarray(time)
+        # One row per observation, as in GEE
+        time = array_like(time, "time", dtype=None, maxdim=2)
+        if time.ndim == 1:
+            time = time[:, None]
         offset = np.asarray(offset)
 
         # The unique outcomes, except the greatest one.
@@ -2926,9 +3859,8 @@ class NominalGEE(GEE):
         else:
             xnames_in = [f"x{k:d}" for k in range(1, exog.shape[1] + 1)]
         xnames = []
-        for tr in endog_cuts:
-            xnames.extend([f"{v}[{tr:.1f}]" for v in xnames_in])
-        exog_out = pd.DataFrame(exog_out, columns=xnames)
+        for tr in _level_names(endog_cuts):
+            xnames.extend([f"{v}[{tr}]" for v in xnames_in])
         exog_out = pd.DataFrame(exog_out, columns=xnames)
 
         # Preserve endog name if there is one
@@ -2937,9 +3869,98 @@ class NominalGEE(GEE):
 
         return endog_out, exog_out, groups_out, time_out, offset_out
 
+    def predict(self, params, exog=None, exposure=None, offset=None, which="mean"):
+        """
+        Return the predicted category probabilities or linear predictors.
+
+        .. versionchanged:: 0.16.0
+
+           ``exog`` has one row per observation, as the data used to
+           create the model, and the probabilities of all categories are
+           returned. ``predict`` was inherited from GLM. It needed the
+           design matrix with ``ncut`` indicator rows per observation, and
+           it returned the probabilities of the categories other than the
+           largest one, stacked into a 1d array.
+
+        Parameters
+        ----------
+        params : array_like
+            The parameters of the model, as in the results, with one block
+            of ``k`` coefficients for each category except the largest.
+        exog : array_like, optional
+            The covariates, with one row per observation and the ``k``
+            columns of the data used to create the model. If None, the
+            observations used in the fit are used, without those dropped
+            as missing.
+        exposure : None
+            Not supported. Exposure can only be used with the log link
+            function, and a ``ValueError`` is raised if it is not None.
+        offset : array_like, optional
+            The offset, a scalar or one value per row of ``exog``. It is
+            added to the linear predictors of all categories except the
+            largest. If None and ``exog`` is None, the offset of the model
+            is used. If None and ``exog`` is given, no offset is used.
+        which : {"mean", "linear"}, optional
+            The statistic to predict. Default is "mean".
+
+            - "mean" returns the probabilities of the categories.
+            - "linear" returns the linear predictors of the categories
+              except the largest, the log odds of each category relative
+              to the largest one.
+
+        Returns
+        -------
+        ndarray
+            With ``which="mean"``, an array of shape ``(nobs, ncut + 1)``
+            whose columns are the categories in the order of
+            ``endog_values``, so that the largest category, the reference
+            category, is the last column. With ``which="linear"``, an
+            array of shape ``(nobs, ncut)``.
+        """
+        which = string_like(which, "which", options=("mean", "linear"), lower=False)
+        if exposure is not None:
+            raise ValueError("exposure can only be used with the log link function")
+
+        k_exog = np.shape(self.exog_orig)[1]
+        if exog is None:
+            # The observations of the fit, without those whose rows of the
+            # expanded design were dropped as missing
+            keep = np.ones(np.shape(self.exog_orig)[0], dtype=bool)
+            nan_idx = getattr(self.data, "missing_row_idx", None)
+            if nan_idx is not None:
+                keep[np.asarray(nan_idx, dtype=np.intp) // self.ncut] = False
+            exog = np.asarray(self.exog_orig)[keep]
+            if offset is None and self.offset_orig is not None:
+                offset = np.asarray(self.offset_orig)[keep]
+        exog = array_like(exog, "exog", ndim=2, shape=(None, k_exog))
+        params = array_like(params, "params", ndim=1, shape=(self.ncut * k_exog,))
+        if offset is not None and np.ndim(offset) == 0:
+            # A scalar offset is used for all observations, as in GLM.predict
+            offset = np.full(exog.shape[0], offset)
+        offset = array_like(
+            offset, "offset", ndim=1, shape=(exog.shape[0],), optional=True
+        )
+
+        lin_pred = np.dot(exog, params.reshape(self.ncut, k_exog).T)
+        if offset is not None:
+            lin_pred += offset[:, None]
+        if which == "linear":
+            return lin_pred
+
+        # The linear predictor of the largest category, the reference
+        # category, is 0
+        lin_pred = np.column_stack((lin_pred, np.zeros(exog.shape[0])))
+        return special.softmax(lin_pred, axis=1)
+
     def mean_deriv(self, exog, lin_pred):
         """
         Derivative of the expected endog with respect to the parameters.
+
+        .. versionchanged:: 0.16.0
+
+           The derivative of the probability of a category includes the
+           terms of the other categories of the same observation, which
+           were left out.
 
         Parameters
         ----------
@@ -2952,8 +3973,9 @@ class NominalGEE(GEE):
 
         Returns
         -------
-        The derivative of the expected endog with respect to the
-        parameters.
+        ndarray
+            The derivative of the expected endog with respect to the
+            parameters, one row per row of `exog`.
         """
 
         expval = np.exp(lin_pred)
@@ -2973,8 +3995,12 @@ class NominalGEE(GEE):
         # expval' / denom.
         dmat = mprob[:, None] * exog
 
-        # Second term of the derivative: -expval * denom' / denom^2
+        # Second term of the derivative: -expval * denom' / denom^2, where
+        # denom' sums expval * exog over the rows of all categories of the
+        # same observation
         ddenom = expval[:, None] * exog
+        ddenom = np.reshape(ddenom, (-1, self.ncut, ddenom.shape[1])).sum(1)
+        ddenom = np.repeat(ddenom, self.ncut, axis=0)
         dmat -= mprob[:, None] * ddenom / denom[:, None]
 
         return dmat
@@ -2984,6 +4010,13 @@ class NominalGEE(GEE):
         Derivative of the expected endog with respect to exog for the
         multinomial model, used in analyzing marginal effects.
 
+        .. versionchanged:: 0.16.0
+
+           Raises ``NotImplementedError`` for a response with more than two
+           categories, for which the derivative was wrong or raised a
+           ``ValueError``. Marginal effects (``get_margeff``) are only
+           available for a binary response.
+
         Parameters
         ----------
         exog : array_like
@@ -2991,19 +4024,26 @@ class NominalGEE(GEE):
            number of rows must be a multiple of `ncut`.
         params : array_like
            Parameter values at which the derivative is computed.
-        offset_exposure : None
-           Offset and exposure are ignored for the multinomial family.
+        offset_exposure : array_like, optional
+           Offset and exposure are ignored for the multinomial family,
+           with a warning if they are given.
 
         Returns
         -------
-        The value of the derivative of the expected endog with respect
-        to exog.
+        ndarray
+            The value of the derivative of the expected endog with respect
+            to exog.
 
         Notes
         -----
-        offset_exposure must be set at None for the multinomial family.
+        offset_exposure should be None for the multinomial family.
         """
 
+        if self.ncut > 1:
+            raise NotImplementedError(
+                "The derivative with respect to exog, and the marginal "
+                "effects, are only available for a binary response"
+            )
         if offset_exposure is not None:
             warnings.warn(
                 "Offset/exposure ignored for the multinomial family",
@@ -3040,7 +4080,29 @@ class NominalGEE(GEE):
 
         return dmat
 
-    @Appender(_gee_fit_doc)
+    def _derivative_exog(
+        self, params, exog, transform="dydx", dummy_idx=None, count_idx=None
+    ):
+        # The marginal effects are those of the mean of the expanded design,
+        # not of the probabilities that predict returns
+        return GEE._derivative_exog(
+            _ExpandedMeanModel(self), params, exog, transform, dummy_idx, count_idx
+        )
+
+    def _derivative_predict(self, params, exog, transform="dydx"):
+        # The derivative of the probabilities with respect to the parameters,
+        # for the standard errors of the marginal effects of dummy and count
+        # regressors. GLM's version needs the derivative of the inverse link,
+        # which the multinomial logit link does not have.
+        if self.offset is not None:
+            raise NotImplementedError("offset and exposure not supported")
+        lin_pred = np.dot(exog, params)
+        dmat = self.mean_deriv(exog, lin_pred)
+        if "ey" in transform:
+            dmat /= self.family.link.inverse(lin_pred)[:, None]
+        return dmat
+
+    @Appender(_gee_multicategory_fit_doc)
     def fit(
         self,
         maxiter=60,
@@ -3049,6 +4111,7 @@ class NominalGEE(GEE):
         params_niter=1,
         first_dep_update=0,
         cov_type="robust",
+        use_t=False,
     ):
 
         rslt = super().fit(
@@ -3058,6 +4121,7 @@ class NominalGEE(GEE):
             params_niter,
             first_dep_update,
             cov_type=cov_type,
+            use_t=use_t,
         )
         if rslt is None:
             warnings.warn(
@@ -3074,6 +4138,7 @@ class NominalGEE(GEE):
             rslt.cov_params() / rslt.scale,
             rslt.scale,
             cov_type=cov_type,
+            use_t=use_t,
             attr_kwds=res_kwds,
         )
         # TODO: document or delete
@@ -3086,18 +4151,53 @@ class NominalGEE(GEE):
 class NominalGEEResults(GEEResults):
 
     __doc__ = (
-        "This class summarizes the fit of a marginal regression model"
+        "This class summarizes the fit of a marginal regression model "
         "for a nominal response using GEE.\n" + _gee_results_doc
     )
+
+    @cached_data
+    def resid_working(self):
+        """
+        Working residuals.
+
+        .. versionchanged:: 0.16.0
+
+           The working residuals are computed. They raised a ``TypeError``.
+
+        For each observation, the working residuals are ``J^{-1} (y - mu)``,
+        where ``y`` and ``mu`` are the indicators and the fitted
+        probabilities of the categories except the largest, and
+        ``J = diag(mu) - mu mu'`` is the derivative of ``mu`` with respect
+        to the linear predictors. This is the multivariate form of the
+        working residuals of a GLM, the response residuals divided by the
+        derivative of the mean with respect to the linear predictor. It
+        equals ``y / mu - y_0 / mu_0``, where ``y_0`` and ``mu_0`` are the
+        indicator and the probability of the largest category. For a
+        binary response they are ``(y - mu) / (mu (1 - mu))``.
+        """
+        ncut = self.model.ncut
+        endog = np.reshape(self._endog, (-1, ncut))
+        prob = np.reshape(self.mu, (-1, ncut))
+        # J^{-1} = diag(1 / mu) + 1 1' / mu_0, so that J^{-1} (y - mu) is
+        # y / mu - 1 + (sum(y) - sum(mu)) / mu_0 = y / mu - y_0 / mu_0
+        base = (1 - endog.sum(1)) / (1 - prob.sum(1))
+        return (endog / prob - base[:, None]).ravel()
 
     def plot_distribution(self, ax=None, exog_values=None):
         """
         Plot the fitted probabilities of endog in an nominal model,
         for specified values of the predictors.
 
+        .. versionchanged:: 0.16.0
+
+           Variables not included in a dictionary are held fixed at their
+           mean. For a response with more than two categories, they were
+           held fixed at their mean divided by the number of categories
+           minus one.
+
         Parameters
         ----------
-        ax : AxesSubplot, optional
+        ax : matplotlib.axes.Axes, optional
             An axes on which to draw the graph.  If None, new
             figure and axes objects are created
         exog_values : list of dict, optional
@@ -3108,6 +4208,11 @@ class NominalGEEResults(GEEResults):
             not included in a dictionary are held fixed at the mean
             value.
 
+        Returns
+        -------
+        matplotlib.figure.Figure
+            The figure that contains `ax`, or a new figure if `ax` is None.
+
         Examples
         --------
         We have a model with covariates 'age' and 'sex', and wish to
@@ -3117,7 +4222,7 @@ class NominalGEEResults(GEEResults):
         its mean value.
 
         >>> ex = [{"sex": 1}, {"sex": 0}]
-        >>> rslt.distribution_plot(exog_values=ex)
+        >>> rslt.plot_distribution(exog_values=ex)
         """
 
         from statsmodels.graphics import utils as gutils
@@ -3138,7 +4243,9 @@ class NominalGEEResults(GEEResults):
         ncut = self.model.family.ncut
 
         k = int(self.model.exog.shape[1] / ncut)
-        exog_means = self.model.exog.mean(0)[0:k]
+        # The first of the ncut rows of an observation holds its covariates
+        # in the first k columns
+        exog_means = self.model.exog[::ncut, 0:k].mean(0)
         exog_names = self.model.exog_names[0:k]
         exog_names = [x.split("[")[0] for x in exog_names]
 
@@ -3186,13 +4293,12 @@ class _MultinomialLogit(Link):
     The data are assumed coded as binary indicators, where each
     observed multinomial value y is coded as I(y == S[0]), ..., I(y ==
     S[-1]), where S is the set of possible response labels, excluding
-    the largest one.  Thererefore functions in this class should only
+    the largest one.  Therefore functions in this class should only
     be called using vector argument whose length is a multiple of |S|
     = ncut, which is an argument to be provided when initializing the
     class.
 
-    call and derivative use a private method _clean to trim p by 1e-10
-    so that p is in (0, 1)
+    Only the inverse transform is implemented.
     """
 
     def __init__(self, ncut):
@@ -3265,14 +4371,28 @@ class GEEMargins:
 
     Parameters
     ----------
-    results : GEEResults instance
-        The results instance of a fitted discrete choice model
+    results : GEEResults
+        The results instance of a fitted GEE model.
     args : tuple
         Args are passed to `get_margeff`. This is the same as
         results.get_margeff. See there for more information.
     kwargs : dict, optional
         Keyword args are passed to `get_margeff`. This is the same as
         results.get_margeff. See there for more information.
+
+    Attributes
+    ----------
+    margeff : ndarray
+        The marginal effects of the regressors that are not constant. If
+        `at` is "all", one row per observation.
+    margeff_se : ndarray
+        The standard errors of the marginal effects, by the delta method.
+        Not available if `at` is "all".
+    margeff_cov : ndarray
+        The covariance of the marginal effects, by the delta method. Not
+        available if `at` is "all".
+    margeff_options : dict
+        The values of `method` and `at`.
     """
 
     def __init__(self, results, args, kwargs=None):
@@ -3284,8 +4404,21 @@ class GEEMargins:
     def _reset(self):
         self._cache = {}
 
+    def _dist(self):
+        # follow use_t of the results, see GEEResults.conf_int
+        if self.results.use_t:
+            return stats.t(self.results.df_resid_inference)
+        return stats.norm
+
+    @property
+    def _stat_name(self):
+        return "t" if self.results.use_t else "z"
+
     @cache_readonly
     def tvalues(self):
+        """
+        The marginal effects divided by their standard errors.
+        """
         _check_at_is_all(self.margeff_options)
         return self.margeff / self.margeff_se
 
@@ -3310,8 +4443,8 @@ class GEEMargins:
         names = [
             _transform_names[self.margeff_options["method"]],
             "Std. Err.",
-            "z",
-            "Pr(>|z|)",
+            self._stat_name,
+            f"Pr(>|{self._stat_name}|)",
             "Conf. Int. Low",
             "Cont. Int. Hi.",
         ]
@@ -3331,8 +4464,11 @@ class GEEMargins:
 
     @cache_readonly
     def pvalues(self):
+        """
+        The two-sided p-values of the marginal effects.
+        """
         _check_at_is_all(self.margeff_options)
-        return stats.norm.sf(np.abs(self.tvalues)) * 2
+        return self._dist().sf(np.abs(self.tvalues)) * 2
 
     def conf_int(self, alpha=0.05):
         """
@@ -3352,7 +4488,7 @@ class GEEMargins:
         """
         _check_at_is_all(self.margeff_options)
         me_se = self.margeff_se
-        q = stats.norm.ppf(1 - alpha / 2)
+        q = self._dist().ppf(1 - alpha / 2)
         lower = self.margeff - q * me_se
         upper = self.margeff + q * me_se
         return np.asarray(lzip(lower, upper))
@@ -3383,11 +4519,7 @@ class GEEMargins:
             ("At:", [self.margeff_options["at"]]),
         ]
 
-        from statsmodels.iolib.summary import (
-            Summary,
-            summary_params,
-            table_extend,
-        )
+        from statsmodels.iolib.summary import Summary, summary_params
 
         exog_names = model.exog_names[:]  # copy
         smry = Summary()
@@ -3396,80 +4528,36 @@ class GEEMargins:
         if const_idx is not None:
             exog_names.pop(const_idx)
 
-        J = int(getattr(model, "J", 1))
-        if J > 1:
-            yname, yname_list = results._get_endog_name(
-                model.endog_names, None, all=True
-            )
-        else:
-            yname = model.endog_names
-            yname_list = [yname]
-
         smry.add_table_2cols(
-            self, gleft=top_left, gright=[], yname=yname, xname=exog_names, title=title
+            self, gleft=top_left, gright=[], yname=model.endog_names, title=title
         )
 
         # NOTE: add_table_params is not general enough yet for margeff
         # could use a refactor with getattr instead of hard-coded params
         # tvalues etc.
-        table = []
         conf_int = self.conf_int(alpha)
         margeff = self.margeff
         margeff_se = self.margeff_se
         tvalues = self.tvalues
         pvalues = self.pvalues
-        if J > 1:
-            for eq in range(J):
-                restup = (
-                    results,
-                    margeff[:, eq],
-                    margeff_se[:, eq],
-                    tvalues[:, eq],
-                    pvalues[:, eq],
-                    conf_int[:, :, eq],
-                )
-                tble = summary_params(
-                    restup,
-                    yname=yname_list[eq],
-                    xname=exog_names,
-                    alpha=alpha,
-                    use_t=False,
-                    skip_header=True,
-                )
-                tble.title = yname_list[eq]
-                # overwrite coef with method name
-                header = [
-                    "",
-                    _transform_names[method],
-                    "std err",
-                    "z",
-                    "P>|z|",
-                    f"[{100 - alpha * 100:3.1f}% Conf. Int.]",
-                ]
-                tble.insert_header_row(0, header)
-                # from IPython.core.debugger import Pdb; Pdb().set_trace()
-                table.append(tble)
-
-            table = table_extend(table, keep_headers=True)
-        else:
-            restup = (results, margeff, margeff_se, tvalues, pvalues, conf_int)
-            table = summary_params(
-                restup,
-                yname=yname,
-                xname=exog_names,
-                alpha=alpha,
-                use_t=False,
-                skip_header=True,
-            )
-            header = [
-                "",
-                _transform_names[method],
-                "std err",
-                "z",
-                "P>|z|",
-                f"[{100 - alpha * 100:3.1f}% Conf. Int.]",
-            ]
-            table.insert_header_row(0, header)
+        restup = (results, margeff, margeff_se, tvalues, pvalues, conf_int)
+        table = summary_params(
+            restup,
+            xname=exog_names,
+            alpha=alpha,
+            use_t=False,
+            skip_header=True,
+        )
+        header = [
+            "",
+            _transform_names[method],
+            "std err",
+            self._stat_name,
+            f"P>|{self._stat_name}|",
+            f"[{alpha / 2}",
+            f"{1 - alpha / 2}]",
+        ]
+        table.insert_header_row(0, header)
 
         smry.tables.append(table)
         return smry
@@ -3477,6 +4565,11 @@ class GEEMargins:
     def get_margeff(
         self, at="overall", method="dydx", atexog=None, dummy=False, count=False
     ):
+        """
+        Compute the marginal effects and store them in this instance.
+
+        The parameters are those of `GEEResults.get_margeff`.
+        """
 
         self._reset()  # always reset the cache when this is called
         # TODO: if at is not all or overall, we can also put atexog values

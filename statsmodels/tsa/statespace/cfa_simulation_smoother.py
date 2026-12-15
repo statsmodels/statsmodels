@@ -7,6 +7,8 @@ License: BSD-3
 
 import numpy as np
 
+from statsmodels.tools.rng_qrng import check_random_state
+
 from . import tools
 
 
@@ -23,6 +25,15 @@ class CFASimulationSmoother:
         prefix ("s", "d", "c", or "z")) and values equal to the corresponding
         Cython CFA simulation smoother class. See `tools.py` for more
         information.
+    rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        The random number generator that `simulate` draws the variates
+        with when none are given. If `rng` is None, a new ``Generator`` is
+        created using fresh entropy from the operating system. If `rng` is
+        an int or array of ints, a new ``Generator`` is created, seeded
+        with `rng`. If `rng` is already a ``Generator`` or ``RandomState``
+        instance, that instance is used.
+
+        .. versionadded:: 0.16.0
 
     Notes
     -----
@@ -62,12 +73,22 @@ class CFASimulationSmoother:
     factor and stochastic volatility models, which satisfy the restrictions
     described above.
 
+    An exact diffuse initialization of the whole state vector, or of some of
+    its blocks (see `Initialization`), gives the diffuse states prior
+    precision zero, so that the posterior mean and covariance matrix are those
+    of the exact diffuse Kalman smoother.
+
+    .. versionchanged:: 0.16.0
+
+       A block initialization in which only some blocks are diffuse is
+       supported. Depending on which block was set last, it raised
+       ``LinAlgError`` or treated the whole initial state as diffuse.
+
     **Not-yet-implemented**:
 
     There are several features that are not yet available with this simulation
     smoother:
 
-    - It does not yet allow diffuse initialization of the state vector.
     - It produces simulated states only for exactly the observations in the
       model (i.e., it cannot produce simulations for a subset of the model
       observations or for observations outside the model).
@@ -85,8 +106,9 @@ class CFASimulationSmoother:
            Optimisation 1, no. 1-2 (2009): 101-120.
     """
 
-    def __init__(self, model, cfa_simulation_smoother_classes=None):
+    def __init__(self, model, cfa_simulation_smoother_classes=None, rng=None):
         self.model = model
+        self.rng = check_random_state(rng)
 
         # Get the simulation smoother classes
         self.prefix_simulation_smoother_map = (
@@ -108,6 +130,19 @@ class CFASimulationSmoother:
             return self._simulation_smoothers[prefix]
         return None
 
+    def _posterior_simulation_smoother(self):
+        # The posterior moments are computed by `simulate`; before it is
+        # called, compute them for the current model (without simulating)
+        sim = self._simulation_smoother
+        if sim is None:
+            prefix, _, _ = self.model._initialize_representation()
+            self.model._initialize_state(prefix=prefix)
+            cls = self.prefix_simulation_smoother_map[prefix]
+            sim = cls(self.model._statespaces[prefix])
+            self._simulation_smoothers[prefix] = sim
+            sim.update_sparse_posterior_moments()
+        return sim
+
     @property
     def posterior_mean(self):
         r"""
@@ -118,21 +153,26 @@ class CFASimulationSmoother:
             \hat \alpha_t = E[\alpha_t \mid Y^n ]
 
         This posterior mean is identical to the `smoothed_state` computed by
-        the Kalman smoother.
+        the Kalman smoother. If `simulate` has not been called, the posterior
+        moments are computed for the current model.
         """
         if self._posterior_mean is None:
             self._posterior_mean = np.array(
-                self._simulation_smoother.posterior_mean, copy=True)
+                self._posterior_simulation_smoother().posterior_mean, copy=True)
         return self._posterior_mean
 
     @property
     def posterior_cov_inv_chol_sparse(self):
         r"""
         Sparse Cholesky factor of inverse posterior covariance matrix
+
+        If `simulate` has not been called, the posterior moments are computed
+        for the current model.
         """
         if self._posterior_cov_inv_chol is None:
             self._posterior_cov_inv_chol = np.array(
-                self._simulation_smoother.posterior_cov_inv_chol, copy=True)
+                self._posterior_simulation_smoother().posterior_cov_inv_chol,
+                copy=True)
         return self._posterior_cov_inv_chol
 
     @property
@@ -168,8 +208,13 @@ class CFASimulationSmoother:
         variates : ndarray, optional
             Random variates, distributed standard Normal. Usually only
             specified if results are to be replicated (e.g., to enforce a seed)
-            or for testing. If not specified, random variates are drawn. Must
-            be shaped (k_states, nobs).
+            or for testing. If not specified, random variates are drawn with
+            the simulation smoother's `rng`. Must be shaped (k_states, nobs).
+
+            .. versionchanged:: 0.16.0
+
+               The variates are drawn with `rng`. They were drawn from a new
+               generator seeded with fresh entropy on every call.
         update_posterior : bool, optional
             Whether to update the posterior mean and covariance matrix (held
             in the `posterior_mean` and `posterior_cov_inv_chol_sparse`
@@ -238,4 +283,4 @@ class CFASimulationSmoother:
             self._posterior_cov = None
 
         # Perform simulation smoothing
-        self.simulated_state = sim.simulate(variates=variates)
+        self.simulated_state = sim.simulate(variates=variates, rng=self.rng)

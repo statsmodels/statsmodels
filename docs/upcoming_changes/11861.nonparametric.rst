@@ -1,0 +1,12 @@
+- The ``FutureWarning`` that the default of ``rng`` will change is raised only
+  where random numbers are drawn: when
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariate`,
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariateConditional`,
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelReg` or
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelCensoredReg`
+  select the bandwidth with
+  ``EstimatorSettings(efficient=True, randomize=True)``, by ``TestRegCoefC``
+  and ``TestRegCoefD``, and by
+  :meth:`~statsmodels.nonparametric.kernel_regression.KernelReg.sig_test`. It
+  was raised whenever these estimators were created without ``rng``, also when
+  no random numbers were drawn. Results do not change. :pr:`11861`

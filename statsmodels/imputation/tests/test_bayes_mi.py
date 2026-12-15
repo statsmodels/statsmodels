@@ -1,6 +1,9 @@
+import copy
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
+import pytest
 
 import statsmodels.api as sm
 from statsmodels.imputation.bayes_mi import MI, BayesGaussMI
@@ -20,6 +23,78 @@ def test_pat():
     bm = BayesGaussMI(x)
     assert_allclose(bm.patterns[0], np.r_[0, 2])
     assert_allclose(bm.patterns[1], np.r_[1, 3])
+
+
+def test_column_without_observed_values():
+    x = np.ones((5, 3))
+    x[:, 1] = np.nan
+    with pytest.raises(ValueError, match="Column 1 has no observed values"):
+        BayesGaussMI(x)
+
+
+def _gibbs_data():
+    rng = np.random.default_rng(31)
+    x = rng.normal(size=(40, 3)) + np.r_[1.0, -1.0, 2.0]
+    x[:5, 0] = np.nan
+    x[5:9, 2] = np.nan
+    return x
+
+
+def test_update_data_by_hand():
+    # The missing values are drawn from their normal distribution given the
+    # observed values of the same row, at the current mean and covariance.
+    x = _gibbs_data()
+    imp = BayesGaussMI(x.copy(), rng=np.random.default_rng(4))
+    imp.update()
+    mean, cov = imp.mean.copy(), imp.cov.copy()
+    rng = copy.deepcopy(imp.rng)
+    imp.update_data()
+
+    mask = np.isnan(x)
+    assert_equal(imp.data[~mask], x[~mask])
+    for rows, miss in ((np.arange(5), [0]), (np.arange(5, 9), [2])):
+        obs = [j for j in range(3) if j not in miss]
+        coef = np.linalg.solve(cov[np.ix_(obs, obs)], cov[np.ix_(obs, miss)])
+        cmean = mean[miss] + (x[np.ix_(rows, obs)] - mean[obs]) @ coef
+        ccov = cov[np.ix_(miss, miss)] - cov[np.ix_(miss, obs)] @ coef
+        u = rng.normal(size=(len(rows), len(miss)))
+        expected = cmean + u @ np.linalg.cholesky(ccov).T
+        assert_allclose(imp.data[np.ix_(rows, miss)], expected, rtol=1e-10)
+
+
+def test_update_mean_cov_by_hand():
+    # Conjugate updates with a N(0, mean_prior) prior for the mean and an
+    # inverse Wishart(cov_prior, cov_prior_df) prior for the covariance.
+    x = _gibbs_data()
+    n, p = x.shape
+    mean_prior = np.diag([2.0, 3.0, 4.0]) + 0.5
+    cov_prior = np.array([[2.0, 0.3, 0.1], [0.3, 1.5, 0.2], [0.1, 0.2, 1.0]])
+    imp = BayesGaussMI(
+        x,
+        mean_prior=mean_prior,
+        cov_prior=cov_prior,
+        cov_prior_df=3.5,
+        rng=np.random.default_rng(5),
+    )
+    imp.update()
+    data, cov = imp.data.copy(), imp.cov.copy()
+
+    rng = copy.deepcopy(imp.rng)
+    imp.update_mean()
+    cov_inv = np.linalg.inv(cov)
+    post_cov = np.linalg.inv(n * cov_inv + np.linalg.inv(mean_prior))
+    post_mean = post_cov @ cov_inv @ data.sum(0)
+    z = rng.normal(0, 1, p)
+    expected = post_mean + np.linalg.cholesky(post_cov) @ z
+    assert_allclose(imp.mean, expected, rtol=1e-8)
+
+    rng = copy.deepcopy(imp.rng)
+    imp.update_cov()
+    resid = data - imp.mean
+    scale = resid.T @ resid + cov_prior
+    # The degrees of freedom n + cov_prior_df are rounded up to 44
+    w = rng.normal(size=(44, p)) @ np.linalg.cholesky(np.linalg.inv(scale)).T
+    assert_allclose(imp.cov, np.linalg.inv(w.T @ w), rtol=1e-8)
 
 
 def test_2x2():
@@ -106,6 +181,108 @@ def test_MI():
 
         # Test with ndarray and pandas input
         x = pd.DataFrame(x)
+
+
+class FixedImputer:
+    """Imputer that cycles through a fixed list of imputed data sets"""
+
+    def __init__(self, datasets):
+        self.datasets = datasets
+        self.n_updates = 0
+        self.data = datasets[0]
+
+    def update(self):
+        self.data = self.datasets[self.n_updates % len(self.datasets)]
+        self.n_updates += 1
+
+
+def _fixed_datasets():
+    y = [1.2, 0.4, 2.5, 1.9, 3.1, 0.7, 2.2, 1.5]
+    x1 = [0.5, -0.3, 1.1, 0.8, 1.6, -0.2, 0.9, 0.4]
+    x2 = [1.0, 2.0, 0.5, 1.5, 0.2, 2.5, 1.2, 0.8]
+    datasets = []
+    for imp_x1, imp_x2 in zip(
+        [(-0.1, 1.4), (0.3, 1.9), (-0.6, 1.2)], [1.9, 0.6, 1.1], strict=True
+    ):
+        d = np.column_stack([y, x1, x2])
+        d[[1, 4], 1] = imp_x1
+        d[6, 2] = imp_x2
+        datasets.append(d)
+    return datasets
+
+
+def _endog_exog(d):
+    return d[:, 0], sm.add_constant(d[:, 1:])
+
+
+# Rubin's rules for lm(y ~ x1 + x2) fit to the three data sets of
+# _fixed_datasets, from mitools::MIcombine (params and covariance) and
+# mice::pool (lambda) in R 4.6.2.  The HC1 covariance uses
+# MIcombine(lapply(fits, coef), lapply(fits, vcovHC, type = "HC1")).
+MI_PARAMS = [1.0919803336971758, 1.2817327886545791, -0.1535519214322745]
+MI_COV = [
+    [0.47405384750497859, -0.33059229602197027, -0.22531786728725622],
+    [-0.33059229602197027, 0.26264060701871489, 0.15857847131635583],
+    [-0.22531786728725622, 0.15857847131635583, 0.11979965648443011],
+]
+MI_LAMBDA = [0.44996479536380291, 0.57256126003452756, 0.42068631058434636]
+MI_COV_HC1 = [
+    [0.36844749905989593, -0.24860851405152340, -0.17904692419683213],
+    [-0.24860851405152373, 0.19635515409069271, 0.12043057575664001],
+    [-0.17904692419683232, 0.12043057575663998, 0.10204560089523057],
+]
+
+
+def test_MI_rubin_rules():
+    imp = FixedImputer(_fixed_datasets())
+    mi = MI(imp, sm.OLS, _endog_exog, burn=0, nrep=3, skip=0)
+    r = mi.fit(results_cb=lambda res: res)
+
+    assert_allclose(r.params, MI_PARAMS, rtol=1e-10)
+    assert_allclose(r.cov_params(), MI_COV, rtol=1e-10)
+    assert_allclose(r.bse, np.sqrt(np.diag(MI_COV)), rtol=1e-10)
+    assert_allclose(r.fmi, MI_LAMBDA, rtol=1e-10)
+    assert len(r.results) == 3
+    for res, d in zip(r.results, _fixed_datasets(), strict=True):
+        assert_allclose(res.model.exog[:, 1:], d[:, 1:])
+
+    table = r.summary().tables[1]
+    assert_allclose(table["Coef."].to_numpy(dtype=float), MI_PARAMS, rtol=1e-10)
+    assert_allclose(table["FMI"].to_numpy(dtype=float), MI_LAMBDA, rtol=1e-10)
+
+
+@pytest.mark.parametrize("how", ["fit_args", "fit_kwds"])
+def test_MI_fit_args_fit_kwds(how):
+    # OLS.fit(method, cov_type) through fit_args, or cov_type through fit_kwds
+    if how == "fit_args":
+        kwds = {"fit_args": lambda d: ["pinv", "HC1"]}
+    else:
+        kwds = {"fit_kwds": lambda d: {"cov_type": "HC1"}}
+    imp = FixedImputer(_fixed_datasets())
+    mi = MI(imp, sm.OLS, _endog_exog, burn=0, nrep=3, skip=0, **kwds)
+    r = mi.fit()
+    assert_allclose(r.params, MI_PARAMS, rtol=1e-10)
+    assert_allclose(r.cov_params(), MI_COV_HC1, rtol=1e-10)
+
+
+def test_MI_xfunc():
+    # Doubling x2 before the fit halves its coefficient and quarters its
+    # variance, and leaves the other parameters and the FMI unchanged.
+    imp = FixedImputer(_fixed_datasets())
+    mi = MI(
+        imp,
+        sm.OLS,
+        _endog_exog,
+        burn=0,
+        nrep=3,
+        skip=0,
+        xfunc=lambda d: d * np.r_[1.0, 1.0, 2.0],
+    )
+    r = mi.fit()
+    scale = np.r_[1.0, 1.0, 0.5]
+    assert_allclose(r.params, np.asarray(MI_PARAMS) * scale, rtol=1e-10)
+    assert_allclose(r.cov_params(), np.outer(scale, scale) * MI_COV, rtol=1e-10)
+    assert_allclose(r.fmi, MI_LAMBDA, rtol=1e-10)
 
 
 def test_MI_stat():

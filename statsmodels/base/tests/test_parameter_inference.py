@@ -1,0 +1,435 @@
+"""
+Tests of the score test, the information matrix ratio and the information
+criteria for misspecified models in statsmodels.base._parameter_inference,
+through the results methods of GLM and of the discrete models.
+"""
+
+import numpy as np
+from numpy.testing import assert_allclose, assert_equal
+import pandas as pd
+import pytest
+from scipy import special, stats
+
+from statsmodels.datasets import cpunish, spector
+from statsmodels.discrete.discrete_model import MNLogit, NegativeBinomialP, Poisson
+from statsmodels.genmod import families
+from statsmodels.genmod.generalized_linear_model import GLM
+from statsmodels.regression.linear_model import OLS, WLS
+from statsmodels.tools.numdiff import approx_fprime, approx_hess3
+from statsmodels.tools.tools import add_constant
+
+
+@pytest.fixture(scope="module")
+def cpunish_data():
+    data = cpunish.load_pandas()
+    exog = add_constant(data.exog[["INCOME", "PERPOVERTY", "PERBLACK"]])
+    exog_extra = pd.DataFrame(
+        {"LNVC": np.log(data.exog["VC100k96"]), "SOUTH": data.exog["SOUTH"]}
+    )
+    return data.endog, exog, exog_extra
+
+
+@pytest.fixture(scope="module")
+def poisson_data():
+    rng = np.random.default_rng(97531)
+    nobs = 300
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    exog_extra = rng.standard_normal((nobs, 2)) + 0.5
+    mean = np.exp(0.2 + 0.5 * exog[:, 1] + 0.15 * exog_extra[:, 0])
+    endog = rng.poisson(mean)
+    return endog, exog, exog_extra
+
+
+# Rao score statistic and p-value of
+#   ctl <- glm.control(epsilon=1e-15, maxit=200)
+#   fr <- glm(EXECUTIONS ~ INCOME + PERPOVERTY + PERBLACK, family=poisson,
+#             control=ctl)
+#   fu <- update(fr, . ~ . + log(VC100k96) + SOUTH)
+#   anova(fr, fu, test="Rao")
+# in R 4.6.2, cpunish data
+RAO_POISSON = (68.634458790985406, 1.2480059023934492e-15)
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        "glm_extra",
+        "glm_constrained",
+        "glm_params_constrained",
+        "poisson_extra",
+        "poisson_constrained",
+    ],
+)
+def test_score_test_poisson_rao(cpunish_data, route):
+    # The three ways of specifying the restricted model give the same test,
+    # for GLM and for the discrete Poisson model
+    endog, exog, exog_extra = cpunish_data
+    exog_full = pd.concat([exog, exog_extra], axis=1)
+    constraints = "LNVC = 0, SOUTH = 0"
+    if route == "glm_extra":
+        res = GLM(endog, exog, family=families.Poisson()).fit()
+        st = res.score_test(exog_extra=exog_extra)
+    elif route == "glm_constrained":
+        mod = GLM(endog, exog_full, family=families.Poisson())
+        st = mod.fit_constrained(constraints).score_test()
+    elif route == "glm_params_constrained":
+        mod = GLM(endog, exog_full, family=families.Poisson())
+        res_c = mod.fit_constrained(constraints)
+        st = mod.fit().score_test(
+            params_constrained=res_c.params, k_constraints=2
+        )
+    elif route == "poisson_extra":
+        start = GLM(endog, exog, family=families.Poisson()).fit().params
+        res = Poisson(endog, exog).fit(start_params=start, disp=0)
+        st = res.score_test(exog_extra=exog_extra)
+    else:
+        mod = Poisson(endog, exog_full)
+        start = GLM(endog, exog_full, family=families.Poisson()).fit().params
+        res_c = mod.fit_constrained(constraints, start_params=start, disp=0)
+        st = res_c.score_test()
+
+    # the restricted estimates are only as precise as the optimizer
+    assert_allclose(st.statistic, RAO_POISSON[0], rtol=1e-6)
+    assert_allclose(st.pvalue, RAO_POISSON[1], rtol=1e-5)
+    assert_equal(st.k_constraint, 2)
+    assert st.distribution == "chi2"
+    statistic, pvalue = st
+    assert_allclose(statistic, st.statistic, rtol=1e-15)
+    assert_allclose(pvalue, stats.chi2.sf(statistic, 2), rtol=1e-12)
+
+
+# Rao score statistic and p-value of
+#   pr <- glm(GRADE ~ GPA, family=binomial(link="probit"), control=ctl)
+#   pu <- update(pr, . ~ . + TUCE + PSI)
+#   anova(pr, pu, test="Rao")
+# in R 4.6.2, spector data. R uses the expected information.
+RAO_PROBIT_EIM = (6.8787900929398518, 0.032084088840960694)
+
+
+@pytest.mark.parametrize("observed", [True, False])
+@pytest.mark.parametrize("route", ["extra", "constrained"])
+def test_score_test_probit_observed(route, observed):
+    # The probit link is not the canonical link of the binomial family, so the
+    # observed and the expected information differ.
+    data = spector.load_pandas()
+    exog = add_constant(data.exog[["GPA"]])
+    exog_full = add_constant(data.exog[["GPA", "TUCE", "PSI"]])
+    family = families.Binomial(link=families.links.Probit())
+    mod_full = GLM(data.endog, exog_full, family=family)
+    res_c = mod_full.fit_constrained("TUCE = 0, PSI = 0")
+    if route == "extra":
+        res = GLM(data.endog, exog, family=family).fit(tol=1e-12)
+        st = res.score_test(
+            exog_extra=data.exog[["TUCE", "PSI"]], observed=observed
+        )
+    else:
+        st = res_c.score_test(observed=observed)
+
+    if observed:
+        # quadratic form in the score of the full model, using its analytic
+        # score and observed Hessian at the restricted estimates
+        params = np.asarray(res_c.params)
+        score = mod_full.score(params)
+        hess = mod_full.hessian(params, observed=True)
+        expected = -score @ np.linalg.solve(hess, score)
+        assert_allclose(st.statistic, expected, rtol=1e-6)
+        assert not np.allclose(st.statistic, RAO_PROBIT_EIM[0], rtol=1e-2)
+    else:
+        assert_allclose(st.statistic, RAO_PROBIT_EIM[0], rtol=1e-6)
+        assert_allclose(st.pvalue, RAO_PROBIT_EIM[1], rtol=1e-6)
+    assert_equal(st.k_constraint, 2)
+
+
+def test_score_test_gaussian_closed_form():
+    # For the Gaussian family with the scale estimated in the restricted
+    # model, the score statistic for omitted variables is
+    # (ssr_r - ssr_u) / (ssr_r / df_resid_r)
+    rng = np.random.default_rng(24680)
+    nobs = 80
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    exog_extra = rng.standard_normal((nobs, 2))
+    endog = exog.sum(1) + 0.3 * exog_extra[:, 1] + rng.standard_normal(nobs)
+    res = GLM(endog, exog, family=families.Gaussian()).fit()
+    st = res.score_test(exog_extra=exog_extra)
+
+    res_r = OLS(endog, exog).fit()
+    res_u = OLS(endog, np.column_stack((exog, exog_extra))).fit()
+    expected = (res_r.ssr - res_u.ssr) / (res_r.ssr / res_r.df_resid)
+    assert_allclose(st.statistic, expected, rtol=1e-10)
+    assert_allclose(st.pvalue, stats.chi2.sf(expected, 2), rtol=1e-9)
+
+
+@pytest.mark.parametrize("redundant", [False, True])
+def test_score_test_redundant_exog_extra(poisson_data, redundant):
+    # A column of exog_extra that is a linear combination of the other
+    # columns and of exog adds no constraint. The reference is the quadratic
+    # form in the analytic score and Hessian of the full model with the two
+    # independent columns, at the restricted estimates.
+    endog, exog, exog_extra = poisson_data
+    res = GLM(endog, exog, family=families.Poisson()).fit(tol=1e-12)
+    extra = exog_extra
+    if redundant:
+        combination = exog_extra[:, 0] - 2 * exog[:, 1] + 1
+        extra = np.column_stack((exog_extra, combination))
+    st = res.score_test(exog_extra=extra)
+
+    exog_full = np.column_stack((exog, exog_extra))
+    mod_full = GLM(endog, exog_full, family=families.Poisson())
+    params = np.r_[res.params, 0, 0]
+    score = mod_full.score(params)
+    expected = -score @ np.linalg.solve(mod_full.hessian(params), score)
+    assert_allclose(st.statistic, expected, rtol=1e-10)
+    assert_equal(st.k_constraint, 2)
+    assert_allclose(st.pvalue, stats.chi2.sf(expected, 2), rtol=1e-9)
+
+
+def test_score_test_exog_extra_invalid(poisson_data):
+    endog, exog, exog_extra = poisson_data
+    res = GLM(endog, exog, family=families.Poisson()).fit()
+    with pytest.raises(ValueError, match="same number of rows"):
+        res.score_test(exog_extra=exog_extra[:-1])
+    extra_nan = exog_extra.copy()
+    extra_nan[3, 1] = np.nan
+    with pytest.raises(ValueError, match="nan or infinite"):
+        res.score_test(exog_extra=extra_nan)
+    with pytest.raises(ValueError, match="in the span of exog"):
+        res.score_test(exog_extra=exog[:, 1:] @ [[1.0], [-2.0]] + 3)
+
+
+@pytest.mark.parametrize("model", ["glm", "poisson"])
+def test_score_test_hc0_auxiliary_regression(poisson_data, model):
+    # Robust score test against the auxiliary regression of Wooldridge:
+    # u_i = resid_i * r_i where r_i are the residuals of the weighted
+    # regression of exog_extra on exog with weights mu, and lm_u = nobs - SSR
+    # of the regression of ones on u is the robust score test with the
+    # uncentered outer product of the scores. The covariance of the score
+    # in score_test is nobs times the sample covariance of the scores, which
+    # is centered and has the divisor nobs - 1. By the Sherman-Morrison
+    # formula, the statistic is then (nobs - 1) / nobs * lm_u / (1 - lm_u/nobs)
+    endog, exog, exog_extra = poisson_data
+    nobs = exog.shape[0]
+    if model == "glm":
+        res = GLM(endog, exog, family=families.Poisson()).fit(
+            cov_type="HC0", tol=1e-12
+        )
+    else:
+        res = Poisson(endog, exog).fit(
+            disp=0, method="newton", tol=1e-12, cov_type="HC0"
+        )
+    # cov_type of the results is used by default
+    st = res.score_test(exog_extra=exog_extra)
+    st_hc0 = res.score_test(exog_extra=exog_extra, cov_type="HC0")
+    assert_allclose(st_hc0.statistic, st.statistic, rtol=1e-13)
+
+    mu = res.predict()
+    r = np.column_stack(
+        [ex - WLS(ex, exog, weights=mu).fit().fittedvalues for ex in exog_extra.T]
+    )
+    u = (endog - mu)[:, None] * r
+    lm_u = nobs - OLS(np.ones(nobs), u).fit().ssr
+    expected = (nobs - 1) / nobs * lm_u / (1 - lm_u / nobs)
+    assert_allclose(st.statistic, expected, rtol=1e-7)
+    assert_allclose(st.pvalue, stats.chi2.sf(expected, 2), rtol=1e-6)
+    assert_equal(st.k_constraint, 2)
+
+
+def test_score_test_hc0_constrained(poisson_data):
+    # the robust test of a fit_constrained result is the same as the robust
+    # test for omitted variables
+    endog, exog, exog_extra = poisson_data
+    res = GLM(endog, exog, family=families.Poisson()).fit(tol=1e-12)
+    st = res.score_test(exog_extra=exog_extra, cov_type="HC0")
+    exog_full = np.column_stack((exog, exog_extra))
+    mod_full = GLM(endog, exog_full, family=families.Poisson())
+    res_c = mod_full.fit_constrained("x3 = 0, x4 = 0")
+    st_c = res_c.score_test(cov_type="HC0")
+    assert_allclose(st_c.statistic, st.statistic, rtol=1e-6)
+    assert_equal(st_c.k_constraint, 2)
+
+
+def test_score_test_mnlogit():
+    # multinomial models have one parameter per extra column and equation,
+    # the reference is the quadratic form in the analytic score and Hessian
+    # of the full model at the restricted estimates
+    rng = np.random.default_rng(13579)
+    nobs = 400
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    exog_extra = rng.standard_normal((nobs, 2)) + 0.5
+    linpred = np.column_stack(
+        (
+            np.zeros(nobs),
+            0.3 + 0.5 * exog[:, 1] + 0.3 * exog_extra[:, 0],
+            -0.2 + 0.4 * exog[:, 2],
+        )
+    )
+    prob = np.exp(linpred)
+    prob /= prob.sum(1, keepdims=True)
+    endog = (prob.cumsum(1) < rng.uniform(size=(nobs, 1))).sum(1)
+    res = MNLogit(endog, exog).fit(disp=0, method="newton", tol=1e-12)
+    st = res.score_test(exog_extra=exog_extra)
+
+    mod_full = MNLogit(endog, np.column_stack((exog, exog_extra)))
+    params = np.vstack((res.params, np.zeros((2, 2)))).ravel(order="F")
+    score = mod_full.score(params)
+    expected = -score @ np.linalg.solve(mod_full.hessian(params), score)
+    assert_allclose(st.statistic, expected, rtol=1e-10)
+    # two extra columns in each of the two equations
+    assert_equal(st.k_constraint, 4)
+    assert_allclose(st.pvalue, stats.chi2.sf(expected, 4), rtol=1e-9)
+
+
+def _nb2_loglikeobs(params, endog, exog, exog2):
+    # NB2 log-likelihood of the observations in which the dispersion is
+    # linear in exog2, written independently of NegativeBinomialP
+    k = exog.shape[1]
+    mu = np.exp(exog @ params[:k])
+    alpha = exog2 @ params[k:]
+    size = 1 / alpha
+    return (
+        special.gammaln(endog + size)
+        - special.gammaln(size)
+        - special.gammaln(endog + 1)
+        + size * np.log(size / (size + mu))
+        + endog * np.log(mu / (size + mu))
+    )
+
+
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0"])
+@pytest.mark.parametrize("which", ["mean", "dispersion", "both"])
+def test_score_test_negbin_two_parts(which, cov_type):
+    # A tuple exog_extra tests omitted variables in the mean and in the
+    # dispersion of NegativeBinomialP. The reference uses the numerical
+    # scores and Hessian of an independently written log-likelihood of the
+    # extended model at the restricted estimates.
+    rng = np.random.default_rng(86420)
+    nobs = 500
+    exog = add_constant(rng.standard_normal(nobs))
+    extra = rng.standard_normal((nobs, 1))
+    extra2 = rng.uniform(size=(nobs, 1))
+    mu = np.exp(0.5 + 0.4 * exog[:, 1])
+    endog = rng.negative_binomial(2, 2 / (2 + mu))
+    res = NegativeBinomialP(endog, exog, p=2).fit(
+        disp=0, method="newton", tol=1e-12
+    )
+    ex_mean = extra if which in ("mean", "both") else None
+    ex_disp = extra2 if which in ("dispersion", "both") else None
+    st = res.score_test(exog_extra=(ex_mean, ex_disp), cov_type=cov_type)
+
+    exog_full = exog if ex_mean is None else np.column_stack((exog, ex_mean))
+    exog2 = np.ones((nobs, 1))
+    if ex_disp is not None:
+        exog2 = np.column_stack((exog2, ex_disp))
+    k_mean_extra = exog_full.shape[1] - exog.shape[1]
+    params = np.concatenate(
+        (res.params[:-1], np.zeros(k_mean_extra), res.params[-1:])
+    )
+    params = np.concatenate((params, np.zeros(exog2.shape[1] - 1)))
+
+    def loglikeobs(p):
+        return _nb2_loglikeobs(p, endog, exog_full, exog2)
+
+    def loglike(p):
+        return loglikeobs(p).sum()
+
+    score = approx_fprime(params, loglike, centered=True)
+    hess = approx_hess3(params, loglike)
+    k_constr = k_mean_extra + exog2.shape[1] - 1
+    if cov_type == "nonrobust":
+        expected = -score @ np.linalg.solve(hess, score)
+    else:
+        # sandwich form in the scores of the tested parameters after
+        # projecting out the scores of the estimated parameters, with nobs
+        # times the sample covariance of the scores, see the HC0 test above
+        k_mean = exog_full.shape[1]
+        idx_test = np.r_[
+            np.arange(exog.shape[1], k_mean),
+            k_mean + 1 + np.arange(k_constr - k_mean_extra),
+        ]
+        idx_est = np.setdiff1d(np.arange(len(params)), idx_test)
+        info = -hess
+        proj = info[np.ix_(idx_test, idx_est)] @ np.linalg.inv(
+            info[np.ix_(idx_est, idx_est)]
+        )
+        score_obs = approx_fprime(params, loglikeobs, centered=True)
+        u = score_obs[:, idx_test] - score_obs[:, idx_est] @ proj.T
+        score_test = score[idx_test]
+        cov_u = nobs * np.atleast_2d(np.cov(u.T))
+        expected = score_test @ np.linalg.solve(cov_u, score_test)
+    # numerical derivatives
+    assert_allclose(st.statistic, expected, rtol=1e-4)
+    assert_equal(st.k_constraint, k_constr)
+    assert_allclose(st.pvalue, stats.chi2.sf(st.statistic, k_constr), rtol=1e-12)
+
+
+def test_score_test_errors(poisson_data):
+    endog, exog, exog_extra = poisson_data
+    res = GLM(endog, exog, family=families.Poisson()).fit()
+    with pytest.raises(ValueError, match="k_constraints needs to be given"):
+        res.score_test()
+    with pytest.raises(NotImplementedError, match="Only cov_type"):
+        res.score_test(exog_extra=exog_extra, cov_type="HC1")
+    exog_full = np.column_stack((exog, exog_extra))
+    mod_full = GLM(endog, exog_full, family=families.Poisson())
+    res_c = mod_full.fit_constrained("x3 = 0, x4 = 0")
+    with pytest.raises(NotImplementedError, match="constrained fit result"):
+        res_c.score_test(exog_extra=exog_extra)
+
+
+@pytest.mark.parametrize("model", ["glm", "poisson"])
+@pytest.mark.parametrize("return_object", [True, False])
+def test_score_test_return_object_deprecated(poisson_data, model, return_object):
+    # return_object has no effect
+    endog, exog, exog_extra = poisson_data
+    if model == "glm":
+        res = GLM(endog, exog, family=families.Poisson()).fit()
+    else:
+        res = Poisson(endog, exog).fit(disp=0)
+    st = res.score_test(exog_extra=exog_extra)
+    with pytest.warns(FutureWarning, match="return_object has no effect") as rec:
+        st_ro = res.score_test(exog_extra=exog_extra, return_object=return_object)
+    # the warning points to the caller of score_test
+    assert rec[0].filename == __file__
+    assert_allclose(st_ro.statistic, st.statistic, rtol=1e-13)
+    assert_allclose(st_ro.pvalue, st.pvalue, rtol=1e-13)
+    assert_equal(st_ro.k_constraint, st.k_constraint)
+
+
+@pytest.fixture(scope="module")
+def poisson_overdispersed():
+    rng = np.random.default_rng(1122)
+    nobs = 400
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    mu = np.exp(0.5 + 0.5 * exog[:, 1])
+    endog = rng.negative_binomial(1, 1 / (1 + mu))
+    res = Poisson(endog, exog).fit(disp=0, method="newton", tol=1e-12)
+    res_hc0 = Poisson(endog, exog).fit(
+        disp=0, method="newton", tol=1e-12, cov_type="HC0"
+    )
+    return res, res_hc0
+
+
+def test_im_ratio_tic_gbic(poisson_overdispersed):
+    # im_ratio is inv(-H) times the outer product of the scores; with
+    # cov_type HC0 it is computed as the sandwich covariance times -H, which
+    # is the same matrix
+    res, res_hc0 = poisson_overdispersed
+    imr = res.im_ratio
+    assert_allclose(res_hc0.im_ratio, imr, rtol=1e-8)
+    # the overdispersion makes the variance of the score larger than the
+    # information
+    assert np.trace(imr) > 1.5 * 3
+
+    tic = -2 * res.llf + 2 * np.trace(res_hc0.im_ratio)
+    assert_allclose(res.info_criteria("tic"), tic, rtol=1e-10)
+    # without misspecification tic would be close to aic
+    assert res.info_criteria("tic") > res.aic + 3
+
+    k_params = 3
+    gbic = (
+        -2 * res.llf
+        + k_params * np.log(res.nobs)
+        - np.linalg.slogdet(res_hc0.im_ratio)[1]
+    )
+    gbic_val, gbicp_val = res.info_criteria("gbic")
+    assert_allclose(gbic_val, gbic, rtol=1e-10)
+    assert_allclose(gbicp_val, gbic + np.trace(res_hc0.im_ratio), rtol=1e-10)

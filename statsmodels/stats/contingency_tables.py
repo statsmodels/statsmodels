@@ -36,7 +36,7 @@ from scipy import stats
 from statsmodels import iolib
 from statsmodels.tools import sm_exceptions
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 
 def _make_df_square(table):
@@ -121,8 +121,8 @@ class Table:
     table : array_like
         A contingency table.
     shift_zeros : bool, optional
-        If True and any cell count is zero, add 0.5 to all values
-        in the table.
+        If True, cells with a count of zero are set to 0.5. The other
+        cells are not changed.
 
     Attributes
     ----------
@@ -160,6 +160,7 @@ class Table:
         _check_cell_counts(self.table)
 
         if shift_zeros and (self.table.min() == 0):
+            self.table = self.table.copy()
             self.table[self.table == 0] = 0.5
 
     def __str__(self):
@@ -180,8 +181,8 @@ class Table:
             The raw data, from which a contingency table is constructed
             using the first two columns.
         shift_zeros : bool, optional
-            If True and any cell count is zero, add 0.5 to all values
-            in the table.
+            If True, cells with a count of zero are set to 0.5. The other
+            cells are not changed.
 
         Returns
         -------
@@ -192,6 +193,7 @@ class Table:
         if isinstance(data, pd.DataFrame):
             table = pd.crosstab(data.iloc[:, 0], data.iloc[:, 1])
         else:
+            data = np.asarray(data)
             table = pd.crosstab(data[:, 0], data[:, 1])
 
         return cls(table, shift_zeros)
@@ -273,6 +275,8 @@ class Table:
 
         if col_scores is None:
             col_scores = np.arange(self.table.shape[1])
+        row_scores = np.asarray(row_scores)
+        col_scores = np.asarray(col_scores)
 
         if len(row_scores) != self.table.shape[0]:
             msg = (
@@ -491,8 +495,8 @@ class SquareTable(Table):
         A square contingency table, or DataFrame that is converted
         to a square form.
     shift_zeros : bool, optional
-        If True and any cell count is zero, add 0.5 to all values
-        in the table.
+        If True, cells with a count of zero are set to 0.5. The other
+        cells are not changed.
 
     Notes
     -----
@@ -507,6 +511,8 @@ class SquareTable(Table):
 
     def __init__(self, table, shift_zeros=True):
         table = _make_df_square(table)  # Non-pandas passes through
+        if not isinstance(table, pd.DataFrame):
+            table = np.asarray(table)
         k1, k2 = table.shape
         if k1 != k2:
             raise ValueError("table must be square")
@@ -710,8 +716,8 @@ class Table2x2(SquareTable):
     table : array_like
         A 2x2 contingency table
     shift_zeros : bool, optional
-        If True, 0.5 is added to all cells of the table if any cell is
-        equal to zero.
+        If True, cells with a count of zero are set to 0.5. The other
+        cells are not changed.
 
     Notes
     -----
@@ -728,7 +734,7 @@ class Table2x2(SquareTable):
 
     def __init__(self, table, shift_zeros=True):
 
-        if type(table) is list:
+        if not isinstance(table, pd.DataFrame):
             table = np.asarray(table)
 
         if (table.ndim != 2) or (table.shape[0] != 2) or (table.shape[1] != 2):
@@ -747,8 +753,8 @@ class Table2x2(SquareTable):
             The raw data, the first column defines the rows and the
             second column defines the columns.
         shift_zeros : bool, optional
-            If True, and if there are any zeros in the contingency
-            table, add 0.5 to all four cells of the table.
+            If True, cells with a count of zero are set to 0.5. The other
+            cells are not changed.
 
         Returns
         -------
@@ -759,6 +765,7 @@ class Table2x2(SquareTable):
         if isinstance(data, pd.DataFrame):
             table = pd.crosstab(data.iloc[:, 0], data.iloc[:, 1])
         else:
+            data = np.asarray(data)
             table = pd.crosstab(data[:, 0], data[:, 1])
         return cls(table, shift_zeros)
 
@@ -825,7 +832,7 @@ class Table2x2(SquareTable):
         _ = string_like(method, "method", options=("normal",))
         if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-        f = -stats.norm.ppf(alpha / 2)
+        f = -stats.norm.ppf(np.divide(alpha, 2))
         lor = self.log_oddsratio
         se = self.log_oddsratio_se
         lcb = lor - f * se
@@ -917,7 +924,7 @@ class Table2x2(SquareTable):
         _ = string_like(method, "method", options=("normal",))
         if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-        f = -stats.norm.ppf(alpha / 2)
+        f = -stats.norm.ppf(np.divide(alpha, 2))
         lrr = self.log_riskratio
         se = self.log_riskratio_se
         lcb = lrr - f * se
@@ -1204,7 +1211,7 @@ class StratifiedTable:
             upper left cell under the null hypothesis. Otherwise the
             statistic is not corrected.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                The correction is no longer applied if ``|sum(a - E(a))|`` is
                smaller than 0.5. Previously ``min(0.5, |sum(a - E(a))|)`` was
@@ -1382,7 +1389,7 @@ class StratifiedTable:
         If a stratum has a row or column total of zero, the statistic and the
         p-value are NaN.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The test can be computed if the pooled odds ratio is exactly 1,
            where it was NaN before. The fitted counts are computed in a way
@@ -1510,7 +1517,14 @@ def mcnemar(table, exact=True, correction=True):
         test statistic for large sample sizes.
     correction : bool, optional
         If True, then a continuity correction is used for the chisquare
-        distribution (if exact is False.)
+        distribution (if exact is False.) As in R's ``mcnemar.test``, the
+        correction is not applied if the two off-diagonal counts are equal.
+
+        .. versionchanged:: 0.16.0
+
+           The correction is no longer applied if the two off-diagonal counts
+           are equal. Previously the statistic was ``1 / (n1 + n2)`` for
+           equal counts, and ``inf`` with a p-value of 0 if both are 0.
 
     Returns
     -------
@@ -1537,15 +1551,14 @@ def mcnemar(table, exact=True, correction=True):
     This is a special case of Cochran's Q test, and of the homogeneity
     test. The results when the chisquare distribution is used are
     identical, except for continuity correction.
+
+    If both off-diagonal counts are 0, there is nothing to test. The
+    statistic and the p-value are nan (0 / 0, as in R) if exact is False,
+    with or without the correction, and the p-value is 1 if exact is True.
     """
 
     table = _make_df_square(table)
-    table = np.asarray(table, dtype=np.float64)
-    if table.ndim != 2:
-        raise ValueError(
-            "mcnemar requires a two-dimensional contingency table, but the input has "
-            f"shape {table.shape}."
-        )
+    table = array_like(table, "table", shape=(None, None))
     if table.shape != (2, 2):
         raise ValueError(
             "mcnemar requires a 2x2 contingency table, but the input has "
@@ -1566,7 +1579,8 @@ def mcnemar(table, exact=True, correction=True):
         pvalue = stats.binom.cdf(statistic, int_sum, 0.5) * 2
         pvalue = np.minimum(pvalue, 1)  # limit to 1 if n1==n2
     else:
-        corr = int(correction)  # convert bool to 0 or 1
+        # no correction for equal counts, |n1 - n2| - 1 would be negative
+        corr = int(correction and n1 != n2)  # convert bool to 0 or 1
         statistic = (np.abs(n1 - n2) - corr) ** 2 / (1.0 * (n1 + n2))
         df = 1
         pvalue = stats.chi2.sf(statistic, df)
@@ -1614,7 +1628,7 @@ def cochrans_q(x, return_object=None):
         .. deprecated:: 0.15.0
 
             ``return_object`` no longer affects the return value and will be
-            removed in statsmodels 0.16.0. Passing it raises a
+            removed in statsmodels 0.17.0. Passing it raises a
             ``FutureWarning``; simply stop passing it.
 
     Returns
@@ -1634,6 +1648,16 @@ def cochrans_q(x, return_object=None):
         returned, and exposes the same ``statistic``, ``pvalue`` and ``df``
         attributes as the bunch that ``return_object=True`` returned. See
         :class:`~statsmodels.stats.contingency_tables.CochransQResult`.
+
+    Raises
+    ------
+    ValueError
+        If `x` has fewer than 2 columns.
+
+        .. versionchanged:: 0.16.0
+
+           Before, a single column gave a statistic and p-value of nan
+           with a RuntimeWarning.
 
     Notes
     -----
@@ -1660,7 +1684,7 @@ def cochrans_q(x, return_object=None):
     if return_object is not None:
         warnings.warn(
             "The return_object keyword of cochrans_q no longer changes the "
-            "return value and will be removed in statsmodels 0.16.0. "
+            "return value and will be removed in statsmodels 0.17.0. "
             "cochrans_q now always returns a CochransQResult, which unpacks "
             "as (statistic, pvalue, df) and also exposes .statistic, "
             ".pvalue and .df. Stop passing return_object to silence this "
@@ -1672,6 +1696,11 @@ def cochrans_q(x, return_object=None):
     x = np.asarray(x, dtype=np.float64)
     gruni = np.unique(x)
     N, k = x.shape
+    if k < 2:
+        raise ValueError(
+            "Cochran's Q test compares the proportions of at least 2 "
+            f"variables, x must have at least 2 columns, got {k}"
+        )
     count_row_success = (x == gruni[-1]).sum(1, float)
     count_col_success = (x == gruni[-1]).sum(0, float)
     count_row_ss = count_row_success.sum()

@@ -31,7 +31,7 @@ NOTE = """::
     Number of Variables - 7
     Variable name definitions::
 
-        EXECUTIONS - Executions in 1996
+        EXECUTIONS - Executions in 1997
         INCOME - Median per capita income in 1996 dollars
         PERPOVERTY - Percent of the population classified as living in poverty
         PERBLACK - Percent of black citizens in the population

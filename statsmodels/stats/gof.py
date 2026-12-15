@@ -21,9 +21,9 @@ changes
 from typing import NamedTuple
 
 import numpy as np
-from scipy import stats
+from scipy import special, stats
 
-from statsmodels.tools.validation import int_like, string_like
+from statsmodels.tools.validation import array_like, int_like, string_like
 
 
 # copied from regression/stats.utils
@@ -54,6 +54,11 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
         * 'cressie_read': a = 2/3
     axis : int, optional
         axis for observations of one series
+
+        .. versionchanged:: 0.16.0
+
+           A negative ``axis`` counts from the end, as in NumPy. It used to
+           raise an error or, for some shapes, give wrong statistics.
     ddof : int, optional
         degrees of freedom correction,
 
@@ -63,6 +68,39 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
         Discrepancy of observed values.
     pvalue : float or ndarray
         The p-value.
+
+    Raises
+    ------
+    TypeError
+        If ``axis`` is not an integer.
+    numpy.exceptions.AxisError
+        If ``axis`` is out of bounds for ``observed``.
+
+    Notes
+    -----
+    For ``lambd=0`` (``"loglikeratio"``, the G-test) a zero observed count
+    contributes 0 to the statistic, :math:`0 \ln(0) = 0`, so the statistic
+    is finite if the expected counts are positive.
+
+    The other exponents are not changed. A zero observed count with a
+    positive expected count gives a finite statistic for positive exponents,
+    for example ``"pearson"`` and ``"cressie_read"``. It gives an infinite
+    statistic and a p-value of 0 for ``lambd=-1``
+    (``"modified_loglikeratio"``), and ``nan`` for the other negative
+    exponents, including ``"freeman_tukey"``; both emit a
+    ``RuntimeWarning``. A zero expected count with a positive observed count
+    gives an infinite statistic for ``lambd=0`` and ``nan`` for ``lambd=-1``,
+    with a ``RuntimeWarning``.
+
+    A cell with zero observed and zero expected count gives ``nan`` for every
+    exponent, including ``lambd=0``, with a ``RuntimeWarning``, as in
+    `scipy.stats.power_divergence`. ``DescTools::GTest`` in R counts such a
+    cell as 0 in the G statistic.
+
+    .. versionchanged:: 0.16.0
+
+       For ``lambd=0``, zero observed counts used to return ``(nan, nan)``
+       with a ``RuntimeWarning``. They now contribute 0 to the statistic.
 
     References
     ----------
@@ -120,6 +158,12 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
     o = np.array(observed)
     e = np.array(expected)
 
+    axis = int_like(axis, "axis", strict=True)
+    # Only in-range negative axes are aliases of ``axis + o.ndim``.  Leave
+    # out-of-range axes untouched so NumPy still raises AxisError for them.
+    if -o.ndim <= axis < 0:
+        axis += o.ndim
+
     if isinstance(lambd, str):
         lambd = string_like(
             lambd,
@@ -172,7 +216,7 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
 
     # Note: taken from formulas, to simplify cancel n
     if a == 0:   # log likelihood ratio
-        D_obs = 2*n * np.sum(o/(1.0*nt) * np.log(o/e), axis=axis)
+        D_obs = 2*n * np.sum(special.xlogy(o/(1.0*nt), o/e), axis=axis)
     elif a == -1:  # modified log likelihood ratio
         D_obs = 2*n * np.sum(e/(1.0*nt) * np.log(e/o), axis=axis)
     else:
@@ -224,7 +268,7 @@ def gof_chisquare_discrete(distfn, arg, rvs, alpha, msg):
     dropped. The last bin can have a very small expected count, which makes
     the chisquare approximation of the p-value unreliable.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        The support of the distribution is taken from ``distfn.support(*arg)``
        instead of a fixed window of integers from -1000 to 1000. The bins
@@ -369,7 +413,7 @@ def gof_binning_discrete(rvs, distfn, arg, nsupp=20):
     methods assume that the support is integer valued and that loc is an
     integer.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        The support of the distribution is taken from ``distfn.support(*arg)``
        instead of a fixed window of integers from -1000 to 1000. The bins
@@ -491,10 +535,17 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
     Parameters
     ----------
     f_obs : array_like
-        Observed frequencies.
+        Observed frequencies. If 2-d, each column holds the frequencies of
+        one sample over the bins in the rows, and the test is computed for
+        each column.
     f_exp : array_like, optional
         Expected frequencies. If None, then the observed frequencies are
         assumed to follow a uniform distribution over the bins.
+
+        .. versionchanged:: 0.16.0
+
+           The uniform distribution is also used for 2-d ``f_obs``, which
+           raised a ValueError before.
     value : float, optional
         Value of the effect size under the null hypothesis.
     ddof : int, optional
@@ -507,9 +558,10 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
 
     Returns
     -------
-    chisq : float
-        The chisquare test statistic.
-    pvalue : float
+    chisq : float or ndarray
+        The chisquare test statistic, an array with one value for each
+        column of a 2-d ``f_obs``.
+    pvalue : float or ndarray
         The p-value based on the chisquare distribution if ``value`` is
         zero, or on the noncentral chisquare distribution otherwise.
 
@@ -541,9 +593,8 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
     n_bins = len(f_obs)
     nobs = f_obs.sum(0)
     if f_exp is None:
-        # uniform distribution
-        f_exp = np.empty(n_bins, float)
-        f_exp.fill(nobs / float(n_bins))
+        # uniform distribution, for each column if f_obs is 2-d
+        f_exp = np.broadcast_to(nobs / float(n_bins), f_obs.shape)
 
     f_exp = np.asarray(f_exp, float)
 
@@ -586,12 +637,17 @@ def chisquare_power(effect_size, nobs, n_bins, alpha=0.05, ddof=0):
 
     Returns
     -------
-    power : float
+    power : float or ndarray
         power of the test at given significance level at effect size
 
     Notes
     -----
     This function also works vectorized if all arguments broadcast.
+
+    .. versionchanged:: 0.16.0
+
+       effect_size, nobs and n_bins can be lists or tuples. They used to
+       raise a TypeError.
 
     This can also be used to calculate the power for power divergence test.
     However, for the range of more extreme values of the power divergence
@@ -608,6 +664,9 @@ def chisquare_power(effect_size, nobs, n_bins, alpha=0.05, ddof=0):
     statsmodels.stats.GofChisquarePower
 
     """
+    effect_size = array_like(effect_size, "effect_size", mindim=0)
+    nobs = array_like(nobs, "nobs", mindim=0)
+    n_bins = array_like(n_bins, "n_bins", mindim=0)
     if not np.all(np.greater(nobs, 0)):
         raise ValueError("nobs must be positive")
     if not np.all(np.greater_equal(n_bins, 1)):
@@ -646,15 +705,24 @@ def chisquare_effectsize(probs0, probs1, correction=None, cohen=True, axis=0):
         If True, then the square root is returned as in the definition of the
         effect size by Cohen (1977), If False, then the original effect size
         is returned.
-    axis : int, optional
+    axis : int or None, optional
         If the probability arrays broadcast to more than 1 dimension, then
-        this is the axis over which the sums are taken.
+        this is the axis over which the sums are taken. If None, the sums
+        are taken over all elements.
 
     Returns
     -------
     effectsize : float
         effect size of chisquare test
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       An `axis` other than the first works, and `axis` is an axis of the
+       broadcast probability arrays. An `axis` other than the first used to
+       raise an error, or, if the shapes happened to broadcast, return a
+       wrong effect size. Each array was normalized over its own `axis`
+       before broadcasting.
     """
     probs0 = np.asarray(probs0, float)
     probs1 = np.asarray(probs1, float)
@@ -662,8 +730,9 @@ def chisquare_effectsize(probs0, probs1, correction=None, cohen=True, axis=0):
     if np.any(probs0 < 0) or np.any(probs1 < 0):
         raise ValueError("probs0 and probs1 must be non-negative")
 
-    probs0 = probs0 / probs0.sum(axis)
-    probs1 = probs1 / probs1.sum(axis)
+    probs0, probs1 = np.broadcast_arrays(probs0, probs1)
+    probs0 = probs0 / probs0.sum(axis, keepdims=True)
+    probs1 = probs1 / probs1.sum(axis, keepdims=True)
 
     d2 = ((probs1 - probs0)**2 / probs0).sum(axis)
 

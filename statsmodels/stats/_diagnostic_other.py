@@ -159,12 +159,40 @@ from statsmodels.tools.validation import string_like
 
 
 class ResultsGeneric:
+    """
+    Generic container for test results
+
+    Parameters
+    ----------
+    **kwds
+        Keyword arguments, each attached as an attribute of the instance.
+    """
 
     def __init__(self, **kwds):
         self.__dict__.update(kwds)
 
 
 class TestResults(ResultsGeneric):
+    """
+    Results of the three versions of the score test of :func:`lm_test_glm`
+
+    Parameters
+    ----------
+    c1 : float
+        Score statistic that assumes that the variance function is
+        correctly specified, including a scale of one.
+    pval1 : float
+        p-value of `c1` based on the chi-square distribution.
+    c2 : float
+        Score statistic robust to over- or underdispersion, i.e., the
+        variance is correctly specified up to a scale factor.
+    pval2 : float
+        p-value of `c2` based on the chi-square distribution.
+    c3 : float
+        Score statistic robust to any heteroscedasticity.
+    pval3 : float
+        p-value of `c3` based on the chi-square distribution.
+    """
 
     def __init__(self, c1, pval1, c2, pval2, c3, pval3):
         self.c1 = c1
@@ -175,6 +203,15 @@ class TestResults(ResultsGeneric):
         self.pval3 = pval3
 
     def summary(self):
+        """
+        Text summary of the three versions of the score test
+
+        Returns
+        -------
+        str
+            The statistic and p-value of each version of the test and the
+            assumptions under which each version is valid.
+        """
         txt = "Specification Test (LM, score)\n"
         stat = [self.c1, self.c2, self.c3]
         pval = [self.pval1, self.pval2, self.pval3]
@@ -202,6 +239,13 @@ def lm_test_glm(result, exog_extra, mean_deriv=None):
     ----------
     result : GLMResults instance
         results instance with the constrained model
+        Models with ``freq_weights`` or ``var_weights`` are not supported.
+
+        .. versionchanged:: 0.16.0
+
+           A model with ``freq_weights`` or ``var_weights`` raises
+           NotImplementedError. The weights were ignored, so that the
+           statistics were wrong.
     exog_extra : array_like or None
         additional exogenous variables for variable addition test
         This can be set to None if mean_deriv is provided.
@@ -237,13 +281,18 @@ def lm_test_glm(result, exog_extra, mean_deriv=None):
     and other articles and text book by Wooldridge
     """
 
-    if hasattr(result, "_result"):
-        res = result._result
-    else:
-        res = result
+    # the results instance without the pandas wrapper, which would return
+    # residuals as Series for a model with pandas data
+    res = getattr(result, "_results", result)
 
     mod = result.model
     nobs = mod.endog.shape[0]
+    # the auxiliary regressions do not use the weights
+    for weights in ["freq_weights", "var_weights"]:
+        if getattr(mod, f"_has_{weights}", False):
+            raise NotImplementedError(
+                f"lm_test_glm does not support models with {weights}."
+            )
 
     # mean_func = mod.family.link.inverse
     dlinkinv = mod.family.link.inverse_deriv
@@ -332,7 +381,8 @@ def cm_test_robust(resid, resid_deriv, instruments, weights=1):
     weights : array_like, optional
         This is a weights function as used in WLS. The moment
         restrictions are multiplied by weights. This corresponds to the
-        inverse of the variance in a heteroskedastic model.
+        inverse of the variance in a heteroskedastic model. Either a
+        scalar or nobs weights, (nobs,) or (nobs, 1).
 
     Returns
     -------
@@ -369,9 +419,10 @@ def cm_test_robust(resid, resid_deriv, instruments, weights=1):
 
     from statsmodels.stats.multivariate_tools import partial_project
 
-    w_sqrt = np.sqrt(weights)
-    if np.size(weights) > 1:
-        w_sqrt = w_sqrt[:, None]
+    w_sqrt = np.sqrt(np.asarray(weights))
+    if w_sqrt.size > 1:
+        # one weight per observation, as a column
+        w_sqrt = w_sqrt.reshape(-1, 1)
     pp = partial_project(instruments * w_sqrt, resid_deriv * w_sqrt)
     mom_resid = pp.resid
 
@@ -464,24 +515,28 @@ def lm_robust_subset(score, k_constraints, score_deriv_inv, cov_score):
     of parameters
 
     `params_1 = value`, where params_1 is a subset of the unconstrained
-    parameter vector.
+    parameter vector. The constrained parameters are the last
+    `k_constraints` elements of the parameter vector.
 
     It is assumed that all arrays are evaluated at the constrained estimates.
 
     Parameters
     ----------
-    score : ndarray, 1-D
-        derivative of objective function at estimated parameters
-        of constrained model
+    score : ndarray, 1-D (k_constraints,)
+        Derivative of the objective function with respect to the
+        constrained parameters, evaluated at the estimated parameters of
+        the constrained model. The derivative with respect to the other
+        parameters is zero at these estimates and is not included.
     k_constraints : int
         number of constraints
     score_deriv_inv : ndarray, symmetric, square
-        inverse of second derivative of objective function
+        Second derivative of the objective function with respect to all
+        parameters, i.e., the Hessian and not its inverse despite the name.
         TODO: could be OPG or any other estimator if information matrix
         equality holds
     cov_score : ndarray, symmetric, square
-        covariance matrix of the score. This is the inner part of a sandwich
-        estimator.
+        covariance matrix of the score with respect to all parameters.
+        This is the inner part of a sandwich estimator.
 
     Returns
     -------
@@ -689,19 +744,23 @@ def conditional_moment_test_generic(
     ----------
     mom_test : ndarray, 2-D (nobs, k_constraints)
         moment conditions that will be tested to be zero
-    mom_test_deriv : ndarray, 2-D, square (k_constraints, k_constraints)
+    mom_test_deriv : ndarray or None, 2-D (k_constraints, k_params)
         derivative of moment conditions under test with respect to the
         parameters of the model summed over observations.
+        Not used if `mom_incl` is None.
     mom_incl : None or ndarray, 2-D (nobs, k_params)
         moment conditions that where use in estimation, assumed to be zero
         This is score_obs in the case of (Q)MLE
-    mom_incl_deriv : ndarray, 2-D, square (k_params, k_params)
+    mom_incl_deriv : ndarray or None, 2-D, square (k_params, k_params)
         derivative of moment conditions of estimator summed over observations
         This is the information matrix or Hessian in the case of (Q)MLE.
+        Not used if `mom_incl` is None.
     var_mom_all : None or ndarray, 2-D, (k, k) with k = k_constraints + k_params, optional
         Expected product or variance of the joint (column_stacked) moment
         conditions. The stacking should have the variance of the moment
         conditions under test in the first k_constraint rows and columns.
+        If `mom_incl` is None, then it is the (k_constraints, k_constraints)
+        variance of the moment conditions under test only.
         If it is None, then it will be estimated based on cov_type.
         I think: This is the Hessian of the extended or alternative model
         under full MLE and score test assuming information matrix identity

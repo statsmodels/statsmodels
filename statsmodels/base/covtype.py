@@ -14,6 +14,7 @@ import warnings
 import numpy as np
 
 from statsmodels.tools.sm_exceptions import SpecificationWarning
+from statsmodels.tools.validation import array_like
 
 descriptions = {
     "HC0": "Standard Errors are heteroscedasticity robust (HC0)",
@@ -95,6 +96,61 @@ def _stacklevel_outside_statsmodels():
     return level
 
 
+def _drop_missing_rows_cov_kwds(model, kwds):
+    """
+    Drop the rows removed by ``missing="drop"`` from ``groups`` and ``time``
+
+    Parameters
+    ----------
+    model : Model
+        The model of the results. The positions of the dropped rows are in
+        ``model.data.missing_row_idx``.
+    kwds : dict
+        The keywords of the covariance type.
+
+    Returns
+    -------
+    dict
+        A copy of ``kwds`` in which ``groups`` and ``time`` have one row for
+        each observation used by the model. An array that has this length
+        already is not changed.
+
+    Raises
+    ------
+    ValueError
+        If rows were dropped and ``groups`` or ``time`` has neither the
+        number of observations used by the model nor the number of rows
+        before the missing values were dropped.
+    """
+    dropped = getattr(getattr(model, "data", None), "missing_row_idx", None)
+    if dropped is None or len(dropped) == 0:
+        return kwds
+    # endog, since exog can be None in GenericLikelihoodModel
+    nobs = model.endog.shape[0]
+    nobs_all = nobs + len(dropped)
+    keep = np.ones(nobs_all, dtype=bool)
+    keep[dropped] = False
+    kwds = dict(kwds)
+    for key in ("groups", "time"):
+        value = kwds.get(key)
+        if value is None:
+            continue
+        if key == "groups" and not hasattr(value, "shape"):
+            # a list with one array of group labels for each way
+            value = np.asarray([np.squeeze(np.asarray(group)) for group in value]).T
+        arr = array_like(value, key, dtype=None, maxdim=2)
+        if arr.shape[0] == nobs_all:
+            kwds[key] = arr[keep]
+        elif arr.shape[0] != nobs:
+            raise ValueError(
+                f"{key} has {arr.shape[0]} rows. Missing values were dropped "
+                f"from the data, so it needs {nobs} rows, one for each "
+                f"observation used, or {nobs_all} rows, one for each row of "
+                "the data before they were dropped."
+            )
+    return kwds
+
+
 def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
     """Create new results instance with robust covariance as default
 
@@ -147,7 +203,7 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
       ``scaling_factor=nobs / (nobs - 1.)`` reproduces the robust standard
       errors of Stata for Poisson and GLM.
 
-      .. versionchanged:: 0.15.1
+      .. versionchanged:: 0.16.0
 
          Requesting HC1, HC2 or HC3 in a model without these options now
          issues a ``SpecificationWarning`` and reports ``cov_type`` 'HC0'.
@@ -169,8 +225,11 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
 
     - 'cluster': clustered covariance estimator (CRV1)
 
-      ``groups`` : array_like of int, required
-        Integer-valued index of clusters or groups.
+      ``groups`` : array_like, required
+        Labels of the clusters. One column, or a 1-d array, for one-way
+        clustering. Two columns, or a list of two 1-d arrays, for two-way
+        clustering, in which case the degrees of freedom are based on the
+        smaller number of clusters.
 
       ``use_correction``: bool, optional
         If True the sandwich covariance is calculated with a small
@@ -279,8 +338,8 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
       specified by group indicators or by increasing time periods. One of
       ``groups`` or ``time`` is required. # TODO: we need more options here
 
-      ``groups`` : array_like of int
-        indicator for groups
+      ``groups`` : array_like
+        Labels of the panel units
       ``time`` : array_like
         index of time periods
       ``maxlags`` : int, required
@@ -299,6 +358,17 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
 
     .. todo:: Currently there is no check for extra or misspelled keywords,
          except in the case of cov_type `HCx`
+
+    .. versionchanged:: 0.16.0
+
+       If the model dropped rows with missing values (``missing="drop"``),
+       ``groups`` and ``time`` can have one row for each row of the data
+       before they were dropped. The rows that the model dropped are then
+       dropped from them too. Before, they needed one row for each
+       observation that the model used, so that an array aligned with the
+       original data raised an exception. An array that has one row for each
+       observation used is still accepted. Any other length raises a
+       ``ValueError``.
     """
 
     import statsmodels.stats.sandwich_covariance as sw
@@ -312,6 +382,7 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
     # pop because HCx raises if any kwds
 
     sc_factor = kwds.pop("scaling_factor", None)
+    kwds = _drop_missing_rows_cov_kwds(self.model, kwds)
 
     # TODO: make separate function that returns a robust cov plus info
 

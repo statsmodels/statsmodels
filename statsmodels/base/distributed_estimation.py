@@ -1,3 +1,5 @@
+import inspect
+
 import numpy as np
 
 from statsmodels.base.elastic_net import RegularizedResults
@@ -400,7 +402,7 @@ class DistributedModel:
 
     Parameters
     ----------
-    partitions : scalar
+    partitions : int
         The number of partitions that the data will be split into.
     model_class : statsmodels model class, optional
         The model class which will be used for estimation. If None
@@ -426,7 +428,7 @@ class DistributedModel:
 
     Attributes
     ----------
-    partitions : scalar
+    partitions : int
         See Parameters.
     model_class : statsmodels model class
         See Parameters.
@@ -444,12 +446,6 @@ class DistributedModel:
         See Parameters.
     results_kwds : dict-like
         See Parameters.
-
-    Notes
-    -----
-
-    Examples
-    --------
     """
 
     def __init__(
@@ -518,14 +514,21 @@ class DistributedModel:
         """Performs the distributed estimation using the corresponding
         DistributedModel
 
+        .. versionchanged:: 0.16.0
+
+           Raises ``NotImplementedError`` before fitting for models that
+           cannot use the default estimation method.
+
         Parameters
         ----------
         data_generator : generator
             A generator that produces a sequence of tuples where the first
             element in the tuple corresponds to an endog array and the
-            element corresponds to an exog array.
+            second element corresponds to an exog array.
         fit_kwds : dict-like, optional
-            Keywords needed for the model fitting.
+            Keywords needed for the model fitting. The default estimation
+            method, _est_regularized_debiased, requires the penalty weight
+            ``alpha``.
         parallel_method : {"sequential", "joblib"}, optional
             Type of distributed estimation to be used, currently
             "sequential" and "joblib" are supported.
@@ -543,10 +546,18 @@ class DistributedModel:
             An instance of results_class (RegularizedResults by
             default), initialized using the dummy result model and
             the join_method result as params.
+
+        Raises
+        ------
+        NotImplementedError
+            If the default debiased estimation method is used with a model
+            whose ``fit_regularized`` does not accept ``alpha``, e.g. GEE.
         """
 
         if fit_kwds is None:
             fit_kwds = {}
+
+        self._check_estimation_method()
 
         parallel_method = string_like(
             parallel_method,
@@ -571,9 +582,47 @@ class DistributedModel:
         # if it is provided.  It is possible to imagine an edge case where
         # this might be a problem but given that the results model instance
         # does not correspond to any data partition this seems reasonable.
-        res_mod = self.model_class([0], [0], **self.init_kwds)
+        res_mod = self._dummy_model()
 
         return self.results_class(res_mod, params, **self.results_kwds)
+
+    def _check_estimation_method(self):
+        """Raise early if the debiased method cannot use this model."""
+        if self.estimation_method is not _est_regularized_debiased:
+            return
+        fit_reg = getattr(self.model_class, "fit_regularized", None)
+        if fit_reg is None:
+            accepts_alpha = False
+        else:
+            params = inspect.signature(fit_reg).parameters
+            accepts_alpha = "alpha" in params or any(
+                p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+        if not accepts_alpha:
+            name = self.model_class.__name__
+            raise NotImplementedError(
+                f"The default estimation method (_est_regularized_debiased) "
+                f"requires a model whose fit_regularized accepts alpha, which "
+                f"{name} does not support. Use, for example, "
+                f"estimation_method=_est_unregularized_naive with "
+                f"join_method=_join_naive."
+            )
+
+    def _dummy_model(self):
+        """Fake-data model for the results, e.g. for predict."""
+        init_kwds = dict(self.init_kwds)
+        try:
+            sig_params = inspect.signature(self.model_class).parameters
+        except (TypeError, ValueError):
+            sig_params = {}
+        groups = sig_params.get("groups")
+        if (
+            groups is not None
+            and groups.default is inspect.Parameter.empty
+            and "groups" not in init_kwds
+        ):
+            init_kwds["groups"] = [0]
+        return self.model_class([0], [0], **init_kwds)
 
     def fit_sequential(self, data_generator, fit_kwds, init_kwds_generator=None):
         """Sequentially performs the distributed estimation using
@@ -584,7 +633,7 @@ class DistributedModel:
         data_generator : generator
             A generator that produces a sequence of tuples where the first
             element in the tuple corresponds to an endog array and the
-            element corresponds to an exog array.
+            second element corresponds to an exog array.
         fit_kwds : dict-like
             Keywords needed for the model fitting.
         init_kwds_generator : generator or None, optional
@@ -632,7 +681,7 @@ class DistributedModel:
         data_generator : generator
             A generator that produces a sequence of tuples where the first
             element in the tuple corresponds to an endog array and the
-            element corresponds to an exog array.
+            second element corresponds to an exog array.
         fit_kwds : dict-like
             Keywords needed for the model fitting.
         parallel_backend : None or joblib parallel_backend object

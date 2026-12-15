@@ -1,0 +1,7 @@
+- Correct the docstrings of the GLM families, links and variance functions in
+  ``statsmodels.genmod.families``: the log-likelihood formulas in the Notes of
+  ``loglike_obs`` of ``Gaussian``, ``Gamma``, ``InverseGaussian`` and
+  ``NegativeBinomial``, the links that ``Binomial`` accepts, that ``Tweedie``
+  implements the log-likelihood and when it is NaN, the names and arguments in
+  the link derivative formulas, and that ``mu_squared`` and ``mu_cubed`` are
+  variance functions, not links. :pr:`11692`

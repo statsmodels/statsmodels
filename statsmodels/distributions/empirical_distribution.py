@@ -4,34 +4,7 @@ Empirical CDF Functions
 import numpy as np
 from scipy.interpolate import interp1d
 
-
-def _conf_set(F, alpha=.05):
-    r"""
-    Constructs a Dvoretzky-Kiefer-Wolfowitz confidence band for the eCDF.
-
-    Parameters
-    ----------
-    F : array_like
-        The empirical distributions
-    alpha : float, optional
-        Set alpha for a (1 - alpha) % confidence band.
-
-    Notes
-    -----
-    Based on the DKW inequality.
-
-    .. math:: P \left( \sup_x \left| F(x) - \hat(F)_n(X) \right| >
-       \epsilon \right) \leq 2e^{-2n\epsilon^2}
-
-    References
-    ----------
-    Wasserman, L. 2006. `All of Nonparametric Statistics`. Springer.
-    """
-    nobs = len(F)
-    epsilon = np.sqrt(np.log(2./alpha) / (2 * nobs))
-    lower = np.clip(F - epsilon, 0, 1)
-    upper = np.clip(F + epsilon, 0, 1)
-    return lower, upper
+from statsmodels.tools.validation import array_like
 
 
 class StepFunction:
@@ -45,9 +18,10 @@ class StepFunction:
     Parameters
     ----------
     x : array_like
-        The x-values of the step function.
+        The x-values of the step function, 1-dimensional.
     y : array_like
-        The y-values of the step function, one for each value in `x`.
+        The y-values of the step function, one for each value in `x`,
+        1-dimensional.
     ival : float, optional
         ival is the value given to the values to the left of x[0]. Default
         is 0.
@@ -57,6 +31,15 @@ class StepFunction:
     side : {'left', 'right'}, optional
         Default is 'left'. Defines the shape of the intervals constituting the
         steps. 'right' correspond to [a, b) intervals and 'left' to (a, b].
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       With ``side="left"``, evaluating the function at negative infinity
+       returns ``ival``; it returned the last value of ``y`` before. Repeated
+       values of an unsorted ``x`` are sorted stably, so the last of the tied
+       ``y`` is used for both values of ``side``; the result depended on the
+       sort algorithm before.
 
     Examples
     --------
@@ -88,21 +71,18 @@ class StepFunction:
             raise ValueError(msg)
         self.side = side
 
-        _x = np.asarray(x)
-        _y = np.asarray(y)
+        _x = array_like(x, "x", dtype=None, mindim=0, shape=(None,))
+        _y = array_like(y, "y", dtype=None, mindim=0, shape=(None,))
 
         if _x.shape != _y.shape:
             msg = "x and y do not have the same shape"
-            raise ValueError(msg)
-        if len(_x.shape) != 1:
-            msg = "x and y must be 1-dimensional"
             raise ValueError(msg)
 
         self.x = np.r_[-np.inf, _x]
         self.y = np.r_[ival, _y]
 
         if not sorted:
-            asort = np.argsort(self.x)
+            asort = np.argsort(self.x, kind="stable")
             self.x = np.take(self.x, asort, 0)
             self.y = np.take(self.y, asort, 0)
         self.n = self.x.shape[0]
@@ -110,6 +90,7 @@ class StepFunction:
     def __call__(self, time):
 
         tind = np.searchsorted(self.x, time, self.side) - 1
+        tind = np.maximum(tind, 0)
         return self.y[tind]
 
 
@@ -120,7 +101,7 @@ class ECDF(StepFunction):
     Parameters
     ----------
     x : array_like
-        Observations
+        Observations, 1-dimensional.
     side : {'left', 'right'}, optional
         Default is 'right'. Defines the shape of the intervals constituting the
         steps. 'right' correspond to [a, b) intervals and 'left' to (a, b].

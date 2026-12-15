@@ -1,0 +1,8 @@
+- The deterministic starting values of
+  :class:`~statsmodels.robust.covariance.CovDetMCD`,
+  :class:`~statsmodels.robust.covariance.CovDetS`,
+  :class:`~statsmodels.robust.covariance.CovDetMM` and
+  :class:`~statsmodels.robust.resistant_linear_model.RLMDetS` stop the
+  iterated trimmed covariance estimates at convergence. The convergence
+  check never succeeded, so every one of the eight starting estimates ran
+  all 100 iterations. The estimates do not change. :pr:`11580`

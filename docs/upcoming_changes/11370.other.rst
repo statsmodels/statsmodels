@@ -1,0 +1,3 @@
+- ``grouputils.group_sums`` returns the groups in sorted order
+  when it relabels large labels, as with ``use_bincount=False``;
+  they came in the order of first appearance. :pr:`11370`

@@ -1,0 +1,4 @@
+- :meth:`~statsmodels.robust.covariance.CovM.fit` checks that
+  ``start_mean`` and ``start_shape`` have the shapes ``(k_vars,)`` and
+  ``(k_vars, k_vars)``, and ``update_scale=np.False_`` fixes the scale as
+  ``False`` does instead of raising a ``NameError``. :pr:`11579`

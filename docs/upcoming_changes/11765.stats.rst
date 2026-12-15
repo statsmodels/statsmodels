@@ -1,0 +1,9 @@
+- Lists and tuples are accepted in ``normal_ad``, ``chisquare_power`` and the
+  residuals of ``het_arch``. They raised AttributeError or TypeError.
+  :pr:`11765`
+- ``chisquare`` accepts a 2-d ``f_obs`` without ``f_exp``; it raised
+  ValueError. :pr:`11765`
+- ``pval_lf`` no longer changes an array ``d_max`` in place, which gave a
+  different p-value when it was called again with the same array. :pr:`11765`
+- ``het_goldfeldquandt`` raises a ValueError that says that ``x`` must be 2-d;
+  a 1-d ``x`` failed with "not enough values to unpack". :pr:`11765`

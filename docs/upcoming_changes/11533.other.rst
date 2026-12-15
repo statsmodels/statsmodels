@@ -1,0 +1,3 @@
+- ``rainbow(1)`` returns an array of shape ``(1, 3)``, as documented, instead
+  of a vector of shape ``(3,)``. ``interaction_plot`` with a single trace level
+  and default colors raised an error. :pr:`11533`

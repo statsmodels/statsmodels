@@ -10,10 +10,6 @@ if TYPE_CHECKING:
     from statsmodels.tools.typing import ArrayLike, NDArray
 
 SP_VERSION = parse(scipy.__version__)
-SP_LT_19 = SP_VERSION < Version("1.8.99")
-SP_LT_110 = SP_VERSION < Version("1.10.99")
-SP_LT_112 = SP_VERSION < Version("1.12.99")
-SP_LT_114 = SP_VERSION < Version("1.13.99")
 SP_LT_115 = SP_VERSION < Version("1.14.99")
 SP_LT_116 = SP_VERSION < Version("1.15.99")
 SP_LT_118 = SP_VERSION < Version("1.17.99")
@@ -22,6 +18,19 @@ BASINHOPPING_RNG = "seed" if SP_LT_115 else "rng"
 
 if SP_LT_2:
     from scipy.stats.mstats import mquantiles as _sp_mquantiles
+
+# Sparse classes that work in all supported versions of SciPy: the sparse
+# array classes in SciPy 2, which deprecates the sparse matrix classes, and
+# the sparse matrix classes before
+if SP_LT_2:
+    from scipy.sparse import (
+        csr_matrix as csr_array,
+        dia_matrix as dia_array,
+        diags as diags_array,
+        eye as eye_array,
+    )
+else:
+    from scipy.sparse import csr_array, dia_array, diags_array, eye_array
 
 
 def _mquantiles_numpy(
@@ -198,17 +207,6 @@ def _next_regular(target):
     return match
 
 
-def _valarray(shape, value=np.nan, typecode=None):
-    """Return an array of all value."""
-
-    out = np.ones(shape, dtype=bool) * value
-    if typecode is not None:
-        out = out.astype(typecode)
-    if not isinstance(out, np.ndarray):
-        out = np.asarray(out)
-    return out
-
-
 def apply_where(  # type: ignore[explicit-any] # numpydoc ignore=PR01,PR02
     cond, args, f1, f2=None, /, *, fill_value=None
 ):
@@ -220,18 +218,20 @@ def apply_where(  # type: ignore[explicit-any] # numpydoc ignore=PR01,PR02
 
     Parameters
     ----------
-    cond : array
-        The condition, expressed as a boolean array.
-    args : Array or tuple of Arrays
-        Argument(s) to `f1` (and `f2`). Must be broadcastable with `cond`.
+    cond : ndarray of bool
+        The condition.
+    args : tuple of ndarray
+        Arguments to `f1` (and `f2`), a tuple also for a single argument.
+        Must be broadcastable with `cond`.
     f1 : callable
         Elementwise function of `args`, returning a single array.
         Where `cond` is True, output will be ``f1(arg0[cond], arg1[cond], ...)``.
     f2 : callable, optional
         Elementwise function of `args`, returning a single array.
-        Where `cond` is False, output will be ``f2(arg0[cond], arg1[cond], ...)``.
+        Where `cond` is False, output will be
+        ``f2(arg0[~cond], arg1[~cond], ...)``.
         Mutually exclusive with `fill_value`.
-    fill_value : Array or scalar, optional
+    fill_value : ndarray or scalar, optional
         If provided, value with which to fill output array where `cond` is False.
         It does not need to be scalar; it needs however to be broadcastable with
         `cond` and `args`.
@@ -239,7 +239,7 @@ def apply_where(  # type: ignore[explicit-any] # numpydoc ignore=PR01,PR02
 
     Returns
     -------
-    Array
+    ndarray
         An array with elements from the output of `f1` where `cond` is True and either
         the output of `f2` or `fill_value` where `cond` is False. The returned array has
         data type determined by type promotion rules between the output of `f1` and
@@ -274,13 +274,13 @@ def apply_where(  # type: ignore[explicit-any] # numpydoc ignore=PR01,PR02
 __all__ = [
     "BASINHOPPING_RNG",
     "SP_LT_2",
-    "SP_LT_19",
-    "SP_LT_110",
-    "SP_LT_112",
-    "SP_LT_114",
     "SP_LT_115",
     "SP_LT_116",
     "SP_LT_118",
     "SP_VERSION",
     "apply_where",
+    "csr_array",
+    "dia_array",
+    "diags_array",
+    "eye_array",
 ]

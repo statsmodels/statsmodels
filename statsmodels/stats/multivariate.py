@@ -13,7 +13,7 @@ from scipy import stats
 
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.stats.moment_helpers import cov2corr
-from statsmodels.tools.validation import array_like, float_like, int_like
+from statsmodels.tools.validation import array_like, bool_like, float_like, int_like
 
 
 # shortcut function
@@ -61,9 +61,14 @@ def test_mvmean(data, mean_null=0, return_results=True):
     Parameters
     ----------
     data : array_like
-        data with observations in rows and variables in columns
+        data with observations in rows and variables in columns. A
+        1-dimensional array is treated as a single variable (one column).
+        The number of observations must be larger than the number of
+        variables.
     mean_null : array_like, optional
-        mean of the multivariate data under the null hypothesis
+        mean of the multivariate data under the null hypothesis. It is either
+        a scalar, which is used for all variables, or has one element for
+        each variable.
     return_results : bool, optional
         If true, then a results instance is returned. If False, then only
         the test statistic and pvalue are returned.
@@ -76,11 +81,39 @@ def test_mvmean(data, mean_null=0, return_results=True):
         If return_results is false, then only the test statistic and the
         pvalue are returned.
 
+    Raises
+    ------
+    ValueError
+        If the number of observations is not larger than the number of
+        variables, or if ``mean_null`` does not have one element for each
+        variable.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The arguments are validated. A 1-dimensional ``data`` is treated as a
+       single variable instead of raising an unrelated error, and a
+       ``mean_null`` of the wrong shape or too few observations raise a
+       ``ValueError`` instead of an unrelated error or a meaningless result.
     """
-    x = np.asarray(data)
+    x = array_like(data, "data", ndim=2)
+    return_results = bool_like(return_results, "return_results")
     nobs, k_vars = x.shape
+    if nobs <= k_vars:
+        raise ValueError(
+            "the number of observations must be larger than the number of "
+            "variables"
+        )
+    mean_null = array_like(mean_null, "mean_null", ndim=1)
+    if mean_null.shape[0] not in (1, k_vars):
+        raise ValueError(
+            "mean_null must be a scalar or have one element for each variable"
+        )
     mean = x.mean(0)
-    cov = np.cov(x, rowvar=False, ddof=1)
+    # np.cov returns a 0-d array when there is a single variable; keep the
+    # covariance 2-d so np.linalg.solve works for k_vars == 1 as well.
+    cov = np.atleast_2d(np.cov(x, rowvar=False, ddof=1))
     diff = mean - mean_null
     t2 = nobs * diff.dot(np.linalg.solve(cov, diff))
     factor = (nobs - 1) * k_vars / (nobs - k_vars)
@@ -106,7 +139,8 @@ def test_mvmean_2indep(data1, data2):
     Parameters
     ----------
     data1 : array_like
-        first sample data with observations in rows and variables in columns
+        first sample data with observations in rows and variables in columns.
+        A 1-dimensional array is treated as a single variable (one column).
     data2 : array_like
         second sample data with observations in rows and variables in columns
 
@@ -114,6 +148,21 @@ def test_mvmean_2indep(data1, data2):
     -------
     HotellingResult
         Result object with attributes statistic, pvalue, t2 and df.
+
+    Raises
+    ------
+    ValueError
+        If the samples have a different number of variables, if a sample has
+        fewer than 2 observations, or if the total number of observations is
+        not larger than the number of variables plus one.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The test works with a single variable, which raised a ``LinAlgError``.
+       Too few observations raise a ``ValueError`` instead of an unrelated
+       error or a NaN result.
     """
     x1 = array_like(data1, "x1", ndim=2)
     x2 = array_like(data2, "x2", ndim=2)
@@ -122,10 +171,17 @@ def test_mvmean_2indep(data1, data2):
     if k_vars2 != k_vars:
         msg = "both samples need to have the same number of columns"
         raise ValueError(msg)
+    if min(nobs1, nobs2) < 2 or nobs1 + nobs2 <= k_vars + 1:
+        raise ValueError(
+            "each sample needs at least 2 observations and the total number "
+            "of observations must be larger than the number of variables "
+            "plus one"
+        )
     mean1 = x1.mean(0)
     mean2 = x2.mean(0)
-    cov1 = np.cov(x1, rowvar=False, ddof=1)
-    cov2 = np.cov(x2, rowvar=False, ddof=1)
+    # np.cov returns a 0-d array when there is a single variable
+    cov1 = np.atleast_2d(np.cov(x1, rowvar=False, ddof=1))
+    cov2 = np.atleast_2d(np.cov(x2, rowvar=False, ddof=1))
     nobs_t = nobs1 + nobs2
     combined_cov = ((nobs1 - 1) * cov1 + (nobs2 - 1) * cov2) / (nobs_t - 2)
     diff = mean1 - mean2
@@ -148,7 +204,8 @@ def confint_mvmean(data, lin_transf=None, alpha=0.05, simult=False):
     Parameters
     ----------
     data : array_like
-        data with observations in rows and variables in columns
+        data with observations in rows and variables in columns. A
+        1-dimensional array is treated as a single variable (one column).
     lin_transf : array_like or None, optional
         The linear transformation or contrast matrix for transforming the
         vector of means. If this is None, then the identity matrix is used
@@ -190,10 +247,8 @@ def confint_mvmean(data, lin_transf=None, alpha=0.05, simult=False):
     Statistical Analysis. 6th ed. Upper Saddle River, N.J: Pearson Prentice
     Hall.
     """
-    x = np.asarray(data)
+    x = array_like(data, "data", ndim=2)
     nobs, k_vars = x.shape
-    if lin_transf is None:
-        lin_transf = np.eye(k_vars)
     mean = x.mean(0)
     cov = np.cov(x, rowvar=False, ddof=0)
 
@@ -217,7 +272,11 @@ def confint_mvmean_fromstats(
     mean : array_like
         Mean of the multivariate data.
     cov : array_like
-        Covariance matrix of the multivariate data.
+        Covariance matrix of the multivariate data.  The pointwise interval
+        (``simult=False``) treats `cov` as a population covariance (``ddof=0``),
+        while the simultaneous interval (``simult=True``) treats it as a sample
+        covariance (``ddof=1``).  ``confint_mvmean`` constructs `cov` with
+        ``ddof=0``.
     nobs : int
         Number of observations used in the estimation of mean and cov.
     lin_transf : array_like or None, optional
@@ -255,6 +314,10 @@ def confint_mvmean_fromstats(
     Bonferroni corrected simultaneous confidence interval might be added in
     future
 
+    .. versionchanged:: 0.16.0
+       When `lin_transf` is None, the identity matrix is used as documented.
+       Previously the omitted default raised a ``ValueError``.
+
     References
     ----------
     Johnson, Richard A., and Dean W. Wichern. 2007. Applied Multivariate
@@ -270,8 +333,10 @@ def confint_mvmean_fromstats(
         raise ValueError(f"nobs must be positive, got {nobs}")
     mean = np.asarray(mean)
     cov = np.asarray(cov)
-    c = np.atleast_2d(lin_transf)
     k_vars = len(mean)
+    if lin_transf is None:
+        lin_transf = np.eye(k_vars)
+    c = np.atleast_2d(lin_transf)
 
     if simult is False:
         values = c.dot(mean)
@@ -364,7 +429,13 @@ def test_cov(cov, nobs, cov_null):
         Covariance matrix of the data, estimated with denominator ``(N - 1)``,
         i.e., `ddof=1`.
     nobs : int
-        number of observations used in the estimation of the covariance
+        number of observations used in the estimation of the covariance,
+        at least 2.
+
+        .. versionchanged:: 0.16.0
+
+            Smaller values raise ValueError. Previously 0 gave nan, a
+            negative number a test statistic and 1 ZeroDivisionError.
     cov_null : array_like
         covariance under the null hypothesis
 
@@ -393,6 +464,8 @@ def test_cov(cov, nobs, cov_null):
     # Bartlett 1954 has fewer terms
     cov = array_like(cov, "cov", ndim=2)
     nobs = int_like(nobs, "nobs")
+    if nobs < 2:
+        raise ValueError(f"nobs must be larger than 1, got {nobs}")
     cov_null = array_like(cov_null, "cov_null", ndim=2)
 
     S = cov * (nobs - 1) / nobs
@@ -428,7 +501,7 @@ def test_cov_spherical(cov, nobs):
        H0 &: \Sigma = \sigma I \\
        H1 &: \Sigma \neq \sigma I
 
-    where :math:`\sigma_i` is the common variance with unspecified value.
+    where :math:`\sigma` is the common variance with unspecified value.
 
     Parameters
     ----------
@@ -579,7 +652,13 @@ def test_cov_blockdiagonal(cov, nobs, block_len):
     nobs : int or array_like
         number of observations used in the estimation of the covariance
     block_len : list of int
-        list of length of each square block
+        list of length of each square block. The last block can be left
+        out, it is the remainder. There must be at least two blocks.
+
+        .. versionchanged:: 0.16.0
+
+            A single block raises ValueError. Previously it raised
+            ZeroDivisionError.
 
     Returns
     -------
@@ -606,6 +685,11 @@ def test_cov_blockdiagonal(cov, nobs, block_len):
     if k != sum(k_blocks):
         msg = "sample covariances and blocks do not have matching shape"
         raise ValueError(msg)
+    if sum(ki > 0 for ki in k_blocks) < 2:
+        raise ValueError(
+            "block_len must give at least two blocks, got one block of all "
+            f"{k} variables"
+        )
     logdet_blocks = sum(_logdet(c) for c in cov_blocks)
     a2 = k**2 - sum(ki**2 for ki in k_blocks)
     a3 = k**3 - sum(ki**3 for ki in k_blocks)
@@ -696,7 +780,12 @@ def test_cov_oneway(cov_list, nobs_list):
     ----------
     cov_list : list of array_like
         Covariance matrices of the sample, estimated with denominator
-        ``(N - 1)``, i.e., `ddof=1`.
+        ``(N - 1)``, i.e., `ddof=1`. At least two samples are needed.
+
+        .. versionchanged:: 0.16.0
+
+            A single sample raises ValueError. Previously it raised
+            ZeroDivisionError.
     nobs_list : list of int
         List of the number of observations used in the estimation of the
         covariance for each sample.
@@ -713,8 +802,25 @@ def test_cov_oneway(cov_list, nobs_list):
     -----
     approximations to distribution of test statistic is by Box
 
+    The F approximation has two forms, which depend on the sign of
+    ``c2 - c1**2`` for the correction terms ``c1`` and ``c2`` of Box. The
+    form for ``c2 < c1**2`` is used, for example, for a single variable and
+    for two samples of about the same size with two variables.
+
+    .. versionchanged:: 0.16.0
+
+       The F statistic for ``c2 < c1**2`` is ``a2 M / (a1 (b - M))``, where
+       ``M`` is Box's statistic, ``a1`` and ``a2`` are the degrees of
+       freedom and ``b = a2 / (1 - c1 + 2 / a2)``. It is infinite, with a
+       p-value of 0, when ``M >= b``. Before, ``b + M`` was used instead of
+       ``b - M``, which gave an F statistic that was too small and a p-value
+       that was too large.
+
     References
     ----------
+    Box, G. E. P. 1949. "A General Distribution Theory for a Class of
+    Likelihood Criteria." Biometrika 36 (3/4): 317-46.
+
     Rencher, Alvin C., and William F. Christensen. 2012. Methods of
     Multivariate Analysis: Rencher/Methods. Wiley Series in Probability and
     Statistics. Hoboken, NJ, USA: John Wiley & Sons, Inc.
@@ -730,6 +836,8 @@ def test_cov_oneway(cov_list, nobs_list):
     # Note stata uses nobs in cov, this uses nobs - 1
     cov_list = [np.asarray(cov) for cov in cov_list]
     m = len(cov_list)
+    if m < 2:
+        raise ValueError(f"test_cov_oneway needs at least two samples, got {m}")
     nobs = sum(nobs_list)  # total number of observations
     k = cov_list[0].shape[0]
 
@@ -754,8 +862,14 @@ def test_cov_oneway(cov_list, nobs_list):
     if c2 > c1**2:
         statistic_f = b1 * stat0
     else:
+        # Box's approximation for c2 < c1**2 is F = a2 M / (a1 (b - M))
+        # with b = 1 / b2. It grows without bound as M approaches b, so
+        # M >= b gives an infinite F and a p-value of 0.
         tmp = b2 * stat0
-        statistic_f = a2 / a1 * tmp / (1 + tmp)
+        if tmp >= 1:
+            statistic_f = np.inf
+        else:
+            statistic_f = a2 / a1 * tmp / (1 - tmp)
     df_f = (a1, a2)
     pvalue_f = stats.f.sf(statistic_f, *df_f)
     return CovOnewayResult(

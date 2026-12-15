@@ -1,0 +1,6 @@
+- Refitting a :class:`~statsmodels.othermod.betareg.BetaModel` after
+  ``fit(cov_type="eim")`` with another ``cov_type``, for example
+  ``"nonrobust"`` or ``"HC0"``, kept the expected information matrix and
+  returned other standard errors than a new model of the same data. Each fit
+  now uses the expected information matrix only for ``cov_type="eim"``, so
+  the standard errors of such refits change. :pr:`11610`

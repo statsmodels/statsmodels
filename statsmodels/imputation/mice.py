@@ -75,7 +75,7 @@ There are two main classes in the module:
   be used to produce multiply imputed data sets that are to be further
   processed or distributed to other researchers.  A number of plotting
   procedures are provided to visualize the imputation results and
-  missing data patterns.  The `history_func` hook allows any features
+  missing data patterns.  The `history_callback` hook allows any features
   of interest of the imputed data sets to be saved for further
   analysis.
 
@@ -114,6 +114,7 @@ Opening Windows into the Black Box', Journal of Statistical Software,
 from statsmodels.compat.pandas import PD_LT_3
 
 from collections import defaultdict
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -123,6 +124,7 @@ from statsmodels.formula._manager import FormulaManager
 from statsmodels.graphics import utils as gutils
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import ValueWarning
 from statsmodels.tools.tools import maybe_unwrap_results
 
 _mice_data_example_1 = """
@@ -134,7 +136,21 @@ _mice_data_example_1 = """
 
 
 class PatsyFormula:
-    """A simple wrapper for a string to be interpreted as a Patsy formula"""
+    """
+    A simple wrapper for a string to be interpreted as a formula
+
+    Values of this type in the `init_kwds`, `fit_kwds` or `predict_kwds`
+    of `MICEData.set_imputer` are replaced by the design matrix of the
+    formula, evaluated on the current imputed data and subset to the rows
+    used by the imputation model.  A design matrix with one column is
+    passed as a 1-d array.
+
+    Parameters
+    ----------
+    formula : str
+        The right-hand side of a formula, for example ``"x1"`` or
+        ``"x1 + x2"``.  No intercept is added.
+    """
 
     def __init__(self, formula):
         self.formula = "0 + " + formula
@@ -149,8 +165,8 @@ class MICEData:
     ----------
     data : DataFrame
         The data set, which is copied internally.
-    perturbation_method : str, optional
-        The default perturbation method
+    perturbation_method : {"gaussian", "boot"}, optional
+        The default perturbation method for all variables.  See Notes.
     k_pmm : int, optional
         The number of nearest neighbors to use during predictive mean
         matching.  Can also be specified in `set_imputer`.
@@ -176,6 +192,24 @@ class MICEData:
 
     `history_callback` can be implemented to have side effects such as
     saving the current imputed data set to disk.
+
+    The index of `data` is kept: the imputed data set in the attribute
+    `data`, which is also what `next_sample`, iteration and
+    `history_callback` provide, is a copy of the input with the missing
+    values filled in and has the same index and column order, so imputed
+    values can be matched to the rows of the input by label.  The index can
+    be of any type and can contain duplicate labels.  The only change to the
+    rows is that rows in which all variables are missing are dropped before
+    imputation, with a ``ValueWarning``.  `MICEData.data` then has fewer rows
+    than the input, and their labels are missing from its index.  The input is
+    not modified.
+    `MICE` fits its analysis model to `MICEData.data`, so the data of the
+    analysis model have this index.
+
+    .. versionchanged:: 0.16.0
+
+       A ``ValueWarning`` is issued if rows in which all variables are
+       missing are dropped.  They were dropped without a warning before.
 
     Examples
     --------
@@ -211,9 +245,23 @@ class MICEData:
         self.rng = check_random_state(rng)
         self.regularized = {}
 
-        # Drop observations where all variables are missing.  This
-        # also has the effect of copying the data frame.
-        self.data = data.dropna(how="all").reset_index(drop=True)
+        # Drop observations where all variables are missing.  ``copy()``
+        # ensures we never modify the user's frame in place (see the
+        # ``self.data.iloc[...] = ...`` writes below).  The original index
+        # is preserved so imputed values can be related back to the input
+        # (#6532).
+        self.data = data.dropna(how="all").copy()
+        n_dropped = data.shape[0] - self.data.shape[0]
+        if n_dropped > 0:
+            one = n_dropped == 1
+            warnings.warn(
+                f"{n_dropped} of the {data.shape[0]} rows "
+                f"{'has' if one else 'have'} missing values in all "
+                f"variables and {'is' if one else 'are'} dropped. "
+                f"{'It is' if one else 'They are'} not in MICEData.data.",
+                ValueWarning,
+                stacklevel=2,
+            )
 
         self.history_callback = history_callback
         self.history = []
@@ -321,8 +369,12 @@ class MICEData:
         for col in self.data.columns:
             di = self.data[col] - self.data[col].mean()
             di = np.abs(di)
-            ix = di.idxmin()
-            imp_values[col] = self.data[col].loc[ix]
+            # Positional selection: the original index is preserved and
+            # may contain duplicate labels, which idxmin/loc would trip
+            # over.  nanargmin returns the first occurrence of the
+            # minimum, exactly like idxmin would on a unique index.
+            ix = int(np.nanargmin(di.to_numpy()))
+            imp_values[col] = self.data[col].iloc[ix]
         self.data = self.data.fillna(imp_values)
 
     def _split_indices(self, vec):
@@ -369,10 +421,10 @@ class MICEData:
         k_pmm : int, optional
             Determines number of neighboring observations from which
             to randomly sample when using predictive mean matching.
-        perturbation_method : str, optional
-            Either 'gaussian' or 'boot'. Determines the method
-            for perturbing parameters in the imputation model.  If
-            None, uses the default specified at class initialization.
+        perturbation_method : {"gaussian", "boot"}, optional
+            Determines the method for perturbing parameters in the
+            imputation model.  If None, uses the default specified at
+            class initialization.
         regularized : bool, optional
             If True, `fit_regularized` rather than `fit` is called
             when fitting the imputation model for this variable.  If
@@ -386,7 +438,9 @@ class MICEData:
               that is an array-like object.
             * The object returned from `fit` must have a cov_params method
               that returns a square array-like object.
-            * The model must have a `predict` method.
+            * The model must have a `predict` method that returns an
+              ndarray, a Series or an object with a `predicted_values`
+              attribute.
         """
 
         if formula is None:
@@ -468,7 +522,8 @@ class MICEData:
         Returns
         -------
         endog_obs : ndarray
-            Observed values of the variable to be imputed.
+            Observed values of the variable to be imputed, as a 2-d array
+            with one column.
         exog_obs : ndarray
             Current values of the predictors where the variable to be
             imputed is observed.
@@ -580,14 +635,17 @@ class MICEData:
 
         Parameters
         ----------
-        ax : AxesSubplot, optional
+        ax : matplotlib.axes.Axes, optional
             Axes on which to draw the plot. Created if not provided.
-        row_order : str, optional
-            The method for ordering the rows.  Must be one of 'pattern',
-            'proportion', or 'raw'.
-        column_order : str, optional
-            The method for ordering the columns.  Must be one of 'pattern',
-            'proportion', or 'raw'.
+        row_order : {"pattern", "proportion", "raw"}, optional
+            The method for ordering the rows: by their pattern of missing
+            values, by their proportion of missing values, or in the order
+            of the data.
+        column_order : {"pattern", "proportion", "raw"}, optional
+            The method for ordering the columns: by the covariance of their
+            missing value indicators with the indicators of the first
+            column, by their proportion of missing values, or in the order
+            of the data.
         hide_complete_rows : bool, optional
             If True, rows with no missing values are not drawn.
         hide_complete_columns : bool, optional
@@ -693,19 +751,19 @@ class MICEData:
             The variable to be plotted on the horizontal axis.
         col2_name : str
             The variable to be plotted on the vertical axis.
-        lowess_args : dict, optional
+        lowess_args : dict of dict, optional
             A dictionary of dictionaries, keys are 'ii', 'io', 'oi'
             and 'oo', where 'o' denotes 'observed' and 'i' denotes
             imputed.  See Notes for details.
         lowess_min_n : int, optional
             Minimum sample size to plot a lowess fit
-        jitter : float or tuple, optional
+        jitter : float or tuple of float, optional
             Standard deviation for jittering points in the plot.
             Either a single scalar applied to both axes, or a tuple
             containing x-axis jitter and y-axis jitter, respectively.
         plot_points : bool, optional
             If True, the data points are plotted.
-        ax : AxesSubplot, optional
+        ax : matplotlib.axes.Axes, optional
             Axes on which to plot, created if not provided.
 
         Returns
@@ -808,19 +866,19 @@ class MICEData:
         ----------
         col_name : str
             The variable to be plotted on the horizontal axis.
-        lowess_args : dict-like, optional
+        lowess_args : dict of dict, optional
             Keyword arguments passed to lowess fit.  A dictionary of
             dictionaries, keys are 'o' and 'i' denoting 'observed' and
             'imputed', respectively.
         lowess_min_n : int, optional
             Minimum sample size to plot a lowess fit
-        jitter : float or tuple, optional
+        jitter : float or tuple of float, optional
             Standard deviation for jittering points in the plot.
             Either a single scalar applied to both axes, or a tuple
             containing x-axis jitter and y-axis jitter, respectively.
         plot_points : bool, optional
             If True, the data points are plotted.
-        ax : AxesSubplot, optional
+        ax : matplotlib.axes.Axes, optional
             Axes on which to plot, created if not provided.
 
         Returns
@@ -918,7 +976,7 @@ class MICEData:
         ----------
         col_name : str
             The name of the variable to be plotted.
-        ax : AxesSubplot, optional
+        ax : matplotlib.axes.Axes, optional
             An axes on which to draw the histograms.  If not provided,
             one is created.
         imp_hist_args : dict, optional
@@ -1221,11 +1279,11 @@ class MICE:
         ``fit`` method, wrapped or not, must provide ``params``,
         ``cov_params()`` and ``scale``.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Results without a ``_results`` attribute, for example those of
            ``PHReg``, are accepted.
-    data : MICEData instance
+    data : MICEData
         MICEData object containing the data set for which
         missing values will be imputed
     n_skip : int, optional
@@ -1271,7 +1329,7 @@ class MICE:
 
         Returns
         -------
-        result
+        result : Results
             The results instance for the analysis model, obtained by
             fitting the analysis model to one imputed data set.
 
@@ -1290,16 +1348,15 @@ class MICE:
 
         # Impute missing values
         self.data.update_all(self.n_skip + 1)
-        start_params = None
+        fit_kwds = dict(self.fit_kwds)
         if len(self.results_list) > 0:
-            start_params = self.results_list[-1].params
+            fit_kwds["start_params"] = self.results_list[-1].params
 
         # Fit the analysis model.
         model = self.model_class.from_formula(
             self.model_formula, self.data.data, **self.init_kwds
         )
-        self.fit_kwds.update({"start_params": start_params})
-        result = model.fit(**self.fit_kwds)
+        result = model.fit(**fit_kwds)
 
         return result
 
@@ -1405,6 +1462,16 @@ class MICEResults(LikelihoodModelResults):
     of missing information for each parameter.  Instances are
     returned by `MICE.fit` and `MICE.combine`.
 
+    Parameters
+    ----------
+    model : MICE
+        The MICE instance whose analysis model results are pooled.
+    params : ndarray
+        The pooled parameter estimates.
+    normalized_cov_params : ndarray
+        The pooled covariance matrix of the parameter estimates divided
+        by the scale.
+
     Attributes
     ----------
     params : ndarray
@@ -1417,13 +1484,13 @@ class MICEResults(LikelihoodModelResults):
         The average scale parameter across the analysis models fit
         to the imputed data sets.
     frac_miss_info : ndarray
-        The fraction of missing information for each parameter.
+        The fraction of missing information for each parameter.  See
+        Notes.
     exog_names : list of str
         The names of the explanatory variables in the analysis
         model.
-    endog_names : list of str
-        The names of the dependent variable(s) in the analysis
-        model.
+    endog_names : str
+        The name of the dependent variable in the analysis model.
     model_class : statsmodels model
         The model class used to fit the analysis model to each
         imputed data set.
@@ -1432,6 +1499,17 @@ class MICEResults(LikelihoodModelResults):
     --------
     MICE.fit
     MICE.combine
+
+    Notes
+    -----
+    The results of the :math:`m` imputed data sets are pooled with
+    Rubin's rules.  The covariance matrix of the pooled estimates is
+    :math:`T = W + (1 + 1/m) B`, where :math:`W` is the average of the
+    covariance matrices of the analysis models and :math:`B` is the sample
+    covariance matrix of their parameter estimates.  The fraction of
+    missing information of a parameter is estimated by
+    :math:`(1 + 1/m) B_{jj} / T_{jj}`, which does not include a
+    small-sample adjustment for the degrees of freedom.
     """
 
     def __init__(self, model, params, normalized_cov_params):

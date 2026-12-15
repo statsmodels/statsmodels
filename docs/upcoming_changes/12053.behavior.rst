@@ -1,0 +1,2 @@
+- ``names`` of the ``interest_inflation`` dataset is a list of str, as for
+  every other dataset. It was a pandas ``Index``. :pr:`12053`

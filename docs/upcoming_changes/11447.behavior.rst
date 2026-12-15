@@ -1,0 +1,3 @@
+- ``MixedLM.from_formula`` uses ``subset``, which it ignored, and
+  ``MixedLM.group_list`` selects the rows of a Series or DataFrame by
+  position instead of by label. :pr:`11447`

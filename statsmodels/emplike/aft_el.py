@@ -36,6 +36,29 @@ from statsmodels.tools.sm_exceptions import IterationLimitWarning
 from .descriptive import _OptFuncts
 
 
+class _CallableParams(np.ndarray):
+    """
+    Parameter array that can also be called like the former params method
+    """
+
+    def __call__(self):
+        warnings.warn(
+            "AFTResults.params is an array.  Calling it is deprecated and will "
+            "raise a TypeError after statsmodels 0.18 is released.  Use "
+            "AFTResults.params instead of AFTResults.params().",
+            FutureWarning,
+            stacklevel=2,
+        )
+        return self.view(np.ndarray)
+
+    def __array_wrap__(self, array, context=None, return_scalar=False):
+        # arrays computed from the parameters stay plain arrays
+        return array[()] if return_scalar else array
+
+    def __repr__(self):
+        return repr(self.view(np.ndarray))
+
+
 class OptAFT(_OptFuncts):
     """
     Provides optimization functions used in estimating and conducting
@@ -427,30 +450,24 @@ class AFTResults(OptAFT):
     ----------
     model : emplikeAFT
         The AFT model used to compute the results.
+    params : ndarray
+        The fitted regression parameters, the least squares estimates
+        weighted by the Kaplan-Meier jumps of the uncensored observations.
+        To avoid dividing by zero, max(endog) is assumed to be uncensored.
+
+        .. versionchanged:: 0.16.0
+
+           params is an array.  It was a method, and calling it is
+           deprecated.
     """
 
     def __init__(self, model):
         self.model = model
-
-    def params(self):
-        """
-        Fits an AFT model and returns parameters
-
-        Returns
-        -------
-        ndarray
-            The fitted regression parameters.
-
-        Notes
-        -----
-        To avoid dividing by zero, max(endog) is assumed to be uncensored.
-        """
         self.model.modif_censors = np.copy(self.model.censors)
         self.model.modif_censors[-1] = 1
         wts = self.model._make_km(self.model.endog, self.model.modif_censors)
-        res = WLS(self.model.endog, self.model.exog, wts).fit()
-        params = res.params
-        return params
+        params = WLS(self.model.endog, self.model.exog, wts).fit().params
+        self.params = np.asarray(params).view(_CallableParams)
 
     def test_beta(self, b0_vals, param_nums, ftol=10**-5, maxiter=30):
         """
@@ -459,20 +476,26 @@ class AFTResults(OptAFT):
 
         Parameters
         ----------
-        b0_vals : list of float
-            The value of parameters to be tested
-        param_nums : list of int
+        b0_vals : array_like
+            The values of the parameters to be tested, one for each entry
+            of ``param_nums``.
+        param_nums : array_like of int
             Which parameters to be tested
-        maxiter : int, optional
-            How many iterations to use in the EM algorithm.  Default is 30
         ftol : float, optional
             The function tolerance for the EM optimization.
             Default is ``10**-5``
+        maxiter : int, optional
+            How many iterations to use in the EM algorithm.  Default is 30
+
+            .. versionchanged:: 0.16.0
+
+               maxiter is used when every parameter is tested.  That test
+               used at most 25 iterations, whatever maxiter was.
 
         Returns
         -------
         test_results : tuple of float
-            The log-likelihood and p-value of the test.
+            -2 times the log-likelihood ratio and the p-value of the test.
 
         Notes
         -----
@@ -488,27 +511,21 @@ class AFTResults(OptAFT):
         --------
         >>> import statsmodels.api as sm
         >>> import numpy as np
+        >>> data = sm.datasets.heart.load()
+        >>> y = np.log10(data.endog.to_numpy())
+        >>> x = sm.add_constant(data.exog.to_numpy())
+        >>> cens = data.censors.to_numpy()
+        >>> res = sm.emplike.emplikeAFT(y, x, cens).fit()
 
-        # Test parameter is .05 in one regressor no intercept model
-        >>> data=sm.datasets.heart.load()
-        >>> y = np.log10(data.endog)
-        >>> x = data.exog
-        >>> cens = data.censors
-        >>> model = sm.emplike.emplikeAFT(y, x, cens)
-        >>> res=model.test_beta([0], [0])
-        >>> res
-        (1.4657739632606308, 0.22601365256959183)
+        Test that the slope is 0
 
-        # Test slope is 0 in a model with intercept
+        >>> res.test_beta([0], [1])
+        (np.float64(4.62348780567...), np.float64(0.03153704919...))
 
-        >>> data=sm.datasets.heart.load()
-        >>> y = np.log10(data.endog)
-        >>> x = data.exog
-        >>> cens = data.censors
-        >>> model = sm.emplike.emplikeAFT(y, sm.add_constant(x), cens)
-        >>> res = model.test_beta([0], [1])
-        >>> res
-        (4.623487775078047, 0.031537049752572731)
+        Test the intercept and the slope jointly
+
+        >>> res.test_beta([3.5, -0.035], [0, 1])
+        (np.float64(11.8067966721...), np.float64(0.00273015106...))
         """
         censors = self.model.censors
         endog = self.model.endog
@@ -525,7 +542,7 @@ class AFTResults(OptAFT):
         uncens_nobs = self.model.uncens_nobs
         F = np.asarray(new_weights).reshape(uncens_nobs)
         # Step 0 ^
-        params = self.params()
+        params = np.array(self.params)
         survidx = np.where(censors == 0)
         survidx = survidx[0] - np.arange(len(survidx[0]))
         numcensbelow = np.int_(np.cumsum(1 - censors))
@@ -543,7 +560,7 @@ class AFTResults(OptAFT):
                 uncensored=uncensored,
                 censored=censored,
                 ftol=ftol,
-                maxiter=25,
+                maxiter=maxiter,
             )
             return llr, chi2.sf(llr, self.model.nvar)
         else:
@@ -620,7 +637,7 @@ class AFTResults(OptAFT):
         If the user desires to verify the success of the optimization,
         it is recommended to test the limits using test_beta.
         """
-        params = self.params()
+        params = np.asarray(self.params)
         self.r0 = chi2.ppf(1 - sig, 1)
         ll = optimize.brentq(
             self._ci_limits_beta, beta_low, params[param_num], (param_num)

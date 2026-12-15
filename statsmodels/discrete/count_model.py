@@ -78,32 +78,31 @@ class GenericZeroInflated(CountModel):
         )
 
         if exog_infl is None:
-            self.k_inflate = 1
             self._no_exog_infl = True
-            self.exog_infl = np.ones((endog.size, self.k_inflate), dtype=np.float64)
+            self.exog_infl = np.ones((self.exog.shape[0], 1), dtype=np.float64)
         else:
-            self.exog_infl = exog_infl
-            self.k_inflate = exog_infl.shape[1]
             self._no_exog_infl = False
-        if len(exog.shape) == 1:
-            self.k_exog = 1
-        else:
-            self.k_exog = exog.shape[1]
+            self.exog_infl = exog_infl
+        self.k_exog = self.exog.shape[1]
         self.infl = inflation
         if inflation == "logit":
-            self.model_infl = Logit(np.zeros(self.exog_infl.shape[0]), self.exog_infl)
+            self.model_infl = Logit(np.zeros(len(self.exog_infl)), self.exog_infl)
             self._hessian_inflate = self._hessian_logit
         elif inflation == "probit":
-            self.model_infl = Probit(np.zeros(self.exog_infl.shape[0]), self.exog_infl)
+            self.model_infl = Probit(np.zeros(len(self.exog_infl)), self.exog_infl)
             self._hessian_inflate = self._hessian_probit
         else:
             raise ValueError(f"inflation == {inflation}, which is not handled")
+
+        # exog_infl is array_like, the model has converted it to a 2-dim array
+        self.exog_infl = self.model_infl.exog
+        self.k_inflate = self.exog_infl.shape[1]
 
         self.inflation = inflation
         self.k_extra = self.k_inflate
 
         if len(self.exog) != len(self.exog_infl):
-            raise ValueError("exog and exog_infl have different number of"
+            raise ValueError("exog and exog_infl have different number of "
                              "observation. `missing` handling is not supported")
 
         infl_names = [f"inflate_{i}" for i in self.model_infl.data.param_names]
@@ -341,7 +340,8 @@ class GenericZeroInflated(CountModel):
                 / np.exp(llf[zero_idx])
             ).T
             dldw[nonzero_idx, :] = -(self.exog_infl[nonzero_idx].T * w[nonzero_idx]).T
-        elif self.inflation == "probit":
+        else:
+            # probit, other values of inflation are rejected in __init__
             return approx_fprime(params, self.loglikeobs)
         return np.hstack((dldw, dldp))
 
@@ -410,6 +410,7 @@ class GenericZeroInflated(CountModel):
                 hess_arr[i, j] = a - b
 
         # d2l/dpdw
+        pmf_main = np.exp(llf_main)
         for i in range(self.k_inflate):
             for j in range(self.k_exog):
                 hess_arr[i, j + self.k_inflate] = -(
@@ -417,7 +418,8 @@ class GenericZeroInflated(CountModel):
                     * w[zero_idx]
                     * (1 - w[zero_idx])
                     * self.exog_infl[zero_idx, i]
-                    / pmf[zero_idx]
+                    * pmf_main[zero_idx]
+                    / pmf[zero_idx] ** 2
                 ).sum()
 
         return hess_arr
@@ -450,8 +452,11 @@ class GenericZeroInflated(CountModel):
 
         hess_arr = np.zeros((dim, dim))
 
-        hess_arr[:self.k_inflate, :] = hess_arr_infl
-        hess_arr[self.k_inflate:, self.k_inflate:] = hess_arr_main
+        k_infl = self.k_inflate
+        hess_arr[:k_infl, :k_infl] = hess_arr_infl[:, :k_infl]
+        # cross block goes into the lower triangle, which is mirrored below
+        hess_arr[k_infl:, :k_infl] = hess_arr_infl[:, k_infl:].T
+        hess_arr[k_infl:, k_infl:] = hess_arr_main
 
         tri_idx = np.triu_indices(self.k_exog + self.k_inflate, k=1)
         hess_arr[tri_idx] = hess_arr.T[tri_idx]
@@ -777,7 +782,10 @@ class ZeroInflatedPoisson(GenericZeroInflated):
             w = self.model_infl.predict(params_infl, exog_infl)[:, None]
 
         w = np.clip(w, np.finfo(float).eps, 1 - np.finfo(float).eps)
-        mu = self.model_main.predict(params_main, exog, offset=offset)[:, None]
+        # exposure is already logged, model_main.predict logs it again
+        mu = self.model_main.predict(
+            params_main, exog, exposure=np.exp(exposure), offset=offset
+        )[:, None]
         result = self.distribution.pmf(y_values, mu, w)
         return result[0] if transform else result
 
@@ -951,8 +959,9 @@ class ZeroInflatedGeneralizedPoisson(GenericZeroInflated):
             w = self.model_infl.predict(params_infl, exog_infl)[:, None]
 
         w[w == 1.] = np.nextafter(1, 0)
+        # exposure is already logged, model_main.predict logs it again
         mu = self.model_main.predict(
-            params_main, exog, exposure=exposure, offset=offset
+            params_main, exog, exposure=np.exp(exposure), offset=offset
         )
         mu = mu[:, None]
         result = self.distribution.pmf(y_values, mu, params_main[-1], p, w)
@@ -1088,8 +1097,9 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
             w = self.model_infl.predict(params_infl, exog_infl)[:, None]
 
         w = np.clip(w, np.finfo(float).eps, 1 - np.finfo(float).eps)
+        # exposure is already logged, model_main.predict logs it again
         mu = self.model_main.predict(
-            params_main, exog, exposure=exposure, offset=offset
+            params_main, exog, exposure=np.exp(exposure), offset=offset
         )[:, None]
         result = self.distribution.pmf(y_values, mu, params_main[-1], p, w)
         return result[0] if transform else result
@@ -1120,11 +1130,22 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
         return var_
 
     def _get_start_params(self):
+        # Start from the zero-inflated Poisson fit, which accounts for the
+        # inflation in the mean and in the inflation coefficients, and set
+        # alpha by moments given that fit: E(y**2) = w * (mu + mu**2 +
+        # alpha * mu**p), with w the probability of the main model. A fit of
+        # the NB model to all of the data takes the excess zeros as
+        # overdispersion and starts alpha far too large.
+        kwds = self._get_init_kwds()
+        del kwds["p"]
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=ConvergenceWarning)
-            start_params = self.model_main.fit(disp=0, method="nm").params
-        start_params = np.append(np.zeros(self.k_inflate), start_params)
-        return start_params
+            res = ZeroInflatedPoisson(self.endog, self.exog, **kwds).fit(disp=0)
+        mu = res.predict(which="mean-main")
+        w = res.predict(which="prob-main")
+        p = self.model_main.parameterization
+        alpha = np.sum(self.endog**2 - w * (mu + mu**2)) / np.sum(w * mu**p)
+        return np.append(res.params, max(alpha, 0.001))
 
     @Appender(ZeroInflatedPoisson.get_distribution.__doc__)
     def get_distribution(self, params, exog=None, exog_infl=None,
@@ -1159,7 +1180,7 @@ class ZeroInflatedResults(CountResults):
             the stored offset and exposure are not used unless they are
             passed explicitly.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                Without exog, the stored offset and exposure are now used.
         exog_infl : array_like, optional

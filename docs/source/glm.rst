@@ -92,8 +92,8 @@ Correspondence of mathematical variables to code:
   of :math:`Y`
 * :math:`g` is coded as ``link`` argument to the ``class Family``
 * :math:`\phi` is coded as ``scale``, the dispersion parameter of the EDM
-* :math:`w` is not yet supported (i.e. :math:`w=1`), in the future it might be
-  ``var_weights``
+* :math:`w` is coded as ``var_weights``; frequency weights, which count
+  repeated observations, can be given as ``freq_weights``
 * :math:`p` is coded as ``var_power`` for the power of the variance function
   :math:`v(\mu)` of the Tweedie distribution, see table
 * :math:`\alpha` is either
@@ -162,9 +162,6 @@ The distribution families currently implemented are
 Link Functions
 ^^^^^^^^^^^^^^
 
-Note: The lower case link classes have been deprecated and will be removed in
-future. Link classes now follow the Python class name convention.
-
 The link functions currently implemented are the following. Not all link
 functions are available for each distribution family. The list of
 available link functions can be obtained by
@@ -193,6 +190,7 @@ available link functions can be obtained by
    InversePower
    InverseSquared
    Probit
+   Sqrt
 
 .. _varfuncs:
 

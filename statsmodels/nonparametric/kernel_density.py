@@ -38,13 +38,24 @@ from ._kernel_base import (
     EstimatorSettings,
     GenericKDE,
     LeaveOneOut,
-    _adjust_shape,
+    _adjust_data,
+    _adjust_points,
     gpke,
     initialize_generator,
     kernel_func,
 )
 
 __all__ = ["EstimatorSettings", "KDEMultivariate", "KDEMultivariateConditional"]
+
+
+def _get_unordered_level_counts(data, var_type):
+    """Retain each unordered variable's support before removing observations."""
+    return np.array(
+        [
+            np.unique(data[:, i]).size if vtype == "u" else 0
+            for i, vtype in enumerate(var_type)
+        ]
+    )
 
 
 def _gpke_pairwise(
@@ -55,6 +66,7 @@ def _gpke_pairwise(
     ckertype="gaussian",
     okertype="wangryzin",
     ukertype="aitchisonaitken",
+    num_levels=None,
 ):
     """Product kernel evaluated pairwise, elementwise between two samples.
 
@@ -63,12 +75,24 @@ def _gpke_pairwise(
     `data` is paired with row ``k`` of `data_predict`, instead of `gpke`'s
     assumption that `data_predict` is a single evaluation point shared by
     every row of `data`.
+
+    `num_levels` retains full-training support for the unordered density
+    and convolution kernels when these arrays omit observations.
     """
     kertypes = dict(c=ckertype, o=okertype, u=ukertype)
     Kval = np.empty(data.shape)
     for ii, vtype in enumerate(var_type):
         func = kernel_func[kertypes[vtype]]
-        Kval[:, ii] = func(bw[ii], data[:, ii], data_predict[:, ii])
+        if (
+            vtype == "u"
+            and num_levels is not None
+            and ukertype in ("aitchisonaitken", "aitchisonaitken_convolution")
+        ):
+            Kval[:, ii] = func(
+                bw[ii], data[:, ii], data_predict[:, ii], num_levels=num_levels[ii]
+            )
+        else:
+            Kval[:, ii] = func(bw[ii], data[:, ii], data_predict[:, ii])
 
     iscontinuous = np.array([c == "c" for c in var_type])
     return Kval.prod(axis=1) / np.prod(bw[iscontinuous])
@@ -85,11 +109,18 @@ class KDEMultivariate(GenericKDE):
 
     Parameters
     ----------
-    data : list of ndarrays or 2-D ndarray
+    data : array_like
         The training data for the Kernel Density Estimation, used to determine
-        the bandwidth(s).  If a 2-D array, should be of shape
-        (num_observations, num_variables).  If a list, each list element is a
-        separate observation.
+        the bandwidth(s).  A 2-D array of shape (nobs, k_vars).  The data of
+        a single variable can be 1-D.
+
+        .. deprecated:: 0.16.0
+
+            A 2-D array with one row per variable, such as a sequence of
+            the variables, is read with one column per observation, and a
+            FutureWarning is issued.  After statsmodels 0.18 is released, a
+            2-D array is always read with one row per observation.  Use
+            ``np.column_stack`` to combine the variables.
     var_type : str
         The type of the variables:
 
@@ -107,7 +138,43 @@ class KDEMultivariate(GenericKDE):
             - cv_ml: cross validation maximum likelihood
             - cv_ls: cross validation least squares
 
-    defaults : EstimatorSettings instance, optional
+        The bandwidths that are selected by one of the methods are kept in
+        the range for which the kernels of the discrete variables are
+        defined.  The bandwidth of an unordered variable is at most
+        ``(levels - 1) / levels``, where ``levels`` is the number of distinct
+        values of the variable, and the bandwidth of an ordered variable is
+        less than 1.  A user-specified bandwidth is used as given.  It
+        must be positive, and can be 0 for a discrete variable, whose
+        kernel is then 1 at the observed level and 0 at the others.
+
+        .. versionchanged:: 0.16.0
+
+            The bandwidths of discrete variables that are selected by one of
+            the methods are bounded.  They can have been outside the range
+            of the kernels, so that the density estimate was not a
+            probability mass function.
+
+        .. deprecated:: 0.16.0
+
+            The normal reference bandwidths change after statsmodels 0.18
+            is released, and a FutureWarning is issued until then if the
+            bandwidths of the model change.  The bandwidth of a continuous
+            variable becomes
+
+            .. math:: 1.06 \\min(s, IQR / 1.349) n^{-1/(4+q)}
+
+            instead of :math:`1.06 s n^{-1/(4+k)}`, where :math:`s` and
+            :math:`IQR` are the standard deviation and the interquartile
+            range of the variable, :math:`n` is the number of
+            observations, :math:`q` is the number of continuous variables
+            and :math:`k` is the number of variables.  The bandwidth of a
+            discrete variable becomes 0, so that the probabilities of its
+            levels are estimated by their relative frequencies, instead of
+            the rule of thumb for continuous variables applied to the
+            numeric codes of its levels.  Pass `bw` explicitly to keep the
+            current bandwidths, or with the future ones to use them now.
+
+    defaults : EstimatorSettings, optional
         The default values for (efficient) bandwidth estimation.
     rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
         If `rng` is None, the legacy global (singleton) ``RandomState``
@@ -121,43 +188,61 @@ class KDEMultivariate(GenericKDE):
 
         .. deprecated:: 0.15.0
 
-            In release 0.17.0 or after January 2028, whichever comes sooner,
+            In release 0.18.0 or after January 2028, whichever comes sooner,
             using None will initialize a new numpy.random.default_rng using
             system entropy.
 
 
     Attributes
     ----------
-    bw : array_like
-        The bandwidth parameters.
+    bw : ndarray
+        The bandwidth parameters, one for each variable.
+    data : ndarray
+        The training data, of shape (nobs, k_vars).
+    nobs : int
+        The number of observations.
+    k_vars : int
+        The number of variables.
+    var_type : str
+        The type of the variables.
 
     See Also
     --------
     KDEMultivariateConditional
 
+    Notes
+    -----
+    The number of levels of each unordered variable is determined from the
+    full training data. Both cross-validation criteria retain this number
+    when leaving out an observation, including the only observation of a
+    category. A variable with only one level in the full training data has
+    an indicator kernel, independently of its bandwidth.
+
     Examples
     --------
+    >>> import numpy as np
     >>> import statsmodels.api as sm
     >>> nobs = 300
-    >>> np.random.seed(1234)  # Seed random generator
-    >>> c1 = np.random.normal(size=(nobs,1))
-    >>> c2 = np.random.normal(2, 1, size=(nobs,1))
+    >>> rng = np.random.default_rng(1234)
+    >>> c1 = rng.normal(size=nobs)
+    >>> c2 = rng.normal(2, 1, size=nobs)
 
     Estimate a bivariate distribution and display the bandwidth found:
 
-    >>> dens_u = sm.nonparametric.KDEMultivariate(data=[c1,c2],
-    ...     var_type='cc', bw='normal_reference')
+    >>> dens_u = sm.nonparametric.KDEMultivariate(data=np.column_stack([c1, c2]),
+    ...     var_type='cc', bw='normal_reference', rng=rng)
     >>> dens_u.bw
-    array([ 0.39967419,  0.38423292])
+    array([0.42146699, 0.41994233])
     """
 
     @deprecate_kwarg("seed", "rng")
     def __init__(self, data, var_type, bw=None, defaults=None, *, rng=None):
         self.var_type = var_type
         self.k_vars = len(self.var_type)
-        self.data = _adjust_shape(data, self.k_vars)
+        self.data = _adjust_data(data, self.k_vars, "data")
         self.data_type = var_type
         self.nobs, self.k_vars = np.shape(self.data)
+        self._num_levels = _get_unordered_level_counts(self.data, self.data_type)
         if self.nobs <= self.k_vars:
             raise ValueError(
                 "The number of observations must be larger "
@@ -165,11 +250,12 @@ class KDEMultivariate(GenericKDE):
             )
         defaults = EstimatorSettings() if defaults is None else defaults
         self._set_defaults(defaults)
-        self._generator = initialize_generator(rng)
+        self._generator = initialize_generator(rng, warn=self._uses_generator(bw))
         if not self.efficient:
             self.bw = self._compute_bw(bw)
         else:
             self.bw = self._compute_efficient(bw)
+        self._warn_normal_reference()
 
     def __repr__(self):
         """Provide something sane to print"""
@@ -182,9 +268,11 @@ class KDEMultivariate(GenericKDE):
 
     def loo_likelihood(self, bw, func=lambda x: x):
         r"""
-        Returns the leave-one-out likelihood function
+        Returns the negative leave-one-out likelihood function
 
-        The leave-one-out likelihood function for the unconditional KDE.
+        The negative leave-one-out likelihood function for the unconditional
+        KDE.  With ``func=np.log`` it is the criterion that the cross
+        validation ``bw="cv_ml"`` minimizes.
 
         Parameters
         ----------
@@ -197,7 +285,9 @@ class KDEMultivariate(GenericKDE):
         Returns
         -------
         L : float
-            The value of the leave-one-out function for the data.
+            The value of the leave-one-out function for the data,
+            :math:`-\sum_{i=1}^{n} func((n-1) f_{-i}(X_{i}))`.  The
+            leave-one-out density is not divided by :math:`n - 1`.
 
         Notes
         -----
@@ -212,15 +302,59 @@ class KDEMultivariate(GenericKDE):
         .. math:: K_{h}(X_{i},X_{j}) =
             \prod_{s=1}^{q}h_{s}^{-1}k\left(\frac{X_{is}-X_{js}}{h_{s}}\right)
         """
+        # The standard likelihood can combine repeated joint categories. Keep
+        # arbitrary callables on the observation-order path: they can be
+        # stateful, non-vectorized, or return arrays rather than scalars.
+        groups = self._unordered_groups() if func is np.log else None
+        if groups is not None:
+            values, counts = groups
+            likelihood = 0.0
+            for i, point in enumerate(values):
+                weights = counts.copy()
+                weights[i] -= 1
+                kernel = gpke(
+                    bw,
+                    values,
+                    point,
+                    self.var_type,
+                    tosum=False,
+                    num_levels=self._num_levels,
+                )
+                likelihood += counts[i] * np.log(weights @ kernel)
+            return -likelihood
+
         LOO = LeaveOneOut(self.data)
         L = 0
         for i, X_not_i in enumerate(LOO):
             f_i = gpke(
-                bw, data=-X_not_i, data_predict=-self.data[i, :], var_type=self.var_type
+                bw,
+                data=-X_not_i,
+                data_predict=-self.data[i, :],
+                var_type=self.var_type,
+                num_levels=self._num_levels,
             )
             L += func(f_i)
 
         return -L
+
+    def _unordered_groups(self):
+        """Group repeated joint unordered observations for one calculation.
+
+        Group afresh because ``data`` can share memory with the caller. The
+        numeric finite-label restriction also preserves the existing handling
+        of object arrays and missing categories. Never construct a square
+        group matrix.
+        """
+        if (
+            self.var_type != "u" * self.k_vars
+            or not np.issubdtype(self.data.dtype, np.number)
+            or not np.isfinite(self.data).all()
+        ):
+            return None
+        values, counts = np.unique(self.data, axis=0, return_counts=True)
+        if len(counts) == self.nobs:
+            return None
+        return values, counts
 
     def pdf(self, data_predict=None):
         r"""
@@ -229,7 +363,15 @@ class KDEMultivariate(GenericKDE):
         Parameters
         ----------
         data_predict : array_like, optional
-            Points to evaluate at.  If unspecified, the training data is used.
+            Points to evaluate at, one row per point and one column per
+            variable.  A single point can be 1-D, and so can the points of a
+            single variable.  If unspecified, the training data is used.
+
+            .. versionchanged:: 0.16.0
+
+                A 2-D array with one row per variable and a different
+                number of columns raises.  It was read with one column per
+                point, unlike one with as many points as variables.
 
         Returns
         -------
@@ -247,7 +389,7 @@ class KDEMultivariate(GenericKDE):
         if data_predict is None:
             data_predict = self.data
         else:
-            data_predict = _adjust_shape(data_predict, self.k_vars)
+            data_predict = _adjust_points(data_predict, self.k_vars, "data_predict")
 
         pdf_est = []
         for i in range(np.shape(data_predict)[0]):
@@ -257,6 +399,7 @@ class KDEMultivariate(GenericKDE):
                     data=self.data,
                     data_predict=data_predict[i, :],
                     var_type=self.var_type,
+                    num_levels=self._num_levels,
                 )
                 / self.nobs
             )
@@ -271,7 +414,15 @@ class KDEMultivariate(GenericKDE):
         Parameters
         ----------
         data_predict : array_like, optional
-            Points to evaluate at.  If unspecified, the training data is used.
+            Points to evaluate at, one row per point and one column per
+            variable.  A single point can be 1-D, and so can the points of a
+            single variable.  If unspecified, the training data is used.
+
+            .. versionchanged:: 0.16.0
+
+                A 2-D array with one row per variable and a different
+                number of columns raises.  It was read with one column per
+                point, unlike one with as many points as variables.
 
         Returns
         -------
@@ -298,7 +449,7 @@ class KDEMultivariate(GenericKDE):
         if data_predict is None:
             data_predict = self.data
         else:
-            data_predict = _adjust_shape(data_predict, self.k_vars)
+            data_predict = _adjust_points(data_predict, self.k_vars, "data_predict")
 
         cdf_est = []
         for i in range(np.shape(data_predict)[0]):
@@ -353,6 +504,40 @@ class KDEMultivariate(GenericKDE):
         .. [2] Racine, J., Li, Q. "Nonparametric Estimation of Distributions
                 with Categorical and Continuous Data." Working Paper. (2000)
         """
+        groups = self._unordered_groups()
+        if groups is not None:
+            values, counts = groups
+            integrated = 0.0
+            leave_one_out = 0.0
+            for i, point in enumerate(values):
+                convolution = gpke(
+                    bw,
+                    values,
+                    point,
+                    self.var_type,
+                    ukertype="aitchisonaitken_convolution",
+                    tosum=False,
+                    num_levels=self._num_levels,
+                )
+                integrated += counts[i] * (counts @ convolution)
+                weights = counts.copy()
+                weights[i] -= 1
+                kernel = gpke(
+                    bw,
+                    values,
+                    point,
+                    self.var_type,
+                    tosum=False,
+                    num_levels=self._num_levels,
+                )
+                # Remove one observation from its multiplicity before summing.
+                # Subtracting the self-kernel afterwards can erase a rare
+                # category's small, positive leave-one-out probability.
+                leave_one_out += counts[i] * (weights @ kernel)
+            return integrated / self.nobs**2 - 2 * leave_one_out / (
+                self.nobs * (self.nobs - 1)
+            )
+
         # F = 0
         # for i in range(self.nobs):
         #    k_bar_sum = gpke(bw, data=-self.data,
@@ -383,7 +568,15 @@ class KDEMultivariate(GenericKDE):
         Kval = np.empty(data.shape)
         for i in range(nobs):
             for ii, vtype in enumerate(var_type):
-                Kval[:, ii] = kertypes[vtype](bw[ii], data[:, ii], data[i, ii])
+                if vtype == "u":
+                    Kval[:, ii] = kertypes[vtype](
+                        bw[ii],
+                        data[:, ii],
+                        data[i, ii],
+                        num_levels=self._num_levels[ii],
+                    )
+                else:
+                    Kval[:, ii] = kertypes[vtype](bw[ii], data[:, ii], data[i, ii])
 
             dens = Kval.prod(axis=1) / _bw_cont_product
             k_bar_sum = dens.sum(axis=0)
@@ -397,7 +590,15 @@ class KDEMultivariate(GenericKDE):
         Kval = np.empty((data.shape[0] - 1, data.shape[1]))
         for i, X_not_i in enumerate(LOO):
             for ii, vtype in enumerate(var_type):
-                Kval[:, ii] = kertypes[vtype](bw[ii], -X_not_i[:, ii], data[i, ii])
+                if vtype == "u":
+                    Kval[:, ii] = kertypes[vtype](
+                        bw[ii],
+                        -X_not_i[:, ii],
+                        data[i, ii],
+                        num_levels=self._num_levels[ii],
+                    )
+                else:
+                    Kval[:, ii] = kertypes[vtype](bw[ii], -X_not_i[:, ii], data[i, ii])
             dens = Kval.prod(axis=1) / _bw_cont_product
             L += dens.sum(axis=0)
 
@@ -416,19 +617,28 @@ class KDEMultivariateConditional(GenericKDE):
     Conditional multivariate kernel density estimator
 
     Calculates ``P(Y_1,Y_2,...Y_n | X_1,X_2...X_m) =
-    P(X_1, X_2,...X_n, Y_1, Y_2,..., Y_m)/P(X_1, X_2,..., X_m)``.
+    P(X_1, X_2,...X_m, Y_1, Y_2,..., Y_n)/P(X_1, X_2,..., X_m)``.
     The conditional density is by definition the ratio of the two densities,
     see [1]_.
 
     Parameters
     ----------
-    endog : list of ndarrays or 2-D ndarray
+    endog : array_like
         The training data for the dependent variables, used to determine
-        the bandwidth(s).  If a 2-D array, should be of shape
-        (num_observations, num_variables).  If a list, each list element is a
-        separate observation.
-    exog : list of ndarrays or 2-D ndarray
-        The training data for the independent variable; same shape as `endog`.
+        the bandwidth(s).  A 2-D array of shape (nobs, k_dep).  The data of
+        a single variable can be 1-D.
+
+        .. deprecated:: 0.16.0
+
+            A 2-D array with one row per variable, such as a sequence of
+            the variables, is read with one column per observation, and a
+            FutureWarning is issued.  After statsmodels 0.18 is released, a
+            2-D array is always read with one row per observation.  Use
+            ``np.column_stack`` to combine the variables.
+    exog : array_like
+        The training data for the independent variables, a 2-D array of shape
+        (nobs, k_indep), like `endog`.
+        `indep_type` has a type specifier for each of the k_indep variables.
     dep_type : str
         The type of the dependent variables:
 
@@ -440,7 +650,7 @@ class KDEMultivariateConditional(GenericKDE):
         example ``dep_type='ccuo'``.
     indep_type : str
         The type of the independent variables; specified like `dep_type`.
-    bw : array_like or str
+    bw : array_like or str, optional
         If an array, it is a fixed user-specified bandwidth.  If a string,
         should be one of:
 
@@ -448,7 +658,52 @@ class KDEMultivariateConditional(GenericKDE):
             - cv_ml: cross validation maximum likelihood
             - cv_ls: cross validation least squares
 
-    defaults : EstimatorSettings instance, optional
+        If None (default), normal_reference is used.
+
+        .. versionchanged:: 0.16.0
+
+            `bw` is optional, as in `KDEMultivariate`.
+
+        The bandwidths that are selected by one of the methods are kept in
+        the range for which the kernels of the discrete variables are
+        defined.  The bandwidth of an unordered variable is at most
+        ``(levels - 1) / levels``, where ``levels`` is the number of distinct
+        values of the variable, and the bandwidth of an ordered variable is
+        less than 1.  A user-specified bandwidth is used as given.  It
+        must be positive, and can be 0 for a discrete variable, whose
+        kernel is then 1 at the observed level and 0 at the others.  The
+        conditional density is then nan at a level of a discrete
+        independent variable that is not in the data.
+
+        .. versionchanged:: 0.16.0
+
+            The bandwidths of discrete variables that are selected by one of
+            the methods are bounded.  They can have been outside the range
+            of the kernels, so that the density estimate was not a
+            probability mass function.
+
+        .. deprecated:: 0.16.0
+
+            The normal reference bandwidths change after statsmodels 0.18
+            is released, and a FutureWarning is issued until then if the
+            bandwidths of the model change.  The bandwidth of a continuous
+            variable becomes
+
+            .. math:: 1.06 \\min(s, IQR / 1.349) n^{-1/(4+q)}
+
+            instead of :math:`1.06 s n^{-1/(4+k)}`, where :math:`s` and
+            :math:`IQR` are the standard deviation and the interquartile
+            range of the variable, :math:`n` is the number of
+            observations, :math:`q` is the number of continuous variables,
+            dependent and independent, and :math:`k` is the number of
+            variables.  The bandwidth of a discrete variable becomes 0, so
+            that the probabilities of its levels are estimated by their
+            relative frequencies, instead of the rule of thumb for
+            continuous variables applied to the numeric codes of its
+            levels.  Pass `bw` explicitly to keep the current bandwidths,
+            or with the future ones to use them now.
+
+    defaults : EstimatorSettings, optional
         The default values for the efficient bandwidth estimation
     rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
         If `rng` is None, the legacy global (singleton) ``RandomState``
@@ -462,18 +717,32 @@ class KDEMultivariateConditional(GenericKDE):
 
         .. deprecated:: 0.15.0
 
-            In release 0.17.0 or after January 2028, whichever comes sooner,
+            In release 0.18.0 or after January 2028, whichever comes sooner,
             using None will initialize a new numpy.random.default_rng using
             system entropy.
 
     Attributes
     ----------
-    bw : array_like
-        The bandwidth parameters
+    bw : ndarray
+        The bandwidth parameters, those of the dependent variables first.
+    endog : ndarray
+        The dependent variables, of shape (nobs, k_dep).
+    exog : ndarray
+        The independent variables, of shape (nobs, k_indep).
+    nobs : int
+        The number of observations.
 
     See Also
     --------
     KDEMultivariate
+
+    Notes
+    -----
+    The number of unordered levels is determined from the full training
+    data, separately for each dependent and independent variable. The joint,
+    marginal and convolution kernels retain these counts when leaving out
+    an observation for either cross-validation criterion. A variable with
+    only one training level has an indicator kernel for any bandwidth.
 
     References
     ----------
@@ -481,38 +750,43 @@ class KDEMultivariateConditional(GenericKDE):
 
     Examples
     --------
+    >>> import numpy as np
     >>> import statsmodels.api as sm
     >>> nobs = 300
-    >>> c1 = np.random.normal(size=(nobs,1))
-    >>> c2 = np.random.normal(2,1,size=(nobs,1))
+    >>> rng = np.random.default_rng(1234)
+    >>> c1 = rng.normal(size=nobs)
+    >>> c2 = rng.normal(2, 1, size=nobs)
 
-    >>> dens_c = sm.nonparametric.KDEMultivariateConditional(endog=[c1],
-    ...     exog=[c2], dep_type='c', indep_type='c', bw='normal_reference')
+    >>> dens_c = sm.nonparametric.KDEMultivariateConditional(endog=c1,
+    ...     exog=c2, dep_type='c', indep_type='c', bw='normal_reference',
+    ...     rng=rng)
     >>> dens_c.bw   # show computed bandwidth
-    array([ 0.41223484,  0.40976931])
+    array([0.42146699, 0.41994233])
     """
 
     @deprecate_kwarg("seed", "rng")
     def __init__(
-        self, endog, exog, dep_type, indep_type, bw, defaults=None, *, rng=None
+        self, endog, exog, dep_type, indep_type, bw=None, defaults=None, *, rng=None
     ):
         self.dep_type = dep_type
         self.indep_type = indep_type
         self.data_type = dep_type + indep_type
         self.k_dep = len(self.dep_type)
         self.k_indep = len(self.indep_type)
-        self.endog = _adjust_shape(endog, self.k_dep)
-        self.exog = _adjust_shape(exog, self.k_indep)
+        self.endog = _adjust_data(endog, self.k_dep, "endog")
+        self.exog = _adjust_data(exog, self.k_indep, "exog")
         self.nobs, self.k_dep = np.shape(self.endog)
         self.data = np.column_stack((self.endog, self.exog))
+        self._num_levels = _get_unordered_level_counts(self.data, self.data_type)
         self.k_vars = np.shape(self.data)[1]
-        self._generator = initialize_generator(rng)
         defaults = EstimatorSettings() if defaults is None else defaults
         self._set_defaults(defaults)
+        self._generator = initialize_generator(rng, warn=self._uses_generator(bw))
         if not self.efficient:
             self.bw = self._compute_bw(bw)
         else:
             self.bw = self._compute_efficient(bw)
+        self._warn_normal_reference()
 
     def __repr__(self):
         """Provide something sane to print"""
@@ -526,11 +800,12 @@ class KDEMultivariateConditional(GenericKDE):
         return rpr
 
     def loo_likelihood(self, bw, func=lambda x: x):
-        """
-        Returns the leave-one-out conditional likelihood of the data
+        r"""
+        Returns the negative leave-one-out conditional likelihood of the data
 
         If `func` is not equal to the default, what's calculated is a function
-        of the leave-one-out conditional likelihood.
+        of the leave-one-out conditional likelihood.  With ``func=np.log`` it
+        is the criterion that the cross validation ``bw="cv_ml"`` minimizes.
 
         Parameters
         ----------
@@ -543,7 +818,8 @@ class KDEMultivariateConditional(GenericKDE):
         Returns
         -------
         L : float
-            The value of the leave-one-out function for the data.
+            The value of the leave-one-out function for the data,
+            :math:`-\sum_{i=1}^{n} func(f_{-i}(Y_{i} | X_{i}))`.
 
         Notes
         -----
@@ -560,12 +836,14 @@ class KDEMultivariateConditional(GenericKDE):
                 data=-Y_j,
                 data_predict=-self.data[i, :],
                 var_type=(self.dep_type + self.indep_type),
+                num_levels=self._num_levels,
             )
             f_x = gpke(
                 bw[self.k_dep :],
                 data=-X_not_i,
                 data_predict=-self.exog[i, :],
                 var_type=self.indep_type,
+                num_levels=self._num_levels[self.k_dep :],
             )
             f_i = f_yx / f_x
             L += func(f_i)
@@ -579,10 +857,20 @@ class KDEMultivariateConditional(GenericKDE):
         Parameters
         ----------
         endog_predict : array_like, optional
-            Evaluation data for the dependent variables.  If unspecified, the
-            training data is used.
+            Evaluation data for the dependent variables, one row per point and
+            one column per variable.  A single point can be 1-D, and so can
+            the points of a single variable.  If unspecified, the training
+            data is used.
         exog_predict : array_like, optional
-            Evaluation data for the independent variables.
+            Evaluation data for the independent variables, with the same
+            shape rules as `endog_predict`.  If unspecified, the training
+            data is used.
+
+            .. versionchanged:: 0.16.0
+
+                A 2-D array with one row per variable and a different
+                number of columns raises.  It was read with one column per
+                point, unlike one with as many points as variables.
 
         Returns
         -------
@@ -605,11 +893,11 @@ class KDEMultivariateConditional(GenericKDE):
         if endog_predict is None:
             endog_predict = self.endog
         else:
-            endog_predict = _adjust_shape(endog_predict, self.k_dep)
+            endog_predict = _adjust_points(endog_predict, self.k_dep, "endog_predict")
         if exog_predict is None:
             exog_predict = self.exog
         else:
-            exog_predict = _adjust_shape(exog_predict, self.k_indep)
+            exog_predict = _adjust_points(exog_predict, self.k_indep, "exog_predict")
 
         pdf_est = []
         data_predict = np.column_stack((endog_predict, exog_predict))
@@ -619,12 +907,14 @@ class KDEMultivariateConditional(GenericKDE):
                 data=self.data,
                 data_predict=data_predict[i, :],
                 var_type=(self.dep_type + self.indep_type),
+                num_levels=self._num_levels,
             )
             f_x = gpke(
                 self.bw[self.k_dep :],
                 data=self.exog,
                 data_predict=exog_predict[i, :],
                 var_type=self.indep_type,
+                num_levels=self._num_levels[self.k_dep :],
             )
             pdf_est.append(f_yx / f_x)
 
@@ -637,11 +927,20 @@ class KDEMultivariateConditional(GenericKDE):
         Parameters
         ----------
         endog_predict : array_like, optional
-            The evaluation dependent variables at which the cdf is estimated.
-            If not specified the training dependent variables are used.
+            The evaluation dependent variables at which the cdf is estimated,
+            one row per point and one column per variable.  A single point
+            can be 1-D, and so can the points of a single variable.  If not
+            specified the training dependent variables are used.
         exog_predict : array_like, optional
-            The evaluation independent variables at which the cdf is estimated.
-            If not specified the training independent variables are used.
+            The evaluation independent variables at which the cdf is
+            estimated, with the same shape rules as `endog_predict`.  If not
+            specified the training independent variables are used.
+
+            .. versionchanged:: 0.16.0
+
+                A 2-D array with one row per variable and a different
+                number of columns raises.  It was read with one column per
+                point, unlike one with as many points as variables.
 
         Returns
         -------
@@ -674,25 +973,15 @@ class KDEMultivariateConditional(GenericKDE):
         if endog_predict is None:
             endog_predict = self.endog
         else:
-            endog_predict = _adjust_shape(endog_predict, self.k_dep)
+            endog_predict = _adjust_points(endog_predict, self.k_dep, "endog_predict")
         if exog_predict is None:
             exog_predict = self.exog
         else:
-            exog_predict = _adjust_shape(exog_predict, self.k_indep)
+            exog_predict = _adjust_points(exog_predict, self.k_indep, "exog_predict")
 
         N_data_predict = np.shape(exog_predict)[0]
         cdf_est = np.empty(N_data_predict)
         for i in range(N_data_predict):
-            mu_x = (
-                gpke(
-                    self.bw[self.k_dep :],
-                    data=self.exog,
-                    data_predict=exog_predict[i, :],
-                    var_type=self.indep_type,
-                )
-                / self.nobs
-            )
-            mu_x = np.squeeze(mu_x)
             cdf_endog = gpke(
                 self.bw[0 : self.k_dep],
                 data=self.endog,
@@ -710,9 +999,12 @@ class KDEMultivariateConditional(GenericKDE):
                 data_predict=exog_predict[i, :],
                 var_type=self.indep_type,
                 tosum=False,
+                num_levels=self._num_levels[self.k_dep :],
             )
             S = (cdf_endog * cdf_exog).sum(axis=0)
-            cdf_est[i] = S / (self.nobs * mu_x)
+            # the sum of the exog kernel values is nobs times the estimate of
+            # the density f(x) of the exog at the evaluation point
+            cdf_est[i] = S / cdf_exog.sum(axis=0)
 
         return cdf_est
 
@@ -772,22 +1064,18 @@ class KDEMultivariateConditional(GenericKDE):
             Y = Z[:, : self.k_dep]
             Ye_L = np.kron(Y, expander)
             Ye_R = np.kron(expander, Y)
-            Xe_L = np.kron(X, expander)
-            Xe_R = np.kron(expander, X)
-            K_Xi_Xl = gpke(
+            K_X_Xl = gpke(
                 bw[self.k_dep :],
-                data=Xe_L,
+                data=X,
                 data_predict=self.exog[ii, :],
                 var_type=self.indep_type,
                 tosum=False,
+                num_levels=self._num_levels[self.k_dep :],
             )
-            K_Xj_Xl = gpke(
-                bw[self.k_dep :],
-                data=Xe_R,
-                data_predict=self.exog[ii, :],
-                var_type=self.indep_type,
-                tosum=False,
-            )
+            # the kernel values of the expanded data kron(X, expander) and
+            # kron(expander, X) only repeat the values of the nobs - 1 rows
+            K_Xi_Xl = np.repeat(K_X_Xl, self.nobs - 1)
+            K_Xj_Xl = np.tile(K_X_Xl, self.nobs - 1)
             # NOTE: this is *not* a plain gpke call: Ye_R holds one
             # evaluation point per row of Ye_L (every (i, j) pair among the
             # leave-one-out observations), not a single shared evaluation
@@ -800,6 +1088,7 @@ class KDEMultivariateConditional(GenericKDE):
                 ckertype="gauss_convolution",
                 okertype="wangryzin_convolution",
                 ukertype="aitchisonaitken_convolution",
+                num_levels=self._num_levels[: self.k_dep],
             )
             G = (K_Xi_Xl * K_Xj_Xl * K2_Yi_Yj).sum() / nobs**2
             f_X_Y = (
@@ -808,6 +1097,7 @@ class KDEMultivariateConditional(GenericKDE):
                     data=-Z,
                     data_predict=-self.data[ii, :],
                     var_type=(self.dep_type + self.indep_type),
+                    num_levels=self._num_levels,
                 )
                 / nobs
             )
@@ -817,6 +1107,7 @@ class KDEMultivariateConditional(GenericKDE):
                     data=-X,
                     data_predict=-self.exog[ii, :],
                     var_type=self.indep_type,
+                    num_levels=self._num_levels[self.k_dep :],
                 )
                 / nobs
             )
