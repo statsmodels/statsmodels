@@ -356,8 +356,17 @@ def fit_constrained_wrap(model, constraints, start_params=None, **fit_kwds):
                                               start_params=start_params,
                                               fit_kwds=fit_kwds)
     # create dummy results Instance, TODO: wire up properly
-    res = self.fit(start_params=params, maxiter=0,
+    res = self.fit(start_params=params, maxiter=0, disp=0,
                    warn_convergence=False)  # we get a wrapper back
+    # report the optimization of the constrained model, not of the dummy fit
+    # (GLM fit by IRLS has no mle_retvals)
+    status = ("converged", "iterations", "warnflag", "fcalls", "gcalls", "hcalls")
+    if hasattr(res, "mle_retvals") and hasattr(res_constr, "mle_retvals"):
+        for key in status:
+            if key in res_constr.mle_retvals:
+                res.mle_retvals[key] = res_constr.mle_retvals[key]
+            else:
+                res.mle_retvals.pop(key, None)
     res._results.params = params
     res._results.cov_params_default = cov
     cov_type = fit_kwds.get("cov_type", "nonrobust")
