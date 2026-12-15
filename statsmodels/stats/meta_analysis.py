@@ -853,16 +853,24 @@ def _fit_tau_iterative(eff, var_eff, tau2_start=0, atol=1e-5, maxiter=50):
         q_w = w.dot(resid_sq)
         # estimating equation
         ee = q_w - (k - 1)
-        if ee < 0:
+        if ee < 0 and tau2 <= 0:
+            # no positive root, estimate is truncated at zero
             tau2 = 0
             converged = 0
             break
         if np.allclose(ee, 0, atol=atol):
             converged = True
             break
-        # update tau2
-        delta = ee / (w**2).dot(resid_sq)
-        tau2 += delta
+        # Newton update of tau2.
+        # The estimating equation is decreasing in tau2. If ee < 0 at a
+        # positive tau2, then tau2 is larger than the root and the step is
+        # negative. A step below zero is truncated at zero, the next
+        # iteration then checks whether a positive root exists.
+        denom = (w**2).dot(resid_sq)
+        if denom > 0:
+            tau2 = max(tau2 + ee / denom, 0)
+        else:
+            tau2 = 0
 
     return tau2, converged
 

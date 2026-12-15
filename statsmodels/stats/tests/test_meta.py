@@ -12,7 +12,7 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
-from scipy import stats
+from scipy import optimize, stats
 
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.regression.linear_model import WLS
@@ -738,6 +738,70 @@ def test_combine_effects_dl_tau2_truncated(method_re):
     tau2_iter, converged = _fit_tau_iter_mm(eff, var)
     assert tau2_iter == 0
     assert converged
+
+
+@pytest.mark.parametrize("tau2_start", [0, 0.5, 0.9, 1.0, 2.0, 50.0])
+def test_fit_tau_iterative_start_above_root(tau2_start):
+    # GH#12144: Paule-Mandel returned tau2 = 0 when tau2_start was larger
+    # than the positive root of the estimating equation.
+    # With equal variances the weighted mean is 1 and the estimating
+    # equation Q(tau2) = 2 / (0.1 + tau2) = k - 1 = 2 has root tau2 = 0.9
+    eff = np.array([0.0, 1.0, 2.0])
+    var_eff = np.array([0.1, 0.1, 0.1])
+
+    tau2, converged = _fit_tau_iterative(
+        eff, var_eff, tau2_start=tau2_start, atol=1e-10
+    )
+    assert converged
+    assert_allclose(tau2, 0.9, rtol=1e-8)
+
+    res = combine_effects(
+        eff, var_eff, method_re="pm", tau2_start=tau2_start, atol=1e-10
+    )
+    assert_allclose(res.tau2, 0.9, rtol=1e-8)
+    assert_allclose(res.sd_eff_w_re, np.sqrt(1 / 3), rtol=1e-8)
+
+
+def test_combine_effects_pm_warm_start():
+    # GH#12144: warm starting from the full sample estimate, e.g. in a
+    # leave-one-out analysis, gives the same estimate as the default start
+    eff = np.array([0.10, 0.25, 0.30, 0.45, 0.60, 1.20])
+    var_eff = np.array([0.04, 0.03, 0.05, 0.04, 0.03, 0.05])
+
+    full = combine_effects(eff, var_eff, method_re="pm")
+    eff_loo, var_loo = eff[1:], var_eff[1:]
+    assert full.tau2 > 0
+
+    def estimating_equation(tau2):
+        w = 1 / (var_loo + tau2)
+        m = w.dot(eff_loo) / w.sum()
+        return w.dot((eff_loo - m) ** 2) - (len(eff_loo) - 1)
+
+    tau2_root = optimize.brentq(estimating_equation, 0, 10, xtol=1e-14)
+    # the full sample estimate is larger than the leave-one-out root
+    assert full.tau2 > tau2_root
+
+    cold = combine_effects(eff_loo, var_loo, method_re="pm", atol=1e-10)
+    warm = combine_effects(
+        eff_loo, var_loo, method_re="pm", tau2_start=full.tau2, atol=1e-10
+    )
+    assert_allclose(cold.tau2, tau2_root, rtol=1e-8)
+    assert_allclose(warm.tau2, tau2_root, rtol=1e-8)
+    assert_allclose(warm.sd_eff_w_re, cold.sd_eff_w_re, rtol=1e-8)
+
+
+@pytest.mark.parametrize("tau2_start", [0, 1.0, 100.0])
+def test_fit_tau_iterative_truncated_any_start(tau2_start):
+    # if there is no positive root, tau2 is truncated at zero for any start
+    eff = np.array([0.0, 0.01, 0.02])
+    var_eff = np.array([0.1, 0.1, 0.1])
+    tau2, _ = _fit_tau_iterative(eff, var_eff, tau2_start=tau2_start)
+    assert tau2 == 0
+
+    # identical effects, estimating equation does not depend on the mean
+    eff = np.array([1.0, 1.0, 1.0])
+    tau2, _ = _fit_tau_iterative(eff, var_eff, tau2_start=tau2_start)
+    assert tau2 == 0
 
 
 @pytest.mark.parametrize("method_re", ["dl", "chi2"])
