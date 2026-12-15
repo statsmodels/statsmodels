@@ -2217,6 +2217,33 @@ def test_power_2indep_invalid_method_var_raises():
         )
 
 
+@pytest.mark.parametrize("method_var", ["not-a-method-var", "Alt", "ftotal"])
+def test_power_poisson_diff_invalid_method_var_raises(method_var):
+    # values other than "score" and "alt" were silently treated as "score"
+    with pytest.raises(ValueError, match="method_var"):
+        power_poisson_diff_2indep(0.1, 0.15, 300, method_var=method_var)
+
+
+def test_power_poisson_diff_method_var_alt():
+    # with method_var="alt" the variance under the null is the variance at
+    # the rates of the alternative, rate1 + rate2 / nobs_ratio per nobs1,
+    # closed form of the two-sided power
+    rate1, rate2, nobs1, nobs_ratio, value = 0.1, 0.15, 300, 2.0, 0.01
+    std = np.sqrt(rate1 + rate2 / nobs_ratio)
+    shift = (rate1 - rate2 - value) * np.sqrt(nobs1) / std
+    crit = stats.norm.isf(0.025)
+    expected = stats.norm.sf(crit - shift) + stats.norm.cdf(-crit - shift)
+    res = power_poisson_diff_2indep(
+        rate1, rate2, nobs1, nobs_ratio=nobs_ratio, value=value, method_var="alt"
+    )
+    assert_allclose(res.power, expected, rtol=1e-12)
+    assert_allclose(res.std_null, std, rtol=1e-13)
+    res_score = power_poisson_diff_2indep(
+        rate1, rate2, nobs1, nobs_ratio=nobs_ratio, value=value
+    )
+    assert abs(res_score.power - res.power) > 1e-3
+
+
 @pytest.mark.parametrize(
     "alias,canonical", [("2s", "two-sided"), ("l", "larger"), ("s", "smaller")]
 )

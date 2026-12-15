@@ -2820,6 +2820,11 @@ def power_poisson_diff_2indep(
         rates under the alternative, can be either equal to the rates under
         the alternative ``method_var="alt"``, or estimated under the
         constrained of the null hypothesis, ``method_var="score"``.
+
+        .. versionchanged:: 0.16.0
+
+            Other values raise a ``ValueError``, they used to be treated as
+            ``"score"``.
     alternative : {'two-sided', 'larger', 'smaller'}, optional
         Alternative hypothesis whether the power is calculated for a
         two-sided (default) or one sided test. The one-sided test can be
@@ -2864,6 +2869,10 @@ def power_poisson_diff_2indep(
     from statsmodels.stats.power import normal_power_het
 
     rate1, rate2, nobs1 = np.asarray(rate1), np.asarray(rate2), np.asarray(nobs1)
+    # _std_2poisson_power treats any value other than "alt" as "score"
+    method_var = string_like(
+        method_var, "method_var", options=("score", "alt"), lower=False
+    )
 
     diff = rate1 - rate2
     _, std_null, std_alt = _std_2poisson_power(
