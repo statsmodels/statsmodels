@@ -942,6 +942,31 @@ def test_zero_penalty():
     assert_allclose(y_est, y_est_gam)
 
 
+def test_select_penweight_history_criterion():
+    # The history of select_penweight has the criterion of each fit, the
+    # value of the objective function of the optimizer. Before, the list of
+    # criteria was empty.
+    rng = np.random.default_rng(20261214)
+    nobs = 100
+    x = np.linspace(0, 1, nobs)
+    y = np.sin(2 * np.pi * x) + rng.normal(0, 0.3, nobs)
+    smoother = BSplines(x, df=[10], degree=[3], constraints="center")
+    exog = np.ones((nobs, 1))
+    model = GLMGam(y, exog, smoother=smoother, alpha=[1.0])
+    model.fit()
+    alpha, fit_res, history = model.select_penweight(
+        criterion="gcv", method="nm", disp=False
+    )
+    nfev = fit_res[3]
+    assert len(history["criterion"]) == nfev
+    assert len(history["alpha"]) == nfev
+    # fmin returns the smallest value of the objective function
+    assert_allclose(min(history["criterion"]), fit_res[1], rtol=1e-15)
+    for i in [0, nfev // 2, nfev - 1]:
+        res = GLMGam(y, exog, smoother=smoother, alpha=history["alpha"][i]).fit()
+        assert_allclose(history["criterion"][i], res.gcv, rtol=1e-8)
+
+
 def test_spl_s():
     # matrix from R
     spl_s_R = [
