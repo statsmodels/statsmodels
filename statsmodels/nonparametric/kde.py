@@ -287,6 +287,12 @@ class KDEUnivariate:
         bandwidth so that quadrature can locate shifted or narrow densities.
         Integration intervals near the observations also locate separated
         kernel components. Both infinite tails are retained.
+
+        .. versionchanged:: 0.16.0
+
+            ``entropy`` used to return about 0 for data far from zero or
+            with a narrow bandwidth. It now returns the entropy of the
+            estimated density.
         """
         _checkisfit(self)
 
