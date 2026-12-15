@@ -30,7 +30,12 @@ def trimboth(a, proportiontocut, axis=0):
     a : array_like
         Data to trim.
     proportiontocut : float or int
-        Proportion of data to trim at each end.
+        Proportion of data to trim at each end, non-negative.
+
+        .. versionchanged:: 0.16.0
+
+           A negative ``proportiontocut`` raises a ValueError. It
+           returned the largest observations.
     axis : int or None, optional
         Axis along which the observations are trimmed. The default is to trim
         along axis=0. If axis is None then the array will be flattened before
@@ -53,6 +58,8 @@ def trimboth(a, proportiontocut, axis=0):
     if axis is None:
         a = a.ravel()
         axis = 0
+    if proportiontocut < 0:
+        raise ValueError("proportiontocut must be non-negative.")
     nobs = a.shape[axis]
     lowercut = int(proportiontocut * nobs)
     uppercut = nobs - lowercut
@@ -77,7 +84,13 @@ def trim_mean(a, proportiontocut, axis=0):
     a : array_like
         Input array.
     proportiontocut : float
-        Fraction to cut off at each tail of the sorted observations.
+        Fraction to cut off at each tail of the sorted observations,
+        non-negative.
+
+        .. versionchanged:: 0.16.0
+
+           A negative ``proportiontocut`` raises a ValueError. It
+           returned the mean of the largest observations.
     axis : int or None, optional
         Axis along which the trimmed means are computed. The default is axis=0.
         If axis is None then the trimmed mean will be computed for the
@@ -102,10 +115,15 @@ class TrimmedMean:
     ----------
     data : array_like
         The data, observations to analyze.
-    fraction : float in (0, 0.5)
+    fraction : float in [0, 0.5)
         The fraction of observations to trim at each tail.
         The number of observations trimmed at each tail is
         ``int(fraction * nobs)``.
+
+        .. versionchanged:: 0.16.0
+
+           A negative ``fraction`` raises a ValueError instead of an
+           IndexError.
     is_sorted : bool, optional
         Indicator if data is already sorted. By default the data is sorted
         along ``axis``.
@@ -120,6 +138,8 @@ class TrimmedMean:
 
         self.axis = axis
         self.fraction = fraction
+        if fraction < 0:
+            raise ValueError("fraction must be non-negative.")
         self.nobs = nobs = self.data.shape[axis]
         self.lowercut = lowercut = int(fraction * nobs)
         self.uppercut = uppercut = nobs - lowercut
