@@ -401,6 +401,65 @@ def test_generic_fit_retall(method):
     assert_allclose(res.params, desired, rtol=1e-6)
 
 
+@pytest.fixture(scope="module")
+def poisson_model():
+    from statsmodels.discrete.discrete_model import Poisson
+
+    rng = np.random.default_rng(2468)
+    exog = np.column_stack((np.ones(100), rng.standard_normal((100, 2))))
+    endog = rng.poisson(np.exp(exog @ [0.2, 0.3, -0.2])).astype(float)
+    mod = Poisson(endog, exog)
+    return mod, mod.fit(method="newton", disp=0)
+
+
+def test_lbfgs_loglike_and_score(poisson_model):
+    mod, res_newton = poisson_model
+
+    def loglike_and_score(params):
+        return mod.loglike(params), mod.score(params)
+
+    res = mod.fit(
+        method="lbfgs",
+        disp=0,
+        loglike_and_score=loglike_and_score,
+        pgtol=1e-10,
+        factr=10,
+    )
+    # the interior optimum is the same, lbfgs stops at a small gradient
+    assert_allclose(res.params, res_newton.params, rtol=1e-6)
+    with pytest.raises(ValueError, match="epsilon was provided"):
+        mod.fit(method="lbfgs", disp=0, epsilon=1e-6)
+    with pytest.raises(ValueError, match="gradient approximation was requested"):
+        mod.fit(
+            method="lbfgs",
+            disp=0,
+            approx_grad=True,
+            loglike_and_score=loglike_and_score,
+        )
+
+
+def test_ncg_retall(poisson_model):
+    mod, res_newton = poisson_model
+    res = mod.fit(method="ncg", disp=0, retall=True)
+    allvecs = res.mle_retvals["allvecs"]
+    assert len(allvecs) > 1
+    assert_allclose(allvecs[-1], res.params, rtol=1e-15)
+    assert_allclose(res.params, res_newton.params, rtol=1e-6)
+
+
+def test_basinhopping_minimizer_with_hessian(poisson_model):
+    # minimizers that use the Hessian receive it
+    mod, res_newton = poisson_model
+    res = mod.fit(
+        method="basinhopping",
+        disp=0,
+        niter=2,
+        minimizer={"method": "trust-ncg"},
+        seed=np.random.default_rng(13),
+    )
+    assert_allclose(res.params, res_newton.params, rtol=1e-6)
+
+
 def _newton_funcs(region, curvature):
     """Quadratic objective that is nan outside of |x| <= region"""
 
