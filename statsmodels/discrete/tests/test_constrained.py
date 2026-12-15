@@ -736,10 +736,11 @@ class TestLogitConstrained2HC(CheckGLMConstrainedMixin):
 def test_poisson_constrained_interaction():
     """Check a shared smoking effect in a Poisson model with person-years as exposure.
 
-    Age groups 3 and 4 share a smoking rate ratio. Within these two groups,
-    the Poisson score equations require fitted deaths to match observed
-    totals by age group and by smoking status. The remaining age groups
-    have separate smoking effects, so each fitted count matches its observation.
+    Age groups 3 and 4 share a smoking rate ratio. The constrained fit is
+    compared with an unconstrained fit of an equivalent design that has a
+    single smoking column for age groups 3 and 4. The shared coefficient
+    depends on the exposure, so the comparison fails if the exposure is
+    dropped or changed in either fit.
     """
     model = Poisson.from_formula(
         "deaths ~ C(agecat) + smokes:C(agecat)", data=data, exposure=data["pyears"]
@@ -749,10 +750,15 @@ def test_poisson_constrained_interaction():
     result = model.fit_constrained(f"{effect3} = {effect4}", disp=False)
     assert_allclose(result.params[effect3], result.params[effect4], rtol=1e-10)
 
-    fitted = data.assign(predicted=result.predict())
-    shared = fitted["agecat"].isin([3, 4])
-    for group in ("agecat", "smokes"):
-        totals = fitted.loc[shared].groupby(group)[["predicted", "deaths"]].sum()
-        assert_allclose(totals["predicted"], totals["deaths"], rtol=1e-8)
-    other = fitted.loc[~shared]
-    assert_allclose(other["predicted"], other["deaths"], rtol=1e-8)
+    agecat = data["agecat"]
+    smokes = data["smokes"].astype(float)
+    exog = pd.DataFrame({f"age{a}": (agecat == a).astype(float) for a in range(1, 6)})
+    for a in (1, 2, 5):
+        exog[f"smokes_age{a}"] = smokes * (agecat == a)
+    exog["smokes_age34"] = smokes * agecat.isin([3, 4])
+    result_pooled = Poisson(data["deaths"], exog, exposure=data["pyears"]).fit(
+        disp=False
+    )
+    assert_allclose(
+        result.params[effect3], result_pooled.params["smokes_age34"], rtol=1e-8
+    )
