@@ -352,6 +352,35 @@ def test_tabledist_blend_asymptotic():
         lf.crit(0.05, 8)
 
 
+def test_tabledist_max_nobs_only():
+    # min_nobs defaults to max_nobs, so that the critical values switch from
+    # the table to the asymptotic ones above max_nobs. The default was
+    # max(size), so that max_nobs alone had no effect.
+    lf = _dw_table(asymptotic=_asymptotic, max_nobs=7)
+    assert (lf.min_nobs, lf.max_nobs) == (7, 7)
+    rows = {5: DW_CRIT[1], 6.5: (DW_CRIT[2] + DW_CRIT[3]) / 2, 7: DW_CRIT[3]}
+    for n, row in rows.items():
+        assert_allclose(lf.crit(DW_ALPHA, n), row, rtol=1e-13)
+    for n in [7.5, 8, 10, 40]:
+        cv = _asymptotic(n)
+        assert_allclose(lf.crit(DW_ALPHA, n), cv, rtol=1e-13)
+        assert_allclose([lf.prob(c, n) for c in cv], DW_ALPHA, rtol=1e-13)
+    # without an asymptotic distribution the table is used up to max_nobs
+    lf = _dw_table(max_nobs=7)
+    assert_allclose(lf.crit(DW_ALPHA, 7), DW_CRIT[3], rtol=1e-13)
+    with pytest.raises(ValueError, match="n is above min_nobs"):
+        lf.crit(0.05, 8)
+
+
+@pytest.mark.parametrize("min_nobs, max_nobs", [(8, 7), (10, 4)])
+def test_tabledist_min_nobs_above_max_nobs(min_nobs, max_nobs):
+    # This put the step from the table to the asymptotic critical values at
+    # min_nobs, ignoring max_nobs
+    match = rf"min_nobs \({min_nobs}\) > max_nobs \({max_nobs}\)"
+    with pytest.raises(ValueError, match=match):
+        _dw_table(asymptotic=_asymptotic, min_nobs=min_nobs, max_nobs=max_nobs)
+
+
 def test_tabledist_above_table_without_asymptotic():
     lf = _dw_table()
     with pytest.raises(ValueError, match=r"n is above max\(size\)"):

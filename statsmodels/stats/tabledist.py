@@ -40,17 +40,23 @@ class TableDist:
         alpha[i]
     min_nobs : int, optional
         Minimum number of observations to use the asymptotic distribution. If
-        not provided, uses max(size). A value below max(size) requires
-        asymptotic.
+        not provided, uses max_nobs, so that the asymptotic distribution is
+        used above max_nobs. Must not be larger than max_nobs. A value below
+        max(size) requires asymptotic.
+
+        .. versionchanged:: 0.16.0
+
+           The default is max_nobs instead of max(size), which ignored a
+           max_nobs given without min_nobs.
     max_nobs : int, optional
         Maximum number of observations to use the tabular distribution. If not
-        provided, uses max(size)
+        provided, uses max(size).
 
     Notes
     -----
     size and alpha must be sorted and increasing.
 
-    If both min_nobs and max_nobs are provided, then
+    If min_nobs is smaller than max_nobs, then
     the critical values from the tabular distribution and the asymptotic
     distribution are linearly blended using the formula
     :math:`w cv_a + (1-w) cv_t` where the weight is
@@ -59,8 +65,9 @@ class TableDist:
     :math:`a_{max}` = max_nobs, and :math:`w = 1` from :math:`n = a_{max}` on.
     This ensures the
     transition between the tabular and the asymptotic critical values is
-    continuous. If these are not provided, then the asymptotic critical value
-    is used for nobs > max(size).
+    continuous. If only max_nobs is provided, then the asymptotic critical
+    value is used for nobs > max_nobs, and if neither is provided, for
+    nobs > max(size).
     """
 
     def __init__(self, alpha, size, crit_table, asymptotic=None,
@@ -101,12 +108,17 @@ class TableDist:
                                  "values")
             self.asymptotic = asymptotic
 
-        self.min_nobs = max_size if min_nobs is None else min_nobs
         self.max_nobs = max_size if max_nobs is None else max_nobs
-        if self.min_nobs > max_size:
-            raise ValueError("min_nobs > max(size)")
+        self.min_nobs = self.max_nobs if min_nobs is None else min_nobs
         if self.max_nobs > max_size:
             raise ValueError("max_nobs > max(size)")
+        if self.min_nobs > max_size:
+            raise ValueError("min_nobs > max(size)")
+        if self.min_nobs > self.max_nobs:
+            raise ValueError(
+                f"min_nobs ({self.min_nobs}) > max_nobs ({self.max_nobs}). "
+                "min_nobs must not be larger than max_nobs."
+            )
 
     @cache_readonly
     def polyn(self):
