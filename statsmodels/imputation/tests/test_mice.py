@@ -486,6 +486,44 @@ class TestMICEData:
             ("x5", "x4", "x3", "y", "x2", "x1"),
         )
 
+    def test_set_imputer_k_pmm(self):
+        # set_imputer set k_pmm for all variables, and its default of 20
+        # replaced the k_pmm of MICEData whenever it was called.
+        df = gendat()
+        imp_data = mice.MICEData(df, k_pmm=1, rng=np.random.default_rng(23))
+        imp_data.set_imputer("x1", formula="x2 + x3")
+        imp_data.set_imputer("x2", k_pmm=3)
+        imp_data.set_imputer("x2", formula="x1 + x4")
+        assert imp_data.k_pmm == 1
+        imp_data.update_all()
+
+        def check(vname, others, k_pmm):
+            imp_data.perturb_params(vname)
+            before = imp_data.data.copy()
+            rng = np.random.default_rng()
+            rng.bit_generator.state = imp_data.rng.bit_generator.state
+            imp_data.impute(vname)
+            # The imputed value is the ir-th closest observed value in terms
+            # of the predictions, with ir drawn uniformly from k_pmm donors
+            obs = df[vname].notna().to_numpy()
+            exog = np.column_stack([np.ones(len(before)), before[others]])
+            pred = exog @ imp_data.params[vname]
+            dist = np.abs(pred[~obs][:, None] - pred[obs][None, :])
+            ir = rng.integers(0, k_pmm, (~obs).sum())
+            closest = np.argsort(dist, axis=1)[np.arange(dist.shape[0]), ir]
+            expected = before[vname].to_numpy()[obs][closest]
+            imputed = imp_data.data[vname].to_numpy()[~obs]
+            assert_allclose(imputed, expected, rtol=1e-12)
+
+        check("x4", ["x1", "x2", "x3", "x5", "y"], 1)
+        check("x1", ["x2", "x3"], 1)
+        check("x2", ["x1", "x4"], 3)
+
+    def test_set_imputer_k_pmm_float(self):
+        imp_data = mice.MICEData(gendat(), rng=np.random.default_rng(24))
+        with pytest.raises(TypeError, match="k_pmm must be integer_like"):
+            imp_data.set_imputer("x1", k_pmm=2.5)
+
     @pytest.mark.thread_unsafe(reason="Uses matplotlib")
     @pytest.mark.matplotlib
     def test_plot_missing_pattern(self, close_figures):
