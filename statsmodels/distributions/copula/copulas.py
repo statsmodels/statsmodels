@@ -382,6 +382,7 @@ class Copula(ABC):
             Copula cdf evaluated at points ``u``.
         """
 
+    @deprecate_kwarg("random_state", "rng")
     def plot_scatter(self, sample=None, nobs=500, rng=None, ax=None):
         """Sample the copula and plot.
 
@@ -398,6 +399,11 @@ class Copula(ABC):
             of ints, a new ``Generator`` is created, seeded with `rng`. If
             `rng` is already a ``Generator`` or ``RandomState`` instance,
             that instance is used.
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            .. deprecated:: 0.15
+
+               random_state has been deprecated. In-line with SPEC-007, use
+               rng for passing a random number generator or seed.
         ax : AxesSubplot, optional
             If given, this subplot is used to plot in instead of a new figure
             being created.
@@ -498,6 +504,7 @@ class Copula(ABC):
 
         return fig
 
+    @deprecate_kwarg("random_state", "rng")
     def tau_simulated(self, nobs=1024, rng=None):
         """Kendall's tau based on simulated samples.
 
@@ -511,6 +518,11 @@ class Copula(ABC):
             of ints, a new ``Generator`` is created, seeded with `rng`. If
             `rng` is already a ``Generator`` or ``RandomState`` instance,
             that instance is used.
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            .. deprecated:: 0.15
+
+               random_state has been deprecated. In-line with SPEC-007, use
+               rng for passing a random number generator or seed.
 
         Returns
         -------

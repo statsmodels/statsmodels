@@ -140,6 +140,8 @@ References
    Australia. OTexts.com/fpp3. Accessed on April 19th 2020.
 """
 
+from statsmodels.compat.pandas import deprecate_kwarg
+
 from collections import OrderedDict
 import contextlib
 import datetime as dt
@@ -1992,6 +1994,7 @@ class ETSResults(base.StateSpaceMLEResults):
         else:
             raise NotImplementedError
 
+    @deprecate_kwarg("random_state", "rng")
     def simulate(
         self,
         nsimulations,
@@ -2058,6 +2061,11 @@ class ETSResults(base.StateSpaceMLEResults):
             creating a ``Generator`` in a future release. If `rng` is
             already a ``Generator`` or ``RandomState`` instance, that
             instance is used. Only used if `random_errors` is ``None``.
+
+            .. deprecated:: 0.15
+
+               random_state has been deprecated. In-line with SPEC-007, use
+               rng for passing a random number generator or seed.
 
         Returns
         -------
