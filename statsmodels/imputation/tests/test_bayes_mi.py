@@ -143,6 +143,41 @@ def test_2x2():
     assert_allclose(dcov, np.asarray([[4, 6 * r], [6 * r, 9]]), 0.1)
 
 
+@pytest.mark.parametrize("kind", ["ndarray", "list", "DataFrame"])
+def test_data_not_modified(kind):
+    # The imputed values were written into the caller's ndarray (and into a
+    # DataFrame without copy-on-write), so a second imputer or analysis of
+    # the same data saw no missing values.
+    rng = np.random.default_rng(2829)
+    x = rng.normal(size=(50, 3))
+    x[:10, 0] = np.nan
+    x[5:15, 2] = np.nan
+    orig = x.copy()
+    if kind == "list":
+        data = x.tolist()
+    elif kind == "DataFrame":
+        data = pd.DataFrame(x, columns=["a", "b", "c"])
+    else:
+        data = x
+
+    imp = BayesGaussMI(data, rng=np.random.default_rng(0))
+    for _ in range(3):
+        imp.update()
+    assert_equal(np.asarray(data, dtype=float), orig)
+    assert_equal(x, orig)
+    imputed = np.asarray(imp.data)
+    assert not np.isnan(imputed).any()
+    mask = np.isnan(orig)
+    assert_equal(imputed[~mask], orig[~mask])
+    if kind == "DataFrame":
+        assert list(imp.data.columns) == ["a", "b", "c"]
+
+    # A second imputer of the same data has the same missing data patterns
+    imp2 = BayesGaussMI(data, rng=np.random.default_rng(0))
+    assert len(imp2.patterns) == 3
+    assert_equal(np.concatenate(imp2.patterns), np.arange(15))
+
+
 def test_MI():
 
     rs = np.random.RandomState(414)
