@@ -1159,6 +1159,55 @@ def test_effectsize_oneway_scalar_vars(use_var, nobs):
     assert_allclose(es_vector, expected, rtol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "variances",
+    [2.5, np.float64(2.5), [2.5], np.full(4, 2.5)],
+    ids=["float", "float64", "list", "ndarray"],
+)
+def test_anova_generic_bf_scalar_variance(variances):
+    # A scalar is the variance of all samples. "bf" raised AttributeError for
+    # a float and divided by zero (df_num = inf) for a numpy scalar. With the
+    # same variance s2 in all samples the Brown-Forsythe statistic is the
+    # standard F statistic, df_num = k - 1 and
+    # df_denom = (k - 1)**2 / sum((1 - n_i / n)**2 / (n_i - 1))
+    from scipy import stats
+
+    means = np.array([1.0, 2.0, 4.0, 3.0])
+    nobs = np.array([10, 12, 14, 9])
+    k, n = 4, nobs.sum()
+    mean_w = nobs @ means / n
+    f_stat = (nobs * (means - mean_w) ** 2).sum() / (k - 1) / 2.5
+    df_denom = (k - 1) ** 2 / ((1 - nobs / n) ** 2 / (nobs - 1)).sum()
+    res = anova_generic(means, variances, nobs, use_var="bf")
+    assert_allclose(res.statistic, f_stat, rtol=1e-13)
+    assert_allclose(res.df, (k - 1, df_denom), rtol=1e-13)
+    assert_allclose(res.pvalue, stats.f.sf(f_stat, k - 1, df_denom), rtol=1e-12)
+    assert_allclose(res.pvalue2, res.pvalue, rtol=1e-12)
+    # the standard F test has the same statistic
+    res_equal = anova_generic(means, variances, nobs, use_var="equal")
+    assert_allclose(res_equal.statistic, f_stat, rtol=1e-13)
+
+
+@pytest.mark.parametrize("use_var", ["unequal", "equal", "bf"])
+def test_anova_generic_lists(use_var):
+    # means and nobs were documented as ndarray and lists raised
+    # AttributeError, a list of variances raised TypeError with "bf"
+    means = [1.0, 2.0, 4.0, 3.0]
+    variances = [1.0, 2.0, 2.5, 4.0]
+    nobs = [10, 12, 14, 9]
+    res = anova_generic(means, variances, nobs, use_var=use_var)
+    # the same as the oneway Anova of the samples with these statistics
+    rng = np.random.default_rng(8723155)
+    data = []
+    for m, v, n in zip(means, variances, nobs, strict=True):
+        x = rng.standard_normal(n)
+        data.append(m + np.sqrt(v) * (x - x.mean()) / x.std(ddof=1))
+    res_data = anova_oneway(data, use_var=use_var)
+    assert_allclose(res.statistic, res_data.statistic, rtol=1e-12)
+    assert_allclose(res.pvalue, res_data.pvalue, rtol=1e-12)
+    assert_allclose(res.df, res_data.df, rtol=1e-12)
+
+
 @pytest.mark.parametrize("center", [1, np.int64(1), np.float32(1.0)])
 def test_scale_transform_numeric_center(center):
     x = np.array([[0.5, 2.0], [1.5, -1.0], [4.0, 1.0]])

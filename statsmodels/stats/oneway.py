@@ -673,14 +673,21 @@ def anova_generic(
 
     Parameters
     ----------
-    means : ndarray
+    means : array_like
         Mean of samples to be compared
     variances : float or array_like
         Residual (within) variance of each sample or pooled.
         If ``variances`` is scalar, then it is interpreted as pooled variance
-        that is the same for all samples, ``use_var`` will be ignored.
-        Otherwise, the variances are used depending on the ``use_var`` keyword.
-    nobs : ndarray
+        that is the same for all samples. The test still depends on the
+        ``use_var`` keyword, for example the Welch correction is applied
+        with "unequal".
+
+        .. versionchanged:: 0.16.0
+
+           With ``use_var="bf"``, a scalar ``variances`` is the variance
+           of every sample. A NumPy scalar gave an infinite numerator
+           degrees of freedom, and a float or a list raised an error.
+    nobs : array_like
         Number of observations for each sample. Statistics are weighted
         corresponding to nobs. Only relative sizes are relevant, any
         proportional change to nobs does not change the effect size.
@@ -704,6 +711,9 @@ def anova_generic(
         use_var, "use_var", options=("unequal", "equal", "bf"), lower=True
     )
     options = {"use_var": use_var, "welch_correction": welch_correction}
+    means = np.asarray(means)
+    variances = np.asarray(variances)
+    nobs = np.asarray(nobs)
     if means.ndim != 1:
         raise ValueError("data (means, ...) has to be one-dimensional")
     nobs_t = nobs.sum()
@@ -744,7 +754,8 @@ def anova_generic(
             tmp**2 / ((1.0 - nobs / nobs_t) ** 2 * variances**2 / (nobs - 1)).sum()
         )
         df_num = tmp**2 / (
-            (variances**2).sum()
+            # a scalar is the variance of each of the samples
+            np.broadcast_to(variances**2, means.shape).sum()
             + (nobs / nobs_t * variances).sum() ** 2
             - 2 * (nobs / nobs_t * variances**2).sum()
         )
