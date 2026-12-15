@@ -23,10 +23,12 @@ class LinearConstraints:
         R matrix, 2-dim with number of columns equal to the number of
         parameters. Each row defines one constraint.
     constraint_values : ndarray
-        1-dim array of constant values.
+        Values of the constraints, 1-dim or 2-dim with one column. The
+        constraints attached to the results of ``fit_constrained`` have one
+        column.
     variable_names : list of str
         Parameter names, used only for display.
-    kwds : keyword arguments
+    **kwds
         Keywords are attached to the instance.
     """
 
@@ -104,8 +106,9 @@ class TransformRestriction:
     ----------
     R : array_like
         Linear restriction matrix.
-    q : array_like or None, optional
-        Values of the linear restrictions.
+    q : array_like, optional
+        Values of the linear restrictions. The default is zero for each
+        restriction.
 
     Notes
     -----
@@ -228,7 +231,7 @@ def fit_constrained(model, constraint_matrix, constraint_values,
         in exog.
     constraint_values : array_like
         This is `q` in the linear equality constraint `R params = q`.
-    start_params : array_like or None, optional
+    start_params : array_like, optional
         Starting values for the optimization. `start_params` needs to be
         given in the original parameter space and are internally
         transformed.
@@ -318,7 +321,7 @@ def fit_constrained_wrap(model, constraints, start_params=None, **fit_kwds):
         Constraints as accepted by
         ``FormulaManager.get_linear_constraints``, e.g., a string, a
         sequence of strings, or a tuple (R, q).
-    start_params : array_like or None, optional
+    start_params : array_like, optional
         Starting values for the optimization, in the original parameter
         space.
     **fit_kwds : keyword arguments
