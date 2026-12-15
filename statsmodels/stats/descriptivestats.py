@@ -596,6 +596,11 @@ class Description:
         -------
         SimpleTable
             A table instance supporting export to text, csv and LaTeX
+
+            .. versionchanged:: 0.16.0
+
+               bool categories are printed as True and False instead of 1
+               and 0.
         """
         df = self.frame.astype(object)
         if df.isna().any().any():
@@ -607,6 +612,9 @@ class Description:
         def _formatter(v):
             if isinstance(v, str):
                 return v
+            elif isinstance(v, (bool, np.bool_)):
+                # bool categories, which the number format prints as 1 and 0
+                return str(v)
             try:
                 if v // 1 == v:
                     return str(int(v))

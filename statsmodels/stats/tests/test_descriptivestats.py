@@ -392,6 +392,29 @@ def test_summary_categories_not_numbers(kind):
     assert freq_1.split()[1] == "0.6667"
 
 
+def test_summary_bool_categories():
+    # bool categories were printed as numbers, 1 and 0
+    data = pd.DataFrame(
+        {
+            "a": pd.Series([True, False, True, None], dtype="category"),
+            "b": pd.Series([False, True, False, False], dtype="boolean").astype(
+                "category"
+            ),
+        }
+    )
+    res = Description(data)
+    assert res.frame.loc["top_1", "a"] is True
+    rows = {}
+    for line in str(res).splitlines():
+        words = line.split()
+        if words and words[0] in ("nobs", "top_1", "top_2", "freq_1"):
+            rows[words[0]] = words[1:]
+    assert rows["nobs"] == ["4", "4"]
+    assert rows["top_1"] == ["True", "False"]
+    assert rows["top_2"] == ["False", "True"]
+    assert rows["freq_1"] == ["0.6667", "0.75"]
+
+
 def test_categorical_ntop_freq_length():
     # The categorical `freq` rows used a hardcoded 5 instead of `ntop`, so a
     # categorical column with at least `ntop` distinct values raised a
