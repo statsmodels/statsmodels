@@ -998,6 +998,26 @@ def test_get_distribution_masses(case, ties):
             assert_allclose(dist.mean()[i], np.dot(uft, mass), rtol=1e-12)
 
 
+@pytest.mark.parametrize("case", ["plain", "full"])
+def test_get_distribution_var_std(case):
+    # var and std are the second central moment of each distribution and its
+    # square root, here computed as E[X**2] - E[X]**2. The variance was the
+    # squared mean before. Rows of observations that are not used are NaN.
+    time, status, exog, entry, strata, offset = _baseline_hazard_data()
+    kwds = {}
+    if case == "full":
+        kwds.update(entry=entry, strata=strata, offset=offset)
+    dist = PHReg(time, exog, status, **kwds).fit().get_distribution()
+    mean = (dist.pk * dist.xk).sum(1)
+    var = (dist.pk * dist.xk**2).sum(1) - mean**2
+    used = np.isfinite(dist.xk).all(1)
+    assert used.sum() > len(time) // 2
+    assert np.all(var[used] > 0)
+    assert_allclose(dist.var(), var, rtol=1e-10)
+    assert_allclose(dist.std(), np.sqrt(var), rtol=1e-10)
+    assert_equal(np.isnan(dist.var()), ~used)
+
+
 def _weights_model(case, weights="w"):
     d = weights_results.data
     exog = np.column_stack([d["x"], d["z"]])
