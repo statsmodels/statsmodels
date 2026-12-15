@@ -285,6 +285,26 @@ def test_tabledist_prob_sequence(form):
     assert_allclose(res, [0.2, 0.2, 0.075, 0.03, 0.001, 0.001], rtol=1e-12)
 
 
+@pytest.mark.parametrize("shape", [(1,), (1, 1)])
+def test_tabledist_prob_one_element(shape):
+    # A one-element x gave an array inside of the tabulated range and a float
+    # outside. It now gives an array with the shape of x, and a scalar x a
+    # float. See test_tabledist_prob_array for the values in row n = 5.
+    lf = _dw_table()
+    for x, sf in [(0.331, 0.075), (0.1, 0.2), (0.5, 0.001)]:
+        res = lf.prob(np.full(shape, x), 5)
+        assert isinstance(res, np.ndarray)
+        assert res.shape == shape
+        assert_allclose(res, np.full(shape, sf), rtol=1e-12)
+        res = lf.prob(np.full(shape, x).tolist(), 5)
+        assert isinstance(res, np.ndarray)
+        assert res.shape == shape
+        for scalar in [x, np.float64(x), np.array(x)]:
+            res = lf.prob(scalar, 5)
+            assert isinstance(res, float)
+            assert_allclose(res, sf, rtol=1e-12)
+
+
 def test_tabledist_cdf_equals_one_minus_sf():
     sf = _dw_table("sf")
     cdf = _dw_table("cdf")

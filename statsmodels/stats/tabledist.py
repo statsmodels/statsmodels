@@ -196,6 +196,11 @@ class TableDist:
             This is the probability for each value of x, the p-value in
             underlying distribution is for a statistical test. A float for a
             scalar x, otherwise an array with the shape of x.
+
+            .. versionchanged:: 0.16.0
+
+               A one-element array x gives an array also for x outside of
+               the tabulated range, where it gave a float.
         """
         x = np.asarray(x)
         critv = self._critvals(n)
@@ -206,7 +211,7 @@ class TableDist:
             critv, alpha = critv[::-1], alpha[::-1]
 
         # now critv is increasing
-        if np.size(x) == 1:
+        if x.ndim == 0:
             if x < critv[0]:
                 return alpha[0]
             elif x > critv[-1]:
