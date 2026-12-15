@@ -67,28 +67,42 @@ def _mover_confint(stat1, stat2, ci1, ci2, contrast="diff"):
     else:  # contrast == "ratio"
         # stat = stat1 / stat2
         prod = stat1 * stat2
-        term1 = stat2**2 - (ci2[1] - stat2)**2
-        term2 = stat2**2 - (ci2[0] - stat2)**2
-        low_ = (prod -
-                np.sqrt(prod**2 - term1 * (stat1**2 - (ci1[0] - stat1)**2))
-                ) / term1
-        upp_ = (prod +
-                np.sqrt(prod**2 - term2 * (stat1**2 - (ci1[1] - stat1)**2))
-                ) / term2
+        # The roots do not exist, or are not the limits, if the confidence
+        # set reaches 0 or infinity, see below. The divisions by zero and
+        # the square roots of negative numbers in these cases are replaced.
+        with np.errstate(divide="ignore", invalid="ignore"):
+            term1 = stat2**2 - (ci2[1] - stat2)**2
+            term2 = stat2**2 - (ci2[0] - stat2)**2
+            low_ = (prod -
+                    np.sqrt(prod**2 - term1 * (stat1**2 - (ci1[0] - stat1)**2))
+                    ) / term1
+            upp_ = (prod +
+                    np.sqrt(prod**2 - term2 * (stat1**2 - (ci1[1] - stat1)**2))
+                    ) / term2
 
-        # method 2 Li, Tang, Wong 2014
-        low1, upp1 = ci1
-        low2, upp2 = ci2
-        term1 = upp2 * (2 * stat2 - upp2)
-        term2 = low2 * (2 * stat2 - low2)
-        low = (prod -
-               np.sqrt(prod**2 - term1 * low1 * (2 * stat1 - low1))
-               ) / term1
-        upp = (prod +
-               np.sqrt(prod**2 - term2 * upp1 * (2 * stat1 - upp1))
-               ) / term2
+            # method 2 Li, Tang, Wong 2014
+            low1, upp1 = ci1
+            low2, upp2 = ci2
+            term1 = upp2 * (2 * stat2 - upp2)
+            term2 = low2 * (2 * stat2 - low2)
+            low = (prod -
+                   np.sqrt(prod**2 - term1 * low1 * (2 * stat1 - low1))
+                   ) / term1
+            upp = (prod +
+                   np.sqrt(prod**2 - term2 * upp1 * (2 * stat1 - upp1))
+                   ) / term2
 
         assert_allclose((low_, upp_), (low, upp), atol=1e-15, rtol=1e-10)
+
+        # The interval is the set of ratios t >= 0 for which the MOVER
+        # interval of stat1 - t * stat2 contains 0. The set contains 0 if
+        # low1 * (2 * stat1 - low1) <= 0, e.g. if stat1 = 0. It is unbounded
+        # above if term2 <= 0, e.g. if stat2 = 0, unless it is empty, which
+        # requires upp2 = 0.
+        has_zero = low1 * (2 * stat1 - low1) <= 0
+        low = np.where(has_zero, np.fmin(low, 0), low)[()]
+        unbounded = (term2 <= 0) & ((upp2 > 0) | has_zero)
+        upp = np.where(unbounded, np.inf, upp)[()]
 
         ci = (low, upp)
 
