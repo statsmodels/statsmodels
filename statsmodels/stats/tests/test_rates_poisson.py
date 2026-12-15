@@ -2558,6 +2558,85 @@ def test_power_equivalence_poisson_invalid_interval_raises():
     assert np.isfinite(p)
 
 
+EQUIVALENCE_POWERS = [
+    (power_equivalence_poisson_2indep, {}),
+    (power_equivalence_neginb_2indep, {"dispersion": 0.5}),
+]
+
+
+@pytest.mark.parametrize("func, kwds", EQUIVALENCE_POWERS)
+@pytest.mark.parametrize(
+    "low, upp",
+    [
+        (-0.5, 1.5),
+        (-2.0, -1.0),
+        (np.nan, 1.5),
+        (0.8, np.nan),
+        ([0.8, -0.1], 1.25),
+        (0.8, [1.25, np.nan]),
+    ],
+)
+def test_power_equivalence_margins_invalid(func, kwds, low, upp):
+    # a negative margin returned nan with RuntimeWarnings, and a NaN margin
+    # raised the error for low > upp
+    match = "margins of the equivalence interval must be non-negative and not NaN"
+    with pytest.raises(ValueError, match=match):
+        func(1.0, 1.1, 100, low, upp, **kwds)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize(
+    "func, kwds, func_one_sided",
+    [
+        (power_equivalence_poisson_2indep, {"dispersion": 1.5}, power_poisson_ratio_2indep),
+        (power_equivalence_neginb_2indep, {"dispersion": 0.5}, power_negbin_ratio_2indep),
+    ],
+)
+def test_power_equivalence_low_zero_one_sided(func, kwds, func_one_sided):
+    # With low = 0 the equivalence test is the one-sided test of the null
+    # hypothesis rate1 / rate2 >= upp. Its power is the power of the ratio test
+    # with value = upp and alternative "smaller", here with the variance under
+    # the alternative in both. log(0) used to warn.
+    kwds = {"nobs_ratio": 2, "method_var": "alt", **kwds}
+    for upp in [1.25, 1.5]:
+        expected = func_one_sided(
+            1.0, 1.1, 100, value=upp, alternative="smaller", return_results=False, **kwds
+        )
+        assert_allclose(func(1.0, 1.1, 100, 0, upp, **kwds), expected, rtol=1e-12)
+    # elementwise in an array of margins
+    res = func(1.0, 1.1, 100, np.array([0, 0.8]), 1.5, **kwds)
+    expected = [func(1.0, 1.1, 100, low, 1.5, **kwds) for low in [0, 0.8]]
+    assert_allclose(res, expected, rtol=1e-12)
+    assert res[0] > res[1] > 0
+    # the interval [0, 0] has no power
+    assert func(1.0, 1.1, 100, 0, 0, **kwds) == 0
+
+
+@pytest.mark.parametrize(
+    "func, kwds, method_var",
+    [
+        (power_equivalence_poisson_2indep, {}, "score"),
+        (power_equivalence_neginb_2indep, {"dispersion": 0.5}, "score"),
+        (power_equivalence_neginb_2indep, {"dispersion": 0.5}, "ftotal"),
+    ],
+)
+def test_power_equivalence_low_zero_not_implemented(func, kwds, method_var):
+    # The variance under the null hypothesis at a ratio of 0 is infinite. The
+    # power was nan, and the negative binomial "score" raised a
+    # ZeroDivisionError
+    match = f'method_var="{method_var}" is not available for low=0'
+    for low in [0, 0.0, np.array([0.8, 0.0])]:
+        with pytest.raises(NotImplementedError, match=match):
+            func(1.0, 1.1, 100, low, 1.5, method_var=method_var, **kwds)
+    # positive margins work, the power is between that of the narrower and of
+    # the wider interval
+    powers = [
+        func(1.0, 1.1, 1000, low, upp, method_var=method_var, **kwds)
+        for low, upp in [(0.9, 1.4), (0.8, 1.5), (0.7, 1.6)]
+    ]
+    assert 0 < powers[0] < powers[1] < powers[2] < 1
+
+
 def test_power_equivalence_dispersion_raises():
     # power_equivalence_poisson_2indep had no check of dispersion, unlike the
     # other three functions with this argument; a negative dispersion returned nan
