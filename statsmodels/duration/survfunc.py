@@ -957,6 +957,19 @@ def plot_survfunc(survfuncs, ax=None):
     Figure
         A figure instance on which the plot was drawn.
 
+    Notes
+    -----
+    For each survivor function, a step function and the censoring times are
+    drawn. The step function is labeled with the title of the survivor
+    function, or "Group k" for the k-th survivor function if it has no
+    title, and the censoring times are labeled with the same label and
+    " points".
+
+    .. versionchanged:: 0.16.0
+
+       Survivor functions without a title are labeled "Group k". Before, the
+       label was empty, so that the step function was not in the legend.
+
     Examples
     --------
     Add a legend:
@@ -971,7 +984,7 @@ def plot_survfunc(survfuncs, ax=None):
     >>> ax = fig.get_axes()[0]
     >>> ax.set_position([0.1, 0.1, 0.64, 0.8])
     >>> ha, lb = ax.get_legend_handles_labels()
-    >>> leg = fig.legend((ha[0], ha[1]), (lb[0], lb[1]), loc='center right')
+    >>> leg = fig.legend((ha[0], ha[2]), (lb[0], lb[2]), loc='center right')
 
     Change the line colors:
 
@@ -980,7 +993,7 @@ def plot_survfunc(survfuncs, ax=None):
     >>> ax.set_position([0.1, 0.1, 0.64, 0.8])
     >>> ha, lb = ax.get_legend_handles_labels()
     >>> ha[0].set_color('purple')
-    >>> ha[1].set_color('orange')
+    >>> ha[2].set_color('orange')
     """
 
     fig, ax = utils.create_mpl_ax(ax)
@@ -1006,7 +1019,8 @@ def plot_survfunc(survfuncs, ax=None):
             surv_times = np.concatenate((surv_times, [mxt]))
             surv_prob = np.concatenate((surv_prob, [surv_prob[-1]]))
 
-        label = getattr(sf, "title", f"Group {gx + 1:d}")
+        # SurvfuncRight sets title to "" if it is not given
+        label = sf.title or f"Group {gx + 1:d}"
 
         li, = ax.step(surv_times, surv_prob, "-", label=label, lw=2,
                       where="post")

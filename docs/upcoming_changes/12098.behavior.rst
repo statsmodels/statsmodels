@@ -1,0 +1,4 @@
+- ``plot_survfunc`` labels a survivor function without a title "Group k", as
+  intended, so it appears in the legend; the labels were "" and " points"
+  before. The examples of the docstring change the colors of the lines, not of
+  the censoring marks. :pr:`12098`
