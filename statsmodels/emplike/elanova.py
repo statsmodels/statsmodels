@@ -130,9 +130,17 @@ class ANOVA(_ANOVAOpt):
         ----------
         mu : float, optional
             If a mu is specified, ANOVA is conducted with mu as the
-            common mean.  Otherwise, the common mean is the maximum
-            empirical likelihood estimate of the common mean.
+            common mean, and the statistic has a chi-square distribution
+            with as many degrees of freedom as there are groups under the
+            null hypothesis that every group mean equals mu.  Otherwise, the
+            common mean is the maximum empirical likelihood estimate of the
+            common mean and the statistic has one degree of freedom less.
             Default is None.
+
+            .. versionchanged:: 0.16.0
+
+               The p-value for a given mu uses as many degrees of freedom as
+               there are groups.  It used one less, which made it too small.
         mu_start : float, optional
             Starting value for common mean if specific mu is not specified.
             Default is 0.
@@ -171,14 +179,18 @@ class ANOVA(_ANOVAOpt):
         if mu is not None:
             llr = self._opt_common_mu(mu)
             mu_common = mu
+            # every group mean is restricted
+            df = self.num_groups
         else:
             res = optimize.fmin_powell(
                 self._opt_common_mu, mu_start, full_output=1, disp=False
             )
             llr = res[1]
             mu_common = float(np.squeeze(res[0]))
+            # one restriction is used to estimate the common mean
+            df = self.num_groups - 1
         # 1 - chi2.cdf(llr, df) loses the upper tail to cancellation
-        pval = chi2.sf(llr, self.num_groups - 1)
+        pval = chi2.sf(llr, df)
 
         if result_object is None and not return_weights:
             warnings.warn(

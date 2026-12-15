@@ -4,6 +4,7 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
 import pytest
+from scipy import stats
 
 from statsmodels.datasets import star98
 from statsmodels.emplike.descriptive import DescStat
@@ -60,6 +61,20 @@ def test_anova_fixed_mu(form):
     weights = np.concatenate([r.weights / 2 for r in per_group])
     assert_allclose(res.weights, weights, rtol=1e-10)
     assert_allclose(res.mu, mu, rtol=1e-15)
+
+
+@pytest.mark.parametrize("num_groups", [2, 3])
+def test_anova_fixed_mu_pvalue(num_groups):
+    # The group statistics are independent and each is chi2(1) under the
+    # null that every group mean equals mu, so the statistic, their sum, is
+    # chi2 with one degree of freedom per group.
+    mu = 10.5
+    other = np.asarray(star98.load().exog)[30:60, 1]
+    groups = [DATA[:15, 0], DATA[:, 1], other][:num_groups]
+    res = ANOVA(groups).compute_ANOVA(mu=mu, result_object=True)
+    llr = sum(DescStat(g).test_mean(mu, result_object=True).llr for g in groups)
+    assert_allclose(res.statistic, llr, rtol=1e-10)
+    assert_allclose(res.pvalue, stats.chi2.sf(llr, num_groups), rtol=1e-10)
 
 
 def test_anova_namedtuple():
