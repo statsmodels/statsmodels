@@ -260,6 +260,12 @@ def score_test(
         tests is used.
         If the cov_type argument is not None, then it will be used instead of
         the Wald cov_type given in fit.
+
+        .. versionchanged:: 0.16.0
+
+           With "HC0", the test for omitted variables in a multinomial model
+           such as MNLogit tests the parameters of the extra columns in all
+           equations. Before, it tested the wrong parameters.
     cov_kwds : dict, optional
         Keyword arguments for the specified `cov_type`.
     k_constraints : int, optional
@@ -462,11 +468,16 @@ def score_test(
                 # Each extra exog column adds J-1 parameters.
                 n_eq = score_factor.shape[1]  # J-1
                 k_constraints = k_extra * n_eq
-                # r_matrix selects the last k_constraints parameters
-                # in the extended parameter vector of length
-                # (K + k_extra) * n_eq
-                n_params_ext = ex.shape[1] * n_eq
-                r_matrix = np.eye(n_params_ext)[-k_constraints:]
+                # The extended parameter vector of length (K + k_extra) * n_eq
+                # has the K + k_extra parameters of each equation in turn.
+                # r_matrix selects the last k_extra parameters of each
+                # equation, those of the extra columns.
+                K_ext = ex.shape[1]
+                idx_extra = (
+                    K_ext * np.arange(n_eq)[:, None]
+                    + np.arange(K_ext - k_extra, K_ext)
+                ).ravel()
+                r_matrix = np.eye(n_eq * K_ext)[idx_extra]
                 # score_obs: Kronecker product per observation
                 # (n, J-1, K_ext) -> (n, (J-1)*K_ext)
                 score_obs = (score_factor[:, :, None]
@@ -474,8 +485,7 @@ def score_test(
                 # Hessian: block matrix ((J-1)*K_ext, (J-1)*K_ext)
                 # H[(j*K_ext):((j+1)*K_ext), (l*K_ext):((l+1)*K_ext)]
                 #   = ex.T @ diag(hf[:, j, l]) @ ex
-                K_ext = ex.shape[1]
-                hessian = np.empty((n_eq * K_ext, n_eq * K_ext))
+                hessian =np.empty((n_eq * K_ext, n_eq * K_ext))
                 for j in range(n_eq):
                     for ll in range(n_eq):
                         hessian[j*K_ext:(j+1)*K_ext,

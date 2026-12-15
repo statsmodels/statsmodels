@@ -247,10 +247,11 @@ def test_score_test_hc0_constrained(poisson_data):
     assert_equal(st_c.k_constraint, 2)
 
 
-def test_score_test_mnlogit():
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0"])
+def test_score_test_mnlogit(cov_type):
     # multinomial models have one parameter per extra column and equation,
-    # the reference is the quadratic form in the analytic score and Hessian
-    # of the full model at the restricted estimates
+    # the reference uses the analytic scores and Hessian of the full model
+    # at the restricted estimates
     rng = np.random.default_rng(13579)
     nobs = 400
     exog = add_constant(rng.standard_normal((nobs, 2)))
@@ -266,12 +267,28 @@ def test_score_test_mnlogit():
     prob /= prob.sum(1, keepdims=True)
     endog = (prob.cumsum(1) < rng.uniform(size=(nobs, 1))).sum(1)
     res = MNLogit(endog, exog).fit(disp=0, method="newton", tol=1e-12)
-    st = res.score_test(exog_extra=exog_extra)
+    st = res.score_test(exog_extra=exog_extra, cov_type=cov_type)
 
     mod_full = MNLogit(endog, np.column_stack((exog, exog_extra)))
     params = np.vstack((res.params, np.zeros((2, 2)))).ravel(order="F")
     score = mod_full.score(params)
-    expected = -score @ np.linalg.solve(mod_full.hessian(params), score)
+    info = -mod_full.hessian(params)
+    if cov_type == "nonrobust":
+        expected = score @ np.linalg.solve(info, score)
+    else:
+        # the parameters of each equation are those of the 3 columns of exog
+        # followed by those of the 2 columns of exog_extra; sandwich form in
+        # the scores of the tested parameters after projecting out the scores
+        # of the estimated parameters, see the HC0 test above
+        idx_test = np.array([3, 4, 8, 9])
+        idx_est = np.array([0, 1, 2, 5, 6, 7])
+        proj = info[np.ix_(idx_test, idx_est)] @ np.linalg.inv(
+            info[np.ix_(idx_est, idx_est)]
+        )
+        score_obs = mod_full.score_obs(params)
+        u = score_obs[:, idx_test] - score_obs[:, idx_est] @ proj.T
+        score_test = score[idx_test]
+        expected = score_test @ np.linalg.solve(nobs * np.cov(u.T), score_test)
     assert_allclose(st.statistic, expected, rtol=1e-10)
     # two extra columns in each of the two equations
     assert_equal(st.k_constraint, 4)
