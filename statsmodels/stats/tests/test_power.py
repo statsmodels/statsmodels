@@ -1611,6 +1611,71 @@ def test_normal_ind_ratio_invalid(bad):
             nip.solve_power(*args, ratio=bad)
 
 
+# R 4.6.2, pwr 1.3-0, effect size 0.3, nobs1 = 50, alpha = 0.05, two-sided;
+# the first element is ratio = 0, the others ratio = 0.5, 1 and 2:
+# pwr.norm.test(d = 0.3, n = 50)$power
+# pwr.2p2n.test(h = 0.3, n1 = 50, n2 = c(25, 50, 100))$power
+NORMAL_IND_POWER_R = [
+    0.564116025431004,
+    0.231827528807684,
+    0.323041159776805,
+    0.409968111537594,
+]
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_normal_ind_power_ratio_array():
+    # an array ratio raised "The truth value of an array ... is ambiguous";
+    # ratio=0 is the one sample test elementwise, as in TTestIndPower, without
+    # a warning for the division by nobs2 = 0 that is not used
+    nip = smp.NormalIndPower()
+    ratios = np.array([0, 0.5, 1, 2])
+    res = nip.power(0.3, 50, 0.05, ratio=ratios)
+    assert isinstance(res, np.ndarray)
+    assert_allclose(res, NORMAL_IND_POWER_R, rtol=1e-12)
+    assert_allclose(nip.power(0.3, 50, 0.05, ratio=list(ratios)), res, rtol=1e-15)
+    res_series = nip.power(0.3, 50, 0.05, ratio=pd.Series(ratios))
+    assert_allclose(res_series, res, rtol=1e-15)
+    # broadcasting with nobs1, one-sided alternatives and ddof as the scalar
+    # calls
+    nobs1 = np.array([[20], [50]])
+    for ddof in [0, 3]:
+        nip = smp.NormalIndPower(ddof=ddof)
+        for alternative in ["two-sided", "larger", "smaller"]:
+            res = nip.power(0.3, nobs1, 0.05, ratio=ratios, alternative=alternative)
+            assert res.shape == (2, 4)
+            for i, j in np.ndindex(*res.shape):
+                expected = nip.power(
+                    0.3, nobs1[i, 0], 0.05, ratio=ratios[j], alternative=alternative
+                )
+                assert_allclose(res[i, j], expected, rtol=1e-13)
+    # negative or NaN elements raise
+    for bad in [[0.5, -1.0], np.array([1.0, np.nan])]:
+        with pytest.raises(ValueError, match="ratio must be non-negative"):
+            nip.power(0.3, 50, 0.05, ratio=bad)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_plot_power_effect_size_aliases(close_figures):
+    # "es" and "effect size" are documented aliases of "effect_size"
+    nobs = np.array([10, 50])
+    effect_size = np.linspace(0.1, 1, 10)
+    for dep_var in ["effect_size", "es", "effect size"]:
+        fig = smp.TTestIndPower().plot_power(
+            dep_var=dep_var, nobs=nobs, effect_size=effect_size
+        )
+        ax = fig.axes[0]
+        assert ax.get_xlabel() == "Effect Size"
+        assert len(ax.lines) == 2
+        for line, n in zip(ax.lines, nobs, strict=True):
+            assert_allclose(line.get_xdata(), effect_size, rtol=1e-15)
+            expected = smp.TTestIndPower().power(effect_size, n, 0.05)
+            assert_allclose(line.get_ydata(), expected, rtol=1e-15)
+    with pytest.raises(ValueError, match="depvar not implemented"):
+        smp.TTestIndPower().plot_power(dep_var="effect-size", nobs=nobs)
+
+
 @pytest.mark.parametrize(
     "cls, kwargs",
     [
