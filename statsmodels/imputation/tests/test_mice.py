@@ -359,6 +359,34 @@ class TestMICEData:
             ("x5", "x4", "x3", "y", "x2", "x1"),
         )
 
+    def test_pmm_fewer_observed_than_k_pmm(self):
+        # With at most k_pmm observed values, each of them is a donor with
+        # equal probability.  The positions of the window of 2 * k_pmm
+        # candidates that are outside the observed values were clipped to the
+        # first or last of them, so the observed values with the smallest and
+        # largest predictions were imputed far too often.
+        rng = np.random.default_rng(21)
+        n = 40
+        df = pd.DataFrame({"x": rng.normal(size=n), "y": rng.normal(size=n)})
+        df.loc[10:, "x"] = np.nan
+        imp_data = mice.MICEData(df, rng=np.random.default_rng(22))
+        assert imp_data.k_pmm == 20
+        imp_data.perturb_params("x")
+        before = imp_data.data.copy()
+        rng = np.random.default_rng()
+        rng.bit_generator.state = imp_data.rng.bit_generator.state
+        imp_data.impute("x")
+
+        # The imputed value is the ir-th closest observed value in terms of
+        # the predictions, with ir drawn uniformly from the 10 observed values
+        obs = df["x"].notna().to_numpy()
+        pred = np.column_stack([np.ones(n), before["y"]]) @ imp_data.params["x"]
+        dist = np.abs(pred[~obs][:, None] - pred[obs][None, :])
+        ir = rng.integers(0, 10, (~obs).sum())
+        closest = np.argsort(dist, axis=1)[np.arange(dist.shape[0]), ir]
+        expected = before["x"].to_numpy()[obs][closest]
+        assert_allclose(imp_data.data["x"].to_numpy()[~obs], expected, rtol=1e-12)
+
     def test_phreg(self):
 
         gen = np.random.RandomState(8742)

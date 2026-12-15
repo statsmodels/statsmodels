@@ -1182,6 +1182,17 @@ class MICEData:
         -----
         The `perturb_params` method must be called first to define the
         model.
+
+        Each missing value is replaced by the observed value of a donor,
+        drawn with equal probability from the `k_pmm` observed cases whose
+        predictions are closest to the prediction for the missing case.  If
+        there are at most `k_pmm` observed cases, all of them are donors.
+
+        .. versionchanged:: 0.16.0
+
+           If there are fewer than `k_pmm` observed cases, all of them are
+           donors with equal probability.  Before, the observed cases with
+           the smallest and largest predictions were drawn too often.
         """
 
         k_pmm = self.k_pmm
@@ -1189,6 +1200,8 @@ class MICEData:
         endog_obs, exog_obs, exog_miss, predict_obs_kwds, predict_miss_kwds = (
             self.get_split_data(vname)
         )
+        # Every observed value is a donor if there are at most k_pmm of them
+        k_pmm = min(k_pmm, len(endog_obs))
 
         # Predict imputed variable for both missing and non-missing
         # observations
