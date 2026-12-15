@@ -2330,11 +2330,13 @@ class _ExpandedMeanModel:
     """
     View of a GEE model whose predict is GLM.predict.
 
-    NominalGEE.predict returns the probabilities of all categories, with one
-    row per observation. The fitted values, the prediction results and the
-    marginal effects use the mean of the expanded design, with one indicator
-    row per observation and category except the largest, which GLM.predict
-    returns. For other GEE models the view behaves as the model.
+    The predict methods of OrdinalGEE and NominalGEE return the
+    probabilities of all categories, with one row per observation. The
+    fitted values, the prediction results and the marginal effects use the
+    mean of the expanded design, with one indicator row per observation and
+    threshold (OrdinalGEE) or category except the largest (NominalGEE),
+    which GLM.predict returns. For other GEE models the view behaves as the
+    model.
     """
 
     def __init__(self, model):
@@ -2444,11 +2446,12 @@ class GEEResults(GLMResults):
         """
         The fitted mean of ``model.endog``.
 
-        For ``NominalGEE`` these are the probabilities of the categories
-        except the largest one, with one value per observation and
-        category, in the order of the rows of ``model.endog``. ``predict``
-        returns the probabilities of all categories, with one row per
-        observation.
+        For ``OrdinalGEE`` these are the probabilities ``P(y > c)`` of the
+        thresholds ``c``, and for ``NominalGEE`` the probabilities of the
+        categories except the largest one, with one value per observation
+        and threshold or category, in the order of the rows of
+        ``model.endog``. ``predict`` returns the probabilities of all
+        categories, with one row per observation.
         """
         return GLM.predict(self.model, self.params)
 
@@ -3133,7 +3136,90 @@ def _drop_scale_params_doc(doc):
 _gee_multicategory_fit_doc = _drop_scale_params_doc(_gee_fit_doc)
 
 
-class OrdinalGEE(GEE):
+class _MulticategoryGEE:
+    """
+    Methods shared by OrdinalGEE and NominalGEE.
+
+    The data of these models are an expanded design with ``ncut`` rows per
+    observation. ``predict`` takes the covariates of the data used to create
+    the model, with one row per observation.
+    """
+
+    def _set_data_orig(self, kwargs):
+        if "model_spec" in kwargs:
+            # The data of the model are the expanded design. The data of the
+            # design used to create the model keep the formula, which
+            # transforms the exog of predict, and build it again when a
+            # pickle is loaded
+            self.data_orig = handle_data(
+                self.endog_orig,
+                self.exog_orig,
+                model_spec=kwargs["model_spec"],
+                formula=kwargs.get("formula"),
+            )
+
+    @classmethod
+    @Appender(GEE.from_formula.__doc__)
+    def from_formula(cls, *args, **kwargs):
+        advance_eval_env(kwargs)
+        model = super().from_formula(*args, **kwargs)
+        # The data frame builds the formula of the design again when a
+        # pickle is loaded
+        model.data_orig.frame = model.data.frame
+        return model
+
+    @property
+    def model_spec(self):
+        """
+        The formula specification of the design used to create the model.
+
+        It is None if the model was not created from a formula.
+
+        .. versionadded:: 0.16.0
+        """
+        data_orig = getattr(self, "data_orig", None)
+        return getattr(data_orig, "model_spec", None)
+
+    def _exog_orig_names(self):
+        # The names of the covariates of the data used to create the model
+        if isinstance(self.exog_orig, pd.DataFrame):
+            return list(self.exog_orig.columns)
+        return [f"x{k:d}" for k in range(1, np.shape(self.exog_orig)[1] + 1)]
+
+    def _exog_fit(self):
+        # The covariates and the offset of the observations used in the fit,
+        # with one row per observation, without those whose rows of the
+        # expanded design were dropped as missing
+        keep = np.ones(np.shape(self.exog_orig)[0], dtype=bool)
+        nan_idx = getattr(self.data, "missing_row_idx", None)
+        if nan_idx is not None:
+            keep[np.asarray(nan_idx, dtype=np.intp) // self.ncut] = False
+        exog = np.asarray(self.exog_orig)[keep]
+        offset = None
+        if self.offset_orig is not None:
+            offset = np.asarray(self.offset_orig)[keep]
+        return exog, offset
+
+    def _predict_exog(self, params, exog, offset, k_params):
+        # The validated covariates, parameters and offset of predict. Without
+        # exog, those of the observations used in the fit.
+        k_exog = np.shape(self.exog_orig)[1]
+        if exog is None:
+            exog, offset_fit = self._exog_fit()
+            if offset is None:
+                offset = offset_fit
+        exog = array_like(exog, "exog", ndim=2, shape=(None, k_exog))
+        params = array_like(params, "params", ndim=1, shape=(k_params,))
+        if offset is not None and np.ndim(offset) == 0:
+            # A scalar offset is used for all observations, as in GLM.predict
+            offset = np.full(exog.shape[0], offset)
+        offset = array_like(
+            offset, "offset", ndim=1, shape=(exog.shape[0],), optional=True
+        )
+        return params, exog, offset
+
+
+class OrdinalGEE(_MulticategoryGEE, GEE):
 
     __doc__ = (
         "    Ordinal Response Marginal Regression Model using GEE\n"
@@ -3243,6 +3329,7 @@ class OrdinalGEE(GEE):
             update_dep=update_dep,
             weights=weights,
         )
+        self._set_data_orig(kwargs)
 
     def setup_ordinal(self, endog, exog, groups, time, offset):
         """
@@ -3307,6 +3394,7 @@ class OrdinalGEE(GEE):
         self.endog_values = np.unique(endog)
         endog_cuts = self.endog_values[0:-1]
         ncut = len(endog_cuts)
+        self.ncut = ncut
 
         nrows = ncut * len(endog)
         exog_out = np.zeros((nrows, exog.shape[1]), dtype=np.float64)
@@ -3346,6 +3434,133 @@ class OrdinalGEE(GEE):
             endog_out = pd.Series(endog_out, name=self.endog_orig.name)
 
         return endog_out, exog_out, groups_out, time_out, offset_out
+
+    def predict(self, params, exog=None, exposure=None, offset=None, which="mean"):
+        """
+        Return the predicted category probabilities or linear predictors.
+
+        .. versionchanged:: 0.16.0
+
+           ``exog`` has one row per observation, as the data used to
+           create the model, and the probabilities of all categories are
+           returned. ``predict`` was inherited from GLM. It needed the
+           design matrix with ``ncut`` indicator rows per observation, and
+           it returned the probabilities ``P(y > c)`` of the thresholds
+           ``c``, stacked into a 1d array.
+
+        Parameters
+        ----------
+        params : array_like
+            The parameters of the model, as in the results: the ``ncut``
+            intercepts of the thresholds, followed by the ``k``
+            coefficients of the covariates.
+        exog : array_like, optional
+            The covariates, with one row per observation and the ``k``
+            columns of the data used to create the model. If None, the
+            observations used in the fit are used, without those dropped
+            as missing.
+        exposure : None
+            Not supported. Exposure can only be used with the log link
+            function, and a ``ValueError`` is raised if it is not None.
+        offset : array_like, optional
+            The offset, a scalar or one value per row of ``exog``. It is
+            added to the linear predictors of all thresholds. If None and
+            ``exog`` is None, the offset of the model is used. If None and
+            ``exog`` is given, no offset is used.
+        which : {"mean", "linear"}, optional
+            The statistic to predict. Default is "mean".
+
+            - "mean" returns the probabilities of the categories.
+            - "linear" returns the linear predictors of the thresholds,
+              the transformed probabilities ``P(y > c)`` of the thresholds
+              ``c``.
+
+        Returns
+        -------
+        ndarray
+            With ``which="mean"``, an array of shape ``(nobs, ncut + 1)``
+            whose columns are the categories in the order of
+            ``endog_values``. With ``which="linear"``, an array of shape
+            ``(nobs, ncut)`` whose columns are the thresholds, the
+            categories except the largest.
+
+        Warns
+        -----
+        ValueWarning
+            If a predicted probability is negative, because the
+            intercepts of the thresholds are not decreasing.
+
+        Notes
+        -----
+        The model is
+
+        .. math::
+
+            P(y > c_j \\mid x) = F(a_j + x^\\prime b + \\mathrm{offset}),
+
+        where :math:`F` is the inverse link function of the family, the
+        logistic function by default. The probability of a category is the
+        difference of those of consecutive thresholds. The intercepts
+        :math:`a_j` are estimated without the constraint that they
+        decrease, so that a probability can be negative.
+
+        For the logit and probit links, :math:`P(y \\le c_j \\mid x) =
+        F(-a_j - x^\\prime b)`. ``OrderedModel`` and R's ``MASS::polr``
+        write this as :math:`F(\\zeta_j - x^\\prime \\beta)`, so that their
+        thresholds are :math:`\\zeta_j = -a_j` and their coefficients are
+        :math:`\\beta = b`. R's ``multgee::ordLORgee`` writes it as
+        :math:`F(\\beta_{j0} + x^\\prime \\beta)`, so that
+        :math:`\\beta_{j0} = -a_j` and :math:`\\beta = -b`. With the
+        ``OrdinalIndependence`` working covariance and the logit link, the
+        estimates are those of the cumulative logit model, so that the
+        predicted probabilities are those of ``OrderedModel`` with
+        ``distr="logit"``.
+        """
+        which = string_like(which, "which", options=("mean", "linear"), lower=False)
+        if exposure is not None:
+            raise ValueError("exposure can only be used with the log link function")
+
+        k_exog = np.shape(self.exog_orig)[1]
+        params, exog, offset = self._predict_exog(
+            params, exog, offset, self.ncut + k_exog
+        )
+
+        lin_pred = np.dot(exog, params[self.ncut :])[:, None] + params[: self.ncut]
+        if offset is not None:
+            lin_pred += offset[:, None]
+        if which == "linear":
+            return lin_pred
+
+        # P(y > c) is 1 below the smallest category and 0 for the largest
+        nobs = exog.shape[0]
+        prob_larger = self.family.link.inverse(lin_pred)
+        prob_larger = np.column_stack((np.ones(nobs), prob_larger, np.zeros(nobs)))
+        prob = -np.diff(prob_larger, axis=1)
+        if np.any(prob < 0):
+            warnings.warn(
+                "Some predicted probabilities are negative, because the "
+                "intercepts of the thresholds are not decreasing.",
+                ValueWarning,
+                stacklevel=2,
+            )
+        return prob
+
+    def _derivative_exog(
+        self, params, exog, transform="dydx", dummy_idx=None, count_idx=None
+    ):
+        # The marginal effects are those of the mean of the expanded design,
+        # not of the probabilities that predict returns
+        return GEE._derivative_exog(
+            _ExpandedMeanModel(self), params, exog, transform, dummy_idx, count_idx
+        )
+
+    def _derivative_predict(self, params, exog, transform="dydx"):
+        # The derivative of the mean of the expanded design with respect to
+        # the parameters, for the standard errors of the marginal effects of
+        # dummy and count regressors
+        return GLM._derivative_predict(
+            _ExpandedMeanModel(self), params, exog, transform
+        )
 
     def _starting_params(self):
         exposure = getattr(self, "exposure", None)
@@ -3673,7 +3888,7 @@ _gee_nominal_notes = (
 )
 
 
-class NominalGEE(GEE):
+class NominalGEE(_MulticategoryGEE, GEE):
 
     __doc__ = (
         "    Nominal Response Marginal Regression Model using GEE.\n"
@@ -3747,39 +3962,7 @@ class NominalGEE(GEE):
             update_dep=update_dep,
             weights=weights,
         )
-        if "model_spec" in kwargs:
-            # The data of the model are the expanded design. The data of the
-            # design used to create the model keep the formula, which
-            # transforms the exog of predict, and build it again when a
-            # pickle is loaded
-            self.data_orig = handle_data(
-                self.endog_orig,
-                self.exog_orig,
-                model_spec=kwargs["model_spec"],
-                formula=kwargs.get("formula"),
-            )
-
-    @classmethod
-    @Appender(GEE.from_formula.__doc__)
-    def from_formula(cls, *args, **kwargs):
-        advance_eval_env(kwargs)
-        model = super().from_formula(*args, **kwargs)
-        # The data frame builds the formula of the design again when a
-        # pickle is loaded
-        model.data_orig.frame = model.data.frame
-        return model
-
-    @property
-    def model_spec(self):
-        """
-        The formula specification of the design used to create the model.
-
-        It is None if the model was not created from a formula.
-
-        .. versionadded:: 0.16.0
-        """
-        data_orig = getattr(self, "data_orig", None)
-        return getattr(data_orig, "model_spec", None)
+        self._set_data_orig(kwargs)
 
     def _starting_params(self):
         exposure = getattr(self, "exposure", None)
@@ -3898,26 +4081,6 @@ class NominalGEE(GEE):
 
         return endog_out, exog_out, groups_out, time_out, offset_out
 
-    def _exog_orig_names(self):
-        # The names of the covariates of the data used to create the model
-        if isinstance(self.exog_orig, pd.DataFrame):
-            return list(self.exog_orig.columns)
-        return [f"x{k:d}" for k in range(1, np.shape(self.exog_orig)[1] + 1)]
-
-    def _exog_fit(self):
-        # The covariates and the offset of the observations used in the fit,
-        # with one row per observation, without those whose rows of the
-        # expanded design were dropped as missing
-        keep = np.ones(np.shape(self.exog_orig)[0], dtype=bool)
-        nan_idx = getattr(self.data, "missing_row_idx", None)
-        if nan_idx is not None:
-            keep[np.asarray(nan_idx, dtype=np.intp) // self.ncut] = False
-        exog = np.asarray(self.exog_orig)[keep]
-        offset = None
-        if self.offset_orig is not None:
-            offset = np.asarray(self.offset_orig)[keep]
-        return exog, offset
-
     def predict(self, params, exog=None, exposure=None, offset=None, which="mean"):
         """
         Return the predicted category probabilities or linear predictors.
@@ -3971,17 +4134,8 @@ class NominalGEE(GEE):
             raise ValueError("exposure can only be used with the log link function")
 
         k_exog = np.shape(self.exog_orig)[1]
-        if exog is None:
-            exog, offset_fit = self._exog_fit()
-            if offset is None:
-                offset = offset_fit
-        exog = array_like(exog, "exog", ndim=2, shape=(None, k_exog))
-        params = array_like(params, "params", ndim=1, shape=(self.ncut * k_exog,))
-        if offset is not None and np.ndim(offset) == 0:
-            # A scalar offset is used for all observations, as in GLM.predict
-            offset = np.full(exog.shape[0], offset)
-        offset = array_like(
-            offset, "offset", ndim=1, shape=(exog.shape[0],), optional=True
+        params, exog, offset = self._predict_exog(
+            params, exog, offset, self.ncut * k_exog
         )
 
         lin_pred = np.dot(exog, params.reshape(self.ncut, k_exog).T)

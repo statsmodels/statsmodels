@@ -39,6 +39,7 @@ from statsmodels.tools.sm_exceptions import (
     DomainWarning,
     SingularMatrixWarning,
     SpecificationWarning,
+    ValueWarning,
 )
 
 
@@ -5769,3 +5770,224 @@ def test_nominal_model_spec_no_formula():
     assert model.model_spec is None
     res = model.fit()
     assert_allclose(res.predict(model.exog_orig), res.predict(), rtol=1e-12)
+
+
+def _ordinal_multgee_model(offset=False, **kwargs):
+    # clustered data with an ordinal response, see gee_ordinal_multgee.R.
+    # The offset of ordLORgee is added to logit P(y <= c), the offset of
+    # OrdinalGEE to logit P(y > c), so that they have opposite signs.
+    data = pd.read_csv(Path(__file__).parent / "results" / "gee_ordinal_multgee.csv")
+    if offset:
+        kwargs["offset"] = -data["off"]
+    return gee.OrdinalGEE(
+        data["y"], data[["x"]], data["id"], time=data["time"], **kwargs
+    )
+
+
+@pytest.mark.parametrize(
+    "fit", ["uniform", "uniform_offset", "time.exch", "time.exch_offset"]
+)
+def test_ordinal_predict_multgee(fit):
+    # The fitted probabilities of multgee::ordLORgee at its coefficients,
+    # with two working association structures, see gee_ordinal_multgee.R.
+    # ordLORgee models logit P(y <= c_j) = beta_j0 + x * beta, so that the
+    # parameters of OrdinalGEE are its coefficients with the opposite sign.
+    path = Path(__file__).parent / "results"
+    coef = pd.read_csv(path / "gee_ordinal_multgee_coef.csv", index_col="fit")
+    probs = pd.read_csv(path / "gee_ordinal_multgee_probs.csv")
+    probs = probs.loc[probs["fit"] == fit, ["p1", "p2", "p3", "p4"]]
+    model = _ordinal_multgee_model(offset=fit.endswith("_offset"))
+    # without exog, the offset of the model is used
+    pred = model.predict(-coef.loc[fit].to_numpy())
+    # rtol: R writes 16 significant digits
+    assert_allclose(pred[: len(probs)], probs, rtol=1e-12)
+
+
+def test_ordinal_predict():
+    model = _ordinal_multgee_model(offset=True)
+    res = model.fit()
+    exog = np.asarray(model.exog_orig)
+    offset = np.asarray(model.offset_orig)
+    probs = res.predict()
+    assert probs.shape == (len(exog), len(model.endog_values))
+    assert_allclose(probs.sum(1), 1, rtol=1e-12)
+    # the expanded fitted values are P(y > c) of the thresholds c
+    prob_larger = 1 - probs.cumsum(1)[:, :-1]
+    assert_allclose(res.fittedvalues, prob_larger.ravel(), rtol=1e-10)
+    assert_allclose(res.predict(exog, offset=offset), probs, rtol=1e-12)
+    # a scalar offset is used for all observations
+    assert_allclose(res.predict(offset=0.0), res.predict(exog), rtol=1e-12)
+
+    # with exog, the offset of the model is not used
+    lin_pred = res.predict(exog, which="linear")
+    params = np.asarray(res.params)
+    assert_allclose(lin_pred, params[:3] + exog @ params[3:, None], rtol=1e-12)
+    assert_allclose(res.predict(which="linear"), lin_pred + offset[:, None], rtol=1e-12)
+
+    # the index of a DataFrame is kept
+    pred = res.predict(model.exog_orig.iloc[10:15])
+    assert isinstance(pred, pd.DataFrame)
+    pd.testing.assert_index_equal(pred.index, model.exog_orig.index[10:15])
+    assert_allclose(pred, res.predict(exog)[10:15], rtol=1e-12)
+
+
+@pytest.mark.parametrize("offset", [False, True])
+def test_ordinal_predict_independence(offset):
+    # With OrdinalIndependence, OrdinalGEE is the cumulative logit model, so
+    # that its fit and predictions are those of OrderedModel
+    from statsmodels.miscmodels.ordinal_model import OrderedModel
+
+    model = _ordinal_multgee_model(
+        offset=offset, cov_struct=cov_struct.OrdinalIndependence()
+    )
+    res = model.fit()
+    omod = OrderedModel(
+        model.endog_orig, model.exog_orig, distr="logit", offset=model.offset_orig
+    )
+    ores = omod.fit(method="bfgs", gtol=1e-8, maxiter=1000, disp=0)
+    thresholds = omod.transform_threshold_params(ores.params)[1:-1]
+    new = pd.DataFrame({"x": [-1.5, 0.0, 2.0]}, index=[3, 1, 7])
+    new_offset = np.array([0.1, 0.0, -0.2])
+
+    # rtol: the two fits agree to the tolerance of BFGS
+    assert_allclose(res.params, np.r_[-thresholds, ores.params[:1]], rtol=1e-6)
+    assert_allclose(res.predict(), ores.predict(), rtol=1e-6)
+    pred = res.predict(new, offset=new_offset)
+    pd.testing.assert_index_equal(pred.index, new.index)
+    assert_allclose(pred, ores.predict(new, offset=new_offset), rtol=1e-6)
+
+
+@pytest.mark.parametrize("link", ["logit", "probit"])
+def test_ordinal_predict_ordered_model(link):
+    # OrderedModel models P(y <= c_j) = F(t_j - x'b) and OrdinalGEE models
+    # P(y > c_j) = F(a_j + x'b), so that t_j = -a_j for a symmetric F
+    from statsmodels.miscmodels.ordinal_model import OrderedModel
+
+    links = {"logit": families.links.Logit(), "probit": families.links.Probit()}
+    model = _ordinal_multgee_model(family=families.Binomial(link=links[link]))
+    params = np.array([0.7, -0.6, -1.7, 0.8])
+    omod = OrderedModel(model.endog_orig, model.exog_orig, distr=link)
+    thresholds = omod.transform_reverse_threshold_params(np.r_[-params[:3], np.inf])
+    expected = omod.predict(np.r_[params[3:], thresholds])
+    assert_allclose(model.predict(params), expected, rtol=1e-12)
+
+
+def test_ordinal_predict_negative():
+    # intercepts that are not decreasing give negative probabilities
+    model = _ordinal_multgee_model()
+    with pytest.warns(ValueWarning, match="negative"):
+        probs = model.predict([0.7, 0.9, -1.7, 0.8])
+    assert np.any(probs[:, 1] < 0)
+    assert_allclose(probs.sum(1), 1, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"which": "var_unscaled"}, "which"),
+        ({"offset": np.zeros(3)}, "offset"),
+        ({"exog": np.ones((2, 2))}, "exog"),
+        ({"exposure": np.ones(2)}, "exposure"),
+    ],
+)
+def test_ordinal_predict_raises(kwargs, match):
+    model = _ordinal_multgee_model()
+    kwargs = {"exog": np.ones((2, 1))} | kwargs
+    with pytest.raises(ValueError, match=match):
+        model.predict(np.zeros(4), **kwargs)
+    with pytest.raises(ValueError, match="params"):
+        model.predict(np.zeros(3))
+
+
+def test_ordinal_predict_missing_drop():
+    # predict without exog has one row per observation of the fit
+    rng = np.random.default_rng(20261214)
+    exog = rng.standard_normal((90, 2))
+    exog[5, 1] = np.nan
+    endog = rng.integers(0, 3, size=90)
+    groups = np.repeat(np.arange(30), 3)
+    offset = np.linspace(-0.5, 0.5, 90)
+    model = gee.OrdinalGEE(endog, exog, groups, offset=offset, missing="drop")
+    res = model.fit()
+    keep = np.arange(90) != 5
+    probs = res.predict()
+    assert probs.shape == (89, 3)
+    assert_allclose(probs, res.predict(exog[keep], offset=offset[keep]), rtol=1e-12)
+    prob_larger = 1 - probs.cumsum(1)[:, :-1]
+    assert_allclose(res.fittedvalues, prob_larger.ravel(), rtol=1e-10)
+
+
+@pytest.mark.parametrize("regularized", [False, True])
+@pytest.mark.parametrize("ncat", [2, 3])
+def test_ordinal_get_prediction_expanded(ncat, regularized):
+    # mu and get_prediction are those of the expanded design, which predict
+    # does not return, also for fit_regularized, which returns GEEResults
+    rng = np.random.default_rng(20261215)
+    exog = rng.standard_normal((90, 2))
+    latent = exog @ [1.0, -0.5] + rng.logistic(size=90)
+    endog = np.digitize(latent, [-0.5, 0.5][: ncat - 1])
+    groups = np.repeat(np.arange(30), 3)
+    model = gee.OrdinalGEE(endog, exog, groups)
+    if regularized:
+        with warnings.catch_warnings():
+            # fit_regularized starts at params of zero, where the
+            # thresholds are equal and the working covariance of the
+            # indicators of an observation is singular
+            warnings.simplefilter("ignore", SingularMatrixWarning)
+            res = model.fit_regularized(0.01)
+    else:
+        res = model.fit()
+    lin_pred = model.exog @ res.params
+    mu = model.family.fitted(lin_pred)
+    assert_allclose(res.mu, mu, rtol=1e-12)
+    assert_allclose(res.resid_response, model.endog - mu, rtol=1e-12)
+    pred = res.get_prediction(which="linear")
+    se = np.sqrt(np.einsum("ij,jk,ik->i", model.exog, res.cov_params(), model.exog))
+    assert_allclose(pred.predicted, lin_pred, rtol=1e-12)
+    assert_allclose(pred.se, se, rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+@pytest.mark.parametrize("engine", ["patsy", "formulaic"])
+def test_ordinal_predict_formula(engine, monkeypatch):
+    # predict transforms a DataFrame with the formula of the model, also
+    # after the results are pickled
+    import pickle
+
+    from statsmodels.formula import options as formula_options
+
+    pytest.importorskip(engine)
+    monkeypatch.setattr(formula_options, "formula_engine", engine)
+    rng = np.random.default_rng(20261217)
+    n = 150
+    df = pd.DataFrame(
+        {
+            "x": rng.uniform(0.5, 3, n),
+            "w": rng.standard_normal(n),
+            "g": np.repeat(np.arange(50), 3),
+            "y": rng.integers(0, 3, n),
+        }
+    )
+    df.loc[7, "x"] = np.nan
+    new = pd.DataFrame({"x": [1.0, 2.0, 2.5], "w": [0.1, -0.3, 0.8]}, index=[4, 2, 9])
+
+    def log(x):
+        # a function of the calling namespace
+        return np.log(x)
+
+    # without an intercept, which the thresholds replace
+    res = gee.OrdinalGEE.from_formula("y ~ 0 + log(x) + w", "g", df).fit()
+    exog = np.column_stack([np.log(new["x"]), new["w"]])
+    expected = res.model.predict(res.params, exog)
+
+    pred = res.predict(new)
+    assert isinstance(pred, pd.DataFrame)
+    pd.testing.assert_index_equal(pred.index, new.index)
+    assert_allclose(pred, expected, rtol=1e-12)
+    assert_allclose(res.predict(df.drop(index=7)), res.predict(), rtol=1e-12)
+
+    res_pickled = pickle.loads(pickle.dumps(res))
+    assert_allclose(res_pickled.predict(new), expected, rtol=1e-12)
+    assert res.model.model_spec is not None
+    assert res_pickled.model.model_spec is not None
+    assert _ordinal_multgee_model().model_spec is None
