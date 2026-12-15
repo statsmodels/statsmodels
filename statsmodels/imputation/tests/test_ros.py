@@ -782,6 +782,23 @@ class CheckROSMixin:
             sorted(result), sorted(self.expected_final), decimal=self.decimal
         )
 
+    def test_ros_frame(self):
+        result = ros.impute_ros(self.rescol, self.cencol, df=self.df, as_array=False)
+        assert isinstance(result, pd.DataFrame)
+        npt.assert_array_almost_equal(
+            sorted(result["final"]), sorted(self.expected_final), decimal=self.decimal
+        )
+        # Uncensored observations are kept, censored ones are replaced by the
+        # estimates of the ROS fit if there is one.
+        censored = result[self.cencol].to_numpy(dtype=bool)
+        npt.assert_array_equal(
+            result["final"][~censored], result[self.rescol][~censored]
+        )
+        if "estimated" in result:
+            npt.assert_allclose(
+                result["final"][censored], result["estimated"][censored], rtol=1e-14
+            )
+
     def test_cohn(self):
         cols = ["nuncen_above", "nobs_below", "ncen_equal", "prob_exceedance"]
         cohn = ros.cohn_numbers(self.df, self.rescol, self.cencol)
