@@ -997,13 +997,11 @@ def test_smoothed_score_hessian(q):
         mod.score(params),
         approx_fprime(params, mod.loglike, centered=True),
         rtol=1e-5,
-        atol=1e-6,
     )
     assert_allclose(
         mod.hessian(params),
         approx_fprime(params, mod.score, centered=True),
         rtol=1e-5,
-        atol=1e-6,
     )
 
 
@@ -1133,6 +1131,8 @@ def test_smoothed_scale_tied_endog():
     assert scipy.stats.median_abs_deviation(resid) == 0
     res = QuantRegSmoothed(endog, exog).fit()
     assert_allclose(res.gamma, 1e-6 * np.std(resid, ddof=1), rtol=1e-12)
+    # rtol cannot apply to the exact value 0; 1e-5 is the size of the
+    # optimizer's stopping error
     assert_allclose(res.params, [0.0], atol=1e-5)
     assert res.mle_retvals["converged"]
 
