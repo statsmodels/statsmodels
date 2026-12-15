@@ -2162,6 +2162,40 @@ def test_poisson_2indep_other_functions_zero_counts_valid(compare):
     assert low < upp
 
 
+@pytest.mark.parametrize(
+    "count1, exposure1, count2, exposure2, prop_low, prop_upp",
+    [
+        (0, 20, 5, 30, 0.0, 0.434482464783175),
+        (5, 20, 0, 30, 0.565517535216825, 1.0),
+        (0, 100, 3, 100, 0.0, 0.561497031755045),
+        (3, 100, 0, 100, 0.438502968244955, 1.0),
+        (2, 20, 5, 30, 0.0822189240040568, 0.641065548167381),
+        (0, 20, 0, 30, 0.0, 1.0),
+    ],
+)
+def test_confint_poisson_2indep_ratio_score_wilson(
+    count1, exposure1, count2, exposure2, prop_low, prop_upp
+):
+    # Given the total count, count1 is binomial with p = r_d / (1 + r_d),
+    # r_d = ratio * exposure1 / exposure2, and the score test of the ratio is
+    # the score test of p. The score interval of the ratio is the Wilson
+    # interval of p transformed by ratio = exposure2 / exposure1 * p / (1 - p).
+    # A zero count has lower limit 0 or upper limit inf, both limits used to
+    # be at the limit that exists.
+    # R 4.6.2: prop.test(count1, count1 + count2, correct = FALSE)$conf.int,
+    # and (0, 1) for count1 = count2 = 0
+    prop = np.array([prop_low, prop_upp])
+    with np.errstate(divide="ignore"):
+        expected = exposure2 / exposure1 * prop / (1 - prop)
+    # with count2 = 0 the inverted test divides by the zero rate of sample 2
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ci = confint_poisson_2indep(
+            count1, exposure1, count2, exposure2, method="score", compare="ratio"
+        )
+    # the limits are found by fmin with xtol=1e-8
+    assert_allclose(ci, expected, rtol=1e-6)
+
+
 def test_power_2indep_invalid_method_var_raises():
     with pytest.raises(ValueError, match="method_var"):
         power_poisson_ratio_2indep(
