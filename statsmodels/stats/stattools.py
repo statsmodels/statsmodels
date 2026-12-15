@@ -70,6 +70,18 @@ def omni_normtest(resids, axis=0):
         The Chi^2 test statistic.
     pvalue : float or ndarray
         The two-tailed p-value for the hypothesis test.
+
+    Notes
+    -----
+    The test needs at least 8 observations along ``axis``. With fewer, a
+    ``ValueWarning`` is issued and the statistic and the p-value are nan, a
+    float for 1-d data and an array with one element per series otherwise.
+
+    .. versionchanged:: 0.16.0
+
+       With fewer than 8 observations of 2-d or higher-dimensional data, nan
+       arrays with the shape of the result are returned. A float nan
+       statistic and p-value used to be returned.
     """
     # TODO: change to exception in summary branch and catch in summary()
     #   behavior changed between scipy 0.9 and 0.10
@@ -86,7 +98,10 @@ def omni_normtest(resids, axis=0):
         from warnings import warn
         warn(f"omni_normtest is not valid with less than 8 observations; {int(n):d} "
              "samples were given.", ValueWarning, stacklevel=2)
-        return np.nan, np.nan
+        # one nan for each series along axis, as normaltest returns, and a
+        # scalar for 1-d data
+        shape = tuple(np.delete(resids.shape, axis))
+        return np.full(shape, np.nan)[()], np.full(shape, np.nan)[()]
 
     return stats.normaltest(resids, axis=axis)
 

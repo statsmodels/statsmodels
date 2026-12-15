@@ -118,6 +118,37 @@ def test_omni_normtest():
     assert_almost_equal(kt, st_pv_R[:, 2], 12)
 
 
+@pytest.mark.parametrize(
+    "shape, axis",
+    [
+        ((7,), 0),
+        ((7, 3), 0),
+        ((3, 7), 1),
+        ((3, 7), -1),
+        ((2, 7, 3), 1),
+        ((7, 3, 2), -3),
+    ],
+)
+def test_omni_normtest_too_few_observations_shape(shape, axis):
+    # The test needs 8 observations along axis. With fewer, 2-d data gave a
+    # scalar nan instead of one nan for each series.
+    data = np.random.default_rng(20261129).standard_normal(shape)
+    with pytest.warns(ValueWarning, match="less than 8 observations; 7 samples"):
+        stat, pval = omni_normtest(data, axis=axis)
+    # the shape is that of the result for data with enough observations, 21
+    # so that the kurtosis test of SciPy < 1.16 does not warn
+    valid = omni_normtest(np.concatenate([data] * 3, axis=axis), axis=axis)
+    expected = np.shape(valid.statistic)
+    assert np.shape(stat) == expected
+    assert np.shape(pval) == expected
+    assert np.isnan(stat).all()
+    assert np.isnan(pval).all()
+    if not expected:
+        # 1-d data gives floats, not 0-d arrays
+        assert isinstance(stat, float)
+        assert isinstance(pval, float)
+
+
 def test_omni_normtest_axis():
     # test axis of omni_normtest
     rs = np.random.RandomState(3281321)
