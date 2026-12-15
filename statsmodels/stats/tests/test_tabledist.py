@@ -49,6 +49,26 @@ def test_crit_outside_of_table():
                     rtol=1e-8)
 
 
+def test_crit3_array():
+    # crit3 passed a scalar n and an array of probabilities to Rbf, which
+    # needs arguments with the same shape, so every array raised
+    lf = _small_table()
+    prob = np.array([[0.01, 0.05], [0.1, 0.075]])
+    res = lf.crit3(prob, 20)
+    assert res.shape == (2, 2)
+    # exact at the table points, the same as the scalar path in between
+    assert_allclose(res.ravel()[:3], [0.22, 0.19, 0.17], rtol=1e-8)
+    expected = [[lf.crit3(p, 20) for p in row] for row in prob]
+    assert_allclose(res, expected, rtol=1e-12)
+    res = lf.crit3([0.05], 20)
+    assert res.shape == (1,)
+    assert_allclose(res, [0.19], rtol=1e-8)
+    # nan outside of the table
+    assert_allclose(lf.crit3([0.005, 0.05, 0.2], 20), [np.nan, 0.19, np.nan],
+                    rtol=1e-8)
+    assert np.isnan(lf.crit3([0.01, 0.05], 40)).all()
+
+
 def test_tabledist():
     # for this test alpha is sf probability, i.e., right tail probability
     alpha = np.array([0.2, 0.15, 0.1, 0.05, 0.01, 0.001])[::-1]

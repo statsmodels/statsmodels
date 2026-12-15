@@ -292,12 +292,15 @@ class TableDist:
         # scalar
         if prob.size == 1:
             if cond_interior:
-                return self.polyrbf(n, prob)
+                # Rbf needs arguments with the same shape
+                return self.polyrbf(*np.broadcast_arrays(n, prob))
             else:
                 return np.nan
 
         # vectorized
         quantile = np.nan * np.ones(prob.shape)  # nans for outside
 
-        quantile[cond_interior] = self.polyrbf(n, prob[cond_interior])
+        prob_interior = prob[cond_interior]
+        n_interior = np.full(prob_interior.shape, n, dtype=float)
+        quantile[cond_interior] = self.polyrbf(n_interior, prob_interior)
         return quantile
