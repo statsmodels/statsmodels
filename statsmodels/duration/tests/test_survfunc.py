@@ -853,6 +853,57 @@ def test_incidence():
     assert_allclose(ci.cinc[2], ciw.cinc[2])
 
 
+def _cuminc_by_hand(time, status):
+    # The cumulative incidence functions and the standard errors of Marubini
+    # and Valsecchi (1995) at each unique time t, summing over the times
+    # t_j <= t. The Greenwood terms are multiplied by (I(t) - I(t_j))**2 and
+    # are zero for t_j = t, also where everyone at risk fails.
+    utime = np.unique(time)
+    n = np.array([(time >= t).sum() for t in utime])
+    causes = range(1, status.max() + 1)
+    d = np.array([[np.sum((time == t) & (status == k)) for t in utime] for k in causes])
+    da = d.sum(0)
+    surv_before = np.r_[1, np.cumprod(1 - da / n)[:-1]]
+    cinc = np.cumsum(surv_before * d / n, axis=1)
+    se = np.zeros_like(cinc)
+    for k in range(len(causes)):
+        for i in range(len(utime)):
+            var = 0.0
+            for j in range(i + 1):
+                diff = cinc[k, i] - cinc[k, j]
+                if j < i:
+                    var += diff**2 * da[j] / (n[j] * (n[j] - da[j]))
+                var += surv_before[j] ** 2 * d[k, j] * (n[j] - d[k, j]) / n[j] ** 3
+                var -= 2 * diff * surv_before[j] * d[k, j] / n[j] ** 2
+            se[k, i] = np.sqrt(var)
+    return utime, cinc, se
+
+
+@pytest.mark.parametrize("last", ["censored", "event", "tied_events"])
+def test_incidence_se_last_time(last):
+    # If everyone at risk fails at the last time, the standard errors were NaN
+    # there, with warnings about a division by zero. The data of
+    # test_incidence, whose standard errors agree with Stata, and the same data
+    # with one or two events after the last time.
+    ftime = np.r_[1, 1, 2, 4, 4, 4, 6, 6, 7, 8, 9, 9, 9, 1, 2, 2, 4, 4]
+    fstat = np.r_[1, 1, 1, 2, 2, 2, 3, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    if last == "event":
+        ftime, fstat = np.r_[ftime, 10], np.r_[fstat, 2]
+    elif last == "tied_events":
+        ftime, fstat = np.r_[ftime, 10, 10], np.r_[fstat, 1, 3]
+    utime, cinc, se = _cuminc_by_hand(ftime, fstat)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ci = CumIncidenceRight(ftime, fstat)
+    assert_allclose(ci.times, utime)
+    assert_allclose(ci.cinc, cinc, rtol=1e-12)
+    assert np.all(np.isfinite(se))
+    assert_allclose(ci.cinc_se, se, rtol=1e-10)
+    if last == "censored":
+        # Stata, see test_incidence
+        assert_allclose(se[:, -1], [0.08976251, 0.10610391, 0.12787781], rtol=1e-6)
+
+
 def test_survfunc_entry_1():
     # times = c(1, 3, 3, 5, 5, 7, 7, 8, 8, 9, 10, 10)
     # status = c(1, 1, 0, 1, 1, 1, 0, 0, 1, 1, 0, 1)
