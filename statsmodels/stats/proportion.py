@@ -3674,7 +3674,7 @@ def _confint_riskratio_koopman(
     return KoopmanConfintResult(confint=ci, p_roots=p_roots_)
 
 
-class PairedNamConfintResult(NamedTuple):
+class _PairedNamConfintResult(NamedTuple):
     """
     Result of :func:`_confint_riskratio_paired_nam`.
 
@@ -3693,6 +3693,37 @@ class PairedNamConfintResult(NamedTuple):
     confint: list
     p: tuple
     p_roots: np.ndarray
+
+
+class PairedNamConfintResult(_PairedNamConfintResult):
+    """
+    Result of the private function ``_confint_riskratio_paired_nam``.
+
+    .. deprecated:: 0.16.0
+
+       ``PairedNamConfintResult`` is deprecated and will be removed in
+       statsmodels 0.18.0. No public function returns it.
+
+    Parameters
+    ----------
+    confint : list
+        Lower and upper confidence limits for the marginal risk ratio.
+    p : tuple
+        The two marginal proportions, ``(p1, p0)``.
+    p_roots : ndarray
+        All roots of the quartic equation used to compute `confint`,
+        sorted in ascending order.
+    """
+
+    __slots__ = ()
+
+    def __init__(self, *args, **kwargs):
+        warnings.warn(
+            "PairedNamConfintResult is deprecated and will be removed in "
+            "statsmodels 0.18.0. No public function returns it.",
+            FutureWarning,
+            stacklevel=2,
+        )
 
 
 def _confint_riskratio_paired_nam(table, alpha=0.05):
@@ -3746,4 +3777,4 @@ def _confint_riskratio_paired_nam(table, alpha=0.05):
     # p_roots = np.sort(np.roots([1, a1 / a0, a2 / a0, a3 / a0, a4 / a0]))
 
     ci = [p_roots.min(), p_roots.max()]
-    return PairedNamConfintResult(confint=ci, p=(p1, p0), p_roots=p_roots)
+    return _PairedNamConfintResult(confint=ci, p=(p1, p0), p_roots=p_roots)

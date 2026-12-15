@@ -1831,6 +1831,28 @@ def test_score_confint_koopman_nam():
     assert_allclose(resp.confint, ci_old, rtol=1e-6)
 
 
+def test_paired_nam_confint_result_deprecated():
+    # The private function returns a named tuple with the same fields and
+    # does not warn; only the deprecated public class does.
+    table = [67, 9, 7, 16]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = smprop._confint_riskratio_paired_nam(table, alpha=0.05)
+    # marginal proportions x1. / n and x.1 / n
+    assert_allclose(res.p, (76 / 99, 74 / 99), rtol=1e-13)
+    with pytest.warns(FutureWarning, match="PairedNamConfintResult is deprecated"):
+        old = smprop.PairedNamConfintResult(*res)
+    with pytest.warns(FutureWarning, match=r"removed in statsmodels 0\.18\.0"):
+        old_kw = smprop.PairedNamConfintResult(
+            confint=res.confint, p=res.p, p_roots=res.p_roots
+        )
+    for obj in (old, old_kw):
+        assert obj._fields == ("confint", "p", "p_roots")
+        assert_allclose(obj.confint, res.confint, rtol=1e-13)
+        assert_allclose(obj.p, (76 / 99, 74 / 99), rtol=1e-13)
+        assert_allclose(obj.p_roots, res.p_roots, rtol=1e-13)
+
+
 @pytest.mark.parametrize(
     "count1, nobs1, count2, nobs2, ci_expected",
     [
