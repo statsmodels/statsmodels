@@ -1005,6 +1005,29 @@ def test_micedata_miss1():
         assert_equal(data_imp.ix_miss[key], val)
 
 
+@pytest.mark.parametrize("p", [5, 101, 102, 500])
+def test_micedata_many_variables(p):
+    # gh-4369: the default formula joined all other variables with "+", and
+    # the patsy formula parser raised a RecursionError for a few hundred
+    # variables.  Long sums are grouped in parentheses, with the same model.
+    rng = np.random.default_rng(4369)
+    n = p + 50
+    df = pd.DataFrame(rng.normal(size=(n, p)), columns=[f"v{i}" for i in range(p)])
+    df.iloc[:20, 0] = np.nan
+    imp_data = mice.MICEData(df, rng=np.random.default_rng(1))
+    imp_data.update_all()
+    # At most 100 terms are joined without parentheses
+    fml = imp_data.conditional_formula["v0"]
+    assert ("(" in fml) == (p - 1 > 100)
+
+    obs = df.iloc[20:]
+    model = imp_data.models["v0"]
+    assert_allclose(model.exog, np.column_stack([np.ones(n - 20), obs.iloc[:, 1:]]))
+    assert_allclose(model.endog, obs["v0"])
+    assert np.isin(imp_data.data["v0"].iloc[:20], obs["v0"]).all()
+    pd.testing.assert_frame_equal(imp_data.data.iloc[:, 1:], df.iloc[:, 1:])
+
+
 def test_mice_data_iterable():
     # gh-7110: iterating over MICEData should yield successive
     # imputed datasets, one update cycle per step.
