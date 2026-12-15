@@ -4578,6 +4578,7 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             end = steps
         return self.predict(start=self.nobs, end=end, signal_only=signal_only, **kwargs)
 
+    @deprecate_kwarg("random_state", "rng")
     def simulate(
         self,
         nsimulations,
@@ -4688,6 +4689,11 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             array of ints, a new ``Generator`` is created, seeded with
             `rng`. If `rng` is already a ``Generator`` or ``RandomState``
             instance, that instance is used.
+
+            .. deprecated:: 0.15
+
+               random_state has been deprecated. In-line with SPEC-007, use
+               rng for passing a random number generator or seed.
         **kwargs
             If the model has time-varying system matrices and the simulation
             goes beyond the end of the sample, the values of these matrices
