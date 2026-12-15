@@ -132,7 +132,8 @@ def _coord_descent(model, alpha, L1_wt, start_params, maxiter, cnvrg_tol,
         if model_offset is None:
             model_offset = np.log(init_args.pop("exposure"))
         else:
-            model_offset += np.log(init_args.pop("exposure"))
+            # not in place, the offset is the array of the model
+            model_offset = model_offset + np.log(init_args.pop("exposure"))
 
     fgh_list = [
         _gen_npfuncs(k, L1_wt, alpha, loglike_kwds, score_kwds, hess_kwds)
@@ -402,6 +403,14 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
        stop, with ``converged`` true and no warning, at estimates that do
        not minimize the objective function, for example with an unpenalized
        constant and regressors whose mean is not zero.
+
+    .. versionchanged:: 0.16.0
+
+       A model with both an offset and an exposure, such as a Poisson GLM,
+       is no longer changed by the fit. Before, the log of the exposure was
+       added to the offset of the model, so that later fits and predictions
+       used the wrong offset, or the fit raised a ValueError if the offset
+       was read-only.
 
     When ``method`` is 'l1_slsqp', the L1 penalized problem (L1_wt
     must be 1) is reformulated as a smooth constrained problem in

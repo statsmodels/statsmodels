@@ -132,6 +132,27 @@ def test_poisson_glmnet_offset(randhie_data, form):
     _check_glmnet(res.params, GLMNET_POISSON_OFFSET)
 
 
+@pytest.mark.parametrize("as_numpy", [True, False])
+def test_poisson_offset_and_exposure(randhie_data, as_numpy):
+    # The fit does not change the offset of the model, so that repeated fits
+    # give the same estimates. The exposure is added to the offset as
+    # log(exposure).
+    endog, exog, offset = randhie_data
+    offset_half = offset / 2
+    exposure = np.exp(offset / 2)
+    if as_numpy:
+        offset_half = offset_half.to_numpy().copy()
+        exposure = exposure.to_numpy()
+    mod = GLM(
+        endog, exog, family=families.Poisson(), offset=offset_half, exposure=exposure
+    )
+    offset_model = mod.offset.copy()
+    for _ in range(2):
+        res = mod.fit_regularized(alpha=_alpha(0.3), L1_wt=1.0, maxiter=1000)
+        _check_glmnet(res.params, GLMNET_POISSON_OFFSET)
+    assert_allclose(mod.offset, offset_model, rtol=1e-15)
+
+
 def test_ols_glmnet(randhie_data):
     endog, exog, _ = randhie_data
     mod = OLS(np.log(endog + 1), exog)
