@@ -576,8 +576,11 @@ class SurvfuncRight:
         Notes
         -----
         The confidence interval is obtained by inverting Z-tests.  The
-        limits of the confidence interval will always be observed
+        finite limits of the confidence interval are always observed
         event times.
+        If the confidence interval extends beyond the last event time,
+        the upper limit is inf, and if no event time is in the confidence
+        interval, both limits are NaN.
 
         References
         ----------
@@ -760,7 +763,7 @@ class SurvfuncRight:
 def survdiff(time, status, group, weight_type=None, strata=None,
              entry=None, **kwargs):
     """
-    Test for the equality of two survival distributions
+    Test for the equality of survival distributions
 
     Parameters
     ----------
@@ -771,7 +774,7 @@ def survdiff(time, status, group, weight_type=None, strata=None,
         event occurred, status=0 indicates that the observation was
         censored.
     group : array_like
-        Indicators of the two groups
+        The group labels. There can be two or more groups.
     weight_type : str, optional
         The following weight types are implemented:
 
@@ -788,12 +791,15 @@ def survdiff(time, status, group, weight_type=None, strata=None,
     entry : array_like, optional
         Entry times to handle left truncation. The subject is not in
         the risk set on or before the entry time.
+    **kwargs
+        Only `fh_p`, the exponent of the Fleming-Harrington weights, which
+        is required if `weight_type` is "fh".
 
     Returns
     -------
     chisq : float
-        The chi-square (1 degree of freedom) distributed test
-        statistic value
+        The test statistic, chi-square distributed with the number of
+        groups minus 1 degrees of freedom.
     pvalue : float
         The p-value for the chi^2 test
     """
