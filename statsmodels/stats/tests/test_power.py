@@ -1781,6 +1781,56 @@ def test_ttest_power_far_tail_not_nan():
     assert_allclose(pow_, 1, atol=1e-10)
 
 
+# Power of the one sample t-test with effect size 0.5 (-0.5 for "smaller") and
+# alpha 0.05, for nobs = 10 and df = 9 (first element) and df = 5 (second),
+# R 4.6.2:
+# pwr.t.test(n = 10, d = 0.5, sig.level = 0.05, type = "one.sample",
+#            alternative = alt)$power  # pwr 1.3-0
+# 1 - pt(qt(0.975, 5), 5, ncp = 0.5 * sqrt(10)) +
+#     pt(qt(0.025, 5), 5, ncp = 0.5 * sqrt(10))  # two-sided, df = 5
+# 1 - pt(qt(0.95, 5), 5, ncp = 0.5 * sqrt(10))  # larger, df = 5
+# pt(qt(0.05, 5), 5, ncp = -0.5 * sqrt(10))  # smaller, df = 5
+TTEST_POWER_R = {
+    "two-sided": [0.293175606514385, 0.251758561047317],
+    "larger": [0.427289826771351, 0.390604209610848],
+    "smaller": [0.427289826771351, 0.390604209610848],
+}
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+def test_ttest_power_df_not_positive_elementwise(alternative):
+    # A df <= 0 makes the power nan for those elements only; the whole result
+    # used to be a scalar nan
+    effect_size = -0.5 if alternative == "smaller" else 0.5
+    expected = TTEST_POWER_R[alternative]
+    kwds = {"alternative": alternative}
+    df = np.array([-1.0, 9, 0, 5])
+    res = smp.ttest_power(effect_size, 10, 0.05, df=df, **kwds)
+    assert res.shape == (4,)
+    assert np.all(np.isnan(res[[0, 2]]))
+    assert_allclose(res[[1, 3]], expected, rtol=POWER_RTOL)
+    # the default df = nobs - 1, also through TTestPower; a negative nobs
+    # (searched by the root finding of solve_power) gives nan without warning
+    nobs = np.array([1, 10, 0.5, -2])
+    for res in [
+        smp.ttest_power(effect_size, nobs, 0.05, **kwds),
+        smp.TTestPower().power(effect_size, nobs, 0.05, **kwds),
+    ]:
+        assert res.shape == (4,)
+        assert np.all(np.isnan(res[[0, 2, 3]]))
+        assert_allclose(res[1], expected[0], rtol=POWER_RTOL)
+    # a Series keeps its index
+    nobs = pd.Series([10.0, 1.0], index=["a", "b"])
+    res = smp.ttest_power(effect_size, nobs, 0.05, **kwds)
+    assert isinstance(res, pd.Series)
+    assert list(res.index) == ["a", "b"]
+    assert_allclose(res["a"], expected[0], rtol=POWER_RTOL)
+    assert np.isnan(res["b"])
+    # a scalar df <= 0 gives nan as before
+    assert np.isnan(smp.ttest_power(effect_size, 10, 0.05, df=0, **kwds))
+
+
 def test_ttest_power_small_alpha_not_nan():
     # both the cdf and its reflection were nan in the lower tail for alpha from
     # about 1e-12 to 1e-5 in this example (previously 536 of 2998 alphas)

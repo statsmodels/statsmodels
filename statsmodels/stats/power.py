@@ -273,7 +273,12 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
         error, that is wrong rejections if the Null Hypothesis is true.
     df : int, float or array_like, optional
         Degrees of freedom. By default this is None, and ``df = nobs - 1``
-        is used.
+        is used. The power is nan where ``df`` is not positive.
+
+        .. versionchanged:: 0.16.0
+
+           With array arguments the power is nan only for the elements with
+           ``df <= 0``; the whole result used to be a scalar nan.
     alternative : {'two-sided', 'larger', 'smaller'}, optional
         Extra argument to choose whether the power is calculated for a
         two-sided (default) or one sided test. The one-sided test can be
@@ -281,7 +286,7 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
 
     Returns
     -------
-    power : float
+    power : float or ndarray
         Power of the test, e.g., 0.8, is one minus the probability of a
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
@@ -307,25 +312,26 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
         alpha_ = alpha
 
     pow_ = 0
+    # The critical values are nan where df <= 0, and the noncentral t
+    # functions return nan there, so the power is nan for those elements only.
+    # (A guard against an endless loop of these functions at nan in old SciPy,
+    # https://github.com/scipy/scipy/issues/2667, returned a scalar nan.)
+    # A negative nobs, e.g. in the root finding of solve_power, has df < 0 by
+    # default and a nan noncentrality.
+    with np.errstate(invalid="ignore"):
+        nc = d * np.sqrt(nobs)
     if alternative in ["two-sided", "larger"]:
         crit_upp = stats.t.isf(alpha_, df)
         # print crit_upp, df, d*np.sqrt(nobs)
         # use private methods, generic methods return nan with negative d
-        if np.any(np.isnan(crit_upp)):
-            # avoid endless loop, https://github.com/scipy/scipy/issues/2667
-            pow_ = np.nan
-        else:
-            # pow_ = stats.nct._sf(crit_upp, df, d*np.sqrt(nobs))
-            # use scipy.special
-            pow_ = nct_sf(crit_upp, df, d * np.sqrt(nobs))
+        # pow_ = stats.nct._sf(crit_upp, df, d*np.sqrt(nobs))
+        # use scipy.special
+        pow_ = nct_sf(crit_upp, df, nc)
     if alternative in ["two-sided", "smaller"]:
         crit_low = stats.t.ppf(alpha_, df)
         # print crit_low, df, d*np.sqrt(nobs)
-        if np.any(np.isnan(crit_low)):
-            pow_ = np.nan
-        else:
-            # pow_ += stats.nct._cdf(crit_low, df, d*np.sqrt(nobs))
-            pow_ += nct_cdf(crit_low, df, d * np.sqrt(nobs))
+        # pow_ += stats.nct._cdf(crit_low, df, d*np.sqrt(nobs))
+        pow_ += nct_cdf(crit_low, df, nc)
     return pow_
 
 
