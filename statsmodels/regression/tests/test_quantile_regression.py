@@ -1160,3 +1160,13 @@ def test_smoothed_warm_start(monkeypatch):
         assert_allclose(start, prev_params, rtol=1e-12)
         assert_allclose(gamma, prev_gamma / 10, rtol=1e-12)
     assert_allclose(res.params, calls[-1][1], rtol=1e-12)
+
+
+@pytest.mark.parametrize("q", list(R_UNIFORM_KER))
+def test_smoothed_bandwidth_scale_matches_r(q):
+    # std(resid) < iqr(resid) / 1.34 here, so the bse depend on the scale
+    y, X = _uniform_data()
+    res = QuantRegSmoothed(y, X, q=q).fit(kernel="gau")
+    params, bse = R_UNIFORM_KER[q]
+    assert_allclose(res.params, params, rtol=1e-5)
+    assert_allclose(res.bse, bse, rtol=1e-5)

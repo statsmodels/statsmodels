@@ -233,6 +233,7 @@ results class of the other linear models.
    :toctree: generated/
 
    QuantRegResults
+   QuantRegSmoothedResults
 
 .. currentmodule:: statsmodels.regression.recursive_ls
 
