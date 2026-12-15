@@ -88,6 +88,22 @@ def test_poisson_screening():
     assert_allclose(parameters["oracle"], parameters["final"], atol=5e-6)
 
 
+def test_poisson_screening_disp(capsys):
+    # disp prints the selection of each iteration, as in the history
+    y, x, idx_nonzero_true, _ = _get_poisson_data()
+    nobs = len(y)
+    mod_initial = PoissonPenalized(y, np.ones(nobs), pen_weight=nobs * 5)
+    screener = VariableScreening(mod_initial)
+    res_screen = screener.screen_exog(x[:, 1:], maxiter=10, disp=True)
+    assert_equal(np.sort(res_screen.idx_nonzero), idx_nonzero_true)
+    history = res_screen.history
+    expected = "".join(
+        f"{keep}\n{idx}\n"
+        for keep, idx in zip(history["keep"], history["idx_nonzero"], strict=True)
+    )
+    assert capsys.readouterr().out == expected
+
+
 def test_screen_iterated():
     rs = np.random.RandomState(987865)
 
