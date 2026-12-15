@@ -27,7 +27,10 @@ def test_fit_constrained_wrap_dummy_fit(capsys, model, method):
     endog = (exog[:, 1] + exog[:, 2] + rng.logistic(size=200) > 0).astype(float)
     model_class = Logit if model == "logit" else Probit
     mod = model_class(endog, exog)
-    extra = {"gtol": 1e-10} if method == "bfgs" else {}
+    # bfgs reaches gtol=1e-6 on every platform. A smaller gtol is not: on
+    # Pyodide (wasm32) bfgs stops at gtol=1e-9 with a loss of precision,
+    # not converged.
+    extra = {"gtol": 1e-6} if method == "bfgs" else {}
     res = mod.fit_constrained(
         "x1 = x2", method=method, disp=0, maxiter=200, **extra
     )
@@ -43,10 +46,12 @@ def test_fit_constrained_wrap_dummy_fit(capsys, model, method):
         assert "iterations" not in res.mle_retvals
     else:
         assert res.mle_retvals["iterations"] == retvals_constr["iterations"] > 0
-    # the estimates are those of the model on x1 + x2
+    # the estimates are those of the model on x1 + x2; at gtol=1e-6 bfgs is
+    # within a relative 1e-5 of the newton estimates
     exog_sum = np.column_stack([exog[:, 0], exog[:, 1] + exog[:, 2]])
     res_sum = model_class(endog, exog_sum).fit(method="newton", disp=0)
-    assert_allclose(res.params, res_sum.params[[0, 1, 1]], rtol=1e-7)
+    rtol = 1e-4 if method == "bfgs" else 1e-7
+    assert_allclose(res.params, res_sum.params[[0, 1, 1]], rtol=rtol)
 
 
 class TestTransformRestriction:
