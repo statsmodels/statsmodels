@@ -441,6 +441,24 @@ def test_ps_bounds_gmm(meth, effect_group):
     assert abs(point[0] - point_default[0]) > 0.5
 
 
+@pytest.mark.parametrize("kind", ["list", "tuple", "series", "frame", "bool"])
+@pytest.mark.parametrize("meth", ["ipw", "ra", "aipw", "aipw_wls", "ipw_ra"])
+def test_treatment_array_like(kind, meth):
+    # The treatment indicator is array_like: a list, a tuple or a DataFrame
+    # with one column raised an exception.
+    formula_outcome = "bweight ~ prenatal1_ + mmarried_ + mage + fbaby_"
+    mod = OLS.from_formula(formula_outcome, dta_cat)
+    tind = np.asarray(dta_cat["mbsmoke_"])
+    convert = {"list": list, "tuple": tuple, "series": pd.Series,
+               "frame": lambda x: pd.DataFrame({"mbsmoke_": x}),
+               "bool": lambda x: x.astype(bool)}[kind]
+    teff = TreatmentEffect(mod, convert(tind), results_select=res_probit)
+    teff_array = TreatmentEffect(mod, tind, results_select=res_probit)
+    assert_allclose(getattr(teff, meth)(return_results=False),
+                    getattr(teff_array, meth)(return_results=False),
+                    rtol=1e-13)
+
+
 @pytest.mark.parametrize(
     "bounds",
     [(0, 0.5), (0.5, 1), (0.6, 0.4), (0.3, 0.3), (-0.1, 0.9), (0.1, 1.5),

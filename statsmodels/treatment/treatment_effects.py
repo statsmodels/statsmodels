@@ -572,7 +572,8 @@ class TreatmentEffect:
     model : instance of a model class
         The model class should contain endog and exog for the outcome model.
     treatment : array_like
-        indicator array for observations with treatment (1) or without (0)
+        One-dimensional indicator array for observations with treatment (1)
+        or without (0).
     results_select : results instance, optional
         The results instance for the treatment or selection model. It is
         required by all methods except ``ra``.
@@ -604,8 +605,8 @@ class TreatmentEffect:
         # Note _cov_type is only for preliminary estimators,
         # cov in GMM always corresponds to HC0
         self.__dict__.update(kwds)  # currently not used
-        self.treatment = np.asarray(treatment)
-        self.treat_mask = treat_mask = (treatment == 1)
+        self.treatment = array_like(treatment, "treatment", ndim=1)
+        self.treat_mask = treat_mask = (self.treatment == 1)
         ps_bounds = array_like(ps_bounds, "ps_bounds", shape=(2,))
         if not 0 < ps_bounds[0] < ps_bounds[1] < 1:
             raise ValueError(
