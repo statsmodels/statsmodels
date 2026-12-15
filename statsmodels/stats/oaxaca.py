@@ -83,7 +83,13 @@ class OaxacaBlinder:
     hasconst : bool, optional
         Indicates whether the two exogenous variables include a user-supplied
         constant. If True, a constant is assumed. If False, a constant is added
-        at the start. If nothing is supplied, then True is assumed.
+        as the last column. If nothing is supplied, then True is assumed.
+
+        .. versionchanged:: 0.16.0
+
+            Other false values than False, such as 0 or numpy.False_, add a
+            constant. They were treated like True. None is still treated
+            like True.
     swap : bool, optional
         Imitates the STATA Oaxaca command by allowing users to choose to swap
         groups. Unlike STATA, this is assumed to be True instead of False.
@@ -193,7 +199,7 @@ class OaxacaBlinder:
         # _f_model and _s_model
         self.len_f, self.len_s = len(endog_f), len(endog_s)
 
-        if hasconst is False:
+        if hasconst is not None and not hasconst:
             exog_f = add_constant(exog_f, prepend=False)
             exog_s = add_constant(exog_s, prepend=False)
             self.exog = add_constant(self.exog, prepend=False)
@@ -293,7 +299,7 @@ class OaxacaBlinder:
 
             two_fold_type = self.two_fold_type
 
-            if self.hasconst is False:
+            if self.hasconst is not None and not self.hasconst:
                 exog_f = add_constant(exog_f, prepend=False)
                 exog_s = add_constant(exog_s, prepend=False)
                 exog = add_constant(exog, prepend=False)
@@ -379,6 +385,11 @@ class OaxacaBlinder:
         ----------
         std : bool, optional
             If true, bootstrapped standard errors will be calculated.
+
+            .. versionchanged:: 0.16.0
+
+                Other true values than True, such as 1 or numpy.True_, are
+                no longer ignored.
         n : int, optional
             The number of iterations to use to calculate the bootstrapped
             standard errors. This defaults to 5000.
@@ -403,7 +414,7 @@ class OaxacaBlinder:
             self._f_model.params - self._s_model.params
         )
 
-        if std is True:
+        if std:
             std_val = self.variance(3)
 
         return OaxacaResults(
@@ -436,6 +447,11 @@ class OaxacaBlinder:
         ----------
         std : bool, optional
             If true, bootstrapped standard errors will be calculated.
+
+            .. versionchanged:: 0.16.0
+
+                Other true values than True, such as 1 or numpy.True_, are
+                no longer ignored.
         two_fold_type : str, optional
             This method allows for the specific calculation of the
             non-discriminatory model. There are five different types
@@ -524,7 +540,7 @@ class OaxacaBlinder:
         ) + (self.exog_s_mean @ (self.t_params - self._s_model.params))
         self.explained = (self.exog_f_mean - self.exog_s_mean) @ self.t_params
 
-        if std is True:
+        if std:
             std_val = self.variance(2)
 
         return OaxacaResults(

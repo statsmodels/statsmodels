@@ -797,6 +797,26 @@ def test_confint_mvmean_simult_from_data(lin_transf):
     assert_allclose(upp, center + half_t, rtol=1e-12)
 
 
+@pytest.mark.parametrize("simult", [0, np.False_])
+def test_confint_mvmean_simult_false_values(simult):
+    # Only simult=False gave the pointwise interval, 0 or numpy.False_ gave
+    # the simultaneous one. The pointwise interval of each mean is the t
+    # interval; None still gives the simultaneous interval.
+    rs = np.random.default_rng(4472)
+    x = rs.normal(size=(15, 2))
+    low, upp, _ = smmv.confint_mvmean(x, alpha=0.1, simult=simult)
+    ci = weightstats.DescrStatsW(x).tconfint_mean(alpha=0.1)
+    assert_allclose(low, ci[0], rtol=1e-12)
+    assert_allclose(upp, ci[1], rtol=1e-12)
+
+    mean, cov = x.mean(0), np.cov(x, rowvar=False, ddof=0)
+    ci_stats = confint_mvmean_fromstats(mean, cov, 15, np.eye(2), 0.1, simult=simult)
+    assert_allclose(ci_stats[:2], ci, rtol=1e-12)
+    ci_none = smmv.confint_mvmean(x, alpha=0.1, simult=None)
+    ci_simult = smmv.confint_mvmean(x, alpha=0.1, simult=True)
+    assert_allclose(ci_none, ci_simult, rtol=1e-13)
+
+
 def test_confint_mvmean_alpha_out_of_range_raises():
     # gh-style regression test: alpha outside (0, 1) previously produced
     # inverted or NaN confidence limits without an error

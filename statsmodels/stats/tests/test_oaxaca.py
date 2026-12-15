@@ -130,6 +130,44 @@ class TestOaxacaPandasNoSwap:
         np.testing.assert_almost_equal(unexp, stata_results_pooled[2], 3)
 
 
+@pytest.mark.parametrize("hasconst", [0, np.False_])
+def test_oaxaca_hasconst_false_values(hasconst):
+    # Only hasconst=False added the constant, 0 or numpy.False_ fitted the
+    # models without one. Stata, see TestOaxacaNoConstPassed.
+    model = OaxacaBlinder(
+        pandas_df.endog.values, pandas_df.exog.values, 3, hasconst=hasconst
+    )
+    endow, coef, inter, gap = model.three_fold().params
+    unexp, exp, _ = model.two_fold().params
+    np.testing.assert_allclose(
+        [gap, endow, coef, inter], [158.7504, 321.7482, 75.45371, -238.4515], rtol=1e-6
+    )
+    np.testing.assert_allclose([exp, unexp], [130.8095, 27.94091], rtol=1e-6)
+
+
+def test_oaxaca_hasconst_none():
+    # None is still treated like True: no constant is added
+    data = (pandas_df.endog.values, pandas_df.exog.values, 3)
+    res_none = OaxacaBlinder(*data, hasconst=None).two_fold().params
+    res_true = OaxacaBlinder(*data, hasconst=True).two_fold().params
+    res_false = OaxacaBlinder(*data, hasconst=False).two_fold().params
+    np.testing.assert_allclose(res_none, res_true, rtol=1e-13)
+    assert not np.allclose(res_none[:2], res_false[:2], rtol=1e-3)
+
+
+@pytest.mark.parametrize("std", [1, np.True_])
+def test_oaxaca_std_true_values(std):
+    # Only std=True computed the bootstrap standard errors, other true values
+    # were ignored and std was None.
+    seed = 4128
+    model = OaxacaBlinder(endog, exog, 3, rng=np.random.default_rng(seed))
+    res3 = model.three_fold(std=std, n=20)
+    res2 = model.two_fold(std=std, n=20)
+    model = OaxacaBlinder(endog, exog, 3, rng=np.random.default_rng(seed))
+    np.testing.assert_allclose(res3.std, model.three_fold(std=True, n=20).std, rtol=1e-13)
+    np.testing.assert_allclose(res2.std, model.two_fold(std=True, n=20).std, rtol=1e-13)
+
+
 class TestOaxacaNoConstPassed:
     @classmethod
     def setup_class(cls):

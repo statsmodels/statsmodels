@@ -948,6 +948,33 @@ def test_combine_effects_series_input():
     assert_allclose(res.sd_eff_w_re, res_arr.sd_eff_w_re, rtol=1e-14)
 
 
+@pytest.mark.parametrize("use_t", [0, np.False_])
+def test_combine_effects_use_t_false_values(use_t):
+    # Only use_t=False gave normal intervals, 0 or numpy.False_ gave t
+    # intervals. R metafor values of ex_het6, see test_combine_effects_dl_metafor.
+    from scipy import stats as sp_stats
+
+    eff = np.array([0.1, 0.5, 0.9, 0.3, 1.2, -0.2])
+    var = np.array([0.02, 0.05, 0.03, 0.04, 0.06, 0.02])
+    res_dl, res_fe = results_meta.ex_het6_dl, results_meta.ex_het6_fe
+
+    res = combine_effects(eff, var, method_re="dl", use_t=use_t)
+    ci = res.conf_int()
+    assert_allclose(ci[1], [res_dl.ci_lb, res_dl.ci_ub], rtol=1e-12)
+    assert_allclose(ci[0], [res_fe.ci_lb, res_fe.ci_ub], rtol=1e-12)
+    ci_low, ci_upp = res.conf_int_samples()
+    crit = sp_stats.norm.isf(0.025)
+    assert_allclose(ci_upp, eff + crit * np.sqrt(var), rtol=1e-13)
+    assert res.ci_sample_distr == "normal"
+    # nobs is only used for t intervals
+    ci_low, ci_upp = res.conf_int_samples(alpha=0.1, nobs=10)
+    assert_allclose(ci_upp, eff + sp_stats.norm.isf(0.05) * np.sqrt(var), rtol=1e-13)
+    assert res.ci_sample_distr == "normal"
+
+    res_t = combine_effects(eff, var, method_re="dl", use_t=True)
+    assert_allclose(res_t.conf_int(use_t=use_t)[1], ci[1], rtol=1e-13)
+
+
 def test_effectsize_2proportions_invalid_counts_raises():
     # counts outside [0, nobs] previously produced proportions outside
     # [0, 1] (e.g. a risk "difference" larger than 1) without an error

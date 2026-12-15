@@ -220,6 +220,11 @@ def confint_mvmean(data, lin_transf=None, alpha=0.05, simult=False):
         Warning: additional simultaneous confidence intervals might be added
         and the default for those might change.
 
+        .. versionchanged:: 0.16.0
+
+            Other false values than False, such as 0 or numpy.False_, give
+            the pointwise interval. They gave the simultaneous interval.
+
     Returns
     -------
     low : ndarray
@@ -259,7 +264,8 @@ def confint_mvmean(data, lin_transf=None, alpha=0.05, simult=False):
     mean = x.mean(0)
     # confint_mvmean_fromstats expects the covariance with denominator nobs
     # for the pointwise and with nobs - 1 for the simultaneous interval
-    ddof = 0 if simult is False else 1
+    pointwise = simult is not None and not simult
+    ddof = 0 if pointwise else 1
     cov = np.cov(x, rowvar=False, ddof=ddof)
 
     ci = confint_mvmean_fromstats(
@@ -303,6 +309,11 @@ def confint_mvmean_fromstats(
         Otherwise, a simultaneous confidence interval is returned.
         Warning: additional simultaneous confidence intervals might be added
         and the default for those might change.
+
+        .. versionchanged:: 0.16.0
+
+            Other false values than False, such as 0 or numpy.False_, give
+            the pointwise interval. They gave the simultaneous interval.
 
     Returns
     -------
@@ -349,7 +360,7 @@ def confint_mvmean_fromstats(
         lin_transf = np.eye(k_vars)
     c = np.atleast_2d(lin_transf)
 
-    if simult is False:
+    if simult is not None and not simult:
         values = c.dot(mean)
         quad_form = (c * cov.dot(c.T).T).sum(1)
         df = nobs - 1
