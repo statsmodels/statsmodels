@@ -942,6 +942,40 @@ def test_baseline_cumulative_hazard_r(case, ties):
         assert_allclose(func(time_h[-1] + 1), cumhaz[-1])
 
 
+def test_predict_stratum_without_failures():
+    # Stratum "b" has no failures. R 4.6.2, survival 3.8.12:
+    # fit <- coxph(Surv(t, s) ~ x + strata(g), ties = "breslow")
+    # coef(fit); basehaz(fit, centered = FALSE)
+    # sf <- survfit(fit, newdata = data.frame(x = c(0.5, 0.5), g = c("a", "b")))
+    # summary(sf, times = c(0.6, 1.0, 2.5))$surv
+    t = np.r_[1.2, 0.5, 2.3, 0.7, 1.9, 3.1, 0.4, 2.8, 1.5, 0.9, 2.2, 1.1]
+    s = np.r_[1, 1, 0, 1, 1, 0, 1, 1, 0, 0, 0, 0]
+    x = np.r_[0.3, -1.2, 0.8, 0.1, -0.5, 1.4, -0.9, 0.6, 0.2, -0.3, 1.0, -0.7]
+    g = np.repeat(["a", "b"], [8, 4])
+    res = PHReg(t, x[:, None], s, strata=g).fit(disp=0)
+    assert_allclose(res.params, [-1.94233594964335], rtol=1e-8)
+
+    times = np.r_[0.6, 1.0, 2.5]
+    surv_r = {"a": [0.9571852, 0.8817410, 0.7096242], "b": [1.0, 1.0, 1.0]}
+    for stratum, expected in surv_r.items():
+        exog = np.full((3, 1), 0.5)
+        strata = np.full(3, stratum)
+        pred = res.predict(exog=exog, endog=times, strata=strata, pred_type="surv")
+        assert_allclose(pred.predicted_values, expected, rtol=1e-6)
+
+    # The default predictions for the model data
+    cumhaz = res.predict(pred_type="cumhaz").predicted_values
+    surv = res.predict(pred_type="surv").predicted_values
+    bhaz = res.baseline_cumulative_hazard_function["a"]
+    expected = np.r_[bhaz(t[:8]) * np.exp(x[:8] * res.params[0]), np.zeros(4)]
+    assert_allclose(cumhaz, expected, rtol=1e-12)
+    assert_allclose(surv, np.exp(-expected), rtol=1e-12)
+
+    # Strata that are not in the model still raise
+    with pytest.raises(KeyError):
+        res.predict(exog=x[:1, None], endog=t[:1], strata=["c"], pred_type="surv")
+
+
 @pytest.mark.parametrize(
     "ties, surv_r",
     [
