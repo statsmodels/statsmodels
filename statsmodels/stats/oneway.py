@@ -1627,8 +1627,11 @@ def simulate_power_equivalence_oneway(
     Parameters
     ----------
     means : array_like
-        Mean of samples to be compared. Currently only four groups are
-        supported.
+        Mean of samples to be compared, one for each of the k >= 2 groups.
+
+        .. versionchanged:: 0.16.0
+
+           Any number of groups is supported, before only four.
     nobs : ndarray
         Number of observations for the samples.
     equiv_margin : float
@@ -1678,9 +1681,11 @@ def simulate_power_equivalence_oneway(
     other_mc = []
     rng = check_random_state(rng)
     for _ in range(k_mc):
-        y0, y1, y2, y3 = (
-            m + std * rng.standard_normal(n) for (n, m, std) in zip(nobs, means, stds, strict=True)
-        )
+        # one sample per group, drawn in the order of the groups
+        samples = [
+            m + std * rng.standard_normal(n)
+            for (n, m, std) in zip(nobs, means, stds, strict=True)
+        ]
 
         res_i = []
         f_i = []
@@ -1690,7 +1695,7 @@ def simulate_power_equivalence_oneway(
             # for welch in options_welch:
             # res1 = sma.anova_generic(means, vars_, nobs, use_var=uv,
             #                          welch_correction=welch)
-            res0 = anova_oneway([y0, y1, y2, y3], use_var=uv, trim_frac=trim_frac)
+            res0 = anova_oneway(samples, use_var=uv, trim_frac=trim_frac)
             f_stat = res0.statistic
             res1 = equivalence_oneway_generic(
                 f_stat,

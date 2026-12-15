@@ -924,6 +924,63 @@ class TestOnewayOLS:
             assert_allclose(nc_wt_vec[i], nc_wt_i, rtol=1e-13)
 
 
+@pytest.mark.parametrize("n_groups", [2, 3, 5])
+def test_simulate_equivalence_k_groups(n_groups):
+    # the simulation unpacked exactly four samples and raised for any other
+    # number of groups
+    rng_seed = 8723145
+    means = np.linspace(-0.1, 0.1, n_groups)
+    nobs = np.arange(10, 10 + 2 * n_groups, 2)
+    vars_ = np.linspace(0.5, 2.0, n_groups)
+    k_mc = 2
+    res = smo.simulate_power_equivalence_oneway(
+        means, nobs, 0.5, vars_=vars_, k_mc=k_mc, rng=np.random.default_rng(rng_seed)
+    )
+    assert res.pvalue.shape == (k_mc, 3)
+
+    # each replication by hand, with the same draws in the same order
+    rng = np.random.default_rng(rng_seed)
+    for j in range(k_mc):
+        data = [
+            m + np.sqrt(v) * rng.standard_normal(n)
+            for n, m, v in zip(nobs, means, vars_, strict=True)
+        ]
+        for i, use_var in enumerate(["unequal", "equal", "bf"]):
+            res_i = equivalence_oneway(data, 0.5, use_var=use_var)
+            assert_allclose(res.pvalue[j, i], res_i.pvalue, rtol=1e-13)
+            # Wellek's effect size, f_stat * (n_groups - 1) / nobs_mean
+            es = res_i.f_stat * (n_groups - 1) / nobs.mean()
+            assert_allclose(res.f_stat[j, i], es, rtol=1e-13)
+
+
+def test_simulate_equivalence_four_groups_unchanged():
+    # the same seed gives the same draws and results for four groups as
+    # before groups other than four were supported, the values are from the
+    # implementation that unpacked four samples (statsmodels 0.16.0.dev)
+    means = np.array([0.0, 0.1, 0.0, -0.1])
+    nobs = np.array([10, 12, 13, 15])
+    vars_ = np.array([1.0, 2.0, 1.5, 0.5])
+    res = smo.simulate_power_equivalence_oneway(
+        means, nobs, 0.5, vars_=vars_, k_mc=3, rng=np.random.default_rng(20261129)
+    )
+    f_stat = [
+        [0.04641872940842422, 0.05612791478867048, 0.05525135527886372],
+        [0.23356248381545047, 0.18666566572352136, 0.18274586810687857],
+        [0.6324359101988646, 0.34066617607772953, 0.33636618620695186],
+    ]
+    assert_allclose(res.f_stat, f_stat, rtol=1e-12)
+    pvalue = [
+        [1.4468167242846367e-06, 2.1424499882427081e-06, 2.3339789271364463e-06],
+        [2.1777106732056122e-04, 7.9743958356015855e-05, 5.6844543917975763e-05],
+        [1.1350368770709766e-02, 7.5393555724152577e-04, 4.3742132033451137e-04],
+    ]
+    # the p-values also depend on the noncentral F cdf of scipy.special, which
+    # differs between SciPy versions by up to about 3e-5 relative (1.14
+    # against 1.18); the draws themselves are checked by f_stat above
+    assert_allclose(res.pvalue, pvalue, rtol=1e-4)
+    assert res.reject.all()
+
+
 def test_simulate_equivalence():
     # regression test, needs large k_mc to be reliable
 
