@@ -109,7 +109,7 @@ def _transform_predict_exog(model, exog, model_spec):
                 if (
                     hasattr(exog, "name")
                     and isinstance(exog.name, str)
-                    and exog.name in model_spec.describe()
+                    and exog.name in mgr.get_description(model_spec)
                 ):
                     # assume we need one column
                     exog = pd.DataFrame(exog)
