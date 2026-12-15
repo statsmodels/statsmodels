@@ -292,6 +292,36 @@ def test_fit_unsupported_optimizer_kwargs_raise(method, kwargs, unsupported):
     assert res.mle_retvals["converged"]
 
 
+class _PoissonGeneric(GenericLikelihoodModel):
+    def loglikeobs(self, params):
+        xb = self.exog @ params
+        return self.endog * xb - np.exp(xb)
+
+
+@pytest.mark.parametrize("cov_kwds", [None, {}])
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0"])
+@pytest.mark.parametrize("model", ["poisson", "logit", "generic"])
+def test_fit_cov_kwds_none_or_empty(model, cov_type, cov_kwds):
+    # cov_kwds=None, the default of the results classes, and an empty dict
+    # were passed on to the optimizer, which raised a TypeError
+    from statsmodels.discrete.discrete_model import Logit, Poisson
+
+    exog = np.column_stack((np.ones(10), np.arange(10) / 10.0))
+    endog = np.array([1, 2, 1, 3, 2, 4, 3, 5, 4, 6], dtype=float)
+    fit_kwds = {"method": "newton", "disp": 0}
+    if model == "poisson":
+        mod = Poisson(endog, exog)
+    elif model == "logit":
+        mod = Logit((endog > 2.5).astype(float), exog)
+    else:
+        mod = _PoissonGeneric(endog, exog)
+    expected = mod.fit(cov_type=cov_type, **fit_kwds)
+    res = mod.fit(cov_type=cov_type, cov_kwds=cov_kwds, **fit_kwds)
+    assert res.cov_type == cov_type
+    assert_allclose(res.params, expected.params, rtol=1e-13)
+    assert_allclose(res.bse, expected.bse, rtol=1e-13)
+
+
 @pytest.fixture
 def shifted_poisson():
     from statsmodels.base.model import GenericLikelihoodModel
