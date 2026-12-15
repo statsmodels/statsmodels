@@ -61,8 +61,8 @@ class PredictionResultsBase:
         ----------
         value : array_like, optional
             Value under the null hypothesis.
-        alternative : str, optional
-            'two-sided', 'larger', 'smaller'.
+        alternative : {"two-sided", "larger", "smaller"}, optional
+            The alternative hypothesis. The default is "two-sided".
 
         Returns
         -------
@@ -139,9 +139,9 @@ class PredictionResultsBase:
 
         Returns
         -------
-        ci : ndarray, (k_constraints, 2)
-            The array has the lower and the upper limit of the confidence
-            interval in the columns.
+        ci : ndarray
+            Array of shape (n, 2) with the lower and the upper limit of the
+            confidence interval of each of the n predictions in the columns.
         """
 
         ci = self._conf_int_generic(
@@ -179,6 +179,36 @@ class PredictionResultsBase:
 
 
 class PredictionResultsMonotonic(PredictionResultsBase):
+    """
+    Prediction results of a monotonic transformation of a linear predictor
+
+    The confidence intervals can be computed by transforming the endpoints
+    of the confidence interval of the linear predictor, or by the delta
+    method.
+
+    Parameters
+    ----------
+    predicted : ndarray
+        The predicted values.
+    var_pred : ndarray
+        The variance of the predicted values, based on the delta method.
+    linpred : ndarray, optional
+        The linear predictor.
+    linpred_se : ndarray, optional
+        The standard error of the linear predictor.
+    func : callable, optional
+        The monotonic function that maps the linear predictor to the
+        predicted values, for example the inverse of a link function.
+    deriv : callable, optional
+        The derivative of `func`.
+    df : int, optional
+        The degrees of freedom of the t distribution.
+    dist : {"norm", "t"}, optional
+        The distribution of the test statistics and confidence intervals. The
+        default is the normal distribution.
+    row_labels : list of str, optional
+        Labels of the predictions.
+    """
 
     def __init__(
         self,
@@ -262,9 +292,9 @@ class PredictionResultsMonotonic(PredictionResultsBase):
 
         Returns
         -------
-        ci : ndarray, (k_constraints, 2)
-            The array has the lower and the upper limit of the confidence
-            interval in the columns.
+        ci : ndarray
+            Array of shape (n, 2) with the lower and the upper limit of the
+            confidence interval of each of the n predictions in the columns.
         """
         method = string_like(
             method, "method", options=("endpoint", "delta"), lower=False
@@ -383,9 +413,9 @@ class PredictionResultsMean(PredictionResultsBase):
 
         Returns
         -------
-        ci : ndarray, (k_constraints, 2)
-            The array has the lower and the upper limit of the confidence
-            interval in the columns.
+        ci : ndarray
+            Array of shape (n, 2) with the lower and the upper limit of the
+            confidence interval of each of the n predictions in the columns.
         """
         method = string_like(
             method, "method", options=("endpoint", "delta"), lower=False
@@ -876,7 +906,7 @@ def get_prediction(
     pred_kwds=None,
 ):
     """
-    Compute prediction results when endpoint transformation is valid.
+    Compute prediction results for the statistic given by `which`.
 
     Parameters
     ----------
