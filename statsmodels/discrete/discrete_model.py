@@ -475,11 +475,6 @@ class DiscreteModel(base.LikelihoodModel):
                 "was not found (install it, or use method='l1' instead)"
             )
 
-        if callback is None:
-            callback = self._check_perfect_pred
-        else:
-            pass  # make a function factory to have multiple call-backs
-
         mlefit = super().fit(
             start_params=start_params,
             method=method,
@@ -2283,7 +2278,6 @@ class GeneralizedPoisson(CountModel):
                     maxiter=maxiter,
                     full_output=full_output,
                     disp=0,
-                    callback=callback,
                     alpha=alpha_p,
                     trim_mode=trim_mode,
                     auto_trim_tol=auto_trim_tol,
@@ -4378,7 +4372,6 @@ class NegativeBinomial(CountModel):
                     maxiter=maxiter,
                     full_output=full_output,
                     disp=0,
-                    callback=callback,
                     alpha=alpha_p,
                     trim_mode=trim_mode,
                     auto_trim_tol=auto_trim_tol,
@@ -5037,7 +5030,6 @@ class NegativeBinomialP(CountModel):
                     maxiter=maxiter,
                     full_output=full_output,
                     disp=0,
-                    callback=callback,
                     alpha=alpha_p,
                     trim_mode=trim_mode,
                     auto_trim_tol=auto_trim_tol,
