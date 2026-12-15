@@ -3354,7 +3354,9 @@ class RegressionResults(base.LikelihoodModelResults):
         the regressand is identical.
 
         """
-        if self.model.nobs != restricted.model.nobs:
+        if self.model.nobs != restricted.model.nobs or not np.array_equal(
+            self.model.endog, restricted.model.endog
+        ):
             return False
 
         full_rank = self.model.rank
@@ -3362,16 +3364,34 @@ class RegressionResults(base.LikelihoodModelResults):
         if full_rank <= restricted_rank:
             return False
 
-        restricted_exog = restricted.model.wexog
-        full_wresid = self.wresid
+        # Orthogonality to a single residual vector is necessary but not
+        # sufficient. Project the restricted column space onto the full one,
+        # using the numerical ranks from the fits and unit-length vectors.
+        def basis(model):
+            # Project in double precision even for single-precision designs.
+            x = np.asarray(model.wexog, dtype=np.float64)
+            u, _, _ = np.linalg.svd(x, full_matrices=False)
+            return u[:, : model.rank]
 
-        # If the restricted regressors are spanned by the full ones, the full
-        # residuals are orthogonal to each of them. Compare each inner product
-        # with the norms so that the check does not depend on the scale of the
-        # data (GH-1787).
-        scores = np.abs(restricted_exog.T @ full_wresid)
-        bound = np.linalg.norm(restricted_exog, axis=0) * np.linalg.norm(full_wresid)
-        return bool(np.all(scores <= 1e-8 * bound))
+        full = basis(self.model)
+        small = basis(restricted.model)
+        error = small - full @ (full.T @ small)
+        return bool(np.all(np.linalg.norm(error, axis=0) <= 1e-8))
+
+    def _warn_if_not_nested(self, restricted):
+        # F and LR comparisons also accept summaries without a design matrix.
+        model = getattr(restricted, "model", None)
+        if not isinstance(model, RegressionModel):
+            return
+        if self.model.wexog is None or model.wexog is None:
+            return  # remove_data() leaves only the summary statistics.
+        if not self._is_nested(restricted):
+            warnings.warn(
+                "The restricted model is not nested in the full model. "
+                "The comparison is invalid.",
+                InvalidTestWarning,
+                stacklevel=3,
+            )
 
     def compare_lm_test(self, restricted, demean=True, use_lr=False):
         """
@@ -3548,6 +3568,7 @@ class RegressionResults(base.LikelihoodModelResults):
         (sphericity).
 
         """
+        self._warn_if_not_nested(restricted)
         has_robust1 = self.cov_type != "nonrobust"
         has_robust2 = getattr(restricted, "cov_type", "nonrobust") != "nonrobust"
 
@@ -3647,6 +3668,7 @@ class RegressionResults(base.LikelihoodModelResults):
             # here is self-consistent regardless of `large_sample`.
             lrstat, lr_pvalue, lrdf = self.compare_lm_test(restricted, use_lr=True)
         else:
+            self._warn_if_not_nested(restricted)
             has_robust1 = self.cov_type != "nonrobust"
             has_robust2 = getattr(restricted, "cov_type", "nonrobust") != "nonrobust"
 
