@@ -876,6 +876,64 @@ def test_multivariate_cubic_splines():
     assert_allclose(y_est, y0, atol=0.04)
 
 
+@pytest.mark.parametrize("constraints", [None, "center", "scale"])
+def test_cubic_splines_transform(constraints):
+    # transform creates the basis for new values of x with the specification
+    # of the basis: the same rescaling of x, demeaning and linear transform
+    # of the spline values. Before, it kept the spline of the last knot,
+    # which the basis drops, and raised.
+    def rk(x, z):
+        # reproducing kernel of the cubic spline on [0, 1], Wood (2006),
+        # Generalized Additive Models, section 3.2.1
+        d = np.abs(x - z) - 0.5
+        p1 = ((z - 0.5) ** 2 - 1 / 12) * ((x - 0.5) ** 2 - 1 / 12) / 4
+        return p1 - (d**4 - d**2 / 2 + 7 / 240) / 24
+
+    rng = np.random.default_rng(20261214)
+    x = rng.uniform(2, 6, size=50)
+    x_new = np.array([2.5, 3.0, 5.9, 1.5, 6.5])
+    smoother = UnivariateCubicSplines(x, df=6, constraints=constraints)
+
+    def splines(values):
+        unit = (values - x.min()) / (x.max() - x.min())
+        knots = np.linspace(0, 1, 4)[:-1]
+        return np.column_stack([np.ones_like(unit), unit, rk(unit[:, None], knots)])
+
+    raw = splines(x)
+    raw_new = splines(x_new)
+    if constraints is not None:
+        # the basis demeans the spline values except for the constant
+        mean = raw[:, 1:].mean(0)
+        raw[:, 1:] -= mean
+        raw_new[:, 1:] -= mean
+    # linear transform of the spline values to the basis
+    transf = np.linalg.lstsq(raw, smoother.basis, rcond=None)[0]
+    assert_allclose(raw @ transf, smoother.basis, rtol=1e-10, atol=1e-12)
+    assert_allclose(smoother.transform(x), smoother.basis, rtol=1e-12, atol=1e-14)
+    assert_allclose(smoother.transform(x_new), raw_new @ transf, rtol=1e-10)
+
+
+def test_cubic_splines_predict():
+    # predictions of GLMGam with CubicSplines for new values of the smooth
+    # terms
+    from statsmodels.gam.smooth_basis import CubicSplines
+
+    rng = np.random.default_rng(20261214)
+    nobs = 100
+    x = np.column_stack([np.linspace(-3, 3, nobs), np.linspace(0, 1, nobs) ** 2])
+    y = np.sin(x[:, 0]) + x[:, 1] ** 2 + rng.normal(0, 0.2, nobs)
+    smoother = CubicSplines(x, df=[6, 6], constraints="center")
+    res = GLMGam(y, exog=np.ones((nobs, 1)), smoother=smoother, alpha=[0.01] * 2).fit()
+
+    predicted = res.predict(exog=np.ones((nobs, 1)), exog_smooth=x)
+    assert_allclose(predicted, res.fittedvalues, rtol=1e-12)
+    x_new = np.array([[-2.5, 0.1], [0.5, 0.9], [2.9, 0.3]])
+    basis_new = smoother.transform(x_new)
+    expected = res.params[0] + basis_new @ res.params[1:]
+    predicted = res.predict(exog=np.ones((3, 1)), exog_smooth=x_new)
+    assert_allclose(predicted, expected, rtol=1e-12)
+
+
 def test_glm_pirls_compatibility():
     rs = np.random.RandomState(0)
 

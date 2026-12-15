@@ -868,7 +868,7 @@ class UnivariateCubicSplines(UnivariateGamSmoother):
             self.transf_mean = basis[:, 1:].mean(0)
             basis[:, 1:] -= self.transf_mean
         else:
-            self.transf_mean = np.zeros(basis.shape[1])
+            self.transf_mean = np.zeros(basis.shape[1] - 1)
         s = self._splines_s()[:-1, :-1]
         if self.constraints is not None:
             ctransf = np.diag(1/np.max(np.abs(basis), axis=0))
@@ -946,7 +946,8 @@ class UnivariateCubicSplines(UnivariateGamSmoother):
             Design matrix for the spline basis for given `x_new`.
         """
         x_new = self.transform_data(x_new, initialize=False)
-        exog = self._splines_x(x_new)
+        # the basis drops the spline of the last knot
+        exog = self._splines_x(x_new)[:, :-1]
         exog[:, 1:] -= self.transf_mean
         if self.ctransf is not None:
             exog = exog.dot(self.ctransf)
