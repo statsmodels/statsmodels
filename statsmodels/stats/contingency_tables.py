@@ -1165,8 +1165,19 @@ class StratifiedTable:
             The column index or name of `data` specifying the variable
             defining the strata.
         data : array_like
-            The raw data.  A cross-table for analysis is constructed
-            from the first two columns.
+            The raw data. The table of each stratum is the cross-table of
+            the columns `var1` and `var2`. If `data` is a DataFrame, then
+            `var1`, `var2` and `strata` are column names, otherwise they
+            are column positions.
+
+            .. versionchanged:: 0.16.0
+
+               Data that is not a DataFrame uses the columns at the positions
+               `var1`, `var2` and `strata`. Before, only the positions
+               0, 1 and 2 in this order were used correctly. Other positions
+               gave the tables of the wrong columns, for example transposed
+               tables for ``var1=1, var2=0``, or raised an error. Lists are
+               accepted.
 
         Returns
         -------
@@ -1174,12 +1185,10 @@ class StratifiedTable:
         """
 
         if not isinstance(data, pd.DataFrame):
+            data = np.asarray(data)
             data1 = pd.DataFrame(
-                index=np.arange(data.shape[0]), columns=[var1, var2, strata]
+                {var1: data[:, var1], var2: data[:, var2], strata: data[:, strata]}
             )
-            data1[data1.columns[var1]] = data[:, var1]
-            data1[data1.columns[var2]] = data[:, var2]
-            data1[data1.columns[strata]] = data[:, strata]
         else:
             data1 = data[[var1, var2, strata]]
 
