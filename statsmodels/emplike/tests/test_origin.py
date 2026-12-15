@@ -3,6 +3,7 @@ import warnings
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pytest
+from scipy import stats
 
 from statsmodels.datasets import cancer
 from statsmodels.emplike.descriptive import EmpLikeTestResult
@@ -62,6 +63,34 @@ class TestOrigin(GenRes):
         pred_ols = ols_origin.predict(new_exog)
         assert_allclose(pred_new, pred_ols, rtol=0.05)
 
+    @pytest.mark.parametrize("form", ["ndarray", "series", "list", "nested-list"])
+    def test_exog_forms(self, form):
+        data = cancer.load()
+        endog = data.endog
+        exog = data.exog.iloc[:, 0]
+        if form == "ndarray":
+            exog = exog.to_numpy()
+        elif form == "list":
+            endog, exog = endog.tolist(), exog.tolist()
+        elif form == "nested-list":
+            endog, exog = endog.tolist(), [[val] for val in exog]
+        mod = ELOriginRegress(endog, exog)
+        assert mod.nobs == 301
+        assert_allclose(mod.nvar, 1.0, rtol=1e-15)
+        res = mod.fit()
+        # the same model as the DataFrame fit of the class
+        assert_allclose(res.params, self.res1.params, rtol=1e-10)
+        assert_allclose(res.llf_el, self.res2.test_llf_hat, rtol=1e-7)
+        assert_allclose(mod.predict(res.params), np.asarray(exog).squeeze() *
+                        res.params[1], rtol=1e-12)
+
+    def test_nvar_two_regressors(self):
+        data = cancer.load()
+        exog = data.exog.iloc[:, 0].to_numpy()
+        mod = ELOriginRegress(data.endog, np.column_stack([exog, exog**2]))
+        assert mod.nobs == 301
+        assert_allclose(mod.nvar, 2.0, rtol=1e-15)
+
     def test_llf(self):
         assert_almost_equal(self.res1.llf_el, self.res2.test_llf_hat, 4)
 
@@ -92,6 +121,15 @@ class TestOrigin(GenRes):
         assert isinstance(opted_in, EmpLikeTestResult)
         assert opted_in.weights is None
 
+    @pytest.mark.parametrize(
+        "bounds", [{"upper_bound": 0.0036}, {"lower_bound": 0.0034}]
+    )
+    def test_ci_beta_bounds_used(self, bounds):
+        # the bounds are inside the 95% interval (0.003397, 0.003637), so the
+        # root search between the estimate and the bound has no sign change
+        with pytest.raises(ValueError, match="different signs"):
+            self.res1.conf_int_el(1, **bounds)
+
     def test_ci_beta(self):
         ci = self.res1.conf_int_el(1)
         ll = ci[0]
@@ -102,3 +140,15 @@ class TestOrigin(GenRes):
                                                    return_weights=1)[2]))
         assert_almost_equal(llf_low, self.res2.test_llf_conf, 4)
         assert_almost_equal(llf_high, self.res2.test_llf_conf, 4)
+
+    @pytest.mark.parametrize("sig", [0.05, 0.1])
+    def test_ci_beta_bounds(self, sig):
+        ci = self.res1.conf_int_el(1, upper_bound=0.0038, lower_bound=0.0032, sig=sig)
+        for limit in ci:
+            res = self.res1.el_test([limit], [1], return_weights=True)
+            assert_allclose(res.llr, stats.chi2.ppf(1 - sig, 1), rtol=1e-6)
+            if sig == 0.05:
+                # the log-likelihood at the limits from MATLAB, see
+                # OriginResults in results/el_results.py
+                llf = np.sum(np.log(res.weights))
+                assert_allclose(llf, self.res2.test_llf_conf, rtol=1e-7)

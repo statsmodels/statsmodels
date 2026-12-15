@@ -28,7 +28,7 @@ from statsmodels.regression.linear_model import OLS, RegressionResults
 
 # When descriptive merged, this will be changed
 from statsmodels.tools.tools import add_constant
-from statsmodels.tools.validation import bool_like
+from statsmodels.tools.validation import array_like, bool_like
 
 
 class ELOriginRegress:
@@ -42,6 +42,11 @@ class ELOriginRegress:
         Array of response variables.
     exog : array_like
         Array of exogenous variables.  Assumes no array of ones
+
+        .. versionchanged:: 0.16.0
+
+           Lists are accepted.  Only arrays and pandas objects were
+           accepted before.
 
     Attributes
     ----------
@@ -57,11 +62,9 @@ class ELOriginRegress:
     def __init__(self, endog, exog):
         self.endog = endog
         self.exog = exog
-        self.nobs = self.exog.shape[0]
-        try:
-            self.nvar = float(exog.shape[1])
-        except IndexError:
-            self.nvar = 1.
+        exog_arr = array_like(exog, "exog", maxdim=2)
+        self.nobs = exog_arr.shape[0]
+        self.nvar = float(exog_arr.shape[1]) if exog_arr.ndim == 2 else 1.0
 
     def fit(self):
         """
@@ -114,12 +117,12 @@ class OriginResults(RegressionResults):
     ----------
     model : OLS
         An OLS model with an intercept.
-    params : 1darray
+    params : ndarray
         Fitted parameters.
     est_llr : float
-        The log likelihood ratio of the model with the intercept restricted to
-        0 at the maximum likelihood estimates of the parameters.
-        llr_restricted/llr_unrestricted
+        -2 times the log likelihood ratio of the model with the intercept
+        restricted to 0 at the maximum likelihood estimates of the
+        parameters, relative to the unrestricted model.
     llf_el : float
         The log likelihood of the fitted model with the intercept restricted to 0.
 
@@ -127,19 +130,20 @@ class OriginResults(RegressionResults):
     ----------
     model : OLS
         An OLS model with an intercept.
-    params : 1darray
-        Fitted parameter.
+    params : ndarray
+        Fitted parameters.
     llr : float
-        The log likelihood ratio of the maximum empirical likelihood estimate.
+        -2 times the log likelihood ratio of the maximum empirical likelihood
+        estimate.
     llf_el : float
         The log likelihood of the fitted model with the intercept restricted to 0.
 
     Notes
     -----
     IMPORTANT.  Since EL estimation does not drop the intercept parameter but
-    instead estimates the slope parameters conditional on the slope parameter
-    being 0, the first element for params will be the intercept, which is
-    restricted to 0.
+    instead estimates the slope parameters conditional on the intercept
+    parameter being 0, the first element for params will be the intercept,
+    which is restricted to 0.
 
     IMPORTANT.  This class inherits from RegressionResults but inference is
     conducted via empirical likelihood.  Therefore, any methods that
@@ -148,23 +152,25 @@ class OriginResults(RegressionResults):
 
     Examples
     --------
+    >>> import numpy as np
     >>> import statsmodels.api as sm
-    >>> data = sm.datasets.bc.load()
+    >>> data = sm.datasets.cancer.load()
     >>> model = sm.emplike.ELOriginRegress(data.endog, data.exog)
     >>> fitted = model.fit()
     >>> fitted.params #  0 is the intercept term.
-    array([ 0.        ,  0.00351813])
+    array([0.        , 0.00351813])
 
-    >>> fitted.el_test(np.array([.0034]), np.array([1]))
-    (3.6696503297979302, 0.055411808127497755)
+    >>> fitted.el_test(np.array([.0034]), np.array([1]), result_object=True)
+    EmpLikeTestResult(llr=np.float64(3.66965032979...),
+                      pvalue=np.float64(0.05541180812...), weights=None)
     >>> fitted.conf_int_el(1)
-    (0.0033971871114706867, 0.0036373150174892847)
+    (0.00339718711176..., 0.00363731501748...)
 
     # No covariance matrix so normal inference is not valid
     >>> fitted.conf_int()
     Traceback (most recent call last):
      ...
-    TypeError: unsupported operand type(s) for *: 'instancemethod' and 'float'
+    TypeError: unsupported operand type(s) for *: 'method' and 'float'
     """
     def __init__(self, model, params, est_llr, llf_el):
         self.model = model
@@ -188,13 +194,14 @@ class OriginResults(RegressionResults):
 
         Parameters
         ----------
-        b0_vals : 1darray
-            The hypothesized value to be tested.
-        param_nums : 1darray
+        b0_vals : array_like
+            The hypothesized values to be tested, one for each entry of
+            ``param_nums``.
+        param_nums : array_like of int
             Which parameters to test.  Note this uses python
             indexing but the '0' parameter refers to the intercept term,
             which is assumed 0.  Therefore, param_num should be > 0.
-        method : str, optional
+        method : {"nm", "powell"}, optional
             Can either be 'nm' for Nelder-Mead or 'powell' for Powell.  The
             optimization method that optimizes over nuisance parameters.
             Default is 'nm'.
@@ -231,7 +238,8 @@ class OriginResults(RegressionResults):
             NamedTuple with fields:
 
             llr : float
-                The log likelihood ratio for the hypothesized values.
+                -2 times the log likelihood ratio for the hypothesized
+                values.
             pvalue : float
                 The p-value corresponding to ``llr``.
             weights : ndarray or None
@@ -299,18 +307,21 @@ class OriginResults(RegressionResults):
         upper_bound : float, optional
             The maximum value the upper confidence limit can be.  The
             closer this is to the confidence limit, the quicker the
-            computation.  Default is the .00001 confidence limit under
-            normality.
+            computation.  Default is the upper limit of the 99.99% OLS
+            confidence interval of the model with an intercept.
         lower_bound : float, optional
             The minimum value the lower confidence limit can be.
-            Default is the .00001 confidence limit under normality.
+            Default is the lower limit of the 99.99% OLS confidence
+            interval of the model with an intercept.
         sig : float, optional
             The significance level.  Default .05.
-        method : str, optional
+        method : {"nm", "powell"}, optional
             Algorithm to optimize over nuisance params.  Can be 'nm' or
             'powell'.  Default is 'nm'.
         stochastic_exog : bool, optional
-            Default is True.
+            When True, the exogenous variables are assumed to be stochastic.
+            When False, moment conditions are placed on the exogenous
+            variables.  Default is True.
 
         Returns
         -------
