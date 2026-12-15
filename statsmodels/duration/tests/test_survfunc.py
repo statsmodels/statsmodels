@@ -941,10 +941,11 @@ def test_incidence_freq_weights_equal_repeated_rows():
     time = rng.integers(1, 12, n).astype(float)
     status = rng.integers(0, 3, n)
     weights = rng.integers(1, 4, n)
+    counts = weights.astype(np.intp)
     # The last time is censored, a failure gives warnings (NaN standard errors)
     time[-1], status[-1] = 20.0, 0
     ci = CumIncidenceRight(time, status, freq_weights=weights)
-    ci_r = CumIncidenceRight(np.repeat(time, weights), np.repeat(status, weights))
+    ci_r = CumIncidenceRight(np.repeat(time, counts), np.repeat(status, counts))
     assert_allclose(ci.times, ci_r.times)
     for k in range(2):
         assert_allclose(ci.cinc[k], ci_r.cinc[k], rtol=1e-12)

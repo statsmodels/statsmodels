@@ -178,6 +178,14 @@ def test_psd():
     assert_equal(pen.func(mat_nonpd, np.linalg.inv(mat_nonpd)), np.inf)
 
 
+def test_psd_cholesky_returns_nan(monkeypatch):
+    # Pyodide has no floating point exception flags, so there np.linalg.cholesky
+    # returns NaN for a matrix that is not positive definite instead of raising
+    monkeypatch.setattr(np.linalg, "cholesky", lambda a: np.full_like(a, np.nan))
+    mat_nonpd = np.array([[1.0, 2.0], [2.0, 1.0]])
+    assert_equal(smpen.PSD(0.7).func(mat_nonpd, None), np.inf)
+
+
 class TestPseudoHuber(CheckPenalty):
 
     @classmethod
