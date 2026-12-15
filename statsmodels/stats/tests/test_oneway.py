@@ -737,6 +737,56 @@ class TestOnewayScale:
         assert_allclose(res.statistic, res2.statistic, rtol=1e-13)
         assert_allclose(res.df, res2.df)
 
+    @pytest.mark.parametrize("container", ["ndarray", "list", "frame"])
+    def test_long_format(self, container):
+        # groups was documented but not a parameter
+        y = np.concatenate(self.data)
+        nobs = [len(x) for x in self.data]
+        labels = np.repeat(["c", "a", "b"], nobs)
+        data = {
+            "ndarray": y,
+            "list": list(y),
+            "frame": pd.DataFrame({"y": y}),
+        }[container]
+
+        # lawstat: Test Statistic = 1.0866123063642, p-value = 0.3471072204516
+        res = smo.test_scale_oneway(
+            data,
+            method="equal",
+            center="median",
+            transform="abs",
+            trim_frac_mean=0.2,
+            groups=labels,
+        )
+        assert_allclose(res.statistic, 1.0866123063642, rtol=1e-13)
+        assert_allclose(res.pvalue, 0.3471072204516, rtol=1e-12)
+        # the samples are ordered by label, a, b, c
+        assert_equal(res.nobs, [nobs[1], nobs[2], nobs[0]])
+
+        res = smo.equivalence_scale_oneway(
+            data, 0.5, method="bf", center=0, transform="identity", groups=labels
+        )
+        res2 = equivalence_oneway(y, 0.5, groups=labels, use_var="bf")
+        assert_allclose(res.pvalue, res2.pvalue, rtol=1e-13)
+        assert_allclose(res.statistic, res2.statistic, rtol=1e-13)
+        assert_allclose(res.df, res2.df, rtol=1e-13)
+
+    def test_wide_dataframe(self):
+        # one sample per column, the columns were iterated as labels
+        from scipy import stats
+
+        nobs = min(len(x) for x in self.data)
+        samples = [x[:nobs] for x in self.data]
+        data = pd.DataFrame(np.column_stack(samples), columns=["y0", "y1", "y2"])
+        res = smo.test_scale_oneway(data, method="equal", center="median")
+        res_sp = stats.levene(*samples, center="median")
+        assert_allclose([res.statistic, res.pvalue], res_sp, rtol=1e-12)
+
+        res = smo.equivalence_scale_oneway(data, 0.5, method="unequal")
+        res2 = smo.equivalence_scale_oneway(samples, 0.5, method="unequal")
+        assert_allclose(res.pvalue, res2.pvalue, rtol=1e-13)
+        assert_allclose(res.statistic, res2.statistic, rtol=1e-13)
+
 
 class TestOnewayOLS:
 

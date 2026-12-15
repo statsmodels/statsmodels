@@ -1754,6 +1754,7 @@ def test_scale_oneway(
     transform="abs",
     trim_frac_mean=0.1,
     trim_frac_anova=0.0,
+    groups=None,
 ):
     """
     Oneway Anova test for equal scale, variance or dispersion
@@ -1764,10 +1765,18 @@ def test_scale_oneway(
 
     Parameters
     ----------
-    data : tuple of array_like or DataFrame or Series
-        Data for k independent samples, with k >= 2. The data can be provided
-        as a tuple or list of arrays or in long format with outcome
-        observations in ``data`` and group membership in ``groups``.
+    data : sequence of array_like, array_like, DataFrame or Series
+        Data for k independent samples, with k >= 2.
+        If ``groups`` is None, then each element of a tuple or list of arrays,
+        or each column of a DataFrame, is one sample.
+        If ``groups`` is given, then the data are in long format: ``data``
+        holds the outcome observations, as a 1-d array_like, Series or
+        one-column DataFrame, and ``groups`` the group membership.
+
+        .. versionchanged:: 0.16.0
+
+           Long format with ``groups`` and DataFrames with one sample per
+           column are accepted.
     method : {"unequal", "equal", "bf"}, optional
         How to treat heteroscedasticity across samples. This is used as
         `use_var` option in `anova_oneway` and refers to the variance of the
@@ -1803,6 +1812,12 @@ def test_scale_oneway(
         are computed without trimming. If `trim_frac` is larger than zero,
         then the largest and smallest observations in each sample are trimmed.
         see ``trim_frac`` option in `anova_oneway`
+    groups : array_like or Series, optional
+        If data is in long format, then groups is needed as indicator to which
+        group or sample and observations belongs. The samples are ordered by
+        the sorted unique values of ``groups``.
+
+        .. versionadded:: 0.16.0
 
     Returns
     -------
@@ -1820,10 +1835,8 @@ def test_scale_oneway(
     """
 
     xxd = [
-        scale_transform(
-            np.asarray(x), center=center, transform=transform, trim_frac=trim_frac_mean
-        )
-        for x in data
+        scale_transform(x, center=center, transform=transform, trim_frac=trim_frac_mean)
+        for x in _oneway_samples(data, groups)
     ]
 
     res0 = anova_oneway(
@@ -1908,6 +1921,7 @@ def equivalence_scale_oneway(
     transform="abs",
     trim_frac_mean=0.0,
     trim_frac_anova=0.0,
+    groups=None,
 ):
     """
     Oneway Anova test for equivalence of scale, variance or dispersion
@@ -1922,10 +1936,18 @@ def equivalence_scale_oneway(
 
     Parameters
     ----------
-    data : tuple of array_like or DataFrame or Series
-        Data for k independent samples, with k >= 2. The data can be provided
-        as a tuple or list of arrays or in long format with outcome
-        observations in ``data`` and group membership in ``groups``.
+    data : sequence of array_like, array_like, DataFrame or Series
+        Data for k independent samples, with k >= 2.
+        If ``groups`` is None, then each element of a tuple or list of arrays,
+        or each column of a DataFrame, is one sample.
+        If ``groups`` is given, then the data are in long format: ``data``
+        holds the outcome observations, as a 1-d array_like, Series or
+        one-column DataFrame, and ``groups`` the group membership.
+
+        .. versionchanged:: 0.16.0
+
+           Long format with ``groups`` and DataFrames with one sample per
+           column are accepted.
     equiv_margin : float
         Equivalence margin in terms of effect size. Effect size can be chosen
         with `margin_type`. default is squared Cohen's f.
@@ -1960,6 +1982,12 @@ def equivalence_scale_oneway(
         are computed without trimming. If `trim_frac` is larger than zero,
         then the largest and smallest observations in each sample are trimmed.
         see ``trim_frac`` option in `anova_oneway`
+    groups : array_like or Series, optional
+        If data is in long format, then groups is needed as indicator to which
+        group or sample and observations belongs. The samples are ordered by
+        the sorted unique values of ``groups``.
+
+        .. versionadded:: 0.16.0
 
     Returns
     -------
@@ -1974,10 +2002,8 @@ def equivalence_scale_oneway(
     equivalence_oneway
     """
     xxd = [
-        scale_transform(
-            np.asarray(x), center=center, transform=transform, trim_frac=trim_frac_mean
-        )
-        for x in data
+        scale_transform(x, center=center, transform=transform, trim_frac=trim_frac_mean)
+        for x in _oneway_samples(data, groups)
     ]
 
     res0 = equivalence_oneway(
