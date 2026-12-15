@@ -212,6 +212,47 @@ def test_minimize_no_hess_method(min_method):
     assert_allclose(res.params, res_default.params, rtol=1e-4)
 
 
+@pytest.mark.parametrize("min_method", ["BFGS", "Nelder-Mead", "trust-ncg"])
+def test_minimize_retall(min_method):
+    # minimize returned the values of the optimizer result as allvecs instead
+    # of the parameters at each iteration
+    rng = np.random.default_rng(12345)
+    exog = np.column_stack((np.ones(50), rng.standard_normal(50)))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(50)
+    shift = 3.0
+    desired = np.linalg.lstsq(exog, endog - shift, rcond=None)[0]
+    calls = []
+    # Nelder-Mead checks the fit without a callback of the user
+    use_callback = min_method != "Nelder-Mead"
+
+    def callback(xk, *args):
+        calls.append(np.copy(xk))
+
+    model = _ShiftedLeastSquares(endog, exog)
+    res = model.fit(
+        method="minimize",
+        min_method=min_method,
+        fargs=(shift,),
+        disp=0,
+        retall=True,
+        skip_hessian=True,
+        callback=callback if use_callback else None,
+        maxiter=1000,
+        **({"xatol": 1e-10, "fatol": 1e-12} if min_method == "Nelder-Mead" else {}),
+    )
+    allvecs = res.mle_retvals["allvecs"]
+    assert isinstance(allvecs, list)
+    # the iterations start at the default start_params, 0.1 for each
+    # parameter, and end at the estimate
+    assert len(allvecs) > 2
+    assert_allclose(allvecs[0], [0.1, 0.1], rtol=1e-15)
+    assert_allclose(allvecs[-1], res.params, rtol=1e-15)
+    assert_allclose(res.params, desired, rtol=1e-6)
+    if use_callback:
+        # the callback of the user is still called at each iteration
+        assert_allclose(np.array(calls), np.array(allvecs[1:]), rtol=1e-15)
+
+
 def test_fit_invalid_method_raises():
     from statsmodels.discrete.discrete_model import Poisson
 
