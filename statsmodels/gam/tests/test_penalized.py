@@ -614,7 +614,8 @@ class TestGAMMPGBS(CheckGAMMixin):
 
     @pytest.mark.parametrize("smooth", [[2500.0], [2500.0, 100.0, 5.0]])
     def test_predict_wrong_smooth_width(self, smooth):
-        with pytest.raises(ValueError):
+        msg = rf"one value per smooth variable \(2\).*got {len(smooth)}"
+        with pytest.raises(ValueError, match=msg):
             self.res1a.predict(exog=self.exog[2:3], exog_smooth=smooth)
 
     @pytest.mark.slow
