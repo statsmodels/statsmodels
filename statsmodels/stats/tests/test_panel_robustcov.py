@@ -210,10 +210,11 @@ def test_cov_nw_panel_uniform_kernel_is_cluster():
     assert_allclose(cov, res.cov_HC0, rtol=1e-10)
 
 
-@pytest.mark.parametrize("correction", ["cluster", "c"])
+@pytest.mark.parametrize("correction", ["cluster", "clu", "c"])
 def test_cov_nw_groupsum_corrections(correction):
     # With nlags=0 Driscoll and Kraay is the cluster robust covariance with
-    # the time periods as clusters, also with the same correction
+    # the time periods as clusters, also with the same correction. "clu"
+    # gave no correction, unlike in cov_nw_panel.
     endog, exog, _, year = _grunfeld_firms()
     res = OLS(endog, exog).fit()
     time = year - year.min()
@@ -224,6 +225,33 @@ def test_cov_nw_groupsum_corrections(correction):
     cov0 = sw.cov_nw_groupsum(res, 4, time, use_correction=False)
     cov = sw.cov_nw_groupsum(res, 4, time, use_correction="hac")
     assert_allclose(cov, cov0 * 200 / 197, rtol=1e-12)
+
+
+def _nw_panel_args(func):
+    endog, exog, _, year = _grunfeld_firms()
+    res = OLS(endog, exog).fit()
+    if func == "cov_nw_panel":
+        return res, 4, [(i * 20, 20 * (i + 1)) for i in range(10)]
+    return res, 4, year - year.min()
+
+
+@pytest.mark.parametrize("func", ["cov_nw_panel", "cov_nw_groupsum"])
+@pytest.mark.parametrize("correction", [True, 1, "HAC", "clusters"])
+def test_cov_nw_use_correction_unrecognized(func, correction):
+    # Values that are not recognized gave no small sample correction
+    # silently; they still do, with a FutureWarning, until statsmodels 0.18.0
+    args = _nw_panel_args(func)
+    expected = getattr(sw, func)(*args, use_correction=False)
+    with pytest.warns(FutureWarning, match="is not recognized and gives no"):
+        cov = getattr(sw, func)(*args, use_correction=correction)
+    assert_allclose(cov, expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize("func", ["cov_nw_panel", "cov_nw_groupsum"])
+@pytest.mark.parametrize("correction", [False, 0, None, "hac", "c", "clu", "cluster"])
+def test_cov_nw_use_correction_recognized(func, correction, recwarn):
+    getattr(sw, func)(*_nw_panel_args(func), use_correction=correction)
+    assert not [w for w in recwarn if issubclass(w.category, FutureWarning)]
 
 
 def test_cov_cluster_invalid_crv_type_raises():
