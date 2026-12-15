@@ -91,12 +91,13 @@ class _ConditionalModel(base.LikelihoodModel):
 
         # Split the data into groups and remove the groups that do not
         # contribute to the conditional likelihood
+        exog = array_like(exog, "exog", ndim=2)
         offset = getattr(self, "offset", None)
         self._endog_grp = []
         self._exog_grp = []
         self._groupsize = []
         if offset is not None:
-            offset = np.asarray(offset)
+            offset = array_like(offset, "offset")
             self._offset_grp = []
         self._offset = []
         self._sumy = []
@@ -401,14 +402,6 @@ class _ConditionalModel(base.LikelihoodModel):
         return model
 
 
-def _complex_logaddexp(a, b):
-    # Order by real part to bound the exponential and keep complex-step terms.
-    a_larger = np.real(a) >= np.real(b)
-    larger = np.where(a_larger, a, b)
-    smaller = np.where(a_larger, b, a)
-    return larger + np.log1p(np.exp(smaller - larger))
-
-
 class ConditionalLogit(_ConditionalModel):
     """
     Fit a conditional logistic regression model to grouped data.
@@ -453,10 +446,9 @@ class ConditionalLogit(_ConditionalModel):
                 success = int(self._endog_grp[grp][0] == 0)
                 failure = 1 - success
                 x = self._exog_grp[grp]
-                x = x.astype(np.result_type(x, float), copy=False)
                 offset_diff = 0.0
                 if offsets is not None:
-                    ofs = offsets[grp].astype(np.result_type(offsets[grp], float))
+                    ofs = offsets[grp]
                     offset_diff = ofs[success] - ofs[failure]
                 self._pair_contrasts[grp] = x[success] - x[failure], offset_diff
 
@@ -505,7 +497,6 @@ class ConditionalLogit(_ConditionalModel):
 
     def _group_log_weights(self, grp, params):
         x = self._exog_grp[grp]
-        x = x.astype(np.result_type(x, float), copy=False)
         n_selected = int(self._n1[grp])
         sign = 1
         if n_selected > len(x) - n_selected:
@@ -516,12 +507,11 @@ class ConditionalLogit(_ConditionalModel):
         eta = sign * (x @ params)
         offsets = getattr(self, "_offset_grp", None)
         if offsets is not None:
-            ofs = offsets[grp].astype(np.result_type(offsets[grp], float))
-            ofs = sign * ofs
-            offset_center = self._log_weight_center(ofs.real, n_selected)
+            ofs = sign * offsets[grp]
+            offset_center = self._log_weight_center(ofs, n_selected)
             eta = eta + (ofs - offset_center)
 
-        eta = eta - self._log_weight_center(eta.real, n_selected)
+        eta = eta - self._log_weight_center(eta, n_selected)
         selected = np.asarray(self._endog_grp[grp]) == (sign == 1)
         return x, eta, n_selected, selected, sign
 
@@ -539,7 +529,6 @@ class ConditionalLogit(_ConditionalModel):
             mean = None if x is None else np.exp(eta - log_z) @ x
             return log_z, mean
 
-        logaddexp = _complex_logaddexp if np.iscomplexobj(eta) else np.logaddexp
         log_mass = np.full(n_selected + 1, -np.inf, dtype=eta.dtype)
         log_mass[0] = 0
         if x is not None:
@@ -554,7 +543,7 @@ class ConditionalLogit(_ConditionalModel):
             previous = slice(lower - 1, upper)
             skip = log_mass[count]
             take = log_mass[previous] + log_weight
-            total = logaddexp(skip, take)
+            total = np.logaddexp(skip, take)
             if x is not None:
                 # Propagate the conditional mean of the covariate sum.
                 mean[count] = (
@@ -570,8 +559,6 @@ class ConditionalLogit(_ConditionalModel):
         if pair is not None:
             contrast, offset_diff = pair
             delta = contrast @ params + offset_diff
-            if np.iscomplexobj(delta):
-                return -_complex_logaddexp(0, -delta)
             return -np.logaddexp(0, -delta)
 
         _, eta, n_selected, selected, _ = self._group_log_weights(grp, params)
@@ -583,8 +570,6 @@ class ConditionalLogit(_ConditionalModel):
         if pair is not None:
             contrast, offset_diff = pair
             delta = contrast @ params + offset_diff
-            if np.iscomplexobj(delta):
-                return np.exp(-delta - _complex_logaddexp(0, -delta)) * contrast
             return expit(-delta) * contrast
 
         x, eta, n_selected, selected, sign = self._group_log_weights(grp, params)
