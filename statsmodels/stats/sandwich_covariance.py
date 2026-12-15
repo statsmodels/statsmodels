@@ -425,14 +425,29 @@ def _get_sandwich_arrays(results, cov_type=""):
     hessian_inv : ndarray
         The inverse Hessian, or an equivalent normalized covariance, used
         as the bread of the sandwich.
+    df_resid : float
+        The residual degrees of freedom used in the small sample correction
+        factor. This is ``results.df_resid``, if the results instance defines
+        it, but at most ``nobs - k_params``, where ``k_params`` is the number
+        of moment conditions in ``xu``. Reducing ``df_resid``, e.g. to
+        account for absorbed fixed effects, therefore increases the
+        correction, GH 9253, while models with additional parameters, e.g.
+        the dispersion parameter of ``NegativeBinomial``, keep the
+        ``nobs - k_params`` based correction. The tuple form and models
+        fitted with frequency weights also use ``nobs - k_params``.
     """
 
+    df_resid = None
     if isinstance(results, tuple):
         # assume we have jac and hessian_inv
         jac, hessian_inv = results
         xu = jac = np.asarray(jac)
         hessian_inv = np.asarray(hessian_inv)
     elif hasattr(results, "model"):
+        # GLM bases df_resid on the sum of frequency weights. The correction
+        # counts rows, so rescaling the weights must not change it.
+        if not getattr(results.model, "_has_freq_weights", False):
+            df_resid = getattr(results, "df_resid", None)
         if hasattr(results, "_results"):
             # remove wrapper
             results = results._results
@@ -460,7 +475,17 @@ def _get_sandwich_arrays(results, cov_type=""):
         raise ValueError("need either tuple of (jac, hessian_inv) or results "
                          "instance")
 
-    return xu, hessian_inv
+    if df_resid is None:
+        df_resid = xu.shape[0] - xu.shape[1]
+    else:
+        # results.df_resid is larger than nobs - k_params for models with
+        # additional parameters, e.g. the dispersion parameter of
+        # NegativeBinomial, or for rank deficient designs. In those cases the
+        # number of moment conditions in xu is the relevant number of
+        # parameters for the exactly identified sandwich.
+        df_resid = min(df_resid, xu.shape[0] - xu.shape[1])
+
+    return xu, hessian_inv, df_resid
 
 
 def _HCCM1(results, scale):
@@ -839,7 +864,12 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
         integers, e.g. strings, are recoded to integers. A single column,
         with shape (nobs, 1), is used as the 1-d array of labels.
     use_correction : bool, optional
-       If true (default), then the small sample correction factor is used.
+        If True (default), apply the small sample correction.
+
+        .. versionchanged:: 0.16.0
+           The CRV1 correction uses ``nobs - k_params`` unless
+           ``results.df_resid`` is smaller. With frequency weights it
+           always uses ``nobs - k_params``.
     crv_type : {"cluster", "cluster-crv3", "cluster-jk"}, optional
        If 'cluster' (default), compute a CRV1 robust variance covariance matrix.
        If 'cluster-crv3', compute a CRV3 robust variance covariance matrix.
@@ -864,7 +894,7 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
     )
     # TODO: currently used version of groupsums requires 2d resid
 
-    xu, hessian_inv = _get_sandwich_arrays(results, cov_type="clu")
+    xu, hessian_inv, df_resid = _get_sandwich_arrays(results, cov_type="clu")
 
     if np.ndim(group) == 2 and np.shape(group)[1] == 1:
         # a single column of labels; the jackknife needs a 1-d group
@@ -873,7 +903,7 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
         clusters, group = np.unique(group, return_inverse=True)
     else:
         clusters = np.unique(group)
-    nobs, k_params = xu.shape
+    nobs = xu.shape[0]
     n_groups = len(clusters)  # replace with stored group attributes if available
     if n_groups < 2:
         raise ValueError(
@@ -888,7 +918,7 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
 
         if use_correction:
             cov_c *= (
-                n_groups / (n_groups - 1.0) * ((nobs - 1.0) / float(nobs - k_params))
+                n_groups / (n_groups - 1.0) * ((nobs - 1.0) / float(df_resid))
             )
     else:
         if crv_type == "cluster-crv3":
@@ -1008,7 +1038,12 @@ def cov_white_simple(results, use_correction=True):
        result of a regression, uses results.model.exog and results.resid
        TODO: this should use wexog instead
     use_correction : bool, optional
-       If true (default), then a small sample correction factor is used.
+        If True (default), apply the small sample correction.
+
+        .. versionchanged:: 0.16.0
+           The correction uses ``nobs - k_params`` unless
+           ``results.df_resid`` is smaller. With frequency weights it
+           always uses ``nobs - k_params``.
 
     Returns
     -------
@@ -1017,9 +1052,9 @@ def cov_white_simple(results, use_correction=True):
 
     Notes
     -----
-    With ``use_correction=False`` this produces the same result as cov_hc0.
-    The default small sample correction multiplies it by
-    ``nobs / (nobs - k_params)``, which gives cov_hc1 for OLS.
+    For OLS, ``use_correction=False`` gives the same result as ``cov_hc0``.
+    The default correction multiplies this covariance by ``nobs`` divided
+    by the residual degrees of freedom described above.
 
     verified (against LinearRegressionResults and Peterson)
 
@@ -1029,14 +1064,14 @@ def cov_white_simple(results, use_correction=True):
         with small sample corrections
 
     """
-    xu, hessian_inv = _get_sandwich_arrays(results)
+    xu, hessian_inv, df_resid = _get_sandwich_arrays(results)
     sigma = S_white_simple(xu)
 
     cov_w = _HCCM2(hessian_inv, sigma)  # add bread to sandwich
 
     if use_correction:
-        nobs, k_params = xu.shape
-        cov_w *= nobs / float(nobs - k_params)
+        nobs = xu.shape[0]
+        cov_w *= nobs / float(df_resid)
 
     return cov_w
 
@@ -1062,7 +1097,12 @@ def cov_hac_simple(results, nlags=None, weights_func=weights_bartlett,
         weights_func is called with nlags as argument to get the kernel
         weights. default are Bartlett weights
     use_correction : bool, optional
-        If true (default), then a small sample correction factor is used.
+        If True (default), apply the small sample correction.
+
+        .. versionchanged:: 0.16.0
+           The correction uses ``nobs - k_params`` unless
+           ``results.df_resid`` is smaller. With frequency weights it
+           always uses ``nobs - k_params``.
 
     Returns
     -------
@@ -1077,14 +1117,14 @@ def cov_hac_simple(results, nlags=None, weights_func=weights_bartlett,
     options might change when other kernels besides Bartlett are available.
 
     """
-    xu, hessian_inv = _get_sandwich_arrays(results)
+    xu, hessian_inv, df_resid = _get_sandwich_arrays(results)
     sigma = S_hac_simple(xu, nlags=nlags, weights_func=weights_func)
 
     cov_hac = _HCCM2(hessian_inv, sigma)
 
     if use_correction:
-        nobs, k_params = xu.shape
-        cov_hac *= nobs / float(nobs - k_params)
+        nobs = xu.shape[0]
+        cov_hac *= nobs / float(df_resid)
 
     return cov_hac
 
@@ -1199,6 +1239,10 @@ def cov_nw_panel(results, nlags, groupidx, weights_func=weights_bartlett,
         If 'hac' (default), then the same correction as in single time
         series, cov_hac is used.
 
+        .. versionchanged:: 0.16.0
+           The correction uses ``nobs - k_params`` unless
+           ``results.df_resid`` is smaller. With frequency weights it
+           always uses ``nobs - k_params``.
 
     Returns
     -------
@@ -1223,18 +1267,18 @@ def cov_nw_panel(results, nlags, groupidx, weights_func=weights_bartlett,
     else:
         weights = weights_func(nlags)
 
-    xu, hessian_inv = _get_sandwich_arrays(results)
+    xu, hessian_inv, df_resid = _get_sandwich_arrays(results)
 
     S_hac = S_nw_panel(xu, weights, groupidx)
     cov_hac = _HCCM2(hessian_inv, S_hac)
     if use_correction:
-        nobs, k_params = xu.shape
+        nobs = xu.shape[0]
         if use_correction == "hac":
-            cov_hac *= nobs / float(nobs - k_params)
+            cov_hac *= nobs / float(df_resid)
         elif use_correction in ["c", "clu", "cluster"]:
             n_groups = len(groupidx)
             cov_hac *= n_groups / (n_groups - 1.)
-            cov_hac *= ((nobs-1.) / float(nobs - k_params))
+            cov_hac *= ((nobs-1.) / float(df_resid))
 
     return cov_hac
 
@@ -1277,6 +1321,11 @@ def cov_nw_groupsum(
         If 'cluster', then the same correction as in cov_cluster is
         used.
 
+        .. versionchanged:: 0.16.0
+           The correction uses ``nobs - k_params`` unless
+           ``results.df_resid`` is smaller. With frequency weights it
+           always uses ``nobs - k_params``.
+
     Returns
     -------
     cov : ndarray, (k_vars, k_vars)
@@ -1305,18 +1354,18 @@ def cov_nw_groupsum(
 
     """
 
-    xu, hessian_inv = _get_sandwich_arrays(results)
+    xu, hessian_inv, df_resid = _get_sandwich_arrays(results)
 
     # S_hac = S_nw_panel(xw, weights, groupidx)
     S_hac = S_hac_groupsum(xu, time, nlags=nlags, weights_func=weights_func)
     cov_hac = _HCCM2(hessian_inv, S_hac)
     if use_correction:
-        nobs, k_params = xu.shape
+        nobs = xu.shape[0]
         if use_correction == "hac":
-            cov_hac *= nobs / float(nobs - k_params)
+            cov_hac *= nobs / float(df_resid)
         elif use_correction in ["c", "cluster"]:
             n_groups = len(np.unique(time))
             cov_hac *= n_groups / (n_groups - 1.)
-            cov_hac *= ((nobs-1.) / float(nobs - k_params))
+            cov_hac *= ((nobs-1.) / float(df_resid))
 
     return cov_hac
