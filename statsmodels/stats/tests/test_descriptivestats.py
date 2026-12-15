@@ -425,6 +425,25 @@ def test_use_t(df):
     assert res_t.frame.a.upper_ci > res.frame.a.upper_ci
 
 
+@pytest.mark.parametrize("percentiles", [False, True])
+def test_description_stats_order(percentiles):
+    # The rows follow the order in stats. Numeric data without "percentiles"
+    # kept the default order.
+    x = pd.Series([1.0, 2.0, 2.0, 3.0, 7.0])
+    stats = ["std", "max", "mode", "mean", "ci", "missing"]
+    pct = ["percentiles"] if percentiles else []
+    res = Description(x, stats=stats + pct, percentiles=[25, 75])
+    index = ["std", "max", "mode", "mode_freq", "mean", "upper_ci", "lower_ci"]
+    index += ["missing"] + (["25%", "75%"] if percentiles else [])
+    std = np.sqrt(22 / 4)
+    half = scipy.stats.norm.ppf(0.975) * std / np.sqrt(5)
+    expected = [std, 7.0, 2.0, 2 / 5, 3.0, 3.0 + half, 3.0 - half, 0.0]
+    expected += [2.0, 3.0] if percentiles else []
+    for frame in [res.frame, res.numeric]:
+        assert list(frame.index) == index
+        np.testing.assert_allclose(frame[0].astype(float), expected, rtol=1e-13)
+
+
 SPECIAL = (
     ("ci", ("lower_ci", "upper_ci")),
     ("jarque_bera", ("jarque_bera", "jarque_bera_pval")),

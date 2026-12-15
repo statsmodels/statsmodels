@@ -202,6 +202,12 @@ class Description:
         "min", "skew", "kurtosis", "jarque_bera", "mode",
         "median", "percentiles", "distinct", "top", and "freq". See Notes for
         details. A str selects a single statistic.
+
+        .. versionchanged:: 0.16.0
+
+           The rows of the results follow the order of ``stats`` also
+           for numeric data when ``stats`` does not include
+           "percentiles".
     numeric : bool, optional
         Whether to include numeric columns in the descriptive statistics.
         Default is True.
@@ -503,7 +509,7 @@ class Description:
             list(final.values()), columns=cols, index=list(final.keys())
         )
         if "percentiles" not in self._stats:
-            return results_df
+            return self._reorder(results_df)
         # Pandas before 1.0 cannot handle empty DF
         if df.shape[1] > 0:
             # TODO: Remove when extension types support quantile
