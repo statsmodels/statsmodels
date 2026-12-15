@@ -402,7 +402,7 @@ class DistributedModel:
 
     Parameters
     ----------
-    partitions : scalar
+    partitions : int
         The number of partitions that the data will be split into.
     model_class : statsmodels model class, optional
         The model class which will be used for estimation. If None
@@ -428,7 +428,7 @@ class DistributedModel:
 
     Attributes
     ----------
-    partitions : scalar
+    partitions : int
         See Parameters.
     model_class : statsmodels model class
         See Parameters.
@@ -446,12 +446,6 @@ class DistributedModel:
         See Parameters.
     results_kwds : dict-like
         See Parameters.
-
-    Notes
-    -----
-
-    Examples
-    --------
     """
 
     def __init__(
@@ -530,9 +524,11 @@ class DistributedModel:
         data_generator : generator
             A generator that produces a sequence of tuples where the first
             element in the tuple corresponds to an endog array and the
-            element corresponds to an exog array.
+            second element corresponds to an exog array.
         fit_kwds : dict-like, optional
-            Keywords needed for the model fitting.
+            Keywords needed for the model fitting. The default estimation
+            method, _est_regularized_debiased, requires the penalty weight
+            ``alpha``.
         parallel_method : {"sequential", "joblib"}, optional
             Type of distributed estimation to be used, currently
             "sequential" and "joblib" are supported.
@@ -637,7 +633,7 @@ class DistributedModel:
         data_generator : generator
             A generator that produces a sequence of tuples where the first
             element in the tuple corresponds to an endog array and the
-            element corresponds to an exog array.
+            second element corresponds to an exog array.
         fit_kwds : dict-like
             Keywords needed for the model fitting.
         init_kwds_generator : generator or None, optional
@@ -685,7 +681,7 @@ class DistributedModel:
         data_generator : generator
             A generator that produces a sequence of tuples where the first
             element in the tuple corresponds to an endog array and the
-            element corresponds to an exog array.
+            second element corresponds to an exog array.
         fit_kwds : dict-like
             Keywords needed for the model fitting.
         parallel_backend : None or joblib parallel_backend object
