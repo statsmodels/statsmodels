@@ -862,7 +862,37 @@ def test_power_ztost_prop_continuity(continuity):
         low, upp, nobs, p_alt, alpha=alpha, discrete=False, continuity=continuity
     )
     assert_allclose(res[0], power, rtol=1e-12)
-    assert_allclose(res[1][0], (k_low, k_upp, z_low, z_upp), rtol=1e-12)
+    # unpack the tuple of length one, indexing it warns
+    (limits,) = res[1]
+    assert_allclose(limits, (k_low, k_upp, z_low, z_upp), rtol=1e-12)
+
+
+def test_power_ztost_prop_crit_limits_deprecated():
+    # The second return value is a tuple of length one that contains the
+    # critical limits. It becomes the tuple of the limits in statsmodels
+    # 0.18.0, so that indexing it warns. Unpacking and iterating do not warn.
+    low, upp, nobs, p_alt, alpha = 0.4, 0.6, 100, 0.52, 0.05
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        power, crit = smprop.power_ztost_prop(
+            low, upp, nobs, p_alt, alpha=alpha, discrete=False
+        )
+        (limits,) = crit
+        assert len(crit) == 1
+        assert list(crit) == [limits]
+    with pytest.warns(FutureWarning, match=r"In statsmodels 0\.18\.0, it will be"):
+        limits_indexed = crit[0]
+    assert limits_indexed is limits
+    with pytest.warns(FutureWarning, match="tuple of length one"):
+        assert crit[:] == (limits,)
+    # closed form of the TOST rejection region and its z-values
+    crit_z = stats.norm.isf(alpha)
+    k_low = low + crit_z * np.sqrt(low * (1 - low) / nobs)
+    k_upp = upp - crit_z * np.sqrt(upp * (1 - upp) / nobs)
+    sd_alt = np.sqrt(p_alt * (1 - p_alt) / nobs)
+    expected = (k_low, k_upp, (k_low - p_alt) / sd_alt, (k_upp - p_alt) / sd_alt)
+    assert_allclose(limits, expected, rtol=1e-12)
+    assert_allclose(power, stats.norm.cdf(expected[3]) - stats.norm.cdf(expected[2]))
 
 
 def test_ztost():

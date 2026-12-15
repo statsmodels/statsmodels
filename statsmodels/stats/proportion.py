@@ -12,6 +12,7 @@ from statsmodels.compat.python import lzip
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import ClassVar, NamedTuple
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -1304,6 +1305,29 @@ def power_binom_tost(low, upp, nobs, p_alt=None, alpha=0.05):
     return np.maximum(power, 0)
 
 
+class _ZtostCritLimits(tuple):
+    """
+    Tuple of length one with the critical limits of power_ztost_prop
+
+    Indexing warns because the second return value of power_ztost_prop
+    becomes the tuple of the limits itself in statsmodels 0.18.0. Iteration
+    and unpacking do not warn.
+    """
+
+    __slots__ = ()
+
+    def __getitem__(self, index):
+        warnings.warn(
+            "The second return value of power_ztost_prop is a tuple of length "
+            "one that contains the tuple (k_low, k_upp, z_low, z_upp). In "
+            "statsmodels 0.18.0, it will be the tuple (k_low, k_upp, z_low, "
+            "z_upp) itself, and indexing it will give the limits.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        return super().__getitem__(index)
+
+
 def power_ztost_prop(
     low,
     upp,
@@ -1362,7 +1386,13 @@ def power_ztost_prop(
     ((k_low, k_upp, z_low, z_upp),) : tuple
         tuple of length one that contains the tuple of the critical limits in
         intermediate steps, floats or ndarrays.
-        temporary return, will be changed
+
+        .. deprecated:: 0.16.0
+
+           In statsmodels 0.18.0, the second return value will be the
+           tuple ``(k_low, k_upp, z_low, z_upp)`` itself, so that
+           indexing it gives the limits. Indexing the tuple of length one
+           raises a FutureWarning.
 
     Notes
     -----
@@ -1424,7 +1454,7 @@ def power_ztost_prop(
         continuity=continuity,
         critval_continuity=critval_continuity,
     )
-    return np.maximum(power[0], 0), power[1:]
+    return np.maximum(power[0], 0), _ZtostCritLimits(power[1:])
 
 
 def _table_proportion(count, nobs):
