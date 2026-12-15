@@ -2152,6 +2152,38 @@ def test_poisson_2indep_other_functions_invalid_inputs_raise(
         )
 
 
+@pytest.mark.parametrize("count1, count2", [(0, 5), (5, 0), (0, 0)])
+@pytest.mark.parametrize("convert", [int, np.int64, np.asarray])
+def test_confint_poisson_2indep_wald_log_zero_count_raises(count1, count2, convert):
+    # The wald-log interval is exp(log(ratio) +- crit * sqrt(1/count1 +
+    # 1/count2)), undefined for a zero count. Python ints used to raise a
+    # ZeroDivisionError and NumPy ints to return a nan limit with
+    # RuntimeWarnings.
+    match = "count1 and count2 must be positive with method 'wald-log'"
+    with pytest.raises(ValueError, match=match):
+        confint_poisson_2indep(
+            convert(count1), 20, convert(count2), 30, method="wald-log"
+        )
+    # arrays are checked elementwise
+    with pytest.raises(ValueError, match=match):
+        confint_poisson_2indep(
+            np.array([4, count1]), 20, np.array([6, count2]), 30, method="wald-log"
+        )
+
+
+def test_confint_poisson_2indep_wald_log_closed_form():
+    # positive counts, also in arrays, are unchanged
+    count1, count2 = np.array([1, 4, 12]), np.array([7, 6, 3])
+    crit = stats.norm.isf(0.05)
+    log_ratio = np.log(count1 / 20) - np.log(count2 / 30)
+    half = crit * np.sqrt(1 / count1 + 1 / count2)
+    expected = np.exp([log_ratio - half, log_ratio + half])
+    ci = confint_poisson_2indep(count1, 20, count2, 30, method="wald-log", alpha=0.1)
+    assert_allclose(ci, expected, rtol=1e-13)
+    ci = confint_poisson_2indep(1, 20, 7, 30, method="wald-log", alpha=0.1)
+    assert_allclose(ci, expected[:, 0], rtol=1e-13)
+
+
 @pytest.mark.parametrize("compare", ["ratio", "diff"])
 def test_poisson_2indep_other_functions_zero_counts_valid(compare):
     # zero counts are valid, only negative counts and non-positive exposures

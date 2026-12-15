@@ -1968,7 +1968,16 @@ def confint_poisson_2indep(
     Raises
     ------
     ValueError
-        If a count is negative or an exposure is not positive.
+        If a count is negative or an exposure is not positive, or if a count
+        is zero with method 'wald-log'.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       A zero count with method 'wald-log' raises a ``ValueError``. It used
+       to raise a ``ZeroDivisionError`` for Python integers, and to return
+       a limit of nan with a ``RuntimeWarning`` for NumPy integers.
 
     References
     ----------
@@ -2019,6 +2028,13 @@ def confint_poisson_2indep(
             ci = (low, upp)
 
         elif method == "wald-log":
+            # the interval is based on the log of the counts
+            if np.any(y1 == 0) or np.any(y2 == 0):
+                raise ValueError(
+                    "count1 and count2 must be positive with method 'wald-log', "
+                    "the log of a zero count is undefined, got "
+                    f"count1={count1}, count2={count2}"
+                )
             crit = stats.norm.isf(alpha)
             c = 0
             center = (count1 + c) / (count2 + c) * n2 / n1
