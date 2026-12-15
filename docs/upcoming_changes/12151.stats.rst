@@ -1,0 +1,5 @@
+- ``combine_effects`` with ``method_re="pm"`` returned ``tau2 = 0`` if
+  ``tau2_start`` was larger than the positive root of the Paule-Mandel
+  estimating equation. The iteration now steps back towards the root and
+  only truncates at zero if there is no positive root. :issue:`12144`,
+  :pr:`12151`
