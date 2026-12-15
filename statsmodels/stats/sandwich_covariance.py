@@ -433,8 +433,8 @@ def _get_sandwich_arrays(results, cov_type=""):
         account for absorbed fixed effects, therefore increases the
         correction, GH 9253, while models with additional parameters, e.g.
         the dispersion parameter of ``NegativeBinomial``, keep the
-        ``nobs - k_params`` based correction. For the tuple form the default
-        ``nobs - k_params`` is used.
+        ``nobs - k_params`` based correction. The tuple form and models
+        fitted with frequency weights also use ``nobs - k_params``.
     """
 
     df_resid = None
@@ -444,11 +444,10 @@ def _get_sandwich_arrays(results, cov_type=""):
         xu = jac = np.asarray(jac)
         hessian_inv = np.asarray(hessian_inv)
     elif hasattr(results, "model"):
-        # df_resid is used in the small sample correction factor and can be
-        # changed by users, e.g. if fixed effects that are not included in
-        # the regression have been absorbed, GH 9253. It is not defined for
-        # all results instances.
-        df_resid = getattr(results, "df_resid", None)
+        # GLM bases df_resid on the sum of frequency weights. The correction
+        # counts rows, so rescaling the weights must not change it.
+        if not getattr(results.model, "_has_freq_weights", False):
+            df_resid = getattr(results, "df_resid", None)
         if hasattr(results, "_results"):
             # remove wrapper
             results = results._results
@@ -477,8 +476,6 @@ def _get_sandwich_arrays(results, cov_type=""):
                          "instance")
 
     if df_resid is None:
-        # no user adjustable df_resid, use the number of moment conditions
-        # in xu as number of parameters
         df_resid = xu.shape[0] - xu.shape[1]
     else:
         # results.df_resid is larger than nobs - k_params for models with
@@ -867,7 +864,12 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
         integers, e.g. strings, are recoded to integers. A single column,
         with shape (nobs, 1), is used as the 1-d array of labels.
     use_correction : bool, optional
-       If true (default), then the small sample correction factor is used.
+        If True (default), apply the small sample correction.
+
+        .. versionchanged:: 0.16.0
+           The CRV1 correction uses ``nobs - k_params`` unless
+           ``results.df_resid`` is smaller. With frequency weights it
+           always uses ``nobs - k_params``.
     crv_type : {"cluster", "cluster-crv3", "cluster-jk"}, optional
        If 'cluster' (default), compute a CRV1 robust variance covariance matrix.
        If 'cluster-crv3', compute a CRV3 robust variance covariance matrix.
@@ -1036,7 +1038,12 @@ def cov_white_simple(results, use_correction=True):
        result of a regression, uses results.model.exog and results.resid
        TODO: this should use wexog instead
     use_correction : bool, optional
-       If true (default), then a small sample correction factor is used.
+        If True (default), apply the small sample correction.
+
+        .. versionchanged:: 0.16.0
+           The correction uses ``nobs - k_params`` unless
+           ``results.df_resid`` is smaller. With frequency weights it
+           always uses ``nobs - k_params``.
 
     Returns
     -------
@@ -1045,9 +1052,9 @@ def cov_white_simple(results, use_correction=True):
 
     Notes
     -----
-    With ``use_correction=False`` this produces the same result as cov_hc0.
-    The default small sample correction multiplies it by
-    ``nobs / (nobs - k_params)``, which gives cov_hc1 for OLS.
+    For OLS, ``use_correction=False`` gives the same result as ``cov_hc0``.
+    The default correction multiplies this covariance by ``nobs`` divided
+    by the residual degrees of freedom described above.
 
     verified (against LinearRegressionResults and Peterson)
 
@@ -1090,7 +1097,12 @@ def cov_hac_simple(results, nlags=None, weights_func=weights_bartlett,
         weights_func is called with nlags as argument to get the kernel
         weights. default are Bartlett weights
     use_correction : bool, optional
-        If true (default), then a small sample correction factor is used.
+        If True (default), apply the small sample correction.
+
+        .. versionchanged:: 0.16.0
+           The correction uses ``nobs - k_params`` unless
+           ``results.df_resid`` is smaller. With frequency weights it
+           always uses ``nobs - k_params``.
 
     Returns
     -------
@@ -1227,6 +1239,10 @@ def cov_nw_panel(results, nlags, groupidx, weights_func=weights_bartlett,
         If 'hac' (default), then the same correction as in single time
         series, cov_hac is used.
 
+        .. versionchanged:: 0.16.0
+           The correction uses ``nobs - k_params`` unless
+           ``results.df_resid`` is smaller. With frequency weights it
+           always uses ``nobs - k_params``.
 
     Returns
     -------
@@ -1304,6 +1320,11 @@ def cov_nw_groupsum(
         is used.
         If 'cluster', then the same correction as in cov_cluster is
         used.
+
+        .. versionchanged:: 0.16.0
+           The correction uses ``nobs - k_params`` unless
+           ``results.df_resid`` is smaller. With frequency weights it
+           always uses ``nobs - k_params``.
 
     Returns
     -------

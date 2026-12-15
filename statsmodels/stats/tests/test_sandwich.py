@@ -578,3 +578,23 @@ def test_correction_without_results_df_resid():
     )
 
     assert_allclose(res.cov_params(), sw.cov_cluster(res._results, group))
+
+
+def test_cluster_freq_weights_scale():
+    from statsmodels.genmod.families import Poisson
+    from statsmodels.genmod.generalized_linear_model import GLM
+    from statsmodels.tools.sm_exceptions import SpecificationWarning
+
+    rng = np.random.default_rng(9253)
+    exog = add_constant(rng.standard_normal((80, 2)))
+    endog = rng.poisson(np.exp(exog @ [0.3, 0.5, -0.2]))
+    groups = np.repeat(np.arange(8), 10)
+    model = GLM(endog, exog, family=Poisson())
+    weighted = GLM(endog, exog, family=Poisson(), freq_weights=np.full(80, 0.5))
+
+    res = model.fit(cov_type="cluster", cov_kwds={"groups": groups})
+    with pytest.warns(SpecificationWarning, match="freq_weights"):
+        res_w = weighted.fit(cov_type="cluster", cov_kwds={"groups": groups})
+
+    # Scaling all weights cancels between the scores and the inverse Hessian.
+    assert_allclose(res_w.bse, res.bse, rtol=1e-8)
