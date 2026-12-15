@@ -181,6 +181,43 @@ class TestAnovaLMCompareNoconstant(TestAnovaLM):
         np.testing.assert_almost_equal(results["Pr(>F)"].values, PrF)
 
 
+@pytest.mark.parametrize(
+    "scale, f_value, pr_f",
+    [
+        (
+            None,
+            [15.806744782436626, 0.592040439588771],
+            [3.94450163999480e-06, 0.556747851461671],
+        ),
+        (
+            0.5,
+            [16.971290865453263, 0.635658425733308],
+            [1.91096536882875e-06, 0.533502666953672],
+        ),
+    ],
+)
+def test_anova_lm_compare_three_models(scale, f_value, pr_f):
+    # The p-values of all rows use the residual degrees of freedom of the
+    # largest model, whose scale is the denominator of the F statistics.
+    # The second row used its own residual degrees of freedom, 56 instead
+    # of 54. R 4.6.2, kidney data with Duration and Weight as factors:
+    # m1 <- lm(log(Days + 1) ~ Duration, data = d)
+    # m2 <- lm(log(Days + 1) ~ Duration + Weight, data = d)
+    # m3 <- lm(log(Days + 1) ~ Duration * Weight, data = d)
+    # anova(m1, m2, m3); anova(m1, m2, m3, scale = 0.5)
+    formulas = [
+        "np.log(Days+1) ~ C(Duration)",
+        "np.log(Days+1) ~ C(Duration) + C(Weight)",
+        "np.log(Days+1) ~ C(Duration) * C(Weight)",
+    ]
+    models = [ols(f, kidney_table).fit() for f in formulas]
+    table = anova_lm(*models, scale=scale)
+    np.testing.assert_equal(table["df_resid"].values, [58, 56, 54])
+    np.testing.assert_allclose(table["F"].values[1:], f_value, rtol=1e-10)
+    np.testing.assert_allclose(table["Pr(>F)"].values[1:], pr_f, rtol=1e-10)
+    assert np.isnan(table["Pr(>F)"].iloc[0])
+
+
 class TestAnova2(TestAnovaLM):
     # drop some observations to make an unbalanced, disproportionate panel
     # to make sure things are okay
