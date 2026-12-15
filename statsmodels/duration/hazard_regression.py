@@ -61,9 +61,10 @@ _predict_docstring = """
 
     Returns
     -------
-    Bunch
-        A bunch containing two fields: `predicted_values` and
-        `standard_errors`.
+    Bunch or ndarray
+        An object with two attributes, `predicted_values` and
+        `standard_errors`, or an ndarray of the predicted values if
+        `pred_only` is True.
 
     Notes
     -----
@@ -806,6 +807,10 @@ class PHReg(model.LikelihoodModel):
             Labels indicating groups of observations that may be
             dependent.  If present, the standard errors account for
             this dependence. Does not affect fitted values.
+        **args
+            Keyword arguments passed to the optimizer of
+            `LikelihoodModel.fit`, for example `method`, `maxiter` and
+            `disp`, which is False by default.
 
         Returns
         -------
@@ -862,8 +867,9 @@ class PHReg(model.LikelihoodModel):
 
         Returns
         -------
-        PHRegResults
-            Returns a results instance.
+        PHRegResults or RegularizedResultsWrapper
+            A PHRegResults instance if `refit` is True, otherwise the
+            regularized parameters in a RegularizedResultsWrapper.
 
         Notes
         -----
@@ -2058,9 +2064,9 @@ class PHReg(model.LikelihoodModel):
 
         Returns
         -------
-        list
-            A list of objects of type
-            scipy.stats.distributions.rv_discrete.
+        rv_discrete_float
+            A discrete distribution with a row for each case, see
+            `rv_discrete_float`.
 
         Notes
         -----
@@ -2198,9 +2204,9 @@ class PHRegResults(base.LikelihoodModelResults):
 
         Returns
         -------
-        list
-            A list of objects of type
-            scipy.stats.distributions.rv_discrete.
+        rv_discrete_float
+            A discrete distribution with a row for each case, see
+            `rv_discrete_float`.
 
         Notes
         -----
@@ -2289,8 +2295,8 @@ class PHRegResults(base.LikelihoodModelResults):
     @cache_readonly
     def baseline_cumulative_hazard_function(self):
         """
-        A list (corresponding to the strata) containing function
-        objects that calculate the cumulative hazard function
+        A dict mapping the stratum labels to functions that calculate the
+        baseline cumulative hazard function
         """
         return self.model.baseline_cumulative_hazard_function(self.params)
 
@@ -2367,7 +2373,8 @@ class PHRegResults(base.LikelihoodModelResults):
         Parameters
         ----------
         yname : str, optional
-            Default is `y`
+            The name of the dependent variable, default is the name of
+            `endog` in the model
         xname : list of str, optional
             Names for the exogenous variables, default is `x#` for # in
             the number of regressors. Must match the number of parameters
@@ -2502,8 +2509,8 @@ class rv_discrete_float:
 
         Parameters
         ----------
-        n : not used
-            Present for signature compatibility.
+        n : object, optional
+            Not used, present for signature compatibility.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             If `rng` is None, a new ``Generator`` is created using fresh
             entropy from the operating system. If `rng` is an int, a new
@@ -2512,7 +2519,7 @@ class rv_discrete_float:
             creating a ``Generator`` in a future release. If `rng` is
             already a ``Generator`` or ``RandomState`` instance, that
             instance is used.
-        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             .. deprecated:: 0.15
 
                random_state has been deprecated. In-line with SPEC-007, use
