@@ -2265,7 +2265,14 @@ def power_poisson_ratio_2indep(
     nobs1 : float or array_like
         Number of observations in sample 1.
     nobs_ratio : float, optional
-        Sample size ratio, nobs2 = nobs_ratio * nobs1.
+        Sample size ratio, nobs2 = nobs_ratio * nobs1. It must be positive
+        and finite.
+
+        .. versionchanged:: 0.16.0
+
+            A nobs_ratio that is not positive and finite raises a
+            ``ValueError``. Previously it returned nan, or a power for a
+            negative nobs_ratio.
     exposure : float, optional
         Exposure for each observation. Total exposure is nobs1 * exposure
         and nobs2 * exposure.
@@ -2311,9 +2318,9 @@ def power_poisson_ratio_2indep(
     Raises
     ------
     ValueError
-        If ``nobs1`` is not positive, ``value`` is not positive and finite,
-        ``alpha`` is not in the interval (0, 1), or ``dispersion`` is
-        negative.
+        If ``nobs1`` is not positive, ``nobs_ratio`` or ``value`` is not
+        positive and finite, ``alpha`` is not in the interval (0, 1), or
+        ``dispersion`` is negative.
 
     References
     ----------
@@ -2336,6 +2343,7 @@ def power_poisson_ratio_2indep(
             f"dispersion must be non-negative, got {dispersion}"
         )
     value = _check_null_ratio(value)
+    nobs_ratio = _check_nobs_ratio(nobs_ratio)
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_power_het
 
@@ -2757,7 +2765,13 @@ def power_poisson_diff_2indep(
     nobs1 : float or array_like
         Number of observations in sample 1.
     nobs_ratio : float, optional
-        Sample size ratio, nobs2 = nobs_ratio * nobs1.
+        Sample size ratio, nobs2 = nobs_ratio * nobs1. It must be positive
+        and finite.
+
+        .. versionchanged:: 0.16.0
+
+            A nobs_ratio that is not positive and finite raises a
+            ``ValueError``. Previously the power was nan.
     alpha : float or array_like in interval (0,1), optional
         Significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
@@ -2785,6 +2799,12 @@ def power_poisson_diff_2indep(
         the scalar power in numeric comparisons (e.g., ``assert_allclose``),
         while also exposing `std_null`, `std_alt` and other attributes.
 
+    Raises
+    ------
+    ValueError
+        If ``nobs1`` is not positive, ``nobs_ratio`` is not positive and
+        finite, or ``alpha`` is not in the interval (0, 1).
+
     References
     ----------
     .. [1] Stucke, Kathrin, and Meinhard Kieser. 2013. “Sample Size
@@ -2799,6 +2819,7 @@ def power_poisson_diff_2indep(
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    nobs_ratio = _check_nobs_ratio(nobs_ratio)
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_power_het
 
@@ -2964,7 +2985,14 @@ def power_negbin_ratio_2indep(
     nobs1 : float or array_like
         Number of observations in sample 1.
     nobs_ratio : float, optional
-        Sample size ratio, nobs2 = nobs_ratio * nobs1.
+        Sample size ratio, nobs2 = nobs_ratio * nobs1. It must be positive
+        and finite.
+
+        .. versionchanged:: 0.16.0
+
+            A nobs_ratio that is not positive and finite raises a
+            ``ValueError``. Previously it raised a ``ZeroDivisionError``
+            for 0, and returned nan, or a power for a negative nobs_ratio.
     exposure : float, optional
         Exposure for each observation. Total exposure is nobs1 * exposure
         and nobs2 * exposure.
@@ -3011,9 +3039,9 @@ def power_negbin_ratio_2indep(
     Raises
     ------
     ValueError
-        If ``nobs1`` is not positive, ``value`` is not positive and finite,
-        ``alpha`` is not in the interval (0, 1), or ``dispersion`` is
-        negative.
+        If ``nobs1`` is not positive, ``nobs_ratio`` or ``value`` is not
+        positive and finite, ``alpha`` is not in the interval (0, 1), or
+        ``dispersion`` is negative.
 
     References
     ----------
@@ -3036,6 +3064,7 @@ def power_negbin_ratio_2indep(
             f"dispersion must be non-negative, got {dispersion}"
         )
     value = _check_null_ratio(value)
+    nobs_ratio = _check_nobs_ratio(nobs_ratio)
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_power_het
 

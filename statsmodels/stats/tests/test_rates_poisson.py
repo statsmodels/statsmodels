@@ -2801,6 +2801,21 @@ def test_power_equivalence_nobs_ratio_invalid(func, kwds, nobs_ratio):
 
 
 @pytest.mark.parametrize(
+    "func",
+    [power_poisson_ratio_2indep, power_poisson_diff_2indep, power_negbin_ratio_2indep],
+)
+@pytest.mark.parametrize(
+    "nobs_ratio", [0, -1, -0.5, np.inf, np.nan, np.array([1.0, -1.0])]
+)
+def test_power_2indep_nobs_ratio_invalid(func, nobs_ratio):
+    # as in the equivalence power functions; nobs_ratio=-1 returned a power
+    # of 0.986 for the ratio and 0.970 for the negative binomial ratio, 0
+    # returned nan or raised a ZeroDivisionError (negative binomial)
+    with pytest.raises(ValueError, match="nobs_ratio must be positive and finite"):
+        func(0.1, 0.15, 300, nobs_ratio=nobs_ratio)
+
+
+@pytest.mark.parametrize(
     "func, kwds",
     [
         (power_equivalence_poisson_2indep, {}),
