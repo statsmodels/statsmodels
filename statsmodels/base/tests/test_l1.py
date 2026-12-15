@@ -11,7 +11,15 @@ import numpy as np
 from numpy.testing import assert_allclose
 import pytest
 
-from statsmodels.discrete.discrete_model import Logit
+from statsmodels.discrete.count_model import ZeroInflatedPoisson
+from statsmodels.discrete.discrete_model import (
+    GeneralizedPoisson,
+    Logit,
+    NegativeBinomial,
+    NegativeBinomialP,
+    Probit,
+)
+from statsmodels.discrete.truncated_model import HurdleCountModel, TruncatedLFPoisson
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 ALPHA = np.array([0.0, 5.0, 5.0, 30.0])
@@ -47,6 +55,46 @@ def test_l1_slsqp_optimality(logit_model):
     _check_optimality(logit_model, params, ALPHA)
     assert res.mle_retvals["converged"]
     assert_allclose(res.mle_retvals["trimmed"], [False, False, False, True])
+
+
+@pytest.mark.parametrize("model_class", [Logit, Probit])
+def test_l1_slsqp_callback(logit_model, model_class):
+    # GH-12153: the callback should see the coefficients, not the auxiliary
+    # variables used to represent their absolute values in SLSQP.
+    model = model_class(logit_model.endog, logit_model.exog)
+    history = []
+    kwds = {"alpha": ALPHA, "disp": False, "trim_mode": "off"}
+    expected = model.fit_regularized(**kwds)
+    res = model.fit_regularized(callback=history.append, **kwds)
+
+    assert len(history) == res.mle_retvals["iterations"] > 0
+    assert all(params.shape == res.params.shape for params in history)
+    assert_allclose(history[-1], res.params, rtol=1e-12)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "model_class",
+    [
+        GeneralizedPoisson,
+        NegativeBinomial,
+        NegativeBinomialP,
+        ZeroInflatedPoisson,
+        TruncatedLFPoisson,
+        HurdleCountModel,
+    ],
+)
+def test_l1_callback_skips_preliminary_fits(model_class):
+    # Fits used only to obtain starting values may have fewer coefficients.
+    rng = np.random.default_rng(12153)
+    x = np.column_stack([np.ones(300), rng.standard_normal(300)])
+    y = rng.negative_binomial(2, 2 / (2 + np.exp(x @ [0.5, 0.3])))
+    history = []
+    res = model_class(y, x).fit_regularized(
+        alpha=0.1, disp=False, callback=history.append
+    )
+    assert len(history) == res.mle_retvals["iterations"] > 0
+    assert all(params.shape == res.params.shape for params in history)
 
 
 @pytest.mark.parametrize("disp, retall", [(1, False), (1, True), (0, True)])
