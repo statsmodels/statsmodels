@@ -362,8 +362,15 @@ class DiscreteModel(base.LikelihoodModel):
         disp : bool, optional
             Set to True to print convergence messages.
         callback : callable, optional
-            Called after each iteration, as callback(xk), where xk is the
-            current parameter vector.
+            With ``method='l1'``, called as ``callback(xk)`` after each
+            iteration. ``xk`` contains the current model parameters before
+            trimming, without the auxiliary optimization variables. The
+            callback is not called for preliminary fits used to obtain
+            starting values.
+
+            .. versionchanged:: 0.16.0
+
+               The ``'l1'`` solver previously ignored the callback.
         alpha : float or array_like, optional
             Non-negative. The weight multiplying the l1 penalty term. If an
             array, it must be the same size as the parameters.
