@@ -2359,6 +2359,39 @@ def test_power_functions_invalid_inputs_raises(fn, kwargs):
         fn(2, 1, 20, alpha=2, **kwargs)
 
 
+@pytest.mark.parametrize(
+    "fn, kwargs",
+    [
+        (smr.power_poisson_ratio_2indep, {}),
+        (smr.power_poisson_diff_2indep, {}),
+        (smr.power_poisson_diff_2indep, {"method_var": "alt"}),
+        (smr.power_negbin_ratio_2indep, {"dispersion": 0.5}),
+        (smr.power_equivalence_poisson_2indep, {"low": 0.5, "upp": 2}),
+        (smr.power_equivalence_neginb_2indep, {"low": 0.5, "upp": 2, "dispersion": 0.5}),
+    ],
+)
+def test_power_functions_nonpositive_rates_raise(fn, kwargs):
+    # A zero or negative rate returned nan with RuntimeWarnings, and
+    # power_poisson_diff_2indep returned a power for a zero rate
+    kwargs = {"return_results": False, **kwargs}
+    bad_rates = [
+        (0, 1.0),
+        (1.0, 0),
+        (-1.0, 1.0),
+        (1.0, -0.5),
+        (np.array([0.5, 0.0]), 1.0),
+        ([1.0, 2.0], [1.0, -1.0]),
+    ]
+    for rate1, rate2 in bad_rates:
+        with pytest.raises(ValueError, match="rate1 and rate2 must be positive"):
+            fn(rate1, rate2, 20, **kwargs)
+    # positive rates give the same power in an array as one at a time
+    rate1 = np.array([0.5, 1.0, 2.0])
+    res = fn(rate1, 1.0, 20, **kwargs)
+    assert_allclose(res, [fn(r, 1.0, 20, **kwargs) for r in rate1], rtol=1e-13)
+    assert np.all((res >= 0) & (res <= 1))
+
+
 @pytest.mark.parametrize("method", ["wald", "score", "exact-c", "sqrt"])
 def test_confint_poisson_invalid_inputs_raises(method):
     # negative counts and exposures previously returned nan bounds, and

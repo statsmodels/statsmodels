@@ -2235,6 +2235,26 @@ def _check_null_ratio(value):
     return value_arr
 
 
+def _check_rates(rate1, rate2):
+    """
+    Check the rates under the alternative of the power functions
+
+    Parameters
+    ----------
+    rate1, rate2 : float or array_like
+        Rates of the two samples under the alternative hypothesis.
+
+    Raises
+    ------
+    ValueError
+        If any element of ``rate1`` or ``rate2`` is zero or negative.
+    """
+    if np.any(np.asarray(rate1) <= 0) or np.any(np.asarray(rate2) <= 0):
+        raise ValueError(
+            f"rate1 and rate2 must be positive, got rate1={rate1}, rate2={rate2}"
+        )
+
+
 def power_poisson_ratio_2indep(
     rate1,
     rate2,
@@ -2261,7 +2281,12 @@ def power_poisson_ratio_2indep(
         alternative hypothesis.
     rate2 : float
         Poisson rate for the second sample, reference group, under the
-        alternative hypothesis.
+        alternative hypothesis. Both rates must be positive.
+
+        .. versionchanged:: 0.16.0
+
+            A rate that is not positive raises a ``ValueError``. Previously
+            the power was nan, with a ``RuntimeWarning``.
     nobs1 : float or array_like
         Number of observations in sample 1.
     nobs_ratio : float, optional
@@ -2318,9 +2343,9 @@ def power_poisson_ratio_2indep(
     Raises
     ------
     ValueError
-        If ``nobs1`` is not positive, ``nobs_ratio`` or ``value`` is not
-        positive and finite, ``alpha`` is not in the interval (0, 1), or
-        ``dispersion`` is negative.
+        If ``rate1``, ``rate2`` or ``nobs1`` is not positive, ``nobs_ratio``
+        or ``value`` is not positive and finite, ``alpha`` is not in the
+        interval (0, 1), or ``dispersion`` is negative.
 
     References
     ----------
@@ -2344,6 +2369,7 @@ def power_poisson_ratio_2indep(
         )
     value = _check_null_ratio(value)
     nobs_ratio = _check_nobs_ratio(nobs_ratio)
+    _check_rates(rate1, rate2)
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_power_het
 
@@ -2493,7 +2519,12 @@ def power_equivalence_poisson_2indep(
         alternative hypothesis.
     rate2 : float
         Poisson rate for the second sample, reference group, under the
-        alternative hypothesis.
+        alternative hypothesis. Both rates must be positive.
+
+        .. versionchanged:: 0.16.0
+
+            A rate that is not positive raises a ``ValueError``. Previously
+            the power was nan, with a ``RuntimeWarning``.
     nobs1 : float or array_like
         Number of observations in sample 1.
     low : float or array_like
@@ -2570,6 +2601,7 @@ def power_equivalence_poisson_2indep(
             f"got low={low}, upp={upp}"
         )
     nobs_ratio = _check_nobs_ratio(nobs_ratio)
+    _check_rates(rate1, rate2)
     rate1, rate2, nobs1 = np.asarray(rate1), np.asarray(rate2), np.asarray(nobs1)
 
     nobs2 = nobs_ratio * nobs1
@@ -2761,7 +2793,13 @@ def power_poisson_diff_2indep(
         alternative hypothesis.
     rate2 : float
         Poisson rate for the second sample, reference group, under the
-        alternative hypothesis.
+        alternative hypothesis. Both rates must be positive.
+
+        .. versionchanged:: 0.16.0
+
+            A rate that is not positive raises a ``ValueError``. Previously
+            a zero rate gave a power, and a negative rate nan with a
+            ``RuntimeWarning``.
     nobs1 : float or array_like
         Number of observations in sample 1.
     nobs_ratio : float, optional
@@ -2802,8 +2840,9 @@ def power_poisson_diff_2indep(
     Raises
     ------
     ValueError
-        If ``nobs1`` is not positive, ``nobs_ratio`` is not positive and
-        finite, or ``alpha`` is not in the interval (0, 1).
+        If ``rate1``, ``rate2`` or ``nobs1`` is not positive, ``nobs_ratio``
+        is not positive and finite, or ``alpha`` is not in the interval
+        (0, 1).
 
     References
     ----------
@@ -2820,6 +2859,7 @@ def power_poisson_diff_2indep(
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     nobs_ratio = _check_nobs_ratio(nobs_ratio)
+    _check_rates(rate1, rate2)
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_power_het
 
@@ -2981,7 +3021,12 @@ def power_negbin_ratio_2indep(
         alternative hypothesis.
     rate2 : float
         Poisson rate for the second sample, reference group, under the
-        alternative hypothesis.
+        alternative hypothesis. Both rates must be positive.
+
+        .. versionchanged:: 0.16.0
+
+            A rate that is not positive raises a ``ValueError``. Previously
+            the power was nan, with a ``RuntimeWarning``.
     nobs1 : float or array_like
         Number of observations in sample 1.
     nobs_ratio : float, optional
@@ -3039,9 +3084,9 @@ def power_negbin_ratio_2indep(
     Raises
     ------
     ValueError
-        If ``nobs1`` is not positive, ``nobs_ratio`` or ``value`` is not
-        positive and finite, ``alpha`` is not in the interval (0, 1), or
-        ``dispersion`` is negative.
+        If ``rate1``, ``rate2`` or ``nobs1`` is not positive, ``nobs_ratio``
+        or ``value`` is not positive and finite, ``alpha`` is not in the
+        interval (0, 1), or ``dispersion`` is negative.
 
     References
     ----------
@@ -3065,6 +3110,7 @@ def power_negbin_ratio_2indep(
         )
     value = _check_null_ratio(value)
     nobs_ratio = _check_nobs_ratio(nobs_ratio)
+    _check_rates(rate1, rate2)
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_power_het
 
@@ -3145,7 +3191,12 @@ def power_equivalence_neginb_2indep(
         alternative hypothesis.
     rate2 : float
         Poisson rate for the second sample, reference group, under the
-        alternative hypothesis.
+        alternative hypothesis. Both rates must be positive.
+
+        .. versionchanged:: 0.16.0
+
+            A rate that is not positive raises a ``ValueError``. Previously
+            the power was nan, with a ``RuntimeWarning``.
     nobs1 : float or array_like
         Number of observations in sample 1.
     low : float or array_like
@@ -3225,6 +3276,7 @@ def power_equivalence_neginb_2indep(
             f"got low={low}, upp={upp}"
         )
     nobs_ratio = _check_nobs_ratio(nobs_ratio)
+    _check_rates(rate1, rate2)
     rate1, rate2, nobs1 = np.asarray(rate1), np.asarray(rate2), np.asarray(nobs1)
 
     nobs2 = nobs_ratio * nobs1
