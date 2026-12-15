@@ -83,8 +83,8 @@ def infer_freq(index) -> str | None:
 
     Parameters
     ----------
-    index : pd.Index
-        An index to infer the frequency of.
+    index : DatetimeIndex or TimedeltaIndex
+        The dates or time deltas to infer the frequency of.
 
     Returns
     -------
@@ -107,13 +107,15 @@ def is_int_index(index: pd.Index) -> bool:
 
     Parameters
     ----------
-    index : pd.Index
-        Any numeric index
+    index : Index
+        The index to check.
 
     Returns
     -------
     bool
-        True if is an index with a standard integral type
+        True if `index` is an Index with a NumPy integer dtype. False for
+        other dtypes, including the nullable integer dtypes of pandas, and
+        for a value that is not an Index.
     """
     return (
         isinstance(index, pd.Index)
@@ -128,13 +130,15 @@ def is_float_index(index: pd.Index) -> bool:
 
     Parameters
     ----------
-    index : pd.Index
-        Any numeric index
+    index : Index
+        The index to check.
 
     Returns
     -------
     bool
-        True if an index with a standard numpy floating dtype
+        True if `index` is an Index with a NumPy floating dtype. False for
+        other dtypes, including the nullable floating dtypes of pandas, and
+        for a value that is not an Index.
     """
     return (
         isinstance(index, pd.Index)
@@ -143,42 +147,28 @@ def is_float_index(index: pd.Index) -> bool:
     )
 
 
-def rands_array(generator=None, nchars=10, size=10, dtype="O"):
+def rands_array(generator, nchars, size):
     """
-    Generate an array of byte strings
+    Generate an array of random strings
 
     Parameters
     ----------
-    generator : numpy.random.Generator, optional
-        A NumPy random generator. If None, ``np.random.default_rng()`` is
-        used.
-    nchars : int, optional
+    generator : numpy.random.Generator
+        A NumPy random generator.
+    nchars : int
         The number of characters in each string.
-    size : int or tuple[int, ...], optional
-        The shape of the output array.
-    dtype : str or None, optional
-        The dtype to cast the output to. If None, the raw string array is
-        returned.
+    size : int
+        The number of strings.
 
     Returns
     -------
     ndarray
-        An array of random strings.
+        An array of `size` random strings of letters and digits.
     """
-    if generator is None:
-        generator = np.random.default_rng()
     rands_chars = np.array(
         list(string.ascii_letters + string.digits), dtype=(np.str_, 1)
     )
-    retval = (
-        generator.choice(rands_chars, size=nchars * np.prod(size))
-        .view((np.str_, nchars))
-        .reshape(size)
-    )
-    if dtype is None:
-        return retval
-    else:
-        return retval.astype(dtype)
+    return generator.choice(rands_chars, size=nchars * size).view((np.str_, nchars))
 
 
 def make_dataframe(generator=None):
@@ -209,13 +199,13 @@ def make_dataframe(generator=None):
     return pd.DataFrame(data)
 
 
-def to_numpy(po: pd.DataFrame) -> np.ndarray:
+def to_numpy(po: pd.DataFrame | pd.Series | pd.Index) -> np.ndarray:
     """
     Convert a pandas object to a NumPy array
 
     Parameters
     ----------
-    po : DataFrame
+    po : DataFrame, Series or Index
         A pandas object.
 
     Returns
@@ -240,10 +230,7 @@ def get_cached_func(cached_prop):
     callable
         The wrapped function.
     """
-    try:
-        return cached_prop.fget
-    except AttributeError:
-        return cached_prop.func
+    return cached_prop.fget
 
 
 def call_cached_func(cached_prop, *args, **kwargs):

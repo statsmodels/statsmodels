@@ -1,0 +1,4 @@
+- ``fit`` of the discrete models, ``GenericLikelihoodModel`` and the models
+  built on it, such as ``OrderedModel`` and ``BetaModel``, raised a
+  ``TypeError`` about keyword arguments passed to the optimizer when
+  ``cov_kwds`` was ``None`` or an empty dict. :pr:`12084`

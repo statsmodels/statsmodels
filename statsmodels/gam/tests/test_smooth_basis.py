@@ -5,17 +5,50 @@ Author: Luca Puggini
 
 """
 
+from itertools import pairwise
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
+import pandas as pd
 import pytest
+from scipy.interpolate import BSpline
 
 from statsmodels.gam.smooth_basis import (
     BSplines,
     CubicSplines,
     PolynomialSmoother,
+    UnivariateBSplines,
+    UnivariateCubicCyclicSplines,
+    UnivariateCubicSplines,
     UnivariatePolynomialSmoother,
     get_knots_bsplines,
 )
+
+
+def _bspline_der2_penalty(knots, degree):
+    # Integral of the cross products of the second derivatives of all
+    # B-spline basis functions, computed with scipy's BSpline and a
+    # 3-point Gauss-Legendre rule on each knot interval. The products are
+    # piecewise polynomials of degree 2 * (degree - 2) <= 5, so the rule is
+    # exact for degree <= 4.
+    n_bases = len(knots) - degree - 1
+    nodes, wts = np.polynomial.legendre.leggauss(3)
+    unique_knots = np.unique(knots)
+    penalty = np.zeros((n_bases, n_bases))
+    for low, upp in pairwise(unique_knots):
+        points = (upp - low) / 2 * nodes + (low + upp) / 2
+        der2 = BSpline(knots, np.eye(n_bases), degree)(points, nu=2)
+        penalty += der2.T @ (der2 * ((upp - low) / 2 * wts)[:, None])
+    return penalty
+
+
+def _cubic_rk(x, z):
+    # Reproducing kernel of the cubic spline on [0, 1], Wood (2006),
+    # Generalized Additive Models, section 3.2.1
+    p1 = ((z - 0.5) ** 2 - 1 / 12) * ((x - 0.5) ** 2 - 1 / 12) / 4
+    d = np.abs(x - z) - 0.5
+    p2 = (d**4 - d**2 / 2 + 7 / 240) / 24
+    return p1 - p2
 
 
 def test_get_knots_bsplines_spacing():
@@ -96,11 +129,74 @@ def test_get_knots_bsplines_spacing_equal_unchanged_for_multiple_inner_knots():
         assert_allclose(actual, expected)
 
 
+@pytest.mark.parametrize("df", [None, 7])
+@pytest.mark.parametrize("bounds", [None, (-0.5, 1.5)])
+def test_get_knots_bsplines_given_knots(df, bounds):
+    # Given interior knots are used as they are, with the boundary knots
+    # repeated degree + 1 times at the bounds (the range of x by default)
+    rng = np.random.default_rng(20261214)
+    x = rng.uniform(size=50)
+    knots = np.array([0.6, 0.2, 0.4])
+    kwds = {}
+    if bounds is None:
+        lower, upper = x.min(), x.max()
+    else:
+        lower, upper = bounds
+        kwds = {"lower_bound": lower, "upper_bound": upper}
+    all_knots = get_knots_bsplines(x, df=df, knots=knots, degree=3, **kwds)
+    expected = np.r_[[lower] * 4, 0.2, 0.4, 0.6, [upper] * 4]
+    assert_allclose(all_knots, expected, rtol=1e-15)
+
+
+def test_get_knots_bsplines_all_knots():
+    # all_knots are returned as given, all other options are ignored
+    all_knots = np.array([0.0, 0.0, 0.0, 0.3, 1.0, 1.0, 1.0])
+    res = get_knots_bsplines(np.linspace(0, 1, 20), df=3, all_knots=all_knots)
+    assert res is all_knots
+
+
+@pytest.mark.parametrize(
+    "kwds, match",
+    [
+        ({"df": 7, "degree": -1}, "degree must be an integer"),
+        ({"df": 7, "degree": 2.5}, "degree must be an integer"),
+        ({"degree": 3}, "must specify either df or knots"),
+        ({"df": 3, "degree": 3}, "df=3 is too small for degree=3; must be >= 4"),
+        ({"df": 7, "degree": 3, "knots": [0.3, 0.5]}, "implies 3 knots"),
+        (
+            {"knots": [0.4], "lower_bound": 0.8, "upper_bound": 0.2},
+            "lower_bound > upper_bound",
+        ),
+        ({"knots": [[0.3, 0.5]]}, "knots must be 1 dimensional"),
+        ({"knots": [-0.5, 0.5]}, "fall below lower bound"),
+        ({"knots": [0.5, 1.5]}, "fall above upper bound"),
+    ],
+)
+def test_get_knots_bsplines_invalid(kwds, match):
+    x = np.linspace(0, 1, 20)
+    with pytest.raises(ValueError, match=match):
+        get_knots_bsplines(x, **kwds)
+
+
 def test_univariate_polynomial_smoother():
     x = np.linspace(0, 1, 5)
     pol = UnivariatePolynomialSmoother(x, degree=3)
     assert_equal(pol.basis.shape, (5, 3))
     assert_allclose(pol.basis[:, 2], x.ravel() ** 3)
+
+
+@pytest.mark.parametrize("intercept", [True, False])
+def test_make_poly_basis_deprecated(intercept):
+    from statsmodels.gam.smooth_basis import make_poly_basis
+
+    x = np.linspace(0.5, 2, 7)
+    with pytest.warns(FutureWarning, match="make_poly_basis is not used"):
+        basis, der_basis, der2_basis = make_poly_basis(x, 3, intercept=intercept)
+    powers = np.arange(0 if intercept else 1, 4)
+    assert_allclose(basis, x[:, None] ** powers, rtol=1e-14)
+    assert_allclose(der_basis, powers * x[:, None] ** (powers - 1.0), rtol=1e-14)
+    expected = powers * (powers - 1) * x[:, None] ** (powers - 2.0)
+    assert_allclose(der2_basis, expected, rtol=1e-14)
 
 
 def test_multivariate_polynomial_basis():
@@ -123,6 +219,91 @@ def test_multivariate_polynomial_basis():
 def test_bsplines(x, df, degree):
     bspline = BSplines(x, df, degree)
     bspline.transform(x)
+
+
+@pytest.mark.parametrize("include_intercept", [True, False])
+@pytest.mark.parametrize("spacing", ["quantile", "equal"])
+def test_univariate_bsplines_basis_penalty(include_intercept, spacing):
+    # The basis is the B-spline design matrix of scipy, without its first
+    # column if include_intercept is False. The penalty is the integral of
+    # the cross products of the second derivatives of the basis functions.
+    # For cubic splines these products are quadratic between knots, so the
+    # Simpson rule on points that include the knots is exact.
+    degree = 3
+    rng = np.random.default_rng(20261214)
+    x = rng.uniform(1, 3, size=60)
+    ub = UnivariateBSplines(
+        x, df=8, degree=degree, include_intercept=include_intercept, spacing=spacing
+    )
+    knots = get_knots_bsplines(x, df=8, degree=degree, spacing=spacing)
+    assert_allclose(ub.knots, knots, rtol=1e-15)
+    k_const = 0 if include_intercept else 1
+    design = BSpline.design_matrix(x, knots, degree).toarray()
+    assert_allclose(ub.basis, design[:, k_const:], rtol=1e-12, atol=1e-15)
+    penalty = _bspline_der2_penalty(knots, degree)[k_const:, k_const:]
+    assert_allclose(ub.cov_der2, penalty, rtol=1e-10, atol=1e-10 * penalty.max())
+
+    # Integration points that include the knots and are equally spaced within
+    # each knot interval give the same penalty
+    unique_knots = np.unique(knots)
+    points = np.unique(
+        np.concatenate(
+            [np.linspace(lo, up, 7) for lo, up in pairwise(unique_knots)]
+        )
+    )
+    ub2 = UnivariateBSplines(
+        x,
+        df=8,
+        degree=degree,
+        include_intercept=include_intercept,
+        spacing=spacing,
+        covder2_kwds={"integration_points": points},
+    )
+    assert_allclose(ub2.cov_der2, penalty, rtol=1e-10, atol=1e-10 * penalty.max())
+
+
+def test_univariate_bsplines_column_input():
+    # A single column, shape (nobs, 1), gives the same basis as a 1-D x, and
+    # transform without new data returns the basis at x
+    rng = np.random.default_rng(20261214)
+    x = rng.uniform(size=40)
+    ub = UnivariateBSplines(x, df=6)
+    ub_col = UnivariateBSplines(x[:, None], df=6)
+    design = BSpline.design_matrix(x, ub.knots, 3).toarray()[:, 1:]
+    assert_allclose(ub_col.basis, design, rtol=1e-12, atol=1e-15)
+    assert_allclose(ub_col.cov_der2, ub.cov_der2, rtol=1e-12)
+    assert_allclose(ub.transform(None), design, rtol=1e-12, atol=1e-15)
+    assert_allclose(ub.transform(x[:5, None]), design[:5], rtol=1e-12, atol=1e-15)
+
+
+def test_bsplines_all_knots():
+    x = np.linspace(1, 3, 40)
+    all_knots = np.r_[[1.0] * 4, 1.5, 2.0, 2.5, [3.0] * 4]
+    bs = BSplines(x, df=7, degree=3, knot_kwds=[{"all_knots": all_knots}])
+    design = BSpline.design_matrix(x, all_knots, 3).toarray()
+    assert_allclose(bs.basis, design[:, 1:], rtol=1e-12, atol=1e-15)
+
+
+@pytest.mark.parametrize("kind", ["frame", "series", "array"])
+def test_bsplines_variable_names_from_pandas(kind):
+    rng = np.random.default_rng(20261214)
+    data = pd.DataFrame(rng.uniform(size=(40, 2)), columns=["weight", "hp"])
+    if kind == "frame":
+        x, df, degree, names = data, [5, 6], [3, 3], ["weight", "hp"]
+    elif kind == "series":
+        x, df, degree, names = data["hp"], 6, 3, ["hp"]
+    else:
+        x, df, degree, names = data.to_numpy(), [5, 6], [3, 3], ["x0", "x1"]
+    bs = BSplines(x, df=df, degree=degree)
+    assert bs.variable_names == names
+    # without the intercept, a smooth term has df - 1 basis columns
+    dims = np.atleast_1d(df) - 1
+    col_names = [
+        f"{name}_s{i}" for name, k in zip(names, dims, strict=True) for i in range(k)
+    ]
+    assert bs.col_names == col_names
+    expected = BSplines(np.asarray(x), df=df, degree=degree)
+    assert_allclose(bs.basis, expected.basis, rtol=1e-15)
 
 
 @pytest.mark.parametrize(
@@ -152,6 +333,34 @@ def test_bsplines_bool_df_degree(name):
         BSplines(x, **kwargs)
 
 
+def test_bsplines_basis_helpers_deprecated():
+    from scipy.interpolate import BSpline
+
+    from statsmodels.gam.smooth_basis import compute_all_knots, make_bsplines_basis
+
+    rng = np.random.default_rng(20261214)
+    x = np.sort(rng.uniform(1, 3, size=40))
+    df, degree = 8, 3
+    with pytest.warns(FutureWarning, match="compute_all_knots is not used"):
+        all_knots, lower, upper, inner = compute_all_knots(x, df, degree)
+    # the inner knots are the quantiles of x, the boundary knots its range
+    inner_expected = np.quantile(x, np.linspace(0, 1, df - degree + 1)[1:-1])
+    assert_allclose(inner, inner_expected, rtol=1e-14)
+    assert_allclose([lower, upper], [x.min(), x.max()], rtol=1e-14)
+    expected = np.r_[[x.min(), x.max()] * (degree + 1), inner_expected]
+    assert_allclose(all_knots, expected, rtol=1e-14)
+
+    with pytest.warns(FutureWarning, match="make_bsplines_basis is not used") as rec:
+        basis, der_basis, der2_basis = make_bsplines_basis(x, df, degree)
+    # only the function that is called warns
+    assert len(rec) == 1
+    knots = np.sort(expected)
+    splines = BSpline(knots, np.eye(df), degree)
+    assert_allclose(basis, splines(x), rtol=1e-10, atol=1e-14)
+    assert_allclose(der_basis, splines(x, nu=1), rtol=1e-10, atol=1e-12)
+    assert_allclose(der2_basis, splines(x, nu=2), rtol=1e-10, atol=1e-10)
+
+
 def test_cubic_splines_transform_not_shadowed():
     # GH: CubicSplines.__init__ stored its `transform` constructor argument
     # (a string like "domain") as `self.transform`, shadowing the inherited
@@ -162,6 +371,65 @@ def test_cubic_splines_transform_not_shadowed():
     cs = CubicSplines(x, df=[5], transform="domain")
     assert cs.transform_arg == "domain"
     assert callable(cs.transform)
+
+
+@pytest.mark.parametrize("transform", [None, "domain", (2.0, 8.0)])
+def test_univariate_cubic_splines_transform_data(transform):
+    # x is rescaled to the unit interval by its range ("domain"), by given
+    # bounds (a tuple) or not at all (None). The basis has a constant, the
+    # rescaled x and the reproducing kernel at all knots except the last.
+    rng = np.random.default_rng(20261214)
+    x = rng.uniform(3, 7, size=30)
+    if transform is None:
+        x_unit = x
+    elif transform == "domain":
+        x_unit = (x - x.min()) / (x.max() - x.min())
+    else:
+        x_unit = (x - 2.0) / 6.0
+    cs = UnivariateCubicSplines(x, df=6, transform=transform)
+    assert_allclose(cs.x, x_unit, rtol=1e-13)
+    knots = np.linspace(x_unit.min(), x_unit.max(), 4)
+    assert_allclose(cs.knots, knots, rtol=1e-13)
+    expected = np.column_stack(
+        [np.ones_like(x), x_unit] + [_cubic_rk(x_unit, k) for k in knots[:-1]]
+    )
+    assert_allclose(cs.basis, expected, rtol=1e-12)
+    expected_penalty = np.zeros((5, 5))
+    expected_penalty[2:, 2:] = _cubic_rk(knots[:-1, None], knots[None, :-1])
+    assert_allclose(cs.cov_der2, expected_penalty, rtol=1e-12)
+
+
+def test_univariate_cubic_splines_invalid_transform():
+    with pytest.raises(ValueError, match="transform should be None, 'domain'"):
+        UnivariateCubicSplines(np.linspace(0, 1, 20), df=5, transform="unit")
+
+
+@pytest.mark.parametrize(
+    "smoother_class", [UnivariateBSplines, UnivariateCubicCyclicSplines]
+)
+def test_univariate_transform_list(smoother_class):
+    # transform accepts a list; at the data used for the basis it returns
+    # the rows of the basis
+    rng = np.random.default_rng(20261214)
+    x = rng.uniform(size=40)
+    smoother = smoother_class(x, df=6)
+    assert_allclose(
+        smoother.transform(x[:5].tolist()), smoother.basis[:5], rtol=1e-12, atol=1e-15
+    )
+
+
+def test_bsplines_include_intercept_list():
+    # One include_intercept value for each smooth term; without the
+    # intercept, the first B-spline is dropped
+    rng = np.random.default_rng(20261214)
+    x = rng.uniform(size=(50, 2))
+    bs = BSplines(x, df=[5, 6], degree=[3, 3], include_intercept=[True, False])
+    assert bs.include_intercept == [True, False]
+    expected = []
+    for smoother, k_const in zip(bs.smoothers, [0, 1], strict=True):
+        design = BSpline.design_matrix(smoother.x, smoother.knots, 3).toarray()
+        expected.append(design[:, k_const:])
+    assert_allclose(bs.basis, np.hstack(expected), rtol=1e-12, atol=1e-15)
 
 
 @pytest.mark.parametrize(

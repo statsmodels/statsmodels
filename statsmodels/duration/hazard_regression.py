@@ -27,7 +27,7 @@ from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import SpecificationWarning
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation import array_like, bool_like, string_like
 
 _predict_docstring = """
     Returns predicted values from the proportional hazards
@@ -61,17 +61,34 @@ _predict_docstring = """
 
     Returns
     -------
-    Bunch
-        A bunch containing two fields: `predicted_values` and
-        `standard_errors`.
+    Bunch or ndarray
+        An object with two attributes, `predicted_values` and
+        `standard_errors`, or an ndarray of the predicted values if
+        `pred_only` is True.
 
     Notes
     -----
+    In a stratum of the model without failures, the estimated baseline
+    cumulative hazard is 0, so that the predicted cumulative hazard is 0
+    and the predicted survival function is 1.
+
+    .. versionchanged:: 0.16.0
+
+       Predictions in a stratum of the model without failures. Before,
+       they raised a ``KeyError``.
+
     Standard errors are only returned when predicting the log
     hazard ratio (pred_type is 'lhr').
 
     Types `surv` and `cumhaz` require estimation of the cumulative
     hazard function.
+
+    .. versionchanged:: 0.16.0
+
+       `endog`, `strata` and `offset` are used by position. Before, with
+       pred_type 'surv' or 'cumhaz', a list of `endog` values or a pandas
+       Series `endog` or `offset` with an index other than 0, ..., n - 1
+       raised an error, and a list of `strata` values gave NaN.
 """
 
 _predict_params_doc = """
@@ -543,6 +560,11 @@ class PHReg(model.LikelihoodModel):
     `endog`, `status`, `strata`, `entry`, `weights`, and the first
     dimension of `exog` all must have the same length.
 
+    .. versionchanged:: 0.16.0
+
+       `status`, `entry`, `strata` and `offset` can be lists. Before, a
+       list raised an ``AttributeError``.
+
     With case weights, the Efron approximation for tied failure times uses
     the mean weight of the subjects that fail at a time, as R does. The model
     based covariance is the inverse of the weighted information matrix. It is
@@ -603,6 +625,11 @@ class PHReg(model.LikelihoodModel):
         # Default is no censoring
         if status is None:
             status = np.ones(len(endog))
+        # The missing data handling needs arrays, not lists
+        status = array_like(status, "status", dtype=None)
+        entry = array_like(entry, "entry", dtype=None, optional=True)
+        strata = array_like(strata, "strata", dtype=None, optional=True)
+        offset = array_like(offset, "offset", dtype=None, optional=True)
 
         # Convert and check the weights before the missing data handling,
         # which would otherwise drop rows before the lengths are compared.
@@ -806,6 +833,10 @@ class PHReg(model.LikelihoodModel):
             Labels indicating groups of observations that may be
             dependent.  If present, the standard errors account for
             this dependence. Does not affect fitted values.
+        **args
+            Keyword arguments passed to the optimizer of
+            `LikelihoodModel.fit`, for example `method`, `maxiter` and
+            `disp`, which is False by default.
 
         Returns
         -------
@@ -862,8 +893,9 @@ class PHReg(model.LikelihoodModel):
 
         Returns
         -------
-        PHRegResults
-            Returns a results instance.
+        PHRegResults or RegularizedResultsWrapper
+            A PHRegResults instance if `refit` is True, otherwise the
+            regularized parameters in a RegularizedResultsWrapper.
 
         Notes
         -----
@@ -1956,10 +1988,16 @@ class PHReg(model.LikelihoodModel):
         # This function breaks mediation, because it does not simply
         # return the predicted values as an array.
 
-        pred_type = pred_type.lower()
-        if pred_type not in ["lhr", "hr", "surv", "cumhaz"]:
-            msg = f"Type {pred_type} not allowed for prediction"
-            raise ValueError(msg)
+        pred_type = string_like(
+            pred_type, "pred_type", options=("lhr", "hr", "surv", "cumhaz")
+        )
+        params = array_like(params, "params", ndim=1)
+        cov_params = array_like(cov_params, "cov_params", ndim=2, optional=True)
+        pred_only = bool_like(pred_only, "pred_only")
+        # pandas inputs are used by position, not by their index
+        endog = array_like(endog, "endog", ndim=1, optional=True)
+        strata = array_like(strata, "strata", dtype=None, ndim=1, optional=True)
+        offset = array_like(offset, "offset", ndim=1, optional=True)
 
         class bunch:
             predicted_values = None
@@ -2025,8 +2063,14 @@ class PHReg(model.LikelihoodModel):
         cumhaz = np.nan * np.ones(len(endog), dtype=np.float64)
         stv = np.unique(strata)
         bhaz = self.baseline_cumulative_hazard_function(params)
+        # Strata of the model without failures are not in bhaz. Their
+        # estimated baseline cumulative hazard is 0 at all times.
+        model_strata = () if self.strata is None else np.unique(self.strata)
         for stx in stv:
             ix = np.flatnonzero(strata == stx)
+            if stx not in bhaz and stx in model_strata:
+                cumhaz[ix] = 0.0
+                continue
             func = bhaz[stx]
             cumhaz[ix] = func(endog[ix]) * hr[ix]
 
@@ -2058,9 +2102,9 @@ class PHReg(model.LikelihoodModel):
 
         Returns
         -------
-        list
-            A list of objects of type
-            scipy.stats.distributions.rv_discrete.
+        rv_discrete_float
+            A discrete distribution with a row for each case, see
+            `rv_discrete_float`.
 
         Notes
         -----
@@ -2198,9 +2242,9 @@ class PHRegResults(base.LikelihoodModelResults):
 
         Returns
         -------
-        list
-            A list of objects of type
-            scipy.stats.distributions.rv_discrete.
+        rv_discrete_float
+            A discrete distribution with a row for each case, see
+            `rv_discrete_float`.
 
         Notes
         -----
@@ -2289,8 +2333,8 @@ class PHRegResults(base.LikelihoodModelResults):
     @cache_readonly
     def baseline_cumulative_hazard_function(self):
         """
-        A list (corresponding to the strata) containing function
-        objects that calculate the cumulative hazard function
+        A dict mapping the stratum labels to functions that calculate the
+        baseline cumulative hazard function
         """
         return self.model.baseline_cumulative_hazard_function(self.params)
 
@@ -2367,7 +2411,8 @@ class PHRegResults(base.LikelihoodModelResults):
         Parameters
         ----------
         yname : str, optional
-            Default is `y`
+            The name of the dependent variable, default is the name of
+            `endog` in the model
         xname : list of str, optional
             Names for the exogenous variables, default is `x#` for # in
             the number of regressors. Must match the number of parameters
@@ -2502,8 +2547,8 @@ class rv_discrete_float:
 
         Parameters
         ----------
-        n : not used
-            Present for signature compatibility.
+        n : object, optional
+            Not used, present for signature compatibility.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             If `rng` is None, a new ``Generator`` is created using fresh
             entropy from the operating system. If `rng` is an int, a new
@@ -2512,7 +2557,7 @@ class rv_discrete_float:
             creating a ``Generator`` in a future release. If `rng` is
             already a ``Generator`` or ``RandomState`` instance, that
             instance is used.
-        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             .. deprecated:: 0.15
 
                random_state has been deprecated. In-line with SPEC-007, use
@@ -2561,12 +2606,19 @@ class rv_discrete_float:
         -------
         ndarray
             The variance of each row of `xk`.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The variance is returned. Before, the square of the mean was
+           returned.
         """
 
         mn = self.mean()
         xkc = self.xk - mn[:, None]
 
-        return (self.pk * (self.xk - xkc) ** 2).sum(1)
+        return (self.pk * xkc**2).sum(1)
 
     def std(self):
         """
@@ -2581,6 +2633,13 @@ class rv_discrete_float:
         -------
         ndarray
             The standard deviation of each row of `xk`.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The standard deviation is returned. Before, the mean was
+           returned.
         """
 
         return np.sqrt(self.var())

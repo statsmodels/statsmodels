@@ -46,6 +46,22 @@ from statsmodels.tools.sm_exceptions import SingularMatrixWarning
 sigmoid = np.vectorize(lambda x: 1.0 / (1.0 + np.exp(-x)))
 
 
+def test_api():
+    # The api module exposes the documented classes
+    from statsmodels.gam import api
+
+    assert api.GLMGam is GLMGam
+    assert api.BSplines is BSplines
+    assert api.CyclicCubicSplines is CyclicCubicSplines
+    assert api.MultivariateGAMCVPath is MultivariateGAMCVPath
+    assert sorted(api.__all__) == [
+        "BSplines",
+        "CyclicCubicSplines",
+        "GLMGam",
+        "MultivariateGAMCVPath",
+    ]
+
+
 def polynomial_sample_data():
     """A polynomial of degree 4
 
@@ -256,6 +272,31 @@ def test_gam_discrete():
     assert_allclose(y_gam, y_mgcv, rtol=1.0e-10, atol=1.0e-1)
 
 
+@pytest.mark.parametrize("alpha", [0.5, [0.5], np.array([0.5])])
+def test_logitgam_penalized_loglike(alpha):
+    # The penalized log-likelihood is the Logit log-likelihood on the spline
+    # basis minus alpha * p' S p, for a scalar alpha or one alpha per smooth
+    # term, at any params
+    from statsmodels.discrete.discrete_model import Logit
+
+    x = np.linspace(-2, 2, 60)
+    y = (np.sin(2 * x) + 0.3 * np.cos(7 * x) > 0).astype(float)
+    bsplines = BSplines(x, df=[6], degree=[3], include_intercept=True)
+    model = LogitGam(y, bsplines, alpha=alpha)
+    logit = Logit(y, bsplines.basis)
+    s = bsplines.smoothers[0].cov_der2
+    rng = np.random.default_rng(20261214)
+    for _ in range(3):
+        params = rng.standard_normal(bsplines.dim_basis)
+        penalty = 0.5 * params @ s @ params
+        assert_allclose(
+            model.loglike(params), logit.loglike(params) - penalty, rtol=1e-12
+        )
+        assert_allclose(
+            model.score(params), logit.score(params) - 2 * 0.5 * s @ params, rtol=1e-12
+        )
+
+
 def multivariate_sample_data(seed=1):
     n = 1000
     x1 = np.linspace(-1, 1, n)
@@ -306,6 +347,48 @@ def test_multivariate_penalty():
         h12 = block_diag(h1, h2)
         h = mgp.deriv2(params)
         assert_allclose(h, h12)
+
+
+@pytest.mark.parametrize("alpha_in", ["default", "argument"])
+def test_gam_penalty_alpha(alpha_in):
+    # The penalty is alpha * p' S p / nobs with S the penalty matrix of the
+    # smooth term. alpha is the default of the instance or the argument of
+    # each method, which replaces the default.
+    x, _, pol = multivariate_sample_data()
+    alphas = [1.5, 0.25]
+    start_idx = 2
+    nobs = x.shape[0]
+    s_all = [smoother.cov_der2 for smoother in pol.smoothers]
+    rng = np.random.default_rng(20261214)
+    params = rng.standard_normal(start_idx + pol.dim_basis)
+    if alpha_in == "default":
+        kwds = {}
+        mgp = MultivariateGamPenalty(pol, alpha=alphas, start_idx=start_idx)
+        gp = UnivariateGamPenalty(pol.smoothers[0], alpha=alphas[0])
+    else:
+        kwds = {"alpha": alphas}
+        mgp = MultivariateGamPenalty(pol, alpha=[100.0, 100.0], start_idx=start_idx)
+        gp = UnivariateGamPenalty(pol.smoothers[0], alpha=100.0)
+
+    penalty = block_diag(np.zeros((2, 2)), alphas[0] * s_all[0], alphas[1] * s_all[1])
+    assert_allclose(mgp.penalty_matrix(**kwds), penalty, rtol=1e-13)
+    assert_allclose(mgp.func(params, **kwds), params @ penalty @ params / nobs, rtol=1e-12)
+    assert_allclose(mgp.deriv(params, **kwds), 2 * penalty @ params / nobs, rtol=1e-12)
+    assert_allclose(mgp.deriv2(params, **kwds), 2 * penalty / nobs, rtol=1e-13)
+
+    kwds = {k: v[0] for k, v in kwds.items()}
+    p0 = params[mgp.mask[0]]
+    s0 = alphas[0] * s_all[0]
+    assert_allclose(gp.penalty_matrix(**kwds), s0, rtol=1e-13)
+    assert_allclose(gp.func(p0, **kwds), p0 @ s0 @ p0 / nobs, rtol=1e-12)
+    assert_allclose(gp.deriv(p0, **kwds), 2 * s0 @ p0 / nobs, rtol=1e-12)
+    assert_allclose(gp.deriv2(p0, **kwds), 2 * s0 / nobs, rtol=1e-13)
+
+
+def test_glmgam_alpha_length_mismatch():
+    x, y, pol = multivariate_sample_data()
+    with pytest.raises(ValueError, match=r"len\(smoothers\)=2, len\(alphas\)=3"):
+        GLMGam(y, smoother=pol, alpha=[1.0, 2.0, 3.0])
 
 
 def test_generic_smoother():
@@ -395,6 +478,35 @@ def test_multivariate_gam_cv():
     gam_cv_res = gam_cv.fit()  # noqa: F841
 
 
+def test_select_penweight_before_fit():
+    # select_penweight can be used to choose alpha before the model is fit.
+    # It gives the alpha of a model that was fit and leaves the model
+    # without a scale. Before, it raised AttributeError.
+    rng = np.random.default_rng(20261214)
+    nobs = 100
+    x = np.linspace(0, 1, nobs)
+    y = np.sin(2 * np.pi * x) + rng.normal(0, 0.3, nobs)
+    smoother = BSplines(x, df=[10], degree=[3], constraints="center")
+    exog = np.ones((nobs, 1))
+
+    model_fit = GLMGam(y, exog, smoother=smoother, alpha=[1.0])
+    model_fit.fit()
+    scale = model_fit.scale
+    expected = model_fit.select_penweight(criterion="gcv", method="nm", disp=False)
+
+    model = GLMGam(y, exog, smoother=smoother, alpha=[1.0])
+    alpha, fit_res, history = model.select_penweight(
+        criterion="gcv", method="nm", disp=False
+    )
+    assert_allclose(alpha, expected[0], rtol=1e-12)
+    assert_allclose(fit_res[1], expected[1][1], rtol=1e-12)
+    assert_allclose(history["alpha"], expected[2]["alpha"], rtol=1e-12)
+    assert not hasattr(model, "scale")
+    assert model.alpha == [1.0]
+    # the scale of the model that was fit is restored
+    assert_allclose(model_fit.scale, scale, rtol=1e-15)
+
+
 def test_multivariate_gam_cv_path():
     def sample_metric(y1, y2):
         return np.linalg.norm(y1 - y2) / len(y1)
@@ -453,6 +565,92 @@ def test_multivariate_gam_cv_path():
     assert_allclose(alpha_cv, gam_cv.alpha_cv, rtol=1e-12)
 
 
+def _gam_one_smooth_data():
+    rng = np.random.default_rng(20261214)
+    nobs = 100
+    x = np.sort(rng.uniform(-1, 1, nobs))
+    y = np.sin(3 * x) + rng.normal(0, 0.3, nobs)
+    smoother = BSplines(x, df=[10], degree=[3], constraints="center")
+    return y, np.ones((nobs, 1)), smoother
+
+
+@pytest.mark.parametrize("method", ["nm", "minimize"])
+def test_select_penweight_methods(method):
+    # The optimizers find the minimum of the criterion, which is checked on
+    # a grid of log(alpha) with spacing 0.2, at an interior point of the
+    # grid. Each evaluation of the criterion is recorded in the history and
+    # the model is left unchanged.
+    y, exog, smoother = _gam_one_smooth_data()
+    log_alpha = np.linspace(-6, 6, 61)
+    gcv = np.array(
+        [
+            GLMGam(y, exog, smoother=smoother, alpha=[np.exp(a)]).fit().gcv
+            for a in log_alpha
+        ]
+    )
+    imin = np.argmin(gcv)
+    assert 0 < imin < len(log_alpha) - 1
+
+    model = GLMGam(y, exog, smoother=smoother, alpha=[1.0])
+    model.fit()
+    scale = model.scale
+    kwds = {"disp": False} if method == "nm" else {}
+    alpha, fit_res, history = model.select_penweight(
+        criterion="gcv", start_params=np.array([1.0]), method=method, **kwds
+    )
+    assert log_alpha[imin - 1] < np.log(alpha[0]) < log_alpha[imin + 1]
+    gcv_opt = GLMGam(y, exog, smoother=smoother, alpha=alpha).fit().gcv
+    assert gcv_opt <= gcv[imin]
+    if method == "nm":
+        assert isinstance(fit_res, tuple)
+        nfev = fit_res[3]
+    else:
+        nfev = fit_res.nfev
+    assert len(history["alpha"]) == nfev
+    assert len(history["params"]) == nfev
+    # the first evaluation is at start_params
+    assert_allclose(history["alpha"][0], [1.0], rtol=1e-12)
+    assert model.alpha == [1.0]
+    assert_allclose(model.scale, scale, rtol=1e-15)
+
+
+def test_select_penweight_invalid_method():
+    y, exog, smoother = _gam_one_smooth_data()
+    model = GLMGam(y, exog, smoother=smoother, alpha=[1.0])
+    model.fit()
+    with pytest.raises(ValueError, match="method not recognized"):
+        model.select_penweight(method="bfgs")
+
+
+def test_select_penweight_kfold_cost_cv_iterator():
+    # The cross-validation error of each alpha is the mean of the cost over
+    # the folds of the penalized least squares fits on the training rows.
+    # The penalty matrix 2 * alpha * S is that of the smooth term of the full
+    # data, and the constant is not penalized.
+    y, exog, smoother = _gam_one_smooth_data()
+    model = GLMGam(y, exog, smoother=smoother, alpha=[1.0])
+    alphas = [np.array([0.01, 1.0, 100.0])]
+
+    def cost(endog, fitted):
+        return np.mean(np.abs(endog - fitted))
+
+    alpha_cv, res_cv = model.select_penweight_kfold(
+        alphas=alphas, cost=cost, cv_iterator=KFold(k_folds=4)
+    )
+
+    x = np.column_stack([exog, smoother.basis])
+    penalty = block_diag(np.zeros((1, 1)), smoother.smoothers[0].cov_der2)
+    errors = np.zeros((3, 4))
+    for i, alpha in enumerate(alphas[0]):
+        for j, (train, test) in enumerate(KFold(k_folds=4).split(x)):
+            xtr = x[train]
+            params = np.linalg.solve(xtr.T @ xtr + 2 * alpha * penalty, xtr.T @ y[train])
+            errors[i, j] = cost(y[test], x[test] @ params)
+    assert_allclose(res_cv.cv_error, errors.mean(1), rtol=1e-8)
+    assert_allclose(res_cv.cv_std, errors.std(1), rtol=1e-6)
+    assert_allclose(alpha_cv, [alphas[0][np.argmin(errors.mean(1))]], rtol=1e-15)
+
+
 def test_train_test_smoothers():
     n = 6
     x = np.zeros(shape=(n, 2))
@@ -478,6 +676,20 @@ def test_train_test_smoothers():
         [5.0, 25.0, 125.0, 11.0, 121.0, 1331.0],
     ]
     assert_allclose(test_smoother.basis, expected_test_basis)
+
+
+def test_base_penalties_path_cv_deprecated():
+    from statsmodels.gam.gam_cross_validation.gam_cross_validation import (
+        BasePenaltiesPathCV,
+    )
+
+    alphas = [0.1, 1.0, 10.0]
+    with pytest.warns(FutureWarning, match="BasePenaltiesPathCV is not used"):
+        path_cv = BasePenaltiesPathCV(alphas)
+    assert path_cv.alphas is alphas
+    assert path_cv.alpha_cv is None
+    assert path_cv.cv_error is None
+    assert path_cv.cv_std is None
 
 
 def test_get_sqrt():
@@ -589,6 +801,40 @@ def test_cyclic_cubic_splines():
     assert_allclose(s1, s_mgcv[:, 1], atol=0.33)
 
 
+def test_cubic_splines_no_const():
+    # constraints="no-const" drops the constant from the basis of the cubic
+    # splines, which are demeaned and rescaled. A GLMGam with a constant
+    # gives the fit of the basis with the "center" constraint. Before, it
+    # raised a ValueError.
+    from statsmodels.gam.smooth_basis import CubicSplines
+
+    def rk(x, z):
+        # reproducing kernel of the cubic spline on [0, 1], Wood (2006),
+        # Generalized Additive Models, section 3.2.1
+        d = np.abs(x - z) - 0.5
+        p1 = ((z - 0.5) ** 2 - 1 / 12) * ((x - 0.5) ** 2 - 1 / 12) / 4
+        return p1 - (d**4 - d**2 / 2 + 7 / 240) / 24
+
+    rng = np.random.default_rng(20261214)
+    nobs = 100
+    x = np.sort(rng.uniform(0, 1, nobs))
+    y = 1 + np.sin(5 * x) + rng.normal(0, 0.2, nobs)
+    smoother = CubicSplines(x[:, None], df=[6], constraints="no-const")
+    knots = np.linspace(0, 1, 6 - 2)[:-1]
+    unit = (x - x.min()) / (x.max() - x.min())
+    raw = np.column_stack([unit, rk(unit[:, None], knots)])
+    raw -= raw.mean(0)
+    assert_allclose(smoother.basis, raw / np.abs(raw).max(0), rtol=1e-10)
+    assert smoother.col_names == [f"x0_s{i}" for i in range(4)]
+
+    exog = np.ones((nobs, 1))
+    res = GLMGam(y, exog, smoother=smoother, alpha=[0.1]).fit()
+    smoother_center = CubicSplines(x[:, None], df=[6], constraints="center")
+    res_center = GLMGam(y, exog, smoother=smoother_center, alpha=[0.1]).fit()
+    assert_allclose(res.fittedvalues, res_center.fittedvalues, rtol=1e-10)
+    assert_allclose(res.edf.sum(), res_center.edf.sum(), rtol=1e-10)
+
+
 def test_multivariate_cubic_splines():
     rs = np.random.RandomState(0)
     from statsmodels.gam.smooth_basis import CubicSplines
@@ -628,6 +874,64 @@ def test_multivariate_cubic_splines():
     # plt.show()
 
     assert_allclose(y_est, y0, atol=0.04)
+
+
+@pytest.mark.parametrize("constraints", [None, "center", "scale"])
+def test_cubic_splines_transform(constraints):
+    # transform creates the basis for new values of x with the specification
+    # of the basis: the same rescaling of x, demeaning and linear transform
+    # of the spline values. Before, it kept the spline of the last knot,
+    # which the basis drops, and raised.
+    def rk(x, z):
+        # reproducing kernel of the cubic spline on [0, 1], Wood (2006),
+        # Generalized Additive Models, section 3.2.1
+        d = np.abs(x - z) - 0.5
+        p1 = ((z - 0.5) ** 2 - 1 / 12) * ((x - 0.5) ** 2 - 1 / 12) / 4
+        return p1 - (d**4 - d**2 / 2 + 7 / 240) / 24
+
+    rng = np.random.default_rng(20261214)
+    x = rng.uniform(2, 6, size=50)
+    x_new = np.array([2.5, 3.0, 5.9, 1.5, 6.5])
+    smoother = UnivariateCubicSplines(x, df=6, constraints=constraints)
+
+    def splines(values):
+        unit = (values - x.min()) / (x.max() - x.min())
+        knots = np.linspace(0, 1, 4)[:-1]
+        return np.column_stack([np.ones_like(unit), unit, rk(unit[:, None], knots)])
+
+    raw = splines(x)
+    raw_new = splines(x_new)
+    if constraints is not None:
+        # the basis demeans the spline values except for the constant
+        mean = raw[:, 1:].mean(0)
+        raw[:, 1:] -= mean
+        raw_new[:, 1:] -= mean
+    # linear transform of the spline values to the basis
+    transf = np.linalg.lstsq(raw, smoother.basis, rcond=None)[0]
+    assert_allclose(raw @ transf, smoother.basis, rtol=1e-10, atol=1e-12)
+    assert_allclose(smoother.transform(x), smoother.basis, rtol=1e-12, atol=1e-14)
+    assert_allclose(smoother.transform(x_new), raw_new @ transf, rtol=1e-10)
+
+
+def test_cubic_splines_predict():
+    # predictions of GLMGam with CubicSplines for new values of the smooth
+    # terms
+    from statsmodels.gam.smooth_basis import CubicSplines
+
+    rng = np.random.default_rng(20261214)
+    nobs = 100
+    x = np.column_stack([np.linspace(-3, 3, nobs), np.linspace(0, 1, nobs) ** 2])
+    y = np.sin(x[:, 0]) + x[:, 1] ** 2 + rng.normal(0, 0.2, nobs)
+    smoother = CubicSplines(x, df=[6, 6], constraints="center")
+    res = GLMGam(y, exog=np.ones((nobs, 1)), smoother=smoother, alpha=[0.01] * 2).fit()
+
+    predicted = res.predict(exog=np.ones((nobs, 1)), exog_smooth=x)
+    assert_allclose(predicted, res.fittedvalues, rtol=1e-12)
+    x_new = np.array([[-2.5, 0.1], [0.5, 0.9], [2.9, 0.3]])
+    basis_new = smoother.transform(x_new)
+    expected = res.params[0] + basis_new @ res.params[1:]
+    predicted = res.predict(exog=np.ones((3, 1)), exog_smooth=x_new)
+    assert_allclose(predicted, expected, rtol=1e-12)
 
 
 def test_glm_pirls_compatibility():
@@ -677,6 +981,39 @@ def test_glm_pirls_compatibility():
     assert_allclose(y_est_glm, y_est_pirls, atol=5e-5)
 
 
+@pytest.mark.parametrize("kind", ["freq_weights", "var_weights"])
+def test_glmgam_pirls_weights(kind):
+    # fit with PIRLS uses freq_weights and var_weights as GLM does. Before,
+    # they were ignored and fit returned the results without weights.
+    rng = np.random.default_rng(20261214)
+    nobs = 80
+    x = np.sort(rng.uniform(0, 1, nobs))
+    y = np.sin(4 * x) + rng.normal(0, 0.3, nobs)
+    weights = rng.integers(1, 4, nobs).astype(float)
+    smoother = BSplines(x, df=[8], degree=[3], constraints="center")
+    exog = np.ones((nobs, 1))
+    res = GLMGam(y, exog, smoother=smoother, alpha=[0.5], **{kind: weights}).fit()
+
+    # Gaussian: penalized weighted least squares, penalty 2 * alpha * S
+    design = np.column_stack([exog, smoother.basis])
+    penalty = block_diag(np.zeros((1, 1)), smoother.smoothers[0].cov_der2)
+    xtw = design.T * weights
+    params = np.linalg.solve(xtw @ design + 2 * 0.5 * penalty, xtw @ y)
+    assert_allclose(res.params, params, rtol=1e-8)
+    edf = np.linalg.solve(xtw @ design + 2 * 0.5 * penalty, xtw @ design).diagonal()
+    assert_allclose(res.edf, edf, rtol=1e-8)
+    # frequency weights count observations, as repeated observations do
+    wnobs = weights.sum() if kind == "freq_weights" else nobs
+    ssr = weights @ (y - design @ params) ** 2
+    assert_allclose(res.scale, ssr / (wnobs - edf.sum()), rtol=1e-8)
+    # without penalty, the fit is that of GLM with the same weights
+    res0 = GLMGam(y, exog, smoother=smoother, alpha=[0.0], **{kind: weights}).fit()
+    res_glm = GLM(y, design, **{kind: weights}).fit()
+    assert_allclose(res0.params, res_glm.params, rtol=1e-8)
+    assert_allclose(res0.scale, res_glm.scale, rtol=1e-8)
+    assert_allclose(res0.bse, res_glm.bse, rtol=1e-8)
+
+
 def test_zero_penalty():
     x, y, poly = multivariate_sample_data()
     alphas = [0, 0]
@@ -690,6 +1027,31 @@ def test_zero_penalty():
     y_est = glm.predict()
 
     assert_allclose(y_est, y_est_gam)
+
+
+def test_select_penweight_history_criterion():
+    # The history of select_penweight has the criterion of each fit, the
+    # value of the objective function of the optimizer. Before, the list of
+    # criteria was empty.
+    rng = np.random.default_rng(20261214)
+    nobs = 100
+    x = np.linspace(0, 1, nobs)
+    y = np.sin(2 * np.pi * x) + rng.normal(0, 0.3, nobs)
+    smoother = BSplines(x, df=[10], degree=[3], constraints="center")
+    exog = np.ones((nobs, 1))
+    model = GLMGam(y, exog, smoother=smoother, alpha=[1.0])
+    model.fit()
+    alpha, fit_res, history = model.select_penweight(
+        criterion="gcv", method="nm", disp=False
+    )
+    nfev = fit_res[3]
+    assert len(history["criterion"]) == nfev
+    assert len(history["alpha"]) == nfev
+    # fmin returns the smallest value of the objective function
+    assert_allclose(min(history["criterion"]), fit_res[1], rtol=1e-15)
+    for i in [0, nfev // 2, nfev - 1]:
+        res = GLMGam(y, exog, smoother=smoother, alpha=history["alpha"][i]).fit()
+        assert_allclose(history["criterion"][i], res.gcv, rtol=1e-8)
 
 
 def test_spl_s():
@@ -777,6 +1139,40 @@ def test_partial_values():
     assert_allclose(se, se_from_mgcv * bug_fact, rtol=0, atol=0.008)
 
 
+def _fit_gam_linear_and_smooth():
+    # Gaussian GAM with a constant, a linear term and two smooth terms
+    rng = np.random.default_rng(20261214)
+    nobs = 100
+    x = np.column_stack([np.linspace(-1, 1, nobs), rng.uniform(0, 2, nobs)])
+    z = rng.standard_normal(nobs)
+    y = np.sin(3 * x[:, 0]) + x[:, 1] ** 2 + 0.5 * z + rng.normal(0, 0.3, nobs)
+    smoother = BSplines(x, df=[8, 6], degree=[3, 3], constraints="center")
+    exog = np.column_stack([np.ones(nobs), z])
+    model = GLMGam(y, exog, smoother=smoother, alpha=[1.0, 2.0])
+    return model.fit(), x, y
+
+
+@pytest.mark.parametrize("include_constant", [True, False])
+@pytest.mark.parametrize("smooth_index", [0, 1])
+def test_partial_values_include_constant(include_constant, smooth_index):
+    # The partial values are the linear prediction, and its standard error,
+    # of a design that is zero except for the columns of the smooth term and,
+    # if include_constant is True, the constant
+    res, _, _ = _fit_gam_linear_and_smooth()
+    model = res.model
+    assert model.data.const_idx == 0
+    mask = model.smoother.mask[smooth_index]
+    exog = np.zeros_like(model.exog)
+    exog[:, 2:][:, mask] = model.smoother.basis[:, mask]
+    if include_constant:
+        exog[:, 0] = 1
+    pred = res.get_prediction(exog, transform=False)
+
+    linpred, se = res.partial_values(smooth_index, include_constant=include_constant)
+    assert_allclose(linpred, pred.predicted, rtol=1e-12)
+    assert_allclose(se, pred.se, rtol=1e-10)
+
+
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
 def test_partial_plot(close_figures):
@@ -816,6 +1212,37 @@ def test_partial_plot(close_figures):
     # res_glm_gam.plot_partial(0)
     # plt.plot(x, y, '.')
     # plt.show()
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("plot_se", [True, False])
+def test_partial_plot_cpr(close_figures, plot_se):
+    # The component plus residual points are the partial values plus the
+    # residuals, y - fitted for the Gaussian family, sorted by x. The band is
+    # the partial values plus and minus 1.96 standard errors.
+    import matplotlib.pyplot as plt
+
+    res, x, y = _fit_gam_linear_and_smooth()
+    fig, ax = plt.subplots()
+    fig_out = res.plot_partial(1, plot_se=plot_se, cpr=True, ax=ax)
+    assert fig_out is fig
+
+    order = np.argsort(x[:, 1])
+    linpred, se = res.partial_values(1)
+    resid = y - res.fittedvalues
+    points = ax.collections[0].get_offsets()
+    assert_allclose(points[:, 0], x[order, 1], rtol=1e-15)
+    assert_allclose(points[:, 1], (linpred + resid)[order], rtol=1e-12)
+    lines = [line.get_xydata() for line in ax.lines]
+    expected = [linpred[order]]
+    if plot_se:
+        expected += [(linpred + 1.96 * se)[order], (linpred - 1.96 * se)[order]]
+    assert len(lines) == len(expected)
+    for line, values in zip(lines, expected, strict=True):
+        assert_allclose(line[:, 0], x[order, 1], rtol=1e-15)
+        assert_allclose(line[:, 1], values, rtol=1e-12)
+    assert ax.get_xlabel() == "x1"
 
 
 def test_cov_params():
@@ -1115,11 +1542,84 @@ def test_predict_with_design_matrix_exog(exog_smooth_kind):
     assert_allclose(predicted, expected, rtol=1e-12)
 
 
+@pytest.mark.parametrize("kind", ["row", "nan"])
+def test_predict_formula_exog_data(kind):
+    # The data of the linear terms of a formula model can be a row as a
+    # Series or a DataFrame with missing values. In-sample predictions are
+    # the fitted values, rows with missing values are nan.
+    rng = np.random.default_rng(20261214)
+    nobs = 60
+    data = pd.DataFrame(
+        {
+            "x1": rng.standard_normal(nobs),
+            "x2": rng.standard_normal(nobs),
+            "s": np.linspace(-1, 1, nobs),
+        }
+    )
+    data["y"] = (
+        1 + data.x1 - 0.5 * data.x2 + np.sin(3 * data.s) + rng.normal(0, 0.2, nobs)
+    )
+    smoother = BSplines(data["s"], df=6, degree=3, constraints="center")
+    model = GLMGam.from_formula("y ~ x1 + x2", data=data, smoother=smoother, alpha=1)
+    res = model.fit()
+    fitted = np.asarray(res.fittedvalues)
+    if kind == "row":
+        exog = data.iloc[3]
+        exog_smooth = data["s"].to_numpy()[3:4]
+        expected = fitted[3:4]
+        index = [3]
+    else:
+        exog = data.iloc[:4].copy()
+        exog.loc[1, "x1"] = np.nan
+        exog_smooth = data["s"].to_numpy()[:4]
+        expected = fitted[:4].copy()
+        expected[1] = np.nan
+        index = np.arange(4)
+    predicted = res.predict(exog, exog_smooth=exog_smooth)
+    assert isinstance(predicted, pd.Series)
+    assert_allclose(predicted.to_numpy(), expected, rtol=1e-12)
+    assert_allclose(predicted.index.to_numpy(), index)
+
+
 def test_predict_with_mismatched_design_matrix_exog():
     mgr, data, res, _ = _fit_gam_with_formula_exog()
     exog_other = mgr.get_matrices("Plot_treat + Week", data=data, pandas=True)
     with pytest.raises(ValueError, match="different model specification"):
         res.predict(exog=exog_other, exog_smooth=data["Week"].values)
+
+
+@pytest.fixture(params=["patsy", "formulaic"])
+def formula_engine(request, monkeypatch):
+    import statsmodels.formula
+
+    pytest.importorskip(request.param)
+    monkeypatch.setattr(statsmodels.formula.options, "formula_engine", request.param)
+    return request.param
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+@pytest.mark.parametrize("kind", ["column", "row"])
+def test_predict_formula_exog_series(formula_engine, kind):
+    # A Series named as a variable of the formula is a column of that
+    # variable, a Series with another name is a row. Both engines give the
+    # fitted values in-sample. With formulaic, this raised AttributeError.
+    rng = np.random.default_rng(20261214)
+    nobs = 50
+    data = pd.DataFrame({"x1": rng.standard_normal(nobs), "s": np.linspace(0, 1, nobs)})
+    data["y"] = 1 + data["x1"] + np.sin(5 * data["s"]) + rng.normal(0, 0.1, nobs)
+    data.index = [f"obs{i}" for i in range(nobs)]
+    smoother = BSplines(data["s"], df=6, degree=3, constraints="center")
+    res = GLMGam.from_formula("y ~ x1", data=data, smoother=smoother, alpha=1).fit()
+    if kind == "column":
+        exog = data["x1"].iloc[:5]
+        index = data.index[:5]
+    else:
+        exog = data[["x1"]].iloc[3]
+        index = data.index[3:4]
+    exog_smooth = data["s"].loc[index].to_numpy()
+    predicted = res.predict(exog, exog_smooth=exog_smooth)
+    assert list(predicted.index) == list(index)
+    assert_allclose(predicted.to_numpy(), res.fittedvalues.loc[index], rtol=1e-12)
 
 
 @pytest.mark.parametrize("model_class", [GLMGam, LogitGam])

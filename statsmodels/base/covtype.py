@@ -225,8 +225,11 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
 
     - 'cluster': clustered covariance estimator (CRV1)
 
-      ``groups`` : array_like of int, required
-        Integer-valued index of clusters or groups.
+      ``groups`` : array_like, required
+        Labels of the clusters. One column, or a 1-d array, for one-way
+        clustering. Two columns, or a list of two 1-d arrays, for two-way
+        clustering, in which case the degrees of freedom are based on the
+        smaller number of clusters.
 
       ``use_correction``: bool, optional
         If True the sandwich covariance is calculated with a small
@@ -335,8 +338,8 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
       specified by group indicators or by increasing time periods. One of
       ``groups`` or ``time`` is required. # TODO: we need more options here
 
-      ``groups`` : array_like of int
-        indicator for groups
+      ``groups`` : array_like
+        Labels of the panel units
       ``time`` : array_like
         index of time periods
       ``maxlags`` : int, required

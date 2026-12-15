@@ -212,6 +212,47 @@ def test_minimize_no_hess_method(min_method):
     assert_allclose(res.params, res_default.params, rtol=1e-4)
 
 
+@pytest.mark.parametrize("min_method", ["BFGS", "Nelder-Mead", "trust-ncg"])
+def test_minimize_retall(min_method):
+    # minimize returned the values of the optimizer result as allvecs instead
+    # of the parameters at each iteration
+    rng = np.random.default_rng(12345)
+    exog = np.column_stack((np.ones(50), rng.standard_normal(50)))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(50)
+    shift = 3.0
+    desired = np.linalg.lstsq(exog, endog - shift, rcond=None)[0]
+    calls = []
+    # Nelder-Mead checks the fit without a callback of the user
+    use_callback = min_method != "Nelder-Mead"
+
+    def callback(xk, *args):
+        calls.append(np.copy(xk))
+
+    model = _ShiftedLeastSquares(endog, exog)
+    res = model.fit(
+        method="minimize",
+        min_method=min_method,
+        fargs=(shift,),
+        disp=0,
+        retall=True,
+        skip_hessian=True,
+        callback=callback if use_callback else None,
+        maxiter=1000,
+        **({"xatol": 1e-10, "fatol": 1e-12} if min_method == "Nelder-Mead" else {}),
+    )
+    allvecs = res.mle_retvals["allvecs"]
+    assert isinstance(allvecs, list)
+    # the iterations start at the default start_params, 0.1 for each
+    # parameter, and end at the estimate
+    assert len(allvecs) > 2
+    assert_allclose(allvecs[0], [0.1, 0.1], rtol=1e-15)
+    assert_allclose(allvecs[-1], res.params, rtol=1e-15)
+    assert_allclose(res.params, desired, rtol=1e-6)
+    if use_callback:
+        # the callback of the user is still called at each iteration
+        assert_allclose(np.array(calls), np.array(allvecs[1:]), rtol=1e-15)
+
+
 def test_fit_invalid_method_raises():
     from statsmodels.discrete.discrete_model import Poisson
 
@@ -249,6 +290,36 @@ def test_fit_unsupported_optimizer_kwargs_raise(method, kwargs, unsupported):
     # A keyword argument that the optimizer uses is accepted
     res = mod.fit(method="bfgs", disp=0, gtol=1e-8)
     assert res.mle_retvals["converged"]
+
+
+class _PoissonGeneric(GenericLikelihoodModel):
+    def loglikeobs(self, params):
+        xb = self.exog @ params
+        return self.endog * xb - np.exp(xb)
+
+
+@pytest.mark.parametrize("cov_kwds", [None, {}])
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0"])
+@pytest.mark.parametrize("model", ["poisson", "logit", "generic"])
+def test_fit_cov_kwds_none_or_empty(model, cov_type, cov_kwds):
+    # cov_kwds=None, the default of the results classes, and an empty dict
+    # were passed on to the optimizer, which raised a TypeError
+    from statsmodels.discrete.discrete_model import Logit, Poisson
+
+    exog = np.column_stack((np.ones(10), np.arange(10) / 10.0))
+    endog = np.array([1, 2, 1, 3, 2, 4, 3, 5, 4, 6], dtype=float)
+    fit_kwds = {"method": "newton", "disp": 0}
+    if model == "poisson":
+        mod = Poisson(endog, exog)
+    elif model == "logit":
+        mod = Logit((endog > 2.5).astype(float), exog)
+    else:
+        mod = _PoissonGeneric(endog, exog)
+    expected = mod.fit(cov_type=cov_type, **fit_kwds)
+    res = mod.fit(cov_type=cov_type, cov_kwds=cov_kwds, **fit_kwds)
+    assert res.cov_type == cov_type
+    assert_allclose(res.params, expected.params, rtol=1e-13)
+    assert_allclose(res.bse, expected.bse, rtol=1e-13)
 
 
 @pytest.fixture
@@ -399,6 +470,65 @@ def test_generic_fit_retall(method):
     assert_allclose(allvecs[0], [0.1, 0.1], rtol=1e-15)
     assert_allclose(allvecs[-1], res.params, rtol=1e-15)
     assert_allclose(res.params, desired, rtol=1e-6)
+
+
+@pytest.fixture(scope="module")
+def poisson_model():
+    from statsmodels.discrete.discrete_model import Poisson
+
+    rng = np.random.default_rng(2468)
+    exog = np.column_stack((np.ones(100), rng.standard_normal((100, 2))))
+    endog = rng.poisson(np.exp(exog @ [0.2, 0.3, -0.2])).astype(float)
+    mod = Poisson(endog, exog)
+    return mod, mod.fit(method="newton", disp=0)
+
+
+def test_lbfgs_loglike_and_score(poisson_model):
+    mod, res_newton = poisson_model
+
+    def loglike_and_score(params):
+        return mod.loglike(params), mod.score(params)
+
+    res = mod.fit(
+        method="lbfgs",
+        disp=0,
+        loglike_and_score=loglike_and_score,
+        pgtol=1e-10,
+        factr=10,
+    )
+    # the interior optimum is the same, lbfgs stops at a small gradient
+    assert_allclose(res.params, res_newton.params, rtol=1e-6)
+    with pytest.raises(ValueError, match="epsilon was provided"):
+        mod.fit(method="lbfgs", disp=0, epsilon=1e-6)
+    with pytest.raises(ValueError, match="gradient approximation was requested"):
+        mod.fit(
+            method="lbfgs",
+            disp=0,
+            approx_grad=True,
+            loglike_and_score=loglike_and_score,
+        )
+
+
+def test_ncg_retall(poisson_model):
+    mod, res_newton = poisson_model
+    res = mod.fit(method="ncg", disp=0, retall=True)
+    allvecs = res.mle_retvals["allvecs"]
+    assert len(allvecs) > 1
+    assert_allclose(allvecs[-1], res.params, rtol=1e-15)
+    assert_allclose(res.params, res_newton.params, rtol=1e-6)
+
+
+def test_basinhopping_minimizer_with_hessian(poisson_model):
+    # minimizers that use the Hessian receive it
+    mod, res_newton = poisson_model
+    res = mod.fit(
+        method="basinhopping",
+        disp=0,
+        niter=2,
+        minimizer={"method": "trust-ncg"},
+        seed=np.random.default_rng(13),
+    )
+    assert_allclose(res.params, res_newton.params, rtol=1e-6)
 
 
 def _newton_funcs(region, curvature):

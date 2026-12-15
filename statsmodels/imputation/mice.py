@@ -75,7 +75,7 @@ There are two main classes in the module:
   be used to produce multiply imputed data sets that are to be further
   processed or distributed to other researchers.  A number of plotting
   procedures are provided to visualize the imputation results and
-  missing data patterns.  The `history_func` hook allows any features
+  missing data patterns.  The `history_callback` hook allows any features
   of interest of the imputed data sets to be saved for further
   analysis.
 
@@ -126,6 +126,7 @@ from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import ValueWarning
 from statsmodels.tools.tools import maybe_unwrap_results
+from statsmodels.tools.validation import int_like
 
 _mice_data_example_1 = """
     >>> imp = mice.MICEData(data)
@@ -136,10 +137,44 @@ _mice_data_example_1 = """
 
 
 class PatsyFormula:
-    """A simple wrapper for a string to be interpreted as a Patsy formula"""
+    """
+    A simple wrapper for a string to be interpreted as a formula
+
+    Values of this type in the `init_kwds`, `fit_kwds` or `predict_kwds`
+    of `MICEData.set_imputer` are replaced by the design matrix of the
+    formula, evaluated on the current imputed data and subset to the rows
+    used by the imputation model.  A design matrix with one column is
+    passed as a 1-d array.
+
+    Parameters
+    ----------
+    formula : str
+        The right-hand side of a formula, for example ``"x1"`` or
+        ``"x1 + x2"``.  No intercept is added.
+    """
 
     def __init__(self, formula):
         self.formula = "0 + " + formula
+
+
+# The largest number of terms that the default formulas of MICEData join
+# with "+" without parentheses
+_MAX_FLAT_TERMS = 100
+
+
+def _sum_terms(terms):
+    """
+    Join terms with "+", grouping long sums in nested parentheses
+
+    The patsy formula parser recurses once per "+", so a sum of a few
+    hundred terms exceeded the recursion limit (gh-4369).  The groups keep
+    the terms and their order, and the depth of the nesting grows with the
+    logarithm of the number of terms.
+    """
+    if len(terms) <= _MAX_FLAT_TERMS:
+        return " + ".join(terms)
+    mid = len(terms) // 2
+    return f"({_sum_terms(terms[:mid])}) + ({_sum_terms(terms[mid:])})"
 
 
 class MICEData:
@@ -151,11 +186,12 @@ class MICEData:
     ----------
     data : DataFrame
         The data set, which is copied internally.
-    perturbation_method : str, optional
-        The default perturbation method
+    perturbation_method : {"gaussian", "boot"}, optional
+        The default perturbation method for all variables.  See Notes.
     k_pmm : int, optional
         The number of nearest neighbors to use during predictive mean
-        matching.  Can also be specified in `set_imputer`.
+        matching, for the variables without their own value from
+        `set_imputer`.
     history_callback : callable, optional
         A function that is called after each complete imputation
         cycle.  The return value is appended to `history`.  The
@@ -230,6 +266,10 @@ class MICEData:
 
         self.rng = check_random_state(rng)
         self.regularized = {}
+        # The default number of PMM donors, and the numbers set for single
+        # variables with set_imputer
+        self.k_pmm = k_pmm
+        self._k_pmm = {}
 
         # Drop observations where all variables are missing.  ``copy()``
         # ensures we never modify the user's frame in place (see the
@@ -298,8 +338,6 @@ class MICEData:
         self._cycle_order = [vnames[i] for i in ii]
 
         self._initial_imputation()
-
-        self.k_pmm = k_pmm
 
     def next_sample(self):
         """
@@ -379,12 +417,23 @@ class MICEData:
         init_kwds=None,
         fit_kwds=None,
         predict_kwds=None,
-        k_pmm=20,
+        k_pmm=None,
         perturbation_method=None,
         regularized=False,
     ):
         """
         Specify the imputation process for a single variable
+
+        `k_pmm` sets the number of donors in predictive mean matching for
+        `endog_name` only.  If it is None, the variable keeps its number of
+        donors, which is initially the `k_pmm` of `MICEData`.
+
+        .. versionchanged:: 0.16.0
+
+           `k_pmm` sets the number of donors of `endog_name` only.  Before,
+           it set the number for all variables, and its default of 20
+           replaced the `k_pmm` of `MICEData` for all variables whenever
+           `set_imputer` was called.
 
         Parameters
         ----------
@@ -394,7 +443,10 @@ class MICEData:
             Conditional formula for imputation. Defaults to a formula
             with main effects for all other variables in dataset.  The
             formula should only include an expression for the mean
-            structure, e.g., use 'x1 + x2' not 'x4 ~ x1 + x2'.
+            structure, e.g., use 'x1 + x2' not 'x4 ~ x1 + x2'.  If there are
+            more than 100 other variables, the main effects of the default
+            formula are grouped in nested parentheses, which gives the same
+            model.
         model_class : statsmodels model, optional
             Conditional model for imputation. Defaults to OLS.  See below
             for more information.
@@ -407,10 +459,10 @@ class MICEData:
         k_pmm : int, optional
             Determines number of neighboring observations from which
             to randomly sample when using predictive mean matching.
-        perturbation_method : str, optional
-            Either 'gaussian' or 'boot'. Determines the method
-            for perturbing parameters in the imputation model.  If
-            None, uses the default specified at class initialization.
+        perturbation_method : {"gaussian", "boot"}, optional
+            Determines the method for perturbing parameters in the
+            imputation model.  If None, uses the default specified at
+            class initialization.
         regularized : bool, optional
             If True, `fit_regularized` rather than `fit` is called
             when fitting the imputation model for this variable.  If
@@ -424,12 +476,14 @@ class MICEData:
               that is an array-like object.
             * The object returned from `fit` must have a cov_params method
               that returns a square array-like object.
-            * The model must have a `predict` method.
+            * The model must have a `predict` method that returns an
+              ndarray, a Series or an object with a `predicted_values`
+              attribute.
         """
 
         if formula is None:
             main_effects = [x for x in self.data.columns if x != endog_name]
-            fml = endog_name + " ~ " + " + ".join(main_effects)
+            fml = endog_name + " ~ " + _sum_terms(main_effects)
             self.conditional_formula[endog_name] = fml
         else:
             fml = endog_name + " ~ " + formula
@@ -452,7 +506,9 @@ class MICEData:
         if perturbation_method is not None:
             self.perturbation_method[endog_name] = perturbation_method
 
-        self.k_pmm = k_pmm
+        k_pmm = int_like(k_pmm, "k_pmm", optional=True)
+        if k_pmm is not None:
+            self._k_pmm[endog_name] = k_pmm
         self.regularized[endog_name] = regularized
 
     def _store_changes(self, col, vals):
@@ -506,7 +562,8 @@ class MICEData:
         Returns
         -------
         endog_obs : ndarray
-            Observed values of the variable to be imputed.
+            Observed values of the variable to be imputed, as a 2-d array
+            with one column.
         exog_obs : ndarray
             Current values of the predictors where the variable to be
             imputed is observed.
@@ -618,14 +675,17 @@ class MICEData:
 
         Parameters
         ----------
-        ax : AxesSubplot, optional
+        ax : matplotlib.axes.Axes, optional
             Axes on which to draw the plot. Created if not provided.
-        row_order : str, optional
-            The method for ordering the rows.  Must be one of 'pattern',
-            'proportion', or 'raw'.
-        column_order : str, optional
-            The method for ordering the columns.  Must be one of 'pattern',
-            'proportion', or 'raw'.
+        row_order : {"pattern", "proportion", "raw"}, optional
+            The method for ordering the rows: by their pattern of missing
+            values, by their proportion of missing values, or in the order
+            of the data.
+        column_order : {"pattern", "proportion", "raw"}, optional
+            The method for ordering the columns: by the covariance of their
+            missing value indicators with the indicators of the first
+            column, by their proportion of missing values, or in the order
+            of the data.
         hide_complete_rows : bool, optional
             If True, rows with no missing values are not drawn.
         hide_complete_columns : bool, optional
@@ -731,19 +791,19 @@ class MICEData:
             The variable to be plotted on the horizontal axis.
         col2_name : str
             The variable to be plotted on the vertical axis.
-        lowess_args : dict, optional
+        lowess_args : dict of dict, optional
             A dictionary of dictionaries, keys are 'ii', 'io', 'oi'
             and 'oo', where 'o' denotes 'observed' and 'i' denotes
             imputed.  See Notes for details.
         lowess_min_n : int, optional
             Minimum sample size to plot a lowess fit
-        jitter : float or tuple, optional
+        jitter : float or tuple of float, optional
             Standard deviation for jittering points in the plot.
             Either a single scalar applied to both axes, or a tuple
             containing x-axis jitter and y-axis jitter, respectively.
         plot_points : bool, optional
             If True, the data points are plotted.
-        ax : AxesSubplot, optional
+        ax : matplotlib.axes.Axes, optional
             Axes on which to plot, created if not provided.
 
         Returns
@@ -775,8 +835,9 @@ class MICEData:
         ix_oi = np.intersect1d(ix1o, ix2i)
         ix_oo = np.intersect1d(ix1o, ix2o)
 
-        vec1 = np.require(self.data[col1_name], requirements="W")
-        vec2 = np.require(self.data[col2_name], requirements="W")
+        # Copies, so that the jitter does not change the data
+        vec1 = np.array(self.data[col1_name], dtype=float)
+        vec2 = np.array(self.data[col2_name], dtype=float)
 
         if jitter is not None:
             if np.isscalar(jitter):
@@ -846,19 +907,19 @@ class MICEData:
         ----------
         col_name : str
             The variable to be plotted on the horizontal axis.
-        lowess_args : dict-like, optional
+        lowess_args : dict of dict, optional
             Keyword arguments passed to lowess fit.  A dictionary of
             dictionaries, keys are 'o' and 'i' denoting 'observed' and
             'imputed', respectively.
         lowess_min_n : int, optional
             Minimum sample size to plot a lowess fit
-        jitter : float or tuple, optional
+        jitter : float or tuple of float, optional
             Standard deviation for jittering points in the plot.
             Either a single scalar applied to both axes, or a tuple
             containing x-axis jitter and y-axis jitter, respectively.
         plot_points : bool, optional
             If True, the data points are plotted.
-        ax : AxesSubplot, optional
+        ax : matplotlib.axes.Axes, optional
             Axes on which to plot, created if not provided.
 
         Returns
@@ -883,7 +944,8 @@ class MICEData:
         ixi = self.ix_miss[col_name]
         ixo = self.ix_obs[col_name]
 
-        vec1 = np.require(self.data[col_name], requirements="W")
+        # A copy, so that the jitter does not change the data
+        vec1 = np.array(self.data[col_name], dtype=float)
 
         # Fitted values
         formula = self.conditional_formula[col_name]
@@ -891,7 +953,7 @@ class MICEData:
         endog, exog = mgr.get_matrices(formula, self.data, pandas=True)
         results = self.results[col_name]
         vec2 = results.predict(exog=exog)
-        vec2 = self._get_predicted(vec2)
+        vec2 = np.array(self._get_predicted(vec2), dtype=float)
 
         if jitter is not None:
             if np.isscalar(jitter):
@@ -956,7 +1018,7 @@ class MICEData:
         ----------
         col_name : str
             The name of the variable to be plotted.
-        ax : AxesSubplot, optional
+        ax : matplotlib.axes.Axes, optional
             An axes on which to draw the histograms.  If not provided,
             one is created.
         imp_hist_args : dict, optional
@@ -1160,13 +1222,26 @@ class MICEData:
         -----
         The `perturb_params` method must be called first to define the
         model.
+
+        Each missing value is replaced by the observed value of a donor,
+        drawn with equal probability from the `k_pmm` observed cases whose
+        predictions are closest to the prediction for the missing case.  If
+        there are at most `k_pmm` observed cases, all of them are donors.
+
+        .. versionchanged:: 0.16.0
+
+           If there are fewer than `k_pmm` observed cases, all of them are
+           donors with equal probability.  Before, the observed cases with
+           the smallest and largest predictions were drawn too often.
         """
 
-        k_pmm = self.k_pmm
+        k_pmm = self._k_pmm.get(vname, self.k_pmm)
 
         endog_obs, exog_obs, exog_miss, predict_obs_kwds, predict_miss_kwds = (
             self.get_split_data(vname)
         )
+        # Every observed value is a donor if there are at most k_pmm of them
+        k_pmm = min(k_pmm, len(endog_obs))
 
         # Predict imputed variable for both missing and non-missing
         # observations
@@ -1263,7 +1338,7 @@ class MICE:
 
            Results without a ``_results`` attribute, for example those of
            ``PHReg``, are accepted.
-    data : MICEData instance
+    data : MICEData
         MICEData object containing the data set for which
         missing values will be imputed
     n_skip : int, optional
@@ -1309,7 +1384,7 @@ class MICE:
 
         Returns
         -------
-        result
+        result : Results
             The results instance for the analysis model, obtained by
             fitting the analysis model to one imputed data set.
 
@@ -1442,6 +1517,16 @@ class MICEResults(LikelihoodModelResults):
     of missing information for each parameter.  Instances are
     returned by `MICE.fit` and `MICE.combine`.
 
+    Parameters
+    ----------
+    model : MICE
+        The MICE instance whose analysis model results are pooled.
+    params : ndarray
+        The pooled parameter estimates.
+    normalized_cov_params : ndarray
+        The pooled covariance matrix of the parameter estimates divided
+        by the scale.
+
     Attributes
     ----------
     params : ndarray
@@ -1454,13 +1539,13 @@ class MICEResults(LikelihoodModelResults):
         The average scale parameter across the analysis models fit
         to the imputed data sets.
     frac_miss_info : ndarray
-        The fraction of missing information for each parameter.
+        The fraction of missing information for each parameter.  See
+        Notes.
     exog_names : list of str
         The names of the explanatory variables in the analysis
         model.
-    endog_names : list of str
-        The names of the dependent variable(s) in the analysis
-        model.
+    endog_names : str
+        The name of the dependent variable in the analysis model.
     model_class : statsmodels model
         The model class used to fit the analysis model to each
         imputed data set.
@@ -1469,6 +1554,17 @@ class MICEResults(LikelihoodModelResults):
     --------
     MICE.fit
     MICE.combine
+
+    Notes
+    -----
+    The results of the :math:`m` imputed data sets are pooled with
+    Rubin's rules.  The covariance matrix of the pooled estimates is
+    :math:`T = W + (1 + 1/m) B`, where :math:`W` is the average of the
+    covariance matrices of the analysis models and :math:`B` is the sample
+    covariance matrix of their parameter estimates.  The fraction of
+    missing information of a parameter is estimated by
+    :math:`(1 + 1/m) B_{jj} / T_{jj}`, which does not include a
+    small-sample adjustment for the degrees of freedom.
     """
 
     def __init__(self, model, params, normalized_cov_params):

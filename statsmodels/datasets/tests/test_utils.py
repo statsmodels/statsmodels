@@ -4,6 +4,8 @@ from statsmodels.compat.python import PYTHON_IMPL_WASM
 from io import BytesIO
 from pathlib import Path
 from socket import timeout
+import sys
+import types
 from urllib.error import HTTPError, URLError
 import zlib
 
@@ -286,6 +288,161 @@ def test_get_rdataset_not_in_index(fake_rdatasets, dataname, package):
     msg = f"Item {dataname} from Package {package} was not found"
     with pytest.raises(ValueError, match=msg):
         get_rdataset(dataname, package)
+
+
+class FakeJsException(Exception):
+    """The JsException of pyodide.ffi"""
+
+
+class FakeXMLHttpRequest:
+    """
+    The XMLHttpRequest of a browser that serves the files of a FakeRdatasets.
+
+    responses maps a file to the (status, statusText) of an error response or
+    to the exception that send raises. A file that is not served is a 404.
+    """
+
+    rdatasets = None
+    requested = None
+    responses = None
+
+    @classmethod
+    def new(cls):
+        return cls()
+
+    def open(self, method, url, is_async):
+        assert method == "GET"
+        assert is_async is False
+        self.url = url
+
+    def send(self):
+        self.requested.append(self.url)
+        key = self.url[len(RDATASETS) :]
+        response = self.responses.get(key)
+        if isinstance(response, Exception):
+            raise response
+        content = self.rdatasets.files.get(key)
+        if response is not None:
+            self.status, self.statusText = response
+            self.responseText = self.statusText
+        elif content is None:
+            self.status, self.statusText = 404, "Not Found"
+            self.responseText = "404: Not Found"
+        else:
+            self.status, self.statusText = 200, "OK"
+            self.responseText = content.decode("utf-8")
+
+
+def _fake_pyodide(monkeypatch, **js_globals):
+    # Run as in Pyodide, with a js module that has js_globals
+    js = types.ModuleType("js")
+    for name, value in js_globals.items():
+        setattr(js, name, value)
+    pyodide = types.ModuleType("pyodide")
+    pyodide.ffi = types.ModuleType("pyodide.ffi")
+    pyodide.ffi.JsException = FakeJsException
+    monkeypatch.setattr(utils, "PYTHON_IMPL_WASM", True)
+    monkeypatch.setitem(sys.modules, "js", js)
+    monkeypatch.setitem(sys.modules, "pyodide", pyodide)
+    monkeypatch.setitem(sys.modules, "pyodide.ffi", pyodide.ffi)
+
+
+@pytest.fixture
+def fake_browser(monkeypatch, fake_rdatasets):
+    # Pyodide in a browser, which has XMLHttpRequest
+    xmlhttprequest = type(
+        "XMLHttpRequest",
+        (FakeXMLHttpRequest,),
+        {"rdatasets": fake_rdatasets, "requested": [], "responses": {}},
+    )
+    _fake_pyodide(monkeypatch, XMLHttpRequest=xmlhttprequest)
+    return xmlhttprequest
+
+
+# On WebAssembly, the tests of the real Pyodide are the ones above
+FAKE_PYODIDE = pytest.mark.skipif(
+    PYTHON_IMPL_WASM, reason="Replaces the js and pyodide modules"
+)
+
+
+@FAKE_PYODIDE
+@pytest.mark.parametrize("cache", [False, True], ids=["no-cache", "cache"])
+def test_get_rdataset_browser(fake_browser, fake_rdatasets, cache):
+    # urlopen cannot connect in a browser, so the files are downloaded with
+    # XMLHttpRequest, which decodes the text
+    doc = "Duncan\n======\n\nPrestige des métiers, the Duncan fixture.\n"
+    fake_rdatasets.files["doc/carData/rst/Duncan.rst"] = doc.encode("utf-8")
+    ds = get_rdataset("Duncan", "carData", cache=cache)
+    assert ds.from_cache is False
+    expected = pd.read_csv(
+        BytesIO(RDATASETS_FILES["csv/carData/Duncan.csv"]), index_col=0
+    )
+    assert_frame_equal(ds.data, expected)
+    assert ds.title == "Duncan's Occupational Prestige Data"
+    assert ds.__doc__ == doc
+    assert fake_browser.requested == [
+        f"{RDATASETS}csv/carData/Duncan.csv",
+        f"{RDATASETS}datasets.csv",
+        f"{RDATASETS}doc/carData/rst/Duncan.rst",
+    ]
+    assert fake_rdatasets.requested == []
+    if cache:
+        cached = get_rdataset("Duncan", "carData", cache=True)
+        assert cached.from_cache is True
+        assert_frame_equal(cached.data, expected)
+        assert cached.__doc__ == doc
+        assert len(fake_browser.requested) == 3
+
+
+@FAKE_PYODIDE
+@pytest.mark.parametrize(
+    "missing", ["csv/carData/Duncan.csv", "doc/carData/rst/Duncan.rst"]
+)
+def test_get_rdataset_browser_not_found(fake_browser, fake_rdatasets, missing):
+    # XMLHttpRequest does not raise for an HTTP error, so a 404 must be
+    # read from the status
+    del fake_rdatasets.files[missing]
+    with pytest.raises(ValueError, match="Dataset Duncan was not found") as info:
+        get_rdataset("Duncan", "carData")
+    error = info.value.__cause__
+    assert isinstance(error, HTTPError)
+    assert error.code == 404
+    assert error.url == f"{RDATASETS}{missing}"
+    assert error.read() == b"404: Not Found"
+    error.close()
+
+
+@FAKE_PYODIDE
+def test_get_rdataset_browser_http_error_propagates(fake_browser):
+    fake_browser.responses["csv/carData/Duncan.csv"] = (429, "Too Many Requests")
+    with pytest.raises(HTTPError, match="HTTP Error 429: Too Many Requests") as info:
+        get_rdataset("Duncan", "carData")
+    assert info.value.code == 429
+    info.value.close()
+
+
+@FAKE_PYODIDE
+def test_get_rdataset_browser_network_error(fake_browser):
+    # send raises for an unknown host or a blocked cross-origin request
+    error = FakeJsException("NetworkError: Failed to execute 'send'")
+    fake_browser.responses["datasets.csv"] = error
+    with pytest.raises(URLError, match="NetworkError") as info:
+        get_rdataset("Duncan", "carData")
+    assert not isinstance(info.value, HTTPError)
+    assert info.value.__cause__ is error
+
+
+@FAKE_PYODIDE
+@pytest.mark.parametrize("js", ["node", "no-js-module"])
+def test_get_rdataset_wasm_without_browser(fake_rdatasets, monkeypatch, js):
+    # Pyodide in Node.js has no XMLHttpRequest and other WebAssembly builds
+    # have no js module: urlopen is used there
+    _fake_pyodide(monkeypatch)
+    if js == "no-js-module":
+        monkeypatch.setitem(sys.modules, "js", None)
+    ds = get_rdataset("Duncan", "carData")
+    assert ds.data["prestige"].tolist() == [82, 83, 90]
+    assert len(fake_rdatasets.requested) == 3
 
 
 def test_webuse():

@@ -355,6 +355,8 @@ def plotting_positions(df, censorship, cohn):
     Parameters
     ----------
     df : DataFrame
+        The sorted data with the "det_limit_index" and "rank" columns of
+        each observation.
 
     censorship : str
         Name of the column in the dataframe that indicates that a
@@ -539,7 +541,7 @@ def impute_ros(
     max_fraction_censored : float, optional
         The maximum fraction of censored data below which ROS can be
         used to impute the censored observations. When this fraction is
-        exceeded, simple substituion is used instead. Default is 0.8.
+        exceeded, simple substitution is used instead. Default is 0.8.
 
     substitution_fraction : float, optional
         The fraction of the detection limit to be used during simple
@@ -567,10 +569,6 @@ def impute_ros(
         The final observations where the censored values have either been
         imputed through ROS or substituted as a fraction of the
         detection limit.
-
-    Notes
-    -----
-    This function requires pandas 0.14 or more recent.
     """
 
     # process arrays into a dataframe, if necessary

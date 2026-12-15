@@ -600,6 +600,24 @@ class TestGAMMPGBS(CheckGAMMixin):
         assert_allclose(predicted, res1.fittedvalues[2:4], rtol=1e-13)
         assert_allclose(predicted, res2.fitted_values[2:4], rtol=self.rtol_fitted)
 
+    def test_predict_single_smooth_row(self):
+        exog = self.exog[2:3]
+        smooth = self.bs.x[2]
+        expected = self.res2.fitted_values[2:3]
+        predicted = self.res1a.predict(exog=exog, exog_smooth=smooth)
+        pred = self.res1a.get_prediction(exog=exog, exog_smooth=smooth)
+        assert predicted.shape == pred.predicted_mean.shape == (1,)
+        assert_allclose(predicted, expected, rtol=self.rtol_fitted)
+        assert_allclose(pred.predicted_mean, expected, rtol=self.rtol_fitted)
+        expected_se = self.res1a.get_prediction().se_mean[2:3]
+        assert_allclose(pred.se_mean, expected_se, rtol=1e-12)
+
+    @pytest.mark.parametrize("smooth", [[2500.0], [2500.0, 100.0, 5.0]])
+    def test_predict_wrong_smooth_width(self, smooth):
+        msg = rf"one value per smooth variable \(2\).*got {len(smooth)}"
+        with pytest.raises(ValueError, match=msg):
+            self.res1a.predict(exog=self.exog[2:3], exog_smooth=smooth)
+
     @pytest.mark.slow
     def test_crossval(self):
         # includes some checks that penalization in the model is unchanged

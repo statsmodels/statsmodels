@@ -3,7 +3,7 @@ import pandas as pd
 from scipy.stats.distributions import chi2, norm
 
 from statsmodels.graphics import utils
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 
 def _calc_survfunc_right(time, status, weights=None, entry=None, compress=True,
@@ -178,12 +178,16 @@ def _calc_incidence_right(time, status, weights=None):
         return ip, None, utime
     se = []
     da = sum(d)
+    # The Greenwood terms of the all-cause survival function.  If everyone at
+    # risk fails, which can only happen at the last time, the term is
+    # infinite, but it is multiplied by the square of the change of the
+    # incidence after that time, which is zero.
+    rg = np.divide(da, n * (n - da), out=np.zeros(len(n)), where=n > da)
     for k in range(ngrp):
 
-        ra = da / (n * (n - da))
-        v = ip[k]**2 * np.cumsum(ra)
-        v -= 2 * ip[k] * np.cumsum(ip[k] * ra)
-        v += np.cumsum(ip[k]**2 * ra)
+        v = ip[k]**2 * np.cumsum(rg)
+        v -= 2 * ip[k] * np.cumsum(ip[k] * rg)
+        v += np.cumsum(ip[k]**2 * rg)
 
         ra = (n - d[k]) * d[k] / n
         v += np.cumsum(sp0**2 * ra)
@@ -240,9 +244,22 @@ class CumIncidenceRight:
         Optional title used for plots and summary output.
     freq_weights : array_like, optional
         Optional frequency weights
+
+        .. versionchanged:: 0.16.0
+
+           With `exog`, each weight is used for its own observation. Before,
+           the weights were used in the order of the observations sorted by
+           time, which changed the estimate unless `time` was sorted.
     exog : array_like, optional
         Optional, if present used to account for violation of
         independent censoring.
+
+        .. versionchanged:: 0.16.0
+
+           With tied times, the local estimates use the weighted numbers at
+           risk and of failures at each time. Before, the number at risk at
+           a tied time only included the last of the tied observations, so
+           that the estimates were too large and could exceed 1.
     bw_factor : float, optional
         Band-width multiplier for kernel-based estimation.  Only
         used if exog is provided.
@@ -260,9 +277,15 @@ class CumIncidenceRight:
     cinc : list of ndarray
         cinc[k-1] contains the estimated cumulative incidence rates
         for outcome k=1,2,...
-    cinc_se : list of ndarray or None
-        The standard errors for the values in `cinc`.  Not available when
-        exog and/or frequency weights are provided.
+    cinc_se : list of ndarray, ndarray or None
+        The standard errors for the values in `cinc`.  Not available with
+        frequency weights, when it is None, or with exog, when it is an
+        array of NaN with a row for each cause.
+
+        .. versionchanged:: 0.16.0
+
+           If everyone at risk fails at the last time, the standard errors
+           at that time are finite. Before, they were NaN.
 
     Notes
     -----
@@ -358,9 +381,22 @@ class SurvfuncRight:
         Optional title used for plots and summary output.
     freq_weights : array_like, optional
         Optional frequency weights
+
+        .. versionchanged:: 0.16.0
+
+           With `exog`, each weight is used for its own observation. Before,
+           the weights were used in the order of the observations sorted by
+           time, which changed the estimate unless `time` was sorted.
     exog : array_like, optional
         Optional, if present used to account for violation of
         independent censoring.
+
+        .. versionchanged:: 0.16.0
+
+           With tied times, the local estimates use the weighted numbers at
+           risk and of failures at each time. Before, each of the tied
+           observations had its own number at risk, so that the estimates
+           depended on the order of the tied observations.
     bw_factor : float, optional
         Band-width multiplier for kernel-based estimation.  Only used
         if exog is provided.
@@ -404,6 +440,12 @@ class SurvfuncRight:
     the censoring becomes independent when conditioning on the
     covariates in exog.  See Zeng et al. (2004) for details.
 
+    .. versionchanged:: 0.16.0
+
+       The arguments are converted to arrays before they are checked. Before,
+       a list `exog` raised an ``AttributeError``, and with lists `time` and
+       `entry`, an entry time on or after the event time was not detected.
+
     References
     ----------
     D. Zeng (2004).  Estimating marginal survival function by
@@ -415,22 +457,25 @@ class SurvfuncRight:
     def __init__(self, time, status, entry=None, title=None,
                  freq_weights=None, exog=None, bw_factor=1.):
 
+        # Convert before the checks, which need arrays
+        time = self.time = array_like(time, "time", dtype=None)
+        status = self.status = array_like(status, "status", dtype=None)
+        freq_weights = self.freq_weights = array_like(
+            freq_weights, "freq_weights", dtype=None, optional=True
+        )
+        entry = array_like(entry, "entry", dtype=None, optional=True)
+        exog = array_like(exog, "exog", dtype=None, optional=True)
         _checkargs(time, status, entry, freq_weights, exog)
-        time = self.time = np.asarray(time)
-        status = self.status = np.asarray(status)
-        self.freq_weights = None
-        if freq_weights is not None:
-            freq_weights = self.freq_weights = np.asarray(freq_weights)
 
         if entry is not None:
-            entry = self.entry = np.asarray(entry)
+            self.entry = entry
 
         self.title = "" if not title else title
         if exog is not None:
             if entry is not None:
                 raise ValueError("exog and entry cannot both be present")
             from ._kernel_estimates import _kernel_survfunc
-            exog = self.exog = np.asarray(exog)
+            self.exog = exog
             nobs = exog.shape[0]
             kw = nobs**(-1/3.0) * bw_factor
 
@@ -576,8 +621,11 @@ class SurvfuncRight:
         Notes
         -----
         The confidence interval is obtained by inverting Z-tests.  The
-        limits of the confidence interval will always be observed
+        finite limits of the confidence interval are always observed
         event times.
+        If the confidence interval extends beyond the last event time,
+        the upper limit is inf, and if no event time is in the confidence
+        interval, both limits are NaN.
 
         References
         ----------
@@ -760,7 +808,7 @@ class SurvfuncRight:
 def survdiff(time, status, group, weight_type=None, strata=None,
              entry=None, **kwargs):
     """
-    Test for the equality of two survival distributions
+    Test for the equality of survival distributions
 
     Parameters
     ----------
@@ -771,7 +819,7 @@ def survdiff(time, status, group, weight_type=None, strata=None,
         event occurred, status=0 indicates that the observation was
         censored.
     group : array_like
-        Indicators of the two groups
+        The group labels. There can be two or more groups.
     weight_type : str, optional
         The following weight types are implemented:
 
@@ -783,17 +831,25 @@ def survdiff(time, status, group, weight_type=None, strata=None,
         - gb : Gehan-Breslow, weights by the number at risk
         - tw : Tarone-Ware, weights by the square root of the number at risk
 
+        .. versionchanged:: 0.16.0
+
+           With `entry`, S of the Fleming-Harrington weights is the pooled
+           survival function with delayed entry. Before, the weights, the
+           statistic and the p-value were NaN.
     strata : array_like, optional
         Optional stratum indicators for a stratified test
     entry : array_like, optional
         Entry times to handle left truncation. The subject is not in
         the risk set on or before the entry time.
+    **kwargs
+        Only `fh_p`, the exponent of the Fleming-Harrington weights, which
+        is required if `weight_type` is "fh".
 
     Returns
     -------
     chisq : float
-        The chi-square (1 degree of freedom) distributed test
-        statistic value
+        The test statistic, chi-square distributed with the number of
+        groups minus 1 degrees of freedom.
     pvalue : float
         The p-value for the chi^2 test
     """
@@ -888,11 +944,13 @@ def _survdiff(time, status, group, weight_type, gr, entry=None,
                 raise ValueError(msg)
             fh_p = kwargs["fh_p"]
             # Calculate the survivor function directly to avoid the
-            # overhead of creating a SurvfuncRight object
-            sp = 1 - obs / nrisk_tot.astype(np.float64)
-            sp = np.log(sp)
-            sp = np.cumsum(sp)
-            sp = np.exp(sp)
+            # overhead of creating a SurvfuncRight object. With entry
+            # times nobody is at risk at the first entry time, where
+            # there are no events.
+            haz = np.divide(
+                obs, nrisk_tot, out=np.zeros(ml), where=nrisk_tot > 0
+            )
+            sp = np.cumprod(1 - haz)
             weights = sp**fh_p
             weights = np.roll(weights, 1)
             weights[0] = 1
@@ -951,6 +1009,19 @@ def plot_survfunc(survfuncs, ax=None):
     Figure
         A figure instance on which the plot was drawn.
 
+    Notes
+    -----
+    For each survivor function, a step function and the censoring times are
+    drawn. The step function is labeled with the title of the survivor
+    function, or "Group k" for the k-th survivor function if it has no
+    title, and the censoring times are labeled with the same label and
+    " points".
+
+    .. versionchanged:: 0.16.0
+
+       Survivor functions without a title are labeled "Group k". Before, the
+       label was empty, so that the step function was not in the legend.
+
     Examples
     --------
     Add a legend:
@@ -965,7 +1036,7 @@ def plot_survfunc(survfuncs, ax=None):
     >>> ax = fig.get_axes()[0]
     >>> ax.set_position([0.1, 0.1, 0.64, 0.8])
     >>> ha, lb = ax.get_legend_handles_labels()
-    >>> leg = fig.legend((ha[0], ha[1]), (lb[0], lb[1]), loc='center right')
+    >>> leg = fig.legend((ha[0], ha[2]), (lb[0], lb[2]), loc='center right')
 
     Change the line colors:
 
@@ -974,7 +1045,7 @@ def plot_survfunc(survfuncs, ax=None):
     >>> ax.set_position([0.1, 0.1, 0.64, 0.8])
     >>> ha, lb = ax.get_legend_handles_labels()
     >>> ha[0].set_color('purple')
-    >>> ha[1].set_color('orange')
+    >>> ha[2].set_color('orange')
     """
 
     fig, ax = utils.create_mpl_ax(ax)
@@ -1000,7 +1071,8 @@ def plot_survfunc(survfuncs, ax=None):
             surv_times = np.concatenate((surv_times, [mxt]))
             surv_prob = np.concatenate((surv_prob, [surv_prob[-1]]))
 
-        label = getattr(sf, "title", f"Group {gx + 1:d}")
+        # SurvfuncRight sets title to "" if it is not given
+        label = sf.title or f"Group {gx + 1:d}"
 
         li, = ax.step(surv_times, surv_prob, "-", label=label, lw=2,
                       where="post")

@@ -1,0 +1,5 @@
+- Predictive mean matching in ``MICEData`` imputed the observed values with
+  the smallest and largest predictions far too often when a variable had fewer
+  than ``k_pmm`` observed values. Each observed value is now drawn with equal
+  probability. Variables with at least ``k_pmm`` observed values are
+  unchanged. :pr:`12128`

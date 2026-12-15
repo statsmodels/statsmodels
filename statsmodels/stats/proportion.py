@@ -550,7 +550,11 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
     k = len(counts)
     proportions = counts / n
     if method == "goodman":
-        chi2 = stats.chi2.ppf(1 - alpha / k, 1)
+        # The survival function is used instead of ``ppf(1 - alpha / k, 1)``
+        # because ``1 - alpha / k`` rounds to exactly 1.0 for a very small
+        # alpha, and ``chi2.ppf(1.0, 1)`` is inf, which turns every bound into
+        # nan. ``isf`` stays finite for the same alpha.
+        chi2 = stats.chi2.isf(alpha / k, 1)
         delta = chi2**2 + (4 * n * proportions * chi2 * (1 - proportions))
         region = (
             (2 * n * proportions + chi2 + np.array([-np.sqrt(delta), np.sqrt(delta)]))

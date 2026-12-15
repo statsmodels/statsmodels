@@ -767,6 +767,132 @@ def _baseline_hazard_data():
     return time, status, exog, entry, strata, offset
 
 
+@pytest.mark.parametrize(
+    "kwds, match",
+    [
+        ({"entry": "short"}, "must all have the same length"),
+        ({"endog": "negative"}, "endog must be non-negative"),
+        ({"entry": "negative"}, "entry time must be non-negative"),
+        ({"entry": "late"}, "entry times may not occur after"),
+    ],
+)
+def test_invalid_data(kwds, match):
+    # With missing="none" the lengths are not checked before
+    time, status, exog, entry, _, _ = _baseline_hazard_data()
+    values = {
+        "short": entry[:-1],
+        # only the first entry time is after its time
+        "late": np.r_[time[0] + 1, np.zeros(len(time) - 1)],
+        # only the first value is negative, and only slightly
+        "negative": np.r_[-0.01, (entry if "entry" in kwds else time)[1:]],
+    }
+    args = {"endog": time, "exog": exog, "status": status, "missing": "none"}
+    args.update({k: values[v] for k, v in kwds.items()})
+    with pytest.raises(ValueError, match=match):
+        PHReg(**args)
+
+
+def test_groups_invalid():
+    time, status, exog, _, _, _ = _baseline_hazard_data()
+    mod = PHReg(time, exog, status)
+    with pytest.raises(ValueError, match="len\\(groups\\) = 79 and len\\(endog\\) = 80"):
+        mod.fit(groups=np.arange(79), disp=0)
+    res = mod.fit(disp=0)
+    with pytest.raises(ValueError, match="`groups` must be specified"):
+        mod.robust_covariance(res.params)
+
+
+
+def test_predict_arguments():
+    # The predictions from their definitions
+    time, status, exog, entry, strata, offset = _baseline_hazard_data()
+    res = PHReg(time, exog, status, strata=strata, offset=offset).fit(disp=0)
+    mod = res.model
+    params = res.params
+    bhaz = res.baseline_cumulative_hazard_function
+
+    # The model offset is only used with the model exog
+    lhr = exog @ params
+    pred = res.predict()
+    assert_allclose(pred.predicted_values, lhr + offset, rtol=1e-12)
+    se = np.sqrt(np.einsum("ij,jk,ik->i", exog, res.cov_params(), exog))
+    assert_allclose(pred.standard_errors, se, rtol=1e-12)
+    pred = res.predict(exog=exog)
+    assert_allclose(pred.predicted_values, lhr, rtol=1e-12)
+    pred = res.predict(exog=exog, offset=2 * offset)
+    assert_allclose(pred.predicted_values, lhr + 2 * offset, rtol=1e-12)
+    pred = mod.predict(params)
+    assert_allclose(pred.predicted_values, lhr + offset, rtol=1e-12)
+    assert pred.standard_errors is None
+    pred = mod.predict(params, pred_only=True)
+    assert isinstance(pred, np.ndarray)
+    assert_allclose(pred, lhr + offset, rtol=1e-12)
+    pred = mod.predict(params, pred_type="hr", pred_only=True)
+    assert_allclose(pred, np.exp(lhr + offset), rtol=1e-12)
+
+    # The model endog and strata are used with the model exog
+    cumhaz = np.array([bhaz[s](t) for s, t in zip(strata, time, strict=True)])
+    cumhaz *= np.exp(lhr + offset)
+    surv = mod.predict(params, pred_type="surv", pred_only=True)
+    assert_allclose(surv, np.exp(-cumhaz), rtol=1e-12)
+    pred = res.predict(pred_type="cumhaz")
+    assert_allclose(pred.predicted_values, cumhaz, rtol=1e-12)
+
+    with pytest.raises(ValueError, match=r"Type hazard not allowed|pred_type must be"):
+        res.predict(pred_type="hazard")
+    with pytest.raises(ValueError, match="`endog` must be provided"):
+        res.predict(exog=exog, pred_type="surv")
+    with pytest.raises(ValueError, match="`strata` must be provided"):
+        res.predict(exog=exog, endog=time, pred_type="surv")
+
+
+def test_get_distribution_exog():
+    time, status, exog, _, strata, _ = _baseline_hazard_data()
+    res = PHReg(time, exog, status, strata=strata).fit(disp=0)
+    # The rows of exog are assigned to the strata of the model
+    exog_x = exog * [2.0, 1.0]
+    dist = res.model.get_distribution(res.params, exog=exog_x)
+    base = res.baseline_cumulative_hazard
+    start = 0
+    for k, s in enumerate((0, 1)):
+        n_s = np.sum(strata == s)
+        # The mass at the first failure time t1 is 1 - exp(-exp(x'b) H(t1))
+        p0 = dist.pk[start : start + n_s, 0]
+        e_lp = -np.log1p(-p0) / base[k][1][0]
+        expected = np.exp(exog_x[strata == s] @ res.params)
+        assert_allclose(np.sort(e_lp), np.sort(expected), rtol=1e-10)
+        start += n_s
+
+
+@pytest.mark.parametrize("case", ["names", "one", "regularized"])
+def test_summary_text(case):
+    time, status, exog, entry, strata, _ = _baseline_hazard_data()
+    if case == "one":
+        # One stratum without failures, one observation with an entry time
+        status = status.copy()
+        status[strata == 1] = 0
+        entry = np.zeros_like(time)
+        entry[0] = time[0] / 2
+        res = PHReg(time, exog, status, entry=entry, strata=strata).fit(disp=0)
+        extra = [
+            "1 stratum dropped for having no events",
+            "1 observation has a positive entry time",
+        ]
+    elif case == "regularized":
+        res = PHReg(time, exog, status).fit_regularized(alpha=0.01, refit=True)
+        extra = ["Standard errors do not account for the regularization"]
+    else:
+        res = PHReg(time, exog, status).fit(disp=0)
+        extra = []
+    smry = res.summary(yname="duration", xname=["a", "b"])
+    assert smry.extra_txt == [
+        "Confidence intervals are for the hazard ratios",
+        *extra,
+    ]
+    assert list(smry.tables[1].index) == ["a", "b"]
+    assert smry.tables[0].iloc[1, 1] == "duration"
+
+
 # R survival 3.5.8: survfit(coxph(...), newdata=data.frame(x1=0, x2=0,
 # offset=0)), cumulative hazard at the first, the middle and the last failure
 # time of each stratum
@@ -816,6 +942,40 @@ def test_baseline_cumulative_hazard_r(case, ties):
         assert_allclose(func(time_h[-1] + 1), cumhaz[-1])
 
 
+def test_predict_stratum_without_failures():
+    # Stratum "b" has no failures. R 4.6.2, survival 3.8.12:
+    # fit <- coxph(Surv(t, s) ~ x + strata(g), ties = "breslow")
+    # coef(fit); basehaz(fit, centered = FALSE)
+    # sf <- survfit(fit, newdata = data.frame(x = c(0.5, 0.5), g = c("a", "b")))
+    # summary(sf, times = c(0.6, 1.0, 2.5))$surv
+    t = np.r_[1.2, 0.5, 2.3, 0.7, 1.9, 3.1, 0.4, 2.8, 1.5, 0.9, 2.2, 1.1]
+    s = np.r_[1, 1, 0, 1, 1, 0, 1, 1, 0, 0, 0, 0]
+    x = np.r_[0.3, -1.2, 0.8, 0.1, -0.5, 1.4, -0.9, 0.6, 0.2, -0.3, 1.0, -0.7]
+    g = np.repeat(["a", "b"], [8, 4])
+    res = PHReg(t, x[:, None], s, strata=g).fit(disp=0)
+    assert_allclose(res.params, [-1.94233594964335], rtol=1e-8)
+
+    times = np.r_[0.6, 1.0, 2.5]
+    surv_r = {"a": [0.9571852, 0.8817410, 0.7096242], "b": [1.0, 1.0, 1.0]}
+    for stratum, expected in surv_r.items():
+        exog = np.full((3, 1), 0.5)
+        strata = np.full(3, stratum)
+        pred = res.predict(exog=exog, endog=times, strata=strata, pred_type="surv")
+        assert_allclose(pred.predicted_values, expected, rtol=1e-6)
+
+    # The default predictions for the model data
+    cumhaz = res.predict(pred_type="cumhaz").predicted_values
+    surv = res.predict(pred_type="surv").predicted_values
+    bhaz = res.baseline_cumulative_hazard_function["a"]
+    expected = np.r_[bhaz(t[:8]) * np.exp(x[:8] * res.params[0]), np.zeros(4)]
+    assert_allclose(cumhaz, expected, rtol=1e-12)
+    assert_allclose(surv, np.exp(-expected), rtol=1e-12)
+
+    # Strata that are not in the model still raise
+    with pytest.raises(KeyError):
+        res.predict(exog=x[:1, None], endog=t[:1], strata=["c"], pred_type="surv")
+
+
 @pytest.mark.parametrize(
     "ties, surv_r",
     [
@@ -839,6 +999,84 @@ def test_predict_survival_r(ties, surv_r):
         exog=np.tile([0.5, 1.0], (len(times), 1)), endog=times, pred_type="surv"
     )
     assert_allclose(pred.predicted_values, surv_r, rtol=1e-9)
+
+
+def _array_like_inputs(kind, values):
+    # lists, tuples and pandas Series with an index that is not 0, ..., n - 1
+    if kind == "list":
+        return list(values)
+    if kind == "tuple":
+        return tuple(values)
+    return pd.Series(values, index=np.arange(len(values)) + 100)
+
+
+@pytest.mark.parametrize("kind", ["list", "tuple", "series"])
+def test_init_array_like(kind):
+    # status, entry, strata and offset are array_like. Lists and tuples raised
+    # AttributeError in the missing data handling.
+    time, status, exog, entry, strata, offset = _baseline_hazard_data()
+    strata = np.where(strata == 0, "a", "b")
+    kwds = {"status": status, "entry": entry, "strata": strata, "offset": offset}
+    res = PHReg(time, exog, ties="efron", **kwds).fit(disp=0)
+    kwds_x = {k: _array_like_inputs(kind, v) for k, v in kwds.items()}
+    mod_x = PHReg(time, exog, ties="efron", **kwds_x)
+    assert_allclose(mod_x.loglike(res.params), res.llf, rtol=1e-12)
+    assert_allclose(mod_x.score(res.params), res.model.score(res.params), atol=1e-12)
+    res_x = mod_x.fit(disp=0)
+    assert_allclose(res_x.params, res.params, rtol=1e-10)
+    assert_allclose(res_x.bse, res.bse, rtol=1e-10)
+
+
+@pytest.mark.parametrize("kind", ["list", "tuple", "series"])
+@pytest.mark.parametrize("pred_type", ["lhr", "hr", "cumhaz", "surv"])
+def test_predict_array_like(kind, pred_type):
+    # endog, strata and offset of predict are array_like. A list of endog
+    # values and Series with an index that is not 0, ..., n - 1 raised, a list
+    # of string strata gave NaN, and a Series offset was aligned by its index.
+    time, status, exog, entry, strata, offset = _baseline_hazard_data()
+    strata = np.where(strata == 0, "a", "b")
+    res = PHReg(time, exog, status, strata=strata, offset=offset).fit(disp=0)
+    ix = np.r_[3, 50, 7, 61, 0, 44]
+    kwds = {"endog": time[ix], "strata": strata[ix], "offset": offset[ix]}
+    pred = res.predict(exog=exog[ix], pred_type=pred_type, **kwds)
+    kwds_x = {k: _array_like_inputs(kind, v) for k, v in kwds.items()}
+    pred_x = res.predict(exog=exog[ix], pred_type=pred_type, **kwds_x)
+    assert isinstance(pred_x.predicted_values, np.ndarray)
+    assert np.all(np.isfinite(pred.predicted_values))
+    assert_allclose(pred_x.predicted_values, pred.predicted_values, rtol=1e-12)
+    if pred_type == "lhr":
+        assert_allclose(pred_x.standard_errors, pred.standard_errors, rtol=1e-12)
+    # the definition of the predictions
+    lhr = exog[ix] @ res.params + offset[ix]
+    if pred_type in ("lhr", "hr"):
+        expected = lhr if pred_type == "lhr" else np.exp(lhr)
+    else:
+        bhaz = res.baseline_cumulative_hazard_function
+        cumhaz = [bhaz[s](t) for s, t in zip(strata[ix], time[ix], strict=True)]
+        cumhaz = np.exp(lhr) * np.array(cumhaz)
+        expected = cumhaz if pred_type == "cumhaz" else np.exp(-cumhaz)
+    assert_allclose(pred.predicted_values, expected, rtol=1e-12)
+
+
+def test_predict_invalid_arguments():
+    time, status, exog, _, _, _ = _baseline_hazard_data()
+    res = PHReg(time, exog, status).fit(disp=0)
+    mod = res.model
+    with pytest.raises(ValueError, match="pred_type"):
+        res.predict(pred_type="hazard")
+    # pred_type is not case sensitive
+    pred = res.predict(pred_type="LHR").predicted_values
+    assert_allclose(pred, exog @ res.params, rtol=1e-12)
+    with pytest.raises(ValueError, match="params"):
+        mod.predict(np.ones((2, 2)))
+    with pytest.raises(ValueError, match="cov_params"):
+        mod.predict(res.params, cov_params=np.ones((2, 2, 2)))
+    with pytest.raises(ValueError, match="endog"):
+        mod.predict(res.params, endog=np.ones((len(time), 2)), pred_type="surv")
+    # pred_only is a bool
+    with pytest.warns(FutureWarning, match="pred_only"):
+        pred = mod.predict(res.params, pred_only="yes")
+    assert_allclose(pred, exog @ res.params, rtol=1e-12)
 
 
 @pytest.mark.parametrize("case", ["plain", "full"])
@@ -870,6 +1108,26 @@ def test_get_distribution_masses(case, ties):
             assert_allclose(dist.pk[i, nk:], 0, atol=1e-14)
             assert_allclose(dist.pk[i].sum(), 1, rtol=1e-12)
             assert_allclose(dist.mean()[i], np.dot(uft, mass), rtol=1e-12)
+
+
+@pytest.mark.parametrize("case", ["plain", "full"])
+def test_get_distribution_var_std(case):
+    # var and std are the second central moment of each distribution and its
+    # square root, here computed as E[X**2] - E[X]**2. The variance was the
+    # squared mean before. Rows of observations that are not used are NaN.
+    time, status, exog, entry, strata, offset = _baseline_hazard_data()
+    kwds = {}
+    if case == "full":
+        kwds.update(entry=entry, strata=strata, offset=offset)
+    dist = PHReg(time, exog, status, **kwds).fit().get_distribution()
+    mean = (dist.pk * dist.xk).sum(1)
+    var = (dist.pk * dist.xk**2).sum(1) - mean**2
+    used = np.isfinite(dist.xk).all(1)
+    assert used.sum() > len(time) // 2
+    assert np.all(var[used] > 0)
+    assert_allclose(dist.var(), var, rtol=1e-10)
+    assert_allclose(dist.std(), np.sqrt(var), rtol=1e-10)
+    assert_equal(np.isnan(dist.var()), ~used)
 
 
 def _weights_model(case, weights="w"):

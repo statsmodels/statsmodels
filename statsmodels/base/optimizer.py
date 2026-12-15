@@ -430,6 +430,17 @@ def _fit_minimize(
     else:
         constraints = ()
 
+    if retall:
+        # minimize does not return the iterations, collect them with the
+        # callback, starting at start_params as with the other solvers
+        allvecs = [np.array(start_params, dtype=float)]
+        user_callback = callback
+
+        def callback(xk, *args):
+            allvecs.append(np.array(xk, dtype=float))
+            if user_callback is not None:
+                return user_callback(xk, *args)
+
     res = optimize.minimize(
         f,
         start_params,
@@ -455,7 +466,7 @@ def _fit_minimize(
             "converged": res.success,
         }
         if retall:
-            retvals.update({"allvecs": res.values()})
+            retvals.update({"allvecs": allvecs})
 
     return xopt, retvals
 

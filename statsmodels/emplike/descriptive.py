@@ -25,7 +25,7 @@ from scipy.stats import chi2, kurtosis, skew
 
 from statsmodels.base.optimizer import _fit_newton
 from statsmodels.graphics import utils
-from statsmodels.tools.validation import bool_like
+from statsmodels.tools.validation import array_like, bool_like
 
 
 class EmpLikeTestResult(NamedTuple):
@@ -260,7 +260,8 @@ class _OptFuncts:
 
         # the modified Newton method uses its own extension of the log
         kwds = {"tol": 1e-8, "step_halving": False}
-        eta = eta.squeeze()
+        # keep one dimension when there is a single estimating equation
+        eta = np.ravel(eta)
         res = _fit_newton(f, grad, eta, (), kwds, hess=hess, maxiter=50, disp=0)
         return res[0]
 
@@ -597,13 +598,13 @@ class DescStatUV(_OptFuncts):
 
     Parameters
     ----------
-    endog : 1darray
-        Data to be analyzed
+    endog : ndarray
+        Data to be analyzed, a 1-d array or a single column.
 
     Attributes
     ----------
-    endog : 1darray
-        Data to be analyzed
+    endog : ndarray
+        Data to be analyzed, as a 1-d array.
 
     nobs : int
         Number of observations
@@ -686,20 +687,31 @@ class DescStatUV(_OptFuncts):
         sig : float, optional
             Significance level. Default is .05
 
-        method : str, optional
-            Root finding method,  Can be 'nested-brent' or
-            'gamma'.  Default is 'gamma'
+        method : {"gamma", "nested-brent"}, optional
+            Root finding method.  Default is 'gamma'
 
             'gamma' Tries to solve for the gamma parameter in the
             Lagrange (see Owen pg 22) and then determine the weights.
 
-            'nested brent' uses Brent's method to find the confidence
+            'nested-brent' uses Brent's method to find the confidence
             intervals but must maximize the likelihood ratio on every
             iteration.
 
             gamma is generally much faster.  If the optimization does not
             converge, try expanding the gamma_high and gamma_low
             variables.
+
+        epsilon : float, optional
+            When using 'nested-brent', the fraction of the distance between
+            the mean and the maximum (minimum) of the data by which the
+            search stops short of the maximum (minimum).  This is to protect
+            against the likelihood ratio being zero at the maximum
+            (minimum) value of the data.
+
+            When using 'gamma', amount to decrease (increase) the
+            minimum (maximum) by to start the search for gamma.
+            If function returns f(a) and f(b) must have different signs,
+            consider lowering epsilon.
 
         gamma_low : float, optional
             Lower bound for gamma when finding lower limit.
@@ -710,19 +722,6 @@ class DescStatUV(_OptFuncts):
             Upper bound for gamma when finding upper limit.
             If function returns f(a) and f(b) must have different signs,
             consider raising gamma_high.
-
-        epsilon : float, optional
-            When using 'nested-brent', amount to decrease (increase)
-            from the maximum (minimum) of the data when
-            starting the search.  This is to protect against the
-            likelihood ratio being zero at the maximum (minimum)
-            value of the data.  If data is very small in absolute value
-            (<10 ``**`` -6) consider shrinking epsilon
-
-            When using 'gamma', amount to decrease (increase) the
-            minimum (maximum) by to start the search for gamma.
-            If function returns f(a) and f(b) must have different signs,
-            consider lowering epsilon.
 
         Returns
         -------
@@ -827,14 +826,14 @@ class DescStatUV(_OptFuncts):
         lower_bound : float, optional
             The minimum value the lower confidence interval can
             take. The p-value from test_var(lower_bound) must be lower
-            than 1 - significance level. Default is .99 confidence
-            limit assuming normality
+            than the significance level. Default is the lower limit of
+            the 99.98% confidence interval assuming normality.
 
         upper_bound : float, optional
             The maximum value the upper confidence interval
             can take. The p-value from test_var(upper_bound) must be lower
-            than 1 - significance level.  Default is .99 confidence
-            limit assuming normality
+            than the significance level.  Default is the upper limit of
+            the 99.98% confidence interval assuming normality.
 
         sig : float, optional
             The significance level. Default is .05
@@ -907,7 +906,7 @@ class DescStatUV(_OptFuncts):
             Increments to evaluate the mean
 
         var_step : float
-            Increments to evaluate the mean
+            Increments to evaluate the variance
 
         levs : sequence of float, optional
             Which values of significance the contour lines will be drawn.
@@ -1248,9 +1247,14 @@ class DescStatMV(_OptFuncts):
 
         Parameters
         ----------
-        mu_array : 1d array
+        mu_array : array_like
             Hypothesized values for the mean.  Must have same number of
             elements as columns in endog
+
+            .. versionchanged:: 0.16.0
+
+               Lists and other array_like values are accepted. Only an
+               ndarray was accepted before.
 
         return_weights : bool, optional
             If True, returns the weights that maximize the
@@ -1283,6 +1287,7 @@ class DescStatMV(_OptFuncts):
             tuple.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
+        mu_array = array_like(mu_array, "mu_array", ndim=1)
         endog = self.endog
         nobs = self.nobs
         if len(mu_array) != endog.shape[1]:
@@ -1339,15 +1344,20 @@ class DescStatMV(_OptFuncts):
         step2 : float
             Increment of evaluations for variable 2
         levs : sequence of float, optional
-            Levels to be drawn on the contour plot.
-            Default =  (.001, .01, .05, .1, .2)
-        plot_dta : bool, optional
-            If True, makes a scatter plot of the data on
-            top of the contour plot. Default is False.
+            The p-values at which the contour lines are drawn, in
+            increasing order.  Default =  (.001, .01, .05, .1, .2)
         var1_name : str, optional
             Name of variable 1 to be plotted on the x-axis
         var2_name : str, optional
             Name of variable 2 to be plotted on the y-axis
+        plot_dta : bool, optional
+            If True, makes a scatter plot of the data on
+            top of the contour plot. Default is False.
+
+        Returns
+        -------
+        Figure
+            The contour plot of the p-value of the test of the mean.
 
         Notes
         -----

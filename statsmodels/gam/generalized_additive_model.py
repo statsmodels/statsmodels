@@ -43,7 +43,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 
 
-def _transform_predict_exog(model, exog, model_spec=None):
+def _transform_predict_exog(model, exog, model_spec):
     """
     Transform exog for predict using the formula's model_spec
 
@@ -54,9 +54,8 @@ def _transform_predict_exog(model, exog, model_spec=None):
         attribute is used to transform ``exog``.
     exog : array_like
         The values for which you want to predict.
-    model_spec : ModelSpec instance, optional
-        The model_spec used to transform ``exog``. If None, the model_spec
-        attached to ``model.data`` is used, if available.
+    model_spec : ModelSpec instance
+        The model_spec used to transform ``exog``.
 
     Returns
     -------
@@ -75,9 +74,6 @@ def _transform_predict_exog(model, exog, model_spec=None):
     is_pandas = _is_using_pandas(exog, None)
 
     exog_index = exog.index if is_pandas else None
-
-    if model_spec is None:
-        model_spec = getattr(model.data, "model_spec", None)
 
     if model_spec is not None and (exog is not None):
         from statsmodels.formula._manager import FormulaManager
@@ -113,7 +109,7 @@ def _transform_predict_exog(model, exog, model_spec=None):
                 if (
                     hasattr(exog, "name")
                     and isinstance(exog.name, str)
-                    and exog.name in model_spec.describe()
+                    and exog.name in mgr.get_description(model_spec)
                 ):
                     # assume we need one column
                     exog = pd.DataFrame(exog)
@@ -135,12 +131,7 @@ def _transform_predict_exog(model, exog, model_spec=None):
                     exog = exog.reindex(exog_index)
             exog_index = exog.index
 
-    if exog is not None:
-        exog = np.asarray(exog)
-        if exog.ndim == 1 and (model.exog.ndim == 1 or model.exog.shape[1] == 1):
-            exog = exog[:, None]
-        exog = np.atleast_2d(exog)  # needed in count model shape[1]
-
+    exog = np.asarray(exog)
     return exog, exog_index
 
 
@@ -185,8 +176,8 @@ class GLMGamResults(GLMResults):
         self.scale = scale
         edf = self.edf.sum()
         self.df_model = edf - 1  # assume constant
-        # need to use nobs or wnobs attribute
-        self.df_resid = self.model.endog.shape[0] - edf
+        # frequency weights count observations
+        self.df_resid = self.model.wnobs - edf
 
         # we are setting the model df for the case when super is using it
         # df in model will be incorrect state when alpha/pen_weight changes
@@ -243,7 +234,6 @@ class GLMGamResults(GLMResults):
                 if exog is None:
                     ex = ex_smooth
                 else:
-                    # TODO: there might be problems is exog_smooth is 1-D
                     ex = np.column_stack((exog, ex_smooth))
             else:
                 ex = exog
@@ -272,18 +262,25 @@ class GLMGamResults(GLMResults):
                A design matrix created from the fitted model's design info is
                no longer passed through the formula a second time.
         exog_smooth : array_like, optional
-            values for the variables in the smooth terms
+            Values for the smooth terms, one column per variable. With one
+            smooth variable, a 1-D array gives one value per observation.
+
+            .. versionchanged:: 0.16.0
+
+               With multiple smooth variables and ``transform=True``, a 1-D
+               array can now supply one observation in the fitted order.
         transform : bool, optional
             If transform is True, then the basis representation of the smooth
-            term will be constructed from the provided ``exog``.
+            term will be constructed from the provided ``exog_smooth``.
         **kwargs
             Some models can take additional arguments or keywords, see the
             predict method of the model for the details.
 
         Returns
         -------
-        prediction : ndarray, pandas.Series or pandas.DataFrame
-            predicted values
+        prediction : ndarray or pandas.Series
+            predicted values, a Series if the model was created with
+            ``from_formula`` and ``exog`` is given
 
         Raises
         ------
@@ -327,10 +324,7 @@ class GLMGamResults(GLMResults):
         )
         predict_results = super().predict(ex, transform=False, **kwargs)
         if exog_index is not None and not hasattr(predict_results, "predicted_values"):
-            if predict_results.ndim == 1:
-                return pd.Series(predict_results, index=exog_index)
-            else:
-                return pd.DataFrame(predict_results, index=exog_index)
+            return pd.Series(predict_results, index=exog_index)
         else:
             return predict_results
 
@@ -360,10 +354,16 @@ class GLMGamResults(GLMResults):
                A design matrix created from the fitted model's design info is
                no longer passed through the formula a second time.
         exog_smooth : array_like, optional
-            values for the variables in the smooth terms
+            Values for the smooth terms, one column per variable. With one
+            smooth variable, a 1-D array gives one value per observation.
+
+            .. versionchanged:: 0.16.0
+
+               With multiple smooth variables and ``transform=True``, a 1-D
+               array can now supply one observation in the fitted order.
         transform : bool, optional
             If transform is True, then the basis representation of the smooth
-            term will be constructed from the provided ``exog``.
+            term will be constructed from the provided ``exog_smooth``.
         **kwargs
             Some models can take additional arguments or keywords, see the
             predict method of the model for the details.
@@ -638,9 +638,10 @@ class GLMGam(PenalizedMixin, GLM):
         include a linear part.
     smoother : instance of additive smoother class
         Examples of smoother instances include Bsplines or CyclicCubicSplines.
-    alpha : float or list of floats
-        Penalization weights for smooth terms. The length of the list needs
-        to be the same as the number of smooth terms in the ``smoother``.
+    alpha : float or sequence of float, optional
+        Penalization weights for smooth terms. The length of the sequence
+        needs to be the same as the number of smooth terms in the
+        ``smoother``. A float is used for all smooth terms.
     family : family class instance, optional
         See GLM.
     offset : array_like, optional
@@ -750,11 +751,6 @@ class GLMGam(PenalizedMixin, GLM):
 
         if hasattr(self.data, "model_spec"):
             del self.data.model_spec
-        # formula also might be attached which causes problems in predict
-        if hasattr(self, "formula"):
-            self.formula_linear = self.formula
-            self.formula = None
-            del self.formula
 
     def _check_alpha(self, alpha):
         """
@@ -958,7 +954,6 @@ class GLMGam(PenalizedMixin, GLM):
         cov_type="nonrobust",
         cov_kwds=None,
         use_t=None,
-        weights=None,
     ):
         """
         Fit model with penalized reweighted least squares
@@ -984,9 +979,6 @@ class GLMGam(PenalizedMixin, GLM):
             parameter estimates.
         use_t : bool, optional
             If True, the Student t-distribution is used for inference.
-        weights : array_like, optional
-            Case weights to be used in the WLS updates. If None, then
-            unit weights are used.
 
         Returns
         -------
@@ -1007,11 +999,8 @@ class GLMGam(PenalizedMixin, GLM):
 
         nobs, n_columns = wlsexog.shape
 
-        # TODO what are these values?
-        if weights is None:
-            self.data_weights = np.array([1.0] * nobs)
-        else:
-            self.data_weights = weights
+        # prior weights of GLM, freq_weights * var_weights
+        self.data_weights = self.iweights
 
         if not hasattr(self, "_offset_exposure"):
             self._offset_exposure = 0
@@ -1124,10 +1113,11 @@ class GLMGam(PenalizedMixin, GLM):
             the minimization is with respect to ``exp(alpha)``
         start_model_params : array_like, optional
             starting parameter for the ``model._fit_pirls``.
-        method : 'basinhopping', 'nm' or 'minimize', optional
+        method : {"basinhopping", "nm", "minimize"}, optional
             'basinhopping' and 'nm' directly use the underlying scipy.optimize
             functions `basinhopping` and `fmin`. 'minimize' provides access
-            to the high level interface, `scipy.optimize.minimize`.
+            to the high level interface, `scipy.optimize.minimize`, with its
+            default method.
         **fit_kwds
             additional keyword arguments will be used in the call to the
             scipy optimizer. Which keywords are supported depends on the
@@ -1138,8 +1128,9 @@ class GLMGam(PenalizedMixin, GLM):
         alpha : ndarray
             penalization parameter found by minimizing the criterion.
             Note that this can be only a local (near) optimum.
-        fit_res : tuple
-            results returned by the scipy optimization routine. The
+        fit_res : tuple or OptimizeResult
+            results returned by the scipy optimization routine, a tuple for
+            "nm" and an OptimizeResult otherwise. The
             parameters in the optimization problem are `log(alpha)`
         history : dict
             history of calls to pirls and contains alpha, the fit
@@ -1158,8 +1149,10 @@ class GLMGam(PenalizedMixin, GLM):
         is a better way to find a global optimum. API (e.g., type of return)
         might also change.
         """
-        # copy attributes that are changed, so we can reset them
-        scale_keep = self.scale
+        # copy attributes that are changed, so we can reset them; a model
+        # that was not fit has no scale
+        has_scale = hasattr(self, "scale")
+        scale_keep = getattr(self, "scale", None)
         scaletype_keep = self.scaletype
         # TODO: use .copy() method when available for all types
         alpha_keep = copy.copy(self.alpha)
@@ -1179,7 +1172,9 @@ class GLMGam(PenalizedMixin, GLM):
             res_ = self._fit_pirls(start_params=history["params"][-1], alpha=a)
             history["alpha"].append(a)
             history["params"].append(np.asarray(res_.params))
-            return getattr(res_, criterion)
+            value = getattr(res_, criterion)
+            history["criterion"].append(value)
+            return value
 
         if method == "nm":
             kwds = dict(full_output=True, maxiter=1000, maxfun=2000)
@@ -1208,7 +1203,10 @@ class GLMGam(PenalizedMixin, GLM):
         alpha = np.exp(opt)
 
         # reset attributes that have or might have changed
-        self.scale = scale_keep
+        if has_scale:
+            self.scale = scale_keep
+        else:
+            del self.scale
         self.scaletype = scaletype_keep
         self.alpha = alpha_keep
 
@@ -1256,8 +1254,9 @@ class GLMGam(PenalizedMixin, GLM):
 
         Returns
         -------
-        alpha_cv : list of float
-            Best alpha in grid according to cross-validation
+        alpha_cv : tuple of float
+            Best alpha in grid according to cross-validation, one for each
+            smooth term
         res_cv : instance of MultivariateGAMCVPath
             The instance was used for cross-validation and holds the results
 
@@ -1305,8 +1304,8 @@ class LogitGam(PenalizedMixin, Logit):
     smoother : instance of additive smoother class
         Examples of smoother instances include Bsplines or
         CyclicCubicSplines.
-    alpha : float or list of floats
-        Penalization weights for smooth terms. The length of the list
+    alpha : float or sequence of float
+        Penalization weights for smooth terms. The length of the sequence
         needs to be the same as the number of smooth terms in the
         ``smoother``.
     *args

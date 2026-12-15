@@ -221,6 +221,37 @@ def test_bootstrap_wls_weights():
     assert_allclose(result.ADE_avg[0], coef[1], rtol=1e-12)
 
 
+@pytest.mark.parametrize("which", ["outcome_model", "mediator_model"])
+def test_bootstrap_wls_weights_each_model(which):
+    # The outcome model and the mediator model are fit by the same method.
+    # Each resamples its weights together with its rows.
+    treatment = np.repeat([0.0, 1.0], 5)
+    mediator = np.array([0, 1, 0.5, 2, -1, 1, 1.5, 3, 0, 2])
+    x = np.column_stack((np.ones_like(treatment), treatment, mediator))
+    y = np.array([1, 3, 1.5, 4, -1, 4, 5, 7, 3, 10])
+    weights = {
+        "outcome_model": np.array([1, 2, 1, 2, 1, 1, 2, 1, 2, 0.1]),
+        "mediator_model": np.array([2, 1, 0.5, 1, 3, 1, 0.2, 1, 2, 1]),
+    }
+    model = Mediation(
+        sm.WLS(y, x, weights=weights["outcome_model"]),
+        sm.WLS(mediator, x[:, :2], weights=weights["mediator_model"]),
+        exposure=(1, 1),
+        mediator=2,
+    )
+    fitted = getattr(model, which)
+    result = model._fit_model(fitted, {}, np.random.default_rng(42), boot=True)
+
+    # Solve the weighted least squares problem independently on the rows
+    # that the first draw of the generator selects.
+    rows = np.random.default_rng(42).integers(0, len(y), len(y))
+    scale = np.sqrt(weights[which][rows])
+    expected = np.linalg.lstsq(
+        fitted.exog[rows] * scale[:, None], fitted.endog[rows] * scale, rcond=None
+    )[0]
+    assert_allclose(result.params, expected, rtol=1e-10)
+
+
 def test_mediation_boot_rng_reproducible_and_varies():
     # An int/array seed should behave like check_random_state everywhere
     # else in statsmodels: reproducible across calls, and each of the

@@ -13,6 +13,7 @@ from statsmodels.compat.python import with_metaclass
 
 # import useful only for development
 from abc import ABCMeta, abstractmethod
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -169,6 +170,12 @@ def compute_all_knots(x, df, degree):
     """
     Compute the interior and boundary knots for a B-spline basis
 
+    .. deprecated:: 0.16.0
+
+       ``compute_all_knots`` is not used in statsmodels. It will be removed
+       after statsmodels 0.18 is released. Use ``get_knots_bsplines``
+       instead.
+
     Parameters
     ----------
     x : array_like
@@ -190,6 +197,13 @@ def compute_all_knots(x, df, degree):
     inner_knots : ndarray
         1-D array of interior knots.
     """
+    warnings.warn(
+        "compute_all_knots is not used in statsmodels. It is deprecated and "
+        "will be removed after statsmodels 0.18 is released. Use "
+        "get_knots_bsplines instead.",
+        FutureWarning,
+        stacklevel=2,
+    )
     order = degree + 1
     n_inner_knots = df - order
     lower_bound = np.min(x)
@@ -204,6 +218,11 @@ def compute_all_knots(x, df, degree):
 def make_bsplines_basis(x, df, degree):
     """
     Make a spline basis for x
+
+    .. deprecated:: 0.16.0
+
+       ``make_bsplines_basis`` is not used in statsmodels. It will be
+       removed after statsmodels 0.18 is released. Use ``BSplines`` instead.
 
     Parameters
     ----------
@@ -224,7 +243,16 @@ def make_bsplines_basis(x, df, degree):
         Second derivative of `basis`.
     """
 
-    all_knots, _, _, _ = compute_all_knots(x, df, degree)
+    warnings.warn(
+        "make_bsplines_basis is not used in statsmodels. It is deprecated "
+        "and will be removed after statsmodels 0.18 is released. Use "
+        "BSplines instead.",
+        FutureWarning,
+        stacklevel=2,
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FutureWarning)
+        all_knots, _, _, _ = compute_all_knots(x, df, degree)
     basis, der_basis, der2_basis = _eval_bspline_basis(x, all_knots, degree)
     return basis, der_basis, der2_basis
 
@@ -274,6 +302,7 @@ def get_knots_bsplines(x=None, df=None, knots=None, degree=3,
     -------
     all_knots : ndarray
         1-D array of sorted knots, including boundary and interior knots.
+        If `all_knots` is provided, it is returned unchanged.
     """
     # based on patsy memorize_finish
     if all_knots is not None:
@@ -433,11 +462,15 @@ def get_covder2(smoother, k_points=3, integration_points=None,
     return covd2
 
 
-# TODO: this function should be deleted
 def make_poly_basis(x, degree, intercept=True):
     """
     Given a vector x returns poly=(1, x, x^2, ..., x^degree)
     and its first and second derivative.
+
+    .. deprecated:: 0.16.0
+
+       ``make_poly_basis`` is not used in statsmodels. It will be removed
+       after statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -459,6 +492,12 @@ def make_poly_basis(x, degree, intercept=True):
     der2_basis : ndarray
         Second derivative of `basis` with respect to `x`.
     """
+    warnings.warn(
+        "make_poly_basis is not used in statsmodels. It is deprecated and "
+        "will be removed after statsmodels 0.18 is released.",
+        FutureWarning,
+        stacklevel=2,
+    )
 
     if intercept:
         start = 0
@@ -637,7 +676,8 @@ class UnivariateBSplines(UnivariateGamSmoother):
     Parameters
     ----------
     x : ndarray, 1-D
-        underlying explanatory variable for smooth terms.
+        underlying explanatory variable for smooth terms. A 2-D array with a
+        single column is also accepted.
     df : int
         number of basis functions or degrees of freedom
     degree : int, optional
@@ -711,8 +751,9 @@ class UnivariateBSplines(UnivariateGamSmoother):
 
         Parameters
         ----------
-        x_new : ndarray
-            observations of the underlying explanatory variable
+        x_new : array_like or None
+            observations of the underlying explanatory variable. If None,
+            the observations ``x`` used to create the basis are used.
         deriv : int, optional
             which derivative of the spline basis to compute
             This is an option for internal computation.
@@ -827,7 +868,7 @@ class UnivariateCubicSplines(UnivariateGamSmoother):
             self.transf_mean = basis[:, 1:].mean(0)
             basis[:, 1:] -= self.transf_mean
         else:
-            self.transf_mean = np.zeros(basis.shape[1])
+            self.transf_mean = np.zeros(basis.shape[1] - 1)
         s = self._splines_s()[:-1, :-1]
         if self.constraints is not None:
             ctransf = np.diag(1/np.max(np.abs(basis), axis=0))
@@ -837,7 +878,8 @@ class UnivariateCubicSplines(UnivariateGamSmoother):
         # ctransf = np.eye(basis.shape[1])
 
         if self.constraints == "no-const":
-            ctransf = ctransf[1:]
+            # drop the column of the constant
+            ctransf = ctransf[:, 1:]
 
         self.ctransf = ctransf
 
@@ -904,7 +946,8 @@ class UnivariateCubicSplines(UnivariateGamSmoother):
             Design matrix for the spline basis for given `x_new`.
         """
         x_new = self.transform_data(x_new, initialize=False)
-        exog = self._splines_x(x_new)
+        # the basis drops the spline of the last knot
+        exog = self._splines_x(x_new)[:, :-1]
         exog[:, 1:] -= self.transf_mean
         if self.ctransf is not None:
             exog = exog.dot(self.ctransf)
@@ -1042,7 +1085,7 @@ class UnivariateCubicCyclicSplines(UnivariateGamSmoother):
 
         Parameters
         ----------
-        x_new : ndarray
+        x_new : array_like
             Observations of the underlying explanatory variable.
 
         Returns
@@ -1146,15 +1189,30 @@ class AdditiveGamSmoother(with_metaclass(ABCMeta)):
         Parameters
         ----------
         x_new : ndarray
-            observations of the underlying explanatory variable
+            One column per smooth variable. With a single variable, a 1-D
+            array contains one value per observation.
+
+            .. versionchanged:: 0.16.0
+
+               With multiple variables, a 1-D array can now supply one
+               observation with one value per variable.
 
         Returns
         -------
         basis : ndarray
             design matrix for the spline basis for given ``x_new``.
         """
-        if x_new.ndim == 1 and self.k_variables == 1:
-            x_new = x_new.reshape(-1, 1)
+        if x_new.ndim == 1:
+            if self.k_variables == 1:
+                x_new = x_new.reshape(-1, 1)
+            elif x_new.size == self.k_variables:
+                x_new = x_new.reshape(1, self.k_variables)
+            else:
+                raise ValueError(
+                    "A 1-D array must have one value per smooth variable "
+                    f"({self.k_variables}) for one observation, got "
+                    f"{x_new.size}."
+                )
         exog = np.hstack(
             [self.smoothers[i].transform(x_new[:, i])
              for i in range(self.k_variables)]
@@ -1243,10 +1301,11 @@ class BSplines(AdditiveGamSmoother):
            A NumPy integer or a float with an integral value, such as 3.0,
            is accepted for `df` and `degree` as an int is. A bool raises a
            TypeError.
-    include_intercept : bool, optional
+    include_intercept : bool or list of bool, optional
         If False, then the basis functions are transformed so that they
         do not include a constant. This avoids perfect collinearity if
         a constant or several components are included in the model.
+        A list gives one value for each smooth term.
     constraints : None, str, or ndarray, optional
         Constraints are used to transform the basis functions to satisfy
         those constraints.
