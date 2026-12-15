@@ -1239,6 +1239,123 @@ def test_olsinfluence_wls_r_influence_measures():
     assert_allclose(infl.dfbetas, dfbetas, rtol=rtol)
 
 
+def test_summary_table_wls():
+    # The standard error of the predicted mean and the mean confidence
+    # interval did not include the weights, and the standard error of the
+    # residual was that of the whitened residual.
+    # Reference values from R 4.6.2 (stats, base R)
+    #   y <- c(2.1, 3.9, 6.2, 7.8, 10.1, 12.2, 13.8, 16.5, 17.2, 21.9, 22.1,
+    #          24.6)
+    #   x1 <- 1:12
+    #   x2 <- c(1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0)
+    #   w <- c(1, 2, 1, 3, 1, 2, 1, 2, 3, 1, 2, 0.5)
+    #   fit <- lm(y ~ x1 + x2, weights = w)
+    #   predict(fit, se.fit = TRUE, interval = "confidence", level = 0.9)
+    #   predict(fit, interval = "prediction", level = 0.9, weights = w)
+    #   rstandard(fit); cooks.distance(fit)
+    from statsmodels.stats.outliers_influence import summary_table
+
+    endog = np.array(
+        [2.1, 3.9, 6.2, 7.8, 10.1, 12.2, 13.8, 16.5, 17.2, 21.9, 22.1, 24.6]
+    )
+    x2 = [1.0, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0]
+    exog = np.column_stack([np.ones(12), np.arange(1.0, 13.0), x2])
+    weights = np.array([1, 2, 1, 3, 1, 2, 1, 2, 3, 1, 2, 0.5])
+
+    # fmt: off
+    se_fit = [
+        0.465745343166072, 0.332529804414471, 0.369938468063901,
+        0.274700145095358, 0.294012998401085, 0.264570777316093,
+        0.279975882546671, 0.257735483775406, 0.273097550680518,
+        0.384750610144212, 0.336350602900112, 0.481176517827725,
+    ]
+    mean_ci = [
+        [0.777213830028789, 3.406739337092569, 5.043158138718793,
+         7.603067120384374, 9.272657585978534, 11.711954882363010,
+         13.728875328187325, 15.474637597557743, 17.491636937493070,
+         19.672290650366989, 21.466006436342187, 23.585850558852059],
+        [2.48474145379308, 4.62586870702420, 6.39943611890874,
+         8.61017989753806, 10.35057564545467, 12.68193110936510,
+         14.75533015044362, 16.41955409458396, 18.49287424155147,
+         21.08287328897246, 22.69914371650802, 25.34995235429305],
+    ]
+    predict_ci = [
+        [-0.0767227376233464, 2.8058358997815236, 4.0942751776191848,
+         7.1153221674221188, 8.2375121796901372, 11.0441735305639437,
+         12.6766218817783081, 14.7995415918069977, 17.0024433103398991,
+         18.7390570889108794, 20.8685648384844633, 22.1979521915594553],
+        [3.33867802144521, 5.22677214433525, 7.34831908000835,
+         9.09792485050032, 11.38572105174306, 13.34971246116416,
+         15.80758359685263, 17.09465010033470, 18.98206786870464,
+         22.01610685042857, 23.29658531436575, 26.73785072158566],
+    ]
+    rstandard = [
+        0.71193798050955392, -0.25089200780440052, 0.66765456951100188,
+        -0.81508146546701121, 0.38383346333181961, 0.00604822054116422,
+        -0.58427633250339939, 1.08634523685600204, -2.09951012784152402,
+        2.14681021440867470, 0.03781472612222078, 0.12768463488079443,
+    ]
+    cooks = [
+        8.44417733611302e-02, 1.07968666975379e-02, 3.95560549085459e-02,
+        1.18083629832069e-01, 7.52043008210690e-03, 3.34103414819509e-06,
+        1.55792575290027e-02, 1.00878572080214e-01, 7.69583287031265e-01,
+        4.52214156847949e-01, 2.53959953887663e-04, 1.17556349947585e-03,
+    ]
+    # fmt: on
+
+    res = WLS(endog, exog, weights=weights).fit()
+    _, data, colnames = summary_table(res, alpha=0.1)
+    assert data.shape == (12, len(colnames))
+    rtol = 1e-8
+    assert_allclose(data[:, 3], se_fit, rtol=rtol)
+    assert_allclose(data[:, 4:6], np.transpose(mean_ci), rtol=rtol)
+    assert_allclose(data[:, 6:8], np.transpose(predict_ci), rtol=rtol)
+    resid = endog - exog @ res.params
+    assert_allclose(data[:, 8], resid, rtol=1e-10)
+    # the residual divided by its standard error is the studentized residual
+    assert_allclose(data[:, 9], resid / rstandard, rtol=rtol)
+    assert_allclose(data[:, 10], rstandard, rtol=rtol)
+    assert_allclose(data[:, 11], cooks, rtol=rtol)
+
+
+@pytest.mark.parametrize("cov_type", ["HC1", "HC3"])
+def test_summary_table_robust_cov(cov_type):
+    # The standard error of the predicted mean uses cov_params, as the
+    # prediction interval does. It used the nonrobust covariance.
+    from scipy import stats
+
+    from statsmodels.stats.outliers_influence import summary_table
+
+    rng = np.random.default_rng(47012)
+    n = 30
+    exog = np.column_stack([np.ones(n), rng.standard_normal((n, 2))])
+    endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(n) * (1 + exog[:, 1] ** 2)
+    res = OLS(endog, exog).fit(cov_type=cov_type)
+    _, data, _ = summary_table(res)
+
+    # sandwich covariance from the closed forms
+    xtx_inv = np.linalg.inv(exog.T @ exog)
+    hat = np.einsum("ij,jk,ik->i", exog, xtx_inv, exog)
+    resid = res.resid
+    if cov_type == "HC1":
+        omega = resid**2 * n / (n - 3)
+    else:
+        omega = resid**2 / (1 - hat) ** 2
+    cov = xtx_inv @ (exog.T * omega) @ exog @ xtx_inv
+    se_mean = np.sqrt(np.einsum("ij,jk,ik->i", exog, cov, exog))
+    assert_allclose(data[:, 3], se_mean, rtol=1e-10)
+    q = stats.t.isf(0.025, n - 3)
+    fitted = exog @ res.params
+    mean_ci = np.column_stack([fitted - q * se_mean, fitted + q * se_mean])
+    assert_allclose(data[:, 4:6], mean_ci, rtol=1e-10)
+    # prediction interval: the variance of a new observation is added
+    predict_se = np.sqrt(se_mean**2 + res.mse_resid)
+    predict_ci = np.column_stack([fitted - q * predict_se, fitted + q * predict_se])
+    assert_allclose(data[:, 6:8], predict_ci, rtol=1e-10)
+    # the residual columns do not depend on cov_type
+    assert_allclose(data[:, 9], np.sqrt(res.mse_resid * (1 - hat)), rtol=1e-10)
+
+
 def _wls_leave_one_out(endog, exog, weights):
     # explicit leave-one-observation-out WLS regressions
     n = len(endog)

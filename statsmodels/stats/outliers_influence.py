@@ -1419,10 +1419,20 @@ def summary_table(res, alpha=0.05):
     """
     Generate summary table of outlier and influence similar to SAS
 
+    .. versionchanged:: 0.16.0
+
+       The weights of WLS results are used. The standard error of the
+       predicted mean and its confidence interval did not include the
+       weights, and the standard error of the residual was that of the
+       whitened residual, while the residual is not whitened. The standard
+       error of the predicted mean now uses ``cov_params()``, as the
+       prediction interval did, so it is also robust if the results use a
+       robust covariance type.
+
     Parameters
     ----------
     res : RegressionResults
-       Results from an OLS regression.
+       Results from an OLS or WLS regression.
     alpha : float, optional
        significance level for confidence interval
 
@@ -1440,9 +1450,10 @@ def summary_table(res, alpha=0.05):
 
     infl = OLSInfluence(res)
 
-    # standard error for predicted mean
-    # Note: using hat_matrix only works for fitted values
-    predict_mean_se = np.sqrt(infl.hat_matrix_diag * res.mse_resid)
+    # standard error for predicted mean, sqrt of the diagonal of X cov X'
+    exog = res.model.exog
+    cov_params = np.asarray(res.cov_params())
+    predict_mean_se = np.sqrt((exog * np.dot(cov_params, exog.T).T).sum(1))
 
     tppf = stats.t.isf(alpha / 2.0, res.df_resid)
     predict_mean_ci = np.column_stack(
@@ -1462,8 +1473,11 @@ def summary_table(res, alpha=0.05):
         ]
     )
 
-    # standard deviation of residual
-    resid_se = np.sqrt(res.mse_resid * (1 - infl.hat_matrix_diag))
+    # standard deviation of the residual res.resid, mse (1 - h) / w for WLS
+    # with the diagonal h of the hat matrix of the whitened exog
+    resid_se = np.sqrt(
+        res.mse_resid * (1 - infl.hat_matrix_diag) / res.model.weights
+    )
 
     table_sm = np.column_stack(
         [
