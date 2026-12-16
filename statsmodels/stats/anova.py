@@ -60,6 +60,32 @@ def _fill_term_test(table, row, test, pr_test, f_test, df, scale):
     table.loc[row, "sum_sq"] = fvalue * df * scale
 
 
+def _check_robust(robust, typ):
+    """
+    Validate the robust option of anova_lm for a table of type typ
+
+    Returns robust in lower case, or None. Type I tables, which include the
+    model comparisons, do not use a robust covariance.
+    """
+    if robust is None:
+        return None
+    if not isinstance(robust, str) or robust.lower() not in (
+        "hc0",
+        "hc1",
+        "hc2",
+        "hc3",
+    ):
+        raise ValueError(
+            f"robust must be None, 'hc0', 'hc1', 'hc2' or 'hc3', got {robust!r}."
+        )
+    if typ in [1, "I"]:
+        raise NotImplementedError(
+            "robust is not available for Type I tables and model comparisons, "
+            "only for Type II and III tables. Use robust=None."
+        )
+    return robust.lower()
+
+
 def _check_full_rank(model, typ):
     """
     Raise if the design matrix of a fitted linear model is rank deficient
@@ -139,9 +165,7 @@ def anova_single(model, **kwargs):
     """
     test = kwargs.get("test", "F")
     typ = kwargs.get("typ", 1)
-    robust = kwargs.get("robust", None)
-    if robust:
-        robust = robust.lower()
+    robust = _check_robust(kwargs.get("robust", None), typ)
 
     # The sums of squares of WLS and GLS models are those of the whitened
     # data, as is the residual sum of squares, ssr
@@ -456,8 +480,14 @@ def anova_lm(*args, **kwargs):
     *args : fitted linear model results instance
         One or more fitted linear models
     scale : float or None, optional
-        Estimate of variance, If None, will be estimated from the largest
-        model. Default is None.
+        Estimate of variance for the tests of model comparisons. If None, it
+        is estimated from the largest model. Default is None. Not used for
+        the table of a single model, whose tests use the scale of the model.
+
+        .. versionchanged:: 0.16.0
+
+           The p-values of all comparisons use the residual degrees of
+           freedom of the largest model. Each row used its own.
     test : {"F", "Chisq", "Cp", None}, optional
         Test statistics to provide. Default is "F". The "Chisq" statistic
         is the sum of squares divided by the scale, which is ``df`` times
@@ -477,6 +507,13 @@ def anova_lm(*args, **kwargs):
     robust : {None, "hc0", "hc1", "hc2", "hc3"}, optional
         Use heteroscedasticity-corrected coefficient covariance matrix.
         If robust covariance is desired, it is recommended to use `hc3`.
+        Only Type II and III tables of a single model use it.
+
+        .. versionchanged:: 0.16.0
+
+           A robust covariance with a Type I table or with a model
+           comparison raises NotImplementedError; it was ignored. Values
+           other than those listed raise ValueError.
 
     Returns
     -------
@@ -588,6 +625,8 @@ def anova_lm(*args, **kwargs):
         raise ValueError(
             f"Multiple models only supported for type I. Got type {typ!s}"
         )
+    # model comparisons are Type I tables, which do not use robust
+    _check_robust(kwargs.get("robust", None), 1)
 
     test = kwargs.get("test", "F")
     scale = kwargs.get("scale", None)
@@ -611,7 +650,11 @@ def anova_lm(*args, **kwargs):
     table["ss_diff"] = -table["ssr"].diff()
     if test == "F":
         table["F"] = table["ss_diff"] / table["df_diff"] / scale
-        table[pr_test] = stats.f.sf(table["F"], table["df_diff"], table["df_resid"])
+        # The denominator of every F statistic is the scale of the largest
+        # model, so its residual degrees of freedom are the denominator
+        # degrees of freedom of all rows
+        df_denom = table["df_resid"].iloc[-1]
+        table[pr_test] = stats.f.sf(table["F"], table["df_diff"], df_denom)
         # for earlier scipy - stats.f.sf(np.nan, 10, 2) -> 0 not nan
         table.loc[table["F"].isna(), pr_test] = np.nan
     elif test == "Chisq":
