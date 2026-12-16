@@ -1,0 +1,6 @@
+- ``MultivariateKernel.set_default_bw`` accepts a list. :pr:`12177`
+- ``cov_nw_groupsum`` accepts "clu" for the cluster correction, as
+  ``cov_nw_panel`` does; it gave no correction. :pr:`12177`
+- ``corr_nearest_factor`` floors the diagonal of its result at machine epsilon,
+  so that factors with rows of unit norm (for example ``maxiter=1``) give a
+  ``FactoredPSDMatrix`` instead of raising LinAlgError. :pr:`12177`
