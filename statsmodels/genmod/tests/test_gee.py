@@ -5111,14 +5111,28 @@ def test_margeff_nominal_mnlogit_dummy_count(nominal_mnlogit, kwargs):
         marg.margeff_se, marg_mnl.margeff_se[:, _MNLOGIT_ORDER], rtol=1e-7
     )
 
-    if kwargs == {"dummy": True}:
-        # the average change of the probabilities when the dummy goes from
-        # 0 to 1
-        exog = res.model.exog_orig
-        hi, lo = exog.copy(), exog.copy()
-        hi[:, 3], lo[:, 3] = 1, 0
-        change = res.model.predict(res.params, hi) - res.model.predict(res.params, lo)
-        assert_allclose(marg.margeff[2], change.mean(0), rtol=1e-10)
+    # The discrete changes of the probabilities, at the estimated parameters:
+    # the dummy from 0 to 1, and half the change of the count from x - 1 to
+    # x + 1. For eydx the changes are of the log probabilities.
+    exog = res.model.exog_orig
+    if kwargs.get("at") == "mean":
+        exog = exog.mean(0, keepdims=True)
+    transform = np.log if kwargs.get("method") == "eydx" else (lambda p: p)
+
+    def change(col, lo, hi):
+        exog_lo, exog_hi = exog.copy(), exog.copy()
+        exog_lo[:, col], exog_hi[:, col] = lo, hi
+        prob_lo = transform(res.model.predict(res.params, exog_lo))
+        prob_hi = transform(res.model.predict(res.params, exog_hi))
+        return (prob_hi - prob_lo).mean(0)
+
+    # the effects have no row for the constant, exog has it in column 0
+    if kwargs.get("dummy"):
+        assert_allclose(marg.margeff[2], change(3, 0, 1), rtol=1e-10)
+    if kwargs.get("count"):
+        count = exog[:, 4]
+        expected = change(4, count - 1, count + 1) / 2
+        assert_allclose(marg.margeff[3], expected, rtol=1e-10)
 
 
 def _nominal_avg_effects(model, params, exog, h=1e-5):
@@ -5199,8 +5213,24 @@ def test_margeff_nominal_summary(use_t):
     )
     assert list(frame.index.get_level_values("exog")) == ["x1", "x2", "d", "c"] * 3
     stat = "t" if use_t else "z"
-    assert_allclose(frame[stat], marg.tvalues.ravel("F"), rtol=1e-12)
-    assert_allclose(frame["Conf. Int. Low"], marg.conf_int(0.1)[:, 0].ravel("F"))
+    assert frame.columns[2] == stat
+    assert frame.columns[3] == f"Pr(>|{stat}|)"
+    # the columns of each category are those of its column of the results
+    ci_frame = marg.conf_int(0.1)
+    expected = np.column_stack(
+        [
+            a.ravel("F")
+            for a in [
+                marg.margeff,
+                marg.margeff_se,
+                marg.tvalues,
+                marg.pvalues,
+                ci_frame[:, 0],
+                ci_frame[:, 1],
+            ]
+        ]
+    )
+    assert_allclose(frame.to_numpy(), expected, rtol=1e-12)
 
     dist = stats.t(res.df_resid_inference) if use_t else stats.norm
     assert_allclose(marg.pvalues, 2 * dist.sf(np.abs(marg.tvalues)), rtol=1e-12)
@@ -5208,11 +5238,12 @@ def test_margeff_nominal_summary(use_t):
     assert ci.shape == (4, 2, 3)
     q = dist.ppf(0.975)
     assert_allclose(ci[:, 0], marg.margeff - q * marg.margeff_se, rtol=1e-12)
+    assert_allclose(ci[:, 1], marg.margeff + q * marg.margeff_se, rtol=1e-12)
 
     # One table per category: a header with the name of the category in its
     # first cell, then one row per variable. The effect is printed with 4
-    # decimals and the std err and confidence limits with 3, so each is
-    # compared with the value rounded to half a unit of the last digit.
+    # decimals and the other columns with 3, so each is compared with the
+    # value rounded to half a unit of the last digit.
     table = marg.summary(alpha=0.1).tables[1].data
     names = ["x1", "x2", "d", "c"]
     ynames = ["y=0.0", "y=1.0", "y=2.0"]
@@ -5233,6 +5264,8 @@ def test_margeff_nominal_summary(use_t):
         cells = np.asarray([row[1:] for row in rows], dtype=float)
         assert_allclose(cells[:, 0], marg.margeff[:, eq], rtol=0, atol=5e-5)
         assert_allclose(cells[:, 1], marg.margeff_se[:, eq], rtol=0, atol=5e-4)
+        assert_allclose(cells[:, 2], marg.tvalues[:, eq], rtol=0, atol=5e-4)
+        assert_allclose(cells[:, 3], marg.pvalues[:, eq], rtol=0, atol=5e-4)
         assert_allclose(cells[:, 4:], marg.conf_int(0.1)[:, :, eq], rtol=0, atol=5e-4)
 
 
