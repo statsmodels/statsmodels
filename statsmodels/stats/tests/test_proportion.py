@@ -1738,9 +1738,6 @@ def test_equivalence_2indep():
         assert_allclose(res.pvalue, alpha, atol=1e-10)
 
         # vectorized
-        if method == "logit-smoothed":
-            # not correctly vectorized
-            return
         res = smprop.tost_proportions_2indep(
             count1v,
             nobs1v,
@@ -2736,16 +2733,30 @@ def test_confint_proportions_2indep_invalid_compare_raises():
         confint_proportions_2indep(7, 34, 1, 34, method="wald", compare="bogus")
 
 
-@pytest.mark.parametrize("func", ["confint", "test"])
-def test_proportions_2indep_logit_smoothed_not_vectorized(func):
-    # the smoothing toward independence is only implemented for scalars
-    count1, count2 = np.array([7, 6]), np.array([1, 2])
+@pytest.mark.parametrize("nobs_shape", ["array", "scalar"])
+def test_proportions_2indep_logit_smoothed_vectorized(nobs_shape):
+    # GH 8660, the smoothing toward independence raised for arrays
+    count1 = np.array([7, 6, 0, 36, 15])
+    count2 = np.array([1, 2, 3, 16, 40])
+    if nobs_shape == "array":
+        nobs1 = np.array([34, 34, 20, 40, 40])
+        nobs2 = np.array([34, 30, 25, 80, 60])
+    else:
+        nobs1 = nobs2 = 80
     kwds = {"compare": "odds-ratio", "method": "logit-smoothed"}
-    with pytest.raises(ValueError, match="function is not vectorized"):
-        if func == "confint":
-            confint_proportions_2indep(count1, 34, count2, 34, **kwds)
-        else:
-            smprop.test_proportions_2indep(count1, 34, count2, 34, **kwds)
+    res = smprop.test_proportions_2indep(count1, nobs1, count2, nobs2, **kwds)
+    low, upp = confint_proportions_2indep(count1, nobs1, count2, nobs2, **kwds)
+    tost = smprop.tost_proportions_2indep(count1, nobs1, count2, nobs2, 0.5, 2, **kwds)
+    arrays = np.broadcast_arrays(count1, nobs1, count2, nobs2)
+    for i, counts in enumerate(zip(*arrays, strict=True)):
+        # the same computation, element by element
+        res_i = smprop.test_proportions_2indep(*counts, **kwds)
+        assert_allclose(res.statistic[i], res_i.statistic, rtol=1e-13)
+        assert_allclose(res.pvalue[i], res_i.pvalue, rtol=1e-13)
+        low_i, upp_i = confint_proportions_2indep(*counts, **kwds)
+        assert_allclose([low[i], upp[i]], [low_i, upp_i], rtol=1e-13)
+        tost_i = smprop.tost_proportions_2indep(*counts, 0.5, 2, **kwds)
+        assert_allclose(tost.pvalue[i], tost_i.pvalue, rtol=1e-13)
 
 
 @pytest.mark.parametrize(

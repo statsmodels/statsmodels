@@ -1940,6 +1940,11 @@ def confint_proportions_2indep(
     Status: experimental, API and defaults might still change.
         more ``methods`` will be added.
 
+    .. versionchanged:: 0.16.0
+
+       Method ``"logit-smoothed"`` accepts arrays of counts and sample sizes.
+       It raised a ``ValueError`` for arrays before.
+
     References
     ----------
     .. [1] Fagerland, Morten W., Stian Lydersen, and Petter Laake. 2015.
@@ -2284,9 +2289,9 @@ def _shrink_prob(count1, nobs1, count2, nobs2, shrink_factor=2):
 
     Parameters
     ----------
-    count1, nobs1 : float or int
+    count1, nobs1 : array_like
         count and sample size for first sample
-    count2, nobs2 : float or int
+    count2, nobs2 : array_like
         count and sample size for the second sample
     shrink_factor : float, optional
         This corresponds to the number of observations that are added in total
@@ -2294,15 +2299,15 @@ def _shrink_prob(count1, nobs1, count2, nobs2, shrink_factor=2):
 
     Returns
     -------
-    count1_corr, nobs1_corr, count2_corr, nobs2_corr : float
-        corrected counts, i.e., original counts plus correction term
+    count1_corr, nobs1_corr, count2_corr, nobs2_corr : float or ndarray
+        corrected counts, i.e., original counts plus correction term, with the
+        broadcast shape of the counts and sample sizes
     prob_indep : ndarray
         TODO/Warning : this will change most likely
-        probabilities under independence
+        probabilities under independence, the first two axes are the rows
+        (samples) and the columns (count, nobs - count) of the 2 by 2 table
     """
-    vectorized = any(np.size(i) > 1 for i in [count1, nobs1, count2, nobs2])
-    if vectorized:
-        raise ValueError("function is not vectorized")
+    count1, nobs1, count2, nobs2 = np.broadcast_arrays(count1, nobs1, count2, nobs2)
     nobs_col = np.array([count1 + count2, nobs1 - count1 + nobs2 - count2])
     nobs_row = np.array([nobs1, nobs2])
     nobs = nobs1 + nobs2
@@ -2310,9 +2315,9 @@ def _shrink_prob(count1, nobs1, count2, nobs2, shrink_factor=2):
     corr = shrink_factor * prob_indep
     return (
         count1 + corr[0, 0],
-        nobs1 + corr[0].sum(),
+        nobs1 + corr[0].sum(0),
         count2 + corr[1, 0],
-        nobs2 + corr[1].sum(),
+        nobs2 + corr[1].sum(0),
     ), prob_indep
 
 
@@ -2717,6 +2722,11 @@ def test_proportions_2indep(
     - 'diff': 'agresti-caffo',
     - 'ratio': 'log-adjusted',
     - 'odds-ratio': 'logit-adjusted'
+
+    .. versionchanged:: 0.16.0
+
+       Method ``"logit-smoothed"`` accepts arrays of counts and sample sizes.
+       It raised a ``ValueError`` for arrays before.
     """
     method_default = {
         "diff": "agresti-caffo",
@@ -3051,6 +3061,11 @@ def tost_proportions_2indep(
 
     The TOST equivalence test delegates to `test_proportions_2indep` and has
     the same method and comparison options.
+
+    .. versionchanged:: 0.16.0
+
+       Method ``"logit-smoothed"`` accepts arrays of counts and sample sizes.
+       It raised a ``ValueError`` for arrays before.
     """
 
     tt1 = test_proportions_2indep(
