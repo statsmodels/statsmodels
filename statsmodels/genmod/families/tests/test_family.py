@@ -9,6 +9,7 @@ import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
+import pandas as pd
 import pytest
 from scipy import integrate, stats
 
@@ -790,6 +791,112 @@ def test_get_distribution_binomial_trials():
     mean, var = distr.stats()
     assert_allclose(mean, n_trials * _MU_BIN, rtol=1e-12)
     assert_allclose(var, n_trials * _MU_BIN * (1 - _MU_BIN), rtol=1e-12)
+
+
+# (family, endog, mu) for the array_like checks of the family methods; the
+# default Gaussian link is the identity, which returns a list unchanged
+_ARRAY_LIKE_FAMILIES = {
+    "Poisson": (F.Poisson(), _Y_COUNT, _MU_COUNT),
+    "Gaussian": (F.Gaussian(), _Y_POS - 1, _MU_POS),
+    "Gamma": (F.Gamma(), _Y_POS, _MU_POS),
+    "Binomial": (F.Binomial(), _Y_BIN, _MU_BIN),
+    "InverseGaussian": (F.InverseGaussian(), _Y_POS, _MU_POS),
+    "NegativeBinomial": (F.NegativeBinomial(alpha=_NB_ALPHA), _Y_COUNT, _MU_COUNT),
+    "Tweedie": (F.Tweedie(var_power=1.5), _Y_COUNT, _MU_COUNT),
+}
+_ARRAY_LIKE_METHODS = [
+    "starting_mu",
+    "weights",
+    "deviance",
+    "resid_dev",
+    "fitted",
+    "predict",
+    "loglike_obs",
+    "loglike",
+    "resid_anscombe",
+    "get_distribution",
+]
+_ARRAY_LIKE_CASES = [
+    (name, method)
+    for name in _ARRAY_LIKE_FAMILIES
+    for method in _ARRAY_LIKE_METHODS
+    if not (name == "Tweedie" and method == "get_distribution")
+]
+
+
+def _family_method_kwargs(family, method, endog, mu):
+    weighted = {"var_weights": _VAR_WEIGHTS, "scale": _SCALE}
+    freq = {"freq_weights": _FREQ_WEIGHTS}
+    return {
+        "starting_mu": {"y": endog},
+        "weights": {"mu": mu},
+        "deviance": {"endog": endog, "mu": mu, **weighted, **freq},
+        "resid_dev": {"endog": endog, "mu": mu, **weighted},
+        "fitted": {"lin_pred": family.predict(mu)},
+        "predict": {"mu": mu},
+        "loglike_obs": {"endog": endog, "mu": mu, **weighted},
+        "loglike": {"endog": endog, "mu": mu, **weighted, **freq},
+        "resid_anscombe": {"endog": endog, "mu": mu, **weighted},
+        "get_distribution": {"mu": mu, **weighted},
+    }[method]
+
+
+@pytest.mark.parametrize("container", ["list", "tuple", "Series"])
+@pytest.mark.parametrize(
+    "name, method",
+    _ARRAY_LIKE_CASES,
+    ids=[f"{name}.{method}" for name, method in _ARRAY_LIKE_CASES],
+)
+def test_family_array_like_input(name, method, container):
+    # the arrays of the family methods are array_like; lists and tuples
+    # raised a TypeError or were returned unchanged, Series were returned or
+    # aligned on their index
+    family, endog, mu = _ARRAY_LIKE_FAMILIES[name]
+    kwargs = _family_method_kwargs(family, method, endog, mu)
+    converted = {}
+    for i, (key, value) in enumerate(kwargs.items()):
+        if not isinstance(value, np.ndarray):
+            converted[key] = value
+        elif container == "Series":
+            # a different index for each argument
+            index = np.arange(value.shape[0]) + 10 * (i + 1)
+            converted[key] = pd.Series(value, index=index)
+        else:
+            converted[key] = {"list": list, "tuple": tuple}[container](
+                value.tolist()
+            )
+    expected = getattr(family, method)(**kwargs)
+    result = getattr(family, method)(**converted)
+    if method == "get_distribution":
+        assert_allclose(result.mean(), expected.mean(), rtol=1e-13)
+        assert_allclose(result.var(), expected.var(), rtol=1e-13)
+    elif method in ("deviance", "loglike"):
+        assert np.ndim(result) == 0
+        assert_allclose(result, expected, rtol=1e-13)
+    else:
+        assert type(result) is np.ndarray
+        assert_allclose(result, expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "container, container1",
+    [(list, list), (tuple, tuple), (pd.DataFrame, pd.Series)],
+    ids=["list", "tuple", "pandas"],
+)
+def test_binomial_initialize_array_like(container, container1):
+    # a list of (successes, failures) rows raised an AttributeError
+    successes = np.array([0.0, 2.0, 5.0, 9.0, 4.0])
+    trials = np.array([3.0, 4.0, 10.0, 9.0, 8.0])
+    endog = np.column_stack([successes, trials - successes])
+    endog_in = container(endog.tolist())
+    prop, n = F.Binomial().initialize(endog_in, np.ones(5))
+    assert type(prop) is np.ndarray
+    assert_allclose(prop, successes / trials, rtol=1e-15)
+    assert_allclose(n, trials, rtol=1e-15)
+    prop1, n1 = F.Binomial().initialize(container1(_Y_BIN.tolist()), np.ones(5))
+    assert type(prop1) is np.ndarray
+    assert_allclose(prop1, _Y_BIN, rtol=1e-15)
+    assert_allclose(n1, np.ones(5), rtol=1e-15)
 
 
 def test_binomial_varfunc_deriv():
