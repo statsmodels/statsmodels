@@ -943,7 +943,10 @@ class Autoregressive(CovStruct):
 
     The autocorrelation parameter is estimated using weighted
     nonlinear least squares, regressing each value within a cluster on
-    each preceding value in the same cluster.
+    each value that precedes it in time in the same cluster.  With
+    ``grid=False``, the observations of a cluster are ordered by their
+    `time` values (lexicographically for several columns), not by the
+    order of the rows.
 
     Parameters
     ----------
@@ -978,6 +981,11 @@ class Autoregressive(CovStruct):
        for times less than one unit apart can be a large correlation of
        the closest observations, and the fit could alternate between the
        two estimates.
+
+       With ``grid=False``, the estimator of `dep_params` pairs the
+       observations in the order of their times.  It used the order of
+       the rows, so that its estimate depended on the order of the rows
+       within a cluster and changes when the rows are not sorted by time.
 
     References
     ----------
@@ -1029,6 +1037,8 @@ class Autoregressive(CovStruct):
         # zero diagonal is exact, so atol=0.
         self._dist = []
         self._spacing = []
+        self._order = []
+        designx = []
         for time in model.time_li:
             n = time.shape[0]
             dist = np.zeros((n, n))
@@ -1037,12 +1047,20 @@ class Autoregressive(CovStruct):
                     dist[j1, j2] = self.dist_func(time[j1, :], time[j2, :])
             dist += dist.T
             self._dist.append(dist)
+            # The estimator regresses each observation on those before it in
+            # time (the rows of time in lexicographic order), so that it does
+            # not depend on the order of the rows.  The distances of these
+            # pairs (j1, j2), j2 < j1 in that order.
+            order = np.lexsort(time.T[::-1])
+            self._order.append(order)
+            designx.append(dist[np.ix_(order, order)][np.tril_indices(n, -1)])
             lag = np.abs(np.subtract.outer(np.arange(n), np.arange(n)))
             spacing = dist[-1, 0] / (n - 1) if n > 1 else 1.0
             if spacing > 0 and np.allclose(dist, spacing * lag, rtol=1e-12, atol=0):
                 self._spacing.append(spacing)
             else:
                 self._spacing.append(None)
+        self.designx = np.concatenate(designx)
 
     @Appender(CovStruct.update.__doc__)
     def update(self, params):
@@ -1084,24 +1102,7 @@ class Autoregressive(CovStruct):
     def _update_nogrid(self, params):
 
         endog = self.model.endog_li
-        time = self.model.time_li
-
-        # Only need to compute this once
-        if self.designx is not None:
-            designx = self.designx
-        else:
-            designx = []
-            for i in range(self.model.num_group):
-
-                ngrp = len(endog[i])
-
-                # Loop over pairs of observations within a cluster
-                for j1 in range(ngrp):
-                    for j2 in range(j1):
-                        designx.append(self.dist_func(time[i][j1, :], time[i][j2, :]))
-
-            designx = np.array(designx)
-            self.designx = designx
+        designx = self.designx
 
         scale = self.model.estimate_scale()
         varfunc = self.model.family.variance
@@ -1119,6 +1120,7 @@ class Autoregressive(CovStruct):
             expval, _ = cached_means[i]
             stdev = np.sqrt(scale * varfunc(expval))
             resid = (endog[i] - expval) / stdev
+            resid = resid[self._order[i]]
 
             ngrp = len(resid)
             for j1 in range(ngrp):
