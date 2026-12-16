@@ -37,7 +37,8 @@ class DistDependStat(NamedTuple):
         The "basic" test statistic (i.e., the one used when the `emp`
         method is chosen when calling ``distance_covariance_test()``).
     distance_correlation : float
-        The distance correlation between `x` and `y`.
+        The distance correlation between `x` and `y`, 0 if `x` or `y` is
+        constant.
     distance_covariance : float
         The distance covariance of `x` and `y`.
     dvar_x : float
@@ -415,7 +416,12 @@ def distance_statistics(x, y, x_dist=None, y_dist=None):
     dcov = np.sqrt(np.multiply(A, B).mean())
     dvar_x = np.sqrt(np.multiply(A, A).mean())
     dvar_y = np.sqrt(np.multiply(B, B).mean())
-    dcor = dcov / np.sqrt(dvar_x * dvar_y)
+    if dvar_x == 0 or dvar_y == 0:
+        # The distance variance of a constant is 0, and the distance
+        # correlation is then defined as 0 [1]_.
+        dcor = np.float64(0.0)
+    else:
+        dcor = dcov / np.sqrt(dvar_x * dvar_y)
 
     test_statistic = n * dcov**2
 
@@ -537,7 +543,13 @@ def distance_correlation(x, y):
     Returns
     -------
     float
-        The empirical distance correlation between `x` and `y`.
+        The empirical distance correlation between `x` and `y`. It is 0 if
+        `x` or `y` is constant, so that its distance variance is 0, as
+        defined in [1]_.
+
+        .. versionchanged:: 0.16.0
+
+           Constant `x` or `y` gives 0 instead of nan.
 
     References
     ----------

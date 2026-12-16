@@ -5,8 +5,10 @@ import pytest
 import scipy.stats
 
 from statsmodels.iolib.table import SimpleTable
+from statsmodels.stats import descriptivestats
 from statsmodels.stats.descriptivestats import (
     PERCENTILES,
+    Describe,
     Description,
     describe,
     nancount,
@@ -47,6 +49,20 @@ def test_sign_test_no_observation_differs_from_mu0():
         sign_test([], mu0=0.0)
 
 
+def test_sign_test_2d():
+    x = [7.8, 6.6, 6.5, 7.4, 7.3, 7.0, 6.4, 7.1, 6.7, 7.6, 6.8]
+    # a single column is the sample, as in test_sign_test (R's SIGN.test)
+    for samp in [np.array(x)[:, None], pd.DataFrame({"x": x})]:
+        M, p = sign_test(samp, mu0=6.5)
+        assert_equal(M, 4)
+        assert_almost_equal(p, 0.02148, 5)
+    # several columns were pooled into one sample
+    x2 = np.column_stack([x, x[::-1]])
+    for samp in [x2, x2.T, x2[:, :, None], x2[:, None, :]]:
+        with pytest.raises(ValueError, match="samp must be 1d or a 2d array"):
+            sign_test(samp, mu0=6.5)
+
+
 def test_sign_test():
     x = [7.8, 6.6, 6.5, 7.4, 7.3, 7.0, 6.4, 7.1, 6.7, 7.6, 6.8]
     M, p = sign_test(x, mu0=6.5)
@@ -79,7 +95,35 @@ def test_nan_helpers(func, reference, axis):
     expected = np.array([reference(line[~np.isnan(line)]) for line in lines])
     # nanpercentile puts the percentiles first
     expected = np.moveaxis(expected, 0, -1)
-    assert_allclose(np.asarray(func(x, axis=axis)), expected, rtol=1e-12)
+    # deprecated, but still working
+    match = rf"{func.__name__} is deprecated and will be removed in statsmodels"
+    with pytest.warns(FutureWarning, match=match):
+        res = func(x, axis=axis)
+    assert_allclose(np.asarray(res), expected, rtol=1e-12)
+
+
+def test_deprecated_constants():
+    match = r"QUANTILES is deprecated and will be removed in statsmodels 0\.18"
+    with pytest.warns(FutureWarning, match=match):
+        quantiles = descriptivestats.QUANTILES
+    expected = [0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95, 0.99]
+    assert_allclose(quantiles, expected, rtol=1e-15)
+    with pytest.warns(FutureWarning, match="MISSING is deprecated"):
+        from statsmodels.stats.descriptivestats import MISSING
+    keys = ["obs", "mean", "std", "max", "min", "ptp", "var", "skew", "uss"]
+    assert list(MISSING) == keys + ["kurtosis", "percentiles"]
+    x = np.array([[1.0, 2.0], [np.nan, 5.0], [4.0, -1.0]])
+    assert_allclose(MISSING["mean"](x, axis=0), [2.5, 2.0], rtol=1e-15)
+    with pytest.warns(FutureWarning, match="nanptp is deprecated"):
+        assert_allclose(MISSING["ptp"](x), [3.0, 6.0], rtol=1e-15)
+    with pytest.raises(AttributeError, match="has no attribute 'NOT_A_NAME'"):
+        descriptivestats.NOT_A_NAME  # noqa: B018
+
+
+def test_describe_deprecated():
+    with pytest.warns(FutureWarning, match="Describe is deprecated"):
+        with pytest.raises(NotImplementedError, match="Describe has been removed"):
+            Describe(pd.DataFrame({"a": [1.0, 2.0]}))
 
 
 data5 = [
@@ -392,6 +436,29 @@ def test_summary_categories_not_numbers(kind):
     assert freq_1.split()[1] == "0.6667"
 
 
+def test_summary_bool_categories():
+    # bool categories were printed as numbers, 1 and 0
+    data = pd.DataFrame(
+        {
+            "a": pd.Series([True, False, True, None], dtype="category"),
+            "b": pd.Series([False, True, False, False], dtype="boolean").astype(
+                "category"
+            ),
+        }
+    )
+    res = Description(data)
+    assert res.frame.loc["top_1", "a"] is True
+    rows = {}
+    for line in str(res).splitlines():
+        words = line.split()
+        if words and words[0] in ("nobs", "top_1", "top_2", "freq_1"):
+            rows[words[0]] = words[1:]
+    assert rows["nobs"] == ["4", "4"]
+    assert rows["top_1"] == ["True", "False"]
+    assert rows["top_2"] == ["False", "True"]
+    assert rows["freq_1"] == ["0.6667", "0.75"]
+
+
 def test_categorical_ntop_freq_length():
     # The categorical `freq` rows used a hardcoded 5 instead of `ntop`, so a
     # categorical column with at least `ntop` distinct values raised a
@@ -423,6 +490,25 @@ def test_use_t(df):
     res_t = Description(df, use_t=True)
     assert res_t.frame.a.lower_ci < res.frame.a.lower_ci
     assert res_t.frame.a.upper_ci > res.frame.a.upper_ci
+
+
+@pytest.mark.parametrize("percentiles", [False, True])
+def test_description_stats_order(percentiles):
+    # The rows follow the order in stats. Numeric data without "percentiles"
+    # kept the default order.
+    x = pd.Series([1.0, 2.0, 2.0, 3.0, 7.0])
+    stats = ["std", "max", "mode", "mean", "ci", "missing"]
+    pct = ["percentiles"] if percentiles else []
+    res = Description(x, stats=stats + pct, percentiles=[25, 75])
+    index = ["std", "max", "mode", "mode_freq", "mean", "upper_ci", "lower_ci"]
+    index += ["missing"] + (["25%", "75%"] if percentiles else [])
+    std = np.sqrt(22 / 4)
+    half = scipy.stats.norm.ppf(0.975) * std / np.sqrt(5)
+    expected = [std, 7.0, 2.0, 2 / 5, 3.0, 3.0 + half, 3.0 - half, 0.0]
+    expected += [2.0, 3.0] if percentiles else []
+    for frame in [res.frame, res.numeric]:
+        assert list(frame.index) == index
+        np.testing.assert_allclose(frame[0].astype(float), expected, rtol=1e-13)
 
 
 SPECIAL = (
@@ -482,6 +568,31 @@ def test_empty_columns(df):
     res = Description(df.c)
     dropped = res.frame.dropna()
     assert dropped.shape[0] == 2
+
+
+def test_description_unused_categories():
+    # Unused categories were counted as distinct and listed among the top
+    # categories with a frequency of 0 (nan if every value is missing)
+    data = pd.DataFrame(
+        {
+            "x": pd.Categorical(list("babcab"), categories=list("dcba")),
+            "y": pd.Categorical([None] * 6, categories=["a"]),
+        }
+    )
+    res = Description(data, ntop=4).frame
+    top = [f"top_{i}" for i in range(1, 5)]
+    freq = [f"freq_{i}" for i in range(1, 5)]
+    assert res.loc["distinct", "x"] == 3
+    assert list(res.loc[top, "x"]) == ["b", "a", "c", None]
+    np.testing.assert_allclose(
+        res.loc[freq, "x"].astype(float), [3 / 6, 2 / 6, 1 / 6, np.nan], rtol=1e-14
+    )
+    assert res.loc["distinct", "y"] == 0
+    assert list(res.loc[top, "y"]) == [None] * 4
+    assert res.loc[freq, "y"].isna().all()
+    # the same as for the categoricals without the unused categories
+    used = data.apply(lambda c: c.cat.remove_unused_categories())
+    pd.testing.assert_frame_equal(res, Description(used, ntop=4).frame)
 
 
 @pytest.mark.parametrize(

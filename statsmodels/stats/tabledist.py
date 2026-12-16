@@ -12,6 +12,8 @@ change it to use one consistent notation
 check: instead of bound checking I could use the fill-value of the
 interpolators
 """
+import warnings
+
 import numpy as np
 from scipy.interpolate import Rbf, interp1d
 
@@ -89,10 +91,6 @@ class TableDist:
 
         self.n_alpha = len(alpha)
         self.signcrit = np.sign(np.diff(self.crit_table, 1).mean())
-        if self.signcrit > 0:  # increasing
-            self.critv_bounds = self.crit_table[:, [0, 1]]
-        else:
-            self.critv_bounds = self.crit_table[:, [1, 0]]
         self.asymptotic = None
         max_size = self.max_size = max(size)
 
@@ -132,6 +130,26 @@ class TableDist:
         polyrbf = Rbf(xs.ravel(), xa.ravel(), self.crit_table.T.ravel(),
                       function="linear")
         return polyrbf
+
+    @property
+    def critv_bounds(self):
+        """
+        Columns 0 and 1 of crit_table, swapped if the critical values decrease
+
+        .. deprecated:: 0.16.0
+
+           critv_bounds is deprecated and will be removed in statsmodels
+           0.18.0. It is not used by TableDist or elsewhere in statsmodels.
+        """
+        warnings.warn(
+            "critv_bounds is deprecated and will be removed in statsmodels "
+            "0.18.0.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        if self.signcrit > 0:  # increasing
+            return self.crit_table[:, [0, 1]]
+        return self.crit_table[:, [1, 0]]
 
     def _critvals(self, n):
         """

@@ -156,6 +156,42 @@ class TestDistDependenceMeasures:
         assert_almost_equal(stats.dvar_y, self.dvar_y_exp, 4)
         assert_almost_equal(stats.S, self.S_exp, 4)
 
+    @pytest.mark.filterwarnings("error::RuntimeWarning")
+    @pytest.mark.parametrize("constant", ["x", "y", "both"])
+    def test_constant_input(self, constant):
+        # The distance variance of a constant is 0, and Szekely et al. (2007)
+        # define the distance correlation as 0 then, as R energy's dcor does.
+        # It was 0 / 0 (nan with a RuntimeWarning).
+        x = np.array(range(1, 21), dtype=float)
+        y = x + np.log(x)
+        if constant in ("x", "both"):
+            x = np.full(20, 3.5)
+        if constant in ("y", "both"):
+            y = np.full((20, 2), -1.0)
+
+        stats = ddm.distance_statistics(x, y)
+
+        np.testing.assert_equal(stats.distance_correlation, 0.0)
+        np.testing.assert_equal(ddm.distance_correlation(x, y), 0.0)
+        np.testing.assert_equal(stats.distance_covariance, 0.0)
+        np.testing.assert_equal(stats.test_statistic, 0.0)
+        # R energy values for the non-constant input, see
+        # test_statistics_for_1d_input
+        dvar_x = 0.0 if constant in ("x", "both") else 4.2294799
+        dvar_y = 0.0 if constant in ("y", "both") else 4.7199304
+        assert_almost_equal(stats.dvar_x, dvar_x, 6)
+        assert_almost_equal(stats.dvar_y, dvar_y, 6)
+
+    def test_missing_values_dcor_nan(self):
+        # Missing values still give nan, not the 0 of constant input
+        x = np.array(range(1, 21), dtype=float)
+        y = x + np.log(x)
+        x[3] = np.nan
+        stats = ddm.distance_statistics(x, y)
+        assert np.isnan(stats.distance_correlation)
+        assert np.isnan(stats.dvar_x)
+        assert_almost_equal(stats.dvar_y, 4.7199304, 6)
+
     def test_statistics_for_1d_input(self):
         x = np.array(range(1, 21), dtype=float)
         y = x + np.log(x)
