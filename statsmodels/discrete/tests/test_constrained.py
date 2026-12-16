@@ -747,7 +747,11 @@ def test_poisson_constrained_interaction():
     )
     effect3 = "smokes:C(agecat)[3]"
     effect4 = "smokes:C(agecat)[4]"
-    result = model.fit_constrained(f"{effect3} = {effect4}", disp=False)
+    names = list(model.exog_names)
+    R = np.zeros((1, len(names)))
+    R[0, names.index(effect3)] = 1
+    R[0, names.index(effect4)] = -1
+    result = model.fit_constrained((R, np.zeros(1)), disp=False)
     assert_allclose(result.params[effect3], result.params[effect4], rtol=1e-10)
 
     agecat = data["agecat"]
