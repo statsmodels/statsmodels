@@ -40,17 +40,23 @@ class TableDist:
         alpha[i]
     min_nobs : int, optional
         Minimum number of observations to use the asymptotic distribution. If
-        not provided, uses max(size). A value below max(size) requires
-        asymptotic.
+        not provided, uses max_nobs, so that the asymptotic distribution is
+        used above max_nobs. Must not be larger than max_nobs. A value below
+        max(size) requires asymptotic.
+
+        .. versionchanged:: 0.16.0
+
+           The default is max_nobs instead of max(size), which ignored a
+           max_nobs given without min_nobs.
     max_nobs : int, optional
         Maximum number of observations to use the tabular distribution. If not
-        provided, uses max(size)
+        provided, uses max(size).
 
     Notes
     -----
     size and alpha must be sorted and increasing.
 
-    If both min_nobs and max_nobs are provided, then
+    If min_nobs is smaller than max_nobs, then
     the critical values from the tabular distribution and the asymptotic
     distribution are linearly blended using the formula
     :math:`w cv_a + (1-w) cv_t` where the weight is
@@ -59,8 +65,9 @@ class TableDist:
     :math:`a_{max}` = max_nobs, and :math:`w = 1` from :math:`n = a_{max}` on.
     This ensures the
     transition between the tabular and the asymptotic critical values is
-    continuous. If these are not provided, then the asymptotic critical value
-    is used for nobs > max(size).
+    continuous. If only max_nobs is provided, then the asymptotic critical
+    value is used for nobs > max_nobs, and if neither is provided, for
+    nobs > max(size).
     """
 
     def __init__(self, alpha, size, crit_table, asymptotic=None,
@@ -101,12 +108,17 @@ class TableDist:
                                  "values")
             self.asymptotic = asymptotic
 
-        self.min_nobs = max_size if min_nobs is None else min_nobs
         self.max_nobs = max_size if max_nobs is None else max_nobs
-        if self.min_nobs > max_size:
-            raise ValueError("min_nobs > max(size)")
+        self.min_nobs = self.max_nobs if min_nobs is None else min_nobs
         if self.max_nobs > max_size:
             raise ValueError("max_nobs > max(size)")
+        if self.min_nobs > max_size:
+            raise ValueError("min_nobs > max(size)")
+        if self.min_nobs > self.max_nobs:
+            raise ValueError(
+                f"min_nobs ({self.min_nobs}) > max_nobs ({self.max_nobs}). "
+                "min_nobs must not be larger than max_nobs."
+            )
 
     @cache_readonly
     def polyn(self):
@@ -184,6 +196,11 @@ class TableDist:
             This is the probability for each value of x, the p-value in
             underlying distribution is for a statistical test. A float for a
             scalar x, otherwise an array with the shape of x.
+
+            .. versionchanged:: 0.16.0
+
+               A one-element array x gives an array also for x outside of
+               the tabulated range, where it gave a float.
         """
         x = np.asarray(x)
         critv = self._critvals(n)
@@ -194,7 +211,7 @@ class TableDist:
             critv, alpha = critv[::-1], alpha[::-1]
 
         # now critv is increasing
-        if np.size(x) == 1:
+        if x.ndim == 0:
             if x < critv[0]:
                 return alpha[0]
             elif x > critv[-1]:
@@ -228,17 +245,21 @@ class TableDist:
 
         Returns
         -------
-        ppf : array_like
-            critical values with same shape as prob
+        ppf : ndarray or float
+            critical values with same shape as prob, nan for probabilities
+            outside of the table, that is outside of alpha[0] to alpha[-1]
+
+            .. versionchanged:: 0.16.0
+
+               Probabilities outside of the table give nan instead of raising
+               ValueError.
         """
         prob = np.asarray(prob)
         alpha = self.alpha
         critv = self._critvals(n)
 
         # vectorized
-        cond_ilow = (prob > alpha[0])
-        cond_ihigh = (prob < alpha[-1])
-        cond_interior = np.logical_or(cond_ilow, cond_ihigh)
+        cond_interior = (prob >= alpha[0]) & (prob <= alpha[-1])
 
         # scalar
         if prob.size == 1:
@@ -267,27 +288,36 @@ class TableDist:
 
         Returns
         -------
-        ppf : array_like
+        ppf : ndarray or float
             critical values with same shape as prob, returns nan for arguments
-            that are outside of the table bounds
+            that are outside of the table bounds, that is prob outside of
+            alpha[0] to alpha[-1] or n outside of min(size) to max(size). The
+            asymptotic distribution is not used.
+
+            .. versionchanged:: 0.16.0
+
+               Arguments outside of the table give nan instead of values
+               extrapolated from the table.
         """
         prob = np.asarray(prob)
         alpha = self.alpha
 
         # vectorized
-        cond_ilow = (prob > alpha[0])
-        cond_ihigh = (prob < alpha[-1])
-        cond_interior = np.logical_or(cond_ilow, cond_ihigh)
+        cond_interior = (prob >= alpha[0]) & (prob <= alpha[-1])
+        cond_interior &= self.size[0] <= n <= self.size[-1]
 
         # scalar
         if prob.size == 1:
             if cond_interior:
-                return self.polyrbf(n, prob)
+                # Rbf needs arguments with the same shape
+                return self.polyrbf(*np.broadcast_arrays(n, prob))
             else:
                 return np.nan
 
         # vectorized
         quantile = np.nan * np.ones(prob.shape)  # nans for outside
 
-        quantile[cond_interior] = self.polyrbf(n, prob[cond_interior])
+        prob_interior = prob[cond_interior]
+        n_interior = np.full(prob_interior.shape, n, dtype=float)
+        quantile[cond_interior] = self.polyrbf(n_interior, prob_interior)
         return quantile
