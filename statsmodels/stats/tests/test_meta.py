@@ -1069,7 +1069,7 @@ def test_combine_effects_pm_tau2_start_warm_start():
     assert_allclose(warm.sd_eff_w_re, cold.sd_eff_w_re, rtol=1e-10)
 
 
-@pytest.mark.parametrize("tau2_start", [0.0, 0.5, 10.0])
+@pytest.mark.parametrize("tau2_start", [0.0, 0.5, 1.0, 10.0])
 def test_combine_effects_pm_tau2_start_truncated_zero(tau2_start):
     # Homogeneous studies (Q(0) < k - 1) must still truncate at tau2 = 0
     # regardless of tau2_start.
@@ -1082,6 +1082,16 @@ def test_combine_effects_pm_tau2_start_truncated_zero(tau2_start):
     res = combine_effects(eff, var, method_re="pm", tau2_start=tau2_start)
     assert res.tau2 == 0
     assert_allclose(res.mean_effect_re, res.mean_effect_fe, rtol=1e-13)
+
+    # Without clamping tau2 + delta at 0, starting at 1.0 steps into negative
+    # tau2 and produces nan on this data.
+    eff_clamp = np.array([-0.02, 0.26, 0.51])
+    var_clamp = np.array([0.26, 0.34, 0.18])
+    res_clamp = combine_effects(
+        eff_clamp, var_clamp, method_re="pm", tau2_start=tau2_start
+    )
+    assert res_clamp.tau2 == 0.0
+    assert_allclose(res_clamp.mean_effect_re, res_clamp.mean_effect_fe, rtol=1e-13)
 
     # Identical effects (Q(tau2) == 0 and derivative == 0) must not divide
     # by zero when tau2_start > 0.

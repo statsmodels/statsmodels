@@ -666,6 +666,12 @@ def combine_effects(
         Additional keyword arguments passed to the function that estimates
         the random effects variance if ``method_re`` is "iterated" or "pm".
 
+        .. versionchanged:: 0.16.0
+
+            The iteration no longer returns 0 when it starts above the
+            solution of the estimating equation, and a negative
+            ``tau2_start`` raises ``ValueError``.
+
     Returns
     -------
     results : CombineResults
