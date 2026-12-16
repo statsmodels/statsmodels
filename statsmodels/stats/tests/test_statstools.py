@@ -1,5 +1,7 @@
 # TODO: Test robust skewness
 # TODO: Test robust kurtosis
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
@@ -116,6 +118,37 @@ def test_omni_normtest():
 
     kt = stats.kurtosistest(x2)
     assert_almost_equal(kt, st_pv_R[:, 2], 12)
+
+
+@pytest.mark.parametrize(
+    "shape, axis",
+    [
+        ((7,), 0),
+        ((7, 3), 0),
+        ((3, 7), 1),
+        ((3, 7), -1),
+        ((2, 7, 3), 1),
+        ((7, 3, 2), -3),
+    ],
+)
+def test_omni_normtest_too_few_observations_shape(shape, axis):
+    # The test needs 8 observations along axis. With fewer, 2-d data gave a
+    # scalar nan instead of one nan for each series.
+    data = np.random.default_rng(20261129).standard_normal(shape)
+    with pytest.warns(ValueWarning, match="less than 8 observations; 7 samples"):
+        stat, pval = omni_normtest(data, axis=axis)
+    # the shape is that of the result for data with enough observations, 21
+    # so that the kurtosis test of SciPy < 1.16 does not warn
+    valid = omni_normtest(np.concatenate([data] * 3, axis=axis), axis=axis)
+    expected = np.shape(valid.statistic)
+    assert np.shape(stat) == expected
+    assert np.shape(pval) == expected
+    assert np.isnan(stat).all()
+    assert np.isnan(pval).all()
+    if not expected:
+        # 1-d data gives floats, not 0-d arrays
+        assert isinstance(stat, float)
+        assert isinstance(pval, float)
 
 
 def test_omni_normtest_axis():
@@ -277,6 +310,55 @@ def test_adnorm():
     assert_almost_equal(ad, np.column_stack(st_pv), 11)
 
 
+@pytest.mark.parametrize("nobs", [1170, 1180])
+def test_adnorm_pvalue_large_statistic(nobs):
+    # Above 13, the adjusted statistic z = A2 (1 + 0.75 / n + 2.25 / n ** 2)
+    # has a pvalue below 4.95e-31 that is reported as 0. Below it the pvalue is
+    # exp(1.2937 - 5.709 z + 0.0186 z ** 2) (D'Agostino and Stephens, 1986).
+    # The columns of a 2-d array used that formula above 13 as well.
+    # Equally spaced data on (0, 1): z is 12.98 for 1170 and 13.09 for 1180
+    # observations.
+    u = (np.arange(nobs) + 0.5) / nobs
+    ad2, pval = normal_ad(u)
+    z = ad2 * (1 + 0.75 / nobs + 2.25 / nobs**2)
+    if z <= 13:
+        expected = np.exp(1.2937 - 5.709 * z + 0.0186 * z**2)
+        assert 1e-31 < expected < 1e-30
+    else:
+        expected = 0.0
+    assert_allclose(pval, expected, rtol=1e-12)
+    ad2_2d, pval_2d = normal_ad(np.column_stack((u, u)))
+    # rtol: the sums over the columns of the 2-d array differ at 1e-13, and
+    # the pvalue changes by a factor of about 5 z per unit of relative change
+    assert_allclose(ad2_2d, [ad2, ad2], rtol=1e-12)
+    assert_allclose(pval_2d, [expected, expected], rtol=1e-9)
+
+
+def test_adnorm_pvalue_huge_statistic_and_nan():
+    # Two well separated clusters give a statistic above 1000, where the
+    # formula for the columns of a 2-d array overflowed to inf.
+    rs = np.random.default_rng(3283219)
+    data = np.r_[rs.standard_normal(3000), 1000 + rs.standard_normal(3000)]
+    ad2, pval = normal_ad(data)
+    assert ad2 > 1000
+    assert_equal(pval, 0.0)
+    ad2_2d, pval_2d = normal_ad(np.column_stack((data, data)))
+    assert_allclose(ad2_2d, [ad2, ad2], rtol=1e-12)
+    assert_equal(pval_2d, [0.0, 0.0])
+
+    # nan data has no pvalue, the 1-d path returned 0 for it
+    x_nan = x.copy()
+    x_nan[3] = np.nan
+    ad2, pval = normal_ad(x_nan)
+    assert np.isnan(ad2)
+    assert np.isnan(pval)
+    # R value of test_adnorm for the second column
+    ad2_2d, pval_2d = normal_ad(np.column_stack((x_nan, x)))
+    assert np.isnan(ad2_2d[0])
+    assert np.isnan(pval_2d[0])
+    assert_allclose(pval_2d[1], 0.1115380760041617, rtol=1e-11)
+
+
 def test_durbin_watson_pandas():
     rs = np.random.RandomState(3283218)
     x = rs.randn(50)
@@ -427,6 +509,29 @@ class TestStattools:
     def test_medcouple_nan_propagation(self):
         x = np.array([1, 2, np.nan, 4, 5])
         assert np.isnan(medcouple(x, use_fast=True))
+
+    @pytest.mark.parametrize("n_inf", [1, 20])
+    @pytest.mark.parametrize("sign", ["inf", "-inf", "both"])
+    def test_medcouple_inf(self, n_inf, sign):
+        # With an infinite value, the fast algorithm divided the data by an
+        # infinite scale and returned 0.0, or raised an IndexError when most
+        # values were infinite. The O(N**2) algorithm returns nan.
+        y = np.random.default_rng(20261129).standard_normal(30)
+        z = y.copy()
+        values = {"inf": [np.inf], "-inf": [-np.inf], "both": [np.inf, -np.inf]}
+        z[:n_inf] = np.resize(values[sign], n_inf)
+        with warnings.catch_warnings():
+            # the O(N**2) algorithm computes inf / inf
+            warnings.simplefilter("ignore", RuntimeWarning)
+            assert np.isnan(medcouple(z, use_fast=False))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert np.isnan(medcouple(z, use_fast=True))
+            # each column on its own, the one without infinite values is
+            # unchanged
+            mc = medcouple(np.column_stack([y, z]), use_fast=True)
+        assert np.isnan(mc[1])
+        assert_allclose(mc[0], medcouple(y, use_fast=False), rtol=1e-10)
 
     def test_medcouple_short_input(self):
         x = np.array([1, 2])

@@ -70,6 +70,18 @@ def omni_normtest(resids, axis=0):
         The Chi^2 test statistic.
     pvalue : float or ndarray
         The two-tailed p-value for the hypothesis test.
+
+    Notes
+    -----
+    The test needs at least 8 observations along ``axis``. With fewer, a
+    ``ValueWarning`` is issued and the statistic and the p-value are nan, a
+    float for 1-d data and an array with one element per series otherwise.
+
+    .. versionchanged:: 0.16.0
+
+       With fewer than 8 observations of 2-d or higher-dimensional data, nan
+       arrays with the shape of the result are returned. A float nan
+       statistic and p-value used to be returned.
     """
     # TODO: change to exception in summary branch and catch in summary()
     #   behavior changed between scipy 0.9 and 0.10
@@ -86,7 +98,10 @@ def omni_normtest(resids, axis=0):
         from warnings import warn
         warn(f"omni_normtest is not valid with less than 8 observations; {int(n):d} "
              "samples were given.", ValueWarning, stacklevel=2)
-        return np.nan, np.nan
+        # one nan for each series along axis, as normaltest returns, and a
+        # scalar for 1-d data
+        shape = tuple(np.delete(resids.shape, axis))
+        return np.full(shape, np.nan)[()], np.full(shape, np.nan)[()]
 
     return stats.normaltest(resids, axis=axis)
 
@@ -656,14 +671,16 @@ def _medcouple_nlogn(X, eps1=2**-52, eps2=2**-1022):
     Notes
     -----
 
-    NaNs are not automatically removed. If present in the input, the result
-    will be NaN.
+    NaNs and infinite values are not automatically removed. If present in the
+    input, the result will be NaN.
 
     .. [*] Guy Brys, Mia Hubert and Anja Struyf (2004) A Robust Measure
        of Skewness; JCGS 13 (4), 996-1017.
     """
 
-    if np.any(np.isnan(X)):
+    # an infinite value gives nan, as in the O(N**2) algorithm, instead of
+    # an infinite scale that turned the data into nan and zeros
+    if not np.all(np.isfinite(X)):
         return np.nan
 
     n = X.shape[0]
@@ -885,6 +902,14 @@ def medcouple(y, axis=0, use_fast=True):
     If NaNs are present in the input when use_fast=True, the result will be
     NaN. To preserve legacy behavior, a number may be returned when
     use_fast=False.
+
+    If infinite values are present in the input, the result is NaN with either
+    algorithm.
+
+    .. versionchanged:: 0.16.0
+
+       ``use_fast=True`` returns NaN for input with an infinite value, as
+       ``use_fast=False`` does. It used to return 0.0 or raise an IndexError.
 
     If the size of ``y`` is less than 3 and ``use_fast=True``, the result will
     be NaN. To preserve legacy behavior, a value may be returned when
