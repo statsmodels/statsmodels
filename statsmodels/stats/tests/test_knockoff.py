@@ -279,6 +279,49 @@ def test_testers(p, tester, method):
     kn.summary()  # smoke test
 
 
+def _forward_selection_ranks(endog, exog, pursuit):
+    # Forward selection: the next variable has the largest absolute inner
+    # product with the residual. With pursuit, the residual is that of the
+    # least squares regression on all selected variables, otherwise each
+    # selected (unit norm) variable is regressed out of it marginally.
+    nvar = exog.shape[1]
+    resid = endog.copy()
+    remaining = list(range(nvar))
+    selected = []
+    ranks = np.empty(nvar)
+    for i in range(nvar):
+        k = remaining[int(np.argmax([abs(resid @ exog[:, j]) for j in remaining]))]
+        ranks[k] = nvar - i - 1
+        remaining.remove(k)
+        selected.append(k)
+        if pursuit:
+            xs = exog[:, selected]
+            resid = endog - xs @ np.linalg.lstsq(xs, endog, rcond=None)[0]
+        else:
+            resid = resid - (resid @ exog[:, k]) * exog[:, k]
+    r1, r2 = ranks[: nvar // 2], ranks[nvar // 2 :]
+    return np.maximum(r1, r2) * np.sign(r1 - r2)
+
+
+@pytest.mark.parametrize("pursuit", [False, True])
+def test_forward_effects_selection_order(pursuit):
+    # pursuit=True did not normalize the orthogonalized variables, so the
+    # residual was not that of the full regression, and it orthogonalized the
+    # columns of parent.exog in place.
+    rs = np.random.default_rng(2817)
+    n, p = 60, 8
+    x = rs.normal(size=(n, p))
+    y = x[:, :3] @ [1.0, -0.8, 0.6] + rs.normal(size=n)
+    kn = RegressionFDR(y, x, kr.CorrelationEffects(), rng=rs)
+    exog = kn.exog.copy()
+
+    stats = kr.ForwardEffects(pursuit=pursuit).stats(kn)
+
+    assert_equal(kn.exog, exog)
+    expected = _forward_selection_ranks(kn.endog, exog, pursuit)
+    assert_equal(stats, expected)
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("method", design_methods)
 @pytest.mark.parametrize(

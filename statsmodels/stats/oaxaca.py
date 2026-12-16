@@ -46,6 +46,7 @@ Estimates," The Journal of Human Resources, 1973.
 """
 
 from textwrap import dedent
+import warnings
 
 import numpy as np
 
@@ -83,7 +84,13 @@ class OaxacaBlinder:
     hasconst : bool, optional
         Indicates whether the two exogenous variables include a user-supplied
         constant. If True, a constant is assumed. If False, a constant is added
-        at the start. If nothing is supplied, then True is assumed.
+        as the last column. If nothing is supplied, then True is assumed.
+
+        .. versionchanged:: 0.16.0
+
+            Other false values than False, such as 0 or numpy.False_, add a
+            constant. They were treated like True. None is still treated
+            like True.
     swap : bool, optional
         Imitates the STATA Oaxaca command by allowing users to choose to swap
         groups. Unlike STATA, this is assumed to be True instead of False.
@@ -193,7 +200,7 @@ class OaxacaBlinder:
         # _f_model and _s_model
         self.len_f, self.len_s = len(endog_f), len(endog_s)
 
-        if hasconst is False:
+        if hasconst is not None and not hasconst:
             exog_f = add_constant(exog_f, prepend=False)
             exog_s = add_constant(exog_s, prepend=False)
             self.exog = add_constant(self.exog, prepend=False)
@@ -242,7 +249,18 @@ class OaxacaBlinder:
             The confidence level used when trimming the bootstrap
             distribution before computing the standard deviation. This
             defaults to 0.99, but is overridden by ``self.submitted_conf``
-            when it is not None.
+            when it is not None. The standard deviation is that of the
+            sorted replications ``round(n * (1 - conf))`` to
+            ``round(n * conf) - 1`` (counting from 0).
+
+            .. versionchanged:: 0.16.0
+
+                The bounds are rounded. They were truncated, which depends
+                on rounding errors (``n * (1 - conf)`` is
+                499.9999999999999 for ``n=5000`` and ``conf=0.9``, which
+                dropped 499 replications at the lower end and 500 at the
+                upper end) and dropped one replication at the upper end
+                and none at the lower end for ``n=20`` and ``conf=0.99``.
 
         Returns
         -------
@@ -293,7 +311,7 @@ class OaxacaBlinder:
 
             two_fold_type = self.two_fold_type
 
-            if self.hasconst is False:
+            if self.hasconst is not None and not self.hasconst:
                 exog_f = add_constant(exog_f, prepend=False)
                 exog_s = add_constant(exog_s, prepend=False)
                 exog = add_constant(exog, prepend=False)
@@ -358,7 +376,7 @@ class OaxacaBlinder:
                 unexp_eff_list.append(unexplained)
                 exp_eff_list.append(explained)
 
-        high, low = int(n * conf), int(n * (1 - conf))
+        high, low = round(n * conf), round(n * (1 - conf))
         if decomp_type == 3:
             return [
                 np.std(np.sort(endow_eff_list)[low:high]),
@@ -379,6 +397,11 @@ class OaxacaBlinder:
         ----------
         std : bool, optional
             If true, bootstrapped standard errors will be calculated.
+
+            .. versionchanged:: 0.16.0
+
+                Other true values than True, such as 1 or numpy.True_, are
+                no longer ignored.
         n : int, optional
             The number of iterations to use to calculate the bootstrapped
             standard errors. This defaults to 5000.
@@ -403,7 +426,7 @@ class OaxacaBlinder:
             self._f_model.params - self._s_model.params
         )
 
-        if std is True:
+        if std:
             std_val = self.variance(3)
 
         return OaxacaResults(
@@ -436,12 +459,16 @@ class OaxacaBlinder:
         ----------
         std : bool, optional
             If true, bootstrapped standard errors will be calculated.
+
+            .. versionchanged:: 0.16.0
+
+                Other true values than True, such as 1 or numpy.True_, are
+                no longer ignored.
         two_fold_type : str, optional
             This method allows for the specific calculation of the
             non-discriminatory model. There are five different types
             available at this time: pooled, nuemark, cotton, reimers,
-            self_submitted. Pooled is assumed and if a non-viable
-            parameter is given, pooled will be run.
+            self_submitted. Pooled is the default.
 
             pooled - This type assumes that the pooled model's parameters
             (a normal regression) is the non-discriminatory model.
@@ -465,6 +492,13 @@ class OaxacaBlinder:
             own weights. Please be sure to put the weight of the larger mean
             group only. This should be submitted in the
             submitted_weights variable.
+
+            .. deprecated:: 0.16.0
+
+                Other values run the pooled decomposition and issue a
+                FutureWarning. They will raise a ValueError in statsmodels
+                0.18.0, except "neumark", the spelling of Neumark (1988),
+                which will then be an alias of "nuemark".
         submitted_weight : int or float, optional
             Required only for self_submitted. This is the submitted weight
             for the larger mean. If the weight for the larger mean is p,
@@ -484,6 +518,24 @@ class OaxacaBlinder:
         OaxacaResults
             A results container for the two-fold decomposition.
         """
+        known_types = ("pooled", "nuemark", "cotton", "reimers", "self_submitted")
+        if two_fold_type not in known_types:
+            if two_fold_type == "neumark":
+                msg = (
+                    'two_fold_type="neumark" runs the pooled decomposition. In '
+                    'statsmodels 0.18.0 it will be an alias of "nuemark", the '
+                    'decomposition of Neumark (1988). Pass "nuemark" for that '
+                    'decomposition, or "pooled" to keep the current result, '
+                    "and silence this warning."
+                )
+            else:
+                msg = (
+                    f"two_fold_type={two_fold_type!r} is not one of "
+                    f"{', '.join(known_types)} and runs the pooled "
+                    "decomposition. It will raise a ValueError in statsmodels "
+                    '0.18.0. Pass "pooled" for the pooled decomposition.'
+                )
+            warnings.warn(msg, FutureWarning, stacklevel=2)
         self.submitted_n = n
         self.submitted_conf = conf
         std_val = None
@@ -524,7 +576,7 @@ class OaxacaBlinder:
         ) + (self.exog_s_mean @ (self.t_params - self._s_model.params))
         self.explained = (self.exog_f_mean - self.exog_s_mean) @ self.t_params
 
-        if std is True:
+        if std:
             std_val = self.variance(2)
 
         return OaxacaResults(

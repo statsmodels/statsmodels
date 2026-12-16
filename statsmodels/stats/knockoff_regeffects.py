@@ -93,6 +93,13 @@ class ForwardEffects(RegressionEffects):
     constructing test statistics for a knockoff analysis, as
     described under (5) in section 2.2 of the Barber and Candes
     paper.
+
+    .. versionchanged:: 0.16.0
+
+        With ``pursuit=True`` the residual is that of the regression on
+        all selected variables. Previously the orthogonalized variables
+        were not normalized, which gave a different residual and selection
+        order, and the columns of ``parent.exog`` were changed in place.
     """
 
     def __init__(self, pursuit):
@@ -128,8 +135,11 @@ class ForwardEffects(RegressionEffects):
             x = vl[j][1]
             del vl[j]
             if self.pursuit:
+                # orthonormalize against the selected columns, so that rv is
+                # the residual of the regression on all of them
                 for v in past:
-                    x -= np.dot(x, v)*v
+                    x = x - np.dot(x, v) * v
+                x = x / np.sqrt(np.dot(x, x))
                 past.append(x)
             rv = rv - np.dot(rv, x) * x
         z1 = z[0:nvar//2]

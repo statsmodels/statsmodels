@@ -1,0 +1,11 @@
+- The pointwise interval of ``confint_mvmean_fromstats`` will use the sample
+  covariance (``ddof=1``) in statsmodels 0.18.0. A new keyword ``ddof`` says
+  which denominator ``cov`` has; without it the pointwise interval warns with a
+  FutureWarning. :pr:`12176`
+- Reading "df_m" of ``cc_stats`` or ``CCStatsResult.df_model`` warns with a
+  FutureWarning: in statsmodels 0.18.0 it will be k1 * k2, the hypothesis
+  degrees of freedom, instead of (k1 * k2 - k1) / 2. :pr:`12176`
+- ``OaxacaBlinder.two_fold`` warns with a FutureWarning for an unknown
+  ``two_fold_type``, which runs the pooled decomposition. In statsmodels 0.18.0
+  "neumark" will select the decomposition of Neumark, as "nuemark" does, and
+  other unknown values will raise ValueError. :pr:`12176`

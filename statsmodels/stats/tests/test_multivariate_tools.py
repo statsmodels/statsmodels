@@ -7,6 +7,8 @@ had no test coverage at all, and could raise TypeError whenever cancorr's
 underlying eigenvalue solver returned a complex dtype (which happens for
 some inputs even though the canonical correlations are mathematically real).
 """
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
@@ -304,7 +306,39 @@ def test_cc_stats_return_object(data):
     assert_allclose(res_obj.hotelling_trace, res_dict["Hotelling's Trace"])
     assert_allclose(res_obj.roys_largest_root, res_dict["Roy's Largest Root"])
     assert res_obj.df_resid == res_dict["df_resid"]
-    assert res_obj.df_model == res_dict["df_m"]
+    with pytest.warns(FutureWarning, match="In statsmodels 0.18.0 they will be"):
+        assert res_obj.df_model == res_dict["df_m"]
+
+
+@pytest.mark.parametrize("demean, df_resid", [(True, 591), (False, 594)])
+def test_cc_stats_degrees_of_freedom(data, demean, df_resid):
+    # 200 observations, k1 = 3 and k2 = 2 columns: df_resid is
+    # k1 * (nobs - k2 - demean) and "df_m" is (k1 * k2 - k1) / 2 = 1.5. In
+    # statsmodels 0.18.0 "df_m" becomes k1 * k2 = 6, the hypothesis degrees
+    # of freedom (the F(k1 * k2, .) of Stata's canon), so reading it warns.
+    x1, x2 = data
+    res = cc_stats(x1, x2, demean=demean)
+    res_obj = cc_stats(x1, x2, demean=demean, return_object=True)
+    assert isinstance(res, dict)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        assert res["df_resid"] == df_resid
+        assert res.get("df_resid") == df_resid
+        assert res_obj.df_resid == df_resid
+        assert_allclose(res["Wilk's Lambda"], res_obj.wilks_lambda, rtol=1e-15)
+        # iterating does not warn
+        items = dict(res.items())
+        assert list(res) == list(items)
+    assert items["df_m"] == 1.5
+
+    match = r"In statsmodels 0.18.0 they will be k1 \* k2"
+    with pytest.warns(FutureWarning, match=match):
+        assert res["df_m"] == 1.5
+    with pytest.warns(FutureWarning, match=match):
+        assert res.get("df_m") == 1.5
+    with pytest.warns(FutureWarning, match=match):
+        assert res_obj.df_model == 1.5
 
 
 def test_cc_stats_accepts_array_like(data):
@@ -312,9 +346,12 @@ def test_cc_stats_accepts_array_like(data):
     res_ndarray = cc_stats(x1, x2)
     res_list = cc_stats(x1.tolist(), x2.tolist())
     res_df = cc_stats(pd.DataFrame(x1), pd.DataFrame(x2))
-    for key in res_ndarray:
-        assert_allclose(res_list[key], res_ndarray[key], rtol=1e-12)
-        assert_allclose(res_df[key], res_ndarray[key], rtol=1e-12)
+    # items, not res[key], which warns for "df_m"
+    expected = dict(res_ndarray.items())
+    for res in (res_list, res_df):
+        assert list(res) == list(expected)
+        for key, value in res.items():
+            assert_allclose(value, expected[key], rtol=1e-12)
 
 
 # ---------------------------------------------------------------------

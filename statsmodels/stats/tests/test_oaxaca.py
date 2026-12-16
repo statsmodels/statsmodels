@@ -130,6 +130,44 @@ class TestOaxacaPandasNoSwap:
         np.testing.assert_almost_equal(unexp, stata_results_pooled[2], 3)
 
 
+@pytest.mark.parametrize("hasconst", [0, np.False_])
+def test_oaxaca_hasconst_false_values(hasconst):
+    # Only hasconst=False added the constant, 0 or numpy.False_ fitted the
+    # models without one. Stata, see TestOaxacaNoConstPassed.
+    model = OaxacaBlinder(
+        pandas_df.endog.values, pandas_df.exog.values, 3, hasconst=hasconst
+    )
+    endow, coef, inter, gap = model.three_fold().params
+    unexp, exp, _ = model.two_fold().params
+    np.testing.assert_allclose(
+        [gap, endow, coef, inter], [158.7504, 321.7482, 75.45371, -238.4515], rtol=1e-6
+    )
+    np.testing.assert_allclose([exp, unexp], [130.8095, 27.94091], rtol=1e-6)
+
+
+def test_oaxaca_hasconst_none():
+    # None is still treated like True: no constant is added
+    data = (pandas_df.endog.values, pandas_df.exog.values, 3)
+    res_none = OaxacaBlinder(*data, hasconst=None).two_fold().params
+    res_true = OaxacaBlinder(*data, hasconst=True).two_fold().params
+    res_false = OaxacaBlinder(*data, hasconst=False).two_fold().params
+    np.testing.assert_allclose(res_none, res_true, rtol=1e-13)
+    assert not np.allclose(res_none[:2], res_false[:2], rtol=1e-3)
+
+
+@pytest.mark.parametrize("std", [1, np.True_])
+def test_oaxaca_std_true_values(std):
+    # Only std=True computed the bootstrap standard errors, other true values
+    # were ignored and std was None.
+    seed = 4128
+    model = OaxacaBlinder(endog, exog, 3, rng=np.random.default_rng(seed))
+    res3 = model.three_fold(std=std, n=20)
+    res2 = model.two_fold(std=std, n=20)
+    model = OaxacaBlinder(endog, exog, 3, rng=np.random.default_rng(seed))
+    np.testing.assert_allclose(res3.std, model.three_fold(std=True, n=20).std, rtol=1e-13)
+    np.testing.assert_allclose(res2.std, model.two_fold(std=True, n=20).std, rtol=1e-13)
+
+
 class TestOaxacaNoConstPassed:
     @classmethod
     def setup_class(cls):
@@ -198,6 +236,38 @@ class TestOaxacaPandasNoConstPassed:
         np.testing.assert_almost_equal(gap, stata_results_pooled[0], 3)
         np.testing.assert_almost_equal(exp, stata_results_pooled[1], 3)
         np.testing.assert_almost_equal(unexp, stata_results_pooled[2], 3)
+
+
+@pytest.mark.parametrize(
+    "n_boot, conf, low, high", [(50, 0.9, 5, 45), (20, 0.99, 0, 20)]
+)
+def test_variance_trimming_rounds(n_boot, conf, low, high):
+    # The bootstrap standard errors are the standard deviations (ddof=0) of
+    # the sorted replications low to high - 1, with low = round(n (1 - conf))
+    # and high = round(n conf). Truncation gave low = 4 for n=50, conf=0.9
+    # (50 * (1 - 0.9) is 4.999999999999999), and high = 19 for n=20,
+    # conf=0.99. The replications are recomputed from the same draws of the
+    # Generator: the rows are resampled with rng.integers(0, nobs, nobs) and
+    # each group (homeowners first, the group with the larger mean) is fitted
+    # by least squares.
+    seed = 2911
+    model = OaxacaBlinder(endog, exog, 3, rng=np.random.default_rng(seed))
+    res = model.three_fold(std=True, n=n_boot, conf=conf)
+
+    rng = np.random.default_rng(seed)
+    nobs = len(endog)
+    reps = []
+    for _ in range(n_boot):
+        idx = rng.integers(0, nobs, size=nobs)
+        y, x = endog[idx], exog[idx]
+        owner = x[:, 3] == 1
+        x1, x2 = np.delete(x[owner], 3, axis=1), np.delete(x[~owner], 3, axis=1)
+        b1 = np.linalg.lstsq(x1, y[owner], rcond=None)[0]
+        b2 = np.linalg.lstsq(x2, y[~owner], rcond=None)[0]
+        m1, m2 = x1.mean(0), x2.mean(0)
+        reps.append([(m1 - m2) @ b2, m2 @ (b1 - b2), (m1 - m2) @ (b1 - b2)])
+    reps = np.sort(np.asarray(reps), axis=0)
+    np.testing.assert_allclose(res.std, reps[low:high].std(0), rtol=1e-8)
 
 
 class TestOaxacaPandasNoSwapNoConstPassed:
@@ -375,6 +445,34 @@ class TestOmegaModel:
 
         np.testing.assert_almost_equal(unexp_std, nue_std_stata_results[0], 3)
         np.testing.assert_almost_equal(exp_std, nue_std_stata_results[1], 3)
+
+
+@pytest.mark.parametrize("two_fold_type", ["neumark", "Pooled", None])
+def test_two_fold_unknown_type_warns(two_fold_type):
+    # A two_fold_type other than the five types ran the pooled decomposition
+    # silently. It warns now and will raise in statsmodels 0.18.0, except
+    # "neumark", which will be an alias of "nuemark". Stata values of the
+    # pooled (test_oaxaca_results) and Neumark (TestOmegaModel) decompositions.
+    import warnings
+
+    pooled_stata = [27.94091, 130.8095, 158.7504]
+    model = OaxacaBlinder(endog, exog, 3)
+    if two_fold_type == "neumark":
+        match = 'In statsmodels 0.18.0 it will be an alias of "nuemark"'
+    else:
+        match = "It will raise a ValueError in statsmodels 0.18.0"
+    with pytest.warns(FutureWarning, match=match):
+        res = model.two_fold(two_fold_type=two_fold_type)
+    np.testing.assert_allclose(res.params, pooled_stata, rtol=1e-6)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        res_pooled = model.two_fold(two_fold_type="pooled")
+        res_nuemark = model.two_fold(two_fold_type="nuemark")
+    np.testing.assert_allclose(res_pooled.params, res.params, rtol=1e-13)
+    np.testing.assert_allclose(
+        res_nuemark.params, [19.52467, 139.22577, 158.75044], rtol=1e-6
+    )
 
 
 @pytest.mark.slow

@@ -141,7 +141,7 @@ class CombineResults:
             ci_eff = ci_func(alpha=alpha, **kwds)
             self.ci_sample_distr = "ci_func"
         else:
-            if use_t is False:
+            if use_t is not None and not use_t:
                 crit = stats.norm.isf(alpha / 2)
                 self.ci_sample_distr = "normal"
             elif nobs is not None:
@@ -208,7 +208,7 @@ class CombineResults:
         if use_t is None:
             use_t = self.use_t
 
-        if use_t is False:
+        if use_t is not None and not use_t:
             crit = stats.norm.isf(alpha / 2)
         else:
             crit = stats.t.isf(alpha / 2, self.df_resid)
@@ -660,6 +660,12 @@ def combine_effects(
         based on the normal distribution. If use_t is True, then the results
         instance stores this choice as its `use_t` attribute and it is used
         when computing confidence intervals with the t-distribution.
+
+        .. versionchanged:: 0.16.0
+
+            Other false values than False, such as 0 or numpy.False_, here
+            and in the methods of the results give normal confidence
+            intervals. They gave t intervals.
     alpha : float in (0, 1), optional
         Significance level, default is 0.05, for the confidence intervals.
     **kwds
