@@ -1,0 +1,6 @@
+- ``conditional_moment_test_regression`` in
+  ``statsmodels.stats._diagnostic_other`` is deprecated and will be removed in
+  statsmodels 0.18.0; use ``conditional_moment_test_generic``. :pr:`12173`
+- The keyword ``score_deriv_inv`` of ``lm_robust_subset`` is renamed to
+  ``score_deriv``: it takes the Hessian, not its inverse. The old name warns
+  with a FutureWarning and will be removed in statsmodels 0.18.0. :pr:`12173`
