@@ -109,7 +109,8 @@ class GLM(base.LikelihoodModel):
            A ``Binomial`` instance is copied, so that each model keeps its
            own number of trials. Before, a ``Binomial`` instance used in a
            model with a two-column endog kept those trials, and a later
-           model with the same instance used them.
+           model with the same instance, or with the family of the fitted
+           model (``res.model.family``), used them.
     offset : array_like, optional
         An offset to be included in the model.  If provided, must be
         an array whose length is the number of rows in exog.
@@ -444,7 +445,7 @@ class GLM(base.LikelihoodModel):
         # register kwds for __init__, offset and exposure are added by super
         self._init_keys.append("family")
 
-        self._setup_binomial()
+        self._setup_binomial(kwargs.get("n_trials"))
         self._check_endog_domain()
         # internal usage for recreating a model
         if "n_trials" in kwargs:
@@ -1544,7 +1545,7 @@ class GLM(base.LikelihoodModel):
                 stacklevel=3,
             )
 
-    def _setup_binomial(self):
+    def _setup_binomial(self, n_trials=None):
         # this checks what kind of data is given for Binomial.
         # family will need a reference to endog if this is to be removed from
         # preprocessing
@@ -1553,6 +1554,10 @@ class GLM(base.LikelihoodModel):
             # initialize stores the number of trials in the family, so each
             # model gets its own copy of a family instance that is shared
             self.family = copy.copy(self.family)
+            # The family of another model, such as res.model.family, has the
+            # trials of that model. initialize sets them for a two-column
+            # endog, and a model rebuilt from a fitted one passes n_trials.
+            self.family.n = 1 if n_trials is None else n_trials
             tmp = self.family.initialize(self.endog, self.freq_weights)
             self.endog = tmp[0]
             self.n_trials = tmp[1]
