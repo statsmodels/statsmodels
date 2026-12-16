@@ -5083,12 +5083,10 @@ def test_margeff_nominal_mnlogit(nominal_mnlogit, at, method):
     assert_allclose(
         marg.margeff_se, marg_mnl.margeff_se[:, _MNLOGIT_ORDER], rtol=1e-7
     )
-    # the covariance is stacked by category, as for MNLogit
+    # the covariance is stacked by category, as for MNLogit; rtol as above
     order = np.arange(12).reshape(3, 4)[_MNLOGIT_ORDER].ravel()
-    assert_allclose(
-        marg.margeff_cov, marg_mnl.margeff_cov[order][:, order], rtol=1e-6
-    )
-    # the probabilities sum to one, so do not the effects on them
+    assert_allclose(marg.margeff_cov, marg_mnl.margeff_cov[order][:, order], rtol=1e-7)
+    # the probabilities sum to one, so the effects on them sum to zero
     if method == "dydx":
         # atol: the sum is zero up to rounding, the effects are about 0.1
         assert_allclose(marg.margeff.sum(1), 0, atol=1e-12)
