@@ -1990,6 +1990,11 @@ class GEE(GLM):
         -----
         This implementation assumes that the link is canonical.
 
+        .. versionchanged:: 0.16.0
+           A model with a ``constraint`` raises ``NotImplementedError``.
+           The estimates were those of the design reduced by the
+           constraint, not of the model's regressors.
+
         References
         ----------
         Wang L, Zhou J, Qu A. (2012). Penalized generalized estimating
@@ -1999,6 +2004,12 @@ class GEE(GLM):
         https://www.ncbi.nlm.nih.gov/pubmed/21955051
         http://users.stat.umn.edu/~wangx346/research/GEE_selection.pdf
         """
+        if self.constraint is not None:
+            # The penalized fit would work on the design reduced by the
+            # constraint, and penalize its coefficients, not the model's
+            raise NotImplementedError(
+                "fit_regularized does not support a model with a constraint"
+            )
 
         self.scaletype = scale
 

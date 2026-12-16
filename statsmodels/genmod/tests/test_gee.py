@@ -3476,6 +3476,24 @@ def test_regularized_not_converged():
     assert_allclose(result.params, last, rtol=1e-10)
 
 
+@pytest.mark.parametrize("use_pandas", [False, True])
+def test_regularized_constraint_raises(use_pandas):
+    # fit_regularized worked on the design reduced by the constraint and
+    # returned its k - q coefficients (with pandas, the wrapper raised a
+    # ValueError on the length)
+    endog, exog, groups = _ddof_scale_data()
+    if use_pandas:
+        exog = pd.DataFrame(exog, columns=[f"x{i}" for i in range(exog.shape[1])])
+    lhs = np.zeros((1, exog.shape[1]))
+    lhs[0, 1:3] = [1.0, -1.0]
+    model = gee.GEE(endog, exog, groups, constraint=(lhs, np.zeros(1)))
+    with pytest.raises(NotImplementedError, match="does not support a model with"):
+        model.fit_regularized(0.01)
+    # fit is not affected
+    params = np.asarray(model.fit().params)
+    assert_allclose(params[1], params[2], rtol=1e-12)
+
+
 def test_regularized_poisson():
 
     rs = np.random.RandomState(8735)
