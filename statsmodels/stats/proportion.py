@@ -12,6 +12,7 @@ from statsmodels.compat.python import lzip
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import ClassVar, NamedTuple
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -1310,6 +1311,29 @@ def power_binom_tost(low, upp, nobs, p_alt=None, alpha=0.05):
     return np.maximum(power, 0)
 
 
+class _ZtostCritLimits(tuple):
+    """
+    Tuple of length one with the critical limits of power_ztost_prop
+
+    Indexing warns because the second return value of power_ztost_prop
+    becomes the tuple of the limits itself in statsmodels 0.18.0. Iteration
+    and unpacking do not warn.
+    """
+
+    __slots__ = ()
+
+    def __getitem__(self, index):
+        warnings.warn(
+            "The second return value of power_ztost_prop is a tuple of length "
+            "one that contains the tuple (k_low, k_upp, z_low, z_upp). In "
+            "statsmodels 0.18.0, it will be the tuple (k_low, k_upp, z_low, "
+            "z_upp) itself, and indexing it will give the limits.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        return super().__getitem__(index)
+
+
 def power_ztost_prop(
     low,
     upp,
@@ -1368,7 +1392,13 @@ def power_ztost_prop(
     ((k_low, k_upp, z_low, z_upp),) : tuple
         tuple of length one that contains the tuple of the critical limits in
         intermediate steps, floats or ndarrays.
-        temporary return, will be changed
+
+        .. deprecated:: 0.16.0
+
+           In statsmodels 0.18.0, the second return value will be the
+           tuple ``(k_low, k_upp, z_low, z_upp)`` itself, so that
+           indexing it gives the limits. Indexing the tuple of length one
+           raises a FutureWarning.
 
     Notes
     -----
@@ -1430,7 +1460,7 @@ def power_ztost_prop(
         continuity=continuity,
         critval_continuity=critval_continuity,
     )
-    return np.maximum(power[0], 0), power[1:]
+    return np.maximum(power[0], 0), _ZtostCritLimits(power[1:])
 
 
 def _table_proportion(count, nobs):
@@ -1901,6 +1931,13 @@ def confint_proportions_2indep(
          - 'logit'
          - 'logit-adjusted' (default)
          - 'score'
+
+        .. versionchanged:: 0.16.0
+
+           The 'score' interval of the ratio has the lower limit 0 if
+           ``count1`` is 0 and the upper limit inf if ``count2`` is 0. The
+           lower limit was 0 only up to rounding, possibly negative, and
+           both limits were nan if both counts are 0.
 
     compare : str in ['diff', 'ratio', 'odds-ratio'], optional
         If compare is diff, then the confidence interval is for diff = p1 - p2.
@@ -3628,14 +3665,22 @@ def _confint_riskratio_koopman(
     p_roots = p_roots_[:2][::-1]
 
     # equ 5
-    # If count2 is 0, a root is 0 and the upper limit is inf
-    with np.errstate(divide="ignore"):
+    # If count2 is 0, a root is 0 and the upper limit is inf. If both counts
+    # are 0, both roots are 0 and the limits are 0 / 0.
+    with np.errstate(divide="ignore", invalid="ignore"):
         ci = (1 - (n1 - x1) * (1 - p_roots) / (x0 + n1 - n * p_roots)) / p_roots
+    # The lower limit is 0 if count1 is 0, and the upper limit is inf if count2
+    # is 0. The roots give the lower limit only up to rounding, and neither
+    # limit if both counts are 0.
+    if x1 == 0:
+        ci[0] = 0
+    if x0 == 0:
+        ci[1] = np.inf
 
     return KoopmanConfintResult(confint=ci, p_roots=p_roots_)
 
 
-class PairedNamConfintResult(NamedTuple):
+class _PairedNamConfintResult(NamedTuple):
     """
     Result of :func:`_confint_riskratio_paired_nam`.
 
@@ -3654,6 +3699,37 @@ class PairedNamConfintResult(NamedTuple):
     confint: list
     p: tuple
     p_roots: np.ndarray
+
+
+class PairedNamConfintResult(_PairedNamConfintResult):
+    """
+    Result of the private function ``_confint_riskratio_paired_nam``.
+
+    .. deprecated:: 0.16.0
+
+       ``PairedNamConfintResult`` is deprecated and will be removed in
+       statsmodels 0.18.0. No public function returns it.
+
+    Parameters
+    ----------
+    confint : list
+        Lower and upper confidence limits for the marginal risk ratio.
+    p : tuple
+        The two marginal proportions, ``(p1, p0)``.
+    p_roots : ndarray
+        All roots of the quartic equation used to compute `confint`,
+        sorted in ascending order.
+    """
+
+    __slots__ = ()
+
+    def __init__(self, *args, **kwargs):
+        warnings.warn(
+            "PairedNamConfintResult is deprecated and will be removed in "
+            "statsmodels 0.18.0. No public function returns it.",
+            FutureWarning,
+            stacklevel=2,
+        )
 
 
 def _confint_riskratio_paired_nam(table, alpha=0.05):
@@ -3707,4 +3783,4 @@ def _confint_riskratio_paired_nam(table, alpha=0.05):
     # p_roots = np.sort(np.roots([1, a1 / a0, a2 / a0, a3 / a0, a4 / a0]))
 
     ci = [p_roots.min(), p_roots.max()]
-    return PairedNamConfintResult(confint=ci, p=(p1, p0), p_roots=p_roots)
+    return _PairedNamConfintResult(confint=ci, p=(p1, p0), p_roots=p_roots)

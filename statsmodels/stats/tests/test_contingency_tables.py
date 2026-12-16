@@ -460,6 +460,29 @@ def test_mcnemar_non_2x2():
     assert np.isfinite(b.statistic)
 
 
+@pytest.mark.parametrize(
+    "positions",
+    [(0, 1, 2), (1, 0, 2), (2, 0, 1), (0, 2, 1), (3, 1, 0), (1, 3, 2)],
+    ids=lambda p: "-".join(map(str, p)),
+)
+@pytest.mark.parametrize("convert", [np.asarray, list, pd.DataFrame])
+def test_from_data_stratified_column_positions(positions, convert):
+    # The tables of the stratified data of test_from_data_stratified must not
+    # depend on the columns that hold the variables. With an ndarray, only
+    # the positions 0, 1, 2 worked. (1, 0, 2) gave the transposed tables
+    # without an error, others raised or used the wrong columns.
+    var1 = [1, 1, 1, 0, 1, 0, 1, 0]
+    var2 = [0, 1, 0, 1, 0, 1, 0, 0]
+    strata = [0, 0, 0, 0, 1, 1, 1, 1]
+    e = np.asarray([[[0, 1], [1, 1]], [[2, 2], [1, 0]]])
+    data = np.full((8, 4), 7)  # the column that is not used is constant
+    for pos, values in zip(positions, [var1, var2, strata], strict=True):
+        data[:, pos] = values
+    data = convert(data.tolist() if convert is list else data)
+    tab = ctab.StratifiedTable.from_data(*positions, data)
+    assert_equal(tab.table, e)
+
+
 def test_from_data_stratified():
 
     df = pd.DataFrame(

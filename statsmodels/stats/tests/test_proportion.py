@@ -876,7 +876,37 @@ def test_power_ztost_prop_continuity(continuity):
         low, upp, nobs, p_alt, alpha=alpha, discrete=False, continuity=continuity
     )
     assert_allclose(res[0], power, rtol=1e-12)
-    assert_allclose(res[1][0], (k_low, k_upp, z_low, z_upp), rtol=1e-12)
+    # unpack the tuple of length one, indexing it warns
+    (limits,) = res[1]
+    assert_allclose(limits, (k_low, k_upp, z_low, z_upp), rtol=1e-12)
+
+
+def test_power_ztost_prop_crit_limits_deprecated():
+    # The second return value is a tuple of length one that contains the
+    # critical limits. It becomes the tuple of the limits in statsmodels
+    # 0.18.0, so that indexing it warns. Unpacking and iterating do not warn.
+    low, upp, nobs, p_alt, alpha = 0.4, 0.6, 100, 0.52, 0.05
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        power, crit = smprop.power_ztost_prop(
+            low, upp, nobs, p_alt, alpha=alpha, discrete=False
+        )
+        (limits,) = crit
+        assert len(crit) == 1
+        assert list(crit) == [limits]
+    with pytest.warns(FutureWarning, match=r"In statsmodels 0\.18\.0, it will be"):
+        limits_indexed = crit[0]
+    assert limits_indexed is limits
+    with pytest.warns(FutureWarning, match="tuple of length one"):
+        assert crit[:] == (limits,)
+    # closed form of the TOST rejection region and its z-values
+    crit_z = stats.norm.isf(alpha)
+    k_low = low + crit_z * np.sqrt(low * (1 - low) / nobs)
+    k_upp = upp - crit_z * np.sqrt(upp * (1 - upp) / nobs)
+    sd_alt = np.sqrt(p_alt * (1 - p_alt) / nobs)
+    expected = (k_low, k_upp, (k_low - p_alt) / sd_alt, (k_upp - p_alt) / sd_alt)
+    assert_allclose(limits, expected, rtol=1e-12)
+    assert_allclose(power, stats.norm.cdf(expected[3]) - stats.norm.cdf(expected[2]))
 
 
 def test_ztost():
@@ -1815,6 +1845,28 @@ def test_score_confint_koopman_nam():
     assert_allclose(resp.confint, ci_old, rtol=1e-6)
 
 
+def test_paired_nam_confint_result_deprecated():
+    # The private function returns a named tuple with the same fields and
+    # does not warn; only the deprecated public class does.
+    table = [67, 9, 7, 16]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = smprop._confint_riskratio_paired_nam(table, alpha=0.05)
+    # marginal proportions x1. / n and x.1 / n
+    assert_allclose(res.p, (76 / 99, 74 / 99), rtol=1e-13)
+    with pytest.warns(FutureWarning, match="PairedNamConfintResult is deprecated"):
+        old = smprop.PairedNamConfintResult(*res)
+    with pytest.warns(FutureWarning, match=r"removed in statsmodels 0\.18\.0"):
+        old_kw = smprop.PairedNamConfintResult(
+            confint=res.confint, p=res.p, p_roots=res.p_roots
+        )
+    for obj in (old, old_kw):
+        assert obj._fields == ("confint", "p", "p_roots")
+        assert_allclose(obj.confint, res.confint, rtol=1e-13)
+        assert_allclose(obj.p, (76 / 99, 74 / 99), rtol=1e-13)
+        assert_allclose(obj.p_roots, res.p_roots, rtol=1e-13)
+
+
 @pytest.mark.parametrize(
     "count1, nobs1, count2, nobs2, ci_expected",
     [
@@ -1951,6 +2003,38 @@ def test_confint_2indep_ratio_score_ratesci(
     )
     assert all(np.isrealobj(limit) for limit in ci)
     assert_allclose(ci, (low, upp), rtol=1e-6, atol=1e-9)
+
+
+@pytest.mark.parametrize("correction", [True, False])
+@pytest.mark.parametrize(
+    "counts, upp_corr, upp_nocorr",
+    [
+        ((0, 10, 0, 10), np.inf, np.inf),
+        ((0, 15, 0, 25), np.inf, np.inf),
+        ((0, 20, 5, 20), 0.704847323721, 0.688270027317),
+        ((0, 12, 3, 9), 0.871195759814, 0.831993769074),
+    ],
+)
+def test_confint_2indep_ratio_score_count1_zero(
+    counts, upp_corr, upp_nocorr, correction
+):
+    # If count1 is 0, the lower limit is 0. Koopman's closed form gave it only
+    # up to rounding (8.9e-16, and -8.9e-16 without the correction for the
+    # third table), and nan for both limits with a RuntimeWarning if count2 is
+    # 0 too. R 4.6.2, with the correction ratesci 1.1.1
+    # > scoreci(x1, n1, x2, n2, contrast = "RR", skew = FALSE, bcf = TRUE,
+    # +         rr_tang = FALSE, precis = 12)$estimates[, c("lower", "upper")]
+    # and without it PropCIs 0.3.0
+    # > riskscoreci(x1, n1, x2, n2, conf.level = 0.95)$conf.int
+    # Both give (0, Inf) if both counts are 0.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        low, upp = confint_proportions_2indep(
+            *counts, compare="ratio", method="score", correction=correction
+        )
+    assert_equal(low, 0)
+    # ratesci solves to about 1e-10
+    assert_allclose(upp, upp_corr if correction else upp_nocorr, rtol=1e-9)
 
 
 @pytest.mark.parametrize("correction", [True, False])
