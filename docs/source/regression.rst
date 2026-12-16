@@ -217,6 +217,7 @@ results class of the other linear models.
    CompareLRTestResult
    ELTestResult
    OLSResults
+   WLSResults
    PredictionResults
 
 .. currentmodule:: statsmodels.base.elastic_net

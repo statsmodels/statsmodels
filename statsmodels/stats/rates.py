@@ -1941,6 +1941,11 @@ def confint_poisson_2indep(
             inversion could return limits at which the p-value was not
             ``alpha``, for small counts. With a zero count it is nan.
 
+            The upper limit of the 'mover' interval for the ratio is inf if
+            the confidence set of the ratio is unbounded, as for
+            ``count2 = 0``, and the lower limit is 0 if the set contains 0.
+            These limits were nan or negative.
+
     compare : {'diff', 'ratio'}, optional
         Default is "ratio".
         If compare is `diff`, then the hypothesis test is for
