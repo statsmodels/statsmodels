@@ -2973,3 +2973,22 @@ def test_rvs_kernel_preserves_dependence():
     tau_exact = copula.tau()
     assert_allclose(tau_hat, tau_exact, atol=0.05)
     assert_allclose(krvs.mean(axis=0), 0.5, atol=0.05)
+
+
+def test_tau_simulated_deprecated_random_state():
+    # random_state was renamed to rng in 0.15 without keeping the old keyword
+    copula = ClaytonCopula(theta=2.0)
+    with pytest.warns(FutureWarning, match="random_state"):
+        tau = copula.tau_simulated(nobs=200, random_state=np.random.default_rng(3))
+    desired = copula.tau_simulated(nobs=200, rng=np.random.default_rng(3))
+    assert_allclose(tau, desired)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_plot_scatter_deprecated_random_state(close_figures):
+    copula = GaussianCopula(corr=0.5)
+    with pytest.warns(FutureWarning, match="random_state"):
+        _, sample = copula.plot_scatter(nobs=100, random_state=np.random.default_rng(3))
+    _, desired = copula.plot_scatter(nobs=100, rng=np.random.default_rng(3))
+    assert_allclose(sample, desired)

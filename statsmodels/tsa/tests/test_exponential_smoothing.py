@@ -3780,3 +3780,31 @@ def test_cov_params_positive_definite_no_warning():
         warnings.simplefilter("error", HessianInversionWarning)
         res = model.smooth(params)
     assert COV_NOT_PSD not in res.summary().as_text()
+
+
+def test_simulate_deprecated_random_state():
+    # random_state was renamed to rng in 0.15 without keeping the old keyword,
+    # so it raised a TypeError instead of warning, also in get_prediction
+    endog = 10 + np.cumsum(np.random.default_rng(20261215).standard_normal(40))
+    res = ETSModel(endog, trend="add").smooth([0.5, 0.1, 10.0, 0.5])
+    with pytest.warns(FutureWarning, match="random_state"):
+        sim = res.simulate(5, repetitions=3, random_state=np.random.default_rng(7))
+    desired = res.simulate(5, repetitions=3, rng=np.random.default_rng(7))
+    assert_allclose(sim, desired)
+
+    with pytest.warns(FutureWarning, match="random_state"):
+        pred = res.get_prediction(
+            start=38,
+            end=42,
+            method="simulated",
+            simulate_repetitions=50,
+            random_state=np.random.default_rng(7),
+        )
+    desired = res.get_prediction(
+        start=38,
+        end=42,
+        method="simulated",
+        simulate_repetitions=50,
+        rng=np.random.default_rng(7),
+    )
+    assert_allclose(pred.summary_frame(), desired.summary_frame())
