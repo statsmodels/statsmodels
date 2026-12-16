@@ -20,6 +20,63 @@ import statsmodels.stats._diagnostic_other as diao
 from statsmodels.stats._diagnostic_other import CMTNewey, CMTTauchen
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        "1d",
+        "list-1d",
+        "series",
+        "dataframe",
+        "mean_deriv-1d",
+        "mean_deriv-list",
+        "mean_deriv-series",
+        "both-1d",
+    ],
+)
+def test_lm_test_glm_exog_extra_1d(case):
+    # A 1-dim exog_extra is one variable, as a 2-dim column. It was broadcast
+    # against the derivative of the mean to an (nobs, nobs) array and gave a
+    # wrong statistic, and a Series raised ValueError. A 1-dim or list
+    # mean_deriv without exog_extra raised IndexError or AttributeError.
+    import pandas as pd
+
+    from statsmodels.genmod import families
+    from statsmodels.genmod.generalized_linear_model import GLM
+
+    rng = np.random.default_rng(702163)
+    nobs = 100
+    exog = np.column_stack((np.ones(nobs), rng.standard_normal(nobs)))
+    z = rng.standard_normal((nobs, 2))
+    endog = rng.poisson(np.exp(0.2 + 0.3 * exog[:, 1]))
+    res = GLM(endog, exog, family=families.Poisson()).fit()
+    # derivative of the mean exp(linpred + z0 * b) with respect to b at b = 0
+    mean_deriv = res.fittedvalues * z[:, 0]
+    exog_extra, deriv = {
+        "1d": (z[:, 0], None),
+        "list-1d": (z[:, 0].tolist(), None),
+        "series": (pd.Series(z[:, 0]), None),
+        "dataframe": (pd.DataFrame({"z0": z[:, 0]}), None),
+        "mean_deriv-1d": (None, mean_deriv),
+        "mean_deriv-list": (None, mean_deriv.tolist()),
+        "mean_deriv-series": (None, pd.Series(mean_deriv)),
+        "both-1d": (z[:, 1], mean_deriv),
+    }[case]
+    # the same variables as 2-dim exog_extra, in the order in which they are
+    # stacked
+    columns = [1, 0] if case == "both-1d" else [0]
+    k_extra = len(columns)
+    tres = diao.lm_test_glm(res, exog_extra, mean_deriv=deriv)
+    tres_column = diao.lm_test_glm(res, z[:, columns])
+    attrs = ["c1", "pval1", "c2", "pval2", "c3", "pval3"]
+    actual = [getattr(tres, attr) for attr in attrs]
+    expected = [getattr(tres_column, attr) for attr in attrs]
+    assert_allclose(actual, expected, rtol=1e-10)
+    # the nonrobust version is the score test of the Poisson model
+    score_test = res.score_test(exog_extra=z[:, :k_extra])
+    assert_allclose(tres.c1, score_test.statistic, rtol=1e-10)
+    assert_allclose(tres.pval1, score_test.pvalue, rtol=1e-10)
+
+
 class CheckCMT:
 
     def test_score(self):
@@ -37,6 +94,31 @@ class CheckCMT:
             assert_allclose(
                 actual, expected[: np.size(actual)], rtol=1e-13, err_msg=msg
             )
+
+    def test_cmt_generic_pvalues(self):
+        # pvalues of conditional_moment_test_generic are the two-sided
+        # p-values of the z-tests of the tested moments. They were
+        # norm.sf(abs(tvalues)), half of the two-sided p-value.
+        moms_obs, cov_moms = self.moms_obs, self.cov_moms
+        k = moms_obs.shape[1] - 2
+        tres = diao.conditional_moment_test_generic(
+            moms_obs[:, k:], cov_moms[k:, :k], moms_obs[:, :k], cov_moms[:k, :k]
+        )
+        _, pval_newey = CMTNewey(
+            self.moms, self.covm, self.moms_deriv, self.weights, self.L
+        ).ztest()
+        assert_allclose(tres.pvalues, pval_newey, rtol=1e-12)
+        for j in range(2):
+            # with one tested moment, the z-test is the chisquare test
+            tres_j = diao.conditional_moment_test_generic(
+                moms_obs[:, k + j : k + j + 1],
+                cov_moms[k + j : k + j + 1, :k],
+                moms_obs[:, :k],
+                cov_moms[:k, :k],
+            )
+            assert_allclose(tres_j.tvalues**2, tres_j.stat_cmt, rtol=1e-12)
+            assert_allclose(tres_j.pvalues, tres_j.pval_cmt, rtol=1e-12)
+            assert_allclose(tres.pvalues[j], tres_j.pval_cmt, rtol=1e-12)
 
     def test_scoreopg(self):
         expected = self.results_opg
@@ -219,6 +301,35 @@ class TestCMTOLS(CheckCMT):
         assert_allclose(stat_newey, tres.tvalues, rtol=1e-12)
         assert_allclose(stat_tauchen, tres.tvalues, rtol=1e-12)
 
+    def test_lm_robust_subset_score_deriv(self):
+        # score_deriv is the Hessian, cov_moms for OLS, and with the outer
+        # product covm as cov_score the test is the HC0 score test. The
+        # deprecated name score_deriv_inv gives the same result.
+        moms, covm, cov_moms = self.moms, self.covm, self.cov_moms
+        expected = self.results_hc0[:2]
+        res = diao.lm_robust_subset(moms[-2:], 2, score_deriv=cov_moms, cov_score=covm)
+        assert_allclose(res, expected, rtol=1e-13)
+        msg = "score_deriv_inv is deprecated and will be removed in statsmodels 0.18"
+        with pytest.warns(FutureWarning, match=msg):
+            res = diao.lm_robust_subset(
+                moms[-2:], 2, score_deriv_inv=cov_moms, cov_score=covm
+            )
+        assert_allclose(res, expected, rtol=1e-13)
+
+    @pytest.mark.parametrize("case", ["both", "no score_deriv", "no cov_score"])
+    def test_lm_robust_subset_arguments_raise(self, case):
+        moms, covm, cov_moms = self.moms, self.covm, self.cov_moms
+        kwds, msg = {
+            "both": (
+                {"score_deriv": cov_moms, "score_deriv_inv": cov_moms, "cov_score": covm},
+                "Pass only score_deriv",
+            ),
+            "no score_deriv": ({"cov_score": covm}, "argument: 'score_deriv'"),
+            "no cov_score": ({"score_deriv": cov_moms}, "argument: 'cov_score'"),
+        }[case]
+        with pytest.raises(TypeError, match=msg):
+            diao.lm_robust_subset(moms[-2:], 2, **kwds)
+
     def res_score(self):
         res_ols = self.res_ols
         nobs = self.nobs
@@ -306,7 +417,11 @@ class TestCMTOLS(CheckCMT):
         res_all.append(("scoreV QMLE", tres))
 
         moms_test, moms_incl = moms_obs[:, -2:], moms_obs[:, :-2]
-        tres = diao.conditional_moment_test_regression(moms_test, mom_incl=moms_incl)
+        # deprecated, the result is unchanged
+        with pytest.warns(FutureWarning, match="conditional_moment_test_regression"):
+            tres = diao.conditional_moment_test_regression(
+                moms_test, mom_incl=moms_incl
+            )
         res_all.append(("cmt regression OPG", tres))
 
         # OPG estimates of the derivatives of the moment conditions
@@ -516,7 +631,10 @@ def test_conditional_moment_test_regression_no_mom_incl(cov_type):
         xtx_inv = np.linalg.inv(mom_test.T @ mom_test)
         cov = xtx_inv @ (mom_test.T * resid**2) @ mom_test @ xtx_inv
         stat = params @ np.linalg.solve(cov, params)
-    res = diao.conditional_moment_test_regression(mom_test, cov_type=cov_type)
+    # deprecated, the result is unchanged
+    msg = "conditional_moment_test_regression is deprecated and will be removed"
+    with pytest.warns(FutureWarning, match=msg):
+        res = diao.conditional_moment_test_regression(mom_test, cov_type=cov_type)
     assert_allclose(res[0], stat, rtol=1e-10)
     assert_allclose(res[1], stats.chi2.sf(stat, 2), rtol=1e-10)
 

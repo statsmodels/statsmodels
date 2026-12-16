@@ -150,12 +150,14 @@ press, 2010.
 
 """
 
+import warnings
+
 import numpy as np
 from scipy import stats
 
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 
 class ResultsGeneric:
@@ -247,11 +249,18 @@ def lm_test_glm(result, exog_extra, mean_deriv=None):
            NotImplementedError. The weights were ignored, so that the
            statistics were wrong.
     exog_extra : array_like or None
-        additional exogenous variables for variable addition test
+        additional exogenous variables for variable addition test, 2-D
+        (nobs, k_extra) or 1-D for a single variable.
         This can be set to None if mean_deriv is provided.
+
+        .. versionchanged:: 0.16.0
+
+           A 1-D `exog_extra` is a single variable. It was broadcast to an
+           (nobs, nobs) array and gave a wrong statistic.
     mean_deriv : None or array_like, optional
         Extra moment condition that correspond to the partial derivative of
-        a mean function with respect to some parameters.
+        a mean function with respect to some parameters, 2-D
+        (nobs, k_extra) or 1-D for a single parameter.
 
     Returns
     -------
@@ -304,7 +313,9 @@ def lm_test_glm(result, exog_extra, mean_deriv=None):
     var_func = mod.family.variance
 
     x = result.model.exog
-    x2 = exog_extra
+    # a 1-dim exog_extra or mean_deriv is a single column
+    x2 = array_like(exog_extra, "exog_extra", ndim=2, optional=True)
+    mean_deriv = array_like(mean_deriv, "mean_deriv", ndim=2, optional=True)
 
     # test omitted
     try:
@@ -507,7 +518,9 @@ def lm_robust(score, constraint_matrix, score_deriv_inv, cov_score, cov_params=N
     return lm_stat  # , lm_stat2
 
 
-def lm_robust_subset(score, k_constraints, score_deriv_inv, cov_score):
+def lm_robust_subset(
+    score, k_constraints, score_deriv=None, cov_score=None, *, score_deriv_inv=None
+):
     """
     General formula for score/LM test
 
@@ -529,14 +542,26 @@ def lm_robust_subset(score, k_constraints, score_deriv_inv, cov_score):
         parameters is zero at these estimates and is not included.
     k_constraints : int
         number of constraints
-    score_deriv_inv : ndarray, symmetric, square
+    score_deriv : ndarray, symmetric, square
         Second derivative of the objective function with respect to all
-        parameters, i.e., the Hessian and not its inverse despite the name.
+        parameters, i.e., the Hessian.
         TODO: could be OPG or any other estimator if information matrix
         equality holds
+
+        .. versionchanged:: 0.16.0
+
+           Renamed from ``score_deriv_inv``. The argument is the Hessian and
+           not its inverse.
     cov_score : ndarray, symmetric, square
         covariance matrix of the score with respect to all parameters.
         This is the inner part of a sandwich estimator.
+    score_deriv_inv : ndarray, symmetric, square, optional
+        Deprecated name of `score_deriv`.
+
+        .. deprecated:: 0.16.0
+
+           ``score_deriv_inv`` is deprecated and will be removed in
+           statsmodels 0.18.0. Use ``score_deriv`` instead.
 
     Returns
     -------
@@ -550,6 +575,23 @@ def lm_robust_subset(score, k_constraints, score_deriv_inv, cov_score):
     The implementation is based on Boos 1992 section 4.1. The same derivation
     is also in other articles and in text books.
     """
+    if score_deriv_inv is not None:
+        if score_deriv is not None:
+            raise TypeError(
+                "score_deriv_inv is the deprecated name of score_deriv. Pass "
+                "only score_deriv."
+            )
+        warnings.warn(
+            "score_deriv_inv is deprecated and will be removed in statsmodels "
+            "0.18.0. Use score_deriv instead, the argument is the Hessian and "
+            "not its inverse.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        score_deriv = score_deriv_inv
+    for name, value in [("score_deriv", score_deriv), ("cov_score", cov_score)]:
+        if value is None:
+            raise TypeError(f"lm_robust_subset() missing required argument: '{name}'")
 
     # Notation in Boos
     # score `S = sum (s_i)
@@ -564,8 +606,8 @@ def lm_robust_subset(score, k_constraints, score_deriv_inv, cov_score):
     # submatrices of score_deriv/hessian
     # these are I22 and I12 in Boos
     # h_uu = score_deriv[-k_constraints:, -k_constraints:]
-    h_uu = score_deriv_inv[:-k_constraints, :-k_constraints]
-    h_cu = score_deriv_inv[-k_constraints:, :-k_constraints]
+    h_uu = score_deriv[:-k_constraints, :-k_constraints]
+    h_cu = score_deriv[-k_constraints:, :-k_constraints]
 
     # TODO: pinv or solve ?
     tmp_proj = h_cu.dot(np.linalg.inv(h_uu))
@@ -776,7 +818,14 @@ def conditional_moment_test_generic(
     -------
     res : ResultsGeneric instance
         Instance with attributes ``var_cm``, ``stat_cmt``, ``pval_cmt``,
-        ``tvalues`` and ``pvalues``.
+        ``tvalues`` and ``pvalues``. ``tvalues`` are the z-statistics of
+        the individual moment conditions under test and ``pvalues`` their
+        two-sided p-values based on the normal distribution.
+
+        .. versionchanged:: 0.16.0
+
+           ``pvalues`` are two-sided. They were ``norm.sf(abs(tvalues))``,
+           half of the two-sided p-value.
 
     Notes
     -----
@@ -823,7 +872,7 @@ def conditional_moment_test_generic(
     # normal test of individual components
     se = np.sqrt(np.diag(var_cm))
     tvalues = mom_test_sum / se
-    pvalues = stats.norm.sf(np.abs(tvalues))
+    pvalues = 2 * stats.norm.sf(np.abs(tvalues))
 
     res = ResultsGeneric(
         var_cm=var_cm,
@@ -848,6 +897,14 @@ def conditional_moment_test_regression(
 ):
     """
     Generic conditional moment test based artificial regression
+
+    .. deprecated:: 0.16.0
+
+       conditional_moment_test_regression is deprecated and will be removed
+       in statsmodels 0.18.0. Use :func:`conditional_moment_test_generic`
+       instead. With ``cov_type="OPG"``, it gives the same statistic when
+       the derivatives of the moment conditions are the outer product
+       estimates ``mom_test.T @ mom_incl`` and ``mom_incl.T @ mom_incl``.
 
     this is very experimental, no options implemented yet
 
@@ -896,6 +953,12 @@ def conditional_moment_test_regression(
     pval : float
         p-value of the test based on the chi-square distribution.
     """
+    warnings.warn(
+        "conditional_moment_test_regression is deprecated and will be removed "
+        "in statsmodels 0.18.0. Use conditional_moment_test_generic instead.",
+        FutureWarning,
+        stacklevel=2,
+    )
     # so far coded from memory
     nobs, k_constraints = mom_test.shape
 
