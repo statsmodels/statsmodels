@@ -95,6 +95,26 @@ class Test_Trim:
         res2 = trim_mean(a.ravel(), 2 / 6.0)
         assert_equal(res1, res2)
 
+    def test_negative_proportion_raises(self):
+        # a negative proportion sliced from the end, trimboth(a, -0.1)
+        # returned only the largest observation and trim_mean its value,
+        # TrimmedMean and anova_oneway raised IndexError
+        a = np.arange(10.0)
+        with pytest.raises(ValueError, match="proportiontocut must be"):
+            trimboth(a, -0.1)
+        with pytest.raises(ValueError, match="proportiontocut must be"):
+            trim_mean(a, -0.1)
+        with pytest.raises(ValueError, match="proportiontocut must be"):
+            smo.scale_transform(a, center="trimmed", trim_frac=-0.1)
+        with pytest.raises(ValueError, match="fraction must be"):
+            TrimmedMean(a, -0.1)
+        with pytest.raises(ValueError, match="fraction must be"):
+            smo.anova_oneway([a, a + 1], trim_frac=-0.1)
+        # zero trims nothing
+        assert_equal(trimboth(a, 0), a)
+        assert_equal(trim_mean(a, 0), 4.5)
+        assert_equal(TrimmedMean(a, 0).mean_trimmed, 4.5)
+
 
 class TestTrimmedR1:
 
