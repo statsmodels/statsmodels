@@ -73,6 +73,10 @@ The two constrained coefficients are equal on the log scale. Exponentiating
 either coefficient gives the common rate ratio for smokers relative to
 nonsmokers in groups 2 and 3, about 1.54 in this example.
 
+The string form of the constraint needs patsy, because formulaic does not
+accept ``:`` in a constraint. With formulaic, pass a constraint matrix
+``(R, q)`` built from ``model.exog_names`` to ``fit_constrained`` instead.
+
 Technical Documentation
 -----------------------
 
