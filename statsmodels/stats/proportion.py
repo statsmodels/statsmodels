@@ -495,6 +495,12 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
     equal to 5. There is no condition on the number of categories for this
     method.
 
+    .. versionchanged:: 0.16.0
+
+       With ``method="goodman"`` the bounds are accurate for a very small
+       ``alpha``. Before, they lost digits below ``alpha=1e-8`` and were all
+       nan if ``alpha`` was below about 5.6e-17 times the number of categories.
+
     The `sison-glaz` method [3]_ approximates the multinomial probabilities,
     and evaluates that with a maximum-likelihood estimator. The first
     approximation is an Edgeworth expansion that converges when the number of
