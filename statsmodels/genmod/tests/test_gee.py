@@ -4370,11 +4370,13 @@ def test_stationary_covsolve():
 def test_autoregressive_covariance_matrix_and_summary():
     rs = np.random.RandomState(20260821)
     c = cov_struct.Autoregressive(grid=False)
-    c.dep_params = 0.6
     d = 5
     index = np.arange(d, dtype=int)
+    # One cluster with the default time, the positions 0, ..., d - 1
+    gee.GEE(np.zeros(d), np.ones((d, 1)), np.zeros(d), cov_struct=c)
+    c.dep_params = 0.6
 
-    cmat, is_cor = c.covariance_matrix(np.zeros(d), index)
+    cmat, is_cor = c.covariance_matrix(np.zeros(d), 0)
     assert is_cor is True
     expected = 0.6 ** np.abs(np.subtract.outer(index, index))
     assert_allclose(cmat, expected)
@@ -4386,7 +4388,7 @@ def test_autoregressive_covariance_matrix_and_summary():
     z = rs.normal(size=d)
     scaled_cov = np.diag(sd) @ cmat @ np.diag(sd)
     z1 = np.linalg.solve(scaled_cov, z)
-    z2 = c.covariance_matrix_solve(np.zeros(d), index, sd, [z])
+    z2 = c.covariance_matrix_solve(np.zeros(d), 0, sd, [z])
     assert_allclose(z1, z2[0], rtol=1e-8)
 
     # dep_params == 0 special-cases to the identity

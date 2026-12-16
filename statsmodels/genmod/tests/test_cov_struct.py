@@ -15,6 +15,7 @@ from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
 from scipy.linalg import toeplitz
+from scipy.optimize import minimize_scalar
 
 from statsmodels.genmod import cov_struct
 import statsmodels.genmod.generalized_estimating_equations as gee
@@ -531,6 +532,173 @@ def test_autoregressive_dist_func(rho, spacing):
     model.fit(scale=1.0)
     assert ar.dist_func is dist_func
     assert_allclose(ar.dep_params, np.sqrt(rho), rtol=1e-7)
+
+
+@pytest.mark.parametrize("kind", ["increasing", "unsorted", "dist_func"])
+def test_autoregressive_nogrid_time_correlation(kind):
+    # With grid=False, the working correlation of two observations is
+    # dep_params ** distance, with the distance between their times, the
+    # distance that dep_params is estimated for.  Irregular times, times
+    # not in the order of the rows, a single observation, and equally
+    # spaced times ([0, 3, 6]).  For a Gaussian model, the estimate is the
+    # generalized least squares estimate with these correlations: the
+    # fit stops after a step of the mean parameters, which solves the
+    # estimating equations at the last dependence parameter.
+    times = [[0, 1, 3, 4], [0, 2, 3], [5], [0, 3, 6], [1, 2, 3, 4, 7], [0, 1]] * 6
+    if kind == "unsorted":
+        rng = np.random.default_rng(0)
+        times = [rng.permutation(t) for t in times]
+    sizes = [len(t) for t in times]
+    endog, exog, groups = _cluster_data(8642, sizes)
+    time = np.concatenate(times).astype(np.float64)
+    if kind == "dist_func":
+        power = 0.5
+    else:
+        power = 1.0
+
+    def dist_func(x, y):
+        return np.abs(x - y).sum() ** power
+
+    cs = cov_struct.Autoregressive(dist_func=dist_func, grid=False)
+    model = gee.GEE(endog, exog, groups, time=time, cov_struct=cs)
+    result = model.fit()
+    rho = cs.dep_params
+    assert 0.1 < rho < 0.9
+
+    rng = np.random.default_rng(1)
+    xvx, xvy = 0, 0
+    for i, lb in enumerate(model.group_labels):
+        ii = model.group_indices[lb]
+        vmat = rho ** (np.abs(np.subtract.outer(time[ii], time[ii])) ** power)
+        cmat, is_cor = cs.covariance_matrix(result.fittedvalues[ii], i)
+        assert is_cor
+        assert_allclose(cmat, vmat, rtol=1e-12)
+        stdev = rng.uniform(0.5, 2, len(ii))
+        rhs = (exog[ii], endog[ii])
+        soln = cs.covariance_matrix_solve(np.zeros(len(ii)), i, stdev, rhs)
+        cov = vmat * np.outer(stdev, stdev)
+        for x, y in zip(rhs, soln, strict=True):
+            assert_allclose(y, np.linalg.solve(cov, x), rtol=1e-10)
+        xvx = xvx + exog[ii].T @ np.linalg.solve(vmat, exog[ii])
+        xvy = xvy + exog[ii].T @ np.linalg.solve(vmat, endog[ii])
+    assert_allclose(result.params, np.linalg.solve(xvx, xvy), rtol=1e-10)
+
+
+@pytest.mark.filterwarnings(
+    "error::statsmodels.tools.sm_exceptions.IterationLimitWarning"
+)
+@pytest.mark.parametrize("unit", [1.0, 1000.0])
+def test_autoregressive_nogrid_close_times_independent(unit):
+    # Independent observations at uniform times in [0, unit], the closest
+    # two 2.6e-4 * unit apart.  The estimate is zero, so that the fit is
+    # the independence fit.  With times in [0, 1], the search for dep_params
+    # itself alternated between zero and about 1e-11, a correlation of 0.99
+    # of the closest pair, and the fit reached the iteration limit.
+    rng = np.random.default_rng(57)
+    groups = np.repeat(np.arange(20), 5)
+    exog = np.column_stack((np.ones(100), rng.standard_normal(100)))
+    endog = rng.standard_normal(100)
+    time = np.sort(rng.uniform(size=(20, 5)), axis=1).ravel()
+
+    cs = cov_struct.Autoregressive(grid=False)
+    model = gee.GEE(endog, exog, groups, time=unit * time, cov_struct=cs)
+    result = model.fit()
+    assert cs.dep_params == 0
+    ind = gee.GEE(endog, exog, groups, cov_struct=cov_struct.Independence()).fit()
+    assert_allclose(result.params, ind.params, rtol=1e-10)
+    assert_allclose(result.bse, ind.bse, rtol=1e-10)
+
+
+@pytest.mark.parametrize("seed", [11, 22, 33])
+@pytest.mark.parametrize("unit", [1.0, 1 / 64])
+def test_autoregressive_nogrid_objective(seed, unit):
+    # The estimator regresses each observation on each earlier one in its
+    # cluster, with coefficient dep_params ** distance, by least squares
+    # with weights from the previous estimate.  Compare the last update of
+    # the fit with a direct minimization of this objective over the decay
+    # rate -log(dep_params), for irregular times with a decay of 3 per
+    # unit of time.  In a unit 64 times as long, the decay is 192 per unit:
+    # the search for dep_params itself stopped at 1e-8 and gave zero.
+    rng = np.random.default_rng(seed)
+    sizes = [4, 3, 5, 4, 2, 6] * 5
+    groups = np.repeat(np.arange(len(sizes)), sizes)
+    n = len(groups)
+    exog = np.column_stack((np.ones(n), rng.standard_normal(n)))
+    time = np.concatenate([np.sort(rng.uniform(size=k)) for k in sizes])
+    endog = exog @ [1.0, 0.5]
+    for g in range(len(sizes)):
+        ii = groups == g
+        corr = np.exp(-3 * np.abs(np.subtract.outer(time[ii], time[ii])))
+        endog[ii] += np.linalg.cholesky(corr) @ rng.standard_normal(ii.sum())
+    time = unit * time
+
+    cs = cov_struct.Autoregressive(grid=False)
+    model = gee.GEE(endog, exog, groups, time=time, cov_struct=cs)
+    result = model.fit()
+
+    # The last update used the mean parameters and the dependence parameter
+    # of the iteration before.  The scale of the Pearson residuals does not
+    # change the minimizer.
+    resid = endog - exog @ result.fit_history["params"][-2]
+    dep = result.fit_history["dep_params"][-2]
+    pairs = []
+    for lb in model.group_labels:
+        ii = model.group_indices[lb]
+        for j1 in range(len(ii)):
+            for j0 in range(j1):
+                dist = time[ii[j1]] - time[ii[j0]]
+                pairs.append((resid[ii[j1]], resid[ii[j0]], dist))
+    r1, r0, dist = np.array(pairs).T
+    wts = 1 / (1 - dep ** (2 * dist))
+
+    def objective(log_decay):
+        coef = np.exp(-np.exp(log_decay) * dist)
+        return np.sum(wts * (r1 - coef * r0) ** 2)
+
+    grid = np.linspace(np.log(0.01 / unit), np.log(1e4 / unit), 2001)
+    k = np.argmin([objective(x) for x in grid])
+    opt = minimize_scalar(
+        objective,
+        bounds=(grid[k - 1], grid[k + 1]),
+        method="bounded",
+        options={"xatol": 1e-10},
+    )
+    decay = -np.log(cs.dep_params)
+    # Brent's method finds the correlation of the closest pair, near one,
+    # with a relative tolerance of 1.5e-8, so that the decay is less
+    # precise; the objective is flat at the minimum.
+    assert_allclose(decay, np.exp(opt.x), rtol=1e-4)
+    assert objective(np.log(decay)) <= opt.fun * (1 + 1e-10)
+
+
+@pytest.mark.parametrize("unit", [2.5, 0.5])
+def test_autoregressive_nogrid_time_unit(unit):
+    # Times that are the positions 0, 1, 2, ... in another unit give the
+    # fit of the positions, with the dependence parameter of one unit of
+    # time: the correlation of neighbours is the same.
+    sizes = [1, 4, 3, 5, 2, 6] * 6
+    endog, exog, groups = _cluster_data(4321, sizes)
+    position = np.concatenate([np.arange(k) for k in sizes])
+
+    def fit(time):
+        cs = cov_struct.Autoregressive(grid=False)
+        model = gee.GEE(endog, exog, groups, time=time, cov_struct=cs)
+        return model.fit()
+
+    ref = fit(position)
+    result = fit(unit * position)
+    rho = ref.cov_struct.dep_params
+    assert 0.1 < rho < 0.9
+    # Brent's method finds the dependence parameter with a relative
+    # tolerance of 1.5e-8.
+    assert_allclose(result.cov_struct.dep_params**unit, rho, rtol=1e-6)
+    assert_allclose(result.params, ref.params, rtol=1e-6)
+    assert_allclose(result.bse, ref.bse, rtol=1e-6)
+    # Equally spaced times keep the tridiagonal inverse of the correlation
+    # matrix: the generic solver, which records each factorization in
+    # cov_adjust, is not used.
+    assert ref.cov_struct.cov_adjust == []
+    assert result.cov_struct.cov_adjust == []
 
 
 def _woolf_pooled_or(tables):

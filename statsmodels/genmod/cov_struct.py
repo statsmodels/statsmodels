@@ -959,6 +959,26 @@ class Autoregressive(CovStruct):
         and a ``FutureWarning`` is issued because the default will
         change to True in a future version.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       With ``grid=False``, the working correlation of two observations
+       is ``dep_params ** distance``, with the distance between their
+       `time` values, the distance that `dep_params` is estimated for.
+       Before, the distance was the difference of the positions of the
+       observations within their cluster, so that the estimates change
+       when the times are not equally spaced or not in the order of the
+       rows.
+
+       The search for `dep_params` is for the correlation of the two
+       closest observations, so that it does not depend on the unit of
+       time, and the estimate is zero if that correlation is below 1e-8.
+       Before, the estimate was zero if `dep_params` was below 1e-8, which
+       for times less than one unit apart can be a large correlation of
+       the closest observations, and the fit could alternate between the
+       two estimates.
+
     References
     ----------
     B Rosner, A Munoz.  Autoregressive modeling for the analysis of
@@ -992,6 +1012,37 @@ class Autoregressive(CovStruct):
 
         # The autocorrelation parameter
         self.dep_params = 0.0
+
+    @Appender(CovStruct.initialize.__doc__)
+    def initialize(self, model):
+
+        super().initialize(model)
+
+        if self.grid:
+            return
+
+        # The distances between the observations of each cluster.  If they
+        # are a positive multiple `spacing` of the differences of the
+        # positions (equally spaced times in order), the correlation matrix
+        # is that of the positions with dep_params ** spacing, which has a
+        # tridiagonal inverse.  rtol allows for rounding in the times; the
+        # zero diagonal is exact, so atol=0.
+        self._dist = []
+        self._spacing = []
+        for time in model.time_li:
+            n = time.shape[0]
+            dist = np.zeros((n, n))
+            for j1 in range(n):
+                for j2 in range(j1):
+                    dist[j1, j2] = self.dist_func(time[j1, :], time[j2, :])
+            dist += dist.T
+            self._dist.append(dist)
+            lag = np.abs(np.subtract.outer(np.arange(n), np.arange(n)))
+            spacing = dist[-1, 0] / (n - 1) if n > 1 else 1.0
+            if spacing > 0 and np.allclose(dist, spacing * lag, rtol=1e-12, atol=0):
+                self._spacing.append(spacing)
+            else:
+                self._spacing.append(None)
 
     @Appender(CovStruct.update.__doc__)
     def update(self, params):
@@ -1076,9 +1127,20 @@ class Autoregressive(CovStruct):
 
         residmat = np.array(residmat)
 
+        # Search for rho = dep_params ** dmin, the correlation of the closest
+        # pair, so that the search and its rules (a correlation below 1e-8
+        # is zero, the right bracket ends below 1 - 1e-6) do not depend on
+        # the unit of time, and zero means that no working correlation is
+        # above 1e-8.  For distances below one, a dep_params below 1e-8 can
+        # be a correlation near one of the closest pairs, and the fit could
+        # alternate between zero and such an estimate.  With the closest
+        # pairs one unit apart, as for integer times, nothing changes.
+        dmin = designx.min()
+        expo = designx / dmin
+
         # Need to minimize this
-        def fitfunc(a):
-            dif = residmat[:, 0] - (a**designx) * residmat[:, 1]
+        def fitfunc(rho):
+            dif = residmat[:, 0] - (rho**expo) * residmat[:, 1]
             return np.dot(dif**2, wts)
 
         # Left bracket point
@@ -1107,15 +1169,23 @@ class Autoregressive(CovStruct):
 
         from scipy.optimize import brent
 
-        self.dep_params = brent(fitfunc, brack=[b_lft, b_ctr, b_rgt])
+        rho = brent(fitfunc, brack=[b_lft, b_ctr, b_rgt])
+        # dep_params underflows to zero, the independence structure, for a
+        # decay of the correlation faster than about exp(-745) per unit of
+        # time.
+        self.dep_params = rho ** (1 / dmin)
 
     @Appender(CovStruct.covariance_matrix.__doc__)
     def covariance_matrix(self, endog_expval, index):
         ngrp = len(endog_expval)
         if self.dep_params == 0:
             return np.eye(ngrp, dtype=np.float64), True
-        idx = np.arange(ngrp)
-        cmat = self.dep_params ** np.abs(idx[:, None] - idx[None, :])
+        if self.grid:
+            idx = np.arange(ngrp)
+            dist = np.abs(idx[:, None] - idx[None, :])
+        else:
+            dist = self._dist[index]
+        cmat = self.dep_params**dist
         return cmat, True
 
     @Appender(CovStruct.covariance_matrix_solve.__doc__)
@@ -1124,6 +1194,11 @@ class Autoregressive(CovStruct):
 
         k = len(expval)
         r = self.dep_params
+        if not self.grid:
+            spacing = self._spacing[index]
+            if spacing is None:
+                return super().covariance_matrix_solve(expval, index, stdev, rhs)
+            r = r**spacing
         soln = []
 
         # RHS has 1 row
