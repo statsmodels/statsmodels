@@ -41,7 +41,7 @@ jobs:
         with:
           python-version: '3.x'
 
-      - uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e #v4.3.5
+      - uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 #v4.4.0
         env:
           CIBW_BUILD: ${{ matrix.python }}-*
           CIBW_BEFORE_BUILD: python -m pip install pip --upgrade
@@ -73,7 +73,7 @@ jobs:
         with:
           python-version: '3.x'
 
-      - uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e #v4.3.5
+      - uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 #v4.4.0
         env:
           CIBW_BUILD: cp314-*
           CIBW_BEFORE_BUILD: python -m pip install pip --upgrade
