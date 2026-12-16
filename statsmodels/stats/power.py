@@ -273,7 +273,12 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
         error, that is wrong rejections if the Null Hypothesis is true.
     df : int, float or array_like, optional
         Degrees of freedom. By default this is None, and ``df = nobs - 1``
-        is used.
+        is used. The power is nan where ``df`` is not positive.
+
+        .. versionchanged:: 0.16.0
+
+           With array arguments the power is nan only for the elements with
+           ``df <= 0``; the whole result used to be a scalar nan.
     alternative : {'two-sided', 'larger', 'smaller'}, optional
         Extra argument to choose whether the power is calculated for a
         two-sided (default) or one sided test. The one-sided test can be
@@ -281,7 +286,7 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
 
     Returns
     -------
-    power : float
+    power : float or ndarray
         Power of the test, e.g., 0.8, is one minus the probability of a
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
@@ -307,25 +312,26 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
         alpha_ = alpha
 
     pow_ = 0
+    # The critical values are nan where df <= 0, and the noncentral t
+    # functions return nan there, so the power is nan for those elements only.
+    # (A guard against an endless loop of these functions at nan in old SciPy,
+    # https://github.com/scipy/scipy/issues/2667, returned a scalar nan.)
+    # A negative nobs, e.g. in the root finding of solve_power, has df < 0 by
+    # default and a nan noncentrality.
+    with np.errstate(invalid="ignore"):
+        nc = d * np.sqrt(nobs)
     if alternative in ["two-sided", "larger"]:
         crit_upp = stats.t.isf(alpha_, df)
         # print crit_upp, df, d*np.sqrt(nobs)
         # use private methods, generic methods return nan with negative d
-        if np.any(np.isnan(crit_upp)):
-            # avoid endless loop, https://github.com/scipy/scipy/issues/2667
-            pow_ = np.nan
-        else:
-            # pow_ = stats.nct._sf(crit_upp, df, d*np.sqrt(nobs))
-            # use scipy.special
-            pow_ = nct_sf(crit_upp, df, d * np.sqrt(nobs))
+        # pow_ = stats.nct._sf(crit_upp, df, d*np.sqrt(nobs))
+        # use scipy.special
+        pow_ = nct_sf(crit_upp, df, nc)
     if alternative in ["two-sided", "smaller"]:
         crit_low = stats.t.ppf(alpha_, df)
         # print crit_low, df, d*np.sqrt(nobs)
-        if np.any(np.isnan(crit_low)):
-            pow_ = np.nan
-        else:
-            # pow_ += stats.nct._cdf(crit_low, df, d*np.sqrt(nobs))
-            pow_ += nct_cdf(crit_low, df, d * np.sqrt(nobs))
+        # pow_ += stats.nct._cdf(crit_low, df, d*np.sqrt(nobs))
+        pow_ += nct_cdf(crit_low, df, nc)
     return pow_
 
 
@@ -352,7 +358,7 @@ def normal_power(effect_size, nobs, alpha, alternative="two-sided", sigma=1.0):
 
     Returns
     -------
-    power : float
+    power : float or ndarray
         Power of the test, e.g., 0.8, is one minus the probability of a
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
@@ -420,7 +426,7 @@ def normal_power_het(
 
     Returns
     -------
-    power : float
+    power : float or ndarray
         Power of the test, e.g., 0.8, is one minus the probability of a
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
@@ -492,7 +498,7 @@ def normal_sample_size_one_tail(diff, power, alpha, std_null=1.0, std_alternativ
 
     Returns
     -------
-    nobs : float
+    nobs : float or ndarray
         Sample size to achieve (at least) the desired power.
         If the minimum power is satisfied for all positive sample sizes, then
         ``nobs`` will be zero. This will be the case when power <= alpha if
@@ -536,7 +542,7 @@ def ftest_anova_power(effect_size, nobs, alpha, k_groups=2, df=None):
 
     Returns
     -------
-    power : float
+    power : float or ndarray
         Power of the test, e.g., 0.8, is one minus the probability of a
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
@@ -576,7 +582,7 @@ def ftest_power(effect_size, df2, df1, alpha, ncc=1):
 
     Returns
     -------
-    power : float
+    power : float or ndarray
         Power of the test, e.g., 0.8, is one minus the probability of a
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
@@ -644,7 +650,7 @@ def ftest_power_f2(effect_size, df_num, df_denom, alpha, ncc=1):
 
     Returns
     -------
-    power : float
+    power : float or ndarray
         Power of the test, e.g., 0.8, is one minus the probability of a
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
@@ -992,11 +998,12 @@ class Power:
 
         Parameters
         ----------
-        dep_var : {'nobs', 'effect_size', 'alpha'}, optional
+        dep_var : {'nobs', 'effect_size', 'es', 'effect size', 'alpha'}, optional
             This specifies which variable is used for the horizontal axis.
             If dep_var='nobs' (default), then one curve is created for each
             value of ``effect_size``. If dep_var='effect_size' or alpha, then
-            one curve is created for each value of ``nobs``.
+            one curve is created for each value of ``nobs``. 'es' and
+            'effect size' are aliases of 'effect_size'.
         nobs : array_like, optional
             specifies the values of the number of observations in the plot
         effect_size : array_like, optional
@@ -1126,7 +1133,7 @@ class TTestPower(Power):
 
         Returns
         -------
-        power : float
+        power : float or ndarray
             Power of the test, e.g., 0.8, is one minus the probability of a
             type II error. Power is the probability that the test correctly
             rejects the Null Hypothesis if the Alternative Hypothesis is true.
@@ -1496,9 +1503,18 @@ class NormalIndPower(Power):
         alpha : float or array_like in interval (0,1)
             significance level, e.g., 0.05, is the probability of a type I
             error, that is wrong rejections if the Null Hypothesis is true.
-        ratio : float, optional
+        ratio : float or array_like, optional
             ratio of the number of observations in sample 2 relative to
-            sample 1. see description of nobs1
+            sample 1. see description of nobs1. ``ratio`` must be
+            non-negative and not NaN. If ``ratio`` is an array, the one
+            sample test of ``ratio=0`` is used for the elements that are
+            zero.
+
+            .. versionchanged:: 0.16.0
+
+               A negative or NaN ``ratio`` raises a ``ValueError``, it used
+               to return the power of the one sample test. An array
+               ``ratio`` is accepted, it used to raise a ``ValueError``.
         alternative : {'two-sided', 'larger', 'smaller'}, optional
             extra argument to choose whether the power is calculated for a
             two-sided (default) or one sided test. The one-sided test can be
@@ -1506,19 +1522,33 @@ class NormalIndPower(Power):
 
         Returns
         -------
-        power : float
+        power : float or ndarray
             Power of the test, e.g., 0.8, is one minus the probability of a
             type II error. Power is the probability that the test correctly
             rejects the Null Hypothesis if the Alternative Hypothesis is true.
 
+        Raises
+        ------
+        ValueError
+            If ``ratio`` is negative or NaN.
         """
         if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        # a negative or NaN ratio used to fall into the one sample case below
+        _validate_ratio(ratio)
 
         ddof = self.ddof  # for correlation, ddof=3
 
         # get effective nobs, factor for std of test statistic
-        if ratio > 0:
+        if np.ndim(ratio) > 0:
+            # ratio=0 is the one sample test, as for a scalar, elementwise
+            ratio = np.asarray(ratio, dtype=float)
+            nobs2 = nobs1 * ratio
+            with np.errstate(divide="ignore"):
+                # the elements with ratio=0 are replaced below
+                nobs_two = 1.0 / (1.0 / (nobs1 - ddof) + 1.0 / (nobs2 - ddof))
+            nobs = np.where(ratio > 0, nobs_two, nobs1 - ddof)
+        elif ratio > 0:
             nobs2 = nobs1 * ratio
             # equivalent to nobs = n1*n2/(n1+n2)=n1*ratio/(1+ratio)
             nobs = 1.0 / (1.0 / (nobs1 - ddof) + 1.0 / (nobs2 - ddof))
@@ -1566,7 +1596,8 @@ class NormalIndPower(Power):
             rejects the Null Hypothesis if the Alternative Hypothesis is true.
         ratio : None or float, optional
             ratio of the number of observations in sample 2 relative to
-            sample 1. see description of nobs1
+            sample 1. see description of nobs1. ``ratio`` must be
+            non-negative and not NaN.
             The default for ratio is 1; to solve for ratio given the other
             arguments it has to be explicitly set to None.
         alternative : {'two-sided', 'larger', 'smaller'}, optional
@@ -1580,6 +1611,11 @@ class NormalIndPower(Power):
             The value of the parameter that was set to None in the call. The
             value solves the power equation given the remaining parameters.
 
+        Raises
+        ------
+        ValueError
+            If ``ratio`` is negative or NaN, or ``alternative`` is not one of
+            the options.
 
         Notes
         -----
@@ -1591,7 +1627,25 @@ class NormalIndPower(Power):
         of the power equation, for example because it has no solution, a
         ``ConvergenceWarning`` is issued and ``nan`` is returned.
 
+        .. versionchanged:: 0.16.0
+
+           A negative or NaN ``ratio`` and an invalid ``alternative`` raise a
+           ``ValueError``. The root finding used to swallow the error and
+           return nan with a ``ConvergenceWarning``, or the power of the one
+           sample test was used for a negative ``ratio``.
         """
+        if ratio is not None:
+            # validate before the root finding, which swallows ValueError and
+            # returns nan with a ConvergenceWarning instead
+            _validate_ratio(ratio)
+        alternative = string_like(
+            alternative,
+            "alternative",
+            options=("two-sided", "larger", "smaller"),
+            lower=False,
+            deprecated=_ALTERNATIVE_ALIASES,
+            removed_after="0.17",
+        )
         return super().solve_power(
             effect_size=effect_size,
             nobs1=nobs1,
@@ -1678,7 +1732,7 @@ class FTestPower(Power):
 
         Returns
         -------
-        power : float
+        power : float or ndarray
             Power of the test, e.g., 0.8, is one minus the probability of a
             type II error. Power is the probability that the test correctly
             rejects the Null Hypothesis if the Alternative Hypothesis is true.
@@ -1853,7 +1907,7 @@ class FTestPowerF2(Power):
 
         Returns
         -------
-        power : float
+        power : float or ndarray
             Power of the test, e.g., 0.8, is one minus the probability of a
             type II error. Power is the probability that the test correctly
             rejects the Null Hypothesis if the Alternative Hypothesis is true.
@@ -1981,7 +2035,7 @@ class FTestAnovaPower(Power):
 
         Returns
         -------
-        power : float
+        power : float or ndarray
             Power of the test, e.g., 0.8, is one minus the probability of a
             type II error. Power is the probability that the test correctly
             rejects the Null Hypothesis if the Alternative Hypothesis is true.
@@ -2138,7 +2192,7 @@ class GofChisquarePower(Power):
 
         Returns
         -------
-        power : float
+        power : float or ndarray
             Power of the test, e.g., 0.8, is one minus the probability of a
             type II error. Power is the probability that the test correctly
             rejects the Null Hypothesis if the Alternative Hypothesis is true.

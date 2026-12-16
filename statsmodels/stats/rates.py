@@ -1903,7 +1903,13 @@ def confint_poisson_2indep(
           rates
         - 'waldcc' : like 'wald-log' with 0.5 added to both counts
         - 'score': method W2A, score test, variance based on estimate under
-          the Null hypothesis
+          the Null hypothesis. The lower limit is 0 if ``count1 = 0`` and the
+          upper limit is infinite if ``count2 = 0``.
+
+          .. versionchanged:: 0.16.0
+
+             With a zero count both limits used to be at the one limit that
+             exists, for example (1.15, 1.15) instead of (0, 1.15).
         - 'wald-log': W3A, uses log-ratio, variance based on observed rates
         - 'score-log': W4A, uses log-ratio, variance based on estimate under
           the Null hypothesis. The p-value of this test is not monotone in
@@ -1967,7 +1973,16 @@ def confint_poisson_2indep(
     Raises
     ------
     ValueError
-        If a count is negative or an exposure is not positive.
+        If a count is negative or an exposure is not positive, or if a count
+        is zero with method 'wald-log'.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       A zero count with method 'wald-log' raises a ``ValueError``. It used
+       to raise a ``ZeroDivisionError`` for Python integers, and to return
+       a limit of nan with a ``RuntimeWarning`` for NumPy integers.
 
     References
     ----------
@@ -2007,9 +2022,24 @@ def confint_poisson_2indep(
                 compare="ratio",
                 method_start="waldcc",
             )
+            # The score statistic is -sqrt(count2 * r_d) for count1 = 0, so the
+            # p-value goes to 1 as the ratio goes to 0 and there is no lower
+            # root; for count2 = 0 there is no upper root. The inversion then
+            # converges to the other root for both limits.
+            if y1 == 0:
+                low = np.float64(0)
+            if y2 == 0:
+                upp = np.float64(np.inf)
             ci = (low, upp)
 
         elif method == "wald-log":
+            # the interval is based on the log of the counts
+            if np.any(y1 == 0) or np.any(y2 == 0):
+                raise ValueError(
+                    "count1 and count2 must be positive with method 'wald-log', "
+                    "the log of a zero count is undefined, got "
+                    f"count1={count1}, count2={count2}"
+                )
             crit = stats.norm.isf(alpha)
             c = 0
             center = (count1 + c) / (count2 + c) * n2 / n1
@@ -2226,6 +2256,26 @@ def _check_null_ratio(value):
     return value_arr
 
 
+def _check_rates(rate1, rate2):
+    """
+    Check the rates under the alternative of the power functions
+
+    Parameters
+    ----------
+    rate1, rate2 : float or array_like
+        Rates of the two samples under the alternative hypothesis.
+
+    Raises
+    ------
+    ValueError
+        If any element of ``rate1`` or ``rate2`` is zero or negative.
+    """
+    if np.any(np.asarray(rate1) <= 0) or np.any(np.asarray(rate2) <= 0):
+        raise ValueError(
+            f"rate1 and rate2 must be positive, got rate1={rate1}, rate2={rate2}"
+        )
+
+
 def power_poisson_ratio_2indep(
     rate1,
     rate2,
@@ -2252,11 +2302,23 @@ def power_poisson_ratio_2indep(
         alternative hypothesis.
     rate2 : float
         Poisson rate for the second sample, reference group, under the
-        alternative hypothesis.
+        alternative hypothesis. Both rates must be positive.
+
+        .. versionchanged:: 0.16.0
+
+            A rate that is not positive raises a ``ValueError``. Previously
+            the power was nan, with a ``RuntimeWarning``.
     nobs1 : float or array_like
         Number of observations in sample 1.
     nobs_ratio : float, optional
-        Sample size ratio, nobs2 = nobs_ratio * nobs1.
+        Sample size ratio, nobs2 = nobs_ratio * nobs1. It must be positive
+        and finite.
+
+        .. versionchanged:: 0.16.0
+
+            A nobs_ratio that is not positive and finite raises a
+            ``ValueError``. Previously it returned nan, or a power for a
+            negative nobs_ratio.
     exposure : float, optional
         Exposure for each observation. Total exposure is nobs1 * exposure
         and nobs2 * exposure.
@@ -2302,9 +2364,9 @@ def power_poisson_ratio_2indep(
     Raises
     ------
     ValueError
-        If ``nobs1`` is not positive, ``value`` is not positive and finite,
-        ``alpha`` is not in the interval (0, 1), or ``dispersion`` is
-        negative.
+        If ``rate1``, ``rate2`` or ``nobs1`` is not positive, ``nobs_ratio``
+        or ``value`` is not positive and finite, ``alpha`` is not in the
+        interval (0, 1), or ``dispersion`` is negative.
 
     References
     ----------
@@ -2327,6 +2389,8 @@ def power_poisson_ratio_2indep(
             f"dispersion must be non-negative, got {dispersion}"
         )
     value = _check_null_ratio(value)
+    nobs_ratio = _check_nobs_ratio(nobs_ratio)
+    _check_rates(rate1, rate2)
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_power_het
 
@@ -2453,6 +2517,55 @@ def _check_nobs_ratio(nobs_ratio):
     return nobs_ratio
 
 
+def _check_equivalence_margins(low, upp):
+    """
+    Check that the margins of the equivalence powers are not negative or NaN
+
+    Parameters
+    ----------
+    low : float or array_like
+        Lower equivalence margin for the rate ratio.
+    upp : float or array_like
+        Upper equivalence margin for the rate ratio.
+
+    Raises
+    ------
+    ValueError
+        If any element of ``low`` or ``upp`` is negative or NaN. ``low=0`` is
+        allowed, it gives the power of a one-sided test.
+    """
+    if not (np.all(np.greater_equal(low, 0)) and np.all(np.greater_equal(upp, 0))):
+        raise ValueError(
+            "the margins of the equivalence interval must be non-negative and "
+            f"not NaN, got low={low}, upp={upp}"
+        )
+
+
+def _check_low_zero_method_var(low, method_var):
+    """
+    Check that the variance method of the equivalence powers allows low = 0
+
+    Parameters
+    ----------
+    low : float or array_like
+        Lower equivalence margin for the rate ratio.
+    method_var : str
+        The validated method for the variance under the null hypothesis.
+
+    Raises
+    ------
+    NotImplementedError
+        If any element of ``low`` is 0 and ``method_var`` is not "alt". The
+        variance under the null hypothesis at a rate ratio of 0 is infinite.
+    """
+    if method_var != "alt" and np.any(np.equal(low, 0)):
+        raise NotImplementedError(
+            f'method_var="{method_var}" is not available for low=0, where the '
+            "variance under the null hypothesis is infinite. Use "
+            'method_var="alt" for the one-sided test.'
+        )
+
+
 def power_equivalence_poisson_2indep(
     rate1,
     rate2,
@@ -2476,11 +2589,23 @@ def power_equivalence_poisson_2indep(
         alternative hypothesis.
     rate2 : float
         Poisson rate for the second sample, reference group, under the
-        alternative hypothesis.
+        alternative hypothesis. Both rates must be positive.
+
+        .. versionchanged:: 0.16.0
+
+            A rate that is not positive raises a ``ValueError``. Previously
+            the power was nan, with a ``RuntimeWarning``.
     nobs1 : float or array_like
         Number of observations in sample 1.
     low : float or array_like
-        Lower equivalence margin for the rate ratio, rate1 / rate2.
+        Lower equivalence margin for the rate ratio, rate1 / rate2. The
+        margins must be non-negative and not NaN. ``low=0`` gives the power
+        of the one-sided test of the null hypothesis ``rate1 / rate2 >= upp``.
+
+        .. versionchanged:: 0.16.0
+
+            A negative or NaN margin raises a ``ValueError``. Previously a
+            negative margin returned nan.
     upp : float or array_like
         Upper equivalence margin for the rate ratio, rate1 / rate2.
     nobs_ratio : float or array_like, optional
@@ -2506,6 +2631,12 @@ def power_equivalence_poisson_2indep(
         rates under the alternative, can be either equal to the rates under
         the alternative ``method_var="alt"``, or estimated under the
         constrained of the null hypothesis, ``method_var="score"``.
+        ``method_var="score"`` raises a ``NotImplementedError`` for
+        ``low=0``, where the variance under the null hypothesis is infinite.
+
+        .. versionchanged:: 0.16.0
+
+            It used to return nan for ``low=0``.
     return_results : bool, optional
         If true, then a results instance with extra information is returned,
         otherwise only the computed power is returned.
@@ -2547,12 +2678,14 @@ def power_equivalence_poisson_2indep(
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     if not np.all(np.greater_equal(dispersion, 0)):
         raise ValueError(f"dispersion must be non-negative, got {dispersion}")
+    _check_equivalence_margins(low, upp)
     if not np.all(np.less_equal(low, upp)):
         raise ValueError(
             f"the equivalence interval must satisfy low <= upp, "
             f"got low={low}, upp={upp}"
         )
     nobs_ratio = _check_nobs_ratio(nobs_ratio)
+    _check_rates(rate1, rate2)
     rate1, rate2, nobs1 = np.asarray(rate1), np.asarray(rate2), np.asarray(nobs1)
 
     nobs2 = nobs_ratio * nobs1
@@ -2561,6 +2694,7 @@ def power_equivalence_poisson_2indep(
     method_var = string_like(
         method_var, "method_var", options=("score", "alt"), lower=False
     )
+    _check_low_zero_method_var(low, method_var)
     if method_var == "alt":
         v0_low = v0_upp = v1
     else:  # method_var == "score"
@@ -2569,8 +2703,11 @@ def power_equivalence_poisson_2indep(
         v0_upp = dispersion / exposure * (upp + nobs_ratio) ** 2
         v0_upp /= upp * nobs_ratio * (rate1 + (nobs_ratio * rate2))
 
-    es_low = np.log(rate1 / rate2) - np.log(low)
-    es_upp = np.log(rate1 / rate2) - np.log(upp)
+    # log(0) = -inf for low = 0, the one-sided test
+    with np.errstate(divide="ignore"):
+        log_low, log_upp = np.log(low), np.log(upp)
+    es_low = np.log(rate1 / rate2) - log_low
+    es_upp = np.log(rate1 / rate2) - log_upp
     std_null_low = np.sqrt(v0_low)
     std_null_upp = np.sqrt(v0_upp)
     std_alternative = np.sqrt(v1)
@@ -2744,11 +2881,23 @@ def power_poisson_diff_2indep(
         alternative hypothesis.
     rate2 : float
         Poisson rate for the second sample, reference group, under the
-        alternative hypothesis.
+        alternative hypothesis. Both rates must be positive.
+
+        .. versionchanged:: 0.16.0
+
+            A rate that is not positive raises a ``ValueError``. Previously
+            a zero rate gave a power, and a negative rate nan with a
+            ``RuntimeWarning``.
     nobs1 : float or array_like
         Number of observations in sample 1.
     nobs_ratio : float, optional
-        Sample size ratio, nobs2 = nobs_ratio * nobs1.
+        Sample size ratio, nobs2 = nobs_ratio * nobs1. It must be positive
+        and finite.
+
+        .. versionchanged:: 0.16.0
+
+            A nobs_ratio that is not positive and finite raises a
+            ``ValueError``. Previously the power was nan.
     alpha : float or array_like in interval (0,1), optional
         Significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
@@ -2759,6 +2908,11 @@ def power_poisson_diff_2indep(
         rates under the alternative, can be either equal to the rates under
         the alternative ``method_var="alt"``, or estimated under the
         constrained of the null hypothesis, ``method_var="score"``.
+
+        .. versionchanged:: 0.16.0
+
+            Other values raise a ``ValueError``, they used to be treated as
+            ``"score"``.
     alternative : {'two-sided', 'larger', 'smaller'}, optional
         Alternative hypothesis whether the power is calculated for a
         two-sided (default) or one sided test. The one-sided test can be
@@ -2776,6 +2930,13 @@ def power_poisson_diff_2indep(
         the scalar power in numeric comparisons (e.g., ``assert_allclose``),
         while also exposing `std_null`, `std_alt` and other attributes.
 
+    Raises
+    ------
+    ValueError
+        If ``rate1``, ``rate2`` or ``nobs1`` is not positive, ``nobs_ratio``
+        is not positive and finite, or ``alpha`` is not in the interval
+        (0, 1).
+
     References
     ----------
     .. [1] Stucke, Kathrin, and Meinhard Kieser. 2013. “Sample Size
@@ -2790,10 +2951,16 @@ def power_poisson_diff_2indep(
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    nobs_ratio = _check_nobs_ratio(nobs_ratio)
+    _check_rates(rate1, rate2)
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_power_het
 
     rate1, rate2, nobs1 = np.asarray(rate1), np.asarray(rate2), np.asarray(nobs1)
+    # _std_2poisson_power treats any value other than "alt" as "score"
+    method_var = string_like(
+        method_var, "method_var", options=("score", "alt"), lower=False
+    )
 
     diff = rate1 - rate2
     _, std_null, std_alt = _std_2poisson_power(
@@ -2951,11 +3118,23 @@ def power_negbin_ratio_2indep(
         alternative hypothesis.
     rate2 : float
         Poisson rate for the second sample, reference group, under the
-        alternative hypothesis.
+        alternative hypothesis. Both rates must be positive.
+
+        .. versionchanged:: 0.16.0
+
+            A rate that is not positive raises a ``ValueError``. Previously
+            the power was nan, with a ``RuntimeWarning``.
     nobs1 : float or array_like
         Number of observations in sample 1.
     nobs_ratio : float, optional
-        Sample size ratio, nobs2 = nobs_ratio * nobs1.
+        Sample size ratio, nobs2 = nobs_ratio * nobs1. It must be positive
+        and finite.
+
+        .. versionchanged:: 0.16.0
+
+            A nobs_ratio that is not positive and finite raises a
+            ``ValueError``. Previously it raised a ``ZeroDivisionError``
+            for 0, and returned nan, or a power for a negative nobs_ratio.
     exposure : float, optional
         Exposure for each observation. Total exposure is nobs1 * exposure
         and nobs2 * exposure.
@@ -3002,9 +3181,9 @@ def power_negbin_ratio_2indep(
     Raises
     ------
     ValueError
-        If ``nobs1`` is not positive, ``value`` is not positive and finite,
-        ``alpha`` is not in the interval (0, 1), or ``dispersion`` is
-        negative.
+        If ``rate1``, ``rate2`` or ``nobs1`` is not positive, ``nobs_ratio``
+        or ``value`` is not positive and finite, ``alpha`` is not in the
+        interval (0, 1), or ``dispersion`` is negative.
 
     References
     ----------
@@ -3027,6 +3206,8 @@ def power_negbin_ratio_2indep(
             f"dispersion must be non-negative, got {dispersion}"
         )
     value = _check_null_ratio(value)
+    nobs_ratio = _check_nobs_ratio(nobs_ratio)
+    _check_rates(rate1, rate2)
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_power_het
 
@@ -3107,11 +3288,23 @@ def power_equivalence_neginb_2indep(
         alternative hypothesis.
     rate2 : float
         Poisson rate for the second sample, reference group, under the
-        alternative hypothesis.
+        alternative hypothesis. Both rates must be positive.
+
+        .. versionchanged:: 0.16.0
+
+            A rate that is not positive raises a ``ValueError``. Previously
+            the power was nan, with a ``RuntimeWarning``.
     nobs1 : float or array_like
         Number of observations in sample 1.
     low : float or array_like
-        Lower equivalence margin for the rate ratio, rate1 / rate2.
+        Lower equivalence margin for the rate ratio, rate1 / rate2. The
+        margins must be non-negative and not NaN. ``low=0`` gives the power
+        of the one-sided test of the null hypothesis ``rate1 / rate2 >= upp``.
+
+        .. versionchanged:: 0.16.0
+
+            A negative or NaN margin raises a ``ValueError``. Previously a
+            negative margin returned nan.
     upp : float or array_like
         Upper equivalence margin for the rate ratio, rate1 / rate2.
     nobs_ratio : float or array_like, optional
@@ -3138,6 +3331,14 @@ def power_equivalence_neginb_2indep(
         alternative ``method_var="alt"``, or estimated under the constrained
         of the null hypothesis, ``method_var="score"``, or based on a moment
         constrained estimate, ``method_var="ftotal"``. see references.
+        ``method_var="score"`` and ``"ftotal"`` raise a
+        ``NotImplementedError`` for ``low=0``, where the variance under the
+        null hypothesis is infinite.
+
+        .. versionchanged:: 0.16.0
+
+            They used to return nan or, for "score", to raise a
+            ``ZeroDivisionError`` for ``low=0``.
     return_results : bool, optional
         If true, then a results instance with extra information is returned,
         otherwise only the computed power is returned.
@@ -3181,12 +3382,14 @@ def power_equivalence_neginb_2indep(
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     if not np.all(np.greater_equal(dispersion, 0)):
         raise ValueError(f"dispersion must be non-negative, got {dispersion}")
+    _check_equivalence_margins(low, upp)
     if not np.all(np.less_equal(low, upp)):
         raise ValueError(
             f"the equivalence interval must satisfy low <= upp, "
             f"got low={low}, upp={upp}"
         )
     nobs_ratio = _check_nobs_ratio(nobs_ratio)
+    _check_rates(rate1, rate2)
     rate1, rate2, nobs1 = np.asarray(rate1), np.asarray(rate2), np.asarray(nobs1)
 
     nobs2 = nobs_ratio * nobs1
@@ -3197,6 +3400,7 @@ def power_equivalence_neginb_2indep(
     method_var = string_like(
         method_var, "method_var", options=("score", "alt", "ftotal"), lower=False
     )
+    _check_low_zero_method_var(low, method_var)
     if method_var == "alt":
         v0_low = v0_upp = v1
     elif method_var == "ftotal":
@@ -3226,8 +3430,11 @@ def power_equivalence_neginb_2indep(
             dispersion=dispersion,
         )[0]
 
-    es_low = np.log(rate1 / rate2) - np.log(low)
-    es_upp = np.log(rate1 / rate2) - np.log(upp)
+    # log(0) = -inf for low = 0, the one-sided test
+    with np.errstate(divide="ignore"):
+        log_low, log_upp = np.log(low), np.log(upp)
+    es_low = np.log(rate1 / rate2) - log_low
+    es_upp = np.log(rate1 / rate2) - log_upp
     std_null_low = np.sqrt(v0_low)
     std_null_upp = np.sqrt(v0_upp)
     std_alternative = np.sqrt(v1)
