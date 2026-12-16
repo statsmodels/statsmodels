@@ -849,6 +849,34 @@ class TestGEE:
         # GEE stops when the norm of the score is below ctol=1e-6
         assert_allclose(result.params, result_glm.params, rtol=1e-5)
 
+    def test_endog_outside_support_warns_once(self):
+        # Costs with some zeros are outside of the support of the Gamma
+        # family. GLM.__init__ warns when the GEE is created, and the GLM that
+        # gives the starting values in fit does not warn again. With
+        # independence working dependence, the estimates are those of GLM.
+        from statsmodels.genmod.generalized_linear_model import GLM
+
+        rng = np.random.default_rng(2741)
+        n = 200
+        exog = np.column_stack((np.ones(n), rng.standard_normal(n)))
+        endog = rng.gamma(2.0, np.exp(exog @ [1.0, 0.3]) / 2.0)
+        endog[::10] = 0.0
+        groups = np.repeat(np.arange(50), 4)
+        family = families.Gamma(link=families.links.Log())
+
+        msg = "endog has 20 values outside of the support of the Gamma family"
+        with pytest.warns(DomainWarning, match=msg) as record:
+            model = gee.GEE(endog, exog, groups, family=family)
+        record = [w for w in record if issubclass(w.category, DomainWarning)]
+        assert len(record) == 1
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DomainWarning)
+            result = model.fit()
+        with pytest.warns(DomainWarning, match=msg):
+            result_glm = GLM(endog, exog, family=family).fit()
+        # GEE stops when the norm of the score is below ctol=1e-6
+        assert_allclose(result.params, result_glm.params, rtol=1e-5)
+
     def test_default_time(self):
         # Check that the time defaults work correctly.
 

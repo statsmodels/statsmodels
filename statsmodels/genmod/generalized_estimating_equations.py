@@ -1628,9 +1628,13 @@ class GEE(GLM):
             offset = self._offset_exposure
 
         with warnings.catch_warnings():
-            # GEE has warned about the link when the model was created
+            # GEE has warned about the link, and GLM.__init__ about an endog
+            # outside of the support of the family, when the model was created
             warnings.filterwarnings(
                 "ignore", "The .* link function does not respect", DomainWarning
+            )
+            warnings.filterwarnings(
+                "ignore", "endog has .* values outside of the support", DomainWarning
             )
             model = GLM(
                 self.endog,
