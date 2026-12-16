@@ -1,5 +1,6 @@
 import numpy as np
 from numpy.testing import assert_allclose
+import pandas as pd
 import pytest
 
 from statsmodels.stats.correlation_tools import (
@@ -119,6 +120,46 @@ def test_kernel_covariance_rows_mismatch():
         kernel_covariance(exog, loc[:-1], groups)
     with pytest.raises(ValueError, match="same number of rows"):
         kernel_covariance(exog, loc, groups[:-1])
+
+
+def _default_bw(loc, ddof):
+    # 0.9 * min(sd, iqr / 1.349) / nobs**0.2 for each column
+    q25, q75 = np.percentile(loc, [25, 75], axis=0)
+    sd = loc.std(0, ddof=ddof)
+    return 0.9 * np.minimum(sd, (q75 - q25) / 1.349) / loc.shape[0] ** 0.2
+
+
+def test_kernel_set_default_bw(recwarn):
+    # The standard deviation decides the bandwidth of the uniform column and
+    # the interquartile range that of the heavy tailed one. A list failed.
+    rng = np.random.default_rng(4419)
+    loc = np.column_stack([rng.standard_t(1, 50), rng.uniform(size=50)])
+    bw0 = _default_bw(loc, 0)
+    # np.asarray of a DataFrame, as the warning suggests, uses ddof=0
+    for loc_arg in (loc, loc.tolist(), np.asarray(pd.DataFrame(loc))):
+        kernel = GaussianMultivariateKernel()
+        kernel.set_default_bw(loc_arg)
+        assert_allclose(kernel.bw, bw0, rtol=1e-13)
+        kernel.set_default_bw(loc_arg, bwm=2.5)
+        assert_allclose(kernel.bw, 2.5 * bw0, rtol=1e-13)
+    assert not [w for w in recwarn if issubclass(w.category, FutureWarning)]
+
+    # pandas input still uses the standard deviation with ddof=1, but warns
+    # when the bandwidth changes in statsmodels 0.18.0
+    kernel = GaussianMultivariateKernel()
+    with pytest.warns(FutureWarning, match="ddof=0 too, which changes the"):
+        kernel.set_default_bw(pd.DataFrame(loc))
+    assert_allclose(kernel.bw, _default_bw(loc, 1), rtol=1e-13)
+    assert kernel.bw[1] > bw0[1]
+    with pytest.warns(FutureWarning, match="ddof=0 too, which changes the"):
+        kernel.set_default_bw(pd.Series(loc[:, 1]))
+    assert_allclose(kernel.bw, _default_bw(loc[:, 1], 1), rtol=1e-13)
+
+    # no change and no warning if the interquartile range decides
+    recwarn.clear()
+    kernel.set_default_bw(pd.DataFrame(loc[:, :1]))
+    assert_allclose(kernel.bw, bw0[:1], rtol=1e-13)
+    assert not [w for w in recwarn if issubclass(w.category, FutureWarning)]
 
 
 def test_kernel_covariance():

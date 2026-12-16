@@ -592,6 +592,35 @@ class Test_Factor:
         assert_allclose(u, dsign * u2, rtol=1e-6, atol=1e-14)
         assert_allclose(s, s2, rtol=1e-6)
 
+    @pytest.mark.parametrize("case", ["maxiter=1", "ones"])
+    def test_corr_nearest_factor_zero_diag(self, case):
+        # Rows of the factor with unit norm give a zero diagonal, for which
+        # the FactoredPSDMatrix was infinite or raised a LinAlgError: the
+        # starting values when maxiter=1, and a target of ones that a rank 1
+        # factor fits exactly
+        if case == "ones":
+            corr = np.ones((5, 5))
+            rank, maxiter = 1, 1000
+        else:
+            rng = np.random.default_rng(5681944)
+            b = 1.5 - rng.random((10, 1))
+            x = rng.standard_normal((100, 1)) @ b.T + rng.standard_normal((100, 10))
+            corr = np.corrcoef(x.T)
+            corr = corr * (np.abs(corr) >= 0.3)
+            rank, maxiter = 3, 1
+        rslt = corr_nearest_factor(corr, rank, maxiter=maxiter, rng=0)
+        fac = rslt.corr
+        assert np.all(fac.diag >= np.finfo(np.float64).eps)
+        assert np.isfinite(fac.scales).all()
+        assert np.isfinite(fac.logdet())
+        mat = fac.to_matrix()
+        # a correlation matrix: unit diagonal and positive semidefinite
+        assert_allclose(np.diag(mat), np.ones(len(corr)), rtol=1e-12)
+        assert np.linalg.eigvalsh(mat).min() > -1e-12
+        if case == "ones":
+            assert rslt.Converged
+            assert_allclose(mat, corr, rtol=1e-12)
+
     @pytest.mark.parametrize("dm", [1, 2])
     def test_corr_nearest_factor(self, dm):
 
@@ -876,9 +905,29 @@ class Test_Factor:
         data = np.vstack([c1, c2, 3 * c1 + 5, -2 * c2])
         expected = np.corrcoef(data)
         expected *= np.abs(expected) > 0.5
-        tcor = corr_thresholded(data)
+        with pytest.warns(FutureWarning, match="default value of minabs"):
+            tcor = corr_thresholded(data)
         assert_allclose(tcor.toarray(), expected, rtol=1e-13)
         assert tcor.nnz == 8
+
+    def test_corr_thresholded_default_minabs_changes(self, recwarn):
+        # The default threshold is 1 / n, with n = 100 observations (the
+        # columns of data), and changes to 1 / sqrt(n) in statsmodels 0.18.0.
+        # The two thresholds keep different correlations here.
+        rng = np.random.default_rng(5681942)
+        data = rng.standard_normal((8, 100))
+        corr = np.corrcoef(data)
+        current = corr * (np.abs(corr) >= 0.01)
+        future = corr * (np.abs(corr) >= 0.1)
+        assert np.count_nonzero(current) > np.count_nonzero(future)
+        with pytest.warns(FutureWarning, match=r"from 1 / n to 1 / sqrt\(n\)"):
+            tcor = corr_thresholded(data)
+        assert_allclose(tcor.toarray(), current, rtol=1e-12)
+        # the future default, passed explicitly, does not warn
+        recwarn.clear()
+        tcor = corr_thresholded(data, minabs=1 / np.sqrt(100))
+        assert_allclose(tcor.toarray(), future, rtol=1e-12)
+        assert not [w for w in recwarn if issubclass(w.category, FutureWarning)]
 
     def test_corr_thresholded(self):
 

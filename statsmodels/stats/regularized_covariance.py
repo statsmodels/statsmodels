@@ -199,7 +199,7 @@ class RegularizedInvCovariance:
 
         Returns
         -------
-        ndarray
-            A p x p matrix.
+        ndarray or None
+            A p x p matrix, or None if ``fit`` has not been called.
         """
         return self._approx_inv_cov

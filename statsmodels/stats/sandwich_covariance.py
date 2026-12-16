@@ -837,7 +837,35 @@ def S_crosssection(x, group):
 
 
 def cov_crosssection_0(results, group):
-    """this one is still wrong, use cov_cluster instead"""
+    """
+    Cluster robust covariance matrix, an early version that is not correct
+
+    .. deprecated:: 0.16.0
+
+       cov_crosssection_0 is deprecated and will be removed in statsmodels
+       0.18.0. Use :func:`cov_cluster` instead.
+
+    Parameters
+    ----------
+    results : result instance
+       Result of a regression, uses ``results.model.pinv_wexog`` and
+       ``results.resid``.
+    group : array_like of int
+        Integer-valued index of clusters or groups.
+
+    Returns
+    -------
+    ndarray
+        ``pinv_wexog @ pinv_wexog.T``, the inverse of X'X for OLS, scaled by
+        the sum over the groups of the squared group sums of the residuals.
+        This is not the cluster robust covariance matrix.
+    """
+    warnings.warn(
+        "cov_crosssection_0 is deprecated and will be removed in statsmodels "
+        "0.18.0. Use cov_cluster instead.",
+        FutureWarning,
+        stacklevel=2,
+    )
 
     # TODO: currently used version of groupsums requires 2d resid
 
@@ -1208,6 +1236,19 @@ def S_nw_panel(xw, weights, groupidx):
     return S
 
 
+def _check_panel_use_correction(use_correction):
+    # Other values than these, e.g. True, used to give no correction silently
+    if use_correction and use_correction not in ("hac", "c", "clu", "cluster"):
+        warnings.warn(
+            f"use_correction={use_correction!r} is not recognized and gives no "
+            "small sample correction. This is deprecated and will raise a "
+            "ValueError in statsmodels 0.18.0. Use False for no correction, or "
+            '"hac" or "cluster".',
+            FutureWarning,
+            stacklevel=3,
+        )
+
+
 def cov_nw_panel(results, nlags, groupidx, weights_func=weights_bartlett,
                  use_correction="hac"):
     """
@@ -1235,7 +1276,7 @@ def cov_nw_panel(results, nlags, groupidx, weights_func=weights_bartlett,
     use_correction : {"hac", "cluster", False}, optional
         If False, then no small sample correction is used.
         If 'cluster', then the same correction as in cov_cluster is
-        used.
+        used. "c" and "clu" are accepted for "cluster".
         If 'hac' (default), then the same correction as in single time
         series, cov_hac is used.
 
@@ -1243,6 +1284,11 @@ def cov_nw_panel(results, nlags, groupidx, weights_func=weights_bartlett,
            The correction uses ``nobs - k_params`` unless
            ``results.df_resid`` is smaller. With frequency weights it
            always uses ``nobs - k_params``.
+
+        .. deprecated:: 0.16.0
+
+           Other values, e.g. True, give no small sample correction. They
+           are deprecated and will raise a ValueError in statsmodels 0.18.0.
 
     Returns
     -------
@@ -1262,6 +1308,7 @@ def cov_nw_panel(results, nlags, groupidx, weights_func=weights_bartlett,
     available.
 
     """
+    _check_panel_use_correction(use_correction)
     if nlags == 0:  # so we can reproduce HC0 White
         weights = [1, 0]  # to avoid the scalar check in hac_nw
     else:
@@ -1319,12 +1366,19 @@ def cov_nw_groupsum(
         If 'hac', then the same correction as in single time series, cov_hac
         is used.
         If 'cluster', then the same correction as in cov_cluster is
-        used.
+        used. "c" and "clu" are accepted for "cluster", as in
+        `cov_nw_panel`.
 
         .. versionchanged:: 0.16.0
            The correction uses ``nobs - k_params`` unless
            ``results.df_resid`` is smaller. With frequency weights it
-           always uses ``nobs - k_params``.
+           always uses ``nobs - k_params``. "clu" was not recognized and
+           gave no small sample correction.
+
+        .. deprecated:: 0.16.0
+
+           Other values, e.g. True, give no small sample correction. They
+           are deprecated and will raise a ValueError in statsmodels 0.18.0.
 
     Returns
     -------
@@ -1353,6 +1407,7 @@ def cov_nw_groupsum(
     Driscoll and Kraay
 
     """
+    _check_panel_use_correction(use_correction)
 
     xu, hessian_inv, df_resid = _get_sandwich_arrays(results)
 
@@ -1363,7 +1418,7 @@ def cov_nw_groupsum(
         nobs = xu.shape[0]
         if use_correction == "hac":
             cov_hac *= nobs / float(df_resid)
-        elif use_correction in ["c", "cluster"]:
+        elif use_correction in ["c", "clu", "cluster"]:
             n_groups = len(np.unique(time))
             cov_hac *= n_groups / (n_groups - 1.)
             cov_hac *= ((nobs-1.) / float(df_resid))

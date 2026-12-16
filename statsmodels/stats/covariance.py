@@ -7,8 +7,10 @@ License: BSD-3
 from typing import NamedTuple
 
 import numpy as np
+import pandas as pd
 from scipy import integrate, stats
 
+from statsmodels.stats.correlation_tools import corr_clipped
 from statsmodels.tools.validation import bool_like
 
 pi2 = np.pi**2
@@ -52,9 +54,18 @@ def transform_corr_normal(
         is also returned. The variance of the spearman correlation requires
         numerical integration which is calculated with scipy's odeint.
     possdef : bool, optional
-        Not implemented yet. Check whether resulting correlation matrix for
-        positive semidefinite and return a positive semidefinite
-        approximation if not.
+        If true (default), then a transformed correlation matrix that is not
+        positive semidefinite is replaced by a positive semidefinite
+        correlation matrix close to it, computed with
+        :func:`~statsmodels.stats.correlation_tools.corr_clipped`, which
+        clips the negative eigenvalues and rescales to a unit diagonal. This
+        applies to the methods that transform `corr`, "kendall", "quadrant"
+        and "spearman", if `corr` is a square matrix without nan values,
+        not a single correlation or a 1-d array of correlations.
+
+        .. versionchanged:: 0.16.0
+
+           possdef was not implemented and had no effect.
     result_object : bool, optional
         Flag controlling whether a ``TransformCorrNormalResult`` NamedTuple
         is returned. When ``return_var=True`` a
@@ -94,7 +105,8 @@ def transform_corr_normal(
     semidefinite in small sample after conversion, even if the underlying
     untransformed correlation matrix is positive (semi)definite. Croux and
     Dehon mention that nobs / k_vars should be larger than 3 for kendall and
-    larger than 2 for spearman.
+    larger than 2 for spearman. With ``possdef=True`` such a matrix is
+    replaced by a positive semidefinite correlation matrix close to it.
 
     References
     ----------
@@ -180,6 +192,23 @@ def transform_corr_normal(
             var *= fact2.reshape(rho.shape)
     else:
         raise ValueError("method not recognized")
+
+    transformed = method not in ["pearson", "gauss_rank"]
+    if possdef and transformed and np.ndim(corr_n) == 2:
+        # the transformed correlation matrix need not be positive
+        # semidefinite
+        corr_arr = np.asarray(corr_n, dtype=np.float64)
+        if (
+            corr_arr.shape[0] == corr_arr.shape[1]
+            and np.isfinite(corr_arr).all()
+            and np.linalg.eigvalsh(corr_arr)[0] < 0
+        ):
+            corr_psd = corr_clipped(corr_arr)
+            if isinstance(corr_n, pd.DataFrame):
+                corr_psd = pd.DataFrame(
+                    corr_psd, index=corr_n.index, columns=corr_n.columns
+                )
+            corr_n = corr_psd
 
     # TransformCorrNormalResult has exactly the same length and contents as
     # the legacy (corr_n, var) tuple, so it unpacks and indexes identically
