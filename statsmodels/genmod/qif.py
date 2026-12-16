@@ -417,8 +417,8 @@ class QIF(base.Model):
         """
         Estimate the dispersion/scale.
 
-        The scale parameter for binomial and Poisson families is
-        fixed at 1, otherwise it is the sum of the squared Pearson
+        The scale parameter for binomial, Poisson and negative binomial
+        families is fixed at 1, otherwise it is the sum of the squared Pearson
         residuals divided by ``nobs - ddof_scale``, with `ddof_scale` from
         the last call of `fit`, or the number of columns of exog.
 
@@ -427,7 +427,8 @@ class QIF(base.Model):
            The Pearson residuals replace the residuals, which gave a
            scale that is not the dispersion of families other than
            Gaussian.  Before `fit`, a row of exog was used as
-           `ddof_scale`.
+           `ddof_scale`.  The scale of the negative binomial family is
+           fixed at 1, as in GLM and GEE; it was estimated.
 
         Parameters
         ----------
@@ -441,7 +442,10 @@ class QIF(base.Model):
             The estimated scale parameter.
         """
 
-        if isinstance(self.family, (families.Binomial, families.Poisson)):
+        if isinstance(
+            self.family,
+            (families.Binomial, families.Poisson, families.NegativeBinomial),
+        ):
             return 1.
 
         if hasattr(self, "ddof_scale"):
@@ -525,16 +529,16 @@ class QIF(base.Model):
             Convergence threshold for gradient.
         ddof_scale : int, optional
             Degrees of freedom for the scale parameter. Except for the
-            binomial and Poisson families, for which the scale is 1, the
-            scale is the sum of squared Pearson residuals divided by
-            `nobs - ddof_scale`. The default is the number of columns of
-            exog.
+            binomial, Poisson and negative binomial families, for which the
+            scale is 1, the scale is the sum of squared Pearson residuals
+            divided by `nobs - ddof_scale`. The default is the number of
+            columns of exog.
 
             .. versionchanged:: 0.16.0
 
                The scale uses the Pearson residuals instead of the
                residuals, which changes it for families other than
-               Gaussian.
+               Gaussian.  The scale of the negative binomial family is 1.
 
         Returns
         -------

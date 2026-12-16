@@ -5,6 +5,7 @@ import pytest
 from scipy.optimize import minimize
 
 from statsmodels.genmod import families
+from statsmodels.genmod.generalized_estimating_equations import GEE
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.genmod.qif import (
     QIF,
@@ -485,6 +486,37 @@ def test_qif_ddof_scale(family):
         assert_allclose(result2.scale, ssr / n, rtol=1e-12)
     else:
         assert_allclose([result1.scale, result2.scale], [1.0, 1.0], rtol=1e-15)
+
+
+@pytest.mark.parametrize("family", ["binomial", "poisson", "negative_binomial"])
+def test_qif_scale_fixed(family):
+    # The dispersion of these families is fixed: the scale is 1, as in GLM
+    # and GEE, before and after the fit.  The negative binomial scale was
+    # estimated.
+    rng = np.random.default_rng(2718)
+    sizes = np.tile([3, 4, 5, 6], 30)
+    groups = np.repeat(np.arange(len(sizes)), sizes)
+    n = len(groups)
+    exog = np.column_stack((np.ones(n), rng.standard_normal(n)))
+    u = np.repeat(rng.standard_normal(len(sizes)), sizes)
+    lpr = exog @ [0.5, 0.4] + 0.3 * u
+    if family == "binomial":
+        fam = families.Binomial()
+        endog = (rng.random(n) < 1 / (1 + np.exp(-lpr))).astype(np.float64)
+    elif family == "poisson":
+        fam = families.Poisson()
+        endog = rng.poisson(np.exp(lpr)).astype(np.float64)
+    else:
+        # gamma-Poisson mixture, variance mu + 0.5 * mu**2
+        fam = families.NegativeBinomial(alpha=0.5)
+        endog = rng.poisson(rng.gamma(2.0, np.exp(lpr) / 2.0)).astype(np.float64)
+    model = QIF(endog, exog, groups, family=fam, cov_struct=QIFExchangeable())
+    scale0 = model.estimate_scale([0.5, 0.4])
+    result = model.fit()
+    glm_scale = GLM(endog, exog, family=fam).fit().scale
+    gee_scale = GEE(endog, exog, groups, family=fam).fit().scale
+    assert_allclose([glm_scale, gee_scale], [1.0, 1.0], rtol=1e-15)
+    assert_allclose([scale0, result.scale], [glm_scale, gee_scale], rtol=1e-15)
 
 
 @pytest.mark.parametrize("family", ["gamma", "inverse_gaussian"])
