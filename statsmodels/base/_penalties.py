@@ -482,7 +482,7 @@ class ConstraintsPenalty:
         value = self.penalty.deriv(params)
 
         if self.restriction is not None:
-            return self.weights * value.T.dot(self.restriction)
+            return (self.weights * value.T).dot(self.restriction)
         else:
             return self.weights * value.T
 
