@@ -2324,7 +2324,6 @@ class UECM(ARDL):
                 "order must be None, a positive integer, or a dict "
                 "containing positive integers or None"
             )
-        # TODO: Check order is >= 1
         order = super()._check_order(order)
         if not order:
             raise ValueError("Model must contain at least one exogenous variable")

@@ -1187,7 +1187,6 @@ def test_poisson_2indep(
             bp = r_d / (1 + r_d)
             y_total = y1 + y2
             stat = np.nan
-            # TODO: why y2 in here and not y1, check definition of H1 "larger"
             pvalue = proportion.binom_test(
                 y1, y_total, prop=bp, alternative=alternative
             )
