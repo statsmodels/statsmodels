@@ -24,8 +24,7 @@ Before choosing a model, establish:
   which rows are eligible for analysis.
 
 Choose a model whose likelihood, mean-variance relationship, dependence
-structure, and estimand match those decisions. A model that converges can
-still be inappropriate for the data or question.
+structure, and estimand match those decisions.
 
 ## Route common model families
 
