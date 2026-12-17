@@ -83,6 +83,29 @@ class TestL2Constraints1(CheckPenalty):
         assert_allclose(pen.func(x.T), f, rtol=1e-7, atol=1e-8)
 
 
+class TestL2ConstraintsWeights(CheckPenalty):
+    # one weight for each row of a square restriction
+
+    @classmethod
+    def setup_class(cls):
+        x0 = np.linspace(-0.2, 0.2, 11)
+        cls.params = np.column_stack((x0, -0.5 * x0))
+        cls.pen = smpen.L2ConstraintsPenalty(
+            weights=[1.0, 2.0], restriction=[[1, 0], [1, 1]]
+        )
+
+
+class TestL2ConstraintsWeightsNonSquare(CheckPenalty):
+
+    @classmethod
+    def setup_class(cls):
+        x0 = np.linspace(-0.2, 0.2, 11)
+        cls.params = np.column_stack((x0, -0.5 * x0, 0.3 * x0))
+        cls.pen = smpen.L2ConstraintsPenalty(
+            weights=[1.0, 2.0], restriction=[[1, -1, 0], [0, 1, -1]]
+        )
+
+
 class TestSmoothedSCAD(CheckPenalty):
 
     @classmethod
