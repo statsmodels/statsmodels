@@ -1,14 +1,8 @@
 # Model selection and formulas
 
-## Select from the data-generating structure and question
+## Dependence and goals
 
-Start with the outcome and the dependence structure, then ask what is being
-estimated or predicted. A continuous response may motivate `OLS`, `WLS`, or
-`GLS`; a binary response may motivate `Logit`, `Probit`, or a binomial `GLM`;
-counts may motivate `Poisson`, `NegativeBinomial`, or a count-family `GLM`;
-nominal categories may motivate `MNLogit`; and ordered categories may motivate
-`OrderedModel`. These choices encode different response distributions and
-interpretations.
+The model routing table is in `SKILL.md`; this section adds detail.
 
 If observations share subjects, locations, firms, groups, or time periods,
 account for that structure through an appropriate model or covariance. Common
@@ -36,36 +30,19 @@ import statsmodels.formula.api as smf
 results = smf.ols("y ~ x1 + x2 + C(region) + I(x1 ** 2)", data=data).fit()
 ```
 
-Formula specifications normally include an intercept. Use `0 +` or `- 1`
-when a no-intercept formula is appropriate, but verify the resulting matrix,
-especially with categorical terms. Formula-fitted result objects generally
-accept new observations in their original data form through
-`get_prediction(new_data, transform=True)`.
-
-Array constructors such as `sm.OLS(endog, exog)` and `sm.Logit(endog, exog)` do
-not add an intercept. Use `sm.add_constant(exog)` when needed, and reproduce
-the same columns, encoding, and order for new data and for comparisons.
+Use `0 +` or `- 1` when a no-intercept formula is appropriate, but verify the
+resulting matrix (`model.exog_names`), especially with categorical terms. For
+array designs, reproduce the same columns, encoding, and order for new data
+and for comparisons.
 
 ## Intercepts are model-specific
 
-Do not treat the formula default as a universal modeling rule.
-
-`OrderedModel` requires no explicit or implicit constant in the final design
-matrix. Its threshold parameters already determine category cut points, and a
-constant is not separately identified from them. The constructor raises
-`ValueError` if a constant remains. Its `from_formula` implementation removes
-an explicit `Intercept`, but categorical terms and implicit constants can make
-formula behavior subtle; inspect `model.exog`, `model.exog_names`, and
-`model.k_constant` after construction. An intercept-free numerical formula can
-be straightforward, while categorical designs require particular care.
-
-`ConditionalLogit` also rejects an intercept. An array `exog` with a constant,
-or a formula that keeps the intercept, raises `ValueError`. The formula
-interface requires the grouped `groups` argument and warns unless the formula
-contains the literal no-intercept marker `0 +`, so `y ~ x1 + x2 - 1` fits but
-still warns. Use `y ~ 0 + x1 + x2`, then verify the constructed design.
-Group-specific intercepts are conditioned out, so they are not returned as
-ordinary coefficient estimates.
+`SKILL.md` lists the intercept rules for `OrderedModel` and
+`ConditionalLogit`. For `OrderedModel`, the threshold parameters already
+determine the category cut points, so a constant is not separately identified
+from them. Its `from_formula` removes an explicit `Intercept`, but categorical
+terms and implicit constants can make formula behavior subtle; inspect
+`model.exog`, `model.exog_names`, and `model.k_constant` after construction.
 
 ## Compare models carefully
 
