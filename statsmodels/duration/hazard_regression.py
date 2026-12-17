@@ -622,9 +622,11 @@ class PHReg(model.LikelihoodModel):
         # ``event`` (a typo for ``status``), see GH 7741
         self._check_kwargs(kwargs)
 
-        # Default is no censoring
+        # Default is no censoring.  With a formula, endog has already lost
+        # the rows with missing values but missing_idx has all of them.
         if status is None:
-            status = np.ones(len(endog))
+            missing_idx = kwargs.get("missing_idx")
+            status = np.ones(len(endog) if missing_idx is None else len(missing_idx))
         # The missing data handling needs arrays, not lists
         status = array_like(status, "status", dtype=None)
         entry = array_like(entry, "entry", dtype=None, optional=True)
