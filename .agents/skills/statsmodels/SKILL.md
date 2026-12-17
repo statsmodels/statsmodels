@@ -1,12 +1,12 @@
 ---
 name: statsmodels
-description: Guide practical statistical modeling with statsmodels, including model choice, formulas and design matrices, fitting, diagnostics, inference, model comparison, and prediction. Use when analyzing data with statsmodels or when choosing, fitting, diagnosing, predicting with, or interpreting a statsmodels model or result.
+description: Guide practical statistical modeling with statsmodels, including model choice, formulas and design matrices, fitting, diagnostics, inference, model comparison, and prediction. Use when analyzing data with statsmodels or when choosing, fitting, diagnosing, predicting with, or interpreting a statsmodels model or result. Not for developing or contributing to statsmodels itself; that guidance is in AGENTS.md.
 ---
 
 # statsmodels user workflows
 
-Use this skill for practical statistical modeling with the APIs in the current
-statsmodels repository. Keep the work focused on model specification, fitting,
+Use this skill for practical statistical modeling with the installed
+statsmodels. Keep the work focused on model specification, fitting,
 inference, diagnostics, and prediction. Do not add repository contribution or
 development instructions to the user-facing workflow.
 
@@ -101,6 +101,7 @@ Read the relevant reference before giving detailed guidance:
 - [Diagnostics and inference](references/diagnostics_and_inference.md) for
   result objects, covariance choices, tests, and interpretation limits.
 
-Use APIs present in the current repository and avoid version-pinned external
-metadata. When a model-specific option or result is uncertain, inspect that
-model's current docstring or source before stating that it is supported.
+Use APIs present in the installed statsmodels (`statsmodels.__version__`) and
+avoid version-pinned external metadata. When a model-specific option or result
+is uncertain, inspect that model's docstring or source in the installed
+version before stating that it is supported.
