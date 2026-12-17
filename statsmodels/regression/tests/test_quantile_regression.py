@@ -1170,3 +1170,19 @@ def test_smoothed_bandwidth_scale_matches_r(q):
     params, bse = R_UNIFORM_KER[q]
     assert_allclose(res.params, params, rtol=1e-5)
     assert_allclose(res.bse, bse, rtol=1e-5)
+
+
+@pytest.mark.filterwarnings(
+    "ignore::statsmodels.tools.sm_exceptions.ConvergenceWarning"
+)
+def test_smoothed_n_stages_rounding(monkeypatch):
+    # With this scale, dividing it by 10 three times rounds above scale * 1e-3,
+    # which must not add a stage
+    monkeypatch.setattr(
+        "statsmodels.regression.quantile_regression._robust_scale",
+        lambda resid: 1.00018,
+    )
+    endog, exog = _engel()
+    res = QuantRegSmoothed(endog, exog).fit(gamma_start=1, gamma_end=1e-3, shrink=10)
+    assert res.n_stages == 4
+    assert_allclose(res.gamma, 1.00018e-3, rtol=1e-12)

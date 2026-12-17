@@ -975,7 +975,7 @@ class QuantRegSmoothed(GenericLikelihoodModel):
         """
         return -_smoothed_check(self._resid(params), self.q, self.gamma)
 
-    def score_obs(self, params):
+    def score_obs(self, params, **kwds):
         """
         Derivative of ``loglikeobs`` with respect to the parameters
 
@@ -983,6 +983,9 @@ class QuantRegSmoothed(GenericLikelihoodModel):
         ----------
         params : ndarray
             Parameter vector.
+        **kwds
+            Not used. Accepted for compatibility with
+            ``GenericLikelihoodModel.score_obs``.
 
         Returns
         -------
@@ -992,7 +995,7 @@ class QuantRegSmoothed(GenericLikelihoodModel):
         psi = _smoothed_check_deriv(self._resid(params), self.q, self.gamma)
         return psi[:, None] * self.exog
 
-    def score(self, params):
+    def score(self, params, *args, **kwargs):
         """
         Derivative of ``loglike`` with respect to the parameters
 
@@ -1000,6 +1003,10 @@ class QuantRegSmoothed(GenericLikelihoodModel):
         ----------
         params : ndarray
             Parameter vector.
+        *args
+            Not used. ``LikelihoodModel.fit`` passes its ``args`` here.
+        **kwargs
+            Not used.
 
         Returns
         -------
@@ -1106,11 +1113,16 @@ class QuantRegSmoothed(GenericLikelihoodModel):
             raise ValueError("start_params must be finite")
 
         scale = _robust_scale(self._resid(params))
-        gamma_end = gamma_end * scale
-        gamma = gamma_start * scale
-        n_stages = 0
+        # The number of stages depends only on the arguments, so that rounding
+        # in scale cannot add a stage on some platforms
+        ratio = np.log(gamma_start / gamma_end) / np.log(shrink)
+        n_stages = 1 + max(int(np.ceil(ratio - 1e-9)), 0)
         check_loss = self._check_loss(params)
-        while True:
+        for stage in range(n_stages):
+            if stage == n_stages - 1:
+                gamma = gamma_end * scale
+            else:
+                gamma = gamma_start / shrink**stage * scale
             self.gamma = gamma
             with warnings.catch_warnings():
                 # convergence is checked after the last stage, see below
@@ -1124,11 +1136,7 @@ class QuantRegSmoothed(GenericLikelihoodModel):
                     **kwargs,
                 )
             params = res.params
-            n_stages += 1
             check_loss_prev, check_loss = check_loss, self._check_loss(params)
-            if gamma <= gamma_end:
-                break
-            gamma = max(gamma / shrink, gamma_end)
 
         # The optimizer's flags are not used, see Notes
         converged = bool(abs(check_loss - check_loss_prev) <= 1e-6 * check_loss)
