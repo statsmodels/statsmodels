@@ -1648,3 +1648,27 @@ def test_exact_martingale_residuals_sum(name):
         for g in np.unique(strata):
             assert_allclose(np.nansum(resid[strata == g]), 0, atol=1e-10)
     assert_allclose(res.martingale_residuals, mod._martingale_residuals(res.params))
+
+
+@pytest.mark.parametrize("use_formula", [True, False])
+@pytest.mark.parametrize("with_status", [True, False])
+def test_missing_drop_default_status(use_formula, with_status):
+    # Without status, the formula path raised a shape mismatch when rows
+    # with missing values were dropped.
+    df = pd.DataFrame(weights_results.data)
+    df.loc[3, "x"] = np.nan
+    df.loc[10, "time"] = np.nan
+    status = df["status"] if with_status else None
+    if use_formula:
+        mod = PHReg.from_formula("time ~ x + z", df, status=status, missing="drop")
+    else:
+        mod = PHReg(df["time"], df[["x", "z"]], status, missing="drop")
+    keep = ~df.index.isin([3, 10])
+    status_keep = df["status"][keep] if with_status else None
+    mod_keep = PHReg(df["time"][keep], df[["x", "z"]][keep], status_keep)
+    assert_equal(mod.status, mod_keep.status)
+    res = mod.fit(disp=0)
+    res_keep = mod_keep.fit(disp=0)
+    assert_allclose(res.params, res_keep.params, rtol=1e-12)
+    assert_allclose(res.cov_params(), res_keep.cov_params(), rtol=1e-10)
+    assert_allclose(res.llf, res_keep.llf, rtol=1e-12)
