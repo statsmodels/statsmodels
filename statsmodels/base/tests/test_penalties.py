@@ -83,6 +83,29 @@ class TestL2Constraints1(CheckPenalty):
         assert_allclose(pen.func(x.T), f, rtol=1e-7, atol=1e-8)
 
 
+class TestL2ConstraintsWeights(CheckPenalty):
+    # one weight for each row of a square restriction
+
+    @classmethod
+    def setup_class(cls):
+        x0 = np.linspace(-0.2, 0.2, 11)
+        cls.params = np.column_stack((x0, -0.5 * x0))
+        cls.pen = smpen.L2ConstraintsPenalty(
+            weights=[1.0, 2.0], restriction=[[1, 0], [1, 1]]
+        )
+
+
+class TestL2ConstraintsWeightsNonSquare(CheckPenalty):
+
+    @classmethod
+    def setup_class(cls):
+        x0 = np.linspace(-0.2, 0.2, 11)
+        cls.params = np.column_stack((x0, -0.5 * x0, 0.3 * x0))
+        cls.pen = smpen.L2ConstraintsPenalty(
+            weights=[1.0, 2.0], restriction=[[1, -1, 0], [0, 1, -1]]
+        )
+
+
 class TestSmoothedSCAD(CheckPenalty):
 
     @classmethod
@@ -95,21 +118,22 @@ class TestSmoothedSCAD(CheckPenalty):
 class TestSmoothedSCADRestriction:
     # the penalty with a restriction matrix R is the penalty of R params
 
+    restriction = np.array([[1.0, -1.0, 0.0], [0.0, 1.0, -1.0]])
+    weights = 2.0
+    # R params is in the quadratic segment below c0, between tau and
+    # c * tau, and above c * tau
+    params = [
+        np.array([0.405, 0.4, 0.2]),
+        np.array([-0.3, 0.1, 0.105]),
+        np.array([0.6, 0.1, -0.05]),
+    ]
+
     @classmethod
     def setup_class(cls):
-        cls.restriction = np.array([[1.0, -1.0, 0.0], [0.0, 1.0, -1.0]])
-        cls.weights = 2.0
         cls.pen = smpen.SCADSmoothed(
             0.1, c0=0.01, weights=cls.weights, restriction=cls.restriction
         )
         cls.pen_r = smpen.SCADSmoothed(0.1, c0=0.01, weights=cls.weights)
-        # R params is in the quadratic segment below c0, between tau and
-        # c * tau, and above c * tau
-        cls.params = [
-            np.array([0.405, 0.4, 0.2]),
-            np.array([-0.3, 0.1, 0.105]),
-            np.array([0.6, 0.1, -0.05]),
-        ]
 
     def test_func(self):
         for x in self.params:
@@ -124,12 +148,27 @@ class TestSmoothedSCADRestriction:
                 rtol=1e-7,
             )
             deriv2 = self.pen.deriv2(x)
-            assert_equal(deriv2.shape, (3, 3))
+            assert_equal(deriv2.shape, (len(x), len(x)))
             assert_allclose(deriv2, approx_hess(x, self.pen.func), rtol=1e-4)
 
     def test_c0_larger_than_tau(self):
         with pytest.raises(ValueError, match="c0 cannot be larger than tau"):
             smpen.SCADSmoothed(0.1, c0=0.11)
+
+
+class TestSmoothedSCADRestrictionWeights(TestSmoothedSCADRestriction):
+    # one weight for each row of the restriction
+    weights = np.array([1.0, 3.0])
+
+
+class TestSmoothedSCADRestrictionSquare(TestSmoothedSCADRestriction):
+    restriction = np.array([[1.0, 0.0], [1.0, 1.0]])
+    weights = np.array([1.0, 3.0])
+    params = [
+        np.array([0.005, 0.0]),
+        np.array([0.2, -0.05]),
+        np.array([0.5, -0.3]),
+    ]
 
 
 def test_l2_univariate():
