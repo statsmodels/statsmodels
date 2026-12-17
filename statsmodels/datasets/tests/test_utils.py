@@ -26,8 +26,16 @@ if not PYTHON_IMPL_WASM:
 
     IGNORED_EXCEPTIONS += (SSLError,)
 
+# Since Pyodide 314.0.8, urlopen in Node.js opens a real connection. When the
+# server resets it, Pyodide rejects a promise that nothing handles and Node.js
+# exits, which ends the whole test run
+USES_NETWORK = pytest.mark.skipif(
+    PYTHON_IMPL_WASM, reason="A reset connection can stop Node.js in Pyodide"
+)
+
 
 @pytest.mark.smoke
+@USES_NETWORK
 def test_get_rdataset():
     test_url = (
         "https://raw.githubusercontent.com/vincentarelbundock/"
@@ -47,6 +55,7 @@ def test_get_rdataset():
 
 @pytest.mark.smoke
 @pytest.mark.thread_unsafe(reason="Disk access")
+@USES_NETWORK
 def test_get_rdataset_write_read_cache():
     # test writing and reading cache
     try:
@@ -475,6 +484,7 @@ def test_get_rdataset_wasm_without_browser(fake_rdatasets, monkeypatch, js):
     assert len(fake_rdatasets.requested) == 3
 
 
+@USES_NETWORK
 def test_webuse():
     # test copied and adjusted from iolib/tests/test_foreign
     from statsmodels.iolib.tests.results.macrodata import macrodata_result
@@ -547,6 +557,7 @@ def test_webuse_not_str(kwargs, name):
         webuse(**kwargs)
 
 
+@USES_NETWORK
 def test_webuse_pandas():
     # test copied and adjusted from iolib/tests/test_foreign
     from statsmodels.compat.pandas import assert_frame_equal
