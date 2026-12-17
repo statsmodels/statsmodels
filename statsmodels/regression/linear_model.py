@@ -3348,6 +3348,11 @@ class RegressionResults(base.LikelihoodModelResults):
         The responses must be identical and the restricted model's whitened
         design must span a proper subspace of the full model's whitened design.
 
+        Appending the restricted design must not change the numerical rank
+        of the full design. For nonzero designs, each block is divided by its
+        Frobenius norm before applying the same relative singular-value
+        cutoff rule as in OLS to the combined matrix.
+
         """
         if self.model.nobs != restricted.model.nobs or not np.array_equal(
             self.model.endog, restricted.model.endog
