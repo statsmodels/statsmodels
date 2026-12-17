@@ -6,6 +6,7 @@ import pytest
 
 from statsmodels.base.model import GenericLikelihoodModel
 from statsmodels.base.optimizer import (
+    _basinhopping_rng,
     _fit_basinhopping,
     _fit_bfgs,
     _fit_cg,
@@ -445,31 +446,87 @@ def test_fit_fargs(method):
     assert_allclose(res.params, desired, rtol=1e-6)
 
 
+def _basinhopping_steps(**options):
+    # The points that basinhopping evaluates are set by its random numbers
+    evaluated = []
+
+    def func(x):
+        evaluated.append(np.array(x))
+        return float(np.sum(x**2) + 3 * np.sum(np.sin(5 * x)))
+
+    xopt, _ = _fit_basinhopping(
+        func,
+        None,
+        np.array([2.0, -1.5]),
+        (),
+        {"niter": 15, **options},
+        disp=0,
+    )
+    return xopt, np.array(evaluated)
+
+
 @pytest.mark.parametrize("seed", [5, 12345])
 def test_basinhopping_integer_seed(seed):
     # An integer seed has always seeded a RandomState. SciPy 1.15 and later
     # seed a Generator from an integer rng, which takes other steps.
-    def func(x):
-        return float(np.sum(x**2) + 3 * np.sum(np.sin(5 * x)))
-
-    def fit(seed):
-        xopt, retvals = _fit_basinhopping(
-            func,
-            None,
-            np.array([2.0, -1.5]),
-            (),
-            {"niter": 15, "seed": seed},
-            disp=0,
-        )
-        return xopt, retvals["fcalls"]
-
-    xopt, fcalls = fit(seed)
-    xopt_rs, fcalls_rs = fit(np.random.RandomState(seed))
-    assert fcalls == fcalls_rs
+    xopt, steps = _basinhopping_steps(seed=seed)
+    xopt_rs, steps_rs = _basinhopping_steps(seed=np.random.RandomState(seed))
+    assert_allclose(steps, steps_rs, rtol=1e-12)
     assert_allclose(xopt, xopt_rs, rtol=1e-12)
-    # an integer seed and a Generator with that seed are not the same stream
-    xopt_g, fcalls_g = fit(np.random.default_rng(seed))
-    assert fcalls_g != fcalls or not np.allclose(xopt_g, xopt)
+    xopt_g, steps_g = _basinhopping_steps(seed=np.random.default_rng(seed))
+    assert steps_g.shape != steps.shape or not np.allclose(steps_g, steps)
+
+
+@pytest.mark.parametrize("seed", [5, 12345])
+def test_basinhopping_rng_keyword(seed):
+    # rng was allowed but ignored, so that the steps came from the global state
+    expected = _basinhopping_steps(rng=np.random.default_rng(seed))
+    for rng in (seed, np.random.default_rng(seed)):
+        xopt, steps = _basinhopping_steps(rng=rng)
+        assert_allclose(steps, expected[1], rtol=1e-12)
+        assert_allclose(xopt, expected[0], rtol=1e-12)
+    # an integer rng and an integer seed are not the same steps
+    steps_seed = _basinhopping_steps(seed=seed)[1]
+    assert steps_seed.shape != expected[1].shape or not np.allclose(
+        steps_seed, expected[1]
+    )
+    with pytest.raises(ValueError, match="seed and rng cannot both be given"):
+        _basinhopping_steps(seed=seed, rng=seed)
+
+
+@pytest.mark.singleton_randomstate
+@pytest.mark.thread_unsafe(reason="Uses the global random state")
+def test_basinhopping_default_global_state():
+    # Without seed and rng the steps follow numpy.random.seed in every
+    # version of SciPy, as they did until SciPy 2.4 changes the default
+    np.random.seed(2345)
+    first = _basinhopping_steps()[1]
+    np.random.seed(2345)
+    second = _basinhopping_steps()[1]
+    assert_allclose(second, first, rtol=1e-12)
+    third = _basinhopping_steps()[1]
+    assert third.shape != first.shape or not np.allclose(third, first)
+
+
+def test_basinhopping_rng_helper():
+    assert _basinhopping_rng() is np.random.mtrand._rand
+    state = np.random.RandomState(1)
+    generator = np.random.default_rng(1)
+    for value in (state, generator):
+        assert _basinhopping_rng(seed=value) is value
+        assert _basinhopping_rng(rng=value) is value
+    assert_allclose(
+        _basinhopping_rng(seed=5).random_sample(3),
+        np.random.RandomState(5).random_sample(3),
+        rtol=1e-15,
+    )
+    assert_allclose(
+        _basinhopping_rng(rng=5).random(3),
+        np.random.default_rng(5).random(3),
+        rtol=1e-15,
+    )
+    with pytest.raises(ValueError, match="seed and rng cannot both be given"):
+        _basinhopping_rng(seed=1, rng=1)
 
 
 @pytest.mark.parametrize("method", ["nm", "bfgs", "powell", "cg"])
