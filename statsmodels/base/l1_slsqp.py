@@ -118,16 +118,17 @@ def fit_l1_slsqp(
     def fprime_ieqcons_wrap(x_full):
         return _fprime_ieqcons(x_full, k_params)
 
-    def callback_wrap(x_full):
-        # The second half holds auxiliary variables, not model parameters.
-        callback(x_full[:k_params])
+    _callback = None
+    if callback is not None:
+        def _callback(x_full):
+            # The second half holds auxiliary variables, not model parameters.
+            callback(x_full[:k_params])
 
     # Call the solver
     results = fmin_slsqp(
         func, x0, f_ieqcons=f_ieqcons_wrap, fprime=fprime_wrap, acc=acc,
         iter=maxiter, disp=disp_slsqp, full_output=full_output,
-        fprime_ieqcons=fprime_ieqcons_wrap,
-        callback=callback_wrap if callback is not None else None)
+        fprime_ieqcons=fprime_ieqcons_wrap, callback=_callback)
     params = np.asarray(results[0][:k_params])
 
     # Post-process
