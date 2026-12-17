@@ -59,12 +59,13 @@ formula behavior subtle; inspect `model.exog`, `model.exog_names`, and
 `model.k_constant` after construction. An intercept-free numerical formula can
 be straightforward, while categorical designs require particular care.
 
-`ConditionalLogit` also rejects an intercept. Its array `exog` must omit one.
-Its formula interface requires the grouped `groups` argument and warns when
-the formula does not contain a no-intercept marker. Use a specification such as
-`y ~ 0 + x1 + x2`, then verify the constructed design. Group-specific
-intercepts are conditioned out, so they are not returned as ordinary
-coefficient estimates.
+`ConditionalLogit` also rejects an intercept. An array `exog` with a constant,
+or a formula that keeps the intercept, raises `ValueError`. The formula
+interface requires the grouped `groups` argument and warns unless the formula
+contains the literal no-intercept marker `0 +`, so `y ~ x1 + x2 - 1` fits but
+still warns. Use `y ~ 0 + x1 + x2`, then verify the constructed design.
+Group-specific intercepts are conditioned out, so they are not returned as
+ordinary coefficient estimates.
 
 ## Compare models carefully
 

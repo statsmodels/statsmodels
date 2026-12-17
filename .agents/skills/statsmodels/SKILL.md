@@ -59,10 +59,12 @@ Intercept rules are model-specific:
   matrix. A constant is not separately identified from its thresholds, and a
   remaining constant raises `ValueError`. Formula handling has special cases,
   especially with categorical terms, so inspect the resulting design matrix.
-- `ConditionalLogit` also rejects an intercept. Omit it from an array design;
-  with a formula, use a no-intercept specification such as `y ~ 0 + x1 + x2`
-  and pass `groups=...`. Group-specific intercepts are conditioned out and
-  are not estimated as ordinary parameters.
+- `ConditionalLogit` also rejects an intercept: an array design or formula
+  that keeps one raises `ValueError`. With a formula, write
+  `y ~ 0 + x1 + x2` and pass `groups=...`; `from_formula` looks for the
+  literal `0 +`, so `- 1` also drops the intercept but still warns.
+  Group-specific intercepts are conditioned out and are not estimated as
+  ordinary parameters.
 
 Treat missing data as part of the specification. Inspect missingness before
 fitting, choose explicit handling such as `missing="drop"` or
