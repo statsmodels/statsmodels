@@ -3,6 +3,14 @@
 Diagnostics are evidence about assumptions and influential observations, not
 automatic verdicts.
 
+Contents:
+
+- Residuals and fitted values
+- Heteroskedasticity, autocorrelation, and collinearity
+- Covariance choices
+- Confidence intervals and hypothesis tests
+- Prediction intervals and prediction inference
+
 The code blocks below are fragments and patterns for an existing fitted model
 and data, not independently executable examples. Names such as `sm`, `y`, `X`,
 `groups`, and `results` refer to objects already defined in the surrounding
