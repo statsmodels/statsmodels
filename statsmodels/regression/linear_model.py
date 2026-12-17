@@ -3358,20 +3358,17 @@ class RegressionResults(base.LikelihoodModelResults):
         restricted_rank = restricted.model.rank
         if full_rank <= restricted_rank:
             return False
+        if restricted_rank == 0:
+            return True
 
-        # Orthogonality to a single residual vector is necessary but not
-        # sufficient. Project the restricted column space onto the full one,
-        # using the numerical ranks from the fits and unit-length vectors.
-        def basis(model):
-            # Project in double precision even for single-precision designs.
-            x = np.asarray(model.wexog, dtype=np.float64)
-            u, _, _ = np.linalg.svd(x, full_matrices=False)
-            return u[:, : model.rank]
-
-        full = basis(self.model)
-        small = basis(restricted.model)
-        error = small - full @ (full.T @ small)
-        return bool(np.all(np.linalg.norm(error, axis=0) <= 1e-8))
+        # Scale each design as a whole so that a change of units in one
+        # model cannot swamp the other at the shared relative rank cutoff.
+        full = np.asarray(self.model.wexog, dtype=float)
+        small = np.asarray(restricted.model.wexog, dtype=float)
+        combined = np.column_stack(
+            (full / np.linalg.norm(full), small / np.linalg.norm(small))
+        )
+        return QRSVD(combined).rank() == full_rank
 
     def _warn_if_not_nested(self, restricted):
         # F and LR comparisons also accept summaries without a design matrix.
