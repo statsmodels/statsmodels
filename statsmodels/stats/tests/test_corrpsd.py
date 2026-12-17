@@ -6,6 +6,7 @@ Author: Josef Perktold
 """
 
 from statsmodels.compat.platform import PLATFORM_OSX
+from statsmodels.compat.scipy import RANDOM_STATE_RNG
 
 import warnings
 
@@ -584,7 +585,7 @@ class Test_Factor:
         from scipy.sparse.linalg import svds
 
         rs = np.random.RandomState(32182181)
-        u, s, vt = svds(mat, dm, random_state=rs)
+        u, s, vt = svds(mat, dm, **{RANDOM_STATE_RNG: rs})
 
         # difference in sign
         dsign = np.sign(u[1]) * np.sign(u2[1])

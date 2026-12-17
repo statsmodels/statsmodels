@@ -445,6 +445,33 @@ def test_fit_fargs(method):
     assert_allclose(res.params, desired, rtol=1e-6)
 
 
+@pytest.mark.parametrize("seed", [5, 12345])
+def test_basinhopping_integer_seed(seed):
+    # An integer seed has always seeded a RandomState. SciPy 1.15 and later
+    # seed a Generator from an integer rng, which takes other steps.
+    def func(x):
+        return float(np.sum(x**2) + 3 * np.sum(np.sin(5 * x)))
+
+    def fit(seed):
+        xopt, retvals = _fit_basinhopping(
+            func,
+            None,
+            np.array([2.0, -1.5]),
+            (),
+            {"niter": 15, "seed": seed},
+            disp=0,
+        )
+        return xopt, retvals["fcalls"]
+
+    xopt, fcalls = fit(seed)
+    xopt_rs, fcalls_rs = fit(np.random.RandomState(seed))
+    assert fcalls == fcalls_rs
+    assert_allclose(xopt, xopt_rs, rtol=1e-12)
+    # an integer seed and a Generator with that seed are not the same stream
+    xopt_g, fcalls_g = fit(np.random.default_rng(seed))
+    assert fcalls_g != fcalls or not np.allclose(xopt_g, xopt)
+
+
 @pytest.mark.parametrize("method", ["nm", "bfgs", "powell", "cg"])
 def test_generic_fit_retall(method):
     # GenericLikelihoodModel.fit did not pass retall to the solver
