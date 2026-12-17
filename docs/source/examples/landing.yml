@@ -272,6 +272,9 @@
   - img: ../_static/images/multivariate_ls.png
     target: notebooks/generated/multivariate_ls.html
     text: Multivariate Least Squares
+  - img: ../_static/images/ridge_cancorr.png
+    target: notebooks/generated/ridge_cancorr.html
+    text: Ridge Canonical Correlation Analysis
 - header: User Notes
   id: user
   links:
