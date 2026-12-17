@@ -1050,6 +1050,42 @@ def test_compare_non_nested_models(case):
         full.compare_lr_test(restricted, large_sample=True)
 
 
+@pytest.mark.parametrize("method", ["pinv", "qr"])
+@pytest.mark.parametrize("scale", [1.0, 1e-6])
+def test_compare_nesting_matches_ols_rank(nested_ols, method, scale):
+    # The small independent component is below 1e-8 but well above the
+    # OLS rank cutoff. Changing units must not hide that extra direction.
+    y = nested_ols[0].model.endog
+    x = nested_ols[0].model.exog
+    design = x[:, :2]
+    z = scale * (x[:, 1] + 1e-10 * x[:, 2])
+    full = OLS(y, design).fit(method=method)
+    restricted = OLS(y, z).fit(method=method)
+
+    # Fit OLS on the same block-scaled design used for the nesting check.
+    combined = np.column_stack(
+        (design / np.linalg.norm(design), z / np.linalg.norm(z))
+    )
+    augmented = OLS(y, combined).fit(method=method)
+    assert augmented.model.rank == full.model.rank + 1
+
+    with pytest.warns(InvalidTestWarning, match="not nested"):
+        full.compare_f_test(restricted)
+    with pytest.raises(ValueError, match="not nested"):
+        full.compare_lm_test(restricted)
+
+
+def test_compare_nested_zero_rank(nested_ols):
+    full = nested_ols[0]
+    y = full.model.endog
+    with pytest.warns(SingularMatrixWarning, match="rank-deficient"):
+        restricted = OLS(y, np.zeros_like(y)).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _, _, df_diff = full.compare_f_test(restricted)
+    assert df_diff == full.model.rank
+
+
 @pytest.mark.parametrize("model_class", [OLS, WLS])
 def test_compare_nested_linear_combination(nested_ols, model_class):
     y = nested_ols[0].model.endog
