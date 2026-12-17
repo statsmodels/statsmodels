@@ -5,6 +5,8 @@ Author: Josef Perktold
 License: BSD-3
 """
 
+from statsmodels.compat.scipy import RANDOM_STATE_RNG
+
 from typing import NamedTuple
 import warnings
 
@@ -788,7 +790,7 @@ def corr_nearest_factor(
 
     # Starting values (following the PCA method in BHR).
     rng = check_random_state(rng)
-    u, s, vt = svds(corr, rank, random_state=rng)
+    u, s, vt = svds(corr, rank, **{RANDOM_STATE_RNG: rng})
     X = u * np.sqrt(s)
     nm = np.sqrt((X**2).sum(1))
     ii = np.flatnonzero(nm > 1e-5)
@@ -922,7 +924,7 @@ def cov_nearest_factor_homog(cov, rank, *, rng=None):
 
     m, n = cov.shape
     rng = check_random_state(rng)
-    Q, Lambda, _ = svds(cov, rank, random_state=rng)
+    Q, Lambda, _ = svds(cov, rank, **{RANDOM_STATE_RNG: rng})
 
     if sparse.issparse(cov):
         QSQ = np.dot(Q.T, cov.dot(Q))

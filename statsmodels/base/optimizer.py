@@ -5,7 +5,7 @@ to untie these from LikelihoodModel so that they may be re-used generally
 
 from __future__ import annotations
 
-from statsmodels.compat.scipy import SP_LT_115, SP_LT_118
+from statsmodels.compat.scipy import BASINHOPPING_RNG, SP_LT_115, SP_LT_118
 
 import contextlib
 from typing import TYPE_CHECKING, Any
@@ -14,7 +14,7 @@ import warnings
 import numpy as np
 from scipy import optimize
 
-from statsmodels.tools.validation import bool_like, string_like
+from statsmodels.tools.validation import bool_like, is_int_like, string_like
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -1508,6 +1508,10 @@ def _fit_basinhopping(
     stepsize = kwargs.setdefault("stepsize", 0.5)
     interval = kwargs.setdefault("interval", 50)
     seed = kwargs.get("seed")
+    if is_int_like(seed, strict=True):
+        # An integer rng seeds a Generator in SciPy 1.15 and later, but an
+        # integer seed has always seeded a RandomState. Keep its stream.
+        seed = np.random.RandomState(seed)
     minimizer_kwargs = kwargs.get("minimizer", {})
     minimizer_kwargs["args"] = fargs
     minimizer_kwargs["jac"] = score
@@ -1526,7 +1530,7 @@ def _fit_basinhopping(
         disp=disp,
         callback=callback,
         interval=interval,
-        seed=seed,
+        **{BASINHOPPING_RNG: seed},
     )
     xopt = retvals.x
     if full_output:

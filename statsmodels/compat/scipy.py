@@ -14,7 +14,12 @@ SP_LT_115 = SP_VERSION < Version("1.14.99")
 SP_LT_116 = SP_VERSION < Version("1.15.99")
 SP_LT_118 = SP_VERSION < Version("1.17.99")
 SP_LT_2 = SP_VERSION < Version("1.99.99")
-BASINHOPPING_RNG = "seed" if SP_LT_115 else "rng"
+# SciPy 1.15 added rng to the functions that take a random number generator
+# as seed or random_state. SciPy 2 warns about the old names and removes them
+# in 2.4.
+SEED_RNG = "seed" if SP_LT_115 else "rng"
+RANDOM_STATE_RNG = "random_state" if SP_LT_115 else "rng"
+BASINHOPPING_RNG = SEED_RNG
 
 if SP_LT_2:
     from scipy.stats.mstats import mquantiles as _sp_mquantiles
@@ -273,6 +278,8 @@ def apply_where(  # type: ignore[explicit-any] # numpydoc ignore=PR01,PR02
 
 __all__ = [
     "BASINHOPPING_RNG",
+    "RANDOM_STATE_RNG",
+    "SEED_RNG",
     "SP_LT_2",
     "SP_LT_115",
     "SP_LT_116",

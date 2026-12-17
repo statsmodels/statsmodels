@@ -1,5 +1,7 @@
 from statsmodels.compat.scipy import (
     BASINHOPPING_RNG,
+    RANDOM_STATE_RNG,
+    SEED_RNG,
     SP_LT_2,
     SP_LT_115,
     SP_LT_116,
@@ -20,7 +22,8 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pytest
 import scipy
-from scipy import optimize, sparse
+from scipy import optimize, sparse, stats
+from scipy.sparse.linalg import svds
 from scipy.special import gammaln
 
 from statsmodels.distributions.discrete import zipoisson
@@ -95,6 +98,24 @@ def test_basinhopping_rng(seed):
     assert_equal(run(seed), first)
     other = run(seed + 1)
     assert len(other) != len(first) or not np.allclose(other, first)
+
+
+@pytest.mark.parametrize("rng", [1234, np.random.default_rng(1234)])
+def test_rng_keywords(rng):
+    # The keywords are accepted without a warning. Only the nightly SciPy 2
+    # warns about the old names, and SciPy 1.14 has no other names.
+    def func(x):
+        return float(np.sum((x - 0.3) ** 2))
+
+    matrix = sparse.csr_array(np.random.default_rng(0).random((6, 6)))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = optimize.differential_evolution(
+            func, [(0, 1)] * 2, maxiter=2, **{SEED_RNG: rng}
+        )
+        svds(matrix, 2, **{RANDOM_STATE_RNG: rng})
+        stats.qmc.Sobol(d=2, **{SEED_RNG: rng})
+    assert result.x.shape == (2,)
 
 
 @pytest.mark.parametrize("other", ["scalar", "array", "f2"])
