@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from statsmodels.compat.numpy import NP_LT_22
+
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -15,10 +17,14 @@ SP_LT_116 = SP_VERSION < Version("1.15.99")
 SP_LT_118 = SP_VERSION < Version("1.17.99")
 SP_LT_2 = SP_VERSION < Version("1.99.99")
 # SciPy 1.15 added rng to the functions that take a random number generator
-# as seed or random_state. SciPy 2 warns about the old names and removes them
+# as seed or random_state. SciPy passes its value to numpy.random.default_rng,
+# which accepts a RandomState only from NumPy 2.2. The global state and
+# check_random_state(..., deprecated=True) are RandomStates, so NumPy 2.0 and
+# 2.1 keep the old names. SciPy 2 warns about the old names and removes them
 # in 2.4.
-SEED_RNG = "seed" if SP_LT_115 else "rng"
-RANDOM_STATE_RNG = "random_state" if SP_LT_115 else "rng"
+_USE_RNG = not (SP_LT_115 or NP_LT_22)
+SEED_RNG = "rng" if _USE_RNG else "seed"
+RANDOM_STATE_RNG = "rng" if _USE_RNG else "random_state"
 BASINHOPPING_RNG = SEED_RNG
 
 if SP_LT_2:

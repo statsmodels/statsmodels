@@ -1,8 +1,14 @@
 """Compatibility functions for NumPy versions"""
 
 import numpy as np
+from packaging.version import Version, parse
+
+NP_VERSION = parse(np.__version__)
+NP_LT_22 = NP_VERSION < Version("2.1.99")
 
 __all__ = [
+    "NP_LT_22",
+    "NP_VERSION",
     "inplace_reshape",
     "np_matrix_rank",
 ]

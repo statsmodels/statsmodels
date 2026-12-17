@@ -113,9 +113,25 @@ def test_rng_keywords(rng):
         result = optimize.differential_evolution(
             func, [(0, 1)] * 2, maxiter=2, **{SEED_RNG: rng}
         )
-        svds(matrix, 2, **{RANDOM_STATE_RNG: rng})
+        # svds of SciPy 1.17 fails with an int before NumPy 2.2
+        svds(matrix, 2, **{RANDOM_STATE_RNG: np.random.default_rng(1234)})
         stats.qmc.Sobol(d=2, **{SEED_RNG: rng})
     assert result.x.shape == (2,)
+
+
+def test_rng_keywords_randomstate():
+    # A RandomState is the default of the basinhopping options. SciPy passes
+    # rng to numpy.random.default_rng, which takes a RandomState from NumPy 2.2,
+    # so NumPy 2.0 and 2.1 need the old names. Sobol needs a SeedSequence,
+    # which a RandomState does not have.
+    def func(x):
+        return float(np.sum((x - 0.3) ** 2))
+
+    rs = np.random.RandomState(1234)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        optimize.differential_evolution(func, [(0, 1)] * 2, maxiter=2, **{SEED_RNG: rs})
+        optimize.basinhopping(func, [3.0], niter=3, **{BASINHOPPING_RNG: rs})
 
 
 @pytest.mark.parametrize("other", ["scalar", "array", "f2"])
