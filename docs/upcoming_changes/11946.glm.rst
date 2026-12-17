@@ -1,0 +1,5 @@
+- ``fit_regularized`` with ``method="l1_cvxopt_cp"`` stopped at ``maxiter``,
+  reported no convergence and warned with a ``ConvergenceWarning`` if a
+  parameter has a zero penalty, for example the constant or the extra
+  parameter of ``NegativeBinomial`` and ``GeneralizedPoisson`` with a scalar
+  ``alpha``. It now converges. :pr:`11946`
