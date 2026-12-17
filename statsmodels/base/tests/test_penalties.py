@@ -118,21 +118,22 @@ class TestSmoothedSCAD(CheckPenalty):
 class TestSmoothedSCADRestriction:
     # the penalty with a restriction matrix R is the penalty of R params
 
+    restriction = np.array([[1.0, -1.0, 0.0], [0.0, 1.0, -1.0]])
+    weights = 2.0
+    # R params is in the quadratic segment below c0, between tau and
+    # c * tau, and above c * tau
+    params = [
+        np.array([0.405, 0.4, 0.2]),
+        np.array([-0.3, 0.1, 0.105]),
+        np.array([0.6, 0.1, -0.05]),
+    ]
+
     @classmethod
     def setup_class(cls):
-        cls.restriction = np.array([[1.0, -1.0, 0.0], [0.0, 1.0, -1.0]])
-        cls.weights = 2.0
         cls.pen = smpen.SCADSmoothed(
             0.1, c0=0.01, weights=cls.weights, restriction=cls.restriction
         )
         cls.pen_r = smpen.SCADSmoothed(0.1, c0=0.01, weights=cls.weights)
-        # R params is in the quadratic segment below c0, between tau and
-        # c * tau, and above c * tau
-        cls.params = [
-            np.array([0.405, 0.4, 0.2]),
-            np.array([-0.3, 0.1, 0.105]),
-            np.array([0.6, 0.1, -0.05]),
-        ]
 
     def test_func(self):
         for x in self.params:
@@ -147,7 +148,7 @@ class TestSmoothedSCADRestriction:
                 rtol=1e-7,
             )
             deriv2 = self.pen.deriv2(x)
-            assert_equal(deriv2.shape, (3, 3))
+            assert_equal(deriv2.shape, (len(x), len(x)))
             assert_allclose(deriv2, approx_hess(x, self.pen.func), rtol=1e-4)
 
     def test_c0_larger_than_tau(self):
@@ -155,43 +156,19 @@ class TestSmoothedSCADRestriction:
             smpen.SCADSmoothed(0.1, c0=0.11)
 
 
-@pytest.mark.parametrize("weights", [2.0, "array"])
-@pytest.mark.parametrize(
-    "restriction",
-    [[[1.0, -1.0, 0.0], [0.0, 1.0, -1.0]], [[1.0, 0.0], [1.0, 1.0]]],
-)
-def test_smoothed_scad_restriction_weights(weights, restriction):
-    # deriv must apply per-row weights before mapping back with R.T
-    restriction = np.array(restriction)
-    k_r, k = restriction.shape
-    if weights == "array":
-        weights = np.arange(1.0, k_r + 1)
-    pen = smpen.SCADSmoothed(
-        0.1, c0=0.01, weights=weights, restriction=restriction
-    )
-    pen_r = smpen.SCADSmoothed(0.1, c0=0.01, weights=weights)
-    rng = np.random.default_rng(1234)
-    for _ in range(5):
-        x = rng.uniform(-0.5, 0.5, size=k)
-        rx = restriction @ x
-        assert_allclose(pen.func(x), pen_r.func(rx), rtol=1e-12)
-        assert_allclose(
-            pen.deriv(x), restriction.T @ pen_r.deriv(rx), rtol=1e-12
-        )
-        # atol: gradient entries can be zero, FD error is about 1e-10
-        assert_allclose(
-            pen.deriv(x),
-            approx_fprime(x, pen.func, centered=True),
-            rtol=1e-6,
-            atol=1e-10,
-        )
-        # atol: hessian is exactly zero outside the middle SCAD segment
-        assert_allclose(
-            pen.deriv2(x),
-            restriction.T @ np.diag(pen_r.deriv2(rx)) @ restriction,
-            rtol=1e-12,
-            atol=1e-14,
-        )
+class TestSmoothedSCADRestrictionWeights(TestSmoothedSCADRestriction):
+    # one weight for each row of the restriction
+    weights = np.array([1.0, 3.0])
+
+
+class TestSmoothedSCADRestrictionSquare(TestSmoothedSCADRestriction):
+    restriction = np.array([[1.0, 0.0], [1.0, 1.0]])
+    weights = np.array([1.0, 3.0])
+    params = [
+        np.array([0.005, 0.0]),
+        np.array([0.2, -0.05]),
+        np.array([0.5, -0.3]),
+    ]
 
 
 def test_l2_univariate():
