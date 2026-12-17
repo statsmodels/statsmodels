@@ -1,0 +1,5 @@
+- ``ExpandedNormal`` accepts any array_like of cumulants as ``cum``. A pandas
+  Series with an index other than 0, 1, 2, ... (for example the names of the
+  cumulants) raised a KeyError and a column of shape (n, 1) raised a
+  ValueError. A scalar ``cum`` raises the ValueError "At least two cumulants
+  are needed" instead of a TypeError. :pr:`11995`
