@@ -4084,7 +4084,6 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             else:
                 params.vcomp[re_ix] = x
 
-            # TODO should use fit_kwargs
             rslt = model.fit(
                 start_params=params,
                 free=free,
