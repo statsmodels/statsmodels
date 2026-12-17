@@ -1342,25 +1342,28 @@ def test_weights_formula():
 
 
 @pytest.mark.parametrize("ties", ["breslow", "efron"])
-def test_weights_formula_missing(ties):
+@pytest.mark.parametrize("status", ["status", None])
+def test_weights_formula_missing(ties, status):
     # Rows with a missing covariate or time are dropped by the formula code
     # before PHReg sees them; the weights of those rows must be dropped too.
+    # Without status, the default status raised a shape mismatch.
     df = pd.DataFrame(weights_results.data)
     df.loc[3, "x"] = np.nan
     df.loc[10, "time"] = np.nan
     mod = PHReg.from_formula(
-        "time ~ x + z", df, status="status", strata="g", weights="w", ties=ties
+        "time ~ x + z", df, status=status, strata="g", weights="w", ties=ties
     )
     keep = ~df.index.isin([3, 10])
     assert_equal(mod.weights, df["w"][keep].to_numpy())
     mod_arr = PHReg(
         df["time"][keep],
         df[["x", "z"]][keep],
-        df["status"][keep],
+        None if status is None else df["status"][keep],
         strata=df["g"][keep],
         weights=df["w"][keep],
         ties=ties,
     )
+    assert_equal(mod.status, mod_arr.status)
     res = mod.fit(disp=0)
     res_arr = mod_arr.fit(disp=0)
     assert_allclose(res.params, res_arr.params, rtol=1e-12)
@@ -1648,27 +1651,3 @@ def test_exact_martingale_residuals_sum(name):
         for g in np.unique(strata):
             assert_allclose(np.nansum(resid[strata == g]), 0, atol=1e-10)
     assert_allclose(res.martingale_residuals, mod._martingale_residuals(res.params))
-
-
-@pytest.mark.parametrize("use_formula", [True, False])
-@pytest.mark.parametrize("with_status", [True, False])
-def test_missing_drop_default_status(use_formula, with_status):
-    # Without status, the formula path raised a shape mismatch when rows
-    # with missing values were dropped.
-    df = pd.DataFrame(weights_results.data)
-    df.loc[3, "x"] = np.nan
-    df.loc[10, "time"] = np.nan
-    status = df["status"] if with_status else None
-    if use_formula:
-        mod = PHReg.from_formula("time ~ x + z", df, status=status, missing="drop")
-    else:
-        mod = PHReg(df["time"], df[["x", "z"]], status, missing="drop")
-    keep = ~df.index.isin([3, 10])
-    status_keep = df["status"][keep] if with_status else None
-    mod_keep = PHReg(df["time"][keep], df[["x", "z"]][keep], status_keep)
-    assert_equal(mod.status, mod_keep.status)
-    res = mod.fit(disp=0)
-    res_keep = mod_keep.fit(disp=0)
-    assert_allclose(res.params, res_keep.params, rtol=1e-12)
-    assert_allclose(res.cov_params(), res_keep.cov_params(), rtol=1e-10)
-    assert_allclose(res.llf, res_keep.llf, rtol=1e-12)
