@@ -7,11 +7,13 @@ Author: Josef Perktold
 from statsmodels.compat.scipy import BASINHOPPING_RNG
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
+from scipy import optimize
 
 from statsmodels.base._penalized import PenalizedMixin
 import statsmodels.base._penalties as smpen
@@ -617,6 +619,32 @@ class TestGAMMPGBS(CheckGAMMixin):
         msg = rf"one value per smooth variable \(2\).*got {len(smooth)}"
         with pytest.raises(ValueError, match=msg):
             self.res1a.predict(exog=self.exog[2:3], exog_smooth=smooth)
+
+    @pytest.mark.thread_unsafe(reason="Replaces basinhopping in scipy.optimize")
+    def test_select_penweight_rng_keywords(self, monkeypatch):
+        # seed and rng are translated to the keyword of the installed SciPy,
+        # and the default is the global random state
+        calls = []
+
+        def record(fun, start_params, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(x=np.asarray(start_params))
+
+        monkeypatch.setattr(optimize, "basinhopping", record)
+        mod = self.setup_model().model
+
+        def select(**options):
+            mod.select_penweight(**options)
+            assert {"seed", "rng"} & set(calls[-1]) == {BASINHOPPING_RNG}
+            return calls[-1][BASINHOPPING_RNG]
+
+        assert select() is np.random.mtrand._rand
+        assert isinstance(select(seed=48932091), np.random.RandomState)
+        assert isinstance(select(rng=48932091), np.random.Generator)
+        state = np.random.RandomState(48932091)
+        assert select(rng=state) is state
+        with pytest.raises(ValueError, match="seed and rng cannot both be given"):
+            mod.select_penweight(seed=1, rng=1)
 
     @pytest.mark.slow
     def test_crossval(self):
