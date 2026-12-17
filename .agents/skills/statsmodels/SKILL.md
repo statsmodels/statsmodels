@@ -92,6 +92,16 @@ fitted results require a compatible design matrix, including its constant.
 Prediction intervals and confidence intervals for predictions are not the
 same as confidence intervals for parameters.
 
+Before reporting results, check:
+
+- which rows were analyzed (`results.nobs`) and how missing values were handled;
+- that an iterative fit converged: `results.mle_retvals["converged"]` for
+  maximum likelihood fits such as `Logit`, `results.converged` for `GLM`;
+- that `model.exog_names` has the intended intercept and categorical coding;
+- which covariance was used (`results.cov_type`);
+- whether a reported interval is for a parameter, a mean prediction, or a new
+  observation.
+
 Read the relevant reference before giving detailed guidance:
 
 - [Quick start](references/quick_start.md) for runnable OLS, Logit, and GLM
