@@ -377,7 +377,7 @@ class SCADSmoothed(SCAD):
         value[mask] = 2 * self.aq2 * p[mask]
 
         if self.restriction is not None and np.size(params) > 1:
-            return weights * value.dot(self.restriction)
+            return (weights * value).dot(self.restriction)
         else:
             return weights * value
 
@@ -399,7 +399,6 @@ class SCADSmoothed(SCAD):
 
         if self.restriction is not None and np.size(params) > 1:
             # note: super returns 1d array for diag, i.e., hessian_diag
-            # TODO: weights are missing
             return (self.restriction.T * (weights * value)).dot(self.restriction)
         else:
             return weights * value
