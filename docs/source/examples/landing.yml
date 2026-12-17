@@ -263,6 +263,9 @@
 - header: Multivariate Methods
   id: multivariate
   links:
+  - img: ../_static/images/cancorr_permutation.png
+    target: notebooks/generated/cancorr_permutation.html
+    text: Canonical Correlation Permutation Tests
   - img: ../_static/images/pca_fertility_factors.png
     target: notebooks/generated/pca_fertility_factors.html
     text: Principal Component Analysis

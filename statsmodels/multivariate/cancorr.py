@@ -2,6 +2,7 @@
 
 author: Yichuan Liu
 """
+from itertools import islice
 import warnings
 
 import numpy as np
@@ -12,6 +13,7 @@ import scipy
 from statsmodels.base.model import Model
 from statsmodels.formula.formulatools import advance_eval_env
 from statsmodels.iolib import summary2
+from statsmodels.tools.sm_exceptions import HypothesisTestWarning
 from statsmodels.tools.tools import Bunch
 from statsmodels.tools.validation import array_like, bool_like, int_like
 
@@ -68,6 +70,47 @@ def _paired_correlations(x, y):
             "Correlation requires at least two nonconstant score observations"
         )
     return np.clip(np.sum(xc * yc, axis=0) / denominator, -1, 1)
+
+
+def _permutation_cca_basis(x, y):
+    """Full orthonormal canonical bases, including unequal-view complements."""
+    if len(x) <= x.shape[1] + y.shape[1]:
+        raise ValueError(
+            "Inference requires more observations than the sum of view dimensions; "
+            "use fewer variables or more independent observations"
+        )
+    bases = []
+    for z in (x, y):
+        centered = z - z.mean(0)
+        scale = np.linalg.norm(centered, axis=0)
+        u, s, _ = svd(centered / scale, full_matrices=False)
+        if s[-1] <= s[0] * max(z.shape) * np.finfo(float).eps or s[0] == 0:
+            raise ValueError("Inference views must have full column rank")
+        bases.append(u)
+    left, roots, right = svd(bases[0].T @ bases[1], full_matrices=True)
+    return bases[0] @ left, bases[1] @ right.T, np.clip(roots, 0, 1)
+
+
+def _log_wilks(roots, axis=None):
+    """Negative log Wilks lambda, stable for small roots and perfect links."""
+    roots = np.clip(roots, 0, 1)
+    # SVD roundoff must not break ties between numerically perfect links.
+    roots = np.where(1 - roots <= 10 * np.finfo(float).eps, 1, roots)
+    with np.errstate(divide="ignore"):
+        return -np.log1p(-roots**2).sum(axis=axis)
+
+
+def _permutation_cca_distribution(u, v, permutations, n_tests):
+    """Re-estimate each canonical tail after a paired-row permutation."""
+    values = []
+    iterator = iter(permutations)
+    while indices := list(islice(iterator, 64)):
+        cross = np.swapaxes(u[np.asarray(indices)], 1, 2) @ v
+        values.append(np.column_stack([
+            _log_wilks(svd(cross[:, k:, k:], compute_uv=False), axis=1)
+            for k in range(n_tests)
+        ]))
+    return np.vstack(values)
 
 
 class CanCorr(Model):
@@ -396,6 +439,135 @@ class CanCorr(Model):
         self.x_cancoef = vx_ds.dot(u[:, :k])
         self.y_cancoef = vy_ds.dot(v.T[:, :k])
 
+    def permutation_test(self, *, n_components=None,
+                         n_resamples=999, rng=None):
+        """Test ordered canonical rank hypotheses using permutations.
+
+        .. versionadded:: 0.16.0
+
+        Parameters
+        ----------
+        n_components : int, optional
+            Number of leading ordered hypotheses to report. Defaults to all
+            canonical correlations. All original view dimensions are retained
+            in each tail calculation, even when fewer hypotheses are reported.
+        n_resamples : int, optional
+            Number of random row permutations, excluding the observed
+            arrangement. The default is 999. Minimum possible p-value is
+            ``1 / (n_resamples + 1)``.
+        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            Entropy for permutations. Global NumPy state is not used.
+
+        Returns
+        -------
+        CanCorrRankTestResults
+            Ordered rank tests, raw and closure-adjusted p-values, and the
+            permutation null statistics.
+
+        Raises
+        ------
+        NotImplementedError
+            If either fitted ridge penalty is positive. This method tests
+            ordinary CCA only.
+
+        Warns
+        -----
+        HypothesisTestWarning
+            If more than one ordered correlation is tested. Later rank-null
+            tests have no general finite-sample level guarantee. No universal
+            safe sample-size cutoff is established for this procedure.
+
+        See Also
+        --------
+        corr_test : Wilks' lambda tests using Rao's F approximation.
+
+        Notes
+        -----
+        Tests ``H_k: rho_k = ... = rho_m = 0``, allowing the preceding
+        correlations to be nonzero. Uses the stepwise ordinary-CCA procedure
+        of Winkler et al. [1]_, negative log Wilks lambda, and closed testing
+        (cumulative maximum of raw p-values). Full canonical bases preserve
+        complementary dimensions when view dimensions differ. Complements
+        are orthogonal in score space, equivalent to applying the procedure
+        after separate within-view whitening; a raw-feature Euclidean
+        coefficient complement can give different permutation statistics.
+
+        This method tests ordinary CCA only and rejects a positive penalty.
+        For ridge, learn projections on separate training observations, apply
+        ``transform`` to independent inference observations, and fit an
+        unpenalized CanCorr to those scores before calling this method.
+        Its rank hypotheses then concern the retained projected spaces.
+
+        Requires independent, identically distributed paired rows and full
+        inference column rank, with n greater than the sum of dimensions.
+        No nuisance regressors, repeated-measures blocks, or clustered-row
+        adjustments are implemented. The global independence null permits
+        an exact randomization argument. Later rank-null tests use estimated
+        canonical coordinates and have no general finite-sample exactness
+        guarantee here; small samples and strong preceding roots require
+        calibration. Zero covariance implies independence for jointly Gaussian views,
+        but not for arbitrary distributions. Do not interpret these tests as
+        distribution-free tests of zero Pearson correlation. Roots within ten
+        machine epsilons of one are treated as perfect links when computing the
+        statistic, so numerical roundoff does not break permutation ties.
+
+        References
+        ----------
+        .. [1] Winkler AM, Renaud O, Smith SM, Nichols TE (2020).
+           Permutation inference for canonical correlation analysis.
+           NeuroImage 220, 117065. doi:10.1016/j.neuroimage.2020.117065.
+
+        Examples
+        --------
+        >>> generator = np.random.default_rng(42)
+        >>> x = generator.normal(size=(40, 2))
+        >>> y = x[:, :1] + generator.normal(size=(40, 1))
+        >>> result = CanCorr(y, x).permutation_test(n_resamples=99, rng=3)
+        >>> result.pvalues.shape
+        (1,)
+        """
+        if self.penalty != (0.0, 0.0):
+            raise NotImplementedError(
+                "Permutation rank tests are available for ordinary CCA only. "
+                "For ridge, fit an unpenalized CanCorr on independent "
+                "held-out scores obtained with transform."
+            )
+        n_resamples = int_like(n_resamples, "n_resamples")
+        if n_resamples < 1:
+            raise ValueError("n_resamples must be a positive integer")
+        x = array_like(self.exog, "exog", ndim=2)
+        y = array_like(self.endog, "endog", ndim=2)
+        n_components = int_like(n_components, "n_components", optional=True)
+        if n_components is None:
+            n_components = min(x.shape[1], y.shape[1])
+        if not 1 <= n_components <= min(x.shape[1], y.shape[1]):
+            raise ValueError("n_components must be between 1 and the number "
+                             "of canonical correlations")
+        u, v, roots = _permutation_cca_basis(x, y)
+        if n_components > 1:
+            warnings.warn(
+                "Later canonical rank permutation tests have no general "
+                "finite-sample level guarantee; small samples and strong "
+                "preceding correlations can inflate false positives "
+                f"(n={len(x)}, p={x.shape[1]}, q={y.shape[1]}). "
+                "No universal safe sample-size cutoff is established.",
+                HypothesisTestWarning,
+                stacklevel=2,
+            )
+        # Use the same numerical path as a permuted identity. Near unit roots,
+        # log Wilks amplifies rounding between the first and repeated SVDs.
+        observed = _permutation_cca_distribution(
+            u, v, [np.arange(len(x))], n_components
+        )[0]
+        generator = rng if isinstance(rng, np.random.RandomState) else np.random.default_rng(rng)
+        permutations = (generator.permutation(len(x)) for _ in range(n_resamples))
+        null = _permutation_cca_distribution(u, v, permutations, n_components)
+        exceed = (null >= observed) | np.isclose(null, observed, rtol=1e-12, atol=1e-14)
+        raw = (1 + exceed.sum(0)) / (n_resamples + 1)
+        return CanCorrRankTestResults(
+            roots[:n_components], observed, raw, null, len(x)
+        )
+
     def corr_test(self):
         """
         Approximate F test
@@ -470,6 +642,115 @@ class CanCorr(Model):
         stats_mv = multivariate_stats(eigenvals,
                                       k_yvar, k_xvar, nobs - k_xvar - 1)
         return CanCorrTestResults(stats, stats_mv)
+
+
+class CanCorrRankTestResults:
+    """Ordered canonical rank test results.
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    cancorr : ndarray
+        Ordered ordinary canonical correlations of the inference views.
+    statistic : ndarray
+        Negative log Wilks lambda.
+    pvalues_raw : ndarray
+        Unadjusted plus-one Monte Carlo p-values. The additional count prevents
+        zero permutation p-values.
+    null_distribution : ndarray
+        Reference statistics, with shape (n_resamples, n_components).
+    nobs : int
+        Number of inference observations.
+
+    Attributes
+    ----------
+    cancorr, statistic, pvalues_raw, null_distribution : ndarray
+        See Parameters.
+    pvalues : ndarray
+        Closure-adjusted p-values, the cumulative maximum of pvalues_raw.
+    nobs : int
+        Number of inference observations.
+    n_resamples : int
+        Number of random reference draws.
+    stats : DataFrame
+        Correlations, observed statistics, and both sets of p-values.
+        One-based row k tests rank <= k-1.
+
+    See Also
+    --------
+    CanCorr.permutation_test : Calculate these rank tests.
+
+    Notes
+    -----
+    Rows are ordered hypotheses, not tests of isolated score pairs. A rejection
+    in row k supports at least k nonzero population canonical correlations.
+    See `CanCorr.permutation_test` for assumptions and finite-sample limitations.
+
+    Examples
+    --------
+    >>> generator = np.random.default_rng(42)
+    >>> x = generator.normal(size=(40, 2))
+    >>> y = generator.normal(size=(40, 1))
+    >>> result = CanCorr(y, x).permutation_test(n_resamples=19, rng=2)
+    >>> result.n_resamples
+    19
+    """
+
+    def __init__(self, cancorr, statistic, pvalues_raw, null_distribution,
+                 nobs):
+        self.cancorr = cancorr
+        self.statistic = statistic
+        self.pvalues_raw = pvalues_raw
+        self.pvalues = np.maximum.accumulate(pvalues_raw)
+        self.null_distribution = null_distribution
+        self.nobs = nobs
+        self.n_resamples = len(null_distribution)
+        self.stats = pd.DataFrame({
+            "Canonical Correlation": cancorr,
+            "Statistic": statistic,
+            "p-value (raw)": pvalues_raw,
+            "p-value (closed)": self.pvalues,
+        }, index=pd.Index(np.arange(1, len(cancorr) + 1), name="k"))
+
+    def summary(self):
+        """Return a summary table of the ordered rank hypotheses.
+
+        The table reports the nested rank hypotheses in canonical order.
+
+        Returns
+        -------
+        Summary
+            Table including raw and closure-adjusted Monte Carlo p-values.
+
+        See Also
+        --------
+        CanCorr.permutation_test : Calculate these rank tests.
+
+        Examples
+        --------
+        >>> generator = np.random.default_rng(42)
+        >>> x = generator.normal(size=(40, 2))
+        >>> y = generator.normal(size=(40, 1))
+        >>> result = CanCorr(y, x).permutation_test(n_resamples=19, rng=2)
+        >>> "Canonical rank permutation tests" in result.summary().as_text()
+        True
+        """
+        summ = summary2.Summary()
+        summ.add_title("Canonical rank permutation tests")
+        summ.add_dict({"Inference observations": self.nobs,
+                       "Reference draws": self.n_resamples})
+        summ.add_df(self.stats)
+        summ.add_text("H_k: rank <= k-1.")
+        if len(self.cancorr) > 1:
+            summ.add_text(
+                "Later-root permutation p-values have no general finite-sample "
+                "level guarantee; no universal safe sample-size cutoff is known."
+            )
+        return summ
+
+    def __str__(self):
+        return str(self.summary())
 
 
 def _positive_penalty_fold_scores(x, y, xv, yv, penalties, standardize):

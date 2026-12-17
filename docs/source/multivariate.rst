@@ -62,6 +62,58 @@ Canonical Correlation
    :toctree: generated/
 
    CanCorr
+   CanCorr.permutation_test
+   CanCorrRankTestResults
+
+Permutation tests of canonical correlations
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:meth:`CanCorr.permutation_test` provides an alternative to the existing
+:meth:`CanCorr.corr_test` Wilks' lambda F approximation for ordinary CCA.
+For :math:`m=\min(p,q)` ordered population canonical correlations, row
+:math:`k` tests the nested hypothesis
+
+.. math::
+
+   H_k: \rho_k = \cdots = \rho_m = 0.
+
+Rejecting row :math:`k` supports at least :math:`k` nonzero canonical
+correlations. This is not a test of an isolated pair of fitted score columns.
+
+The stepwise procedure follows `Winkler et al. (2020)
+<https://doi.org/10.1016/j.neuroimage.2020.117065>`_. It constructs complete
+orthonormal canonical score bases, including extra columns in the larger view.
+For the second and later hypotheses it removes preceding directions from both
+bases and re-estimates CCA in the remaining spaces for every row permutation.
+Simply permuting the original data and comparing its second or third root
+does not remove the association allowed by these hypotheses.
+
+For each tail the statistic is :math:`-\log(\Lambda_k)`, where
+:math:`\Lambda_k=\prod_{j=k}^m(1-r_j^2)`. With :math:`B` random permutations,
+the raw p-value is :math:`(1+\#\{T_k^{(b)}\ge T_k\})/(B+1)`.
+Closed testing reports :math:`p_k=\max_{j\le k}p_j^{raw}`, so reported p-values
+are nondecreasing. Reporting fewer hypotheses with ``n_components`` retains
+all original tail dimensions. The random generator is local and can be seeded.
+
+The complementary columns are orthogonal in score space, corresponding to
+separate within-view whitening before applying the procedure. A Euclidean
+complement of coefficients in the original feature units can produce different
+permutation statistics when the view sizes differ.
+
+Use independent, identically distributed paired rows, full column rank in
+each centered view, and :math:`n>p+q`. Here :math:`n` counts observations and
+:math:`p,q` count variables in the two views. The sample-size condition avoids
+canonical correlations forced to one by dimension alone. Nuisance regressors,
+clustered observations and repeated measurements are not supported.
+The first hypothesis has a randomization justification under independence
+of the views. Zero covariance alone does not imply independence for arbitrary
+distributions. Later hypotheses use estimated canonical directions; the
+implementation warns that there is no general finite-sample level guarantee
+or universal safe sample-size cutoff. Closed testing cannot repair a
+miscalibrated individual test.
+
+See the :doc:`worked example <examples/notebooks/generated/cancorr_permutation>`
+for seeded permutation p-values and a comparison with the F approximation.
    CanCorr.transform
    select_cancorr_penalty
 
