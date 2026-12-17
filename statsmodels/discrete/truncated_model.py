@@ -282,7 +282,7 @@ class TruncatedLFGeneric(CountModel):
                                               offset=offset)
             start_params = model.fit_regularized(
                 start_params=start_params, method=method, maxiter=maxiter,
-                full_output=full_output, disp=0, callback=callback,
+                full_output=full_output, disp=0,
                 alpha=alpha_p, trim_mode=trim_mode,
                 auto_trim_tol=auto_trim_tol,
                 size_trim_tol=size_trim_tol, qc_tol=qc_tol, **kwargs).params
@@ -875,7 +875,7 @@ class _RCensoredGeneric(CountModel):
                                               offset=offset)
             start_params = model.fit_regularized(
                 start_params=start_params, method=method, maxiter=maxiter,
-                full_output=full_output, disp=0, callback=callback,
+                full_output=full_output, disp=0,
                 alpha=alpha_p, trim_mode=trim_mode,
                 auto_trim_tol=auto_trim_tol,
                 size_trim_tol=size_trim_tol, qc_tol=qc_tol, **kwargs).params
@@ -1376,7 +1376,6 @@ class HurdleCountModel(CountModel):
             maxiter=maxiter,
             full_output=full_output,
             disp=False,
-            callback=callback,
             alpha=alpha1,
             trim_mode=trim_mode,
             auto_trim_tol=auto_trim_tol,
@@ -1391,7 +1390,6 @@ class HurdleCountModel(CountModel):
             maxiter=maxiter,
             full_output=full_output,
             disp=False,
-            callback=callback,
             alpha=alpha2,
             trim_mode=trim_mode,
             auto_trim_tol=auto_trim_tol,
