@@ -94,6 +94,7 @@ Other Models
    ~statsmodels.duration.survfunc.SurvfuncRight
    ~statsmodels.duration.hazard_regression.PHReg
    ~statsmodels.regression.quantile_regression.QuantReg
+   ~statsmodels.regression.quantile_regression.QuantRegSmoothed
    ~statsmodels.robust.robust_linear_model.RLM
    ~statsmodels.othermod.betareg.BetaModel
 

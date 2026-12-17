@@ -30,6 +30,7 @@ from statsmodels.base.model import (
     GenericLikelihoodModelResults,
     LikelihoodModelResults,
 )
+import statsmodels.base.wrapper as wrap
 from statsmodels.regression.linear_model import (
     RegressionModel,
     RegressionResults,
@@ -1169,7 +1170,7 @@ class QuantRegSmoothed(GenericLikelihoodModel):
         results.n_stages = n_stages
         results.sparsity = sparsity
         results.bandwidth = h
-        return results
+        return QuantRegSmoothedResultsWrapper(results)
 
 
 class QuantRegSmoothedResults(GenericLikelihoodModelResults):
@@ -1193,3 +1194,69 @@ class QuantRegSmoothedResults(GenericLikelihoodModelResults):
     def bic(self):
         """NaN, the objective is not a likelihood"""
         return np.nan
+
+    def summary(self, yname=None, xname=None, title=None, alpha=0.05):
+        """
+        Summarize the Regression Results
+
+        Parameters
+        ----------
+        yname : str, optional
+            Default is `y`.
+        xname : list of str, optional
+            Names for the exogenous variables. Default is `var_##` where
+            `##` is the 0-based index of the regressor. Must match the
+            number of parameters in the model.
+        title : str, optional
+            Title for the top table. If not None, then this replaces the
+            default title.
+        alpha : float, optional
+            Significance level for the confidence intervals.
+
+        Returns
+        -------
+        Summary
+            This holds the summary tables and text, which can be printed or
+            converted to various output formats.
+
+        See Also
+        --------
+        statsmodels.iolib.summary.Summary : class to hold summary results
+        """
+        from statsmodels.iolib.summary import Summary
+
+        top_left = [
+            ("Dep. Variable:", None),
+            ("Model:", None),
+            ("Method:", ["Smoothed BFGS"]),
+            ("Quantile:", [f"{self.q:#8.4g}"]),
+            ("Stages:", [f"{self.n_stages}"]),
+            ("Date:", None),
+            ("Time:", None),
+        ]
+        top_right = [
+            ("Bandwidth:", [f"{self.bandwidth:#8.4g}"]),
+            ("Sparsity:", [f"{self.sparsity:#8.4g}"]),
+            ("Converged:", [str(self.mle_retvals["converged"])]),
+            ("No. Observations:", None),
+            ("Df Residuals:", None),
+            ("Df Model:", None),
+        ]
+        if title is None:
+            title = self.model.__class__.__name__ + " " + "Regression Results"
+
+        smry = Summary()
+        smry.add_table_2cols(
+            self, gleft=top_left, gright=top_right, yname=yname, title=title
+        )
+        smry.add_table_params(
+            self, yname=yname, xname=xname, alpha=alpha, use_t=self.use_t
+        )
+        return smry
+
+
+class QuantRegSmoothedResultsWrapper(RegressionResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(QuantRegSmoothedResultsWrapper, QuantRegSmoothedResults)

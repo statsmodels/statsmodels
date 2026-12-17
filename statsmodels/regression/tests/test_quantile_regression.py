@@ -1186,3 +1186,39 @@ def test_smoothed_n_stages_rounding(monkeypatch):
     res = QuantRegSmoothed(endog, exog).fit(gamma_start=1, gamma_end=1e-3, shrink=10)
     assert res.n_stages == 4
     assert_allclose(res.gamma, 1.00018e-3, rtol=1e-12)
+
+
+def test_smoothed_pandas_names():
+    data = sm.datasets.engel.load_pandas().data
+    exog = sm.add_constant(data["income"])
+    res = QuantRegSmoothed(data["foodexp"], exog).fit()
+    assert isinstance(res.params, pd.Series)
+    assert list(res.params.index) == ["const", "income"]
+    assert list(res.bse.index) == ["const", "income"]
+    assert list(res.conf_int().index) == ["const", "income"]
+    expected = QuantRegSmoothed(data["foodexp"].to_numpy(), exog.to_numpy()).fit()
+    assert_allclose(res.params.to_numpy(), expected.params, rtol=1e-12)
+
+
+def test_smoothed_formula():
+    data = sm.datasets.engel.load_pandas().data
+    res = QuantRegSmoothed.from_formula("foodexp ~ income", data, q=0.25).fit()
+    assert list(res.params.index) == ["Intercept", "income"]
+    pred = res.predict(data.iloc[:3])
+    assert isinstance(pred, pd.Series)
+    assert_allclose(
+        pred.to_numpy(),
+        res.params["Intercept"] + res.params["income"] * data["income"][:3],
+        rtol=1e-12,
+    )
+
+
+def test_smoothed_summary():
+    endog, exog = _engel()
+    res = QuantRegSmoothed(endog, exog, q=0.25).fit()
+    text = res.summary().as_text()
+    assert "Smoothed BFGS" in text
+    assert "Maximum Likelihood" not in text
+    assert "Log-Likelihood" not in text
+    assert f"{res.n_stages}" in text
+    assert "0.2500" in text
