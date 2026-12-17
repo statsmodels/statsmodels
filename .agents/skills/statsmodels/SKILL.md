@@ -57,8 +57,9 @@ Intercept rules are model-specific:
 
 - `OrderedModel` requires no explicit or implicit constant in its final design
   matrix. A constant is not separately identified from its thresholds, and a
-  remaining constant raises `ValueError`. Formula handling has special cases,
-  especially with categorical terms, so inspect the resulting design matrix.
+  remaining constant raises `ValueError`. Its `from_formula` removes the
+  formula intercept, so do not write `0 +` with a categorical term: the full
+  set of indicators is an implicit constant and raises.
 - `ConditionalLogit` also rejects an intercept: an array design or formula
   that keeps one raises `ValueError`. With a formula, write
   `y ~ 0 + x1 + x2` and pass `groups=...`; `from_formula` looks for the

@@ -40,9 +40,12 @@ and for comparisons.
 `SKILL.md` lists the intercept rules for `OrderedModel` and
 `ConditionalLogit`. For `OrderedModel`, the threshold parameters already
 determine the category cut points, so a constant is not separately identified
-from them. Its `from_formula` removes an explicit `Intercept`, but categorical
-terms and implicit constants can make formula behavior subtle; inspect
-`model.exog`, `model.exog_names`, and `model.k_constant` after construction.
+from them. Its `from_formula` removes the formula's `Intercept` column, so
+write the formula with its default intercept: `y ~ x + C(group)` gives treatment-coded
+`C(group)` columns and fits. Adding `0 +` to a formula with a categorical
+term, as in `y ~ 0 + x + C(group)`, gives a full set of indicators whose sum
+is an implicit constant and raises `ValueError`. Inspect `model.exog_names`
+after construction.
 
 ## Compare models carefully
 
