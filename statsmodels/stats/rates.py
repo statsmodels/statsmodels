@@ -1942,6 +1942,11 @@ def confint_poisson_2indep(
 
         .. versionchanged:: 0.16.0
 
+            The 'score' interval for the ratio has the lower limit 0 if
+            ``count1 = 0`` and the upper limit inf if ``count2 = 0``. It
+            collapsed to a point, or returned the starting interval if both
+            counts are 0.
+
             The 'score-log' interval for the ratio is the set of not rejected
             ratios that contains the estimate. Previously the numerical
             inversion could return limits at which the p-value was not
