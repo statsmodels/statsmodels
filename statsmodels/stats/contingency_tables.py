@@ -1525,8 +1525,8 @@ class StratifiedTable:
 
         The standard error is based on the Greenland-Robins variance
         estimator:
-        S. Greenland, J.M. Robins “Estimation of a Common Effect Parameter
-        from Sparse Follow-Up Data”. Biometrics 41, no. 1 (1985): 55–68.
+        S. Greenland, J.M. Robins "Estimation of a Common Effect Parameter
+        from Sparse Follow-Up Data". Biometrics 41, no. 1 (1985): 55-68.
 
         Notes
         -----
@@ -1747,7 +1747,14 @@ class StratifiedTable:
         clr_lcb, clr_ucb = self.logriskratio_pooled_confint(alpha=alpha, method=method)
         cd_lcb, cd_ucb = self.riskdiff_pooled_confint(alpha=alpha, method=method)
         headers = ["Estimate", "LCB", "UCB"]
-        stubs = ["Pooled odds", "Pooled log odds", "Pooled risk ratio", "Pooled log risk ratio", "Pooled risk difference", ""]
+        stubs = [
+            "Pooled odds",
+            "Pooled log odds",
+            "Pooled risk ratio",
+            "Pooled log risk ratio",
+            "Pooled risk difference",
+            "",
+        ]
         data = [
             [fmt(x) for x in [self.oddsratio_pooled, co_lcb, co_ucb]],
             [fmt(x) for x in [self.logodds_pooled, clo_lcb, clo_ucb]],

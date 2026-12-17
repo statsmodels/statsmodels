@@ -782,7 +782,7 @@ class CheckStratifiedMixin:
         ],
     )
     def test_confint_invalid_alpha(self, method, alpha, error):
-        with pytest.raises(error):
+        with pytest.raises(error, match="alpha"):
             getattr(self.rslt, method)(alpha=alpha)
 
     def test_pandas(self):
@@ -1246,6 +1246,39 @@ def test_equal_odds_observed_zeros(adjust, shift_zeros):
     if shift_zeros:
         shifted[:, :, 0] += 0.5
     assert_equal(st.table, shifted)
+
+
+@pytest.mark.parametrize("table", [[[10, 20], [30, 25]], [[3, 7], [12, 9]]])
+def test_single_stratum_pooled_risk_measures(table):
+    # With one stratum the pooled estimators are the estimators of the table
+    (a, b), (c, d) = table
+    n1, n2 = a + b, c + d
+    st = ctab.StratifiedTable([table])
+    tab = ctab.Table2x2(np.asarray(table, dtype=float), shift_zeros=False)
+    assert_allclose(st.oddsratio_pooled, tab.oddsratio, rtol=1e-12)
+    assert_allclose(st.riskratio_pooled, tab.riskratio, rtol=1e-12)
+    assert_allclose(st.logriskratio_pooled, tab.log_riskratio, rtol=1e-12)
+    assert_allclose(st.logriskratio_pooled_se, tab.log_riskratio_se, rtol=1e-12)
+    assert_allclose(st.riskdiff_pooled, a / n1 - c / n2, rtol=1e-12)
+    # The variance of the difference of two independent proportions
+    variance = a * b / n1**3 + c * d / n2**3
+    assert_allclose(st.riskdiff_pooled_se, np.sqrt(variance), rtol=1e-12)
+
+
+def test_shift_zeros_pooled_risk_measures():
+    # Only the stratum with a zero cell is shifted, by 0.5 in every cell. The
+    # pooled estimates are the Mantel-Haenszel sums over the shifted tables.
+    tables = [np.asarray(t, dtype=float) for t in
+              ([[0, 7], [5, 20]], [[11, 3], [9, 4]], [[6, 8], [5, 7]])]
+    shifted = np.dstack([tables[0] + 0.5] + tables[1:])
+    a, b, c, d = shifted[0, 0], shifted[0, 1], shifted[1, 0], shifted[1, 1]
+    n1, n2, n = a + b, c + d, a + b + c + d
+    riskratio = np.sum(a * n2 / n) / np.sum(c * n1 / n)
+    riskdiff = np.sum((a * d - b * c) / n) / np.sum(n1 * n2 / n)
+    st = ctab.StratifiedTable(tables, shift_zeros=True)
+    assert_allclose(st.riskratio_pooled, riskratio, rtol=1e-12)
+    assert_allclose(st.logriskratio_pooled, np.log(riskratio), rtol=1e-12)
+    assert_allclose(st.riskdiff_pooled, riskdiff, rtol=1e-12)
 
 
 class Check2x2Mixin:
