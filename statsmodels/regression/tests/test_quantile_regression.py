@@ -1,5 +1,6 @@
 """Tests for quantile regression models."""
 
+import itertools
 import warnings
 
 import numpy as np
@@ -9,13 +10,16 @@ import pytest
 import scipy.stats
 
 import statsmodels.api as sm
+from statsmodels.base.model import GenericLikelihoodModel
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.quantile_regression import (
     QuantReg,
+    QuantRegSmoothed,
     chamberlain,
     hall_sheather,
 )
+from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, IterationLimitWarning
 
 from .results.results_quantile_regression import (
@@ -933,3 +937,288 @@ def test_bandwidth_scale_invalid():
     y, X = _uniform_data()
     with pytest.raises(ValueError, match="bandwidth_scale"):
         QuantReg(y, X).fit(0.5, bandwidth_scale="exog")
+
+
+def _engel():
+    data = sm.datasets.engel.load_pandas().data
+    exog = sm.add_constant(data["income"].to_numpy())
+    return data["foodexp"].to_numpy(), exog
+
+
+@pytest.mark.parametrize("kernel, bandwidth", sorted(d))
+def test_smoothed_iid_stata(kernel, bandwidth):
+    # Stata reference values in results_quantile_regression, q=0.5,
+    # rows are (income, constant), same tolerances as the QuantReg tests
+    endog, exog = _engel()
+    res = QuantRegSmoothed(endog, exog).fit(
+        vcov="iid", kernel=kernel, bandwidth=bandwidth
+    )
+    stata = d[(kernel, bandwidth)]
+    assert_allclose(res.params[::-1], stata.table[:, 0], rtol=1e-5)
+    assert_allclose(res.bse[::-1], stata.table[:, 1], rtol=1e-3)
+    assert_allclose(res.sparsity, stata.sparsity, rtol=1e-3)
+    assert_allclose(res.bandwidth, stata.kbwidth, rtol=1e-3)
+
+
+@pytest.mark.parametrize(
+    "q, bse_r",
+    [
+        (0.25, [24.16391949, 0.02954882232]),
+        (0.5, [30.21531585, 0.03731703545]),
+        (0.75, [29.11875602, 0.03621606536]),
+    ],
+)
+def test_smoothed_robust_rquantreg(q, bse_r):
+    # R quantreg 6.1:
+    # data(engel)
+    # summary(rq(foodexp ~ income, tau=q, data=engel), se="ker")
+    endog, exog = _engel()
+    res = QuantRegSmoothed(endog, exog, q=q).fit(kernel="gau")
+    assert_allclose(res.bse, bse_r, rtol=1e-5)
+    assert res.cov_type == "robust"
+
+
+def test_smoothed_fitted_rquantreg():
+    # R quantreg, same reference values as test_fitted_residuals, q=0.1
+    endog, exog = _engel()
+    res = QuantRegSmoothed(endog, exog, q=0.1).fit()
+    assert_allclose(exog @ res.params, Rquantreg.fittedvalues, rtol=1e-6)
+
+
+@pytest.mark.parametrize("q", [0.1, 0.5, 0.9])
+def test_smoothed_score_hessian(q):
+    rng = np.random.default_rng(0)
+    exog = sm.add_constant(rng.standard_normal((200, 2)))
+    endog = exog.sum(1) + rng.standard_t(3, size=200)
+    mod = QuantRegSmoothed(endog, exog, q=q)
+    mod.gamma = 0.5
+    params = np.linalg.lstsq(exog, endog, rcond=None)[0]
+    assert_allclose(
+        mod.score(params),
+        approx_fprime(params, mod.loglike, centered=True),
+        rtol=1e-5,
+    )
+    assert_allclose(
+        mod.hessian(params),
+        approx_fprime(params, mod.score, centered=True),
+        rtol=1e-5,
+    )
+
+
+@pytest.mark.filterwarnings(
+    "ignore::statsmodels.tools.sm_exceptions.ConvergenceWarning"
+)
+def test_smoothed_stages():
+    endog, exog = _engel()
+    res = QuantRegSmoothed(endog, exog).fit(gamma_start=10, gamma_end=0.1, shrink=10)
+    assert res.n_stages == 3
+    ols_resid = endog - exog @ np.linalg.lstsq(exog, endog, rcond=None)[0]
+    assert_allclose(res.gamma, 0.1 * scipy.stats.iqr(ols_resid) / 1.349)
+    assert res.q == 0.5
+
+
+def test_smoothed_converged():
+    endog, exog = _engel()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res = QuantRegSmoothed(endog, exog, q=0.75).fit()
+    assert res.mle_retvals["converged"]
+
+
+def test_smoothed_not_converged():
+    endog, exog = _engel()
+    # a single stage with large gamma moves far from the OLS start
+    with pytest.warns(ConvergenceWarning, match="mean check loss changed"):
+        res = QuantRegSmoothed(endog, exog).fit(gamma_start=10, gamma_end=10)
+    assert not res.mle_retvals["converged"]
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_smoothed_exact_fit():
+    # the starting residuals are all zero, so their scale is zero
+    exog = sm.add_constant(np.arange(10.0))
+    endog = exog @ np.array([1.0, 2.0])
+    res = QuantRegSmoothed(endog, exog).fit(start_params=[1.0, 2.0])
+    assert_allclose(res.params, [1.0, 2.0])
+    assert res.gamma == 1e-6
+
+
+@pytest.mark.parametrize(
+    "kwargs, message",
+    [
+        ({"shrink": 1}, "shrink must be larger than 1"),
+        ({"gamma_end": 2.0}, "gamma_end must be positive"),
+        ({"gamma_end": 0.0}, "gamma_end must be positive"),
+        ({"vcov": "hc0"}, "vcov"),
+        ({"gamma_start": np.inf}, "gamma_start must be finite"),
+        ({"gamma_start": np.nan}, "gamma_start must be finite"),
+        ({"gamma_end": np.nan}, "gamma_end must be finite"),
+        ({"shrink": np.inf}, "shrink must be finite"),
+        ({"shrink": np.nan}, "shrink must be finite"),
+        ({"maxiter": 0}, "maxiter must be positive"),
+        ({"start_params": [1.0, 2.0, 3.0]}, "start_params"),
+        ({"start_params": [[1.0, 2.0]]}, "start_params"),
+        ({"start_params": [np.nan, 1.0]}, "start_params must be finite"),
+    ],
+)
+def test_smoothed_invalid_fit_options(kwargs, message):
+    endog, exog = _engel()
+    with pytest.raises(ValueError, match=message):
+        QuantRegSmoothed(endog, exog).fit(**kwargs)
+
+
+@pytest.mark.parametrize("q", [0, 1, 1.5])
+def test_smoothed_invalid_q(q):
+    endog, exog = _engel()
+    with pytest.raises(ValueError, match="q must be strictly between 0 and 1"):
+        QuantRegSmoothed(endog, exog, q=q)
+
+
+def test_smoothed_maxiter_not_int():
+    endog, exog = _engel()
+    with pytest.raises(TypeError, match="maxiter"):
+        QuantRegSmoothed(endog, exog).fit(maxiter=10.5)
+
+
+def test_smoothed_list_inputs():
+    endog, exog = _engel()
+    expected = QuantRegSmoothed(endog, exog).fit()
+    res = QuantRegSmoothed(endog.tolist(), exog.tolist()).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.bse, expected.bse, rtol=1e-12)
+
+
+def test_smoothed_predict():
+    endog, exog = _engel()
+    res = QuantRegSmoothed(endog, exog, q=0.25).fit()
+    assert_allclose(res.predict(), exog @ res.params, rtol=1e-12)
+    assert_allclose(res.predict(exog[:5]), exog[:5] @ res.params, rtol=1e-12)
+    assert_allclose(
+        res.model.predict(res.params, exog[:5]), exog[:5] @ res.params, rtol=1e-12
+    )
+
+
+def test_smoothed_no_likelihood():
+    endog, exog = _engel()
+    res = QuantRegSmoothed(endog, exog).fit()
+    assert np.isnan(res.llf)
+    assert np.isnan(res.aic)
+    assert np.isnan(res.bic)
+
+
+@pytest.mark.parametrize("constant", [True, False])
+def test_smoothed_no_df_warnings(constant):
+    endog, exog = _engel()
+    if not constant:
+        exog = exog[:, 1:]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        res = QuantRegSmoothed(endog, exog).fit()
+        res.summary()
+    k_params = exog.shape[1]
+    assert res.df_model == k_params - int(constant)
+    assert res.df_resid == endog.shape[0] - k_params
+
+
+# Zero IQR at the estimate gives NaN bse, as in QuantReg
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_smoothed_scale_tied_endog():
+    # IQR and MAD of the OLS residuals are 0, so gamma uses the std
+    endog = np.r_[np.zeros(32), np.arange(1.0, 9.0)]
+    exog = np.ones((40, 1))
+    resid = endog - endog.mean()
+    assert scipy.stats.iqr(resid) == 0
+    assert scipy.stats.median_abs_deviation(resid) == 0
+    res = QuantRegSmoothed(endog, exog).fit()
+    assert_allclose(res.gamma, 1e-6 * np.std(resid, ddof=1), rtol=1e-12)
+    # rtol cannot apply to the exact value 0; 1e-5 is the size of the
+    # optimizer's stopping error
+    assert_allclose(res.params, [0.0], atol=1e-5)
+    assert res.mle_retvals["converged"]
+
+
+@pytest.mark.filterwarnings(
+    "ignore::statsmodels.tools.sm_exceptions.ConvergenceWarning"
+)
+def test_smoothed_warm_start(monkeypatch):
+    # Each stage starts from the previous estimate; gamma_end is large, so fit warns
+    calls = []
+    fit = GenericLikelihoodModel.fit
+
+    def recording_fit(self, *args, **kwargs):
+        res = fit(self, *args, **kwargs)
+        calls.append((np.array(kwargs["start_params"]), res.params, self.gamma))
+        return res
+
+    monkeypatch.setattr(GenericLikelihoodModel, "fit", recording_fit)
+    endog, exog = _engel()
+    ols = np.linalg.lstsq(exog, endog, rcond=None)[0]
+    res = QuantRegSmoothed(endog, exog).fit(gamma_start=1, gamma_end=1e-3, shrink=10)
+    assert len(calls) == res.n_stages == 4
+    assert_allclose(calls[0][0], ols, rtol=1e-12)
+    for (_, prev_params, prev_gamma), (start, _, gamma) in itertools.pairwise(calls):
+        assert_allclose(start, prev_params, rtol=1e-12)
+        assert_allclose(gamma, prev_gamma / 10, rtol=1e-12)
+    assert_allclose(res.params, calls[-1][1], rtol=1e-12)
+
+
+@pytest.mark.parametrize("q", list(R_UNIFORM_KER))
+def test_smoothed_bandwidth_scale_matches_r(q):
+    # std(resid) < iqr(resid) / 1.34 here, so the bse depend on the scale
+    y, X = _uniform_data()
+    res = QuantRegSmoothed(y, X, q=q).fit(kernel="gau")
+    params, bse = R_UNIFORM_KER[q]
+    assert_allclose(res.params, params, rtol=1e-5)
+    assert_allclose(res.bse, bse, rtol=1e-5)
+
+
+@pytest.mark.filterwarnings(
+    "ignore::statsmodels.tools.sm_exceptions.ConvergenceWarning"
+)
+def test_smoothed_n_stages_rounding(monkeypatch):
+    # With this scale, dividing it by 10 three times rounds above scale * 1e-3,
+    # which must not add a stage
+    monkeypatch.setattr(
+        "statsmodels.regression.quantile_regression._robust_scale",
+        lambda resid: 1.00018,
+    )
+    endog, exog = _engel()
+    res = QuantRegSmoothed(endog, exog).fit(gamma_start=1, gamma_end=1e-3, shrink=10)
+    assert res.n_stages == 4
+    assert_allclose(res.gamma, 1.00018e-3, rtol=1e-12)
+
+
+def test_smoothed_pandas_names():
+    data = sm.datasets.engel.load_pandas().data
+    exog = sm.add_constant(data["income"])
+    res = QuantRegSmoothed(data["foodexp"], exog).fit()
+    assert isinstance(res.params, pd.Series)
+    assert list(res.params.index) == ["const", "income"]
+    assert list(res.bse.index) == ["const", "income"]
+    assert list(res.conf_int().index) == ["const", "income"]
+    expected = QuantRegSmoothed(data["foodexp"].to_numpy(), exog.to_numpy()).fit()
+    assert_allclose(res.params.to_numpy(), expected.params, rtol=1e-12)
+
+
+def test_smoothed_formula():
+    data = sm.datasets.engel.load_pandas().data
+    res = QuantRegSmoothed.from_formula("foodexp ~ income", data, q=0.25).fit()
+    assert list(res.params.index) == ["Intercept", "income"]
+    pred = res.predict(data.iloc[:3])
+    assert isinstance(pred, pd.Series)
+    assert_allclose(
+        pred.to_numpy(),
+        res.params["Intercept"] + res.params["income"] * data["income"][:3],
+        rtol=1e-12,
+    )
+
+
+def test_smoothed_summary():
+    endog, exog = _engel()
+    res = QuantRegSmoothed(endog, exog, q=0.25).fit()
+    text = res.summary().as_text()
+    assert "Smoothed BFGS" in text
+    assert "Maximum Likelihood" not in text
+    assert "Log-Likelihood" not in text
+    assert f"{res.n_stages}" in text
+    assert "0.2500" in text
