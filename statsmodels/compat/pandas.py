@@ -14,7 +14,7 @@ from pandas.tseries import offsets as frequencies
 from pandas.tseries.frequencies import to_offset
 from pandas.util._decorators import deprecate_kwarg as pd_deprecate_kwarg
 
-from statsmodels.tools.docstring_helpers import Appender, Substitution
+from statsmodels.tools.docstring_helpers import Substitution
 
 if TYPE_CHECKING:
     from typing import TypeAlias
@@ -29,7 +29,6 @@ __all__ = [
     "PD_LT_3_1_0",
     "QUARTER_END",
     "YEAR_END",
-    "Appender",
     "Substitution",
     "assert_frame_equal",
     "assert_index_equal",
