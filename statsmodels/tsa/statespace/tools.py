@@ -13,7 +13,7 @@ from scipy.linalg import solve_sylvester
 from scipy.linalg.blas import find_best_blas_type
 
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.validation import is_int_like
+from statsmodels.tools.validation import array_like, is_int_like
 
 from . import (
     _cfa_simulation_smoother,
@@ -326,9 +326,19 @@ def diff(series, k_diff=1, k_seasonal_diff=None, seasonal_periods=1):
     differenced : ndarray, Series, or DataFrame
         The differenced array. Will be a Series or DataFrame if `series` is a
         pandas object.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer or boolean ndarray is converted to double. The differences
+       of small integer data overflowed and gave wrong values.
     """
     pandas = _is_using_pandas(series, None)
-    differenced = np.asanyarray(series) if not pandas else series
+    if pandas:
+        differenced = series
+    else:
+        differenced = array_like(series, "series", dtype=np.floating)
 
     # Seasonal differencing
     if k_seasonal_diff is not None:

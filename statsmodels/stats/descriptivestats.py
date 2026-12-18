@@ -7,7 +7,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from pandas.api.types import is_extension_array_dtype
+from pandas.api.types import is_extension_array_dtype, is_integer_dtype
 from scipy import stats
 
 from statsmodels.iolib.table import SimpleTable
@@ -378,6 +378,10 @@ class Description:
        "distinct", "top" and "freq" ignore unused categories, which were
        counted as distinct and listed among the top categories with a
        frequency of 0.
+
+       The statistics of integer columns are computed in double. The
+       "range" of small integer data, such as int8, overflowed and was
+       wrong.
     """
 
     _int_fmt = ("nobs", "missing", "distinct")
@@ -494,6 +498,10 @@ class Description:
             The statistics of the numeric columns
         """
         df: pd.DataFrame = self._data.loc[:, self._is_numeric]
+        # Compute in double: max - min overflows in a small integer dtype
+        df = df.astype(
+            {col: np.float64 for col, dt in df.dtypes.items() if is_integer_dtype(dt)}
+        )
         cols = df.columns
         _, k = df.shape
         std = df.std()
