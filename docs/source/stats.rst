@@ -123,6 +123,7 @@ Outliers and Influence
    OLSInfluence
    GLMInfluence
    MLEInfluence
+   GEEInfluence
    variance_inflation_factor
 
 Multicollinearity
