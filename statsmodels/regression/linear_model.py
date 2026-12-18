@@ -3899,7 +3899,12 @@ class RegressionResults(base.LikelihoodModelResults):
             then the same small sample correction as in the case of
             `covtype='cluster'` is used.
           ``df_correction`` : bool, optional
-            The adjustment to df_resid, see cov_type 'cluster' above
+            The adjustment to df_resid, see cov_type 'cluster' above. The
+            degrees of freedom are the number of panel units minus one, as in
+            Stata's ``xtscc``, where the number of units is one plus the number
+            of times ``time`` decreases from one observation to the next, so
+            the data have to be stacked by unit with ``time`` increasing within
+            each unit.
 
         - 'hac-panel': heteroscedasticity and autocorrelation robust standard
           errors in panel data. The data needs to be sorted in this case, the

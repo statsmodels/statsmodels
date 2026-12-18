@@ -1216,7 +1216,10 @@ class GLMGam(PenalizedMixin, GLM):
             'basinhopping' and 'nm' directly use the underlying scipy.optimize
             functions `basinhopping` and `fmin`. 'minimize' provides access
             to the high level interface, `scipy.optimize.minimize`, with its
-            default method.
+            default method, which is BFGS unless ``bounds`` or
+            ``constraints`` are given in ``fit_kwds``. The method of
+            `minimize` cannot be chosen: a ``method`` keyword is this
+            argument and cannot be passed in ``fit_kwds``.
         **fit_kwds
             additional keyword arguments will be used in the call to the
             scipy optimizer. Which keywords are supported depends on the
