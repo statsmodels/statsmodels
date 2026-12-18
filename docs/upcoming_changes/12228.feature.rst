@@ -1,0 +1,1 @@
+- Add :class:`~statsmodels.genmod.cov_struct.Fixed`, a GEE working correlation matrix given by the user and indexed by ``time``. :pr:`12228`
