@@ -1715,26 +1715,17 @@ class GEEInfluence:
     Notes
     -----
     The leverage matrix of group ``i`` is
-    ``H_i = D_i B^{-1} D_i' V_i^{-1} W_i``, where ``D_i`` is the derivative
-    of the mean with respect to the parameters, ``V_i`` the working
-    covariance, ``W_i`` the diagonal matrix of weights and
-    ``B = sum_j D_j' V_j^{-1} W_j D_j``. The one-step change in the
-    parameters from deleting group ``i`` is
-    ``B^{-1} D_i' V_i^{-1} W_i (I - H_i)^{-1} r_i``, with residuals
-    ``r_i``. It is exact for the Gaussian family with the identity link if
-    the dependence parameters do not change, for example with the
-    independence working correlation. The dependence parameters and the
-    scale are held fixed.
+    ``H_i = D_i B^{-1} D_i' V_i^{-1} W_i`` with
+    ``B = sum_j D_j' V_j^{-1} W_j D_j``, and the one-step change from
+    deleting it is ``B^{-1} D_i' V_i^{-1} W_i (I - H_i)^{-1} r_i``. The
+    dependence parameters and scale are held fixed, so the change is exact
+    for a linear model with independence.
 
-    The diagnostics are not defined for a group if ``H_i`` has an
-    eigenvalue of 1, for example a group with its own dummy variable.
-    ``d_params`` and the measures based on it are then NaN for the group.
-    An eigenvalue larger than ``1 - 1e-8`` counts as 1.
+    A group whose ``H_i`` has an eigenvalue of 1 (above ``1 - 1e-8``), such
+    as one with its own dummy variable, gets NaN.
 
-    ``dfbetas`` and ``cooks_distance`` use the naive (model-based)
-    covariance ``cov_naive``, as recommended by Preisser and Qaqish
-    (1996), because the robust covariance is inflated by groups with
-    large residuals.
+    ``dfbetas`` and ``cooks_distance`` use the naive covariance, as
+    Preisser and Qaqish (1996) recommend.
 
     References
     ----------
@@ -1758,47 +1749,27 @@ class GEEInfluence:
 
     @cache_readonly
     def leverage(self):
-        """
-        Leverage of each group, the trace of its leverage matrix ``H_i``
-
-        The leverages sum to the number of parameters.
-        """
+        """Leverage of each group, the trace of ``H_i``."""
         return self._cluster_influence[0]
 
     @cache_readonly
     def d_params(self):
-        """
-        One-step change in the parameters from deleting each group
-
-        This is ``params`` minus the estimate without the group, one row
-        for each group.
-        """
+        """``params`` minus the one-step estimate without each group."""
         return self._cluster_influence[1]
 
     @cache_readonly
     def params_one(self):
-        """
-        One-step parameter estimates without each group
-
-        This is ``params`` minus ``d_params``.
-        """
+        """One-step parameter estimates without each group."""
         return np.asarray(self.results.params) - self.d_params
 
     @cache_readonly
     def dfbetas(self):
-        """
-        Change in the parameters divided by their naive standard errors
-        """
+        """``d_params`` divided by the naive standard errors."""
         return self.d_params / np.sqrt(np.diag(self.results.cov_naive))
 
     @cache_readonly
     def cooks_distance(self):
-        """
-        Cook's distance of each group
-
-        The quadratic form of ``d_params`` in the inverse of the naive
-        covariance, divided by the number of parameters.
-        """
+        """Cook's distance of each group, using the naive covariance."""
         d = self.d_params
         return (d * np.linalg.solve(self.results.cov_naive, d.T).T).sum(1) / (
             self.k_params
