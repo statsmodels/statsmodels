@@ -69,9 +69,14 @@ def _warn_complex(obj, name):
     No statistic in statsmodels is defined for complex data. Complex data give
     complex or wrong results, or a results method raises, so complex data are
     deprecated where they enter. Arrays, pandas objects, including a DataFrame
-    with a complex column, and sequences are checked.
+    with a complex column, and sequences are checked. A ragged sequence, which
+    is not an array, is left to the caller's own check.
     """
-    if np.iscomplexobj(obj):
+    try:
+        is_complex = np.iscomplexobj(obj)
+    except ValueError:
+        return
+    if is_complex:
         warnings.warn(
             f"{name} is complex. Statistics are not defined for complex data, "
             "and their results can be complex or wrong. Complex data are "
@@ -140,7 +145,9 @@ def array_like(
         before, and it will raise a ``TypeError`` after statsmodels 0.18 is
         released. Use False for data, for which no statistic is defined, and
         True for values that can be complex, such as parameters during
-        complex step differentiation.
+        complex step differentiation. Complex input is deprecated in the same
+        way whenever ``dtype`` is a real dtype, such as the default double,
+        because the conversion drops the imaginary part.
 
     Returns
     -------
@@ -165,6 +172,13 @@ def array_like(
     .. versionadded:: 0.16.0
 
        ``allow_complex``.
+
+    .. versionchanged:: 0.16.0
+
+       Complex input converted to a real ``dtype``, including the default
+       double, gives a ``FutureWarning`` and will raise a ``TypeError`` after
+       statsmodels 0.18 is released. It was converted with NumPy's
+       ``ComplexWarning``, which drops the imaginary part.
 
     Examples
     --------
@@ -225,7 +239,12 @@ def array_like(
         if optional:
             return None
         raise TypeError(f"{name} must be array_like, not None")
-    if not allow_complex:
+    real_dtype = (
+        dtype is not None
+        and dtype is not np.floating
+        and np.dtype(dtype).kind in "biuf"
+    )
+    if real_dtype or not allow_complex:
         _warn_complex(obj, name)
     if dtype is np.floating:
         dtype = _floating_dtype(obj)

@@ -174,6 +174,7 @@ from statsmodels.tools.sm_exceptions import (
     ValueWarning,
 )
 from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation.validation import _warn_complex
 
 _warn_cov_sing = "The random effects covariance matrix is singular."
 
@@ -744,6 +745,11 @@ class MixedLM(base.LikelihoodModel):
     the covariance structure are set (using the `free` argument to
     `fit`) that cannot be expressed in terms of the Cholesky factor L.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``exog_re`` or ``exog_vc`` is deprecated and gives a ``FutureWarning``.
+       It will raise a ``TypeError`` after statsmodels 0.18 is released.
+
     Examples
     --------
     A basic mixed model with fixed effects for the columns of
@@ -822,6 +828,9 @@ class MixedLM(base.LikelihoodModel):
             exog_vc = _convert_vc(exog_vc)
 
         if exog_vc is not None:
+            for mk in exog_vc.mats:
+                for x in mk:
+                    _warn_complex(x, "exog_vc")
             # The design matrices are used as arrays, sparse arrays are kept
             mats = [
                 [x if sparse.issparse(x) else np.asarray(x, dtype=float) for x in mk]
@@ -844,6 +853,7 @@ class MixedLM(base.LikelihoodModel):
             and exog.ndim == 1
         ):
             exog = exog[:, None]
+        _warn_complex(exog_re, "exog_re")
         if exog_re is not None and not isinstance(exog_re, (pd.Series, pd.DataFrame)):
             # A list would be taken as the names of the random effects
             exog_re = np.asarray(exog_re)

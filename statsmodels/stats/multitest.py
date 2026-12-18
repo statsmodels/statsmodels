@@ -32,6 +32,7 @@ from statsmodels.tools.validation import (
     int_like,
     string_like,
 )
+from statsmodels.tools.validation.validation import _warn_complex
 
 # ==============================================
 #
@@ -1007,6 +1008,11 @@ class NullDistribution:
     See also:
 
     http://nipy.org/nipy/labs/enn.html#nipy.algorithms.statistics.empirical_pvalue.NormalEmpiricalNull.fdr
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``zscores`` is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
     """
 
     def __init__(
@@ -1018,6 +1024,7 @@ class NullDistribution:
         estimate_scale=True,
         estimate_null_proportion=False,
     ):
+        _warn_complex(zscores, "zscores")
 
         # Extract the null z-scores
         ii = np.flatnonzero((zscores >= null_lb) & (zscores <= null_ub))

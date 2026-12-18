@@ -35,6 +35,7 @@ from scipy import stats
 from statsmodels.base.data import _integer_to_double
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation.validation import _warn_complex
 
 # Undocumented short forms accepted for backwards compatibility by
 # _tstat_generic, _tconfint_generic, _zstat_generic, _zstat_generic2,
@@ -100,6 +101,13 @@ class DescrStatsW:
     ValueError
         If any weight is not finite or is negative, or if all weights are zero.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``weights`` is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     Examples
     --------
 
@@ -148,6 +156,7 @@ class DescrStatsW:
         if weights is None:
             self.weights = np.ones(self.data.shape[0])
         else:
+            _warn_complex(weights, "weights")
             self.weights = np.asarray(weights).astype(float)
             # TODO: why squeeze?
             if len(self.weights.shape) > 1 and len(self.weights) > 1:

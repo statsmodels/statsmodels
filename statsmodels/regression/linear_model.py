@@ -67,6 +67,7 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
+from statsmodels.tools.validation.validation import _warn_complex
 
 from . import _prediction as pred
 
@@ -2439,6 +2440,11 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
     autocorrelations, whereas this implementation uses autocovariances.
     The two formulations are equivalent up to normalization by the variance.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -2460,6 +2466,7 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
     method = string_like(method, "method", options=("adjusted", "mle"))
 
     # TODO: Require??
+    _warn_complex(x, "x")
     x = np.array(x, dtype=np.float64)
     order = int_like(order, "order", optional=False)
     if order < 0:

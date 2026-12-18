@@ -91,6 +91,7 @@ from statsmodels.tools.validation import (
     is_float_like,
     string_like,
 )
+from statsmodels.tools.validation.validation import _warn_complex
 
 
 class ParameterConstraint:
@@ -231,6 +232,10 @@ _gee_init_doc = """
            in the order of the rows then, so ``Stationary`` with
            ``grid=False`` and ``GEEResults.plot_isotropic_dependence``
            used wrong times.
+
+        .. versionchanged:: 0.16.0
+           Complex ``time`` is deprecated and gives a ``FutureWarning``. It
+           will raise a ``TypeError`` after statsmodels 0.18 is released.
     family : family class instance, optional
 %(family_doc)s
     cov_struct : CovStruct class instance, optional
@@ -730,7 +735,9 @@ class GEE(GLM):
 
         groups = np.asarray(groups)  # in case groups is pandas
         # keep the dtype of time, Unstructured needs integer times
-        time = array_like(time, "time", dtype=None, maxdim=2, optional=True)
+        time = array_like(
+            time, "time", dtype=None, maxdim=2, optional=True, allow_complex=False
+        )
         weights = array_like(weights, "weights", ndim=1, optional=True)
         # An offset or exposure with one column, such as df[["off"]], is used
         # as a 1d array, as weights are. Other shapes keep their names and
@@ -3273,6 +3280,11 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
 
     .. versionchanged:: 0.16.0
 
+       Complex ``exog`` is deprecated and gives a ``FutureWarning``. It will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
+
+    .. versionchanged:: 0.16.0
+
        The values of the response in the names of the threshold
        parameters have one decimal, or as many as are needed to tell them
        apart. With one decimal, values such as 1.0 and 1.04 gave the same
@@ -3398,6 +3410,7 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
             self.time_orig = None
             time = np.zeros((len(endog), 1))
 
+        _warn_complex(exog, "exog")
         exog = np.asarray(exog)
         endog = np.asarray(endog)
         groups = np.asarray(groups)
@@ -3901,6 +3914,11 @@ _gee_nominal_notes = (
        The values of the response in the parameter names have one
        decimal, or as many as are needed to tell them apart. With one
        decimal, values such as 1.0 and 1.04 gave the same names.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``exog`` is deprecated and gives a ``FutureWarning``. It will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
 """
 )
 
@@ -4046,6 +4064,7 @@ class NominalGEE(_MulticategoryGEE, GEE):
             self.time_orig = None
             time = np.zeros((len(endog), 1))
 
+        _warn_complex(exog, "exog")
         exog = np.asarray(exog)
         endog = np.asarray(endog)
         groups = np.asarray(groups)

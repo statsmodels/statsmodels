@@ -12,6 +12,7 @@ from scipy import integrate, stats
 
 from statsmodels.stats.correlation_tools import corr_clipped
 from statsmodels.tools.validation import array_like, bool_like
+from statsmodels.tools.validation.validation import _warn_complex
 
 pi2 = np.pi**2
 pi2i = 1. / pi2
@@ -241,7 +242,15 @@ def corr_rank(data):
     -------
     corr : ndarray
         correlation matrix
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
     """
+    _warn_complex(data, "data")
     x = np.asarray(data)
     axisout = 0
     ar = np.apply_along_axis(stats.rankdata, axisout, x)

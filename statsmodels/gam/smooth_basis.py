@@ -21,6 +21,7 @@ from statsmodels.base.data import _integer_to_double
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.tools.linalg import transf_constraints
 from statsmodels.tools.validation import is_bool_like, is_int_like, string_like
+from statsmodels.tools.validation.validation import _warn_complex
 
 # Obtain b splines from patsy
 
@@ -564,11 +565,15 @@ class UnivariateGamSmoother(metaclass=ABCMeta):
        Integer and boolean `x` is converted to double. Powers of small integer data,
        such as int8 or int16, overflowed, and the domain transform of the cubic splines
        wrapped around.
+
+       Complex ``x`` is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
     """
     def __init__(self, x, constraints=None, variable_name="x"):
         self.x = x = _integer_to_double(x)
         self.constraints = constraints
         self.variable_name = variable_name
+        _warn_complex(x, "x")
         self.nobs, self.k_variables = len(x), 1
 
         base4 = self._smooth_basis_for_single_variable()

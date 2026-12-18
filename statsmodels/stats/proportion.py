@@ -23,6 +23,7 @@ from statsmodels.stats.base import AllPairsResults, LimitedIterationMixin
 from statsmodels.stats.weightstats import _zstat_generic2
 from statsmodels.tools.sm_exceptions import HypothesisTestWarning
 from statsmodels.tools.validation import array_like, float_like, string_like
+from statsmodels.tools.validation.validation import _warn_complex
 
 FLOAT_INFO = np.finfo(float)
 
@@ -520,6 +521,11 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
     Aside from the original sources ([1]_, [2]_, and [3]_), the implementation
     uses the formulas (though not the code) presented in [4]_ and [5]_.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``counts`` is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     References
     ----------
     .. [1] Levin, Bruce, "A representation for multinomial cumulative
@@ -547,6 +553,7 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
     alpha = float_like(alpha, "alpha")
     if not 0 < alpha < 1:
         raise ValueError("alpha must be in (0, 1), bounds excluded")
+    _warn_complex(counts, "counts")
     counts = np.array(counts, dtype=float)
     if counts.ndim == 2 and counts.shape[1] == 1:
         # one column, for example a one-column DataFrame

@@ -441,6 +441,11 @@ def lagmat(
     be 'forward' or 'both' since it is not possible to consistently extend
     index values.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` is deprecated and gives a ``FutureWarning``. It will raise
+       a ``TypeError`` after statsmodels 0.18 is released.
+
     Examples
     --------
     >>> from statsmodels.tsa.tsatools import lagmat
@@ -507,7 +512,7 @@ def lagmat(
     original = string_like(original, "original", options=("ex", "sep", "in"))
 
     orig = x
-    x = array_like(x, "x", ndim=2, dtype=None)
+    x = array_like(x, "x", ndim=2, dtype=None, allow_complex=False)
     is_pandas = _is_using_pandas(orig, None) and use_pandas
     trim = "none" if trim is None else trim
     trim = trim.lower()

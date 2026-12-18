@@ -11,6 +11,7 @@ from scipy import stats
 
 from statsmodels.tools.sm_exceptions import ValueWarning
 from statsmodels.tools.validation import array_like, float_like, int_like
+from statsmodels.tools.validation.validation import _warn_complex
 
 
 def durbin_watson(resids, axis=0):
@@ -154,7 +155,13 @@ def jarque_bera(resids, axis=0):
 
     where n is the number of data points, S is the sample skewness, and K is
     the sample kurtosis of the data.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``resids`` is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
     """
+    _warn_complex(resids, "resids")
     resids = np.atleast_1d(np.asarray(resids, dtype=float))
     if resids.size < 2:
         raise ValueError("resids must contain at least 2 elements")
@@ -929,12 +936,18 @@ def medcouple(y, axis=0, use_fast=True):
     .. [*] Guy Brys, Mia Hubert and Anja Struyf (2004) A Robust Measure
        of Skewness; JCGS 13 (4), 996-1017.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``y`` is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     References
     ----------
     .. [*] M. Hubert and E. Vandervieren, "An adjusted boxplot for skewed
        distributions" Computational Statistics & Data Analysis, vol. 52, pp.
        5186-5201, August 2008.
     """
+    _warn_complex(y, "y")
     y = np.asarray(y, dtype=np.double)  # GH 4243
     if axis is None:
         return _medcouple_1d(y.ravel(), use_fast=use_fast)
