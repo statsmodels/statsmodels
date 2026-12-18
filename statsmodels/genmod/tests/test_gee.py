@@ -4067,6 +4067,119 @@ def test_unstructured_incomplete():
     assert_allclose(m.cov_struct.dep_params, cov, 0.05, 0.5)
 
 
+def _fixed_corr_data(family):
+    # Groups with 1 to 4 of the time positions 0, ..., 3
+    rng = np.random.default_rng(8312)
+    ngrp = 60
+    tl = [
+        np.sort(rng.choice(4, size=rng.integers(1, 5), replace=False))
+        for _ in range(ngrp)
+    ]
+    t = np.concatenate(tl)
+    g = np.repeat(np.arange(ngrp), [len(ix) for ix in tl])
+    x = np.column_stack((np.ones(len(t)), rng.normal(size=len(t))))
+    if isinstance(family, families.Poisson):
+        y = rng.poisson(np.exp(x @ [0.2, 0.3])).astype(float)
+    else:
+        y = x @ [1, 0.5] + rng.normal(size=len(t))
+    corr = np.array(
+        [
+            [1, 0.5, 0.25, 0.1],
+            [0.5, 1, 0.4, 0.2],
+            [0.25, 0.4, 1, 0.3],
+            [0.1, 0.2, 0.3, 1],
+        ]
+    )
+    return y, x, g, t, corr
+
+
+@pytest.mark.parametrize("family", [families.Gaussian(), families.Poisson()])
+def test_fixed_matches_unstructured_no_update(family):
+    y, x, g, t, corr = _fixed_corr_data(family)
+
+    m1 = gee.GEE(y, x, g, time=t, family=family, cov_struct=cov_struct.Fixed(corr))
+    r1 = m1.fit()
+
+    m2 = gee.GEE(
+        y,
+        x,
+        g,
+        time=t,
+        family=family,
+        cov_struct=cov_struct.Unstructured(),
+        update_dep=False,
+    )
+    m2.cov_struct.dep_params = corr
+    r2 = m2.fit()
+
+    assert_allclose(r1.params, r2.params, rtol=1e-10)
+    assert_allclose(r1.bse, r2.bse, rtol=1e-10)
+    assert_allclose(r1.scale, r2.scale, rtol=1e-10)
+    assert_equal(m1.cov_struct.dep_params, corr)
+    assert "Fixed correlation structure" in m1.cov_struct.summary()
+    r1.summary()
+
+
+def test_fixed_gaussian_gls():
+    # Gaussian GEE with a fixed correlation is GLS with a sandwich covariance
+    y, x, g, t, corr = _fixed_corr_data(families.Gaussian())
+    r = gee.GEE(y, x, g, time=t, cov_struct=cov_struct.Fixed(corr)).fit()
+
+    blocks = []
+    for i in np.unique(g):
+        s = g == i
+        blocks.append((x[s], y[s], np.linalg.inv(corr[np.ix_(t[s], t[s])])))
+    bread = sum(xi.T @ ri @ xi for xi, _, ri in blocks)
+    params = np.linalg.solve(bread, sum(xi.T @ ri @ yi for xi, yi, ri in blocks))
+    meat = 0
+    for xi, yi, ri in blocks:
+        u = xi.T @ ri @ (yi - xi @ params)
+        meat = meat + np.outer(u, u)
+    bread_inv = np.linalg.inv(bread)
+
+    assert_allclose(r.params, params, rtol=1e-10)
+    assert_allclose(r.cov_params(), bread_inv @ meat @ bread_inv, rtol=1e-8)
+
+
+def test_fixed_poisson_estimating_equations():
+    # The fitted params solve the GEE estimating equations
+    y, x, g, t, corr = _fixed_corr_data(families.Poisson())
+    r = gee.GEE(
+        y, x, g, time=t, family=families.Poisson(), cov_struct=cov_struct.Fixed(corr)
+    ).fit(ctol=1e-12)
+
+    score = 0
+    for i in np.unique(g):
+        s = g == i
+        mu = np.exp(x[s] @ r.params)
+        vmat = corr[np.ix_(t[s], t[s])] * np.sqrt(np.outer(mu, mu))
+        score = score + (x[s] * mu[:, None]).T @ np.linalg.solve(vmat, y[s] - mu)
+
+    assert_allclose(score, 0, atol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "corr, msg",
+    [
+        (np.ones((2, 3)), "square"),
+        ([[1, 0.5], [0.4, 1]], "symmetric"),
+        ([[2, 0.5], [0.5, 1]], "diagonal"),
+        ([[1, 1.5], [1.5, 1]], "positive definite"),
+    ],
+)
+def test_fixed_invalid_corr(corr, msg):
+    with pytest.raises(ValueError, match=msg):
+        cov_struct.Fixed(corr)
+
+
+def test_fixed_time_out_of_range():
+    y, x, g, t, corr = _fixed_corr_data(families.Gaussian())
+    with pytest.raises(ValueError, match="time has a value"):
+        gee.GEE(y, x, g, time=t, cov_struct=cov_struct.Fixed(corr[:3, :3]))
+    with pytest.raises(ValueError, match="time has a value"):
+        gee.GEE(y, x, g, time=t - 1, cov_struct=cov_struct.Fixed(corr))
+
+
 def test_ar_covsolve():
 
     rs = np.random.RandomState(123)

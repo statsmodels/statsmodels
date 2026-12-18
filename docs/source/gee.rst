@@ -141,6 +141,7 @@ The dependence structures currently implemented are
    Autoregressive
    Equivalence
    Exchangeable
+   Fixed
    GlobalOddsRatio
    Independence
    Nested
