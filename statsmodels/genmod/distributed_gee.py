@@ -37,6 +37,39 @@ class _NamesData:
         self.ynames = ynames
 
 
+_UPDATE_METHODS = ("update", "update_grid", "update_nogrid", "_update_grid")
+
+
+def _pools_dep_params(cov_struct):
+    """Whether no subclass overrides the update behind ``_dep_stats``."""
+    mro = type(cov_struct).__mro__
+
+    def owner(name):
+        return next((i for i, klass in enumerate(mro) if name in vars(klass)), None)
+
+    stats_owner = owner("_dep_stats")
+    if mro[stats_owner] is cov_structs.CovStruct:
+        return False
+    return all(
+        owner(name) is None or stats_owner <= owner(name) for name in _UPDATE_METHODS
+    )
+
+
+def _add_dep_stats(total, stats):
+    """Add the dependence sums of two sets of clusters, padding with zeros."""
+    if total is None:
+        return stats
+    out = []
+    for a, b in zip(total, stats, strict=True):
+        if np.ndim(a) > 0 and np.shape(a) != np.shape(b):
+            # Unstructured, time positions missing from a partition
+            shape = np.maximum(np.shape(a), np.shape(b))
+            a = np.pad(a, np.c_[np.zeros_like(shape), shape - np.shape(a)])
+            b = np.pad(b, np.c_[np.zeros_like(shape), shape - np.shape(b)])
+        out.append(a + b)
+    return tuple(out)
+
+
 def _partition_stats(model, params):
     """
     Information, score, robust meat and Pearson sum of one partition.
@@ -81,12 +114,13 @@ class DistributedGEE:
     scoring steps on the estimating equations of all the data (Newton steps
     for canonical links).
 
-    The estimate converges to the full-data ``GEE`` estimate when all
-    partitions share the dependence parameters: with an independence
-    working correlation, or with ``update_dep=False`` and a structure that
-    keeps them at initialization. Otherwise each partition estimates its
-    own dependence parameters, so the estimate is a valid GEE estimate with
-    a valid robust covariance but differs from that of ``GEE``, see Notes.
+    The estimate converges to the full-data ``GEE`` estimate. The
+    dependence parameters are estimated from all partitions together for
+    the ``Independence``, ``Exchangeable``, ``Unstructured`` and
+    ``Stationary`` structures and ``Autoregressive`` with ``grid=True``.
+    Other structures estimate them in each partition, so the estimate is a
+    valid GEE estimate with a valid robust covariance but differs from that
+    of ``GEE``, unless ``update_dep=False``, see Notes.
 
     .. versionadded:: 0.16.0
 
@@ -141,8 +175,19 @@ class DistributedGEE:
     (``maxiter=0``) uses the sandwich of the first pass, with ``C_k`` at
     ``b_k``.
 
-    With a working dependence structure other than independence, each
-    partition estimates its own dependence parameters, at ``b`` in each
+    The dependence parameters are pooled across partitions as follows. Each
+    partition returns the sums over its clusters from which ``GEE``
+    estimates them, such as the sums of the products of the Pearson
+    residuals, and the next pass gives all partitions the estimate from
+    the sums over all partitions. As ``GEE`` alternates between the
+    regression and the dependence parameters, the refinement alternates
+    between ``b`` and the pooled dependence parameters, one pass behind,
+    and converges to the full-data ``GEE`` estimate. The first refinement
+    pass uses the sums at the partition estimates ``b_k``.
+
+    The ``Nested``, ``GlobalOddsRatio`` and ``Equivalence`` structures and
+    ``Autoregressive`` with ``grid=False`` do not pool their dependence
+    parameters, and each partition estimates its own, at ``b`` in each
     pass. The estimate then solves the estimating equations of all the
     data with these partition-specific working correlations. It is
     consistent and its robust covariance is valid, but it differs from the
@@ -150,9 +195,10 @@ class DistributedGEE:
     parameters. With ``update_dep=False`` and a structure that keeps its
     dependence parameters at initialization, such as ``Exchangeable``, all
     partitions share them, and the estimate converges to that of ``GEE``
-    with ``update_dep=False``. The partition-specific parameters change
-    with ``b``, so the refinement converges more slowly than with
-    independence.
+    with ``update_dep=False``.
+
+    The one-pass estimate (``maxiter=0``) uses the dependence parameters
+    of each partition's own fit.
 
     The scale is estimated as in ``GEE``, from the squared Pearson residuals
     of all the partitions, in the pass that evaluates the covariance. With
@@ -259,6 +305,8 @@ class DistributedGEE:
         nobs = num_group = 0
         labels = set()
         dep_params = []
+        dep_stats = None
+        pooled = self.update_dep and _pools_dep_params(self._cov_template)
         self.exog_names = None
         for model in self._iter_models():
             if self.exog_names is None:
@@ -290,6 +338,11 @@ class DistributedGEE:
             cmat = cmat + cmat_k
             pearson = pearson + pearson_k
             dep_params.append(copy.deepcopy(model.cov_struct.dep_params))
+            if pooled:
+                # means at params_k
+                stats_k = model.cov_struct._dep_stats()
+                pooled = stats_k is not None
+                dep_stats = _add_dep_stats(dep_stats, stats_k) if pooled else None
             # GEE and its cov_struct form a cycle
             del model, rslt
             gc.collect()
@@ -302,19 +355,23 @@ class DistributedGEE:
         self.k_params = len(self.exog_names)
         self.data = _NamesData(self.exog_names, self.endog_names)
         params = self._solve(amat, amat_b)
-        return params, amat, cmat, pearson, dep_params
+        return params, amat, cmat, pearson, dep_params, dep_stats
 
-    def _refine_pass(self, params):
-        """Combined information, score, meat and Pearson sum at ``params``."""
+    def _refine_pass(self, params, dep_stats=None):
+        """Combined sums at ``params``, with pooled ``dep_stats`` if given."""
         amat = score = cmat = pearson = 0
         dep_params = []
+        new_stats = None
         for model in self._iter_models():
             # set as GEE.fit does, used by estimate_scale in cov_struct.update
             model.scaletype = None
             model.ddof_scale = self.k_params
             model.scaling_factor = 1.0
             model.update_cached_means(params)
-            if model.update_dep:
+            if dep_stats is not None:
+                model.cov_struct._dep_params_from_stats(dep_stats)
+                new_stats = _add_dep_stats(new_stats, model.cov_struct._dep_stats())
+            elif model.update_dep:
                 model.cov_struct.update(params)
             amat_k, score_k, cmat_k, pearson_k = _partition_stats(model, params)
             amat = amat + amat_k
@@ -329,7 +386,7 @@ class DistributedGEE:
                 f"partitions returned {len(dep_params)} partitions, but "
                 f"{self.n_partitions} in the first pass."
             )
-        return amat, score, cmat, pearson, dep_params
+        return amat, score, cmat, pearson, dep_params, new_stats
 
     def _scale(self, pearson):
         """The scale estimate of ``GEE.estimate_scale`` without weights."""
@@ -372,7 +429,7 @@ class DistributedGEE:
             raise ValueError("ctol must be finite and non-negative.")
         use_t = bool_like(use_t, "use_t")
 
-        params, amat, cmat, pearson, dep_params = self._first_pass()
+        params, amat, cmat, pearson, dep_params, dep_stats = self._first_pass()
         if use_t and self.num_group <= self.k_params:
             raise ValueError(
                 f"use_t requires more groups ({self.num_group}) than "
@@ -383,7 +440,9 @@ class DistributedGEE:
         n_iter = 0
         while n_iter < maxiter:
             n_iter += 1
-            amat, score, cmat, pearson, dep_params = self._refine_pass(params)
+            amat, score, cmat, pearson, dep_params, dep_stats = self._refine_pass(
+                params, dep_stats
+            )
             step = self._solve(amat, score)
             bse = np.sqrt(np.diag(self._sandwich(amat, cmat)))
             params = params + step
@@ -397,7 +456,7 @@ class DistributedGEE:
                 stacklevel=2,
             )
             # inference at the returned params, not before the last step
-            amat, _, cmat, pearson, dep_params = self._refine_pass(params)
+            amat, _, cmat, pearson, dep_params, _ = self._refine_pass(params, dep_stats)
 
         cov = self._sandwich(amat, cmat)
         return DistributedGEEResults(
@@ -466,7 +525,8 @@ class DistributedGEEResults(LikelihoodModelResults):
     n_iter : int
         The number of refinement passes.
     dep_params : list
-        The dependence parameters of each partition in the last pass.
+        The dependence parameters of each partition in the last pass,
+        the same in all partitions when they are pooled.
 
     Attributes
     ----------
@@ -492,7 +552,8 @@ class DistributedGEEResults(LikelihoodModelResults):
     n_iter : int
         The number of refinement passes.
     dep_params : list
-        The dependence parameters of each partition in the last pass.
+        The dependence parameters of each partition in the last pass,
+        the same in all partitions when they are pooled.
     """
 
     def __init__(
