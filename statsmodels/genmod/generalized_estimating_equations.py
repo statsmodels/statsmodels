@@ -2722,7 +2722,7 @@ class GEEResults(GLMResults):
 
     def get_influence(self):
         """
-        Get an instance of GEEInfluence with cluster deletion diagnostics
+        Get an instance of GEEInfluence with cluster deletion diagnostics.
 
         Returns
         -------

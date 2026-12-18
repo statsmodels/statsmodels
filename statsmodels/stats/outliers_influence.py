@@ -1684,7 +1684,7 @@ class GLMInfluence(MLEInfluence):
 
 class GEEInfluence:
     """
-    Cluster deletion diagnostics for GEE
+    Cluster deletion diagnostics for GEE.
 
     The influence of each group, or cluster, on the parameter estimates,
     using the one-step approximation of Preisser and Qaqish (1996) to the
