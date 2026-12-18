@@ -996,7 +996,6 @@ class GLMGam(PenalizedMixin, GLM):
         # TODO: this currently modifies several attributes
         # self.scale, self.scaletype, self.mu, self.weights
         # self.data_weights,
-        # and possibly self._offset_exposure
         # several of those might not be necessary, e.g., mu and weights
 
         # alpha = alpha * len(y) * self.scale / 100
@@ -1009,9 +1008,6 @@ class GLMGam(PenalizedMixin, GLM):
 
         # prior weights of GLM, freq_weights * var_weights
         self.data_weights = self.iweights
-
-        if not hasattr(self, "_offset_exposure"):
-            self._offset_exposure = 0
 
         self.scaletype = scale
         # TODO: check default scale types
