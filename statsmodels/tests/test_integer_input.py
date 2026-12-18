@@ -372,6 +372,47 @@ def test_count_model_offset(model, dtype):
     assert_allclose(mod.offset, offset.astype(float), rtol=1e-12)
 
 
+FAMILIES = [
+    sm.families.Poisson(),
+    sm.families.Gaussian(),
+    sm.families.Gamma(),
+    sm.families.Binomial(),
+    sm.families.InverseGaussian(),
+    sm.families.NegativeBinomial(alpha=1.0),
+    sm.families.Tweedie(var_power=1.5),
+]
+
+
+@pytest.mark.parametrize("dtype", DTYPES, ids=lambda dt: np.dtype(dt).name)
+@pytest.mark.parametrize("family", FAMILIES, ids=lambda f: type(f).__name__)
+def test_family_methods(family, dtype):
+    # Direct calls of the family methods, outside GLM: integer endog and
+    # var_weights overflowed, wrapped around or were half precision
+    rng = np.random.default_rng(1218)
+    if isinstance(family, sm.families.Binomial):
+        endog = rng.integers(0, 2, 60)
+        mu = rng.uniform(0.2, 0.8, 60)
+    else:
+        endog = rng.integers(1, 30, 60)
+        mu = endog + rng.uniform(-0.4, 0.4, 60)
+    var_weights = rng.integers(1, 5, 60)
+
+    def methods(endog, var_weights):
+        return (
+            family.loglike_obs(endog, mu, var_weights=var_weights, scale=1.3),
+            family.loglike(endog, mu, var_weights=var_weights, scale=1.3),
+            family.deviance(endog, mu, var_weights=var_weights),
+            family.resid_dev(endog, mu, var_weights=var_weights),
+            family.resid_anscombe(endog, mu, var_weights=var_weights),
+            family.starting_mu(endog),
+        )
+
+    expected = methods(endog.astype(float), var_weights.astype(float))
+    actual = methods(endog.astype(dtype), var_weights.astype(dtype))
+    for act, exp in zip(actual, expected, strict=True):
+        assert_allclose(act, exp, rtol=1e-10)
+
+
 @pytest.mark.parametrize("dtype", ["uint8", "UInt8", "Int8", "int16", "bool"])
 @pytest.mark.parametrize("frame", [False, True], ids=["Series", "DataFrame"])
 def test_statespace_diff_pandas(dtype, frame):
