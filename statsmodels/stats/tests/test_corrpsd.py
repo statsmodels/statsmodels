@@ -593,23 +593,17 @@ class Test_Factor:
         assert_allclose(u, dsign * u2, rtol=1e-6, atol=1e-14)
         assert_allclose(s, s2, rtol=1e-6)
 
-    @pytest.mark.parametrize("case", ["maxiter=1", "ones"])
+    @pytest.mark.parametrize("case", ["boundary", "ones"])
     def test_corr_nearest_factor_zero_diag(self, case):
         # Rows of the factor with unit norm give a zero diagonal, for which
-        # the FactoredPSDMatrix was infinite or raised a LinAlgError: the
-        # starting values when maxiter=1, and a target of ones that a rank 1
-        # factor fits exactly
+        # the FactoredPSDMatrix was infinite or raised a LinAlgError: a target
+        # of ones that a rank 1 factor fits exactly, and a target whose
+        # nearest rank 1 factor has a row of unit norm
         if case == "ones":
             corr = np.ones((5, 5))
-            rank, maxiter = 1, 1000
         else:
-            rng = np.random.default_rng(5681944)
-            b = 1.5 - rng.random((10, 1))
-            x = rng.standard_normal((100, 1)) @ b.T + rng.standard_normal((100, 10))
-            corr = np.corrcoef(x.T)
-            corr = corr * (np.abs(corr) >= 0.3)
-            rank, maxiter = 3, 1
-        rslt = corr_nearest_factor(corr, rank, maxiter=maxiter, rng=0)
+            corr = np.array([[1, 0.9, 0.9], [0.9, 1, 0.1], [0.9, 0.1, 1]])
+        rslt = corr_nearest_factor(corr, 1, rng=0)
         fac = rslt.corr
         assert np.all(fac.diag >= np.finfo(np.float64).eps)
         assert np.isfinite(fac.scales).all()
@@ -618,44 +612,62 @@ class Test_Factor:
         # a correlation matrix: unit diagonal and positive semidefinite
         assert_allclose(np.diag(mat), np.ones(len(corr)), rtol=1e-12)
         assert np.linalg.eigvalsh(mat).min() > -1e-12
+        assert rslt.Converged
         if case == "ones":
-            assert rslt.Converged
             assert_allclose(mat, corr, rtol=1e-12)
+        else:
+            # The nearest rank 1 factor is x = (1, t, t): the first element
+            # is at its bound, as the objective decreases in it at 1, and t
+            # minimizes 2 * (t - 0.9)**2 + (t**2 - 0.1)**2, the real root of
+            # t**3 + 0.9 * t - 0.9 = 0
+            roots = np.roots([1, 0, 0.9, -0.9])
+            t = roots[np.abs(roots.imag) < 1e-8].real[0]
+            x = np.array([1, t, t])
+            expected = np.outer(x, x)
+            np.fill_diagonal(expected, 1)
+            assert_allclose(mat, expected, rtol=1e-6)
+            # atol: the first diagonal element is 0, floored at eps
+            assert_allclose(fac.diag, 1 - x**2, rtol=1e-6, atol=1e-15)
 
-    @pytest.mark.parametrize("dm", [1, 2])
-    def test_corr_nearest_factor(self, dm):
-
-        objvals = [
-            np.array([6241.8, 6241.8, 579.4, 264.6, 264.3]),
-            np.array([2104.9, 2104.9, 710.5, 266.3, 286.1]),
-        ]
-
-        d = 100
-
-        # Construct a test matrix with exact factor structure
-        X = np.zeros((d, dm), dtype=np.float64)
-        x = np.linspace(0, 2 * np.pi, d)
-        rs = np.random.RandomState(10)
-        for j in range(dm):
-            X[:, j] = np.sin(x * (j + 1)) + 1e-10 * rs.randn(d)
-
-        _project_correlation_factors(X)
-        assert np.isfinite(X).all()
-        X *= 0.7
+    @pytest.mark.parametrize("dm", [1, 2, 3])
+    @pytest.mark.parametrize("kind", ["sin", "loadings"])
+    def test_corr_nearest_factor(self, dm, kind):
+        # A target with an exact factor structure, I + XX' - diag(XX'), is
+        # recovered with the default settings. The one-factor fit of the
+        # loadings stopped far from the target with Converged True, and the
+        # other fits stopped at maxiter.
+        if kind == "sin":
+            d = 100
+            X = np.zeros((d, dm), dtype=np.float64)
+            x = np.linspace(0, 2 * np.pi, d)
+            for j in range(dm):
+                X[:, j] = np.sin(x * (j + 1))
+            _project_correlation_factors(X)
+            X *= 0.7
+        else:
+            # A factor that loads positively on all 20 variables, and further
+            # factors with loadings of both signs
+            rng = np.random.default_rng(5681945)
+            X = rng.uniform(-0.5, 0.5, (20, dm))
+            X[:, 0] = rng.uniform(0.3, 0.6, 20)
         mat = np.dot(X, X.T)
         np.fill_diagonal(mat, 1.0)
 
         # Try to recover the structure
-        rs = np.random.RandomState(3280129)
-        rslt = corr_nearest_factor(mat, dm, maxiter=10000, rng=rs)
+        rslt = corr_nearest_factor(mat, dm, rng=np.random.default_rng(3280129))
         err_msg = f"rank={dm:d}, niter={len(rslt.objective_values):d}"
-        assert_allclose(
-            rslt.objective_values[:5], objvals[dm - 1], rtol=0.5, err_msg=err_msg
-        )
-        assert rslt.Converged
-
+        assert rslt.Converged, err_msg
+        # atol: the optimizer stops when the projected gradient is below
+        # ctol=1e-6 in absolute terms, and elements of the target are close to
+        # 0. The largest error is 1.7e-7 in these cases.
         mat1 = rslt.corr.to_matrix()
-        assert_allclose(mat, mat1, rtol=0.25, atol=1e-3, err_msg=err_msg)
+        assert_allclose(mat1, mat, rtol=1e-6, atol=2e-6, err_msg=err_msg)
+        # The diagonal of the factor structure, 1 - sum(X**2, 1), follows only
+        # from the off-diagonal elements and is less precise; the largest
+        # error is 5.4e-7.
+        assert_allclose(
+            rslt.corr.diag, 1 - (X**2).sum(1), rtol=1e-6, atol=5e-6, err_msg=err_msg
+        )
 
     def test_corr_nearest_factor_maxiter(self):
         # Stopping before convergence is reported in the result; the

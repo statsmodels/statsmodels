@@ -378,7 +378,8 @@ def _nmono_linesearch(
         gtd = (g * d).sum()
 
         if obval <= obj_max + gam * alpha * gtd:
-            return alpha, x + alpha * d, obval, g
+            x_new = x + alpha * d
+            return alpha, x_new, obval, grad(x_new)
 
         a1 = -0.5 * alpha**2 * gtd / (obval - last_obval - alpha * gtd)
 
@@ -734,14 +735,20 @@ def corr_nearest_factor(
 
     The diagonal of the returned FactoredPSDMatrix, 1 minus the sum of
     squares of each row of X, is at least machine epsilon. It would be zero
-    for rows with a sum of squares of 1, e.g. for the starting values when
-    ``maxiter=1``, or for a target with correlations of +1 or -1, and the
-    FactoredPSDMatrix is not defined for a zero diagonal.
+    for rows with a sum of squares of 1, e.g. for a target with
+    correlations of +1 or -1, and the FactoredPSDMatrix is not defined for
+    a zero diagonal.
 
     .. versionchanged:: 0.16.0
 
        A zero diagonal produced infinite or nan values or raised a
        ``LinAlgError``.
+
+       The optimizer used the gradient of the previous iterate, and the
+       starting values scaled every row of X to unit norm. Fits could be
+       far from the target while ``Converged`` was True, for example for a
+       target with an exact one-factor structure, or stop at ``maxiter``.
+       Results change; exact factor structures are now recovered.
 
     This routine is useful when one has an approximate correlation
     matrix that is not positive semidefinite, and there is need to
@@ -792,9 +799,10 @@ def corr_nearest_factor(
     rng = check_random_state(rng)
     u, s, vt = svds(corr, rank, **{RANDOM_STATE_RNG: rng})
     X = u * np.sqrt(s)
-    nm = np.sqrt((X**2).sum(1))
-    ii = np.flatnonzero(nm > 1e-5)
-    X[ii, :] /= nm[ii][:, None]
+    # Only rows with a sum of squares above 1 are scaled to unit norm. From
+    # rows that are all scaled to unit norm, a rank 1 fit can stop at the
+    # stationary point X = 0.
+    _project_correlation_factors(X)
 
     # Zero the diagonal
     corr1 = corr.copy()
