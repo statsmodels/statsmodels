@@ -412,6 +412,64 @@ def test_alignment():
         OLS(endog, exog)
 
 
+@pytest.mark.parametrize("use_pandas", [False, True])
+@pytest.mark.parametrize("dtype", [np.bool_, np.int8, np.uint8, np.int64])
+def test_integer_data_to_double(dtype, use_pandas):
+    endog = np.array([0, 1, 1, 0, 1, 1], dtype=dtype)
+    exog = np.array([[1, 0], [1, 1], [1, 0], [1, 1], [1, 1], [1, 0]], dtype=dtype)
+    if use_pandas:
+        endog, exog = pd.Series(endog), pd.DataFrame(exog)
+    data = sm_data.handle_data(endog, exog)
+    assert data.endog.dtype == np.float64
+    assert data.exog.dtype == np.float64
+    assert_equal(data.endog, np.asarray(endog, dtype=np.float64))
+    assert_equal(data.exog, np.asarray(exog, dtype=np.float64))
+
+
+def test_float32_data_kept():
+    endog = np.arange(6, dtype=np.float32)
+    exog = np.ones((6, 2), dtype=np.float32)
+    data = sm_data.handle_data(endog, exog)
+    assert data.endog.dtype == np.float32
+    assert data.exog.dtype == np.float32
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8, np.int16])
+def test_ols_integer_data(dtype, use_pandas):
+    # Sums of squares and cross products of small integer data overflowed
+    # silently in the integer dtype
+    rng = np.random.default_rng(1234)
+    endog = rng.integers(0, 100, size=200)
+    exog = rng.integers(0, 100, size=(200, 2))
+    endog_int, exog_int = endog.astype(dtype), exog.astype(dtype)
+    if use_pandas:
+        endog_int, exog_int = pd.Series(endog_int), pd.DataFrame(exog_int)
+    res = OLS(endog.astype(float), exog.astype(float)).fit()
+    res_int = OLS(endog_int, exog_int).fit()
+    # no constant: rsquared and fvalue use the uncentered total sum of squares
+    for attr in ("uncentered_tss", "rsquared", "rsquared_adj", "fvalue"):
+        assert_allclose(getattr(res_int, attr), getattr(res, attr), rtol=1e-10)
+    params = np.array([0.5, 0.3])
+    model, model_int = res.model, res_int.model
+    assert_allclose(model_int.score(params), model.score(params), rtol=1e-10)
+    assert_allclose(model_int.hessian(params), model.hessian(params), rtol=1e-10)
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+def test_logit_uint8_endog(use_pandas):
+    # 2 * endog - 1 wrapped around to 255 for a uint8 endog equal to 0
+    rng = np.random.default_rng(4321)
+    exog = np.column_stack([np.ones(100), rng.standard_normal(100)])
+    endog = (exog[:, 1] + rng.standard_normal(100) > 0).astype(np.uint8)
+    endog_int = pd.Series(endog) if use_pandas else endog
+    res = Logit(endog.astype(float), exog).fit(disp=0)
+    res_int = Logit(endog_int, exog).fit(disp=0)
+    assert_allclose(res_int.params, res.params, rtol=1e-10)
+    assert_allclose(res_int.llf, res.llf, rtol=1e-10)
+    assert_allclose(res_int.llr, res.llr, rtol=1e-10)
+
+
 class TestMultipleEqsArrays(TestArrays):
     @classmethod
     def setup_class(cls):

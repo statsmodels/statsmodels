@@ -284,8 +284,15 @@ class GLM(base.LikelihoodModel):
 
     Both frequency and variance weights are verified for all basic results with
     nonrobust or heteroscedasticity robust ``cov_type``. Other robust
-    covariance types have not yet been verified, and at least the small sample
-    correction is currently not based on the correct total frequency count.
+    covariance types have not yet been verified. With frequency weights, the
+    small sample correction of ``cov_type="cluster"`` is based on the total
+    frequency count, the corrections of the other robust covariance types are
+    based on the number of rows.
+
+    .. versionchanged:: 0.16.0
+
+       The small sample correction of ``cov_type="cluster"`` is based on the
+       total frequency count. It was based on the number of rows.
 
     Currently, all residuals are not weighted by frequency, although they may
     incorporate ``n_trials`` for ``Binomial`` and ``var_weights``
@@ -315,6 +322,19 @@ class GLM(base.LikelihoodModel):
 
        The ``DomainWarning`` for ``endog`` outside of the support was added.
        Before, such data were fit without a warning.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean ``offset``, ``exposure``, ``freq_weights`` and
+       ``var_weights``, also the ``exposure`` of ``predict``, are converted
+       to double. The log of a small integer exposure, such as int8, was
+       computed in half precision, the products of the weights overflowed,
+       and unsigned ``var_weights`` wrapped around in the log-likelihood.
+
+       Complex ``offset``, ``exposure``, ``freq_weights`` and ``var_weights``,
+       also the ``exposure`` of ``predict``, are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+       0.18 is released.
 
     WARNING: Log-likelihood and deviance are not valid in models where
     scale is equal to 1 (i.e., ``Binomial``, ``NegativeBinomial``, and
@@ -1429,7 +1449,13 @@ class GLM(base.LikelihoodModel):
         elif exposure is None:
             exposure = 0.0
         else:
-            exposure = np.asarray(_one_column_as_1d(exposure, "exposure"))
+            exposure = array_like(
+                _one_column_as_1d(exposure, "exposure"),
+                "exposure",
+                dtype=np.floating,
+                mindim=None,
+                allow_complex=False,
+            )
             if np.any(exposure <= 0):
                 raise ValueError(
                     "exposure must be positive, got non-positive values"
@@ -3169,6 +3195,7 @@ class GLMResults(base.LikelihoodModelResults):
         k_constraints=None,
         observed=True,
         *,
+        demean: bool | None = None,
         return_object: bool | None = None,
     ):
 
@@ -3191,20 +3218,22 @@ class GLMResults(base.LikelihoodModelResults):
         self.model.df_resid = self.df_resid
         if k_constraints is not None:
             self.model.df_resid += k_constraints
-        res = pinfer.score_test(
-            self,
-            exog_extra=exog_extra,
-            params_constrained=params_constrained,
-            hypothesis=hypothesis,
-            cov_type=cov_type,
-            cov_kwds=cov_kwds,
-            k_constraints=k_constraints,
-            scale=None,
-            observed=observed,
-            return_object=return_object,
-        )
-
-        self.model.df_resid = mod_df_resid
+        try:
+            res = pinfer.score_test(
+                self,
+                exog_extra=exog_extra,
+                params_constrained=params_constrained,
+                hypothesis=hypothesis,
+                cov_type=cov_type,
+                cov_kwds=cov_kwds,
+                k_constraints=k_constraints,
+                scale=None,
+                observed=observed,
+                demean=demean,
+                return_object=return_object,
+            )
+        finally:
+            self.model.df_resid = mod_df_resid
         return res
 
     def _hat_weights(self, observed, scale=None, warn=True):

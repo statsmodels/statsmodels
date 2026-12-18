@@ -4,11 +4,12 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
 import pytest
-from scipy import stats
+from scipy import optimize, stats
 
 from statsmodels.datasets import star98
 from statsmodels.emplike.descriptive import DescStat
 from statsmodels.emplike.elanova import ANOVA, ANOVAResult
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 from .results.el_results import ANOVAResults
 
@@ -24,6 +25,39 @@ def test_anova():
     assert_almost_equal(
         res1.compute_ANOVA(return_weights=True)[3], res2.compute_ANOVA[3], 4
     )
+
+
+@pytest.mark.thread_unsafe(reason="Patches scipy.optimize.fmin_powell")
+def test_anova_warns_without_convergence(monkeypatch):
+    # The iteration limit of the optimization over the common mean cannot be
+    # set, so the optimizer is patched to stop after one iteration
+    anova = ANOVA([DATA[:, 0], DATA[:, 1]])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        converged = anova.compute_ANOVA(result_object=True)
+    # Matlab, see ANOVAResults in results/el_results.py
+    assert_allclose(converged.statistic, ANOVAResults().compute_ANOVA[0], rtol=1e-5)
+
+    real_powell = optimize.fmin_powell
+    outputs = []
+
+    def one_iteration(*args, **kwargs):
+        out = real_powell(*args, **{**kwargs, "maxiter": 1})
+        outputs.append(out)
+        return out
+
+    monkeypatch.setattr(optimize, "fmin_powell", one_iteration)
+    with pytest.warns(ConvergenceWarning, match="The Powell optimization") as rec:
+        stopped = anova.compute_ANOVA(result_object=True)
+    assert rec[0].filename == __file__
+    # the optimizer reported that it reached the iteration limit
+    assert len(outputs) == 1
+    assert outputs[0][-1] == 2
+    # the statistic and the mean are those where the optimizer stopped
+    llr = outputs[0][1]
+    assert_allclose(stopped.statistic, llr, rtol=1e-15)
+    assert_allclose(stopped.pvalue, stats.chi2.sf(llr, 1), rtol=1e-15)
+    assert_allclose(stopped.mu, np.squeeze(outputs[0][0]), rtol=1e-15)
 
 
 GROUP_FORMS = {
@@ -75,6 +109,109 @@ def test_anova_fixed_mu_pvalue(num_groups):
     llr = sum(DescStat(g).test_mean(mu, result_object=True).llr for g in groups)
     assert_allclose(res.statistic, llr, rtol=1e-10)
     assert_allclose(res.pvalue, stats.chi2.sf(llr, num_groups), rtol=1e-10)
+
+
+# Forms of the number 10.5 that worked before mu and mu_start were validated
+ONE_NUMBER = {
+    "array": np.array([10.5]),
+    "list": [10.5],
+    "tuple": (10.5,),
+    "nested-list": [[10.5]],
+    "nested-tuple": ((10.5,),),
+    "list-of-array": [np.array([10.5])],
+}
+
+
+def group_llr(mu):
+    # the statistic of a common mean is the sum of the group statistics
+    return sum(
+        DescStat(DATA[:, i]).test_mean(mu, result_object=True).llr for i in range(2)
+    )
+
+
+@pytest.mark.parametrize("form", list(ONE_NUMBER))
+def test_anova_mu_one_element_deprecated(form):
+    # A container of one number worked before mu was validated.  It warns and
+    # gives the test of the number.
+    anova = ANOVA([DATA[:, 0], DATA[:, 1]])
+    with pytest.warns(FutureWarning, match="Passing mu "):
+        res = anova.compute_ANOVA(mu=ONE_NUMBER[form], result_object=True)
+    assert_allclose(res.statistic, group_llr(10.5), rtol=1e-10)
+    assert_allclose(res.mu, 10.5, rtol=1e-15)
+
+
+@pytest.mark.parametrize("value", [True, np.True_, [True], np.array([True])])
+def test_anova_mu_bool_deprecated(value):
+    # a bool was used as the number 1
+    anova = ANOVA([DATA[:, 0], DATA[:, 1]])
+    with pytest.warns(FutureWarning, match="Passing mu in this form"):
+        res = anova.compute_ANOVA(mu=value, result_object=True)
+    assert_allclose(res.statistic, group_llr(1.0), rtol=1e-10)
+    assert_allclose(res.mu, 1.0, rtol=1e-15)
+
+
+@pytest.mark.parametrize("form", list(ONE_NUMBER))
+def test_anova_mu_start_one_element_deprecated(form):
+    anova = ANOVA([DATA[:, 0], DATA[:, 1]])
+    with pytest.warns(FutureWarning, match="Passing mu_start "):
+        res = anova.compute_ANOVA(mu_start=ONE_NUMBER[form], result_object=True)
+    # Matlab, see ANOVAResults in results/el_results.py
+    ref = ANOVAResults().compute_ANOVA
+    assert_allclose(res.statistic, ref[0], rtol=1e-5)
+    assert_allclose(res.mu, ref[2][0], rtol=1e-6)
+
+
+@pytest.mark.parametrize("value", [True, [True]])
+def test_anova_mu_start_bool_deprecated(value):
+    # a bool was used as the start value 1
+    anova = ANOVA([DATA[:, 0], DATA[:, 1]])
+    expected = anova.compute_ANOVA(mu_start=1.0, result_object=True)
+    with pytest.warns(FutureWarning, match="Passing mu_start in this form"):
+        res = anova.compute_ANOVA(mu_start=value, result_object=True)
+    assert_allclose(res.statistic, expected.statistic, rtol=1e-12)
+    assert_allclose(res.mu, expected.mu, rtol=1e-12)
+    # Matlab, see ANOVAResults in results/el_results.py
+    assert_allclose(res.statistic, ANOVAResults().compute_ANOVA[0], rtol=1e-5)
+
+
+@pytest.mark.parametrize("name", ["mu", "mu_start"])
+@pytest.mark.parametrize("value", [[10.5], (10.5,), [[10.5]], True])
+def test_anova_legacy_form_warns_at_caller(name, value):
+    anova = ANOVA([DATA[:, 0], DATA[:, 1]])
+    with pytest.warns(FutureWarning, match=f"Passing {name} in this form") as rec:
+        anova.compute_ANOVA(**{name: value}, result_object=True)
+    assert rec[0].filename == __file__
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"mu": "10.5"},
+        {"mu": [10.5, 11.0]},
+        {"mu": ["10.5"]},
+        {"mu": [10.5 + 0j]},
+        {"mu": pd.Series([True])},
+        {"mu_start": None},
+        {"return_weights": np.array([1, 0])},
+    ],
+)
+def test_anova_invalid_args(kwargs):
+    anova = ANOVA([DATA[:, 0], DATA[:, 1]])
+    with pytest.raises(TypeError, match=next(iter(kwargs))):
+        anova.compute_ANOVA(**kwargs, result_object=True)
+
+
+@pytest.mark.parametrize("value", ["yes", 2, 1.0, [1], None])
+def test_anova_return_weights_deprecated(value):
+    # values that are only truthy or falsy worked; they warn and are used as
+    # their truth value
+    anova = ANOVA([DATA[:, 0], DATA[:, 1]])
+    expected = anova.compute_ANOVA(return_weights=bool(value), result_object=False)
+    with pytest.warns(FutureWarning, match="Passing return_weights"):
+        res = anova.compute_ANOVA(return_weights=value, result_object=False)
+    assert_equal(len(res), len(expected))
+    for actual, desired in zip(res, expected, strict=True):
+        assert_allclose(actual, desired, rtol=1e-15)
 
 
 def test_anova_namedtuple():

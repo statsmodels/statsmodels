@@ -37,6 +37,7 @@ import warnings
 import numpy as np
 from scipy import optimize, special, stats
 
+from statsmodels.base.data import _integer_to_double
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.tools.rootfinding import brentq_expanding
 from statsmodels.tools.validation import string_like
@@ -55,11 +56,13 @@ _POWER_ROOT_TOL = 1e-4
 
 def _asarray_sequence(*args):
     """
-    Convert lists and tuples to arrays
+    Convert lists and tuples to arrays, and integer data to double
 
-    Scalars, arrays and pandas objects are returned as they are, so that the
-    results of the arithmetic have the types of the arguments. Python
-    arithmetic with lists and tuples fails or repeats the sequence.
+    Scalars, arrays and pandas objects keep their type, so that the results of
+    the arithmetic have the types of the arguments. Python arithmetic with
+    lists and tuples fails or repeats the sequence. NumPy integer and boolean
+    values are converted to double, since ``np.sqrt`` of int8 data is half
+    precision and products of small integers overflow.
 
     Parameters
     ----------
@@ -69,9 +72,13 @@ def _asarray_sequence(*args):
     Returns
     -------
     tuple
-        The arguments, lists and tuples converted with ``np.asarray``.
+        The arguments, lists and tuples converted with ``np.asarray``, and
+        integer and boolean values converted to double.
     """
-    return tuple(np.asarray(x) if isinstance(x, (list, tuple)) else x for x in args)
+    return tuple(
+        _integer_to_double(np.asarray(x) if isinstance(x, (list, tuple)) else x)
+        for x in args
+    )
 
 
 def nct_cdf(x, df, nc):
@@ -262,6 +269,12 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
     """
     Calculate power of a ttest
 
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean values are converted to double. With int8 and uint8
+       sample sizes the square root was half precision and products overflowed, which
+       gave a wrong power or nan.
+
     Parameters
     ----------
     effect_size : float or array_like
@@ -339,6 +352,12 @@ def normal_power(effect_size, nobs, alpha, alternative="two-sided", sigma=1.0):
     """
     Calculate power of a normal distributed test statistic
 
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean values are converted to double. With int8 and uint8
+       sample sizes the square root was half precision and products overflowed, which
+       gave a wrong power or nan.
+
     Parameters
     ----------
     effect_size : float or array_like
@@ -402,6 +421,12 @@ def normal_power_het(
 
     This is a generalization of `normal_power` when variance under Null and
     Alternative differ.
+
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean values are converted to double. With int8 and uint8
+       sample sizes the square root was half precision and products overflowed, which
+       gave a wrong power or nan.
 
     Parameters
     ----------
@@ -1113,6 +1138,12 @@ class TTestPower(Power):
         """
         Calculate the power of a t-test for one sample or paired samples
 
+        .. versionchanged:: 0.16.0
+
+           NumPy integer and boolean values are converted to double. With int8 and uint8
+           sample sizes the square root was half precision and products overflowed,
+           which gave a wrong power or nan.
+
         Parameters
         ----------
         effect_size : float
@@ -1267,6 +1298,12 @@ class TTestIndPower(Power):
         """
         Calculate the power of a t-test for two independent sample
 
+        .. versionchanged:: 0.16.0
+
+           NumPy integer and boolean values are converted to double. With int8 and uint8
+           sample sizes the square root was half precision and products overflowed,
+           which gave a wrong power or nan.
+
         Parameters
         ----------
         effect_size : float
@@ -1332,6 +1369,8 @@ class TTestIndPower(Power):
         _validate_ratio(ratio)
         if isinstance(ratio, (list, tuple)):
             ratio = np.asarray(ratio, dtype=float)
+        # nobs2 and df of NumPy integer nobs1 overflow
+        (nobs1,) = _asarray_sequence(nobs1)
 
         is_one_sample = np.equal(ratio, 0)
         if np.any(is_one_sample):
@@ -1489,6 +1528,12 @@ class NormalIndPower(Power):
         """
         Calculate the power of a z-test for two independent sample
 
+        .. versionchanged:: 0.16.0
+
+           NumPy integer and boolean values are converted to double. With int8 sample
+           sizes the square root was half precision and products overflowed, which gave
+           a wrong power or nan.
+
         Parameters
         ----------
         effect_size : float
@@ -1536,6 +1581,8 @@ class NormalIndPower(Power):
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
         # a negative or NaN ratio used to fall into the one sample case below
         _validate_ratio(ratio)
+        # nobs2 of NumPy integer nobs1 overflows
+        (nobs1,) = _asarray_sequence(nobs1)
 
         ddof = self.ddof  # for correlation, ddof=3
 

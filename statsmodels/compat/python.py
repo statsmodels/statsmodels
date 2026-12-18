@@ -16,7 +16,6 @@ __all__ = [
     "lmap",
     "lrange",
     "lzip",
-    "with_metaclass",
 ]
 
 
@@ -100,30 +99,3 @@ def lmap(*args, **kwargs):
         The values produced by ``map``.
     """
     return list(map(*args, **kwargs))
-
-
-def with_metaclass(meta, *bases):
-    """
-    Create a base class with a metaclass
-
-    Parameters
-    ----------
-    meta : type
-        The metaclass to use.
-    *bases : type
-        The base classes for the new class.
-
-    Returns
-    -------
-    type
-        A temporary base class using the given metaclass.
-    """
-
-    # This requires a bit of explanation: the basic idea is to make a dummy
-    # metaclass for one level of class instantiation that replaces itself with
-    # the actual metaclass.
-    class metaclass(meta):
-        def __new__(cls, name, this_bases, d):
-            return meta(name, bases, d)
-
-    return type.__new__(metaclass, "temporary_class", (), {})

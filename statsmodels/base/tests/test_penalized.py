@@ -850,6 +850,37 @@ def test_trim_nothing_dropped(poisson_ridge_data):
     assert_allclose(res.params, res_enet.params, rtol=1e-5)
 
 
+@pytest.mark.parametrize("position", [0, 2])
+def test_trim_drops_small_parameter(position):
+    # The parameter of an irrelevant column is shrunk below the threshold of
+    # trim and set to zero, also when it is the first parameter. The other
+    # parameters are larger than c * tau of the SCAD penalty, where the
+    # penalty is flat, so the trimmed estimates are the unpenalized MLE of
+    # the model without the irrelevant column.
+    rng = np.random.default_rng(20261218)
+    nobs = 500
+    x = rng.standard_normal((nobs, 3))
+    endog = rng.poisson(np.exp(0.5 + 0.5 * x[:, 1] - 0.45 * x[:, 2]))
+    exog_keep = np.column_stack((np.ones(nobs), x[:, 1:]))
+    exog = np.insert(exog_keep, position, x[:, 0], axis=1)
+    keep = np.arange(4) != position
+    mod = PoissonPenalized(endog, exog, penal=smpen.SCADSmoothed(0.1, c0=0.0001))
+    fit_kwds = {"method": "bfgs", "disp": 0, "maxiter": 1000, "gtol": 1e-8}
+    res_notrim = mod.fit(**fit_kwds)
+    assert 0 < np.abs(res_notrim.params[position]) < 1e-4
+
+    res = mod.fit(trim=True, **fit_kwds)
+    res_mle = Poisson(endog, exog_keep).fit(method="newton", tol=1e-12, disp=0)
+    # the penalty is flat beyond c * tau = 0.37
+    assert np.all(np.abs(res_mle.params) > 0.4)
+    assert_equal(res.params[position], 0)
+    assert_equal(res.bse[position], 0)
+    # bfgs stops at the tolerance of its gradient, a relative difference of
+    # about 3e-9 here
+    assert_allclose(res.params[keep], res_mle.params, rtol=1e-6)
+    assert_allclose(res.bse[keep], res_mle.bse, rtol=1e-6)
+
+
 def _penalized_ls_sandwich(endog, exog, restriction, pen_weight):
     """Closed form of the L2 penalized least squares estimate
 

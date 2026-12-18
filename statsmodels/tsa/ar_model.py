@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-from statsmodels.compat.pandas import (
-    call_cached_func,
-    to_numpy,
-)
+from statsmodels.compat.pandas import call_cached_func
 
 from collections.abc import Iterable, Sequence
 import datetime as dt
@@ -360,7 +357,7 @@ class AutoReg(tsa_model.TimeSeriesModel):
         self._k_ar = x.shape[1]
         deterministic = self._deterministics.in_sample()
         if deterministic.shape[1]:
-            x = np.c_[to_numpy(deterministic), x]
+            x = np.c_[deterministic.to_numpy(), x]
             deterministic_names = list(deterministic.columns)
             exog_names = deterministic_names + exog_names
         if self.exog is not None:
@@ -573,7 +570,7 @@ class AutoReg(tsa_model.TimeSeriesModel):
         x = np.zeros((add_forecasts, self._x.shape[1]))
         oos_exog = self._deterministics.out_of_sample(steps=add_forecasts)
         n_deterministic = oos_exog.shape[1]
-        x[:, :n_deterministic] = to_numpy(oos_exog)
+        x[:, :n_deterministic] = oos_exog.to_numpy()
         # skip the AR columns
         loc = n_deterministic + len(self._lags)
         if self.exog is not None:

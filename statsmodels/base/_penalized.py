@@ -216,7 +216,7 @@ class PenalizedMixin:
             drop_index = np.nonzero(np.abs(res.params) < trim)[0]
             keep_index = np.nonzero(np.abs(res.params) > trim)[0]
 
-            if drop_index.any():
+            if drop_index.size > 0:
                 # TODO: do we need to add results attributes?
                 res_aux = self._fit_zeros(keep_index, **kwds)
                 return res_aux

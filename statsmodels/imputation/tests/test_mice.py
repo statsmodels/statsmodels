@@ -3,15 +3,18 @@ from statsmodels.compat.pandas import PD_LT_3, PD_LT_3_1_0
 import copy
 import itertools
 from pathlib import Path
+from types import SimpleNamespace
 import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
+from scipy import stats
 
 import statsmodels.api as sm
 from statsmodels.imputation import mice
+from statsmodels.imputation.tests.results import results_barnard_rubin
 from statsmodels.nonparametric.smoothers_lowess import lowess
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, ValueWarning
 
@@ -802,7 +805,7 @@ class TestMICE:
         df = gendat()
         imp_data = mice.MICEData(df, rng=rs)
         mi = mice.MICE("y ~ x1 + x2 + x1:x2", sm.OLS, imp_data)
-        result = mi.fit(1, 3)
+        result = mi.fit(1, 3, use_t=False)
 
         assert issubclass(result.__class__, mice.MICEResults)
 
@@ -833,7 +836,7 @@ class TestMICE:
             init_kwds={"status": "d", "ties": "efron"},
         )
         m = 3
-        result = mi.fit(1, m)
+        result = mi.fit(1, m, use_t=False)
 
         assert issubclass(result.__class__, mice.MICEResults)
         assert len(mi.results_list) == m
@@ -881,7 +884,7 @@ class TestMICE:
         mi.results_list = res
         mi.endog_names = FakeModel.endog_names
         mi.exog_names = FakeModel.exog_names
-        out = mi.combine()
+        out = mi.combine(use_t=False)
 
         params = np.array([[1.0, 2.0], [2.0, 1.0], [3.0, 6.0]])
         within = np.mean([r.cov_params() for r in res], axis=0)
@@ -889,6 +892,108 @@ class TestMICE:
         assert_allclose(out.params, [2.0, 3.0])
         assert_allclose(out.scale, 2.0)
         assert_allclose(out.cov_params(), total)
+
+    @pytest.mark.parametrize(
+        "use_t, complete_df", [(True, True), (True, False), (False, True), (None, True)]
+    )
+    def test_MICE_combine_barnard_rubin(self, use_t, complete_df):
+        # Pooling the OLS fits to five imputed data sets with use_t=True
+        # matches mice::pool, with the df_resid of OLS (57) or, if the
+        # results have none, the large-sample degrees of freedom.  use_t=False
+        # and the default (with a FutureWarning) use the normal distribution.
+        res = results_barnard_rubin
+        fits = [
+            sm.OLS.from_formula("y ~ x1 + x2", d).fit()
+            for d in res.imputed_datasets()
+        ]
+        if not complete_df:
+
+            def without_df_resid(fit):
+                cov = fit.cov_params().to_numpy()
+                return SimpleNamespace(
+                    params=fit.params.to_numpy(), cov_params=lambda: cov, scale=fit.scale
+                )
+
+            fits = [without_df_resid(fit) for fit in fits]
+        mi = mice.MICE("y ~ x1 + x2", sm.OLS, None)
+        mi.results_list = fits
+        mi.endog_names = "y"
+        mi.exog_names = ["Intercept", "x1", "x2"]
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            r = mi.combine(use_t=use_t)
+        if use_t is None:
+            assert len(record) == 1
+            assert record[0].category is FutureWarning
+            assert "MICE.combine uses the normal" in str(record[0].message)
+            assert record[0].filename == __file__
+        else:
+            assert len(record) == 0
+
+        assert r.use_t is bool(use_t)
+        assert_allclose(r.params, res.params, rtol=1e-10)
+        assert_allclose(r.bse, res.bse, rtol=1e-10)
+        assert_allclose(r.lambda_, res.lam, rtol=1e-10)
+        if use_t:
+            expected = res.dfcom_57 if complete_df else res.dfcom_inf
+            assert_allclose(r.df_resid, expected["dfcom"], rtol=1e-15)
+            assert_allclose(r.df_resid_inference, expected["df"], rtol=1e-10)
+            assert_allclose(r.frac_miss_info, expected["fmi"], rtol=1e-10)
+            assert_allclose(r.pvalues, expected["pvalues"], rtol=1e-10)
+            assert_allclose(r.conf_int(), expected["conf_int_95"], rtol=1e-10)
+            assert_allclose(r.conf_int(0.1), expected["conf_int_90"], rtol=1e-10)
+        else:
+            assert not hasattr(r, "df_resid_inference")
+            assert_allclose(r.frac_miss_info, res.lam, rtol=1e-10)
+            z = np.asarray(res.params) / np.asarray(res.bse)
+            pvalues = 2 * stats.norm.sf(np.abs(z))
+            assert_allclose(r.pvalues, pvalues, rtol=1e-9)
+
+    @pytest.mark.parametrize("use_t", [True, False, None])
+    def test_MICE_fit_use_t(self, use_t):
+        # fit pools with the use_t option and warns once for the default
+        imp_data = mice.MICEData(gendat(), rng=np.random.default_rng(5310))
+        mi = mice.MICE("y ~ x1 + x2", sm.OLS, imp_data)
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            r = mi.fit(1, 4, use_t=use_t)
+        future = [w for w in record if w.category is FutureWarning]
+        if use_t is None:
+            assert len(future) == 1
+            assert "MICE.fit uses the normal" in str(future[0].message)
+            assert future[0].filename == __file__
+        else:
+            assert len(future) == 0
+        assert r.use_t is bool(use_t)
+
+        # Rubin's rules and the Barnard-Rubin degrees of freedom by hand,
+        # with the complete-data degrees of freedom 200 - 3 of OLS
+        m = 4
+        params = np.array([fit.params for fit in mi.results_list])
+        within = np.diag(np.mean([fit.cov_params() for fit in mi.results_list], 0))
+        between = (1 + 1 / m) * np.diag(np.cov(params.T))
+        lam = between / (within + between)
+        assert_allclose(r.lambda_, lam, rtol=1e-10)
+        tvalues = params.mean(0) / np.sqrt(within + between)
+        if use_t:
+            df_old = (m - 1) / lam**2
+            df_obs = 198 / 200 * 197 * (1 - lam)
+            df = df_old * df_obs / (df_old + df_obs)
+            riv = between / within
+            fmi = (riv + 2 / (df + 3)) / (riv + 1)
+            assert_allclose(r.df_resid_inference, df, rtol=1e-10)
+            assert_allclose(r.frac_miss_info, fmi, rtol=1e-10)
+            pvalues = 2 * stats.t.sf(np.abs(tvalues), df)
+        else:
+            assert_allclose(r.frac_miss_info, lam, rtol=1e-10)
+            pvalues = 2 * stats.norm.sf(np.abs(tvalues))
+        assert_allclose(r.pvalues, pvalues, rtol=1e-10)
+
+    @pytest.mark.parametrize("method", ["fit", "combine"])
+    def test_MICE_use_t_invalid(self, method):
+        mi = mice.MICE("y ~ x1 + x2", sm.OLS, mice.MICEData(gendat(), rng=0))
+        with pytest.raises(TypeError, match="use_t must be a bool"):
+            getattr(mi, method)(use_t="yes")
 
     def test_MICE_fit_kwds(self):
         # fit_kwds is not modified, its start_params is used for the first
@@ -905,7 +1010,7 @@ class TestMICE:
         start_params = np.array([0.1, 0.2, 0.3])
         fit_kwds = {"start_params": start_params, "maxiter": 50}
         mi = mice.MICE("y ~ x1 + x2", GLM, imp_data, fit_kwds=fit_kwds)
-        mi.fit(n_burnin=0, n_imputations=2)
+        mi.fit(n_burnin=0, n_imputations=2, use_t=False)
 
         assert list(fit_kwds) == ["start_params", "maxiter"]
         assert fit_kwds["start_params"] is start_params
@@ -1176,7 +1281,7 @@ def test_mice_keeps_index():
 
     mid = mice.MICEData(df, rng=np.random.RandomState(0))
     imp = mice.MICE("y ~ x1 + x2", sm.OLS, mid)
-    result = imp.fit(2, 2)
+    result = imp.fit(2, 2, use_t=False)
     assert result.params.shape[0] == 3
     assert_equal(mid.data.index.values, df.index.values)
     assert mid.data.index.has_duplicates

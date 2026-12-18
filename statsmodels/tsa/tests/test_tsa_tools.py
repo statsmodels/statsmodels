@@ -1,11 +1,6 @@
 """tests for some time series analysis functions"""
 
-from statsmodels.compat.pandas import (
-    QUARTER_END,
-    YEAR_END,
-    assert_frame_equal,
-    assert_series_equal,
-)
+from statsmodels.compat.pandas import assert_frame_equal, assert_series_equal
 
 import warnings
 
@@ -610,9 +605,9 @@ class TestLagmat:
 
 
 freqs = [
-    YEAR_END,
-    f"{YEAR_END}-MAR",
-    QUARTER_END,
+    "YE",
+    "YE-MAR",
+    "QE",
     "QS",
     "QS-APR",
     "W",

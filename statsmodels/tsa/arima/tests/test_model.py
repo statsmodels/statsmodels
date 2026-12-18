@@ -950,6 +950,24 @@ def test_arima_endog_integer():
     assert_allclose(res.params, _yule_walker_by_hand(y_int.astype(float), 2), rtol=1e-10)
 
 
+
+@pytest.mark.parametrize(
+    "dtype",
+    [np.bool_, np.int8, np.uint8, np.intp, np.float32],
+    ids=lambda dt: np.dtype(dt).name,
+)
+def test_arima_endog_small_integer(dtype):
+    # The start parameters are estimated from the differenced data, and the
+    # differences of uint8 data wrapped around
+    rng = np.random.default_rng(1218)
+    high = 1 if dtype is np.bool_ else 100
+    y = rng.integers(0, high, 100, endpoint=True)
+    mod = ARIMA(y.astype(dtype), order=(1, 1, 0), trend="t")
+    expected = ARIMA(y.astype(float), order=(1, 1, 0), trend="t")
+    assert_allclose(mod.start_params, expected.start_params, rtol=1e-10)
+    params = expected.start_params
+    assert_allclose(mod.loglike(params), expected.loglike(params), rtol=1e-10)
+
 @pytest.mark.parametrize("form", ["list", "dataframe", "1d"])
 def test_arima_exog_input_forms(form):
     # exog is documented as array_like. Compare the likelihood at fixed

@@ -237,6 +237,23 @@ def test_fit_constrained_offset_start_params(binary_data):
     assert np.max(np.abs(res_default.params - res_c1.params)) > 1e-3
 
 
+@pytest.mark.parametrize("method", ["newton", "bfgs"])
+def test_poisson_fit_constrained_fcalls(binary_data, method):
+    # Poisson.fit_constrained reports the number of function calls of the
+    # constrained fit, NaN for newton, which does not count them. It copied
+    # "fcall", a key that no optimizer sets, and kept "fcalls" of the fit with
+    # maxiter=0 that creates the results.
+    _, count, exog = binary_data
+    res = Poisson(count, exog).fit_constrained("x1 = x2", method=method, disp=0)
+    retvals_constr = res.results_constrained.mle_retvals
+    if method == "bfgs":
+        assert res.mle_retvals["fcalls"] == retvals_constr["fcalls"] > 1
+    else:
+        assert "fcalls" not in retvals_constr
+        assert np.isnan(res.mle_retvals["fcalls"])
+    assert "fcall" not in res.mle_retvals
+
+
 def test_transform_restriction_matches_direct_constrained_ols():
     # Fit OLS on a reduced/transformed exog implied by a linear equality
     # constraint on two of the parameters, then expand the estimated

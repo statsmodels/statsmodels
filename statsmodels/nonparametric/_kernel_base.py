@@ -996,7 +996,8 @@ def _adjust_data(data, k_vars, name):
     Returns
     -------
     ndarray
-        The data, of shape (nobs, k_vars).
+        The data, of shape (nobs, k_vars). Integer and boolean data are
+        converted to double.
 
     Raises
     ------
@@ -1012,7 +1013,7 @@ def _adjust_data(data, k_vars, name):
     observation.  The constructors that call this function are wrapped by
     ``deprecate_kwarg``, so that the warning points at their caller.
     """
-    arr = np.asarray(data)
+    arr = array_like(data, name, dtype=np.floating, allow_complex=False)
     if arr.ndim > 2:
         arr = np.squeeze(arr)
     if arr.ndim == 2 and arr.shape[1] != k_vars:

@@ -23,12 +23,31 @@ import numpy as np
 from scipy import optimize
 from scipy.stats import chi2
 
-from statsmodels.emplike.descriptive import EmpLikeTestResult
+from statsmodels.emplike.descriptive import (
+    EmpLikeTestResult,
+    _check_test_values,
+    _int_positions,
+    _legacy_arg,
+)
 from statsmodels.regression.linear_model import OLS, RegressionResults
 
 # When descriptive merged, this will be changed
 from statsmodels.tools.tools import add_constant
 from statsmodels.tools.validation import array_like, bool_like
+
+
+def _legacy_slope_position(param_nums):
+    """
+    Return the position of the first slope for param_nums=[True]
+
+    The intercept was prepended to param_nums, so a single True tested the
+    first slope.  Other bools tested the intercept or failed.
+    """
+    param_nums = np.asarray(param_nums)
+    # item raises a ValueError unless param_nums holds a single value
+    if param_nums.dtype.kind != "b" or not param_nums.item():
+        raise TypeError("param_nums is not a single True")
+    return np.ones(1, dtype=np.intp)
 
 
 class ELOriginRegress:
@@ -228,6 +247,20 @@ class OriginResults(RegressionResults):
                The p-value used one degree of freedom for each regressor,
                which made it too large when only some of several slopes
                were tested.
+
+            .. versionchanged:: 0.16.0
+
+               ``param_nums`` must hold distinct integer positions of the
+               slopes, and ``b0_vals`` one value for each of them, or a
+               ``TypeError`` or ``ValueError`` is raised.  A position that
+               refers to the intercept, such as -3 with two regressors,
+               tested the intercept, and ``b0_vals=None`` returned nan.
+
+            .. deprecated:: 0.16.0
+
+               ``param_nums=[True]``, which tested the first slope,
+               issues a ``FutureWarning`` and will raise a ``TypeError``
+               after statsmodels 0.18 is released.
         method : {"nm", "powell"}, optional
             Can either be 'nm' for Nelder-Mead or 'powell' for Powell.  The
             optimization method that optimizes over nuisance parameters.
@@ -248,6 +281,12 @@ class OriginResults(RegressionResults):
         return_weights : bool, optional
             If true, returns the weights that optimize the likelihood
             ratio at b0_vals.  Default is False.
+
+            .. deprecated:: 0.16.0
+
+               Values other than True, False, 0 and 1 issue a
+               ``FutureWarning`` and will raise a ``TypeError`` after
+               statsmodels 0.18 is released.
         result_object : bool, optional
             Flag indicating whether to return the results as an
             ``EmpLikeTestResult`` NamedTuple instead of a plain tuple. When
@@ -288,6 +327,18 @@ class OriginResults(RegressionResults):
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         stochastic_exog = bool_like(stochastic_exog, "stochastic_exog")
+        return_weights = bool_like(return_weights, "return_weights")
+        param_nums = _legacy_arg(
+            param_nums,
+            "param_nums",
+            _int_positions,
+            _legacy_slope_position,
+            "integer positions",
+        )
+        # position 0 is the intercept, which is restricted to 0
+        b0_vals, param_nums = _check_test_values(
+            b0_vals, param_nums, len(self.params), first=1
+        )
         b0_vals = np.hstack((0, b0_vals))
         param_nums = np.hstack((0, param_nums))
         test_res = self.model.fit().el_test(

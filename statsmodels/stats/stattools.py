@@ -46,8 +46,17 @@ def durbin_watson(resids, axis=0):
     always be between 0 and 4. The closer to 0 the statistic, the more
     evidence for positive serial correlation. The closer to 4, the more
     evidence for negative serial correlation.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean ``resids`` are converted to double. The squared
+       differences of small integer data overflowed and gave a wrong
+       statistic.
+
+       Complex ``resids`` are deprecated and give a ``FutureWarning``. They
+       will raise a ``TypeError`` after statsmodels 0.18 is released.
     """
-    resids = np.asarray(resids)
+    resids = array_like(resids, "resids", dtype=np.floating, allow_complex=False)
     diff_resids = np.diff(resids, 1, axis=axis)
     dw = np.sum(diff_resids**2, axis=axis) / np.sum(resids**2, axis=axis)
     return dw

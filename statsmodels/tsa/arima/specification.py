@@ -21,6 +21,17 @@ from statsmodels.tsa.statespace.tools import (
 )
 
 
+class _SpecificationData(TimeSeriesModel):
+    """
+    The data of a specification
+
+    The model that uses the specification, such as the state space SARIMAX,
+    decides whether complex data are supported.
+    """
+
+    _allow_complex_data = True
+
+
 class SARIMAXSpecification:
     """
     SARIMAX specification
@@ -472,8 +483,8 @@ class SARIMAXSpecification:
         # Create an underlying time series model, to handle endog / exog,
         # especially validating shapes, retrieving names, and potentially
         # providing us with a time series index
-        self._model = TimeSeriesModel(endog, exog=exog, dates=dates, freq=freq,
-                                      missing=missing)
+        self._model = _SpecificationData(endog, exog=exog, dates=dates,
+                                         freq=freq, missing=missing)
         self.endog = None if faux_endog else self._model.endog
         self.exog = self._model.exog
 
