@@ -1007,13 +1007,7 @@ class UnivariateCubicCyclicSplines(UnivariateGamSmoother):
         self.model_spec = mgr.spec
         n_inner_knots = self.df - 2 + 1  # +n_constraints
         # TODO: from CubicRegressionSplines class
-        all_knots = get_all_sorted_knots(
-            self.x,
-            n_inner_knots=n_inner_knots,
-            inner_knots=None,
-            lower_bound=None,
-            upper_bound=None,
-        )
+        all_knots = get_all_sorted_knots(self.x, n_inner_knots)
 
         b, d = self._get_b_and_d(all_knots)
         s = self._get_s(b, d)

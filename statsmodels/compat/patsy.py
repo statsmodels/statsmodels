@@ -2,111 +2,41 @@ import numpy as np
 
 
 # Vendored from patsy.mgcv_cubic_splines._get_all_sorted_knots
-def get_all_sorted_knots(
-    x, n_inner_knots=None, inner_knots=None, lower_bound=None, upper_bound=None
-):
+def get_all_sorted_knots(x, n_inner_knots):
     """
     Get all knots locations with lower and upper exterior knots included
 
-    If needed, inner knots are computed as equally spaced quantiles of the
-    input data falling between given lower and upper bounds.
+    The exterior knots are the minimum and the maximum of ``x``. The inner
+    knots are equally spaced percentiles of the distinct values of ``x``.
 
     Parameters
     ----------
     x : ndarray
         The 1-d array data values.
-    n_inner_knots : int, optional
+    n_inner_knots : int
         Number of inner knots to compute.
-    inner_knots : array_like, optional
-        Provided inner knots if any.
-    lower_bound : float, optional
-        The lower exterior knot location. If unspecified, the
-        minimum of ``x`` values is used.
-    upper_bound : float, optional
-        The upper exterior knot location. If unspecified, the
-        maximum of ``x`` values is used.
 
     Returns
     -------
     ndarray
-        The array of ``n_inner_knots + 2`` distinct knots.
+        The sorted knots: the minimum of ``x``, the inner knots and the
+        maximum of ``x``. Knots that coincide are included once.
 
     Raises
     ------
     ValueError
-        For various invalid parameter sets or if unable to compute
-        ``n_inner_knots + 2`` distinct knots.
+        If ``x`` contains NaN.
     """
-    if lower_bound is None and x.size == 0:
+    lower_bound = np.min(x)
+    upper_bound = np.max(x)
+    # No value is between the bounds if x contains NaN, as both are then NaN
+    x = np.unique(x[(lower_bound <= x) & (x <= upper_bound)])
+    if x.size == 0:
         raise ValueError(
-            "Cannot set lower exterior knot location: empty "
-            "input data and lower_bound not specified."
+            f"No data values between lower_bound(={lower_bound!r}) and "
+            f"upper_bound(={upper_bound!r}): cannot compute requested "
+            f"{n_inner_knots!r} inner knot(s)."
         )
-    elif lower_bound is None and x.size != 0:
-        lower_bound = np.min(x)
-
-    if upper_bound is None and x.size == 0:
-        raise ValueError(
-            "Cannot set upper exterior knot location: empty "
-            "input data and upper_bound not specified."
-        )
-    elif upper_bound is None and x.size != 0:
-        upper_bound = np.max(x)
-
-    if upper_bound < lower_bound:
-        raise ValueError(
-            f"lower_bound > upper_bound ({lower_bound!r} > {upper_bound!r})"
-        )
-
-    if inner_knots is None and n_inner_knots is not None:
-        if n_inner_knots < 0:
-            raise ValueError(
-                f"Invalid requested number of inner knots: {n_inner_knots!r}"
-            )
-
-        x = x[(lower_bound <= x) & (x <= upper_bound)]
-        x = np.unique(x)
-
-        if x.size != 0:
-            inner_knots_q = np.linspace(0, 100, n_inner_knots + 2)[1:-1]
-            # .tolist() is necessary to work around a bug in numpy 1.8
-            inner_knots = np.asarray(np.percentile(x, inner_knots_q.tolist()))
-        elif n_inner_knots == 0:
-            inner_knots = np.array([])
-        else:
-            raise ValueError(
-                f"No data values between lower_bound(={lower_bound!r}) and "
-                f"upper_bound(={upper_bound!r}): cannot compute requested "
-                f"{n_inner_knots!r} inner knot(s)."
-            )
-    elif inner_knots is not None:
-        inner_knots = np.unique(inner_knots)
-        if n_inner_knots is not None and n_inner_knots != inner_knots.size:
-            raise ValueError(
-                f"Needed number of inner knots={n_inner_knots!r} does not match "
-                f"provided number of inner knots={inner_knots.size!r}."
-            )
-        n_inner_knots = inner_knots.size
-        if np.any(inner_knots < lower_bound):
-            raise ValueError(
-                f"Some knot values ({inner_knots[inner_knots < lower_bound]}) fall below lower bound "
-                f"({lower_bound!r})."
-            )
-        if np.any(inner_knots > upper_bound):
-            raise ValueError(
-                f"Some knot values ({inner_knots[inner_knots > upper_bound]}) fall above upper bound "
-                f"({upper_bound!r})."
-            )
-    else:
-        raise ValueError("Must specify either 'n_inner_knots' or 'inner_knots'.")
-
-    all_knots = np.concatenate(([lower_bound, upper_bound], inner_knots))
-    all_knots = np.unique(all_knots)
-    if all_knots.size != n_inner_knots + 2:
-        raise ValueError(
-            f"Unable to compute n_inner_knots(={n_inner_knots!r}) + 2 distinct "
-            f"knots: {x.size!r} data value(s) found between "
-            f"lower_bound(={lower_bound!r}) and upper_bound(={upper_bound!r})."
-        )
-
-    return all_knots
+    inner_knots_q = np.linspace(0, 100, n_inner_knots + 2)[1:-1]
+    inner_knots = np.percentile(x, inner_knots_q)
+    return np.unique(np.concatenate(([lower_bound, upper_bound], inner_knots)))
