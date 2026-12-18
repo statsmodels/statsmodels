@@ -21,6 +21,11 @@ import statsmodels.api as sm
 from statsmodels.discrete.count_model import ZeroInflatedPoisson
 from statsmodels.duration.survfunc import survdiff
 from statsmodels.emplike.descriptive import DescStat
+from statsmodels.gam.smooth_basis import PolynomialSmoother
+from statsmodels.graphics.dotplots import dot_plot
+from statsmodels.graphics.factorplots import interaction_plot
+from statsmodels.graphics.gofplots import qqline
+from statsmodels.graphics.tsaplots import month_plot, quarter_plot
 from statsmodels.imputation.ros import impute_ros
 from statsmodels.nonparametric.api import KDEMultivariate, KernelReg
 from statsmodels.nonparametric.bandwidths import bw_scott, select_bandwidth
@@ -36,6 +41,7 @@ from statsmodels.stats.descriptivestats import sign_test
 from statsmodels.stats.diagnostic import breaks_cusumolsresid
 from statsmodels.stats.gof import gof_binning_discrete
 from statsmodels.stats.multicomp import MultiComparison
+from statsmodels.stats.multitest import NullDistribution
 from statsmodels.stats.nonparametric import jonckheere_terpstra, rankdata_2samp
 from statsmodels.stats.outliers_influence import variance_inflation_factor
 from statsmodels.stats.proportion import multinomial_proportions_confint
@@ -332,6 +338,14 @@ CASES = {
         "endog",
         lambda c: arma_scoreobs(c(_data()[0]), ar_params=[0.5]),
     ),
+    "PolynomialSmoother x": (
+        "x",
+        lambda c: PolynomialSmoother(c(_data()[1][:, 1:]), degrees=[3]),
+    ),
+    "NullDistribution zscores": (
+        "zscores",
+        lambda c: NullDistribution(c(_data()[0] - 1.0), null_lb=-2, null_ub=2),
+    ),
 }
 # Complex input raised a TypeError here before it was deprecated, and still
 # does after the warning
@@ -369,6 +383,8 @@ DROPS_IMAGINARY = {
     "pacf x",
     "pccf x",
     "lagmat x",
+    "PolynomialSmoother x",
+    "NullDistribution zscores",
 }
 
 
@@ -394,6 +410,70 @@ def test_real_input_does_not_warn(case):
     with warnings.catch_warnings():
         warnings.simplefilter("error", FutureWarning)
         func(lambda arr: np.asarray(arr, dtype=np.float64))
+
+
+def _seasonal(cast, freq):
+    index = pd.period_range("2000-01", periods=48, freq=freq)
+    return pd.Series(cast(_data()[0][:48]), index=index)
+
+
+# Plots of complex data drop the imaginary part, which matplotlib warns about
+PLOT_CASES = {
+    "dot_plot points": ("points", lambda c, ax: dot_plot(c(_data()[2][:8]), ax=ax)),
+    "dot_plot intervals": (
+        "intervals",
+        lambda c, ax: dot_plot(_data()[2][:8], intervals=c(_data()[2][:8] / 4), ax=ax),
+    ),
+    "interaction_plot response": (
+        "response",
+        lambda c, ax: interaction_plot(
+            np.arange(NOBS) % 3, np.arange(NOBS) % 2, c(_data()[0]), ax=ax
+        ),
+    ),
+    "month_plot x": ("x", lambda c, ax: month_plot(_seasonal(c, "M"), ax=ax)),
+    "quarter_plot x": ("x", lambda c, ax: quarter_plot(_seasonal(c, "Q"), ax=ax)),
+    "qqline x": (
+        "x",
+        lambda c, ax: qqline(ax, "s", x=c(np.sort(_data()[0])), y=np.sort(_data()[0])),
+    ),
+    "qqline y": (
+        "y",
+        lambda c, ax: qqline(
+            ax, "q", x=np.sort(_data()[0]), y=c(np.sort(_data()[0])), dist=stats.norm
+        ),
+    ),
+}
+
+
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+@pytest.mark.parametrize("case", sorted(PLOT_CASES))
+def test_plot_complex_data_warns(case, dtype, close_figures):
+    import matplotlib.pyplot as plt
+
+    name, func = PLOT_CASES[case]
+    ax = plt.figure().add_subplot()
+
+    def cast(arr):
+        return np.asarray(arr).astype(dtype)
+
+    with (
+        pytest.warns(np.exceptions.ComplexWarning),
+        pytest.warns(FutureWarning, match=f"^{name} is complex"),
+    ):
+        func(cast, ax)
+
+
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("case", sorted(PLOT_CASES))
+def test_plot_real_data_does_not_warn(case, close_figures):
+    import matplotlib.pyplot as plt
+
+    _, func = PLOT_CASES[case]
+    ax = plt.figure().add_subplot()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        func(lambda arr: np.asarray(arr, dtype=np.float64), ax)
 
 
 @pytest.mark.parametrize(

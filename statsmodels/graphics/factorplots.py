@@ -9,6 +9,7 @@ import numpy as np
 from statsmodels.graphics import utils
 from statsmodels.graphics.plottools import rainbow
 from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation.validation import _warn_complex
 
 
 def interaction_plot(
@@ -83,6 +84,11 @@ def interaction_plot(
     a DataFrame to calculate an `aggregate` statistic for each level of the
     factor or group given by `trace`.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``response`` is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     Examples
     --------
     >>> import numpy as np
@@ -135,6 +141,7 @@ def interaction_plot(
         x_values = lrange(len(x_levels))
         x = _recode(x, dict(zip(x_levels, x_values, strict=True)))
 
+    _warn_complex(response, "response")
     data = DataFrame(dict(x=x, trace=trace, response=response))
     plot_data = data.groupby(["trace", "x"]).aggregate(func).reset_index()
 

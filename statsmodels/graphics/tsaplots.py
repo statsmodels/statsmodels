@@ -9,6 +9,7 @@ import pandas as pd
 
 from statsmodels.graphics import utils
 from statsmodels.tools.validation import array_like, bool_like, is_int_like
+from statsmodels.tools.validation.validation import _warn_complex
 from statsmodels.tsa.stattools import acf, ccf, pacf, pccf
 
 if TYPE_CHECKING:
@@ -987,6 +988,11 @@ def month_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
        labels of all the months raised a ValueError when some month had no
        observations.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -1008,6 +1014,7 @@ def month_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
         from statsmodels.tools.data import _check_period_index
 
         _check_period_index(x, freq="M")
+        _warn_complex(x, "x")
     else:
         x = pd.Series(
             array_like(x, "x", ndim=1), index=pd.PeriodIndex(dates, freq="M")
@@ -1072,6 +1079,11 @@ def quarter_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
        labels of all the quarters raised a ValueError when some quarter had
        no observations.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -1093,6 +1105,7 @@ def quarter_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
         from statsmodels.tools.data import _check_period_index
 
         _check_period_index(x, freq="Q")
+        _warn_complex(x, "x")
     else:
         x = pd.Series(
             array_like(x, "x", ndim=1), index=pd.PeriodIndex(dates, freq="Q")

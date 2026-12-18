@@ -11,6 +11,7 @@ from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.tools import add_constant
 from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation.validation import _warn_complex
 
 from . import utils
 
@@ -869,6 +870,11 @@ def qqline(ax, line, x=None, y=None, dist=None, fmt="r-", **lineoptions):
     -----
     There is no return value. The line is plotted on the given `ax`.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` or ``y`` is deprecated and gives a ``FutureWarning``. It will raise
+       a ``TypeError`` after statsmodels 0.18 is released.
+
     Examples
     --------
     Import the food expenditure dataset.  Plot annual food expenditure on x-axis
@@ -945,6 +951,8 @@ def qqline(ax, line, x=None, y=None, dist=None, fmt="r-", **lineoptions):
         raise ValueError("If line is not 45, x and y cannot be None.")
     x = np.array(x)
     y = np.array(y)
+    _warn_complex(x, "x")
+    _warn_complex(y, "y")
     if line == "r":
         # could use ax.lines[0].get_xdata(), get_ydata(),
         # but don't know axes are "clean"

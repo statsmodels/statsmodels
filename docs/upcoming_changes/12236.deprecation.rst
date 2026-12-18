@@ -13,6 +13,10 @@
   ``survdiff``, ``Table``, ``StratifiedTable``, ``MultiComparison``,
   ``MSTL``, ``DescStatMV``, the weights of ``DescrStatsW``, the random
   effects of ``MixedLM``, ``exog`` of ``OrdinalGEE`` and ``NominalGEE``,
-  ``time`` of ``GEE`` and ``ProcessMLE``, and ``entry`` of ``PHReg`` and
-  ``SurvfuncRight``. They give a ``FutureWarning`` and will raise a
-  ``TypeError`` after statsmodels 0.18 is released. :pr:`12236`
+  ``time`` of ``GEE`` and ``ProcessMLE``, ``entry`` of ``PHReg`` and
+  ``SurvfuncRight``, the data of the GAM smoothers such as
+  ``PolynomialSmoother`` and ``CubicSplines``, ``zscores`` of
+  ``NullDistribution``, and the data of the plots ``qqline``,
+  ``interaction_plot``, ``month_plot``, ``quarter_plot`` and ``dot_plot``.
+  They give a ``FutureWarning`` and will raise a ``TypeError`` after
+  statsmodels 0.18 is released. :pr:`12236`
