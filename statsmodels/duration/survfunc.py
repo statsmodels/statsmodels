@@ -841,6 +841,12 @@ def survdiff(time, status, group, weight_type=None, strata=None,
     entry : array_like, optional
         Entry times to handle left truncation. The subject is not in
         the risk set on or before the entry time.
+
+        .. versionchanged:: 0.16.0
+
+           With `strata`, each stratum uses the entry times of its own
+           subjects. Before, `strata` and `entry` together raised an
+           ``IndexError``.
     **kwargs
         Only `fh_p`, the exponent of the Fleming-Harrington weights, which
         is required if `weight_type` is "fh".
@@ -857,6 +863,8 @@ def survdiff(time, status, group, weight_type=None, strata=None,
     time = np.asarray(time)
     status = np.asarray(status)
     group = np.asarray(group)
+    if entry is not None:
+        entry = np.asarray(entry)
 
     gr = np.unique(group)
 
@@ -870,8 +878,9 @@ def survdiff(time, status, group, weight_type=None, strata=None,
         for st in stu:
             # could be more efficient?
             ii = (strata == st)
+            entry1 = None if entry is None else entry[ii]
             obs1, var1 = _survdiff(time[ii], status[ii], group[ii],
-                                   weight_type, gr, entry, **kwargs)
+                                   weight_type, gr, entry1, **kwargs)
             obs += obs1
             var += var1
 
