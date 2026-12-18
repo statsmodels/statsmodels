@@ -1590,3 +1590,57 @@ def test_zinb_start_params_poisson_data():
         res = mod.fit(maxiter=0, disp=False)
     assert np.isfinite(res.llf)
     assert res.params[-1] > 0
+
+
+def _term_test_data(seed=8, n=400):
+    rng = np.random.default_rng(seed)
+    df = pd.DataFrame(
+        {"x": rng.normal(size=n), "g": rng.choice(list("abc"), n)}
+    )
+    mu = np.exp(0.5 + 0.3 * df.x + 0.8 * (df.g == "b") + 1.5 * (df.g == "c"))
+    df["cnt"] = rng.poisson(mu) * (rng.random(n) > 0.3)
+    return df
+
+
+def _check_term_tests_use_formula_params(res):
+    # Reference values from the named params and their covariance, not from
+    # the positions of the formula's columns.
+    params = res.params
+    cov = res.cov_params()
+
+    def chi2(names):
+        b = params[names].to_numpy()
+        return b @ np.linalg.solve(cov.loc[names, names].to_numpy(), b)
+
+    wt = res.wald_test_terms(skip_single=False).summary_frame()
+    levels = ["C(g)[T.b]", "C(g)[T.c]"]
+    assert_allclose(wt.loc["C(g)", "chi2"], chi2(levels), rtol=1e-8)
+    assert_allclose(wt.loc["x", "chi2"], chi2(["x"]), rtol=1e-8)
+    assert_allclose(wt.loc["Intercept", "chi2"], chi2(["Intercept"]), rtol=1e-8)
+    by_name = res.wald_test("C(g)[T.b] = 0, C(g)[T.c] = 0", scalar=True)
+    assert_allclose(wt.loc["C(g)", "chi2"], by_name.statistic, rtol=1e-8)
+
+    pw = res.t_test_pairwise("C(g)", method="hs").result_frame
+    b = params["C(g)[T.b]"]
+    c = params["C(g)[T.c]"]
+    assert_allclose(pw["coef"], [b, c, c - b], rtol=1e-8)
+    var_b = cov.loc["C(g)[T.b]", "C(g)[T.b]"]
+    var_c = cov.loc["C(g)[T.c]", "C(g)[T.c]"]
+    var_cb = var_b + var_c - 2 * cov.loc["C(g)[T.b]", "C(g)[T.c]"]
+    assert_allclose(
+        pw["std err"], np.sqrt([var_b, var_c, var_cb]), rtol=1e-8
+    )
+
+
+@pytest.mark.parametrize("with_exog_infl", [False, True])
+def test_zi_formula_term_tests_use_count_params(with_exog_infl):
+    # The parameters start with the inflation parameters, the term slices of
+    # the formula start at the first column of the count model's exog.
+    df = _term_test_data()
+    kwds = {}
+    if with_exog_infl:
+        kwds["exog_infl"] = np.column_stack([np.ones(len(df)), df.x])
+    mod = sm.ZeroInflatedPoisson.from_formula("cnt ~ x + C(g)", df, **kwds)
+    res = mod.fit(disp=0, maxiter=500)
+    assert res.params.index[0].startswith("inflate_")
+    _check_term_tests_use_formula_params(res)

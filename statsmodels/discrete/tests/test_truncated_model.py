@@ -41,6 +41,10 @@ from .results import (
     results_truncated_st as results_ts,
 )
 from .results.results_discrete import RandHIE
+from .test_count_model import (
+    _check_term_tests_use_formula_params,
+    _term_test_data,
+)
 from .test_discrete import (
     CheckL1Compatability,
     CheckLikelihoodModelL1,
@@ -2138,3 +2142,12 @@ def test_predict_array_exposure(model_class, which, count_data_exposure):
     # model exposure is used by default
     mod_exposure = model_class(endog, exog, exposure=exposure)
     assert_allclose(mod_exposure.predict(params, which=which, **kwds), expected)
+
+
+def test_hurdle_formula_term_tests_use_count_params():
+    # The parameters start with the zero model's, the term slices of the
+    # formula start at the first column of the count model's exog.
+    df = _term_test_data()
+    res = HurdleCountModel.from_formula("cnt ~ x + C(g)", df).fit(disp=0)
+    assert res.params.index[0].startswith("zm_")
+    _check_term_tests_use_formula_params(res)

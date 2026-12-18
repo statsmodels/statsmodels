@@ -767,6 +767,35 @@ def _embed_constraints(contrasts, k_params, idx_start):
     return c
 
 
+def _get_formula_param_offset(result, model_spec):
+    """
+    Position of the first formula column among the parameters
+
+    Zero-inflated and hurdle models put the parameters of the inflation or
+    zero model in front of the coefficients of the formula's columns. The term
+    slices of the formula start at the first column, not at the first
+    parameter.
+
+    Parameters
+    ----------
+    result : Results instance
+        Results of a model fit with a formula.
+    model_spec : ModelSpec or DesignInfo
+        The model specification of the formula.
+
+    Returns
+    -------
+    int
+        Index of the first column in the parameters, or 0 if the column is
+        not among the model's exog_names.
+    """
+    cols = list(FormulaManager().get_column_names(model_spec))
+    names = list(result.model.exog_names)
+    if cols and cols[0] in names:
+        return names.index(cols[0])
+    return 0
+
+
 def t_test_pairwise(
     result, term_name, method="hs", alpha=0.05, factor_labels=None, ignore=None
 ):
@@ -836,6 +865,11 @@ def t_test_pairwise(
        which returned comparisons that used only part of the interaction
        coefficients. A main effect whose factor also appears in an
        interaction term gives a HypothesisTestWarning.
+
+       Zero-inflated and hurdle models compare the coefficients of the
+       factor's columns. Before, the positions of the columns were taken as
+       positions in the parameters, which start with those of the inflation
+       or zero model. MixedLM results raised.
     """
     if ignore is not None:
         bool_like(ignore, "ignore")
@@ -859,6 +893,7 @@ def t_test_pairwise(
     term_idx = term_names.index(term_name)
     term = model_spec.terms[term_idx]
     idx_start = model_spec.term_slices[term].start
+    idx_start += _get_formula_param_offset(result, model_spec)
     if len(term.factors) > 1:
         raise ValueError(
             f"interaction effects are not supported: {term_name!r} is an "
@@ -895,7 +930,8 @@ def t_test_pairwise(
     k_level = len(cat)
     cm = mgr.get_contrast_matrix(term, factor, model_spec)
 
-    k_params = len(result.params)
+    # MixedLM t_test takes the fixed effects only and pads the variances
+    k_params = getattr(result, "k_fe", len(result.params))
     labels = _get_pairs_labels(k_level, cat)
 
     c_all_pairs = -_contrast_allpairs(k_level)
