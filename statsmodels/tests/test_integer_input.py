@@ -225,6 +225,12 @@ CASES = {
     "statespace.tools.diff": lambda make: diff(
         make(200), k_diff=1, k_seasonal_diff=1, seasonal_periods=4
     ),
+    # the start parameters difference exog, which wrapped around for uint8
+    "SARIMAX differenced exog": lambda make: sm.tsa.SARIMAX(
+        np.cumsum(np.random.default_rng(1218).standard_normal(150)),
+        exog=make((150, 2)),
+        order=(1, 1, 0),
+    ).start_params,
 }
 
 
