@@ -768,9 +768,18 @@ class DescStatUV(_OptFuncts):
 
     nobs : int
         Number of observations
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     def __init__(self, endog):
+        endog = _check_complex(endog, "endog")
         self.endog = np.squeeze(endog)
         self.nobs = endog.shape[0]
 

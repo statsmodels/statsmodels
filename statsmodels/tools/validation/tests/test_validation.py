@@ -457,15 +457,16 @@ def test_check_complex_zero_imaginary_part_pandas():
     assert out.dtype == np.float64
     assert out.name == "y"
     pd.testing.assert_index_equal(out.index, index)
-    # duplicate labels, and only the complex column is converted
+    # duplicate labels, and only the complex column is converted. A string
+    # column makes the frame an object array.
     frame = pd.DataFrame(
-        [[1, 2.0, 3.0], [4, 5.0, 6.0]],
-        columns=["a", "b", "b"],
+        [[1, 2.0, 3.0, "u"], [4, 5.0, 6.0, "v"]],
+        columns=["a", "b", "b", "c"],
     ).astype({"a": np.int8})
     frame.isetitem(2, frame.iloc[:, 2].astype(complex))
     out = _check_complex(frame, "frame")
-    assert list(out.dtypes) == [np.int8, np.float64, np.float64]
-    assert list(out.columns) == ["a", "b", "b"]
+    assert list(out.dtypes)[:3] == [np.int8, np.float64, np.float64]
+    assert list(out.columns) == ["a", "b", "b", "c"]
     assert frame.dtypes.iloc[2].kind == "c"
 
 
@@ -476,8 +477,9 @@ def test_check_complex_zero_imaginary_part_pandas():
         np.array([1.0, complex(2.0, np.nan)]),
         pd.Series([1.0j, 2.0]),
         pd.DataFrame({"a": [1.0, 2.0], "b": [1.0 + 1.0j, 2.0]}),
+        pd.DataFrame({"a": ["u", "v"], "b": [1.0 + 1.0j, 2.0]}),
     ],
-    ids=["ndarray", "nan-imaginary", "Series", "DataFrame"],
+    ids=["ndarray", "nan-imaginary", "Series", "DataFrame", "DataFrame-str"],
 )
 def test_check_complex_nonzero_imaginary_part(x):
     with pytest.warns(FutureWarning, match="^x is complex with a nonzero"):

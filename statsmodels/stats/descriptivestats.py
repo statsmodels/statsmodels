@@ -395,6 +395,10 @@ class Description:
 
        Boolean columns are described as numeric 0/1 data. They were left out, and data
        with only boolean columns raised a ValueError.
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     _int_fmt = ("nobs", "missing", "distinct")
@@ -414,6 +418,7 @@ class Description:
         percentiles: Sequence[int | float] = PERCENTILES,
         ntop: int = 5,
     ):
+        data = _check_complex(data, "data")
         data_arr = data
         if not isinstance(data, (pd.Series, pd.DataFrame)):
             # only the dimension is used, so keep the dtype (categories)

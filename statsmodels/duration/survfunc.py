@@ -514,9 +514,9 @@ class SurvfuncRight:
 
     .. versionchanged:: 0.16.0
 
-       Complex ``entry`` with a nonzero imaginary part is deprecated and gives a
-       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
-       released.
+       Complex ``time``, ``status``, ``entry`` or ``freq_weights`` with a nonzero
+       imaginary part is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
 
     References
     ----------
@@ -532,10 +532,12 @@ class SurvfuncRight:
 
         kernel = string_like(kernel, "kernel", options=("sum", "product"))
         # Convert before the checks, which need arrays
-        time = self.time = array_like(time, "time", dtype=None)
-        status = self.status = array_like(status, "status", dtype=None)
+        time = self.time = array_like(time, "time", dtype=None, allow_complex=False)
+        status = self.status = array_like(
+            status, "status", dtype=None, allow_complex=False
+        )
         freq_weights = self.freq_weights = array_like(
-            freq_weights, "freq_weights", dtype=None, optional=True
+            freq_weights, "freq_weights", dtype=None, optional=True, allow_complex=False
         )
         entry = array_like(
             entry, "entry", dtype=None, optional=True, allow_complex=False

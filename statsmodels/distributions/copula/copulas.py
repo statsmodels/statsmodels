@@ -21,6 +21,7 @@ from scipy import stats
 from statsmodels.graphics import utils
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 class CopulaDistribution:
@@ -136,7 +137,16 @@ class CopulaDistribution:
         ndarray
             CDF values evaluated at ``y``.
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``y`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
+
         """
+        y = _check_complex(y, "y")
         y = np.asarray(y)
         if cop_args is None:
             cop_args = self.cop_args
@@ -176,6 +186,14 @@ class CopulaDistribution:
         -------
         ndarray
             PDF values evaluated at ``y``.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``y`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
         """
         return np.exp(self.logpdf(y, cop_args=cop_args, marg_args=marg_args))
 
@@ -204,7 +222,16 @@ class CopulaDistribution:
         ndarray
             Log-pdf values evaluated at ``y``.
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``y`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
+
         """
+        y = _check_complex(y, "y")
         y = np.asarray(y)
         if cop_args is None:
             cop_args = self.cop_args

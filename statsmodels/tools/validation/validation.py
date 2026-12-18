@@ -90,10 +90,14 @@ def _check_complex(obj, name):
         part, as an ndarray unless it is a pandas object, and otherwise `obj`
         itself.
     """
-    try:
-        is_complex = np.iscomplexobj(obj)
-    except ValueError:
-        return obj
+    if isinstance(obj, pd.DataFrame):
+        # by column, since a frame with other columns is an object array
+        is_complex = any(dtype.kind == "c" for dtype in obj.dtypes)
+    else:
+        try:
+            is_complex = np.iscomplexobj(obj)
+        except ValueError:
+            return obj
     if not is_complex:
         return obj
     if isinstance(obj, pd.DataFrame):

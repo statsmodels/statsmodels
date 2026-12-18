@@ -8,6 +8,7 @@ from scipy import stats
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib import summary2
 from statsmodels.regression.linear_model import OLS
+from statsmodels.tools.validation.validation import _check_complex
 
 
 def _get_covariance(model, robust):
@@ -764,6 +765,12 @@ class AnovaRM:
     Note that if the input data set was not balanced before performing the
     aggregation, the implied heteroscedasticity of the data is ignored.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Rutherford, Andrew. Anova and ANCOVA: a GLM approach. John Wiley & Sons, 2011.
@@ -772,6 +779,7 @@ class AnovaRM:
     def __init__(
         self, data, depvar, subject, within=None, between=None, aggregate_func=None
     ):
+        data = _check_complex(data, "data")
         self.data = data
         self.depvar = depvar
         self.within = within

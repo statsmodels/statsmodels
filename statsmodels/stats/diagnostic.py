@@ -53,6 +53,7 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
+from statsmodels.tools.validation.validation import _check_complex
 from statsmodels.tsa.tsatools import lagmat
 
 __all__ = [
@@ -1831,7 +1832,15 @@ def het_goldfeldquandt(
        residual degrees of freedom.
 
     Results are identical to R, but the drop option is defined differently.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``y`` or ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
+    y = _check_complex(y, "y")
+    x = _check_complex(x, "x")
     result_object = bool_like(result_object, "result_object", optional=True)
     x = np.asarray(x)
     y = np.asarray(y)  # **2

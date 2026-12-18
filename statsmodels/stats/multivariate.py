@@ -15,6 +15,7 @@ from scipy import stats
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.stats.moment_helpers import cov2corr
 from statsmodels.tools.validation import array_like, bool_like, float_like, int_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 # shortcut function
@@ -567,6 +568,14 @@ def test_cov_spherical(cov, nobs):
         Result object with ``statistic, pvalue`` and other attributes like
         ``df``.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``cov`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     Bartlett, M. S. 1954. “A Note on the Multiplying Factors for Various Χ2
@@ -581,6 +590,7 @@ def test_cov_spherical(cov, nobs):
     StataCorp, L. P. Stata Multivariate Statistics: Reference Manual.
     Stata Press Publication.
     """
+    cov = _check_complex(cov, "cov")
     if not np.all(np.greater(nobs, 0)):
         raise ValueError(f"nobs must be positive, got {nobs}")
 
@@ -625,6 +635,14 @@ def test_cov_diagonal(cov, nobs):
         Result object with ``statistic, pvalue`` and other attributes like
         ``df``.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``cov`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     Rencher, Alvin C., and William F. Christensen. 2012. Methods of
@@ -635,6 +653,7 @@ def test_cov_diagonal(cov, nobs):
     StataCorp, L. P. Stata Multivariate Statistics: Reference Manual.
     Stata Press Publication.
     """
+    cov = _check_complex(cov, "cov")
     if not np.all(np.greater(nobs, 0)):
         raise ValueError(f"nobs must be positive, got {nobs}")
     cov = np.asarray(cov)
@@ -716,6 +735,14 @@ def test_cov_blockdiagonal(cov, nobs, block_len):
         Result object with ``statistic, pvalue`` and other attributes like
         ``df``.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``cov`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     Rencher, Alvin C., and William F. Christensen. 2012. Methods of
@@ -726,6 +753,7 @@ def test_cov_blockdiagonal(cov, nobs, block_len):
     StataCorp, L. P. Stata Multivariate Statistics: Reference Manual.
     Stata Press Publication.
     """
+    cov = _check_complex(cov, "cov")
     if not np.all(np.greater(nobs, 0)):
         raise ValueError(f"nobs must be positive, got {nobs}")
     cov = np.asarray(cov)
@@ -871,6 +899,12 @@ def test_cov_oneway(cov_list, nobs_list):
        ``b - M``, which gave an F statistic that was too small and a p-value
        that was too large.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``cov_list`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     Box, G. E. P. 1949. "A General Distribution Theory for a Class of
@@ -885,6 +919,7 @@ def test_cov_oneway(cov_list, nobs_list):
     Stata Press Publication.
     """
     # integer sample sizes overflow in the sums and squares below
+    cov_list = [_check_complex(cov, "cov_list") for cov in cov_list]
     nobs_list = array_like(nobs_list, "nobs_list", dtype=np.floating, ndim=1)
     if np.any(nobs_list <= 0):
         raise ValueError(

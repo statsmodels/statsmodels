@@ -11,6 +11,8 @@ import warnings
 
 import numpy as np
 
+from statsmodels.tools.validation.validation import _check_complex
+
 from . import utils
 
 
@@ -52,6 +54,14 @@ def plot_corr(dcorr, xnames=None, ynames=None, title=None, normcolor=False,
         If `ax` is None, the created figure.  Otherwise the figure to which
         `ax` is connected.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``dcorr`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Examples
     --------
     >>> import numpy as np
@@ -65,6 +75,7 @@ def plot_corr(dcorr, xnames=None, ynames=None, title=None, normcolor=False,
 
     .. plot:: plots/graphics_correlation_plot_corr.py
     """
+    dcorr = _check_complex(dcorr, "dcorr")
     if ax is None:
         create_colorbar = True
     else:

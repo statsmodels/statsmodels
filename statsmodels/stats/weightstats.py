@@ -105,9 +105,9 @@ class DescrStatsW:
     -----
     .. versionchanged:: 0.16.0
 
-       Complex ``weights`` with a nonzero imaginary part is deprecated and gives a
-       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
-       released.
+       Complex ``data`` or ``weights`` with a nonzero imaginary part is deprecated
+       and gives a ``FutureWarning``. It will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
 
     Examples
     --------
@@ -153,6 +153,7 @@ class DescrStatsW:
 
     def __init__(self, data, weights=None, ddof=0):
 
+        data = _check_complex(data, "data")
         self.data = np.asarray(data)
         if weights is None:
             self.weights = np.ones(self.data.shape[0])
