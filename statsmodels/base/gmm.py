@@ -909,7 +909,33 @@ class GMM(Model):
         return gradmoms
 
     def score(self, params, weights, epsilon=None, centered=True):
-        """Score"""
+        """
+        Numerical derivative of the GMM objective
+
+        Parameters
+        ----------
+        params : ndarray
+            parameter values at which the derivative is evaluated
+        weights : ndarray
+            The weight matrix of the objective, (k_moms, k_moms).
+        epsilon : float or array_like, optional
+            The step size of the finite differences, one for all parameters
+            or one for each parameter.
+        centered : bool, optional
+            Whether to use central (the default) or forward differences.
+
+        Returns
+        -------
+        ndarray
+            The derivative of `gmmobjective` at `params`, (k_params,).
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           With one parameter, the derivative has shape (1,). Before, it had
+           shape (1, 1), and `fit` failed with the optimizers that use it.
+        """
         deriv = approx_fprime(
             params,
             self.gmmobjective,
@@ -917,8 +943,9 @@ class GMM(Model):
             centered=centered,
             epsilon=epsilon,
         )
-
-        return deriv
+        # approx_fprime returns a (1, 1) array for one parameter; the
+        # optimizers need a 1-dim gradient
+        return deriv.ravel()
 
     def score_cu(
         self, params, weights_method="cov", wargs=(), epsilon=None, centered=True
@@ -942,7 +969,7 @@ class GMM(Model):
         Returns
         -------
         ndarray
-            The derivative of `gmmobjective_cu` at `params`.
+            The derivative of `gmmobjective_cu` at `params`, (k_params,).
 
         Notes
         -----
@@ -950,6 +977,12 @@ class GMM(Model):
 
            `weights_method` and `wargs` were added as the second and third
            parameters.
+
+        .. versionchanged:: 0.16.0
+
+           With one parameter, the derivative has shape (1,). Before, it had
+           shape (1, 1), and `fit` with ``maxiter="cue"`` failed with the
+           optimizers that use it.
         """
         deriv = approx_fprime(
             params,
@@ -958,8 +991,9 @@ class GMM(Model):
             centered=centered,
             epsilon=epsilon,
         )
-
-        return deriv
+        # approx_fprime returns a (1, 1) array for one parameter; the
+        # optimizers need a 1-dim gradient
+        return deriv.ravel()
 
 
 # TODO: wrong superclass, I want tvalues, ... right now
