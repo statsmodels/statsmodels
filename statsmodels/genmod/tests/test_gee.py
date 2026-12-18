@@ -6059,8 +6059,8 @@ def _maee_data(family):
     "family, dep_params, params",
     [
         # fixed point of the MAEE equations computed separately with numpy
-        ("gaussian", 0.37092177610682114, [1.27754665, 0.66870797, -0.52524926]),
-        ("binomial", 0.3011375787247869, [0.30285861, 1.01049914, -0.67025964]),
+        ("gaussian", 0.3618676571316427, [1.27795243, 0.66920076, -0.52463231]),
+        ("binomial", 0.2948860925990428, [0.29951264, 1.00744746, -0.66875185]),
     ],
 )
 def test_exchangeable_bias_correction(family, dep_params, params):
@@ -6100,7 +6100,10 @@ def test_exchangeable_bias_correction(family, dep_params, params):
         amat = np.outer(cmat @ e, e) / np.sqrt(np.outer(a[ix], a[ix]))
         diag += np.trace(amat)
         m = len(ix)
-        pair += sum(amat[j, k] for j in range(m) for k in range(j + 1, m))
+        # amat is not symmetric: both products of a pair enter, so that the
+        # estimate does not depend on the order within the group
+        both = (amat[j, k] + amat[k, j] for j in range(m) for k in range(j + 1, m))
+        pair += sum(both) / 2
         npairs += m * (m - 1) / 2
     scale = diag / (len(endog) - exog.shape[1])
     assert_allclose(alpha, pair / npairs / scale, rtol=1e-8)
@@ -6117,6 +6120,31 @@ def test_exchangeable_bias_correction(family, dep_params, params):
         endog, exog, groups=groups, family=fam, cov_struct=cov_struct.Exchangeable()
     ).fit()
     assert_allclose(res0.cov_struct.dep_params, res1.cov_struct.dep_params, rtol=0)
+
+
+@pytest.mark.parametrize("family", ["gaussian", "binomial"])
+def test_exchangeable_bias_correction_row_order(family):
+    # an exchangeable structure cannot depend on the order within a group
+    endog, exog, groups = _maee_data(family)
+    fam = {"gaussian": families.Gaussian(), "binomial": families.Binomial()}[family]
+    rng = np.random.default_rng(12)
+    order = np.concatenate(
+        [rng.permutation(np.flatnonzero(groups == k)) for k in np.unique(groups)]
+    )
+    assert (order != np.arange(len(order))).any()
+    res = []
+    for ix in (np.arange(len(order)), order):
+        model = gee.GEE(
+            endog[ix],
+            exog[ix],
+            groups=groups[ix],
+            family=fam,
+            cov_struct=cov_struct.Exchangeable(bias_correction=True),
+        )
+        res.append(model.fit(maxiter=200, ctol=1e-12))
+    alpha = [r.cov_struct.dep_params for r in res]
+    assert_allclose(alpha[1], alpha[0], rtol=1e-8)
+    assert_allclose(res[1].params, res[0].params, rtol=1e-6)
 
 
 def test_exchangeable_bias_correction_weights():

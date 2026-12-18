@@ -470,7 +470,9 @@ class Exchangeable(CovStruct):
             # adjusted products, (I - H)^{-1} e e', for Pearson residuals
             amat = np.outer(aresid / sdev, resid / sdev)
             diag_sum += np.trace(amat)
-            pair_sum += np.triu(amat, 1).sum()
+            # amat is not symmetric: add both products of a pair, so that
+            # the estimate does not depend on the order within a group
+            pair_sum += 0.5 * (amat.sum() - np.trace(amat))
             n_pairs += 0.5 * len(resid) * (len(resid) - 1)
 
         scale = diag_sum / (model.nobs - model.ddof_scale)
