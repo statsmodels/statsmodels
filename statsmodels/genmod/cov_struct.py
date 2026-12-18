@@ -766,17 +766,24 @@ class Stationary(CovStruct):
 
     def _dep_params_from_stats(self, stats):
         if self.grid:
-            dep_params, ngrp = stats
-            # A lag without pairs has no information; it is not used by any group.
-            dep_params = dep_params / np.maximum(ngrp, 1)
-            dep_params /= dep_params[0]
+            self._dep_params_from_stats_grid(stats)
         else:
-            dep_params, dn, resid_ssq, resid_ssq_n = stats
-            dep_params = dep_params.copy()
-            i0 = np.flatnonzero(dn > 0)
-            dep_params[i0] /= dn[i0]
-            resid_msq = resid_ssq / resid_ssq_n
-            dep_params /= resid_msq
+            self._dep_params_from_stats_nogrid(stats)
+
+    def _dep_params_from_stats_grid(self, stats):
+        dep_params, ngrp = stats
+        # A lag without pairs has no information; it is not used by any group.
+        dep_params = dep_params / np.maximum(ngrp, 1)
+        dep_params /= dep_params[0]
+        self.dep_params = dep_params
+
+    def _dep_params_from_stats_nogrid(self, stats):
+        dep_params, dn, resid_ssq, resid_ssq_n = stats
+        dep_params = dep_params.copy()
+        i0 = np.flatnonzero(dn > 0)
+        dep_params[i0] /= dn[i0]
+        resid_msq = resid_ssq / resid_ssq_n
+        dep_params /= resid_msq
         self.dep_params = dep_params
 
     def update_grid(self, params):
@@ -793,7 +800,7 @@ class Stationary(CovStruct):
         params : sequence of float
             Working values for the regression parameters.
         """
-        self._dep_params_from_stats(self._dep_stats_grid())
+        self._dep_params_from_stats_grid(self._dep_stats_grid())
 
     def _dep_stats_grid(self):
         endog = self.model.endog_li
@@ -830,7 +837,7 @@ class Stationary(CovStruct):
         params : sequence of float
             Working values for the regression parameters.
         """
-        self._dep_params_from_stats(self._dep_stats_nogrid())
+        self._dep_params_from_stats_nogrid(self._dep_stats_nogrid())
 
     def _dep_stats_nogrid(self):
         endog = self.model.endog_li
