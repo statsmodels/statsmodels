@@ -35,7 +35,6 @@ from statsmodels.compat.numpy import np_matrix_rank
 from statsmodels.compat.python import lzip
 
 from collections import defaultdict
-import inspect
 from types import SimpleNamespace
 import warnings
 
@@ -2378,11 +2377,11 @@ class _ExpandedMeanModel:
 
     The predict methods of OrdinalGEE and NominalGEE return the
     probabilities of all categories, with one row per observation. The
-    fitted values, the prediction results and the marginal effects use the
-    mean of the expanded design, with one indicator row per observation and
-    threshold (OrdinalGEE) or category except the largest (NominalGEE),
-    which GLM.predict returns. For other GEE models the view behaves as the
-    model.
+    fitted values, the prediction results, and the marginal effects of a
+    binary response, use the mean of the expanded design, with one indicator
+    row per observation and threshold (OrdinalGEE) or category except the
+    largest (NominalGEE), which GLM.predict returns. For other GEE models
+    the view behaves as the model.
     """
 
     def __init__(self, model):
@@ -2987,6 +2986,16 @@ class GEEResults(GLMResults):
            ``NotImplementedError``. They are not available for such a model
            with an offset.
 
+        .. versionchanged:: 0.16.0
+
+           For an ``OrdinalGEE`` with more than two categories, the marginal
+           effects are those of the probabilities of all categories, with
+           one column per category, as for ``OrderedModel``. They had rows
+           for the indicators of the thresholds, and the effect of a
+           covariate was the derivative of ``P(y > c)`` averaged over the
+           thresholds ``c``. They are not available for such a model with an
+           offset.
+
         Parameters
         ----------
         at : {"overall", "mean", "median", "zero", "all"}, optional
@@ -3306,6 +3315,19 @@ class _MulticategoryGEE:
             offset, "offset", ndim=1, shape=(exog.shape[0],), optional=True
         )
         return params, exog, offset
+
+    def _margeff_exog(self):
+        # A binary response has one indicator row per observation, and its
+        # marginal effects are those of the mean of the expanded design, as
+        # for a binomial GEE. With more categories the marginal effects are
+        # those of the probabilities of all categories, evaluated on the
+        # original covariates, as for MNLogit and OrderedModel.
+        if self.ncut == 1:
+            return super()._margeff_exog()
+        if self.offset is not None:
+            raise NotImplementedError("Margins with offset are not available.")
+        exog, _ = self._exog_fit()
+        return array_like(exog, "exog", ndim=2), self.ncut + 1
 
 
 class OrdinalGEE(_MulticategoryGEE, GEE):
@@ -3647,22 +3669,83 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
             )
         return prob
 
+    def _probs_and_dens(self, params, exog):
+        # The probabilities of all categories, for the original covariates
+        # and without an offset, and the derivatives of P(y > c) with respect
+        # to their linear predictors. Unlike predict, it accepts complex
+        # params, for the complex step derivatives of the margins.
+        lin_pred = np.dot(exog, params[self.ncut :])[:, None] + params[: self.ncut]
+        link = self.family.link
+        # P(y > c) is 1 below the smallest category and 0 for the largest
+        ones = np.ones((exog.shape[0], 1))
+        prob_larger = np.column_stack((ones, link.inverse(lin_pred), 0 * ones))
+        dens = np.column_stack((0 * ones, link.inverse_deriv(lin_pred), 0 * ones))
+        return -np.diff(prob_larger, axis=1), dens
+
     def _derivative_exog(
         self, params, exog, transform="dydx", dummy_idx=None, count_idx=None
     ):
-        # The marginal effects are those of the mean of the expanded design,
-        # not of the probabilities that predict returns
-        return GEE._derivative_exog(
-            _ExpandedMeanModel(self), params, exog, transform, dummy_idx, count_idx
-        )
+        if self.ncut == 1:
+            # The marginal effects are those of the mean of the expanded
+            # design, as for a binomial GEE, not of the probabilities that
+            # predict returns
+            return GEE._derivative_exog(
+                _ExpandedMeanModel(self), params, exog, transform, dummy_idx, count_idx
+            )
+
+        # P_j = F(a_{j-1} + x'b) - F(a_j + x'b), so that
+        # dP_j / dx = (f(a_{j-1} + x'b) - f(a_j + x'b)) b. exog has one row
+        # per observation, see _margeff_exog. The result has one row per
+        # observation, and the effects of the covariates on each category in
+        # turn, as OrderedModel._derivative_exog.
+        prob, dens = self._probs_and_dens(params, exog)
+        dprob = dens[:, :-1] - dens[:, 1:]
+        margeff = dprob[:, None, :] * params[self.ncut :][None, :, None]
+        if "ex" in transform:
+            margeff *= exog[:, :, None]
+        if "ey" in transform:
+            margeff /= prob[:, None, :]
+
+        # predict for the helpers, which also accepts complex params
+        view = SimpleNamespace(predict=lambda p, x: self._probs_and_dens(p, x)[0])
+        if count_idx is not None:
+            margeff = _get_count_effects(
+                margeff, exog, count_idx, transform, view, params
+            )
+        if dummy_idx is not None:
+            margeff = _get_dummy_effects(
+                margeff, exog, dummy_idx, transform, view, params
+            )
+        return margeff.reshape(exog.shape[0], -1, order="F")
 
     def _derivative_predict(self, params, exog, transform="dydx"):
-        # The derivative of the mean of the expanded design with respect to
-        # the parameters, for the standard errors of the marginal effects of
-        # dummy and count regressors
-        return GLM._derivative_predict(
-            _ExpandedMeanModel(self), params, exog, transform
+        # The derivative of the probabilities with respect to the parameters,
+        # for the standard errors of the marginal effects of dummy and count
+        # regressors
+        if self.ncut == 1:
+            # the derivative of the mean of the expanded design
+            return GLM._derivative_predict(
+                _ExpandedMeanModel(self), params, exog, transform
+            )
+
+        # dP(y > c_l) / da_k = f_l I(k == l) and dP(y > c_l) / db = f_l x,
+        # with P(y > c) of 1 and 0 and f of 0 below the smallest and for the
+        # largest category. Then P_j = P(y > c_{j-1}) - P(y > c_j). The
+        # shape is (nobs, ncut + 1, ncut + k), as
+        # OrderedModel._derivative_predict.
+        prob, dens = self._probs_and_dens(params, exog)
+        eye = np.vstack((np.zeros(self.ncut), np.eye(self.ncut), np.zeros(self.ncut)))
+        dlarger = np.concatenate(
+            (
+                dens[:, :, None] * eye[None, :, :],
+                dens[:, :, None] * exog[:, None, :],
+            ),
+            axis=2,
         )
+        dmat = dlarger[:, :-1] - dlarger[:, 1:]
+        if "ey" in transform:
+            dmat /= prob[:, :, None]
+        return dmat
 
     def _starting_params(self):
         exposure = getattr(self, "exposure", None)
@@ -3724,53 +3807,12 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
         return OrdinalGEEResultsWrapper(ord_rslt)
 
 
-_ordinal_margeff_deprecation = """\
-.. deprecated:: 0.16.0
-
-   For a response with more than two categories, the marginal effects
-   are deprecated and will raise ``NotImplementedError`` after
-   statsmodels 0.18 is released. They have rows for the indicators of
-   the thresholds, and the effect of a covariate is the derivative of
-   ``P(y > c)`` averaged over the thresholds ``c``, not its effect on
-   the probability of a category. The marginal effects of a binary
-   response do not change.
-"""
-
-
-def _ordinal_margeff_doc():
-    # The docstring of GEEResults.get_margeff with the deprecation after its
-    # summary line. Docstrings are None under python -OO.
-    doc = inspect.cleandoc(GEEResults.get_margeff.__doc__ or "")
-    summary, _, rest = doc.partition("\n\n")
-    return f"{summary}\n\n{_ordinal_margeff_deprecation}\n{rest}"
-
-
 class OrdinalGEEResults(_MulticategoryGEEResults):
 
     __doc__ = (
         "This class summarizes the fit of a marginal regression model "
         "for an ordinal response using GEE.\n" + _gee_results_doc
     )
-
-    def get_margeff(
-        self, at="overall", method="dydx", atexog=None, dummy=False, count=False
-    ):
-        if len(self.model.endog_values) > 2:
-            warnings.warn(
-                "get_margeff of OrdinalGEE with more than two response "
-                "categories is deprecated and will raise NotImplementedError "
-                "after statsmodels 0.18 is released. The marginal effects "
-                "include the threshold indicators, and the effect of a "
-                "covariate is the derivative of P(y > c) averaged over the "
-                "thresholds c.",
-                FutureWarning,
-                stacklevel=2,
-            )
-        return super().get_margeff(
-            at=at, method=method, atexog=atexog, dummy=dummy, count=count
-        )
-
-    get_margeff.__doc__ = _ordinal_margeff_doc()
 
     def plot_distribution(self, ax=None, exog_values=None):
         """
@@ -4414,19 +4456,6 @@ class NominalGEE(_MulticategoryGEE, GEE):
 
         return dmat
 
-    def _margeff_exog(self):
-        # A binary response has one indicator row per observation, and its
-        # marginal effects are those of P(smallest category), as for a
-        # binomial GEE. With more categories the marginal effects are those
-        # of the probabilities of all categories, evaluated on the original
-        # covariates, as for MNLogit.
-        if self.ncut == 1:
-            return super()._margeff_exog()
-        if self.offset is not None:
-            raise NotImplementedError("Margins with offset are not available.")
-        exog, _ = self._exog_fit()
-        return array_like(exog, "exog", ndim=2), self.ncut + 1
-
     def _category_probs(self, params, exog):
         # The probabilities of all categories, the reference category last,
         # for the original covariates. Unlike predict, it accepts complex
@@ -4784,17 +4813,18 @@ class GEEMargins:
     ----------
     margeff : ndarray
         The marginal effects of the regressors that are not constant, with
-        shape (k_effects,). For a NominalGEE with more than two categories
-        the shape is (k_effects, k_categories), with the categories in the
-        order of ``model.endog_values``. If `at` is "all", the shape has
-        the number of observations as additional first dimension.
+        shape (k_effects,). For an OrdinalGEE or a NominalGEE with more than
+        two categories the shape is (k_effects, k_categories), with the
+        categories in the order of ``model.endog_values``. If `at` is "all",
+        the shape has the number of observations as additional first
+        dimension.
     margeff_se : ndarray
         The standard errors of the marginal effects, by the delta method,
         with the shape of `margeff`. Not available if `at` is "all".
     margeff_cov : ndarray
         The covariance of the marginal effects, by the delta method, stacked
-        by category for a NominalGEE with more than two categories. Not
-        available if `at` is "all".
+        by category for an OrdinalGEE or a NominalGEE with more than two
+        categories. Not available if `at` is "all".
     margeff_options : dict
         The values of `method` and `at`.
     """
