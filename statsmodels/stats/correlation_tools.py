@@ -75,6 +75,20 @@ def corr_nearest(corr, threshold=1e-15, n_fact=100):
     semi-definite or positive definite, so that smallest eigenvalue is above
     threshold. In this case, the returned array is not the original, but
     is equal to it within numerical precision.
+
+    Otherwise the iterations stop when the largest absolute change of the
+    iterate, which has a unit diagonal, is below 1e-12. Its eigenvalues are
+    then clipped at the ``threshold`` and it is rescaled to a unit diagonal,
+    as in ``corr_clipped``, which changes it by about 1e-12. An
+    ``IterationLimitWarning`` is issued, and the last iterate is returned,
+    if the maximum number of iterations is reached first.
+
+    .. versionchanged:: 0.16.0
+
+       The iterations stopped only when no eigenvalue was clipped, which
+       rounding prevents for most matrices with 10 or more columns. All
+       iterations ran and an ``IterationLimitWarning`` was issued although
+       the iterations had converged. Results change by 1e-12 or less.
     """
     k_vars = corr.shape[0]
     if k_vars != corr.shape[1]:
@@ -83,6 +97,10 @@ def corr_nearest(corr, threshold=1e-15, n_fact=100):
     diff = np.zeros(corr.shape)
     x_new = corr.copy()
     diag_idx = np.arange(k_vars)
+    # Rounding leaves eigenvalues slightly below the threshold after the
+    # diagonal is reset, so that the iterations also stop when the iterate
+    # no longer changes
+    tol = 1e-12
 
     for _ in range(int(len(corr) * n_fact)):
         x_adj = x_new - diff
@@ -91,8 +109,14 @@ def corr_nearest(corr, threshold=1e-15, n_fact=100):
             x_new = x_psd
             break
         diff = x_psd - x_adj
+        x_old = x_new
         x_new = x_psd.copy()
         x_new[diag_idx, diag_idx] = 1
+        if np.max(np.abs(x_new - x_old)) < tol:
+            # raise the smallest eigenvalues to the threshold, keeping a unit
+            # diagonal
+            x_new = corr_clipped(x_new, threshold=threshold)
+            break
     else:
         warnings.warn(iteration_limit_doc, IterationLimitWarning, stacklevel=2)
 
