@@ -1067,6 +1067,37 @@ def test_smoothed_invalid_fit_options(kwargs, message):
         QuantRegSmoothed(endog, exog).fit(**kwargs)
 
 
+@pytest.mark.parametrize("disp", [0, False])
+def test_smoothed_fit_disp(disp, capsys):
+    # disp=0 is the idiom of the fit methods of other models; it raised
+    # "got multiple values for keyword argument"
+    endog, exog = _engel()
+    mod = QuantRegSmoothed(endog, exog)
+    res = mod.fit(disp=disp)
+    assert capsys.readouterr().out == ""
+    res_disp = mod.fit(disp=True)
+    # the optimizer prints a message in each stage
+    assert capsys.readouterr().out != ""
+    assert_allclose(res_disp.params, res.params, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "name, value",
+    [
+        ("skip_hessian", False),
+        ("cov_type", "HC0"),
+        ("cov_kwds", {}),
+        ("use_t", True),
+    ],
+)
+def test_smoothed_fit_covariance_options(name, value):
+    # The covariance is the kernel estimate. cov_type and use_t were
+    # accepted and ignored, skip_hessian raised "got multiple values"
+    endog, exog = _engel()
+    with pytest.raises(TypeError, match=f"{name} is not an option of fit"):
+        QuantRegSmoothed(endog, exog).fit(**{name: value})
+
+
 @pytest.mark.parametrize("q", [0, 1, 1.5])
 def test_smoothed_invalid_q(q):
     endog, exog = _engel()
