@@ -41,7 +41,10 @@ from statsmodels.genmod.families.family import Gaussian
 from statsmodels.genmod.generalized_linear_model import GLM, lm
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools.linalg import matrix_sqrt
-from statsmodels.tools.sm_exceptions import SingularMatrixWarning
+from statsmodels.tools.sm_exceptions import (
+    PerfectSeparationWarning,
+    SingularMatrixWarning,
+)
 
 sigmoid = np.vectorize(lambda x: 1.0 / (1.0 + np.exp(-x)))
 
@@ -1437,6 +1440,35 @@ def test_pirls_convergence_at_iteration_limit():
     changes = np.abs(np.diff(res.fit_history["deviance"]))
     assert changes[-1] < tol < changes[-2]
     assert res.converged
+
+
+@pytest.mark.parametrize("method", ["pirls", "bfgs"])
+@pytest.mark.parametrize("alpha", [0.0, 1.0])
+def test_glmgam_perfect_prediction_warns(method, alpha):
+    # An exact fit, where the fitted mean equals endog, gives a
+    # PerfectSeparationWarning and the results, as in GLM. Before, PIRLS,
+    # which also gives the start values of "bfgs", raised
+    # PerfectSeparationError.
+    rng = np.random.default_rng(20261218)
+    nobs = 60
+    x = np.sort(rng.uniform(0, 1, nobs))
+    z = rng.standard_normal(nobs)
+    exog = np.column_stack([np.ones(nobs), z])
+    smoother = BSplines(x, df=[6], degree=[3], constraints="center")
+    # a linear function has a zero second derivative, so the penalty is zero
+    # and the smooth term fits it exactly for every alpha
+    smooth = 3 * (x - x.mean())
+    endog = 1 + 2 * z + smooth
+    model = GLMGam(endog, exog, smoother=smoother, alpha=alpha)
+    with pytest.warns(PerfectSeparationWarning, match="Perfect separation") as record:
+        res = model.fit(method=method)
+    # the warnings point to the call of fit
+    assert {w.filename for w in record} == {__file__}
+    assert_allclose(res.params[:2], [1.0, 2.0], rtol=1e-10)
+    assert_allclose(res.fittedvalues, endog, rtol=1e-10)
+    # atol: the smooth term is zero at the mean of x, and its values are of
+    # order 1
+    assert_allclose(smoother.basis @ res.params[2:], smooth, rtol=1e-10, atol=1e-12)
 
 
 @pytest.mark.parametrize("method", ["pirls", "bfgs"])

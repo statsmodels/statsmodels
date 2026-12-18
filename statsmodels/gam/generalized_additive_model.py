@@ -40,7 +40,7 @@ from statsmodels.tools.linalg import matrix_sqrt
 
 # import statsmodels.regression._tools as reg_tools  # TODO: use this for pirls
 from statsmodels.tools.sm_exceptions import (
-    PerfectSeparationError,
+    PerfectSeparationWarning,
     SpecificationWarning,
     ValueWarning,
 )
@@ -880,6 +880,11 @@ class GLMGam(PenalizedMixin, GLM):
            hat matrix and ``edf`` of the results use the expected hessian
            and a ``SpecificationWarning`` is issued. Before, ``edf``,
            ``df_model`` and ``scale`` were nan.
+
+           Perfect separation or prediction, where the fitted mean equals
+           ``endog``, gives a ``PerfectSeparationWarning`` and the results,
+           as in GLM. Before, PIRLS, which also gives the start values of
+           the other methods, raised ``PerfectSeparationError``.
         """
         # TODO: temporary hack to remove attribute
         # formula also might be attached which in inherited from_formula
@@ -991,7 +996,6 @@ class GLMGam(PenalizedMixin, GLM):
         # TODO: this currently modifies several attributes
         # self.scale, self.scaletype, self.mu, self.weights
         # self.data_weights,
-        # and possibly self._offset_exposure
         # several of those might not be necessary, e.g., mu and weights
 
         # alpha = alpha * len(y) * self.scale / 100
@@ -1004,9 +1008,6 @@ class GLMGam(PenalizedMixin, GLM):
 
         # prior weights of GLM, freq_weights * var_weights
         self.data_weights = self.iweights
-
-        if not hasattr(self, "_offset_exposure"):
-            self._offset_exposure = 0
 
         self.scaletype = scale
         # TODO: check default scale types
@@ -1059,8 +1060,11 @@ class GLMGam(PenalizedMixin, GLM):
             history = self._update_history(wls_results, mu, history)
 
             if endog.squeeze().ndim == 1 and np.allclose(mu - endog, 0):
-                msg = "Perfect separation detected, results not available"
-                raise PerfectSeparationError(msg)
+                msg = (
+                    "Perfect separation or prediction detected, "
+                    "parameter may not be identified"
+                )
+                warnings.warn(msg, category=PerfectSeparationWarning, stacklevel=3)
 
             # TODO need atol, rtol
             # History starts with infinity and the initial deviance.
