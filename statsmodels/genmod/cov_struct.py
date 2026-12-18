@@ -400,8 +400,11 @@ class Fixed(Unstructured):
     def initialize(self, model):
 
         super().initialize(model)
-        if self.model.time[:, 0].max() >= self._corr.shape[0]:
-            raise ValueError("time has a value larger than the size of corr")
+        time = self.model.time[:, 0]
+        if time.min() < 0 or time.max() >= self._corr.shape[0]:
+            raise ValueError(
+                f"time has a value outside 0, ..., {self._corr.shape[0] - 1}"
+            )
         self.dep_params = self._corr.copy()
 
     @Appender(CovStruct.update.__doc__)
