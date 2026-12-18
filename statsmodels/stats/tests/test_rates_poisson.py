@@ -2480,7 +2480,7 @@ def test_poisson_tost_nonequivalence_invalid_interval_raises():
 
 
 def test_nonequivalence_poisson_title_and_hypotheses():
-    # GH#xxxx nonequivalence_poisson_2indep had title and diff-hypotheses
+    # nonequivalence_poisson_2indep had title and diff-hypotheses
     # copy-pasted from the equivalence version
     res = smr.nonequivalence_poisson_2indep(
         10, 100, 5, 100, low=0.5, upp=2.0

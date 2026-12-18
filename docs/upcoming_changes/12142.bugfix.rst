@@ -1,3 +1,0 @@
-Fix copy-paste errors in :func:`~statsmodels.stats.rates.nonequivalence_poisson_2indep`:
-the result title said "Equivalence" instead of "Non-equivalence", and the docstring
-hypotheses for ``compare='diff'`` were not reversed from the equivalence version.
