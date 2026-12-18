@@ -373,6 +373,12 @@ class emplikeAFT:
 
     The last observation is assumed to be uncensored which makes
     estimation and inference possible.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `censors` are converted to double. Unsigned integer
+       censors, such as uint8, sorted tied observations in the wrong order,
+       and boolean censors raised a ``TypeError``.
     """
 
     def __init__(self, endog, exog, censors):
@@ -401,8 +407,11 @@ class emplikeAFT:
         if not np.all((censors == 0) | (censors == 1)):
             raise ValueError("censors must contain only 0 and 1")
         self.endog = endog.reshape(self.nobs, 1)
-        self.exog = exog
-        self.censors = censors.reshape(self.nobs, 1)
+        self.exog = exog.reshape(self.nobs, -1)
+        # the censors are negated to sort them, so they must be signed
+        self.censors = array_like(
+            censors, "censors", dtype=np.floating, mindim=None
+        ).reshape(self.nobs, 1)
         self.nvar = self.exog.shape[1]
         idx = np.lexsort((-self.censors[:, 0], self.endog[:, 0]))
         self.endog = self.endog[idx]

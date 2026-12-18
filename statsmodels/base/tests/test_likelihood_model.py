@@ -39,7 +39,7 @@ class _PoissonGeneric(GenericLikelihoodModel):
         xb = self.exog @ params
         return self.endog * xb - np.exp(xb) - gammaln(self.endog + 1)
 
-    def score_obs(self, params):
+    def score_obs(self, params, **kwds):
         mu = np.exp(self.exog @ params)
         return (self.endog - mu)[:, None] * self.exog
 
@@ -308,8 +308,8 @@ def test_hessian_not_invertible_warns(data):
         def loglikeobs(self, params):
             return super().loglikeobs(np.r_[params[:2], 0.0])
 
-        def score_obs(self, params):
-            sc = super().score_obs(np.r_[params[:2], 0.0])
+        def score_obs(self, params, **kwds):
+            sc = super().score_obs(np.r_[params[:2], 0.0], **kwds)
             sc[:, 2] = 0
             return sc
 

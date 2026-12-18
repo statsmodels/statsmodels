@@ -1060,12 +1060,6 @@ class GenericLikelihoodModel(LikelihoodModel):
         instance, the design matrix of a linear model may change
         and some things must be recomputed
         """
-        if not self.score:  # right now score is not optional
-            self.score = lambda x: approx_fprime(x, self.loglike)
-            if not self.hessian:
-                pass
-        elif not self.hessian:
-            pass
         # Initialize is called by
         # statsmodels.model.LikelihoodModel.__init__
         # and should contain any preprocessing that needs to be done for a model

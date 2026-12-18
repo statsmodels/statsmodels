@@ -2,7 +2,6 @@
 Author: Samuel Scherrer
 """
 
-from statsmodels.compat.pandas import QUARTER_END
 from statsmodels.compat.platform import PLATFORM_32, PLATFORM_LINUX32
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
@@ -284,7 +283,7 @@ def austourists():
         61.09776802,
         66.05576122,
     ]
-    index = pd.date_range("1999-01-01", "2015-12-31", freq=QUARTER_END)
+    index = pd.date_range("1999-01-01", "2015-12-31", freq="QE")
     return pd.Series(data, index)
 
 
@@ -2418,7 +2417,7 @@ def test_dates_freq_missing(austourists):
     # freq is the frequency of an index without one
     index = pd.DatetimeIndex(austourists.index.tolist())
     assert index.freq is None
-    res = ETSModel(pd.Series(values, index=index), freq=QUARTER_END)
+    res = ETSModel(pd.Series(values, index=index), freq="QE")
     assert (
         res.smooth(params, param_index="integer")
         .forecast(4)

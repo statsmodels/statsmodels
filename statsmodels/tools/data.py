@@ -8,6 +8,8 @@ import numpy as np
 from numpy.lib.recfunctions import structured_to_unstructured
 import pandas as pd
 
+from statsmodels.tools.validation import array_like
+
 try:
     import polars as pl
     _POLARS_TYPES = (pl.DataFrame, pl.Series)
@@ -202,7 +204,7 @@ def _is_recarray(data):
 
 def _as_array_with_name(obj, default_name):
     """
-    Call np.asarray() on obj and attempt to get the name if it is a Series
+    Convert obj to a floating point array and get the name if it is a Series
 
     Parameters
     ----------
@@ -215,12 +217,13 @@ def _as_array_with_name(obj, default_name):
     Returns
     -------
     array_and_name : tuple (ndarray, str)
-        The data cast to an ndarray and the series name or None.
-
+        The data as a floating point ndarray, and the series name or None.
+        Integer and boolean data are converted to double.
     """
+    arr = array_like(obj, default_name, dtype=np.floating, mindim=None)
     if is_series(obj):
-        return (np.asarray(obj), obj.name)
-    return (np.asarray(obj), default_name)
+        return (arr, obj.name)
+    return (arr, default_name)
 
 
 def _to_pandas(obj):

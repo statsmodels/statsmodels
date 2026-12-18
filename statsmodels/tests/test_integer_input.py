@@ -1,0 +1,492 @@
+"""
+Integer data give the same results as the same values stored as double
+
+Products, powers and differences of small integer data, such as int8, wrap
+around silently in the integer dtype. Public functions convert integer input
+to floating point where it enters, so int8, uint8 and int16 data must give the
+results of the same values stored as float64.
+
+Each case draws its data from ``make``. The two runs of a case see identical
+values, as float64 in the reference run and in the integer dtype under test
+in the other.
+"""
+
+import numpy as np
+from numpy.testing import assert_allclose
+import pandas as pd
+import pytest
+
+import statsmodels.api as sm
+from statsmodels.discrete.count_model import ZeroInflatedPoisson
+from statsmodels.distributions.empirical_distribution import monotone_fn_inverter
+from statsmodels.emplike.aft_el import emplikeAFT
+from statsmodels.imputation.ros import impute_ros
+from statsmodels.nonparametric.api import (
+    KDEMultivariate,
+    KDEMultivariateConditional,
+    KernelCensoredReg,
+    KernelReg,
+)
+from statsmodels.othermod.betareg import BetaModel
+from statsmodels.regression.gmm import IVGMM
+from statsmodels.stats import multivariate, proportion, rates
+from statsmodels.stats.descriptivestats import describe
+from statsmodels.stats.diagnostic import breaks_cusumolsresid, linear_lm
+from statsmodels.stats.meta_analysis import effectsize_smd
+from statsmodels.stats.power import (
+    NormalIndPower,
+    TTestIndPower,
+    normal_power_het,
+    tt_solve_power,
+)
+from statsmodels.stats.stattools import durbin_watson
+from statsmodels.stats.weightstats import ttost_ind, ttost_paired
+from statsmodels.tsa.arima.model import ARIMA
+from statsmodels.tsa.statespace.tools import companion_matrix, diff, is_invertible
+
+DTYPES = [np.int8, np.uint8, np.int16]
+# Realistic magnitudes that fit the dtype; their squares and sums do not
+RANGES = {np.int8: (-100, 100), np.uint8: (0, 200), np.int16: (-2000, 2000)}
+
+
+class Maker:
+    """Draw integer-valued data, stored as ``dtype``, in the range of ``kind``"""
+
+    def __init__(self, dtype, kind):
+        self.dtype = dtype
+        self.low, self.high = RANGES[kind]
+        self.rng = np.random.default_rng(20261218)
+
+    def __call__(self, shape, const=False, positive=False):
+        low = 1 if positive else self.low
+        values = self.rng.integers(low, self.high, size=shape, endpoint=True)
+        if const:
+            values = np.column_stack([np.ones(values.shape[0], dtype=int), values])
+        return values.astype(self.dtype)
+
+
+def _linear_lm(make):
+    lm, lm_pval, ftest = linear_lm(make(200), make((200, 2), const=True))
+    return lm, lm_pval, ftest.fvalue
+
+
+def _bw(x):
+    # A bandwidth of the scale of the data, the same in both runs
+    return np.std(np.asarray(x, dtype=float), axis=0)
+
+
+def _kde_multivariate(make):
+    data = make((60, 2))
+    kde = KDEMultivariate(data, var_type="cc", bw="normal_reference")
+    return kde.bw, kde.pdf(), kde.cdf(data[:5])
+
+
+def _kde_conditional(make):
+    endog, exog = make(60), make(60)
+    kde = KDEMultivariateConditional(
+        endog, exog, dep_type="c", indep_type="c", bw="normal_reference"
+    )
+    return kde.bw, kde.pdf(), kde.cdf()
+
+
+def _kernel_reg(make):
+    endog, exog = make(60), make((60, 1))
+    mean, mfx = KernelReg(endog, exog, var_type="c", bw=_bw(exog)).fit(exog[:5])
+    return mean, mfx
+
+
+def _kernel_censored_reg(make):
+    endog, exog = make(60, positive=True), make((60, 1))
+    mod = KernelCensoredReg(endog, exog, var_type="c", reg_type="ll", bw=_bw(exog))
+    return mod.fit()
+
+
+def _monotone_fn_inverter(make):
+    x = np.sort(make(50, positive=True))
+    inverse = monotone_fn_inverter(np.sqrt, x)
+    low, high = np.sqrt(float(x[0])), np.sqrt(float(x[-1]))
+    return inverse(np.linspace(low, high, 20))
+
+
+def _float_data(nobs):
+    # Continuous data, the same in both runs
+    rng = np.random.default_rng(1218)
+    exog = sm.add_constant(rng.standard_normal(nobs))
+    return rng.standard_normal(nobs), exog, rng
+
+
+def _glm_exposure(make):
+    _, exog, rng = _float_data(200)
+    exposure = make(200, positive=True)
+    endog = rng.poisson(np.exp(exog @ [-2.0, 0.3]) * exposure.astype(float))
+    mod = sm.GLM(endog, exog, family=sm.families.Poisson(), exposure=exposure)
+    params = np.array([-2.0, 0.2])
+    predicted = mod.predict(params, exog[:5], exposure=exposure[:5])
+    return mod.loglike(params), mod.score(params), predicted
+
+
+def _glm_weights(make):
+    endog, exog, _ = _float_data(200)
+    var_weights, freq_weights = make(200, positive=True), make(200, positive=True)
+    mod = sm.GLM(endog, exog, var_weights=var_weights, freq_weights=freq_weights)
+    res = mod.fit()
+    return mod.loglike(np.array([0.1, 0.2]), scale=1.5), res.llf, res.resid_pearson
+
+
+def _count_exposure(make):
+    _, exog, rng = _float_data(200)
+    exposure = make(200, positive=True)
+    endog = rng.poisson(np.exp(exog @ [-2.0, 0.3]) * exposure.astype(float))
+    params = np.array([-2.0, 0.2])
+    mod = sm.Poisson(endog, exog, exposure=exposure)
+    predicted = mod.predict(params, exog[:5], exposure=exposure[:5])
+    zip_mod = ZeroInflatedPoisson(endog, exog, exposure=exposure)
+    zip_predicted = zip_mod.predict(
+        np.array([-1.0, -2.0, 0.2]),
+        exog[:5],
+        exog_infl=np.ones((5, 1)),
+        exposure=exposure[:5],
+    )
+    return mod.loglike(params), mod.score(params), predicted, zip_predicted
+
+
+def _wls(make):
+    endog, exog, _ = _float_data(200)
+    mod = sm.WLS(endog, exog, weights=make(200, positive=True))
+    res = mod.fit()
+    return mod.whiten(endog), mod.loglike(np.array([0.1, 0.2])), res.params, res.llf
+
+
+def _gls(make):
+    endog, exog, _ = _float_data(100)
+    variances = make(100, positive=True)
+    res_1d = sm.GLS(endog, exog, sigma=variances).fit()
+    res_2d = sm.GLS(endog, exog, sigma=np.diag(variances)).fit()
+    return res_1d.params, res_1d.bse, res_2d.params, res_2d.bse
+
+
+def _ivgmm(make):
+    # a constant, a dummy and a count as instruments
+    dummy, count = make(300) % 2, make(300, positive=True)
+    instrument = np.column_stack([np.ones_like(count), dummy, count])
+    rng = np.random.default_rng(1218)
+    regressor = 0.5 * dummy + 0.01 * count + rng.standard_normal(300)
+    exog = sm.add_constant(regressor)
+    endog = exog @ [1.0, 0.4] + rng.standard_normal(300)
+    res = IVGMM(endog, exog, instrument).fit(maxiter=2, optim_args={"disp": 0})
+    return res.params, res.bse, res.jval
+
+
+def _recursive_ls(make):
+    # without a constant, rsquared uses the uncentered total sum of squares
+    res = sm.RecursiveLS(make(100), make((100, 2))).fit()
+    return res.params, res.uncentered_tss, res.rsquared, res.llf
+
+
+def _emplike_aft(make):
+    rng = np.random.default_rng(1218)
+    exog = sm.add_constant(rng.standard_normal(60))
+    endog = np.exp(1 + 0.5 * exog[:, 1] + 0.3 * rng.standard_normal(60))
+    # ties of the event times are sorted by the censoring indicator
+    endog[1::4] = endog[::4]
+    censors = make(60) % 2
+    res = emplikeAFT(endog, exog, censors).fit()
+    return res.params, res.test_beta([0.5], [1])
+
+
+def _impute_ros(make):
+    rng = np.random.default_rng(1218)
+    observations = make(40, positive=True)
+    # ROS with 30% censored and substitution with 90% censored
+    censored = rng.random(40) < 0.3
+    mostly_censored = rng.random(40) < 0.9
+    return (
+        impute_ros(observations, censored),
+        impute_ros(observations, mostly_censored),
+    )
+
+
+def _arima(make):
+    # the start parameters are estimated from the differenced data
+    return ARIMA(make(100), order=(1, 1, 0), trend="t").start_params
+
+
+def _scalars(make, *values):
+    # NumPy integer scalars, such as the sum of a uint8 indicator column
+    return tuple(np.array(v).astype(make.dtype)[()] for v in values)
+
+
+def _proportions_2indep(make):
+    counts = _scalars(make, 45, 100, 62, 95)
+    out = []
+    for compare in ("diff", "ratio", "odds-ratio"):
+        res = proportion.test_proportions_2indep(
+            *counts, compare=compare, method="score"
+        )
+        ci = proportion.confint_proportions_2indep(
+            *counts, compare=compare, method="score"
+        )
+        out += [res.statistic, res.pvalue, *ci]
+    # the smoothed methods add products of the counts
+    smoothed = (("diff", "agresti-caffo"), ("odds-ratio", "logit-smoothed"))
+    for compare, method in smoothed:
+        res = proportion.test_proportions_2indep(
+            *counts, compare=compare, method=method
+        )
+        out += [res.statistic, res.pvalue]
+    res = proportion.score_test_proportions_2indep(*counts, compare="diff")
+    return (*out, res.statistic, res.pvalue)
+
+
+def _rates_2indep(make):
+    counts = _scalars(make, 60, 100, 75, 110)
+    out = []
+    for compare in ("ratio", "diff"):
+        res = rates.test_poisson_2indep(*counts, compare=compare, method="score")
+        ci = rates.confint_poisson_2indep(*counts, compare=compare, method="score")
+        out += [res.statistic, res.pvalue, *ci]
+    return (*out, *rates.etest_poisson_2indep(*counts))
+
+
+def _poisson_1samp(make):
+    # np.sqrt of int8 and uint8 counts is half precision
+    res = rates.test_poisson(_scalars(make, 37)[0], 120.0, 0.25, method="sqrt")
+    counts = np.array([37, 52]).astype(make.dtype)
+    return (res.statistic, res.pvalue, *rates.confint_poisson(counts, 120.0, "sqrt"))
+
+
+def _ttost(make):
+    # paired scores from 1 to 5; x1 - x2 of uint8 data wrapped around
+    rng = np.random.default_rng(1218)
+    x1 = rng.integers(1, 6, 80)
+    x2 = np.clip(x1 + rng.integers(-1, 2, 80), 1, 5)
+    x1, x2 = x1.astype(make.dtype), x2.astype(make.dtype)
+    pvalue, lower, upper = ttost_paired(x1, x2, -0.5, 0.5)
+    pvalue_log, lower_log, upper_log = ttost_ind(x1, x2, 0.8, 1.25, transform=np.log)
+    return pvalue, *lower[:2], *upper[:2], pvalue_log, *lower_log[:2], *upper_log[:2]
+
+
+def _power(make):
+    # nobs2 = nobs1 * ratio and the degrees of freedom overflowed
+    (nobs,) = _scalars(make, 120)
+    return (
+        TTestIndPower().power(0.3, nobs, 0.05, ratio=2),
+        NormalIndPower().power(0.3, nobs, 0.05, ratio=2),
+        tt_solve_power(effect_size=0.2, nobs=nobs, alpha=0.05),
+        normal_power_het(0.2, nobs, 0.05, std_null=1.0, std_alternative=1.2),
+    )
+
+
+def _power_2indep(make):
+    # np.sqrt of the sample sizes was half precision
+    nobs = np.array([50, 100, 120]).astype(make.dtype)
+    results = (
+        proportion.power_proportions_2indep(0.1, 0.4, nobs),
+        rates.power_poisson_ratio_2indep(0.5, 0.7, nobs),
+        rates.power_poisson_diff_2indep(0.5, 0.7, nobs),
+        rates.power_negbin_ratio_2indep(1.2, 0.5, nobs),
+        rates.power_equivalence_poisson_2indep(5.0, 5.2, nobs, 0.8, 1.25),
+        rates.power_equivalence_neginb_2indep(5.0, 5.2, nobs, 0.8, 1.25),
+    )
+    # some return the power, others a results instance
+    return tuple(getattr(res, "power", res) for res in results)
+
+
+def _effectsize_smd(make):
+    nobs1 = np.array([60, 70]).astype(make.dtype)
+    nobs2 = np.array([55, 65]).astype(make.dtype)
+    mean1, sd1 = np.array([5.2, 4.1]), np.array([1.1, 1.3])
+    mean2, sd2 = np.array([4.8, 3.6]), np.array([1.2, 1.1])
+    return effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2)
+
+
+def _cov_oneway(make):
+    cov1 = np.array([[1.0, 0.3], [0.3, 1.2]])
+    cov2 = np.array([[1.1, 0.25], [0.25, 0.9]])
+    nobs = np.array([90, 110]).astype(make.dtype)
+    res = multivariate.test_cov_oneway([cov1, cov2], nobs)
+    return res.statistic, res.pvalue, res.statistic_chi2, res.pvalue_chi2
+
+
+CASES = {
+    "ARIMA": _arima,
+    "GLM exposure": _glm_exposure,
+    "GLM freq_weights and var_weights": _glm_weights,
+    "GLS": _gls,
+    "IVGMM": _ivgmm,
+    "Poisson and ZeroInflatedPoisson exposure": _count_exposure,
+    "RecursiveLS": _recursive_ls,
+    "WLS": _wls,
+    "emplikeAFT": _emplike_aft,
+    "impute_ros": _impute_ros,
+    "KDEMultivariate": _kde_multivariate,
+    "KDEMultivariateConditional": _kde_conditional,
+    "KernelCensoredReg": _kernel_censored_reg,
+    "KernelReg": _kernel_reg,
+    "monotone_fn_inverter": _monotone_fn_inverter,
+    "breaks_cusumolsresid": lambda make: breaks_cusumolsresid(make(200))[:2],
+    "describe": lambda make: describe(make((200, 2))).to_numpy(),
+    "durbin_watson": lambda make: durbin_watson(make((200, 2))),
+    "linear_lm": _linear_lm,
+    "statespace.tools.diff": lambda make: diff(
+        make(200), k_diff=1, k_seasonal_diff=1, seasonal_periods=4
+    ),
+    # the start parameters difference exog, which wrapped around for uint8
+    "confint_poisson and test_poisson": _poisson_1samp,
+    "effectsize_smd": _effectsize_smd,
+    "power of the t and normal tests": _power,
+    "power of two-sample proportions and rates": _power_2indep,
+    "proportions of two samples": _proportions_2indep,
+    "rates of two samples": _rates_2indep,
+    "test_cov_oneway": _cov_oneway,
+    "ttost_paired and ttost_ind": _ttost,
+    "SARIMAX differenced exog": lambda make: sm.tsa.SARIMAX(
+        np.cumsum(np.random.default_rng(1218).standard_normal(150)),
+        exog=make((150, 2)),
+        order=(1, 1, 0),
+    ).start_params,
+}
+
+
+@pytest.mark.parametrize("dtype", DTYPES, ids=lambda dt: np.dtype(dt).name)
+@pytest.mark.parametrize("name", sorted(CASES))
+def test_integer_input(name, dtype):
+    func = CASES[name]
+    expected = func(Maker(np.float64, dtype))
+    actual = func(Maker(dtype, dtype))
+    if not isinstance(expected, tuple):
+        expected, actual = (expected,), (actual,)
+    assert len(actual) == len(expected)
+    for act, exp in zip(actual, expected, strict=True):
+        assert_allclose(np.asarray(act, dtype=float), exp, rtol=1e-10)
+
+
+@pytest.mark.parametrize("dtype", DTYPES, ids=lambda dt: np.dtype(dt).name)
+@pytest.mark.parametrize("model", [sm.Poisson, sm.NegativeBinomial])
+def test_count_model_offset(model, dtype):
+    # The offset enters the start values through exp(offset)
+    _, exog, rng = _float_data(50)
+    offset = Maker(dtype, dtype)(50)
+    mod = model(rng.poisson(2.0, 50), exog, offset=offset)
+    assert mod.offset.dtype == np.float64
+    assert_allclose(mod.offset, offset.astype(float), rtol=1e-12)
+
+
+FAMILIES = [
+    sm.families.Poisson(),
+    sm.families.Gaussian(),
+    sm.families.Gamma(),
+    sm.families.Binomial(),
+    sm.families.InverseGaussian(),
+    sm.families.NegativeBinomial(alpha=1.0),
+    sm.families.Tweedie(var_power=1.5),
+]
+
+
+@pytest.mark.parametrize("dtype", DTYPES, ids=lambda dt: np.dtype(dt).name)
+@pytest.mark.parametrize("family", FAMILIES, ids=lambda f: type(f).__name__)
+def test_family_methods(family, dtype):
+    # Direct calls of the family methods, outside GLM: integer endog and
+    # var_weights overflowed, wrapped around or were half precision
+    rng = np.random.default_rng(1218)
+    if isinstance(family, sm.families.Binomial):
+        endog = rng.integers(0, 2, 60)
+        mu = rng.uniform(0.2, 0.8, 60)
+    else:
+        endog = rng.integers(1, 30, 60)
+        mu = endog + rng.uniform(-0.4, 0.4, 60)
+    var_weights = rng.integers(1, 5, 60)
+
+    def methods(endog, var_weights):
+        return (
+            family.loglike_obs(endog, mu, var_weights=var_weights, scale=1.3),
+            family.loglike(endog, mu, var_weights=var_weights, scale=1.3),
+            family.deviance(endog, mu, var_weights=var_weights),
+            family.resid_dev(endog, mu, var_weights=var_weights),
+            family.resid_anscombe(endog, mu, var_weights=var_weights),
+            family.starting_mu(endog),
+        )
+
+    expected = methods(endog.astype(float), var_weights.astype(float))
+    actual = methods(endog.astype(dtype), var_weights.astype(dtype))
+    for act, exp in zip(actual, expected, strict=True):
+        assert_allclose(act, exp, rtol=1e-10)
+
+
+@pytest.mark.parametrize("dtype", ["uint8", "UInt8", "Int8", "int16", "bool"])
+@pytest.mark.parametrize("frame", [False, True], ids=["Series", "DataFrame"])
+def test_statespace_diff_pandas(dtype, frame):
+    # Series.diff wraps around for uint8, keeps nullable integer dtypes and
+    # takes the xor of bool
+    kind = {"uint8": np.uint8, "UInt8": np.uint8, "Int8": np.int8}.get(dtype, np.int16)
+    values = Maker(np.float64, kind)(40)
+    if dtype == "bool":
+        values = values % 2
+    data = pd.Series(values).astype(dtype)
+    if frame:
+        data = pd.DataFrame({"x": data, "y": np.arange(40, dtype=np.float32)})
+    kwargs = {"k_diff": 1, "k_seasonal_diff": 1, "seasonal_periods": 4}
+    expected = diff(np.asarray(data, dtype=float), **kwargs)
+    actual = diff(data, **kwargs)
+    assert isinstance(actual, type(data))
+    assert_allclose(np.asarray(actual, dtype=float), expected, rtol=1e-12)
+    if frame:
+        assert actual["y"].dtype == np.float32
+
+
+def test_beta_model_bool_frame_exog_precision():
+    # boolean dummies in a DataFrame made an object array
+    rng = np.random.default_rng(1218)
+    exog = sm.add_constant(rng.standard_normal(200))
+    dummy = rng.random(200) < 0.5
+    endog = rng.beta(2 + dummy, 3, size=200)
+    frame = pd.DataFrame({"const": 1.0, "dummy": dummy})
+    expected = BetaModel(endog, exog, exog_precision=frame.astype(float))
+    model = BetaModel(endog, exog, exog_precision=frame)
+    params = np.array([0.1, 0.2, 1.5, 0.5])
+    assert_allclose(model.loglike(params), expected.loglike(params), rtol=1e-12)
+    new = {"exog": exog[:5], "which": "precision"}
+    assert_allclose(
+        model.predict(params, exog_precision=frame[:5], **new),
+        expected.predict(params, exog_precision=frame.astype(float)[:5], **new),
+        rtol=1e-12,
+    )
+
+
+def test_emplike_aft_bool_censors():
+    rng = np.random.default_rng(1218)
+    exog = sm.add_constant(rng.standard_normal(60))
+    endog = np.exp(1 + 0.5 * exog[:, 1] + 0.3 * rng.standard_normal(60))
+    censors = rng.random(60) < 0.8
+    expected = emplikeAFT(endog, exog, censors.astype(float)).fit().params
+    actual = emplikeAFT(endog, exog, censors).fit().params
+    assert_allclose(actual, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("dtype", [int, np.int8, np.uint8, np.int16])
+def test_companion_matrix_integer_coefficients(dtype):
+    # the coefficients are divided by the leading one, 2, and negated
+    polynomial = np.array([2, 1, 3], dtype=dtype)
+    expected = companion_matrix(polynomial.astype(float))
+    assert_allclose(expected, [[-0.5, 1.0], [-1.5, 0.0]], rtol=1e-12)
+    assert_allclose(companion_matrix(polynomial), expected, rtol=1e-12)
+    assert_allclose(companion_matrix(polynomial.tolist()), expected, rtol=1e-12)
+    # matrix coefficients, with a leading matrix that is not the identity,
+    # with the identity given as 1, and stacked in a 3-dim array
+    leading = 2 * np.eye(2, dtype=dtype)
+    lag = np.array([[1, 2], [3, 4]], dtype=dtype)
+    for coefficients in ([leading, lag], [1, lag], np.stack([leading, lag])):
+        expected = companion_matrix([np.asarray(c, dtype=float) for c in coefficients])
+        assert_allclose(companion_matrix(coefficients), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "polynomial, invertible",
+    # 2 - L - L**2 = (1 - L)(2 + L) has a unit root
+    [(np.array([2, -1, -1]), False), (np.array([4, 1, 1], dtype=np.uint8), True)],
+    ids=["unit-root", "uint8"],
+)
+def test_is_invertible_integer_coefficients(polynomial, invertible):
+    assert is_invertible(polynomial.astype(float)) == invertible
+    assert is_invertible(polynomial) == invertible
+

@@ -4,8 +4,6 @@ Dynamic factor model
 Author: Chad Fulton
 License: BSD-3
 """
-from statsmodels.compat.pandas import MONTH_END, QUARTER_END
-
 from collections import OrderedDict
 from copy import deepcopy
 from warnings import warn
@@ -1661,8 +1659,8 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             # Combine the datasets
             quarterly_resamp = endog_quarterly.copy()
             quarterly_resamp.index = quarterly_resamp.index.to_timestamp()
-            quarterly_resamp = quarterly_resamp.resample(QUARTER_END).first()
-            quarterly_resamp = quarterly_resamp.resample(MONTH_END).first()
+            quarterly_resamp = quarterly_resamp.resample("QE").first()
+            quarterly_resamp = quarterly_resamp.resample("ME").first()
             quarterly_resamp.index = quarterly_resamp.index.to_period()
 
             endog = pd.concat([endog_monthly, quarterly_resamp], axis=1)

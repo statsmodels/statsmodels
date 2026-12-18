@@ -58,6 +58,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tools.tools import pinv_extended
 from statsmodels.tools.validation import (
+    array_like,
     bool_like,
     float_like,
     int_like,
@@ -264,7 +265,7 @@ def _get_sigma(sigma, nobs):
     """
     if sigma is None:
         return None, None
-    sigma = np.asarray(sigma).squeeze()
+    sigma = array_like(sigma, "sigma", dtype=np.floating, mindim=None).squeeze()
     if sigma.ndim == 0:
         sigma = np.repeat(sigma, nobs)
     if sigma.ndim == 1:
@@ -1046,6 +1047,12 @@ class GLS(RegressionModel):
        interface, a 2-d `sigma` refers to all rows of the data; before, it
        raised a ``ValueError`` if a row was dropped.
 
+    .. versionchanged:: 0.16.0
+
+       An integer or boolean `sigma` is converted to double. The whitening
+       matrix of a small integer `sigma`, such as int8, was computed in half
+       or single precision.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -1348,6 +1355,12 @@ class WLS(RegressionModel):
        missing values are handled. Before, ``-inf`` in exog, and inf or nan in
        the other arrays, were not detected until the model was fit.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean ``weights`` are converted to double. The square
+       root and log of small integer weights, such as int8, were computed in
+       half precision.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -1372,7 +1385,7 @@ class WLS(RegressionModel):
     ):
         if type(self) is WLS:
             self._check_kwargs(kwargs)
-        weights = np.array(weights)
+        weights = array_like(weights, "weights", dtype=np.floating, mindim=None)
         if weights.shape == ():
             if (
                 missing == "drop"
@@ -3886,7 +3899,12 @@ class RegressionResults(base.LikelihoodModelResults):
             then the same small sample correction as in the case of
             `covtype='cluster'` is used.
           ``df_correction`` : bool, optional
-            The adjustment to df_resid, see cov_type 'cluster' above
+            The adjustment to df_resid, see cov_type 'cluster' above. The
+            degrees of freedom are the number of panel units minus one, as in
+            Stata's ``xtscc``, where the number of units is one plus the number
+            of times ``time`` decreases from one observation to the next, so
+            the data have to be stacked by unit with ``time`` increasing within
+            each unit.
 
         - 'hac-panel': heteroscedasticity and autocorrelation robust standard
           errors in panel data. The data needs to be sorted in this case, the
