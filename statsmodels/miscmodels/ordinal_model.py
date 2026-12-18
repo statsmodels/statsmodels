@@ -161,11 +161,16 @@ class OrderedModel(GenericLikelihoodModel):
         # values are also dropped from it
         super().__init__(endog, exog, offset=offset, **kwds)
         k_levels = None  # initialize
+        if is_pandas:
+            # the data handling converts the codes to double; they are indices
+            self.endog = self.endog.astype(np.intp)
         if not is_pandas:
             if self.endog.ndim == 1:
                 unique, index = np.unique(self.endog, return_inverse=True)
                 self.endog = index
-                labels = unique
+                # the labels keep the dtype of the data, for example integer
+                # levels, which the data handling converts to double
+                labels = unique.astype(np.asarray(self.data.orig_endog).dtype)
                 # isna also handles string labels
                 if pd.isna(labels).any():
                     msg = (

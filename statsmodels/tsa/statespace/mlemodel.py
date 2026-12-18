@@ -18,7 +18,7 @@ import pandas as pd
 from scipy.stats import norm
 
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
-from statsmodels.base.data import PandasData
+from statsmodels.base.data import PandasData, _integer_to_double
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.eval_measures import aic, aicc, bic, hqic
@@ -242,8 +242,10 @@ class MLEModel(tsbase.TimeSeriesModel):
         exog : ndarray or None
             The exogenous data, if any.
         """
+        # integer and boolean data are converted to double, as in ModelData
         endog = np.require(
-            np.array(self.data.orig_endog, copy=True), requirements=["W", "C"]
+            _integer_to_double(np.array(self.data.orig_endog, copy=True)),
+            requirements=["W", "C"],
         ).copy()
         exog = self.data.orig_exog
         if exog is not None:
