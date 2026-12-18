@@ -1,24 +1,4 @@
-import functools
-
 import numpy as np
-
-
-def _safe_is_pandas_categorical_dtype(dt):
-    """Check whether a dtype is a pandas categorical dtype"""
-    import pandas as pd
-
-    return isinstance(dt, pd.CategoricalDtype)
-
-
-def monkey_patch_cat_dtype():
-    """Patch patsy to use a version-compatible categorical dtype check"""
-    try:
-        import patsy.util
-
-        patsy.util.safe_is_pandas_categorical_dtype = _safe_is_pandas_categorical_dtype
-    except ImportError:
-        # Future protection is using formulaic for formulas without patsy
-        pass
 
 
 # Vendored from patsy.mgcv_cubic_splines._get_all_sorted_knots
@@ -130,18 +110,3 @@ def get_all_sorted_knots(
         )
 
     return all_knots
-
-
-@functools.cache
-def ensure_patsy_compat():
-    """Apply the patsy categorical dtype compatibility patch, if possible"""
-    try:
-        import patsy.util  # noqa: F401
-    except ImportError:
-        # patsy not installed skip applying the patch now
-        return
-    try:
-        monkey_patch_cat_dtype()
-    except Exception:
-        # Intentionally ignored to avoid breaking import time behavior
-        return

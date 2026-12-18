@@ -1,10 +1,7 @@
 from statsmodels.compat.patsy import get_all_sorted_knots
 
-import warnings
-
 import numpy as np
 from numpy.testing import assert_allclose
-import pandas as pd
 import pytest
 
 
@@ -50,28 +47,3 @@ def test_get_all_sorted_knots_patsy(n_inner_knots):
         x, n_inner_knots=n_inner_knots
     )
     assert_allclose(_knots(x, n_inner_knots), expected, rtol=1e-15)
-
-
-def test_patsy_categorical_dtype():
-    # statsmodels.formula patches patsy's check of the categorical dtype.
-    # The check must recognize a pandas categorical without a warning.
-    pytest.importorskip("patsy")
-    import patsy
-
-    import statsmodels.formula.api  # noqa: F401
-
-    categorical = pd.Categorical(["a", "c", "a", "b"], categories=["b", "a", "c"])
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        is_cat = patsy.util.safe_is_pandas_categorical_dtype
-        assert is_cat(categorical.dtype)
-        assert is_cat(pd.CategoricalDtype(["x", "y"]))
-        assert not is_cat(np.dtype(float))
-        assert not is_cat(np.dtype(object))
-        assert not is_cat(pd.Int64Dtype())
-        data = pd.DataFrame({"g": categorical})
-        design = patsy.dmatrix("g", data, return_type="dataframe")
-    # Treatment coding with the categories in their order, "b" the reference
-    assert list(design.columns) == ["Intercept", "g[T.a]", "g[T.c]"]
-    expected = [[1.0, 1.0, 0.0], [1.0, 0.0, 1.0], [1.0, 1.0, 0.0], [1.0, 0.0, 0.0]]
-    assert_allclose(design.to_numpy(), expected, rtol=1e-15)
