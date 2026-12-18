@@ -6078,8 +6078,7 @@ def test_exchangeable_bias_correction(family, dep_params, params):
     assert_allclose(alpha, dep_params, rtol=1e-8)
     assert_allclose(res.params, params, rtol=1e-6)
 
-    # the MAEE moment equations hold at the solution, with
-    # (I - H)^{-1} = V (V - D B^{-1} D')^{-1} for each group
+    # MAEE moment equations hold, with (I - H)^{-1} = V (V - D B^{-1} D')^{-1}
     lpr = exog @ res.params
     mu = fam.link.inverse(lpr)
     a = fam.variance(mu)
