@@ -18,6 +18,8 @@ http://www.mwsug.org/proceedings/2006/stats/MWSUG-2006-SD08.pdf
 from statsmodels.compat.numpy import np_matrix_rank
 from statsmodels.compat.pandas import deprecate_kwarg
 
+import warnings
+
 import numpy as np
 
 from statsmodels.base import model
@@ -27,7 +29,13 @@ from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import SpecificationWarning
-from statsmodels.tools.validation import array_like, bool_like, string_like
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    float_like,
+    int_like,
+    string_like,
+)
 
 _predict_docstring = """
     Returns predicted values from the proportional hazards
@@ -2094,7 +2102,19 @@ class PHReg(model.LikelihoodModel):
         params : array_like
             The proportional hazards model parameters.
         scale : float, optional
-            Present for compatibility, not used.
+            The scale of the distribution.  The proportional hazards model
+            has no scale parameter, so the only valid value is 1.  The
+            argument is accepted so that `get_distribution` can be called
+            like the ``get_distribution`` of models that have a scale
+            parameter, as `statsmodels.stats.mediation.Mediation` does
+            with the scale of the fitted mediator model, which is 1 for
+            proportional hazards regression.
+
+            .. versionchanged:: 0.16.0
+
+               A value other than 1 gives a ``FutureWarning``.  It is
+               ignored, and will raise a ``ValueError`` after statsmodels
+               0.18 is released.
         exog : ndarray, optional
             A design matrix, defaults to model.exog.
 
@@ -2110,6 +2130,17 @@ class PHReg(model.LikelihoodModel):
         of the survivor function that puts all mass on the observed
         failure times within a stratum.
         """
+
+        scale = float_like(scale, "scale", optional=True)
+        if scale is not None and scale != 1:
+            warnings.warn(
+                "The proportional hazards model has no scale parameter, so "
+                f"scale must be 1. The scale {scale} is ignored. After "
+                "statsmodels 0.18 is released, a scale other than 1 will "
+                "raise a ValueError.",
+                FutureWarning,
+                stacklevel=2,
+            )
 
         surv = self.surv
         bhaz = self.baseline_cumulative_hazard(params)
@@ -2545,8 +2576,18 @@ class rv_discrete_float:
 
         Parameters
         ----------
-        n : object, optional
-            Not used, present for signature compatibility.
+        n : int, optional
+            The number of draws, which is the number of distributions (the
+            rows of `xk`), since one value is drawn from each distribution.
+            The argument is accepted so that `rvs` can be called with a
+            sample size like the ``rvs`` of other distributions, as
+            `statsmodels.stats.mediation.Mediation` does.
+
+            .. versionchanged:: 0.16.0
+
+               A value other than the number of rows of `xk` gives a
+               ``FutureWarning``.  It is ignored, and will raise a
+               ``ValueError`` after statsmodels 0.18 is released.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             If `rng` is None, a new ``Generator`` is created using fresh
             entropy from the operating system. If `rng` is an int, a new
@@ -2567,7 +2608,18 @@ class rv_discrete_float:
             A vector containing one random draw for each row of `xk`.
         """
 
-        n = self.xk.shape[0]
+        n_dist = self.xk.shape[0]
+        n = int_like(n, "n", optional=True)
+        if n is not None and n != n_dist:
+            warnings.warn(
+                f"rvs draws one value from each of the {n_dist} "
+                f"distributions, so n must be {n_dist}. n={n} is ignored. "
+                "After statsmodels 0.18 is released, a value of n other "
+                f"than {n_dist} will raise a ValueError.",
+                FutureWarning,
+                stacklevel=3,
+            )
+        n = n_dist
         rng = check_random_state(rng, deprecated=True)
         u = rng.uniform(size=n)
         ix = (self.cpk < u[:, None]).sum(1)
