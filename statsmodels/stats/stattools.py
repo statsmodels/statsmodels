@@ -46,11 +46,36 @@ def durbin_watson(resids, axis=0):
     always be between 0 and 4. The closer to 0 the statistic, the more
     evidence for positive serial correlation. The closer to 4, the more
     evidence for negative serial correlation.
+
+    .. versionchanged:: 0.16.0
+       Integer inputs use arbitrary-precision arithmetic to avoid overflow.
     """
     resids = np.asarray(resids)
+    is_integer = np.issubdtype(resids.dtype, np.integer)
+    if is_integer:
+        # Object arithmetic uses Python integers, avoiding fixed-width overflow.
+        resids = resids.astype(object)
     diff_resids = np.diff(resids, 1, axis=axis)
-    dw = np.sum(diff_resids**2, axis=axis) / np.sum(resids**2, axis=axis)
-    return dw
+    numerator = np.sum(diff_resids**2, axis=axis)
+    denominator = np.sum(resids**2, axis=axis)
+    if is_integer:
+        zero_denominator = denominator == 0
+        if np.any(zero_denominator):
+            # Upstream emits a NumPy RuntimeWarning for a zero denominator.
+            # Reproduce it with a floating-point 0/0 (so np.errstate still
+            # applies) while keeping the exact integer arithmetic below.
+            if np.ndim(zero_denominator) == 0:
+                _ = np.float64(0) / np.float64(0)
+            else:
+                zeros = np.zeros(np.shape(zero_denominator), dtype=float)
+                _ = zeros / zeros
+        safe_denominator = np.where(
+            zero_denominator, np.array(1, dtype=object), denominator
+        )
+        dw = numerator / safe_denominator
+        dw = np.where(zero_denominator, np.nan, dw)
+        return np.asarray(dw, dtype=float)[()]
+    return numerator / denominator
 
 
 def omni_normtest(resids, axis=0):
