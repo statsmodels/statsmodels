@@ -1057,25 +1057,35 @@ def params_transform_univariate(
     cov_params : ndarray
         Covariance matrix of the parameter estimates.
     link : instance of link function, optional
-        The link function used to transform the parameters. If neither
-        link nor transform are provided, the log link is used.
+        The link function whose inverse transforms the parameters, for
+        example ``links.Log()`` for ``exp(params)``. If neither `link` nor
+        `transform` is provided, the log link is used.
     transform : instance of link function, optional
         Alias for `link`. Not used if `link` is provided.
+
+        .. versionchanged:: 0.16.0
+
+           `transform` is used if `link` is None. Before, it was ignored,
+           and `transform` without `link` raised AttributeError.
     row_labels : list of str, optional
         If row_labels are provided, then they will replace the generated
-        labels.
+        labels. If None and `params` has an index, such as a pandas Series,
+        then its index is used.
 
     Returns
     -------
     PredictionResultsMean
-        The transformed prediction results instance that can be used to
-        calculate confidence intervals for the transformed parameters.
+        The transformed parameters ``link.inverse(params)``, their standard
+        errors by the delta method, and confidence intervals that transform
+        the endpoints of the confidence intervals of `params` based on the
+        normal distribution.
     """
 
     from statsmodels.genmod.families import links
 
-    if link is None and transform is None:
-        link = links.Log()
+    if link is None:
+        # transform is an alias of link
+        link = links.Log() if transform is None else transform
 
     if row_labels is None and hasattr(params, "index"):
         row_labels = params.index
