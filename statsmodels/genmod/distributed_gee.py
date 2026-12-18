@@ -185,9 +185,9 @@ class DistributedGEE:
     and converges to the full-data ``GEE`` estimate. The first refinement
     pass uses the sums at the partition estimates ``b_k``.
 
-    The ``Nested``, ``GlobalOddsRatio`` and ``Equivalence`` structures and
-    ``Autoregressive`` with ``grid=False`` do not pool their dependence
-    parameters, and each partition estimates its own, at ``b`` in each
+    The ``Nested``, ``GlobalOddsRatio`` and ``Equivalence`` structures,
+    ``Autoregressive`` with ``grid=False`` and ``Exchangeable`` with
+    ``bias_correction=True`` do not pool their dependence parameters, and each partition estimates its own, at ``b`` in each
     pass. The estimate then solves the estimating equations of all the
     data with these partition-specific working correlations. It is
     consistent and its robust covariance is valid, but it differs from the
