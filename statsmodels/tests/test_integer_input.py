@@ -20,6 +20,8 @@ from scipy import stats
 import statsmodels.api as sm
 from statsmodels.base.transform import BoxCox
 from statsmodels.discrete.count_model import ZeroInflatedPoisson
+from statsmodels.distributions.copula.api import FrankCopula
+from statsmodels.distributions.copula.archimedean import tau_frank
 from statsmodels.distributions.empirical_distribution import monotone_fn_inverter
 from statsmodels.emplike.aft_el import emplikeAFT
 from statsmodels.gam.smooth_basis import (
@@ -76,8 +78,10 @@ from statsmodels.tools.eval_measures import (
     hqic,
     hqic_sigma,
 )
+from statsmodels.tools.tools import nan_dot
 from statsmodels.tsa.ar_model import sumofsq
 from statsmodels.tsa.arima.model import ARIMA
+from statsmodels.tsa.regime_switching.markov_switching import cy_kim_smoother_log
 from statsmodels.tsa.statespace.kalman_filter import KalmanFilter
 from statsmodels.tsa.statespace.tools import (
     companion_matrix,
@@ -549,6 +553,23 @@ def _local_fdr(make):
     )
 
 
+def _frank(make):
+    # theta 1 uses the series expansion of tau, the others the Debye function
+    thetas = _scalars(make, 1, 5, 60)
+    return tuple(tau_frank(theta) for theta in thetas) + (
+        FrankCopula(theta=thetas[1]).tau(),
+    )
+
+
+def _kim_smoother(make):
+    # log probabilities, which are not integers in practice, only checked for
+    # the conversion
+    transition = np.array([[0.9, 0.2], [0.1, 0.8]])[:, :, None]
+    predicted = _fixed(make, np.arange(60).reshape(2, 30) % 3)
+    filtered = _fixed(make, np.arange(60).reshape(2, 30) % 4)
+    return cy_kim_smoother_log(transition, predicted, filtered)
+
+
 CASES = {
     "ARIMA": _arima,
     "GLM exposure": _glm_exposure,
@@ -588,6 +609,9 @@ CASES = {
     "cov2corr and transform_corr_normal": _correlation,
     "kernel_covariance": _kernel_covariance,
     "BoxCox": _boxcox,
+    "FrankCopula and tau_frank": _frank,
+    "cy_kim_smoother_log": _kim_smoother,
+    "nan_dot": lambda make: nan_dot(make((5, 3)), make((3, 4))),
     "gam smoothers": _gam_smoothers,
     "local_fdr": _local_fdr,
     "nonparametric kernels": _nonparametric_kernels,
@@ -806,6 +830,27 @@ def test_integer_frame_columns(dtype):
     actual = cov_weighted(data, weights)
     for act, exp in zip(actual, cov_weighted(expected, weights), strict=True):
         assert_allclose(np.asarray(act), np.asarray(exp), rtol=1e-6)
+
+
+@pytest.mark.parametrize("dtype", ["Int8", "UInt8", "Int16"])
+def test_nullable_integer_frame_endog(dtype):
+    # a DataFrame endog with nullable integer columns was an object array
+    kind = np.uint8 if dtype == "UInt8" else np.int8
+    values = Maker(np.float64, kind)((80, 2))
+    expected = sm.tsa.VAR(pd.DataFrame(values, columns=["a", "b"])).fit(1)
+    data = pd.DataFrame(values, columns=["a", "b"]).astype(dtype)
+    res = sm.tsa.VAR(data).fit(1)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+
+
+def test_nan_dot_bool():
+    # two boolean arrays gave a boolean product, so 2 became True
+    a = np.array([[True, False], [True, True]])
+    b = np.array([[True, True], [False, True]])
+    expected = a.astype(np.float64) @ b.astype(np.float64)
+    res = nan_dot(a, b)
+    assert res.dtype == np.float64
+    assert_allclose(res, expected, rtol=1e-15)
 
 
 def test_beta_model_bool_frame_exog_precision():

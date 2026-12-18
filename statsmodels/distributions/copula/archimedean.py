@@ -13,6 +13,7 @@ import sys
 import numpy as np
 from scipy import integrate, optimize, stats
 
+from statsmodels.base.data import _integer_to_double
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.validation import array_like
 
@@ -67,8 +68,19 @@ def tau_frank(theta):
     -------
     tau : float
         Kendall's tau for given theta.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `theta` is converted to double. An int8 or uint8 `theta` between -1
+       and 1 raised an OverflowError, larger int8 and uint8 values were computed in
+       half precision, and larger int16 values in single precision.
     """
 
+    # an integer theta overflows in the expansion, and np.fabs of an int8
+    # is a float16
+    theta = _integer_to_double(theta)
     if -1 <= theta <= 1:
         return _tau_frank_expansion(theta)
 

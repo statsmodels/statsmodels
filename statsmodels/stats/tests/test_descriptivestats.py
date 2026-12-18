@@ -412,6 +412,21 @@ def test_description_no_columns_selected(data, kwargs, match):
         Description(data, **kwargs)
 
 
+@pytest.mark.parametrize("dtype", [bool, "boolean"])
+def test_description_bool_columns(dtype):
+    # bool columns are 0/1 numeric data. They were dropped, and data with only
+    # bool columns raised.
+    x = np.arange(40) % 3 == 0
+    data = pd.DataFrame({"a": x, "b": ~x}, dtype=dtype)
+    expected = Description(data.astype(float)).frame
+    pd.testing.assert_frame_equal(Description(data).frame, expected)
+    assert (data.dtypes == dtype).all()
+    data["c"] = np.linspace(0.0, 1.0, 40)
+    res = Description(data).frame
+    assert list(res.columns) == ["a", "b", "c"]
+    assert_allclose(res.loc["mean", "a"], x.mean(), rtol=1e-14)
+
+
 def test_large_ntop(df):
     res = Description(df, ntop=15)
     assert "top_15" in res.frame.index

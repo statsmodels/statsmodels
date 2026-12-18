@@ -382,6 +382,11 @@ class Description:
        The statistics of integer columns are computed in double. The
        "range" of small integer data, such as int8, overflowed and was
        wrong.
+
+    .. versionchanged:: 0.16.0
+
+       Boolean columns are described as numeric 0/1 data. They were left out, and data
+       with only boolean columns raised a ValueError.
     """
 
     _int_fmt = ("nobs", "missing", "distinct")
@@ -420,7 +425,15 @@ class Description:
             col_types += "categorical"
         if not numeric and not categorical:
             raise ValueError("At least one of numeric and categorical must be True")
-        self._data = pd.DataFrame(data).select_dtypes(include)
+        frame = pd.DataFrame(data)
+        # bool columns are numeric 0/1 data, which select_dtypes would drop.
+        # A categorical column with bool categories stays categorical.
+        bool_columns = [i for i, dt in enumerate(frame.dtypes) if dt.kind == "b"]
+        for i in bool_columns:
+            # isetitem inserts a new array, so data is not changed. By
+            # position, which also works with duplicate column labels.
+            frame.isetitem(i, frame.iloc[:, i].astype(np.float64))
+        self._data = frame.select_dtypes(include)
         if self._data.shape[1] == 0:
 
             raise ValueError(f"Selecting {col_types} results in an empty DataFrame")
