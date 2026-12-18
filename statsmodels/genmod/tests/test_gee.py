@@ -37,6 +37,7 @@ import statsmodels.regression.linear_model as lm
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     DomainWarning,
+    IterationLimitWarning,
     SingularMatrixWarning,
     SpecificationWarning,
     ValueWarning,
@@ -6038,3 +6039,127 @@ def test_ordinal_predict_formula(engine, monkeypatch):
     assert res.model.model_spec is not None
     assert res_pickled.model.model_spec is not None
     assert _ordinal_multgee_model().model_spec is None
+
+
+def _influence_data(family):
+    endog, exog, groups = _small_cluster_data()
+    if isinstance(family, families.Binomial):
+        endog = (endog > 1).astype(float)
+    elif isinstance(family, families.Poisson):
+        endog = np.round(np.exp(endog / 3))
+    weights = np.random.default_rng(7254).uniform(0.5, 2, len(endog))
+    return endog, exog, groups, weights
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_influence_gaussian_independence(weighted):
+    # exact refits without each group
+    endog, exog, groups, weights = _influence_data(families.Gaussian())
+    weights = weights if weighted else None
+    res = gee.GEE(endog, exog, groups, weights=weights).fit()
+    infl = res.get_influence()
+    d_params = []
+    for g in range(12):
+        ix = groups != g
+        w = weights[ix] if weighted else None
+        res_g = gee.GEE(endog[ix], exog[ix], groups[ix], weights=w).fit()
+        d_params.append(res.params - res_g.params)
+    assert_allclose(infl.d_params, d_params, rtol=1e-8)
+    assert_allclose(infl.params_one, res.params - infl.d_params, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "family", [families.Gaussian(), families.Binomial(), families.Poisson()]
+)
+@pytest.mark.parametrize("weighted", [False, True])
+def test_influence_one_step(family, weighted):
+    # one scoring step from params without each group, dependence held fixed
+    endog, exog, groups, weights = _influence_data(family)
+    weights = weights if weighted else None
+    res = gee.GEE(
+        endog,
+        exog,
+        groups,
+        family=family,
+        cov_struct=cov_struct.Exchangeable(),
+        weights=weights,
+    ).fit()
+    infl = res.get_influence()
+    dep_params = res.cov_struct.dep_params
+    d_params = []
+    for g in range(12):
+        ix = groups != g
+        cs = cov_struct.Exchangeable()
+        cs.dep_params = dep_params
+        mod_g = gee.GEE(
+            endog[ix],
+            exog[ix],
+            groups[ix],
+            family=family,
+            cov_struct=cs,
+            weights=weights[ix] if weighted else None,
+            update_dep=False,
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", IterationLimitWarning)
+            res_g = mod_g.fit(maxiter=1, start_params=res.params)
+        d_params.append(res.params - res_g.params)
+    # params of the full fit solve the score equations up to ctol
+    assert_allclose(infl.d_params, d_params, rtol=1e-6)
+    assert_allclose(infl.leverage.sum(), 3, rtol=1e-10)
+
+
+def test_influence_bias_reduced():
+    # the Mancl-DeRouen covariance is the sum of outer products of d_params
+    endog, exog, groups, _ = _influence_data(families.Binomial())
+    mod = gee.GEE(
+        endog,
+        exog,
+        groups,
+        family=families.Binomial(),
+        cov_struct=cov_struct.Exchangeable(),
+    )
+    res = mod.fit(cov_type="bias_reduced")
+    infl = res.get_influence()
+    assert_allclose(infl.d_params.T @ infl.d_params, res.cov_robust_bc, rtol=1e-10)
+
+
+def test_influence_summary_frame():
+    endog, exog, groups, _ = _influence_data(families.Gaussian())
+    labels = np.repeat([f"g{g:02d}" for g in range(12)], 4)
+    df = pd.DataFrame(exog[:, 1:], columns=["x1", "x2"])
+    df["y"], df["g"] = endog, labels
+    res = gee.GEE.from_formula("y ~ x1 + x2", groups="g", data=df).fit()
+    infl = res.get_influence()
+    frame = infl.summary_frame()
+    assert_equal(list(frame.index), sorted(set(labels)))
+    assert_equal(
+        list(frame.columns),
+        ["dfb_Intercept", "dfb_x1", "dfb_x2", "cooks_d", "leverage"],
+    )
+    cov_naive = res.cov_naive
+    assert_allclose(
+        frame.iloc[:, :3], infl.d_params / np.sqrt(np.diag(cov_naive)), rtol=1e-12
+    )
+    cooks = [d @ np.linalg.inv(cov_naive) @ d / 3 for d in infl.d_params]
+    assert_allclose(frame["cooks_d"], cooks, rtol=1e-10)
+    assert_allclose(frame["leverage"], infl.leverage, rtol=1e-12)
+
+
+def test_influence_leverage_one():
+    # a group with its own dummy has a leverage eigenvalue of 1
+    endog, exog, groups, _ = _influence_data(families.Gaussian())
+    exog = np.column_stack((exog, groups == 0))
+    res = gee.GEE(endog, exog, groups).fit()
+    infl = res.get_influence()
+    assert np.isnan(infl.d_params[0]).all()
+    assert np.isnan(infl.cooks_distance[0])
+    assert np.isfinite(infl.d_params[1:]).all()
+
+
+def test_influence_constraint():
+    endog, exog, groups, _ = _influence_data(families.Gaussian())
+    lhs = np.array([[0.0, 1.0, 1.0]])
+    res = gee.GEE(endog, exog, groups, constraint=(lhs, np.zeros(1))).fit()
+    with pytest.raises(NotImplementedError, match="constrained"):
+        res.get_influence()
