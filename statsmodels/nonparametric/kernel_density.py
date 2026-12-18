@@ -224,6 +224,9 @@ class KDEMultivariate(GenericKDE):
        small integer data, such as int8, overflowed
        and gave wrong bandwidths and densities.
 
+       Complex data are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
+
     Examples
     --------
     >>> import numpy as np
@@ -755,6 +758,9 @@ class KDEMultivariateConditional(GenericKDE):
        Integer and boolean data are converted to double. Differences of
        small integer data, such as int8, overflowed
        and gave wrong bandwidths and densities.
+
+       Complex data are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
 
     References
     ----------

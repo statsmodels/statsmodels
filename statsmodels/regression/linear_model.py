@@ -266,7 +266,9 @@ def _get_sigma(sigma, nobs):
     """
     if sigma is None:
         return None, None
-    sigma = array_like(sigma, "sigma", dtype=np.floating, mindim=None).squeeze()
+    sigma = array_like(
+        sigma, "sigma", dtype=np.floating, mindim=None, allow_complex=False
+    ).squeeze()
     if sigma.ndim == 0:
         sigma = np.repeat(sigma, nobs)
     if sigma.ndim == 1:
@@ -1054,6 +1056,9 @@ class GLS(RegressionModel):
        matrix of a small integer `sigma`, such as int8, was computed in half
        or single precision.
 
+       A complex `sigma` is deprecated and gives a ``FutureWarning``. It will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -1362,6 +1367,9 @@ class WLS(RegressionModel):
        root and log of small integer weights, such as int8, were computed in
        half precision.
 
+       Complex ``weights`` are deprecated and give a ``FutureWarning``. They
+       will raise a ``TypeError`` after statsmodels 0.18 is released.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -1386,7 +1394,9 @@ class WLS(RegressionModel):
     ):
         if type(self) is WLS:
             self._check_kwargs(kwargs)
-        weights = array_like(weights, "weights", dtype=np.floating, mindim=None)
+        weights = array_like(
+            weights, "weights", dtype=np.floating, mindim=None, allow_complex=False
+        )
         if weights.shape == ():
             if (
                 missing == "drop"

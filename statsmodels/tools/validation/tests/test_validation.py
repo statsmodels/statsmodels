@@ -234,6 +234,40 @@ class TestArrayLike:
         assert a.dtype == np.float64
         np.testing.assert_equal(a, np.asarray(x, dtype=np.float64))
 
+    @pytest.mark.parametrize("dtype", [np.floating, None])
+    @pytest.mark.parametrize("complex_dtype", [np.complex64, np.complex128])
+    def test_allow_complex_false_warns(self, dtype, complex_dtype, use_pandas):
+        x = np.array([1.0, 2.0 + 1.0j, 3.0], dtype=complex_dtype)
+        if use_pandas:
+            x = pd.Series(x)
+        with pytest.warns(FutureWarning, match="^a is complex"):
+            a = array_like(x, "a", dtype=dtype, allow_complex=False)
+        # converted as before
+        assert a.dtype == complex_dtype
+        np.testing.assert_equal(a, np.asarray(x))
+
+    def test_allow_complex_false_real_dtype(self):
+        # the input is checked before a real dtype drops the imaginary part
+        x = np.array([1.0, 2.0 + 1.0j, 3.0])
+        with pytest.warns(np.exceptions.ComplexWarning):
+            with pytest.warns(FutureWarning, match="^a is complex"):
+                a = array_like(x, "a", allow_complex=False)
+        np.testing.assert_equal(a, [1.0, 2.0, 3.0])
+
+    @pytest.mark.parametrize(
+        "x, allow_complex",
+        [
+            (np.array([1.0, 2.0 + 1.0j]), True),
+            (np.array([1.0, 2.0], dtype=np.float32), False),
+            ([1, 2], False),
+        ],
+        ids=["complex-allowed", "float32", "list"],
+    )
+    def test_allow_complex_no_warning(self, x, allow_complex):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)
+            array_like(x, "a", dtype=np.floating, allow_complex=allow_complex)
+
     @pytest.mark.xfail(reason="Failing for now")
     def test_dot(self, use_pandas):
         data = gen_data(2, use_pandas)
