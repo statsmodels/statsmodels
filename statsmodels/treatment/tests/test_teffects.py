@@ -459,6 +459,27 @@ def test_treatment_array_like(kind, meth):
                     rtol=1e-13)
 
 
+@pytest.mark.parametrize("coding", ["one_two", "minus_one_one", "missing"])
+def test_treatment_not_binary(coding):
+    # Only a 0/1 (or boolean) treatment is valid. A treatment coded 1 for the
+    # treated and 2 for the controls was accepted, and ipw, aipw and aipw_wls
+    # used the codes in their weights and gave wrong estimates; -1/1 likewise.
+    formula_outcome = "bweight ~ prenatal1_ + mmarried_ + mage + fbaby_"
+    mod = OLS.from_formula(formula_outcome, dta_cat)
+    tind = np.asarray(dta_cat["mbsmoke_"], dtype=float)
+    if coding == "one_two":
+        treatment = np.where(tind == 1, 1.0, 2.0)
+    elif coding == "minus_one_one":
+        treatment = 2 * tind - 1
+    else:
+        treatment = tind.copy()
+        treatment[10] = np.nan
+    with pytest.raises(ValueError, match="treatment must be coded 1"):
+        TreatmentEffect(mod, treatment, results_select=res_probit)
+    with pytest.raises(ValueError, match="treatment must be coded 1"):
+        TreatmentEffect(mod, treatment)
+
+
 @pytest.mark.parametrize(
     "bounds",
     [(0, 0.5), (0.5, 1), (0.6, 0.4), (0.3, 0.3), (-0.1, 0.9), (0.1, 1.5),
