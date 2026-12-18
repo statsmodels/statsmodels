@@ -243,7 +243,8 @@ class CumIncidenceRight:
     title : str, optional
         Optional title used for plots and summary output.
     freq_weights : array_like, optional
-        Optional frequency weights
+        Optional frequency weights.  With `exog`, they are only used to
+        average the local estimates, see Notes.
 
         .. versionchanged:: 0.16.0
 
@@ -262,13 +263,20 @@ class CumIncidenceRight:
            that the estimates were too large and could exceed 1.
     bw_factor : float, optional
         Band-width multiplier for kernel-based estimation.  Only
-        used if exog is provided.
+        used if exog is provided.  See Notes for the bandwidth of each
+        kernel.
     dimred : bool, optional
         If True, proportional hazards regression models are used to
         reduce exog to two columns by predicting overall events and
         censoring in two separate models.  If False, exog is used
         directly for calculating kernel weights without dimension
         reduction.
+    kernel : {"sum", "product"}, optional
+        The kernel for kernel-based estimation, the sum (the default) or
+        the product of a Gaussian kernel in each predictor.  Only used if
+        exog is provided.  See Notes.
+
+        .. versionadded:: 0.16.0
 
     Attributes
     ----------
@@ -297,6 +305,25 @@ class CumIncidenceRight:
     approach removes bias resulting from dependent censoring when the
     censoring becomes independent conditioned on the columns of exog.
 
+    The local estimates weight each observation by a kernel of the
+    differences ``d1, ..., dp`` between its predictors and the predictors
+    of the point.  The predictors are two standardized risk scores if
+    dimred is True, and the p columns of exog otherwise.
+    ``kernel="sum"`` uses ``exp(-d1**2 / h**2) + ... + exp(-dp**2 / h**2)``,
+    the sum of a Gaussian kernel in each predictor, with bandwidth
+    ``h = bw_factor * n**(-1/3)``, where n is the number of observations.
+    ``kernel="product"`` divides the columns of exog by their standard
+    deviations if dimred is False, and uses
+    ``exp(-(d1**2 + ... + dp**2) / h**2)``, the product of the Gaussian
+    kernels, with bandwidth ``h = bw_factor * n**(-1/(4 + p))``.
+    See `SurvfuncRight` for the connection to Zeng (2004) and the
+    trade-off between the two kernels.
+
+    With exog, the frequency weights are only used to average the local
+    estimates.  They do not change the kernel weights, the bandwidth or the
+    proportional hazards regressions, so integer weights do not give the
+    same estimate as repeating each row.
+
     References
     ----------
     The Stata stcompet procedure:
@@ -323,9 +350,12 @@ class CumIncidenceRight:
             freq_weights=None,
             exog=None,
             bw_factor=1.,
-            dimred=True
+            dimred=True,
+            *,
+            kernel="sum",
     ):
 
+        kernel = string_like(kernel, "kernel", options=("sum", "product"))
         _checkargs(time, status, None, freq_weights, None)
         time = self.time = np.asarray(time)
         status = self.status = np.asarray(status)
@@ -336,14 +366,8 @@ class CumIncidenceRight:
         if exog is not None:
             from ._kernel_estimates import _kernel_cumincidence
             exog = self.exog = np.asarray(exog)
-            nobs = exog.shape[0]
-            kw = nobs**(-1/3.0) * bw_factor
-
-            def kfunc(x):
-                return np.exp(-x ** 2 / kw ** 2).sum(1)
-
-            x = _kernel_cumincidence(time, status, exog, kfunc, freq_weights,
-                                     dimred)
+            x = _kernel_cumincidence(time, status, exog, freq_weights, dimred,
+                                     kernel, bw_factor)
             self.times = x[0]
             self.cinc = x[1]
             self.cinc_se = np.full_like(x[1], np.nan)
@@ -380,7 +404,8 @@ class SurvfuncRight:
     title : str, optional
         Optional title used for plots and summary output.
     freq_weights : array_like, optional
-        Optional frequency weights
+        Optional frequency weights.  With `exog`, they are only used to
+        average the local estimates, see Notes.
 
         .. versionchanged:: 0.16.0
 
@@ -399,7 +424,13 @@ class SurvfuncRight:
            depended on the order of the tied observations.
     bw_factor : float, optional
         Band-width multiplier for kernel-based estimation.  Only used
-        if exog is provided.
+        if exog is provided.  See Notes for the bandwidth of each kernel.
+    kernel : {"sum", "product"}, optional
+        The kernel for kernel-based estimation, the sum (the default) or
+        the product of a Gaussian kernel in each of the two risk scores.
+        Only used if exog is provided.  See Notes.
+
+        .. versionadded:: 0.16.0
 
     Attributes
     ----------
@@ -438,7 +469,41 @@ class SurvfuncRight:
     averaged.  This procedure gives an estimate of the marginal
     survival function that accounts for dependent censoring as long as
     the censoring becomes independent when conditioning on the
-    covariates in exog.  See Zeng et al. (2004) for details.
+    covariates in exog.  See Zeng (2004) for details.
+
+    The local estimate around a point is a Kaplan-Meier estimate in which
+    each observation has a kernel weight.  Two proportional hazards
+    regressions on exog, one for the events and one for the censoring,
+    reduce exog to two risk scores (their linear predictors).  The kernel
+    weight of an observation depends on the differences ``d1`` and ``d2``
+    between its scores and the scores of the point:
+
+    * ``kernel="sum"`` uses ``exp(-d1**2 / h**2) + exp(-d2**2 / h**2)``, the
+      sum of a Gaussian kernel in each score, with bandwidth
+      ``h = bw_factor * n**(-1/3)``, where n is the number of observations.
+    * ``kernel="product"`` divides the two scores by their standard
+      deviations, and uses ``exp(-(d1**2 + d2**2) / h**2)``, the product of
+      the two Gaussian kernels, with bandwidth ``h = bw_factor * n**(-1/6)``.
+      This is the rate ``n**(-1/(4 + d))`` for ``d = 2`` predictors, which
+      balances the bias and the variance of the local estimates.
+
+    Zeng (2004) uses the product kernel, on scores that are not
+    standardized, with bandwidths that are multiples of ``n**(-1/3)``;
+    ``bw_factor = n**(-1/6)`` gives that rate with ``kernel="product"``.
+    The sum kernel gives an observation that is close to the point in one
+    score only about half of the largest weight, so its local estimates
+    are not local in both scores at once.  In simulations with dependent
+    censoring, the product kernel had a smaller bias over most of the
+    curve, but more variance late in the curve, where few observations
+    remain at risk, and the rate ``n**(-1/3)`` gave a larger error there
+    than ``n**(-1/6)``.  The sum kernel averages over more neighbours,
+    which gives it less variance, but in the middle of the curve its bias
+    shrank only slowly as n grew.
+
+    With exog, the frequency weights are only used to average the local
+    estimates.  They do not change the kernel weights, the bandwidth or the
+    proportional hazards regressions, so integer weights do not give the
+    same estimate as repeating each row.
 
     .. versionchanged:: 0.16.0
 
@@ -455,8 +520,10 @@ class SurvfuncRight:
     """
 
     def __init__(self, time, status, entry=None, title=None,
-                 freq_weights=None, exog=None, bw_factor=1.):
+                 freq_weights=None, exog=None, bw_factor=1., *,
+                 kernel="sum"):
 
+        kernel = string_like(kernel, "kernel", options=("sum", "product"))
         # Convert before the checks, which need arrays
         time = self.time = array_like(time, "time", dtype=None)
         status = self.status = array_like(status, "status", dtype=None)
@@ -476,13 +543,8 @@ class SurvfuncRight:
                 raise ValueError("exog and entry cannot both be present")
             from ._kernel_estimates import _kernel_survfunc
             self.exog = exog
-            nobs = exog.shape[0]
-            kw = nobs**(-1/3.0) * bw_factor
-
-            def kfunc(x):
-                return np.exp(-x ** 2 / kw ** 2).sum(1)
-
-            x = _kernel_survfunc(time, status, exog, kfunc, freq_weights)
+            x = _kernel_survfunc(time, status, exog, freq_weights, kernel,
+                                 bw_factor)
             self.surv_prob = x[0]
             self.surv_times = x[1]
             self.surv_prob_se = np.full(x[1].shape, np.nan)

@@ -3,8 +3,49 @@ import numpy as np
 from statsmodels.duration.hazard_regression import PHReg
 
 
-def _kernel_cumincidence(time, status, exog, kfunc, freq_weights,
-                         dimred=True):
+def _kernel_function(kernel, nobs, ndim, bw_factor):
+    """
+    The kernel function of the kernel survival estimators
+
+    Parameters
+    ----------
+    kernel : {"sum", "product"}
+        The kernel.  "sum" is the sum of a Gaussian kernel in each
+        predictor with bandwidth ``nobs**(-1/3) * bw_factor``.  "product"
+        is the product of these kernels (the multivariate Gaussian
+        kernel) with bandwidth ``nobs**(-1/(4 + ndim)) * bw_factor``.
+    nobs : int
+        The number of observations.
+    ndim : int
+        The number of predictors the kernel is applied to.
+    bw_factor : float
+        The bandwidth multiplier.
+
+    Returns
+    -------
+    callable
+        The kernel function.  It takes the differences of the predictors,
+        an array with ndim columns, and returns the kernel weight of each
+        row.
+    """
+    if kernel == "sum":
+        kw = nobs**(-1/3.0) * bw_factor
+
+        def kfunc(x):
+            return np.exp(-x ** 2 / kw ** 2).sum(1)
+
+        return kfunc
+
+    kw = nobs**(-1 / (4.0 + ndim)) * bw_factor
+
+    def kfunc(x):
+        return np.exp(-(x ** 2 / kw ** 2).sum(1))
+
+    return kfunc
+
+
+def _kernel_cumincidence(time, status, exog, freq_weights, dimred=True,
+                         kernel="sum", bw_factor=1.0):
     """
     Calculates cumulative incidence functions using kernels
 
@@ -18,8 +59,6 @@ def _kernel_cumincidence(time, status, exog, kfunc, freq_weights,
     exog : array_like
         Covariates such that censoring becomes independent of
         outcome times conditioned on the covariate values.
-    kfunc : callable
-        A kernel function
     freq_weights : array_like
         Optional frequency weights
     dimred : bool, optional
@@ -28,6 +67,12 @@ def _kernel_cumincidence(time, status, exog, kfunc, freq_weights,
         censoring in two separate models.  If False, exog is used
         directly for calculating kernel weights without dimension
         reduction.
+    kernel : {"sum", "product"}, optional
+        The kernel, see `_kernel_function`.  With "product", the columns
+        of exog are divided by their standard deviations if dimred is
+        False (the risk scores are always standardized).
+    bw_factor : float, optional
+        The bandwidth multiplier.
 
     Returns
     -------
@@ -59,6 +104,11 @@ def _kernel_cumincidence(time, status, exog, kfunc, freq_weights,
     if freq_weights is not None:
         freq_weights = freq_weights / freq_weights.sum()
 
+    # The kernel uses the two risk scores, or the columns of exog
+    kfunc = _kernel_function(
+        kernel, nobs, 2 if dimred else exog.shape[1], bw_factor
+    )
+
     ip = []
     sp = [None] * nobs
     n_risk = [None] * nobs
@@ -75,6 +125,8 @@ def _kernel_cumincidence(time, status, exog, kfunc, freq_weights,
             exog2d = np.hstack((fitval_e[:, None], fitval_c[:, None]))
             exog2d -= exog2d.mean(0)
             exog2d /= exog2d.std(0)
+        elif kernel == "product":
+            exog2d = exog / exog.std(0)
         else:
             exog2d = exog
 
@@ -127,7 +179,8 @@ def _kernel_cumincidence(time, status, exog, kfunc, freq_weights,
     return utime, ip
 
 
-def _kernel_survfunc(time, status, exog, kfunc, freq_weights):
+def _kernel_survfunc(time, status, exog, freq_weights, kernel="sum",
+                     bw_factor=1.0):
     """
     Estimate the marginal survival function under dependent censoring
 
@@ -141,10 +194,13 @@ def _kernel_survfunc(time, status, exog, kfunc, freq_weights):
     exog : array_like
         Covariates such that censoring is independent conditional on
         exog
-    kfunc : callable
-        Kernel function
     freq_weights : array_like
         Optional frequency weights
+    kernel : {"sum", "product"}, optional
+        The kernel, see `_kernel_function`.  With "product", the two risk
+        scores are divided by their standard deviations.
+    bw_factor : float, optional
+        The bandwidth multiplier.
 
     Returns
     -------
@@ -168,8 +224,11 @@ def _kernel_survfunc(time, status, exog, kfunc, freq_weights):
     sfc = PHReg(time, exog, 1 - status).fit()
     fitval_c = sfc.predict().predicted_values
     exog2d = np.hstack((fitval_e[:, None], fitval_c[:, None]))
+    if kernel == "product":
+        exog2d = exog2d / exog2d.std(0)
 
     n = len(time)
+    kfunc = _kernel_function(kernel, n, 2, bw_factor)
     ixd = np.flatnonzero(status == 1)
 
     # For consistency with standard KM, only compute the survival
