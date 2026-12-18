@@ -1044,6 +1044,7 @@ class QuantRegSmoothed(GenericLikelihoodModel):
         bandwidth="hsheather",
         method="bfgs",
         maxiter=500,
+        disp=False,
         **kwargs,
     ):
         """
@@ -1073,9 +1074,16 @@ class QuantRegSmoothed(GenericLikelihoodModel):
             Optimizer of each stage, see ``LikelihoodModel.fit``.
         maxiter : int, optional
             Maximum number of iterations of each stage.
+        disp : bool, optional
+            Set to True to print the convergence message of the optimizer in
+            each stage. Default is False.
         **kwargs
             Additional keyword arguments passed to
-            ``GenericLikelihoodModel.fit`` in each stage.
+            ``GenericLikelihoodModel.fit`` in each stage, for example the
+            tolerances of the optimizer. ``skip_hessian``, ``cov_type``,
+            ``cov_kwds`` and ``use_t`` are not accepted: the Hessian is not
+            used, and the covariance of the parameters is set by `vcov`,
+            `kernel` and `bandwidth`.
 
         Returns
         -------
@@ -1084,6 +1092,14 @@ class QuantRegSmoothed(GenericLikelihoodModel):
             additional ``q``, ``gamma`` (on the scale of endog), ``n_stages``,
             ``sparsity`` and ``bandwidth`` attributes.
         """
+        # These would be passed twice or ignored, see the Parameters
+        for name in ("skip_hessian", "cov_type", "cov_kwds", "use_t"):
+            if name in kwargs:
+                raise TypeError(
+                    f"{name} is not an option of fit: the Hessian is not used "
+                    "and the covariance of the parameters is set by vcov, "
+                    "kernel and bandwidth"
+                )
         vcov, kern, bw = _check_kernel_cov_options(vcov, kernel, bandwidth)
         gamma_start = float_like(gamma_start, "gamma_start")
         gamma_end = float_like(gamma_end, "gamma_end")
@@ -1132,7 +1148,7 @@ class QuantRegSmoothed(GenericLikelihoodModel):
                     start_params=params,
                     method=method,
                     maxiter=maxiter,
-                    disp=False,
+                    disp=disp,
                     skip_hessian=True,
                     **kwargs,
                 )
