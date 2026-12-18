@@ -159,7 +159,13 @@ def nct_sf(x, df, nc):
     This is ``nct_cdf(-x, df, -nc)``, which keeps the relative accuracy in the
     upper tail, where ``1 - nct_cdf(x, df, nc)`` cancels most digits. See
     `nct_cdf` for the handling of nan in the far tail.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `x` and `nc` are converted to double. Their negatives wrapped
+       around for unsigned integers, and the result was wrong.
     """
+    x, nc = _integer_to_double(x), _integer_to_double(nc)
     return nct_cdf(np.negative(x), df, np.negative(nc))
 
 

@@ -112,7 +112,7 @@ from scipy import linalg
 from statsmodels.stats.moment_helpers import se_cov
 from statsmodels.tools.grouputils import combine_indices, group_sums
 from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import int_like, string_like
+from statsmodels.tools.validation import array_like, int_like, string_like
 
 __all__ = [
     "cov_cluster",
@@ -735,8 +735,14 @@ def S_hac_simple(x, nlags=None, weights_func=weights_bartlett):
 
     options might change when other kernels besides Bartlett are available.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `x` are converted to double. The products of small integer
+       scores, such as int8, overflowed.
+
     """
 
+    x = array_like(x, "x", dtype=np.floating, mindim=0)
     if x.ndim == 1:
         x = x[:, None]
     n_periods = x.shape[0]
@@ -775,7 +781,13 @@ def S_white_simple(x):
     -----
     this is just dot(X.T, X)
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `x` are converted to double. The products of small integer
+       scores, such as int8, overflowed.
+
     """
+    x = array_like(x, "x", dtype=np.floating, mindim=0)
     if x.ndim == 1:
         x = x[:, None]
     return np.dot(x.T, x)
@@ -1239,9 +1251,17 @@ def S_nw_panel(xw, weights, groupidx):
     -------
     S : ndarray, (k_vars, k_vars)
         inner covariance matrix for sandwich
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `xw` are converted to double. The products of small integer
+       scores, such as int8, overflowed.
     """
     nlags = len(weights)-1
 
+    xw = array_like(xw, "xw", dtype=np.floating, mindim=0)
     S = weights[0] * np.dot(xw.T, xw)  # weights just for completeness
     for lag in range(1, nlags+1):
         xw0, xwlag = lagged_groups(xw, lag, groupidx)

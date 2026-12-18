@@ -15,6 +15,7 @@ import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
+from scipy import stats
 
 import statsmodels.api as sm
 from statsmodels.discrete.count_model import ZeroInflatedPoisson
@@ -30,19 +31,45 @@ from statsmodels.nonparametric.api import (
 from statsmodels.othermod.betareg import BetaModel
 from statsmodels.regression.gmm import IVGMM
 from statsmodels.stats import multivariate, proportion, rates
+from statsmodels.stats.contrast import contrastfromcols
+from statsmodels.stats.correlation_tools import FactoredPSDMatrix, kernel_covariance
+from statsmodels.stats.covariance import transform_corr_normal
 from statsmodels.stats.descriptivestats import describe
 from statsmodels.stats.diagnostic import breaks_cusumolsresid, linear_lm
-from statsmodels.stats.meta_analysis import effectsize_smd
+from statsmodels.stats.diagnostic_gen import cov_multinomial
+from statsmodels.stats.meta_analysis import combine_effects, effectsize_smd
+from statsmodels.stats.moment_helpers import cov2corr
+from statsmodels.stats.multitest import local_fdr
+from statsmodels.stats.oneway import anova_generic
 from statsmodels.stats.power import (
     NormalIndPower,
     TTestIndPower,
+    nct_sf,
     normal_power_het,
     tt_solve_power,
 )
+from statsmodels.stats.sandwich_covariance import (
+    S_hac_simple,
+    S_nw_panel,
+    S_white_simple,
+    weights_bartlett,
+)
 from statsmodels.stats.stattools import durbin_watson
 from statsmodels.stats.weightstats import ttost_ind, ttost_paired
+from statsmodels.tsa.ar_model import sumofsq
 from statsmodels.tsa.arima.model import ARIMA
-from statsmodels.tsa.statespace.tools import companion_matrix, diff, is_invertible
+from statsmodels.tsa.statespace.kalman_filter import KalmanFilter
+from statsmodels.tsa.statespace.tools import (
+    companion_matrix,
+    constrain_stationary_multivariate,
+    constrain_stationary_multivariate_python,
+    constrain_stationary_univariate,
+    diff,
+    is_invertible,
+    solve_discrete_lyapunov,
+)
+from statsmodels.tsa.varma_process import VarmaPoly, varfilter
+from statsmodels.tsa.vector_ar.util import acf_to_acorr
 
 DTYPES = [np.int8, np.uint8, np.int16]
 # Realistic magnitudes that fit the dtype; their squares and sums do not
@@ -308,6 +335,134 @@ def _cov_oneway(make):
     return res.statistic, res.pvalue, res.statistic_chi2, res.pvalue_chi2
 
 
+def _fixed(make, values):
+    # Fixed values that fit every dtype under test
+    return np.array(values).astype(make.dtype)
+
+
+def _stationarity_transforms(make):
+    # the univariate transform was truncated to the integer dtype, small
+    # integer input selected single precision, and a - I wrapped around for an
+    # unsigned transition matrix
+    variance = _fixed(make, [[4, 1], [1, 3]])
+    unconstrained = _fixed(make, [[1, 2, 0, 1], [3, 1, 2, 0]])
+    return (
+        constrain_stationary_univariate(make(3)),
+        *constrain_stationary_multivariate(
+            unconstrained, variance, transform_variance=True
+        ),
+        constrain_stationary_multivariate_python(
+            unconstrained, variance, transform_variance=True
+        )[1],
+        solve_discrete_lyapunov(_fixed(make, [[0, 1], [0, 0]]), np.eye(2)),
+    )
+
+
+def _kalman_filter(make):
+    # small integer endog and system matrices selected single precision
+    matrices = {
+        "design": [[1, 0]],
+        "obs_intercept": [1],
+        "obs_cov": [[4]],
+        "transition": [[0, 1], [0, 0]],
+        "state_intercept": [2, 0],
+        "selection": [[1], [0]],
+        "state_cov": [[9]],
+    }
+    kf = KalmanFilter(
+        1, 2, k_posdef=1, **{k: _fixed(make, v) for k, v in matrices.items()}
+    )
+    kf.bind(make(50))
+    kf.initialize_known(np.array([1.0, 0.0]), 10 * np.eye(2))
+    res = kf.filter()
+    return res.llf, res.filtered_state
+
+
+def _varma_tools(make):
+    # the reduced form had the integer dtype, the filter and the squares of
+    # small integer data overflowed, and np.sqrt of int8 autocovariances is
+    # half precision
+    apoly = _fixed(make, [[[2, 0], [0, 1]], [[1, 1], [0, 1]]])
+    acov = _fixed(make, [[[50, 20], [20, 60]], [[10, 5], [5, 12]]])
+    return (
+        VarmaPoly(apoly).reduceform(apoly),
+        varfilter(make((50, 2)), _fixed(make, [[1, 2], [3, 1]])),
+        acf_to_acorr(acov),
+        sumofsq(make(50)),
+    )
+
+
+def _kernel_covariance(make):
+    # squared bandwidths and squared distances of small integer locations
+    # overflowed
+    exog, loc = make((40, 2)), make(40)
+    groups = np.repeat(np.arange(8), 5)
+    cov = kernel_covariance(exog, loc, groups, bw=_fixed(make, [20]))
+    return cov(_fixed(make, [3]), _fixed(make, [10]))
+
+
+def _factored_psd_matrix(make):
+    # np.sqrt of int8 and uint8 diagonals is half precision, and the products
+    # of the root overflowed
+    root = _fixed(make, [[12, 11], [10, 12], [11, 10]])
+    mat = FactoredPSDMatrix(_fixed(make, [4, 9, 16]), root)
+    return mat.to_matrix(), mat.scales, mat.logdet()
+
+
+def _correlation(make):
+    # the standard deviations and arcsin of int8 and uint8 values are half
+    # precision
+    cov = _fixed(make, [[10, 3, 2], [3, 10, 3], [2, 3, 10]])
+    corr = _fixed(make, [[1, 0, 0], [0, 1, 1], [0, 1, 1]])
+    return (
+        *cov2corr(cov, return_std=True),
+        transform_corr_normal(corr, "quadrant", return_var=True)[1],
+    )
+
+
+def _sandwich_inner(make):
+    # the inner products of small integer scores overflowed
+    scores = make((60, 2))
+    return (
+        S_white_simple(scores),
+        S_hac_simple(scores, nlags=2),
+        S_nw_panel(scores, weights_bartlett(2), [(0, 30), (30, 60)]),
+    )
+
+
+def _stats_misc(make):
+    # (nobs - 1) * variances overflowed, np.sqrt of int8 and uint8 variances
+    # and proportions is half precision, and negating unsigned values wrapped
+    # around
+    anova = anova_generic(
+        _fixed(make, [10, 12, 15]),
+        _fixed(make, [40, 50, 60]),
+        _fixed(make, [100, 110, 120]),
+        use_var="equal",
+    )
+    meta = combine_effects(make(8), make(8, positive=True))
+    return (
+        anova.statistic,
+        anova.pvalue,
+        meta.summary_frame().to_numpy(),
+        proportion.proportion_effectsize(
+            _fixed(make, [0, 1, 1, 0, 1, 1]), _fixed(make, [1, 0, 1, 0, 0, 1])
+        ),
+        cov_multinomial(_fixed(make, np.eye(4)[[0, 2, 1, 3, 2, 0, 1, 1, 3, 2]])),
+        nct_sf(*_scalars(make, 2, 20, 1)),
+        contrastfromcols(_fixed(make, [[1, 2, 0], [0, 1, 3]]), make((30, 3))),
+    )
+
+
+def _local_fdr(make):
+    # the design matrix of integer z-scores had an integer dtype
+    rng = np.random.default_rng(1218)
+    zscores = np.clip(np.round(1.5 * rng.standard_normal(400)) + 5, 0, 10)
+    return local_fdr(
+        zscores.astype(make.dtype), null_pdf=stats.norm(5, 1.5).pdf, deg=5
+    )
+
+
 CASES = {
     "ARIMA": _arima,
     "GLM exposure": _glm_exposure,
@@ -340,6 +495,15 @@ CASES = {
     "rates of two samples": _rates_2indep,
     "test_cov_oneway": _cov_oneway,
     "ttost_paired and ttost_ind": _ttost,
+    "FactoredPSDMatrix": _factored_psd_matrix,
+    "KalmanFilter": _kalman_filter,
+    "anova_generic, combine_effects and other stats functions": _stats_misc,
+    "cov2corr and transform_corr_normal": _correlation,
+    "kernel_covariance": _kernel_covariance,
+    "local_fdr": _local_fdr,
+    "sandwich inner products": _sandwich_inner,
+    "statespace stationarity transforms": _stationarity_transforms,
+    "varma tools": _varma_tools,
     "SARIMAX differenced exog": lambda make: sm.tsa.SARIMAX(
         np.cumsum(np.random.default_rng(1218).standard_normal(150)),
         exog=make((150, 2)),

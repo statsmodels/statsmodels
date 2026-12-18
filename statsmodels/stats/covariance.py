@@ -11,7 +11,7 @@ import pandas as pd
 from scipy import integrate, stats
 
 from statsmodels.stats.correlation_tools import corr_clipped
-from statsmodels.tools.validation import bool_like
+from statsmodels.tools.validation import array_like, bool_like
 
 pi2 = np.pi**2
 pi2i = 1. / pi2
@@ -108,6 +108,11 @@ def transform_corr_normal(
     larger than 2 for spearman. With ``possdef=True`` such a matrix is
     replaced by a positive semidefinite correlation matrix close to it.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `corr` is converted to double. The variance of int8 and uint8
+       correlations was computed in half precision.
+
     References
     ----------
     .. [1] Boudt, Kris, Jonathan Cornelissen, and Christophe Croux. “The
@@ -122,7 +127,7 @@ def transform_corr_normal(
     """
     result_object = bool_like(result_object, "result_object", optional=True)
     method = method.lower()
-    rho = np.asarray(corr)
+    rho = array_like(corr, "corr", dtype=np.floating, mindim=0)
 
     var = None  # initialize
 

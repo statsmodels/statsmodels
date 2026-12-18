@@ -908,6 +908,11 @@ def proportion_effectsize(prop1, prop2, method="normal"):
 
     I think other conversions to normality can be used, but I need to check.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `prop1` and `prop2` are converted to double. The effect size
+       of int8, uint8 and boolean proportions was computed in half precision.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -923,6 +928,10 @@ def proportion_effectsize(prop1, prop2, method="normal"):
     if np.any(np.asarray(prop2) < 0) or np.any(np.asarray(prop2) > 1):
         raise ValueError("prop2 must be in the range [0, 1]")
 
+    prop1, prop2 = (
+        _integer_to_double(np.asarray(p) if isinstance(p, (list, tuple)) else p)
+        for p in (prop1, prop2)
+    )
     es = 2 * (np.arcsin(np.sqrt(prop1)) - np.arcsin(np.sqrt(prop2)))
     return es
 

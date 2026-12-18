@@ -348,9 +348,16 @@ def cov_multinomial(probs):
     ndarray
         Covariance matrix of the multinomial distribution, with choices
         along the last two axes.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `probs` are converted to double. Unsigned integer
+       probabilities raised an OverflowError.
     """
 
-    probs = np.asarray(probs)
+    probs = array_like(probs, "probs", dtype=np.floating, mindim=0)
     k = probs.shape[-1]
     di = np.diag_indices(k, 2)
     cov = probs[..., None] * probs[..., None, :]

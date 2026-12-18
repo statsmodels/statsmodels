@@ -18,6 +18,7 @@ from typing import NamedTuple
 import numpy as np
 from scipy.special import comb
 
+from statsmodels.base.data import _integer_to_double
 from statsmodels.tools.validation import bool_like
 
 
@@ -405,9 +406,14 @@ def cov2corr(cov, return_std=False, *, result_object: bool | None = None):
     -----
     This function does not convert subclasses of ndarrays. This requires that
     division is defined elementwise. np.ma.array and np.matrix are allowed.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `cov` is converted to double. The standard deviations of int8
+       and uint8 covariances were computed in half precision.
     """
     result_object = bool_like(result_object, "result_object", optional=True)
-    cov = np.asanyarray(cov)
+    cov = _integer_to_double(np.asanyarray(cov))
     if np.any(np.diag(cov) < 0):
         raise ValueError(
             "diagonal of cov must be non-negative (variances), got "

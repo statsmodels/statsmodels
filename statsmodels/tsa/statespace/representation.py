@@ -9,6 +9,7 @@ from statsmodels.compat.numpy import inplace_reshape
 import numpy as np
 from scipy.linalg import lapack
 
+from statsmodels.base.data import _integer_to_double
 from statsmodels.tools.validation import array_like
 
 from . import tools
@@ -942,9 +943,17 @@ class Representation:
            by the next run. The filter kept using the data, and its missing
            values, from the first run, or raised an error if there were more
            observations.
+
+        .. versionchanged:: 0.16.0
+
+           Integer and boolean `endog` is converted to double. With small integer
+           `endog` and system matrices, such as int8, the model was filtered in single
+           precision.
         """
         if not isinstance(endog, np.ndarray):
             raise ValueError("Invalid endogenous array; must be an ndarray.")
+        # small integer endog and system matrices would select single precision
+        endog = _integer_to_double(endog)
 
         # Make sure we have a 2-dimensional array
         # Note: reshaping a 1-dim array into a 2-dim array by changing the
