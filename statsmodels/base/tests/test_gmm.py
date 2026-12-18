@@ -12,7 +12,7 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
-from scipy import stats
+from scipy import optimize, stats
 
 from statsmodels.base import gmm
 from statsmodels.regression.gmm import IVGMM
@@ -100,6 +100,34 @@ def test_exog_names_more_than_params(sample):
     )
     assert_allclose(res.params, [sample.mean(), sample.var()], rtol=1e-7)
     assert_equal(res.model.exog_names, ["b", "c"])
+
+
+class GMMMean(gmm.GMM):
+    # the mean, a model with one parameter
+    def momcond(self, params):
+        return (self.endog - params[0])[:, None]
+
+
+@pytest.mark.parametrize("maxiter", [0, 2, "cue"])
+@pytest.mark.parametrize("optim_method", ["bfgs", "cg"])
+def test_fit_one_param_mean(sample, maxiter, optim_method):
+    # optimizers that use the numerical derivative of the objective failed
+    # with one parameter
+    mod = GMMMean(sample, None, None, k_moms=1, k_params=1)
+    res = mod.fit(
+        np.array([0.5]),
+        maxiter=maxiter,
+        optim_method=optim_method,
+        optim_args={"disp": 0},
+    )
+    assert_equal(res.params.shape, (1,))
+    # the objective is quadratic in the mean, the optimizers stop within
+    # about 1e-11 of the sample mean
+    assert_allclose(res.params, [sample.mean()], rtol=1e-7)
+    # the standard error of the mean, sqrt(var / nobs) with ddof=0, does not
+    # depend on the estimate because the moment condition is centered
+    assert_allclose(res.bse, [np.sqrt(sample.var() / sample.shape[0])], rtol=1e-10)
+    assert_equal(res.model.exog_names, ["p 0"])
 
 
 def test_gmm_basic():
@@ -255,6 +283,40 @@ def test_fit_optimizers_converge(optim_method):
         )
     # Nelder-Mead's default tolerances resolve params to about 5e-5
     assert_allclose(res.params, _params_2sls(y, x, z), rtol=1e-3)
+
+
+@pytest.mark.parametrize("maxiter", [0, "cue"])
+@pytest.mark.parametrize("k_instr", [1, 2], ids=["exact", "overidentified"])
+def test_fit_one_regressor_iv(k_instr, maxiter):
+    # one regressor and no constant: a model with one parameter
+    rng = np.random.default_rng(12)
+    nobs = 500
+    z = rng.standard_normal((nobs, 2))[:, :k_instr]
+    u = rng.standard_normal(nobs)
+    x = z.sum(1) + 0.5 * u + rng.standard_normal(nobs)
+    y = 2.0 * x + u
+    mod = IVGMM(y, x[:, None], z)
+    res = mod.fit(np.zeros(1), maxiter=maxiter, optim_args={"disp": 0})
+    assert_equal(res.params.shape, (1,))
+    if maxiter == 0:
+        # one step with the default weights inv(Z'Z / nobs) is 2SLS, z'y / z'x
+        # with one instrument; the optimizer stops within about 1e-9 of it
+        assert_allclose(res.params, _params_2sls(y, x[:, None], z), rtol=1e-7)
+    else:
+        # the minimum of the continuously updated objective by Brent's method.
+        # The optimizer stops within about 1e-7 of it; with two instruments
+        # it is 2e-4 away from 2SLS, the start of the CUE optimization.
+        cue = optimize.minimize_scalar(
+            lambda b: mod.gmmobjective_cu(np.array([b])), bracket=(1.5, 2.5), tol=1e-12
+        )
+        assert_allclose(res.params, [cue.x], rtol=1e-5)
+    # at the estimate, the covariance with optimal weights,
+    # 1 / (nobs g' inv(S) g), with g = z'x / nobs and S the covariance of z u
+    moms = z * (y - x * res.params[0])[:, None]
+    cov_moms = np.atleast_2d(np.cov(moms, rowvar=False, bias=True))
+    g = z.T @ x / nobs
+    bse = np.sqrt(1 / (nobs * g @ np.linalg.solve(cov_moms, g)))
+    assert_allclose(res.bse, [bse], rtol=1e-9)
 
 
 def test_fit_ncg_near_optimum():
