@@ -188,6 +188,75 @@ def test_corr_nearest_not_square():
         corr_nearest(np.ones((2, 3)))
 
 
+def tridiag_nearest():
+    """
+    A tridiagonal matrix with 0.6 off the diagonal, which is not positive
+    semidefinite, and its nearest correlation matrix
+    """
+    k = 10
+    corr = np.eye(k) + 0.6 * (np.eye(k, k=1) + np.eye(k, k=-1))
+    # The elements above the diagonal, row by row, from R 4.6.2, Matrix 1.7.6:
+    # nearPD(corr, corr = TRUE, keepDiag = FALSE, do2eigen = FALSE,
+    #        conv.tol = 1e-15, maxit = 100000)
+    upper = [
+        # row 1
+        0.592959729935287, 0.009265154709261, -0.010103221219940,
+        0.009530803931088, -0.007889232275034, 0.005736091746995,
+        -0.003634287432680, 0.001964230514295, -0.000814168974555,
+        # row 2
+        0.582553001690082, 0.019245821760586, -0.018463845932069,
+        0.015657096174895, -0.011778928955428, 0.007819373890999,
+        -0.004479148035487, 0.001964230514295,
+        # row 3
+        0.573636145131580, 0.025996831102608, -0.022883294416330,
+        0.018080806256074, -0.012757756025028, 0.007819373890999,
+        -0.003634287432680,
+        # row 4
+        0.568782498082855, 0.028802737519431, -0.024074910887334,
+        0.018080806256074, -0.011778928955428, 0.005736091746995,
+        # row 5
+        0.567448792524547, 0.028802737519431, -0.022883294416330,
+        0.015657096174896, -0.007889232275035,
+        # row 6
+        0.568782498082854, 0.025996831102608, -0.018463845932069,
+        0.009530803931088,
+        # rows 7 to 9
+        0.573636145131581, 0.019245821760586, -0.010103221219940,
+        0.582553001690084, 0.009265154709261,
+        0.592959729935286,
+    ]  # fmt: skip
+    nearest = np.eye(k)
+    nearest[np.triu_indices(k, 1)] = upper
+    nearest = np.triu(nearest) + np.triu(nearest, 1).T
+    return corr, nearest
+
+
+@pytest.mark.parametrize("func", ["corr_nearest", "cov_nearest"])
+def test_corr_nearest_converged(func):
+    # The iterations stopped only when no eigenvalue was clipped, which
+    # rounding prevents for most matrices with 10 or more columns, so that
+    # all iterations ran and an IterationLimitWarning was issued
+    corr, nearest = tridiag_nearest()
+    std = np.arange(1.0, 11.0)
+    with warnings.catch_warnings(action="error", category=IterationLimitWarning):
+        if func == "corr_nearest":
+            res = corr_nearest(corr)
+        else:
+            cov = corr * np.outer(std, std)
+            res = cov_nearest(cov, method="nearest") / np.outer(std, std)
+    assert_allclose(res, nearest, rtol=1e-8)
+
+
+def test_corr_nearest_iteration_limit():
+    # The iterations converge after about 16 iterations; with 5 the limit is
+    # reached and the last iterate, with a unit diagonal, is returned
+    corr, nearest = tridiag_nearest()
+    with pytest.warns(IterationLimitWarning, match=ITER_LIMIT):
+        res = corr_nearest(corr, n_fact=0.5)
+    assert_allclose(np.diag(res), np.ones(10), rtol=1e-14)
+    assert np.abs(res - nearest).max() > 1e-6
+
+
 @pytest.mark.parametrize("method", ["clipped", "nearest"])
 def test_cov_nearest_return_all(method):
     # The intermediate results: std is the square root of the diagonal of
@@ -198,7 +267,7 @@ def test_cov_nearest_return_all(method):
     std = np.array([1.0, 2.0, 3.0])
     corr = np.array([[1, -0.9, -0.9], [-0.9, 1, -0.9], [-0.9, -0.9, 1]])
     cov = corr * np.outer(std, std)
-    with warns_or_none(IterationLimitWarning, match=ITER_LIMIT):
+    with warnings.catch_warnings(action="error", category=IterationLimitWarning):
         if method == "clipped":
             corr_expected = corr_clipped(corr)
         else:
@@ -261,8 +330,7 @@ class CheckCorrPSDMixin:
     def test_nearest(self):
         x = self.x
         res_r = self.res
-        # whether an eigenvalue is clipped at the threshold depends on rounding
-        with warns_or_none(IterationLimitWarning, match=ITER_LIMIT):
+        with warnings.catch_warnings(action="error", category=IterationLimitWarning):
             y = corr_nearest(x, threshold=1e-7, n_fact=100)
         # print np.max(np.abs(x - y))
         assert_almost_equal(y, res_r.mat, decimal=3)
@@ -290,7 +358,7 @@ class CheckCorrPSDMixin:
     def test_cov_nearest(self):
         x = self.x
         res_r = self.res
-        with warns_or_none(IterationLimitWarning, match=ITER_LIMIT):
+        with warnings.catch_warnings(action="error", category=IterationLimitWarning):
             y = cov_nearest(x, method="nearest", threshold=1e-7)
         # print np.max(np.abs(x - y))
         assert_almost_equal(y, res_r.mat, decimal=2)
@@ -348,8 +416,7 @@ class TestCovPSD:
     def test_cov_nearest(self):
         x = self.x
         res_r = self.res
-        # whether an eigenvalue is clipped at the threshold depends on rounding
-        with warns_or_none(IterationLimitWarning, match=ITER_LIMIT):
+        with warnings.catch_warnings(action="error", category=IterationLimitWarning):
             y = cov_nearest(x, method="nearest")
         # print np.max(np.abs(x - y))
         assert_almost_equal(y, res_r.mat, decimal=3)
@@ -415,8 +482,7 @@ class TestCorrPSD1(CheckCorrPSDMixin):
 def test_corrpsd_threshold(threshold):
     x = np.array([[1, -0.9, -0.9], [-0.9, 1, -0.9], [-0.9, -0.9, 1]])
 
-    # whether an eigenvalue is clipped at the threshold depends on rounding
-    with warns_or_none(IterationLimitWarning, match=ITER_LIMIT):
+    with warnings.catch_warnings(action="error", category=IterationLimitWarning):
         y = corr_nearest(x, n_fact=100, threshold=threshold)
     evals = np.linalg.eigvalsh(y)
     assert_allclose(evals[0], threshold, rtol=1e-6, atol=1e-15)
@@ -425,7 +491,7 @@ def test_corrpsd_threshold(threshold):
     evals = np.linalg.eigvalsh(y)
     assert_allclose(evals[0], threshold, rtol=0.25, atol=1e-15)
 
-    with warns_or_none(IterationLimitWarning, match=ITER_LIMIT):
+    with warnings.catch_warnings(action="error", category=IterationLimitWarning):
         y = cov_nearest(x, method="nearest", n_fact=100, threshold=threshold)
     evals = np.linalg.eigvalsh(y)
     assert_allclose(evals[0], threshold, rtol=1e-6, atol=1e-15)
