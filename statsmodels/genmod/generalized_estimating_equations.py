@@ -3125,6 +3125,23 @@ class GEEResultsWrapper(lm.RegressionResultsWrapper):
 wrap.populate_wrapper(GEEResultsWrapper, GEEResults)
 
 
+class _MulticategoryGEEResults(GEEResults):
+    """
+    Methods shared by the results of OrdinalGEE and NominalGEE.
+    """
+
+    def _transform_predict_exog(self, exog, transform=True):
+        # The exog of predict has the columns of the data used to create the
+        # model, not those of the expanded design. With one covariate, a 1d
+        # exog is a column, as for other models whose exog has one column.
+        if np.ndim(exog) == 1 and np.shape(self.model.exog_orig)[1] == 1:
+            if isinstance(exog, pd.Series):
+                exog = exog.to_frame()
+            else:
+                exog = np.asarray(exog)[:, None]
+        return super()._transform_predict_exog(exog, transform=transform)
+
+
 def _drop_scale_params_doc(doc):
     # OrdinalGEE.fit and NominalGEE.fit have no ddof_scale, scaling_factor
     # and scale, which are documented in this order before use_t
@@ -3643,7 +3660,7 @@ def _ordinal_margeff_doc():
     return f"{summary}\n\n{_ordinal_margeff_deprecation}\n{rest}"
 
 
-class OrdinalGEEResults(GEEResults):
+class OrdinalGEEResults(_MulticategoryGEEResults):
 
     __doc__ = (
         "This class summarizes the fit of a marginal regression model "
@@ -4412,7 +4429,7 @@ class NominalGEE(_MulticategoryGEE, GEE):
         return NominalGEEResultsWrapper(nom_rslt)
 
 
-class NominalGEEResults(GEEResults):
+class NominalGEEResults(_MulticategoryGEEResults):
 
     __doc__ = (
         "This class summarizes the fit of a marginal regression model "

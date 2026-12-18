@@ -5831,6 +5831,28 @@ def test_ordinal_predict():
     assert_allclose(pred, res.predict(exog)[10:15], rtol=1e-12)
 
 
+@pytest.mark.parametrize("formula", [False, True])
+@pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
+def test_multicategory_predict_1d_exog(model_class, formula):
+    # With one covariate, a 1d exog of the results is a column, as for
+    # OrderedModel and GLM. It was taken for one row, because the expanded
+    # design has more than one column, and predict raised a ValueError.
+    data = pd.read_csv(Path(__file__).parent / "results" / "gee_ordinal_multgee.csv")
+    if formula:
+        res = model_class.from_formula("y ~ 0 + x", "id", data).fit()
+    else:
+        res = model_class(data["y"], data[["x"]], data["id"]).fit()
+    new = pd.Series([-1.5, 0.0, 2.0], index=[3, 1, 7], name="x")
+    expected = res.model.predict(res.params, new.to_numpy()[:, None])
+
+    pred = res.predict(new)
+    pd.testing.assert_index_equal(pred.index, new.index)
+    assert_allclose(pred, expected, rtol=1e-12)
+    if not formula:
+        assert_allclose(res.predict(new.to_numpy()), expected, rtol=1e-12)
+        assert_allclose(res.predict(new.to_list()), expected, rtol=1e-12)
+
+
 @pytest.mark.parametrize("offset", [False, True])
 def test_ordinal_predict_independence(offset):
     # With OrdinalIndependence, OrdinalGEE is the cumulative logit model, so
