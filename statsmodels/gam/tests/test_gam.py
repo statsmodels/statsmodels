@@ -1689,6 +1689,42 @@ def test_glmgam_fit_regularized_combined_penalty(method, alpha):
     assert nonzero.sum() == (k if alpha == 0 else k - 2)
 
 
+@pytest.mark.parametrize("alpha", [0.0, 7.0])
+def test_logitgam_fit_regularized_combined_penalty(alpha):
+    # The L1 penalty is added to the smoothing penalty of fit, so that the
+    # function minimized is -loglike + params @ penalty @ params plus
+    # alpha * |params|_1.
+    rng = np.random.default_rng(20261218)
+    nobs = 200
+    x = rng.uniform(-2, 2, nobs)
+    endog = (rng.random(nobs) < 1 / (1 + np.exp(-2 * np.sin(x)))).astype(float)
+    smoother = BSplines(x, df=[6], degree=[3])
+    penalty = 1.5 * smoother.smoothers[0].cov_der2
+    model = LogitGam(endog, smoother, alpha=1.5)
+    res = model.fit_regularized(alpha=alpha, disp=0)
+    # Newton's method for the coefficients that are not zero, with the
+    # gradient alpha * sign of the L1 penalty
+    nonzero = res.params != 0
+    signs = np.sign(res.params[nonzero])
+    sub = smoother.basis[:, nonzero]
+    sub_penalty = penalty[np.ix_(nonzero, nonzero)]
+    params = np.zeros(smoother.basis.shape[1])
+    for _ in range(20):
+        prob = 1 / (1 + np.exp(-sub @ params[nonzero]))
+        grad = sub.T @ (endog - prob) - 2 * sub_penalty @ params[nonzero]
+        hess = (sub.T * (prob * (1 - prob))) @ sub + 2 * sub_penalty
+        params[nonzero] += np.linalg.solve(hess, grad - alpha * signs)
+    # rtol: the relative errors of the slsqp solution are about 1e-5 here
+    assert_allclose(res.params, params, rtol=1e-3)
+    assert np.all(np.sign(params[nonzero]) == signs)
+    # the zero coefficients are optimal
+    prob = 1 / (1 + np.exp(-smoother.basis @ params))
+    grad = smoother.basis.T @ (endog - prob) - 2 * penalty @ params
+    assert np.all(np.abs(grad[~nonzero]) < alpha)
+    # with alpha = 7, the L1 penalty sets one coefficient to zero
+    assert nonzero.sum() == (5 if alpha == 0 else 4)
+
+
 @pytest.mark.parametrize("model_class", [GLMGam, LogitGam])
 @pytest.mark.parametrize("alpha", [0, 1])
 @pytest.mark.parametrize("constraint_format", ["string", "list", "tuple"])

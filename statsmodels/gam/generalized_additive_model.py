@@ -1456,6 +1456,97 @@ class LogitGam(PenalizedMixin, Logit):
         """
         raise NotImplementedError("fit_constrained is not supported for LogitGam")
 
+    def fit_regularized(
+        self,
+        start_params=None,
+        method="l1",
+        maxiter="defined_by_method",
+        full_output=1,
+        disp=1,
+        callback=None,
+        alpha=0,
+        trim_mode="auto",
+        auto_trim_tol=0.01,
+        size_trim_tol=1e-4,
+        qc_tol=0.03,
+        **kwargs,
+    ):
+        r"""
+        Fit the model with an L1 penalty added to the smoothing penalty
+
+        Parameters
+        ----------
+        start_params : array_like, optional
+            Initial guess of the solution. The default is an array of zeros.
+        method : {"l1", "l1_cvxopt_cp"}, optional
+            The solver. "l1_cvxopt_cp" requires cvxopt.
+        maxiter : int or "defined_by_method", optional
+            Maximum number of iterations. "defined_by_method" uses 1000 for
+            "l1" and 70 for "l1_cvxopt_cp".
+        full_output : bool, optional
+            Set to True to have all available output in the Results object's
+            mle_retvals attribute.
+        disp : bool, optional
+            Set to True to print convergence messages.
+        callback : callable, optional
+            With ``method="l1"``, called as ``callback(xk)`` after each
+            iteration, where ``xk`` are the current parameters.
+        alpha : float or array_like, optional
+            The non-negative weight of the L1 penalty. If a scalar, the same
+            weight applies to all parameters, which are all coefficients of
+            the smooth terms. If an array, it must have the same length as
+            `params`. The default is 0, which gives the estimates of ``fit``.
+        trim_mode : {"auto", "size", "off"}, optional
+            If not "off", set to zero the parameters that would have been
+            zero if the solver reached the minimum. See
+            :meth:`statsmodels.discrete.discrete_model.Logit.fit_regularized`.
+        auto_trim_tol : float, optional
+            Tolerance used when `trim_mode` is "auto".
+        size_trim_tol : float, optional
+            Tolerance used when `trim_mode` is "size".
+        qc_tol : float, optional
+            Issue a ConvergenceWarning and do not allow the auto trim when
+            the optimality conditions are violated by this much.
+        **kwargs
+            Options of the solver, see
+            :meth:`statsmodels.discrete.discrete_model.Logit.fit_regularized`.
+
+        Returns
+        -------
+        L1BinaryResultsWrapper
+            The results of the penalized fit.
+
+        Notes
+        -----
+        The function that is minimized combines the smoothing penalty of the
+        model with the L1 penalty:
+
+        .. math::
+
+            -loglike + penalty + \sum_k alpha_k |params_k|
+
+        where ``loglike`` is the log-likelihood of Logit and ``penalty`` is
+        the smoothing penalty that ``fit`` uses, the quadratic form of
+        `params` in the penalty matrix of the smooth terms (for each term,
+        its smoothing weight times ``cov_der2`` of its smoother). The L1
+        penalty shrinks each coefficient of the spline bases, and it does
+        not select whole smooth terms.
+        """
+        return super().fit_regularized(
+            start_params=start_params,
+            method=method,
+            maxiter=maxiter,
+            full_output=full_output,
+            disp=disp,
+            callback=callback,
+            alpha=alpha,
+            trim_mode=trim_mode,
+            auto_trim_tol=auto_trim_tol,
+            size_trim_tol=size_trim_tol,
+            qc_tol=qc_tol,
+            **kwargs,
+        )
+
 
 def penalized_wls(endog, exog, penalty_matrix, weights):
     """
