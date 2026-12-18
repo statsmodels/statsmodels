@@ -31,6 +31,7 @@ from statsmodels.regression.gmm import IVGMM
 from statsmodels.stats.descriptivestats import describe
 from statsmodels.stats.diagnostic import breaks_cusumolsresid, linear_lm
 from statsmodels.stats.stattools import durbin_watson
+from statsmodels.tsa.arima.model import ARIMA
 from statsmodels.tsa.statespace.tools import companion_matrix, diff, is_invertible
 
 DTYPES = [np.int8, np.uint8, np.int16]
@@ -166,6 +167,12 @@ def _ivgmm(make):
     return res.params, res.bse, res.jval
 
 
+def _recursive_ls(make):
+    # without a constant, rsquared uses the uncentered total sum of squares
+    res = sm.RecursiveLS(make(100), make((100, 2))).fit()
+    return res.params, res.uncentered_tss, res.rsquared, res.llf
+
+
 def _emplike_aft(make):
     rng = np.random.default_rng(1218)
     exog = sm.add_constant(rng.standard_normal(60))
@@ -189,12 +196,19 @@ def _impute_ros(make):
     )
 
 
+def _arima(make):
+    # the start parameters are estimated from the differenced data
+    return ARIMA(make(100), order=(1, 1, 0), trend="t").start_params
+
+
 CASES = {
+    "ARIMA": _arima,
     "GLM exposure": _glm_exposure,
     "GLM freq_weights and var_weights": _glm_weights,
     "GLS": _gls,
     "IVGMM": _ivgmm,
     "Poisson and ZeroInflatedPoisson exposure": _count_exposure,
+    "RecursiveLS": _recursive_ls,
     "WLS": _wls,
     "emplikeAFT": _emplike_aft,
     "impute_ros": _impute_ros,
