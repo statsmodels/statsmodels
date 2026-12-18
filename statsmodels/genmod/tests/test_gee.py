@@ -5811,9 +5811,10 @@ def test_ordinal_predict():
     probs = res.predict()
     assert probs.shape == (len(exog), len(model.endog_values))
     assert_allclose(probs.sum(1), 1, rtol=1e-12)
-    # the expanded fitted values are P(y > c) of the thresholds c
-    prob_larger = 1 - probs.cumsum(1)[:, :-1]
-    assert_allclose(res.fittedvalues, prob_larger.ravel(), rtol=1e-10)
+    # the expanded fitted values are P(y > c) of the thresholds c, the sums
+    # of the probabilities of the larger categories
+    prob_larger = probs[:, ::-1].cumsum(1)[:, -2::-1]
+    assert_allclose(res.fittedvalues, prob_larger.ravel(), rtol=1e-12)
     assert_allclose(res.predict(exog, offset=offset), probs, rtol=1e-12)
     # a scalar offset is used for all observations
     assert_allclose(res.predict(offset=0.0), res.predict(exog), rtol=1e-12)
@@ -5891,7 +5892,10 @@ def test_ordinal_predict_ordered_model(link):
     omod = OrderedModel(model.endog_orig, model.exog_orig, distr=link)
     thresholds = omod.transform_reverse_threshold_params(np.r_[-params[:3], np.inf])
     expected = omod.predict(np.r_[params[3:], thresholds])
-    assert_allclose(model.predict(params), expected, rtol=1e-12)
+    # rtol: OrderedModel computes the probability p of the largest category
+    # as 1 - F(t - x'b), with a relative rounding error of about eps / p,
+    # 1.2e-12 for the smallest p of about 1.9e-4 with the probit link
+    assert_allclose(model.predict(params), expected, rtol=1e-11)
 
 
 def test_ordinal_predict_negative():
@@ -5935,8 +5939,8 @@ def test_ordinal_predict_missing_drop():
     probs = res.predict()
     assert probs.shape == (89, 3)
     assert_allclose(probs, res.predict(exog[keep], offset=offset[keep]), rtol=1e-12)
-    prob_larger = 1 - probs.cumsum(1)[:, :-1]
-    assert_allclose(res.fittedvalues, prob_larger.ravel(), rtol=1e-10)
+    prob_larger = probs[:, ::-1].cumsum(1)[:, -2::-1]
+    assert_allclose(res.fittedvalues, prob_larger.ravel(), rtol=1e-12)
 
 
 @pytest.mark.parametrize("regularized", [False, True])
