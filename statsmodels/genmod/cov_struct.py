@@ -416,6 +416,10 @@ class Exchangeable(CovStruct):
         self._dep_params_from_stats(self._dep_stats())
 
     def _dep_stats(self):
+        if self.bias_correction:
+            # MAEE is not additive across clusters
+            return None
+
         endog = self.model.endog_li
 
         varfunc = self.model.family.variance
