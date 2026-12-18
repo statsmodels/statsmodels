@@ -1,5 +1,3 @@
-from statsmodels.compat.pandas import MONTH_END
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -14,7 +12,7 @@ def data(request):
     variance = np.arange(1, 11.0)
     if not request.param:
         return mean, variance
-    idx = pd.date_range("2000-1-1", periods=10, freq=MONTH_END)
+    idx = pd.date_range("2000-1-1", periods=10, freq="ME")
     return pd.Series(mean, index=idx), pd.Series(variance, index=idx)
 
 

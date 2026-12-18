@@ -5,12 +5,7 @@ These test standard that the state space model is set up as desired, that
 expected exceptions are raised, etc.
 """
 
-from statsmodels.compat.pandas import (
-    MONTH_END,
-    QUARTER_END,
-    assert_frame_equal,
-    assert_series_equal,
-)
+from statsmodels.compat.pandas import assert_frame_equal, assert_series_equal
 
 import re
 
@@ -1450,7 +1445,7 @@ def test_invalid_model_specification():
         dta, index=pd.period_range(start="2000", periods=10, freq="M")
     )
     dta_date_M = pd.DataFrame(
-        dta, index=pd.date_range(start="2000", periods=10, freq=MONTH_END)
+        dta, index=pd.date_range(start="2000", periods=10, freq="ME")
     )
     dta_period_Q = pd.DataFrame(
         dta, index=pd.period_range(start="2000", periods=10, freq="Q")
@@ -1571,15 +1566,15 @@ def test_invalid_model_specification():
 @pytest.mark.parametrize(
     "freq_Q",
     [
-        QUARTER_END,
-        f"{QUARTER_END}-DEC",
-        f"{QUARTER_END}-JAN",
+        "QE",
+        "QE-DEC",
+        "QE-JAN",
         "QS",
         "QS-DEC",
         "QS-APR",
     ],
 )
-@pytest.mark.parametrize("freq_M", [MONTH_END, "MS"])
+@pytest.mark.parametrize("freq_M", ["ME", "MS"])
 def test_date_indexes(freq_M, freq_Q):
     # Test that using either PeriodIndex or DatetimeIndex for monthly or
     # quarterly data, with a variety of DatetimeIndex frequencies, works
@@ -3757,8 +3752,8 @@ def test_init_t0_standardize(case):
             index = endog.index
             index_t0 = pd.period_range(start="1999-12", periods=13, freq="M")
         elif case == "datetime":
-            index = pd.date_range(start="2000-01-31", periods=12, freq=MONTH_END)
-            index_t0 = pd.date_range(start="1999-12-31", periods=13, freq=MONTH_END)
+            index = pd.date_range(start="2000-01-31", periods=12, freq="ME")
+            index_t0 = pd.date_range(start="1999-12-31", periods=13, freq="ME")
         elif case == "range":
             index = pd.RangeIndex(12)
         else:
@@ -3782,7 +3777,7 @@ def test_init_t0_standardize(case):
 
 def test_init_t0_datetime_index_without_freq():
     endog = _ar1_factor_data(nobs=12)
-    dates = pd.date_range(start="2000-01-31", periods=13, freq=MONTH_END)
+    dates = pd.date_range(start="2000-01-31", periods=13, freq="ME")
     endog.index = pd.DatetimeIndex(dates.delete(5))
     with pytest.raises(ValueError, match="requires a date index with a frequency"):
         dynamic_factor_mq.DynamicFactorMQ(endog, init_t0=True)

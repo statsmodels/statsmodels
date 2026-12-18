@@ -5,8 +5,6 @@ Author: Luca Puggini
 
 """
 
-from statsmodels.compat.python import with_metaclass
-
 from abc import ABCMeta, abstractmethod
 import itertools
 import warnings
@@ -16,7 +14,7 @@ import numpy as np
 from statsmodels.gam.smooth_basis import GenericSmoothers, UnivariateGenericSmoother
 
 
-class BaseCV(with_metaclass(ABCMeta)):
+class BaseCV(metaclass=ABCMeta):
     """
     Base class for cross validation over a given model
 
@@ -266,7 +264,7 @@ class MultivariateGAMCV(BaseCV):
         return self.cost(endog_test, endog_est)
 
 
-class BasePenaltiesPathCV(with_metaclass(ABCMeta)):
+class BasePenaltiesPathCV(metaclass=ABCMeta):  # noqa: B024
     """
     Base class for cross validation over a grid of parameters
 
