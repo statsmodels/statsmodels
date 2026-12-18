@@ -4,11 +4,12 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
 import pytest
-from scipy import stats
+from scipy import optimize, stats
 
 from statsmodels.datasets import star98
 from statsmodels.emplike.descriptive import DescStat
 from statsmodels.emplike.elanova import ANOVA, ANOVAResult
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 from .results.el_results import ANOVAResults
 
@@ -24,6 +25,39 @@ def test_anova():
     assert_almost_equal(
         res1.compute_ANOVA(return_weights=True)[3], res2.compute_ANOVA[3], 4
     )
+
+
+@pytest.mark.thread_unsafe(reason="Patches scipy.optimize.fmin_powell")
+def test_anova_warns_without_convergence(monkeypatch):
+    # The iteration limit of the optimization over the common mean cannot be
+    # set, so the optimizer is patched to stop after one iteration
+    anova = ANOVA([DATA[:, 0], DATA[:, 1]])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        converged = anova.compute_ANOVA(result_object=True)
+    # Matlab, see ANOVAResults in results/el_results.py
+    assert_allclose(converged.statistic, ANOVAResults().compute_ANOVA[0], rtol=1e-5)
+
+    real_powell = optimize.fmin_powell
+    outputs = []
+
+    def one_iteration(*args, **kwargs):
+        out = real_powell(*args, **{**kwargs, "maxiter": 1})
+        outputs.append(out)
+        return out
+
+    monkeypatch.setattr(optimize, "fmin_powell", one_iteration)
+    with pytest.warns(ConvergenceWarning, match="The Powell optimization") as rec:
+        stopped = anova.compute_ANOVA(result_object=True)
+    assert rec[0].filename == __file__
+    # the optimizer reported that it reached the iteration limit
+    assert len(outputs) == 1
+    assert outputs[0][-1] == 2
+    # the statistic and the mean are those where the optimizer stopped
+    llr = outputs[0][1]
+    assert_allclose(stopped.statistic, llr, rtol=1e-15)
+    assert_allclose(stopped.pvalue, stats.chi2.sf(llr, 1), rtol=1e-15)
+    assert_allclose(stopped.mu, np.squeeze(outputs[0][0]), rtol=1e-15)
 
 
 GROUP_FORMS = {

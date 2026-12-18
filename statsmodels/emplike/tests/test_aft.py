@@ -4,12 +4,16 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
 import pytest
+from scipy import optimize, stats
 
 from statsmodels.datasets import heart
 from statsmodels.emplike.aft_el import emplikeAFT
 from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.tools import add_constant
-from statsmodels.tools.sm_exceptions import IterationLimitWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    IterationLimitWarning,
+)
 
 from .results.el_results import AFTRes
 
@@ -104,6 +108,40 @@ class Test_AFTModel(GenRes):
         # test_beta_vect)
         with pytest.warns(IterationLimitWarning, match="maximum number"):
             self.res1.test_beta(b0_vals, param_nums, maxiter=2)
+
+    @pytest.mark.thread_unsafe("Patches scipy.optimize.fmin")
+    def test_beta_warns_without_convergence(self, monkeypatch):
+        # The iteration limit of the optimization over the nuisance parameters
+        # cannot be set, so the optimizer is patched to stop it after one
+        # iteration.  The optimization in el_test of the uncensored
+        # observations is left alone.
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ConvergenceWarning)
+            converged = self.res1.test_beta([-0.04], [1])
+        assert_almost_equal(converged, self.res2.test_beta1, decimal=4)
+
+        real_fmin = optimize.fmin
+        outputs = []
+
+        def one_iteration(func, *args, **kwargs):
+            if func.__name__ != "_EM_test":
+                return real_fmin(func, *args, **kwargs)
+            out = real_fmin(func, *args, **{**kwargs, "maxiter": 1})
+            outputs.append(out)
+            return out
+
+        monkeypatch.setattr(optimize, "fmin", one_iteration)
+        with pytest.warns(ConvergenceWarning, match="The Nelder-Mead") as rec:
+            stopped = self.res1.test_beta([-0.04], [1])
+        assert rec[0].filename == __file__
+        # the optimizer reported that it reached the iteration limit
+        assert len(outputs) == 1
+        assert outputs[0][-1] == 2
+        # the statistic is the smallest value found, which is too large
+        llr = outputs[0][1]
+        assert_allclose(stopped[0], llr, rtol=1e-15)
+        assert_allclose(stopped[1], stats.chi2.sf(llr, 1), rtol=1e-15)
+        assert stopped[0] > converged[0]
 
     @pytest.mark.thread_unsafe("Reuses the same emplikeAFT result object")
     def test_beta_vect_maxiter(self):

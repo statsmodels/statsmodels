@@ -17,7 +17,9 @@ import numpy as np
 from scipy import optimize
 from scipy.stats import chi2
 
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tools.validation import array_like, bool_like, float_like
+
 
 from .descriptive import _legacy_arg, _legacy_number, _OptFuncts
 
@@ -188,6 +190,18 @@ class ANOVA(_ANOVAOpt):
 
             Otherwise (the deprecated default), the plain
             ``(llr, pvalue, mu)`` tuple.
+
+        Warns
+        -----
+        ConvergenceWarning
+            If ``mu`` is None and the Powell optimization over the common
+            mean does not converge.  The statistic is then the smallest
+            value found, which may be too large, and the p-value may be
+            too small.
+
+            .. versionchanged:: 0.16.0
+
+               The statistic was returned without a warning.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         mu = _legacy_arg(
@@ -214,7 +228,16 @@ class ANOVA(_ANOVAOpt):
             res = optimize.fmin_powell(
                 self._opt_common_mu, mu_start, full_output=1, disp=False
             )
-            llr = res[1]
+            # the minimum and the warning flag, the last of the output
+            llr, warnflag = res[1], res[-1]
+            if warnflag:
+                warnings.warn(
+                    "The Powell optimization over the common mean did not "
+                    "converge, so the statistic may be too large and the "
+                    "p-value too small.",
+                    ConvergenceWarning,
+                    stacklevel=2,
+                )
             mu_common = float(np.squeeze(res[0]))
             # one restriction is used to estimate the common mean
             df = self.num_groups - 1

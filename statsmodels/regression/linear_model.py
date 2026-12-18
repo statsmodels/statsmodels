@@ -52,6 +52,7 @@ from statsmodels.tools._decorators import cache_readonly, cache_writable
 from statsmodels.tools._lstsq import QRSVD, default_rcond, numerical_rank
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
     InvalidTestWarning,
     MissingDataError,
     SingularMatrixWarning,
@@ -4725,6 +4726,11 @@ class OLSResults(RegressionResults):
             Can either be 'nm' for Nelder-Mead or 'powell' for Powell.  The
             optimization method that optimizes over nuisance parameters.
             The default is 'nm'.
+
+            .. versionchanged:: 0.16.0
+
+               A ``ConvergenceWarning`` is issued when the optimization does
+               not converge.  The statistic was returned without a warning.
         stochastic_exog : bool, optional
             When True, the exogenous variables are assumed to be stochastic.
             When the regressors are nonstochastic, moment conditions are
@@ -4780,6 +4786,13 @@ class OLSResults(RegressionResults):
         nuisance_params : ndarray, optional
             The parameter vector that maximizes the likelihood ratio at
             b0_vals.
+
+        Warns
+        -----
+        ConvergenceWarning
+            If the optimization over the nuisance parameters does not
+            converge.  The statistic is then the smallest value found, which
+            may be too large, and the p-value may be too small.
 
         Examples
         --------
@@ -4838,7 +4851,7 @@ class OLSResults(RegressionResults):
                 stochastic_exog,
             )
             if method == "nm":
-                llr = optimize.fmin(
+                opt = optimize.fmin(
                     opt_fun_inst._opt_nuis_regress,
                     x0,
                     maxfun=10000,
@@ -4846,12 +4859,23 @@ class OLSResults(RegressionResults):
                     full_output=1,
                     disp=0,
                     args=args,
-                )[1]
-            if method == "powell":
-                llr = optimize.fmin_powell(
+                )
+            else:
+                opt = optimize.fmin_powell(
                     opt_fun_inst._opt_nuis_regress, x0, full_output=1, disp=0,
                     args=args,
-                )[1]
+                )
+            # the minimum and the warning flag, the last of the full output
+            llr, warnflag = opt[1], opt[-1]
+            if warnflag:
+                name = "Nelder-Mead" if method == "nm" else "Powell"
+                warnings.warn(
+                    f"The {name} optimization over the nuisance parameters "
+                    "did not converge, so the statistic may be too large and "
+                    "the p-value too small.",
+                    ConvergenceWarning,
+                    stacklevel=2,
+                )
 
             # 1 - stats.chi2.cdf(llr, df) loses the upper tail
             pval = stats.chi2.sf(llr, len(param_nums))

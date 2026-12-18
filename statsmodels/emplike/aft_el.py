@@ -31,7 +31,10 @@ from scipy.stats import chi2
 
 from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.tools import add_constant
-from statsmodels.tools.sm_exceptions import IterationLimitWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    IterationLimitWarning,
+)
 from statsmodels.tools.validation import array_like, float_like, int_like
 
 from .descriptive import (
@@ -638,6 +641,18 @@ class AFTResults(OptAFT):
         test_results : tuple of float
             -2 times the log-likelihood ratio and the p-value of the test.
 
+        Warns
+        -----
+        ConvergenceWarning
+            If the Nelder-Mead optimization over the parameters that are
+            not tested does not converge.  The statistic is then the
+            smallest value found, which may be too large, and the p-value
+            may be too small.
+
+            .. versionchanged:: 0.16.0
+
+               The statistic was returned without a warning.
+
         Notes
         -----
         The function will warn if the EM reaches the maxiter.  However, when
@@ -756,8 +771,16 @@ class AFTResults(OptAFT):
                     full_output=1,
                     disp=0,
                 )
-
-                llr = res[1]
+                # the minimum and the warning flag, the last of the output
+                llr, warnflag = res[1], res[-1]
+                if warnflag:
+                    warnings.warn(
+                        "The Nelder-Mead optimization over the nuisance "
+                        "parameters did not converge, so the statistic may "
+                        "be too large and the p-value too small.",
+                        ConvergenceWarning,
+                        stacklevel=2,
+                    )
                 return llr, chi2.sf(llr, len(param_nums))
             except np.linalg.LinAlgError:
                 return np.inf, 0
