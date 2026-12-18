@@ -1112,12 +1112,20 @@ class CountModel(DiscreteModel):
         )
         if exposure is not None:
             self.exposure = array_like(
-                self.exposure, "exposure", dtype=np.floating, mindim=None
+                self.exposure,
+                "exposure",
+                dtype=np.floating,
+                mindim=None,
+                allow_complex=False,
             )
             self.exposure = np.log(self.exposure)
         if offset is not None:
             self.offset = array_like(
-                self.offset, "offset", dtype=np.floating, mindim=None
+                self.offset,
+                "offset",
+                dtype=np.floating,
+                mindim=None,
+                allow_complex=False,
             )
         self._check_inputs(self.offset, self.exposure, self.endog)
         if offset is None:
@@ -1151,7 +1159,13 @@ class CountModel(DiscreteModel):
         # convert extras if not None
         if exposure is not None:
             exposure = np.log(
-                array_like(exposure, "exposure", dtype=np.floating, mindim=None)
+                array_like(
+                    exposure,
+                    "exposure",
+                    dtype=np.floating,
+                    mindim=None,
+                    allow_complex=False,
+                )
             )
         if offset is not None:
             offset = np.asarray(offset)
@@ -1390,6 +1404,10 @@ class Poisson(CountModel):
            models, including the negative binomial, generalized Poisson,
            zero-inflated and truncated models. The log of a small integer
            exposure, such as int8, was computed in half precision.
+
+           Complex ``offset`` and ``exposure``, also the ``exposure`` of
+           ``predict``, are deprecated and give a ``FutureWarning``. They will
+           raise a ``TypeError`` after statsmodels 0.18 is released.
         """ + base._missing_param_doc + _check_rank_doc,
     )
 

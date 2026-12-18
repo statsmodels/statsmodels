@@ -35,6 +35,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tools.tools import nan_dot, recipr
 from statsmodels.tools.validation import bool_like, float_like, is_int_like
+from statsmodels.tools.validation.validation import _warn_complex
 
 ERROR_INIT_KWARGS = False
 
@@ -96,10 +97,17 @@ class Model:
         "model_spec",
         "hasconst",
     ]
+    # Complex endog and exog give a FutureWarning; models whose computations
+    # support complex data set this to True
+    _allow_complex_data = False
 
     def __init__(self, endog, exog=None, **kwargs):
         missing = kwargs.pop("missing", "none")
         hasconst = kwargs.pop("hasconst", None)
+        # RollingWLS calls Model.__init__ without subclassing Model
+        if not getattr(self, "_allow_complex_data", False):
+            _warn_complex(endog, "endog")
+            _warn_complex(exog, "exog")
         self.data = self._handle_data(endog, exog, missing, hasconst, **kwargs)
         self.k_constant = self.data.k_constant
         self.exog = self.data.exog

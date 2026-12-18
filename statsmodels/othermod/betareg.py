@@ -291,7 +291,11 @@ class BetaModel(GenericLikelihoodModel):
         if exog_precision is not None:
             # also boolean columns, such as dummies, of a DataFrame
             return array_like(
-                exog_precision, "exog_precision", dtype=np.floating, mindim=None
+                exog_precision,
+                "exog_precision",
+                dtype=np.floating,
+                mindim=None,
+                allow_complex=False,
             )
         exog_prec = self.exog_precision
         if exog is None:
@@ -353,6 +357,10 @@ class BetaModel(GenericLikelihoodModel):
         Notes
         -----
         .. versionchanged:: 0.16.0
+
+           A complex `exog_precision` is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels
+           0.18 is released.
 
            If `exog` is given and `exog_precision` is None, then a model
            created without `exog_precision`, whose precision is a

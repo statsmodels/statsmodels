@@ -207,6 +207,10 @@ class MLEModel(tsbase.TimeSeriesModel):
     child class (and the `transform` and `untransform` methods, if needed).
     """
 
+    # The state space representation has complex variants, so complex endog is
+    # not deprecated as in other models
+    _allow_complex_data = True
+
     def __init__(self, endog, k_states, exog=None, dates=None, freq=None, **kwargs):
         # Initialize the model base
         super().__init__(endog=endog, exog=exog, dates=dates, freq=freq, missing="none")

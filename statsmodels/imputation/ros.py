@@ -578,8 +578,11 @@ def impute_ros(
        Integer observations are converted to double. Substitution raised a
        ``TypeError`` for integer observations, and the log of small integer
        observations, such as int8, was computed in half precision.
-    """
 
+       Complex observations give a ``FutureWarning`` before they fail as
+       before. They will raise a ``TypeError`` where they enter after
+       statsmodels 0.18 is released.
+    """
     # process arrays into a dataframe, if necessary
     if df is None:
         df = pd.DataFrame({"obs": observations, "cen": censorship})
@@ -589,7 +592,7 @@ def impute_ros(
     # transformed and scaled
     df = df.copy()
     df[observations] = array_like(
-        df[observations], "observations", dtype=np.floating
+        df[observations], "observations", dtype=np.floating, allow_complex=False
     )
 
     # basic counts/metrics of the dataset

@@ -62,6 +62,26 @@ def _floating_dtype(obj):
     return np.dtype(np.double)
 
 
+def _warn_complex(obj, name):
+    """
+    Warn that complex data are deprecated
+
+    No statistic in statsmodels is defined for complex data. Complex data give
+    complex or wrong results, or a results method raises, so complex data are
+    deprecated where they enter. Arrays, pandas objects, including a DataFrame
+    with a complex column, and sequences are checked.
+    """
+    if np.iscomplexobj(obj):
+        warnings.warn(
+            f"{name} is complex. Statistics are not defined for complex data, "
+            "and their results can be complex or wrong. Complex data are "
+            "deprecated and will raise a TypeError after statsmodels 0.18 is "
+            f"released. If the imaginary part is 0, pass np.real({name}).",
+            FutureWarning,
+            stacklevel=2,
+        )
+
+
 def array_like(
     obj,
     name,
@@ -75,6 +95,7 @@ def array_like(
     contiguous=False,
     optional=False,
     writeable=True,
+    allow_complex=True,
 ):
     """
     Convert array-like to a ndarray and check conditions
@@ -113,6 +134,13 @@ def array_like(
         Flag indicating whether None is allowed
     writeable : bool, optional
         Whether to ensure the returned array is writeable
+    allow_complex : bool, optional
+        Whether complex input is accepted. Default is True. If False, complex
+        input is deprecated: it gives a ``FutureWarning`` and is converted as
+        before, and it will raise a ``TypeError`` after statsmodels 0.18 is
+        released. Use False for data, for which no statistic is defined, and
+        True for values that can be complex, such as parameters during
+        complex step differentiation.
 
     Returns
     -------
@@ -133,6 +161,10 @@ def array_like(
 
        ``dtype=numpy.floating``, which converts integer and boolean input to
        double and keeps the dtype of single and double precision input.
+
+    .. versionadded:: 0.16.0
+
+       ``allow_complex``.
 
     Examples
     --------
@@ -193,6 +225,8 @@ def array_like(
         if optional:
             return None
         raise TypeError(f"{name} must be array_like, not None")
+    if not allow_complex:
+        _warn_complex(obj, name)
     if dtype is np.floating:
         dtype = _floating_dtype(obj)
     # "E" makes np.require return a base-class ndarray, as np.asarray does

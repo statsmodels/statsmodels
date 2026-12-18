@@ -220,7 +220,9 @@ def _as_array_with_name(obj, default_name):
         The data as a floating point ndarray, and the series name or None.
         Integer and boolean data are converted to double.
     """
-    arr = array_like(obj, default_name, dtype=np.floating, mindim=None)
+    arr = array_like(
+        obj, default_name, dtype=np.floating, mindim=None, allow_complex=False
+    )
     if is_series(obj):
         return (arr, obj.name)
     return (arr, default_name)

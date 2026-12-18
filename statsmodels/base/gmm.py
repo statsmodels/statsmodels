@@ -147,6 +147,9 @@ class GMM(Model):
        Integer and boolean instruments are converted to double. The cross
        products of small integer instruments, such as int8 dummies,
        overflowed, and those of boolean instruments were boolean.
+
+       Complex instruments are deprecated and give a ``FutureWarning``. They
+       will raise a ``TypeError`` after statsmodels 0.18 is released.
     """
 
     results_class = "GMMResults"
@@ -192,7 +195,11 @@ class GMM(Model):
             # pandas instruments would make the moment conditions pandas
             # objects, with results that depend on the container
             self.instrument = array_like(
-                self.instrument, "instrument", dtype=np.floating, mindim=None
+                self.instrument,
+                "instrument",
+                dtype=np.floating,
+                mindim=None,
+                allow_complex=False,
             )
         self.epsilon_iter = 1e-6
 

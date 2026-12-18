@@ -2787,12 +2787,15 @@ def breaks_cusumolsresid(resid, ddof=0):
        Integer and boolean ``resid`` are converted to double. The sum of
        squares of small integer data overflowed and gave a wrong statistic.
 
+       Complex ``resid`` is deprecated and gives a ``FutureWarning``. It will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
+
     References
     ----------
     Ploberger, Werner, and Walter Kramer. “The Cusum Test with OLS Residuals.”
     Econometrica 60, no. 2 (March 1992): 271-285.
     """
-    resid = array_like(resid, "resid", dtype=np.floating).ravel()
+    resid = array_like(resid, "resid", dtype=np.floating, allow_complex=False).ravel()
     nobs = len(resid)
     nobssigma2 = (resid**2).sum()
     if ddof > 0:

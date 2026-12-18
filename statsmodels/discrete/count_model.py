@@ -539,7 +539,13 @@ class GenericZeroInflated(CountModel):
                 exposure = 0
         else:
             exposure = np.log(
-                array_like(exposure, "exposure", dtype=np.floating, mindim=None)
+                array_like(
+                    exposure,
+                    "exposure",
+                    dtype=np.floating,
+                    mindim=None,
+                    allow_complex=False,
+                )
             )
 
         if offset is None:

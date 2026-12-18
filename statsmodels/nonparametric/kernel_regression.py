@@ -274,6 +274,9 @@ class KernelReg(GenericKDE):
        Integer and boolean data are converted to double. Differences of
        small integer data, such as int8, overflowed
        and gave wrong bandwidths and fitted values.
+
+       Complex data are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
     """
 
     # The leave-one-out criterion at a bandwidth for which an estimate has no
@@ -1376,6 +1379,9 @@ class KernelCensoredReg(KernelReg):
        Integer and boolean data are converted to double. Differences of
        small integer data, such as int8, overflowed
        and gave wrong bandwidths and fitted values.
+
+       Complex data are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
     """
 
     @deprecate_kwarg("seed", "rng")
