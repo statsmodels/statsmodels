@@ -3659,3 +3659,54 @@ def test_time_varying_regression_without_exog(kwargs):
         # of the second observation)
         expected = norm.logpdf(np.diff(endog), scale=np.sqrt(2.0)).sum()
         assert_allclose(res_tvr.llf, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "tz,freq,seasonal_order",
+    [
+        ("Europe/London", "h", (1, 0, 0, 24)),
+        ("America/New_York", "h", (0, 1, 0, 24)),
+        ("Australia/Sydney", "30min", (0, 0, 1, 48)),
+    ],
+    ids=["london-hourly-sar", "ny-hourly-sdiff", "sydney-30min-sma"],
+)
+def test_sarimax_tz_aware_subdaily_dst_warns(tz, freq, seasonal_order):
+    # GH#6667: seasonal SARIMAX with a sub-daily DatetimeIndex in a DST
+    # timezone warns that seasonal lags count fixed observations rather than
+    # local clock time.
+    rng = np.random.default_rng(20261218)
+    index = pd.date_range("2020-01-01", periods=100, freq=freq, tz=tz)
+    y = pd.Series(rng.standard_normal(len(index)), index=index)
+    with pytest.warns(ValueWarning, match="daylight saving time") as w:
+        sarimax.SARIMAX(y, order=(1, 0, 0), seasonal_order=seasonal_order)
+    assert_equal(Path(w[0].filename).name, Path(__file__).name)
+
+
+@pytest.mark.parametrize(
+    "tz,freq,seasonal_order",
+    [
+        ("Europe/London", "h", (0, 0, 0, 0)),
+        ("Europe/London", "h", (0, 0, 0, 24)),
+        ("UTC", "h", (1, 0, 0, 24)),
+        ("Asia/Singapore", "h", (1, 0, 0, 24)),
+        ("Etc/GMT+5", "h", (1, 0, 0, 24)),
+        ("Europe/London", "D", (1, 0, 0, 7)),
+        (None, "h", (1, 0, 0, 24)),
+    ],
+    ids=[
+        "non-seasonal",
+        "zero-seasonal-orders",
+        "utc-no-dst",
+        "singapore-no-dst",
+        "fixed-offset-no-dst",
+        "daily-freq",
+        "tz-naive",
+    ],
+)
+def test_sarimax_tz_aware_no_dst_warning(tz, freq, seasonal_order):
+    rng = np.random.default_rng(20261218)
+    index = pd.date_range("2020-01-01", periods=100, freq=freq, tz=tz)
+    y = pd.Series(rng.standard_normal(len(index)), index=index)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        sarimax.SARIMAX(y, order=(1, 0, 0), seasonal_order=seasonal_order)
