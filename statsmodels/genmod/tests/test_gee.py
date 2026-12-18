@@ -5854,6 +5854,27 @@ def test_multicategory_predict_1d_exog(model_class, formula):
         assert_allclose(res.predict(new.to_list()), expected, rtol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "make_model",
+    [_ordinal_multgee_model, _nominal_multgee_model],
+    ids=["ordinal", "nominal"],
+)
+def test_multicategory_predict_scalar_offset(make_model):
+    # A scalar offset is added to the linear predictors of all observations
+    # and categories, as in GLM.predict. The scalar offset of the other tests
+    # is zero, which an offset that is ignored gives as well.
+    res = make_model().fit()
+    exog = np.asarray(res.model.exog_orig)
+    offset = np.full(len(exog), 0.3)
+    assert_allclose(
+        res.predict(exog, offset=0.3), res.predict(exog, offset=offset), rtol=1e-12
+    )
+    linear = res.predict(exog, which="linear")
+    assert_allclose(
+        res.predict(exog, offset=0.3, which="linear"), linear + 0.3, rtol=1e-12
+    )
+
+
 @pytest.mark.parametrize("offset", [False, True])
 def test_ordinal_predict_independence(offset):
     # With OrdinalIndependence, OrdinalGEE is the cumulative logit model, so
