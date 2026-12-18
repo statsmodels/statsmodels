@@ -182,7 +182,7 @@ def test_l2_univariate():
 
 
 def test_none_penalty():
-    with pytest.warns(UserWarning, match="keyword arguments"):
+    with pytest.warns(UserWarning, match="^keyword arguments are ignored$"):
         pen = smpen.NonePenalty(alpha=1.0)
     params = np.ones((3, 4))
     assert_equal(pen.func(params), np.zeros(4))

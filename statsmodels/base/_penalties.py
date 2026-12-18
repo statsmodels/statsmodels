@@ -100,7 +100,7 @@ class NonePenalty(Penalty):
         if kwds:
             import warnings
 
-            warnings.warn("keyword arguments are be ignored", stacklevel=2)
+            warnings.warn("keyword arguments are ignored", stacklevel=2)
 
     def func(self, params):
         if params.ndim == 2:
