@@ -4172,10 +4172,12 @@ def test_fixed_invalid_corr(corr, msg):
         cov_struct.Fixed(corr)
 
 
-def test_fixed_time_too_large():
+def test_fixed_time_out_of_range():
     y, x, g, t, corr = _fixed_corr_data(families.Gaussian())
     with pytest.raises(ValueError, match="time has a value"):
         gee.GEE(y, x, g, time=t, cov_struct=cov_struct.Fixed(corr[:3, :3]))
+    with pytest.raises(ValueError, match="time has a value"):
+        gee.GEE(y, x, g, time=t - 1, cov_struct=cov_struct.Fixed(corr))
 
 
 def test_ar_covsolve():
