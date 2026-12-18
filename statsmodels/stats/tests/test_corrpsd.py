@@ -669,19 +669,36 @@ class Test_Factor:
             rslt.corr.diag, 1 - (X**2).sum(1), rtol=1e-6, atol=5e-6, err_msg=err_msg
         )
 
-    def test_corr_nearest_factor_maxiter(self):
+    @pytest.mark.parametrize("case", ["psd", "boundary"])
+    def test_corr_nearest_factor_maxiter(self, case):
         # Stopping before convergence is reported in the result; the
         # factored matrix is still a correlation matrix, its diagonal is
-        # 1 - sum(root**2, 1) + sum(root**2, 1)
-        x = np.linspace(0, 2 * np.pi, 20)
-        root = 0.6 * np.column_stack([np.sin(x), np.cos(x)])
-        mat = root @ root.T
-        np.fill_diagonal(mat, 1.0)
-        rslt = corr_nearest_factor(mat, 2, maxiter=3, rng=np.random.RandomState(3))
+        # 1 - sum(root**2, 1) + sum(root**2, 1). The boundary target is not
+        # positive semidefinite: a row of its starting values has a sum of
+        # squares above 1 and is scaled to unit norm.
+        if case == "psd":
+            x = np.linspace(0, 2 * np.pi, 20)
+            root = 0.6 * np.column_stack([np.sin(x), np.cos(x)])
+            mat = root @ root.T
+            np.fill_diagonal(mat, 1.0)
+            rank, maxiter = 2, 3
+        else:
+            mat = np.array([[1, 0.9, 0.9], [0.9, 1, 0.1], [0.9, 0.1, 1]])
+            rank, maxiter = 1, 1
+        rslt = corr_nearest_factor(
+            mat, rank, maxiter=maxiter, rng=np.random.RandomState(3)
+        )
         assert rslt.Converged is False
         assert rslt.Message == "spg_optim did not converge"
-        assert len(rslt.objective_values) == 4
-        assert_allclose(np.diag(rslt.corr.to_matrix()), np.ones(20), rtol=1e-13)
+        assert len(rslt.objective_values) == maxiter + 1
+        fit = rslt.corr.to_matrix()
+        assert_allclose(np.diag(fit), np.ones(len(mat)), rtol=1e-13)
+        # The last objective value is that of the returned fit, the sum of
+        # squared differences of the off-diagonal elements
+        off = ~np.eye(len(mat), dtype=bool)
+        assert_allclose(
+            rslt.objective_values[-1], ((fit - mat)[off] ** 2).sum(), rtol=1e-10
+        )
 
     def test_corr_nearest_factor_matrix_type(self):
         # np.matrix is neither an ndarray nor a sparse matrix
