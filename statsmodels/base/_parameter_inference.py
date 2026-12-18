@@ -292,7 +292,14 @@ def score_test(
            such as MNLogit tests the parameters of the extra columns in all
            equations. Before, it tested the wrong parameters.
     cov_kwds : dict, optional
-        Keyword arguments for the specified `cov_type`.
+        Not used. The cov_types of the score test, "nonrobust" and "HC0",
+        have no options.
+
+        .. deprecated:: 0.16.0
+
+            This parameter has no effect and will be removed after
+            statsmodels 0.18 is released. Passing a value other than None
+            gives a FutureWarning.
     k_constraints : int, optional
         Number of constraints that were used in the estimation of params
         restricted relative to the number of exog in the model.
@@ -407,6 +414,15 @@ def score_test(
             "return_object has no effect and will be removed after "
             "statsmodels 0.18 is released. score_test always returns a "
             "ScoreTestResult. Stop passing return_object to silence this "
+            "warning.",
+            FutureWarning,
+            stacklevel=3,
+        )
+    if cov_kwds is not None:
+        warnings.warn(
+            "cov_kwds has no effect and will be removed after statsmodels "
+            "0.18 is released. The cov_types of score_test, nonrobust and "
+            "HC0, have no options. Stop passing cov_kwds to silence this "
             "warning.",
             FutureWarning,
             stacklevel=3,

@@ -511,6 +511,25 @@ def test_score_test_return_object_deprecated(poisson_data, model, return_object)
     assert_equal(st_ro.k_constraint, st.k_constraint)
 
 
+@pytest.mark.parametrize("model", ["glm", "poisson"])
+@pytest.mark.parametrize("cov_kwds", [{}, {"groups": np.arange(300) // 10}])
+def test_score_test_cov_kwds_deprecated(poisson_data, model, cov_kwds):
+    # cov_kwds has no effect, also with options of a cluster covariance
+    endog, exog, exog_extra = poisson_data
+    if model == "glm":
+        res = GLM(endog, exog, family=families.Poisson()).fit()
+    else:
+        res = Poisson(endog, exog).fit(disp=0)
+    st = res.score_test(exog_extra=exog_extra)
+    with pytest.warns(FutureWarning, match="cov_kwds has no effect") as rec:
+        st_kw = res.score_test(exog_extra=exog_extra, cov_kwds=cov_kwds)
+    # the warning points to the caller of score_test
+    assert rec[0].filename == __file__
+    assert_allclose(st_kw.statistic, st.statistic, rtol=1e-13)
+    assert_allclose(st_kw.pvalue, st.pvalue, rtol=1e-13)
+    assert_equal(st_kw.k_constraint, st.k_constraint)
+
+
 @pytest.fixture(scope="module")
 def poisson_overdispersed():
     rng = np.random.default_rng(1122)
