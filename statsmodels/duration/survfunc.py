@@ -852,11 +852,13 @@ def survdiff(time, status, group, weight_type=None, strata=None,
         groups minus 1 degrees of freedom.
     pvalue : float
         The p-value for the chi^2 test
+
     """
 
     time = np.asarray(time)
     status = np.asarray(status)
     group = np.asarray(group)
+    entry = None if entry is None else np.asarray(entry)
 
     gr = np.unique(group)
 
@@ -870,8 +872,9 @@ def survdiff(time, status, group, weight_type=None, strata=None,
         for st in stu:
             # could be more efficient?
             ii = (strata == st)
+            entry_st = None if entry is None else entry[ii]
             obs1, var1 = _survdiff(time[ii], status[ii], group[ii],
-                                   weight_type, gr, entry, **kwargs)
+                                   weight_type, gr, entry_st, **kwargs)
             obs += obs1
             var += var1
 
