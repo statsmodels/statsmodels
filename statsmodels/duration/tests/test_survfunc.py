@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 from scipy.stats import chi2
 
+from statsmodels.duration.hazard_regression import PHReg
 from statsmodels.duration.survfunc import (
     CumIncidenceRight,
     SurvfuncRight,
@@ -1112,6 +1113,59 @@ def test_survdiff_entry_3():
     z, p = survdiff(ti, st, gr, entry=entry)
     assert_allclose(z, 6.75082959)
     assert_allclose(p, 0.00937041)
+
+
+def _strata_entry_data():
+    # Distinct times, so that the logrank test equals the score test of a Cox
+    # model with Breslow ties
+    rng = np.random.default_rng(1218)
+    n = 120
+    group = rng.integers(0, 3, n)
+    strata = rng.integers(0, 3, n)
+    time = rng.exponential(1.0 + 0.5 * group + 0.3 * strata)
+    entry = time * rng.uniform(0, 0.7, n)
+    status = (rng.uniform(size=n) < 0.8).astype(float)
+    return time, status, group, strata, entry
+
+
+@pytest.mark.parametrize("container", [np.asarray, list, pd.Series])
+def test_survdiff_strata_entry(container):
+    # Each stratum uses the entry times of its own subjects. The stratified
+    # logrank test is the score test at zero of a stratified PHReg with
+    # Breslow ties; survival::coxph with Surv(entry, time, status) and
+    # strata() gives the same statistic, 0.564572205717
+    time, status, group, strata, entry = _strata_entry_data()
+    chisq, pvalue = survdiff(
+        time, status, group, strata=strata, entry=container(entry)
+    )
+    dummies = (group[:, None] == np.arange(1, 3)).astype(float)
+    mod = PHReg(
+        time, dummies, status=status, entry=entry, strata=strata, ties="breslow"
+    )
+    score = mod.score(np.zeros(2))
+    expected = score @ np.linalg.solve(-mod.hessian(np.zeros(2)), score)
+    assert_allclose(chisq, expected, rtol=1e-10)
+    assert_allclose(pvalue, chi2.sf(expected, 2), rtol=1e-10)
+
+
+@pytest.mark.parametrize("weight_type", [None, "gb", "tw", "fh"])
+def test_survdiff_strata_entry_all_at_risk(weight_type):
+    # Entry times before all event times leave every risk set unchanged
+    time, status, group, strata, _ = _strata_entry_data()
+    kwargs = {"fh_p": 0.5} if weight_type == "fh" else {}
+    actual = survdiff(
+        time,
+        status,
+        group,
+        weight_type=weight_type,
+        strata=strata,
+        entry=np.zeros_like(time),
+        **kwargs,
+    )
+    expected = survdiff(
+        time, status, group, weight_type=weight_type, strata=strata, **kwargs
+    )
+    assert_allclose(actual, expected, rtol=1e-10)
 
 
 def test_incidence2():
