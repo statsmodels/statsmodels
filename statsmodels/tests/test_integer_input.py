@@ -247,6 +247,9 @@ def _impute_ros(make):
     # ROS with 30% censored and substitution with 90% censored
     censored = rng.random(40) < 0.3
     mostly_censored = rng.random(40) < 0.9
+    # ROS cannot impute values above the largest uncensored observation
+    largest = observations == observations.max()
+    censored[largest] = mostly_censored[largest] = False
     return (
         impute_ros(observations, censored),
         impute_ros(observations, mostly_censored),
