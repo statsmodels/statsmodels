@@ -437,6 +437,21 @@ def test_ttost_paired_list(container):
     assert_almost_equal(res3[0], tost_clinic_paired.p_value, decimal=13)
 
 
+@pytest.mark.parametrize("dtype", [np.float64, np.uint8])
+def test_ttost_paired_scores(dtype):
+    from scipy import stats
+
+    before = np.array([60, 80, 70, 90], dtype=dtype)
+    after = np.array([65, 75, 70, 90], dtype=dtype)
+    pvalue, lower, upper = smws.ttost_paired(after, before, -10, 10)
+    diff = [5, -5, 0, 0]
+    left = stats.ttest_1samp(diff, -10, alternative="greater")
+    right = stats.ttest_1samp(diff, 10, alternative="less")
+    assert_almost_equal(lower, (*left, 3), decimal=12)
+    assert_almost_equal(upper, (*right, 3), decimal=12)
+    assert_almost_equal(pvalue, max(left.pvalue, right.pvalue), decimal=12)
+
+
 class TestTosti1(CheckTostMixin):
     @classmethod
     def setup_class(cls):

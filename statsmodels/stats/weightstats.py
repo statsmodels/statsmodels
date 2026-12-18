@@ -1661,10 +1661,6 @@ def ttost_paired(x1, x2, low, upp, transform=None, weights=None):
         raise ValueError(
             f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
         )
-    if not (hasattr(x1, "shape") or hasattr(x2, "shape")):
-        # lists and tuples cannot be subtracted, one array is enough and
-        # pandas objects keep their index alignment in x1 - x2
-        x1 = np.asarray(x1)
     if transform:
         if transform is np.log:
             # avoid hstack in special case
@@ -1678,7 +1674,9 @@ def ttost_paired(x1, x2, low, upp, transform=None, weights=None):
             x2 = xx[len(x1) :]
         low = transform(low)
         upp = transform(upp)
-    dd = DescrStatsW(x1 - x2, weights=weights, ddof=0)
+    # Subtract in floating point while preserving pandas index alignment.
+    diff = np.subtract(x1, x2, dtype=np.float64)
+    dd = DescrStatsW(diff, weights=weights, ddof=0)
     t1, pv1, df1 = dd.ttest_mean(low, alternative="larger")
     t2, pv2, df2 = dd.ttest_mean(upp, alternative="smaller")
     return np.maximum(pv1, pv2), (t1, pv1, df1), (t2, pv2, df2)
