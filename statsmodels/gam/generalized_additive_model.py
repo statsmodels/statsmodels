@@ -803,6 +803,98 @@ class GLMGam(PenalizedMixin, GLM):
         """
         raise NotImplementedError("fit_constrained is not supported for GLMGam")
 
+    def fit_regularized(
+        self,
+        method="elastic_net",
+        alpha=0.0,
+        start_params=None,
+        refit=False,
+        opt_method="bfgs",
+        **kwargs,
+    ):
+        r"""
+        Return a fit with a ridge or L1 penalty added to the smoothing penalty
+
+        Only the ridge fit, ``method="elastic_net"`` with ``L1_wt=0``, and
+        the L1 fit with ``method="l1_slsqp"`` are available.
+
+        Parameters
+        ----------
+        method : {"elastic_net", "l1_slsqp"}, optional
+            "elastic_net" with ``L1_wt=0`` is the ridge fit, and "l1_slsqp"
+            is the L1 fit. "elastic_net" with ``L1_wt`` greater than 0, the
+            default, is not available.
+        alpha : float or array_like, optional
+            The weight of the ridge or L1 penalty. If a scalar, the same
+            weight applies to all parameters, including the coefficients of
+            the smooth terms. If a vector, it must have the same length as
+            `params`. The default is 0, which gives the estimates of ``fit``.
+        start_params : array_like, optional
+            Starting values for `params`.
+        refit : bool, optional
+            ``refit=True`` is not available with ``method="l1_slsqp"``. The
+            ridge fit ignores `refit`.
+        opt_method : str, optional
+            The method of ``scipy.optimize.minimize`` used for the ridge fit.
+        **kwargs
+            Options of the fit, ``L1_wt`` and, for "l1_slsqp", the options of
+            the solver. See
+            :meth:`statsmodels.genmod.generalized_linear_model.GLM.fit_regularized`.
+
+        Returns
+        -------
+        RegularizedResultsWrapper
+            The penalized estimates in a ``RegularizedResults`` instance.
+
+        Raises
+        ------
+        NotImplementedError
+            For "elastic_net" with ``L1_wt`` greater than 0 and for
+            ``refit=True`` with "l1_slsqp". These fits need models with a
+            subset of the columns of ``exog``, which cannot be built for a
+            GAM.
+
+        Notes
+        -----
+        The function that is minimized combines the smoothing penalty of the
+        model with the ridge or the L1 penalty:
+
+        .. math::
+
+            -(loglike - penalty)/n + alpha*((1-L1\_wt)*|params|_2^2/2
+            + L1\_wt*|params|_1)
+
+        where ``loglike`` is the log-likelihood of GLM with a scale of 1,
+        ``penalty`` is the smoothing penalty that ``fit`` uses, the quadratic
+        form of `params` in the penalty matrix of the smooth terms (for each
+        term, its smoothing weight times ``cov_der2`` of its smoother), and
+        ``n`` is the sum of ``freq_weights``. ``L1_wt`` is 0 for the ridge
+        fit and 1 for "l1_slsqp".
+
+        .. versionchanged:: 0.16.0
+
+           "elastic_net" with ``L1_wt`` greater than 0 and ``refit=True``
+           with "l1_slsqp" raise ``NotImplementedError``. Before, they raised
+           ``AttributeError``.
+        """
+        # The same choice of the algorithm as in GLM.fit_regularized
+        coord_descent = method == "elastic_net" and kwargs.get("L1_wt", 1) != 0
+        if coord_descent or (method == "l1_slsqp" and refit):
+            raise NotImplementedError(
+                "fit_regularized of GLMGam supports only the ridge fit, "
+                'method="elastic_net" with L1_wt=0, and method="l1_slsqp" '
+                "without refit. The other fits need models with a subset of "
+                "the columns of exog, which cannot be built for a GAM."
+            )
+        return super().fit_regularized(
+            method=method,
+            alpha=alpha,
+            start_params=start_params,
+            refit=refit,
+            opt_method=opt_method,
+            **kwargs,
+        )
+
     def fit(
         self,
         start_params=None,
@@ -1367,6 +1459,97 @@ class LogitGam(PenalizedMixin, Logit):
            Raise a descriptive error when constrained fitting is requested.
         """
         raise NotImplementedError("fit_constrained is not supported for LogitGam")
+
+    def fit_regularized(
+        self,
+        start_params=None,
+        method="l1",
+        maxiter="defined_by_method",
+        full_output=1,
+        disp=1,
+        callback=None,
+        alpha=0,
+        trim_mode="auto",
+        auto_trim_tol=0.01,
+        size_trim_tol=1e-4,
+        qc_tol=0.03,
+        **kwargs,
+    ):
+        r"""
+        Fit the model with an L1 penalty added to the smoothing penalty
+
+        Parameters
+        ----------
+        start_params : array_like, optional
+            Initial guess of the solution. The default is an array of zeros.
+        method : {"l1", "l1_cvxopt_cp"}, optional
+            The solver. "l1_cvxopt_cp" requires cvxopt.
+        maxiter : int or "defined_by_method", optional
+            Maximum number of iterations. "defined_by_method" uses 1000 for
+            "l1" and 70 for "l1_cvxopt_cp".
+        full_output : bool, optional
+            Set to True to have all available output in the Results object's
+            mle_retvals attribute.
+        disp : bool, optional
+            Set to True to print convergence messages.
+        callback : callable, optional
+            With ``method="l1"``, called as ``callback(xk)`` after each
+            iteration, where ``xk`` are the current parameters.
+        alpha : float or array_like, optional
+            The non-negative weight of the L1 penalty. If a scalar, the same
+            weight applies to all parameters, which are all coefficients of
+            the smooth terms. If an array, it must have the same length as
+            `params`. The default is 0, which gives the estimates of ``fit``.
+        trim_mode : {"auto", "size", "off"}, optional
+            If not "off", set to zero the parameters that would have been
+            zero if the solver reached the minimum. See
+            :meth:`statsmodels.discrete.discrete_model.Logit.fit_regularized`.
+        auto_trim_tol : float, optional
+            Tolerance used when `trim_mode` is "auto".
+        size_trim_tol : float, optional
+            Tolerance used when `trim_mode` is "size".
+        qc_tol : float, optional
+            Issue a ConvergenceWarning and do not allow the auto trim when
+            the optimality conditions are violated by this much.
+        **kwargs
+            Options of the solver, see
+            :meth:`statsmodels.discrete.discrete_model.Logit.fit_regularized`.
+
+        Returns
+        -------
+        L1BinaryResultsWrapper
+            The results of the penalized fit.
+
+        Notes
+        -----
+        The function that is minimized combines the smoothing penalty of the
+        model with the L1 penalty:
+
+        .. math::
+
+            -loglike + penalty + \sum_k alpha_k |params_k|
+
+        where ``loglike`` is the log-likelihood of Logit and ``penalty`` is
+        the smoothing penalty that ``fit`` uses, the quadratic form of
+        `params` in the penalty matrix of the smooth terms (for each term,
+        its smoothing weight times ``cov_der2`` of its smoother). The L1
+        penalty shrinks each coefficient of the spline bases, and it does
+        not select whole smooth terms.
+        """
+        return super().fit_regularized(
+            start_params=start_params,
+            method=method,
+            maxiter=maxiter,
+            full_output=full_output,
+            disp=disp,
+            callback=callback,
+            alpha=alpha,
+            trim_mode=trim_mode,
+            auto_trim_tol=auto_trim_tol,
+            size_trim_tol=size_trim_tol,
+            qc_tol=qc_tol,
+            **kwargs,
+        )
 
 
 def penalized_wls(endog, exog, penalty_matrix, weights):
