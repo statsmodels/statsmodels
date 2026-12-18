@@ -17,6 +17,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from statsmodels.base.data import _integer_to_double
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.tools.linalg import transf_constraints
 from statsmodels.tools.validation import is_bool_like, is_int_like, string_like
@@ -302,6 +303,13 @@ def get_knots_bsplines(x=None, df=None, knots=None, degree=3,
     all_knots : ndarray
         1-D array of sorted knots, including boundary and interior knots.
         If `all_knots` is provided, it is returned unchanged.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `x` is converted to double. With ``spacing="equal"`` the
+       range of small integer data, such as int8, wrapped around.
     """
     # based on patsy memorize_finish
     if all_knots is not None:
@@ -311,6 +319,7 @@ def get_knots_bsplines(x=None, df=None, knots=None, degree=3,
         spacing, "spacing", options=("quantile", "equal"), lower=False
     )
 
+    x = _integer_to_double(x)
     x_min = x.min()
     x_max = x.max()
 
@@ -547,9 +556,17 @@ class UnivariateGamSmoother(metaclass=ABCMeta):
     variable_name : str, optional
         The name for the underlying explanatory variable, x, used for
         creating the column and parameter names for the basis functions.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `x` is converted to double. Powers of small integer data,
+       such as int8 or int16, overflowed, and the domain transform of the cubic splines
+       wrapped around.
     """
     def __init__(self, x, constraints=None, variable_name="x"):
-        self.x = x
+        self.x = x = _integer_to_double(x)
         self.constraints = constraints
         self.variable_name = variable_name
         self.nobs, self.k_variables = len(x), 1
@@ -803,6 +820,13 @@ class UnivariateCubicSplines(UnivariateGamSmoother):
     variable_name : str, optional
         The name for the underlying explanatory variable, x, used for
         creating the column and parameter names for the basis functions.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `x` is converted to double. The transform of small integer
+       data, such as int8, to the domain of the splines wrapped around.
     """
 
     def __init__(self, x, df, constraints=None, transform="domain",
@@ -836,6 +860,7 @@ class UnivariateCubicSplines(UnivariateGamSmoother):
         x : ndarray
             Rescaled `x`.
         """
+        x = _integer_to_double(x)
         tm = self.transform_data_method
         if tm is None:
             return x

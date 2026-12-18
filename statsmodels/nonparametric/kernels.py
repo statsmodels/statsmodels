@@ -21,6 +21,8 @@ import warnings
 import numpy as np
 from scipy.special import erf
 
+from statsmodels.base.data import _integer_to_double
+
 # TODO:
 # - make sure we only receive int input for wang-ryzin and aitchison-aitken
 # - Check for the scalar Xi case everywhere
@@ -107,6 +109,11 @@ def wang_ryzin(h, Xi, x):
     :math:`\frac{1-\lambda}{2}\lambda^{|X_{i}-x|}`, where :math:`\lambda` is
     the bandwidth.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `Xi` is converted to double. Differences of small integer
+       values, such as int8, overflowed, or wrapped around for unsigned integers.
+
     References
     ----------
     .. [*] Racine, Jeff. "Nonparametric Econometrics: A Primer," Foundation
@@ -115,6 +122,7 @@ def wang_ryzin(h, Xi, x):
     .. [*] M.-C. Wang and J. van Ryzin, "A class of smooth estimators for
            discrete distributions", Biometrika, vol. 68, pp. 301-309, 1981.
     """
+    Xi = _integer_to_double(Xi)
     Xi = Xi.reshape(Xi.size)  # seems needed in case Xi is scalar
     kernel_value = 0.5 * (1 - h) * (h ** abs(Xi - x))
     idx = Xi == x
@@ -140,7 +148,15 @@ def gaussian(h, Xi, x):
     kernel_value : ndarray
         The value of the kernel function at each point in `Xi`, the standard
         normal density of ``(Xi - x) / h``.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `Xi` is converted to double. Differences of small integer
+       values, such as int8, overflowed, or wrapped around for unsigned integers.
     """
+    Xi = _integer_to_double(Xi)
     return (1.0 / np.sqrt(2 * np.pi)) * np.exp(-((Xi - x) ** 2) / (h**2 * 2.0))
 
 
@@ -174,6 +190,7 @@ def tricube(h, Xi, x):
         The kernel is 0 outside of its support. Previously it returned the
         peak value 70 / 81 for points with :math:`|u| > 1`. Scalar `Xi` and
         `x` are now supported.
+
     """
     # GH#10541 clamp |u| to 1 so points outside the support evaluate to 0,
     # zeroing u instead returned the peak value 70 / 81
@@ -200,7 +217,15 @@ def gaussian_convolution(h, Xi, x):
         The value of the kernel function at each point in `Xi`, the density
         of the normal distribution with variance 2 at ``(Xi - x) / h``, which
         is the convolution of two Gaussian kernels.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `Xi` is converted to double. Differences of small integer
+       values, such as int8, overflowed, or wrapped around for unsigned integers.
     """
+    Xi = _integer_to_double(Xi)
     return (1.0 / np.sqrt(4 * np.pi)) * np.exp(-((Xi - x) ** 2) / (h**2 * 4.0))
 
 
@@ -297,7 +322,15 @@ def gaussian_cdf(h, Xi, x):
         The value of the kernel cdf at each training point, ``h`` times the
         standard normal cdf of ``(x - Xi) / h``.  The estimators divide by the
         bandwidths as for the density.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `Xi` is converted to double. Differences of small integer
+       values, such as int8, overflowed, or wrapped around for unsigned integers.
     """
+    Xi = _integer_to_double(Xi)
     return 0.5 * h * (1 + erf((x - Xi) / (h * np.sqrt(2))))
 
 
@@ -442,10 +475,16 @@ def wang_ryzin_reg(h, Xi, x):
     -----
     Suggested by Li and Racine, Ch.4.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `Xi` is converted to double. Differences of small integer
+       values, such as int8, overflowed, or wrapped around for unsigned integers.
+
     References
     ----------
     .. [*] Racine, Jeff. "Nonparametric Econometrics: A Primer," Foundation
            and Trends in Econometrics: Vol 3: No 1, pp1-88., 2008.
            http://dx.doi.org/10.1561/0800000009
     """
+    Xi = _integer_to_double(Xi)
     return h ** abs(Xi - x)

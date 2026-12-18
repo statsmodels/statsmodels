@@ -1898,6 +1898,12 @@ class Tweedie(Family):
     1 and 2. The variance power can be estimated using the
     ``estimate_tweedie_power`` method of the
     statsmodels.genmod.generalized_linear_model.GLM class.
+
+    .. versionchanged:: 0.16.0
+
+       ``loglike_obs`` and ``loglike`` convert integer and boolean `endog` and
+       `var_weights` to double. With ``eql=True`` the log of int8 and uint8 `endog` was
+       half precision.
     """
 
     links = [L.Log, L.Power]
@@ -2056,9 +2062,11 @@ class Tweedie(Family):
         Biometrika 74:2, pp 221-232.  https://www.jstor.org/stable/2336136
         """
         mu = array_like(mu, "mu", dtype=None, mindim=0)
-        var_weights = array_like(var_weights, "var_weights", dtype=None, mindim=0)
+        var_weights = array_like(
+            var_weights, "var_weights", dtype=np.floating, mindim=0
+        )
         p = self.var_power
-        endog = np.atleast_1d(endog)
+        endog = array_like(endog, "endog", dtype=np.floating, mindim=1)
         if p == 1:
             return Poisson().loglike_obs(
                 endog=endog, mu=mu, var_weights=var_weights, scale=scale
