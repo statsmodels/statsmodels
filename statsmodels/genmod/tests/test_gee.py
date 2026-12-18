@@ -6042,7 +6042,8 @@ def test_ordinal_predict_formula(engine, monkeypatch):
 
 def _maee_data(family):
     rng = np.random.default_rng(3)
-    sizes = rng.integers(4, 9, size=8)
+    # np.repeat needs intp counts, which are 32 bit on Pyodide
+    sizes = rng.integers(4, 9, size=8).astype(np.intp)
     groups = np.repeat(np.arange(8), sizes)
     n = len(groups)
     exog = np.column_stack([np.ones(n), rng.normal(size=n), rng.normal(size=n)])
