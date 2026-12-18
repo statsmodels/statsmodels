@@ -19,6 +19,7 @@ import statsmodels.stats.sandwich_covariance as smcov
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.validation import array_like
 
 __all__ = ["GMM", "GMMResults"]
 
@@ -140,6 +141,12 @@ class GMM(Model):
     weights, also after one step (``maxiter=0``); see the
     `has_optimal_weights` option of `fit` and `GMMResults.calc_cov_params`
     for alternatives.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean instruments are converted to double. The cross
+       products of small integer instruments, such as int8 dummies,
+       overflowed, and those of boolean instruments were boolean.
     """
 
     results_class = "GMMResults"
@@ -184,7 +191,9 @@ class GMM(Model):
         if self.instrument is not None:
             # pandas instruments would make the moment conditions pandas
             # objects, with results that depend on the container
-            self.instrument = np.asarray(self.instrument)
+            self.instrument = array_like(
+                self.instrument, "instrument", dtype=np.floating, mindim=None
+            )
         self.epsilon_iter = 1e-6
 
     def _check_inputs(self, instrument, endog):

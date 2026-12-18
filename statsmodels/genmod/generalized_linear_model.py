@@ -323,6 +323,14 @@ class GLM(base.LikelihoodModel):
        The ``DomainWarning`` for ``endog`` outside of the support was added.
        Before, such data were fit without a warning.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean ``offset``, ``exposure``, ``freq_weights`` and
+       ``var_weights``, also the ``exposure`` of ``predict``, are converted
+       to double. The log of a small integer exposure, such as int8, was
+       computed in half precision, the products of the weights overflowed,
+       and unsigned ``var_weights`` wrapped around in the log-likelihood.
+
     WARNING: Log-likelihood and deviance are not valid in models where
     scale is equal to 1 (i.e., ``Binomial``, ``NegativeBinomial``, and
     ``Poisson``). If variance weights are specified, then results such as
@@ -1436,7 +1444,12 @@ class GLM(base.LikelihoodModel):
         elif exposure is None:
             exposure = 0.0
         else:
-            exposure = np.asarray(_one_column_as_1d(exposure, "exposure"))
+            exposure = array_like(
+                _one_column_as_1d(exposure, "exposure"),
+                "exposure",
+                dtype=np.floating,
+                mindim=None,
+            )
             if np.any(exposure <= 0):
                 raise ValueError(
                     "exposure must be positive, got non-positive values"

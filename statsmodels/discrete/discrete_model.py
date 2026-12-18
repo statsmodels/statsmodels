@@ -1111,10 +1111,14 @@ class CountModel(DiscreteModel):
             **kwargs,
         )
         if exposure is not None:
-            self.exposure = np.asarray(self.exposure)
+            self.exposure = array_like(
+                self.exposure, "exposure", dtype=np.floating, mindim=None
+            )
             self.exposure = np.log(self.exposure)
         if offset is not None:
-            self.offset = np.asarray(self.offset)
+            self.offset = array_like(
+                self.offset, "offset", dtype=np.floating, mindim=None
+            )
         self._check_inputs(self.offset, self.exposure, self.endog)
         if offset is None:
             del self.offset
@@ -1146,7 +1150,9 @@ class CountModel(DiscreteModel):
 
         # convert extras if not None
         if exposure is not None:
-            exposure = np.log(np.asarray(exposure))
+            exposure = np.log(
+                array_like(exposure, "exposure", dtype=np.floating, mindim=None)
+            )
         if offset is not None:
             offset = np.asarray(offset)
 
@@ -1376,6 +1382,14 @@ class Poisson(CountModel):
     exposure : array_like, optional
         Log(exposure) is added to the linear prediction with coefficient
         equal to 1.
+
+        .. versionchanged:: 0.16.0
+
+           Integer and boolean ``offset`` and ``exposure``, also the
+           ``exposure`` of ``predict``, are converted to double in all count
+           models, including the negative binomial, generalized Poisson,
+           zero-inflated and truncated models. The log of a small integer
+           exposure, such as int8, was computed in half precision.
         """ + base._missing_param_doc + _check_rank_doc,
     )
 

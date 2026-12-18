@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from statsmodels.base.data import _integer_to_double
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.tools.sm_exceptions import InvalidTestWarning
 from statsmodels.tools.validation import float_like, string_like
@@ -406,6 +407,12 @@ def effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2):
     Lists and tuples are converted to arrays, arrays and pandas objects are used
     as they are and the results have the same type.
 
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean sample sizes are converted to double. The bias
+       correction of int8 and uint8 sample sizes overflowed, which gave wrong effect
+       sizes or nan.
+
     Parameters
     ----------
     mean1 : array_like
@@ -445,8 +452,9 @@ def effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2):
     #    row_names = list(range(k))
     # crit = stats.norm.isf(alpha / 2)
     # var_diff_uneq = sd1**2 / nobs1 + sd2**2 / nobs2
+    # NumPy integer sample sizes overflow in nobs1 + nobs2 and 4 * nobs - 9
     mean1, sd1, nobs1, mean2, sd2, nobs2 = (
-        np.asarray(v) if isinstance(v, (list, tuple)) else v
+        _integer_to_double(np.asarray(v) if isinstance(v, (list, tuple)) else v)
         for v in (mean1, sd1, nobs1, mean2, sd2, nobs2)
     )
     var_diff = (sd1**2 * (nobs1 - 1) + sd2**2 * (nobs2 - 1)) / (nobs1 + nobs2 - 2)

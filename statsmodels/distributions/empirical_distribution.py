@@ -224,8 +224,16 @@ def monotone_fn_inverter(fn, x, vectorized=True, **keywords):
     callable
         Linearly interpolated approximation to the inverse of `fn`,
         constructed with `scipy.interpolate.interp1d`.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer or boolean grid ``x`` is converted to double before `fn`
+       is evaluated. NumPy evaluates functions such as ``np.sqrt`` of int8
+       data in half precision, which moved the range of the inverse.
     """
-    x = np.asarray(x)
+    x = array_like(x, "x", dtype=np.floating)
     if vectorized:
         y = fn(x, **keywords)
     else:

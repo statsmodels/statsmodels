@@ -32,6 +32,7 @@ from scipy.stats import chi2
 from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.tools import add_constant
 from statsmodels.tools.sm_exceptions import IterationLimitWarning
+from statsmodels.tools.validation import array_like
 
 from .descriptive import _OptFuncts
 
@@ -288,13 +289,22 @@ class emplikeAFT:
 
     The last observation is assumed to be uncensored which makes
     estimation and inference possible.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `censors` are converted to double. Unsigned integer
+       censors, such as uint8, sorted tied observations in the wrong order,
+       and boolean censors raised a ``TypeError``.
     """
 
     def __init__(self, endog, exog, censors):
         self.nobs = np.shape(exog)[0]
         self.endog = endog.reshape(self.nobs, 1)
         self.exog = exog.reshape(self.nobs, -1)
-        self.censors = np.asarray(censors).reshape(self.nobs, 1)
+        # the censors are negated to sort them, so they must be signed
+        self.censors = array_like(
+            censors, "censors", dtype=np.floating, mindim=None
+        ).reshape(self.nobs, 1)
         self.nvar = self.exog.shape[1]
         idx = np.lexsort((-self.censors[:, 0], self.endog[:, 0]))
         self.endog = self.endog[idx]
