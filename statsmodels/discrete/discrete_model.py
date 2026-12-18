@@ -28,6 +28,7 @@ __all__ = [
 ]
 
 
+import functools
 import warnings
 
 import numpy as np
@@ -223,6 +224,33 @@ def _validate_l1_method(method):
     ValueError
     """
     string_like(method, "method", options=("l1", "l1_cvxopt_cp"), lower=False)
+
+
+def _log_alpha_hessian(hessian):
+    """
+    Decorate the Hessian of a count model with dispersion parameter alpha
+
+    While ``fit`` optimizes over log(alpha), ``_transparams`` is set, the
+    last parameter is log(alpha) and the score is with respect to it. The
+    decorated method returns the Hessian with respect to alpha, at
+    ``alpha = exp(params[-1])``. The chain rule gives the Hessian with
+    respect to log(alpha) that matches the score: the row and the column of
+    alpha are multiplied by alpha, and the second derivative with respect to
+    log(alpha) is ``alpha**2 * d2l/dalpha2 + alpha * dl/dalpha``, where the
+    last term is the last element of the score.
+    """
+
+    @functools.wraps(hessian)
+    def wrapper(self, params):
+        hess = hessian(self, params)
+        if self._transparams:
+            alpha = np.exp(params[-1])
+            hess[-1, :-1] *= alpha
+            hess[:-1, -1] *= alpha
+            hess[-1, -1] = alpha**2 * hess[-1, -1] + self.score(params)[-1]
+        return hess
+
+    return wrapper
 
 
 # Private Model Classes
@@ -1292,6 +1320,34 @@ class CountModel(DiscreteModel):
             dmat = np.column_stack((dmat, dmat_extra))
         return dmat
 
+    def _log_alpha_to_alpha(self, mlefit, skip_hessian):
+        """
+        Convert the results of a fit over log(alpha) to alpha
+
+        The fit over log(alpha) skips the Hessian. Here, after
+        ``_transparams`` is switched off, the last parameter is replaced by
+        alpha, and unless ``skip_hessian`` is True, the covariance of the
+        parameters is computed as ``LikelihoodModel.fit`` does in a fit over
+        alpha: from the Hessian with respect to alpha at the estimate.
+        """
+        params = mlefit._results.params
+        params[-1] = np.exp(params[-1])
+        if skip_hessian:
+            return
+        hessian = -1 * self.hessian(params)
+        if np.all(np.isfinite(hessian)):
+            eigvals, eigvecs = np.linalg.eigh(hessian)
+            if np.min(eigvals) > 0:
+                hinv = eigvecs.dot(np.diag(1.0 / eigvals)).dot(eigvecs.T)
+                hinv = np.asfortranarray((hinv + hinv.T) / 2.0)
+                mlefit._results.normalized_cov_params = hinv
+                return
+        warnings.warn(
+            "Inverting hessian failed, no bse or cov_params available",
+            HessianInversionWarning,
+            stacklevel=3,
+        )
+
     @Appender(DiscreteModel.fit.__doc__)
     def fit(
         self,
@@ -2155,6 +2211,14 @@ class GeneralizedPoisson(CountModel):
             use_transparams=True imposes the no underdispersion (alpha > 0)
             constraint. In case use_transparams=True and method="newton" or
             "ncg" transformation is ignored.
+
+            .. versionchanged:: 0.16.0
+
+               With use_transparams=True, the optimizer uses the Hessian
+               with respect to log(alpha), consistent with the score. It
+               used the Hessian with respect to alpha, so that optimizers
+               that use the Hessian, such as method="minimize" with
+               min_method="trust-exact", could stop away from the maximum.
         """)
     @Appender(DiscreteModel.fit.__doc__)
     def fit(
@@ -2206,10 +2270,13 @@ class GeneralizedPoisson(CountModel):
             a_min = 0.05 if self._transparams else -0.1
             start_params = np.append(start_params, max(a_min, a))
 
+        skip_hessian = kwargs.get("skip_hessian", False)
         if self._transparams:
-            # the optimizer works with log(alpha)
+            # the optimizer works with log(alpha), the covariance is computed
+            # with respect to alpha after the fit
             start_params = np.array(start_params, dtype=float)
             start_params[-1] = np.log(start_params[-1])
+            kwargs["skip_hessian"] = True
 
         if callback is None:
             # work around perfect separation callback #3895
@@ -2229,7 +2296,7 @@ class GeneralizedPoisson(CountModel):
             mlefit.mle_settings["optim_kwds_prelim"] = optim_kwds_prelim
         if use_transparams and method not in ["newton", "ncg"]:
             self._transparams = False
-            mlefit._results.params[-1] = np.exp(mlefit._results.params[-1])
+            self._log_alpha_to_alpha(mlefit, skip_hessian)
 
         gpfit = GeneralizedPoissonResults(self, mlefit._results)
         result = GeneralizedPoissonResultsWrapper(gpfit)
@@ -2403,6 +2470,7 @@ class GeneralizedPoisson(CountModel):
         )
         return dp
 
+    @_log_alpha_hessian
     def hessian(self, params):
         """
         Generalized Poisson model Hessian matrix of the log-likelihood.
@@ -3803,6 +3871,19 @@ class NegativeBinomial(CountModel):
     exog : ndarray
         A reference to the exogenous design.
 
+    Notes
+    -----
+    For nb1 and nb2, ``fit`` optimizes over log(alpha), unless ``method``
+    is "newton" or "ncg".
+
+    .. versionchanged:: 0.16.0
+
+       The optimizer uses the Hessian with respect to log(alpha),
+       consistent with the score. It used the Hessian with respect to
+       alpha, so that optimizers that use the Hessian, such as
+       ``method="minimize"`` with ``min_method="dogleg"``, could stop far
+       from the maximum.
+
     References
     ----------
     Greene, W. 2008. "Functional forms for the negative binomial model
@@ -4039,6 +4120,7 @@ class NegativeBinomial(CountModel):
         hess_arr[tri_idx] = hess_arr.T[tri_idx]
         return hess_arr
 
+    @_log_alpha_hessian
     def _hessian_nb1(self, params):
         """
         Hessian of NB1 model.
@@ -4108,6 +4190,7 @@ class NegativeBinomial(CountModel):
 
         return hess_arr
 
+    @_log_alpha_hessian
     def _hessian_nb2(self, params):
         """
         Hessian of NB2 model.
@@ -4295,6 +4378,10 @@ class NegativeBinomial(CountModel):
             def callback(*x):
                 return x
 
+        skip_hessian = kwargs.get("skip_hessian", False)
+        if use_lnalpha:
+            # the covariance is computed with respect to alpha after the fit
+            kwargs["skip_hessian"] = True
         try:
             self._transparams = use_lnalpha
             mlefit = super().fit(
@@ -4316,7 +4403,7 @@ class NegativeBinomial(CountModel):
             # mlefit is a wrapped counts results
             # change from lnalpha to alpha
             if method not in ["newton", "ncg"]:
-                mlefit._results.params[-1] = np.exp(mlefit._results.params[-1])
+                self._log_alpha_to_alpha(mlefit, skip_hessian)
 
             nbinfit = NegativeBinomialResults(self, mlefit._results)
             result = NegativeBinomialResultsWrapper(nbinfit)

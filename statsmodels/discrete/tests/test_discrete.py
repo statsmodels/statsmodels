@@ -4236,6 +4236,114 @@ def test_count_use_transparams_score(model_class, kwds):
         assert_allclose(score, score_num, rtol=1e-5, atol=1e-3)
 
 
+# fit optimizes over log(alpha): NegativeBinomial nb1 and nb2 with every
+# method except newton and ncg, GeneralizedPoisson with use_transparams
+LOG_ALPHA_CASES = [
+    pytest.param(NegativeBinomial, {}, {}, id="nb2"),
+    pytest.param(NegativeBinomial, {"loglike_method": "nb1"}, {}, id="nb1"),
+    pytest.param(GeneralizedPoisson, {"p": 1}, {"use_transparams": True}, id="gp1"),
+    pytest.param(GeneralizedPoisson, {"p": 2}, {"use_transparams": True}, id="gp2"),
+]
+
+
+@pytest.mark.parametrize("model_class, kwds, fit_kwds", LOG_ALPHA_CASES)
+def test_count_log_alpha_hessian(model_class, kwds, fit_kwds):
+    # The optimizer uses the Hessian in terms of log(alpha), consistent with
+    # the score (#3747). As for the score above, the check is in the
+    # callback, at the iterates, where the score is not zero.
+    from statsmodels.tools.numdiff import approx_hess3
+
+    endog, exog, _, _ = _count_model_data()
+    mod = model_class(endog, exog, **kwds)
+    hessians = []
+
+    def callback(params):
+        hessians.append((mod.hessian(params), approx_hess3(params, mod.loglike)))
+
+    with pytest.warns(ConvergenceWarning):
+        mod.fit(
+            method="bfgs",
+            maxiter=3,
+            disp=0,
+            callback=callback,
+            skip_hessian=True,
+            **fit_kwds,
+        )
+    assert len(hessians) > 0
+    for hess, hess_num in hessians:
+        # atol: the numerical Hessian of a loglikelihood of about -600 has an
+        # absolute error of up to about 5e-4 here
+        assert_allclose(hess, hess_num, rtol=1e-5, atol=2e-3)
+
+
+@pytest.mark.parametrize("loglike_method", ["nb2", "nb1"])
+def test_negbin_fit_dogleg(loglike_method):
+    # dogleg uses the Hessian. With the Hessian in terms of alpha, while the
+    # optimizer works with log(alpha), it stopped far from the maximum (#3747)
+    endog, exog, _, _ = _count_model_data()
+    mod = NegativeBinomial(endog, exog, loglike_method=loglike_method)
+    res_newton = mod.fit(method="newton", disp=0)
+    res = mod.fit(method="minimize", min_method="dogleg", gtol=1e-8, disp=0)
+    assert res.mle_retvals["converged"]
+    # both are at the interior maximum, about 1e-12 apart here, the
+    # tolerance allows for other platforms
+    assert_allclose(res.params, res_newton.params, rtol=1e-6)
+    assert_allclose(res.bse, res_newton.bse, rtol=1e-6)
+    assert_allclose(res.llf, res_newton.llf, rtol=1e-12)
+
+
+@pytest.mark.parametrize("model_class, kwds, fit_kwds", LOG_ALPHA_CASES)
+def test_count_log_alpha_cov_params(model_class, kwds, fit_kwds):
+    # After the fit over log(alpha), the covariance of the parameters is the
+    # inverse of the negative Hessian with respect to alpha at the estimate,
+    # as in the fit over alpha, and there is none with skip_hessian
+    endog, exog, _, _ = _count_model_data()
+    mod = model_class(endog, exog, **kwds)
+    res = mod.fit(method="bfgs", maxiter=200, disp=0, **fit_kwds)
+    cov = np.linalg.inv(-mod.hessian(res.params))
+    assert_allclose(res.cov_params(), cov, rtol=1e-10)
+
+    res_skip = mod.fit(
+        method="bfgs", maxiter=200, disp=0, skip_hessian=True, **fit_kwds
+    )
+    assert_allclose(res_skip.params, res.params, rtol=1e-13)
+    assert np.all(np.isnan(res_skip.bse))
+
+
+@pytest.mark.parametrize("model_class, kwds, fit_kwds", LOG_ALPHA_CASES)
+@pytest.mark.parametrize(
+    "alpha, invertible",
+    [pytest.param(0.05, True, id="alpha0.05"), pytest.param(10.0, False, id="alpha10")],
+)
+def test_count_log_alpha_cov_params_at_start(
+    model_class, kwds, fit_kwds, alpha, invertible
+):
+    # With maxiter=0 the results are at start_params. The covariance is from
+    # the Hessian with respect to alpha. Here, at alpha=0.05, it is negative
+    # definite, but the Hessian with respect to log(alpha) is not; at
+    # alpha=10 it is the reverse.
+    from statsmodels.tools.sm_exceptions import HessianInversionWarning
+
+    endog, exog, _, _ = _count_model_data()
+    mod = model_class(endog, exog, **kwds)
+    start = mod.fit(method="newton", disp=0).params
+    start[-1] = alpha
+    hessian = mod.hessian(start)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        res = mod.fit(start_params=start, method="bfgs", maxiter=0, disp=0, **fit_kwds)
+    categories = {w.category for w in caught}
+    assert_allclose(res.params, start, rtol=1e-14)
+    if invertible:
+        assert len(caught) == 1
+        assert categories == {ConvergenceWarning}
+        assert_allclose(res.cov_params(), np.linalg.inv(-hessian), rtol=1e-10)
+    else:
+        assert len(caught) == 2
+        assert categories == {ConvergenceWarning, HessianInversionWarning}
+        assert np.all(np.isnan(res.bse))
+
+
 class TestGeneralizedPoisson_p1:
     # Test Generalized Poisson model
 
