@@ -30,7 +30,7 @@
   around. :pr:`12237`
 - ``cov_gk1``, ``cov_gk``, ``cov_weighted`` and ``mahalanobis`` in
   ``robust.covariance``, ``gaussian``, ``gaussian_convolution``,
-  ``gaussian_cdf``, ``wang_ryzin`` and ``wang_ryzin_reg`` in
+  ``gaussian_cdf``, ``tricube``, ``wang_ryzin`` and ``wang_ryzin_reg`` in
   ``nonparametric.kernels``, and ``BoxCox.transform_boxcox`` convert integer
   and boolean data to double. Sums, differences and cross products of small
   integer data overflowed or wrapped around, ``mahalanobis`` raised for an int8

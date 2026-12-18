@@ -417,7 +417,8 @@ def _nonparametric_kernels(make):
     levels, level = _fixed(make, [0, 1, 2, 3, 4, 5]), _fixed(make, 3)
     return (
         kernels.gaussian(20.0, xi, x),
-        kernels.tricube(150.0, xi, x),
+        # points below 90 wrapped around for uint8, and int8 overflowed
+        kernels.tricube(200.0, xi, _fixed(make, 90)),
         kernels.gaussian_convolution(20.0, xi, x),
         kernels.gaussian_cdf(20.0, xi, x),
         kernels.wang_ryzin(0.5, levels, level),

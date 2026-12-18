@@ -191,9 +191,15 @@ def tricube(h, Xi, x):
         peak value 70 / 81 for points with :math:`|u| > 1`. Scalar `Xi` and
         `x` are now supported.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `Xi` is converted to double. Differences of small integer
+       values, such as int8, overflowed, or wrapped around for unsigned integers.
+
     """
     # GH#10541 clamp |u| to 1 so points outside the support evaluate to 0,
     # zeroing u instead returned the peak value 70 / 81
+    Xi = _integer_to_double(Xi)
     u = np.minimum(np.abs((Xi - x) / h), 1)
     return (70.0 / 81) * (1 - u**3) ** 3
 
