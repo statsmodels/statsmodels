@@ -803,6 +803,98 @@ class GLMGam(PenalizedMixin, GLM):
         """
         raise NotImplementedError("fit_constrained is not supported for GLMGam")
 
+    def fit_regularized(
+        self,
+        method="elastic_net",
+        alpha=0.0,
+        start_params=None,
+        refit=False,
+        opt_method="bfgs",
+        **kwargs,
+    ):
+        r"""
+        Return a fit with a ridge or L1 penalty added to the smoothing penalty
+
+        Only the ridge fit, ``method="elastic_net"`` with ``L1_wt=0``, and
+        the L1 fit with ``method="l1_slsqp"`` are available.
+
+        Parameters
+        ----------
+        method : {"elastic_net", "l1_slsqp"}, optional
+            "elastic_net" with ``L1_wt=0`` is the ridge fit, and "l1_slsqp"
+            is the L1 fit. "elastic_net" with ``L1_wt`` greater than 0, the
+            default, is not available.
+        alpha : float or array_like, optional
+            The weight of the ridge or L1 penalty. If a scalar, the same
+            weight applies to all parameters, including the coefficients of
+            the smooth terms. If a vector, it must have the same length as
+            `params`. The default is 0, which gives the estimates of ``fit``.
+        start_params : array_like, optional
+            Starting values for `params`.
+        refit : bool, optional
+            ``refit=True`` is not available with ``method="l1_slsqp"``. The
+            ridge fit ignores `refit`.
+        opt_method : str, optional
+            The method of ``scipy.optimize.minimize`` used for the ridge fit.
+        **kwargs
+            Options of the fit, ``L1_wt`` and, for "l1_slsqp", the options of
+            the solver. See
+            :meth:`statsmodels.genmod.generalized_linear_model.GLM.fit_regularized`.
+
+        Returns
+        -------
+        RegularizedResultsWrapper
+            The penalized estimates in a ``RegularizedResults`` instance.
+
+        Raises
+        ------
+        NotImplementedError
+            For "elastic_net" with ``L1_wt`` greater than 0 and for
+            ``refit=True`` with "l1_slsqp". These fits need models with a
+            subset of the columns of ``exog``, which cannot be built for a
+            GAM.
+
+        Notes
+        -----
+        The function that is minimized combines the smoothing penalty of the
+        model with the ridge or the L1 penalty:
+
+        .. math::
+
+            -(loglike - penalty)/n + alpha*((1-L1\_wt)*|params|_2^2/2
+            + L1\_wt*|params|_1)
+
+        where ``loglike`` is the log-likelihood of GLM with a scale of 1,
+        ``penalty`` is the smoothing penalty that ``fit`` uses, the quadratic
+        form of `params` in the penalty matrix of the smooth terms (for each
+        term, its smoothing weight times ``cov_der2`` of its smoother), and
+        ``n`` is the sum of ``freq_weights``. ``L1_wt`` is 0 for the ridge
+        fit and 1 for "l1_slsqp".
+
+        .. versionchanged:: 0.16.0
+
+           "elastic_net" with ``L1_wt`` greater than 0 and ``refit=True``
+           with "l1_slsqp" raise ``NotImplementedError``. Before, they raised
+           ``AttributeError``.
+        """
+        # The same choice of the algorithm as in GLM.fit_regularized
+        coord_descent = method == "elastic_net" and kwargs.get("L1_wt", 1) != 0
+        if coord_descent or (method == "l1_slsqp" and refit):
+            raise NotImplementedError(
+                "fit_regularized of GLMGam supports only the ridge fit, "
+                'method="elastic_net" with L1_wt=0, and method="l1_slsqp" '
+                "without refit. The other fits need models with a subset of "
+                "the columns of exog, which cannot be built for a GAM."
+            )
+        return super().fit_regularized(
+            method=method,
+            alpha=alpha,
+            start_params=start_params,
+            refit=refit,
+            opt_method=opt_method,
+            **kwargs,
+        )
+
     def fit(
         self,
         start_params=None,

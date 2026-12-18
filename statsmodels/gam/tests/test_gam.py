@@ -1622,6 +1622,73 @@ def test_predict_formula_exog_series(formula_engine, kind):
     assert_allclose(predicted.to_numpy(), res.fittedvalues.loc[index], rtol=1e-12)
 
 
+def _glmgam_regularized_data():
+    rng = np.random.default_rng(20261218)
+    nobs = 200
+    x = rng.uniform(-2, 2, nobs)
+    z = rng.standard_normal(nobs)
+    endog = np.sin(x) + 0.5 * z + 0.3 * rng.standard_normal(nobs)
+    smoother = BSplines(x, df=[6], degree=[3], constraints="center")
+    exog = np.column_stack([np.ones(nobs), z])
+    model = GLMGam(endog, exog, smoother=smoother, alpha=2.0)
+    design = np.column_stack([exog, smoother.basis])
+    # the smoothing penalty of fit is params @ penalty @ params
+    penalty = block_diag(np.zeros((2, 2)), 2.0 * smoother.smoothers[0].cov_der2)
+    return model, endog, design, penalty
+
+
+@pytest.mark.parametrize(
+    "kwds",
+    [{}, {"L1_wt": 0.5}, {"method": "l1_slsqp", "refit": True}],
+    ids=["lasso", "elastic_net", "l1_slsqp_refit"],
+)
+def test_glmgam_fit_regularized_unsupported(kwds):
+    # These fits need models with a subset of the columns of exog, which
+    # GLMGam cannot build without its smoother. Before, they raised
+    # AttributeError.
+    model = _glmgam_regularized_data()[0]
+    with pytest.raises(NotImplementedError, match="fit_regularized of GLMGam"):
+        model.fit_regularized(alpha=0.1, **kwds)
+
+
+@pytest.mark.parametrize("method", ["ridge", "l1_slsqp"])
+@pytest.mark.parametrize("alpha", [0.0, 0.1])
+def test_glmgam_fit_regularized_combined_penalty(method, alpha):
+    # The ridge and the L1 fit add their penalty to the smoothing penalty.
+    # For the Gaussian family with a scale of 1, the function minimized is
+    # (ssr / 2 + params @ penalty @ params) / nobs plus the ridge penalty
+    # alpha * |params|_2^2 / 2 or the L1 penalty alpha * |params|_1.
+    model, endog, design, penalty = _glmgam_regularized_data()
+    nobs, k = design.shape
+    if method == "ridge":
+        # the ridge fit ignores refit
+        res = model.fit_regularized(alpha=alpha, L1_wt=0, refit=True)
+        # the gradient is zero at the solution of the normal equations
+        lhs = design.T @ design + 2 * penalty + nobs * alpha * np.eye(k)
+        params = np.linalg.solve(lhs, design.T @ endog)
+        # rtol: BFGS stops at a gradient norm of 1e-5 (the default gtol of
+        # scipy), which gives relative errors of up to about 1e-4 here
+        assert_allclose(res.params, params, rtol=2e-3)
+        return
+    res = model.fit_regularized(alpha=alpha, method="l1_slsqp")
+    # The estimates are the minimum if the coefficients that are not zero
+    # solve the normal equations with the gradient alpha * sign of the L1
+    # penalty, and the gradient of the other part of the function is
+    # smaller than alpha for the coefficients that are zero.
+    nonzero = res.params != 0
+    signs = np.sign(res.params[nonzero])
+    sub = design[:, nonzero]
+    lhs = sub.T @ sub + 2 * penalty[np.ix_(nonzero, nonzero)]
+    params = np.zeros(k)
+    params[nonzero] = np.linalg.solve(lhs, sub.T @ endog - nobs * alpha * signs)
+    assert_allclose(res.params, params, rtol=1e-3)
+    assert np.all(np.sign(params[nonzero]) == signs)
+    grad = design.T @ (endog - design @ params) - 2 * penalty @ params
+    assert np.all(np.abs(grad[~nonzero]) < nobs * alpha)
+    # with alpha = 0.1, the L1 penalty sets two coefficients to zero
+    assert nonzero.sum() == (k if alpha == 0 else k - 2)
+
+
 @pytest.mark.parametrize("model_class", [GLMGam, LogitGam])
 @pytest.mark.parametrize("alpha", [0, 1])
 @pytest.mark.parametrize("constraint_format", ["string", "list", "tuple"])
