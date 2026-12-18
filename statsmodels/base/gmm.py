@@ -303,7 +303,8 @@ class GMM(Model):
             If True (the default), then the calculation of the covariance
             matrix assumes that we have optimal GMM with :math:`W = S^{-1}`.
             If False, the sandwich covariance with the weight matrix of the
-            last step is used.
+            last step is used. Both are the same in an exactly identified
+            model, see `GMMResults.calc_cov_params`.
         optim_method : str, optional
             numerical optimizer, see `fitgmm`. The default is "bfgs".
         optim_args : dict, optional
@@ -1069,6 +1070,9 @@ class GMMResults(LikelihoodModelResults):
             ``G`` is `gradmoms` and ``S`` the covariance of the moment
             conditions. If False, the sandwich ``inv(G' W G) G' W S W G
             inv(G' W G) / nobs`` with the weight matrix ``W`` is used.
+            In an exactly identified model, with as many moment conditions
+            as parameters, both are ``inv(G) S inv(G)' / nobs``, which is
+            used whatever the value of `has_optimal_weights`.
         weights_method : str, optional
             The method for the covariance of the moment conditions, see
             `GMM.calc_weightmatrix`.
@@ -1087,6 +1091,16 @@ class GMMResults(LikelihoodModelResults):
            With ``use_weights=True``, the inverse of the weight matrix is the
            covariance of the moment conditions. Before, the weight matrix
            itself was used, which gave wrong standard errors.
+
+        .. versionchanged:: 0.16.0
+
+           An exactly identified model uses ``inv(G) S inv(G)' / nobs``,
+           which does not invert ``S``. Before, ``S`` was inverted, which
+           raised an error or gave NaN or wrong standard errors when ``S`` is
+           singular, for example in the ``ra`` and ``ipw_ra`` methods of
+           `statsmodels.treatment.treatment_effects.TreatmentEffect` when the
+           outcome model has at most one explanatory variable besides the
+           constant.
         """
 
         nobs = moms.shape[0]
@@ -1110,7 +1124,13 @@ class GMMResults(LikelihoodModelResults):
                 moms, weights_method=weights_method, wargs=wargs, params=self.params
             )
 
-        if has_optimal_weights:  # has_optimal_weights:
+        if gradmoms.shape[0] == gradmoms.shape[1]:
+            # exactly identified: the covariance does not depend on the
+            # weights, inv(G) S inv(G)', which does not need the inverse of
+            # S, so it also holds when S is singular
+            a = np.linalg.solve(gradmoms, omegahat)
+            cov = np.linalg.solve(gradmoms, a.T).T
+        elif has_optimal_weights:
             # TOD0 make has_optimal_weights depend on convergence or iter >2
             cov = np.linalg.inv(
                 np.dot(gradmoms.T, np.dot(np.linalg.inv(omegahat), gradmoms))
