@@ -181,6 +181,43 @@ class TestAnovaLMCompareNoconstant(TestAnovaLM):
         np.testing.assert_almost_equal(results["Pr(>F)"].values, PrF)
 
 
+@pytest.mark.parametrize(
+    "scale, f_value, pr_f",
+    [
+        (
+            None,
+            [15.806744782436626, 0.592040439588771],
+            [3.94450163999480e-06, 0.556747851461671],
+        ),
+        (
+            0.5,
+            [16.971290865453263, 0.635658425733308],
+            [1.91096536882875e-06, 0.533502666953672],
+        ),
+    ],
+)
+def test_anova_lm_compare_three_models(scale, f_value, pr_f):
+    # The p-values of all rows use the residual degrees of freedom of the
+    # largest model, whose scale is the denominator of the F statistics.
+    # The second row used its own residual degrees of freedom, 56 instead
+    # of 54. R 4.6.2, kidney data with Duration and Weight as factors:
+    # m1 <- lm(log(Days + 1) ~ Duration, data = d)
+    # m2 <- lm(log(Days + 1) ~ Duration + Weight, data = d)
+    # m3 <- lm(log(Days + 1) ~ Duration * Weight, data = d)
+    # anova(m1, m2, m3); anova(m1, m2, m3, scale = 0.5)
+    formulas = [
+        "np.log(Days+1) ~ C(Duration)",
+        "np.log(Days+1) ~ C(Duration) + C(Weight)",
+        "np.log(Days+1) ~ C(Duration) * C(Weight)",
+    ]
+    models = [ols(f, kidney_table).fit() for f in formulas]
+    table = anova_lm(*models, scale=scale)
+    np.testing.assert_equal(table["df_resid"].values, [58, 56, 54])
+    np.testing.assert_allclose(table["F"].values[1:], f_value, rtol=1e-10)
+    np.testing.assert_allclose(table["Pr(>F)"].values[1:], pr_f, rtol=1e-10)
+    assert np.isnan(table["Pr(>F)"].iloc[0])
+
+
 class TestAnova2(TestAnovaLM):
     # drop some observations to make an unbalanced, disproportionate panel
     # to make sure things are okay
@@ -331,6 +368,45 @@ class TestAnova2HC3(TestAnovaLM):
 
         np.testing.assert_almost_equal(results["F"].values, F, 4)
         np.testing.assert_almost_equal(results["PR(>F)"].values, PrF)
+
+        # robust is not case sensitive
+        results_upper = anova_lm(anova_ii, typ="II", robust="HC3")
+        np.testing.assert_almost_equal(results_upper["F"].values, F, 4)
+
+
+@pytest.mark.parametrize("robust", ["hc0", "hc3", "HC1"])
+@pytest.mark.parametrize("typ", [1, "I"])
+def test_anova_lm_robust_type1_raises(robust, typ):
+    # Type I tables and model comparisons do not use a robust covariance;
+    # robust was ignored for them
+    small = ols("np.log(Days+1) ~ C(Duration) + C(Weight)", kidney_table).fit()
+    large = ols("np.log(Days+1) ~ C(Duration) * C(Weight)", kidney_table).fit()
+    match = "robust is not available for Type I tables"
+    with pytest.raises(NotImplementedError, match=match):
+        anova_lm(large, typ=typ, robust=robust)
+    with pytest.raises(NotImplementedError, match=match):
+        anova_lm(small, large, typ=typ, robust=robust)
+    # robust=None is the Type I table and the comparison of TestAnovaLM and
+    # TestAnovaLMCompare (R values)
+    table = anova_lm(large, typ=typ, robust=None)
+    np.testing.assert_almost_equal(
+        table["F"].values, [4.358293, 15.80674, 0.5920404, np.nan], 4
+    )
+    table = anova_lm(small, large, typ=typ, robust=None)
+    np.testing.assert_almost_equal(table["F"].values, [np.nan, 0.5920404])
+
+
+@pytest.mark.parametrize("robust", ["hc4", "HAC", "", False, True, 3])
+@pytest.mark.parametrize("typ", [1, 2, 3])
+def test_anova_lm_robust_invalid(robust, typ):
+    # Type I tables ignored any value and a non-string raised AttributeError
+    small = ols("np.log(Days+1) ~ C(Duration) + C(Weight)", kidney_table).fit()
+    large = ols("np.log(Days+1) ~ C(Duration) * C(Weight)", kidney_table).fit()
+    match = r"robust must be None, 'hc0', 'hc1', 'hc2' or 'hc3', got "
+    with pytest.raises(ValueError, match=match):
+        anova_lm(large, typ=typ, robust=robust)
+    with pytest.raises(ValueError, match=match):
+        anova_lm(small, large, robust=robust)
 
 
 class TestAnova3(TestAnovaLM):
@@ -566,8 +642,14 @@ def test_rank_deficient(formula, typ, label, robust):
     )
     res = fit_rank_deficient(ols, formula, data)
     msg = f"Type {label} ANOVA requires a full-rank design matrix.*3 columns and rank 2"
-    with pytest.raises(ValueError, match=msg):
-        anova_lm(res, typ=typ, robust=robust)
+    if label == "I" and robust is not None:
+        # robust is checked first, Type I tables do not use it
+        msg = "robust is not available for Type I tables"
+        with pytest.raises(NotImplementedError, match=msg):
+            anova_lm(res, typ=typ, robust=robust)
+    else:
+        with pytest.raises(ValueError, match=msg):
+            anova_lm(res, typ=typ, robust=robust)
 
 
 @pytest.mark.parametrize("typ, label", ANOVA_TYPES)

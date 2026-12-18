@@ -587,6 +587,14 @@ class LikelihoodModel(Model):
                     Initial step size for use in the random displacement.
                 interval : int
                     The interval for how often to update the `stepsize`.
+                rng : int, numpy.random.Generator or numpy.random.RandomState
+                    The random number generator of the random displacements,
+                    or an integer that seeds a ``Generator``. If neither `rng`
+                    nor `seed` is given, the global ``RandomState`` of NumPy
+                    is used. `rng` was ignored before 0.16.0.
+                seed : int, numpy.random.Generator or numpy.random.RandomState
+                    The same as `rng`, except that an integer seeds a
+                    ``RandomState``. Only one of `rng` and `seed` can be given.
                 minimizer : dict
                     Extra keyword arguments to be passed to the minimizer
                     `scipy.optimize.minimize()`, for example 'method' - the

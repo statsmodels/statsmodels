@@ -36,6 +36,7 @@ from statsmodels.compat.python import lzip
 
 from collections import defaultdict
 import inspect
+from types import SimpleNamespace
 import warnings
 
 import numpy as np
@@ -50,7 +51,10 @@ from statsmodels.discrete.discrete_margins import (
     _check_discrete_args,
     _check_margeff_args,
     _effects_at,
+    _get_const_index,
+    _get_count_effects,
     _get_count_index,
+    _get_dummy_effects,
     _get_dummy_index,
     _get_margeff_exog,
     _transform_names,
@@ -2162,6 +2166,11 @@ class GEE(GLM):
 
         self.cov_struct.update(params)
 
+    def _margeff_exog(self):
+        # The design at which get_margeff evaluates the marginal effects,
+        # and the number of equations, one effect per regressor and equation
+        return self.exog, 1
+
     def _derivative_exog(
         self, params, exog, transform="dydx", dummy_idx=None, count_idx=None
     ):
@@ -2894,6 +2903,14 @@ class GEEResults(GLMResults):
            ``OrdinalGEE`` or ``NominalGEE`` without an offset. They raised
            ``NotImplementedError``, because these models had an offset of
            zeros when none was given; their ``offset`` is now None.
+
+        .. versionchanged:: 0.16.0
+
+           For a ``NominalGEE`` with more than two categories, the marginal
+           effects are those of the probabilities of all categories, with
+           one column per category, as for ``MNLogit``. They raised
+           ``NotImplementedError``. They are not available for such a model
+           with an offset.
 
         Parameters
         ----------
@@ -3869,10 +3886,7 @@ class NominalGEE(GEE):
                 jrow += 1
 
         # exog names
-        if isinstance(self.exog_orig, pd.DataFrame):
-            xnames_in = self.exog_orig.columns
-        else:
-            xnames_in = [f"x{k:d}" for k in range(1, exog.shape[1] + 1)]
+        xnames_in = self._exog_orig_names()
         xnames = []
         for tr in _level_names(endog_cuts):
             xnames.extend([f"{v}[{tr}]" for v in xnames_in])
@@ -3883,6 +3897,26 @@ class NominalGEE(GEE):
             endog_out = pd.Series(endog_out, name=self.endog_orig.name)
 
         return endog_out, exog_out, groups_out, time_out, offset_out
+
+    def _exog_orig_names(self):
+        # The names of the covariates of the data used to create the model
+        if isinstance(self.exog_orig, pd.DataFrame):
+            return list(self.exog_orig.columns)
+        return [f"x{k:d}" for k in range(1, np.shape(self.exog_orig)[1] + 1)]
+
+    def _exog_fit(self):
+        # The covariates and the offset of the observations used in the fit,
+        # with one row per observation, without those whose rows of the
+        # expanded design were dropped as missing
+        keep = np.ones(np.shape(self.exog_orig)[0], dtype=bool)
+        nan_idx = getattr(self.data, "missing_row_idx", None)
+        if nan_idx is not None:
+            keep[np.asarray(nan_idx, dtype=np.intp) // self.ncut] = False
+        exog = np.asarray(self.exog_orig)[keep]
+        offset = None
+        if self.offset_orig is not None:
+            offset = np.asarray(self.offset_orig)[keep]
+        return exog, offset
 
     def predict(self, params, exog=None, exposure=None, offset=None, which="mean"):
         """
@@ -3938,15 +3972,9 @@ class NominalGEE(GEE):
 
         k_exog = np.shape(self.exog_orig)[1]
         if exog is None:
-            # The observations of the fit, without those whose rows of the
-            # expanded design were dropped as missing
-            keep = np.ones(np.shape(self.exog_orig)[0], dtype=bool)
-            nan_idx = getattr(self.data, "missing_row_idx", None)
-            if nan_idx is not None:
-                keep[np.asarray(nan_idx, dtype=np.intp) // self.ncut] = False
-            exog = np.asarray(self.exog_orig)[keep]
-            if offset is None and self.offset_orig is not None:
-                offset = np.asarray(self.offset_orig)[keep]
+            exog, offset_fit = self._exog_fit()
+            if offset is None:
+                offset = offset_fit
         exog = array_like(exog, "exog", ndim=2, shape=(None, k_exog))
         params = array_like(params, "params", ndim=1, shape=(self.ncut * k_exog,))
         if offset is not None and np.ndim(offset) == 0:
@@ -4029,8 +4057,9 @@ class NominalGEE(GEE):
 
            Raises ``NotImplementedError`` for a response with more than two
            categories, for which the derivative was wrong or raised a
-           ``ValueError``. Marginal effects (``get_margeff``) are only
-           available for a binary response.
+           ``ValueError``. The marginal effects (``get_margeff``) of such a
+           response use the derivative of the probabilities of all
+           categories with respect to the covariates instead.
 
         Parameters
         ----------
@@ -4095,14 +4124,67 @@ class NominalGEE(GEE):
 
         return dmat
 
+    def _margeff_exog(self):
+        # A binary response has one indicator row per observation, and its
+        # marginal effects are those of P(smallest category), as for a
+        # binomial GEE. With more categories the marginal effects are those
+        # of the probabilities of all categories, evaluated on the original
+        # covariates, as for MNLogit.
+        if self.ncut == 1:
+            return super()._margeff_exog()
+        if self.offset is not None:
+            raise NotImplementedError("Margins with offset are not available.")
+        exog, _ = self._exog_fit()
+        return array_like(exog, "exog", ndim=2), self.ncut + 1
+
+    def _category_probs(self, params, exog):
+        # The probabilities of all categories, the reference category last,
+        # for the original covariates. Unlike predict, it accepts complex
+        # params, for the complex step derivatives of the margins.
+        k_exog = exog.shape[1]
+        lin_pred = np.dot(exog, np.reshape(params, (self.ncut, k_exog)).T)
+        lin_pred = np.column_stack((lin_pred, np.zeros(exog.shape[0])))
+        lin_pred = lin_pred - lin_pred.real.max(1)[:, None]
+        prob = np.exp(lin_pred)
+        return prob / prob.sum(1)[:, None]
+
     def _derivative_exog(
         self, params, exog, transform="dydx", dummy_idx=None, count_idx=None
     ):
-        # The marginal effects are those of the mean of the expanded design,
-        # not of the probabilities that predict returns
-        return GEE._derivative_exog(
-            _ExpandedMeanModel(self), params, exog, transform, dummy_idx, count_idx
-        )
+        if self.ncut == 1:
+            # The marginal effects are those of the mean of the expanded
+            # design, not of the probabilities that predict returns
+            return GEE._derivative_exog(
+                _ExpandedMeanModel(self), params, exog, transform, dummy_idx, count_idx
+            )
+
+        # dP_j / dx = P_j (b_j - sum_l P_l b_l) with b = 0 for the reference
+        # category. exog has one row per observation, see _margeff_exog. The
+        # result has one row per observation, and the effects of the
+        # covariates on each category in turn, as MNLogit._derivative_exog.
+        k_exog = exog.shape[1]
+        coefs = np.reshape(params, (self.ncut, k_exog)).T
+        coefs = np.column_stack((coefs, np.zeros(k_exog)))
+        prob = self._category_probs(params, exog)
+        # sum_l P_l b_l, with one row per observation
+        mean_coefs = np.dot(prob, coefs.T)
+        margeff = coefs[None, :, :] - mean_coefs[:, :, None]
+        if "ey" not in transform:
+            margeff = prob[:, None, :] * margeff
+        if "ex" in transform:
+            margeff *= exog[:, :, None]
+
+        # predict for the helpers, which also accepts complex params
+        view = SimpleNamespace(predict=self._category_probs)
+        if count_idx is not None:
+            margeff = _get_count_effects(
+                margeff, exog, count_idx, transform, view, params
+            )
+        if dummy_idx is not None:
+            margeff = _get_dummy_effects(
+                margeff, exog, dummy_idx, transform, view, params
+            )
+        return margeff.reshape(exog.shape[0], -1, order="F")
 
     def _derivative_predict(self, params, exog, transform="dydx"):
         # The derivative of the probabilities with respect to the parameters,
@@ -4111,11 +4193,24 @@ class NominalGEE(GEE):
         # which the multinomial logit link does not have.
         if self.offset is not None:
             raise NotImplementedError("offset and exposure not supported")
-        lin_pred = np.dot(exog, params)
-        dmat = self.mean_deriv(exog, lin_pred)
-        if "ey" in transform:
-            dmat /= self.family.link.inverse(lin_pred)[:, None]
-        return dmat
+        if self.ncut == 1:
+            lin_pred = np.dot(exog, params)
+            dmat = self.mean_deriv(exog, lin_pred)
+            if "ey" in transform:
+                dmat /= self.family.link.inverse(lin_pred)[:, None]
+            return dmat
+
+        # dP_j / db_l = P_j (I(j == l) - P_l) x for the categories l other
+        # than the reference, with shape (nobs, ncut + 1, ncut * k), as
+        # MNLogit._derivative_predict
+        nobs, k_exog = exog.shape
+        prob = self._category_probs(params, exog)
+        eye = np.eye(self.ncut + 1)[:, : self.ncut]
+        dprob = eye[None, :, :] - prob[:, None, : self.ncut]
+        if "ey" not in transform:
+            dprob = prob[:, :, None] * dprob
+        dmat = dprob[:, :, :, None] * exog[:, None, None, :]
+        return dmat.reshape(nobs, self.ncut + 1, self.ncut * k_exog)
 
     @Appender(_gee_multicategory_fit_doc)
     def fit(
@@ -4398,13 +4493,17 @@ class GEEMargins:
     Attributes
     ----------
     margeff : ndarray
-        The marginal effects of the regressors that are not constant. If
-        `at` is "all", one row per observation.
+        The marginal effects of the regressors that are not constant, with
+        shape (k_effects,). For a NominalGEE with more than two categories
+        the shape is (k_effects, k_categories), with the categories in the
+        order of ``model.endog_values``. If `at` is "all", the shape has
+        the number of observations as additional first dimension.
     margeff_se : ndarray
-        The standard errors of the marginal effects, by the delta method.
-        Not available if `at` is "all".
+        The standard errors of the marginal effects, by the delta method,
+        with the shape of `margeff`. Not available if `at` is "all".
     margeff_cov : ndarray
-        The covariance of the marginal effects, by the delta method. Not
+        The covariance of the marginal effects, by the delta method, stacked
+        by category for a NominalGEE with more than two categories. Not
         available if `at` is "all".
     margeff_options : dict
         The values of `method` and `at`.
@@ -4463,9 +4562,29 @@ class GEEMargins:
             "Conf. Int. Low",
             "Cont. Int. Hi.",
         ]
-        ind = self.results.model.exog.var(0) != 0  # True if not a constant
-        exog_names = self.results.model.exog_names
-        var_names = [name for i, name in enumerate(exog_names) if ind[i]]
+        var_names, ynames = self._names()
+        if ynames is not None:
+            # one block of rows per category, as for MNLogit
+            ci = self.conf_int(alpha)
+            table = np.column_stack(
+                [
+                    v.ravel("F")
+                    for v in [
+                        self.margeff,
+                        self.margeff_se,
+                        self.tvalues,
+                        self.pvalues,
+                        ci[:, 0, :],
+                        ci[:, 1, :],
+                    ]
+                ]
+            )
+            index = pd.MultiIndex.from_arrays(
+                [np.repeat(ynames, len(var_names)), np.tile(var_names, len(ynames))],
+                names=["endog", "exog"],
+            )
+            return DataFrame(table, columns=names, index=index)
+
         table = np.column_stack(
             (
                 self.margeff,
@@ -4476,6 +4595,21 @@ class GEEMargins:
             )
         )
         return DataFrame(table, columns=names, index=var_names)
+
+    def _names(self):
+        # The names of the regressors with an effect, and the names of the
+        # categories, or None if there is one equation
+        model = self.results.model
+        if self._k_eq == 1:
+            ind = model.exog.var(0) != 0  # True if not a constant
+            names = model.exog_names
+            return [name for i, name in enumerate(names) if ind[i]], None
+        exog, _ = model._margeff_exog()
+        ind = exog.var(0) != 0
+        names = model._exog_orig_names()
+        var_names = [name for i, name in enumerate(names) if ind[i]]
+        levels = _level_names(model.endog_values)
+        return var_names, [f"{model.endog_names}={v}" for v in levels]
 
     @cache_readonly
     def pvalues(self):
@@ -4534,35 +4668,13 @@ class GEEMargins:
             ("At:", [self.margeff_options["at"]]),
         ]
 
-        from statsmodels.iolib.summary import Summary, summary_params
+        from statsmodels.iolib.summary import Summary, summary_params, table_extend
 
-        exog_names = model.exog_names[:]  # copy
         smry = Summary()
-
-        const_idx = model.data.const_idx
-        if const_idx is not None:
-            exog_names.pop(const_idx)
-
         smry.add_table_2cols(
             self, gleft=top_left, gright=[], yname=model.endog_names, title=title
         )
 
-        # NOTE: add_table_params is not general enough yet for margeff
-        # could use a refactor with getattr instead of hard-coded params
-        # tvalues etc.
-        conf_int = self.conf_int(alpha)
-        margeff = self.margeff
-        margeff_se = self.margeff_se
-        tvalues = self.tvalues
-        pvalues = self.pvalues
-        restup = (results, margeff, margeff_se, tvalues, pvalues, conf_int)
-        table = summary_params(
-            restup,
-            xname=exog_names,
-            alpha=alpha,
-            use_t=False,
-            skip_header=True,
-        )
         header = [
             "",
             _transform_names[method],
@@ -4572,6 +4684,54 @@ class GEEMargins:
             f"[{alpha / 2}",
             f"{1 - alpha / 2}]",
         ]
+        # NOTE: add_table_params is not general enough yet for margeff
+        # could use a refactor with getattr instead of hard-coded params
+        # tvalues etc.
+        conf_int = self.conf_int(alpha)
+        margeff = self.margeff
+        margeff_se = self.margeff_se
+        tvalues = self.tvalues
+        pvalues = self.pvalues
+
+        if self._k_eq > 1:
+            # one table per category, as for MNLogit
+            var_names, ynames = self._names()
+            tables = []
+            for eq, yname in enumerate(ynames):
+                restup = (
+                    results,
+                    margeff[:, eq],
+                    margeff_se[:, eq],
+                    tvalues[:, eq],
+                    pvalues[:, eq],
+                    conf_int[:, :, eq],
+                )
+                table = summary_params(
+                    restup,
+                    xname=var_names,
+                    alpha=alpha,
+                    use_t=False,
+                    skip_header=True,
+                )
+                table.title = yname
+                table.insert_header_row(0, header)
+                tables.append(table)
+            smry.tables.append(table_extend(tables, keep_headers=True))
+            return smry
+
+        exog_names = model.exog_names[:]  # copy
+        const_idx = model.data.const_idx
+        if const_idx is not None:
+            exog_names.pop(const_idx)
+
+        restup = (results, margeff, margeff_se, tvalues, pvalues, conf_int)
+        table = summary_params(
+            restup,
+            xname=exog_names,
+            alpha=alpha,
+            use_t=False,
+            skip_header=True,
+        )
         table.insert_header_row(0, header)
 
         smry.tables.append(table)
@@ -4596,9 +4756,15 @@ class GEEMargins:
         results = self.results
         model = results.model
         params = results.params
-        exog = model.exog.copy()  # copy because values are changed
-        effects_idx = exog.var(0) != 0
-        const_idx = model.data.const_idx
+        exog, k_eq = model._margeff_exog()
+        self._k_eq = k_eq
+        exog = exog.copy()  # copy because values are changed
+        if k_eq == 1:
+            effects_idx = exog.var(0) != 0
+            const_idx = model.data.const_idx
+        else:
+            # exog is not the design of the model, see _margeff_exog
+            effects_idx, const_idx = _get_const_index(exog)
 
         if dummy:
             _check_discrete_args(at, method)
@@ -4618,9 +4784,14 @@ class GEEMargins:
         # get base marginal effects, handled by sub-classes
         effects = model._derivative_exog(params, exog, method, dummy_idx, count_idx)
         effects = _effects_at(effects, at)
+        # the effects of each equation in turn
+        k_effects = int(effects_idx.sum())
+        effects_idx = np.tile(effects_idx, k_eq)
 
         if at == "all":
             self.margeff = effects[:, effects_idx]
+            if k_eq > 1:
+                self.margeff = self.margeff.reshape(-1, k_effects, k_eq, order="F")
         else:
             # Set standard error of the marginal effects by Delta method.
             margeff_cov, margeff_se = margeff_cov_with_se(
@@ -4633,10 +4804,14 @@ class GEEMargins:
                 dummy_idx,
                 count_idx,
                 method,
-                1,
+                k_eq,
             )
 
             # do not care about at constant
             self.margeff_cov = margeff_cov[effects_idx][:, effects_idx]
             self.margeff_se = margeff_se[effects_idx]
             self.margeff = effects[effects_idx]
+            if k_eq > 1:
+                shape = (k_effects, k_eq)
+                self.margeff_se = self.margeff_se.reshape(shape, order="F")
+                self.margeff = self.margeff.reshape(shape, order="F")

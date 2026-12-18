@@ -2062,6 +2062,54 @@ def test_ljungbox_valid_lags_match_single_lag():
     assert_allclose(both["lb_stat"].to_numpy()[1], lag2["lb_stat"].to_numpy()[0])
 
 
+@pytest.mark.parametrize(
+    "lags",
+    [[1.5, 3], (1.5, 3.0), np.array([1.5, 3.0]), pd.Series([1.5, 3.0])],
+    ids=["list", "tuple", "ndarray", "Series"],
+)
+def test_ljungbox_non_integer_lags_deprecated(lags):
+    # Non-integer lags were truncated silently, so [1.5, 3] reported lags 1
+    # and 3. They warn now and will raise a ValueError in 0.18.0.
+    data = np.random.default_rng(7).standard_normal(50)
+    expected = smsdia.acorr_ljungbox(data, lags=[1, 3])
+    msg = r"lags must be integers, but contains \[1.5\].*ValueError in statsmodels 0.18"
+    with pytest.warns(FutureWarning, match=msg) as record:
+        res = smsdia.acorr_ljungbox(data, lags=lags)
+    # the warning points at the caller
+    assert record[0].filename == __file__
+    assert_frame_equal(res, expected)
+
+
+@pytest.mark.parametrize(
+    "lags",
+    [[1, 3], [1.0, 3.0], np.array([1, 3], dtype=np.int32), pd.Series([1.0, 3.0])],
+    ids=["list", "float-list", "int32", "float-Series"],
+)
+def test_ljungbox_integer_lags_no_warning(lags):
+    # integers, also stored as floats, are the lags reported
+    data = np.random.default_rng(7).standard_normal(50)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        res = smsdia.acorr_ljungbox(data, lags=lags, boxpierce=True)
+    assert_equal(res.index.to_numpy(), [1, 3])
+    # the Box-Pierce statistic is nobs times the sum of squared
+    # autocorrelations up to the lag
+    demeaned = data - data.mean()
+    rho = [demeaned[k:] @ demeaned[:-k] / (demeaned @ demeaned) for k in (1, 2, 3)]
+    bp = 50 * np.cumsum(np.square(rho))[[0, 2]]
+    assert_allclose(res["bp_stat"], bp, rtol=1e-10)
+
+
+def test_ljungbox_non_integer_lag_rejected_without_warning():
+    # a non-integer lag that is truncated to 0 already raises, so it does not
+    # warn about a change in 0.18.0
+    data = np.random.default_rng(7).standard_normal(50)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        with pytest.raises(ValueError, match="got a smallest lag of 0"):
+            smsdia.acorr_ljungbox(data, lags=[0.5, 3])
+
+
 def test_ljungbox_errors_warnings():
     data = sunspots.load_pandas().data["SUNACTIVITY"]
     with pytest.raises(ValueError, match="model_df must"):
@@ -2312,6 +2360,54 @@ def test_reset_int_like_power(power):
     actual = smsdia.linear_reset(res, power=power)
     assert_allclose(actual.statistic, expected.statistic, rtol=1e-12)
     assert_allclose(actual.pvalue, expected.pvalue, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "power, used",
+    [
+        ([2.5, 3], [2, 3]),
+        (np.array([2.0, 3.7]), [2, 3]),
+        ([2, 4.5], [2, 4]),
+    ],
+    ids=["list", "ndarray", "last"],
+)
+def test_reset_non_integer_power_deprecated(power, used):
+    # Non-integer powers in a list were truncated silently. They warn now and
+    # will raise a ValueError in 0.18.0.
+    rng = np.random.default_rng(20261129)
+    x = add_constant(rng.standard_normal((200, 2)))
+    y = x @ np.ones(3) + x[:, 1] ** 2 + rng.standard_normal(200)
+    res = OLS(y, x).fit()
+    with pytest.warns(FutureWarning, match="power must be integers") as record:
+        actual = smsdia.linear_reset(res, power=power)
+    assert record[0].filename == __file__
+    assert "ValueError in statsmodels 0.18.0" in str(record[0].message)
+    # The Wald test of the powers of the fitted values that are used
+    fitted = res.fittedvalues
+    aug = OLS(y, np.column_stack([x] + [fitted**p for p in used])).fit()
+    expected = aug.wald_test(np.eye(2, 5, k=3), use_f=False, scalar=True)
+    assert_allclose(actual.statistic, expected.statistic, rtol=1e-10)
+    assert_allclose(actual.pvalue, expected.pvalue, rtol=1e-10)
+    # integer powers, also stored as floats, do not warn
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        for integral in (used, np.asarray(used, dtype=float)):
+            res_int = smsdia.linear_reset(res, power=integral)
+            assert_allclose(res_int.statistic, expected.statistic, rtol=1e-10)
+
+
+@pytest.mark.parametrize("power", [[1.5, 3], [2.5, 2.7], 2.5])
+def test_reset_invalid_non_integer_power_no_warning(power):
+    # non-integer powers that are invalid once truncated already raise, so
+    # they do not warn about a change in 0.18.0
+    rng = np.random.default_rng(20261129)
+    x = add_constant(rng.standard_normal((200, 2)))
+    y = x @ np.ones(3) + rng.standard_normal(200)
+    res = OLS(y, x).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        with pytest.raises(ValueError, match="distinct integers all >= 2"):
+            smsdia.linear_reset(res, power=power)
 
 
 @pytest.mark.parametrize("power", [True, np.True_], ids=["True", "np.True_"])
@@ -2650,6 +2746,88 @@ def test_rainbow_weighted_r_reference(case, sort, f_stat, f_pvalue):
     # rtol: R prints 15 significant digits
     assert_allclose(fstat, f_stat, rtol=1e-12)
     assert_allclose(pvalue, f_pvalue, rtol=1e-12)
+
+
+ORDER_BY_TESTS = {
+    "rainbow": lambda res, order_by: smsdia.linear_rainbow(res, order_by=order_by),
+    "recursive": lambda res, order_by: smsdia.recursive_olsresiduals(
+        res, order_by=order_by
+    )[0],
+    "harvey_collier": lambda res, order_by: smsdia.linear_harvey_collier(
+        res, order_by=order_by
+    ),
+}
+
+
+@pytest.mark.parametrize("test", list(ORDER_BY_TESTS))
+@pytest.mark.parametrize("kind", ["values", "repeated", "short", "float"])
+def test_order_by_not_a_permutation(test, kind):
+    # An order_by array is used to index the observations. Values of a
+    # regressor (as raintest and harvtest of R take them) were truncated to
+    # integers, and repeated positions repeated observations, both without an
+    # error.
+    rs = np.random.default_rng(38342095)
+    nobs = 60
+    x = add_constant(rs.standard_normal((nobs, 2)))
+    y = x.sum(1) + 0.3 * x[:, 1] ** 2 + rs.standard_normal(nobs)
+    res = OLS(y, x).fit()
+    order = np.argsort(x[:, 1])
+    invalid = {
+        "values": 3 * x[:, 1],
+        "repeated": np.r_[order[:-1], order[0]],
+        "short": order[:-1],
+        "float": order + 0.5,
+    }
+    func = ORDER_BY_TESTS[test]
+    with pytest.raises(ValueError, match="order_by must contain each position"):
+        func(res, invalid[kind])
+
+    # a permutation, also as floats, is the same as reordering the data
+    res_sorted = OLS(y[order], x[order]).fit()
+    expected = func(res_sorted, None)
+    for order_by in [order, order.astype(float)]:
+        assert_allclose(func(res, order_by), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("pandas", [False, True], ids=["ndarray", "DataFrame"])
+@pytest.mark.parametrize("kind", ["list", "Series", "Series-index"])
+def test_rainbow_order_by_list_or_series(kind, pandas):
+    # A list or a Series of positions was read as column names, which raised
+    # an IndexError or a TypeError. It holds positions, as an ndarray does,
+    # also when exog is a DataFrame with integer column labels.
+    rs = np.random.default_rng(38342096)
+    nobs = 60
+    x = add_constant(rs.standard_normal((nobs, 2)))
+    y = x.sum(1) + 0.3 * x[:, 1] ** 2 + rs.standard_normal(nobs)
+    order = np.argsort(x[:, 1])
+    # the reordered data in its own order is the reference
+    expected = smsdia.linear_rainbow(OLS(y[order], x[order]).fit())
+    res = OLS(y, pd.DataFrame(x) if pandas else x).fit()
+    repeated = np.r_[order[:-1], order[0]]
+    convert = {
+        "list": lambda a: a.tolist(),
+        "Series": pd.Series,
+        # the values are the positions, the index is not used
+        "Series-index": lambda a: pd.Series(a, index=rs.permutation(nobs)),
+    }[kind]
+    actual = smsdia.linear_rainbow(res, order_by=convert(order))
+    assert_allclose(actual, expected, rtol=1e-12)
+    # positions that are not a permutation raise, as in an ndarray
+    with pytest.raises(ValueError, match="order_by must contain each position"):
+        smsdia.linear_rainbow(res, order_by=convert(repeated))
+
+
+def test_rainbow_order_by_integer_column_labels():
+    # a list of integers with fewer elements than observations holds column
+    # labels, as before
+    rs = np.random.default_rng(38342096)
+    nobs = 60
+    x = add_constant(rs.standard_normal((nobs, 2)))
+    y = x.sum(1) + 0.3 * x[:, 1] ** 2 + rs.standard_normal(nobs)
+    order = np.argsort(x[:, 1])
+    expected = smsdia.linear_rainbow(OLS(y[order], x[order]).fit())
+    res = OLS(y, pd.DataFrame(x)).fit()
+    assert_allclose(smsdia.linear_rainbow(res, order_by=[1]), expected, rtol=1e-12)
 
 
 def _recursive_residuals_reference(y, x, skip):

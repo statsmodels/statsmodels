@@ -118,11 +118,17 @@ def fit_l1_slsqp(
     def fprime_ieqcons_wrap(x_full):
         return _fprime_ieqcons(x_full, k_params)
 
+    callback = _no_callback if callback is None else callback
+
+    def _callback(x_full):
+        # The second half holds auxiliary variables, not model parameters.
+        callback(x_full[:k_params])
+
     # Call the solver
     results = fmin_slsqp(
         func, x0, f_ieqcons=f_ieqcons_wrap, fprime=fprime_wrap, acc=acc,
         iter=maxiter, disp=disp_slsqp, full_output=full_output,
-        fprime_ieqcons=fprime_ieqcons_wrap)
+        fprime_ieqcons=fprime_ieqcons_wrap, callback=_callback)
     params = np.asarray(results[0][:k_params])
 
     # Post-process
@@ -160,6 +166,10 @@ def fit_l1_slsqp(
         return params, retvals
     else:
         return params
+
+
+def _no_callback(xk):
+    """The callback used when none is given"""
 
 
 def _get_disp_slsqp(disp, retall):

@@ -21,9 +21,16 @@ import warnings
 
 import numpy as np
 from numpy.linalg import pinv
+import pandas as pd
 from scipy import stats
 from scipy.stats import norm
 
+from statsmodels.base.model import (
+    GenericLikelihoodModel,
+    GenericLikelihoodModelResults,
+    LikelihoodModelResults,
+)
+import statsmodels.base.wrapper as wrap
 from statsmodels.regression.linear_model import (
     RegressionModel,
     RegressionResults,
@@ -31,7 +38,7 @@ from statsmodels.regression.linear_model import (
 )
 from statsmodels.tools._decorators import cache_readonly, cache_writable
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, IterationLimitWarning
-from statsmodels.tools.validation import float_like, string_like
+from statsmodels.tools.validation import array_like, float_like, int_like, string_like
 
 
 class QuantReg(RegressionModel):
@@ -258,26 +265,10 @@ class QuantReg(RegressionModel):
                 stacklevel=2,
             )
 
-        kernel = string_like(
-            kernel, "kernel", options=("biw", "cos", "epa", "gau", "par"),
-            lower=False,
-        )
-        kernel = kernels[kernel]
-
-        bandwidth = string_like(
-            bandwidth, "bandwidth",
-            options=("hsheather", "bofinger", "chamberlain"), lower=False,
-        )
-        if bandwidth == "hsheather":
-            bandwidth = hall_sheather
-        elif bandwidth == "bofinger":
-            bandwidth = bofinger
-        else:  # bandwidth == "chamberlain"
-            bandwidth = chamberlain
+        vcov, kernel, bandwidth = _check_kernel_cov_options(vcov, kernel, bandwidth)
 
         endog = self.endog
         exog = self.exog
-        nobs = self.nobs
         exog_rank = np_matrix_rank(self.exog)
         self.rank = exog_rank
         self.df_model = float(self.rank - self.k_constant)
@@ -339,45 +330,19 @@ class QuantReg(RegressionModel):
             )
 
         e = endog - np.dot(exog, beta)
-        # Greene (2008, p.407) writes that Stata 6 uses this bandwidth:
-        # h = 0.9 * np.std(e) / (nobs**0.2)
-        # Instead, we calculate bandwidth as in Stata 12
-        iqre = stats.scoreatpercentile(e, 75) - stats.scoreatpercentile(e, 25)
-        h = bandwidth(nobs, q)
-        # The sparsity is estimated from the quantiles q - h and q + h
-        while q - h <= 0 or q + h >= 1:
-            h /= 2
-        # R uses sqrt(var(uhat)), with the n - 1 divisor
-        sd = np.std(e, ddof=1) if bandwidth_scale == "resid" else np.std(endog)
-        h = min(sd, iqre / 1.34) * (norm.ppf(q + h) - norm.ppf(q - h))
+        cov, sparsity, h = _kernel_cov(
+            exog, endog, e, q, vcov, kernel, bandwidth, bandwidth_scale
+        )
 
-        fhat0 = 1.0 / (nobs * h) * np.sum(kernel(e / h))
-
-        vcov = string_like(vcov, "vcov", options=("robust", "iid"), lower=False)
-        cov_type = vcov
-        if vcov == "robust":
-            # Powell kernel sandwich: the density of the errors is estimated
-            # at each observation, which allows it to depend on exog
-            fhat = kernel(e / h) / h
-            xfx = np.dot(exog.T * fhat[np.newaxis, :], exog)
-            if np.all(np.isfinite(xfx)):
-                xfxi = pinv(xfx)
-                vcov = q * (1 - q) * xfxi @ np.dot(exog.T, exog) @ xfxi
-            else:
-                # bandwidth is not defined, e.g. in very small samples
-                vcov = np.full(xfx.shape, np.nan)
-        else:  # vcov == "iid"
-            vcov = (1.0 / fhat0) ** 2 * q * (1 - q) * pinv(np.dot(exog.T, exog))
-
-        lfit = QuantRegResults(self, beta, normalized_cov_params=vcov)
+        lfit = QuantRegResults(self, beta, normalized_cov_params=cov)
         # The covariance is that of the quantile regression estimator, not
         # the nonrobust OLS one
-        lfit.cov_type = cov_type
-        lfit.cov_kwds = {"description": _VCOV_DESCRIPTIONS[cov_type]}
+        lfit.cov_type = vcov
+        lfit.cov_kwds = {"description": _VCOV_DESCRIPTIONS[vcov]}
 
         lfit.q = q
         lfit.iterations = n_iter
-        lfit.sparsity = 1.0 / fhat0
+        lfit.sparsity = sparsity
         lfit.bandwidth = h
         lfit.history = history
 
@@ -394,6 +359,99 @@ _VCOV_DESCRIPTIONS = {
         "identically distributed."
     ),
 }
+
+
+def _check_kernel_cov_options(vcov, kernel, bandwidth):
+    """
+    Validate the covariance options of QuantReg.fit and QuantRegSmoothed.fit
+
+    Returns `vcov` as a string and `kernel` and `bandwidth` as functions.
+    """
+    vcov = string_like(vcov, "vcov", options=("robust", "iid"), lower=False)
+    kernel = string_like(
+        kernel, "kernel", options=("biw", "cos", "epa", "gau", "par"), lower=False
+    )
+    bandwidth = string_like(
+        bandwidth,
+        "bandwidth",
+        options=("hsheather", "bofinger", "chamberlain"),
+        lower=False,
+    )
+    bandwidths = {
+        "hsheather": hall_sheather,
+        "bofinger": bofinger,
+        "chamberlain": chamberlain,
+    }
+    return vcov, kernels[kernel], bandwidths[bandwidth]
+
+
+def _kernel_cov(
+    exog, endog, resid, q, vcov, kernel, bandwidth, bandwidth_scale="resid"
+):
+    """
+    Kernel estimate of the covariance of quantile regression parameters
+
+    Parameters
+    ----------
+    exog : ndarray
+        Explanatory variables, (nobs, k_params).
+    endog : ndarray
+        Response variable, (nobs,).
+    resid : ndarray
+        Residuals at the parameter estimate, (nobs,).
+    q : float
+        Quantile, strictly between 0 and 1.
+    vcov : {"robust", "iid"}
+        "robust" is the Powell (1991) sandwich, "iid" assumes iid errors.
+    kernel : callable
+        Kernel function, one of the values of ``kernels``.
+    bandwidth : callable
+        Bandwidth function, one of ``hall_sheather``, ``bofinger`` or
+        ``chamberlain``.
+    bandwidth_scale : {"resid", "endog"}, optional
+        Standard deviation that, with the interquartile range of the
+        residuals, converts the bandwidth to the scale of the residuals.
+        ``"endog"`` is the deprecated bandwidth of ``QuantReg`` before 0.16.0.
+
+    Returns
+    -------
+    cov : ndarray
+        Covariance of the parameters, (k_params, k_params).
+    sparsity : float
+        Inverse of the kernel density estimate of the errors at zero.
+    h : float
+        Bandwidth on the scale of the residuals.
+    """
+    nobs = exog.shape[0]
+    # Greene (2008, p.407) writes that Stata 6 uses this bandwidth:
+    # h = 0.9 * np.std(e) / (nobs**0.2)
+    # Instead, we calculate bandwidth as in Stata 12
+    iqre = stats.scoreatpercentile(resid, 75) - stats.scoreatpercentile(resid, 25)
+    h = bandwidth(nobs, q)
+    # The sparsity is estimated from the quantiles q - h and q + h
+    while q - h <= 0 or q + h >= 1:
+        h /= 2
+    # R uses sqrt(var(uhat)), with the n - 1 divisor
+    sd = np.std(resid, ddof=1) if bandwidth_scale == "resid" else np.std(endog)
+    h = min(sd, iqre / 1.34) * (norm.ppf(q + h) - norm.ppf(q - h))
+
+    fhat0 = 1.0 / (nobs * h) * np.sum(kernel(resid / h))
+
+    if vcov == "robust":
+        # Powell kernel sandwich: the density of the errors is estimated
+        # at each observation, which allows it to depend on exog
+        fhat = kernel(resid / h) / h
+        xfx = np.dot(exog.T * fhat[np.newaxis, :], exog)
+        if np.all(np.isfinite(xfx)):
+            xfxi = pinv(xfx)
+            cov = q * (1 - q) * xfxi @ np.dot(exog.T, exog) @ xfxi
+        else:
+            # bandwidth is not defined, e.g. in very small samples
+            cov = np.full(xfx.shape, np.nan)
+    else:  # vcov == "iid"
+        cov = (1.0 / fhat0) ** 2 * q * (1 - q) * pinv(np.dot(exog.T, exog))
+
+    return cov, 1.0 / fhat0, h
 
 
 def _parzen(u):
@@ -750,3 +808,455 @@ class QuantRegResults(RegressionResults):
             smry.add_extra_txt(etext)
 
         return smry
+
+
+def _robust_scale(resid):
+    """
+    Scale of the starting residuals that sets the units of ``gamma``
+
+    The interquartile range divided by 1.349, the normalized median absolute
+    deviation if that is zero, the standard deviation if both are zero, and 1
+    if the residuals are constant.
+    """
+    scale = stats.iqr(resid) / 1.349
+    if not scale > 0:
+        scale = stats.median_abs_deviation(resid, scale="normal")
+    if not scale > 0 and resid.shape[0] > 1:
+        scale = np.std(resid, ddof=1)
+    if not (scale > 0 and np.isfinite(scale)):
+        scale = 1.0
+    return scale
+
+
+def _smoothed_check(u, q, gamma):
+    """Huber-type smoothing of the check function, Chen (2007), eq. (2.3)"""
+    return np.where(
+        u > q * gamma,
+        q * u - q**2 * gamma / 2,
+        np.where(
+            u < (q - 1) * gamma,
+            (q - 1) * u - (q - 1) ** 2 * gamma / 2,
+            u**2 / (2 * gamma),
+        ),
+    )
+
+
+def _smoothed_check_deriv(u, q, gamma):
+    return np.clip(u / gamma, q - 1, q)
+
+
+def _smoothed_check_deriv2(u, q, gamma):
+    return ((u >= (q - 1) * gamma) & (u <= q * gamma)) / gamma
+
+
+class QuantRegSmoothed(GenericLikelihoodModel):
+    """
+    Quantile regression with a smoothed check function
+
+    The check function is replaced by the Huber-type function of Chen (2007),
+    which is quadratic on ``[(q - 1) * gamma, q * gamma]`` and linear outside,
+    and the smoothed objective is minimized with a generic optimizer. ``fit``
+    shrinks ``gamma`` toward zero in stages, starting each stage from the
+    previous estimate, so that the estimate approaches the quantile
+    regression estimate.
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    endog : array_like
+        Endogenous/response variable.
+    exog : array_like
+        Exogenous/explanatory variable(s).
+    q : float, optional
+        Quantile, strictly between 0 and 1.
+    **kwargs
+        Additional keyword arguments passed to ``GenericLikelihoodModel``.
+
+    Notes
+    -----
+    The smoothed objective is not a likelihood, and its Hessian is singular
+    once few residuals are inside the quadratic band. The covariance of the
+    parameters is therefore the kernel estimate of ``QuantReg``, evaluated at
+    the final estimate, and not the inverse Hessian.
+
+    ``fit`` is converged if the mean check loss changed by at most 1e-6,
+    relative, in the last stage. The convergence flags of the optimizer in
+    each stage are not used, because they compare the score with an absolute
+    tolerance, and the objective is very curved for small ``gamma``.
+
+    ``gamma_start`` and ``gamma_end`` of ``fit`` are relative to a robust
+    scale of the starting residuals, the interquartile range divided by 1.349,
+    so that their defaults do not depend on the units of endog. If the
+    interquartile range is zero, for example because many values of endog are
+    tied, the scale is the normalized median absolute deviation, then the
+    standard deviation, and 1 if the starting residuals are constant.
+
+    The bandwidth of the kernel covariance is scaled by the residuals, as in
+    R's quantreg and ``QuantReg.fit(bandwidth_scale="resid")``.
+
+    The smoothed objective is not a log-likelihood, so ``llf``, ``aic`` and
+    ``bic`` of the results are NaN.
+
+    References
+    ----------
+    * Chen, C. (2007). A finite smoothing algorithm for quantile regression.
+      Journal of Computational and Graphical Statistics 16(1): 136-164.
+    * Powell, J. L. (1991). Estimation of monotonic regression models under
+      quantile restrictions. In Nonparametric and Semiparametric Methods in
+      Econometrics, ed. W. Barnett, J. Powell and G. Tauchen, 357-384.
+      Cambridge: Cambridge University Press.
+    """
+
+    def __init__(self, endog, exog, q=0.5, **kwargs):
+        q = float_like(q, "q")
+        if not 0 < q < 1:
+            raise ValueError(f"q must be strictly between 0 and 1, got {q}")
+        # GenericLikelihoodModel needs arrays; keep pandas for the names
+        if not isinstance(endog, (pd.Series, pd.DataFrame)):
+            endog = array_like(endog, "endog")
+        if not isinstance(exog, (pd.Series, pd.DataFrame)):
+            exog = array_like(exog, "exog", ndim=2)
+        super().__init__(endog, exog, **kwargs)
+        self.q = q
+        self.gamma = 1.0
+
+    def initialize(self):
+        super().initialize()
+        # GenericLikelihoodModel assumes a constant, which makes the results
+        # warn about df_model when exog has none
+        rank = np_matrix_rank(self.exog)
+        self.df_model = float(rank - self.k_constant)
+        self.df_resid = float(self.exog.shape[0] - rank)
+
+    def predict(self, params, exog=None, *args, **kwargs):
+        """
+        Predict the conditional quantile of endog
+
+        Parameters
+        ----------
+        params : array_like
+            Parameter vector.
+        exog : array_like, optional
+            Explanatory variables. The default is the exog of the model.
+        *args
+            Not used.
+        **kwargs
+            Not used.
+
+        Returns
+        -------
+        ndarray
+            Predicted quantiles, ``exog @ params``.
+        """
+        if exog is None:
+            exog = self.exog
+        return np.dot(exog, params)
+
+    def _resid(self, params):
+        return self.endog - self.exog @ params
+
+    def _check_loss(self, params):
+        u = self._resid(params)
+        return np.mean(np.where(u >= 0, self.q * u, (self.q - 1) * u))
+
+    def loglikeobs(self, params):
+        """
+        Negative smoothed check function of each observation
+
+        Parameters
+        ----------
+        params : ndarray
+            Parameter vector.
+
+        Returns
+        -------
+        ndarray
+            Contribution of each observation to the objective, (nobs,).
+        """
+        return -_smoothed_check(self._resid(params), self.q, self.gamma)
+
+    def score_obs(self, params, **kwds):
+        """
+        Derivative of ``loglikeobs`` with respect to the parameters
+
+        Parameters
+        ----------
+        params : ndarray
+            Parameter vector.
+        **kwds
+            Not used. Accepted for compatibility with
+            ``GenericLikelihoodModel.score_obs``.
+
+        Returns
+        -------
+        ndarray
+            Score of each observation, (nobs, k_params).
+        """
+        psi = _smoothed_check_deriv(self._resid(params), self.q, self.gamma)
+        return psi[:, None] * self.exog
+
+    def score(self, params, *args, **kwargs):
+        """
+        Derivative of ``loglike`` with respect to the parameters
+
+        Parameters
+        ----------
+        params : ndarray
+            Parameter vector.
+        *args
+            Not used. ``LikelihoodModel.fit`` passes its ``args`` here.
+        **kwargs
+            Not used.
+
+        Returns
+        -------
+        ndarray
+            Score, (k_params,).
+        """
+        return self.score_obs(params).sum(0)
+
+    def hessian(self, params):
+        """
+        Second derivative of ``loglike`` with respect to the parameters
+
+        Parameters
+        ----------
+        params : ndarray
+            Parameter vector.
+
+        Returns
+        -------
+        ndarray
+            Hessian, (k_params, k_params).
+        """
+        w = _smoothed_check_deriv2(self._resid(params), self.q, self.gamma)
+        return -(self.exog.T * w) @ self.exog
+
+    def fit(
+        self,
+        start_params=None,
+        gamma_start=1.0,
+        gamma_end=1e-6,
+        shrink=4.0,
+        vcov="robust",
+        kernel="epa",
+        bandwidth="hsheather",
+        method="bfgs",
+        maxiter=500,
+        **kwargs,
+    ):
+        """
+        Fit the model, shrinking the smoothing parameter in stages
+
+        Parameters
+        ----------
+        start_params : array_like, optional
+            Starting values of the first stage. The default is the OLS
+            estimate.
+        gamma_start : float, optional
+            Smoothing parameter of the first stage, relative to the scale of
+            the starting residuals.
+        gamma_end : float, optional
+            Smoothing parameter of the last stage, relative to the scale of
+            the starting residuals. Must not be larger than `gamma_start`.
+        shrink : float, optional
+            ``gamma`` is divided by `shrink` after each stage. Must be larger
+            than 1.
+        vcov : {"robust", "iid"}, optional
+            Covariance of the parameters, as in ``QuantReg.fit``.
+        kernel : {"biw", "cos", "epa", "gau", "par"}, optional
+            Kernel of the density estimate, as in ``QuantReg.fit``.
+        bandwidth : {"hsheather", "bofinger", "chamberlain"}, optional
+            Bandwidth of the density estimate, as in ``QuantReg.fit``.
+        method : str, optional
+            Optimizer of each stage, see ``LikelihoodModel.fit``.
+        maxiter : int, optional
+            Maximum number of iterations of each stage.
+        **kwargs
+            Additional keyword arguments passed to
+            ``GenericLikelihoodModel.fit`` in each stage.
+
+        Returns
+        -------
+        QuantRegSmoothedResults
+            Results of the last stage with the kernel covariance, and
+            additional ``q``, ``gamma`` (on the scale of endog), ``n_stages``,
+            ``sparsity`` and ``bandwidth`` attributes.
+        """
+        vcov, kern, bw = _check_kernel_cov_options(vcov, kernel, bandwidth)
+        gamma_start = float_like(gamma_start, "gamma_start")
+        gamma_end = float_like(gamma_end, "gamma_end")
+        shrink = float_like(shrink, "shrink")
+        maxiter = int_like(maxiter, "maxiter")
+        # A NaN or infinite value would never end the loop over the stages
+        for name, value in (
+            ("gamma_start", gamma_start),
+            ("gamma_end", gamma_end),
+            ("shrink", shrink),
+        ):
+            if not np.isfinite(value):
+                raise ValueError(f"{name} must be finite, got {value}")
+        if not 0 < gamma_end <= gamma_start:
+            raise ValueError("gamma_end must be positive and at most gamma_start")
+        if shrink <= 1:
+            raise ValueError(f"shrink must be larger than 1, got {shrink}")
+        if maxiter < 1:
+            raise ValueError(f"maxiter must be positive, got {maxiter}")
+
+        k_params = self.exog.shape[1]
+        if start_params is None:
+            start_params = np.linalg.lstsq(self.exog, self.endog, rcond=None)[0]
+        params = array_like(
+            start_params, "start_params", ndim=1, shape=(k_params,), dtype=float
+        )
+        if not np.all(np.isfinite(params)):
+            raise ValueError("start_params must be finite")
+
+        scale = _robust_scale(self._resid(params))
+        # The number of stages depends only on the arguments, so that rounding
+        # in scale cannot add a stage on some platforms
+        ratio = np.log(gamma_start / gamma_end) / np.log(shrink)
+        n_stages = 1 + max(int(np.ceil(ratio - 1e-9)), 0)
+        check_loss = self._check_loss(params)
+        for stage in range(n_stages):
+            if stage == n_stages - 1:
+                gamma = gamma_end * scale
+            else:
+                gamma = gamma_start / shrink**stage * scale
+            self.gamma = gamma
+            with warnings.catch_warnings():
+                # convergence is checked after the last stage, see below
+                warnings.simplefilter("ignore", ConvergenceWarning)
+                res = super().fit(
+                    start_params=params,
+                    method=method,
+                    maxiter=maxiter,
+                    disp=False,
+                    skip_hessian=True,
+                    **kwargs,
+                )
+            params = res.params
+            check_loss_prev, check_loss = check_loss, self._check_loss(params)
+
+        # The optimizer's flags are not used, see Notes
+        converged = bool(abs(check_loss - check_loss_prev) <= 1e-6 * check_loss)
+        if not converged:
+            warnings.warn(
+                "The mean check loss changed by more than 1e-6 (relative) in "
+                "the last stage. Check mle_retvals.",
+                ConvergenceWarning,
+                stacklevel=2,
+            )
+
+        cov, sparsity, h = _kernel_cov(
+            self.exog,
+            self.endog,
+            self._resid(params),
+            self.q,
+            vcov,
+            kern,
+            bw,
+            bandwidth_scale="resid",
+        )
+        mlefit = LikelihoodModelResults(self, params, normalized_cov_params=cov)
+        mlefit.mle_retvals = dict(res.mle_retvals, converged=converged)
+        mlefit.mle_settings = res.mle_settings
+        mlefit.cov_type = vcov
+        mlefit.cov_kwds = {"description": _VCOV_DESCRIPTIONS[vcov]}
+        results = QuantRegSmoothedResults(self, mlefit)
+        results.q = self.q
+        results.gamma = gamma
+        results.n_stages = n_stages
+        results.sparsity = sparsity
+        results.bandwidth = h
+        return QuantRegSmoothedResultsWrapper(results)
+
+
+class QuantRegSmoothedResults(GenericLikelihoodModelResults):
+    """
+    Results of QuantRegSmoothed
+
+    ``llf``, ``aic`` and ``bic`` are NaN, see ``QuantRegSmoothed``.
+    """
+
+    @cache_readonly
+    def llf(self):
+        """NaN, the objective is not a likelihood"""
+        return np.nan
+
+    @cache_readonly
+    def aic(self):
+        """NaN, the objective is not a likelihood"""
+        return np.nan
+
+    @cache_readonly
+    def bic(self):
+        """NaN, the objective is not a likelihood"""
+        return np.nan
+
+    def summary(self, yname=None, xname=None, title=None, alpha=0.05):
+        """
+        Summarize the Regression Results
+
+        Parameters
+        ----------
+        yname : str, optional
+            Default is `y`.
+        xname : list of str, optional
+            Names for the exogenous variables. Default is `var_##` where
+            `##` is the 0-based index of the regressor. Must match the
+            number of parameters in the model.
+        title : str, optional
+            Title for the top table. If not None, then this replaces the
+            default title.
+        alpha : float, optional
+            Significance level for the confidence intervals.
+
+        Returns
+        -------
+        Summary
+            This holds the summary tables and text, which can be printed or
+            converted to various output formats.
+
+        See Also
+        --------
+        statsmodels.iolib.summary.Summary : class to hold summary results
+        """
+        from statsmodels.iolib.summary import Summary
+
+        top_left = [
+            ("Dep. Variable:", None),
+            ("Model:", None),
+            ("Method:", ["Smoothed BFGS"]),
+            ("Quantile:", [f"{self.q:#8.4g}"]),
+            ("Stages:", [f"{self.n_stages}"]),
+            ("Date:", None),
+            ("Time:", None),
+        ]
+        top_right = [
+            ("Bandwidth:", [f"{self.bandwidth:#8.4g}"]),
+            ("Sparsity:", [f"{self.sparsity:#8.4g}"]),
+            ("Converged:", [str(self.mle_retvals["converged"])]),
+            ("No. Observations:", None),
+            ("Df Residuals:", None),
+            ("Df Model:", None),
+        ]
+        if title is None:
+            title = self.model.__class__.__name__ + " " + "Regression Results"
+
+        smry = Summary()
+        smry.add_table_2cols(
+            self, gleft=top_left, gright=top_right, yname=yname, title=title
+        )
+        smry.add_table_params(
+            self, yname=yname, xname=xname, alpha=alpha, use_t=self.use_t
+        )
+        return smry
+
+
+class QuantRegSmoothedResultsWrapper(RegressionResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(QuantRegSmoothedResultsWrapper, QuantRegSmoothedResults)

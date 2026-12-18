@@ -526,7 +526,6 @@ class DescrStatsW:
             degrees of freedom of the t-test
 
         """
-        # TODO: check direction with R, smaller=less, larger=greater
         alternative = _replace_alternative_alias(alternative)
         tstat = (self.mean - value) / self.std_mean
         dof = self.sum_weights - 1

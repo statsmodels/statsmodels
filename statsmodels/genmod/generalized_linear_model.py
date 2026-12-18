@@ -109,7 +109,8 @@ class GLM(base.LikelihoodModel):
            A ``Binomial`` instance is copied, so that each model keeps its
            own number of trials. Before, a ``Binomial`` instance used in a
            model with a two-column endog kept those trials, and a later
-           model with the same instance used them.
+           model with the same instance, or with the family of the fitted
+           model (``res.model.family``), used them.
     offset : array_like, optional
         An offset to be included in the model.  If provided, must be
         an array whose length is the number of rows in exog.
@@ -444,7 +445,7 @@ class GLM(base.LikelihoodModel):
         # register kwds for __init__, offset and exposure are added by super
         self._init_keys.append("family")
 
-        self._setup_binomial()
+        self._setup_binomial(kwargs.get("n_trials"))
         self._check_endog_domain()
         # internal usage for recreating a model
         if "n_trials" in kwargs:
@@ -1544,7 +1545,7 @@ class GLM(base.LikelihoodModel):
                 stacklevel=3,
             )
 
-    def _setup_binomial(self):
+    def _setup_binomial(self, n_trials=None):
         # this checks what kind of data is given for Binomial.
         # family will need a reference to endog if this is to be removed from
         # preprocessing
@@ -1553,6 +1554,10 @@ class GLM(base.LikelihoodModel):
             # initialize stores the number of trials in the family, so each
             # model gets its own copy of a family instance that is shared
             self.family = copy.copy(self.family)
+            # The family of another model, such as res.model.family, has the
+            # trials of that model. initialize sets them for a two-column
+            # endog, and a model rebuilt from a fitted one passes n_trials.
+            self.family.n = 1 if n_trials is None else n_trials
             tmp = self.family.initialize(self.endog, self.freq_weights)
             self.endog = tmp[0]
             self.n_trials = tmp[1]
@@ -2191,6 +2196,21 @@ class GLM(base.LikelihoodModel):
         Post-estimation results are based on the same data used to
         select variables, hence may be subject to overfitting biases.
 
+        The default start is zero, unless the mean there is outside of the
+        domain of the family: infinite for the default inverse power link of
+        ``Gamma``, 1 for the log link of ``Binomial`` or 0 for the identity
+        link of ``Poisson``. The fit then starts at the least squares fit to
+        ``exog`` of the link of ``family.starting_mu(endog)``, the mean at
+        which ``fit`` starts, less the offset and the log of the exposure.
+
+        .. versionchanged:: 0.16.0
+
+           Before, every fit started at zero, where the optimizers fail for
+           such a link. The ridge fit (with the default ``opt_method``) and
+           ``method="l1_slsqp"`` returned zeros with a
+           ``ConvergenceWarning``, and the elastic net returned nan, or zeros
+           without a warning for the log link of ``Binomial``.
+
         The elastic_net method uses the following keyword arguments.  The
         defaults given below apply to the coordinate descent algorithm that
         is used when L1_wt is not 0.  If L1_wt is 0, the ridge problem is
@@ -2266,6 +2286,8 @@ class GLM(base.LikelihoodModel):
         method = string_like(
             method, "method", options=("elastic_net", "l1_slsqp"), lower=False
         )
+        if start_params is None:
+            start_params = self._regularized_start_params()
 
         if method == "elastic_net" and kwargs.get("L1_wt", 1) == 0:
             return self._fit_ridge(alpha, start_params, opt_method)
@@ -2316,6 +2338,25 @@ class GLM(base.LikelihoodModel):
             )
 
         return result
+
+    def _regularized_start_params(self):
+        # Zero, unless the mean there is outside of the domain of the family,
+        # as for the inverse power link of Gamma (infinite) or the log link of
+        # Binomial (1), where the optimizers fail. Then the least squares fit
+        # of the link of the mean at which IRLS starts, less the offset.
+        start_params = np.zeros(self.exog.shape[1])
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            mu = self.predict(start_params)
+        inside = np.isfinite(mu)
+        if not isinstance(self.family, families.Gaussian):
+            inside &= mu > 0
+        if isinstance(self.family, families.Binomial):
+            inside &= mu < 1
+        if not np.all(inside):
+            lin_pred = self.family.link(self.family.starting_mu(self.endog))
+            lin_pred = lin_pred - self._offset_exposure
+            start_params = np.linalg.lstsq(self.exog, lin_pred, rcond=None)[0]
+        return start_params
 
     def _fit_ridge(self, alpha, start_params, method):
 

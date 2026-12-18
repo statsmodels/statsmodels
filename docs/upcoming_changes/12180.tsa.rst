@@ -1,0 +1,5 @@
+- :meth:`~statsmodels.tsa.exponential_smoothing.ets.ETSResults.simulate`,
+  and ``get_prediction`` with ``method="simulated"``, raised a ``TypeError``
+  for the deprecated ``random_state`` keyword, which 0.15.0 renamed to
+  ``rng`` without keeping the old name. It now warns with a
+  ``FutureWarning`` and uses the value as ``rng``. :pr:`12180`

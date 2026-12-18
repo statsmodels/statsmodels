@@ -264,7 +264,6 @@ class GenericZeroInflated(CountModel):
                 maxiter=maxiter,
                 full_output=full_output,
                 disp=0,
-                callback=callback,
                 alpha=alpha_p,
                 trim_mode=trim_mode,
                 auto_trim_tol=auto_trim_tol,

@@ -488,8 +488,6 @@ class _Var:
         """
         self.nlags = nlags  # without current period
         nvars = self.nvars
-        # TODO: ar2s looks like a module variable, bug?
-        # lmat = lagmat(ar2s, nlags, trim='both', original='in')
         lmat = lagmat(self.y, nlags, trim="both", original="in")
         self.yred = lmat[:, :nvars]
         self.xred = lmat[:, nvars:]

@@ -2,7 +2,6 @@
 # TODO: Fix issue with constant and GLS
 # TODO: GLS: add options Iterative GLS, for iterative fgls if sigma is None
 # TODO: GLS: default if sigma is none should be two-step GLS
-# TODO: Check nesting when performing model based tests, lr, wald, lm
 """
 This module implements standard regression models:
 
@@ -3346,11 +3345,8 @@ class RegressionResults(base.LikelihoodModelResults):
 
         Parameters
         ----------
-        restricted : Result instance
-            The restricted model is assumed to be nested in the current
-            model. The result instance of the restricted model is required to
-            have two attributes, residual sum of squares, `ssr`, residual
-            degrees of freedom, `df_resid`.
+        restricted : RegressionResults
+            Results of the candidate restricted model.
 
         Returns
         -------
@@ -3359,29 +3355,50 @@ class RegressionResults(base.LikelihoodModelResults):
 
         Notes
         -----
-        A model nests another model if the regressors in the smaller
-        model are spanned by the regressors in the larger model and
-        the regressand is identical.
+        The responses must be identical and the restricted model's whitened
+        design must span a proper subspace of the full model's whitened design.
+
+        Appending the restricted design must not change the numerical rank
+        of the full design. For nonzero designs, each block is divided by its
+        Frobenius norm before applying the same relative singular-value
+        cutoff rule as in OLS to the combined matrix.
 
         """
-        if self.model.nobs != restricted.model.nobs:
+        if self.model.nobs != restricted.model.nobs or not np.array_equal(
+            self.model.endog, restricted.model.endog
+        ):
             return False
 
         full_rank = self.model.rank
         restricted_rank = restricted.model.rank
         if full_rank <= restricted_rank:
             return False
+        if restricted_rank == 0:
+            return True
 
-        restricted_exog = restricted.model.wexog
-        full_wresid = self.wresid
+        # Scale each design as a whole so that a change of units in one
+        # model cannot swamp the other at the shared relative rank cutoff.
+        full = np.asarray(self.model.wexog, dtype=float)
+        small = np.asarray(restricted.model.wexog, dtype=float)
+        combined = np.column_stack(
+            (full / np.linalg.norm(full), small / np.linalg.norm(small))
+        )
+        return QRSVD(combined).rank() == full_rank
 
-        # If the restricted regressors are spanned by the full ones, the full
-        # residuals are orthogonal to each of them. Compare each inner product
-        # with the norms so that the check does not depend on the scale of the
-        # data (GH-1787).
-        scores = np.abs(restricted_exog.T @ full_wresid)
-        bound = np.linalg.norm(restricted_exog, axis=0) * np.linalg.norm(full_wresid)
-        return bool(np.all(scores <= 1e-8 * bound))
+    def _warn_if_not_nested(self, restricted):
+        # F and LR comparisons also accept summaries without a design matrix.
+        model = getattr(restricted, "model", None)
+        if not isinstance(model, RegressionModel):
+            return
+        if self.model.wexog is None or model.wexog is None:
+            return  # remove_data() leaves only the summary statistics.
+        if not self._is_nested(restricted):
+            warnings.warn(
+                "The restricted model is not nested in the full model. "
+                "The comparison is invalid.",
+                InvalidTestWarning,
+                stacklevel=3,
+            )
 
     def compare_lm_test(self, restricted, demean=True, use_lr=False):
         """
@@ -3389,11 +3406,10 @@ class RegressionResults(base.LikelihoodModelResults):
 
         Parameters
         ----------
-        restricted : Result instance
-            The restricted model is assumed to be nested in the
-            current model. The result instance of the restricted model
-            is required to have two attributes, residual sum of
-            squares, `ssr`, residual degrees of freedom, `df_resid`.
+        restricted : RegressionResults
+            Results of a lower-rank model fit to the same response in the
+            same observation order. Each restricted regressor must be a
+            linear combination of the full model's regressors after whitening.
         demean : bool, optional
             Flag indicating whether to demean the scores based on the
             residuals from the restricted model.  If True, the covariance of
@@ -3417,16 +3433,14 @@ class RegressionResults(base.LikelihoodModelResults):
         Raises
         ------
         ValueError
-            If the restricted model is not nested in the current model: the
-            number of observations differs, its rank is not smaller, or the
-            residuals of the current model are not orthogonal to its
-            regressors.
+            If the restricted model is not nested in the current model.
 
             .. versionchanged:: 0.16.0
 
-               The orthogonality check is relative to the scale of the data.
-               Before, nested models with large values (Longley) raised and
-               non-nested models with small values passed.
+               The check now compares the responses and the column spaces
+               of the whitened designs. Previously, unrelated regressors
+               could pass if they were orthogonal to the full model's
+               residuals, and the check depended on the scale of the data.
 
         Notes
         -----
@@ -3546,9 +3560,20 @@ class RegressionResults(base.LikelihoodModelResults):
             The degrees of freedom of the restriction, i.e., difference in
             df between models.
 
+        Warns
+        -----
+        InvalidTestWarning
+            If either model uses a robust covariance estimator or the
+            regression models are not nested.
+
+            .. versionchanged:: 0.16.0
+
+               When both designs are available, the test now warns if the
+               nesting conditions in `compare_lm_test` fail. It still returns
+               the statistic and p-value, but the inference is invalid.
+
         Notes
         -----
-        See mailing list discussion October 17,
 
         This test compares the residual sum of squares of the two
         models.  This is not a valid test, if there is unspecified
@@ -3558,6 +3583,7 @@ class RegressionResults(base.LikelihoodModelResults):
         (sphericity).
 
         """
+        self._warn_if_not_nested(restricted)
         has_robust1 = self.cov_type != "nonrobust"
         has_robust2 = getattr(restricted, "cov_type", "nonrobust") != "nonrobust"
 
@@ -3586,10 +3612,9 @@ class RegressionResults(base.LikelihoodModelResults):
         Parameters
         ----------
         restricted : Result instance
-            The restricted model is assumed to be nested in the current model.
-            The result instance of the restricted model is required to have two
-            attributes, residual sum of squares, `ssr`, residual degrees of
-            freedom, `df_resid`.
+            Results of the nested model. The standard test requires the
+            log-likelihood ``llf`` and residual degrees of freedom ``df_resid``.
+            The large-sample test requires the inputs of `compare_lm_test`.
 
         large_sample : bool, optional
             Flag indicating whether to use a heteroskedasticity robust version
@@ -3611,6 +3636,24 @@ class RegressionResults(base.LikelihoodModelResults):
 
             The result supports tuple unpacking and indexing, so existing
             code that treats it as a 3-tuple continues to work unchanged.
+
+        Raises
+        ------
+        ValueError
+            If ``large_sample=True`` and `compare_lm_test` rejects the
+            restricted model as non-nested.
+
+        Warns
+        -----
+        InvalidTestWarning
+            If ``large_sample=False`` and either model uses a robust
+            covariance estimator or the regression models are not nested.
+
+            .. versionchanged:: 0.16.0
+
+               When both designs are available, the standard test now warns
+               if the nesting conditions in `compare_lm_test` fail. It still
+               returns the statistic and p-value, but the inference is invalid.
 
         Notes
         -----
@@ -3657,6 +3700,7 @@ class RegressionResults(base.LikelihoodModelResults):
             # here is self-consistent regardless of `large_sample`.
             lrstat, lr_pvalue, lrdf = self.compare_lm_test(restricted, use_lr=True)
         else:
+            self._warn_if_not_nested(restricted)
             has_robust1 = self.cov_type != "nonrobust"
             has_robust2 = getattr(restricted, "cov_type", "nonrobust") != "nonrobust"
 

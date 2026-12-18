@@ -21,6 +21,22 @@ import statsmodels.stats.sandwich_covariance as sw
 from statsmodels.tools.tools import add_constant
 
 
+def test_cov_crosssection_0_deprecated():
+    # cov_crosssection_0 is deprecated but still works. It scales (X'X)^(-1)
+    # by the sum over the groups of the squared group sums of the residuals.
+    rng = np.random.default_rng(1986)
+    nobs = 40
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    endog = exog.sum(1) + rng.standard_normal(nobs)
+    res = OLS(endog, exog).fit()
+    group = np.repeat(np.arange(8), 5)
+    with pytest.warns(FutureWarning, match="cov_crosssection_0 is deprecated"):
+        cov = sw.cov_crosssection_0(res, group)
+    resid_sums = np.bincount(group, weights=res.resid)
+    expected = (resid_sums**2).sum() * np.linalg.inv(exog.T @ exog)
+    assert_allclose(cov, expected, rtol=1e-10)
+
+
 def test_cov_cluster_2groups():
     # comparing cluster robust standard errors to Peterson
     # requires Petersen's test_data

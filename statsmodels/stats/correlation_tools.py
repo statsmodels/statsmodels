@@ -5,10 +5,13 @@ Author: Josef Perktold
 License: BSD-3
 """
 
+from statsmodels.compat.scipy import RANDOM_STATE_RNG
+
 from typing import NamedTuple
 import warnings
 
 import numpy as np
+import pandas as pd
 from scipy import sparse
 from scipy.optimize import fminbound
 from scipy.sparse.linalg import svds
@@ -729,6 +732,17 @@ def corr_nearest_factor(
     most equal to 1.  The approximation is made in terms of the
     Frobenius norm.
 
+    The diagonal of the returned FactoredPSDMatrix, 1 minus the sum of
+    squares of each row of X, is at least machine epsilon. It would be zero
+    for rows with a sum of squares of 1, e.g. for the starting values when
+    ``maxiter=1``, or for a target with correlations of +1 or -1, and the
+    FactoredPSDMatrix is not defined for a zero diagonal.
+
+    .. versionchanged:: 0.16.0
+
+       A zero diagonal produced infinite or nan values or raised a
+       ``LinAlgError``.
+
     This routine is useful when one has an approximate correlation
     matrix that is not positive semidefinite, and there is need to
     estimate the inverse, square root, or inverse square root of the
@@ -776,7 +790,7 @@ def corr_nearest_factor(
 
     # Starting values (following the PCA method in BHR).
     rng = check_random_state(rng)
-    u, s, vt = svds(corr, rank, random_state=rng)
+    u, s, vt = svds(corr, rank, **{RANDOM_STATE_RNG: rng})
     X = u * np.sqrt(s)
     nm = np.sqrt((X**2).sum(1))
     ii = np.flatnonzero(nm > 1e-5)
@@ -840,6 +854,8 @@ def corr_nearest_factor(
     )
     root = rslt.params
     diag = 1 - (root**2).sum(1)
+    # rows of root with unit norm give a zero diagonal, within rounding
+    diag = np.maximum(diag, np.finfo(np.float64).eps)
     soln = FactoredPSDMatrix(diag, root)
     rslt.corr = soln
     del rslt.params
@@ -908,7 +924,7 @@ def cov_nearest_factor_homog(cov, rank, *, rng=None):
 
     m, n = cov.shape
     rng = check_random_state(rng)
-    Q, Lambda, _ = svds(cov, rank, random_state=rng)
+    Q, Lambda, _ = svds(cov, rank, **{RANDOM_STATE_RNG: rng})
 
     if sparse.issparse(cov):
         QSQ = np.dot(Q.T, cov.dot(Q))
@@ -947,7 +963,15 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
     minabs : non-negative real, optional
         The threshold value; correlation coefficients smaller in
         magnitude than minabs are set to zero.  If None, defaults
-        to 1 / sqrt(n), see Notes for more information.
+        to 1 / n, where n is the number of columns of `data` (the
+        observations), see Notes for more information.
+
+        .. versionchanged:: 0.16.0
+
+           The default of 1 / n is a mistake for 1 / sqrt(n), the default
+           that the documentation described. It will change to
+           1 / sqrt(n) in statsmodels 0.18.0. Until then a FutureWarning
+           is issued if `minabs` is not given.
     max_elt : scalar, optional
         The maximum number of data values that can be processed in one
         pass; used to control memory use for very tall data matrices.
@@ -964,10 +988,11 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
 
     If the data are jointly Gaussian, the marginal sampling
     distributions of the elements of the sample correlation matrix are
-    approximately Gaussian with standard deviation 1 / sqrt(n).  The
-    default value of ``minabs`` is thus equal to 1 standard error, which
-    will set to zero approximately 68% of the estimated correlation
-    coefficients for which the population value is zero.
+    approximately Gaussian with standard deviation 1 / sqrt(n).  A
+    ``minabs`` of 1 / sqrt(n), the default from statsmodels 0.18.0, is
+    thus equal to 1 standard error, which will set to zero approximately
+    68% of the estimated correlation coefficients for which the population
+    value is zero.
 
     No intermediate matrix with more than ``max_elt`` values will be
     constructed.  However memory use could still be high if a large
@@ -993,6 +1018,15 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
     nrow, ncol = data.shape
 
     if minabs is None:
+        warnings.warn(
+            "The default value of minabs will change from 1 / n to "
+            "1 / sqrt(n) in statsmodels 0.18.0, where n = data.shape[1] is "
+            "the number of observations. Pass minabs=1 / np.sqrt(n) to use "
+            "the future default, or minabs=1 / n to keep the current one, "
+            "and silence this warning.",
+            FutureWarning,
+            stacklevel=2,
+        )
         minabs = 1.0 / float(ncol)
 
     # Row-standardize the data, integer data in floating point
@@ -1097,16 +1131,48 @@ class MultivariateKernel:
         loc : array_like
             Values from the domain to which the kernel will
             be applied.
+
+            .. deprecated:: 0.16.0
+
+               The standard deviation of a DataFrame or Series uses
+               ``ddof=1``, as pandas does, but that of an ndarray or a list
+               ``ddof=0``. In statsmodels 0.18.0 pandas input will use
+               ``ddof=0`` too. A FutureWarning is issued if this changes the
+               bandwidth; pass ``np.asarray(loc)`` to get the future
+               bandwidth now.
         bwm : scalar, optional
             A non-negative scalar that is used to multiply
             the default bandwidth.
-        """
 
-        sd = loc.std(0)
-        q25, q75 = np.percentile(loc, [25, 75], axis=0)
+        Notes
+        -----
+        The default bandwidth of each column of `loc` is
+        ``0.9 * min(sd, iqr / 1.349) / nobs**0.2``, where ``sd`` is the
+        standard deviation and ``iqr`` the interquartile range of the
+        column.
+        """
+        loc_arr = array_like(loc, "loc")
+        sd = loc_arr.std(0)
+        q25, q75 = np.percentile(loc_arr, [25, 75], axis=0)
         iqr = (q75 - q25) / 1.349
         bw = np.where(iqr < sd, iqr, sd)
-        bw *= 0.9 / loc.shape[0] ** 0.2
+        if isinstance(loc, (pd.Series, pd.DataFrame)):
+            # pandas computes the standard deviation with ddof=1
+            sd_pandas = np.asarray(loc.std(axis=0))
+            bw_pandas = np.where(iqr < sd_pandas, iqr, sd_pandas)
+            if not np.array_equal(bw, bw_pandas, equal_nan=True):
+                warnings.warn(
+                    "set_default_bw uses the standard deviation with ddof=1 "
+                    "for a DataFrame or Series loc but with ddof=0 for an "
+                    "ndarray. In statsmodels 0.18.0 pandas input will use "
+                    "ddof=0 too, which changes the bandwidth here. Pass "
+                    "np.asarray(loc) to use the future bandwidth now and "
+                    "silence this warning.",
+                    FutureWarning,
+                    stacklevel=2,
+                )
+                bw = bw_pandas
+        bw *= 0.9 / loc_arr.shape[0] ** 0.2
 
         if bwm is not None:
             bw *= bwm

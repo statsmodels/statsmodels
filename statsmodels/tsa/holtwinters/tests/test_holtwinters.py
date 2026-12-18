@@ -42,6 +42,7 @@ from statsmodels.tsa.holtwinters._smoothers import (
     to_restricted,
     to_unrestricted,
 )
+import statsmodels.tsa.holtwinters.model as hw_model
 from statsmodels.tsa.tests._contract import SERIES_FORMS, series_forms
 
 base, _ = os.path.split(Path(__file__).resolve())
@@ -875,6 +876,41 @@ def test_invalid_start_param_length():
     mod = ExponentialSmoothing(housing_data, initialization_method="estimated")
     with pytest.raises(ValueError):
         mod.fit(start_params=np.array([0.5]))
+
+
+@pytest.mark.singleton_randomstate
+@pytest.mark.thread_unsafe(reason="Replaces basinhopping in the module")
+def test_basin_hopping_rng_keywords(monkeypatch):
+    # seed and rng are translated to the keyword of the installed SciPy, and
+    # the default is the global random state, which SciPy 2.4 stops using
+    calls = []
+    basinhopping = hw_model.basinhopping
+
+    def record(*args, **kwargs):
+        calls.append(kwargs)
+        return basinhopping(*args, **kwargs)
+
+    monkeypatch.setattr(hw_model, "basinhopping", record)
+    mod = ExponentialSmoothing(
+        housing_data, trend="add", initialization_method="estimated"
+    )
+
+    def fit(**options):
+        res = mod.fit(method="basinhopping", minimize_kwargs={"niter": 2, **options})
+        assert {"seed", "rng"} & set(calls[-1]) == {BASINHOPPING_RNG}
+        return res, calls[-1][BASINHOPPING_RNG]
+
+    _, value = fit()
+    assert value is np.random.mtrand._rand
+    res_seed, value = fit(seed=98789437)
+    assert isinstance(value, np.random.RandomState)
+    res_rng, value = fit(rng=np.random.RandomState(98789437))
+    assert isinstance(value, np.random.RandomState)
+    assert_allclose(res_seed.sse, res_rng.sse, rtol=1e-12)
+    _, value = fit(rng=98789437)
+    assert isinstance(value, np.random.Generator)
+    with pytest.raises(ValueError, match="seed and rng cannot both be given"):
+        fit(seed=1, rng=1)
 
 
 def test_basin_hopping():

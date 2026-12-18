@@ -18,14 +18,24 @@ from statsmodels.datasets import check_internet, get_rdataset, utils, webuse
 
 CUR_DIR = Path(__file__).resolve().parent
 
-IGNORED_EXCEPTIONS = (HTTPError, URLError, UnicodeEncodeError, timeout)
+# urlopen does not wrap the RemoteDisconnected (a ConnectionError) that it
+# raises when the server closes the connection without an answer
+IGNORED_EXCEPTIONS = (HTTPError, URLError, ConnectionError, UnicodeEncodeError, timeout)
 if not PYTHON_IMPL_WASM:
     from ssl import SSLError
 
     IGNORED_EXCEPTIONS += (SSLError,)
 
+# Since Pyodide 314.0.8, urlopen in Node.js opens a real connection. When the
+# server resets it, Pyodide rejects a promise that nothing handles and Node.js
+# exits, which ends the whole test run
+USES_NETWORK = pytest.mark.skipif(
+    PYTHON_IMPL_WASM, reason="A reset connection can stop Node.js in Pyodide"
+)
+
 
 @pytest.mark.smoke
+@USES_NETWORK
 def test_get_rdataset():
     test_url = (
         "https://raw.githubusercontent.com/vincentarelbundock/"
@@ -45,6 +55,7 @@ def test_get_rdataset():
 
 @pytest.mark.smoke
 @pytest.mark.thread_unsafe(reason="Disk access")
+@USES_NETWORK
 def test_get_rdataset_write_read_cache():
     # test writing and reading cache
     try:
@@ -65,6 +76,34 @@ def test_get_rdataset_write_read_cache():
         "HistData,rst,Guerry-v2.rst.zip"
     )
     Path(CUR_DIR).joinpath(fn).unlink()
+
+
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="Pyodide cannot serve a socket")
+def test_ignored_exceptions_cover_dropped_connection():
+    # A server that closes the connection without an answer makes urlopen raise
+    # RemoteDisconnected, which urlopen does not wrap in URLError. The network
+    # tests have to skip on it like on any other network error.
+    from http.client import RemoteDisconnected
+    import socketserver
+    import threading
+    from urllib.request import ProxyHandler, build_opener
+
+    class DropConnection(socketserver.BaseRequestHandler):
+        def handle(self):
+            self.request.recv(1024)
+
+    opener = build_opener(ProxyHandler({}))
+    with socketserver.TCPServer(("127.0.0.1", 0), DropConnection) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        url = f"http://127.0.0.1:{server.server_address[1]}/"
+        try:
+            with pytest.raises(RemoteDisconnected) as excinfo:
+                opener.open(url, timeout=30)
+        finally:
+            server.shutdown()
+            thread.join()
+    assert isinstance(excinfo.value, IGNORED_EXCEPTIONS)
 
 
 # Small files in the layout of the Rdatasets repository, served by a fake
@@ -445,6 +484,7 @@ def test_get_rdataset_wasm_without_browser(fake_rdatasets, monkeypatch, js):
     assert len(fake_rdatasets.requested) == 3
 
 
+@USES_NETWORK
 def test_webuse():
     # test copied and adjusted from iolib/tests/test_foreign
     from statsmodels.iolib.tests.results.macrodata import macrodata_result
@@ -517,6 +557,7 @@ def test_webuse_not_str(kwargs, name):
         webuse(**kwargs)
 
 
+@USES_NETWORK
 def test_webuse_pandas():
     # test copied and adjusted from iolib/tests/test_foreign
     from statsmodels.compat.pandas import assert_frame_equal

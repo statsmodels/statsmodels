@@ -130,7 +130,6 @@ class BernsteinDistribution:
         # as integer multiples of 1 / ni so that the second one is exactly 0.
         bins = [(np.arange(ni + 2) - 1) / ni for ni in k_bins]
         c, _ = np.histogramdd(data, bins=bins, density=False)
-        # TODO: check when we have zero observations, which bin?
         c /= len(data)
 
         cdf_grid = prob2cdf_grid(c)

@@ -221,7 +221,7 @@ def _compute_subset(
     fct = dispersion * n_obs_sub ** (-1.0 / (n_cvars + co))
     fct[ix_unord] = n_obs_sub ** (-2.0 / (n_cvars + do))
     fct[ix_ord] = n_obs_sub ** (-2.0 / (n_cvars + do))
-    sample_scale_sub = sub_model.bw / fct  # TODO: check if correct
+    sample_scale_sub = sub_model.bw / fct
     bw_sub = sub_model.bw
     return sample_scale_sub, bw_sub
 
@@ -424,7 +424,6 @@ class GenericKDE:
         s = self._compute_dispersion(data)
         order_func = np.median if self.return_median else np.mean
         m_scale = order_func(sample_scale, axis=0)
-        # TODO: Check if 1/5 is correct in line below!
         bw = m_scale * s * nobs ** (-1.0 / (n_cvars + co))
         bw[ix_ord] = m_scale[ix_ord] * nobs ** (-2.0 / (n_cvars + do))
         bw[ix_unord] = m_scale[ix_unord] * nobs ** (-2.0 / (n_cvars + do))

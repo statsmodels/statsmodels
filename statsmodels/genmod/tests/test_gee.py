@@ -237,8 +237,9 @@ class TestGEE:
     @pytest.mark.parametrize("k_exog", [2, 3])
     def test_margins_multinomial_three_categories(self, k_exog):
         # The marginal effects of a response with three categories have one
-        # column per category, which GEEMargins cannot represent. With two
-        # covariates they were wrong, with three they raised a ValueError.
+        # column per category. With two covariates they were wrong, with
+        # three they raised a ValueError. The derivative with respect to the
+        # expanded design is not available.
         rng = np.random.default_rng(3297)
         n = 120
         exog = np.column_stack((np.ones(n), rng.standard_normal((n, k_exog - 1))))
@@ -247,9 +248,8 @@ class TestGEE:
 
         model = gee.NominalGEE(endog, exog, groups)
         result = model.fit()
+        assert result.get_margeff().margeff.shape == (k_exog - 1, 3)
         msg = "only available for a binary response"
-        with pytest.raises(NotImplementedError, match=msg):
-            result.get_margeff()
         with pytest.raises(NotImplementedError, match=msg):
             model.mean_deriv_exog(model.exog, result.params.values)
 
@@ -5062,6 +5062,268 @@ def test_margeff_dummy_count_multicategory_offset(margeff_independence, model_cl
         for kwargs in [{"dummy": True}, {"count": True}]:
             with pytest.raises(NotImplementedError, match="offset and exposure"):
                 res.get_margeff(**kwargs)
+
+
+def _nominal_margeff_data(n_per_group=1):
+    # A response with three categories. Regressors: constant, two
+    # continuous, a dummy and a count variable.
+    rng = np.random.default_rng(11929)
+    n = 400
+    exog = np.column_stack(
+        [
+            rng.uniform(0.5, 2, size=(n, 2)),
+            rng.integers(0, 2, size=n),
+            rng.integers(0, 5, size=n),
+        ]
+    )
+    exog = tools.add_constant(exog.astype(float))
+    coefs = np.array([[0.3, -0.5, 0.8, 0.6, -0.2], [-0.4, 0.7, -0.3, -0.5, 0.2]])
+    linpred = np.column_stack([exog @ coefs.T, np.zeros(n)])
+    prob = np.exp(linpred) / np.exp(linpred).sum(1, keepdims=True)
+    endog = (rng.uniform(size=(n, 1)) > prob.cumsum(1)).sum(1).astype(float)
+    groups = np.repeat(np.arange(n // n_per_group), n_per_group)
+    return endog, exog, groups
+
+
+@pytest.fixture(scope="module")
+def nominal_mnlogit():
+    # With one observation per group and NominalIndependence, NominalGEE is
+    # the MNLogit fit and its robust covariance is the cluster covariance of
+    # MNLogit without the small sample correction, see #11708. The
+    # reference category of NominalGEE is the largest, that of MNLogit the
+    # smallest: y + 1 mod 3 makes the largest category the smallest.
+    endog, exog, groups = _nominal_margeff_data()
+    res = gee.NominalGEE(endog, exog, groups).fit(ctol=1e-12)
+    res_mnl = discrete.MNLogit((endog + 1) % 3, exog).fit(
+        disp=0,
+        tol=1e-12,
+        cov_type="cluster",
+        cov_kwds={"groups": groups, "use_correction": False},
+    )
+    return res, res_mnl
+
+
+# the categories 0, 1, 2 of NominalGEE are the columns 1, 2, 0 of MNLogit
+_MNLOGIT_ORDER = [1, 2, 0]
+
+
+# the elasticities with respect to x are zero at x = 0
+@pytest.mark.parametrize(
+    "at, method",
+    [
+        (at, method)
+        for at in ["overall", "mean", "median", "zero"]
+        for method in ["dydx", "eyex", "dyex", "eydx"]
+        if not (at == "zero" and method in ("eyex", "dyex"))
+    ],
+)
+def test_margeff_nominal_mnlogit(nominal_mnlogit, at, method):
+    res, res_mnl = nominal_mnlogit
+    # the fits agree, so that the margins must agree
+    assert_allclose(res.params, res_mnl.params.ravel("F"), rtol=1e-8)
+    assert_allclose(res.cov_params(), res_mnl.cov_params(), rtol=1e-8)
+
+    marg = res.get_margeff(at=at, method=method)
+    marg_mnl = res_mnl.get_margeff(at=at, method=method)
+    assert marg.margeff.shape == (4, 3)
+    # rtol: both fits are solved to 1e-12
+    assert_allclose(marg.margeff, marg_mnl.margeff[:, _MNLOGIT_ORDER], rtol=1e-7)
+    assert_allclose(
+        marg.margeff_se, marg_mnl.margeff_se[:, _MNLOGIT_ORDER], rtol=1e-7
+    )
+    # the covariance is stacked by category, as for MNLogit; rtol as above
+    order = np.arange(12).reshape(3, 4)[_MNLOGIT_ORDER].ravel()
+    assert_allclose(marg.margeff_cov, marg_mnl.margeff_cov[order][:, order], rtol=1e-7)
+    # the probabilities sum to one, so the effects on them sum to zero
+    if method == "dydx":
+        # atol: the sum is zero up to rounding, the effects are about 0.1
+        assert_allclose(marg.margeff.sum(1), 0, atol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"dummy": True},
+        {"count": True},
+        {"dummy": True, "count": True, "method": "eydx"},
+        {"dummy": True, "count": True, "at": "mean"},
+    ],
+)
+def test_margeff_nominal_mnlogit_dummy_count(nominal_mnlogit, kwargs):
+    res, res_mnl = nominal_mnlogit
+    marg = res.get_margeff(**kwargs)
+    marg_mnl = res_mnl.get_margeff(**kwargs)
+    # rtol: both fits are solved to 1e-12
+    assert_allclose(marg.margeff, marg_mnl.margeff[:, _MNLOGIT_ORDER], rtol=1e-7)
+    assert_allclose(
+        marg.margeff_se, marg_mnl.margeff_se[:, _MNLOGIT_ORDER], rtol=1e-7
+    )
+
+    # The discrete changes of the probabilities, at the estimated parameters:
+    # the dummy from 0 to 1, and half the change of the count from x - 1 to
+    # x + 1. For eydx the changes are of the log probabilities.
+    exog = res.model.exog_orig
+    if kwargs.get("at") == "mean":
+        exog = exog.mean(0, keepdims=True)
+    transform = np.log if kwargs.get("method") == "eydx" else (lambda p: p)
+
+    def change(col, lo, hi):
+        exog_lo, exog_hi = exog.copy(), exog.copy()
+        exog_lo[:, col], exog_hi[:, col] = lo, hi
+        prob_lo = transform(res.model.predict(res.params, exog_lo))
+        prob_hi = transform(res.model.predict(res.params, exog_hi))
+        return (prob_hi - prob_lo).mean(0)
+
+    # the effects have no row for the constant, exog has it in column 0
+    if kwargs.get("dummy"):
+        assert_allclose(marg.margeff[2], change(3, 0, 1), rtol=1e-10)
+    if kwargs.get("count"):
+        count = exog[:, 4]
+        expected = change(4, count - 1, count + 1) / 2
+        assert_allclose(marg.margeff[3], expected, rtol=1e-10)
+
+
+def _nominal_avg_effects(model, params, exog, h=1e-5):
+    # the average derivative of the probabilities with respect to each
+    # non-constant regressor, by central differences of predict
+    effects = []
+    for k in range(1, exog.shape[1]):
+        up, down = exog.copy(), exog.copy()
+        up[:, k] += h
+        down[:, k] -= h
+        deriv = (model.predict(params, up) - model.predict(params, down)) / (2 * h)
+        effects.append(deriv.mean(0))
+    return np.array(effects)
+
+
+def test_margeff_nominal_clustered():
+    # Clustered data and a working dependence, which do not reduce to
+    # MNLogit. The effects are the average derivatives of the predicted
+    # probabilities, and their covariance is J V J' with J the derivative of
+    # the effects with respect to the parameters, both by numerical
+    # differences.
+    from statsmodels.tools.numdiff import approx_fprime
+
+    endog, exog, groups = _nominal_margeff_data(n_per_group=4)
+    model = gee.NominalGEE(
+        endog, exog, groups, cov_struct=cov_struct.GlobalOddsRatio("nominal")
+    )
+    res = model.fit()
+    params = np.asarray(res.params)
+    marg = res.get_margeff()
+
+    expected = _nominal_avg_effects(model, params, exog)
+    # rtol: central differences
+    assert_allclose(marg.margeff, expected, rtol=1e-7)
+
+    jac = approx_fprime(
+        params, lambda p: _nominal_avg_effects(model, p, exog).ravel("F"), centered=True
+    )
+    cov = jac @ np.asarray(res.cov_params()) @ jac.T
+    # rtol: nested numerical differences. atol: covariances close to zero
+    # have an absolute error of about 1e-9 from the differences, the
+    # largest element is about 2e-3.
+    assert_allclose(marg.margeff_cov, cov, rtol=1e-4, atol=1e-5 * np.abs(cov).max())
+    se = np.sqrt(np.diag(cov)).reshape(4, 3, order="F")
+    assert_allclose(marg.margeff_se, se, rtol=1e-4)
+
+
+def test_margeff_nominal_at_all():
+    endog, exog, groups = _nominal_margeff_data(n_per_group=4)
+    res = gee.NominalGEE(endog, exog, groups).fit()
+    marg = res.get_margeff(at="all")
+    assert marg.margeff.shape == (len(endog), 4, 3)
+    # the effect at each observation, P_j (b_j - sum_l P_l b_l) with the
+    # coefficients of the largest category zero
+    prob = res.model.predict(res.params)
+    coefs = np.vstack([np.reshape(np.asarray(res.params), (2, 5)), np.zeros(5)])
+    expected = prob[:, None, :] * (coefs.T[None] - (prob @ coefs)[:, :, None])
+    assert_allclose(marg.margeff, expected[:, 1:], rtol=1e-10)
+    assert_allclose(res.get_margeff().margeff, marg.margeff.mean(0), rtol=1e-10)
+    with pytest.raises(ValueError, match="Only margeff are available"):
+        marg.summary_frame()
+
+
+@pytest.mark.parametrize("use_t", [False, True])
+def test_margeff_nominal_summary(use_t):
+    endog, exog, groups = _nominal_margeff_data(n_per_group=4)
+    data = pd.DataFrame(exog[:, 1:], columns=["x1", "x2", "d", "c"])
+    data["y"] = endog
+    data["g"] = groups
+    res = gee.NominalGEE.from_formula("y ~ x1 + x2 + d + c", "g", data).fit(
+        use_t=use_t
+    )
+    marg = res.get_margeff()
+
+    frame = marg.summary_frame(alpha=0.1)
+    assert list(frame.index.get_level_values("endog")) == list(
+        np.repeat(["y=0.0", "y=1.0", "y=2.0"], 4)
+    )
+    assert list(frame.index.get_level_values("exog")) == ["x1", "x2", "d", "c"] * 3
+    stat = "t" if use_t else "z"
+    assert frame.columns[2] == stat
+    assert frame.columns[3] == f"Pr(>|{stat}|)"
+    # the columns of each category are those of its column of the results
+    ci_frame = marg.conf_int(0.1)
+    expected = np.column_stack(
+        [
+            a.ravel("F")
+            for a in [
+                marg.margeff,
+                marg.margeff_se,
+                marg.tvalues,
+                marg.pvalues,
+                ci_frame[:, 0],
+                ci_frame[:, 1],
+            ]
+        ]
+    )
+    assert_allclose(frame.to_numpy(), expected, rtol=1e-12)
+
+    dist = stats.t(res.df_resid_inference) if use_t else stats.norm
+    assert_allclose(marg.pvalues, 2 * dist.sf(np.abs(marg.tvalues)), rtol=1e-12)
+    ci = marg.conf_int()
+    assert ci.shape == (4, 2, 3)
+    q = dist.ppf(0.975)
+    assert_allclose(ci[:, 0], marg.margeff - q * marg.margeff_se, rtol=1e-12)
+    assert_allclose(ci[:, 1], marg.margeff + q * marg.margeff_se, rtol=1e-12)
+
+    # One table per category: a header with the name of the category in its
+    # first cell, then one row per variable. The effect is printed with 4
+    # decimals and the other columns with 3, so each is compared with the
+    # value rounded to half a unit of the last digit.
+    table = marg.summary(alpha=0.1).tables[1].data
+    names = ["x1", "x2", "d", "c"]
+    ynames = ["y=0.0", "y=1.0", "y=2.0"]
+    block = len(names) + 1
+    assert len(table) == len(ynames) * block
+    for eq, yname in enumerate(ynames):
+        header, *rows = table[eq * block : (eq + 1) * block]
+        assert [cell.strip() for cell in header] == [
+            yname,
+            "dy/dx",
+            "std err",
+            stat,
+            f"P>|{stat}|",
+            "[0.05",
+            "0.95]",
+        ]
+        assert [row[0].strip() for row in rows] == names
+        cells = np.asarray([row[1:] for row in rows], dtype=float)
+        assert_allclose(cells[:, 0], marg.margeff[:, eq], rtol=0, atol=5e-5)
+        assert_allclose(cells[:, 1], marg.margeff_se[:, eq], rtol=0, atol=5e-4)
+        assert_allclose(cells[:, 2], marg.tvalues[:, eq], rtol=0, atol=5e-4)
+        assert_allclose(cells[:, 3], marg.pvalues[:, eq], rtol=0, atol=5e-4)
+        assert_allclose(cells[:, 4:], marg.conf_int(0.1)[:, :, eq], rtol=0, atol=5e-4)
+
+
+def test_margeff_nominal_offset():
+    # The effects would depend on the offset, which MNLogit does not have
+    endog, exog, groups = _nominal_margeff_data(n_per_group=4)
+    offset = np.linspace(-0.2, 0.2, len(endog))
+    res = gee.NominalGEE(endog, exog, groups, offset=offset).fit()
+    with pytest.raises(NotImplementedError, match="Margins with offset"):
+        res.get_margeff()
 
 
 def test_margeff_at_all(margeff_independence):

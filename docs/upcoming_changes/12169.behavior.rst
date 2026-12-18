@@ -1,0 +1,29 @@
+- The score interval of ``confint_poisson_2indep`` with ``compare="ratio"`` has
+  a lower limit of 0 when ``count1`` is 0 and an upper limit of inf when
+  ``count2`` is 0. It collapsed to a point, or returned the starting interval
+  when both counts are 0. :pr:`12169`
+- ``NormalIndPower.power`` raises ValueError for a negative or nan ``ratio``,
+  as ``TTestIndPower`` does; it returned the power of the one-sample test.
+  ``NormalIndPower.solve_power`` checks ``ratio`` and ``alternative`` before
+  the root finding, so that an invalid ``alternative`` raises instead of
+  returning nan with a ConvergenceWarning. :pr:`12169`
+- ``power_poisson_ratio_2indep``, ``power_negbin_ratio_2indep`` and
+  ``power_poisson_diff_2indep`` raise ValueError for a ``nobs_ratio`` that is
+  not positive and finite, as the equivalence power functions do; they returned
+  a power or nan, or raised ZeroDivisionError. :pr:`12169`
+- The power functions for two Poisson or negative binomial samples raise
+  ValueError for a ``rate1`` or ``rate2`` that is zero or negative; they
+  returned nan with RuntimeWarnings, or a power of 1. :pr:`12169`
+- ``power_poisson_diff_2indep`` raises ValueError for a ``method_var`` other
+  than "score" and "alt"; other values gave the "score" power. :pr:`12169`
+- ``confint_poisson_2indep(method="wald-log")`` raises ValueError for a zero
+  count; it raised ZeroDivisionError or returned nan limits with
+  RuntimeWarnings. :pr:`12169`
+- ``ttest_power``, and so ``TTestPower.power`` and ``TTestIndPower.power``,
+  returns nan only for the elements of an array ``df`` or ``nobs`` with ``df <=
+  0``; the whole result was a scalar nan. :pr:`12169`
+- ``power_equivalence_poisson_2indep`` and ``power_equivalence_neginb_2indep``
+  raise ValueError for a negative or nan margin, and NotImplementedError for
+  ``low=0`` with ``method_var="score"`` or ``"ftotal"``; they returned nan or
+  raised ZeroDivisionError. ``low=0`` with ``method_var="alt"`` gives the power
+  of the one-sided test without a warning. :pr:`12169`

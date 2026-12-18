@@ -6,7 +6,7 @@ from scipy import stats
 from scipy.spatial.distance import pdist
 
 from statsmodels.datasets import get_rdataset
-from statsmodels.datasets.tests.test_utils import IGNORED_EXCEPTIONS
+from statsmodels.datasets.tests.test_utils import IGNORED_EXCEPTIONS, USES_NETWORK
 import statsmodels.stats.dist_dependence_measures as ddm
 from statsmodels.tools.sm_exceptions import HypothesisTestWarning
 
@@ -233,6 +233,7 @@ class TestDistDependenceMeasures:
         assert_almost_equal(stats.dvar_y, 4.7199304, 4)
         assert_almost_equal(stats.S, 49.880200, 4)
 
+    @USES_NETWORK
     def test_results_on_the_iris_dataset(self):
         """
         R code example from the `energy` package documentation for
@@ -274,6 +275,7 @@ class TestDistDependenceMeasures:
         assert_almost_equal(test_statistic, 0.5254, 4)
         assert method == "emp"
 
+    @USES_NETWORK
     def test_results_on_the_quakes_dataset(self):
         """
         R code:

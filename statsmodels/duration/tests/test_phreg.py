@@ -1342,25 +1342,28 @@ def test_weights_formula():
 
 
 @pytest.mark.parametrize("ties", ["breslow", "efron"])
-def test_weights_formula_missing(ties):
+@pytest.mark.parametrize("status", ["status", None])
+def test_weights_formula_missing(ties, status):
     # Rows with a missing covariate or time are dropped by the formula code
     # before PHReg sees them; the weights of those rows must be dropped too.
+    # Without status, the default status raised a shape mismatch.
     df = pd.DataFrame(weights_results.data)
     df.loc[3, "x"] = np.nan
     df.loc[10, "time"] = np.nan
     mod = PHReg.from_formula(
-        "time ~ x + z", df, status="status", strata="g", weights="w", ties=ties
+        "time ~ x + z", df, status=status, strata="g", weights="w", ties=ties
     )
     keep = ~df.index.isin([3, 10])
     assert_equal(mod.weights, df["w"][keep].to_numpy())
     mod_arr = PHReg(
         df["time"][keep],
         df[["x", "z"]][keep],
-        df["status"][keep],
+        None if status is None else df["status"][keep],
         strata=df["g"][keep],
         weights=df["w"][keep],
         ties=ties,
     )
+    assert_equal(mod.status, mod_arr.status)
     res = mod.fit(disp=0)
     res_arr = mod_arr.fit(disp=0)
     assert_allclose(res.params, res_arr.params, rtol=1e-12)

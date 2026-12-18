@@ -704,6 +704,11 @@ def fdrcorrection_twostage(
         deprecated ``iter`` keyword.
         maxiter=False is two-stage fdr (maxiter=1)
         maxiter=True is full iteration (maxiter=-1 or maxiter=len(pvals))
+
+        .. versionchanged:: 0.16.0
+
+           Boolean maxiter is used as documented. True and False were
+           used as maxiter=1 and maxiter=0.
     iter : None, optional
         Removed keyword that is kept only for backwards compatibility.
         Passing anything other than the default ``None`` raises a
@@ -759,7 +764,11 @@ def fdrcorrection_twostage(
             "iter keyword is not longer allowed, use maxiter keyword instead."
         )
 
-    if maxiter in [-1, None]:
+    if isinstance(maxiter, (bool, np.bool_)):
+        # as documented: True iterates until convergence and False is the
+        # two-stage method, not maxiter=1 and maxiter=0
+        maxiter = len(pvals) if maxiter else 1
+    elif maxiter in [-1, None]:
         maxiter = len(pvals)
     # otherwise we use maxiter unchanged
 
