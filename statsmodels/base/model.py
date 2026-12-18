@@ -35,6 +35,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tools.tools import nan_dot, recipr
 from statsmodels.tools.validation import bool_like, float_like, is_int_like
+from statsmodels.tools.validation.validation import _warn_complex
 
 ERROR_INIT_KWARGS = False
 
@@ -96,10 +97,17 @@ class Model:
         "model_spec",
         "hasconst",
     ]
+    # Complex endog and exog give a FutureWarning; models whose computations
+    # support complex data set this to True
+    _allow_complex_data = False
 
     def __init__(self, endog, exog=None, **kwargs):
         missing = kwargs.pop("missing", "none")
         hasconst = kwargs.pop("hasconst", None)
+        # RollingWLS calls Model.__init__ without subclassing Model
+        if not getattr(self, "_allow_complex_data", False):
+            _warn_complex(endog, "endog")
+            _warn_complex(exog, "exog")
         self.data = self._handle_data(endog, exog, missing, hasconst, **kwargs)
         self.k_constant = self.data.k_constant
         self.exog = self.data.exog
@@ -1060,12 +1068,6 @@ class GenericLikelihoodModel(LikelihoodModel):
         instance, the design matrix of a linear model may change
         and some things must be recomputed
         """
-        if not self.score:  # right now score is not optional
-            self.score = lambda x: approx_fprime(x, self.loglike)
-            if not self.hessian:
-                pass
-        elif not self.hessian:
-            pass
         # Initialize is called by
         # statsmodels.model.LikelihoodModel.__init__
         # and should contain any preprocessing that needs to be done for a model
@@ -2900,7 +2902,9 @@ class ResultMixin:
 
         Arrays in the keyword arguments of the model whose first dimension is
         the number of observations, such as an offset, are resampled with the
-        same rows as endog and exog.
+        same rows as endog and exog. The names of the extra parameters, given
+        as ``extra_params_names`` or added by ``fit``, are copied to the
+        models of the replications.
 
         This will be moved to apply only to models with independently
         distributed observations.
@@ -2911,6 +2915,11 @@ class ResultMixin:
            model are resampled. Before, they were passed to the models of the
            bootstrap replications unchanged, so that their rows did not match
            those of the resampled endog and exog.
+
+           The names of the extra parameters are copied to the models of the
+           replications. Before, these models lacked the extra parameters
+           whose names the model class does not set, and their fit failed
+           unless the model class defines ``start_params``.
         """
         results = []
         hascloneattr = True if hasattr(self.model, "cloneattr") else False
@@ -2954,6 +2963,16 @@ class ResultMixin:
                     "the resampled data. Subclass GenericLikelihoodModel and "
                     "compute the loglikelihood from endog and exog instead."
                 )
+            # the names of extra parameters, given as extra_params_names or
+            # added by fit, are not constructor arguments of the model
+            k_names = len(fitmod.exog_names or [])
+            extra_names = self.model.exog_names[k_names:]
+            if extra_names:
+                # as in fit, extra parameters that the model counts in k_extra
+                # are already subtracted from df_resid
+                k_counted = getattr(fitmod, "k_extra", 0)
+                fitmod._set_extra_params_names(extra_names)
+                fitmod.df_resid += k_counted
             if hascloneattr:
                 for attr in self.model.cloneattr:
                     setattr(fitmod, attr, getattr(self.model, attr))

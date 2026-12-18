@@ -2,5 +2,6 @@
 - ``cov_nw_groupsum`` accepts "clu" for the cluster correction, as
   ``cov_nw_panel`` does; it gave no correction. :pr:`12177`
 - ``corr_nearest_factor`` floors the diagonal of its result at machine epsilon,
-  so that factors with rows of unit norm (for example ``maxiter=1``) give a
-  ``FactoredPSDMatrix`` instead of raising LinAlgError. :pr:`12177`
+  so that factors with rows of unit norm, for example for a target with
+  correlations of +1 or -1, give a ``FactoredPSDMatrix`` instead of raising
+  LinAlgError. :pr:`12177`

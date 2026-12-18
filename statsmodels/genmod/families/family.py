@@ -51,6 +51,16 @@ class Family:
     """
     The parent class for one-parameter exponential families.
 
+    .. versionchanged:: 0.16.0
+
+       ``loglike_obs``, ``loglike`` and ``resid_anscombe`` convert integer and
+       boolean ``endog`` and ``var_weights`` to double. The log-likelihoods of
+       integer ``endog`` were half or single precision in the Poisson,
+       NegativeBinomial and Gamma families and overflowed in InverseGaussian,
+       uint8 ``var_weights`` wrapped around in the Gaussian and InverseGaussian
+       log-likelihoods, and ``resid_anscombe`` took a half-precision square root
+       of int8 and uint8 ``var_weights``.
+
     Parameters
     ----------
     link : Link
@@ -570,7 +580,7 @@ class Poisson(Family):
             ll_i = var\_weights_i / scale * (endog_i * \ln(\mu_i) - \mu_i -
             \ln \Gamma(endog_i + 1))
         """
-        endog = array_like(endog, "endog", dtype=None, mindim=0)
+        endog = array_like(endog, "endog", dtype=np.floating, mindim=0)
         mu = array_like(mu, "mu", dtype=None, mindim=0)
         var_weights = array_like(var_weights, "var_weights", dtype=None, mindim=0)
         return (
@@ -612,7 +622,9 @@ class Poisson(Family):
         """
         endog = array_like(endog, "endog", dtype=None, mindim=0)
         mu = array_like(mu, "mu", dtype=None, mindim=0)
-        var_weights = array_like(var_weights, "var_weights", dtype=None, mindim=0)
+        var_weights = array_like(
+            var_weights, "var_weights", dtype=np.floating, mindim=0
+        )
         resid = (
             (3 / 2.0)
             * (endog ** (2 / 3.0) - mu ** (2 / 3.0))
@@ -758,7 +770,9 @@ class Gaussian(Family):
         """
         endog = array_like(endog, "endog", dtype=None, mindim=0)
         mu = array_like(mu, "mu", dtype=None, mindim=0)
-        var_weights = array_like(var_weights, "var_weights", dtype=None, mindim=0)
+        var_weights = array_like(
+            var_weights, "var_weights", dtype=np.floating, mindim=0
+        )
         ll_obs = -var_weights * (endog - mu) ** 2 / scale
         ll_obs += -np.log(scale / var_weights) - np.log(2 * np.pi)
         ll_obs /= 2
@@ -802,7 +816,9 @@ class Gaussian(Family):
         """
         endog = array_like(endog, "endog", dtype=None, mindim=0)
         mu = array_like(mu, "mu", dtype=None, mindim=0)
-        var_weights = array_like(var_weights, "var_weights", dtype=None, mindim=0)
+        var_weights = array_like(
+            var_weights, "var_weights", dtype=np.floating, mindim=0
+        )
         resid = (endog - mu) / scale**0.5
         resid *= np.sqrt(var_weights)
         return resid
@@ -957,7 +973,7 @@ class Gamma(Family):
         McCullagh, P., and Nelder, J.A. (1989). *Generalized Linear Models*,
         2nd Edition. Chapman & Hall/CRC.
         """
-        endog = array_like(endog, "endog", dtype=None, mindim=0)
+        endog = array_like(endog, "endog", dtype=np.floating, mindim=0)
         mu = array_like(mu, "mu", dtype=None, mindim=0)
         var_weights = array_like(var_weights, "var_weights", dtype=None, mindim=0)
         endog_mu = self._clean(endog / mu)
@@ -1006,7 +1022,9 @@ class Gamma(Family):
         """
         endog = array_like(endog, "endog", dtype=None, mindim=0)
         mu = array_like(mu, "mu", dtype=None, mindim=0)
-        var_weights = array_like(var_weights, "var_weights", dtype=None, mindim=0)
+        var_weights = array_like(
+            var_weights, "var_weights", dtype=np.floating, mindim=0
+        )
         resid = (
             3 * (endog ** (1 / 3.0) - mu ** (1 / 3.0)) / mu ** (1 / 3.0) / scale**0.5
         )
@@ -1342,7 +1360,9 @@ class Binomial(Family):
         """
         endog = array_like(endog, "endog", dtype=None, mindim=0)
         mu = array_like(mu, "mu", dtype=None, mindim=0)
-        var_weights = array_like(var_weights, "var_weights", dtype=None, mindim=0)
+        var_weights = array_like(
+            var_weights, "var_weights", dtype=np.floating, mindim=0
+        )
         endog = endog * self.n  # convert back to successes
         mu = mu * self.n  # convert back to successes
 
@@ -1493,9 +1513,11 @@ class InverseGaussian(Family):
            (scale * endog_i * \mu_i^2) + \ln(scale * endog_i^3 /
            var\_weights_i) + \ln(2 * \pi))
         """
-        endog = array_like(endog, "endog", dtype=None, mindim=0)
+        endog = array_like(endog, "endog", dtype=np.floating, mindim=0)
         mu = array_like(mu, "mu", dtype=None, mindim=0)
-        var_weights = array_like(var_weights, "var_weights", dtype=None, mindim=0)
+        var_weights = array_like(
+            var_weights, "var_weights", dtype=np.floating, mindim=0
+        )
         ll_obs = -var_weights * (endog - mu) ** 2 / (scale * endog * mu**2)
         ll_obs += -np.log(scale * endog**3 / var_weights) - np.log(2 * np.pi)
         ll_obs /= 2
@@ -1537,7 +1559,9 @@ class InverseGaussian(Family):
         """
         endog = array_like(endog, "endog", dtype=None, mindim=0)
         mu = array_like(mu, "mu", dtype=None, mindim=0)
-        var_weights = array_like(var_weights, "var_weights", dtype=None, mindim=0)
+        var_weights = array_like(
+            var_weights, "var_weights", dtype=np.floating, mindim=0
+        )
         resid = np.log(endog / mu) / np.sqrt(mu * scale)
         resid *= np.sqrt(var_weights)
         return resid
@@ -1723,7 +1747,7 @@ class NegativeBinomial(Family):
            Constant = \ln \Gamma{(Y_i + 1/ \alpha )} - \ln \Gamma(Y_i + 1) -
                       \ln \Gamma{(1/ \alpha )}
         """
-        endog = array_like(endog, "endog", dtype=None, mindim=0)
+        endog = array_like(endog, "endog", dtype=np.floating, mindim=0)
         mu = array_like(mu, "mu", dtype=None, mindim=0)
         var_weights = array_like(var_weights, "var_weights", dtype=None, mindim=0)
         ll_obs = endog * np.log(self.alpha * mu)
@@ -1777,7 +1801,9 @@ class NegativeBinomial(Family):
         """
         endog = array_like(endog, "endog", dtype=None, mindim=0)
         mu = array_like(mu, "mu", dtype=None, mindim=0)
-        var_weights = array_like(var_weights, "var_weights", dtype=None, mindim=0)
+        var_weights = array_like(
+            var_weights, "var_weights", dtype=np.floating, mindim=0
+        )
 
         def hyp2f1(x):
             return special.hyp2f1(2 / 3.0, 1 / 3.0, 5 / 3.0, x)
@@ -2148,7 +2174,9 @@ class Tweedie(Family):
         """
         endog = array_like(endog, "endog", dtype=None, mindim=0)
         mu = array_like(mu, "mu", dtype=None, mindim=0)
-        var_weights = array_like(var_weights, "var_weights", dtype=None, mindim=0)
+        var_weights = array_like(
+            var_weights, "var_weights", dtype=np.floating, mindim=0
+        )
         if self.var_power == 3:
             resid = np.log(endog / mu) / np.sqrt(mu * scale)
         else:

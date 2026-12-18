@@ -126,7 +126,8 @@ def rmspe(y, y_hat, axis=0, zeros=np.nan):
     Returns
     -------
     rmspe : ndarray or float
-       Root Mean Squared Percentage Error along given axis.
+       Root Mean Squared Percentage Error along given axis, in percent.
+       Computed as ``100 * sqrt(mean(((y - y_hat) / y) ** 2))``.
 
     Notes
     -----
@@ -139,6 +140,12 @@ def rmspe(y, y_hat, axis=0, zeros=np.nan):
        Integer and boolean inputs are now converted to float64, so results for
        narrow integer types such as int16 and uint8 are no longer wrong.
 
+    .. versionchanged:: 0.16.0
+
+       The factor of 100 was incorrectly applied inside the square root,
+       producing results that were ``sqrt(100)`` times too small.  Results
+       are now 10 times larger than in previous versions.
+
     """
     y_hat = array_like(y_hat, "y_hat", mindim=None)
     y = array_like(y, "y", mindim=None)
@@ -147,8 +154,7 @@ def rmspe(y, y_hat, axis=0, zeros=np.nan):
     loc = loc.ravel()
     percentage_error = np.full_like(error, zeros)
     percentage_error.flat[loc] = error.flat[loc] / y.flat[loc]
-    mspe = np.nanmean(percentage_error ** 2, axis=axis) * 100
-    return np.sqrt(mspe)
+    return np.sqrt(np.nanmean(percentage_error ** 2, axis=axis)) * 100
 
 
 def maxabs(x1, x2, axis=0):

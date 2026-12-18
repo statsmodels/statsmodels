@@ -102,7 +102,7 @@ test = [
     "pytest-xdist",
     "pytest-cov",
     "coverage[toml]",
-    "matplotlib>=3",
+    "matplotlib>=3.8.4",
     "colorama",
     "joblib",
     "jinja2",

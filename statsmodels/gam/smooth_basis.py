@@ -9,7 +9,6 @@ Created on Fri Jun  5 16:32:00 2015
 
 from statsmodels.compat.numpy import inplace_reshape
 from statsmodels.compat.patsy import get_all_sorted_knots
-from statsmodels.compat.python import with_metaclass
 
 # import useful only for development
 from abc import ABCMeta, abstractmethod
@@ -533,7 +532,7 @@ def make_poly_basis(x, degree, intercept=True):
 # plt.plot(result.T)
 # plt.show()
 
-class UnivariateGamSmoother(with_metaclass(ABCMeta)):
+class UnivariateGamSmoother(metaclass=ABCMeta):
     """
     Base class for single smooth component
 
@@ -1008,13 +1007,7 @@ class UnivariateCubicCyclicSplines(UnivariateGamSmoother):
         self.model_spec = mgr.spec
         n_inner_knots = self.df - 2 + 1  # +n_constraints
         # TODO: from CubicRegressionSplines class
-        all_knots = get_all_sorted_knots(
-            self.x,
-            n_inner_knots=n_inner_knots,
-            inner_knots=None,
-            lower_bound=None,
-            upper_bound=None,
-        )
+        all_knots = get_all_sorted_knots(self.x, n_inner_knots)
 
         b, d = self._get_b_and_d(all_knots)
         s = self._get_s(b, d)
@@ -1102,7 +1095,7 @@ class UnivariateCubicCyclicSplines(UnivariateGamSmoother):
         return exog
 
 
-class AdditiveGamSmoother(with_metaclass(ABCMeta)):
+class AdditiveGamSmoother(metaclass=ABCMeta):
     """
     Base class for additive smooth components
 

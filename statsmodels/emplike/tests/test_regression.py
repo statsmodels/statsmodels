@@ -1,11 +1,14 @@
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal
 import pytest
-from scipy import stats
+from scipy import optimize, stats
 
 from statsmodels.datasets import stackloss
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools import add_constant
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 from .results.el_results import RegressionResults
 
@@ -74,6 +77,45 @@ def test_el_test_all_params(stochastic_exog):
     assert_allclose(out.statistic, llr, rtol=1e-9)
     assert_allclose(out.pvalue, stats.chi2.sf(llr, 4), rtol=1e-9)
     assert_allclose(out.weights, weights, rtol=1e-9)
+
+
+@pytest.mark.thread_unsafe(reason="Patches a scipy.optimize function")
+@pytest.mark.parametrize(
+    ("method", "optimizer", "name"),
+    [("nm", "fmin", "Nelder-Mead"), ("powell", "fmin_powell", "Powell")],
+)
+def test_el_test_warns_without_convergence(monkeypatch, method, optimizer, name):
+    # The iteration limit of the optimization over the nuisance parameters
+    # cannot be set, so the optimizer is patched to stop after one iteration
+    data = stackloss.load()
+    endog = np.asarray(data.endog)
+    exog = add_constant(np.asarray(data.exog))
+    res = OLS(endog, exog).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        converged = res.el_test([0.5], [1], method=method, result_object=True)
+    assert_almost_equal(converged.statistic, RegressionResults().test_beta1[0], 4)
+
+    real_optimizer = getattr(optimize, optimizer)
+    outputs = []
+
+    def one_iteration(*args, **kwargs):
+        out = real_optimizer(*args, **{**kwargs, "maxiter": 1})
+        outputs.append(out)
+        return out
+
+    monkeypatch.setattr(optimize, optimizer, one_iteration)
+    with pytest.warns(ConvergenceWarning, match=f"The {name} optimization") as rec:
+        stopped = res.el_test([0.5], [1], method=method, result_object=True)
+    assert rec[0].filename == __file__
+    # the optimizer reported that it reached the iteration limit
+    assert len(outputs) == 1
+    assert outputs[0][-1] == 2
+    # the statistic is the smallest value found, which is too large
+    llr = outputs[0][1]
+    assert_allclose(stopped.statistic, llr, rtol=1e-15)
+    assert_allclose(stopped.pvalue, stats.chi2.sf(llr, 1), rtol=1e-15)
+    assert stopped.statistic > converged.statistic
 
 
 @pytest.mark.slow

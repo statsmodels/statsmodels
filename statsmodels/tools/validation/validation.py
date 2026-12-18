@@ -42,6 +42,46 @@ def _right_squeeze(arr, stop_dim=0):
     return arr.reshape(arr.shape[:last])
 
 
+def _floating_dtype(obj):
+    """
+    The floating dtype that array_like uses for ``dtype=np.floating``
+
+    Single, double and extended precision, real or complex, keep their dtype.
+    Everything else, including integer, boolean and half precision input,
+    becomes double.
+    """
+    dtype = getattr(obj, "dtype", None)
+    if not isinstance(dtype, np.dtype):
+        # lists, DataFrames and pandas extension arrays
+        dtype = np.asarray(obj).dtype
+    if dtype.kind == "f" and dtype.itemsize >= 4:
+        return dtype
+    if dtype.kind == "c":
+        # complex input, for example from complex step differentiation
+        return dtype
+    return np.dtype(np.double)
+
+
+def _warn_complex(obj, name):
+    """
+    Warn that complex data are deprecated
+
+    No statistic in statsmodels is defined for complex data. Complex data give
+    complex or wrong results, or a results method raises, so complex data are
+    deprecated where they enter. Arrays, pandas objects, including a DataFrame
+    with a complex column, and sequences are checked.
+    """
+    if np.iscomplexobj(obj):
+        warnings.warn(
+            f"{name} is complex. Statistics are not defined for complex data, "
+            "and their results can be complex or wrong. Complex data are "
+            "deprecated and will raise a TypeError after statsmodels 0.18 is "
+            f"released. If the imaginary part is 0, pass np.real({name}).",
+            FutureWarning,
+            stacklevel=2,
+        )
+
+
 def array_like(
     obj,
     name,
@@ -55,6 +95,7 @@ def array_like(
     contiguous=False,
     optional=False,
     writeable=True,
+    allow_complex=True,
 ):
     """
     Convert array-like to a ndarray and check conditions
@@ -66,9 +107,12 @@ def array_like(
         __array__ method returns an array, or any (nested) sequence.
     name : str
         Name of the variable to use in exceptions
-    dtype : numpy.dtype or str, optional
+    dtype : numpy.dtype, str or numpy.floating, optional
         Required dtype. Default is double. If None, does not change the dtype
-        of obj (if present) or uses NumPy to automatically detect the dtype
+        of obj (if present) or uses NumPy to automatically detect the dtype.
+        If ``numpy.floating``, single, double or extended precision input,
+        real or complex, keeps its dtype, and any other input, for example
+        integer, boolean or half precision, is converted to double.
     ndim : int, optional
         Required number of dimensions of obj. If None, no check is performed.
         If the number of dimensions of obj is less than ndim, additional axes
@@ -90,6 +134,13 @@ def array_like(
         Flag indicating whether None is allowed
     writeable : bool, optional
         Whether to ensure the returned array is writeable
+    allow_complex : bool, optional
+        Whether complex input is accepted. Default is True. If False, complex
+        input is deprecated: it gives a ``FutureWarning`` and is converted as
+        before, and it will raise a ``TypeError`` after statsmodels 0.18 is
+        released. Use False for data, for which no statistic is defined, and
+        True for values that can be complex, such as parameters during
+        complex step differentiation.
 
     Returns
     -------
@@ -106,6 +157,15 @@ def array_like(
        unchanged, so ``np.matrix`` input kept matrix semantics and the mask
        of a masked array was kept.
 
+    .. versionadded:: 0.16.0
+
+       ``dtype=numpy.floating``, which converts integer and boolean input to
+       double and keeps the dtype of single and double precision input.
+
+    .. versionadded:: 0.16.0
+
+       ``allow_complex``.
+
     Examples
     --------
     Convert a list or pandas series to an array
@@ -118,6 +178,12 @@ def array_like(
     >>> a = array_like(pd.Series(x), 'x', ndim=1)
     >>> a.shape
     (4,)
+
+    Convert integer input to double while keeping single precision input
+    >>> array_like(np.array([1, 2], dtype=np.int8), 'x', dtype=np.floating).dtype
+    dtype('float64')
+    >>> array_like(np.array([1, 2], dtype=np.float32), 'x', dtype=np.floating).dtype
+    dtype('float32')
 
     Squeezes singleton dimensions when required
     >>> x = np.array(x).reshape((4, 1))
@@ -159,6 +225,10 @@ def array_like(
         if optional:
             return None
         raise TypeError(f"{name} must be array_like, not None")
+    if not allow_complex:
+        _warn_complex(obj, name)
+    if dtype is np.floating:
+        dtype = _floating_dtype(obj)
     # "E" makes np.require return a base-class ndarray, as np.asarray does
     reqs = ["E", "W"] if writeable else ["E"]
     if order == "C" or contiguous:

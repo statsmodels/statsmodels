@@ -31,9 +31,80 @@ from scipy.stats import chi2
 
 from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.tools import add_constant
-from statsmodels.tools.sm_exceptions import IterationLimitWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    IterationLimitWarning,
+)
+from statsmodels.tools.validation import array_like, float_like, int_like
 
-from .descriptive import _OptFuncts
+from .descriptive import (
+    _check_test_values,
+    _legacy_arg,
+    _legacy_number,
+    _OptFuncts,
+)
+
+
+def _legacy_float_array(value, kinds="biuf"):
+    """
+    Convert value to a float array if the kind of its dtype is in kinds
+
+    Arrays of other kinds, such as strings, failed.
+    """
+    value = np.asarray(value)
+    if value.dtype.kind not in kinds:
+        raise TypeError(f"value has dtype {value.dtype}")
+    return value.astype(float)
+
+
+def _legacy_column(value, nobs, arrays_only=False, kinds="biuf"):
+    """
+    Reshape endog or censors with nobs values to 1-d, as reshape did
+
+    endog had to be an ndarray, which was reshaped to (nobs, 1).  censors
+    was converted with np.asarray first, and boolean censors failed.
+    """
+    if arrays_only and not isinstance(value, np.ndarray):
+        raise TypeError("value is not an ndarray")
+    return _legacy_float_array(value, kinds).reshape(nobs)
+
+
+def _legacy_exog(exog):
+    """
+    Reshape an ndarray exog with more than 2 dimensions to (nobs, -1)
+
+    nobs is the size of its first dimension, as reshape did.  Other objects
+    have no reshape method.
+    """
+    if not isinstance(exog, np.ndarray):
+        raise TypeError("exog is not an ndarray")
+    return _legacy_float_array(exog).reshape(exog.shape[0], -1)
+
+
+def _legacy_row(b0_vals):
+    """
+    Return a row of b0_vals, such as a (1, k) array, as a 1-d array
+
+    The values were assigned to the tested parameters, which drops leading
+    dimensions of size 1.
+    """
+    b0_vals = np.asarray(b0_vals, dtype=float)
+    if any(size != 1 for size in b0_vals.shape[:-1]):
+        raise ValueError("b0_vals is not a row")
+    return b0_vals.reshape(-1)
+
+
+def _legacy_maxiter(maxiter):
+    """
+    Return a positive maxiter that is not an integer, such as 30.5 or inf
+
+    The EM ran while its iteration count was below maxiter.  Bools and
+    one-element arrays were used as the number they hold.
+    """
+    maxiter = _legacy_number(maxiter, sequences=False)
+    if not maxiter > 0:
+        raise ValueError("maxiter is not positive")
+    return maxiter
 
 
 class _CallableParams(np.ndarray):
@@ -242,15 +313,32 @@ class emplikeAFT:
 
     Parameters
     ----------
-    endog : ndarray
+    endog : array_like
         Response variables that are subject to random censoring
 
-    exog : ndarray
+    exog : array_like
         Matrix of covariates
 
     censors : array_like
         Array with entries 0 or 1.  0 indicates a response was
         censored.
+
+        .. versionchanged:: 0.16.0
+
+           ``endog``, ``exog`` and ``censors`` can be pandas objects or
+           lists, and a boolean ``censors`` is accepted; they raised.
+           ``censors`` with values other than 0 and 1, and ``endog`` or
+           ``censors`` without one value for each row of ``exog``, raise a
+           ``ValueError``.
+
+        .. deprecated:: 0.16.0
+
+           An ndarray ``endog``, or a ``censors``, that holds one value for
+           each row of ``exog`` in a shape other than 1-d or a column, such
+           as a (1, nobs) row, and an ndarray ``exog`` with more than 2
+           dimensions, which was reshaped to (nobs, -1), issue a
+           ``FutureWarning`` and will raise a ``ValueError`` after
+           statsmodels 0.18 is released.
 
     Attributes
     ----------
@@ -288,13 +376,45 @@ class emplikeAFT:
 
     The last observation is assumed to be uncensored which makes
     estimation and inference possible.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `censors` are converted to double. Unsigned integer
+       censors, such as uint8, sorted tied observations in the wrong order,
+       and boolean censors raised a ``TypeError``.
     """
 
     def __init__(self, endog, exog, censors):
-        self.nobs = np.shape(exog)[0]
+        exog = _legacy_arg(
+            exog,
+            "exog",
+            lambda val: array_like(val, "exog", ndim=2),
+            _legacy_exog,
+            "a 2-d array",
+        )
+        self.nobs = nobs = exog.shape[0]
+        endog = _legacy_arg(
+            endog,
+            "endog",
+            lambda val: array_like(val, "endog", ndim=1, shape=(nobs,)),
+            lambda val: _legacy_column(val, nobs, arrays_only=True),
+            "a 1-d array with one value for each row of exog",
+        )
+        censors = _legacy_arg(
+            censors,
+            "censors",
+            lambda val: array_like(val, "censors", ndim=1, shape=(nobs,)),
+            lambda val: _legacy_column(val, nobs, kinds="iuf"),
+            "a 1-d array with one value for each row of exog",
+        )
+        if not np.all((censors == 0) | (censors == 1)):
+            raise ValueError("censors must contain only 0 and 1")
         self.endog = endog.reshape(self.nobs, 1)
         self.exog = exog.reshape(self.nobs, -1)
-        self.censors = np.asarray(censors).reshape(self.nobs, 1)
+        # the censors are negated to sort them, so they must be signed
+        self.censors = array_like(
+            censors, "censors", dtype=np.floating, mindim=None
+        ).reshape(self.nobs, 1)
         self.nvar = self.exog.shape[1]
         idx = np.lexsort((-self.censors[:, 0], self.endog[:, 0]))
         self.endog = self.endog[idx]
@@ -479,23 +599,59 @@ class AFTResults(OptAFT):
         b0_vals : array_like
             The values of the parameters to be tested, one for each entry
             of ``param_nums``.
+
+            .. deprecated:: 0.16.0
+
+               A single value used for several entries of ``param_nums``,
+               and a row such as a (1, k) array, issue a
+               ``FutureWarning`` and will raise a ``ValueError`` after
+               statsmodels 0.18 is released.
         param_nums : array_like of int
-            Which parameters to be tested
+            Which parameters to be tested, as distinct positions.
+
+            .. versionchanged:: 0.16.0
+
+               ``param_nums`` must hold distinct integer positions of the
+               parameters, or a ``TypeError`` or ``ValueError`` is raised.
+               An empty ``param_nums`` returned a p-value of nan.
         ftol : float, optional
-            The function tolerance for the EM optimization.
-            Default is ``10**-5``
+            The function tolerance for the EM optimization.  Must be less
+            than inf.  Default is ``10**-5``
         maxiter : int, optional
-            How many iterations to use in the EM algorithm.  Default is 30
+            How many iterations to use in the EM algorithm.  Must be
+            positive.  Default is 30
 
             .. versionchanged:: 0.16.0
 
                maxiter is used when every parameter is tested.  That test
                used at most 25 iterations, whatever maxiter was.
 
+            .. versionchanged:: 0.16.0
+
+               A ``maxiter`` that is not positive or a ``ftol`` of nan or
+               inf raises a ``ValueError`` or a ``TypeError``; they
+               returned an infinite statistic.  A positive ``maxiter``
+               that is not an integer, such as 30.5 or ``np.inf``, bools,
+               and ``ftol`` or ``maxiter`` given as a one-element array
+               issue a ``FutureWarning`` and will raise a ``TypeError``
+               after statsmodels 0.18 is released.
+
         Returns
         -------
         test_results : tuple of float
             -2 times the log-likelihood ratio and the p-value of the test.
+
+        Warns
+        -----
+        ConvergenceWarning
+            If the Nelder-Mead optimization over the parameters that are
+            not tested does not converge.  The statistic is then the
+            smallest value found, which may be too large, and the p-value
+            may be too small.
+
+            .. versionchanged:: 0.16.0
+
+               The statistic was returned without a warning.
 
         Notes
         -----
@@ -527,6 +683,35 @@ class AFTResults(OptAFT):
         >>> res.test_beta([3.5, -0.035], [0, 1])
         (np.float64(11.8067966721...), np.float64(0.00273015106...))
         """
+        b0_vals = _legacy_arg(
+            b0_vals,
+            "b0_vals",
+            lambda val: array_like(val, "b0_vals", ndim=1),
+            _legacy_row,
+            "a 1-d array",
+        )
+        b0_vals, param_nums = _check_test_values(
+            b0_vals, param_nums, self.model.nvar, broadcast=True
+        )
+        ftol = _legacy_arg(
+            ftol,
+            "ftol",
+            lambda val: float_like(val, "ftol"),
+            lambda val: _legacy_number(val, sequences=False),
+            "a float",
+        )
+        if not ftol < np.inf:
+            # nan and inf stop the EM before its first iteration
+            raise ValueError(f"ftol must be less than inf, got {ftol}")
+        maxiter = _legacy_arg(
+            maxiter,
+            "maxiter",
+            lambda val: int_like(val, "maxiter"),
+            _legacy_maxiter,
+            "a positive integer",
+        )
+        if not maxiter > 0:
+            raise ValueError(f"maxiter must be positive, got {maxiter}")
         censors = self.model.censors
         endog = self.model.endog
         exog = self.model.exog
@@ -586,8 +771,16 @@ class AFTResults(OptAFT):
                     full_output=1,
                     disp=0,
                 )
-
-                llr = res[1]
+                # the minimum and the warning flag, the last of the output
+                llr, warnflag = res[1], res[-1]
+                if warnflag:
+                    warnings.warn(
+                        "The Nelder-Mead optimization over the nuisance "
+                        "parameters did not converge, so the statistic may "
+                        "be too large and the p-value too small.",
+                        ConvergenceWarning,
+                        stacklevel=2,
+                    )
                 return llr, chi2.sf(llr, len(param_nums))
             except np.linalg.LinAlgError:
                 return np.inf, 0

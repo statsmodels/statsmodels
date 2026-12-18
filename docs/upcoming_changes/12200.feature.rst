@@ -1,0 +1,7 @@
+- ``SurvfuncRight`` and ``CumIncidenceRight`` have a keyword-only option ``kernel``
+  for the kernel estimators used with ``exog``. ``kernel="product"`` uses the
+  product of Gaussian kernels in the standardized predictors, the kernel of
+  Zeng (2004), with bandwidth ``bw_factor * n**(-1/(4 + d))``;
+  ``kernel="sum"``, the default, gives the same results as before. The
+  docstrings explain the trade-off between the two kernels and that frequency
+  weights only weight the average of the local estimates. :pr:`12200`

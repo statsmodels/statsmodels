@@ -395,6 +395,117 @@ def test_ra_saturated_cell_means(effect_group):
     assert_allclose(res, [pom[1] - pom[0], pom[0], pom[1]], rtol=1e-12)
 
 
+@pytest.fixture(scope="module")
+def res_probit_scaled():
+    # A selection model without mage2. The GMM moment conditions are
+    # differentiated numerically with the absolute step 1e-4, which is large
+    # for the coefficient of mage2 (values up to about 2000): the standard
+    # errors of ipw_ra then differ from the analytic ones by about 1e-4.
+    formula_sel = "mbsmoke_ ~ mmarried_ + mage + fbaby_"
+    return Probit.from_formula(formula_sel, dta_cat).fit(disp=0)
+
+
+def _exog_covariates(covariates):
+    nobs = dta_cat.shape[0]
+    columns = [dta_cat[name].to_numpy(dtype=float) for name in covariates]
+    return np.column_stack([np.ones(nobs)] + columns)
+
+
+def _ra_sandwich(endog, exog, tind, res_select=None):
+    # ATE, POM0 and POM1 of regression adjustment, unweighted (ra) or with
+    # the inverse probability weights 1 / (1 - p) and 1 / p (ipw_ra), and
+    # their HC0 standard errors from the stacked estimating equations of the
+    # effects, the two outcome regressions and the selection model, with
+    # analytic derivatives: inv(A) B inv(A)' / nobs
+    nobs, k = exog.shape
+    if res_select is None:
+        w0 = w1 = np.ones(nobs)
+        k_all = 2 + 2 * k
+    else:
+        z = res_select.model.exog
+        linpred = z @ res_select.params
+        prob = res_select.model.cdf(linpred)
+        dprob = res_select.model.pdf(linpred)[:, None] * z
+        w0, w1 = 1 / (1 - prob), 1 / prob
+        k_all = 2 + 2 * k + z.shape[1]
+    xw0 = exog.T * ((1 - tind) * w0)
+    xw1 = exog.T * (tind * w1)
+    b0 = np.linalg.solve(xw0 @ exog, xw0 @ endog)
+    b1 = np.linalg.solve(xw1 @ exog, xw1 @ endog)
+    resid0, resid1 = endog - exog @ b0, endog - exog @ b1
+    ate, pom0 = np.mean(exog @ (b1 - b0)), np.mean(exog @ b0)
+    psi = [exog @ (b1 - b0) - ate, exog @ b0 - pom0,
+           xw0.T * resid0[:, None], xw1.T * resid1[:, None]]
+    # A, the derivative of the mean of psi with respect to the parameters
+    # (ate, pom0, b0, b1, params of the selection model)
+    jac = np.zeros((k_all, k_all))
+    i0, i1 = slice(2, 2 + k), slice(2 + k, 2 + 2 * k)
+    xbar = exog.mean(0)
+    jac[0, 0] = jac[1, 1] = -1
+    jac[0, i0], jac[0, i1], jac[1, i0] = -xbar, xbar, xbar
+    jac[i0, i0] = -xw0 @ exog / nobs
+    jac[i1, i1] = -xw1 @ exog / nobs
+    if res_select is not None:
+        isel = slice(2 + 2 * k, k_all)
+        psi.append(res_select.model.score_obs(res_select.params))
+        # through the weights 1 / (1 - p) and 1 / p
+        jac[i0, isel] = (exog.T * ((1 - tind) * resid0 / (1 - prob) ** 2)
+                         @ dprob / nobs)
+        jac[i1, isel] = -(exog.T * (tind * resid1 / prob**2)) @ dprob / nobs
+        jac[isel, isel] = res_select.model.hessian(res_select.params) / nobs
+    infl = np.linalg.solve(jac, np.column_stack(psi).T)[:2]
+    contrast = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
+    cov = contrast @ (infl @ infl.T / nobs**2) @ contrast.T
+    return np.array([ate, pom0, ate + pom0]), np.sqrt(np.diag(cov))
+
+
+@pytest.mark.parametrize("covariates", [[], ["mage"], ["mmarried_"]],
+                         ids=["constant", "mage", "mmarried"])
+@pytest.mark.parametrize("meth", ["ra", "ipw_ra"])
+def test_ra_few_covariates_bse(res_probit_scaled, meth, covariates):
+    # With at most one covariate besides the constant in the outcome model,
+    # the moment conditions of ATE and POM0 are constant or both linear in
+    # the covariate, so the covariance of the moment conditions is singular.
+    # The GMM is exactly identified and its covariance does not need the
+    # inverse of that matrix. The standard errors used to raise LinAlgError
+    # or be NaN or wrong (by a factor of up to 100).
+    endog = dta_cat["bweight"].to_numpy(dtype=float)
+    tind = dta_cat["mbsmoke_"].to_numpy(dtype=float)
+    exog = _exog_covariates(covariates)
+    teff = TreatmentEffect(OLS(endog, exog), tind,
+                           results_select=res_probit_scaled)
+    res = getattr(teff, meth)()
+    res_select = res_probit_scaled if meth == "ipw_ra" else None
+    effect, sd = _ra_sandwich(endog, exog, tind, res_select=res_select)
+    assert_allclose(res.effect, effect, rtol=1e-10)
+    # numerical derivatives of the moment conditions, error about 1e-8
+    assert_allclose(res.sd, sd, rtol=1e-6)
+
+
+@pytest.mark.parametrize("meth", ["ra", "ipw_ra"])
+def test_ra_constant_only_bse(res_probit_scaled, meth):
+    # With only a constant in the outcome model, ra is the difference in
+    # group means, with the standard errors sqrt(var / nobs) (ddof=0) of the
+    # group means, and ipw_ra is the difference in inverse probability
+    # weighted group means, which is ipw with other moment conditions.
+    endog = dta_cat["bweight"].to_numpy(dtype=float)
+    tind = dta_cat["mbsmoke_"].to_numpy(dtype=float)
+    teff = TreatmentEffect(OLS(endog, _exog_covariates([])), tind,
+                           results_select=res_probit_scaled)
+    res = getattr(teff, meth)()
+    if meth == "ra":
+        y0, y1 = endog[tind == 0], endog[tind == 1]
+        se0, se1 = np.sqrt(y0.var() / len(y0)), np.sqrt(y1.var() / len(y1))
+        effect = [y1.mean() - y0.mean(), y0.mean(), y1.mean()]
+        sd = [np.hypot(se0, se1), se0, se1]
+    else:
+        res_ipw = teff.ipw()
+        effect, sd = res_ipw.effect, res_ipw.sd
+    assert_allclose(res.effect, effect, rtol=1e-10)
+    # numerical derivatives of the moment conditions, error about 1e-8
+    assert_allclose(res.sd, sd, rtol=1e-7)
+
+
 @pytest.mark.parametrize("meth", ["ipw_ra", "aipw_wls"])
 def test_select_params_not_six(meth):
     # GMM moment conditions used to hardcode 6 selection parameters
@@ -457,6 +568,27 @@ def test_treatment_array_like(kind, meth):
     assert_allclose(getattr(teff, meth)(return_results=False),
                     getattr(teff_array, meth)(return_results=False),
                     rtol=1e-13)
+
+
+@pytest.mark.parametrize("coding", ["one_two", "minus_one_one", "missing"])
+def test_treatment_not_binary(coding):
+    # Only a 0/1 (or boolean) treatment is valid. A treatment coded 1 for the
+    # treated and 2 for the controls was accepted, and ipw, aipw and aipw_wls
+    # used the codes in their weights and gave wrong estimates; -1/1 likewise.
+    formula_outcome = "bweight ~ prenatal1_ + mmarried_ + mage + fbaby_"
+    mod = OLS.from_formula(formula_outcome, dta_cat)
+    tind = np.asarray(dta_cat["mbsmoke_"], dtype=float)
+    if coding == "one_two":
+        treatment = np.where(tind == 1, 1.0, 2.0)
+    elif coding == "minus_one_one":
+        treatment = 2 * tind - 1
+    else:
+        treatment = tind.copy()
+        treatment[10] = np.nan
+    with pytest.raises(ValueError, match="treatment must be coded 1"):
+        TreatmentEffect(mod, treatment, results_select=res_probit)
+    with pytest.raises(ValueError, match="treatment must be coded 1"):
+        TreatmentEffect(mod, treatment)
 
 
 @pytest.mark.parametrize(

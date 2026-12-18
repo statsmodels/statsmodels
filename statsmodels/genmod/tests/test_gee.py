@@ -6163,3 +6163,124 @@ def test_influence_constraint():
     res = gee.GEE(endog, exog, groups, constraint=(lhs, np.zeros(1))).fit()
     with pytest.raises(NotImplementedError, match="constrained"):
         res.get_influence()
+
+
+def _maee_data(family):
+    rng = np.random.default_rng(3)
+    # np.repeat needs intp counts, which are 32 bit on Pyodide
+    sizes = rng.integers(4, 9, size=8).astype(np.intp)
+    groups = np.repeat(np.arange(8), sizes)
+    n = len(groups)
+    exog = np.column_stack([np.ones(n), rng.normal(size=n), rng.normal(size=n)])
+    u = rng.normal(size=8)[groups]
+    if family == "gaussian":
+        endog = exog @ [1, 0.5, -0.5] + u + rng.normal(size=n)
+    else:
+        lpr = exog @ [0, 0.5, -0.5] + u
+        endog = (rng.uniform(size=n) < 1 / (1 + np.exp(-lpr))).astype(float)
+    return endog, exog, groups
+
+
+@pytest.mark.parametrize(
+    "family, dep_params, params",
+    [
+        # fixed point of the MAEE equations computed separately with numpy
+        ("gaussian", 0.3618676571316427, [1.27795243, 0.66920076, -0.52463231]),
+        ("binomial", 0.2948860925990428, [0.29951264, 1.00744746, -0.66875185]),
+    ],
+)
+def test_exchangeable_bias_correction(family, dep_params, params):
+    endog, exog, groups = _maee_data(family)
+    fam = {"gaussian": families.Gaussian(), "binomial": families.Binomial()}[family]
+    model = gee.GEE(
+        endog,
+        exog,
+        groups=groups,
+        family=fam,
+        cov_struct=cov_struct.Exchangeable(bias_correction=True),
+    )
+    res = model.fit(maxiter=200, ctol=1e-12)
+    alpha = res.cov_struct.dep_params
+    assert_allclose(alpha, dep_params, rtol=1e-8)
+    assert_allclose(res.params, params, rtol=1e-6)
+
+    # MAEE moment equations hold, with (I - H)^{-1} = V (V - D B^{-1} D')^{-1}
+    lpr = exog @ res.params
+    mu = fam.link.inverse(lpr)
+    a = fam.variance(mu)
+    d = exog * fam.link.inverse_deriv(lpr)[:, None]
+    idx = [np.flatnonzero(groups == k) for k in np.unique(groups)]
+    vmats = []
+    for ix in idx:
+        r = alpha * np.ones((len(ix), len(ix)))
+        np.fill_diagonal(r, 1)
+        vmats.append(np.sqrt(np.outer(a[ix], a[ix])) * r)
+    bmat = sum(
+        d[ix].T @ np.linalg.solve(v, d[ix]) for ix, v in zip(idx, vmats, strict=True)
+    )
+    diag, pair, npairs = 0.0, 0.0, 0.0
+    for ix, v in zip(idx, vmats, strict=True):
+        omega = d[ix] @ np.linalg.solve(bmat, d[ix].T)
+        cmat = v @ np.linalg.inv(v - omega)
+        e = endog[ix] - mu[ix]
+        amat = np.outer(cmat @ e, e) / np.sqrt(np.outer(a[ix], a[ix]))
+        diag += np.trace(amat)
+        m = len(ix)
+        # amat is not symmetric: both products of a pair enter, so that the
+        # estimate does not depend on the order within the group
+        both = (amat[j, k] + amat[k, j] for j in range(m) for k in range(j + 1, m))
+        pair += sum(both) / 2
+        npairs += m * (m - 1) / 2
+    scale = diag / (len(endog) - exog.shape[1])
+    assert_allclose(alpha, pair / npairs / scale, rtol=1e-8)
+
+    # without the correction the estimate is unchanged
+    res0 = gee.GEE(
+        endog,
+        exog,
+        groups=groups,
+        family=fam,
+        cov_struct=cov_struct.Exchangeable(bias_correction=False),
+    ).fit()
+    res1 = gee.GEE(
+        endog, exog, groups=groups, family=fam, cov_struct=cov_struct.Exchangeable()
+    ).fit()
+    assert_allclose(res0.cov_struct.dep_params, res1.cov_struct.dep_params, rtol=0)
+
+
+@pytest.mark.parametrize("family", ["gaussian", "binomial"])
+def test_exchangeable_bias_correction_row_order(family):
+    # an exchangeable structure cannot depend on the order within a group
+    endog, exog, groups = _maee_data(family)
+    fam = {"gaussian": families.Gaussian(), "binomial": families.Binomial()}[family]
+    rng = np.random.default_rng(12)
+    order = np.concatenate(
+        [rng.permutation(np.flatnonzero(groups == k)) for k in np.unique(groups)]
+    )
+    assert (order != np.arange(len(order))).any()
+    res = []
+    for ix in (np.arange(len(order)), order):
+        model = gee.GEE(
+            endog[ix],
+            exog[ix],
+            groups=groups[ix],
+            family=fam,
+            cov_struct=cov_struct.Exchangeable(bias_correction=True),
+        )
+        res.append(model.fit(maxiter=200, ctol=1e-12))
+    alpha = [r.cov_struct.dep_params for r in res]
+    assert_allclose(alpha[1], alpha[0], rtol=1e-8)
+    assert_allclose(res[1].params, res[0].params, rtol=1e-6)
+
+
+def test_exchangeable_bias_correction_weights():
+    endog, exog, groups = _maee_data("gaussian")
+    model = gee.GEE(
+        endog,
+        exog,
+        groups=groups,
+        weights=np.ones(len(endog)),
+        cov_struct=cov_struct.Exchangeable(bias_correction=True),
+    )
+    with pytest.raises(NotImplementedError, match="weights"):
+        model.fit()

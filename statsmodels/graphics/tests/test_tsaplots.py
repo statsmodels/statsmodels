@@ -1,4 +1,3 @@
-from statsmodels.compat.pandas import MONTH_END
 from statsmodels.compat.python import PYTHON_IMPL_WASM, lmap
 
 import calendar
@@ -1492,7 +1491,7 @@ def test_predict_plot(use_pandas, model_and_args, alpha, close_figures):
         y[i] += 1.8 * y[i - 1] - 0.9 * y[i - 2]
     y = y[100:]
     if use_pandas:
-        index = pd.date_range("1960-1-1", freq=MONTH_END, periods=y.shape[0] + 24)
+        index = pd.date_range("1960-1-1", freq="ME", periods=y.shape[0] + 24)
         start = index[index.shape[0] // 2]
         end = index[-1]
         y = pd.Series(y, index=index[:-24])
@@ -1512,7 +1511,7 @@ def test_predict_plot(use_pandas, model_and_args, alpha, close_figures):
 def test_plot_predict_values(use_pandas, alpha, dynamic, close_figures):
     y = _ar1_series(20261207, nobs=100, phi=0.7)
     if use_pandas:
-        index = pd.date_range("1990-01-31", periods=y.shape[0] + 12, freq=MONTH_END)
+        index = pd.date_range("1990-01-31", periods=y.shape[0] + 12, freq="ME")
         y = pd.Series(y, index=index[:-12])
         start, end = index[60], index[-1]
     else:

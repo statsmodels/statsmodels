@@ -256,10 +256,11 @@ in review. Check before submitting:
   `float64`. When in doubt, convert to `float64`; `array_like` does this by
   default (`dtype=np.double`), so do not pass `dtype=None` only to keep an
   integer dtype. Do not add separate code paths for integer input, or tests
-  of integer-only behavior such as integer overflow. Keep an integer dtype
-  only for values the code needs as integers: indices, lags, group or
-  category labels, and counts used as sizes or repeats (as `np.intp`, see
-  "Testing conventions").
+  of integer-only behavior such as integer overflow; test instead that
+  integer input gives the `float64` result (see "Testing conventions"). Keep
+  an integer dtype only for values the code needs as integers: indices,
+  lags, group or category labels, and counts used as sizes or repeats (as
+  `np.intp`, see "Testing conventions").
 - For the degenerate input that a change touches (empty, constant, NaN,
   rank-deficient design), raise a clear error or return NaN by a documented
   rule, and test it. Do not return a plausible number silently. Silence a
@@ -283,6 +284,26 @@ in review. Check before submitting:
 - A regression test must fail on `main` and pass with the fix: run it on both,
   and check that each branch the change adds is guarded (alter the changed
   line and a test must fail). Parametrize over the cases the code branches on.
+- Test a function that takes numeric array input with several dtypes, not
+  only `float64`, and check that each gives the `float64` result. The usual
+  set is `bool`, `int8`, `uint8`, `np.intp`, `float32` and `float64`, all
+  holding the same values (0 and 1 where `bool` is included), parametrized
+  over the dtype. Compare `float32` at single precision where the code keeps
+  it. A missing conversion at entry shows up this way: small integer types
+  overflow in products (`x @ x`, `x**2`), `uint8` wraps around in negation
+  and differences (`-x`, `x - y`, `np.diff`), and `np.sqrt` or `np.log` of
+  `int8`, `uint8` or `bool` data is half precision. Add other dtypes where
+  the function calls for them, for example `bool` for arguments that are
+  masks or indicators.
+- Where a function accepts complex input, also test `complex64` and
+  `complex128`, with two kinds of values: real data promoted to complex, so
+  that the imaginary part is 0, and complex data with a nonzero imaginary
+  part, including purely imaginary values (real part 0). Promoted real data
+  must give the `float64` result; check complex data against a closed form
+  or another package. Code written for real data often fails for complex
+  data, even when the imaginary part is 0: `x.T @ x` needs the conjugate
+  transpose, sorting and `<` compare complex values lexicographically, and a
+  cast to a real dtype drops the imaginary part with only a `ComplexWarning`.
 - Use `rtol`, and give a reason for every `atol` (the default `atol` of
   `np.isclose` is 1e-8 and treats small valid values as zero). Do not assert
   exact zero or NaN for a value that is zero only because of rounding, and do
