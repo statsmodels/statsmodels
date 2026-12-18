@@ -25,7 +25,7 @@ from statsmodels.nonparametric.api import (
 from statsmodels.stats.descriptivestats import describe
 from statsmodels.stats.diagnostic import breaks_cusumolsresid, linear_lm
 from statsmodels.stats.stattools import durbin_watson
-from statsmodels.tsa.statespace.tools import diff
+from statsmodels.tsa.statespace.tools import companion_matrix, diff, is_invertible
 
 DTYPES = [np.int8, np.uint8, np.int16]
 # Realistic magnitudes that fit the dtype; their squares and sums do not
@@ -118,3 +118,33 @@ def test_integer_input(name, dtype):
     assert len(actual) == len(expected)
     for act, exp in zip(actual, expected, strict=True):
         assert_allclose(np.asarray(act, dtype=float), exp, rtol=1e-10)
+
+
+
+@pytest.mark.parametrize("dtype", [int, np.int8, np.uint8, np.int16])
+def test_companion_matrix_integer_coefficients(dtype):
+    # the coefficients are divided by the leading one, 2, and negated
+    polynomial = np.array([2, 1, 3], dtype=dtype)
+    expected = companion_matrix(polynomial.astype(float))
+    assert_allclose(expected, [[-0.5, 1.0], [-1.5, 0.0]], rtol=1e-12)
+    assert_allclose(companion_matrix(polynomial), expected, rtol=1e-12)
+    assert_allclose(companion_matrix(polynomial.tolist()), expected, rtol=1e-12)
+    # matrix coefficients, with a leading matrix that is not the identity,
+    # with the identity given as 1, and stacked in a 3-dim array
+    leading = 2 * np.eye(2, dtype=dtype)
+    lag = np.array([[1, 2], [3, 4]], dtype=dtype)
+    for coefficients in ([leading, lag], [1, lag], np.stack([leading, lag])):
+        expected = companion_matrix([np.asarray(c, dtype=float) for c in coefficients])
+        assert_allclose(companion_matrix(coefficients), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "polynomial, invertible",
+    # 2 - L - L**2 = (1 - L)(2 + L) has a unit root
+    [(np.array([2, -1, -1]), False), (np.array([4, 1, 1], dtype=np.uint8), True)],
+    ids=["unit-root", "uint8"],
+)
+def test_is_invertible_integer_coefficients(polynomial, invertible):
+    assert is_invertible(polynomial.astype(float)) == invertible
+    assert is_invertible(polynomial) == invertible
+

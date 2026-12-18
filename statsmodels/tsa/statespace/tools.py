@@ -232,6 +232,13 @@ def companion_matrix(polynomial):
     The coefficients from this form are defined to be :math:`c_i = - a_i`, and
     it is the :math:`c_i` coefficients that this function expects to be
     provided.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean coefficients are converted to double. The matrix
+       had the integer dtype, so the coefficients divided by a leading
+       coefficient other than 1 were truncated, and the negated coefficients
+       of unsigned integer polynomials wrapped around.
     """
     identity_matrix = False
     if is_int_like(polynomial):
@@ -257,10 +264,19 @@ def companion_matrix(polynomial):
 
             # Check if we just have a scalar polynomial
             if m == 1:
-                polynomial = np.asanyarray(polynomial)
+                polynomial = array_like(
+                    polynomial, "polynomial", dtype=np.floating, mindim=None
+                )
+            else:
+                # the coefficient matrices are negated, so integer matrices
+                # are converted to floating point
+                polynomial = [
+                    array_like(c, "polynomial", dtype=np.floating, mindim=None)
+                    for c in polynomial
+                ]
             # Check if 1 was passed as the first argument (indicating an
             # identity matrix)
-            elif np.ndim(polynomial[0]) == 0 and polynomial[0] == 1:
+            if m != 1 and np.ndim(polynomial[0]) == 0 and polynomial[0] == 1:
                 # Replace C_0 with the identity matrix on a copy: mutating the
                 # caller's list (or crashing on a tuple) is a side effect the
                 # caller does not expect.
@@ -269,13 +285,15 @@ def companion_matrix(polynomial):
                 identity_matrix = True
         elif np.ndim(polynomial) == 3:
             # Coefficient matrices stacked along the first axis
-            polynomial = np.asarray(polynomial)
+            polynomial = array_like(polynomial, "polynomial", dtype=np.floating, ndim=3)
             m = polynomial.shape[1]
             if m == 1:
                 polynomial = polynomial[:, 0, 0]
         else:
             m = 1
-            polynomial = np.asanyarray(polynomial)
+            polynomial = array_like(
+                polynomial, "polynomial", dtype=np.floating, mindim=None
+            )
 
     matrix = np.zeros((n * m, n * m), dtype=np.asanyarray(polynomial).dtype)
     idx = np.diag_indices((n - 1) * m)
@@ -524,6 +542,13 @@ def is_invertible(polynomial, threshold=1 - 1e-10):
     Finally, a companion matrix can be formed using the coefficients of the
     polynomial. Then the eigenvalues of that matrix give the roots of the
     polynomial. This last method is the one actually used.
+
+    .. versionchanged:: 0.16.0
+
+       Integer coefficients give the result of the same coefficients as
+       floating point numbers. Their companion matrix was truncated, or
+       wrapped around for unsigned integers, which could report a polynomial
+       with a unit root as invertible and an invertible one as not.
     """
     # First method:
     # np.all(np.abs(np.roots(np.r_[1, params])) < 1)
