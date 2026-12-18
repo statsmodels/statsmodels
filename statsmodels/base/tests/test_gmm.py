@@ -551,6 +551,51 @@ def test_calc_cov_params_weights():
         assert_allclose(cov, cov_w, rtol=1e-10)
 
 
+@pytest.mark.parametrize("has_optimal_weights", [True, False])
+def test_calc_cov_params_exactly_identified_ols(has_optimal_weights):
+    # IV with the regressors as instruments is OLS. At the OLS estimates, with
+    # the analytic derivative of the moment conditions, -X'X / nobs, the
+    # covariance is the HC0 covariance of OLS for any weights.
+    mod, res = _linear_ivgmm_fit()
+    res_ols = OLS(mod.endog, mod.exog).fit(cov_type="HC0")
+    moms = mod.momcond(res_ols.params)
+    gradmoms = -mod.exog.T @ mod.exog / mod.exog.shape[0]
+    cov = res.calc_cov_params(
+        moms,
+        gradmoms,
+        weights=np.diag([1.0, 5.0]),
+        has_optimal_weights=has_optimal_weights,
+    )
+    assert_allclose(cov, res_ols.cov_params(), rtol=1e-10)
+
+
+class GMMMeanExp(gmm.GMM):
+    # the mean and its exponential, a parameter that is a function of
+    # another one: the second moment condition is constant, so the
+    # covariance of the moment conditions is singular
+    def momcond(self, params):
+        mu, theta = params
+        err = self.endog - mu
+        return np.column_stack((err, np.full_like(err, np.exp(mu) - theta)))
+
+
+def test_exactly_identified_singular_moment_cov(sample):
+    mod = GMMMeanExp(sample, None, None, k_moms=2, k_params=2)
+    res = mod.fit(
+        np.array([0.5, 1.0]), maxiter=1, optim_args={"gtol": 1e-10, "disp": 0}
+    )
+    assert_allclose(res.params, [sample.mean(), np.exp(sample.mean())], rtol=1e-7)
+    # the delta method at the estimate: the standard error of the mean,
+    # sqrt(var / nobs) with ddof=0, and exp(mu) times it
+    se_mean = np.sqrt(sample.var() / sample.shape[0])
+    expected = [se_mean, np.exp(res.params[0]) * se_mean]
+    # numerical derivative of exp(mu) with step 1e-4, error about 2e-9
+    assert_allclose(res.bse, expected, rtol=1e-7)
+    for has_optimal_weights in [True, False]:
+        bse = res.get_bse(has_optimal_weights=has_optimal_weights)
+        assert_allclose(bse, expected, rtol=1e-7)
+
+
 def test_get_bse_overidentified():
     # the sandwich of one-step GMM with identity weights,
     # inv(G'G) G' Omega G inv(G'G) / nobs, at the estimates of the fit
