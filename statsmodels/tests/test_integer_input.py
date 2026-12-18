@@ -29,9 +29,18 @@ from statsmodels.nonparametric.api import (
 )
 from statsmodels.othermod.betareg import BetaModel
 from statsmodels.regression.gmm import IVGMM
+from statsmodels.stats import multivariate, proportion, rates
 from statsmodels.stats.descriptivestats import describe
 from statsmodels.stats.diagnostic import breaks_cusumolsresid, linear_lm
+from statsmodels.stats.meta_analysis import effectsize_smd
+from statsmodels.stats.power import (
+    NormalIndPower,
+    TTestIndPower,
+    normal_power_het,
+    tt_solve_power,
+)
 from statsmodels.stats.stattools import durbin_watson
+from statsmodels.stats.weightstats import ttost_ind, ttost_paired
 from statsmodels.tsa.arima.model import ARIMA
 from statsmodels.tsa.statespace.tools import companion_matrix, diff, is_invertible
 
@@ -202,6 +211,103 @@ def _arima(make):
     return ARIMA(make(100), order=(1, 1, 0), trend="t").start_params
 
 
+def _scalars(make, *values):
+    # NumPy integer scalars, such as the sum of a uint8 indicator column
+    return tuple(np.array(v).astype(make.dtype)[()] for v in values)
+
+
+def _proportions_2indep(make):
+    counts = _scalars(make, 45, 100, 62, 95)
+    out = []
+    for compare in ("diff", "ratio", "odds-ratio"):
+        res = proportion.test_proportions_2indep(
+            *counts, compare=compare, method="score"
+        )
+        ci = proportion.confint_proportions_2indep(
+            *counts, compare=compare, method="score"
+        )
+        out += [res.statistic, res.pvalue, *ci]
+    # the smoothed methods add products of the counts
+    smoothed = (("diff", "agresti-caffo"), ("odds-ratio", "logit-smoothed"))
+    for compare, method in smoothed:
+        res = proportion.test_proportions_2indep(
+            *counts, compare=compare, method=method
+        )
+        out += [res.statistic, res.pvalue]
+    res = proportion.score_test_proportions_2indep(*counts, compare="diff")
+    return (*out, res.statistic, res.pvalue)
+
+
+def _rates_2indep(make):
+    counts = _scalars(make, 60, 100, 75, 110)
+    out = []
+    for compare in ("ratio", "diff"):
+        res = rates.test_poisson_2indep(*counts, compare=compare, method="score")
+        ci = rates.confint_poisson_2indep(*counts, compare=compare, method="score")
+        out += [res.statistic, res.pvalue, *ci]
+    return (*out, *rates.etest_poisson_2indep(*counts))
+
+
+def _poisson_1samp(make):
+    # np.sqrt of int8 and uint8 counts is half precision
+    res = rates.test_poisson(_scalars(make, 37)[0], 120.0, 0.25, method="sqrt")
+    counts = np.array([37, 52]).astype(make.dtype)
+    return (res.statistic, res.pvalue, *rates.confint_poisson(counts, 120.0, "sqrt"))
+
+
+def _ttost(make):
+    # paired scores from 1 to 5; x1 - x2 of uint8 data wrapped around
+    rng = np.random.default_rng(1218)
+    x1 = rng.integers(1, 6, 80)
+    x2 = np.clip(x1 + rng.integers(-1, 2, 80), 1, 5)
+    x1, x2 = x1.astype(make.dtype), x2.astype(make.dtype)
+    pvalue, lower, upper = ttost_paired(x1, x2, -0.5, 0.5)
+    pvalue_log, lower_log, upper_log = ttost_ind(x1, x2, 0.8, 1.25, transform=np.log)
+    return pvalue, *lower[:2], *upper[:2], pvalue_log, *lower_log[:2], *upper_log[:2]
+
+
+def _power(make):
+    # nobs2 = nobs1 * ratio and the degrees of freedom overflowed
+    (nobs,) = _scalars(make, 120)
+    return (
+        TTestIndPower().power(0.3, nobs, 0.05, ratio=2),
+        NormalIndPower().power(0.3, nobs, 0.05, ratio=2),
+        tt_solve_power(effect_size=0.2, nobs=nobs, alpha=0.05),
+        normal_power_het(0.2, nobs, 0.05, std_null=1.0, std_alternative=1.2),
+    )
+
+
+def _power_2indep(make):
+    # np.sqrt of the sample sizes was half precision
+    nobs = np.array([50, 100, 120]).astype(make.dtype)
+    results = (
+        proportion.power_proportions_2indep(0.1, 0.4, nobs),
+        rates.power_poisson_ratio_2indep(0.5, 0.7, nobs),
+        rates.power_poisson_diff_2indep(0.5, 0.7, nobs),
+        rates.power_negbin_ratio_2indep(1.2, 0.5, nobs),
+        rates.power_equivalence_poisson_2indep(5.0, 5.2, nobs, 0.8, 1.25),
+        rates.power_equivalence_neginb_2indep(5.0, 5.2, nobs, 0.8, 1.25),
+    )
+    # some return the power, others a results instance
+    return tuple(getattr(res, "power", res) for res in results)
+
+
+def _effectsize_smd(make):
+    nobs1 = np.array([60, 70]).astype(make.dtype)
+    nobs2 = np.array([55, 65]).astype(make.dtype)
+    mean1, sd1 = np.array([5.2, 4.1]), np.array([1.1, 1.3])
+    mean2, sd2 = np.array([4.8, 3.6]), np.array([1.2, 1.1])
+    return effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2)
+
+
+def _cov_oneway(make):
+    cov1 = np.array([[1.0, 0.3], [0.3, 1.2]])
+    cov2 = np.array([[1.1, 0.25], [0.25, 0.9]])
+    nobs = np.array([90, 110]).astype(make.dtype)
+    res = multivariate.test_cov_oneway([cov1, cov2], nobs)
+    return res.statistic, res.pvalue, res.statistic_chi2, res.pvalue_chi2
+
+
 CASES = {
     "ARIMA": _arima,
     "GLM exposure": _glm_exposure,
@@ -226,6 +332,14 @@ CASES = {
         make(200), k_diff=1, k_seasonal_diff=1, seasonal_periods=4
     ),
     # the start parameters difference exog, which wrapped around for uint8
+    "confint_poisson and test_poisson": _poisson_1samp,
+    "effectsize_smd": _effectsize_smd,
+    "power of the t and normal tests": _power,
+    "power of two-sample proportions and rates": _power_2indep,
+    "proportions of two samples": _proportions_2indep,
+    "rates of two samples": _rates_2indep,
+    "test_cov_oneway": _cov_oneway,
+    "ttost_paired and ttost_ind": _ttost,
     "SARIMAX differenced exog": lambda make: sm.tsa.SARIMAX(
         np.cumsum(np.random.default_rng(1218).standard_normal(150)),
         exog=make((150, 2)),

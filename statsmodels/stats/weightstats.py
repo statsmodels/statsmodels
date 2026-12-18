@@ -32,6 +32,7 @@ has only weights.
 import numpy as np
 from scipy import stats
 
+from statsmodels.base.data import _integer_to_double
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.validation import string_like
 
@@ -1551,6 +1552,11 @@ def ttost_ind(
     hypothesis that the difference between the two samples is larger than
     the thresholds given by low and upp.
 
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean data are converted to double. With ``transform=np.log``
+       the logarithm of int8 and uint8 data was half precision.
+
     Parameters
     ----------
     x1 : array_like, 1-D or 2-D
@@ -1594,6 +1600,8 @@ def ttost_ind(
 
     """
 
+    # np.log of int8 data is half precision; pandas objects keep their index
+    x1, x2 = _integer_to_double(x1), _integer_to_double(x2)
     if transform:
         if transform is np.log:
             # avoid hstack in special case
@@ -1630,6 +1638,12 @@ def ttost_paired(x1, x2, low, upp, transform=None, weights=None):
     hypothesis that the difference between the two samples is larger than
     the thresholds given by low and upp.
 
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean data are converted to double. The differences
+       ``x1 - x2`` of unsigned integer data, such as uint8 scores, wrapped around,
+       and the logarithm of int8 data was half precision.
+
     Parameters
     ----------
     x1 : array_like
@@ -1665,6 +1679,9 @@ def ttost_paired(x1, x2, low, upp, transform=None, weights=None):
         # lists and tuples cannot be subtracted, one array is enough and
         # pandas objects keep their index alignment in x1 - x2
         x1 = np.asarray(x1)
+    # x1 - x2 of uint8 data wraps around, and np.log of int8 data is half
+    # precision; pandas objects keep their index
+    x1, x2 = _integer_to_double(x1), _integer_to_double(x2)
     if transform:
         if transform is np.log:
             # avoid hstack in special case

@@ -36,9 +36,12 @@ def _integer_to_double(arr):
 
     Models compute in floating point. Products of integer data, such as the
     sum of squares of an int8 endog, overflow silently in the integer dtype.
-    Floating point and other dtypes are returned unchanged.
+    Arrays, NumPy scalars and pandas objects, also with a nullable integer or
+    boolean dtype, are converted and keep their type. Floating point data,
+    other dtypes and values without a dtype, such as Python scalars, are
+    returned unchanged.
     """
-    if arr.dtype.kind in "biu":
+    if getattr(getattr(arr, "dtype", None), "kind", None) in ("b", "i", "u"):
         return arr.astype(np.double)
     return arr
 
