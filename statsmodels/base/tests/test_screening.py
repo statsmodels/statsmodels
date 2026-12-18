@@ -104,6 +104,60 @@ def test_poisson_screening_disp(capsys):
     assert capsys.readouterr().out == expected
 
 
+@pytest.mark.parametrize(
+    "options", [{"ranking_attr": "predicted_poisson"}, {"use_weights": False}]
+)
+def test_poisson_screening_options(options):
+    # The ranking by the Pearson residuals of the Poisson model and the
+    # penalization of exog_keep select the true variables. Their parameters
+    # are larger than c * tau of the SCAD penalty, where the penalty is flat,
+    # so the final estimates are the MLE of the true model.
+    y, x, idx_nonzero_true, _ = _get_poisson_data()
+    nobs = len(y)
+    mod_initial = PoissonPenalized(y, np.ones(nobs), pen_weight=nobs * 5)
+    screener = VariableScreening(mod_initial, **options)
+    res_screen = screener.screen_exog(x[:, 1:], maxiter=10)
+    order = np.argsort(res_screen.idx_nonzero)
+    assert_equal(res_screen.idx_nonzero[order], idx_nonzero_true)
+    assert res_screen.converged
+    res_oracle = Poisson(y, x[:, idx_nonzero_true]).fit(
+        method="newton", tol=1e-12, disp=0
+    )
+    # bfgs stops at the tolerance of its gradient, a relative difference of
+    # about 2e-6 here
+    params = np.asarray(res_screen.results_final.params)[order]
+    assert_allclose(params, res_oracle.params, rtol=1e-5)
+
+
+def test_ranking_measure_predicted_poisson():
+    # squared moments of the candidates with the Pearson residuals of the
+    # Poisson model, at the parameters with the trimmed ones set to zero
+    y, x, _, _ = _get_poisson_data()
+    exog = x[:, :3]
+    candidates = x[:, 3:6]
+    res_pen = PoissonPenalized(y, exog).fit(method="newton", disp=0)
+    mod_initial = PoissonPenalized(y, np.ones(len(y)))
+    screener = VariableScreening(
+        mod_initial, ranking_attr="predicted_poisson", ranking_project=False
+    )
+    keep = np.array([True, True, False])
+    params = res_pen.params * keep
+    mu = np.exp(exog @ params)
+    expected = (((y - mu) / np.sqrt(mu)) @ candidates) ** 2
+    measure = screener.ranking_measure(res_pen, candidates, keep=keep)
+    assert_allclose(measure, expected, rtol=1e-10)
+
+    # with all parameters kept, these are the residuals of the default
+    # ranking_attr "resid_pearson"
+    keep = np.ones(3, dtype=bool)
+    screener_pearson = VariableScreening(mod_initial, ranking_project=False)
+    assert_allclose(
+        screener.ranking_measure(res_pen, candidates, keep=keep),
+        screener_pearson.ranking_measure(res_pen, candidates, keep=keep),
+        rtol=1e-10,
+    )
+
+
 def test_screen_iterated():
     rs = np.random.RandomState(987865)
 
