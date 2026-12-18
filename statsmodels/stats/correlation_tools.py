@@ -75,6 +75,20 @@ def corr_nearest(corr, threshold=1e-15, n_fact=100):
     semi-definite or positive definite, so that smallest eigenvalue is above
     threshold. In this case, the returned array is not the original, but
     is equal to it within numerical precision.
+
+    Otherwise the iterations stop when the largest absolute change of the
+    iterate, which has a unit diagonal, is below 1e-12. Its eigenvalues are
+    then clipped at the ``threshold`` and it is rescaled to a unit diagonal,
+    as in ``corr_clipped``, which changes it by about 1e-12. An
+    ``IterationLimitWarning`` is issued, and the last iterate is returned,
+    if the maximum number of iterations is reached first.
+
+    .. versionchanged:: 0.16.0
+
+       The iterations stopped only when no eigenvalue was clipped, which
+       rounding prevents for most matrices with 10 or more columns. All
+       iterations ran and an ``IterationLimitWarning`` was issued although
+       the iterations had converged. Results change by 1e-12 or less.
     """
     k_vars = corr.shape[0]
     if k_vars != corr.shape[1]:
@@ -83,6 +97,10 @@ def corr_nearest(corr, threshold=1e-15, n_fact=100):
     diff = np.zeros(corr.shape)
     x_new = corr.copy()
     diag_idx = np.arange(k_vars)
+    # Rounding leaves eigenvalues slightly below the threshold after the
+    # diagonal is reset, so that the iterations also stop when the iterate
+    # no longer changes
+    tol = 1e-12
 
     for _ in range(int(len(corr) * n_fact)):
         x_adj = x_new - diff
@@ -91,8 +109,14 @@ def corr_nearest(corr, threshold=1e-15, n_fact=100):
             x_new = x_psd
             break
         diff = x_psd - x_adj
+        x_old = x_new
         x_new = x_psd.copy()
         x_new[diag_idx, diag_idx] = 1
+        if np.max(np.abs(x_new - x_old)) < tol:
+            # raise the smallest eigenvalues to the threshold, keeping a unit
+            # diagonal
+            x_new = corr_clipped(x_new, threshold=threshold)
+            break
     else:
         warnings.warn(iteration_limit_doc, IterationLimitWarning, stacklevel=2)
 
@@ -378,7 +402,8 @@ def _nmono_linesearch(
         gtd = (g * d).sum()
 
         if obval <= obj_max + gam * alpha * gtd:
-            return alpha, x + alpha * d, obval, g
+            x_new = x + alpha * d
+            return alpha, x_new, obval, grad(x_new)
 
         a1 = -0.5 * alpha**2 * gtd / (obval - last_obval - alpha * gtd)
 
@@ -734,14 +759,20 @@ def corr_nearest_factor(
 
     The diagonal of the returned FactoredPSDMatrix, 1 minus the sum of
     squares of each row of X, is at least machine epsilon. It would be zero
-    for rows with a sum of squares of 1, e.g. for the starting values when
-    ``maxiter=1``, or for a target with correlations of +1 or -1, and the
-    FactoredPSDMatrix is not defined for a zero diagonal.
+    for rows with a sum of squares of 1, e.g. for a target with
+    correlations of +1 or -1, and the FactoredPSDMatrix is not defined for
+    a zero diagonal.
 
     .. versionchanged:: 0.16.0
 
        A zero diagonal produced infinite or nan values or raised a
        ``LinAlgError``.
+
+       The optimizer used the gradient of the previous iterate, and the
+       starting values scaled every row of X to unit norm. Fits could be
+       far from the target while ``Converged`` was True, for example for a
+       target with an exact one-factor structure, or stop at ``maxiter``.
+       Results change; exact factor structures are now recovered.
 
     This routine is useful when one has an approximate correlation
     matrix that is not positive semidefinite, and there is need to
@@ -792,9 +823,10 @@ def corr_nearest_factor(
     rng = check_random_state(rng)
     u, s, vt = svds(corr, rank, **{RANDOM_STATE_RNG: rng})
     X = u * np.sqrt(s)
-    nm = np.sqrt((X**2).sum(1))
-    ii = np.flatnonzero(nm > 1e-5)
-    X[ii, :] /= nm[ii][:, None]
+    # Only rows with a sum of squares above 1 are scaled to unit norm. From
+    # rows that are all scaled to unit norm, a rank 1 fit can stop at the
+    # stationary point X = 0.
+    _project_correlation_factors(X)
 
     # Zero the diagonal
     corr1 = corr.copy()

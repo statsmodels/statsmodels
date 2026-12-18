@@ -30,6 +30,7 @@ from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.numdiff import approx_fprime, approx_hess
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.validation import array_like
 
 _doc_zi_params = """
     exog_infl : array_like or None, optional
@@ -537,7 +538,9 @@ class GenericZeroInflated(CountModel):
             else:
                 exposure = 0
         else:
-            exposure = np.log(exposure)
+            exposure = np.log(
+                array_like(exposure, "exposure", dtype=np.floating, mindim=None)
+            )
 
         if offset is None:
             if no_exog:

@@ -1,7 +1,8 @@
 import warnings
 
 import numpy as np
-from numpy.testing import assert_allclose, assert_almost_equal
+from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
+import pandas as pd
 import pytest
 from scipy import optimize, stats
 
@@ -15,6 +16,13 @@ from statsmodels.tools.sm_exceptions import (
 )
 
 from .results.el_results import AFTRes
+
+
+def heart_arrays():
+    data = heart.load()
+    endog = np.log10(np.asarray(data.endog))
+    exog = add_constant(np.asarray(data.exog))
+    return endog, exog, np.array(data.censors)
 
 
 class GenRes:
@@ -149,6 +157,262 @@ class Test_AFTModel(GenRes):
         assert_almost_equal(
             self.res1.test_beta([3.5, -0.035], [0, 1]), self.res2.test_joint, decimal=4
         )
+
+    @pytest.mark.thread_unsafe("Reuses the same emplikeAFT result object")
+    @pytest.mark.parametrize(
+        ("b0_vals", "param_nums", "ref"),
+        [
+            (-0.04, 1, "test_beta1"),
+            (pd.Series([-0.04]), pd.Series([1]), "test_beta1"),
+            ([-0.04], [-1], "test_beta1"),
+            ((3.5, -0.035), (0, 1), "test_joint"),
+            (np.array([-0.035, 3.5]), np.array([-1, 0]), "test_joint"),
+        ],
+        ids=["scalars", "series", "negative", "tuples", "reordered"],
+    )
+    def test_beta_arg_forms(self, b0_vals, param_nums, ref):
+        assert_almost_equal(
+            self.res1.test_beta(b0_vals, param_nums), getattr(self.res2, ref), decimal=4
+        )
+
+    @pytest.mark.thread_unsafe("Reuses the same emplikeAFT result object")
+    def test_beta_single_value_deprecated(self):
+        # one value for several parameters worked: it is used for each
+        with pytest.warns(FutureWarning, match="single value of b0_vals") as rec:
+            res = self.res1.test_beta([3.5], [0, 1])
+        assert rec[0].filename == __file__
+        assert_allclose(res, self.res1.test_beta([3.5, 3.5], [0, 1]), rtol=1e-12)
+
+    @pytest.mark.thread_unsafe("Reuses the same emplikeAFT result object")
+    @pytest.mark.parametrize(
+        ("kwargs", "match"),
+        [
+            ({"ftol": np.array([1e-5])}, "Passing ftol"),
+            ({"maxiter": np.array([30])}, "Passing maxiter"),
+        ],
+    )
+    def test_beta_ftol_maxiter_one_element_deprecated(self, kwargs, match):
+        with pytest.warns(FutureWarning, match=match):
+            res = self.res1.test_beta([-0.04], [1], **kwargs)
+        assert_almost_equal(res, self.res2.test_beta1, decimal=4)
+
+    @pytest.mark.thread_unsafe("Reuses the same emplikeAFT result object")
+    @pytest.mark.parametrize(
+        ("kwargs", "valid"),
+        [
+            # the EM ran while the iteration count was below maxiter
+            ({"maxiter": 30.5}, {"maxiter": 31}),
+            ({"maxiter": np.array([30.5])}, {"maxiter": 31}),
+            ({"maxiter": np.inf}, {"maxiter": 30}),
+            # bools were used as numbers
+            ({"ftol": True}, {"ftol": 1.0}),
+            ({"ftol": np.True_}, {"ftol": 1.0}),
+            ({"ftol": np.array([True])}, {"ftol": 1.0}),
+        ],
+    )
+    def test_beta_legacy_number_deprecated(self, kwargs, valid):
+        # the EM converges well before 30 iterations (test_beta1)
+        expected = self.res1.test_beta([-0.04], [1], **valid)
+        name = next(iter(kwargs))
+        with pytest.warns(FutureWarning, match=f"Passing {name} in this form") as rec:
+            res = self.res1.test_beta([-0.04], [1], **kwargs)
+        assert rec[0].filename == __file__
+        assert_allclose(res, expected, rtol=1e-12)
+        if name == "maxiter":
+            assert_almost_equal(res, self.res2.test_beta1, decimal=4)
+
+    @pytest.mark.thread_unsafe("Reuses the same emplikeAFT result object")
+    @pytest.mark.parametrize("maxiter", [True, np.True_, np.array([True])])
+    def test_beta_maxiter_bool_deprecated(self, maxiter):
+        # True was used as maxiter=1: one EM iteration, which does not reach
+        # ftol
+        b0_vals, param_nums = [3.5, -0.035], [0, 1]
+        with pytest.warns(IterationLimitWarning):
+            expected = self.res1.test_beta(b0_vals, param_nums, maxiter=1)
+        with (
+            pytest.warns(IterationLimitWarning),
+            pytest.warns(FutureWarning, match="Passing maxiter in this form"),
+        ):
+            res = self.res1.test_beta(b0_vals, param_nums, maxiter=maxiter)
+        assert_allclose(res, expected, rtol=1e-12)
+
+    @pytest.mark.thread_unsafe("Reuses the same emplikeAFT result object")
+    @pytest.mark.parametrize(
+        "b0_vals",
+        [[[3.5, -0.035]], np.array([[3.5, -0.035]]), [[[3.5, -0.035]]]],
+        ids=["list", "array", "3d"],
+    )
+    def test_beta_b0_row_deprecated(self, b0_vals):
+        # the values of a (1, k) row were assigned to the k parameters
+        expected = self.res1.test_beta([3.5, -0.035], [0, 1])
+        with pytest.warns(FutureWarning, match="Passing b0_vals in this form") as rec:
+            res = self.res1.test_beta(b0_vals, [0, 1])
+        assert rec[0].filename == __file__
+        assert_allclose(res, expected, rtol=1e-12)
+        assert_almost_equal(res, self.res2.test_joint, decimal=4)
+
+    @pytest.mark.thread_unsafe("Reuses the same emplikeAFT result object")
+    @pytest.mark.parametrize(
+        ("kwargs", "error", "match"),
+        [
+            ({"maxiter": 0}, ValueError, "maxiter must be positive"),
+            # nan, False and negative numbers gave an infinite statistic
+            ({"maxiter": np.nan}, TypeError, "maxiter"),
+            ({"maxiter": False}, TypeError, "maxiter"),
+            ({"maxiter": -2.5}, TypeError, "maxiter"),
+            ({"maxiter": [30]}, TypeError, "maxiter"),
+            ({"ftol": np.nan}, ValueError, "ftol must be less than inf"),
+            ({"ftol": np.inf}, ValueError, "ftol must be less than inf"),
+            ({"ftol": [1e-5]}, TypeError, "ftol"),
+            ({"ftol": pd.Series([True])}, TypeError, "ftol"),
+            ({"param_nums": [1.0]}, TypeError, "integers"),
+            ({"param_nums": [True]}, TypeError, "integers"),
+            (
+                {"b0_vals": [3.5, -0.035], "param_nums": [[0, 1]]},
+                ValueError,
+                "param_nums is required to have ndim 1",
+            ),
+            (
+                {"b0_vals": [[3.5, -0.035], [3.5, -0.035]], "param_nums": [0, 1]},
+                ValueError,
+                "b0_vals is required to have ndim 1",
+            ),
+            ({"param_nums": [2]}, ValueError, "distinct positions from 0 to 1"),
+            ({"param_nums": [-3]}, ValueError, "distinct positions"),
+            (
+                {"b0_vals": [3.5, -0.035], "param_nums": [1, -1]},
+                ValueError,
+                "distinct positions",
+            ),
+            ({"b0_vals": [], "param_nums": []}, ValueError, "distinct positions"),
+            (
+                {"b0_vals": [3.5, -0.035, 1.0], "param_nums": [0, 1]},
+                ValueError,
+                "one value for each",
+            ),
+        ],
+    )
+    def test_beta_invalid_args(self, kwargs, error, match):
+        kwargs = {"b0_vals": [-0.04], "param_nums": [1]} | kwargs
+        with pytest.raises(error, match=match):
+            self.res1.test_beta(**kwargs)
+
+    @pytest.mark.parametrize(
+        "form",
+        [
+            lambda y, x, c: (pd.Series(y), pd.DataFrame(x), pd.Series(c)),
+            lambda y, x, c: (y.tolist(), x.tolist(), c.tolist()),
+            lambda y, x, c: (y[:, None], x, c[:, None]),
+            lambda y, x, c: (y, x, c.astype(bool)),
+        ],
+        ids=["pandas", "lists", "columns", "bool-censors"],
+    )
+    def test_model_input_forms(self, form):
+        endog, exog, censors = form(*heart_arrays())
+        res = emplikeAFT(endog, exog, censors).fit()
+        assert_allclose(res.params, self.res1.params, rtol=1e-12)
+        assert_almost_equal(res.params, self.res2.test_params, decimal=4)
+        assert_almost_equal(
+            res.test_beta([3.5, -0.035], [0, 1]), self.res2.test_joint, decimal=4
+        )
+
+    @pytest.mark.parametrize("form", [np.asarray, list, pd.Series])
+    def test_model_one_regressor(self, form):
+        # a 1-d exog is one regressor, the same model as a single column
+        endog, exog, censors = heart_arrays()
+        res = emplikeAFT(endog, form(exog[:, 1]), censors).fit()
+        expected = emplikeAFT(endog, exog[:, 1:], censors).fit()
+        assert_equal(res.model.exog.shape, (len(endog), 1))
+        assert_allclose(res.params, expected.params, rtol=1e-12)
+
+    @pytest.mark.parametrize(
+        ("name", "form"),
+        [
+            ("endog", lambda y, x, c: (y[None, :], x, c)),
+            ("censors", lambda y, x, c: (y, x, c[None, :])),
+            ("censors", lambda y, x, c: (y, x, [c.tolist()])),
+            ("exog", lambda y, x, c: (y, x[:, None, :], c)),
+        ],
+        ids=["endog-row", "censors-row", "censors-list-row", "exog-3d"],
+    )
+    def test_model_legacy_shapes_deprecated(self, name, form):
+        # these were reshaped to (nobs, 1) and (nobs, -1)
+        endog, exog, censors = form(*heart_arrays())
+        with pytest.warns(FutureWarning, match=f"Passing {name} in this form") as rec:
+            res = emplikeAFT(endog, exog, censors).fit()
+        assert rec[0].filename == __file__
+        assert_allclose(res.params, self.res1.params, rtol=1e-12)
+        assert_almost_equal(
+            res.test_beta([3.5, -0.035], [0, 1]), self.res2.test_joint, decimal=4
+        )
+
+    def test_model_legacy_bool_arrays_deprecated(self):
+        # boolean endog and exog were used as 0 and 1
+        endog, exog, censors = heart_arrays()
+        endog = endog > np.median(endog)
+        exog = np.column_stack([exog[:, 0] > 0, exog[:, 1] > np.median(exog[:, 1])])
+        expected = emplikeAFT(endog.astype(float), exog.astype(float), censors).fit()
+        with pytest.warns(FutureWarning, match="Passing endog in this form"):
+            res = emplikeAFT(endog[None, :], exog, censors).fit()
+        assert_allclose(res.params, expected.params, rtol=1e-12)
+        assert_equal(res.model.endog.dtype, np.float64)
+        with pytest.warns(FutureWarning, match="Passing exog in this form"):
+            res = emplikeAFT(endog, exog[:, None, :], censors).fit()
+        assert_allclose(res.params, expected.params, rtol=1e-12)
+        assert_equal(res.model.exog.dtype, np.float64)
+
+    def test_model_legacy_exog_blocks_deprecated(self):
+        # an exog with more than 2 dimensions was reshaped to (nobs, -1)
+        endog, exog, censors = heart_arrays()
+        age = exog[:, 1]
+        exog = np.column_stack([exog, (age - 50) ** 2 / 100, age > 50])
+        expected = emplikeAFT(endog, exog, censors).fit()
+        with pytest.warns(FutureWarning, match="Passing exog in this form"):
+            res = emplikeAFT(endog, exog.reshape(-1, 2, 2), censors).fit()
+        assert_allclose(res.params, expected.params, rtol=1e-12)
+
+    @pytest.mark.parametrize(
+        ("form", "match"),
+        [
+            (lambda y, x, c: ([y.tolist()], x, c), "endog is required"),
+            (lambda y, x, c: (pd.DataFrame([y]), x, c), "endog is required"),
+            (lambda y, x, c: (y, x[:, None, :].tolist(), c), "exog is required"),
+            (lambda y, x, c: (y, x[:, None, :].astype(str), c), "exog"),
+            (lambda y, x, c: (y, x, c.astype(bool)[None, :]), "censors is required"),
+            (lambda y, x, c: (y, x, c.astype(str)[None, :]), "censors"),
+        ],
+        ids=[
+            "endog-list-row",
+            "endog-frame-row",
+            "exog-list-3d",
+            "exog-str-3d",
+            "censors-bool-row",
+            "censors-str-row",
+        ],
+    )
+    def test_model_invalid_shapes(self, form, match):
+        # forms that had no reshape method or a dtype that failed
+        with pytest.raises(ValueError, match=match):
+            emplikeAFT(*form(*heart_arrays()))
+
+    @pytest.mark.parametrize(
+        ("slices", "match"),
+        [
+            ((slice(None), slice(None), slice(None, -1)), "censors is required"),
+            ((slice(None, -1), slice(None), slice(None)), "endog is required"),
+        ],
+        ids=["short-censors", "short-endog"],
+    )
+    def test_model_length_mismatch(self, slices, match):
+        data = heart_arrays()
+        with pytest.raises(ValueError, match=match):
+            emplikeAFT(*(arr[sl] for arr, sl in zip(data, slices, strict=True)))
+
+    def test_model_censors_values(self):
+        endog, exog, censors = heart_arrays()
+        censors[3] = 2
+        with pytest.raises(ValueError, match="censors must contain only 0 and 1"):
+            emplikeAFT(endog, exog, censors)
 
     @pytest.mark.parametrize(
         ("delta", "param_nums"), [([0.05, -0.04], [0, 1]), ([-0.04], [1])]

@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 from scipy import optimize, stats
 
+from statsmodels.base.data import _integer_to_double
 from statsmodels.stats.base import AllPairsResults, LimitedIterationMixin
 from statsmodels.stats.weightstats import _zstat_generic2
 from statsmodels.tools.sm_exceptions import HypothesisTestWarning
@@ -1905,6 +1906,13 @@ def confint_proportions_2indep(
 
     This assumes that we have two independent binomial samples.
 
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean counts and sample sizes are converted to double. The
+       score intervals of int8 and uint8 counts were wrong or raised, and depending on
+       ``compare`` also those of int16 and uint64 counts, such as the sum of a uint8
+       indicator.
+
     Parameters
     ----------
     count1, nobs1 : float
@@ -2011,6 +2019,11 @@ def confint_proportions_2indep(
     alpha = float_like(alpha, "alpha")
     if not 0 < alpha < 1:
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    # NumPy integer counts, such as the sum of a uint8 indicator, overflow or
+    # wrap around in the products and negations of the score methods
+    count1, nobs1, count2, nobs2 = (
+        _integer_to_double(x) for x in (count1, nobs1, count2, nobs2)
+    )
 
     method_default = {
         "diff": "newcomb",
@@ -2420,6 +2433,11 @@ def score_test_proportions_2indep(
     This uses the constrained estimate of the proportions to compute
     the variance under the Null hypothesis.
 
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean counts and sample sizes are converted to double. The
+       products of int8 and boolean counts overflowed and gave a wrong statistic.
+
     Parameters
     ----------
     count1, nobs1 : int
@@ -2469,6 +2487,10 @@ def score_test_proportions_2indep(
         # TODO: odds ratio does not work if value=1
         value = value_default
 
+    # NumPy integer counts overflow in the products below
+    count1, nobs1, count2, nobs2 = (
+        _integer_to_double(x) for x in (count1, nobs1, count2, nobs2)
+    )
     nobs = nobs1 + nobs2
     count = count1 + count2
     p1 = count1 / nobs1
@@ -2673,6 +2695,12 @@ def test_proportions_2indep(
 
     where odds-ratio or = prop1 / (1 - prop1) / (prop2 / (1 - prop2))
 
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean counts and sample sizes are converted to double. The
+       score methods gave wrong results for int8 and boolean counts, and the
+       ``"logit-smoothed"`` method also for uint8 and int16 counts.
+
     Parameters
     ----------
     count1 : int
@@ -2782,11 +2810,9 @@ def test_proportions_2indep(
         # TODO: odds ratio does not work if value=1 for score test
         value = 0 if compare == "diff" else 1
 
+    # integer counts overflow in the products of the score and smoothed methods
     count1, nobs1, count2, nobs2 = (
-        np.asarray(count1),
-        np.asarray(nobs1),
-        np.asarray(count2),
-        np.asarray(nobs2),
+        _integer_to_double(np.asarray(x)) for x in (count1, nobs1, count2, nobs2)
     )
 
     p1 = count1 / nobs1
@@ -3215,6 +3241,11 @@ def power_proportions_2indep(
 
     This assumes that the variance is based on the pooled proportion
     under the null and the non-pooled variance under the alternative
+
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean sample sizes are converted to double. The square roots
+       of int8 and uint8 sample sizes were half precision, which changed the power.
 
     Parameters
     ----------

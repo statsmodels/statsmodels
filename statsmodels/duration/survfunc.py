@@ -563,10 +563,10 @@ class SurvfuncRight:
         treated as equal to 1 - `p`.  If the estimated survival function
         equals 1 - `p` at an event time, for example 1/2 at the sixth of
         12 distinct uncensored event times for ``p=0.5``, that time is not
-        the quantile and the next event time is returned.  R
-        (``survival::quantile.survfit``) returns the midpoint of the two
-        event times in this case.  For the uncensored times 1, ..., 12
-        and ``p=0.5`` the median is 7 here and 6.5 in R.  The result is
+        the quantile and the next event time is returned, not the midpoint
+        of the two event times that some definitions use.  For the
+        uncensored times 1, ..., 12 and ``p=0.5`` the median is 7, and the
+        midpoint would be 6.5.  The result is
         nan if the survival function never gets below 1 - `p`, for example
         if all observations after the last time at which the curve is above
         1 - `p` are censored.
@@ -747,11 +747,11 @@ class SurvfuncRight:
         The band follows Hall and Wellner (1980) and Klein and
         Moeschberger (2003), eqs. 4.4.4-4.4.5, with the total sample size
         ``n`` (the sum of ``freq_weights`` if given), the Greenwood
-        variance and the critical value 1.3581.  It agrees with the
-        Hall-Wellner helper functions of the R package ``km.ci`` at
-        ``k = 1.3581``.  ``km.ci(..., method="loghall")`` uses a critical
-        value that depends on the range of times covered by the band
-        (1.3364 for the ``bmt`` ALL group), so its limits differ slightly.
+        variance and the critical value 1.3581, the limit of the critical
+        value for a band over the whole range of times.  Implementations
+        that use a critical value that depends on the range of times
+        covered by the band (1.3364 for the ``bmt`` ALL group) give
+        slightly different limits.
 
         With left truncation (``entry`` is given), ``n`` is still the
         number of records (the sum of ``freq_weights`` if given), which
@@ -841,6 +841,12 @@ def survdiff(time, status, group, weight_type=None, strata=None,
     entry : array_like, optional
         Entry times to handle left truncation. The subject is not in
         the risk set on or before the entry time.
+
+        .. versionchanged:: 0.16.0
+
+           With `strata`, each stratum uses the entry times of its own
+           subjects. Before, `strata` and `entry` together raised an
+           ``IndexError``.
     **kwargs
         Only `fh_p`, the exponent of the Fleming-Harrington weights, which
         is required if `weight_type` is "fh".
@@ -857,6 +863,8 @@ def survdiff(time, status, group, weight_type=None, strata=None,
     time = np.asarray(time)
     status = np.asarray(status)
     group = np.asarray(group)
+    if entry is not None:
+        entry = np.asarray(entry)
 
     gr = np.unique(group)
 
@@ -870,8 +878,9 @@ def survdiff(time, status, group, weight_type=None, strata=None,
         for st in stu:
             # could be more efficient?
             ii = (strata == st)
+            entry1 = None if entry is None else entry[ii]
             obs1, var1 = _survdiff(time[ii], status[ii], group[ii],
-                                   weight_type, gr, entry, **kwargs)
+                                   weight_type, gr, entry1, **kwargs)
             obs += obs1
             var += var1
 

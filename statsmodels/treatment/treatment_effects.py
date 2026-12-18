@@ -573,7 +573,14 @@ class TreatmentEffect:
         The model class should contain endog and exog for the outcome model.
     treatment : array_like
         One-dimensional indicator array for observations with treatment (1)
-        or without (0).
+        or without (0). A boolean indicator (True for treatment) is accepted.
+
+        .. versionchanged:: 0.16.0
+
+           Any other value, for example a treatment coded 1 and 2 or a missing
+           value, raises a ValueError. Before, such a treatment was accepted,
+           and ``ipw``, ``aipw`` and ``aipw_wls`` gave wrong estimates without
+           a warning for a treatment coded, for example, 1 and 2.
     results_select : results instance, optional
         The results instance for the treatment or selection model. It is
         required by all methods except ``ra``.
@@ -606,6 +613,11 @@ class TreatmentEffect:
         # cov in GMM always corresponds to HC0
         self.__dict__.update(kwds)  # currently not used
         self.treatment = array_like(treatment, "treatment", ndim=1)
+        if not np.isin(self.treatment, [0, 1]).all():
+            raise ValueError(
+                "treatment must be coded 1 for treated and 0 for untreated "
+                "observations (or True and False)"
+            )
         self.treat_mask = treat_mask = (self.treatment == 1)
         ps_bounds = array_like(ps_bounds, "ps_bounds", shape=(2,))
         if not 0 < ps_bounds[0] < ps_bounds[1] < 1:

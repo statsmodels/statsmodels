@@ -41,7 +41,10 @@ from statsmodels.genmod.families.family import Gaussian
 from statsmodels.genmod.generalized_linear_model import GLM, lm
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools.linalg import matrix_sqrt
-from statsmodels.tools.sm_exceptions import SingularMatrixWarning
+from statsmodels.tools.sm_exceptions import (
+    PerfectSeparationWarning,
+    SingularMatrixWarning,
+)
 
 sigmoid = np.vectorize(lambda x: 1.0 / (1.0 + np.exp(-x)))
 
@@ -1440,6 +1443,35 @@ def test_pirls_convergence_at_iteration_limit():
 
 
 @pytest.mark.parametrize("method", ["pirls", "bfgs"])
+@pytest.mark.parametrize("alpha", [0.0, 1.0])
+def test_glmgam_perfect_prediction_warns(method, alpha):
+    # An exact fit, where the fitted mean equals endog, gives a
+    # PerfectSeparationWarning and the results, as in GLM. Before, PIRLS,
+    # which also gives the start values of "bfgs", raised
+    # PerfectSeparationError.
+    rng = np.random.default_rng(20261218)
+    nobs = 60
+    x = np.sort(rng.uniform(0, 1, nobs))
+    z = rng.standard_normal(nobs)
+    exog = np.column_stack([np.ones(nobs), z])
+    smoother = BSplines(x, df=[6], degree=[3], constraints="center")
+    # a linear function has a zero second derivative, so the penalty is zero
+    # and the smooth term fits it exactly for every alpha
+    smooth = 3 * (x - x.mean())
+    endog = 1 + 2 * z + smooth
+    model = GLMGam(endog, exog, smoother=smoother, alpha=alpha)
+    with pytest.warns(PerfectSeparationWarning, match="Perfect separation") as record:
+        res = model.fit(method=method)
+    # the warnings point to the call of fit
+    assert {w.filename for w in record} == {__file__}
+    assert_allclose(res.params[:2], [1.0, 2.0], rtol=1e-10)
+    assert_allclose(res.fittedvalues, endog, rtol=1e-10)
+    # atol: the smooth term is zero at the mean of x, and its values are of
+    # order 1
+    assert_allclose(smoother.basis @ res.params[2:], smooth, rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.parametrize("method", ["pirls", "bfgs"])
 def test_glmgam_observed_hat_warns_once_per_fit(method):
     # The weights of the observed information of the Gaussian log model,
     # mu * (2 * mu - endog), are negative if endog > 2 * mu. The fit warns
@@ -1620,6 +1652,109 @@ def test_predict_formula_exog_series(formula_engine, kind):
     predicted = res.predict(exog, exog_smooth=exog_smooth)
     assert list(predicted.index) == list(index)
     assert_allclose(predicted.to_numpy(), res.fittedvalues.loc[index], rtol=1e-12)
+
+
+def _glmgam_regularized_data():
+    rng = np.random.default_rng(20261218)
+    nobs = 200
+    x = rng.uniform(-2, 2, nobs)
+    z = rng.standard_normal(nobs)
+    endog = np.sin(x) + 0.5 * z + 0.3 * rng.standard_normal(nobs)
+    smoother = BSplines(x, df=[6], degree=[3], constraints="center")
+    exog = np.column_stack([np.ones(nobs), z])
+    model = GLMGam(endog, exog, smoother=smoother, alpha=2.0)
+    design = np.column_stack([exog, smoother.basis])
+    # the smoothing penalty of fit is params @ penalty @ params
+    penalty = block_diag(np.zeros((2, 2)), 2.0 * smoother.smoothers[0].cov_der2)
+    return model, endog, design, penalty
+
+
+@pytest.mark.parametrize(
+    "kwds",
+    [{}, {"L1_wt": 0.5}, {"method": "l1_slsqp", "refit": True}],
+    ids=["lasso", "elastic_net", "l1_slsqp_refit"],
+)
+def test_glmgam_fit_regularized_unsupported(kwds):
+    # These fits need models with a subset of the columns of exog, which
+    # GLMGam cannot build without its smoother. Before, they raised
+    # AttributeError.
+    model = _glmgam_regularized_data()[0]
+    with pytest.raises(NotImplementedError, match="fit_regularized of GLMGam"):
+        model.fit_regularized(alpha=0.1, **kwds)
+
+
+@pytest.mark.parametrize("method", ["ridge", "l1_slsqp"])
+@pytest.mark.parametrize("alpha", [0.0, 0.1])
+def test_glmgam_fit_regularized_combined_penalty(method, alpha):
+    # The ridge and the L1 fit add their penalty to the smoothing penalty.
+    # For the Gaussian family with a scale of 1, the function minimized is
+    # (ssr / 2 + params @ penalty @ params) / nobs plus the ridge penalty
+    # alpha * |params|_2^2 / 2 or the L1 penalty alpha * |params|_1.
+    model, endog, design, penalty = _glmgam_regularized_data()
+    nobs, k = design.shape
+    if method == "ridge":
+        # the ridge fit ignores refit
+        res = model.fit_regularized(alpha=alpha, L1_wt=0, refit=True)
+        # the gradient is zero at the solution of the normal equations
+        lhs = design.T @ design + 2 * penalty + nobs * alpha * np.eye(k)
+        params = np.linalg.solve(lhs, design.T @ endog)
+        # rtol: BFGS stops at a gradient norm of 1e-5 (the default gtol of
+        # scipy), which gives relative errors of up to about 1e-4 here
+        assert_allclose(res.params, params, rtol=2e-3)
+        return
+    res = model.fit_regularized(alpha=alpha, method="l1_slsqp")
+    # The estimates are the minimum if the coefficients that are not zero
+    # solve the normal equations with the gradient alpha * sign of the L1
+    # penalty, and the gradient of the other part of the function is
+    # smaller than alpha for the coefficients that are zero.
+    nonzero = res.params != 0
+    signs = np.sign(res.params[nonzero])
+    sub = design[:, nonzero]
+    lhs = sub.T @ sub + 2 * penalty[np.ix_(nonzero, nonzero)]
+    params = np.zeros(k)
+    params[nonzero] = np.linalg.solve(lhs, sub.T @ endog - nobs * alpha * signs)
+    assert_allclose(res.params, params, rtol=1e-3)
+    assert np.all(np.sign(params[nonzero]) == signs)
+    grad = design.T @ (endog - design @ params) - 2 * penalty @ params
+    assert np.all(np.abs(grad[~nonzero]) < nobs * alpha)
+    # with alpha = 0.1, the L1 penalty sets two coefficients to zero
+    assert nonzero.sum() == (k if alpha == 0 else k - 2)
+
+
+@pytest.mark.parametrize("alpha", [0.0, 7.0])
+def test_logitgam_fit_regularized_combined_penalty(alpha):
+    # The L1 penalty is added to the smoothing penalty of fit, so that the
+    # function minimized is -loglike + params @ penalty @ params plus
+    # alpha * |params|_1.
+    rng = np.random.default_rng(20261218)
+    nobs = 200
+    x = rng.uniform(-2, 2, nobs)
+    endog = (rng.random(nobs) < 1 / (1 + np.exp(-2 * np.sin(x)))).astype(float)
+    smoother = BSplines(x, df=[6], degree=[3])
+    penalty = 1.5 * smoother.smoothers[0].cov_der2
+    model = LogitGam(endog, smoother, alpha=1.5)
+    res = model.fit_regularized(alpha=alpha, disp=0)
+    # Newton's method for the coefficients that are not zero, with the
+    # gradient alpha * sign of the L1 penalty
+    nonzero = res.params != 0
+    signs = np.sign(res.params[nonzero])
+    sub = smoother.basis[:, nonzero]
+    sub_penalty = penalty[np.ix_(nonzero, nonzero)]
+    params = np.zeros(smoother.basis.shape[1])
+    for _ in range(20):
+        prob = 1 / (1 + np.exp(-sub @ params[nonzero]))
+        grad = sub.T @ (endog - prob) - 2 * sub_penalty @ params[nonzero]
+        hess = (sub.T * (prob * (1 - prob))) @ sub + 2 * sub_penalty
+        params[nonzero] += np.linalg.solve(hess, grad - alpha * signs)
+    # rtol: the relative errors of the slsqp solution are about 1e-5 here
+    assert_allclose(res.params, params, rtol=1e-3)
+    assert np.all(np.sign(params[nonzero]) == signs)
+    # the zero coefficients are optimal
+    prob = 1 / (1 + np.exp(-smoother.basis @ params))
+    grad = smoother.basis.T @ (endog - prob) - 2 * penalty @ params
+    assert np.all(np.abs(grad[~nonzero]) < alpha)
+    # with alpha = 7, the L1 penalty sets one coefficient to zero
+    assert nonzero.sum() == (5 if alpha == 0 else 4)
 
 
 @pytest.mark.parametrize("model_class", [GLMGam, LogitGam])

@@ -18,9 +18,10 @@ from scipy import optimize
 from scipy.stats import chi2
 
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import array_like, bool_like
+from statsmodels.tools.validation import array_like, bool_like, float_like
 
-from .descriptive import _OptFuncts
+
+from .descriptive import _legacy_arg, _legacy_number, _OptFuncts
 
 
 class ANOVAResult(NamedTuple):
@@ -145,9 +146,23 @@ class ANOVA(_ANOVAOpt):
         mu_start : float, optional
             Starting value for common mean if specific mu is not specified.
             Default is 0.
+
+            .. deprecated:: 0.16.0
+
+               ``mu`` and ``mu_start`` given as a bool, as an array, list or
+               tuple that holds a single number or bool, or as a Series that
+               holds a single number issue a ``FutureWarning`` and will raise
+               a ``TypeError`` after statsmodels 0.18 is released.  Other
+               values that are not real numbers raise a ``TypeError``.
         return_weights : bool, optional
             if True, returns the weights on observations that maximize the
             likelihood.  Default is False.
+
+            .. deprecated:: 0.16.0
+
+               Values other than True, False, 0 and 1 issue a
+               ``FutureWarning`` and will raise a ``TypeError`` after
+               statsmodels 0.18 is released.
         result_object : bool, optional
             Flag indicating whether to return the results as an
             ``ANOVAResult`` NamedTuple instead of a plain tuple. When
@@ -189,6 +204,21 @@ class ANOVA(_ANOVAOpt):
                The statistic was returned without a warning.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
+        mu = _legacy_arg(
+            mu,
+            "mu",
+            lambda val: float_like(val, "mu", optional=True),
+            _legacy_number,
+            "a float",
+        )
+        mu_start = _legacy_arg(
+            mu_start,
+            "mu_start",
+            lambda val: float_like(val, "mu_start"),
+            _legacy_number,
+            "a float",
+        )
+        return_weights = bool_like(return_weights, "return_weights")
         if mu is not None:
             llr = self._opt_common_mu(mu)
             mu_common = mu

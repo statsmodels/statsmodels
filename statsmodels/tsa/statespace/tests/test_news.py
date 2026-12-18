@@ -4,11 +4,7 @@ Tests for news results
 Author: Chad Fulton
 License: BSD-3
 """
-from statsmodels.compat.pandas import (
-    FUTURE_STACK,
-    assert_frame_equal,
-    assert_series_equal,
-)
+from statsmodels.compat.pandas import assert_frame_equal, assert_series_equal
 
 import numpy as np
 from numpy.testing import assert_, assert_allclose, assert_equal
@@ -258,27 +254,27 @@ def check_news(news, revisions, updates, impact_dates, impacted_variables,
 
     assert_allclose(
         impacts.loc[:, "estimate (prev)"],
-        news.prev_impacted_forecasts.stack(**FUTURE_STACK),
+        news.prev_impacted_forecasts.stack(future_stack=True),
         atol=1e-12,
     )
     assert_allclose(
         impacts.loc[:, "impact of revisions"],
-        news.revision_impacts.astype(float).fillna(0).stack(**FUTURE_STACK),
+        news.revision_impacts.astype(float).fillna(0).stack(future_stack=True),
         atol=1e-12,
     )
     assert_allclose(
         impacts.loc[:, "impact of news"],
-        news.update_impacts.astype(float).fillna(0).stack(**FUTURE_STACK),
+        news.update_impacts.astype(float).fillna(0).stack(future_stack=True),
         atol=1e-12,
     )
     assert_allclose(
         impacts.loc[:, "total impact"],
-        news.total_impacts.stack(**FUTURE_STACK),
+        news.total_impacts.stack(future_stack=True),
         atol=1e-12,
     )
     assert_allclose(
         impacts.loc[:, "estimate (new)"],
-        news.post_impacted_forecasts.stack(**FUTURE_STACK),
+        news.post_impacted_forecasts.stack(future_stack=True),
         atol=1e-12,
     )
 
@@ -1581,14 +1577,14 @@ def test_details_by_impact_sum_to_impacts(revisions_details_start):
         details = news.revision_details_by_impact
         assert_allclose(details["impact"],
                         details["weight"] * details["revision"], rtol=1e-12)
-    expected = news.revision_impacts.stack(**FUTURE_STACK)
+    expected = news.revision_impacts.stack(future_stack=True)
     assert_allclose(by_impact.groupby(level=[0, 1]).sum(), expected,
                     rtol=1e-10)
     assert_allclose(by_update.groupby(level=[4, 5]).sum(), expected,
                     rtol=1e-10)
     by_impact = news.details_by_impact["impact"]
     by_update = news.details_by_update["impact"]
-    expected = news.update_impacts.stack(**FUTURE_STACK)
+    expected = news.update_impacts.stack(future_stack=True)
     # atol for the impacts on 2009Q2, which are zero up to rounding
     assert_allclose(by_impact.groupby(level=[0, 1]).sum(), expected,
                     rtol=1e-10, atol=1e-12)
@@ -2217,7 +2213,7 @@ def test_get_details_and_impacts(include_revisions, include_updates):
         desired += news.revision_impacts
     if include_updates:
         desired += news.update_impacts
-    desired = desired.stack(**FUTURE_STACK)
+    desired = desired.stack(future_stack=True)
     # The details summed over the updates and revisions give the impacts
     # (atol for the impacts of the news on 2009Q2, zero up to rounding)
     actual = details["impact"].groupby(level=[0, 1]).sum()
@@ -2245,7 +2241,7 @@ def test_get_impacts_groupby():
                         desired[grouped.columns], rtol=1e-12)
     # The sum over the update dates is the total impact (atol as in
     # test_get_details_and_impacts)
-    desired = news.total_impacts.stack(**FUTURE_STACK)
+    desired = news.total_impacts.stack(future_stack=True)
     assert_allclose(grouped.sum()[desired.index], desired,
                     rtol=1e-10, atol=1e-12)
     # Each variable in its own group gives the impacts
@@ -3138,7 +3134,7 @@ def test_get_impacts_groupby_dict_grouped_revisions(revisions_group):
     # The dict is not changed
     assert_equal(groupby, original)
     # The grouped revisions have the impacts of all revisions
-    desired = news.revision_impacts.stack(**FUTURE_STACK)
+    desired = news.revision_impacts.stack(future_stack=True)
     assert_allclose(grouped.loc[(q2, revisions_group), desired.index],
                     desired, rtol=1e-12)
     # Each news group has the impacts of its variable
@@ -3149,6 +3145,6 @@ def test_get_impacts_groupby_dict_grouped_revisions(revisions_group):
                         rtol=1e-12)
     # Nothing is dropped: the sum over the rows is the total impact (atol
     # as in test_get_details_and_impacts)
-    desired = news.total_impacts.stack(**FUTURE_STACK)
+    desired = news.total_impacts.stack(future_stack=True)
     assert_allclose(grouped.sum()[desired.index], desired,
                     rtol=1e-10, atol=1e-12)

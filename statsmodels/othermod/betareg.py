@@ -95,6 +95,8 @@ class BetaModel(GenericLikelihoodModel):
         .. versionchanged:: 0.16.0
 
            Lists and 1d arrays are accepted. Before, they raised an
+           exception. A DataFrame with boolean columns, here and in
+           ``predict``, is converted to double. Before, it raised an
            exception.
     link : a link instance, optional
         Any link in sm.families.links for mean, should have range in
@@ -156,6 +158,10 @@ class BetaModel(GenericLikelihoodModel):
             extra_names = ["precision"]
         elif hasattr(exog_precision, "columns"):
             extra_names = [f"precision-{zc}" for zc in exog_precision.columns]
+            # Boolean columns, such as dummies, would make an object or
+            # boolean array. The frame is kept, so that the data handling
+            # aligns its rows.
+            exog_precision = exog_precision.astype(np.float64)
         else:
             exog_precision = array_like(exog_precision, "exog_precision", ndim=2)
             extra_names = [
@@ -283,7 +289,10 @@ class BetaModel(GenericLikelihoodModel):
         ValueError is raised.
         """
         if exog_precision is not None:
-            return exog_precision
+            # also boolean columns, such as dummies, of a DataFrame
+            return array_like(
+                exog_precision, "exog_precision", dtype=np.floating, mindim=None
+            )
         exog_prec = self.exog_precision
         if exog is None:
             return exog_prec

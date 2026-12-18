@@ -116,6 +116,10 @@ def test_l1_qc_verbose(logit_model):
     messages = [str(r.message) for r in record]
     qc = [m for m in messages if "QC check did not pass" in m]
     assert len(qc) == 1
+    # the first line of the header was overwritten by the second
+    lines = qc[0].splitlines()
+    header = lines.index("------ verbose QC printout -----------------")
+    assert lines[header + 1] == "------ Recall the problem was rescaled by 1 / nobs ---"
     assert "|passed    |alpha     |fprime    |param     |" in qc[0]
     # one row for each parameter
     rows = [r for r in qc[0].splitlines() if r.startswith(("|True", "|False"))]

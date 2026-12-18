@@ -7,11 +7,7 @@ multiplication.
 Copyright (c) 2019 Kevin Sheppard
 License: 3-clause BSD
 """
-from statsmodels.compat.pandas import (
-    cache_readonly,
-    call_cached_func,
-    get_cached_doc,
-)
+from statsmodels.compat.pandas import call_cached_func, get_cached_doc
 
 from typing import NamedTuple
 import warnings
@@ -29,6 +25,7 @@ from statsmodels.regression.linear_model import (
     RegressionModel,
     RegressionResults,
 )
+from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.docstring_helpers import Appender, Substitution
 from statsmodels.tools.validation import (
     array_like,

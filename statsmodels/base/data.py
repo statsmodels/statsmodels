@@ -30,6 +30,22 @@ def _asarray_2d_null_rows(x):
     return np.any(isnull(x), axis=1)[:, None]
 
 
+def _integer_to_double(arr):
+    """
+    Convert boolean and integer data to double
+
+    Models compute in floating point. Products of integer data, such as the
+    sum of squares of an int8 endog, overflow silently in the integer dtype.
+    Arrays, NumPy scalars and pandas objects, also with a nullable integer or
+    boolean dtype, are converted and keep their type. Floating point data,
+    other dtypes and values without a dtype, such as Python scalars, are
+    returned unchanged.
+    """
+    if getattr(getattr(arr, "dtype", None), "kind", None) in ("b", "i", "u"):
+        return arr.astype(np.double)
+    return arr
+
+
 def _nan_rows(*arrs):
     """
     Returns a boolean array which is True where any of the rows in any
@@ -418,10 +434,10 @@ class ModelData:
         # for consistent outputs if endog is (n,1)
         # We call __array__() to convert to an array if the object is array-like
         # but not yet an array. For actual ndarrays, this does nothing.
-        yarr = self._get_yarr(endog.__array__())
+        yarr = _integer_to_double(self._get_yarr(endog.__array__()))
         xarr = None
         if exog is not None:
-            xarr = self._get_xarr(exog.__array__())
+            xarr = _integer_to_double(self._get_xarr(exog.__array__()))
             if xarr.ndim == 1:
                 xarr = xarr[:, None]
             if xarr.ndim != 2:

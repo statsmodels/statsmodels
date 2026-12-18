@@ -1,0 +1,2 @@
+- ``etest_poisson_2indep`` accepts int8 counts; it raised a ``ValueError``.
+  :pr:`12213`

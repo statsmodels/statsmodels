@@ -16,6 +16,7 @@ Owen, A. (2001). "Empirical Likelihood." Chapman and Hall
 """
 
 import itertools
+import numbers
 from typing import NamedTuple
 import warnings
 
@@ -26,7 +27,7 @@ from scipy.stats import chi2, kurtosis, skew
 from statsmodels.base.optimizer import _fit_newton
 from statsmodels.graphics import utils
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import array_like, bool_like
+from statsmodels.tools.validation import array_like, bool_like, is_int_like
 
 
 class EmpLikeTestResult(NamedTuple):
@@ -83,6 +84,146 @@ def _warn_return_weights(name):
         FutureWarning,
         stacklevel=3,
     )
+
+
+def _legacy_arg(value, name, convert, legacy, expected):
+    """
+    Convert an argument, accepting a form that worked before with a warning
+
+    Parameters
+    ----------
+    value : object
+        The argument.
+    name : str
+        The name of the argument, used in the warning.
+    convert : callable
+        The conversion of the valid forms.  It raises a TypeError or a
+        ValueError for any other form.
+    legacy : callable
+        The conversion used before 0.16.0, restricted to the forms that gave
+        the same result as a valid form.  It raises a TypeError or a
+        ValueError for any other form.
+    expected : str
+        The valid forms, used in the warning.
+
+    Returns
+    -------
+    object
+        The converted argument.  A form that only `legacy` accepts issues a
+        FutureWarning; a form that neither accepts raises the error of
+        `convert`.
+    """
+    try:
+        return convert(value)
+    except (TypeError, ValueError) as exc:
+        error = exc
+    try:
+        converted = legacy(value)
+    except (TypeError, ValueError):
+        raise error from None
+    warnings.warn(
+        f"Passing {name} in this form is deprecated and will raise a "
+        f"{type(error).__name__} after statsmodels 0.18 is released.  Pass "
+        f"{expected} instead.",
+        FutureWarning,
+        stacklevel=3,
+    )
+    return converted
+
+
+def _legacy_number(value, sequences=True):
+    """
+    Return the single number or bool that value holds as a float
+
+    Arithmetic and comparisons used such a value as that number before 0.16.0.
+    Lists and tuples are accepted only if `sequences`, and other containers,
+    such as a Series, not at all: they failed or gave a different result.
+    """
+    types = (numbers.Real, np.bool_, np.number, np.ndarray)
+    if sequences:
+        types += (list, tuple)
+    arr = np.asarray(value) if isinstance(value, types) else None
+    if arr is None or arr.dtype.kind not in "biuf":
+        raise TypeError("value is not a single real number")
+    # item raises a ValueError unless arr holds a single value
+    return float(arr.item())
+
+
+def _int_positions(param_nums):
+    """
+    Convert param_nums to a 1-d array of integers
+
+    Parameters
+    ----------
+    param_nums : array_like of int
+        The positions of the tested parameters.
+
+    Returns
+    -------
+    ndarray
+        The positions as a 1-d integer array.
+    """
+    param_nums = array_like(param_nums, "param_nums", dtype=None, ndim=1)
+    if not all(is_int_like(val, strict=True) for val in param_nums):
+        raise TypeError(f"param_nums must contain integers, got {param_nums}")
+    return param_nums
+
+
+def _check_test_values(b0_vals, param_nums, nparams, first=0, broadcast=False):
+    """
+    Validate the hypothesized values and positions of a parameter test
+
+    Parameters
+    ----------
+    b0_vals : array_like
+        The hypothesized values, one for each entry of `param_nums`.
+    param_nums : array_like of int
+        The distinct positions of the tested parameters.  Negative positions
+        count from the end.
+    nparams : int
+        The number of parameters.
+    first : int, optional
+        The first position that can be tested.
+    broadcast : bool, optional
+        If True, a single value in `b0_vals` is used for every tested
+        parameter with a FutureWarning.  If False, this raises.
+
+    Returns
+    -------
+    b0_vals : ndarray
+        The hypothesized values as a 1-d float array.
+    param_nums : ndarray
+        The positions as a 1-d integer array.
+    """
+    b0_vals = array_like(b0_vals, "b0_vals", ndim=1)
+    param_nums = _int_positions(param_nums)
+    positions = np.where(param_nums < 0, param_nums + nparams, param_nums)
+    if (
+        positions.size == 0
+        or np.any(positions < first)
+        or np.any(positions >= nparams)
+        or np.unique(positions).size != positions.size
+    ):
+        raise ValueError(
+            f"param_nums must be distinct positions from {first} to "
+            f"{nparams - 1} (negative positions count from the end), got "
+            f"{param_nums}"
+        )
+    if broadcast and b0_vals.size == 1 and param_nums.size > 1:
+        warnings.warn(
+            "Using a single value of b0_vals for every entry of param_nums is "
+            "deprecated and will raise a ValueError after statsmodels 0.18 is "
+            "released.  Pass one value for each entry of param_nums.",
+            FutureWarning,
+            stacklevel=3,
+        )
+        b0_vals = np.repeat(b0_vals, param_nums.size)
+    if b0_vals.size != param_nums.size:
+        raise ValueError(
+            f"b0_vals must have one value for each entry of param_nums, got "
+            f"{b0_vals.size} values for {param_nums.size} entries"
+        )
+    return b0_vals, param_nums
 
 
 def DescStat(endog):
