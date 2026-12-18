@@ -1,0 +1,2 @@
+- Fixed numerical overflow in ``MNLogit`` probabilities and log likelihoods
+  for large finite linear predictors. :issue:`4839`, :pr:`11377`
