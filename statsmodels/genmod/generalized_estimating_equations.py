@@ -2209,6 +2209,37 @@ class GEE(GLM):
             )
         return margeff
 
+    def _qic_penalty(self, params, scale, cov_params):
+        """Reduced params, means and trace of the QIC penalty."""
+
+        varfunc = self.family.variance
+
+        if self.constraint is not None:
+            # params and cov_params are those of the full model, as in the
+            # results. The fit uses the design reduced by the constraint, with
+            # params = param0 + lhs0 @ reduced params and lhs0' param0 = 0.
+            lhs0 = self.constraint.lhs0
+            params = np.dot(lhs0.T, params)
+            cov_params = np.dot(lhs0.T, np.dot(cov_params, lhs0))
+
+        means = []
+        omega = 0.0
+        # omega^-1 is the model-based covariance assuming independence,
+        # omega = D' V^-1 D with V = scale * diag(varfunc(mean))
+
+        for i in range(self.num_group):
+            lpr = np.dot(self.exog_li[i], params)
+            if self.offset_li is not None:
+                lpr += self.offset_li[i]
+            expval = self.family.link.inverse(lpr)
+            means.append(expval)
+            dmat = self.mean_deriv(self.exog_li[i], lpr)
+            omega += np.dot(dmat.T, dmat / varfunc(expval)[:, None]) / scale
+
+        means = np.concatenate(means)
+
+        return params, means, np.trace(np.dot(omega, cov_params))
+
     def qic(self, params, scale, cov_params, n_step=1000):
         """
         Returns quasi-information criteria and quasi-likelihood values.
@@ -2277,31 +2308,8 @@ class GEE(GLM):
                estimating equations.  Biometrics (57) 1.
         """
 
+        params, means, trace = self._qic_penalty(params, scale, cov_params)
         varfunc = self.family.variance
-
-        if self.constraint is not None:
-            # params and cov_params are those of the full model, as in the
-            # results. The fit uses the design reduced by the constraint, with
-            # params = param0 + lhs0 @ reduced params and lhs0' param0 = 0.
-            lhs0 = self.constraint.lhs0
-            params = np.dot(lhs0.T, params)
-            cov_params = np.dot(lhs0.T, np.dot(cov_params, lhs0))
-
-        means = []
-        omega = 0.0
-        # omega^-1 is the model-based covariance assuming independence,
-        # omega = D' V^-1 D with V = scale * diag(varfunc(mean))
-
-        for i in range(self.num_group):
-            lpr = np.dot(self.exog_li[i], params)
-            if self.offset_li is not None:
-                lpr += self.offset_li[i]
-            expval = self.family.link.inverse(lpr)
-            means.append(expval)
-            dmat = self.mean_deriv(self.exog_li[i], lpr)
-            omega += np.dot(dmat.T, dmat / varfunc(expval)[:, None]) / scale
-
-        means = np.concatenate(means)
 
         # The quasi-likelihood, use change of variables so the integration is
         # from -1 to 1.
@@ -2321,7 +2329,7 @@ class GEE(GLM):
 
         # the number of parameters that are not fixed by a constraint
         qicu = -2 * ql + 2 * len(params)
-        qic = -2 * ql + 2 * np.trace(np.dot(omega, cov_params))
+        qic = -2 * ql + 2 * trace
 
         return ql, qic, qicu
 
@@ -2681,6 +2689,59 @@ class GEEResults(GLMResults):
         )
 
         return qic, qicu
+
+    def cic(self, scale=None):
+        """
+        Return the correlation information criterion (CIC).
+
+        Parameters
+        ----------
+        scale : float, optional
+            The scale parameter. If None, the scale estimate of the fit is
+            used and a ``ModelWarning`` is issued, since CIC values obtained
+            with different scale estimates cannot be compared.
+
+        Returns
+        -------
+        float
+            The CIC. Smaller values indicate a better working correlation
+            structure.
+
+        See Also
+        --------
+        GEEResults.qic : The QIC and QICu information criteria.
+
+        Notes
+        -----
+        The CIC of [HinWang2009]_ is :math:`\\mathrm{tr}(\\Omega_I V_R)`, where
+        :math:`\\Omega_I` is the model-based information of the mean
+        parameters under working independence and :math:`V_R` is the robust
+        covariance matrix of the fit, whatever ``cov_type`` is. It is half
+        the penalty of the QIC and does not contain the quasi-likelihood.
+        Compare models that have the same mean structure and differ in the
+        working correlation, using a common scale parameter.
+
+        .. versionadded:: 0.16.0
+
+        References
+        ----------
+        .. [HinWang2009] L.-Y. Hin and Y.-G. Wang (2009).  Working-correlation-
+               structure identification in generalized estimating equations.
+               Statistics in Medicine 28 (4), 642-658.
+        """
+
+        if scale is None:
+            warnings.warn(
+                "CIC values obtained using scale=None are not "
+                "appropriate for comparing models",
+                ModelWarning,
+                stacklevel=2,
+            )
+            scale = self.scale
+
+        _, _, trace = self.model._qic_penalty(self.params, scale, self.cov_robust)
+
+        return trace
 
     # FIXME: alias to be removed, temporary backwards compatibility
     split_resid = resid_split
