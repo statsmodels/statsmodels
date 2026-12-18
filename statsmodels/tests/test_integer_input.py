@@ -16,13 +16,18 @@ from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
 
+import statsmodels.api as sm
+from statsmodels.discrete.count_model import ZeroInflatedPoisson
 from statsmodels.distributions.empirical_distribution import monotone_fn_inverter
+from statsmodels.emplike.aft_el import emplikeAFT
+from statsmodels.imputation.ros import impute_ros
 from statsmodels.nonparametric.api import (
     KDEMultivariate,
     KDEMultivariateConditional,
     KernelCensoredReg,
     KernelReg,
 )
+from statsmodels.regression.gmm import IVGMM
 from statsmodels.stats.descriptivestats import describe
 from statsmodels.stats.diagnostic import breaks_cusumolsresid, linear_lm
 from statsmodels.stats.stattools import durbin_watson
@@ -92,7 +97,107 @@ def _monotone_fn_inverter(make):
     return inverse(np.linspace(low, high, 20))
 
 
+def _float_data(nobs):
+    # Continuous data, the same in both runs
+    rng = np.random.default_rng(1218)
+    exog = sm.add_constant(rng.standard_normal(nobs))
+    return rng.standard_normal(nobs), exog, rng
+
+
+def _glm_exposure(make):
+    _, exog, rng = _float_data(200)
+    exposure = make(200, positive=True)
+    endog = rng.poisson(np.exp(exog @ [-2.0, 0.3]) * exposure.astype(float))
+    mod = sm.GLM(endog, exog, family=sm.families.Poisson(), exposure=exposure)
+    params = np.array([-2.0, 0.2])
+    predicted = mod.predict(params, exog[:5], exposure=exposure[:5])
+    return mod.loglike(params), mod.score(params), predicted
+
+
+def _glm_weights(make):
+    endog, exog, _ = _float_data(200)
+    var_weights, freq_weights = make(200, positive=True), make(200, positive=True)
+    mod = sm.GLM(endog, exog, var_weights=var_weights, freq_weights=freq_weights)
+    res = mod.fit()
+    return mod.loglike(np.array([0.1, 0.2]), scale=1.5), res.llf, res.resid_pearson
+
+
+def _count_exposure(make):
+    _, exog, rng = _float_data(200)
+    exposure = make(200, positive=True)
+    endog = rng.poisson(np.exp(exog @ [-2.0, 0.3]) * exposure.astype(float))
+    params = np.array([-2.0, 0.2])
+    mod = sm.Poisson(endog, exog, exposure=exposure)
+    predicted = mod.predict(params, exog[:5], exposure=exposure[:5])
+    zip_mod = ZeroInflatedPoisson(endog, exog, exposure=exposure)
+    zip_predicted = zip_mod.predict(
+        np.array([-1.0, -2.0, 0.2]),
+        exog[:5],
+        exog_infl=np.ones((5, 1)),
+        exposure=exposure[:5],
+    )
+    return mod.loglike(params), mod.score(params), predicted, zip_predicted
+
+
+def _wls(make):
+    endog, exog, _ = _float_data(200)
+    mod = sm.WLS(endog, exog, weights=make(200, positive=True))
+    res = mod.fit()
+    return mod.whiten(endog), mod.loglike(np.array([0.1, 0.2])), res.params, res.llf
+
+
+def _gls(make):
+    endog, exog, _ = _float_data(100)
+    variances = make(100, positive=True)
+    res_1d = sm.GLS(endog, exog, sigma=variances).fit()
+    res_2d = sm.GLS(endog, exog, sigma=np.diag(variances)).fit()
+    return res_1d.params, res_1d.bse, res_2d.params, res_2d.bse
+
+
+def _ivgmm(make):
+    # a constant, a dummy and a count as instruments
+    dummy, count = make(300) % 2, make(300, positive=True)
+    instrument = np.column_stack([np.ones_like(count), dummy, count])
+    rng = np.random.default_rng(1218)
+    regressor = 0.5 * dummy + 0.01 * count + rng.standard_normal(300)
+    exog = sm.add_constant(regressor)
+    endog = exog @ [1.0, 0.4] + rng.standard_normal(300)
+    res = IVGMM(endog, exog, instrument).fit(maxiter=2, optim_args={"disp": 0})
+    return res.params, res.bse, res.jval
+
+
+def _emplike_aft(make):
+    rng = np.random.default_rng(1218)
+    exog = sm.add_constant(rng.standard_normal(60))
+    endog = np.exp(1 + 0.5 * exog[:, 1] + 0.3 * rng.standard_normal(60))
+    # ties of the event times are sorted by the censoring indicator
+    endog[1::4] = endog[::4]
+    censors = make(60) % 2
+    res = emplikeAFT(endog, exog, censors).fit()
+    return res.params, res.test_beta([0.5], [1])
+
+
+def _impute_ros(make):
+    rng = np.random.default_rng(1218)
+    observations = make(40, positive=True)
+    # ROS with 30% censored and substitution with 90% censored
+    censored = rng.random(40) < 0.3
+    mostly_censored = rng.random(40) < 0.9
+    return (
+        impute_ros(observations, censored),
+        impute_ros(observations, mostly_censored),
+    )
+
+
 CASES = {
+    "GLM exposure": _glm_exposure,
+    "GLM freq_weights and var_weights": _glm_weights,
+    "GLS": _gls,
+    "IVGMM": _ivgmm,
+    "Poisson and ZeroInflatedPoisson exposure": _count_exposure,
+    "WLS": _wls,
+    "emplikeAFT": _emplike_aft,
+    "impute_ros": _impute_ros,
     "KDEMultivariate": _kde_multivariate,
     "KDEMultivariateConditional": _kde_conditional,
     "KernelCensoredReg": _kernel_censored_reg,
@@ -121,6 +226,16 @@ def test_integer_input(name, dtype):
         assert_allclose(np.asarray(act, dtype=float), exp, rtol=1e-10)
 
 
+@pytest.mark.parametrize("dtype", DTYPES, ids=lambda dt: np.dtype(dt).name)
+@pytest.mark.parametrize("model", [sm.Poisson, sm.NegativeBinomial])
+def test_count_model_offset(model, dtype):
+    # The offset enters the start values through exp(offset)
+    _, exog, rng = _float_data(50)
+    offset = Maker(dtype, dtype)(50)
+    mod = model(rng.poisson(2.0, 50), exog, offset=offset)
+    assert mod.offset.dtype == np.float64
+    assert_allclose(mod.offset, offset.astype(float), rtol=1e-12)
+
 
 @pytest.mark.parametrize("dtype", ["uint8", "UInt8", "Int8", "int16", "bool"])
 @pytest.mark.parametrize("frame", [False, True], ids=["Series", "DataFrame"])
@@ -141,6 +256,16 @@ def test_statespace_diff_pandas(dtype, frame):
     assert_allclose(np.asarray(actual, dtype=float), expected, rtol=1e-12)
     if frame:
         assert actual["y"].dtype == np.float32
+
+
+def test_emplike_aft_bool_censors():
+    rng = np.random.default_rng(1218)
+    exog = sm.add_constant(rng.standard_normal(60))
+    endog = np.exp(1 + 0.5 * exog[:, 1] + 0.3 * rng.standard_normal(60))
+    censors = rng.random(60) < 0.8
+    expected = emplikeAFT(endog, exog, censors.astype(float)).fit().params
+    actual = emplikeAFT(endog, exog, censors).fit().params
+    assert_allclose(actual, expected, rtol=1e-10)
 
 
 @pytest.mark.parametrize("dtype", [int, np.int8, np.uint8, np.int16])

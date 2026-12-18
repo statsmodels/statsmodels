@@ -19,6 +19,7 @@ import pandas as pd
 from scipy import stats
 
 from statsmodels.tools.sm_exceptions import SpecificationWarning
+from statsmodels.tools.validation import array_like
 
 
 def _ros_sort(df, observations, censorship, warn=False):
@@ -569,6 +570,14 @@ def impute_ros(
         The final observations where the censored values have either been
         imputed through ROS or substituted as a fraction of the
         detection limit.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer observations are converted to double. Substitution raised a
+       ``TypeError`` for integer observations, and the log of small integer
+       observations, such as int8, was computed in half precision.
     """
 
     # process arrays into a dataframe, if necessary
@@ -576,6 +585,12 @@ def impute_ros(
         df = pd.DataFrame({"obs": observations, "cen": censorship})
         observations = "obs"
         censorship = "cen"
+    # a copy, with the observations as floating point numbers, which are
+    # transformed and scaled
+    df = df.copy()
+    df[observations] = array_like(
+        df[observations], "observations", dtype=np.floating
+    )
 
     # basic counts/metrics of the dataset
     N_observations = df.shape[0]
