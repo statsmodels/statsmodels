@@ -419,6 +419,26 @@ def test_get_prediction_linear_extra_params():
     assert_allclose(pred.se, np.sqrt(np.sum(new @ cov * new, axis=1)), rtol=1e-10)
 
 
+def test_get_prediction_linear_index():
+    # index selects the parameters of exog if they are not the first ones,
+    # here those of the count model after the inflation constant of a
+    # zero-inflated Poisson model. It was replaced by the first parameters.
+    from statsmodels.base._prediction_inference import get_prediction_linear
+    from statsmodels.discrete.count_model import ZeroInflatedPoisson
+
+    rng = np.random.default_rng(1357)
+    exog = np.column_stack((np.ones(300), rng.standard_normal(300)))
+    endog = rng.poisson(np.exp(0.5 + 0.3 * exog[:, 1]))
+    endog[rng.uniform(size=300) < 0.2] = 0
+    res = ZeroInflatedPoisson(endog, exog).fit(method="newton", disp=0)
+    new = np.column_stack((np.ones(3), [-0.5, 0.2, 1.3]))
+    pred = get_prediction_linear(res, new, index=np.arange(1, 3))
+    params = res.params[1:]
+    cov = res.cov_params()[1:, 1:]
+    assert_allclose(pred.predicted, new @ params, rtol=1e-12)
+    assert_allclose(pred.se, np.sqrt(np.sum(new @ cov * new, axis=1)), rtol=1e-10)
+
+
 @pytest.mark.parametrize(
     "link, transform", [(None, None), (None, "logit"), ("logit", "identity")]
 )

@@ -658,9 +658,15 @@ def get_prediction_linear(
         Some models can take additional keyword arguments, such as offset or
         additional exog in multi-part models.
         See the predict method of the model for the details.
-    index : slice or array-index, optional
+    index : array_like of int, optional
         Is used to select rows and columns of cov_params, if the prediction
-        function only depends on a subset of parameters.
+        function only depends on a subset of parameters. If None, the first
+        ``exog.shape[1]`` parameters are selected when there are more
+        parameters than columns of exog, and all parameters otherwise.
+
+        .. versionchanged:: 0.16.0
+
+           `index` is used. Before, it was replaced by the default.
 
     Returns
     -------
@@ -684,11 +690,9 @@ def get_prediction_linear(
         pred_kwds = {}
 
     k1 = exog.shape[1]
-    if len(self.params) > k1:
+    if index is None and len(self.params) > k1:
         # TODO: we allow endpoint transformation only for the first link
         index = np.arange(k1)
-    else:
-        index = None
     # get linear prediction and standard errors
     covb = self.cov_params(column=index)
     var_pred = (exog * np.dot(covb, exog.T).T).sum(1)
