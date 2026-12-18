@@ -9,6 +9,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
+from pandas.api.types import is_bool_dtype, is_integer_dtype
 from scipy.linalg import solve_sylvester
 from scipy.linalg.blas import find_best_blas_type
 
@@ -312,6 +313,10 @@ def companion_matrix(polynomial):
     return matrix
 
 
+def _is_integer_or_bool(dtype):
+    return is_integer_dtype(dtype) or is_bool_dtype(dtype)
+
+
 def diff(series, k_diff=1, k_seasonal_diff=None, seasonal_periods=1):
     r"""
     Difference a series simply and/or seasonally along the zero-th axis
@@ -349,12 +354,28 @@ def diff(series, k_diff=1, k_seasonal_diff=None, seasonal_periods=1):
     -----
     .. versionchanged:: 0.16.0
 
-       An integer or boolean ndarray is converted to double. The differences
-       of small integer data overflowed and gave wrong values.
+       Integer and boolean data, also in a Series or DataFrame, are converted
+       to double. The differences of small integer data overflowed, those of
+       unsigned integers wrapped around, and those of nullable integers kept
+       their integer dtype.
     """
     pandas = _is_using_pandas(series, None)
     if pandas:
-        differenced = series
+        # Series.diff wraps around for unsigned integers and keeps the dtype
+        # of nullable integers, so integer and boolean data are differenced
+        # as double
+        if series.ndim == 1:
+            differenced = series.astype(
+                np.float64 if _is_integer_or_bool(series.dtype) else series.dtype
+            )
+        else:
+            differenced = series.astype(
+                {
+                    col: np.float64
+                    for col, dt in series.dtypes.items()
+                    if _is_integer_or_bool(dt)
+                }
+            )
     else:
         differenced = array_like(series, "series", dtype=np.floating)
 

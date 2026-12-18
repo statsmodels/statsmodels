@@ -13,6 +13,7 @@ in the other.
 
 import numpy as np
 from numpy.testing import assert_allclose
+import pandas as pd
 import pytest
 
 from statsmodels.distributions.empirical_distribution import monotone_fn_inverter
@@ -119,6 +120,27 @@ def test_integer_input(name, dtype):
     for act, exp in zip(actual, expected, strict=True):
         assert_allclose(np.asarray(act, dtype=float), exp, rtol=1e-10)
 
+
+
+@pytest.mark.parametrize("dtype", ["uint8", "UInt8", "Int8", "int16", "bool"])
+@pytest.mark.parametrize("frame", [False, True], ids=["Series", "DataFrame"])
+def test_statespace_diff_pandas(dtype, frame):
+    # Series.diff wraps around for uint8, keeps nullable integer dtypes and
+    # takes the xor of bool
+    kind = {"uint8": np.uint8, "UInt8": np.uint8, "Int8": np.int8}.get(dtype, np.int16)
+    values = Maker(np.float64, kind)(40)
+    if dtype == "bool":
+        values = values % 2
+    data = pd.Series(values).astype(dtype)
+    if frame:
+        data = pd.DataFrame({"x": data, "y": np.arange(40, dtype=np.float32)})
+    kwargs = {"k_diff": 1, "k_seasonal_diff": 1, "seasonal_periods": 4}
+    expected = diff(np.asarray(data, dtype=float), **kwargs)
+    actual = diff(data, **kwargs)
+    assert isinstance(actual, type(data))
+    assert_allclose(np.asarray(actual, dtype=float), expected, rtol=1e-12)
+    if frame:
+        assert actual["y"].dtype == np.float32
 
 
 @pytest.mark.parametrize("dtype", [int, np.int8, np.uint8, np.int16])
