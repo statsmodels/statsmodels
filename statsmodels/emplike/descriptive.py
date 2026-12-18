@@ -25,6 +25,7 @@ from scipy.stats import chi2, kurtosis, skew
 
 from statsmodels.base.optimizer import _fit_newton
 from statsmodels.graphics import utils
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tools.validation import array_like, bool_like
 
 
@@ -51,6 +52,23 @@ class EmpLikeTestResult(NamedTuple):
     llr: float
     pvalue: float
     weights: np.ndarray | None
+
+
+def _warn_not_converged(warnflag, optimizer, nuisance):
+    """
+    Warn if the optimization over the nuisance parameters did not converge
+
+    A nonzero `warnflag` of the scipy optimizer means that it stopped before
+    it converged, so that the statistic, the smallest value found, may be too
+    large.
+    """
+    if warnflag:
+        warnings.warn(
+            f"The {optimizer} optimization over {nuisance} did not converge, "
+            "so the statistic may be too large and the p-value too small.",
+            ConvergenceWarning,
+            stacklevel=3,
+        )
 
 
 def _warn_return_weights(name):
@@ -797,6 +815,18 @@ class DescStatUV(_OptFuncts):
             Otherwise (the deprecated default), the plain ``(llr, pvalue)``
             tuple.
 
+        Warns
+        -----
+        ConvergenceWarning
+            If the bounded optimization over the mean does not converge.
+            The statistic is then the smallest value found, which may be
+            too large, and the p-value may be too small.
+
+            .. versionchanged:: 0.16.0
+
+               SciPy's ``OptimizeWarning`` about its ``maxfun`` argument was
+               issued instead.
+
         Examples
         --------
         >>> import numpy as np
@@ -809,7 +839,12 @@ class DescStatUV(_OptFuncts):
         self.sig2_0 = sig2_0
         mu_max = max(self.endog)
         mu_min = min(self.endog)
-        llr = optimize.fminbound(self._opt_var, mu_min, mu_max, full_output=1)[1]
+        res = optimize.fminbound(
+            self._opt_var, mu_min, mu_max, full_output=1, disp=0
+        )
+        # the minimum and the error flag, the second and third of the output
+        llr = res[1]
+        _warn_not_converged(res[2], "bounded", "the mean")
         p_val = chi2.sf(llr, 1)
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatUV.test_var")
@@ -971,14 +1006,28 @@ class DescStatUV(_OptFuncts):
 
             Otherwise (the deprecated default), the plain ``(llr, pvalue)``
             tuple.
+
+        Warns
+        -----
+        ConvergenceWarning
+            If the Powell optimization over the mean and the variance does
+            not converge.  The statistic is then the smallest value found,
+            which may be too large, and the p-value may be too small.
+
+            .. versionchanged:: 0.16.0
+
+               The statistic was returned without a warning.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         self.skew0 = skew0
         start_nuisance = np.array([self.endog.mean(), self.endog.var()])
 
-        llr = optimize.fmin_powell(
+        res = optimize.fmin_powell(
             self._opt_skew, start_nuisance, full_output=1, disp=0
-        )[1]
+        )
+        # the minimum and the warning flag, the last of the output
+        llr = res[1]
+        _warn_not_converged(res[-1], "Powell", "the mean and the variance")
         p_val = chi2.sf(llr, 1)
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatUV.test_skew")
@@ -1025,14 +1074,28 @@ class DescStatUV(_OptFuncts):
 
             Otherwise (the deprecated default), the plain ``(llr, pvalue)``
             tuple.
+
+        Warns
+        -----
+        ConvergenceWarning
+            If the Powell optimization over the mean and the variance does
+            not converge.  The statistic is then the smallest value found,
+            which may be too large, and the p-value may be too small.
+
+            .. versionchanged:: 0.16.0
+
+               The statistic was returned without a warning.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         self.kurt0 = kurt0
         start_nuisance = np.array([self.endog.mean(), self.endog.var()])
 
-        llr = optimize.fmin_powell(
+        res = optimize.fmin_powell(
             self._opt_kurt, start_nuisance, full_output=1, disp=0
-        )[1]
+        )
+        # the minimum and the warning flag, the last of the output
+        llr = res[1]
+        _warn_not_converged(res[-1], "Powell", "the mean and the variance")
         p_val = chi2.sf(llr, 1)
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatUV.test_kurt")
@@ -1083,15 +1146,29 @@ class DescStatUV(_OptFuncts):
 
             Otherwise (the deprecated default), the plain ``(llr, pvalue)``
             tuple.
+
+        Warns
+        -----
+        ConvergenceWarning
+            If the Powell optimization over the mean and the variance does
+            not converge.  The statistic is then the smallest value found,
+            which may be too large, and the p-value may be too small.
+
+            .. versionchanged:: 0.16.0
+
+               The statistic was returned without a warning.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         self.skew0 = skew0
         self.kurt0 = kurt0
         start_nuisance = np.array([self.endog.mean(), self.endog.var()])
 
-        llr = optimize.fmin_powell(
+        res = optimize.fmin_powell(
             self._opt_skew_kurt, start_nuisance, full_output=1, disp=0
-        )[1]
+        )
+        # the minimum and the warning flag, the last of the output
+        llr = res[1]
+        _warn_not_converged(res[-1], "Powell", "the mean and the variance")
         p_val = chi2.sf(llr, 2)
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatUV.test_joint_skew_kurt")
@@ -1441,6 +1518,17 @@ class DescStatMV(_OptFuncts):
 
             Otherwise (the deprecated default), the plain ``(llr, pvalue)``
             tuple.
+
+        Warns
+        -----
+        ConvergenceWarning
+            If the Nelder-Mead optimization over the means and the variances
+            does not converge.  The statistic is then the smallest value
+            found, which may be too large, and the p-value may be too small.
+
+            .. versionchanged:: 0.16.0
+
+               The statistic was returned without a warning.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         nobs = self.nobs
@@ -1459,9 +1547,10 @@ class DescStatMV(_OptFuncts):
         x0 = np.zeros(5)
         weights0 = np.array([1.0 / nobs] * int(nobs))
         args = (corr0, endog, nobs, x0, weights0)
-        llr = optimize.fmin(self._opt_correl, nuis0, args=args, full_output=1, disp=0)[
-            1
-        ]
+        res = optimize.fmin(self._opt_correl, nuis0, args=args, full_output=1, disp=0)
+        # the minimum and the warning flag, the last of the output
+        llr = res[1]
+        _warn_not_converged(res[-1], "Nelder-Mead", "the means and the variances")
         p_val = chi2.sf(llr, 1)
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatMV.test_corr")
