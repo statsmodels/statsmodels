@@ -8,7 +8,6 @@ from statsmodels.compat.pandas import (
     _infer_freq_returns_offset,
     assert_frame_equal,
     assert_series_equal,
-    cache_readonly as pandas_cache_readonly,
     call_cached_func,
     deprecate_kwarg,
     get_cached_doc,
@@ -88,12 +87,7 @@ def test_make_dataframe_default_generator():
     assert all(len(label) == 10 and set(label) <= allowed for label in df.index)
 
 
-@pytest.mark.parametrize(
-    "decorator",
-    [cache_readonly, pandas_cache_readonly],
-    ids=["statsmodels", "pandas"],
-)
-def test_cached_func(decorator):
+def test_cached_func():
     def value(self):
         """The number of calls"""
         self.calls += 1
@@ -103,7 +97,7 @@ def test_cached_func(decorator):
         def __init__(self):
             self.calls = 0
 
-        cached_value = decorator(value)
+        cached_value = cache_readonly(value)
 
     obj = Cached()
     assert obj.cached_value == 1

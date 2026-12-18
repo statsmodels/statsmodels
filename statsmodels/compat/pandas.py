@@ -12,10 +12,7 @@ from pandas import testing
 from pandas.api.types import is_numeric_dtype
 from pandas.tseries import offsets as frequencies
 from pandas.tseries.frequencies import to_offset
-from pandas.util._decorators import (
-    cache_readonly,
-    deprecate_kwarg as pd_deprecate_kwarg,
-)
+from pandas.util._decorators import deprecate_kwarg as pd_deprecate_kwarg
 
 from statsmodels.tools.docstring_helpers import Appender, Substitution
 
@@ -37,7 +34,6 @@ __all__ = [
     "assert_frame_equal",
     "assert_index_equal",
     "assert_series_equal",
-    "cache_readonly",
     "call_cached_func",
     "data_klasses",
     "deprecate_kwarg",
