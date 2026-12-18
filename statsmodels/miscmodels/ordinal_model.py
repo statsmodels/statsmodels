@@ -20,6 +20,11 @@ from statsmodels.base.model import (
     Model,
 )
 import statsmodels.base.wrapper as wrap
+from statsmodels.discrete.discrete_margins import (
+    DiscreteMargins,
+    _get_count_effects,
+    _get_dummy_effects,
+)
 from statsmodels.formula.formulatools import advance_eval_env
 
 # for results wrapper:
@@ -553,6 +558,133 @@ class OrderedModel(GenericLikelihoodModel):
             linpred += offset
         return linpred
 
+    def _pdf_thresholds(self, params, exog):
+        # The density at the thresholds minus the linear prediction, with
+        # shape (nobs, k_levels + 1). It is zero at the infinite bounds of
+        # the lowest and the largest level. The marginal effects are not
+        # available with an offset, so that there is none.
+        params = np.asarray(params)
+        if np.iscomplexobj(params):
+            # scipy.stats distributions such as logistic drop the imaginary
+            # part of the density, which would give a wrong complex step
+            # derivative. margeff_cov_params uses finite differences instead.
+            raise TypeError("complex params are not supported")
+        thresh = self.transform_threshold_params(params)[1:-1]
+        linpred = np.dot(exog, params[: self.k_vars])
+        dens = self.pdf(thresh - linpred[:, None])
+        zeros = np.zeros((dens.shape[0], 1))
+        return np.column_stack((zeros, dens, zeros))
+
+    def _derivative_exog(
+        self, params, exog=None, transform="dydx", dummy_idx=None, count_idx=None
+    ):
+        """
+        Derivative of the probabilities of the levels with respect to exog.
+
+        Used by `get_margeff` of the results for the marginal effects.
+
+        Parameters
+        ----------
+        params : ndarray
+            Parameters for the model, (exog_coef, transformed_thresholds).
+        exog : ndarray, optional
+            The explanatory variables. If None, the exog of the model.
+        transform : {"dydx", "eyex", "dyex", "eydx"}, optional
+            The transformation of the marginal effects, see `get_margeff`.
+        dummy_idx : ndarray, optional
+            The columns of exog whose effects are the changes of the
+            probabilities when the variable changes from 0 to 1.
+        count_idx : ndarray, optional
+            The columns of exog whose effects are half the changes of the
+            probabilities when the variable changes from its value minus
+            one to its value plus one.
+
+        Returns
+        -------
+        ndarray
+            The marginal effects with shape (nobs, k_vars * k_levels), the
+            effects of the explanatory variables on each level in turn, as
+            for MNLogit.
+
+        Notes
+        -----
+        The probability of level j is ``F(t_j - x b) - F(t_{j-1} - x b)``,
+        so that its derivative with respect to x is
+        ``(f(t_{j-1} - x b) - f(t_j - x b)) b``, where f is the density of
+        the distribution.
+        """
+        if exog is None:
+            exog = self.exog
+        exog = np.asarray(exog)
+        dens = self._pdf_thresholds(params, exog)
+        # (nobs, k_levels), the derivative with respect to x b
+        dprob = dens[:, :-1] - dens[:, 1:]
+        coef = np.asarray(params)[: self.k_vars]
+        margeff = dprob[:, None, :] * coef[None, :, None]
+        if "ex" in transform:
+            margeff *= exog[:, :, None]
+        if "ey" in transform:
+            margeff /= self.predict(params, exog)[:, None, :]
+
+        if count_idx is not None:
+            margeff = _get_count_effects(
+                margeff, exog, count_idx, transform, self, params
+            )
+        if dummy_idx is not None:
+            margeff = _get_dummy_effects(
+                margeff, exog, dummy_idx, transform, self, params
+            )
+        return margeff.reshape(exog.shape[0], -1, order="F")
+
+    def _derivative_predict(self, params, exog=None, transform="dydx"):
+        """
+        Derivative of the probabilities of the levels with respect to params.
+
+        Used for the standard errors of the marginal effects of dummy and
+        count variables.
+
+        Parameters
+        ----------
+        params : ndarray
+            Parameters for the model, (exog_coef, transformed_thresholds).
+        exog : ndarray, optional
+            The explanatory variables. If None, the exog of the model.
+        transform : {"dydx", "eydx"}, optional
+            With "eydx", the derivative of the log probabilities.
+
+        Returns
+        -------
+        ndarray
+            The derivatives with shape (nobs, k_levels, k_params).
+        """
+        if exog is None:
+            exog = self.exog
+        exog = np.asarray(exog)
+        params = np.asarray(params)
+        dens = self._pdf_thresholds(params, exog)
+        # the derivative with respect to exog_coef
+        dprob = dens[:, :-1] - dens[:, 1:]
+        dexog = dprob[:, :, None] * exog[:, None, :]
+
+        # The thresholds are t_m = p_0 + sum_{i=1}^m exp(p_i) for the
+        # transformed thresholds p, so that dt_m / dp_0 = 1 and
+        # dt_m / dp_i = exp(p_i) for 1 <= i <= m.
+        th_params = params[self.k_vars :]
+        k_thresh = len(th_params)
+        dthresh = np.tril(np.ones((k_thresh, k_thresh)))
+        dthresh[:, 1:] *= np.exp(th_params[1:])
+        # the derivative of F(t_m - x b) with respect to p, with zeros for
+        # the infinite bounds, then of P(y = j) = F(t_j - x b) - F(t_{j-1} - x b)
+        dcdf = dens[:, :, None] * np.vstack(
+            (np.zeros(k_thresh), dthresh, np.zeros(k_thresh))
+        )
+        dthresh_params = dcdf[:, 1:] - dcdf[:, :-1]
+
+        dmat = np.concatenate((dexog, dthresh_params), axis=2)
+        if "ey" in transform:
+            dmat /= self.predict(params, exog)[:, :, None]
+        return dmat
+
     def _bounds(self, params):
         """
         Integration bounds for the observation specific interval
@@ -771,6 +903,121 @@ class OrderedResults(GenericLikelihoodModelResults):
     mlefit : LikelihoodModelResults
         The results of the maximum likelihood estimation.
     """
+
+    def _get_endog_name(self, yname, yname_list, all=False):
+        """
+        The name of endog and the names of its levels.
+
+        All levels are returned whatever `all` is. Unlike MNLogit, no level
+        is dropped, and `all` only keeps the signature of
+        MultinomialResults._get_endog_name, which DiscreteMargins calls.
+        """
+        if yname is None:
+            yname = self.model.endog_names
+        if yname_list is None:
+            yname_list = [f"{yname}={label}" for label in self.model.labels]
+        return yname, yname_list
+
+    def get_margeff(
+        self, at="overall", method="dydx", atexog=None, dummy=False, count=False
+    ):
+        """
+        Get marginal effects of the fitted model
+
+        The marginal effects are the effects of the explanatory variables on
+        the probability of each level of endog, as for MNLogit.
+
+        .. versionadded:: 0.16.0
+
+        Parameters
+        ----------
+        at : {"overall", "mean", "median", "zero", "all"}, optional
+            Options are:
+
+            - 'overall', The average of the marginal effects at each
+              observation.
+            - 'mean', The marginal effects at the mean of each regressor.
+            - 'median', The marginal effects at the median of each regressor.
+            - 'zero', The marginal effects at zero for each regressor.
+            - 'all', The marginal effects at each observation. If `at` is all
+              only margeff will be available from the returned object.
+
+            Note that if `atexog` is specified, then marginal effects for all
+            variables not specified by `atexog` are calculated using the `at`
+            option.
+        method : {"dydx", "eyex", "dyex", "eydx"}, optional
+            Options are:
+
+            - 'dydx' - dy/dx - No transformation is made and marginal effects
+              are returned.  This is the default.
+            - 'eyex' - estimate elasticities of variables in `exog` --
+              d(lny)/d(lnx)
+            - 'dyex' - estimate semi-elasticity -- dy/d(lnx)
+            - 'eydx' - estimate semi-elasticity -- d(lny)/dx
+
+            Here y is the probability of a level. Note that transformations
+            are done after each observation is calculated. 'dyex' and 'eyex'
+            do not make sense for discrete variables.
+        atexog : dict or array_like, optional
+            Optionally, you can provide the exogenous variables over which to
+            get the marginal effects. If this is a dictionary, then the key is
+            the zero-indexed column number and the value of the dictionary is
+            the value of that variable, a scalar or one value for each
+            observation. If this is array_like, then it replaces the exog of
+            the model, each row is an observation and a 1-dim array is a single
+            observation. The other variables are set according to `at`.
+            Default is None for all explanatory variables.
+        dummy : bool, optional
+            If False, treats binary variables (if present) as continuous.  This
+            is the default.  Else if True, treats binary variables as
+            changing from 0 to 1.  Note that any variable that is either 0 or 1
+            is treated as binary.  Each binary variable is treated separately
+            for now.
+        count : bool, optional
+            If False, treats count variables (if present) as continuous.  This
+            is the default.  Else if True, the marginal effect is half the
+            change in the probabilities when the variable changes from its
+            value minus one to its value plus one.
+
+        Returns
+        -------
+        DiscreteMargins
+            The marginal effects, their standard errors, confidence intervals
+            and summary. ``margeff`` has shape ``(k_vars, k_levels)``, with
+            the levels in the order of ``model.labels``, and the shape
+            ``(nobs, k_vars, k_levels)`` if `at` is "all". See
+            `statsmodels.discrete.discrete_margins.DiscreteMargins`.
+
+        Raises
+        ------
+        NotImplementedError
+            If the model has an offset.
+        ValueError
+            If the model has no explanatory variables, if `at` or `method`
+            are not one of the options, and if `dummy` or `count` is True
+            with `at` "median" or "zero", or with `method` "eyex" or "dyex".
+
+        Notes
+        -----
+        The probability of level j is ``F(t_j - x b) - F(t_{j-1} - x b)``,
+        where F is the distribution of the model and t are the thresholds.
+        Its derivative with respect to x is
+        ``(f(t_{j-1} - x b) - f(t_j - x b)) b``, where f is the density.
+        The effects on the probabilities of all levels sum to zero for
+        `method` "dydx" and "dyex".
+
+        The standard errors use the delta method with ``cov_params`` of the
+        results. The derivative of the effects of continuous variables with
+        respect to the parameters is computed by finite differences.
+        """
+        if self.model.offset is not None:
+            raise NotImplementedError("Margins with offset are not available.")
+        if self.model.k_vars == 0:
+            raise ValueError(
+                "Marginal effects are not available for a model without "
+                "explanatory variables."
+            )
+        return DiscreteMargins(self, (at, method, atexog, dummy, count))
 
     def pred_table(self):
         """
