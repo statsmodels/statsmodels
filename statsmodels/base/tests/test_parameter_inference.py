@@ -4,6 +4,8 @@ criteria for misspecified models in statsmodels.base._parameter_inference,
 through the results methods of GLM and of the discrete models.
 """
 
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
@@ -272,16 +274,18 @@ def test_score_test_separate_params_constrained_warns(poisson_data):
     assert_allclose(st.statistic[3:], score[3:] / bse[3:], rtol=1e-10)
 
 
+@pytest.mark.parametrize("demean", [True, False])
 @pytest.mark.parametrize("model", ["glm", "poisson"])
-def test_score_test_hc0_auxiliary_regression(poisson_data, model):
+def test_score_test_hc0_auxiliary_regression(poisson_data, model, demean):
     # Robust score test against the auxiliary regression of Wooldridge:
     # u_i = resid_i * r_i where r_i are the residuals of the weighted
     # regression of exog_extra on exog with weights mu, and lm_u = nobs - SSR
     # of the regression of ones on u is the robust score test with the
-    # uncentered outer product of the scores. The covariance of the score
-    # in score_test is nobs times the sample covariance of the scores, which
-    # is centered and has the divisor nobs - 1. By the Sherman-Morrison
-    # formula, the statistic is then (nobs - 1) / nobs * lm_u / (1 - lm_u/nobs)
+    # uncentered outer product of the scores, demean=False. With demean=True
+    # the covariance of the score is nobs times the sample covariance of the
+    # scores, which is centered and has the divisor nobs - 1. By the
+    # Sherman-Morrison formula, the statistic is then
+    # (nobs - 1) / nobs * lm_u / (1 - lm_u/nobs)
     endog, exog, exog_extra = poisson_data
     nobs = exog.shape[0]
     if model == "glm":
@@ -293,8 +297,8 @@ def test_score_test_hc0_auxiliary_regression(poisson_data, model):
             disp=0, method="newton", tol=1e-12, cov_type="HC0"
         )
     # cov_type of the results is used by default
-    st = res.score_test(exog_extra=exog_extra)
-    st_hc0 = res.score_test(exog_extra=exog_extra, cov_type="HC0")
+    st = res.score_test(exog_extra=exog_extra, demean=demean)
+    st_hc0 = res.score_test(exog_extra=exog_extra, cov_type="HC0", demean=demean)
     assert_allclose(st_hc0.statistic, st.statistic, rtol=1e-13)
 
     mu = res.predict()
@@ -303,28 +307,81 @@ def test_score_test_hc0_auxiliary_regression(poisson_data, model):
     )
     u = (endog - mu)[:, None] * r
     lm_u = nobs - OLS(np.ones(nobs), u).fit().ssr
-    expected = (nobs - 1) / nobs * lm_u / (1 - lm_u / nobs)
+    if demean:
+        expected = (nobs - 1) / nobs * lm_u / (1 - lm_u / nobs)
+    else:
+        expected = lm_u
     assert_allclose(st.statistic, expected, rtol=1e-7)
     assert_allclose(st.pvalue, stats.chi2.sf(expected, 2), rtol=1e-6)
     assert_equal(st.k_constraint, 2)
 
 
-def test_score_test_hc0_constrained(poisson_data):
+@pytest.mark.parametrize("model", ["glm", "poisson"])
+def test_score_test_hc0_demean_default(poisson_data, model):
+    # The default demean=None is demean=True, with a FutureWarning only when
+    # the HC0 statistic is computed, also with the cov_type of the results
+    endog, exog, exog_extra = poisson_data
+    if model == "glm":
+        res = GLM(endog, exog, family=families.Poisson()).fit(tol=1e-12)
+        res_hc0 = GLM(endog, exog, family=families.Poisson()).fit(
+            cov_type="HC0", tol=1e-12
+        )
+    else:
+        res = Poisson(endog, exog).fit(disp=0, method="newton", tol=1e-12)
+        res_hc0 = Poisson(endog, exog).fit(
+            disp=0, method="newton", tol=1e-12, cov_type="HC0"
+        )
+    st_true = res.score_test(exog_extra=exog_extra, cov_type="HC0", demean=True)
+    st_false = res.score_test(exog_extra=exog_extra, cov_type="HC0", demean=False)
+    # the centered and the uncentered statistic differ
+    assert not np.allclose(st_true.statistic, st_false.statistic, rtol=1e-3)
+    for res_, cov_type in [(res, "HC0"), (res_hc0, None)]:
+        with pytest.warns(FutureWarning, match="demean=False") as rec:
+            st = res_.score_test(exog_extra=exog_extra, cov_type=cov_type)
+        # the warning points to the caller of score_test
+        assert rec[0].filename == __file__
+        assert_allclose(st.statistic, st_true.statistic, rtol=1e-13)
+        assert_allclose(st.pvalue, st_true.pvalue, rtol=1e-13)
+
+    # demean is not used by the nonrobust test, so there is no warning
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        st_nonrobust = res.score_test(exog_extra=exog_extra)
+        for demean in [True, False]:
+            st = res.score_test(exog_extra=exog_extra, demean=demean)
+            assert_allclose(st.statistic, st_nonrobust.statistic, rtol=1e-13)
+        st = res_hc0.score_test(exog_extra=exog_extra, cov_type="nonrobust")
+        assert_allclose(st.statistic, st_nonrobust.statistic, rtol=1e-13)
+
+
+def test_score_test_demean_invalid(poisson_data):
+    endog, exog, exog_extra = poisson_data
+    res = GLM(endog, exog, family=families.Poisson()).fit()
+    with pytest.raises(TypeError, match="demean must be a bool"):
+        res.score_test(
+            exog_extra=exog_extra, cov_type="HC0", demean=np.array([True, False])
+        )
+
+
+@pytest.mark.parametrize("demean", [True, False])
+def test_score_test_hc0_constrained(poisson_data, demean):
     # the robust test of a fit_constrained result is the same as the robust
     # test for omitted variables
     endog, exog, exog_extra = poisson_data
     res = GLM(endog, exog, family=families.Poisson()).fit(tol=1e-12)
-    st = res.score_test(exog_extra=exog_extra, cov_type="HC0")
+    st = res.score_test(exog_extra=exog_extra, cov_type="HC0", demean=demean)
     exog_full = np.column_stack((exog, exog_extra))
     mod_full = GLM(endog, exog_full, family=families.Poisson())
     res_c = mod_full.fit_constrained("x3 = 0, x4 = 0")
-    st_c = res_c.score_test(cov_type="HC0")
+    st_c = res_c.score_test(cov_type="HC0", demean=demean)
     assert_allclose(st_c.statistic, st.statistic, rtol=1e-6)
     assert_equal(st_c.k_constraint, 2)
 
 
-@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0"])
-def test_score_test_mnlogit(cov_type):
+@pytest.mark.parametrize(
+    "cov_type, demean", [("nonrobust", None), ("HC0", True), ("HC0", False)]
+)
+def test_score_test_mnlogit(cov_type, demean):
     # multinomial models have one parameter per extra column and equation,
     # the reference uses the analytic scores and Hessian of the full model
     # at the restricted estimates
@@ -343,7 +400,7 @@ def test_score_test_mnlogit(cov_type):
     prob /= prob.sum(1, keepdims=True)
     endog = (prob.cumsum(1) < rng.uniform(size=(nobs, 1))).sum(1)
     res = MNLogit(endog, exog).fit(disp=0, method="newton", tol=1e-12)
-    st = res.score_test(exog_extra=exog_extra, cov_type=cov_type)
+    st = res.score_test(exog_extra=exog_extra, cov_type=cov_type, demean=demean)
 
     mod_full = MNLogit(endog, np.column_stack((exog, exog_extra)))
     params = np.vstack((res.params, np.zeros((2, 2)))).ravel(order="F")
@@ -364,7 +421,9 @@ def test_score_test_mnlogit(cov_type):
         score_obs = mod_full.score_obs(params)
         u = score_obs[:, idx_test] - score_obs[:, idx_est] @ proj.T
         score_test = score[idx_test]
-        expected = score_test @ np.linalg.solve(nobs * np.cov(u.T), score_test)
+        # nobs times the sample covariance, or the uncentered outer product
+        cov_u = nobs * np.cov(u.T) if demean else u.T @ u
+        expected = score_test @ np.linalg.solve(cov_u, score_test)
     assert_allclose(st.statistic, expected, rtol=1e-10)
     # two extra columns in each of the two equations
     assert_equal(st.k_constraint, 4)
@@ -387,9 +446,11 @@ def _nb2_loglikeobs(params, endog, exog, exog2):
     )
 
 
-@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0"])
+@pytest.mark.parametrize(
+    "cov_type, demean", [("nonrobust", None), ("HC0", True), ("HC0", False)]
+)
 @pytest.mark.parametrize("which", ["mean", "dispersion", "both", "mean_array"])
-def test_score_test_negbin_two_parts(which, cov_type):
+def test_score_test_negbin_two_parts(which, cov_type, demean):
     # A tuple exog_extra tests omitted variables in the mean and in the
     # dispersion of NegativeBinomialP. The reference uses the numerical
     # scores and Hessian of an independently written log-likelihood of the
@@ -408,9 +469,11 @@ def test_score_test_negbin_two_parts(which, cov_type):
     ex_disp = extra2 if which in ("dispersion", "both") else None
     if which == "mean_array":
         # an array exog_extra is added to the mean
-        st = res.score_test(exog_extra=extra, cov_type=cov_type)
+        st = res.score_test(exog_extra=extra, cov_type=cov_type, demean=demean)
     else:
-        st = res.score_test(exog_extra=(ex_mean, ex_disp), cov_type=cov_type)
+        st = res.score_test(
+            exog_extra=(ex_mean, ex_disp), cov_type=cov_type, demean=demean
+        )
 
     exog_full = exog if ex_mean is None else np.column_stack((exog, ex_mean))
     exog2 = np.ones((nobs, 1))
@@ -436,7 +499,8 @@ def test_score_test_negbin_two_parts(which, cov_type):
     else:
         # sandwich form in the scores of the tested parameters after
         # projecting out the scores of the estimated parameters, with nobs
-        # times the sample covariance of the scores, see the HC0 test above
+        # times the sample covariance of the scores or their uncentered outer
+        # product, see the HC0 test above
         k_mean = exog_full.shape[1]
         idx_test = np.r_[
             np.arange(exog.shape[1], k_mean),
@@ -450,7 +514,10 @@ def test_score_test_negbin_two_parts(which, cov_type):
         score_obs = approx_fprime(params, loglikeobs, centered=True)
         u = score_obs[:, idx_test] - score_obs[:, idx_est] @ proj.T
         score_test = score[idx_test]
-        cov_u = nobs * np.atleast_2d(np.cov(u.T))
+        if demean:
+            cov_u = nobs * np.atleast_2d(np.cov(u.T))
+        else:
+            cov_u = u.T @ u
         expected = score_test @ np.linalg.solve(cov_u, score_test)
     # numerical derivatives
     assert_allclose(st.statistic, expected, rtol=1e-4)

@@ -12,7 +12,7 @@ import numpy as np
 from scipy import linalg, stats
 
 from statsmodels.stats.base import LimitedIterationMixin
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation import array_like, bool_like, string_like
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,6 +203,7 @@ def score_test(
     scale=None,
     observed=True,
     *,
+    demean: bool | None = None,
     return_object: bool | None = None,
 ):
     """score test for restrictions or for omitted variables
@@ -319,6 +320,19 @@ def score_test(
         information matrix is used. This currently only applies to GLM where
         EIM is available.
         Warning: This option might still change.
+    demean : bool, optional
+        Whether the covariance of the score for cov_type "HC0" centers the
+        scores of the observations at their mean. If True, it is nobs times
+        the sample covariance of score_obs, with divisor nobs - 1. If False,
+        it is the uncentered outer product of score_obs, which gives the
+        regression-based robust score statistic, see Notes. Not used for
+        cov_type "nonrobust". The default, None, is the same as True and
+        gives a FutureWarning when the "HC0" statistic is computed: after
+        statsmodels 0.18 is released, the default changes to False. Pass
+        False to use the uncentered statistic now, or True to keep the
+        centered statistic.
+
+        .. versionadded:: 0.16.0
     return_object : bool, optional
         No longer used. ``score_test`` always returns a ``ScoreTestResult``,
         which unpacks as the ``(statistic, pvalue)`` tuple this function has
@@ -356,11 +370,18 @@ def score_test(
 
     cov_type is 'HC0'
 
-    The covariance matrix of the score is nobs times the sample covariance
-    of score_obs, that is, the outer product of the scores of the
-    observations centered at their mean and divided by nobs - 1. The
-    statistic is (nobs - 1) / nobs times the robust score statistic that
-    uses the centered outer product of the scores. Under the null
+    The covariance matrix of the score is computed from score_obs, the
+    scores of the observations at the constrained estimates. With
+    ``demean=True``, it is nobs times the sample covariance of score_obs,
+    that is, the outer product of the scores of the observations centered
+    at their mean and divided by nobs - 1. The statistic is (nobs - 1) /
+    nobs times the robust score statistic that uses the centered outer
+    product of the scores. With ``demean=False``, it is the uncentered
+    outer product of the scores. For omitted variables, the statistic is
+    then the regression-based robust score statistic of Wooldridge (1991):
+    nobs minus the sum of squared residuals of the regression of a column
+    of ones on the scores of the parameters of `exog_extra` after
+    projecting out the scores of the estimated parameters. Under the null
     hypothesis the mean of the scores converges to zero, and the centered
     and the uncentered outer product have the same limit.
 
@@ -405,10 +426,17 @@ def score_test(
         `exog_extra` are redundant. A ValueError is raised if all columns
         are redundant, if `exog_extra` has nan or infinite values or if it
         does not have as many rows as `exog`.
+
+    References
+    ----------
+    .. [*] Wooldridge, J. M. (1991). On the application of robust,
+       regression-based diagnostics to models of conditional means and
+       conditional variances. Journal of Econometrics, 47(1), 5-46.
     """
     hypothesis = string_like(
         hypothesis, "hypothesis", options=("joint", "separate"), lower=False
     )
+    demean = bool_like(demean, "demean", optional=True)
     if return_object is not None:
         warnings.warn(
             "return_object has no effect and will be removed after "
@@ -556,8 +584,24 @@ def score_test(
     if cov_type == "nonrobust":
         cov_score_test = -hessian
     elif cov_type.upper() == "HC0":
+        if demean is None:
+            warnings.warn(
+                'score_test with cov_type="HC0" uses the covariance of the '
+                "scores centered at their mean (demean=True). After "
+                "statsmodels 0.18 is released, the default changes to the "
+                "uncentered outer product of the scores (demean=False), the "
+                "regression-based robust score statistic. Pass demean=False "
+                "to use it now, or demean=True to keep the current statistic, "
+                "to silence this warning.",
+                FutureWarning,
+                stacklevel=3,
+            )
+            demean = True
         hinv = -np.linalg.inv(hessian)
-        cov_score = nobs * np.cov(score_obs.T)
+        if demean:
+            cov_score = nobs * np.cov(score_obs.T)
+        else:
+            cov_score = score_obs.T @ score_obs
         # temporary to try out
         lm = _lm_robust(score, r_matrix, hinv, cov_score)
         return lm

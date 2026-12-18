@@ -3169,6 +3169,7 @@ class GLMResults(base.LikelihoodModelResults):
         k_constraints=None,
         observed=True,
         *,
+        demean: bool | None = None,
         return_object: bool | None = None,
     ):
 
@@ -3201,6 +3202,7 @@ class GLMResults(base.LikelihoodModelResults):
             k_constraints=k_constraints,
             scale=None,
             observed=observed,
+            demean=demean,
             return_object=return_object,
         )
 

@@ -6417,7 +6417,9 @@ class TestMNLogitScoreTest:
     def test_score_test_hc0(self):
         """HC0 robust covariance should work for MNLogit score_test."""
         res_drop = self.model_drop.fit(disp=0)
-        res = res_drop.score_test(exog_extra=self.exog_extra, cov_type="HC0")
+        res = res_drop.score_test(
+            exog_extra=self.exog_extra, cov_type="HC0", demean=True
+        )
         assert np.isfinite(res.statistic.item())
         assert 0 <= res.pvalue.item() <= 1
         assert res.k_constraint == 4
