@@ -531,14 +531,15 @@ class Log(Link):
 
     .. versionchanged:: 0.16.0
 
-       Integer and boolean arguments of ``inverse`` and ``inverse_deriv`` are converted
-       to double. Small integer arrays, such as int8 or uint8, gave results in half
-       precision, or with values that overflowed or wrapped around. Fits of GLM and GEE
-       are not affected.
+       Integer and boolean arguments of ``__call__``, ``deriv2``, ``inverse`` and
+       ``inverse_deriv`` are converted to double. Small integer arrays, such as int8
+       or uint8, gave results in half precision, or with values that overflowed or
+       wrapped around. Fits of GLM and GEE are not affected.
     """
 
     def _clean(self, x):
-        return np.clip(x, FLOAT_EPS, np.inf)
+        # np.clip of an integer Series keeps a small integer dtype
+        return np.clip(_integer_to_double(x), FLOAT_EPS, np.inf)
 
     def __call__(self, p, **extra):
         """

@@ -45,3 +45,9 @@
   ``hqic_sigma`` in ``statsmodels.tools.eval_measures`` convert an integer
   ``nobs`` and ``sigma2`` to double. The log of int8 and uint8 values was half
   precision. :pr:`12237`
+- Where integer and boolean data are converted to double, the integer and
+  boolean columns of a ``DataFrame`` are converted too, for example in
+  ``sumofsq`` and ``cov_weighted``, and the ``Log`` link converts an integer
+  pandas ``Series``. The squares and cross products of small integer
+  ``DataFrame`` columns overflowed, and ``Log`` of an int8 or uint8 ``Series``
+  was half precision. :pr:`12237`

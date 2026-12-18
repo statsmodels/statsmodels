@@ -704,6 +704,7 @@ def _link_methods(link, p, z):
     return values + (link(p), link.deriv(p), link.deriv2(p))
 
 
+@pytest.mark.parametrize("container", [np.asarray, pd.Series])
 @pytest.mark.parametrize("dtype", DTYPES, ids=lambda dt: np.dtype(dt).name)
 @pytest.mark.parametrize(
     "link",
@@ -712,10 +713,11 @@ def _link_methods(link, p, z):
         f"Power({link.power})" if type(link) is links.Power else type(link).__name__
     ),
 )
-def test_link_methods(link, dtype):
+def test_link_methods(link, dtype, container):
     # Direct calls of the link methods with integer means and linear
     # predictors: exp and log of int8 and uint8 were half precision, squares
-    # overflowed and negatives of unsigned values wrapped around
+    # overflowed and negatives of unsigned values wrapped around. np.clip of an
+    # integer Series keeps its dtype, where an integer array becomes double.
     rng = np.random.default_rng(1218)
     p = None if link in PROBABILITY_LINKS else rng.integers(1, 30, 40)
     low = 0 if np.dtype(dtype).kind == "u" else -5
@@ -730,9 +732,13 @@ def test_link_methods(link, dtype):
             if np.dtype(dtype).kind == "u":
                 pytest.skip("the linear predictor is negative")
     expected = _link_methods(link, None if p is None else p.astype(float), 1.0 * z)
-    actual = _link_methods(link, None if p is None else p.astype(dtype), z.astype(dtype))
+    actual = _link_methods(
+        link,
+        None if p is None else container(p.astype(dtype)),
+        container(z.astype(dtype)),
+    )
     for act, exp in zip(actual, expected, strict=True):
-        assert_allclose(act, exp, rtol=1e-10)
+        assert_allclose(np.asarray(act), exp, rtol=1e-10)
 
 
 VARIANCE_FUNCTIONS = {
@@ -781,6 +787,25 @@ def test_statespace_diff_pandas(dtype, frame):
     assert_allclose(np.asarray(actual, dtype=float), expected, rtol=1e-12)
     if frame:
         assert actual["y"].dtype == np.float32
+
+
+@pytest.mark.parametrize("dtype", ["int8", "uint8", "int16", "Int8", "bool"])
+def test_integer_frame_columns(dtype):
+    # the integer columns of a DataFrame were not converted, so squares, sums
+    # and products of small integer data overflowed or wrapped around
+    kind = np.uint8 if dtype == "uint8" else np.int8
+    values = Maker(np.float64, kind)((60, 2))
+    if dtype == "bool":
+        values = values % 2
+    data = pd.DataFrame(values, columns=["a", "a"]).astype(dtype)
+    data["z"] = np.linspace(-1, 1, 60, dtype=np.float32)
+    weights = np.linspace(0.5, 1.5, 60)
+    # the float32 column is kept, so the results agree to single precision
+    expected = data.astype(float)
+    assert_allclose(sumofsq(data), sumofsq(expected), rtol=1e-6)
+    actual = cov_weighted(data, weights)
+    for act, exp in zip(actual, cov_weighted(expected, weights), strict=True):
+        assert_allclose(np.asarray(act), np.asarray(exp), rtol=1e-6)
 
 
 def test_beta_model_bool_frame_exog_precision():
