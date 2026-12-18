@@ -237,6 +237,11 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         If False the sandwich covariance is calculated without
         small sample correction.
 
+        .. versionchanged:: 0.16.0
+           With frequency weights, the number of observations in the
+           small sample correction is the sum of the weights. It was the
+           number of rows.
+
       ``df_correction``: bool, optional
         If True (default), then the degrees of freedom for the
         inferential statistics and hypothesis tests, such as

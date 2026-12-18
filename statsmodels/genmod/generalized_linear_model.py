@@ -284,8 +284,15 @@ class GLM(base.LikelihoodModel):
 
     Both frequency and variance weights are verified for all basic results with
     nonrobust or heteroscedasticity robust ``cov_type``. Other robust
-    covariance types have not yet been verified, and at least the small sample
-    correction is currently not based on the correct total frequency count.
+    covariance types have not yet been verified. With frequency weights, the
+    small sample correction of ``cov_type="cluster"`` is based on the total
+    frequency count, the corrections of the other robust covariance types are
+    based on the number of rows.
+
+    .. versionchanged:: 0.16.0
+
+       The small sample correction of ``cov_type="cluster"`` is based on the
+       total frequency count. It was based on the number of rows.
 
     Currently, all residuals are not weighted by frequency, although they may
     incorporate ``n_trials`` for ``Binomial`` and ``var_weights``

@@ -248,6 +248,8 @@ def test_sandwich_freq_weights_expanded():
     # with each row repeated freq_weights times. The heteroscedasticity
     # robust sandwich removes the weights that score_obs includes once,
     # the cluster sandwich sums the weighted scores within each cluster.
+    # The small sample correction of the cluster sandwich counts the
+    # observations of the repeated data, #2827.
     from statsmodels.genmod import families
     from statsmodels.genmod.generalized_linear_model import GLM
 
@@ -271,6 +273,14 @@ def test_sandwich_freq_weights_expanded():
     expected = sw.cov_cluster((score_ex, bread_ex), group[idx],
                               use_correction=False)
     assert_allclose(sw.cov_cluster(res, group, use_correction=False), expected,
+                    rtol=1e-10)
+    expected = sw.cov_cluster((score_ex, bread_ex), group[idx])
+    assert_allclose(sw.cov_cluster(res, group), expected, rtol=1e-10)
+    # the two-way cluster covariance combines three one-way ones
+    group2 = np.tile(np.arange(6), 10)
+    expected = sw.cov_cluster_2groups((score_ex, bread_ex), group[idx],
+                                      group2[idx])[0]
+    assert_allclose(sw.cov_cluster_2groups(res, group, group2)[0], expected,
                     rtol=1e-10)
 
 
@@ -453,10 +463,13 @@ def test_get_sandwich_arrays_tuple_has_default_df_resid():
     xu = rs.standard_normal((20, 3))
     hessian_inv = np.eye(3)
 
-    xu_out, hessian_inv_out, df_resid = sw._get_sandwich_arrays((xu, hessian_inv))
+    xu_out, hessian_inv_out, nobs, df_resid = sw._get_sandwich_arrays(
+        (xu, hessian_inv)
+    )
 
     assert_allclose(xu_out, xu)
     assert_allclose(hessian_inv_out, hessian_inv)
+    assert nobs == 20
     assert df_resid == 17
 
 
@@ -613,7 +626,10 @@ def test_cluster_freq_weights_scale():
         res_w = weighted.fit(cov_type="cluster", cov_kwds={"groups": groups})
 
     # Scaling all weights cancels between the scores and the inverse Hessian.
-    assert_allclose(res_w.bse, res.bse, rtol=1e-8)
+    # The small sample correction (nobs - 1) / (nobs - k_params) counts the
+    # sum of the weights, 40 instead of 80, #2827.
+    ratio = (39 / 37) / (79 / 77)
+    assert_allclose(res_w.bse, res.bse * np.sqrt(ratio), rtol=1e-8)
 
 
 @pytest.mark.parametrize("cov_type", ["cluster", "hac-panel"])
