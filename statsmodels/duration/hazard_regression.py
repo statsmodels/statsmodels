@@ -527,8 +527,7 @@ class PHReg(model.LikelihoodModel):
     ties : {'breslow', 'efron', 'exact'}, optional
         The method used to handle tied times. 'breslow' and 'efron' are
         approximations of the partial likelihood, 'exact' is the exact
-        partial likelihood for discrete times, as ``ties="exact"`` of R's
-        ``coxph``, see Notes.
+        partial likelihood for discrete times, see Notes.
 
         .. versionadded:: 0.16.0
 
@@ -539,10 +538,12 @@ class PHReg(model.LikelihoodModel):
         The method used to handle missing data
     weights : array_like, optional
         Non-negative case weights, for example inverse probability of
-        treatment weights or survey weights. The partial log-likelihood, its
-        score and Hessian, and the robust covariance are weighted as in R's
-        ``survival::coxph``. Observations with weight zero are not used, see
-        Notes. If None, all observations have weight one.
+        treatment weights or survey weights. In the partial log-likelihood
+        and its score and Hessian, the term of each failure is multiplied by
+        its weight and the sums over the risk sets are weighted sums. The
+        robust covariance multiplies the score residuals by the weights.
+        Observations with weight zero are not used, see Notes. If None, all
+        observations have weight one.
 
         .. versionadded:: 0.16.0
     **kwargs
@@ -566,21 +567,19 @@ class PHReg(model.LikelihoodModel):
        list raised an ``AttributeError``.
 
     With case weights, the Efron approximation for tied failure times uses
-    the mean weight of the subjects that fail at a time, as R does. The model
-    based covariance is the inverse of the weighted information matrix. It is
-    not adjusted for the weights, so with weights that are not frequency
-    weights, for example inverse probability weights, the robust covariance
-    of ``fit(groups=...)`` is usually more appropriate. With one group for
-    each observation it equals the robust covariance of R's
-    ``coxph(..., robust=TRUE)``. The score, martingale and Schoenfeld
-    residuals use the weighted risk sets, but are not multiplied by the case
-    weight of the observation, as in ``residuals.coxph`` with its default
-    ``weighted=FALSE``.
+    the mean weight of the subjects that fail at a time. The model based
+    covariance is the inverse of the weighted information matrix. It is not
+    adjusted for the weights, so with weights that are not frequency weights,
+    for example inverse probability weights, the robust covariance of
+    ``fit(groups=...)`` is usually more appropriate. With one group for each
+    observation, it is the sandwich covariance built from the score residual
+    of each observation times its weight. The score, martingale and
+    Schoenfeld residuals use the weighted risk sets, but are not multiplied
+    by the case weight of the observation.
 
     Observations with weight zero are dropped from the risk sets and do not
-    contribute to the fit, whereas R's ``coxph`` rejects zero weights. They
-    are still counted in ``nobs``, which ``fit_regularized`` uses to scale the
-    log-likelihood in its objective.
+    contribute to the fit. They are still counted in ``nobs``, which
+    ``fit_regularized`` uses to scale the log-likelihood in its objective.
 
     With ``ties="exact"``, the term of a failure time with d failures in the
     partial likelihood is the probability that the d subjects that fail at
@@ -589,19 +588,19 @@ class PHReg(model.LikelihoodModel):
     for each risk set. With one failure it is the term of the Breslow
     method. With d > 1 failures and n subjects at risk, it is computed with
     the recursion of Gail, Lubin and Rubinstein (1981), whose cost is
-    proportional to d * (n - d + 1). As in R, case weights other than one,
-    the score and Schoenfeld residuals, and the robust covariance of
+    proportional to d * (n - d + 1). Case weights other than one, the score
+    and Schoenfeld residuals, and the robust covariance of
     ``fit(groups=...)`` are not available with ``ties="exact"``, and neither
     is ``fit_regularized``. The baseline cumulative hazard, the predicted
     survival and cumulative hazard functions, and the martingale residuals use
     the Breslow estimate of the baseline hazard.
 
     The inclusive entry boundary differs from the ``(start, stop]``
-    convention used by R's ``survival::Surv`` counting-process response.
-    Results can differ when an entry time coincides with a failure time.
-    To reproduce the R results in that case, add to the affected `entry`
-    values an amount that is smaller than the smallest gap between distinct
-    observed times.
+    convention of the counting-process formulation, in which an observation
+    is not at risk at its entry time. Results can differ when an entry time
+    coincides with a failure time. To use the ``(start, stop]`` convention in
+    that case, add to the affected `entry` values an amount that is smaller
+    than the smallest gap between distinct observed times.
     """
 
     def __init__(
@@ -1615,9 +1614,8 @@ class PHReg(model.LikelihoodModel):
         The score residuals use the approximation for tied failure times of
         the model, Breslow or Efron. Their sum over the observations is the
         score of the partial likelihood. With case weights, the residuals use
-        the weighted risk sets but are not multiplied by the case weights, as
-        in R's ``residuals.coxph``, and their sum weighted by the case weights
-        is the score.
+        the weighted risk sets but are not multiplied by the case weights,
+        and their sum weighted by the case weights is the score.
 
         Observations that are not used, for example observations in a
         stratum with no observed events, have undefined score residuals, and
@@ -1865,8 +1863,7 @@ class PHReg(model.LikelihoodModel):
         so that it includes the jump at that time. With case weights, the
         Breslow increment at a failure time is the weighted number of
         failures over the weighted sum of the hazard multipliers of the
-        risk set. This is the estimator of ``survfit.coxph`` in R's
-        survival package.
+        risk set.
 
         .. versionchanged:: 0.16.0
 
@@ -2395,8 +2392,8 @@ class PHRegResults(base.LikelihoodModelResults):
         minus its cumulative hazard while it is at risk, using the Breslow or
         Efron approximation for ties of the model. The residuals of a stratum
         add up to 0 at the estimated parameters. With ``ties="exact"``, the
-        cumulative hazard uses the Breslow approximation, as in R, and the
-        residuals of a stratum add up to 0 as well. Observations that are not
+        cumulative hazard uses the Breslow approximation, and the residuals
+        of a stratum add up to 0 as well. Observations that are not
         used, for example observations in a stratum without events, have NaN
         residuals. With
         case weights, the cumulative hazard uses the weighted risk sets, the
