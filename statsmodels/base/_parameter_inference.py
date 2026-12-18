@@ -436,7 +436,7 @@ def score_test(
     hypothesis = string_like(
         hypothesis, "hypothesis", options=("joint", "separate"), lower=False
     )
-    demean = bool_like(demean, "demean", optional=True)
+    demean = bool_like(demean, "demean", optional=True, strict=True)
     if return_object is not None:
         warnings.warn(
             "return_object has no effect and will be removed after "

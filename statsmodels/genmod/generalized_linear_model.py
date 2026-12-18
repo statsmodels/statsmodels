@@ -3192,21 +3192,22 @@ class GLMResults(base.LikelihoodModelResults):
         self.model.df_resid = self.df_resid
         if k_constraints is not None:
             self.model.df_resid += k_constraints
-        res = pinfer.score_test(
-            self,
-            exog_extra=exog_extra,
-            params_constrained=params_constrained,
-            hypothesis=hypothesis,
-            cov_type=cov_type,
-            cov_kwds=cov_kwds,
-            k_constraints=k_constraints,
-            scale=None,
-            observed=observed,
-            demean=demean,
-            return_object=return_object,
-        )
-
-        self.model.df_resid = mod_df_resid
+        try:
+            res = pinfer.score_test(
+                self,
+                exog_extra=exog_extra,
+                params_constrained=params_constrained,
+                hypothesis=hypothesis,
+                cov_type=cov_type,
+                cov_kwds=cov_kwds,
+                k_constraints=k_constraints,
+                scale=None,
+                observed=observed,
+                demean=demean,
+                return_object=return_object,
+            )
+        finally:
+            self.model.df_resid = mod_df_resid
         return res
 
     def _hat_weights(self, observed, scale=None, warn=True):

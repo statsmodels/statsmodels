@@ -354,13 +354,18 @@ def test_score_test_hc0_demean_default(poisson_data, model):
         assert_allclose(st.statistic, st_nonrobust.statistic, rtol=1e-13)
 
 
-def test_score_test_demean_invalid(poisson_data):
+@pytest.mark.parametrize("demean", [np.array([True, False]), "False", 0])
+def test_score_test_demean_invalid(poisson_data, demean):
+    # demean is new, so only bools are accepted: "False" would be True
     endog, exog, exog_extra = poisson_data
     res = GLM(endog, exog, family=families.Poisson()).fit()
+    df_resid = res.model.df_resid
     with pytest.raises(TypeError, match="demean must be a bool"):
         res.score_test(
-            exog_extra=exog_extra, cov_type="HC0", demean=np.array([True, False])
+            exog_extra=exog_extra, cov_type="HC0", demean=demean, k_constraints=2
         )
+    # GLMResults.score_test restores the df_resid of the model it changed
+    assert_allclose(res.model.df_resid, df_resid, rtol=1e-15)
 
 
 @pytest.mark.parametrize("demean", [True, False])
