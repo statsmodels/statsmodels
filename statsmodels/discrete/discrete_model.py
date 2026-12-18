@@ -1610,6 +1610,15 @@ class Poisson(CountModel):
         Returns
         -------
         results : Results instance
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           ``mle_retvals["fcalls"]`` is the number of function calls of the
+           optimization of the transformed model, NaN if its optimizer does
+           not count them. Before, it was that of the fit that creates the
+           results instance, and ``mle_retvals["fcall"]`` was always NaN.
         """
 
         # constraints = (R, q)
@@ -1638,7 +1647,7 @@ class Poisson(CountModel):
         res = self.fit(
             maxiter=0, method="nm", disp=0, warn_convergence=False
         )  # we get a wrapper back
-        res.mle_retvals["fcall"] = res_constr.mle_retvals.get("fcall", np.nan)
+        res.mle_retvals["fcalls"] = res_constr.mle_retvals.get("fcalls", np.nan)
         res.mle_retvals["iterations"] = res_constr.mle_retvals.get("iterations", np.nan)
         res.mle_retvals["converged"] = res_constr.mle_retvals["converged"]
         res._results.params = params
