@@ -276,6 +276,28 @@ def test_autoregressive_nogrid_not_pooled():
     assert len(set(dep_params)) == N_PARTS
 
 
+def test_exchangeable_bias_correction_not_pooled():
+    endog, exog, groups = make_data("poisson")
+    parts = split(endog, exog, groups)
+    mod = DistributedGEE(
+        parts,
+        family=families.Poisson(),
+        cov_struct=cs.Exchangeable(bias_correction=True),
+    )
+    *_, dep_params, dep_stats = mod._first_pass()
+    assert dep_stats is None
+    assert len(set(dep_params)) == N_PARTS
+    res = mod.fit(ctol=1e-10)
+
+    # an overridden update is not pooled either
+    class Unpooled(cs.Exchangeable):
+        def update(self, params):
+            super().update(params)
+
+    plain = DistributedGEE(parts, family=families.Poisson(), cov_struct=Unpooled())
+    assert np.all(np.array(res.dep_params) > plain.fit(ctol=1e-10).dep_params)
+
+
 def test_overridden_update_not_pooled():
     # a subclass's own update is not pooled
     class HalfExchangeable(cs.Exchangeable):
