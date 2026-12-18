@@ -635,7 +635,8 @@ class PandasData(ModelData):
 
     def _convert_endog_exog(self, endog, exog=None):
         # TODO: remove this when we handle dtype systematically
-        endog = np.asarray(endog)
+        # A DataFrame with nullable integer columns is an object array
+        endog = np.asarray(_integer_to_double(endog))
         exog = exog if exog is None else np.asarray(exog, dtype=float)
         if endog.dtype == object:
             raise ValueError(

@@ -7,6 +7,7 @@ from numpy.lib.array_utils import normalize_axis_index
 import pandas as pd
 import scipy.linalg
 
+from statsmodels.base.data import _integer_to_double
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.validation import array_like, int_like, string_like
 
@@ -460,7 +461,15 @@ def nan_dot(A, B):
     .. versionchanged:: 0.16.0
 
        Two 1d arrays are accepted. They raised a TypeError.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `A` and `B` are converted to double. Two integer arrays
+       raised a ValueError, and two boolean arrays gave a boolean result.
     """
+    # A floating A makes the product floating, so that it does not overflow
+    # and can hold the nan of nan * nonzero
+    A = _integer_to_double(A)
     # Find out who should be nan due to nan * nonzero
     should_be_nan_1 = np.dot(np.isnan(A), (B != 0))
     should_be_nan_2 = np.dot((A != 0), np.isnan(B))

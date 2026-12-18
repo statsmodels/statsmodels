@@ -262,13 +262,29 @@ def cy_kim_smoother_log(
     smoothed_marginal_probabilities : ndarray
         Array containing Pr[S_t=s_t | Y_T] - the probability of being in each
         regime conditional on all information. Shaped (k_regimes, nobs).
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer probabilities are converted to double. They raised a ValueError.
     """
 
     # Dimensions
     k_regimes = filtered_joint_probabilities.shape[0]
     nobs = filtered_joint_probabilities.shape[-1]
     order = filtered_joint_probabilities.ndim - 2
-    dtype = filtered_joint_probabilities.dtype
+    # The compiled smoother takes one floating dtype for every array, double
+    # for integer input
+    prefix, dtype, _ = find_best_blas_type(
+        (regime_transition, predicted_joint_probabilities, filtered_joint_probabilities)
+    )
+    predicted_joint_probabilities = predicted_joint_probabilities.astype(
+        dtype, copy=False
+    )
+    filtered_joint_probabilities = filtered_joint_probabilities.astype(
+        dtype, copy=False
+    )
 
     # Storage
     smoothed_joint_probabilities = np.zeros(
@@ -283,9 +299,6 @@ def cy_kim_smoother_log(
     regime_transition = np.log(np.maximum(regime_transition, 1e-20))
 
     # Run Cython smoother iterations
-    prefix, dtype, _ = find_best_blas_type(
-        (regime_transition, predicted_joint_probabilities, filtered_joint_probabilities)
-    )
     func = prefix_kim_smoother_log_map[prefix]
     func(
         nobs,
