@@ -4237,12 +4237,15 @@ def test_count_use_transparams_score(model_class, kwds):
 
 
 # fit optimizes over log(alpha): NegativeBinomial nb1 and nb2 with every
-# method except newton and ncg, GeneralizedPoisson with use_transparams
+# method except newton and ncg, GeneralizedPoisson and NegativeBinomialP
+# with use_transparams
 LOG_ALPHA_CASES = [
     pytest.param(NegativeBinomial, {}, {}, id="nb2"),
     pytest.param(NegativeBinomial, {"loglike_method": "nb1"}, {}, id="nb1"),
     pytest.param(GeneralizedPoisson, {"p": 1}, {"use_transparams": True}, id="gp1"),
     pytest.param(GeneralizedPoisson, {"p": 2}, {"use_transparams": True}, id="gp2"),
+    pytest.param(NegativeBinomialP, {"p": 1}, {"use_transparams": True}, id="nbp1"),
+    pytest.param(NegativeBinomialP, {"p": 2}, {"use_transparams": True}, id="nbp2"),
 ]
 
 

@@ -4757,6 +4757,7 @@ class NegativeBinomialP(CountModel):
 
         return dparams, dalpha
 
+    @_log_alpha_hessian
     def hessian(self, params):
         """
         Generalized Negative Binomial (NB-P) model Hessian matrix of the log-likelihood.
@@ -5002,6 +5003,14 @@ class NegativeBinomialP(CountModel):
             If True, use an internal transformation to impose the
             no-underdispersion constraint, alpha > 0. Default is False.
             The transformation is ignored if ``method`` is "newton" or "ncg".
+
+            .. versionchanged:: 0.16.0
+
+               With use_transparams=True, the optimizer uses the Hessian
+               with respect to log(alpha), consistent with the score. It
+               used the Hessian with respect to alpha, so that optimizers
+               that use the Hessian, such as method="minimize" with
+               min_method="trust-exact", could stop away from the maximum.
         cov_type : str, optional
             Covariance estimator to use when computing parameter covariance.
             "HC1", "HC2" and "HC3" are not implemented and fall back to "HC0"
@@ -5045,10 +5054,13 @@ class NegativeBinomialP(CountModel):
             )
             start_params = np.append(start_params, max(0.05, a))
 
+        skip_hessian = kwargs.get("skip_hessian", False)
         if self._transparams:
-            # the optimizer works with log(alpha)
+            # the optimizer works with log(alpha), the covariance is computed
+            # with respect to alpha after the fit
             start_params = np.array(start_params, dtype=float)
             start_params[-1] = np.log(start_params[-1])
+            kwargs["skip_hessian"] = True
 
         if callback is None:
             # work around perfect separation callback #3895
@@ -5068,7 +5080,7 @@ class NegativeBinomialP(CountModel):
             mlefit.mle_settings["optim_kwds_prelim"] = optim_kwds_prelim
         if use_transparams and method not in ["newton", "ncg"]:
             self._transparams = False
-            mlefit._results.params[-1] = np.exp(mlefit._results.params[-1])
+            self._log_alpha_to_alpha(mlefit, skip_hessian)
 
         nbinfit = NegativeBinomialPResults(self, mlefit._results)
         result = NegativeBinomialPResultsWrapper(nbinfit)
