@@ -684,6 +684,19 @@ def test_std_err(df):
     )
 
 
+def test_std_err_float32():
+    # float32 data raised a TypeError with pandas 3, which does not set the
+    # double standard errors in the float32 standard deviations
+    x = np.random.default_rng(1218).standard_normal(50).astype(np.float32)
+    res = Description(x).frame
+    # pandas computes the standard deviation of float32 data in float32
+    assert_allclose(
+        res.loc["std_err"].to_numpy(dtype=float),
+        scipy.stats.sem(x.astype(np.float64)),
+        rtol=1e-5,
+    )
+
+
 @pytest.mark.parametrize(
     "form", ["ndarray", "list", "tuple", "int", "column", "2d", "2d-list"]
 )
