@@ -27,6 +27,7 @@ from statsmodels.nonparametric.api import (
     KernelCensoredReg,
     KernelReg,
 )
+from statsmodels.othermod.betareg import BetaModel
 from statsmodels.regression.gmm import IVGMM
 from statsmodels.stats.descriptivestats import describe
 from statsmodels.stats.diagnostic import breaks_cusumolsresid, linear_lm
@@ -270,6 +271,25 @@ def test_statespace_diff_pandas(dtype, frame):
     assert_allclose(np.asarray(actual, dtype=float), expected, rtol=1e-12)
     if frame:
         assert actual["y"].dtype == np.float32
+
+
+def test_beta_model_bool_frame_exog_precision():
+    # boolean dummies in a DataFrame made an object array
+    rng = np.random.default_rng(1218)
+    exog = sm.add_constant(rng.standard_normal(200))
+    dummy = rng.random(200) < 0.5
+    endog = rng.beta(2 + dummy, 3, size=200)
+    frame = pd.DataFrame({"const": 1.0, "dummy": dummy})
+    expected = BetaModel(endog, exog, exog_precision=frame.astype(float))
+    model = BetaModel(endog, exog, exog_precision=frame)
+    params = np.array([0.1, 0.2, 1.5, 0.5])
+    assert_allclose(model.loglike(params), expected.loglike(params), rtol=1e-12)
+    new = {"exog": exog[:5], "which": "precision"}
+    assert_allclose(
+        model.predict(params, exog_precision=frame[:5], **new),
+        expected.predict(params, exog_precision=frame.astype(float)[:5], **new),
+        rtol=1e-12,
+    )
 
 
 def test_emplike_aft_bool_censors():
