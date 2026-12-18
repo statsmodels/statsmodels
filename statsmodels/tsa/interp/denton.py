@@ -5,6 +5,7 @@ from numpy import asarray, diag, diag_indices, dot, ones, r_, zeros
 from numpy.linalg import solve
 
 from statsmodels.tools.validation import int_like, string_like
+from statsmodels.tools.validation.validation import _warn_complex
 
 # def denton(indicator, benchmark, freq="aq", **kwargs):
 #    """
@@ -140,6 +141,12 @@ def dentonm(indicator, benchmark, freq="aq", **kwargs):
     sum(X) = A, for each period.  Where X is the benchmarked series, I is
     the indicator, and A is the benchmark.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``indicator`` or ``benchmark`` is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     Bloem, A.M, Dippelsman, R.J. and Maehle, N.O.  2001 Quarterly National
@@ -180,6 +187,8 @@ def dentonm(indicator, benchmark, freq="aq", **kwargs):
         )
 
     # check arrays and make 2d
+    _warn_complex(indicator, "indicator")
+    _warn_complex(benchmark, "benchmark")
     indicator = asarray(indicator)
     if indicator.ndim == 1:
         indicator = indicator[:, None]

@@ -24,6 +24,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tools.tools import Bunch
 from statsmodels.tools.validation import array_like, bool_like, string_like
+from statsmodels.tools.validation.validation import _warn_complex
 
 
 def clip_evals(x, value=0):  # threshold=0, value=0):
@@ -1038,6 +1039,11 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
     The thresholded matrix is returned in COO format, which can easily
     be converted to other sparse formats.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     Examples
     --------
     Here X is a tall data matrix (e.g., with 100,000 rows and 50
@@ -1052,6 +1058,7 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
     >>> cmat = corr_thresholded(x, 0.3)
     """
 
+    _warn_complex(data, "data")
     nrow, ncol = data.shape
 
     if minabs is None:

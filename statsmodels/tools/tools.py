@@ -9,6 +9,7 @@ import scipy.linalg
 
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.validation import array_like, int_like, string_like
+from statsmodels.tools.validation.validation import _warn_complex
 
 
 def asstr2(s):
@@ -302,7 +303,15 @@ def recipr(x):
     ndarray
         The array with 0-filled reciprocals.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     """
+    _warn_complex(x, "x")
     x = np.asarray(x)
     out = np.zeros_like(x, dtype=np.float64)
     nans = np.isnan(x.flat)
@@ -327,7 +336,15 @@ def recipr0(x):
     ndarray
         The array with 0-filled reciprocals.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     """
+    _warn_complex(x, "x")
     x = np.asarray(x)
     out = np.zeros_like(x, dtype=np.float64)
     nans = np.isnan(x.flat)
@@ -388,7 +405,13 @@ def fullrank(x, r=None):
     If the rank of x is known it can be specified as r -- no check
     is made to ensure that this really is the rank of x.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     """
+    _warn_complex(x, "x")
     if r is None:
         r = np.linalg.matrix_rank(x)
 

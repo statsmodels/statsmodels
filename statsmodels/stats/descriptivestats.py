@@ -21,6 +21,7 @@ from statsmodels.tools.validation import (
     float_like,
     int_like,
 )
+from statsmodels.tools.validation.validation import _warn_complex
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -214,7 +215,13 @@ def sign_test(samp, mu0=0):
     and can be interpreted the same as for a t-test. The test-statistic
     is distributed Binom(min(N(+), N(-)), n_trials, .5) where n_trials
     equals N(+) + N(-).
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``samp`` is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
     """
+    _warn_complex(samp, "samp")
     samp = np.asarray(samp)
     if samp.ndim == 2 and samp.shape[1] == 1:
         samp = samp[:, 0]

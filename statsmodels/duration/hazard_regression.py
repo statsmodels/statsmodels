@@ -609,6 +609,11 @@ class PHReg(model.LikelihoodModel):
     coincides with a failure time. To use the ``(start, stop]`` convention in
     that case, add to the affected `entry` values an amount that is smaller
     than the smallest gap between distinct observed times.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``entry`` is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
     """
 
     def __init__(
@@ -639,7 +644,9 @@ class PHReg(model.LikelihoodModel):
             status = np.ones(nrows)
         # The missing data handling needs arrays, not lists
         status = array_like(status, "status", dtype=None)
-        entry = array_like(entry, "entry", dtype=None, optional=True)
+        entry = array_like(
+            entry, "entry", dtype=None, optional=True, allow_complex=False
+        )
         strata = array_like(strata, "strata", dtype=None, optional=True)
         offset = array_like(offset, "offset", dtype=None, optional=True)
 

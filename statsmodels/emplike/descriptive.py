@@ -28,6 +28,7 @@ from statsmodels.base.optimizer import _fit_newton
 from statsmodels.graphics import utils
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tools.validation import array_like, bool_like, is_int_like
+from statsmodels.tools.validation.validation import _warn_complex
 
 
 class EmpLikeTestResult(NamedTuple):
@@ -1452,9 +1453,17 @@ class DescStatMV(_OptFuncts):
 
     nobs : int
         Number of observations
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
     """
 
     def __init__(self, endog):
+        _warn_complex(endog, "endog")
         self.endog = endog
         self.nobs = endog.shape[0]
 

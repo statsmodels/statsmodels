@@ -15,17 +15,47 @@ import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
+from scipy import stats
 
 import statsmodels.api as sm
 from statsmodels.discrete.count_model import ZeroInflatedPoisson
+from statsmodels.duration.survfunc import survdiff
+from statsmodels.emplike.descriptive import DescStat
 from statsmodels.imputation.ros import impute_ros
 from statsmodels.nonparametric.api import KDEMultivariate, KernelReg
+from statsmodels.nonparametric.bandwidths import bw_scott, select_bandwidth
 from statsmodels.othermod.betareg import BetaModel
 from statsmodels.regression.gmm import IVGMM
+from statsmodels.regression.mixed_linear_model import VCSpec
+from statsmodels.regression.process_regression import ProcessMLE
 from statsmodels.regression.rolling import RollingOLS
+from statsmodels.stats.contingency_tables import cochrans_q
+from statsmodels.stats.correlation_tools import corr_thresholded
+from statsmodels.stats.covariance import corr_rank
+from statsmodels.stats.descriptivestats import sign_test
 from statsmodels.stats.diagnostic import breaks_cusumolsresid
-from statsmodels.stats.stattools import durbin_watson
+from statsmodels.stats.gof import gof_binning_discrete
+from statsmodels.stats.multicomp import MultiComparison
+from statsmodels.stats.nonparametric import jonckheere_terpstra, rankdata_2samp
+from statsmodels.stats.outliers_influence import variance_inflation_factor
+from statsmodels.stats.proportion import multinomial_proportions_confint
+from statsmodels.stats.robust_compare import scale_transform
+from statsmodels.stats.stattools import durbin_watson, jarque_bera, medcouple
+from statsmodels.stats.weightstats import DescrStatsW
+from statsmodels.tools.tools import fullrank, recipr, recipr0
+from statsmodels.tsa.innovations.arma_innovations import arma_score, arma_scoreobs
+from statsmodels.tsa.interp.denton import dentonm
 from statsmodels.tsa.statespace.mlemodel import MLEModel
+from statsmodels.tsa.stattools import (
+    acf,
+    acovf,
+    breakvar_heteroskedasticity_test,
+    ccf,
+    pacf,
+    pccf,
+)
+from statsmodels.tsa.stl.mstl import MSTL
+from statsmodels.tsa.tsatools import lagmat
 
 NOBS = 60
 
@@ -76,6 +106,65 @@ def _glm_predict(cast):
     _, exog, positive, counts = _data()
     mod = sm.GLM(counts, exog, family=sm.families.Poisson())
     return mod.predict(np.array([0.5, 0.3]), exog, exposure=cast(positive))
+
+
+def _groups():
+    return np.repeat(np.arange(6), NOBS // 6)
+
+
+def _dentonm(cast, which):
+    # quarterly indicator and annual benchmark 10% above its annual sums
+    indicator = _data()[2][:20]
+    benchmark = 1.1 * indicator.reshape(5, 4).sum(1)
+    if which == "indicator":
+        return dentonm(cast(indicator), benchmark, freq="aq")
+    return dentonm(indicator, cast(benchmark), freq="aq")
+
+
+def _survival(cast, which):
+    # durations, censoring and later entry times, each before its duration
+    _, exog, positive, _ = _data()
+    time = 2.0 * positive
+    status = (positive > 1.3).astype(float)
+    entry = cast(0.5 * positive)
+    if which == "PHReg":
+        return sm.PHReg(time, exog[:, 1], status=status, entry=entry)
+    if which == "SurvfuncRight":
+        return sm.SurvfuncRight(time, status, entry=entry)
+    return survdiff(time, status, _groups() % 2, entry=entry)
+
+
+def _process_mle(cast):
+    endog, exog, positive, _ = _data()
+    time = np.tile(np.arange(10.0), NOBS // 10)
+    return ProcessMLE(endog, exog, exog, exog, None, cast(time), _groups())
+
+
+def _mixedlm_vc(cast):
+    endog, exog, _, _ = _data()
+    groups = _groups()
+    mats = [[cast(exog[groups == g, 1:]) for g in range(6)]]
+    vcs = VCSpec(["slope"], [["x"] * 6], mats)
+    return sm.MixedLM(endog, exog, groups, exog_vc=vcs)
+
+
+def _tables(cast, which):
+    counts = _data()[3][:16].reshape(4, 4) + 1
+    if which == "Table":
+        return sm.stats.Table(cast(counts))
+    if which == "Table2x2":
+        return sm.stats.Table2x2(cast(counts[:2, :2]))
+    return sm.stats.StratifiedTable([cast(counts[:2, :2]), cast(counts[2:, 2:])])
+
+
+def _ordinal_gee(cast):
+    endog, exog, _, _ = _data()
+    return sm.OrdinalGEE(np.digitize(endog, [0.0, 1.0]), cast(exog[:, 1:]), _groups())
+
+
+def _nominal_gee(cast):
+    endog, exog, _, _ = _data()
+    return sm.NominalGEE(np.digitize(endog, [0.0, 1.0]), cast(exog), _groups())
 
 
 def _impute_ros(cast):
@@ -147,13 +236,140 @@ CASES = {
         lambda c: breaks_cusumolsresid(c(_data()[0])),
     ),
     "durbin_watson resids": ("resids", lambda c: durbin_watson(c(_data()[0]))),
+    "acf x": ("x", lambda c: acf(c(_data()[0]), nlags=5)),
+    "acovf x": ("x", lambda c: acovf(c(_data()[0]), nlag=5)),
+    "ccf y": ("y", lambda c: ccf(_data()[0], c(_data()[2]), nlags=5)),
+    "pacf x": ("x", lambda c: pacf(c(_data()[0]), nlags=5)),
+    "pccf x": ("x", lambda c: pccf(c(_data()[0]), _data()[2], nlags=5)),
+    "lagmat x": ("x", lambda c: lagmat(c(_data()[0]), 2)),
+    "cochrans_q x": ("x", lambda c: cochrans_q(c(np.column_stack(_data()[:3]) > 1))),
+    "jonckheere_terpstra samples": (
+        "samples",
+        lambda c: jonckheere_terpstra(np.split(c(_data()[0]), 3)),
+    ),
+    "jarque_bera resids": ("resids", lambda c: jarque_bera(c(_data()[0]))),
+    "medcouple y": ("y", lambda c: medcouple(c(_data()[0]))),
+    "yule_walker x": (
+        "x",
+        lambda c: sm.regression.yule_walker(c(_data()[0]), 2, result_object=True),
+    ),
+    "breakvar_heteroskedasticity_test resid": (
+        "resid",
+        lambda c: breakvar_heteroskedasticity_test(c(_data()[0])),
+    ),
+    "variance_inflation_factor exog": (
+        "exog",
+        lambda c: variance_inflation_factor(c(_data()[1]), 1),
+    ),
+    "DescrStatsW weights": (
+        "weights",
+        lambda c: DescrStatsW(_data()[0], weights=c(_data()[2])),
+    ),
+    "rankdata_2samp x1": ("x1", lambda c: rankdata_2samp(c(_data()[0]), _data()[2])),
+    "rankdata_2samp x2": ("x2", lambda c: rankdata_2samp(_data()[0], c(_data()[2]))),
+    "sign_test samp": ("samp", lambda c: sign_test(c(_data()[0]))),
+    "scale_transform data": ("data", lambda c: scale_transform(c(_data()[0]))),
+    "dentonm indicator": ("indicator", lambda c: _dentonm(c, "indicator")),
+    "dentonm benchmark": ("benchmark", lambda c: _dentonm(c, "benchmark")),
+    "corr_thresholded data": (
+        "data",
+        lambda c: corr_thresholded(c(_data()[1].T), minabs=0.1),
+    ),
+    "bw_scott x": ("x", lambda c: bw_scott(c(_data()[0]))),
+    "select_bandwidth x with weights": (
+        "x",
+        lambda c: select_bandwidth(c(_data()[0]), "scott", None, weights=_data()[2]),
+    ),
+    "gof_binning_discrete rvs": (
+        "rvs",
+        lambda c: gof_binning_discrete(c(_data()[3]), stats.poisson, (3.0,)),
+    ),
+    "MixedLM exog_re": (
+        "exog_re",
+        lambda c: sm.MixedLM(*_data()[:2], _groups(), exog_re=c(_data()[1])),
+    ),
+    "OrdinalGEE exog": ("exog", _ordinal_gee),
+    "NominalGEE exog": ("exog", _nominal_gee),
+    "MSTL endog": ("endog", lambda c: MSTL(c(_data()[0]), periods=4)),
+    "MultiComparison data": (
+        "data",
+        lambda c: MultiComparison(c(_data()[0]), _groups()),
+    ),
+    "DescStatMV endog": ("endog", lambda c: DescStat(c(_data()[1]))),
+    "GEE time": (
+        "time",
+        lambda c: sm.GEE(
+            *_data()[:2],
+            _groups(),
+            time=c(np.tile(np.arange(10.0), NOBS // 10)),
+            cov_struct=sm.cov_struct.Autoregressive(grid=False),
+        ),
+    ),
+    "PHReg entry": ("entry", lambda c: _survival(c, "PHReg")),
+    "SurvfuncRight entry": ("entry", lambda c: _survival(c, "SurvfuncRight")),
+    "survdiff entry": ("entry", lambda c: _survival(c, "survdiff")),
+    "ProcessMLE time": ("time", _process_mle),
+    "MixedLM exog_vc": ("exog_vc", _mixedlm_vc),
+    "Table table": ("table", lambda c: _tables(c, "Table")),
+    "Table2x2 table": ("table", lambda c: _tables(c, "Table2x2")),
+    "StratifiedTable tables": ("tables", lambda c: _tables(c, "StratifiedTable")),
+    "multinomial_proportions_confint counts": (
+        "counts",
+        lambda c: multinomial_proportions_confint(c(_data()[3][:5] + 1)),
+    ),
+    "corr_rank data": (
+        "data",
+        lambda c: corr_rank(c(np.column_stack([_data()[0], _data()[1][:, 1]]))),
+    ),
+    "fullrank x": ("x", lambda c: fullrank(c(_data()[1]))),
+    "recipr x": ("x", lambda c: recipr(c(_data()[0]))),
+    "recipr0 x": ("x", lambda c: recipr0(c(_data()[0]))),
+    "arma_score endog": (
+        "endog",
+        lambda c: arma_score(c(_data()[0]), ar_params=[0.5]),
+    ),
+    "arma_scoreobs endog": (
+        "endog",
+        lambda c: arma_scoreobs(c(_data()[0]), ar_params=[0.5]),
+    ),
 }
 # Complex input raised a TypeError here before it was deprecated, and still
 # does after the warning
 RAISES = {"impute_ros observations"}
 # Converted to double after the warning, which drops the imaginary part with a
 # ComplexWarning, as before
-DROPS_IMAGINARY = {"RollingOLS endog"}
+DROPS_IMAGINARY = {
+    "DescrStatsW weights",
+    "MixedLM exog_vc",
+    "StratifiedTable tables",
+    "Table table",
+    "Table2x2 table",
+    "fullrank x",
+    "multinomial_proportions_confint counts",
+    "recipr x",
+    "recipr0 x",
+    "MSTL endog",
+    "MixedLM exog_re",
+    "NominalGEE exog",
+    "OrdinalGEE exog",
+    "RollingOLS endog",
+    "breakvar_heteroskedasticity_test resid",
+    "cochrans_q x",
+    "dentonm benchmark",
+    "dentonm indicator",
+    "jarque_bera resids",
+    "jonckheere_terpstra samples",
+    "medcouple y",
+    "select_bandwidth x with weights",
+    "variance_inflation_factor exog",
+    "yule_walker x",
+    "acf x",
+    "acovf x",
+    "ccf y",
+    "pacf x",
+    "pccf x",
+    "lagmat x",
+}
 
 
 @pytest.mark.parametrize("dtype", [np.complex64, np.complex128])

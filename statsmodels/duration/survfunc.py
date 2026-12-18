@@ -4,6 +4,7 @@ from scipy.stats.distributions import chi2, norm
 
 from statsmodels.graphics import utils
 from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation.validation import _warn_complex
 
 
 def _calc_survfunc_right(time, status, weights=None, entry=None, compress=True,
@@ -511,6 +512,11 @@ class SurvfuncRight:
        a list `exog` raised an ``AttributeError``, and with lists `time` and
        `entry`, an entry time on or after the event time was not detected.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``entry`` is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     References
     ----------
     D. Zeng (2004).  Estimating marginal survival function by
@@ -530,7 +536,9 @@ class SurvfuncRight:
         freq_weights = self.freq_weights = array_like(
             freq_weights, "freq_weights", dtype=None, optional=True
         )
-        entry = array_like(entry, "entry", dtype=None, optional=True)
+        entry = array_like(
+            entry, "entry", dtype=None, optional=True, allow_complex=False
+        )
         exog = array_like(exog, "exog", dtype=None, optional=True)
         _checkargs(time, status, entry, freq_weights, exog)
 
@@ -920,10 +928,18 @@ def survdiff(time, status, group, weight_type=None, strata=None,
         groups minus 1 degrees of freedom.
     pvalue : float
         The p-value for the chi^2 test
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``entry`` is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
     """
 
     time = np.asarray(time)
     status = np.asarray(status)
+    _warn_complex(entry, "entry")
     group = np.asarray(group)
     if entry is not None:
         entry = np.asarray(entry)
