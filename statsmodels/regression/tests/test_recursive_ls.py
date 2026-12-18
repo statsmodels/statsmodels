@@ -273,6 +273,27 @@ def test_mean_squares(const):
         assert_allclose(res.mse_total, np.var(endog, ddof=1), rtol=1e-10)
 
 
+
+@pytest.mark.parametrize(
+    "dtype",
+    [np.bool_, np.int8, np.uint8, np.intp, np.float32],
+    ids=lambda dt: np.dtype(dt).name,
+)
+def test_integer_data(dtype):
+    # Integer and boolean data are converted to double. Without a constant,
+    # rsquared uses the uncentered total sum of squares, which overflowed for
+    # small integer types
+    rng = np.random.default_rng(1218)
+    high = 1 if dtype is np.bool_ else 100
+    y = rng.integers(0, high, 100, endpoint=True)
+    x = rng.integers(0, high, (100, 2), endpoint=True)
+    res = RecursiveLS(y.astype(dtype), x.astype(dtype)).fit()
+    expected = RecursiveLS(y.astype(float), x.astype(float)).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    assert_allclose(res.uncentered_tss, expected.uncentered_tss, rtol=1e-10)
+    assert_allclose(res.rsquared, expected.rsquared, rtol=1e-10)
+    assert_allclose(res.llf, expected.llf, rtol=1e-10)
+
 def _missing_data(missing):
     rng = np.random.default_rng(1234)
     n = 50

@@ -18,16 +18,19 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from statsmodels.tools.sm_exceptions import SpecificationWarning
+from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.tools.validation import array_like
 
 
-def _ros_sort(df, observations, censorship, warn=False):
+def _ros_sort(df, observations, censorship):
     """
     Prepare a dataframe for ROS
 
     It sorts ascending with
     left-censored observations first. Censored observations larger than
     the maximum uncensored observations are removed from the dataframe.
+    The sort is stable, so equal observations keep their order in `df`,
+    and the rows keep their index labels.
 
     Parameters
     ----------
@@ -44,33 +47,24 @@ def _ros_sort(df, observations, censorship, warn=False):
         observation is left-censored. (i.e., True -> censored,
         False -> uncensored)
 
-    warn : bool, optional
-        Whether to warn when censored observations larger than the
-        maximum uncensored observation are dropped.
-
     Returns
     -------
     sorted_df : DataFrame
         The sorted dataframe with all columns dropped except the
-        observation and censorship columns.
+        observation and censorship columns, with the index labels of
+        `df`.
     """
 
-    # separate uncensored data from censored data
-    censored = df[df[censorship]].sort_values(observations, axis=0)
-    uncensored = df[~df[censorship]].sort_values(observations, axis=0)
+    # separate uncensored data from censored data; the sort is stable so that
+    # tied observations keep their input order whatever sort numpy uses
+    censored = df[df[censorship]].sort_values(observations, axis=0, kind="mergesort")
+    uncensored = df[~df[censorship]].sort_values(observations, axis=0, kind="mergesort")
 
     if censored[observations].max() > uncensored[observations].max():
         censored = censored[censored[observations] <= uncensored[observations].max()]
 
-        if warn:
-            msg = (
-                "Dropping censored observations greater than "
-                "the max uncensored observation."
-            )
-            warnings.warn(msg, SpecificationWarning, stacklevel=2)
-
     combined = pd.concat([censored, uncensored], axis=0)
-    return combined[[observations, censorship]].reset_index(drop=True)
+    return combined[[observations, censorship]]
 
 
 def cohn_numbers(df, observations, censorship):
@@ -474,27 +468,52 @@ def _do_ros(df, observations, censorship, transform_in, transform_out):
     Returns
     -------
     estimated : DataFrame
-        A new dataframe with two new columns: "estimated" and "final".
-        The "estimated" column contains of the values inferred from the
-        best-fit line. The "final" column contains the estimated values
-        only where the original observations were censored, and the original
-        observations everywhere else.
+        A new dataframe with the observation and censorship columns of
+        `df`, the intermediate columns of ROS and two new columns:
+        "estimated" and "final". The "estimated" column contains the
+        values inferred from the best-fit line. The "final" column
+        contains the estimated values only where the original observations
+        were censored, and the original observations everywhere else. The
+        rows are in the order of `df` and have its index. Censored
+        observations larger than the largest uncensored observation
+        cannot be imputed, and the new columns are NaN in their rows.
     """
 
     # compute the Cohn numbers
     cohn = cohn_numbers(df, observations=observations, censorship=censorship)
 
+    # work on positions, so that the input order can be restored at the end
+    # even if the index of df has duplicate labels
+    data = df[[observations, censorship]].reset_index(drop=True)
+
     # (editted for pandas 0.14 compatibility; see commit 63f162e
     #  when `pipe` and `assign` are available)
-    modeled = _ros_sort(df, observations=observations, censorship=censorship)
+    modeled = _ros_sort(data, observations=observations, censorship=censorship)
     modeled.loc[:, "det_limit_index"] = modeled[observations].apply(
         _detection_limit_index, args=(cohn,)
     )
     modeled.loc[:, "rank"] = _ros_group_rank(modeled, "det_limit_index", censorship)
     modeled.loc[:, "plot_pos"] = plotting_positions(modeled, censorship, cohn)
     modeled.loc[:, "Zprelim"] = stats.norm.ppf(modeled["plot_pos"])
+    modeled = _impute(modeled, observations, censorship, transform_in, transform_out)
 
-    return _impute(modeled, observations, censorship, transform_in, transform_out)
+    # _ros_sort drops the censored observations that are larger than the
+    # largest uncensored observation
+    n_dropped = data.shape[0] - modeled.shape[0]
+    if n_dropped > 0:
+        n_censored = data[censorship].sum()
+        warnings.warn(
+            "ROS cannot impute censored observations larger than the largest "
+            f"uncensored observation; the imputed values of {n_dropped} of the "
+            f"{n_censored} censored observations are NaN.",
+            ValueWarning,
+            stacklevel=3,
+        )
+
+    # restore the input order and index, with NaN in the dropped rows
+    estimated = data.join(modeled.drop(columns=[observations, censorship]))
+    estimated.index = df.index
+    return estimated
 
 
 def impute_ros(
@@ -568,14 +587,47 @@ def impute_ros(
     imputed : ndarray or DataFrame
         The final observations where the censored values have either been
         imputed through ROS or substituted as a fraction of the
-        detection limit.
-    """
+        detection limit. The observations are in the input order, and the
+        DataFrame has the index of the input. ROS cannot impute censored
+        observations that are larger than the largest uncensored
+        observation. Their imputed values are NaN, and a ``ValueWarning``
+        is issued.
 
+        .. versionchanged:: 0.16.0
+
+           ROS returns the observations in the input order, with the
+           index of the input, as substitution does. Before, ROS returned
+           them sorted, censored observations first, with a new index,
+           and left out the censored observations larger than the largest
+           uncensored observation.
+
+    Notes
+    -----
+    ROS imputes different values for censored observations that have the
+    same detection limit. They are assigned to these observations in input
+    order, in increasing order of their plotting positions.
+
+    .. versionchanged:: 0.16.0
+
+       Integer observations are converted to double. Substitution raised a
+       ``TypeError`` for integer observations, and the log of small integer
+       observations, such as int8, was computed in half precision.
+
+       Complex observations give a ``FutureWarning`` before they fail as
+       before. They will raise a ``TypeError`` where they enter after
+       statsmodels 0.18 is released.
+    """
     # process arrays into a dataframe, if necessary
     if df is None:
         df = pd.DataFrame({"obs": observations, "cen": censorship})
         observations = "obs"
         censorship = "cen"
+    # a copy, with the observations as floating point numbers, which are
+    # transformed and scaled
+    df = df.copy()
+    df[observations] = array_like(
+        df[observations], "observations", dtype=np.floating, allow_complex=False
+    )
 
     # basic counts/metrics of the dataset
     N_observations = df.shape[0]

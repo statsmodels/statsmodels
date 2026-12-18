@@ -218,6 +218,15 @@ class KDEMultivariate(GenericKDE):
     category. A variable with only one level in the full training data has
     an indicator kernel, independently of its bandwidth.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean data are converted to double. Differences of
+       small integer data, such as int8, overflowed
+       and gave wrong bandwidths and densities.
+
+       Complex data are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
+
     Examples
     --------
     >>> import numpy as np
@@ -743,6 +752,15 @@ class KDEMultivariateConditional(GenericKDE):
     marginal and convolution kernels retain these counts when leaving out
     an observation for either cross-validation criterion. A variable with
     only one training level has an indicator kernel for any bandwidth.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean data are converted to double. Differences of
+       small integer data, such as int8, overflowed
+       and gave wrong bandwidths and densities.
+
+       Complex data are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
 
     References
     ----------

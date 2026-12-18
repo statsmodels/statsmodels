@@ -826,6 +826,11 @@ def test_cov_oneway(cov_list, nobs_list):
 
     where :math:`\Sigma_i` is the covariance of sample `i`.
 
+    .. versionchanged:: 0.16.0
+
+       ``nobs_list`` is converted to double. The sums and products of int8, uint8 and
+       int16 sample sizes overflowed and gave a wrong statistic.
+
     Parameters
     ----------
     cov_list : list of array_like
@@ -879,7 +884,9 @@ def test_cov_oneway(cov_list, nobs_list):
     StataCorp, L. P. Stata Multivariate Statistics: Reference Manual.
     Stata Press Publication.
     """
-    if np.any(np.asarray(nobs_list) <= 0):
+    # integer sample sizes overflow in the sums and squares below
+    nobs_list = array_like(nobs_list, "nobs_list", dtype=np.floating, ndim=1)
+    if np.any(nobs_list <= 0):
         raise ValueError(
             f"nobs must be positive in all samples, got {nobs_list}"
         )

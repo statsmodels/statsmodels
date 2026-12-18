@@ -60,22 +60,25 @@ def test_eval_measures():
     loc = np.where(x != 0)
     err[loc] /= x[loc]
     err[np.where(x == 0)] = np.nan
-    expected = np.sqrt(np.nanmean(err**2, 0) * 100)
+    expected = np.sqrt(np.nanmean(err**2, 0)) * 100
     assert_almost_equal(rmspe(x, y), expected)
     err[np.where(np.isnan(err))] = 0.0
-    expected = np.sqrt(np.nanmean(err**2, 0) * 100)
+    expected = np.sqrt(np.nanmean(err**2, 0)) * 100
     assert_almost_equal(rmspe(x, y, zeros=0), expected)
+
+    # a 10 % prediction error must produce 10.0
+    assert_almost_equal(rmspe(np.array([100.0, 100.0]), np.array([90.0, 110.0])), 10.0)
 
     # integer input must not truncate the percentage errors
     y_int, y_hat_int = np.array([2, 4]), np.array([1, 3])
-    expected = np.sqrt(np.mean(np.array([1 / 2, 1 / 4]) ** 2) * 100)
+    expected = np.sqrt(np.mean(np.array([1 / 2, 1 / 4]) ** 2)) * 100
     assert_almost_equal(rmspe(y_int, y_hat_int), expected)
     assert_almost_equal(rmspe(y_int, y_hat_int), rmspe(y_int * 1.0, y_hat_int))
     # a zero in integer y uses ``zeros``, nan could not be stored in an int array
     y_int = np.array([0, 4])
-    assert_almost_equal(rmspe(y_int, y_hat_int), np.sqrt((1 / 4) ** 2 * 100))
+    assert_almost_equal(rmspe(y_int, y_hat_int), np.sqrt((1 / 4) ** 2) * 100)
     assert_almost_equal(
-        rmspe(y_int, y_hat_int, zeros=0), np.sqrt(np.mean([0, (1 / 4) ** 2]) * 100)
+        rmspe(y_int, y_hat_int, zeros=0), np.sqrt(np.mean([0, (1 / 4) ** 2])) * 100
     )
 
     assert_equal(maxabs(x, y), np.array([14.0, 15.0, 16.0, 17.0, 18.0]))

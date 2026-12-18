@@ -126,7 +126,7 @@ from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import ValueWarning
 from statsmodels.tools.tools import maybe_unwrap_results
-from statsmodels.tools.validation import int_like
+from statsmodels.tools.validation import bool_like, int_like
 
 _mice_data_example_1 = """
     >>> imp = mice.MICEData(data)
@@ -1314,6 +1314,59 @@ _mice_example_2 = """
     """
 
 
+def _check_use_t(use_t, method):
+    # Validate the use_t option of MICE.fit, MICE.combine and MI.fit; None
+    # warns that the default changes, and keeps the normal distribution
+    use_t = bool_like(use_t, "use_t", optional=True, strict=True)
+    if use_t is None:
+        warnings.warn(
+            f"{method} uses the normal distribution for p-values and "
+            "confidence intervals. After statsmodels 0.18 is released, the "
+            "default will change to the t distribution with Barnard-Rubin "
+            "degrees of freedom. Pass use_t=True to use the t distribution "
+            "now, or use_t=False to keep the normal distribution and silence "
+            "this warning.",
+            FutureWarning,
+            stacklevel=3,
+        )
+        use_t = False
+    return use_t
+
+
+def _barnard_rubin(lam, m, df_com):
+    """
+    Degrees of freedom and fraction of missing information for MI inference
+
+    Parameters
+    ----------
+    lam : ndarray
+        The proportion of the variance of each parameter estimate that is
+        due to the missing data, (1 + 1/m) B / T.
+    m : int
+        The number of imputed data sets.
+    df_com : float
+        The degrees of freedom of the analysis model with complete data,
+        inf for large-sample inference.
+
+    Returns
+    -------
+    df : ndarray
+        The degrees of freedom of Barnard and Rubin (1999), or the
+        large-sample degrees of freedom of Rubin (1987) if `df_com` is inf.
+    fmi : ndarray
+        The fraction of missing information of Rubin (1987), which
+        includes a term for the degrees of freedom.
+    """
+    # 1 / df = 1 / df_old + 1 / df_obs, with Rubin's df_old = (m - 1) / lam**2
+    inv_df = lam**2 / (m - 1)
+    if np.isfinite(df_com):
+        df_obs = (df_com + 1) / (df_com + 3) * df_com * (1 - lam)
+        inv_df = inv_df + 1 / df_obs
+    df = 1 / inv_df
+    fmi = lam + (1 - lam) * 2 / (df + 3)
+    return df, fmi
+
+
 class MICE:
 
     __doc__ = f"""\
@@ -1415,7 +1468,7 @@ class MICE:
 
         return result
 
-    def fit(self, n_burnin=10, n_imputations=10):
+    def fit(self, n_burnin=10, n_imputations=10, *, use_t=None):
         """
         Fit a model using MICE
 
@@ -1425,6 +1478,22 @@ class MICE:
             The number of burn-in cycles to skip.
         n_imputations : int, optional
             The number of data sets to impute
+        use_t : bool, optional
+            If True, the p-values and confidence intervals use the t
+            distribution with the Barnard-Rubin degrees of freedom of each
+            parameter, and the fraction of missing information includes a
+            term for the degrees of freedom. If False, they use the normal
+            distribution. The default uses the normal distribution and
+            issues a ``FutureWarning``. See `combine` and `MICEResults`.
+
+            .. versionadded:: 0.16.0
+
+            .. deprecated:: 0.16.0
+
+               After statsmodels 0.18 is released, the default will change
+               to the t distribution. Pass ``use_t=True`` to use it now, or
+               ``use_t=False`` to keep the normal distribution and silence
+               the warning.
 
         Returns
         -------
@@ -1433,6 +1502,7 @@ class MICE:
             results of the analysis model fit to each imputed data
             set.
         """
+        use_t = _check_use_t(use_t, "MICE.fit")
 
         # Run without fitting the analysis model
         self.data.update_all(n_burnin)
@@ -1448,15 +1518,38 @@ class MICE:
         self.endog_names = result.model.endog_names
         self.exog_names = result.model.exog_names
 
-        return self.combine()
+        return self.combine(use_t=use_t)
 
-    def combine(self):
+    def combine(self, *, use_t=None):
         """
         Pool MICE imputation results
 
         This method can only be used after the `fit` method has been
         called.  Returns estimates and standard errors of the analysis
         model parameters.
+
+        Parameters
+        ----------
+        use_t : bool, optional
+            If True, the p-values and confidence intervals use the t
+            distribution with the Barnard-Rubin degrees of freedom of each
+            parameter, and the fraction of missing information includes a
+            term for the degrees of freedom. The degrees of freedom of the
+            analysis model with complete data are the ``df_resid`` of its
+            last fit, or infinite if its results have no ``df_resid``
+            (Rubin's large-sample degrees of freedom). If False, they use
+            the normal distribution. The default uses the normal
+            distribution and issues a ``FutureWarning``. See
+            `MICEResults`.
+
+            .. versionadded:: 0.16.0
+
+            .. deprecated:: 0.16.0
+
+               After statsmodels 0.18 is released, the default will change
+               to the t distribution. Pass ``use_t=True`` to use it now, or
+               ``use_t=False`` to keep the normal distribution and silence
+               the warning.
 
         Returns
         -------
@@ -1465,6 +1558,7 @@ class MICE:
             along with the fraction of missing information for each
             parameter.
         """
+        use_t = _check_use_t(use_t, "MICE.combine")
 
         # Extract a few things from the models that were fit to
         # imputed data sets.
@@ -1500,6 +1594,15 @@ class MICE:
         results = MICEResults(self, params, cov_params / scale)
         results.scale = scale
         results.frac_miss_info = fmi
+        results.lambda_ = fmi
+        if use_t:
+            df_com = getattr(self.results_list[-1], "df_resid", np.inf)
+            df, results.frac_miss_info = _barnard_rubin(
+                fmi, len(self.results_list), df_com
+            )
+            results.use_t = True
+            results.df_resid = df_com
+            results.df_resid_inference = df
         results.exog_names = self.exog_names
         results.endog_names = self.endog_names
         results.model_class = self.model_class
@@ -1508,7 +1611,7 @@ class MICE:
 
 
 class MICEResults(LikelihoodModelResults):
-    """
+    r"""
     Results of a MICE analysis
 
     Holds the parameter estimates and covariance matrix obtained by
@@ -1541,6 +1644,26 @@ class MICEResults(LikelihoodModelResults):
     frac_miss_info : ndarray
         The fraction of missing information for each parameter.  See
         Notes.
+    lambda_ : ndarray
+        The proportion of the variance of each parameter estimate that is
+        due to the missing data.  See Notes.
+
+        .. versionadded:: 0.16.0
+    use_t : bool
+        Whether the p-values and confidence intervals use the t
+        distribution.
+    df_resid : float
+        The degrees of freedom of the analysis model with complete data:
+        the ``df_resid`` of its last fit, or inf if its results have no
+        ``df_resid``.  Only set if `use_t` is True.
+
+        .. versionadded:: 0.16.0
+    df_resid_inference : ndarray
+        The Barnard-Rubin degrees of freedom of each parameter, which the
+        p-values and confidence intervals use.  Only set if `use_t` is
+        True.
+
+        .. versionadded:: 0.16.0
     exog_names : list of str
         The names of the explanatory variables in the analysis
         model.
@@ -1561,10 +1684,37 @@ class MICEResults(LikelihoodModelResults):
     Rubin's rules.  The covariance matrix of the pooled estimates is
     :math:`T = W + (1 + 1/m) B`, where :math:`W` is the average of the
     covariance matrices of the analysis models and :math:`B` is the sample
-    covariance matrix of their parameter estimates.  The fraction of
-    missing information of a parameter is estimated by
-    :math:`(1 + 1/m) B_{jj} / T_{jj}`, which does not include a
-    small-sample adjustment for the degrees of freedom.
+    covariance matrix of their parameter estimates.  The proportion of the
+    variance of a parameter estimate that is due to the missing data is
+    :math:`\lambda = (1 + 1/m) B_{jj} / T_{jj}` (``lambda_``).
+
+    If `use_t` is False, the p-values and confidence intervals use the
+    normal distribution, and the fraction of missing information is
+    :math:`\lambda`, which does not include a small-sample adjustment for
+    the degrees of freedom.
+
+    If `use_t` is True, they use the t distribution with the degrees of
+    freedom of Barnard and Rubin (1999)
+
+    .. math::
+
+       \nu = \left(\frac{1}{\nu_{old}} + \frac{1}{\nu_{obs}}\right)^{-1},
+       \quad \nu_{old} = \frac{m - 1}{\lambda^2},
+       \quad \nu_{obs} = \frac{\nu_{com} + 1}{\nu_{com} + 3} \nu_{com}
+       (1 - \lambda),
+
+    where :math:`\nu_{com}` is the degrees of freedom of the analysis model
+    with complete data (``df_resid``).  If it is infinite,
+    :math:`\nu = \nu_{old}` is the large-sample degrees of freedom of
+    Rubin (1987).  The fraction of missing information is then
+    :math:`\lambda + 2 (1 - \lambda) / (\nu + 3)` (Rubin, 1987).
+
+    References
+    ----------
+    .. [*] Barnard, J. and Rubin, D. B. (1999). Small-sample degrees of
+       freedom with multiple imputation. Biometrika, 86(4), 948-955.
+    .. [*] Rubin, D. B. (1987). Multiple Imputation for Nonresponse in
+       Surveys. New York: Wiley.
     """
 
     def __init__(self, model, params, normalized_cov_params):

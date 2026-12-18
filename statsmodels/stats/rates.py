@@ -12,6 +12,7 @@ from typing import ClassVar
 import numpy as np
 from scipy import optimize, stats
 
+from statsmodels.base.data import _integer_to_double
 from statsmodels.stats._inference_tools import _mover_confint
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.stats.weightstats import _zstat_generic2
@@ -114,6 +115,12 @@ def test_poisson(
     """
     Test for one sample poisson mean or rate
 
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean ``count`` and ``nobs`` are converted to double. The
+       square roots of int8 and uint8 counts were half precision, which changed the
+       results of the ``"sqrt"`` method.
+
     Parameters
     ----------
     count : array_like
@@ -177,6 +184,8 @@ def test_poisson(
         np.asarray(x) if isinstance(x, (list, tuple)) else x
         for x in (count, nobs, value)
     )
+    # the square roots of NumPy integer counts are half or single precision
+    count, nobs = _integer_to_double(count), _integer_to_double(nobs)
     # a negative count or exposure or a zero exposure used to flow through
     # the arithmetic silently (nan statistics, nonsense rates) or crash with
     # a bare ZeroDivisionError
@@ -288,6 +297,12 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
     All current methods are central, that is the probability of each tail is
     smaller or equal to alpha / 2.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean ``count`` and ``exposure`` are converted to double. The
+       square roots of int8 and uint8 counts were half precision, which changed the
+       ``"sqrt"`` intervals.
+
     Parameters
     ----------
     count : array_like
@@ -384,8 +399,8 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
        https://doi.org/10.1080/03610920802255856.
 
     """
-    count = array_like(count, "count", dtype=None, mindim=0)
-    exposure = array_like(exposure, "exposure", dtype=None, mindim=0)
+    count = array_like(count, "count", dtype=np.floating, mindim=0)
+    exposure = array_like(exposure, "exposure", dtype=np.floating, mindim=0)
     alpha = array_like(alpha, "alpha", dtype=None, mindim=0)
     count = count.item() if count.ndim == 0 else count
     exposure = exposure.item() if exposure.ndim == 0 else exposure
@@ -1016,6 +1031,11 @@ def test_poisson_2indep(
     - H1: rate1 / rate2 - value > 0   if alternative = 'larger'
     - H1: rate1 / rate2 - value < 0   if alternative = 'smaller'
 
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean counts and exposures are converted to double. The
+       products of int8 counts overflowed and gave wrong score tests.
+
     Parameters
     ----------
     count1 : int or array_like
@@ -1137,6 +1157,11 @@ def test_poisson_2indep(
     # that the results keep their types.
     count1, count2 = (
         np.asarray(x) if isinstance(x, (list, tuple)) else x for x in (count1, count2)
+    )
+    # NumPy integer counts and exposures, such as the sum of a uint8 column,
+    # overflow or wrap around in the products and differences below
+    count1, exposure1, count2, exposure2 = (
+        _integer_to_double(x) for x in (count1, exposure1, count2, exposure2)
     )
 
     # shortcut names
@@ -1371,6 +1396,11 @@ def etest_poisson_2indep(
     - H1: rate1 / rate2 - value > 0   if alternative = 'larger'
     - H1: rate1 / rate2 - value < 0   if alternative = 'smaller'
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean counts and exposures are converted to double. int8 counts
+       raised a ``ValueError``.
+
     Parameters
     ----------
     count1 : int
@@ -1437,11 +1467,10 @@ def etest_poisson_2indep(
         },
         removed_after="0.17",
     )
+    # NumPy integer counts overflow in the products below
     y1, n1, y2, n2 = (
-        np.asarray(count1),
-        np.asarray(exposure1),
-        np.asarray(count2),
-        np.asarray(exposure2),
+        _integer_to_double(np.asarray(x))
+        for x in (count1, exposure1, count2, exposure2)
     )
     _check_counts_exposures_2indep(y1, n1, y2, n2)
     d = n2 / n1
@@ -1604,6 +1633,11 @@ def tost_poisson_2indep(
 
     - H0: rate1 - rate2 <= low or upp <= rate1 - rate2
     - H1: low < rate1 - rate2 < upp
+
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean counts and exposures are converted to double. The
+       products of int8 counts overflowed and gave wrong tests.
 
     Parameters
     ----------
@@ -1772,6 +1806,11 @@ def nonequivalence_poisson_2indep(
     - H0: rate1 - rate2 <= low or upp <= rate1 - rate2
     - H1: low < rate1 - rate2 < upp
 
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean counts and exposures are converted to double. The
+       products of int8 counts overflowed and gave wrong tests.
+
     Parameters
     ----------
     count1 : int
@@ -1878,6 +1917,12 @@ def confint_poisson_2indep(
 ):
     """
     Confidence interval for ratio or difference of 2 indep poisson rates
+
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean counts and exposures are converted to double. The score
+       intervals of int8 counts were wrong, and with ``compare="diff"`` also those of
+       uint8 counts.
 
     Parameters
     ----------
@@ -1999,6 +2044,11 @@ def confint_poisson_2indep(
     # that the results keep their types.
     count1, count2 = (
         np.asarray(x) if isinstance(x, (list, tuple)) else x for x in (count1, count2)
+    )
+    # NumPy integer counts and exposures, such as the sum of a uint8 column,
+    # overflow or wrap around in the products and differences below
+    count1, exposure1, count2, exposure2 = (
+        _integer_to_double(x) for x in (count1, exposure1, count2, exposure2)
     )
 
     # shortcut names
@@ -2299,6 +2349,11 @@ def power_poisson_ratio_2indep(
     This is based on Zhu and Zhu and Lakkis. It does not directly correspond
     to `test_poisson_2indep`.
 
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean sample sizes are converted to double. The square roots
+       of int8 and uint8 sample sizes were half precision, which changed the power.
+
     Parameters
     ----------
     rate1 : float
@@ -2586,6 +2641,11 @@ def power_equivalence_poisson_2indep(
     """
     Power of equivalence test of ratio of 2 independent poisson rates
 
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean sample sizes are converted to double. The square roots
+       of int8 and uint8 sample sizes were half precision, which changed the power.
+
     Parameters
     ----------
     rate1 : float
@@ -2690,7 +2750,9 @@ def power_equivalence_poisson_2indep(
         )
     nobs_ratio = _check_nobs_ratio(nobs_ratio)
     _check_rates(rate1, rate2)
-    rate1, rate2, nobs1 = np.asarray(rate1), np.asarray(rate2), np.asarray(nobs1)
+    # np.sqrt of int8 and uint8 sample sizes is half precision
+    rate1, rate2 = np.asarray(rate1), np.asarray(rate2)
+    nobs1 = _integer_to_double(np.asarray(nobs1))
 
     nobs2 = nobs_ratio * nobs1
     v1 = dispersion / exposure * (1 / rate1 + 1 / (nobs_ratio * rate2))
@@ -2877,6 +2939,11 @@ def power_poisson_diff_2indep(
 ):
     """
     Power of ztest for the difference between two independent poisson rates
+
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean sample sizes are converted to double. The square roots
+       of int8 and uint8 sample sizes were half precision, which changed the power.
 
     Parameters
     ----------
@@ -3115,6 +3182,11 @@ def power_negbin_ratio_2indep(
     """
     Power of test of ratio of 2 independent negative binomial rates
 
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean sample sizes are converted to double. The square roots
+       of int8 and uint8 sample sizes were half precision, which changed the power.
+
     Parameters
     ----------
     rate1 : float
@@ -3285,6 +3357,11 @@ def power_equivalence_neginb_2indep(
     """
     Power of equivalence test of ratio of 2 indep. negative binomial rates
 
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean sample sizes are converted to double. The square roots
+       of int8 and uint8 sample sizes were half precision, which changed the power.
+
     Parameters
     ----------
     rate1 : float
@@ -3394,7 +3471,9 @@ def power_equivalence_neginb_2indep(
         )
     nobs_ratio = _check_nobs_ratio(nobs_ratio)
     _check_rates(rate1, rate2)
-    rate1, rate2, nobs1 = np.asarray(rate1), np.asarray(rate2), np.asarray(nobs1)
+    # np.sqrt of int8 and uint8 sample sizes is half precision
+    rate1, rate2 = np.asarray(rate1), np.asarray(rate2)
+    nobs1 = _integer_to_double(np.asarray(nobs1))
 
     nobs2 = nobs_ratio * nobs1
 

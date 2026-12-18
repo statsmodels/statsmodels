@@ -1,0 +1,7 @@
+- ``PenalizedMixin.fit`` with ``trim`` did not trim when the only parameter
+  below the threshold was the first one and returned the untrimmed
+  estimates. It is now set to zero like any other parameter. :pr:`12203`
+- ``VariableScreening`` with ``ranking_attr="predicted_poisson"`` raised
+  ``UnboundLocalError`` and with ``use_weights=False`` raised ``TypeError``.
+  Both options now work; with ``use_weights=False`` every parameter is
+  penalized with the same weight. :pr:`12203`

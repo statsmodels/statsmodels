@@ -14,6 +14,7 @@ from statsmodels.emplike.descriptive import (
     DescStatUV,
     EmpLikeTestResult,
 )
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 from .results.el_results import DescStatRes
 
@@ -360,6 +361,67 @@ def test_multivariate_namedtuple(attr, args):
         legacy = meth(*args)
     assert len(legacy) == 2
     assert_almost_equal(legacy, full[:2], 10)
+
+
+# For each test: its arguments, the scipy optimizer over the nuisance
+# parameters, the option that stops it early, the position of its convergence
+# flag in the full output, the stored result, the degrees of freedom and the
+# name of the optimization in the warning
+STOPPED_OPTIMIZERS = {
+    "test_var": ((3,), "fminbound", {"maxfun": 1}, 2, "test_var_3", 1, "bounded"),
+    "test_skew": ((0,), "fmin_powell", {"maxiter": 1}, -1, "test_skew", 1, "Powell"),
+    "test_kurt": ((0,), "fmin_powell", {"maxiter": 1}, -1, "test_kurt_0", 1, "Powell"),
+    "test_joint_skew_kurt": (
+        (0, 0),
+        "fmin_powell",
+        {"maxiter": 1},
+        -1,
+        "test_joint_skew_kurt",
+        2,
+        "Powell",
+    ),
+    "test_corr": ((0.5,), "fmin", {"maxiter": 1}, -1, "test_corr", 1, "Nelder-Mead"),
+}
+
+
+@pytest.mark.parametrize("attr", list(STOPPED_OPTIMIZERS))
+@pytest.mark.thread_unsafe(reason="Patches scipy.optimize")
+def test_warns_without_convergence(monkeypatch, attr):
+    # The iteration limits of the optimizations over the nuisance parameters
+    # cannot be set, so the optimizer is patched to stop early
+    args, optimizer, stop, flag_pos, ref, df, name = STOPPED_OPTIMIZERS[attr]
+    data = np.asarray(star98.load().exog)[:50]
+    endog = data[:, 5:7] if attr == "test_corr" else data[:, 5]
+    meth = getattr(DescStat(endog), attr)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        converged = meth(*args, result_object=True)
+    # Matlab, see DescStatRes in results/el_results.py; the stored values have
+    # five or six significant digits
+    assert_allclose(converged[:2], getattr(DescStatRes(), ref), rtol=1e-4)
+
+    real_optimizer = getattr(optimize, optimizer)
+    outputs = []
+
+    def stop_early(*opt_args, **opt_kwargs):
+        out = real_optimizer(*opt_args, **{**opt_kwargs, **stop})
+        outputs.append(out)
+        return out
+
+    monkeypatch.setattr(optimize, optimizer, stop_early)
+    with pytest.warns(ConvergenceWarning, match=f"The {name} optimization") as rec:
+        stopped = meth(*args, result_object=True)
+    # only this warning, attributed to the caller
+    assert [w.category for w in rec] == [ConvergenceWarning]
+    assert rec[0].filename == __file__
+    # the optimizer reported that it stopped before it converged
+    assert len(outputs) == 1
+    assert outputs[0][flag_pos] != 0
+    # the statistic is the value where the optimizer stopped, above the minimum
+    llr = outputs[0][1]
+    assert_allclose(stopped.llr, llr, rtol=1e-15)
+    assert_allclose(stopped.pvalue, stats.chi2.sf(llr, df), rtol=1e-15)
+    assert stopped.llr > converged.llr
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib and monkeypatches Axes.contour")

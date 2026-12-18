@@ -266,6 +266,17 @@ class KernelReg(GenericKDE):
            `endog` is 1-D.  It was a 2-D array with a single column.
     exog : ndarray
         The independent variables, 2-D with one column per variable.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean data are converted to double. Differences of
+       small integer data, such as int8, overflowed
+       and gave wrong bandwidths and fitted values.
+
+       Complex data are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
     """
 
     # The leave-one-out criterion at a bandwidth for which an estimate has no
@@ -1362,6 +1373,15 @@ class KernelCensoredReg(KernelReg):
     and `TestRegCoefD`.  With censored observations, the test rejects a true
     null hypothesis more often than its level in small samples, see the
     Notes of these classes for the size in simulations.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean data are converted to double. Differences of
+       small integer data, such as int8, overflowed
+       and gave wrong bandwidths and fitted values.
+
+       Complex data are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
     """
 
     @deprecate_kwarg("seed", "rng")

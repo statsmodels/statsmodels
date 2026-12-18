@@ -18,7 +18,7 @@ import pandas as pd
 from scipy.stats import norm
 
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
-from statsmodels.base.data import PandasData
+from statsmodels.base.data import PandasData, _integer_to_double
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.eval_measures import aic, aicc, bic, hqic
@@ -207,6 +207,10 @@ class MLEModel(tsbase.TimeSeriesModel):
     child class (and the `transform` and `untransform` methods, if needed).
     """
 
+    # The state space representation has complex variants, so complex endog is
+    # not deprecated as in other models
+    _allow_complex_data = True
+
     def __init__(self, endog, k_states, exog=None, dates=None, freq=None, **kwargs):
         # Initialize the model base
         super().__init__(endog=endog, exog=exog, dates=dates, freq=freq, missing="none")
@@ -242,8 +246,10 @@ class MLEModel(tsbase.TimeSeriesModel):
         exog : ndarray or None
             The exogenous data, if any.
         """
+        # integer and boolean data are converted to double, as in ModelData
         endog = np.require(
-            np.array(self.data.orig_endog, copy=True), requirements=["W", "C"]
+            _integer_to_double(np.array(self.data.orig_endog, copy=True)),
+            requirements=["W", "C"],
         ).copy()
         exog = self.data.orig_exog
         if exog is not None:

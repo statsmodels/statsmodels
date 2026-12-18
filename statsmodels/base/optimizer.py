@@ -450,6 +450,7 @@ def _fit_minimize(
             allvecs.append(np.array(xk, dtype=float))
             if user_callback is not None:
                 return user_callback(xk, *args)
+            return None
 
     res = optimize.minimize(
         f,

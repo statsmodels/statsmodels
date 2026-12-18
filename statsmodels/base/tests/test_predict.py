@@ -419,6 +419,58 @@ def test_get_prediction_linear_extra_params():
     assert_allclose(pred.se, np.sqrt(np.sum(new @ cov * new, axis=1)), rtol=1e-10)
 
 
+def test_get_prediction_linear_index():
+    # index selects the parameters of exog if they are not the first ones,
+    # here those of the count model after the inflation constant of a
+    # zero-inflated Poisson model. It was replaced by the first parameters.
+    from statsmodels.base._prediction_inference import get_prediction_linear
+    from statsmodels.discrete.count_model import ZeroInflatedPoisson
+
+    rng = np.random.default_rng(1357)
+    exog = np.column_stack((np.ones(300), rng.standard_normal(300)))
+    endog = rng.poisson(np.exp(0.5 + 0.3 * exog[:, 1]))
+    endog[rng.uniform(size=300) < 0.2] = 0
+    res = ZeroInflatedPoisson(endog, exog).fit(method="newton", disp=0)
+    new = np.column_stack((np.ones(3), [-0.5, 0.2, 1.3]))
+    pred = get_prediction_linear(res, new, index=np.arange(1, 3))
+    params = res.params[1:]
+    cov = res.cov_params()[1:, 1:]
+    assert_allclose(pred.predicted, new @ params, rtol=1e-12)
+    assert_allclose(pred.se, np.sqrt(np.sum(new @ cov * new, axis=1)), rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "link, transform", [(None, None), (None, "logit"), ("logit", "identity")]
+)
+def test_params_transform_univariate(cpunish_poisson, link, transform):
+    # transform is an alias of link, used if link is None; it was ignored, so
+    # that transform without link raised AttributeError. The default is the
+    # log link.
+    from statsmodels.base._prediction_inference import params_transform_univariate
+
+    get_link = {"logit": families.links.Logit, "identity": families.links.Identity}
+    kwds = {}
+    if link is not None:
+        kwds["link"] = get_link[link]()
+    if transform is not None:
+        kwds["transform"] = get_link[transform]()
+    endog, exog, _ = cpunish_poisson
+    res = GLM(endog, exog, family=families.Poisson()).fit()
+    pt = params_transform_univariate(res.params, res.cov_params(), **kwds)
+
+    params, bse = res.params, res.bse
+    if kwds:
+        inverse, deriv = expit, expit(params) * (1 - expit(params))
+    else:
+        inverse, deriv = np.exp, np.exp(params)
+    assert_allclose(pt.predicted_mean, inverse(params), rtol=1e-12)
+    assert_allclose(pt.se_mean, deriv * bse, rtol=1e-12)
+    q = stats.norm.ppf(0.975)
+    ci = inverse(np.column_stack((params - q * bse, params + q * bse)))
+    assert_allclose(pt.conf_int(), ci, rtol=1e-12)
+    pdt.assert_index_equal(pt.summary_frame().index, params.index)
+
+
 def test_get_prediction_logit_mean():
     # the endpoint transformation uses the link of the model
     from statsmodels.discrete.discrete_model import Logit

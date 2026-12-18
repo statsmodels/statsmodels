@@ -1,4 +1,4 @@
-from statsmodels.compat.pandas import MONTH_END, YEAR_END, assert_index_equal
+from statsmodels.compat.pandas import assert_index_equal
 from statsmodels.compat.platform import PLATFORM_WIN
 from statsmodels.compat.python import PYTHON_IMPL_WASM, lrange
 
@@ -2203,7 +2203,7 @@ def test_pandasacovf():
 
 def test_acovf2d():
     dta = sunspots.load_pandas().data
-    dta.index = date_range(start="1700", end="2009", freq=YEAR_END)[:309]
+    dta.index = date_range(start="1700", end="2009", freq="YE")[:309]
     del dta["YEAR"]
     res = acovf(dta, fft=False)
     assert_equal(res, acovf(dta.values, fft=False))
@@ -2458,7 +2458,7 @@ def test_arma_order_select_ic():
     assert res.bic.index.equals(bic.index)
     assert res.bic.columns.equals(bic.columns)
 
-    index = pd.date_range("2000-1-1", freq=MONTH_END, periods=len(y))
+    index = pd.date_range("2000-1-1", freq="ME", periods=len(y))
     y_series = pd.Series(y, index=index)
     res_pd = arma_order_select_ic(
         y_series, max_ar=2, max_ma=1, ic=["aic", "bic"], trend="n"

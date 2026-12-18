@@ -5,10 +5,8 @@ from statsmodels.compat.python import (
     lmap,
     lrange,
     lzip,
-    with_metaclass,
 )
 
-from abc import ABCMeta, abstractmethod
 import sys
 
 import pytest
@@ -59,31 +57,3 @@ def test_lzip():
 def test_lzip_unequal_lengths():
     with pytest.raises(ValueError, match="shorter than argument 1"):
         lzip([1, 2, 3], "ab")
-
-
-class _Base:
-    def base_method(self):
-        return "base"
-
-
-@pytest.mark.parametrize("bases", [(), (_Base,)], ids=["no-base", "base"])
-def test_with_metaclass(bases):
-    class Abstract(with_metaclass(ABCMeta, *bases)):
-        @abstractmethod
-        def value(self):
-            pass
-
-    class Concrete(Abstract):
-        def value(self):
-            return 1
-
-    assert type(Abstract) is ABCMeta
-    # The temporary class is not a base of the class
-    assert Abstract.__bases__ == (bases or (object,))
-    assert Abstract.__mro__ == (Abstract, *bases, object)
-    with pytest.raises(TypeError, match="abstract"):
-        Abstract()
-    assert Concrete().value() == 1
-    assert isinstance(Concrete(), Abstract)
-    if bases:
-        assert Concrete().base_method() == "base"

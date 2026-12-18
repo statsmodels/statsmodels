@@ -1130,6 +1130,82 @@ def test_get_distribution_var_std(case):
     assert_equal(np.isnan(dist.var()), ~used)
 
 
+def test_get_distribution_scale():
+    # The model has no scale parameter: scale 1 is accepted, as Mediation
+    # passes the scale of the fitted model, which is 1. Another value is
+    # ignored with a FutureWarning, and will raise after 0.18.
+    time, status, exog, _, strata, _ = _baseline_hazard_data()
+    res = PHReg(time, exog, status, strata=strata).fit(disp=0)
+    assert_allclose(res.scale, 1.0, rtol=1e-15)
+    dist = res.model.get_distribution(res.params)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for scale in (1, np.float64(1.0), res.scale, None):
+            dist_s = res.model.get_distribution(res.params, scale=scale)
+            assert_allclose(dist_s.xk, dist.xk, rtol=1e-15)
+            assert_allclose(dist_s.pk, dist.pk, rtol=1e-15)
+    with pytest.warns(FutureWarning, match="no scale parameter") as record:
+        dist_s = res.model.get_distribution(res.params, scale=2.0)
+    assert record[0].filename == __file__
+    assert_allclose(dist_s.pk, dist.pk, rtol=1e-15)
+    with pytest.raises(TypeError, match="scale"):
+        res.model.get_distribution(res.params, scale="2")
+
+
+def test_rvs_n():
+    # rvs draws one value from each distribution, so n is the number of
+    # distributions, as Mediation passes it. Another value is ignored with a
+    # FutureWarning, and will raise after 0.18.
+    time, status, exog, _, _, _ = _baseline_hazard_data()
+    dist = PHReg(time, exog, status).fit(disp=0).get_distribution()
+    n_dist = dist.xk.shape[0]
+    expected = dist.rvs(rng=np.random.default_rng(0))
+    assert expected.shape == (n_dist,)
+    # Each draw is a support point of its distribution with positive mass
+    pos = (dist.xk == expected[:, None]).argmax(1)
+    assert np.all(dist.pk[np.arange(n_dist), pos] > 0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for n in (n_dist, np.int64(n_dist), float(n_dist), None):
+            draws = dist.rvs(n, rng=np.random.default_rng(0))
+            assert_allclose(draws, expected, rtol=1e-15)
+    with pytest.warns(FutureWarning, match="n must be 80") as record:
+        draws = dist.rvs(5, rng=np.random.default_rng(0))
+    assert record[0].filename == __file__
+    assert_allclose(draws, expected, rtol=1e-15)
+    with pytest.raises(TypeError, match="n"):
+        dist.rvs(5.5)
+
+
+def test_mediation_phreg_mediator_no_warning():
+    # Mediation passes the scale of the fitted mediator model to
+    # get_distribution and the number of rows to rvs, so that a proportional
+    # hazards mediator gives no warning.
+    from statsmodels.regression.linear_model import OLS
+    from statsmodels.stats.mediation import Mediation
+
+    rng = np.random.default_rng(3121)
+    n = 200
+    treat = rng.integers(0, 2, n).astype(float)
+    mtime = rng.exponential(np.exp(-0.5 * treat))
+    mstatus = (rng.uniform(size=n) < 0.8).astype(float)
+    y = 0.5 * treat + mtime + rng.normal(size=n)
+    df = pd.DataFrame({"y": y, "treat": treat, "mtime": mtime, "mstatus": mstatus})
+    outcome_model = OLS.from_formula("y ~ treat + mtime", data=df)
+    mediator_model = PHReg.from_formula("mtime ~ treat", status="mstatus", data=df)
+    med = Mediation(outcome_model, mediator_model, "treat", "mtime")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        res = med.fit(n_rep=5, rng=np.random.default_rng(0))
+    # The outcome model is linear without an interaction, so in each draw
+    # the direct effect is the treatment coefficient and the mediated effect
+    # does not depend on the treatment level either. The mediator times of
+    # the treated are shorter, so the mediated effects are negative.
+    assert_allclose(res.ADE_ctrl, res.ADE_tx, rtol=1e-10)
+    assert_allclose(res.ACME_ctrl, res.ACME_tx, rtol=1e-10)
+    assert np.all(res.ACME_ctrl < 0)
+
+
 def _weights_model(case, weights="w"):
     d = weights_results.data
     exog = np.column_stack([d["x"], d["z"]])

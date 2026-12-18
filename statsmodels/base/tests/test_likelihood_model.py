@@ -39,7 +39,7 @@ class _PoissonGeneric(GenericLikelihoodModel):
         xb = self.exog @ params
         return self.endog * xb - np.exp(xb) - gammaln(self.endog + 1)
 
-    def score_obs(self, params):
+    def score_obs(self, params, **kwds):
         mu = np.exp(self.exog @ params)
         return (self.endog - mu)[:, None] * self.exog
 
@@ -308,8 +308,8 @@ def test_hessian_not_invertible_warns(data):
         def loglikeobs(self, params):
             return super().loglikeobs(np.r_[params[:2], 0.0])
 
-        def score_obs(self, params):
-            sc = super().score_obs(np.r_[params[:2], 0.0])
+        def score_obs(self, params, **kwds):
+            sc = super().score_obs(np.r_[params[:2], 0.0], **kwds)
             sc[:, 2] = 0
             return sc
 
@@ -448,6 +448,49 @@ def test_bootstrap_cloneattr():
         # closed-form estimate of the scale for the given location, bfgs
         # stops at a gradient norm of 1e-5
         assert_allclose(row, [np.sqrt(np.mean((sample - 1.0) ** 2))], rtol=1e-4)
+
+
+@pytest.mark.parametrize("case", ["extra_params_names", "named_by_fit", "no_exog"])
+def test_bootstrap_extra_params_names(case):
+    # the names of the parameters that are not columns of exog are not
+    # arguments of the constructor; the models of the replications get them
+    # from the fitted model, so that they have the same number of parameters
+    rng = np.random.default_rng(79)
+    nobs = 100
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal(nobs)])
+    endog = exog @ [1.0, 2.0] + 1.5 * rng.standard_normal(nobs)
+
+    class _NormalLogScale(GenericLikelihoodModel):
+        # a normal regression, or a normal sample without exog; the last
+        # parameter is the log of the scale
+        def loglikeobs(self, params):
+            mean = params[0] if self.exog is None else self.exog @ params[:-1]
+            return stats.norm.logpdf(self.endog, mean, np.exp(params[-1]))
+
+    if case == "extra_params_names":
+        mod = _NormalLogScale(endog, exog, extra_params_names=["log_scale"])
+        names = ["const", "x1", "log_scale"]
+    elif case == "named_by_fit":
+        mod = _NormalLogScale(endog, exog)
+        names = ["const", "x1", "par0"]
+    else:
+        mod = _NormalLogScale(endog, extra_params_names=["loc", "log_scale"])
+        names = ["loc", "log_scale"]
+    res = mod.fit(start_params=0.1 * np.ones(len(names)), method="bfgs", disp=0)
+    assert res.model.exog_names == names
+    boot = res.bootstrap(nrep=3, method="bfgs", rng=12)[2]
+    assert boot.shape == (3, len(names))
+    # each replication is the closed-form estimate of its resample: least
+    # squares, and the log of the root mean squared residual
+    x = exog if case != "no_exog" else np.ones((nobs, 1))
+    rng_idx = np.random.default_rng(12)
+    for row in boot:
+        idx = rng_idx.integers(nobs, size=nobs)
+        beta = np.linalg.lstsq(x[idx], endog[idx], rcond=None)[0]
+        resid = endog[idx] - x[idx] @ beta
+        expected = np.r_[beta, 0.5 * np.log(np.mean(resid**2))]
+        # bfgs stops at a gradient norm of 1e-5, relative errors up to 3e-5
+        assert_allclose(row, expected, rtol=3e-4)
 
 
 def test_more_exog_names_than_params_warns(data):

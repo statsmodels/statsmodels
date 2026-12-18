@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from statsmodels.compat.pandas import PD_LT_3
-from statsmodels.compat.patsy import ensure_patsy_compat
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
@@ -17,8 +16,6 @@ from statsmodels.tools.validation import is_int_like, string_like
 
 HAVE_PATSY = False
 HAVE_FORMULAIC = False
-
-ensure_patsy_compat()
 
 try:
     import patsy

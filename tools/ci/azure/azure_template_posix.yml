@@ -29,7 +29,11 @@ jobs:
           PYTEST_PATTERN: '(not slow or slow) and not joblib'
           python.version: '3.11'
           python.architecture: 'x64'
-          USE_MATPLOTLIB: false
+          # The oldest supported matplotlib, the first release that
+          # supports NumPy 2. pyparsing 3.3 deprecates names that it uses,
+          # so it is tested with pyparsing 3.1.2, current at its release.
+          MATPLOTLIB_VERSION: 3.8.4
+          PIP_INSTALL: "pyparsing==3.1.2"
           USE_CVXOPT: false
           SCIPY_VERSION: 1.14.0
           PANDAS_VERSION: 2.2.3
@@ -146,6 +150,13 @@ jobs:
        python -m pip install -vv --no-build-isolation --upgrade-strategy only-if-needed --config-settings=editable-verbose=true --editable .
     displayName: 'Install statsmodels (editable)'
     condition: ne(variables['test.install'], 'true')
+
+  - script: |
+      if [[ -n ${PIP_INSTALL} ]]; then
+        python -m pip install ${PIP_INSTALL}
+      fi
+    displayName: 'Optionally Install Packages'
+    condition: ne(variables['PIP_INSTALL'], '')
 
   - script: |
       if [[ -n ${PIP_UNINSTALL} ]]; then
