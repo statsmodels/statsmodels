@@ -1200,6 +1200,22 @@ class TestDiscretizedModel:
         assert_equal(mod.df_resid, len(self.y) - 1)
         assert_equal(res.nobs, len(self.y))
 
+    def test_bootstrap_closed_form(self):
+        # the models of the replications get the name of the parameter from
+        # the fitted model; the parameter stays counted once in df_resid,
+        # otherwise the fit of each replication warns
+        mod = DiscretizedModel(self.y, distr=DiscretizedCount(stats.expon))
+        res = mod.fit(method="bfgs", disp=False)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            boot = res.bootstrap(nrep=3, method="bfgs", rng=5)[2]
+        rng = np.random.default_rng(5)
+        nobs = len(self.y)
+        for row in boot:
+            ybar = self.y[rng.integers(nobs, size=nobs)].mean()
+            # MLE of the geometric, bfgs stops at a gradient norm of 1e-5
+            assert_allclose(row, [1 / np.log((1 + ybar) / ybar)], rtol=1e-4)
+
     @pytest.mark.parametrize("convert", [list, pd.Series, lambda y: y.astype(np.int32)])
     def test_endog_types(self, convert):
         distr = DiscretizedCount(stats.gamma)

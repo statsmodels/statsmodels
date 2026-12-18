@@ -2900,7 +2900,9 @@ class ResultMixin:
 
         Arrays in the keyword arguments of the model whose first dimension is
         the number of observations, such as an offset, are resampled with the
-        same rows as endog and exog.
+        same rows as endog and exog. The names of the extra parameters, given
+        as ``extra_params_names`` or added by ``fit``, are copied to the
+        models of the replications.
 
         This will be moved to apply only to models with independently
         distributed observations.
@@ -2911,6 +2913,11 @@ class ResultMixin:
            model are resampled. Before, they were passed to the models of the
            bootstrap replications unchanged, so that their rows did not match
            those of the resampled endog and exog.
+
+           The names of the extra parameters are copied to the models of the
+           replications. Before, these models lacked the extra parameters
+           whose names the model class does not set, and their fit failed
+           unless the model class defines ``start_params``.
         """
         results = []
         hascloneattr = True if hasattr(self.model, "cloneattr") else False
@@ -2954,6 +2961,16 @@ class ResultMixin:
                     "the resampled data. Subclass GenericLikelihoodModel and "
                     "compute the loglikelihood from endog and exog instead."
                 )
+            # the names of extra parameters, given as extra_params_names or
+            # added by fit, are not constructor arguments of the model
+            k_names = len(fitmod.exog_names or [])
+            extra_names = self.model.exog_names[k_names:]
+            if extra_names:
+                # as in fit, extra parameters that the model counts in k_extra
+                # are already subtracted from df_resid
+                k_counted = getattr(fitmod, "k_extra", 0)
+                fitmod._set_extra_params_names(extra_names)
+                fitmod.df_resid += k_counted
             if hascloneattr:
                 for attr in self.model.cloneattr:
                     setattr(fitmod, attr, getattr(self.model, attr))
