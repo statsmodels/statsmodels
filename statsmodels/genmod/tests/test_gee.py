@@ -3921,8 +3921,7 @@ def test_qic_penalty(family, trace):
     assert_allclose((qic + 2 * ql) / 2, trace, rtol=1e-6)
 
 
-# The CIC is the penalty of the QIC at scale 1 above (geepack's CIC at
-# scale 1)
+# the traces above are geepack's CIC at scale 1
 @pytest.mark.parametrize(
     "family, trace",
     [(families.Gaussian, 0.24), (families.Binomial, 4 / 3), (families.Poisson, 0.4)],
