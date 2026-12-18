@@ -4,7 +4,6 @@ Tests for the generic MLEModel
 Author: Chad Fulton
 License: Simplified-BSD
 """
-from statsmodels.compat.pandas import MONTH_END
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import inspect
@@ -1695,13 +1694,13 @@ def test_states_index_periodindex():
 
 def test_states_index_dateindex():
     nobs = 10
-    ix = pd.date_range(start="2000", periods=nobs, freq=MONTH_END)
+    ix = pd.date_range(start="2000", periods=nobs, freq="ME")
     endog = pd.Series(np.zeros(nobs), index=ix)
 
     mod = sarimax.SARIMAX(endog, order=(2, 0, 0))
     res = mod.smooth([0.5, 0.1, 1.0])
 
-    predicted_ix = pd.date_range(start=ix[0], periods=nobs + 1, freq=MONTH_END)
+    predicted_ix = pd.date_range(start=ix[0], periods=nobs + 1, freq="ME")
     cols = pd.Index(["state.0", "state.1"])
 
     check_states_index(res.states, ix, predicted_ix, cols)

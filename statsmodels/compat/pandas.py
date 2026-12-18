@@ -23,12 +23,8 @@ if TYPE_CHECKING:
 FuncType: TypeAlias = Callable[..., Any]
 F = TypeVar("F", bound=FuncType)
 __all__ = [
-    "FUTURE_STACK",
-    "MONTH_END",
     "PD_LT_3",
     "PD_LT_3_1_0",
-    "QUARTER_END",
-    "YEAR_END",
     "Substitution",
     "assert_frame_equal",
     "assert_index_equal",
@@ -44,7 +40,6 @@ __all__ = [
     "is_numeric_dtype",
     "make_dataframe",
     "testing",
-    "to_numpy",
     "to_period_offset",
 ]
 
@@ -194,23 +189,6 @@ def make_dataframe(generator=None):
     return pd.DataFrame(data)
 
 
-def to_numpy(po: pd.DataFrame | pd.Series | pd.Index) -> np.ndarray:
-    """
-    Convert a pandas object to a NumPy array
-
-    Parameters
-    ----------
-    po : DataFrame, Series or Index
-        A pandas object.
-
-    Returns
-    -------
-    ndarray
-        A numpy array
-    """
-    return po.to_numpy()
-
-
 def get_cached_func(cached_prop):
     """
     Get the underlying function of a cached property
@@ -265,12 +243,6 @@ def get_cached_doc(cached_prop) -> str | None:
         The docstring of the underlying function.
     """
     return get_cached_func(cached_prop).__doc__
-
-
-MONTH_END = "ME"
-QUARTER_END = "QE"
-YEAR_END = "YE"
-FUTURE_STACK = {"future_stack": True}
 
 
 def to_period_offset(freq):

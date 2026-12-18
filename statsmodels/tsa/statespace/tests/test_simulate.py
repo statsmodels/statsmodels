@@ -5,7 +5,6 @@ Author: Chad Fulton
 License: Simplified-BSD
 """
 
-from statsmodels.compat.pandas import MONTH_END
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import os
@@ -2010,14 +2009,14 @@ def test_pandas_univariate_rangeindex_repetitions():
 
 def test_pandas_univariate_dateindex():
     # Simulation will maintain have date index
-    ix = pd.date_range(start="2000", periods=2, freq=MONTH_END)
+    ix = pd.date_range(start="2000", periods=2, freq="ME")
     endog = pd.Series(np.zeros(2), index=ix)
     mod = sarimax.SARIMAX(endog)
     res = mod.filter([0.5, 1.0])
 
     # Default simulate anchors to the start of the sample
     actual = res.simulate(2, state_shocks=np.zeros(2), initial_state=np.zeros(1))
-    ix = pd.date_range(start="2000-01", periods=2, freq=MONTH_END)
+    ix = pd.date_range(start="2000-01", periods=2, freq="ME")
     desired = pd.Series([0, 0], index=ix)
     assert_allclose(actual, desired)
     assert_(actual.index.equals(desired.index))
@@ -2026,14 +2025,14 @@ def test_pandas_univariate_dateindex():
     actual = res.simulate(
         2, anchor=2, state_shocks=np.zeros(2), initial_state=np.zeros(1)
     )
-    ix = pd.date_range(start="2000-03", periods=2, freq=MONTH_END)
+    ix = pd.date_range(start="2000-03", periods=2, freq="ME")
     desired = pd.Series([0, 0], index=ix)
     assert_allclose(actual, desired)
 
 
 def test_pandas_univariate_dateindex_repetitions():
     # Simulation will maintain have date index
-    ix = pd.date_range(start="2000", periods=2, freq=MONTH_END)
+    ix = pd.date_range(start="2000", periods=2, freq="ME")
     endog = pd.Series(np.zeros(2), index=ix)
     mod = sarimax.SARIMAX(endog)
     res = mod.filter([0.5, 1.0])
@@ -2042,7 +2041,7 @@ def test_pandas_univariate_dateindex_repetitions():
     actual = res.simulate(
         2, state_shocks=np.zeros(2), initial_state=np.zeros(1), repetitions=2
     )
-    ix = pd.date_range(start="2000-01", periods=2, freq=MONTH_END)
+    ix = pd.date_range(start="2000-01", periods=2, freq="ME")
     columns = pd.MultiIndex.from_product([["y"], [0, 1]])
     desired = pd.DataFrame(np.zeros((2, 2)), index=ix, columns=columns)
     assert_allclose(actual, desired)
@@ -2052,7 +2051,7 @@ def test_pandas_univariate_dateindex_repetitions():
     actual = res.simulate(
         2, anchor=2, state_shocks=np.zeros(2), initial_state=np.zeros(1), repetitions=2
     )
-    ix = pd.date_range(start="2000-03", periods=2, freq=MONTH_END)
+    ix = pd.date_range(start="2000-03", periods=2, freq="ME")
     columns = pd.MultiIndex.from_product([["y"], [0, 1]])
     desired = pd.DataFrame(np.zeros((2, 2)), index=ix, columns=columns)
     assert_allclose(actual, desired)
@@ -2114,7 +2113,7 @@ def test_pandas_multivariate_rangeindex_repetitions():
 
 def test_pandas_multivariate_dateindex():
     # Simulate will also have RangeIndex
-    ix = pd.date_range(start="2000", periods=2, freq=MONTH_END)
+    ix = pd.date_range(start="2000", periods=2, freq="ME")
     endog = pd.DataFrame(np.zeros((2, 2)), index=ix)
     mod = varmax.VARMAX(endog, trend="n")
     res = mod.filter([0.5, 0.0, 0.0, 0.2, 1.0, 0.0, 1.0])
@@ -2128,7 +2127,7 @@ def test_pandas_multivariate_dateindex():
     actual = res.simulate(
         2, anchor=2, state_shocks=np.zeros((2, 2)), initial_state=np.zeros(2)
     )
-    ix = pd.date_range(start="2000-03", periods=2, freq=MONTH_END)
+    ix = pd.date_range(start="2000-03", periods=2, freq="ME")
     desired = pd.DataFrame(np.zeros((2, 2)), index=ix)
     assert_allclose(actual, desired)
     assert_(actual.index.equals(desired.index))
@@ -2136,7 +2135,7 @@ def test_pandas_multivariate_dateindex():
 
 def test_pandas_multivariate_dateindex_repetitions():
     # Simulate will also have RangeIndex
-    ix = pd.date_range(start="2000", periods=2, freq=MONTH_END)
+    ix = pd.date_range(start="2000", periods=2, freq="ME")
     endog = pd.DataFrame(np.zeros((2, 2)), columns=["y1", "y2"], index=ix)
     mod = varmax.VARMAX(endog, trend="n")
     res = mod.filter([0.5, 0.0, 0.0, 0.2, 1.0, 0.0, 1.0])
@@ -2158,7 +2157,7 @@ def test_pandas_multivariate_dateindex_repetitions():
         initial_state=np.zeros(2),
         repetitions=2,
     )
-    ix = pd.date_range(start="2000-03", periods=2, freq=MONTH_END)
+    ix = pd.date_range(start="2000-03", periods=2, freq="ME")
     columns = pd.MultiIndex.from_product([["y1", "y2"], [0, 1]])
     desired = pd.DataFrame(np.zeros((2, 4)), index=ix, columns=columns)
     assert_allclose(actual, desired)
@@ -2168,7 +2167,7 @@ def test_pandas_multivariate_dateindex_repetitions():
 
 def test_pandas_anchor():
     # Test that anchor with dates works
-    ix = pd.date_range(start="2000", periods=2, freq=MONTH_END)
+    ix = pd.date_range(start="2000", periods=2, freq="ME")
     endog = pd.Series(np.zeros(2), index=ix)
     mod = sarimax.SARIMAX(endog)
     res = mod.filter([0.5, 1.0])

@@ -1,13 +1,8 @@
 from statsmodels.compat.pandas import (
-    FUTURE_STACK,
-    MONTH_END,
     PD_LT_3,
     PD_LT_3_1_0,
-    QUARTER_END,
-    YEAR_END,
     _infer_freq_returns_offset,
     assert_frame_equal,
-    assert_series_equal,
     call_cached_func,
     deprecate_kwarg,
     get_cached_doc,
@@ -16,7 +11,6 @@ from statsmodels.compat.pandas import (
     is_float_index,
     is_int_index,
     make_dataframe,
-    to_numpy,
     to_period_offset,
 )
 
@@ -26,7 +20,6 @@ import warnings
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
-from pandas.tseries.frequencies import to_offset
 import pytest
 
 from statsmodels.regression.linear_model import OLS, RegressionResults
@@ -132,25 +125,6 @@ def test_version_flags():
     assert PD_LT_3_1_0 is ((major, minor) < (3, 1))
 
 
-def test_offset_alias_constants():
-    assert to_offset(MONTH_END) == pd.offsets.MonthEnd()
-    assert to_offset(QUARTER_END) == pd.offsets.QuarterEnd(startingMonth=12)
-    assert to_offset(YEAR_END) == pd.offsets.YearEnd(month=12)
-
-
-def test_future_stack():
-    df = pd.DataFrame(
-        [[1.0, np.nan], [3.0, 4.0]], index=["r0", "r1"], columns=["a", "b"]
-    )
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        stacked = df.stack(**FUTURE_STACK)
-    # The new implementation of stack keeps missing values
-    index = pd.MultiIndex.from_product([["r0", "r1"], ["a", "b"]])
-    expected = pd.Series([1.0, np.nan, 3.0, 4.0], index=index)
-    assert_series_equal(stacked, expected)
-
-
 def _has_infer_freq_option():
     try:
         pd.get_option("future.infer_freq_returns_offset")
@@ -166,7 +140,7 @@ HAS_INFER_FREQ_OPTION = _has_infer_freq_option()
     not HAS_INFER_FREQ_OPTION, reason="pandas without the option (< 3.1)"
 )
 def test_infer_freq_returns_offset_option():
-    index = pd.date_range("2000-01-31", periods=6, freq=MONTH_END)
+    index = pd.date_range("2000-01-31", periods=6, freq="ME")
     before = pd.get_option("future.infer_freq_returns_offset")
     with _infer_freq_returns_offset():
         assert pd.get_option("future.infer_freq_returns_offset") is True
@@ -180,12 +154,12 @@ def test_infer_freq_returns_offset_option():
 @pytest.mark.skipif(HAS_INFER_FREQ_OPTION, reason="pandas with the option (3.1+)")
 def test_infer_freq_returns_offset_no_option():
     # Without the option, infer_freq returns a str, without a warning
-    index = pd.date_range("2000-01-31", periods=6, freq=MONTH_END)
+    index = pd.date_range("2000-01-31", periods=6, freq="ME")
     with _infer_freq_returns_offset():
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             freq = pd.infer_freq(index)
-    assert freq == MONTH_END
+    assert freq == "ME"
 
 
 @pytest.mark.parametrize(
@@ -214,22 +188,6 @@ def test_infer_freq_irregular():
 
 
 @pytest.mark.parametrize(
-    "value",
-    [
-        pd.DataFrame({"a": [1.0, 2.0], "b": [3.0, 4.0]}),
-        pd.Series([1.0, 2.0, 3.0]),
-        pd.TimedeltaIndex(np.array([1, 3], dtype="m8[h]")),
-    ],
-    ids=["dataframe", "series", "timedelta-index"],
-)
-def test_to_numpy(value):
-    arr = to_numpy(value)
-    assert type(arr) is np.ndarray
-    np.testing.assert_array_equal(arr, np.asarray(value))
-    assert arr.dtype == np.asarray(value).dtype
-
-
-@pytest.mark.parametrize(
     "freq, expected",
     [
         ("M", pd.offsets.MonthEnd()),
@@ -252,7 +210,7 @@ def test_to_period_offset(freq, expected):
         assert offset == pd.period_range("2000-01-01", periods=2, freq=freq).freq
 
 
-@pytest.mark.parametrize("freq", [MONTH_END, QUARTER_END, YEAR_END])
+@pytest.mark.parametrize("freq", ["ME", "QE", "YE"])
 def test_to_period_offset_offset_alias(freq):
     # Offset aliases are not period aliases; tsa_model falls back to
     # to_offset when this raises
