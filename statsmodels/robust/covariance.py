@@ -32,6 +32,7 @@ import numpy as np
 from scipy import linalg, stats
 from scipy.linalg.lapack import get_lapack_funcs
 
+from statsmodels.base.data import _integer_to_double
 import statsmodels.robust.norms as rnorms
 import statsmodels.robust.scale as rscale
 import statsmodels.robust.tools as rtools
@@ -380,6 +381,11 @@ def mahalanobis(data, cov=None, cov_inv=None, sqrt=False):
     `cov` is used. This is the case if a variable has a variance of zero, or
     if the rank of the correlation matrix is below its dimension, using the
     default tolerance of `numpy.linalg.matrix_rank`.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `cov` is converted to double. An int8 or uint8 `cov` raised a
+       TypeError.
     """
     # another option would be to allow also cov^{-0.5) as keyword
     x = np.asarray(data)
@@ -387,7 +393,7 @@ def mahalanobis(data, cov=None, cov_inv=None, sqrt=False):
         # einsum might be a bit faster
         d = (x * cov_inv.dot(x.T).T).sum(1)
     elif cov is not None:
-        cov = np.asarray(cov)
+        cov = _integer_to_double(np.asarray(cov))
         if cov.ndim == 2 and cov.shape[0] == cov.shape[1] and _is_singular(cov):
             # A singular covariance, for example a starting covariance, must
             # not abort the candidate.
@@ -424,7 +430,15 @@ def cov_gk1(x, y, scale_func=mad):
     float or ndarray
         GK covariance between x and y. If x and y are 2-D, then the array
         of the covariances between their columns.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `x` and `y` are converted to double. Their sum and difference
+       wrapped around for small integer data, such as int8.
     """
+    x, y = _integer_to_double(x), _integer_to_double(y)
     s1 = scale_func(x + y)
     s2 = scale_func(x - y)
     return (s1**2 - s2**2) / 4
@@ -451,6 +465,7 @@ def cov_gk(data, scale_func=mad):
     -----
     This uses a loop over pairs of variables with cov_gk1 to avoid large
     intermediate arrays.
+
     """
     x = array_like(data, "data", dtype=None, shape=(None, None))
     nobs, k_vars = x.shape
@@ -1228,6 +1243,11 @@ def cov_weighted(
     wmean = ave (w_i x_i)
     wcov = ave (w_i (x_i - m) (x_i - m)')
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `data` and `weights` are converted to double. Weighted sums
+       and cross products of small integer data, such as int8, overflowed.
+
     References
     ----------
     .. [1] Rocke, D. M., and D. L. Woodruff. 1993. Computation of Robust
@@ -1236,6 +1256,7 @@ def cov_weighted(
        doi:10.1111/j.1467-9574.1993.tb01404.x.
     """
 
+    data, weights = _integer_to_double(data), _integer_to_double(weights)
     wsum = weights.sum()
     if weights_cov is None:
         weights_cov = weights

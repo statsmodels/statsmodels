@@ -8,7 +8,7 @@ from scipy.stats import f as fdist, t as student_t
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.stats.multitest import multipletests
 from statsmodels.tools.tools import clean0, fullrank
-from statsmodels.tools.validation import float_like
+from statsmodels.tools.validation import array_like, float_like
 
 
 # TODO: should this be public if it's just a container?
@@ -427,9 +427,16 @@ def contrastfromcols(L, D, pseudo=None):
         The q x p contrast matrix C, with one contrast in each row.
         Dimensions of length 1 are removed, so that a single contrast
         (q = 1) has shape (p,).
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `D` are converted to double. Products of small integer
+       designs and contrasts, such as int8, overflowed.
     """
     L = np.asarray(L)
-    D = np.asarray(D)
+    D = array_like(D, "D", dtype=np.floating, mindim=0)
 
     n, p = D.shape
 

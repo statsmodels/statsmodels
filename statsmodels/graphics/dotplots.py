@@ -1,5 +1,6 @@
 import numpy as np
 
+from statsmodels.base.data import _integer_to_double
 from statsmodels.tools.validation import array_like, string_like
 
 from . import utils
@@ -105,6 +106,11 @@ def dot_plot(points, intervals=None, lines=None, sections=None,
     `points`, `intervals`, `lines`, `sections`, `styles` must all have
     the same length whenever present.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `points` are converted to double. The interval ends of small
+       integer points, such as uint8 counts, wrapped around.
+
     References
     ----------
     .. [1] Cleveland, William S. (1993). "Visualizing Data". Hobart Press.
@@ -130,7 +136,7 @@ def dot_plot(points, intervals=None, lines=None, sections=None,
     from matplotlib import transforms
 
     # Convert to numpy arrays if that is not what we are given.
-    points = np.asarray(points)
+    points = _integer_to_double(np.asarray(points))
 
     def asarray_or_none(x):
         return None if x is None else np.asarray(x)

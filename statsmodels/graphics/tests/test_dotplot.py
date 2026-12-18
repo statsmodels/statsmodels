@@ -530,6 +530,31 @@ def _marker_xy(ax):
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize("dtype", ["uint8", "int8"])
+def test_dot_plot_integer_points(dtype, close_figures):
+    # point - interval wrapped around for small unsigned counts, and
+    # point + interval for int8 near the end of its range
+    points = np.array([3, 10, 7, 120])
+    symmetric = np.array([5, 2, 9, 20])
+    asymmetric = np.array([[4, 1], [2, 8], [9, 3], [10, 7]])
+
+    def interval_lines(points, intervals):
+        fig, ax = plt.subplots()
+        dot_plot(points, intervals=intervals, ax=ax)
+        lines = [line.get_xydata() for line in ax.lines]
+        plt.close(fig)
+        return lines
+
+    for intervals in (symmetric, asymmetric):
+        expected = interval_lines(points.astype(float), intervals.astype(float))
+        actual = interval_lines(points.astype(dtype), intervals.astype(dtype))
+        assert len(actual) == len(expected) > 0
+        for act, exp in zip(actual, expected, strict=True):
+            assert_allclose(act, exp, rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
 @pytest.mark.parametrize("kind", ORDER_KINDS)
 def test_section_order_array_like(kind, close_figures):
     fig, ax = plt.subplots()

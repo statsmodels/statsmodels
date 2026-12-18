@@ -11,6 +11,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from statsmodels.base.data import _integer_to_double
 from statsmodels.stats._knockoff import RegressionFDR
 
 __all__ = [
@@ -866,6 +867,12 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
     fdr : ndarray
         A vector of FDR values
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer `zscores` are converted to double. They raised a UFuncTypeError.
+
     References
     ----------
     .. [*] B Efron (2008).  Microarrays, Empirical Bayes, and the Two-Groups
@@ -899,6 +906,9 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
     if nbins < 2:
         raise ValueError(f"nbins must be a positive integer >= 2, got {nbins}")
 
+    zscores = _integer_to_double(
+        np.asarray(zscores) if isinstance(zscores, (list, tuple)) else zscores
+    )
     # Bins for Poisson modeling of the marginal Z-score density
     minz = min(zscores)
     maxz = max(zscores)

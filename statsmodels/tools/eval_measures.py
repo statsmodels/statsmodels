@@ -10,6 +10,7 @@ License: BSD-3
 """
 import numpy as np
 
+from statsmodels.base.data import _integer_to_double
 from statsmodels.tools.validation import array_like
 
 
@@ -567,11 +568,19 @@ def bic(llf, nobs, df_modelwc):
     bic : float, ndarray or Series
         information criterion
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `nobs`, such as an int8 or uint8 NumPy integer, is converted to
+       double. Its log was half precision.
+
     References
     ----------
     https://en.wikipedia.org/wiki/Bayesian_information_criterion
 
     """
+    nobs = _integer_to_double(nobs)
     return -2.0 * llf + np.log(nobs) * df_modelwc
 
 
@@ -593,11 +602,19 @@ def hqic(llf, nobs, df_modelwc):
     hqic : float, ndarray or Series
         information criterion
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `nobs`, such as an int8 or uint8 NumPy integer, is converted to
+       double. Its log was half precision.
+
     References
     ----------
     Wikipedia does not say much
 
     """
+    nobs = _integer_to_double(nobs)
     return -2.0 * llf + 2 * np.log(np.log(nobs)) * df_modelwc
 
 
@@ -649,13 +666,18 @@ def aic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     See, for example, lecture notes by Herman Bierens.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `sigma2` is converted to double. Its log was half precision
+       for int8 and uint8 values.
+
     References
     ----------
     https://en.wikipedia.org/wiki/Akaike_information_criterion
 
     """
     if not islog:
-        sigma2 = np.log(sigma2)
+        sigma2 = np.log(_integer_to_double(sigma2))
     return sigma2 + aic(0, nobs, df_modelwc) / nobs
 
 
@@ -687,13 +709,18 @@ def aicc_sigma(sigma2, nobs, df_modelwc, islog=False):
     information criteria. These should be used to compare for comparable
     models.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `sigma2` is converted to double. Its log was half precision
+       for int8 and uint8 values.
+
     References
     ----------
     https://en.wikipedia.org/wiki/Akaike_information_criterion#AICc
 
     """
     if not islog:
-        sigma2 = np.log(sigma2)
+        sigma2 = np.log(_integer_to_double(sigma2))
     return sigma2 + aicc(0, nobs, df_modelwc) / nobs
 
 
@@ -725,13 +752,19 @@ def bic_sigma(sigma2, nobs, df_modelwc, islog=False):
     information criteria. These should be used to compare for comparable
     models.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `sigma2` and an integer `nobs`, such as an int8 or uint8
+       NumPy integer, are converted to double. Their log was half precision for int8 and
+       uint8 values.
+
     References
     ----------
     https://en.wikipedia.org/wiki/Bayesian_information_criterion
 
     """
     if not islog:
-        sigma2 = np.log(sigma2)
+        sigma2 = np.log(_integer_to_double(sigma2))
     return sigma2 + bic(0, nobs, df_modelwc) / nobs
 
 
@@ -763,13 +796,19 @@ def hqic_sigma(sigma2, nobs, df_modelwc, islog=False):
     information criteria. These should be used to compare for comparable
     models.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `sigma2` and an integer `nobs`, such as an int8 or uint8
+       NumPy integer, are converted to double. Their log was half precision for int8 and
+       uint8 values.
+
     References
     ----------
     xxx
 
     """
     if not islog:
-        sigma2 = np.log(sigma2)
+        sigma2 = np.log(_integer_to_double(sigma2))
     return sigma2 + hqic(0, nobs, df_modelwc) / nobs
 
 

@@ -721,13 +721,20 @@ def anova_generic(
     AnovaResult
         This includes `statistic` and `pvalue`.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `variances` are converted to double. With small integer
+       `variances` and `nobs`, such as int8, their products overflowed.
+
     """
     use_var = string_like(
         use_var, "use_var", options=("unequal", "equal", "bf"), lower=True
     )
     options = {"use_var": use_var, "welch_correction": welch_correction}
     means = np.asarray(means)
-    variances = np.asarray(variances)
+    variances = array_like(variances, "variances", dtype=np.floating, mindim=0)
     nobs = np.asarray(nobs)
     if means.ndim != 1:
         raise ValueError("data (means, ...) has to be one-dimensional")

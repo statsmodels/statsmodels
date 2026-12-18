@@ -271,12 +271,12 @@ def test_varfilter_pandas_x(convert):
     assert_allclose(y, _varfilter_loop(x, a), rtol=1e-10)
 
 
-def test_varfilter_keeps_integer_x():
-    # x is not converted to float: the first differences of t**2 are the
-    # integers 2t - 1
+def test_varfilter_integer_x_converted():
+    # integer x is converted to double: the first differences of t**2 are
+    # 2t - 1
     y = varfilter(np.arange(10) ** 2, np.array([1, -1]))
-    assert np.issubdtype(y.dtype, np.integer)
-    assert_array_equal(y[:, 0], 2 * np.arange(1, 10) - 1)
+    assert y.dtype == np.float64
+    assert_allclose(y[:, 0], 2 * np.arange(1, 10) - 1, rtol=1e-12)
 
 
 @pytest.mark.parametrize("shape", [(10, 2, 1), (10, 1, 1)], ids=["3d", "3d-column"])

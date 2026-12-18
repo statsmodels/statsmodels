@@ -116,6 +116,29 @@ def test_mosaic_simple(close_figures):
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize("dtype", ["uint8", "int8"])
+@pytest.mark.parametrize("statistic", [False, True])
+def test_mosaic_integer_counts(dtype, statistic, close_figures):
+    # the margins of a table of small integer counts wrapped around, which
+    # gave wrong tiles and colors, or raised for int8
+    counts = np.random.default_rng(1218).integers(1, 20, size=(2, 8, 8))
+
+    def tiles(table):
+        fig, rects = mosaic(table, statistic=statistic, labelizer=lambda k: "")
+        colors = [patch.get_facecolor() for patch in fig.axes[0].patches]
+        plt.close(fig)
+        return rects, colors
+
+    expected, expected_colors = tiles(counts.astype(float))
+    actual, actual_colors = tiles(counts.astype(dtype))
+    assert actual.keys() == expected.keys()
+    for key in expected:
+        assert_allclose(actual[key], expected[key], rtol=1e-12)
+    assert_allclose(actual_colors, expected_colors, rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
 def test_mosaic(close_figures):
     # make the same analysis on a known dataset
 

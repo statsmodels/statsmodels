@@ -16,6 +16,7 @@ import numpy as np
 from numpy import array, cumsum, iterable, r_
 from pandas import DataFrame
 
+from statsmodels.base.data import _integer_to_double
 from statsmodels.graphics import utils
 
 __all__ = ["mosaic"]
@@ -487,7 +488,8 @@ def _normalize_data(data, index):
         data = temp
         items = list(data.items())
     # make all the keys a tuple, even if simple numbers
-    data = {_tuplify(k): v for k, v in items}
+    # counts of a small integer dtype wrapped around in sums
+    data = {_tuplify(k): _integer_to_double(v) for k, v in items}
     categories_levels = _categories_level(list(data.keys()))
     # fill the void in the counting dictionary
     indexes = product(*categories_levels)
@@ -802,6 +804,14 @@ def mosaic(data, index=None, ax=None, horizontal=True, gap=0.005,
         A dictionary whose keys are the keys of the original dataset, as
         tuples of str, and whose values are the coordinates
         ``(x, y, width, height)`` of the tile that represents it.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean counts are converted to double. The margins of a table of
+       small integer counts, such as uint8, wrapped around, which gave wrong tiles and
+       colors, or raised for int8.
 
     References
     ----------

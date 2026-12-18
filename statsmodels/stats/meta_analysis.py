@@ -739,6 +739,11 @@ def combine_effects(
         computed more accurately when effect estimates share a large common
         offset.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `effect` and `variance` are converted to double. The standard
+       errors of int8 and uint8 variances were computed in half precision.
+
     References
     ----------
     Borenstein, Michael. 2009. Introduction to Meta-Analysis.
@@ -752,7 +757,8 @@ def combine_effects(
     # lists and tuples are converted so that the computations below work, arrays
     # and pandas objects are used as they are
     effect, variance = (
-        np.asarray(v) if isinstance(v, (list, tuple)) else v for v in (effect, variance)
+        _integer_to_double(np.asarray(v) if isinstance(v, (list, tuple)) else v)
+        for v in (effect, variance)
     )
     # a single column is a 1-d sample, a Series for a one-column DataFrame
     effect, variance = (

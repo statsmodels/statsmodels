@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import gaussian_kde, norm
 
+from statsmodels.base.data import _integer_to_double
 import statsmodels.base.wrapper as wrap
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import OLS
@@ -83,7 +84,17 @@ AR.
 
 
 def sumofsq(x: np.ndarray, axis: int = 0) -> float | np.ndarray:
-    """Helper function to calculate sum of squares along first axis"""
+    """
+    Helper function to calculate sum of squares along first axis
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `x` are converted to double. The squares of small integer
+       data, such as int8, overflowed.
+    """
+    x = _integer_to_double(np.asarray(x) if isinstance(x, (list, tuple)) else x)
     return np.sum(x**2, axis=axis)
 
 

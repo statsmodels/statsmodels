@@ -611,11 +611,16 @@ class FactoredPSDMatrix:
     The matrix is represented internally in the form Diag^{1/2}(I +
     factor * scales * factor')Diag^{1/2}, where `Diag` and `scales`
     are diagonal matrices, and `factor` is an orthogonal matrix.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `diag` and `root` are converted to double. int8 and uint8
+       values raised a TypeError, and products of other small integer roots overflowed.
     """
 
     def __init__(self, diag, root):
-        self.diag = array_like(diag, "diag", dtype=None)
-        self.root = array_like(root, "root", dtype=None, ndim=2)
+        self.diag = array_like(diag, "diag", dtype=np.floating)
+        self.root = array_like(root, "root", dtype=np.floating, ndim=2)
         root = self.root / np.sqrt(self.diag)[:, None]
         u, s, vt = np.linalg.svd(root, 0)
         self.factor = u
@@ -1143,9 +1148,16 @@ class MultivariateKernel:
         ----------
         bw : array_like
             A vector of non-negative bandwidth values.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Integer and boolean `bw` are converted to double. The squares of small
+           integer bandwidths, such as int8, overflowed.
         """
 
-        self.bw = array_like(bw, "bw", dtype=None)
+        self.bw = array_like(bw, "bw", dtype=np.floating)
         self._setup()
 
     def _setup(self):
@@ -1244,7 +1256,13 @@ class GaussianMultivariateKernel(MultivariateKernel):
 
            The univariate kernels were summed instead of multiplied, which
            gave wrong weights if `loc` has more than one column.
+
+        .. versionchanged:: 0.16.0
+
+           Integer and boolean `loc` are converted to double. The squared distances of
+           small integer points and locations, such as int8, overflowed.
         """
+        loc = array_like(loc, "loc", dtype=np.floating, mindim=0)
         return np.exp(-(((x - loc) ** 2) / (2 * self.bw2)).sum(1)) / self.bwk
 
 
@@ -1293,6 +1311,13 @@ def kernel_covariance(exog, loc, groups, kernel=None, bw=None):
     callable
         A real-valued function C(x, y) that returns an estimate of the
         covariance between values of the process located at x and y.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `loc` and `bw` are converted to double. The kernel weights of
+       small integer locations and bandwidths, such as int8, overflowed.
 
     References
     ----------

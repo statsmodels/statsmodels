@@ -1,6 +1,7 @@
 import numpy as np
 from scipy.optimize import minimize_scalar
 
+from statsmodels.base.data import _integer_to_double
 from statsmodels.robust import mad
 from statsmodels.tools.validation import string_like
 
@@ -40,6 +41,14 @@ class BoxCox:
         lmbda : float
             The lmbda parameter used to transform the series.
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Integer and boolean `x` is converted to double. The log of int8 and uint8
+           data was half precision, so the transformation and the lambda of
+           ``method="loglik"`` changed slightly.
+
         References
         ----------
         Guerrero, Victor M. 1993. "Time-series analysis supported by power
@@ -52,7 +61,7 @@ class BoxCox:
         Box, G. E. P., and D. R. Cox. 1964. "An Analysis of Transformations".
         *Journal of the Royal Statistical Society*. 26 (2): 211-252.
         """
-        x = np.asarray(x)
+        x = _integer_to_double(np.asarray(x))
 
         if np.any(x <= 0):
             raise ValueError("Non-positive x.")
