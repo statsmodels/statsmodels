@@ -1,0 +1,5 @@
+- ``CompareMeans.summary`` now prints confidence intervals shifted by
+  ``-value`` when ``value`` is nonzero.  Previously the printed interval stayed
+  at the raw mean difference while the reported coefficient was shifted, so
+  the two disagreed.  Scalar and array values now give the same interval
+  shift. :pr:`11260`
