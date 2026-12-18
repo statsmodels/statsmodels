@@ -32,6 +32,7 @@ from scipy.stats import chi2
 from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.tools import add_constant
 from statsmodels.tools.sm_exceptions import IterationLimitWarning
+from statsmodels.tools.validation import array_like
 
 from .descriptive import _OptFuncts
 
@@ -242,15 +243,23 @@ class emplikeAFT:
 
     Parameters
     ----------
-    endog : ndarray
+    endog : array_like
         Response variables that are subject to random censoring
 
-    exog : ndarray
+    exog : array_like
         Matrix of covariates
 
     censors : array_like
         Array with entries 0 or 1.  0 indicates a response was
         censored.
+
+        .. versionchanged:: 0.16.0
+
+           ``endog``, ``exog`` and ``censors`` can be pandas objects or
+           lists, and a boolean ``censors`` is accepted; they raised.
+           ``censors`` with values other than 0 and 1, and ``endog`` or
+           ``censors`` without one value for each row of ``exog``, raise a
+           ``ValueError``.
 
     Attributes
     ----------
@@ -291,10 +300,15 @@ class emplikeAFT:
     """
 
     def __init__(self, endog, exog, censors):
-        self.nobs = np.shape(exog)[0]
+        exog = array_like(exog, "exog", ndim=2)
+        self.nobs = exog.shape[0]
+        endog = array_like(endog, "endog", ndim=1, shape=(self.nobs,))
+        censors = array_like(censors, "censors", ndim=1, shape=(self.nobs,))
+        if not np.all((censors == 0) | (censors == 1)):
+            raise ValueError("censors must contain only 0 and 1")
         self.endog = endog.reshape(self.nobs, 1)
-        self.exog = exog.reshape(self.nobs, -1)
-        self.censors = np.asarray(censors).reshape(self.nobs, 1)
+        self.exog = exog
+        self.censors = censors.reshape(self.nobs, 1)
         self.nvar = self.exog.shape[1]
         idx = np.lexsort((-self.censors[:, 0], self.endog[:, 0]))
         self.endog = self.endog[idx]

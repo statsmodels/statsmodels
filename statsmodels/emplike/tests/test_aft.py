@@ -1,7 +1,8 @@
 import warnings
 
 import numpy as np
-from numpy.testing import assert_allclose, assert_almost_equal
+from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
+import pandas as pd
 import pytest
 
 from statsmodels.datasets import heart
@@ -11,6 +12,13 @@ from statsmodels.tools import add_constant
 from statsmodels.tools.sm_exceptions import IterationLimitWarning
 
 from .results.el_results import AFTRes
+
+
+def heart_arrays():
+    data = heart.load()
+    endog = np.log10(np.asarray(data.endog))
+    exog = add_constant(np.asarray(data.exog))
+    return endog, exog, np.array(data.censors)
 
 
 class GenRes:
@@ -111,6 +119,53 @@ class Test_AFTModel(GenRes):
         assert_almost_equal(
             self.res1.test_beta([3.5, -0.035], [0, 1]), self.res2.test_joint, decimal=4
         )
+
+    @pytest.mark.parametrize(
+        "form",
+        [
+            lambda y, x, c: (pd.Series(y), pd.DataFrame(x), pd.Series(c)),
+            lambda y, x, c: (y.tolist(), x.tolist(), c.tolist()),
+            lambda y, x, c: (y[:, None], x, c[:, None]),
+            lambda y, x, c: (y, x, c.astype(bool)),
+        ],
+        ids=["pandas", "lists", "columns", "bool-censors"],
+    )
+    def test_model_input_forms(self, form):
+        endog, exog, censors = form(*heart_arrays())
+        res = emplikeAFT(endog, exog, censors).fit()
+        assert_allclose(res.params, self.res1.params, rtol=1e-12)
+        assert_almost_equal(res.params, self.res2.test_params, decimal=4)
+        assert_almost_equal(
+            res.test_beta([3.5, -0.035], [0, 1]), self.res2.test_joint, decimal=4
+        )
+
+    @pytest.mark.parametrize("form", [np.asarray, list, pd.Series])
+    def test_model_one_regressor(self, form):
+        # a 1-d exog is one regressor, the same model as a single column
+        endog, exog, censors = heart_arrays()
+        res = emplikeAFT(endog, form(exog[:, 1]), censors).fit()
+        expected = emplikeAFT(endog, exog[:, 1:], censors).fit()
+        assert_equal(res.model.exog.shape, (len(endog), 1))
+        assert_allclose(res.params, expected.params, rtol=1e-12)
+
+    @pytest.mark.parametrize(
+        ("slices", "match"),
+        [
+            ((slice(None), slice(None), slice(None, -1)), "censors is required"),
+            ((slice(None, -1), slice(None), slice(None)), "endog is required"),
+        ],
+        ids=["short-censors", "short-endog"],
+    )
+    def test_model_length_mismatch(self, slices, match):
+        data = heart_arrays()
+        with pytest.raises(ValueError, match=match):
+            emplikeAFT(*(arr[sl] for arr, sl in zip(data, slices, strict=True)))
+
+    def test_model_censors_values(self):
+        endog, exog, censors = heart_arrays()
+        censors[3] = 2
+        with pytest.raises(ValueError, match="censors must contain only 0 and 1"):
+            emplikeAFT(endog, exog, censors)
 
     @pytest.mark.parametrize(
         ("delta", "param_nums"), [([0.05, -0.04], [0, 1]), ([-0.04], [1])]
