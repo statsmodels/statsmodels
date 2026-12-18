@@ -91,7 +91,7 @@ from statsmodels.tools.validation import (
     is_float_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _warn_complex
+from statsmodels.tools.validation.validation import _check_complex
 
 
 class ParameterConstraint:
@@ -234,8 +234,9 @@ _gee_init_doc = """
            used wrong times.
 
         .. versionchanged:: 0.16.0
-           Complex ``time`` is deprecated and gives a ``FutureWarning``. It
-           will raise a ``TypeError`` after statsmodels 0.18 is released.
+           Complex ``time`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
     family : family class instance, optional
 %(family_doc)s
     cov_struct : CovStruct class instance, optional
@@ -3280,8 +3281,9 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
 
     .. versionchanged:: 0.16.0
 
-       Complex ``exog`` is deprecated and gives a ``FutureWarning``. It will
-       raise a ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``exog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     .. versionchanged:: 0.16.0
 
@@ -3396,6 +3398,7 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
             The offset, repeated in the same way.
         """
 
+        exog = _check_complex(exog, "exog")
         self.endog_orig = endog.copy()
         self.exog_orig = exog.copy()
         self.groups_orig = groups.copy()
@@ -3410,7 +3413,6 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
             self.time_orig = None
             time = np.zeros((len(endog), 1))
 
-        _warn_complex(exog, "exog")
         exog = np.asarray(exog)
         endog = np.asarray(endog)
         groups = np.asarray(groups)
@@ -3917,8 +3919,9 @@ _gee_nominal_notes = (
 
     .. versionchanged:: 0.16.0
 
-       Complex ``exog`` is deprecated and gives a ``FutureWarning``. It will
-       raise a ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``exog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 """
 )
 
@@ -4050,6 +4053,7 @@ class NominalGEE(_MulticategoryGEE, GEE):
             The offset, repeated once per value.
         """
 
+        exog = _check_complex(exog, "exog")
         self.endog_orig = endog.copy()
         self.exog_orig = exog.copy()
         self.groups_orig = groups.copy()
@@ -4064,7 +4068,6 @@ class NominalGEE(_MulticategoryGEE, GEE):
             self.time_orig = None
             time = np.zeros((len(endog), 1))
 
-        _warn_complex(exog, "exog")
         exog = np.asarray(exog)
         endog = np.asarray(endog)
         groups = np.asarray(groups)

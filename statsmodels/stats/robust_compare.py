@@ -9,7 +9,7 @@ Author: Josef Perktold
 import numpy as np
 
 from statsmodels.tools.validation import is_float_like, string_like
-from statsmodels.tools.validation.validation import _warn_complex
+from statsmodels.tools.validation.validation import _check_complex
 
 # the trimboth and trim_mean are taken from scipy.stats.stats
 # and enhanced by axis
@@ -316,10 +316,11 @@ def scale_transform(data, center="median", transform="abs", trim_frac=0.2, axis=
     -----
     .. versionchanged:: 0.16.0
 
-       Complex ``data`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
-    _warn_complex(data, "data")
+    data = _check_complex(data, "data")
     x = np.asarray(data)  # x is shorthand from earlier code
 
     if isinstance(transform, str):

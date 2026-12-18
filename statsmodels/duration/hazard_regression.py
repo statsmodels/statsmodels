@@ -612,8 +612,9 @@ class PHReg(model.LikelihoodModel):
 
     .. versionchanged:: 0.16.0
 
-       Complex ``entry`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``entry`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     def __init__(

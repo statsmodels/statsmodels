@@ -1,11 +1,13 @@
 """
-Complex data are deprecated where they enter a model or a function
+Complex data are checked where they enter a model or a function
 
 No statistic in statsmodels is defined for complex data. Models fit complex
 data, but results are complex arrays, some of them wrong, and many results
-methods raise. Each case passes one complex argument through the public API
-and must give a FutureWarning that names it. The same values stored as float64
-must not warn.
+methods raise. Each case passes one complex argument through the public API.
+With a nonzero imaginary part it must give a FutureWarning that names it.
+With a zero imaginary part the data are real data stored as complex: they are
+converted, nothing warns, and nothing complex is stored or returned. The same
+values stored as float64 must not warn.
 """
 
 from contextlib import nullcontext
@@ -64,6 +66,46 @@ from statsmodels.tsa.stl.mstl import MSTL
 from statsmodels.tsa.tsatools import lagmat
 
 NOBS = 60
+
+
+def _nonzero_imaginary(dtype):
+    def cast(arr):
+        return (np.asarray(arr) + 0.5j).astype(dtype)
+
+    return cast
+
+
+def _zero_imaginary(dtype):
+    def cast(arr):
+        return np.asarray(arr).astype(dtype)
+
+    return cast
+
+
+def _leaves(obj, depth=2):
+    # the arrays returned, or stored as attributes of a returned object
+    if isinstance(obj, (np.ndarray, pd.Series, pd.DataFrame, np.generic, complex)):
+        yield obj
+    elif depth == 0 or isinstance(obj, type):
+        return
+    elif isinstance(obj, (tuple, list)):
+        for value in obj:
+            yield from _leaves(value, depth - 1)
+    elif isinstance(obj, dict):
+        for value in obj.values():
+            yield from _leaves(value, depth - 1)
+    elif hasattr(obj, "__dict__"):
+        for value in vars(obj).values():
+            yield from _leaves(value, depth - 1)
+
+
+def _complex_leaves(obj):
+    def is_complex(value):
+        if isinstance(value, pd.DataFrame):
+            return any(dtype.kind == "c" for dtype in value.dtypes)
+        return np.iscomplexobj(value)
+
+    return [value for value in _leaves(obj) if is_complex(value)]
 
 
 def _data():
@@ -392,16 +434,24 @@ DROPS_IMAGINARY = {
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_complex_input_warns(case, dtype):
     name, func = CASES[case]
-
-    def cast(arr):
-        return np.asarray(arr).astype(dtype)
-
+    cast = _nonzero_imaginary(dtype)
     raises = pytest.raises(TypeError) if case in RAISES else nullcontext()
     drops = nullcontext()
     if case in DROPS_IMAGINARY:
         drops = pytest.warns(np.exceptions.ComplexWarning)
     with drops, pytest.warns(FutureWarning, match=f"^{name} is complex"), raises:
         func(cast)
+
+
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+@pytest.mark.parametrize("case", sorted(CASES))
+def test_complex_zero_imaginary_part_is_real(case, dtype):
+    _, func = CASES[case]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        warnings.simplefilter("error", np.exceptions.ComplexWarning)
+        out = func(_zero_imaginary(dtype))
+    assert _complex_leaves(out) == []
 
 
 @pytest.mark.parametrize("case", sorted(CASES))
@@ -453,15 +503,26 @@ def test_plot_complex_data_warns(case, dtype, close_figures):
 
     name, func = PLOT_CASES[case]
     ax = plt.figure().add_subplot()
-
-    def cast(arr):
-        return np.asarray(arr).astype(dtype)
-
     with (
         pytest.warns(np.exceptions.ComplexWarning),
         pytest.warns(FutureWarning, match=f"^{name} is complex"),
     ):
-        func(cast, ax)
+        func(_nonzero_imaginary(dtype), ax)
+
+
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+@pytest.mark.parametrize("case", sorted(PLOT_CASES))
+def test_plot_complex_zero_imaginary_part_is_real(case, dtype, close_figures):
+    import matplotlib.pyplot as plt
+
+    _, func = PLOT_CASES[case]
+    ax = plt.figure().add_subplot()
+    # matplotlib warns if it drops an imaginary part
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        warnings.simplefilter("error", np.exceptions.ComplexWarning)
+        func(_zero_imaginary(dtype), ax)
 
 
 @pytest.mark.matplotlib
@@ -488,17 +549,48 @@ def test_plot_real_data_does_not_warn(case, close_figures):
 def test_model_complex_endog_containers(container):
     endog, exog, _, _ = _data()
     with pytest.warns(FutureWarning, match="^endog is complex"):
-        sm.OLS(container(endog.astype(complex)), exog, missing="drop")
+        sm.OLS(container(endog + 0.5j), exog, missing="drop")
 
 
-def test_model_complex_column_of_frame():
+@pytest.mark.parametrize(
+    "container",
+    [
+        list,
+        lambda arr: pd.Series(arr, index=pd.RangeIndex(10, 10 + NOBS)),
+        lambda arr: pd.DataFrame({"y": arr}, index=pd.RangeIndex(10, 10 + NOBS)),
+    ],
+    ids=["list", "Series", "DataFrame"],
+)
+def test_model_complex_endog_zero_imaginary_part(container):
+    endog, exog, _, _ = _data()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        mod = sm.OLS(container(endog.astype(complex)), exog, missing="drop")
+    assert mod.endog.dtype == np.float64
+    assert_allclose(mod.endog, endog, rtol=1e-15)
+    if container is not list:
+        # the pandas index is kept
+        assert list(mod.data.row_labels) == list(range(10, 10 + NOBS))
+
+
+@pytest.mark.parametrize("imaginary", [0.0, 0.5], ids=["zero", "nonzero"])
+def test_model_complex_column_of_frame(imaginary):
     # only one column of the DataFrame is complex
     endog, exog, _, _ = _data()
-    frame = pd.DataFrame({"const": exog[:, 0], "x": exog[:, 1].astype(complex)})
-    # pandas exog is converted to double, without the imaginary part
-    with pytest.warns(np.exceptions.ComplexWarning):
-        with pytest.warns(FutureWarning, match="^exog is complex"):
-            sm.OLS(endog, frame)
+    frame = pd.DataFrame({"const": exog[:, 0], "x": exog[:, 1] + 1j * imaginary})
+    if imaginary:
+        # pandas exog is converted to double, without the imaginary part
+        with pytest.warns(np.exceptions.ComplexWarning):
+            with pytest.warns(FutureWarning, match="^exog is complex"):
+                mod = sm.OLS(endog, frame)
+    else:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)
+            warnings.simplefilter("error", np.exceptions.ComplexWarning)
+            mod = sm.OLS(endog, frame)
+    assert mod.exog.dtype == np.float64
+    assert_allclose(mod.exog, exog, rtol=1e-15)
+    assert mod.exog_names == ["const", "x"]
 
 
 @pytest.mark.parametrize(
@@ -519,11 +611,25 @@ def test_state_space_complex_endog_does_not_warn(model):
 
 
 def test_complex_input_results_unchanged():
-    # Until complex data raise, the estimates are those of the real data,
-    # stored as complex
+    # Until complex data raise, the estimates are the complex least squares
+    # estimates
     endog, exog, _, _ = _data()
-    expected = sm.OLS(endog, exog).fit().params
+    endog = endog + 1j * np.linspace(-1.0, 1.0, NOBS)
+    expected = np.linalg.lstsq(exog, endog, rcond=None)[0]
     with pytest.warns(FutureWarning, match="^endog is complex"):
-        res = sm.OLS(endog.astype(complex), exog).fit()
+        res = sm.OLS(endog, exog).fit()
     assert np.iscomplexobj(res.params)
     assert_allclose(res.params, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+def test_complex_zero_imaginary_part_results(dtype):
+    # real data stored as complex give the results of the real data
+    endog, exog, _, _ = _data()
+    real = np.finfo(dtype).dtype
+    expected = sm.OLS(endog.astype(real), exog).fit()
+    res = sm.OLS(endog.astype(dtype), exog).fit()
+    assert res.params.dtype == np.float64
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.f_pvalue, expected.f_pvalue, rtol=1e-12)
+    res.summary()

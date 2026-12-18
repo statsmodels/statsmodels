@@ -11,7 +11,7 @@ from scipy import stats
 
 from statsmodels.tools.sm_exceptions import ValueWarning
 from statsmodels.tools.validation import array_like, float_like, int_like
-from statsmodels.tools.validation.validation import _warn_complex
+from statsmodels.tools.validation.validation import _check_complex
 
 
 def durbin_watson(resids, axis=0):
@@ -54,8 +54,9 @@ def durbin_watson(resids, axis=0):
        differences of small integer data overflowed and gave a wrong
        statistic.
 
-       Complex ``resids`` are deprecated and give a ``FutureWarning``. They
-       will raise a ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``resids`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
     resids = array_like(resids, "resids", dtype=np.floating, allow_complex=False)
     diff_resids = np.diff(resids, 1, axis=axis)
@@ -158,10 +159,11 @@ def jarque_bera(resids, axis=0):
 
     .. versionchanged:: 0.16.0
 
-       Complex ``resids`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``resids`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
-    _warn_complex(resids, "resids")
+    resids = _check_complex(resids, "resids")
     resids = np.atleast_1d(np.asarray(resids, dtype=float))
     if resids.size < 2:
         raise ValueError("resids must contain at least 2 elements")
@@ -938,8 +940,9 @@ def medcouple(y, axis=0, use_fast=True):
 
     .. versionchanged:: 0.16.0
 
-       Complex ``y`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``y`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------
@@ -947,7 +950,7 @@ def medcouple(y, axis=0, use_fast=True):
        distributions" Computational Statistics & Data Analysis, vol. 52, pp.
        5186-5201, August 2008.
     """
-    _warn_complex(y, "y")
+    y = _check_complex(y, "y")
     y = np.asarray(y, dtype=np.double)  # GH 4243
     if axis is None:
         return _medcouple_1d(y.ravel(), use_fast=use_fast)

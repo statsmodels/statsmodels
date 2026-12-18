@@ -31,7 +31,7 @@ from statsmodels.tools.sm_exceptions import (
     MissingDataError,
     ValueWarning,
 )
-from statsmodels.tools.validation.validation import _warn_complex
+from statsmodels.tools.validation.validation import _check_complex
 
 
 class ProcessCovariance:
@@ -373,8 +373,9 @@ class ProcessMLE(base.LikelihoodModel):
     -----
     .. versionchanged:: 0.16.0
 
-       Complex ``time`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``time`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     """
 
@@ -406,7 +407,7 @@ class ProcessMLE(base.LikelihoodModel):
         exog_smooth = extra["exog_smooth"]
         exog_noise = extra["exog_noise"]
         time = extra["time"]
-        _warn_complex(time, "time")
+        time = _check_complex(time, "time")
         groups = extra["groups"]
         # The rows with missing values are already dropped
         kwargs["missing"] = "none"

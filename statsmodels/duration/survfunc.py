@@ -4,7 +4,7 @@ from scipy.stats.distributions import chi2, norm
 
 from statsmodels.graphics import utils
 from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.validation import _warn_complex
+from statsmodels.tools.validation.validation import _check_complex
 
 
 def _calc_survfunc_right(time, status, weights=None, entry=None, compress=True,
@@ -514,8 +514,9 @@ class SurvfuncRight:
 
     .. versionchanged:: 0.16.0
 
-       Complex ``entry`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``entry`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------
@@ -933,13 +934,14 @@ def survdiff(time, status, group, weight_type=None, strata=None,
     -----
     .. versionchanged:: 0.16.0
 
-       Complex ``entry`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``entry`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     time = np.asarray(time)
     status = np.asarray(status)
-    _warn_complex(entry, "entry")
+    entry = _check_complex(entry, "entry")
     group = np.asarray(group)
     if entry is not None:
         entry = np.asarray(entry)

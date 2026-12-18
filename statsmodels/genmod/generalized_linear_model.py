@@ -331,10 +331,10 @@ class GLM(base.LikelihoodModel):
        computed in half precision, the products of the weights overflowed,
        and unsigned ``var_weights`` wrapped around in the log-likelihood.
 
-       Complex ``offset``, ``exposure``, ``freq_weights`` and ``var_weights``,
-       also the ``exposure`` of ``predict``, are deprecated and give a
-       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
-       0.18 is released.
+       Complex ``offset``, ``exposure``, ``freq_weights`` and ``var_weights``, also the
+       ``exposure`` of ``predict``, with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
 
     WARNING: Log-likelihood and deviance are not valid in models where
     scale is equal to 1 (i.e., ``Binomial``, ``NegativeBinomial``, and

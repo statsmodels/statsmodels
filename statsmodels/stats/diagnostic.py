@@ -2787,8 +2787,9 @@ def breaks_cusumolsresid(resid, ddof=0):
        Integer and boolean ``resid`` are converted to double. The sum of
        squares of small integer data overflowed and gave a wrong statistic.
 
-       Complex ``resid`` is deprecated and gives a ``FutureWarning``. It will
-       raise a ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``resid`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------

@@ -22,7 +22,7 @@ from statsmodels.tools.validation import (
     required_int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _right_squeeze
+from statsmodels.tools.validation.validation import _check_complex, _right_squeeze
 
 
 @pytest.fixture(params=[True, False])
@@ -283,6 +283,49 @@ class TestArrayLike:
             warnings.simplefilter("error", FutureWarning)
             array_like(x, "a", dtype=dtype, allow_complex=allow_complex)
 
+    @pytest.mark.parametrize(
+        "complex_dtype, real_dtype",
+        [(np.complex64, np.float32), (np.complex128, np.float64)],
+    )
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"dtype": np.floating, "allow_complex": False},
+            {"dtype": None, "allow_complex": False},
+        ],
+        ids=["floating", "none"],
+    )
+    def test_complex_zero_imaginary_part_is_real(
+        self, kwargs, complex_dtype, real_dtype, use_pandas
+    ):
+        x = np.array([1.0, 2.0, 3.0], dtype=complex_dtype)
+        if use_pandas:
+            x = pd.Series(x)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)
+            warnings.simplefilter("error", np.exceptions.ComplexWarning)
+            a = array_like(x, "a", **kwargs)
+        assert a.dtype == real_dtype
+        np.testing.assert_equal(a, [1.0, 2.0, 3.0])
+
+    def test_complex_zero_imaginary_part_real_dtype(self, use_pandas):
+        x = np.array([1.0, 2.0, 3.0], dtype=complex)
+        if use_pandas:
+            x = pd.Series(x)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)
+            warnings.simplefilter("error", np.exceptions.ComplexWarning)
+            a = array_like(x, "a")
+        assert a.dtype == np.float64
+        np.testing.assert_equal(a, [1.0, 2.0, 3.0])
+
+    def test_complex_zero_imaginary_part_allowed(self):
+        # values that can be complex, such as parameters during complex step
+        # differentiation, stay complex
+        x = np.array([1.0, 2.0], dtype=complex)
+        a = array_like(x, "a", dtype=np.floating)
+        assert a.dtype == complex
+
     @pytest.mark.xfail(reason="Failing for now")
     def test_dot(self, use_pandas):
         data = gen_data(2, use_pandas)
@@ -387,6 +430,70 @@ def test_wrap_pandas_append_non_string():
     wrapped = PandasWrapper(a).wrap(b, append="appended")
     expected = [f"{c}_appended" for c in a.columns]
     assert list(wrapped.columns) == expected
+
+
+@pytest.mark.parametrize(
+    "complex_dtype, real_dtype",
+    [(np.complex64, np.float32), (np.complex128, np.float64)],
+)
+def test_check_complex_zero_imaginary_part(complex_dtype, real_dtype):
+    x = np.array([[1.0, 2.0], [3.0, 4.0]], dtype=complex_dtype)
+    out = _check_complex(x, "x")
+    assert out.dtype == real_dtype
+    np.testing.assert_equal(out, x.real)
+    # a copy, so that the input is not changed through the result
+    out[0, 0] = 10.0
+    assert x[0, 0] == 1.0
+    out = _check_complex([1 + 0j, 2 + 0j], "x")
+    assert isinstance(out, np.ndarray)
+    assert out.dtype == np.float64
+
+
+def test_check_complex_zero_imaginary_part_pandas():
+    index = pd.date_range("2000-01-01", periods=3, name="date")
+    s = pd.Series([1.0, 2.0, 3.0], index=index, name="y", dtype=complex)
+    out = _check_complex(s, "s")
+    assert isinstance(out, pd.Series)
+    assert out.dtype == np.float64
+    assert out.name == "y"
+    pd.testing.assert_index_equal(out.index, index)
+    # duplicate labels, and only the complex column is converted
+    frame = pd.DataFrame(
+        [[1, 2.0, 3.0], [4, 5.0, 6.0]],
+        columns=["a", "b", "b"],
+    ).astype({"a": np.int8})
+    frame.isetitem(2, frame.iloc[:, 2].astype(complex))
+    out = _check_complex(frame, "frame")
+    assert list(out.dtypes) == [np.int8, np.float64, np.float64]
+    assert list(out.columns) == ["a", "b", "b"]
+    assert frame.dtypes.iloc[2].kind == "c"
+
+
+@pytest.mark.parametrize(
+    "x",
+    [
+        np.array([1.0, 2.0 + 1.0j]),
+        np.array([1.0, complex(2.0, np.nan)]),
+        pd.Series([1.0j, 2.0]),
+        pd.DataFrame({"a": [1.0, 2.0], "b": [1.0 + 1.0j, 2.0]}),
+    ],
+    ids=["ndarray", "nan-imaginary", "Series", "DataFrame"],
+)
+def test_check_complex_nonzero_imaginary_part(x):
+    with pytest.warns(FutureWarning, match="^x is complex with a nonzero"):
+        out = _check_complex(x, "x")
+    assert out is x
+
+
+@pytest.mark.parametrize(
+    "x",
+    [np.array([1.0, 2.0]), [1, 2], None, [np.zeros(2, complex), np.zeros(3, complex)]],
+    ids=["float", "list", "None", "ragged"],
+)
+def test_check_complex_unchanged(x):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        assert _check_complex(x, "x") is x
 
 
 class CustomDict(dict):

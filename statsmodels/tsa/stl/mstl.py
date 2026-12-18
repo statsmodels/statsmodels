@@ -28,7 +28,7 @@ import pandas as pd
 from scipy.stats import boxcox
 
 from statsmodels.tools.validation import is_int_like
-from statsmodels.tools.validation.validation import _warn_complex
+from statsmodels.tools.validation.validation import _check_complex
 from statsmodels.tsa.seasonal._seasonal import DecomposeResult
 from statsmodels.tsa.stl._stl import STL
 from statsmodels.tsa.tsatools import freq_to_period
@@ -91,8 +91,9 @@ class MSTL:
 
     .. versionchanged:: 0.16.0
 
-       Complex ``endog`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``endog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------
@@ -141,8 +142,8 @@ class MSTL:
         iterate: int = 2,
         stl_kwargs: dict[str, int | bool | None] | None = None,
     ):
+        endog = _check_complex(endog, "endog")
         self.endog = endog
-        _warn_complex(endog, "endog")
         self._y = self._to_1d_array(endog)
         self.nobs = self._y.shape[0]
         self.lmbda = lmbda

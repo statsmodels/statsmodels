@@ -35,7 +35,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tools.tools import nan_dot, recipr
 from statsmodels.tools.validation import bool_like, float_like, is_int_like
-from statsmodels.tools.validation.validation import _warn_complex
+from statsmodels.tools.validation.validation import _check_complex
 
 ERROR_INIT_KWARGS = False
 
@@ -106,8 +106,8 @@ class Model:
         hasconst = kwargs.pop("hasconst", None)
         # RollingWLS calls Model.__init__ without subclassing Model
         if not getattr(self, "_allow_complex_data", False):
-            _warn_complex(endog, "endog")
-            _warn_complex(exog, "exog")
+            endog = _check_complex(endog, "endog")
+            exog = _check_complex(exog, "exog")
         self.data = self._handle_data(endog, exog, missing, hasconst, **kwargs)
         self.k_constant = self.data.k_constant
         self.exog = self.data.exog

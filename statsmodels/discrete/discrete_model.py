@@ -1461,9 +1461,9 @@ class Poisson(CountModel):
            zero-inflated and truncated models. The log of a small integer
            exposure, such as int8, was computed in half precision.
 
-           Complex ``offset`` and ``exposure``, also the ``exposure`` of
-           ``predict``, are deprecated and give a ``FutureWarning``. They will
-           raise a ``TypeError`` after statsmodels 0.18 is released.
+           Complex ``offset`` and ``exposure``, also the ``exposure`` of ``predict``,
+           with a nonzero imaginary part are deprecated and give a ``FutureWarning``.
+           They will raise a ``TypeError`` after statsmodels 0.18 is released.
         """ + base._missing_param_doc + _check_rank_doc,
     )
 

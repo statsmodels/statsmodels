@@ -32,7 +32,7 @@ from statsmodels.tools.validation import (
     int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _warn_complex
+from statsmodels.tools.validation.validation import _check_complex
 
 # ==============================================
 #
@@ -1011,8 +1011,9 @@ class NullDistribution:
 
     .. versionchanged:: 0.16.0
 
-       Complex ``zscores`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``zscores`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     def __init__(
@@ -1024,7 +1025,7 @@ class NullDistribution:
         estimate_scale=True,
         estimate_null_proportion=False,
     ):
-        _warn_complex(zscores, "zscores")
+        zscores = _check_complex(zscores, "zscores")
 
         # Extract the null z-scores
         ii = np.flatnonzero((zscores >= null_lb) & (zscores <= null_ub))

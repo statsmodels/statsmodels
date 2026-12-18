@@ -21,7 +21,7 @@ from statsmodels.tools.validation import (
     float_like,
     int_like,
 )
-from statsmodels.tools.validation.validation import _warn_complex
+from statsmodels.tools.validation.validation import _check_complex
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -218,10 +218,11 @@ def sign_test(samp, mu0=0):
 
     .. versionchanged:: 0.16.0
 
-       Complex ``samp`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``samp`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
-    _warn_complex(samp, "samp")
+    samp = _check_complex(samp, "samp")
     samp = np.asarray(samp)
     if samp.ndim == 2 and samp.shape[1] == 1:
         samp = samp[:, 0]

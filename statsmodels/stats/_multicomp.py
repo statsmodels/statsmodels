@@ -75,7 +75,7 @@ from statsmodels.iolib.table import SimpleTable
 from statsmodels.stats._dunnett_t3 import _dunnett_t3
 from statsmodels.tools.sm_exceptions import ValueWarning
 from statsmodels.tools.validation import float_like, string_like
-from statsmodels.tools.validation.validation import _warn_complex
+from statsmodels.tools.validation.validation import _check_complex
 
 
 class _GroupsStats:
@@ -568,8 +568,9 @@ class MultiComparison:
     -----
     .. versionchanged:: 0.16.0
 
-       Complex ``data`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     """
 
@@ -578,7 +579,7 @@ class MultiComparison:
             raise ValueError(
                 f"data has {len(data):d} elements and groups has {len(groups):d}"
             )
-        _warn_complex(data, "data")
+        data = _check_complex(data, "data")
         self.data = np.asarray(data)
         self.groups = groups = np.asarray(groups)
 

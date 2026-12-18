@@ -25,7 +25,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tools.tools import maybe_unwrap_results
 from statsmodels.tools.validation import array_like, int_like
-from statsmodels.tools.validation.validation import _warn_complex
+from statsmodels.tools.validation.validation import _check_complex
 
 # outliers test convenience wrapper
 
@@ -223,8 +223,9 @@ def variance_inflation_factor(exog, exog_idx, *, standardize=True):
 
     .. versionchanged:: 0.16.0
 
-       Complex ``exog`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``exog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     See Also
     --------
@@ -236,7 +237,7 @@ def variance_inflation_factor(exog, exog_idx, *, standardize=True):
     ----------
     https://en.wikipedia.org/wiki/Variance_inflation_factor
     """
-    _warn_complex(exog, "exog")
+    exog = _check_complex(exog, "exog")
     exog = np.asarray(exog, dtype=float)
     k_vars = exog.shape[1]
 

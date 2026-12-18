@@ -67,7 +67,7 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _warn_complex
+from statsmodels.tools.validation.validation import _check_complex
 
 from . import _prediction as pred
 
@@ -1368,8 +1368,9 @@ class WLS(RegressionModel):
        root and log of small integer weights, such as int8, were computed in
        half precision.
 
-       Complex ``weights`` are deprecated and give a ``FutureWarning``. They
-       will raise a ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``weights`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     Examples
     --------
@@ -2442,8 +2443,9 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
 
     .. versionchanged:: 0.16.0
 
-       Complex ``x`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     Examples
     --------
@@ -2466,7 +2468,7 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
     method = string_like(method, "method", options=("adjusted", "mle"))
 
     # TODO: Require??
-    _warn_complex(x, "x")
+    x = _check_complex(x, "x")
     x = np.array(x, dtype=np.float64)
     order = int_like(order, "order", optional=False)
     if order < 0:

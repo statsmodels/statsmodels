@@ -24,7 +24,7 @@ from statsmodels.stats.weightstats import (
     _zstat_generic,
 )
 from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.validation import _warn_complex
+from statsmodels.tools.validation.validation import _check_complex
 
 
 def rankdata_2samp(x1, x2):
@@ -51,11 +51,12 @@ def rankdata_2samp(x1, x2):
     -----
     .. versionchanged:: 0.16.0
 
-       Complex ``x1`` or ``x2`` is deprecated and gives a ``FutureWarning``. It will
-       raise a ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``x1`` or ``x2`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
-    _warn_complex(x1, "x1")
-    _warn_complex(x2, "x2")
+    x1 = _check_complex(x1, "x1")
+    x2 = _check_complex(x2, "x2")
     x1 = np.asarray(x1)
     x2 = np.asarray(x2)
 
@@ -864,8 +865,9 @@ def jonckheere_terpstra(samples, alternative="larger"):
 
     .. versionchanged:: 0.16.0
 
-       Complex ``samples`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``samples`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------
@@ -887,7 +889,7 @@ def jonckheere_terpstra(samples, alternative="larger"):
 
     arrays = []
     for idx, sample in enumerate(samples):
-        _warn_complex(sample, "samples")
+        sample = _check_complex(sample, "samples")
         sample_arr = np.asarray(sample, dtype=float)
         if sample_arr.ndim != 1:
             raise ValueError(
