@@ -426,6 +426,17 @@ class ConditionalLogit(_ConditionalModel):
     missing : {'none', 'drop', 'raise'}, optional
         If 'none', no nan checking is done. If 'drop', any observations
         with nans are dropped. If 'raise', an error is raised.
+
+    Notes
+    -----
+    The conditional likelihood of a group sums over all subsets of its
+    observations with the observed number of events. The sum is computed in
+    logs by a recursion over the observations of the group, so that groups
+    of any size can be used.
+
+    .. versionchanged:: 0.16.0
+
+       Groups of about 1000 or more observations raised a RecursionError.
     """
 
     def __init__(self, endog, exog, missing="none", **kwargs):
