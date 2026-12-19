@@ -148,6 +148,29 @@ def test_get_knots_bsplines_given_knots(df, bounds):
     assert_allclose(all_knots, expected, rtol=1e-15)
 
 
+@pytest.mark.parametrize("degree, df", [(3, 8), (2, 4), (3, 4)])
+@pytest.mark.parametrize("bounds", [(None, None), (-5, 15), (-5, None), (None, 15)])
+def test_get_knots_bsplines_spacing_equal_bounds(bounds, degree, df):
+    # With spacing="equal", the interior knots split [lower_bound,
+    # upper_bound] into n_inner + 1 equal parts, and degree more knots with
+    # the same spacing follow beyond each bound. The bounds were ignored
+    # before. Without bounds, they are the range of x as before.
+    rng = np.random.default_rng(20261219)
+    x = rng.uniform(0.5, 9.5, size=80)
+    lower = x.min() if bounds[0] is None else bounds[0]
+    upper = x.max() if bounds[1] is None else bounds[1]
+    kwds = {"lower_bound": bounds[0], "upper_bound": bounds[1]}
+    n_inner = df - degree - 1
+    grid = np.linspace(lower, upper, n_inner + 2)
+    step = (upper - lower) / (n_inner + 1)
+    extend = step * np.arange(1, degree + 1)
+    expected = np.r_[lower - extend[::-1], grid, upper + extend]
+    all_knots = get_knots_bsplines(x, df=df, degree=degree, spacing="equal", **kwds)
+    # atol: a knot near zero is a difference of numbers of the size of the
+    # bounds
+    assert_allclose(all_knots, expected, rtol=1e-13, atol=1e-13 * (upper - lower))
+
+
 def test_get_knots_bsplines_all_knots():
     # all_knots are returned as given, all other options are ignored
     all_knots = np.array([0.0, 0.0, 0.0, 0.3, 1.0, 1.0, 1.0])
@@ -170,12 +193,26 @@ def test_get_knots_bsplines_all_knots():
         ({"knots": [[0.3, 0.5]]}, "knots must be 1 dimensional"),
         ({"knots": [-0.5, 0.5]}, "fall below lower bound"),
         ({"knots": [0.5, 1.5]}, "fall above upper bound"),
+        # knots with spacing="equal" never worked (UnboundLocalError)
+        ({"knots": [0.3, 0.5], "spacing": "equal"}, "Use all_knots to give all"),
+        (
+            {"df": 6, "degree": 3, "knots": [0.3, 0.5], "spacing": "equal"},
+            'knots cannot be used with spacing="equal"',
+        ),
     ],
 )
 def test_get_knots_bsplines_invalid(kwds, match):
     x = np.linspace(0, 1, 20)
     with pytest.raises(ValueError, match=match):
         get_knots_bsplines(x, **kwds)
+
+
+@pytest.mark.parametrize("name", ["lower_bound", "upper_bound"])
+@pytest.mark.parametrize("value", ["0.5", [0.0, 1.0]])
+def test_get_knots_bsplines_bound_type(name, value):
+    x = np.linspace(0, 1, 20)
+    with pytest.raises(TypeError, match=f"{name} must be float_like"):
+        get_knots_bsplines(x, df=6, spacing="equal", **{name: value})
 
 
 def test_univariate_polynomial_smoother():
@@ -293,6 +330,34 @@ def test_bsplines_bounds_per_variable():
     for point in ([-1.5, 15], [4.5, 15], [2, 21]):
         with pytest.raises(NotImplementedError, match="outermost knots"):
             bs.transform(np.array([point]))
+
+
+def test_bsplines_bounds_equal_spacing():
+    # With spacing="equal" the knots are equally spaced over the bounds, here
+    # 2 interior knots in [-1, 4] (spacing 5 / 3) and 1 interior knot in the
+    # range [10, 20] of the second column (spacing 5), with 3 more knots
+    # beyond each bound
+    x = np.column_stack((np.linspace(1, 3, 40), np.linspace(10, 20, 40)))
+    knot_kwds = [
+        {"spacing": "equal", "lower_bound": -1, "upper_bound": 4},
+        {"spacing": "equal"},
+    ]
+    bs = BSplines(x, df=[6, 5], degree=[3, 3], knot_kwds=knot_kwds)
+    knots1 = np.linspace(-6, 9, 10)
+    knots2 = np.linspace(-5, 35, 9)
+    assert_allclose(bs.smoothers[0].knots, knots1, rtol=1e-14)
+    assert_allclose(bs.smoothers[1].knots, knots2, rtol=1e-14)
+
+    # predictions inside the bounds use the B-splines on these knots
+    new = np.array([[-1, 10], [0.5, 12], [3.5, 18], [4, 20]])
+    first = BSpline.design_matrix(new[:, 0], knots1, 3).toarray()[:, 1:]
+    second = BSpline.design_matrix(new[:, 1], knots2, 3).toarray()[:, 1:]
+    assert_allclose(bs.transform(new), np.column_stack((first, second)), rtol=1e-12)
+
+    # interior knots and spacing="equal" never worked
+    knot_kwds[0] = {"spacing": "equal", "knots": [2.0]}
+    with pytest.raises(ValueError, match='knots cannot be used with spacing="equal"'):
+        BSplines(x, df=[5, 5], degree=[3, 3], knot_kwds=knot_kwds)
 
 
 def test_bsplines_all_knots():
