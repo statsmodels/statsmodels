@@ -683,6 +683,88 @@ def test_residuals_sums(name):
         assert_allclose(np.nansum(res.martingale_residuals[strata == g]), 0, atol=1e-10)
 
 
+def _residuals_by_definition(time, status, exog, ties, params, **kwds):
+    # The score and martingale residuals from their definition, with the
+    # subjects at risk found at every failure time. The covariates are
+    # centered, which does not change the score residuals.
+    nobs = len(time)
+    strata = kwds.get("strata", np.zeros(nobs))
+    entry = kwds.get("entry", np.zeros(nobs))
+    weights = kwds.get("weights", np.ones(nobs))
+    linpred = exog @ params + kwds.get("offset", np.zeros(nobs))
+    score = np.full(exog.shape, np.nan)
+    martingale = np.full(nobs, np.nan)
+    for g in np.unique(strata):
+        rows = np.flatnonzero(strata == g)
+        t, d, a, w = time[rows], status[rows], entry[rows], weights[rows]
+        x = exog[rows] - exog[rows].mean(0)
+        e = np.exp(linpred[rows] - linpred[rows].max())
+        resid = np.zeros(x.shape)
+        compensator = np.zeros(len(rows))
+        for u in np.unique(t[d == 1]):
+            risk = (a <= u) & (u <= t)
+            dead = (t == u) & (d == 1)
+            ndeath = dead.sum()
+            f = np.arange(ndeath) / ndeath if ties == "efron" else np.zeros(1)
+            we = w * e
+            denom = we[risk].sum() - f * we[dead].sum()
+            xbar = we[risk] @ x[risk] - np.outer(f, we[dead] @ x[dead])
+            xbar /= denom[:, None]
+            haz = w[dead].sum() / len(f) / denom
+            # The weight of a subject in each step: 1 if it is at risk, and
+            # 1 - f if it fails in the steps of the Efron approximation
+            share = risk[:, None] * np.where(dead[:, None], 1 - f, 1.0)
+            compensator += e * (share @ haz)
+            resid -= e[:, None] * ((share @ haz)[:, None] * x - (share * haz) @ xbar)
+            resid[dead] += x[dead] - xbar.mean(0)
+        # subjects censored before the first or entering after the last
+        # failure time are not used
+        used = (t >= t[d == 1].min()) & (a <= t[d == 1].max())
+        score[rows[used]] = resid[used]
+        martingale[rows[used]] = (d - compensator)[used]
+    return score, martingale
+
+
+@pytest.mark.parametrize("ties", ["breslow", "efron"])
+@pytest.mark.parametrize(
+    "design", ["untied", "tied", "strata", "entry", "weights", "offset"]
+)
+def test_residuals_definition(design, ties):
+    # The risk sets and the compensators of the subjects are summed over
+    # all failure times at once, the residuals are those of the definition
+    rng = np.random.default_rng(10740)
+    nobs = 150
+    exog = rng.standard_normal((nobs, 3))
+    # a calendar year
+    exog[:, 2] = 2000.0 + rng.integers(0, 21, nobs)
+    time = rng.exponential(size=nobs)
+    status = (rng.uniform(size=nobs) < 0.8).astype(float)
+    data = {
+        "strata": rng.integers(0, 3, nobs),
+        "entry": np.floor(4 * time * rng.uniform(size=nobs)) / 4,
+        "weights": rng.uniform(0.5, 2.0, nobs),
+        "offset": 0.5 * rng.standard_normal(nobs),
+    }
+    if design != "untied":
+        time = np.ceil(4 * time) / 4
+    kwds = {design: data[design]} if design in data else {}
+    res = PHReg(time, exog, status, ties=ties, **kwds).fit(disp=0)
+    score, martingale = _residuals_by_definition(
+        time, status, exog, ties, res.params, **kwds
+    )
+    # A residual close to 0 is the difference of terms of the size of the
+    # largest residuals, and is only accurate relative to them: atol applies
+    # to the residuals divided by the largest one
+    assert_equal(np.isnan(res.score_residuals), np.isnan(score))
+    scale = np.nanmax(np.abs(score), 0)
+    assert_allclose(res.score_residuals / scale, score / scale, rtol=1e-12, atol=1e-12)
+    assert_equal(np.isnan(res.martingale_residuals), np.isnan(martingale))
+    scale = np.nanmax(np.abs(martingale))
+    assert_allclose(
+        res.martingale_residuals / scale, martingale / scale, rtol=1e-12, atol=1e-12
+    )
+
+
 @pytest.mark.parametrize(
     "kwds",
     [{"freq_weights": "w"}, {"event": "status"}, {"tie": "efron"}, {"groups": "g"}],
