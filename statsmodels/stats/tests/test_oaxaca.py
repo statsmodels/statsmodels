@@ -548,12 +548,22 @@ def test_variance_unknown_decomp_type_raises(decomp_type):
 
 
 @pytest.mark.parametrize("decomp", ["two_fold", "three_fold"])
-@pytest.mark.parametrize("conf", [0.5, 0.2, -0.9, 1.5])
-def test_variance_conf_out_of_range_raises(decomp, conf):
+@pytest.mark.parametrize(
+    "conf, error, match",
+    [
+        (0.5, ValueError, r"conf must be in \(0.5, 1\], got 0.5"),
+        (0.2, ValueError, r"conf must be in \(0.5, 1\], got 0.2"),
+        (-0.9, ValueError, r"conf must be in \(0.5, 1\], got -0.9"),
+        (1.5, ValueError, r"conf must be in \(0.5, 1\], got 1.5"),
+        ("0.95", TypeError, "conf must be float_like"),
+    ],
+)
+def test_variance_conf_invalid_raises(decomp, conf, error, match):
     # A conf of at most 0.5 kept no replications and returned nan, one above
-    # 1 kept only some of the largest replications
+    # 1 kept only some of the largest replications, and a str raised only
+    # after all replications
     model = OaxacaBlinder(endog, exog, 3, rng=np.random.default_rng(0))
-    with pytest.raises(ValueError, match=r"conf must be in \(0.5, 1\], got"):
+    with pytest.raises(error, match=match):
         getattr(model, decomp)(std=True, n=100, conf=conf)
 
 
