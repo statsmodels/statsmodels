@@ -1313,8 +1313,8 @@ class GenericLikelihoodModel(LikelihoodModel):
         k_miss = len(exog_names) - len(mlefit.params)
         if not k_miss == 0:
             if k_miss < 0:
-                # a model that counts the parameters without names in k_extra,
-                # as DiscretizedModel, has subtracted them from df_resid
+                # a subclass that sets k_extra to count the parameters without
+                # names has subtracted them from df_resid
                 k_counted = getattr(self, "k_extra", 0)
                 self._set_extra_params_names([f"par{i:d}" for i in range(-k_miss)])
                 self.df_resid += k_counted
