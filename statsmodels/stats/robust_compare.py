@@ -92,6 +92,10 @@ def trim_mean(a, proportiontocut, axis=0):
 
            A negative ``proportiontocut`` raises a ValueError. It
            returned the mean of the largest observations.
+
+       Complex ``a`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     axis : int or None, optional
         Axis along which the trimmed means are computed. The default is axis=0.
         If axis is None then the trimmed mean will be computed for the
@@ -102,6 +106,7 @@ def trim_mean(a, proportiontocut, axis=0):
     trim_mean : ndarray
         Mean of trimmed array.
     """
+    a = _check_complex(a, "a")
     newa = trimboth(np.sort(a, axis), proportiontocut, axis=axis)
     return np.mean(newa, axis=axis)
 
@@ -125,6 +130,10 @@ class TrimmedMean:
 
            A negative ``fraction`` raises a ValueError instead of an
            IndexError.
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     is_sorted : bool, optional
         Indicator if data is already sorted. By default the data is sorted
         along ``axis``.
@@ -134,7 +143,7 @@ class TrimmedMean:
     """
 
     def __init__(self, data, fraction, is_sorted=False, axis=0):
-        self.data = np.asarray(data)
+        self.data = np.asarray(_check_complex(data, "data"))
         # TODO: add pandas handling, maybe not if this stays internal
 
         self.axis = axis

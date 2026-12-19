@@ -3,6 +3,7 @@ from statsmodels.compat.pandas import deprecate_kwarg
 import numpy as np
 
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.validation.validation import _check_complex
 
 
 def _make_index(prob, size, rng=None):
@@ -213,6 +214,14 @@ class MixtureDistribution:
             Pdf of the mixture distribution evaluated at `x`, with the shape of `x`
             (a float if `x` is a scalar).
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
+
         Examples
         --------
         Say we want 5000 random variables from mixture of normals with two
@@ -228,6 +237,7 @@ class MixtureDistribution:
         >>> Y = mixture.pdf(x, prob, dist=[stats.norm, stats.norm],
         ...                 kwargs = (dict(loc=-1,scale=.5),dict(loc=1,scale=.5)))
         """
+        x = _check_complex(x, "x")
         if len(prob) != len(dist):
             raise ValueError("You must provide as many probabilities as distributions")
         if not np.allclose(np.sum(prob), 1):
@@ -276,6 +286,14 @@ class MixtureDistribution:
             Cdf of the mixture distribution evaluated at `x`, with the shape of `x`
             (a float if `x` is a scalar).
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
+
         Examples
         --------
         Say we want 5000 random variables from mixture of normals with two
@@ -291,6 +309,7 @@ class MixtureDistribution:
         >>> Y = mixture.cdf(x, prob, dist=[stats.norm, stats.norm],
         ...                 kwargs = (dict(loc=-1,scale=.5),dict(loc=1,scale=.5)))
         """
+        x = _check_complex(x, "x")
         if len(prob) != len(dist):
             raise ValueError("You must provide as many probabilities as distributions")
         if not np.allclose(np.sum(prob), 1):

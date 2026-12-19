@@ -11,6 +11,7 @@ values stored as float64 must not warn.
 """
 
 from contextlib import nullcontext
+import functools
 import warnings
 
 import numpy as np
@@ -20,10 +21,19 @@ import pytest
 from scipy import stats
 
 import statsmodels.api as sm
+from statsmodels.base.transform import BoxCox
 from statsmodels.discrete.count_model import ZeroInflatedPoisson
 from statsmodels.discrete.diagnostic import PoissonDiagnostic
+from statsmodels.distributions.bernstein import BernsteinDistributionUV
 from statsmodels.distributions.copula.api import CopulaDistribution, GaussianCopula
-from statsmodels.duration.survfunc import survdiff
+from statsmodels.distributions.empirical_distribution import (
+    ECDF,
+    ECDFDiscrete,
+    StepFunction,
+)
+from statsmodels.distributions.mixture_rvs import MixtureDistribution
+from statsmodels.duration.hazard_regression import rv_discrete_float
+from statsmodels.duration.survfunc import CumIncidenceRight, survdiff
 from statsmodels.emplike.descriptive import DescStat, DescStatUV
 from statsmodels.gam.smooth_basis import (
     PolynomialSmoother,
@@ -45,34 +55,81 @@ from statsmodels.graphics.regressionplots import (
 )
 from statsmodels.graphics.tsaplots import month_plot, quarter_plot
 from statsmodels.imputation.ros import impute_ros
+from statsmodels.multivariate.factor_rotation import (
+    procrustes,
+    rotate_factors,
+    target_rotation,
+)
 from statsmodels.nonparametric.api import KDEMultivariate, KernelReg
 from statsmodels.nonparametric.bandwidths import bw_scott, select_bandwidth
+from statsmodels.nonparametric.kde_kernels import Gaussian
+from statsmodels.nonparametric.kernels_asymmetric import (
+    kernel_dict_cdf,
+    kernel_dict_pdf,
+)
 from statsmodels.othermod.betareg import BetaModel
 from statsmodels.regression.gmm import IVGMM
 from statsmodels.regression.mixed_linear_model import VCSpec
 from statsmodels.regression.process_regression import ProcessMLE
 from statsmodels.regression.rolling import RollingOLS
-from statsmodels.robust.covariance import CovDetMCD, CovDetMM, CovDetS, cov_ogk
+from statsmodels.robust.covariance import (
+    CovDetMCD,
+    CovDetMM,
+    CovDetS,
+    CovM,
+    cov_ogk,
+    cov_weighted,
+    median,
+)
+from statsmodels.robust.norms import estimate_location
+from statsmodels.robust.scale import scale_tau, scale_trimmed
 from statsmodels.stats import diagnostic_gen, multivariate, oneway
 from statsmodels.stats.anova import AnovaRM
 from statsmodels.stats.contingency_tables import cochrans_q
-from statsmodels.stats.correlation_tools import corr_thresholded
-from statsmodels.stats.covariance import corr_rank
+from statsmodels.stats.contrast import Contrast, wald_test_noncent_generic
+from statsmodels.stats.correlation_tools import (
+    FactoredPSDMatrix,
+    GaussianMultivariateKernel,
+    corr_clipped,
+    corr_nearest,
+    corr_nearest_factor,
+    corr_thresholded,
+    cov_nearest,
+    cov_nearest_factor_homog,
+)
+from statsmodels.stats.covariance import corr_quadrant, corr_rank
 from statsmodels.stats.descriptivestats import Description, sign_test
-from statsmodels.stats.diagnostic import breaks_cusumolsresid, het_goldfeldquandt
+from statsmodels.stats.diagnostic import (
+    breaks_cusumolsresid,
+    het_goldfeldquandt,
+    lilliefors,
+)
 from statsmodels.stats.dist_dependence_measures import distance_statistics
 from statsmodels.stats.gof import gof_binning_discrete
+from statsmodels.stats.meta_analysis import combine_effects
+from statsmodels.stats.moment_helpers import cov2corr, se_cov
 from statsmodels.stats.multicomp import MultiComparison
-from statsmodels.stats.multitest import NullDistribution
+from statsmodels.stats.multitest import (
+    NullDistribution,
+    fdrcorrection,
+    fdrcorrection_twostage,
+)
 from statsmodels.stats.nonparametric import jonckheere_terpstra, rankdata_2samp
 from statsmodels.stats.oneway import anova_generic, anova_oneway
 from statsmodels.stats.outliers_influence import variance_inflation_factor
 from statsmodels.stats.proportion import multinomial_proportions_confint
-from statsmodels.stats.robust_compare import scale_transform
+from statsmodels.stats.robust_compare import TrimmedMean, scale_transform, trim_mean
+from statsmodels.stats.sandwich_covariance import (
+    S_hac_simple,
+    S_nw_panel,
+    S_white_simple,
+)
 from statsmodels.stats.stattools import durbin_watson, jarque_bera, medcouple
-from statsmodels.stats.weightstats import DescrStatsW
+from statsmodels.stats.weightstats import DescrStatsW, zconfint, ztest, ztost
 from statsmodels.tools.grouputils import group_sums
 from statsmodels.tools.tools import fullrank, recipr, recipr0
+from statsmodels.treatment.treatment_effects import ate_ipw
+from statsmodels.tsa.ar_model import sumofsq
 from statsmodels.tsa.arima.estimators.burg import burg
 from statsmodels.tsa.arima.estimators.durbin_levinson import durbin_levinson
 from statsmodels.tsa.arima.estimators.gls import gls as arima_gls
@@ -381,6 +438,168 @@ def _impute_ros(cast):
         return impute_ros(cast(positive), censored)
 
 
+
+def _ate_ipw(cast):
+    endog, exog, _, _ = _data()
+    treated = (exog[:, 1] > 0).astype(float)
+    return ate_ipw(cast(endog), treated, np.full(NOBS, 0.5))
+
+
+def _mixture(cast, method):
+    kwargs = ({"loc": -1.0}, {"loc": 1.0})
+    func = getattr(MixtureDistribution(), method)
+    return func(cast(_data()[0]), [0.4, 0.6], [stats.norm, stats.norm], kwargs=kwargs)
+
+
+def _kernel_density(cast, which):
+    endog = _data()[0]
+    if which == "xs":
+        return Gaussian(h=0.5).density(cast(endog), 0.3)
+    return Gaussian(h=0.5).density(endog, cast(endog[:10]))
+
+
+def _multivariate_kernel(cast, which):
+    kernel = GaussianMultivariateKernel()
+    kernel.set_bandwidth(np.array([0.5, 0.8]))
+    data = _multivariate()[:, :2]
+    if which == "x":
+        return kernel.call(cast(data[0]), data)
+    return kernel.call(data[0], cast(data))
+
+
+def _corr_nearest_factor(cast):
+    corr = np.corrcoef(_multivariate(), rowvar=False)
+    # trial steps of the optimizer can overflow in float32, as for real float32
+    # input, and are rejected; the result is unaffected
+    with np.errstate(over="ignore"):
+        return corr_nearest_factor(cast(corr), 1, rng=0)
+
+
+LOADINGS = np.array(
+    [[0.8, 0.1], [0.7, 0.2], [0.6, 0.3], [0.2, 0.7], [0.1, 0.8], [0.3, 0.6]]
+)
+TARGET = np.array(
+    [[1.0, 0.0], [1.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]]
+)
+PROBS = np.array([[0.2, 0.3, 0.5], [0.1, 0.6, 0.3], [0.4, 0.4, 0.2]])
+
+
+def _pvals():
+    return np.linspace(0.001, 0.3, 20)
+
+
+def _contrast(cast, which):
+    design = _data()[1]
+    term = design[:, 1]
+    if which == "term":
+        return Contrast(cast(term), design).contrast_matrix
+    return Contrast(term, cast(design)).contrast_matrix
+
+
+def _wald_noncent(cast, which):
+    params = np.array([1.0, 0.5, 0.2])
+    cov_params = np.diag([0.1, 0.2, 0.3]) + 0.01
+    r_matrix = np.eye(3)[1:]
+    if which == "params":
+        return wald_test_noncent_generic(cast(params), r_matrix, None, cov_params)
+    return wald_test_noncent_generic(params, r_matrix, None, cast(cov_params))
+
+
+def _factored_psd(cast, which):
+    diag = np.array([1.0, 2.0, 3.0, 1.0, 2.0, 3.0])
+    if which == "diag":
+        matrix = FactoredPSDMatrix(cast(diag), LOADINGS)
+    else:
+        matrix = FactoredPSDMatrix(diag, cast(LOADINGS))
+    return matrix.to_matrix(), matrix.logdet()
+
+
+def _rv_discrete_float(cast, which):
+    xk = np.sort(_data()[2][:40].reshape(10, 4), axis=1)
+    pk = np.tile([0.1, 0.2, 0.3, 0.4], (10, 1))
+    if which == "xk":
+        dist = rv_discrete_float(cast(xk), pk)
+    else:
+        dist = rv_discrete_float(xk, cast(pk))
+    return dist.mean(), dist.var()
+
+
+def _two_samples(cast, func, which):
+    endog = _data()[0]
+    other = endog[:40] + 0.3
+    if which == "x1":
+        return func(cast(endog), other)
+    return func(endog, cast(other))
+
+
+def _trimmed_mean(cast):
+    trimmed = TrimmedMean(cast(_data()[0]), 0.1)
+    return trimmed.mean_trimmed, trimmed.var_winsorized, trimmed.std_mean_trimmed
+
+
+def _step_function(cast):
+    # complex values ``y`` are allowed, so only the breakpoints are checked
+    func = StepFunction(cast(np.arange(10.0)), np.linspace(0.1, 1.0, 10))
+    return func, func(np.array([0.5, 3.2, 8.7]))
+
+
+def _ecdf(cast):
+    ecdf = ECDF(cast(_data()[0]))
+    return ecdf, ecdf(_data()[0])
+
+
+def _ecdf_discrete(cast, which):
+    x = np.array([1.0, 2.0, 3.0, 5.0])
+    freq_weights = np.array([2.0, 3.0, 1.0, 4.0])
+    if which == "x":
+        ecdf = ECDFDiscrete(cast(x), freq_weights)
+    else:
+        ecdf = ECDFDiscrete(x, cast(freq_weights))
+    return ecdf, ecdf(np.array([1.5, 3.0, 4.0]))
+
+
+def _bernstein(cast):
+    cdf_grid = stats.beta.cdf(np.linspace(0, 1, 11), 2, 3)
+    dist = BernsteinDistributionUV(cast(cdf_grid))
+    points = np.array([0.2, 0.5, 0.8])
+    return dist.cdf(points), dist.pdf(points)
+
+
+def _cum_incidence(cast):
+    status = np.tile([0, 1, 2], NOBS // 3)
+    return CumIncidenceRight(cast(_data()[2]), status)
+
+
+def _asymmetric_kernel(cast, kernel, which):
+    # in (0, 1), the support of the beta kernels
+    sample = _data()[2] - 1.0
+    x = np.array([[0.3], [0.6]])
+    if which == "x":
+        return kernel(cast(x), sample, 0.1)
+    return kernel(x, cast(sample), 0.1)
+
+
+def _combine_effects(cast, which):
+    # five studies
+    effect = np.array([0.2, 0.5, 0.1, 0.4, 0.3])
+    variance = np.array([0.01, 0.02, 0.015, 0.03, 0.02])
+    if which == "effect":
+        res = combine_effects(cast(effect), variance)
+    else:
+        res = combine_effects(effect, cast(variance))
+    return res.summary_frame().to_numpy(), res.test_homogeneity().pvalue
+
+
+def _not_psd_corr():
+    # a symmetric matrix with unit diagonal and a negative eigenvalue, so that
+    # the nearest correlation matrix differs from it
+    return np.array([[1.0, 0.9, -0.6], [0.9, 1.0, 0.4], [-0.6, 0.4, 1.0]])
+
+
+def _cov():
+    return np.cov(_multivariate(), rowvar=False)
+
+
 # name of the complex argument, and a call that passes it through ``cast``
 CASES = {
     "OLS endog": ("endog", lambda c: sm.OLS(c(_data()[0]), _data()[1])),
@@ -615,6 +834,124 @@ CASES = {
     "CovDetMCD data": ("data", lambda c: CovDetMCD(c(_multivariate())).fit(h=40)),
     "CovDetS data": ("data", lambda c: CovDetS(c(_multivariate())).fit()),
     "CovDetMM data": ("data", lambda c: CovDetMM(c(_multivariate())).fit()),
+    "CovM data": ("data", lambda c: CovM(c(_multivariate())).fit()),
+    "cov_weighted data": (
+        "data",
+        lambda c: cov_weighted(c(_multivariate()), _data()[2]),
+    ),
+    "robust median x": ("x", lambda c: median(c(_multivariate()))),
+    "scale_trimmed data": ("data", lambda c: scale_trimmed(c(_data()[0]), 0.1)),
+    "cov_nearest cov": ("cov", lambda c: cov_nearest(c(_cov()))),
+    "cov_nearest_factor_homog cov": (
+        "cov",
+        lambda c: cov_nearest_factor_homog(c(_cov()), 1, rng=0),
+    ),
+    "corr_nearest_factor corr": ("corr", _corr_nearest_factor),
+    "cov2corr cov": ("cov", lambda c: cov2corr(c(_cov()))),
+    "GaussianMultivariateKernel.call x": ("x", lambda c: _multivariate_kernel(c, "x")),
+    "GaussianMultivariateKernel.call loc": (
+        "loc",
+        lambda c: _multivariate_kernel(c, "loc"),
+    ),
+    "S_white_simple x": ("x", lambda c: S_white_simple(c(_multivariate()))),
+    "S_hac_simple x": ("x", lambda c: S_hac_simple(c(_multivariate()), nlags=2)),
+    "S_nw_panel xw": (
+        "xw",
+        lambda c: S_nw_panel(
+            c(_multivariate()),
+            np.array([1.0, 0.5]),
+            [(start, start + 9) for start in range(0, NOBS, 10)],
+        ),
+    ),
+    "sumofsq x": ("x", lambda c: sumofsq(c(_multivariate()))),
+    "BoxCox.transform_boxcox x": (
+        "x",
+        lambda c: BoxCox().transform_boxcox(c(_data()[2])),
+    ),
+    "BoxCox.untransform_boxcox x": (
+        "x",
+        lambda c: BoxCox().untransform_boxcox(c(_data()[2]), 0.5),
+    ),
+    "ate_ipw endog": ("endog", _ate_ipw),
+    "MixtureDistribution.pdf x": ("x", lambda c: _mixture(c, "pdf")),
+    "MixtureDistribution.cdf x": ("x", lambda c: _mixture(c, "cdf")),
+    "Gaussian.density xs": ("xs", lambda c: _kernel_density(c, "xs")),
+    "Gaussian.density x": ("x", lambda c: _kernel_density(c, "x")),
+    "fdrcorrection pvals": ("pvals", lambda c: fdrcorrection(c(_pvals()))),
+    "fdrcorrection_twostage pvals": (
+        "pvals",
+        lambda c: fdrcorrection_twostage(c(_pvals())),
+    ),
+    "Contrast term": ("term", lambda c: _contrast(c, "term")),
+    "Contrast design": ("design", lambda c: _contrast(c, "design")),
+    "wald_test_noncent_generic params": (
+        "params",
+        lambda c: _wald_noncent(c, "params"),
+    ),
+    "wald_test_noncent_generic cov_params": (
+        "cov_params",
+        lambda c: _wald_noncent(c, "cov_params"),
+    ),
+    "procrustes A": ("A", lambda c: procrustes(c(LOADINGS), TARGET)),
+    "procrustes H": ("H", lambda c: procrustes(LOADINGS, c(TARGET))),
+    "target_rotation A": ("A", lambda c: target_rotation(c(LOADINGS), TARGET)),
+    "target_rotation H": ("H", lambda c: target_rotation(LOADINGS, c(TARGET))),
+    "rotate_factors A": ("A", lambda c: rotate_factors(c(LOADINGS), "varimax")),
+    "FactoredPSDMatrix diag": ("diag", lambda c: _factored_psd(c, "diag")),
+    "FactoredPSDMatrix root": ("root", lambda c: _factored_psd(c, "root")),
+    "rv_discrete_float xk": ("xk", lambda c: _rv_discrete_float(c, "xk")),
+    "rv_discrete_float pk": ("pk", lambda c: _rv_discrete_float(c, "pk")),
+    "prob_larger_ordinal_choice prob": (
+        "prob",
+        lambda c: diagnostic_gen.prob_larger_ordinal_choice(c(PROBS)),
+    ),
+    "prob_larger_2ordinal probs1": (
+        "probs1",
+        lambda c: diagnostic_gen.prob_larger_2ordinal(c(PROBS[0]), PROBS[1]),
+    ),
+    "prob_larger_2ordinal probs2": (
+        "probs2",
+        lambda c: diagnostic_gen.prob_larger_2ordinal(PROBS[0], c(PROBS[1])),
+    ),
+    "cov_multinomial probs": (
+        "probs",
+        lambda c: diagnostic_gen.cov_multinomial(c(PROBS)),
+    ),
+    "var_multinomial probs": (
+        "probs",
+        lambda c: diagnostic_gen.var_multinomial(c(PROBS)),
+    ),
+    "ztest x1": ("x1", lambda c: _two_samples(c, ztest, "x1")),
+    "ztest x2": ("x2", lambda c: _two_samples(c, ztest, "x2")),
+    "zconfint x1": ("x1", lambda c: _two_samples(c, zconfint, "x1")),
+    "zconfint x2": ("x2", lambda c: _two_samples(c, zconfint, "x2")),
+    "ztost x1": ("x1", lambda c: ztost(c(_data()[0]), -0.5, 0.5)),
+    "trim_mean a": ("a", lambda c: trim_mean(c(_data()[0]), 0.1)),
+    "TrimmedMean data": ("data", _trimmed_mean),
+    "lilliefors x": ("x", lambda c: lilliefors(c(_data()[0]))),
+    "scale_tau data": ("data", lambda c: scale_tau(c(_data()[0]))),
+    "se_cov cov": ("cov", lambda c: se_cov(c(_cov()))),
+    "corr_quadrant data": ("data", lambda c: corr_quadrant(c(_multivariate()))),
+    "StepFunction x": ("x", _step_function),
+    "ECDF x": ("x", _ecdf),
+    "ECDFDiscrete x": ("x", lambda c: _ecdf_discrete(c, "x")),
+    "ECDFDiscrete freq_weights": (
+        "freq_weights",
+        lambda c: _ecdf_discrete(c, "freq_weights"),
+    ),
+    "BernsteinDistributionUV cdf_grid": ("cdf_grid", _bernstein),
+    "estimate_location a": (
+        "a",
+        lambda c: estimate_location(c(_data()[0]), scale=1.0),
+    ),
+    "CumIncidenceRight time": ("time", _cum_incidence),
+    "combine_effects effect": ("effect", lambda c: _combine_effects(c, "effect")),
+    "combine_effects variance": (
+        "variance",
+        lambda c: _combine_effects(c, "variance"),
+    ),
+    "corr_nearest corr": ("corr", lambda c: corr_nearest(c(_not_psd_corr()))),
+    "corr_clipped corr": ("corr", lambda c: corr_clipped(c(_not_psd_corr()))),
     "DescStatUV endog": (
         "endog",
         lambda c: DescStatUV(c(_data()[0])).test_mean(1.0, result_object=True),
@@ -702,6 +1039,17 @@ CASES = {
         ),
     ),
 }
+CASES.update(
+    {
+        f"{kernel.__name__} {which}": (
+            which,
+            functools.partial(_asymmetric_kernel, kernel=kernel, which=which),
+        )
+        for kernels in (kernel_dict_pdf, kernel_dict_cdf)
+        for kernel in kernels.values()
+        for which in ("x", "sample")
+    }
+)
 # Complex input raised a TypeError here before it was deprecated, and still
 # does after the warning
 # Raise after the warning, as before, when the imaginary part is not zero
@@ -723,6 +1071,8 @@ RAISES = {
     "anova_generic means": TypeError,
     "anova_generic variances": TypeError,
     "arima statespace endog": ValueError,
+    "combine_effects effect": TypeError,
+    "combine_effects variance": TypeError,
     "cov_ogk data": TypeError,
     "distance_statistics x": ValueError,
     "distance_statistics y": ValueError,
@@ -731,6 +1081,30 @@ RAISES = {
     "het_goldfeldquandt x": TypeError,
     "het_goldfeldquandt y": TypeError,
     "impute_ros observations": TypeError,
+    "kernel_cdf_beta sample": TypeError,
+    "kernel_cdf_beta x": TypeError,
+    "kernel_cdf_beta2 sample": TypeError,
+    "kernel_cdf_beta2 x": TypeError,
+    "kernel_cdf_gamma sample": TypeError,
+    "kernel_cdf_gamma x": TypeError,
+    "kernel_cdf_gamma2 sample": TypeError,
+    "kernel_cdf_gamma2 x": TypeError,
+    "kernel_cdf_invgamma sample": TypeError,
+    "kernel_cdf_invgauss x": TypeError,
+    "kernel_cdf_recipinvgauss x": TypeError,
+    "kernel_pdf_beta sample": TypeError,
+    "kernel_pdf_beta x": TypeError,
+    "kernel_pdf_beta2 sample": TypeError,
+    "kernel_pdf_beta2 x": TypeError,
+    "kernel_pdf_bs x": TypeError,
+    "kernel_pdf_gamma x": TypeError,
+    "kernel_pdf_gamma2 x": TypeError,
+    "kernel_pdf_invgamma x": TypeError,
+    "kernel_pdf_invgauss x": TypeError,
+    "kernel_pdf_lognorm x": TypeError,
+    "kernel_pdf_recipinvgauss x": TypeError,
+    "kernel_pdf_weibull x": TypeError,
+    "lilliefors x": TypeError,
     "test_chisquare_binning counts": TypeError,
     "test_chisquare_binning expected": TypeError,
     "test_cov_spherical cov": TypeError,
@@ -738,6 +1112,14 @@ RAISES = {
 # Converted to double after the warning, which drops the imaginary part with a
 # ComplexWarning, as before
 DROPS_IMAGINARY = {
+    "kernel_pdf_weibull x",
+    "kernel_pdf_lognorm x",
+    "kernel_pdf_invgamma x",
+    "kernel_pdf_bs x",
+    "kernel_cdf_weibull x",
+    "kernel_cdf_lognorm x",
+    "kernel_cdf_invgamma x",
+    "kernel_cdf_bs x",
     "DescrStatsW weights",
     "MixedLM exog_vc",
     "StratifiedTable tables",
@@ -770,6 +1152,8 @@ DROPS_IMAGINARY = {
     "lagmat x",
     "PolynomialSmoother x",
     "NullDistribution zscores",
+    "Gaussian.density xs",
+    "Gaussian.density x",
 }
 
 

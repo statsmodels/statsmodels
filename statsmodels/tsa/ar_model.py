@@ -29,6 +29,7 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
+from statsmodels.tools.validation.validation import _check_complex
 from statsmodels.tsa.arima_process import arma2ma
 from statsmodels.tsa.base import tsa_model
 from statsmodels.tsa.base.prediction import PredictionResults
@@ -93,7 +94,12 @@ def sumofsq(x: np.ndarray, axis: int = 0) -> float | np.ndarray:
 
        Integer and boolean `x` are converted to double. The squares of small integer
        data, such as int8, overflowed.
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
+    x = _check_complex(x, "x")
     x = _integer_to_double(np.asarray(x) if isinstance(x, (list, tuple)) else x)
     return np.sum(x**2, axis=axis)
 

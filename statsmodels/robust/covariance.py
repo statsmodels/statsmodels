@@ -80,8 +80,16 @@ def median(x):
     -------
     float or ndarray
         Median over axis 0.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
-    return np.median(x, axis=0)
+    return np.median(_check_complex(x, "x"), axis=0)
 
 
 def _check_standardizing_scale(scale):
@@ -1256,6 +1264,10 @@ def cov_weighted(
        Integer and boolean `data` and `weights` are converted to double. Weighted sums
        and cross products of small integer data, such as int8, overflowed.
 
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Rocke, D. M., and D. L. Woodruff. 1993. Computation of Robust
@@ -1264,6 +1276,7 @@ def cov_weighted(
        doi:10.1111/j.1467-9574.1993.tb01404.x.
     """
 
+    data = _check_complex(data, "data")
     data, weights = _integer_to_double(data), _integer_to_double(weights)
     wsum = weights.sum()
     if weights_cov is None:
@@ -1897,6 +1910,14 @@ class CovM:
         Only "S", the S-estimator, is implemented (case-insensitive). Other
         values raise a ValueError. Currently only the S-estimator has
         automatic selection of the scale function.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     def __init__(
@@ -1909,7 +1930,7 @@ class CovM:
             msg = f"method {method} option not recognize or implemented"
             raise ValueError(msg)
 
-        self.data = np.asarray(data)
+        self.data = np.asarray(_check_complex(data, "data"))
         self.k_vars = k_vars = self.data.shape[1]
 
         # Todo: check interface for scale bias

@@ -3,6 +3,7 @@ import warnings
 import numpy as np
 
 from statsmodels.tools.validation import array_like, float_like, int_like
+from statsmodels.tools.validation.validation import _check_complex
 
 from . import _tables
 
@@ -2441,12 +2442,16 @@ def estimate_location(a, scale, norm=None, axis=0, initial=None,
        An `axis` other than the first works. It used to raise an error, or,
        if the shapes happened to broadcast, return a wrong estimate.
 
+       Complex ``a`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     If the weights of all observations of a location are zero, which can
     happen with a redescending norm when no observation is within the
     rejection point of the current location, the iterations stop and the
     current locations are returned.
     """
-    a = np.asarray(a)
+    a = np.asarray(_check_complex(a, "a"))
     if norm is None:
         norm = HuberT()
 

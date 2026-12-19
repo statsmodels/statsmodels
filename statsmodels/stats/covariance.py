@@ -319,6 +319,14 @@ def corr_quadrant(data, transform=np.sign, normalize=False):
     corr : ndarray
         correlation matrix
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Croux, Christophe, and Catherine Dehon. “Influence Functions of the
@@ -329,7 +337,7 @@ def corr_quadrant(data, transform=np.sign, normalize=False):
 
     # try also with tanh transform, a starting corr for DetXXX
     # tanh produces a cov not a corr
-    x = np.asarray(data)
+    x = np.asarray(_check_complex(data, "data"))
     nobs = x.shape[0]
     med = np.median(x, 0)
     x_dm = transform(x - med)

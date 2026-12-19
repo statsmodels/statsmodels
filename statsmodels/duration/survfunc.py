@@ -252,6 +252,10 @@ class CumIncidenceRight:
            With `exog`, each weight is used for its own observation. Before,
            the weights were used in the order of the observations sorted by
            time, which changed the estimate unless `time` was sorted.
+
+       Complex ``time`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     exog : array_like, optional
         Optional, if present used to account for violation of
         independent censoring.
@@ -357,6 +361,7 @@ class CumIncidenceRight:
     ):
 
         kernel = string_like(kernel, "kernel", options=("sum", "product"))
+        time = _check_complex(time, "time")
         _checkargs(time, status, None, freq_weights, None)
         time = self.time = np.asarray(time)
         status = self.status = np.asarray(status)

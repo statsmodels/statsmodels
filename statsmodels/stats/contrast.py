@@ -9,6 +9,7 @@ from statsmodels.formula._manager import FormulaManager
 from statsmodels.stats.multitest import multipletests
 from statsmodels.tools.tools import clean0, fullrank
 from statsmodels.tools.validation import array_like, float_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 # TODO: should this be public if it's just a container?
@@ -295,6 +296,14 @@ class Contrast:
     contrast_matrix : ndarray
         The contrast matrix, C.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``term`` and ``design`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -340,8 +349,8 @@ class Contrast:
     contrast_matrix = property(_get_matrix)
 
     def __init__(self, term, design):
-        self.term = np.asarray(term)
-        self.design = np.asarray(design)
+        self.term = np.asarray(_check_complex(term, "term"))
+        self.design = np.asarray(_check_complex(design, "design"))
         # Populated by `compute_matrix`; declared here so they exist (as
         # None) even before `compute_matrix`/`contrast_matrix` has been
         # accessed.
@@ -986,7 +995,15 @@ def wald_test_noncent_generic(
     Notes
     -----
     Status : experimental, API will likely change
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``params`` and ``cov_params`` with a nonzero imaginary part are
+       deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
     """
+    params = _check_complex(params, "params")
+    cov_params = _check_complex(cov_params, "cov_params")
     if value is None:
         value = 0
     if diff is None:
