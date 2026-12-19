@@ -462,6 +462,40 @@ class ConditionalLogit(_ConditionalModel):
                     offset_diff = ofs[success] - ofs[failure]
                 self._pair_contrasts[grp] = x[success] - x[failure], offset_diff
 
+        # The likelihood of a group with one event is a softmax over its
+        # observations. Batch these very common small groups by group size.
+        single_groups = collections.defaultdict(list)
+        self._unbatched_groups = []
+        for g, size in enumerate(self._groupsize):
+            if self._n1[g] == 1:
+                single_groups[size].append(g)
+            else:
+                self._unbatched_groups.append(g)
+
+        self._single_batches = []
+        for size, groups in single_groups.items():
+            # Bound each design/offset batch to about 512 KiB for float64.
+            batch_size = 65536 // (size * (self.K + 1))
+            if len(groups) == 1 or batch_size < 2:
+                self._unbatched_groups.extend(groups)
+                continue
+            for start in range(0, len(groups), batch_size):
+                indices = groups[start : start + batch_size]
+                design, offsets_batch = [], []
+                for g in indices:
+                    reference = np.argmax(np.asarray(self._endog_grp[g]))
+                    exog = self._exog_grp[g]
+                    design.append(exog - exog[reference])
+                    if offsets is not None:
+                        offset = offsets[g]
+                        offsets_batch.append(offset - offset[reference])
+                    else:
+                        offsets_batch.append(np.zeros(size))
+                self._single_batches.append(
+                    (np.asarray(design), np.asarray(offsets_batch))
+                )
+        self._unbatched_groups.sort()
+
     def loglike(self, params):
         """
         Log-likelihood of the conditional logistic model.
@@ -479,7 +513,10 @@ class ConditionalLogit(_ConditionalModel):
         """
 
         ll = 0
-        for g in range(len(self._endog_grp)):
+        for design, offset in self._single_batches:
+            linear = design @ params + offset
+            ll -= logsumexp(linear, axis=1).sum()
+        for g in self._unbatched_groups:
             ll += self.loglike_grp(g, params)
 
         return ll
@@ -500,7 +537,13 @@ class ConditionalLogit(_ConditionalModel):
         """
 
         score = 0
-        for g in range(self._n_groups):
+        for design, offset in self._single_batches:
+            linear = design @ params + offset
+            shifted = linear - np.max(linear, axis=1, keepdims=True)
+            weights = np.exp(shifted)
+            weights /= weights.sum(axis=1, keepdims=True)
+            score -= np.einsum("ij,ijk->k", weights, design)
+        for g in self._unbatched_groups:
             score += self.score_grp(g, params)
 
         return score
