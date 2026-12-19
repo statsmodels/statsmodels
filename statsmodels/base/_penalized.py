@@ -5,11 +5,40 @@ Author: Josef Perktold
 License: BSD-3
 """
 
+import copy
+
 import numpy as np
 
 from statsmodels.tools.numdiff import approx_fprime, approx_fprime_cs
 
 from ._penalties import NonePenalty
+
+
+def _subset_penalty(penal, keep):
+    """Copy of a penalty restricted to a subset of the parameters
+
+    Parameters
+    ----------
+    penal : Penalty instance
+        Penalty of all parameters of the model.
+    keep : ndarray of int
+        Index of the parameters that are kept.
+
+    Returns
+    -------
+    Penalty instance
+        Shallow copy of ``penal``. If the penalty has a restriction, then
+        the restriction is reduced to the columns in ``keep``, and the
+        weights, which belong to the rows of the restriction, are not
+        changed. Otherwise, weights that are an array are reduced to the
+        elements in ``keep``.
+    """
+    penal = copy.copy(penal)
+    if getattr(penal, "restriction", None) is not None:
+        penal.restriction = penal.restriction[:, keep]
+    elif np.size(penal.weights) > 1:
+        penal.weights = np.asarray(penal.weights)[keep]
+    return penal
 
 
 class PenalizedMixin:
@@ -182,6 +211,20 @@ class PenalizedMixin:
             fit method of the underlying model class.
             Specifically, additional optimizer keywords and cov_type related
             keywords can be added.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           With ``trim``, the parameters that are not trimmed are estimated
+           with the penalty of these parameters, with the requested
+           ``method`` and with the estimates of the first fit as start
+           values. Before, penalty weights that are an array or a penalty
+           with a restriction raised an exception, models with extra
+           parameters, for example ``alpha`` of ``NegativeBinomialP``,
+           raised an exception if the extra parameter was not trimmed, and
+           the second fit used ``method="bfgs"`` and the default start
+           values.
         """
         # If method is None, then we choose a default method ourselves
 
@@ -218,7 +261,18 @@ class PenalizedMixin:
 
             if drop_index.size > 0:
                 # TODO: do we need to add results attributes?
-                res_aux = self._fit_zeros(keep_index, **kwds)
+                # _fit_zeros keeps the extra parameters, e.g. alpha in
+                # NegativeBinomialP, and selects the kept columns of exog
+                k_exog = self.exog.shape[1]
+                keep_exog = keep_index[keep_index < k_exog]
+                keep_params = np.concatenate(
+                    (keep_exog, np.arange(k_exog, len(res.params)))
+                )
+                penal = _subset_penalty(self.penal, keep_params)
+                kwds.update(method=method, start_params=np.asarray(res.params))
+                res_aux = self._fit_zeros(
+                    keep_exog, init_kwds={"penal": penal}, **kwds
+                )
                 return res_aux
             else:
                 return res
