@@ -24,6 +24,7 @@ import pytest
 
 from statsmodels.datasets import cpunish
 from statsmodels.discrete.count_model import (
+    ZeroInflatedGeneralizedPoisson,
     ZeroInflatedNegativeBinomialP,
     ZeroInflatedPoisson,
 )
@@ -32,7 +33,7 @@ from statsmodels.discrete.discrete_model import (
     NegativeBinomialP,
     Poisson,
 )
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.sm_exceptions import ConvergenceWarning, HessianInversionWarning
 from statsmodels.tools.tools import add_constant
 
 _REFERENCE = json.loads(
@@ -141,6 +142,18 @@ def _poisson_limit_data(seed, zero_inflated):
     return endog, exog
 
 
+def _fit_limit(endog, exog, zero_inflated, **kwds):
+    # The Poisson (zero-inflated Poisson) model, the limit at alpha = 0,
+    # fit with Newton's method to a tighter tolerance than the default
+    if zero_inflated:
+        model = ZeroInflatedPoisson(endog, exog, **kwds)
+    else:
+        model = Poisson(endog, exog, **kwds)
+    res = model.fit(method="newton", maxiter=100, tol=1e-12, disp=0)
+    assert res.mle_retvals["converged"]
+    return res
+
+
 # Log-likelihood of the Poisson and zero-inflated Poisson fits and of the
 # negative binomial fits computed with R: glm(family=poisson),
 # pscl::zeroinfl(dist="poisson"), glmmTMB with family nbinom1 and nbinom2
@@ -191,43 +204,407 @@ POISSON_LIMIT_CASES = [
 ]
 
 
+# ncg is left out for zinbp1: its first step goes to a large negative alpha,
+# where the evaluation of the Hessian (trigamma) takes minutes, and the fit
+# does not return to the comparison with the limit
+POISSON_LIMIT_METHOD_CASES = [
+    pytest.param(*case.values, method, id=f"{case.id}-{method}")
+    for case in POISSON_LIMIT_CASES
+    for method in ["bfgs", "newton", "ncg", "nm"]
+    if (case.id, method) != ("zinbp1", "ncg")
+]
+
+
 @pytest.mark.parametrize(
-    "model_class, kwds, seed, llf_limit, llf_ref", POISSON_LIMIT_CASES
+    "model_class, kwds, seed, llf_limit, llf_ref, method", POISSON_LIMIT_METHOD_CASES
 )
-def test_fit_poisson_limit(model_class, kwds, seed, llf_limit, llf_ref):
-    # The default fit optimizes over log(alpha) and stops at a small positive
-    # alpha. The fits of NegativeBinomialP and ZeroInflatedNegativeBinomialP
-    # stepped to a negative alpha, with a log-likelihood of nan, when they
-    # optimized over alpha.
+def test_fit_poisson_limit(model_class, kwds, seed, llf_limit, llf_ref, method):
+    # The score with respect to alpha is negative at the Poisson
+    # (zero-inflated Poisson) estimate with alpha = 0, the maximum of the
+    # log-likelihood over alpha >= 0, and every method returns that limit.
+    # The fits over log(alpha) stopped at a small alpha up to 2e-3 below the
+    # maximum, newton up to 2e-4 below it with a ConvergenceWarning, and ncg
+    # at a negative alpha with a log-likelihood of nan.
     zero_inflated = model_class is ZeroInflatedNegativeBinomialP
     endog, exog = _poisson_limit_data(seed, zero_inflated)
-    if zero_inflated:
-        res_limit = ZeroInflatedPoisson(endog, exog).fit(disp=0, maxiter=100)
-    else:
-        res_limit = Poisson(endog, exog).fit(disp=0)
+    res_limit = _fit_limit(endog, exog, zero_inflated)
     assert_allclose(res_limit.llf, llf_limit, rtol=1e-10)
+    model = model_class(endog, exog, **kwds)
+    assert model.score(np.r_[res_limit.params, 0.0])[-1] < 0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = model.fit(method=method, disp=0)
+
+    # the entries of the optimizer that describe its estimate are dropped
+    assert res.mle_retvals == {"converged": True, "warnflag": 0}
+    # alpha is exactly 0 by construction: the fit returns the estimate of the
+    # limit with alpha = 0 appended
+    assert res.params[-1] == 0
+    # both are converged Newton fits, accurate to about 1e-15
+    assert_allclose(res.params[:-1], res_limit.params, rtol=1e-10)
+    assert_allclose(res.llf, llf_limit, rtol=1e-10)
+    if llf_ref is not None:
+        # the estimates computed with R are close to the limit
+        assert_allclose(res.llf, llf_ref, rtol=1e-7)
+    # the covariance is the inverse of the negative Hessian at alpha = 0
+    hessian = model.hessian(res.params)
+    assert_allclose(res.cov_params(), np.linalg.inv(-hessian), rtol=1e-8)
+    assert np.all(np.isfinite(res.bse))
+
+
+@pytest.mark.parametrize("method", ["bfgs", "newton"])
+@pytest.mark.parametrize(
+    "model_class, kwds",
+    [
+        pytest.param(NegativeBinomial, {"loglike_method": "nb2"}, id="nb2"),
+        pytest.param(NegativeBinomialP, {"p": 1.5}, id="nbp1.5"),
+        pytest.param(ZeroInflatedNegativeBinomialP, {"p": 1}, id="zinbp1"),
+        pytest.param(ZeroInflatedNegativeBinomialP, {"p": 2}, id="zinbp2"),
+    ],
+)
+def test_fit_poisson_limit_exposure_start_params(model_class, kwds, method):
+    # The limit is the fit of the Poisson (zero-inflated Poisson) model with
+    # the same offset, exposure and exog_infl. It is computed also if
+    # start_params are given.
+    rng = np.random.default_rng(2)
+    nobs = 500
+    exog = add_constant(rng.standard_normal(nobs))
+    exposure = rng.uniform(0.5, 2.0, size=nobs)
+    offset = 0.2 * rng.standard_normal(nobs)
+    mu = exposure * np.exp(offset + 0.5 + 0.3 * exog[:, 1])
+    endog = rng.poisson(mu).astype(float)
+    kwds_offset = {"exposure": exposure, "offset": offset}
+    if model_class is ZeroInflatedNegativeBinomialP:
+        exog_infl = add_constant(rng.standard_normal(nobs))
+        inflated = rng.uniform(size=nobs) < 1 / (1 + np.exp(1 - exog_infl[:, 1]))
+        endog[inflated] = 0
+        kwds_offset["exog_infl"] = exog_infl
+    zero_inflated = model_class is ZeroInflatedNegativeBinomialP
+    res_limit = _fit_limit(endog, exog, zero_inflated, **kwds_offset)
+    model = model_class(endog, exog, **kwds, **kwds_offset)
+    assert model.score(np.r_[res_limit.params, 0.0])[-1] < 0
+
+    start = np.r_[res_limit.params, 0.5]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res_default = model.fit(method=method, disp=0)
+        res_start = model.fit(start_params=start, method=method, disp=0)
+    for res in [res_default, res_start]:
+        assert res.mle_retvals["converged"]
+        # alpha is exactly 0 by construction, the estimate of the limit with
+        # alpha = 0 appended
+        assert res.params[-1] == 0
+        # tolerances as in test_fit_poisson_limit
+        assert_allclose(res.params[:-1], res_limit.params, rtol=1e-10)
+        assert_allclose(res.llf, res_limit.llf, rtol=1e-10)
+
+
+LIMIT_MODEL_CASES = [
+    pytest.param(NegativeBinomial, {"loglike_method": "nb1"}, id="nb1"),
+    pytest.param(NegativeBinomial, {"loglike_method": "nb2"}, id="nb2"),
+    pytest.param(NegativeBinomialP, {"p": 1.5}, id="nbp1.5"),
+    pytest.param(ZeroInflatedNegativeBinomialP, {"p": 1}, id="zinbp1"),
+    pytest.param(ZeroInflatedNegativeBinomialP, {"p": 2}, id="zinbp2"),
+]
+
+
+@pytest.mark.parametrize("model_class, kwds", LIMIT_MODEL_CASES)
+def test_fit_poisson_limit_tie(model_class, kwds):
+    # The fit returns the limit, without the warnings of the optimizer, also
+    # if the log-likelihood at the estimate of the optimizer is not lower.
+    # Here the fit starts at the limit with alpha = 1e-300, where the
+    # log-likelihood is that of the limit to the last digit, and one
+    # iteration of Nelder-Mead, which stops with a ConvergenceWarning, does
+    # not change it.
+    zero_inflated = model_class is ZeroInflatedNegativeBinomialP
+    endog, exog = _poisson_limit_data(3 if zero_inflated else 1, zero_inflated)
+    model = model_class(endog, exog, **kwds)
+    res_limit = _fit_limit(endog, exog, zero_inflated)
+    start = np.r_[res_limit.params, 1e-300]
+    assert_allclose(model.loglike(start), res_limit.llf, rtol=1e-15)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = model.fit(start_params=start, method="nm", maxiter=1, disp=0)
+    assert res.mle_retvals == {"converged": True, "warnflag": 0}
+    # alpha is exactly 0 by construction, as in test_fit_poisson_limit
+    assert res.params[-1] == 0
+    # tolerance as in test_fit_poisson_limit
+    assert_allclose(res.params[:-1], res_limit.params, rtol=1e-10)
+
+
+@pytest.mark.parametrize("method", ["bfgs", "newton"])
+@pytest.mark.parametrize("model_class, kwds", LIMIT_MODEL_CASES)
+def test_fit_poisson_limit_skip_hessian(model_class, kwds, method):
+    # newton has the Hessian at its own estimate, which is not used for the
+    # limit
+    zero_inflated = model_class is ZeroInflatedNegativeBinomialP
+    endog, exog = _poisson_limit_data(3 if zero_inflated else 1, zero_inflated)
     model = model_class(endog, exog, **kwds)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
+        res = model.fit(method=method, skip_hessian=True, disp=0)
+    # alpha is exactly 0 by construction, as in test_fit_poisson_limit
+    assert res.params[-1] == 0
+    assert res.normalized_cov_params is None
+
+
+@pytest.mark.parametrize("method", ["bfgs", "newton"])
+@pytest.mark.parametrize("model_class, kwds", LIMIT_MODEL_CASES)
+def test_fit_maxiter_zero_start_params(model_class, kwds, method):
+    # With maxiter=0 no optimization runs, and the fit gives the results at
+    # start_params, also if the limit is the maximum, with a larger
+    # log-likelihood
+    zero_inflated = model_class is ZeroInflatedNegativeBinomialP
+    endog, exog = _poisson_limit_data(3 if zero_inflated else 1, zero_inflated)
+    model = model_class(endog, exog, **kwds)
+    res_limit = _fit_limit(endog, exog, zero_inflated)
+    assert model.score(np.r_[res_limit.params, 0.0])[-1] < 0
+    start = np.r_[res_limit.params, 0.1]
+    assert model.loglike(start) < res_limit.llf
+    with pytest.warns(ConvergenceWarning):
+        res = model.fit(start_params=start, method=method, maxiter=0, disp=0)
+    assert not res.mle_retvals["converged"]
+    # bfgs steps in log(alpha), exp(log(0.1)) is 0.1 up to rounding
+    assert_allclose(res.params, start, rtol=1e-14)
+    assert_allclose(res.llf, model.loglike(start), rtol=1e-14)
+    hessian = model.hessian(start)
+    assert_allclose(res.cov_params(), np.linalg.inv(-hessian), rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "fit_kwds",
+    [
+        pytest.param({}, id="bfgs"),
+        pytest.param({"cov_type": "HC0"}, id="bfgs-hc0"),
+        pytest.param({"method": "newton"}, id="newton"),
+    ],
+)
+@pytest.mark.parametrize("model_class, kwds", LIMIT_MODEL_CASES)
+def test_fit_start_params_at_poisson_limit(model_class, kwds, fit_kwds):
+    # A fit that starts at the limit, alpha = 0, as from the params of a fit
+    # that returned the limit, returns the limit. The fits over log(alpha)
+    # start at alpha = 0.05, they raised a ValueError (NegativeBinomialP,
+    # ZeroInflatedNegativeBinomialP) or warned of log(0)
+    # (NegativeBinomial). newton kept its estimate with a ConvergenceWarning.
+    zero_inflated = model_class is ZeroInflatedNegativeBinomialP
+    endog, exog = _poisson_limit_data(3 if zero_inflated else 1, zero_inflated)
+    model = model_class(endog, exog, **kwds)
+    res_limit = _fit_limit(endog, exog, zero_inflated)
+    start = np.r_[res_limit.params, 0.0]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = model.fit(start_params=start, disp=0, **fit_kwds)
+    assert res.mle_retvals == {"converged": True, "warnflag": 0}
+    # alpha is exactly 0 by construction, as in test_fit_poisson_limit
+    assert res.params[-1] == 0
+    # tolerance as in test_fit_poisson_limit
+    assert_allclose(res.params[:-1], res_limit.params, rtol=1e-10)
+    hessian_inv = np.linalg.inv(-model.hessian(res.params))
+    if fit_kwds.get("cov_type") == "HC0":
+        # the sandwich at the limit
+        score_obs = model.score_obs(res.params)
+        cov = hessian_inv @ score_obs.T @ score_obs @ hessian_inv
+    else:
+        cov = hessian_inv
+    assert_allclose(res.cov_params(), cov, rtol=1e-8)
+
+
+@pytest.mark.parametrize("model_class, kwds", LIMIT_MODEL_CASES)
+def test_fit_maxiter_zero_start_params_at_poisson_limit(model_class, kwds):
+    # With maxiter=0 the fit over log(alpha) gives the results at
+    # start_params also at alpha = 0, where log(alpha) is not finite, and
+    # warns only that it did not converge
+    zero_inflated = model_class is ZeroInflatedNegativeBinomialP
+    endog, exog = _poisson_limit_data(3 if zero_inflated else 1, zero_inflated)
+    model = model_class(endog, exog, **kwds)
+    res_limit = _fit_limit(endog, exog, zero_inflated)
+    start = np.r_[res_limit.params, 0.0]
+    with warnings.catch_warnings():
+        # pytest.warns issues the other warnings again, which then raise
+        warnings.simplefilter("error")
+        with pytest.warns(ConvergenceWarning):
+            res = model.fit(start_params=start, maxiter=0, disp=0)
+    assert not res.mle_retvals["converged"]
+    # no optimization runs, the params are those of start_params
+    assert_allclose(res.params, start, rtol=1e-15)
+    hessian = model.hessian(start)
+    assert_allclose(res.cov_params(), np.linalg.inv(-hessian), rtol=1e-8)
+
+
+@pytest.mark.parametrize("model_class, kwds", LIMIT_MODEL_CASES)
+def test_fit_poisson_limit_not_converged(model_class, kwds):
+    # The counts of a group are all zero, so that the Poisson (zero-inflated
+    # Poisson) estimate does not exist: the coefficient of the group goes to
+    # -inf, and Newton's method does not converge. The score with respect to
+    # alpha is negative there, but the limit is not a maximum, and the fit
+    # keeps the estimate of the optimizer.
+    rng = np.random.default_rng(1)
+    nobs = 500
+    x = rng.standard_normal(nobs)
+    group = (np.arange(nobs) < 40).astype(float)
+    exog = np.column_stack([np.ones(nobs), x, group])
+    endog = rng.poisson(np.exp(0.5 + 0.3 * x)).astype(float)
+    endog[group == 1] = 0
+    zero_inflated = model_class is ZeroInflatedNegativeBinomialP
+    if zero_inflated:
+        model_limit = ZeroInflatedPoisson(endog, exog)
+    else:
+        model_limit = Poisson(endog, exog)
+    res_limit = model_limit.fit(
+        method="newton", maxiter=100, disp=0, warn_convergence=False
+    )
+    assert not res_limit.mle_retvals["converged"]
+    model = model_class(endog, exog, **kwds)
+    assert model.score(np.r_[res_limit.params, 0.0])[-1] < 0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
         res = model.fit(disp=0)
+    # bfgs steps in log(alpha), and the limit has alpha = 0
+    assert res.params[-1] > 0
+    assert "fopt" in res.mle_retvals
+
+
+def test_fit_singular_exog_start_params():
+    # The exog has a duplicate column. With some BLAS libraries the Newton
+    # fit of the Poisson model for the limit raises LinAlgError, and the fit
+    # keeps the estimate of the optimizer, here the maximum, with alpha > 0,
+    # of the model without the duplicate.
+    endog, exog = _poisson_limit_data(2, False)
+    exog = np.column_stack([exog, exog[:, 1]])
+    model = NegativeBinomial(endog, exog, check_rank=False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        # The Hessian of the model is singular too. Whether its inversion
+        # fails is a borderline numerical decision that depends on the BLAS
+        # library, so its warning is allowed.
+        warnings.simplefilter("ignore", HessianInversionWarning)
+        res = model.fit(start_params=[0, 0, 0, 0.1], disp=0)
+    # the reference of nb2 in OVERDISPERSED_CASES, bfgs stops within 1e-7
+    assert_allclose(res.llf, -799.2043953866, rtol=1e-7)
+
+
+@pytest.mark.parametrize(
+    "model_class, kwds, seed",
+    [
+        pytest.param(
+            NegativeBinomial, {"loglike_method": "geometric"}, 0, id="geometric"
+        ),
+        pytest.param(ZeroInflatedGeneralizedPoisson, {}, 3, id="zigp"),
+    ],
+)
+def test_fit_no_limit_warnings_kept(model_class, kwds, seed):
+    # The geometric model has no alpha, and alpha = 0 is not a bound of the
+    # generalized Poisson model, which allows underdispersion with alpha < 0.
+    # Their fits keep the estimate and the warnings of the optimizer, here
+    # after one iteration of Nelder-Mead from start_params, which have a
+    # lower log-likelihood than the Poisson (zero-inflated Poisson) estimate.
+    zero_inflated = model_class is ZeroInflatedGeneralizedPoisson
+    endog, exog = _poisson_limit_data(seed, zero_inflated)
+    res_limit = _fit_limit(endog, exog, zero_inflated)
+    if zero_inflated:
+        start = np.r_[res_limit.params, 0.1]
+    else:
+        start = res_limit.params + 0.1
+    model = model_class(endog, exog, **kwds)
+    assert model.loglike(start) < res_limit.llf
+    with pytest.warns(ConvergenceWarning):
+        res = model.fit(start_params=start, method="nm", maxiter=1, disp=0)
+    assert not res.mle_retvals["converged"]
+    assert "fopt" in res.mle_retvals
+
+
+# Log-likelihood of the negative binomial fits of _poisson_limit_data(2, False)
+# and _poisson_limit_data(0, True), which are slightly overdispersed, computed
+# with R: MASS::glm.nb and glmmTMB(family=nbinom2) for NB2 (both
+# -799.2043953866, alpha 0.0134), glmmTMB(family=nbinom1) for NB1 (sigma, here
+# alpha, 0.0352), pscl::zeroinfl(dist="negbin") and glmmTMB(family=nbinom2,
+# ziformula=~1) for the zero-inflated NB2 (both -679.8033022114, alpha 0.0052).
+OVERDISPERSED_CASES = [
+    pytest.param(
+        NegativeBinomial, {"loglike_method": "nb1"}, -799.1253516525, id="nb1"
+    ),
+    pytest.param(
+        NegativeBinomial, {"loglike_method": "nb2"}, -799.2043953866, id="nb2"
+    ),
+    pytest.param(NegativeBinomialP, {"p": 1}, -799.1253516525, id="nbp1"),
+    pytest.param(NegativeBinomialP, {"p": 2}, -799.2043953866, id="nbp2"),
+    pytest.param(
+        ZeroInflatedNegativeBinomialP, {"p": 2}, -679.8033022114, id="zinbp2"
+    ),
+]
+
+
+@pytest.mark.parametrize("method", ["bfgs", "newton", "ncg"])
+@pytest.mark.parametrize("model_class, kwds, llf_ref", OVERDISPERSED_CASES)
+def test_fit_overdispersed_not_at_limit(model_class, kwds, llf_ref, method):
+    # The score with respect to alpha is positive at the limit, so that the
+    # maximum is at alpha > 0, and the fit is that of the optimizer
+    zero_inflated = model_class is ZeroInflatedNegativeBinomialP
+    endog, exog = _poisson_limit_data(0 if zero_inflated else 2, zero_inflated)
+    res_limit = _fit_limit(endog, exog, zero_inflated)
+    model = model_class(endog, exog, **kwds)
+    assert model.score(np.r_[res_limit.params, 0.0])[-1] > 0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = model.fit(method=method, disp=0)
 
     assert res.mle_retvals["converged"]
     assert res.params[-1] > 0
-    assert np.all(np.isfinite(res.bse))
-    # bfgs stops when the score of the mean log-likelihood with respect to
-    # log(alpha) is below gtol=1e-5, about alpha * dllf/dalpha / nobs: the
-    # log-likelihood is then up to about nobs * 1e-5 = 5e-3 below the limit
-    assert_allclose(res.llf, llf_limit, rtol=1e-5)
-    # the limit is the supremum, up to the rounding of the reference
-    assert res.llf < llf_limit + 1e-9
-    if llf_ref is not None:
-        assert_allclose(res.llf, llf_ref, rtol=1e-5)
-    # the mean parameters differ from those of the limit by a multiple of
-    # alpha, which is below 1e-3 here
-    assert_allclose(res.params[:-1], res_limit.params, rtol=1e-3)
+    assert res.llf > res_limit.llf
+    # bfgs stops when the score of the mean log-likelihood is below
+    # gtol=1e-5, here up to 6e-9 relative to the log-likelihood below the
+    # maximum. newton and ncg agree with the references to 1e-14.
+    assert_allclose(res.llf, llf_ref, rtol=1e-7 if method == "bfgs" else 1e-11)
 
 
-@pytest.mark.parametrize("alpha", [0.0, -0.01])
+@pytest.mark.parametrize("model_class, kwds, llf_ref", OVERDISPERSED_CASES)
+def test_fit_overdispersed_start_params_at_poisson_limit(model_class, kwds, llf_ref):
+    # The fit over log(alpha) from start_params with alpha = 0 starts at
+    # alpha = 0.05 and reaches the maximum at alpha > 0
+    zero_inflated = model_class is ZeroInflatedNegativeBinomialP
+    endog, exog = _poisson_limit_data(0 if zero_inflated else 2, zero_inflated)
+    res_limit = _fit_limit(endog, exog, zero_inflated)
+    model = model_class(endog, exog, **kwds)
+    start = np.r_[res_limit.params, 0.0]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res_default = model.fit(disp=0)
+        res = model.fit(start_params=start, disp=0)
+
+    assert res.mle_retvals["converged"]
+    assert res.params[-1] > 0
+    # bfgs stops up to 6e-9 relative to the log-likelihood below the
+    # maximum, as in test_fit_overdispersed_not_at_limit
+    assert_allclose(res.llf, res_default.llf, rtol=1e-7)
+    assert_allclose(res.llf, llf_ref, rtol=1e-7)
+
+
+@pytest.mark.parametrize(
+    "model_class, kwds",
+    [pytest.param(*case.values[:2], id=case.id) for case in OVERDISPERSED_CASES],
+)
+def test_fit_overdispersed_warnings_kept(model_class, kwds):
+    # The limit is not the maximum, and the estimate of the optimizer is kept
+    # with its warning, also if its log-likelihood is lower than at the
+    # limit, here after one iteration of Nelder-Mead
+    zero_inflated = model_class is ZeroInflatedNegativeBinomialP
+    endog, exog = _poisson_limit_data(0 if zero_inflated else 2, zero_inflated)
+    res_limit = _fit_limit(endog, exog, zero_inflated)
+    model = model_class(endog, exog, **kwds)
+    assert model.score(np.r_[res_limit.params, 0.0])[-1] > 0
+    start = np.r_[res_limit.params, 0.5]
+    with pytest.warns(ConvergenceWarning):
+        # the Hessian is not negative definite at the estimate
+        res = model.fit(
+            start_params=start, method="nm", maxiter=1, skip_hessian=True, disp=0
+        )
+    assert not res.mle_retvals["converged"]
+    # one iteration does not reach the log-likelihood of the limit, which
+    # would be returned without the check of the score
+    assert res.llf < res_limit.llf
+    assert res.params[-1] > 0
+
+
 @pytest.mark.parametrize(
     "model_class, fit_kwds",
     [
@@ -236,12 +613,13 @@ def test_fit_poisson_limit(model_class, kwds, seed, llf_limit, llf_ref):
         pytest.param(ZeroInflatedNegativeBinomialP, {}, id="zinbp"),
     ],
 )
-def test_fit_log_alpha_start_alpha_not_positive(model_class, fit_kwds, alpha):
+def test_fit_log_alpha_start_alpha_negative(model_class, fit_kwds):
     # log(alpha) of the start_params is not defined. The fit over alpha
-    # started at a log-likelihood of nan and did not converge.
+    # started at a log-likelihood of nan and did not converge. Alpha = 0 is
+    # tested in test_fit_start_params_at_poisson_limit.
     endog, exog = _poisson_limit_data(1, False)
     model = model_class(endog, exog)
-    start = np.r_[np.zeros(len(model.exog_names) - 1), alpha]
+    start = np.r_[np.zeros(len(model.exog_names) - 1), -0.01]
     with pytest.raises(ValueError, match="alpha, the last element of start"):
         model.fit(start_params=start, disp=0, **fit_kwds)
     # the model is not left with the log(alpha) parameterization

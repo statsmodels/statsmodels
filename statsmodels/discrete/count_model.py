@@ -23,6 +23,7 @@ from statsmodels.discrete.discrete_model import (
     Probit,
     _discrete_results_docs,
     _log_alpha_start_params,
+    _start_at_poisson_limit,
     _validate_l1_method,
 )
 from statsmodels.distributions import zigenpoisson, zinegbin, zipoisson
@@ -64,7 +65,8 @@ class GenericZeroInflated(CountModel):
         A reference to the zero-inflated exogenous design.
     """
 
-    # fit optimizes over log(alpha), the last parameter, if True
+    # fit optimizes over log(alpha), the last parameter, if True, and returns
+    # the zero-inflated Poisson estimate with alpha = 0 if that is better
     _fit_log_alpha = False
 
     def __init__(
@@ -200,11 +202,12 @@ class GenericZeroInflated(CountModel):
         use_t=None,
         **kwargs
     ):
+        default_start = None
         if start_params is None:
             offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
             if np.size(offset) == 1 and offset == 0:
                 offset = None
-            start_params = self._get_start_params()
+            start_params = default_start = self._get_start_params()
         if callback is None:
             # work around perfect separation callback #3895
 
@@ -214,29 +217,47 @@ class GenericZeroInflated(CountModel):
         # newton and ncg step in alpha, the other methods in log(alpha)
         use_lnalpha = self._fit_log_alpha and method not in ["newton", "ncg"]
         skip_hessian = kwargs.get("skip_hessian", False)
+        if use_lnalpha and _start_at_poisson_limit(start_params, maxiter):
+            use_lnalpha = False
         if use_lnalpha:
             # the covariance is computed with respect to alpha after the fit
             start_params = _log_alpha_start_params(start_params)
             kwargs["skip_hessian"] = True
-            self.model_main._transparams = True
 
-        try:
-            mlefit = super().fit(
-                start_params=start_params,
-                maxiter=maxiter,
-                disp=disp,
-                method=method,
-                full_output=full_output,
-                callback=callback,
-                **kwargs
-            )
-        finally:
+        limit = None
+        if self._fit_log_alpha and maxiter != 0:
+            # the zero-inflated Poisson model is the limit at alpha = 0, the
+            # default start values are its estimate and alpha, maxiter=0
+            # gives the results at start_params
+            start_limit = None if default_start is None else default_start[:-1]
+            limit = self._poisson_limit(start_limit)
+
+        # if the limit can be the maximum, the warnings of the optimizer are
+        # issued only if its estimate is kept
+        with warnings.catch_warnings(record=limit is not None) as caught:
+            if limit is not None:
+                warnings.simplefilter("always")
             if use_lnalpha:
-                # params hold alpha outside of the optimization, also if it
-                # raised
-                self.model_main._transparams = False
-        if use_lnalpha:
-            self._log_alpha_to_alpha(mlefit, skip_hessian)
+                self.model_main._transparams = True
+            try:
+                mlefit = super().fit(
+                    start_params=start_params,
+                    maxiter=maxiter,
+                    disp=disp,
+                    method=method,
+                    full_output=full_output,
+                    callback=callback,
+                    **kwargs
+                )
+            finally:
+                if use_lnalpha:
+                    # params hold alpha outside of the optimization, also if
+                    # it raised
+                    self.model_main._transparams = False
+            if use_lnalpha:
+                self._log_alpha_to_alpha(mlefit, skip_hessian)
+        if limit is not None:
+            self._select_poisson_limit(mlefit, limit, skip_hessian, caught)
 
         zipfit = self.result_class(self, mlefit._results)
         result = self.result_class_wrapper(zipfit)
@@ -1065,14 +1086,33 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
     Notes
     -----
     ``fit`` optimizes over log(alpha), unless ``method`` is "newton" or
-    "ncg", which step in alpha. The alpha of ``start_params`` must then be
-    positive.
+    "ncg", which step in alpha. The alpha of ``start_params`` must then not
+    be negative, and the optimizer starts at alpha = 0.05 if it is 0.
+
+    With counts of the main model that are not overdispersed, the maximum of
+    the log-likelihood over alpha >= 0 is at alpha = 0, the zero-inflated
+    Poisson model. ``fit`` also fits the zero-inflated Poisson model with
+    Newton's method. If that fit converges and the score with respect to
+    alpha is not positive at its estimate with alpha = 0, ``fit`` returns
+    that estimate, with every ``method``, whenever the log-likelihood at the
+    estimate of the optimizer is nan or not higher. The covariance of the
+    parameters is then computed from the Hessian at alpha = 0, and
+    ``mle_retvals`` holds only ``converged``, True, and ``warnflag``, 0.
+    With ``maxiter=0`` no optimization runs, and ``fit`` returns the results
+    at ``start_params``.
 
     .. versionchanged:: 0.16.0
 
        ``fit`` optimized over alpha with every method, and could step to a
        negative alpha, with a log-likelihood of nan, when the counts of the
        main model are not overdispersed.
+
+    .. versionchanged:: 0.16.0
+
+       ``fit`` returns the zero-inflated Poisson estimate with alpha = 0
+       when it is the maximum. The fit stopped at a small alpha, below the
+       maximum of the log-likelihood, or at a negative alpha with a
+       log-likelihood of nan.
     """.format(
         params=base._model_params_doc,
         extra_params=_doc_zi_params
@@ -1212,16 +1252,22 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
         # alpha * mu**p), with w the probability of the main model. A fit of
         # the NB model to all of the data takes the excess zeros as
         # overdispersion and starts alpha far too large.
-        kwds = self._get_init_kwds()
-        del kwds["p"]
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=ConvergenceWarning)
-            res = ZeroInflatedPoisson(self.endog, self.exog, **kwds).fit(disp=0)
+            res = self._poisson_model().fit(disp=0)
         mu = res.predict(which="mean-main")
         w = res.predict(which="prob-main")
         p = self.model_main.parameterization
         alpha = np.sum(self.endog**2 - w * (mu + mu**2)) / np.sum(w * mu**p)
         return np.append(res.params, max(alpha, 0.001))
+
+    def _poisson_model(self):
+        """
+        The model at alpha = 0, the zero-inflated Poisson model
+        """
+        kwds = self._get_init_kwds()
+        del kwds["p"]
+        return ZeroInflatedPoisson(self.endog, self.exog, **kwds)
 
     @Appender(ZeroInflatedPoisson.get_distribution.__doc__)
     def get_distribution(self, params, exog=None, exog_infl=None,
