@@ -527,6 +527,38 @@ def test_poisson_limit_distribution(model_class, kwds):
         assert_allclose(value, expected, rtol=1e-13)
 
 
+@pytest.mark.parametrize("model_class, kwds", LIMIT_MODEL_CASES)
+def test_llnull_poisson_limit(model_class, kwds):
+    # The maximum of the null model is at the Poisson (zero-inflated Poisson)
+    # limit. Its fit, Nelder-Mead and then bfgs from that estimate, gave a
+    # log-likelihood of nan (NegativeBinomial) or raised a ValueError
+    # (NegativeBinomialP), since the moment estimate of alpha that starts it
+    # is negative. Both fits return the limit, and bfgs starts at the limit
+    # that Nelder-Mead returns.
+    zero_inflated = model_class is ZeroInflatedNegativeBinomialP
+    if zero_inflated:
+        # the null model takes the excess zeros of the mixture of Poisson
+        # distributions as zero inflation
+        endog, exog = _poisson_limit_data(1, False)
+    else:
+        # Poisson counts with a constant mean
+        rng = np.random.default_rng(0)
+        nobs = 500
+        exog = add_constant(rng.standard_normal(nobs))
+        endog = rng.poisson(np.exp(0.5), size=nobs).astype(float)
+    ones = np.ones((len(endog), 1))
+    res_null_limit = _fit_limit(endog, ones, zero_inflated)
+    model_null = model_class(endog, ones, **kwds)
+    assert model_null.score(np.r_[res_null_limit.params, 0.0])[-1] < 0
+    res = model_class(endog, exog, **kwds).fit(disp=0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        llnull = res.llnull
+        res.summary()
+    # both are converged Newton fits, accurate to about 1e-15
+    assert_allclose(llnull, res_null_limit.llf, rtol=1e-10)
+
+
 @pytest.mark.parametrize(
     "model_class, kwds, seed",
     [

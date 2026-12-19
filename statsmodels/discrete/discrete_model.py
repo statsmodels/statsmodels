@@ -4646,7 +4646,9 @@ class NegativeBinomial(CountModel):
         mu = const * np.exp(offset + exposure)
         resid = self.endog - mu
         a = self._estimate_dispersion(mu, resid, df_resid=resid.shape[0] - 1)
-        params.append(a)
+        # the estimate is not positive if the counts are not overdispersed,
+        # and the fit over log(alpha) needs a positive start, as in fit
+        params.append(a if a > 0 else 0.05)
         return np.array(params)
 
     def _estimate_dispersion(self, mu, resid, df_resid):
@@ -5231,7 +5233,9 @@ class NegativeBinomialP(CountModel):
         mu = const * np.exp(offset + exposure)
         resid = self.endog - mu
         a = self._estimate_dispersion(mu, resid, df_resid=resid.shape[0] - 1)
-        params.append(a)
+        # the estimate is not positive if the counts are not overdispersed,
+        # and the fit over log(alpha) needs a positive start, as in fit
+        params.append(a if a > 0 else 0.05)
 
         return np.array(params)
 
