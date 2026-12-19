@@ -9,7 +9,7 @@ TODO:
 - names of functions, currently just "working titles"
 
 '''
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 import warnings
 
 import numpy as np
@@ -284,8 +284,9 @@ def cc_ranktest(x1, x2, demean=True, fullrank=False, return_object=False):
     return value, pvalue, df, cc, w_value, w_pvalue
 
 
+# PLW1641: dataclass(frozen=True) adds __hash__, from the fields
 @dataclass(frozen=True, slots=True)
-class CCStatsResult:
+class CCStatsResult:  # noqa: PLW1641
     """
     Result of :func:`cc_stats`.
 
@@ -318,8 +319,20 @@ class CCStatsResult:
         .. deprecated:: 0.16.0
 
             In statsmodels 0.18.0 ``df_model`` will be ``k1 * k2``, the
-            hypothesis degrees of freedom. Reading it, also in the repr,
-            issues a FutureWarning.
+            hypothesis degrees of freedom. Reading it issues a
+            FutureWarning. The repr, comparisons, copies and pickles of the
+            result do not warn, but ``dataclasses.asdict`` and
+            ``dataclasses.astuple`` read every field and warn.
+
+    Notes
+    -----
+    Two results are equal if all their fields are equal, the arrays element
+    by element.
+
+    .. versionchanged:: 0.16.0
+
+       ``==`` compares the arrays element by element. It could raise a
+       ValueError when ``ccorr`` had more than one element.
     """
 
     ccorr: np.ndarray
@@ -335,6 +348,26 @@ class CCStatsResult:
         if name == "df_model":
             _warn_df_model()
         return object.__getattribute__(self, name)
+
+    def _field_values(self):
+        # The values of the fields, read from the slots without the
+        # df_model FutureWarning
+        return tuple(object.__getattribute__(self, f.name) for f in fields(self))
+
+    def __repr__(self):
+        values = zip(fields(self), self._field_values(), strict=True)
+        text = ", ".join(f"{f.name}={value!r}" for f, value in values)
+        return f"{type(self).__qualname__}({text})"
+
+    def __eq__(self, other):
+        if other.__class__ is not self.__class__:
+            return NotImplemented
+        values = zip(self._field_values(), other._field_values(), strict=True)
+        return all(np.array_equal(value, other_value) for value, other_value in values)
+
+    def __reduce__(self):
+        # Used by copy and pickle, which otherwise read df_model and warn
+        return type(self), self._field_values()
 
 
 def _warn_df_model():
