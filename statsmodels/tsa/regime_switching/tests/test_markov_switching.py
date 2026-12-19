@@ -758,21 +758,24 @@ def test_cov_kwds_not_changed():
     assert "complex-step" in res.cov_kwds["description"]
 
 
+@pytest.mark.parametrize("constant", [0.2, 0.0])
 @pytest.mark.parametrize("cov_type", ["approx", "opg", "robust"])
 @pytest.mark.parametrize("centered", [False, True])
-def test_cov_kwds_finite_differences(cov_type, centered):
+def test_cov_kwds_finite_differences(cov_type, centered, constant):
     from statsmodels.tools.numdiff import approx_fprime, approx_hess1, approx_hess3
 
     rng = np.random.default_rng(20261122)
     endog = rng.standard_normal(40) + np.repeat([0.0, 3.0, 0.0, 3.0], 10)
     mod = markov_regression.MarkovRegression(endog, k_regimes=2)
-    params = np.r_[0.9, 0.2, 0.2, 2.8, 1.0]
+    params = np.r_[0.9, 0.2, constant, 2.8, 1.0]
     cov_kwds = {"approx_complex_step": False, "approx_centered": centered}
     res = mod.smooth(params, cov_type=cov_type, cov_kwds=cov_kwds)
     assert cov_kwds == {"approx_complex_step": False, "approx_centered": centered}
 
     # The covariance matrix from finite-difference derivatives: forward
-    # differences, or centered ones
+    # differences, or centered ones, with the usual steps of numdiff. In these
+    # natural units the scale of every parameter in one observation is above
+    # 0.1, so that a constant of zero also keeps the step of a parameter of 0.1
     approx_hess = approx_hess3 if centered else approx_hess1
     hessian = approx_hess(params, mod.loglike)
     scores = approx_fprime(params, mod.loglikeobs, centered=centered)

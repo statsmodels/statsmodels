@@ -3378,7 +3378,21 @@ def test_finite_difference_steps_natural_units():
     assert_allclose(actual, desired, rtol=1e-14)
 
 
-COV_NOT_PSD = "Covariance matrix is not positive semidefinite"
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_finite_difference_steps_variance_below_rounding():
+    # A variance far below the rounding error of the loglikelihood, as
+    # estimates at the boundary often are, does not change the loglikelihood
+    # by a step relative to it, so that its scores give no scale. It keeps the
+    # usual step, EPS**(1/2) * 0.1, and no warning is raised
+    mod = structural.UnobservedComponents(_AR1_ENDOG, "llevel", use_exact_diffuse=True)
+    params = np.array([1.2, 1e-20])
+    epsilon = np.finfo(float).eps ** (1 / 2) * np.maximum(np.abs(params), 0.1)
+    desired = approx_fprime(params, mod.loglike, epsilon=epsilon)
+    actual = mod.score(params, approx_complex_step=False)
+    assert_allclose(actual, desired, rtol=1e-14)
+
+
+COV_NOT_PSD ="Covariance matrix is not positive semidefinite"
 
 
 @pytest.mark.parametrize(
