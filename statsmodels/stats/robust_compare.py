@@ -8,7 +8,7 @@ Author: Josef Perktold
 
 import numpy as np
 
-from statsmodels.tools.validation import is_float_like, string_like
+from statsmodels.tools.validation import float_like, is_float_like, string_like
 from statsmodels.tools.validation.validation import _check_complex
 
 # the trimboth and trim_mean are taken from scipy.stats.stats
@@ -36,7 +36,9 @@ def trimboth(a, proportiontocut, axis=0):
         .. versionchanged:: 0.16.0
 
            A negative ``proportiontocut`` raises a ValueError. It
-           returned the largest observations.
+           returned the largest observations. nan raises a ValueError, a
+           value that is not a real number a TypeError, and a size-1 array
+           gives a FutureWarning.
     axis : int or None, optional
         Axis along which the observations are trimmed. The default is to trim
         along axis=0. If axis is None then the array will be flattened before
@@ -59,7 +61,8 @@ def trimboth(a, proportiontocut, axis=0):
     if axis is None:
         a = a.ravel()
         axis = 0
-    if proportiontocut < 0:
+    proportiontocut = float_like(proportiontocut, "proportiontocut")
+    if not proportiontocut >= 0:
         raise ValueError("proportiontocut must be non-negative.")
     nobs = a.shape[axis]
     lowercut = int(proportiontocut * nobs)
@@ -91,7 +94,9 @@ def trim_mean(a, proportiontocut, axis=0):
         .. versionchanged:: 0.16.0
 
            A negative ``proportiontocut`` raises a ValueError. It
-           returned the mean of the largest observations.
+           returned the mean of the largest observations. nan raises a
+           ValueError, a value that is not a real number a TypeError, and a
+           size-1 array gives a FutureWarning.
 
        Complex ``a`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
@@ -129,7 +134,8 @@ class TrimmedMean:
         .. versionchanged:: 0.16.0
 
            A negative ``fraction`` raises a ValueError instead of an
-           IndexError.
+           IndexError. nan raises a ValueError, a value that is not a real
+           number a TypeError, and a size-1 array gives a FutureWarning.
 
        Complex ``data`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
@@ -147,8 +153,8 @@ class TrimmedMean:
         # TODO: add pandas handling, maybe not if this stays internal
 
         self.axis = axis
-        self.fraction = fraction
-        if fraction < 0:
+        self.fraction = fraction = float_like(fraction, "fraction")
+        if not fraction >= 0:
             raise ValueError("fraction must be non-negative.")
         self.nobs = nobs = self.data.shape[axis]
         self.lowercut = lowercut = int(fraction * nobs)
