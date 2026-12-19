@@ -795,27 +795,6 @@ def describe(
     ).frame
 
 
-class Describe:
-    """
-    Removed, use Description or describe
-
-    .. deprecated:: 0.16.0
-
-       Describe is deprecated and will be removed in statsmodels 0.18.0. It
-       raises NotImplementedError. Use :class:`Description` or
-       :func:`describe` instead.
-    """
-
-    def __init__(self, dataset):
-        warnings.warn(
-            "Describe is deprecated and will be removed in statsmodels 0.18.0. "
-            "Use Description or describe instead.",
-            FutureWarning,
-            stacklevel=2,
-        )
-        raise NotImplementedError("Describe has been removed")
-
-
 _DEPRECATED_CONSTANTS = {"MISSING": _MISSING, "QUANTILES": _QUANTILES}
 
 
