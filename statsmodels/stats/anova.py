@@ -1,5 +1,7 @@
 from statsmodels.compat.python import lrange
 
+import warnings
+
 import numpy as np
 import pandas as pd
 from pandas import DataFrame, Index
@@ -8,6 +10,7 @@ from scipy import stats
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib import summary2
 from statsmodels.regression.linear_model import OLS
+from statsmodels.tools.validation import is_bool_like, string_like
 from statsmodels.tools.validation.validation import _check_complex
 
 
@@ -61,30 +64,35 @@ def _fill_term_test(table, row, test, pr_test, f_test, df, scale):
     table.loc[row, "sum_sq"] = fvalue * df * scale
 
 
-def _check_robust(robust, typ):
+def _check_robust(robust, typ, stacklevel):
     """
     Validate the robust option of anova_lm for a table of type typ
 
     Returns robust in lower case, or None. Type I tables, which include the
-    model comparisons, do not use a robust covariance.
+    model comparisons, do not use a robust covariance. stacklevel is that of
+    the deprecation warning of robust=False, issued by the caller's caller.
     """
-    if robust is None:
-        return None
-    if not isinstance(robust, str) or robust.lower() not in (
-        "hc0",
-        "hc1",
-        "hc2",
-        "hc3",
-    ):
-        raise ValueError(
-            f"robust must be None, 'hc0', 'hc1', 'hc2' or 'hc3', got {robust!r}."
+    type1 = typ in [1, "I"]
+    if type1 and is_bool_like(robust, strict=True) and not robust:
+        # Type I tables ignored robust, so robust=False gave the table
+        warnings.warn(
+            "robust=False is deprecated for Type I tables and model "
+            "comparisons, which do not use a robust covariance, and will raise "
+            "a TypeError after statsmodels 0.18 is released. Use robust=None, "
+            "the default, to keep the current table and silence this warning.",
+            FutureWarning,
+            stacklevel=stacklevel,
         )
-    if typ in [1, "I"]:
+        return None
+    robust = string_like(
+        robust, "robust", optional=True, options=("hc0", "hc1", "hc2", "hc3")
+    )
+    if type1 and robust is not None:
         raise NotImplementedError(
             "robust is not available for Type I tables and model comparisons, "
             "only for Type II and III tables. Use robust=None."
         )
-    return robust.lower()
+    return robust
 
 
 def _check_full_rank(model, typ):
@@ -166,7 +174,8 @@ def anova_single(model, **kwargs):
     """
     test = kwargs.get("test", "F")
     typ = kwargs.get("typ", 1)
-    robust = _check_robust(kwargs.get("robust", None), typ)
+    # anova_single is called by anova_lm
+    robust = _check_robust(kwargs.get("robust", None), typ, stacklevel=4)
 
     # The sums of squares of WLS and GLS models are those of the whitened
     # data, as is the residual sum of squares, ssr
@@ -513,8 +522,12 @@ def anova_lm(*args, **kwargs):
         .. versionchanged:: 0.16.0
 
            A robust covariance with a Type I table or with a model
-           comparison raises NotImplementedError; it was ignored. Values
-           other than those listed raise ValueError.
+           comparison raises NotImplementedError; it was ignored. Strings
+           other than those listed raise ValueError and values that are not
+           strings raise TypeError. ``robust=False`` with a Type I table or
+           with a model comparison is deprecated: it gives a FutureWarning,
+           is treated as None and will raise a TypeError after statsmodels
+           0.18 is released.
 
     Returns
     -------
@@ -627,7 +640,7 @@ def anova_lm(*args, **kwargs):
             f"Multiple models only supported for type I. Got type {typ!s}"
         )
     # model comparisons are Type I tables, which do not use robust
-    _check_robust(kwargs.get("robust", None), 1)
+    _check_robust(kwargs.get("robust", None), 1, stacklevel=3)
 
     test = kwargs.get("test", "F")
     scale = kwargs.get("scale", None)

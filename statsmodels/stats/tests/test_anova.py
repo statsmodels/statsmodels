@@ -396,17 +396,70 @@ def test_anova_lm_robust_type1_raises(robust, typ):
     np.testing.assert_almost_equal(table["F"].values, [np.nan, 0.5920404])
 
 
-@pytest.mark.parametrize("robust", ["hc4", "HAC", "", False, True, 3])
+@pytest.mark.parametrize("robust", ["hc4", "HAC", ""])
 @pytest.mark.parametrize("typ", [1, 2, 3])
 def test_anova_lm_robust_invalid(robust, typ):
-    # Type I tables ignored any value and a non-string raised AttributeError
+    # Type I tables ignored any value
     small = ols("np.log(Days+1) ~ C(Duration) + C(Weight)", kidney_table).fit()
     large = ols("np.log(Days+1) ~ C(Duration) * C(Weight)", kidney_table).fit()
-    match = r"robust must be None, 'hc0', 'hc1', 'hc2' or 'hc3', got "
+    match = r"robust must be one of: 'hc0', 'hc1', 'hc2', 'hc3'"
     with pytest.raises(ValueError, match=match):
         anova_lm(large, typ=typ, robust=robust)
     with pytest.raises(ValueError, match=match):
         anova_lm(small, large, robust=robust)
+
+
+@pytest.mark.parametrize(
+    "robust, typ",
+    [
+        (True, 1),
+        (3, 1),
+        (0, "I"),
+        (True, 2),
+        (3, 2),
+        (False, 2),
+        (False, 3),
+        (False, "III"),
+    ],
+)
+def test_anova_lm_robust_not_string(robust, typ):
+    # A value that is not a string raised ValueError, or AttributeError in
+    # earlier versions, except robust=False in Type I tables
+    small = ols("np.log(Days+1) ~ C(Duration) + C(Weight)", kidney_table).fit()
+    large = ols("np.log(Days+1) ~ C(Duration) * C(Weight)", kidney_table).fit()
+    match = "robust must be a string or None"
+    with pytest.raises(TypeError, match=match):
+        anova_lm(large, typ=typ, robust=robust)
+    if robust is not False:
+        with pytest.raises(TypeError, match=match):
+            anova_lm(small, large, robust=robust)
+
+
+@pytest.mark.parametrize("robust", [False, np.False_])
+@pytest.mark.parametrize("typ", [1, "I"])
+def test_anova_lm_robust_false_type1(robust, typ):
+    # Type I tables and model comparisons ignored robust, so robust=False
+    # gave the table without a robust covariance. It is deprecated and
+    # treated as None. The tables of TestAnovaLM and TestAnovaLMCompare (R
+    # values).
+    small = ols("np.log(Days+1) ~ C(Duration) + C(Weight)", kidney_table).fit()
+    large = ols("np.log(Days+1) ~ C(Duration) * C(Weight)", kidney_table).fit()
+    match = "robust=False is deprecated for Type I tables and model comparisons"
+    with pytest.warns(FutureWarning, match=match) as record:
+        table = anova_lm(large, typ=typ, robust=robust)
+    # the warning points at the caller of anova_lm
+    assert record[0].filename == __file__
+    np.testing.assert_allclose(
+        table["F"].values, [4.358293, 15.80674, 0.5920404, np.nan], rtol=1e-6
+    )
+    np.testing.assert_allclose(
+        table["sum_sq"].values, [2.339693, 16.97129, 0.6356584, 28.9892], rtol=1e-6
+    )
+    with pytest.warns(FutureWarning, match=match) as record:
+        table = anova_lm(small, large, typ=typ, robust=robust)
+    assert record[0].filename == __file__
+    np.testing.assert_allclose(table["F"].values, [np.nan, 0.5920404], rtol=1e-6)
+    np.testing.assert_allclose(table["Pr(>F)"].values, [np.nan, 0.5567479], rtol=1e-6)
 
 
 class TestAnova3(TestAnovaLM):
