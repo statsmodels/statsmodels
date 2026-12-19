@@ -493,13 +493,19 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
 
     Parameters
     ----------
-    f_stat : float
-        F-statistic for which the noncentrality parameter is inverted.
+    f_stat : float or array_like
+        F-statistic for which the noncentrality parameter is inverted, or a
+        1-d array of k F-statistics. A 2-d array with one column of k
+        F-statistics is accepted as well.
 
         .. versionchanged:: 0.16.0
 
-           More than one F-statistic raises ValueError. Each value of an
-           array was paired with one of the two confidence limits.
+           An array of k F-statistics returns their k confidence intervals
+           in the rows of a (k, 2) array, also for k = 1, for which the
+           interval had shape (2,). Before, the limits of a 1-d array of two
+           F-statistics were the lower limit of the first and the upper
+           limit of the second, and other lengths raised. A 2-d array with
+           more than one column raises ValueError.
     df : tuple
         degrees of freedom ``df = (df1, df2)`` where
 
@@ -514,7 +520,8 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
     Returns
     -------
     ndarray
-        Lower and upper confidence limits for the noncentrality parameter.
+        Lower and upper confidence limits for the noncentrality parameter, of
+        shape (2,) for a float `f_stat` and (k, 2) for k F-statistics.
 
     See Also
     --------
@@ -533,7 +540,7 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
        Contrast Analysis.” Psychological Methods 9 (2): 164-82.
        https://doi.org/10.1037/1082-989X.9.2.164.
     """
-    f_stat = _check_complex(f_stat, "f_stat")
+    f_stat = array_like(f_stat, "f_stat", mindim=0, maxdim=2)
     df = _check_complex(df, "df")
     alpha = _check_complex(alpha, "alpha")
 
@@ -549,12 +556,15 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
     alpha = float_like(alpha, "alpha")
     if not 0 < alpha < 1:
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-    if np.size(f_stat) != 1:
-        # an array would be broadcast against the two confidence levels
+    if f_stat.ndim == 2 and f_stat.shape[1] != 1:
         raise ValueError(
-            f"f_stat must be a single F-statistic, got {np.size(f_stat)} values"
+            "f_stat must be a float, a 1-d array or a 2-d array with one "
+            f"column, got shape {f_stat.shape}"
         )
     alpha1s = alpha / 2
+    # the F-statistics in the rows and the two confidence levels in the
+    # columns, a float f_stat gives a 1-d interval
+    f_stat = f_stat.reshape(f_stat.shape[:1] + (1,))
     ci = ncfdtrinc(df1, df2, [1 - alpha1s, alpha1s], f_stat)
 
     return ci
@@ -609,14 +619,15 @@ def confint_effectsize_oneway(f_stat, df, alpha=0.05, nobs=None):
 
     Parameters
     ----------
-    f_stat : float
+    f_stat : float or array_like
         F-statistic for which the effect size confidence interval is
-        computed.
+        computed, or a 1-d array of k F-statistics, as in
+        `confint_noncentrality`.
 
         .. versionchanged:: 0.16.0
 
-           More than one F-statistic raises ValueError, as in
-           `confint_noncentrality`.
+           An array of k F-statistics returns their k confidence intervals
+           in the rows of (k, 2) arrays, as in `confint_noncentrality`.
     df : tuple
         degrees of freedom ``df = (df1, df2)`` where
 
@@ -632,7 +643,9 @@ def confint_effectsize_oneway(f_stat, df, alpha=0.05, nobs=None):
     Returns
     -------
     ConfintEffectSizeResult
-        Namedtuple with effect size and confidence attributes.
+        Namedtuple with effect size and confidence attributes. Each holds
+        the values at the lower and the upper confidence limit, of shape (2,)
+        for a float `f_stat` and (k, 2) for k F-statistics.
 
     See Also
     --------
