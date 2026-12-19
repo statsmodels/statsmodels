@@ -3437,7 +3437,12 @@ def test_cov_kwds_not_changed(method):
                 res.params, approx_complex_step=False, approx_centered=True
             )
         desired = np.linalg.inv(-res.nobs_effective * hessian)
-        assert_allclose(res.cov_params(), desired, rtol=1e-10)
+        # An element that is exactly zero in desired is rounding error in
+        # cov_params() (-2.6e-18 against 0.0 on Pyodide), so atol is small
+        # relative to the largest element instead of zero
+        assert_allclose(
+            res.cov_params(), desired, rtol=1e-10, atol=1e-12 * np.abs(desired).max()
+        )
 
 
 def test_cov_params_approx_not_psd_warns():

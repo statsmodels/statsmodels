@@ -8,7 +8,7 @@ import inspect
 import warnings
 
 import numpy as np
-from numpy.testing import assert_allclose, assert_equal
+from numpy.testing import assert_allclose, assert_array_equal, assert_equal
 import pandas as pd
 import pytest
 import scipy.stats
@@ -746,7 +746,10 @@ class _DoubledCovariance(GaussianCovariance):
 
 
 # Whether BFGS reports convergence in a replication depends on the platform.
-# The bootstrap and the hand-written replications make the same fits
+# The bootstrap and the hand-written replications fit the same models, which
+# is compared exactly. Where BFGS stops depends on rounding in the linear
+# algebra of the platform (on macOS one estimate differs by 1e-7 relative), so
+# the estimates are compared to the accuracy of BFGS and not to rounding
 @pytest.mark.filterwarnings("ignore::statsmodels.tools.sm_exceptions.ConvergenceWarning")
 @pytest.mark.parametrize(
     "method, rng_type, noise, cov, nrep",
@@ -772,6 +775,7 @@ def test_bootstrap_resamples_groups(method, rng_type, noise, cov, nrep, monkeypa
     rng = rng_type(912)
     labels = np.unique(groups)
     expected = []
+    hand_models = []
     for _ in range(nrep):
         pick = rng.choice(labels, size=len(labels))
         idx = np.concatenate([np.flatnonzero(groups == g) for g in pick])
@@ -787,6 +791,7 @@ def test_bootstrap_resamples_groups(method, rng_type, noise, cov, nrep, monkeypa
             cov=cov,
         )
         expected.append(mod.fit(method=method).params)
+        hand_models.append(mod)
     expected = np.array(expected)
 
     models = []
@@ -798,12 +803,19 @@ def test_bootstrap_resamples_groups(method, rng_type, noise, cov, nrep, monkeypa
 
     monkeypatch.setattr(ProcessMLE, "fit", fit_spy)
     mean, std, params = res.bootstrap(nrep=nrep, method=method, rng=rng_type(912))
-    assert_allclose(params, expected, rtol=1e-10)
-    assert_allclose(mean, expected.mean(0), rtol=1e-10)
-    assert_allclose(std, expected.std(0), rtol=1e-10)
+    # atol is the accuracy of BFGS for an estimate that is close to zero
+    tol = {"rtol": 1e-5, "atol": 1e-5}
+    assert_allclose(params, expected, **tol)
+    assert_allclose(mean, expected.mean(0), **tol)
+    assert_allclose(std, expected.std(0), **tol)
     assert res.bootstrap_results is params
 
     assert len(models) == nrep
+    for mod, hand in zip(models, hand_models, strict=True):
+        for name in ("endog", "exog", "exog_scale", "exog_smooth", "time", "groups"):
+            assert_array_equal(getattr(mod, name), getattr(hand, name))
+        if noise:
+            assert_array_equal(mod.exog_noise, hand.exog_noise)
     n_repeated = 0
     for mod in models:
         assert mod.cov is res.model.cov
