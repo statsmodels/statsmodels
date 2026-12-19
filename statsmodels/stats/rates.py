@@ -1890,8 +1890,8 @@ def nonequivalence_poisson_2indep(
 
     for compare = 'diff':
 
-    - H0: rate1 - rate2 <= low or upp <= rate1 - rate2
-    - H1: low < rate1 - rate2 < upp
+    - H0: low < rate1 - rate2 < upp
+    - H1: rate1 - rate2 <= low or upp <= rate1 - rate2
 
     .. versionchanged:: 0.16.0
 
@@ -1992,7 +1992,7 @@ def nonequivalence_poisson_2indep(
         method=method,
         results_larger=tt1,
         results_smaller=tt2,
-        title="Equivalence test for 2 independent Poisson rates",
+        title="Non-equivalence test for 2 independent Poisson rates",
     )
 
     return res
