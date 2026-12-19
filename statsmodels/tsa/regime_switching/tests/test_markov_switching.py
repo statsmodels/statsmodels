@@ -793,6 +793,41 @@ def test_cov_kwds_finite_differences(cov_type, centered):
     assert_allclose(res.cov_params() / scale, cov_cs / scale, atol=1e-2)
 
 
+@pytest.mark.parametrize("scale", [1e-2, 1e-3])
+@pytest.mark.parametrize("cov_type", ["approx", "opg", "robust"])
+@pytest.mark.parametrize("centered", [False, True])
+def test_cov_kwds_finite_differences_small_units(scale, cov_type, centered):
+    # Rescaling the data by c rescales the constants by c and the variance by
+    # c**2, and the covariance matrix accordingly, so that, scaled back, it is
+    # that of the original data, whose complex-step derivatives are exact to
+    # rounding error. Finite differences took the steps of a parameter of 0.1
+    # for the constants and the variance, far too large for data in small
+    # units (centered differences gave NaN covariance matrices at 1e-3). The
+    # constant of the first regime is zero, so that it has no step relative
+    # to it; its step is that of its scale in one observation.
+    rng = np.random.default_rng(20261122)
+    endog = rng.standard_normal(40) + np.repeat([0.0, 3.0, 0.0, 3.0], 10)
+    params = np.r_[0.9, 0.2, 0.0, 2.8, 1.0]
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2)
+    desired = mod.smooth(params, cov_type=cov_type).cov_params()
+    mod = markov_regression.MarkovRegression(scale * endog, k_regimes=2)
+    d = np.array([1, 1, scale, scale, scale**2])
+    cov_kwds = {"approx_complex_step": False, "approx_centered": centered}
+    res = mod.smooth(params * d, cov_type=cov_type, cov_kwds=cov_kwds)
+    actual = res.cov_params() / np.outer(d, d)
+    # Compared as correlations (atol on the matrices scaled to a unit
+    # diagonal), as some covariances are close to zero. The scores are
+    # accurate to about 1e-7 (forward) and 1e-9 (centered), the second
+    # derivatives that "approx" and "robust" use to about 1e-3 and 5e-6.
+    if cov_type == "opg":
+        atol = 1e-8 if centered else 1e-6
+    else:
+        atol = 5e-5 if centered else 5e-3
+    sd = np.sqrt(np.diag(desired))
+    corr = np.outer(sd, sd)
+    assert_allclose(actual / corr, desired / corr, atol=atol)
+
+
 def _ergodic_probabilities(transition):
     """Ergodic probabilities from the eigenvector of the unit eigenvalue"""
     eigval, eigvec = np.linalg.eig(transition)

@@ -2321,21 +2321,62 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
 
         return res
 
+    def _finite_difference_epsilon(self, s):
+        # Steps of finite-difference derivatives at params,
+        # EPS**(1/s) * max(|params|, floor), relative to the parameters. Steps
+        # relative to a parameter that is zero, or close to zero, would be so
+        # small that rounding errors dominate, so they are floored, as in
+        # `MarkovSwitching.hessian`, by the smaller of 0.1 and the scale of the
+        # parameter in one observation, the inverse of the root mean square of
+        # its scores. These scores are finite differences with steps relative
+        # to the parameters (those of a parameter of 0.1 for a parameter that
+        # is zero). The floor only matters for parameters below 0.1.
+        params = self.params
+        centered = self._cov_approx_centered
+        eps = np.finfo(float).eps
+        floor = np.full(params.shape, 0.1)
+        small = np.abs(params) < 0.1
+        if np.any(small):
+
+            def loglikeobs(small_params):
+                full_params = params.copy()
+                full_params[small] = small_params
+                return self.model.loglikeobs(full_params)
+
+            small_params = params[small]
+            score_obs = approx_fprime(
+                small_params,
+                loglikeobs,
+                epsilon=eps ** (1 / (3 if centered else 2))
+                * np.where(small_params != 0, np.abs(small_params), 0.1),
+                centered=centered,
+            )
+            rms = np.sqrt(np.mean(score_obs**2, axis=0))
+            floor[small] = 1 / np.fmax(rms, 10)
+        return eps ** (1 / s) * np.maximum(np.abs(params), floor)
+
     def _hessian(self):
         # The Hessian of the loglikelihood at params, by the method that
         # cov_kwds selects
         if self._cov_approx_complex_step:
             return self.model.hessian(self.params, transformed=True)
-        approx_hess = approx_hess3 if self._cov_approx_centered else approx_hess1
-        return approx_hess(self.params, self.model.loglike)
+        if self._cov_approx_centered:
+            epsilon = self._finite_difference_epsilon(4)
+            return approx_hess3(self.params, self.model.loglike, epsilon=epsilon)
+        epsilon = self._finite_difference_epsilon(3)
+        return approx_hess1(self.params, self.model.loglike, epsilon=epsilon)
 
     def _score_obs(self):
         # The score of each observation at params, by the method that
         # cov_kwds selects
         if self._cov_approx_complex_step:
             return self.model.score_obs(self.params, transformed=True)
+        centered = self._cov_approx_centered
         return approx_fprime(
-            self.params, self.model.loglikeobs, centered=self._cov_approx_centered
+            self.params,
+            self.model.loglikeobs,
+            epsilon=self._finite_difference_epsilon(3 if centered else 2),
+            centered=centered,
         )
 
     @cache_readonly

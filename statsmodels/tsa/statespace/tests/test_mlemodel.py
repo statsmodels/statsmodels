@@ -3263,6 +3263,35 @@ def test_observed_information_matrix_small_units(scale):
     assert_allclose(info[1] * scale**4, info[0], rtol=1e-8)
 
 
+@pytest.mark.parametrize("scale", [1e-2, 1e-3])
+@pytest.mark.parametrize("approx_centered", [False, True])
+def test_harvey_finite_difference_small_units(scale, approx_centered):
+    # As above, the information matrix of the data rescaled by c, scaled back,
+    # is that of the original data, and so are the Harvey scores, which scale
+    # by c**-2. The reference are the complex-step derivatives of the original
+    # data, exact to rounding error. Finite differences took the steps of a
+    # parameter of 0.1 for the variances, far too large for data in small
+    # units. They are accurate to about 1e-7 (forward) and 1e-9 (centered).
+    params = np.array([1.2, 0.3])
+    rtol = 1e-8 if approx_centered else 1e-6
+    mods = []
+    for c in [1, scale]:
+        mod = structural.UnobservedComponents(
+            c * _AR1_ENDOG, "llevel", use_exact_diffuse=True
+        )
+        mod.ssm.tolerance = 0
+        mods.append(mod)
+    kwds = {"approx_complex_step": False, "approx_centered": approx_centered}
+    desired = mods[0].observed_information_matrix(params)
+    actual = mods[1].observed_information_matrix(scale**2 * params, **kwds)
+    assert_allclose(actual * scale**4, desired, rtol=rtol)
+    desired = mods[0].score_obs(params, method="harvey")
+    actual = mods[1].score_obs(scale**2 * params, method="harvey", **kwds)
+    # The errors scale with the largest score
+    atol = rtol * np.max(np.abs(desired))
+    assert_allclose(actual * scale**2, desired, rtol=rtol, atol=atol)
+
+
 @pytest.mark.parametrize("approx_centered", [False, True])
 def test_hessian_finite_difference_ar1(approx_centered):
     # Second derivatives by finite differences of finite differences are only
@@ -3275,6 +3304,78 @@ def test_hessian_finite_difference_ar1(approx_centered):
             _AR1_PARAMS, approx_complex_step=False, approx_centered=approx_centered
         )
     assert_allclose(actual, cf.hessian / mod.nobs, rtol=0.1)
+
+
+@pytest.mark.parametrize("scale", [1e-2, 1e-3])
+@pytest.mark.parametrize("approx_centered", [False, True])
+def test_finite_difference_derivatives_small_units_ar1(scale, approx_centered):
+    # Rescaling the data by c rescales the variance by c**2, and the first
+    # and second derivatives with respect to it by c**-2 and c**-4, so that,
+    # scaled back, the derivatives are those of the original data (closed
+    # form). Finite differences took the steps of a parameter of 0.1 for the
+    # variance, far too large for data in small units. The first derivatives
+    # are accurate to about 1e-7 (forward) and 1e-9 (centered). As in
+    # test_hessian_finite_difference_ar1, the second derivatives are far less
+    # accurate, and forward differences of forward differences lose more
+    # digits to the size of the loglikelihood, which grows in small units
+    # (15% for the AR coefficient at 1e-3, with the same steps as before), so
+    # they are checked to the precision that catches a wrong element or scale.
+    cf = _ar1_closed_form(_AR1_ENDOG, *_AR1_PARAMS)
+    mod = sarimax.SARIMAX(scale * _AR1_ENDOG, order=(1, 0, 0))
+    params = _AR1_PARAMS * [1, scale**2]
+    d = np.array([1, scale**2])
+    kwds = {"approx_complex_step": False, "approx_centered": approx_centered}
+    rtol = 1e-8 if approx_centered else 2e-6
+    hessian_rtol = 0.1 if approx_centered else 0.5
+    assert_allclose(mod.score(params, **kwds) * d, cf.score_obs.sum(0), rtol=rtol)
+    # The errors scale with the largest score
+    atol = rtol * np.max(np.abs(cf.score_obs))
+    actual = mod.score_obs(params, **kwds) * d
+    assert_allclose(actual, cf.score_obs, rtol=rtol, atol=atol)
+    actual = mod.opg_information_matrix(params, **kwds) * np.outer(d, d)
+    assert_allclose(actual, cf.opg, rtol=rtol)
+    with pytest.warns(PrecisionWarning, match="finite differences"):
+        actual = mod.hessian(params, **kwds) * np.outer(d, d)
+    assert_allclose(actual, cf.hessian / mod.nobs, rtol=hessian_rtol)
+    # The steps need the loglikelihood of each observation, which is not
+    # stored with memory conservation
+    mod.ssm.memory_no_likelihood = True
+    with pytest.warns(PrecisionWarning, match="finite differences"):
+        actual = mod.hessian(params, **kwds) * np.outer(d, d)
+    assert_allclose(actual, cf.hessian / mod.nobs, rtol=hessian_rtol)
+    assert mod.ssm.memory_no_likelihood
+
+
+@pytest.mark.parametrize("scale", [1e-2, 1e-3])
+def test_finite_difference_zero_variance_small_units(scale):
+    # A variance at zero, the boundary, has no step relative to it. Its step
+    # is that of its scale in one observation (here about that of the other
+    # variance), which follows the units of the data. As above, the scores of
+    # the rescaled data, scaled back, are those of the original data, whose
+    # complex-step derivatives are exact to rounding error. Forward
+    # differences are accurate to about 1e-7 here.
+    params = np.array([1.2, 0.0])
+    scores = []
+    for c, kwds in [(1, {}), (scale, {"approx_complex_step": False})]:
+        mod = structural.UnobservedComponents(
+            c * _AR1_ENDOG, "llevel", use_exact_diffuse=True
+        )
+        mod.ssm.tolerance = 0
+        scores.append(mod.score(c**2 * params, **kwds) * c**2)
+    assert_allclose(scores[1], scores[0], rtol=1e-6)
+
+
+def test_finite_difference_steps_natural_units():
+    # For data in natural units, where the scale of every parameter in one
+    # observation is above 0.1, the steps are the usual ones,
+    # EPS**(1/2) * max(|x|, 0.1), also for a coefficient below 0.1
+    endog = np.random.default_rng(0).standard_normal(200)
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0))
+    params = np.array([0.05, 1.0])
+    epsilon = np.finfo(float).eps ** (1 / 2) * np.maximum(np.abs(params), 0.1)
+    desired = approx_fprime(params, mod.loglike, epsilon=epsilon)
+    actual = mod.score(params, approx_complex_step=False)
+    assert_allclose(actual, desired, rtol=1e-14)
 
 
 COV_NOT_PSD = "Covariance matrix is not positive semidefinite"
