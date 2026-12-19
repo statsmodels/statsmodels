@@ -138,6 +138,7 @@ The specific model classes are:
    :toctree: generated/
 
    HurdleCountModel
+   TruncatedLFGeneralizedPoisson
    TruncatedLFNegativeBinomialP
    TruncatedLFPoisson
 
