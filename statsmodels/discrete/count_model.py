@@ -22,6 +22,7 @@ from statsmodels.discrete.discrete_model import (
     Poisson,
     Probit,
     _discrete_results_docs,
+    _log_alpha_start_params,
     _validate_l1_method,
 )
 from statsmodels.distributions import zigenpoisson, zinegbin, zipoisson
@@ -62,6 +63,9 @@ class GenericZeroInflated(CountModel):
     exog_infl : ndarray
         A reference to the zero-inflated exogenous design.
     """
+
+    # fit optimizes over log(alpha), the last parameter, if True
+    _fit_log_alpha = False
 
     def __init__(
         self,
@@ -207,15 +211,32 @@ class GenericZeroInflated(CountModel):
             def callback(*x):
                 return x
 
-        mlefit = super().fit(
-            start_params=start_params,
-            maxiter=maxiter,
-            disp=disp,
-            method=method,
-            full_output=full_output,
-            callback=callback,
-            **kwargs
-        )
+        # newton and ncg step in alpha, the other methods in log(alpha)
+        use_lnalpha = self._fit_log_alpha and method not in ["newton", "ncg"]
+        skip_hessian = kwargs.get("skip_hessian", False)
+        if use_lnalpha:
+            # the covariance is computed with respect to alpha after the fit
+            start_params = _log_alpha_start_params(start_params)
+            kwargs["skip_hessian"] = True
+            self.model_main._transparams = True
+
+        try:
+            mlefit = super().fit(
+                start_params=start_params,
+                maxiter=maxiter,
+                disp=disp,
+                method=method,
+                full_output=full_output,
+                callback=callback,
+                **kwargs
+            )
+        finally:
+            if use_lnalpha:
+                # params hold alpha outside of the optimization, also if it
+                # raised
+                self.model_main._transparams = False
+        if use_lnalpha:
+            self._log_alpha_to_alpha(mlefit, skip_hessian)
 
         zipfit = self.result_class(self, mlefit._results)
         result = self.result_class_wrapper(zipfit)
@@ -1040,6 +1061,18 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
         A reference to the exogenous design.
     exog_infl : ndarray
         A reference to the zero-inflated exogenous design.
+
+    Notes
+    -----
+    ``fit`` optimizes over log(alpha), unless ``method`` is "newton" or
+    "ncg", which step in alpha. The alpha of ``start_params`` must then be
+    positive.
+
+    .. versionchanged:: 0.16.0
+
+       ``fit`` optimized over alpha with every method, and could step to a
+       negative alpha, with a log-likelihood of nan, when the counts of the
+       main model are not overdispersed.
     """.format(
         params=base._model_params_doc,
         extra_params=_doc_zi_params
@@ -1049,6 +1082,8 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
     """
         + base._missing_param_doc,
     )
+
+    _fit_log_alpha = True
 
     def __init__(
         self,
@@ -1083,6 +1118,39 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
         self.result_class_wrapper = ZeroInflatedNegativeBinomialResultsWrapper
         self.result_class_reg = L1ZeroInflatedNegativeBinomialResults
         self.result_class_reg_wrapper = L1ZeroInflatedNegativeBinomialResultsWrapper
+
+    def _hessian_main(self, params):
+        """Observed main-parameter curvature of the NB-P mixture.
+
+        A zero observation has posterior count-component probability tau.
+        Its curvature is tau*H + tau*(1-tau)*s*s.T. Nonzero observations
+        belong to the count component with probability one.
+        """
+        params_main = params[self.k_inflate:]
+        score = self.model_main.score_obs(params_main)
+        hfbb, hfba, hfaa = self.model_main.hessian_factor(params_main)
+        if self.model_main._transparams:
+            # during the fit over log(alpha), score is with respect to
+            # log(alpha) and the factors with respect to alpha
+            alpha = np.exp(params[-1])
+            hfba = alpha * hfba
+            hfaa = alpha**2 * hfaa + score[:, -1]
+        w = self.model_infl.predict(params[:self.k_inflate])
+        w = np.clip(w, np.finfo(float).eps, 1 - np.finfo(float).eps)
+        tau = np.ones_like(self.endog, dtype=float)
+        zero = self.endog == 0
+        pmf_main = np.exp(self.model_main.loglikeobs(params_main)[zero])
+        numerator = (1 - w[zero]) * pmf_main
+        tau[zero] = numerator / (w[zero] + numerator)
+
+        exog = self.exog
+        dim = exog.shape[1]
+        hess = np.empty((dim + 1, dim + 1))
+        hess[:-1, :-1] = (exog.T * (tau * hfbb)) @ exog
+        hess[-1, :-1] = hess[:-1, -1] = (tau * hfba) @ exog
+        hess[-1, -1] = (tau * hfaa).sum()
+        hess += (score.T * (tau * (1 - tau))) @ score
+        return hess
 
     def _get_init_kwds(self):
         kwds = super()._get_init_kwds()
