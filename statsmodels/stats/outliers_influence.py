@@ -1676,3 +1676,115 @@ class GLMInfluence(MLEInfluence):
         # and not for a weighted response, i.e., not the self.exog, self.endog
         # this will be relevant for WLS comparing fitted endog versus wendog
         return self.d_linpred / self._get_prediction.linpred.se
+
+
+class GEEInfluence:
+    """
+    Cluster deletion diagnostics for GEE.
+
+    The influence of each group, or cluster, on the parameter estimates,
+    using the one-step approximation of Preisser and Qaqish (1996) to the
+    change in the parameters when the group is deleted.
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    results : GEEResults
+        The results of a fitted GEE model.
+
+    Attributes
+    ----------
+    results : GEEResults
+        The results instance.
+    k_params : int
+        The number of parameters.
+    group_labels : ndarray
+        The label of each group, in the order of the rows of the
+        diagnostics.
+
+    See Also
+    --------
+    statsmodels.genmod.generalized_estimating_equations.GEEResults.get_influence
+        Create an instance from GEE results.
+
+    Notes
+    -----
+    The leverage matrix of group ``i`` is
+    ``H_i = D_i B^{-1} D_i' V_i^{-1} W_i`` with
+    ``B = sum_j D_j' V_j^{-1} W_j D_j``, and the one-step change from
+    deleting it is ``B^{-1} D_i' V_i^{-1} W_i (I - H_i)^{-1} r_i``. The
+    dependence parameters and scale are held fixed, so the change is exact
+    for a linear model with independence.
+
+    A group whose ``H_i`` has an eigenvalue of 1 (above ``1 - 1e-8``), such
+    as one with its own dummy variable, gets NaN.
+
+    ``dfbetas`` and ``cooks_distance`` use the naive covariance, as
+    Preisser and Qaqish (1996) recommend.
+
+    References
+    ----------
+    .. [1] Preisser, J. S. and Qaqish, B. F. (1996). Deletion diagnostics
+       for generalised estimating equations. Biometrika, 83, 551-562.
+    """
+
+    def __init__(self, results):
+        self.results = results = maybe_unwrap_results(results)
+        if results.model.constraint is not None:
+            raise NotImplementedError(
+                "Influence diagnostics are not available for constrained models"
+            )
+        self.k_params = len(results.params)
+        self.group_labels = results.model.group_labels
+
+    @cache_readonly
+    def _cluster_influence(self):
+        params = np.asarray(self.results.params)
+        return self.results.model._cluster_influence(params)
+
+    @cache_readonly
+    def leverage(self):
+        """Leverage of each group, the trace of ``H_i``."""
+        return self._cluster_influence[0]
+
+    @cache_readonly
+    def d_params(self):
+        """``params`` minus the one-step estimate without each group."""
+        return self._cluster_influence[1]
+
+    @cache_readonly
+    def params_one(self):
+        """One-step parameter estimates without each group."""
+        return np.asarray(self.results.params) - self.d_params
+
+    @cache_readonly
+    def dfbetas(self):
+        """``d_params`` divided by the naive standard errors."""
+        return self.d_params / np.sqrt(np.diag(self.results.cov_naive))
+
+    @cache_readonly
+    def cooks_distance(self):
+        """Cook's distance of each group, using the naive covariance."""
+        d = self.d_params
+        return (d * np.linalg.solve(self.results.cov_naive, d.T).T).sum(1) / (
+            self.k_params
+        )
+
+    def summary_frame(self):
+        """
+        Create a DataFrame with the influence of each group
+
+        Returns
+        -------
+        DataFrame
+            The ``dfbetas`` in columns ``dfb_<name>``, ``cooks_d`` and
+            ``leverage``, indexed by the group labels.
+        """
+        from pandas import DataFrame
+
+        names = ["dfb_" + name for name in self.results.model.exog_names]
+        frame = DataFrame(self.dfbetas, columns=names, index=self.group_labels)
+        frame["cooks_d"] = self.cooks_distance
+        frame["leverage"] = self.leverage
+        return frame
