@@ -5,6 +5,3 @@
   negative trimming fraction. ``trimboth`` returned only the largest
   observation, also in ``scale_transform(center="trimmed")``, and
   ``TrimmedMean`` raised IndexError. :pr:`12170`
-- ``confint_noncentrality`` and ``confint_effectsize_oneway`` raise ValueError
-  for more than one F-statistic; an array paired each value with one of the two
-  confidence limits. :pr:`12170`
