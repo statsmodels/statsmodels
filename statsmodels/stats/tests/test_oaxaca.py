@@ -382,7 +382,9 @@ def _ols_params(y, x):
     return np.linalg.lstsq(x, y, rcond=None)[0]
 
 
-@pytest.mark.parametrize("decomp", ["three_fold", "pooled", "cotton", "reimers"])
+@pytest.mark.parametrize(
+    "decomp", ["three_fold", "pooled", "neumark", "cotton", "reimers"]
+)
 def test_variance_bootstrap_recomputed(decomp):
     # The bootstrap standard errors recomputed from the same draws of a
     # Generator: each replication resamples the rows with
@@ -414,6 +416,9 @@ def test_variance_bootstrap_recomputed(decomp):
             continue
         if decomp == "pooled":
             b_star = np.delete(_ols_params(y, x), 3)
+        elif decomp == "neumark":
+            # the pooled regression without the group indicator
+            b_star = _ols_params(y, np.delete(x, 3, axis=1))
         elif decomp == "cotton":
             w1 = owner.sum() / nobs
             b_star = w1 * b1 + (1 - w1) * b2
@@ -431,7 +436,7 @@ class TestOmegaModel:
         rs = np.random.RandomState(0)
         cls.omega_model = OaxacaBlinder(
             pandas_df.endog, pandas_df.exog, "OWNRENT", hasconst=False, rng=rs
-        ).two_fold(True, two_fold_type="nuemark")
+        ).two_fold(True, two_fold_type="neumark")
 
     def test_results(self):
         unexp, exp, gap = self.omega_model.params
@@ -447,20 +452,17 @@ class TestOmegaModel:
         np.testing.assert_almost_equal(exp_std, nue_std_stata_results[1], 3)
 
 
-@pytest.mark.parametrize("two_fold_type", ["neumark", "Pooled", None])
+@pytest.mark.parametrize("two_fold_type", ["Pooled", "Neumark", None])
 def test_two_fold_unknown_type_warns(two_fold_type):
     # A two_fold_type other than the five types ran the pooled decomposition
-    # silently. It warns now and will raise in statsmodels 0.18.0, except
-    # "neumark", which will be an alias of "nuemark". Stata values of the
-    # pooled (test_oaxaca_results) and Neumark (TestOmegaModel) decompositions.
+    # silently. It warns now and will raise in statsmodels 0.18.0. Stata
+    # values of the pooled (test_oaxaca_results) and Neumark (TestOmegaModel)
+    # decompositions.
     import warnings
 
     pooled_stata = [27.94091, 130.8095, 158.7504]
     model = OaxacaBlinder(endog, exog, 3)
-    if two_fold_type == "neumark":
-        match = 'In statsmodels 0.18.0 it will be an alias of "nuemark"'
-    else:
-        match = "It will raise a ValueError in statsmodels 0.18.0"
+    match = "It will raise a ValueError in statsmodels 0.18.0"
     with pytest.warns(FutureWarning, match=match):
         res = model.two_fold(two_fold_type=two_fold_type)
     np.testing.assert_allclose(res.params, pooled_stata, rtol=1e-6)
@@ -468,11 +470,34 @@ def test_two_fold_unknown_type_warns(two_fold_type):
     with warnings.catch_warnings():
         warnings.simplefilter("error", FutureWarning)
         res_pooled = model.two_fold(two_fold_type="pooled")
-        res_nuemark = model.two_fold(two_fold_type="nuemark")
+        res_neumark = model.two_fold(two_fold_type="neumark")
     np.testing.assert_allclose(res_pooled.params, res.params, rtol=1e-13)
     np.testing.assert_allclose(
-        res_nuemark.params, [19.52467, 139.22577, 158.75044], rtol=1e-6
+        res_neumark.params, [19.52467, 139.22577, 158.75044], rtol=1e-6
     )
+
+
+def test_two_fold_neumark_spelling():
+    # "neumark", the spelling of Neumark (1988), ran the pooled decomposition.
+    # It selects the decomposition of Neumark, with the coefficients of the
+    # pooled regression without the group indicator, and "nuemark" is a
+    # deprecated alias. Stata values of the Neumark decomposition
+    # (TestOmegaModel); the bootstrap of "neumark" is checked in
+    # test_variance_bootstrap_recomputed.
+    import warnings
+
+    seed = 1508
+    model = OaxacaBlinder(endog, exog, 3, rng=np.random.default_rng(seed))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        res = model.two_fold(std=True, two_fold_type="neumark", n=20)
+    assert_allclose(res.params, [19.52467, 139.22577, 158.75044], rtol=1e-6)
+
+    model = OaxacaBlinder(endog, exog, 3, rng=np.random.default_rng(seed))
+    with pytest.warns(FutureWarning, match='"nuemark" is deprecated and will be'):
+        res_alias = model.two_fold(std=True, two_fold_type="nuemark", n=20)
+    assert_allclose(res_alias.params, res.params, rtol=1e-13)
+    assert_allclose(res_alias.std, res.std, rtol=1e-13)
 
 
 @pytest.mark.slow

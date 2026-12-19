@@ -355,7 +355,7 @@ class OaxacaBlinder:
                         + submitted_weight[1] * _s_model.params
                     )
 
-                elif two_fold_type == "nuemark":
+                elif two_fold_type == "neumark":
                     _t_model = OLS(endog, neumark).fit(
                         cov_type=self.cov_type, cov_kwds=self.cov_kwds
                     )
@@ -467,7 +467,7 @@ class OaxacaBlinder:
         two_fold_type : str, optional
             This method allows for the specific calculation of the
             non-discriminatory model. There are five different types
-            available at this time: pooled, nuemark, cotton, reimers,
+            available at this time: pooled, neumark, cotton, reimers,
             self_submitted. Pooled is the default.
 
             pooled - This type assumes that the pooled model's parameters
@@ -476,8 +476,9 @@ class OaxacaBlinder:
             the best idea. If you have economic justification for
             using others, then use others.
 
-            nuemark - This is similar to the pooled type, but the regression
-            is not done including the indicator variable.
+            neumark - This type is the decomposition of Neumark (1988). It
+            is similar to the pooled type, but the regression is not done
+            including the indicator variable.
 
             cotton - This type uses the adjustment in Cotton (1988), which
             accounts for the undervaluation of one group causing the
@@ -493,12 +494,17 @@ class OaxacaBlinder:
             group only. This should be submitted in the
             submitted_weights variable.
 
+            .. versionchanged:: 0.16.0
+
+                "neumark" selects the decomposition of Neumark (1988). It
+                ran the pooled decomposition.
+
             .. deprecated:: 0.16.0
 
-                Other values run the pooled decomposition and issue a
-                FutureWarning. They will raise a ValueError in statsmodels
-                0.18.0, except "neumark", the spelling of Neumark (1988),
-                which will then be an alias of "nuemark".
+                "nuemark" is a deprecated alias of "neumark" and will be
+                removed after statsmodels 0.18 is released. Other values
+                run the pooled decomposition and issue a FutureWarning.
+                They will raise a ValueError in statsmodels 0.18.0.
         submitted_weight : int or float, optional
             Required only for self_submitted. This is the submitted weight
             for the larger mean. If the weight for the larger mean is p,
@@ -518,23 +524,23 @@ class OaxacaBlinder:
         OaxacaResults
             A results container for the two-fold decomposition.
         """
-        known_types = ("pooled", "nuemark", "cotton", "reimers", "self_submitted")
+        if two_fold_type == "nuemark":
+            warnings.warn(
+                'two_fold_type="nuemark" is deprecated and will be removed after '
+                'statsmodels 0.18 is released. Use "neumark", which selects the '
+                "same decomposition of Neumark (1988).",
+                FutureWarning,
+                stacklevel=2,
+            )
+            two_fold_type = "neumark"
+        known_types = ("pooled", "neumark", "cotton", "reimers", "self_submitted")
         if two_fold_type not in known_types:
-            if two_fold_type == "neumark":
-                msg = (
-                    'two_fold_type="neumark" runs the pooled decomposition. In '
-                    'statsmodels 0.18.0 it will be an alias of "nuemark", the '
-                    'decomposition of Neumark (1988). Pass "nuemark" for that '
-                    'decomposition, or "pooled" to keep the current result, '
-                    "and silence this warning."
-                )
-            else:
-                msg = (
-                    f"two_fold_type={two_fold_type!r} is not one of "
-                    f"{', '.join(known_types)} and runs the pooled "
-                    "decomposition. It will raise a ValueError in statsmodels "
-                    '0.18.0. Pass "pooled" for the pooled decomposition.'
-                )
+            msg = (
+                f"two_fold_type={two_fold_type!r} is not one of "
+                f"{', '.join(known_types)} and runs the pooled "
+                "decomposition. It will raise a ValueError in statsmodels "
+                '0.18.0. Pass "pooled" for the pooled decomposition.'
+            )
             warnings.warn(msg, FutureWarning, stacklevel=2)
         self.submitted_n = n
         self.submitted_conf = conf
@@ -559,7 +565,7 @@ class OaxacaBlinder:
                 + submitted_weight[1] * self._s_model.params
             )
 
-        elif two_fold_type == "nuemark":
+        elif two_fold_type == "neumark":
             self._t_model = OLS(self.endog, self.neumark).fit(
                 cov_type=self.cov_type, cov_kwds=self.cov_kwds
             )
