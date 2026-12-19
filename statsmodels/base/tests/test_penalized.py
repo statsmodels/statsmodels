@@ -984,6 +984,9 @@ def test_trim_refit_method_start_params(trim_data):
     assert_allclose(res.params.to_numpy()[keep], res_keep.params, rtol=1e-8)
 
 
+@pytest.mark.filterwarnings(
+    "error::statsmodels.tools.sm_exceptions.ConvergenceWarning"
+)
 def test_trim_refit_extra_params(trim_data):
     # The refit keeps the extra parameter alpha of NegativeBinomialP with its
     # penalty weight.
@@ -991,8 +994,9 @@ def test_trim_refit_extra_params(trim_data):
     weights = np.array([0, 1, 1, 0.5, 1, 1, 0])
     penal = smpen.SCADSmoothed(0.1, c0=1e-4, weights=weights)
     mod = NegativeBinomialPPenalized(trim_data.negbin, trim_data.exog, penal=penal)
-    # newton does not converge for the full model
-    fit_kwds = {"method": "bfgs", "disp": 0, "maxiter": 1000, "gtol": 1e-7}
+    # newton does not converge for the full model, and with a smaller gtol
+    # bfgs loses precision before its gradient reaches the tolerance
+    fit_kwds = {"method": "bfgs", "disp": 0, "maxiter": 1000, "gtol": 1e-6}
     res_notrim = mod.fit(**fit_kwds)
     assert np.all(np.abs(res_notrim.params[~keep]) < 5e-5)
 
@@ -1004,7 +1008,7 @@ def test_trim_refit_extra_params(trim_data):
     res_keep = mod_keep.fit(**fit_kwds)
     assert_equal(res.params[~keep], 0)
     # bfgs stops at the tolerance of its gradient, a relative difference of
-    # about 1.4e-6 here
+    # about 6e-6 here
     assert_allclose(res.params[keep], res_keep.params, rtol=1e-4)
     assert_allclose(res.bse[keep], res_keep.bse, rtol=1e-4)
 
