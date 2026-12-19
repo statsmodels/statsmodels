@@ -81,6 +81,7 @@ from statsmodels.stats.power import (
     nct_sf,
     normal_power_het,
     tt_solve_power,
+    ttest_power_het,
 )
 from statsmodels.stats.sandwich_covariance import (
     S_hac_simple,
@@ -360,6 +361,7 @@ def _power(make):
         NormalIndPower().power(0.3, nobs, 0.05, ratio=2),
         tt_solve_power(effect_size=0.2, nobs=nobs, alpha=0.05),
         normal_power_het(0.2, nobs, 0.05, std_null=1.0, std_alternative=1.2),
+        ttest_power_het(0.2, nobs, 0.05, std_null=1.0, std_alternative=1.2),
     )
 
 

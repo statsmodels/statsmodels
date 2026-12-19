@@ -1362,6 +1362,16 @@ SCALAR_CALLS = {
         dict(diff=0.3, power=0.8, alpha=0.05, std_null=1.0, std_alternative=1.2),
         ["diff", "power", "alpha", "std_null", "std_alternative"],
     ),
+    "ttest_power_het": (
+        power.ttest_power_het,
+        dict(diff=0.3, nobs=50.0, alpha=0.05, std_null=1.0, std_alternative=1.2),
+        ["diff", "nobs", "alpha", "std_null", "std_alternative"],
+    ),
+    "ttest_sample_size_one_tail": (
+        power.ttest_sample_size_one_tail,
+        dict(diff=0.3, power=0.8, alpha=0.05, std_null=1.0, std_alternative=1.2),
+        ["diff", "power", "alpha", "std_null", "std_alternative"],
+    ),
     "ttest_power": (
         power.ttest_power,
         dict(effect_size=0.3, nobs=50.0, alpha=0.05, df=45.0),
