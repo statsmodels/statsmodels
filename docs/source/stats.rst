@@ -483,6 +483,8 @@ equations.
    FTestPower
    normal_power_het
    normal_sample_size_one_tail
+   ttest_power_het
+   ttest_sample_size_one_tail
    tt_solve_power
    tt_ind_solve_power
    zt_ind_solve_power

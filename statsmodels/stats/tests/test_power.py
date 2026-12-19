@@ -27,6 +27,7 @@ import pytest
 from scipy import integrate, stats
 
 import statsmodels.stats.power as smp
+from statsmodels.stats.tests.results import results_ttest_power_het
 from statsmodels.stats.tests.test_weightstats import Holder
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
@@ -1436,35 +1437,43 @@ def _ttest_power_het_integral(diff, nobs, alpha, s0, s1, df, alternative):
 @pytest.mark.parametrize("alternative", ["larger", "smaller", "two-sided"])
 @pytest.mark.parametrize("scales", [(1.0, 2.0), (2.0, 1.0)])
 @pytest.mark.parametrize(
-    "diff,nobs,alpha,df",
-    [(0.3, 10, 0.05, 9), (-0.2, 30, 0.1, 12.5), (0.0, 50, 0.01, 49)],
+    "diff,nobs,alpha,ddof",
+    [(0.3, 10, 0.05, 1), (-0.2, 30, 0.1, 17.5), (0.0, 50, 0.01, 1), (0.4, 12, 0.05, 0)],
 )
-def test_ttest_power_het_integral(alternative, scales, diff, nobs, alpha, df):
+def test_ttest_power_het_integral(alternative, scales, diff, nobs, alpha, ddof):
     s0, s1 = scales
+    df = nobs - ddof
     expected = _ttest_power_het_integral(diff, nobs, alpha, s0, s1, df, alternative)
-    actual = smp.ttest_power_het(diff, nobs, alpha, s0, s1, alternative, df=df)
+    actual = smp.ttest_power_het(diff, nobs, alpha, s0, s1, alternative, ddof=ddof)
+    # atol, the absolute error of the quadrature
     assert_allclose(actual, expected, rtol=1e-8, atol=1e-10)
 
 
 @pytest.mark.parametrize("alternative", ["larger", "smaller", "two-sided"])
 @pytest.mark.parametrize("diff", [-0.3, 0.0, 0.3])
-@pytest.mark.parametrize("df", [None, 12.5])
-def test_ttest_power_het_equal_scales(alternative, diff, df):
-    expected = smp.ttest_power(diff / 2, 30, 0.05, df=df, alternative=alternative)
+@pytest.mark.parametrize("ddof", [1, 17.5])
+def test_ttest_power_het_equal_scales(alternative, diff, ddof):
+    # exact for equal scales, the power of the t-test with df = nobs - ddof
+    expected = smp.ttest_power(diff / 2, 30, 0.05, df=30 - ddof, alternative=alternative)
     for s1 in (None, 2.0):
-        actual = smp.ttest_power_het(diff, 30, 0.05, 2, s1, alternative, df=df)
-        assert_allclose(actual, expected, rtol=1e-13, atol=1e-15)
+        actual = smp.ttest_power_het(diff, 30, 0.05, 2, s1, alternative, ddof=ddof)
+        assert_allclose(actual, expected, rtol=1e-13)
 
 
 @pytest.mark.parametrize("alternative", ["larger", "smaller", "two-sided"])
 @pytest.mark.parametrize("scales", [(1.0, 2.0), (2.0, 1.0)])
 def test_ttest_power_het_normal_limit(alternative, scales):
+    # with 1e7 degrees of freedom the power is that of the normal test
     s0, s1 = scales
-    diff = np.array([-0.3, 0, 0.3])
-    expected = smp.normal_power_het(diff, 30, 0.05, s0, s1, alternative)
-    actual = smp.ttest_power_het(diff, 30, 0.05, s0, s1, alternative, df=1e7)
-    # Allow for finite-df corrections at fixed noncentrality.
-    assert_allclose(actual, expected, rtol=0, atol=1e-7)
+    nobs = 1e7
+    diff = np.array([-0.3, 0, 0.3]) * np.sqrt(30 / nobs)
+    expected = smp.normal_power_het(diff, nobs, 0.05, s0, s1, alternative)
+    actual = smp.ttest_power_het(diff, nobs, 0.05, s0, s1, alternative)
+    # the correction of order 1 / df is relatively larger in the far tail,
+    # where the power is 4e-7. SciPy before 1.15 computes that tail of the
+    # noncentral t distribution to only about 3e-4 relative, 1e-10 absolute;
+    # atol 1e-9 covers it and is far below any power of interest.
+    assert_allclose(actual, expected, rtol=2e-5, atol=1e-9)
 
 
 @pytest.mark.parametrize("alternative", ["larger", "smaller", "two-sided"])
@@ -1486,10 +1495,14 @@ def test_ttest_power_het_broadcast_and_scale(alternative):
     # SciPy 1.14's CDFLIB nctdtr differs from quadrature by up to 8e-10
     # in the small one-sided probabilities here, including on CPython.
     assert_allclose(actual, expected, rtol=1e-8, atol=1e-9)
-    explicit = smp.ttest_power_het(diff, nobs, alpha, s0, s1, alternative, df=nobs - 1)
-    assert_array_equal(actual, explicit)
+    # lists and pandas objects give the same result
+    res = smp.ttest_power_het(
+        diff.tolist(), pd.Series(nobs), list(alpha), s0, pd.Series(s1), alternative
+    )
+    assert isinstance(res, np.ndarray)
+    assert_allclose(res, actual, rtol=1e-14)
     scaled = smp.ttest_power_het(7 * diff, nobs, alpha, 7 * s0, 7 * s1, alternative)
-    assert_allclose(actual, scaled, rtol=1e-12, atol=1e-15)
+    assert_allclose(actual, scaled, rtol=1e-12)
 
 
 def test_ttest_power_het_symmetry():
@@ -1503,32 +1516,178 @@ def test_ttest_power_het_symmetry():
         assert_allclose(positive, negative, rtol=1e-6, atol=1e-10)
 
 
-@pytest.mark.parametrize("name", ["nobs", "df", "std_null", "std_alternative"])
-@pytest.mark.parametrize("value", [0, -1, np.inf])
-def test_ttest_power_het_invalid_scale_or_df(name, value):
-    kwds = dict(diff=0.3, nobs=20, alpha=0.05)
-    kwds[name] = value
-    with pytest.raises(ValueError, match=f"{name} must be positive and finite"):
-        smp.ttest_power_het(**kwds)
+@pytest.mark.parametrize(
+    "n1, n2, sd1, sd2, diff, power_sim",
+    results_ttest_power_het.pooled_ttest_power,
+)
+def test_ttest_power_het_pooled_two_sample(n1, n2, sd1, sd2, diff, power_sim):
+    # The pooled two-sample t-test with unequal group variances, the power is
+    # an approximation. The relative errors of the simulated power are below
+    # 0.5%, those of the approximation up to 1.3%. A normal test statistic
+    # with the critical value of the t distribution is off by up to 7%.
+    nobs = n1 + n2
+    std_alternative = np.sqrt(nobs * (sd1**2 / n1 + sd2**2 / n2))
+    var_pooled = ((n1 - 1) * sd1**2 + (n2 - 1) * sd2**2) / (nobs - 2)
+    std_null = np.sqrt(nobs * var_pooled * (1 / n1 + 1 / n2))
+    power = smp.ttest_power_het(diff, nobs, 0.05, std_null, std_alternative, ddof=2)
+    assert_allclose(power, power_sim, rtol=0.02)
 
 
-def test_ttest_power_het_invalid_alpha_or_alternative():
-    for alpha in (0, 1, -0.1, 1.1):
-        with pytest.raises(ValueError, match="alpha must be between"):
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("name", ["nobs", "std_null", "std_alternative"])
+@pytest.mark.parametrize("value", [0, -1, -np.inf, np.inf, np.nan])
+@pytest.mark.parametrize("alternative", ["larger", "smaller", "two-sided"])
+def test_ttest_power_het_invalid_values_nan(name, value, alternative):
+    # the power is nan elementwise for invalid values, as in ttest_power
+    kwds = dict(diff=0.3, nobs=20, alpha=0.05, std_null=1.0, std_alternative=2.0)
+    expected = smp.ttest_power_het(**kwds, alternative=alternative)
+    kwds[name] = [kwds[name], value]
+    actual = smp.ttest_power_het(**kwds, alternative=alternative)
+    assert np.isfinite(actual[0])
+    assert_allclose(actual[0], expected, rtol=1e-14)
+    assert np.isnan(actual[1])
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_ttest_power_het_df_not_positive_nan():
+    # df = nobs - ddof must be positive
+    power = smp.ttest_power_het(0.3, [20, 2, 1.5, 1], 0.05, 1, 2, ddof=1.5)
+    assert np.all(np.isfinite(power[:2]))
+    assert np.all(np.isnan(power[2:]))
+    power = smp.ttest_power_het(0.3, [0.5, 0], 0.05, 1, 2, ddof=0)
+    assert np.isfinite(power[0])
+    assert np.isnan(power[1])
+    # nan in diff propagates
+    power = smp.ttest_power_het([0.3, np.nan], 20, 0.05, 1, 2)
+    assert np.isfinite(power[0])
+    assert np.isnan(power[1])
+    # scalar arguments give a scalar
+    assert isinstance(smp.ttest_power_het(0.3, 20, 0.05, 1, 2), float)
+
+
+def test_ttest_power_het_invalid_alpha_ddof_alternative():
+    for alpha in (0, 1, -0.1, 1.1, np.nan, [0.05, 1.0]):
+        with pytest.raises(ValueError, match="alpha must be in the range"):
             smp.ttest_power_het(0.3, 20, alpha)
+    for ddof in (-1, -1e-8, np.inf, np.nan):
+        with pytest.raises(ValueError, match="ddof must be non-negative and finite"):
+            smp.ttest_power_het(0.3, 20, 0.05, ddof=ddof)
+    for ddof in ("1", [1, 2]):
+        with pytest.raises(TypeError, match="ddof must be float_like"):
+            smp.ttest_power_het(0.3, 20, 0.05, ddof=ddof)
     with pytest.raises(ValueError, match="alternative must be one of"):
         smp.ttest_power_het(0.3, 20, 0.05, alternative="bogus")
 
 
+@pytest.mark.parametrize("power", [0.5, 0.8, 0.95])
+@pytest.mark.parametrize("effect_size", [0.2, 0.5, 1.2])
+def test_ttest_sample_size_one_tail_equal_scales(power, effect_size):
+    # equal scales, the sample size of the one-sided t-test
+    expected = smp.TTestPower().solve_power(
+        effect_size=effect_size, alpha=0.05, power=power, alternative="larger"
+    )
+    nobs = smp.ttest_sample_size_one_tail(2 * effect_size, power, 0.05, 2)
+    assert_allclose(nobs, expected, rtol=1e-6)
+    nobs = smp.ttest_sample_size_one_tail(-2 * effect_size, power, 0.05, 2, 2)
+    assert_allclose(nobs, expected, rtol=1e-6)
+    # the t-test needs more observations than the normal test
+    assert nobs > smp.normal_sample_size_one_tail(effect_size, power, 0.05)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("ddof", [0, 1, 2, 3.5])
+def test_ttest_sample_size_one_tail_roundtrip(ddof):
+    diff = np.array([[0.3], [-0.6], [2.0]])
+    power = np.array([0.5, 0.8, 0.9, 0.95])
+    std_null = np.array([1.0, 1.0, 2.0, 0.5])
+    std_alternative = np.array([1.0, 2.0, 1.0, 1.5])
+    nobs = smp.ttest_sample_size_one_tail(
+        diff, power, 0.05, std_null, std_alternative, ddof=ddof
+    )
+    assert nobs.shape == (3, 4)
+    assert np.all(nobs > ddof + 1)
+    for alternative, sign in [("larger", 1), ("smaller", -1)]:
+        mask = np.broadcast_to(sign * diff > 0, nobs.shape)
+        power_nobs = smp.ttest_power_het(
+            diff, nobs, 0.05, std_null, std_alternative, alternative, ddof=ddof
+        )
+        assert_allclose(power_nobs[mask], np.broadcast_to(power, nobs.shape)[mask])
+    # lists give the same result, a scalar a scalar
+    res = smp.ttest_sample_size_one_tail(
+        diff.tolist(), list(power), 0.05, list(std_null), list(std_alternative), ddof=ddof
+    )
+    assert_allclose(res, nobs, rtol=1e-14)
+    res = smp.ttest_sample_size_one_tail(0.3, 0.8, 0.05, 1.0, 2.0, ddof=ddof)
+    assert isinstance(res, float)
+    assert_allclose(res, nobs[0, 1], rtol=1e-14)
+
+
+def test_ttest_sample_size_one_tail_small_df():
+    # The power for one degree of freedom, nobs = ddof + 1, is 0.4126 for
+    # diff = 2 and ddof = 2. It is at least the target power for all sample
+    # sizes, and the sample size is ddof + 1.
+    for power in [0.1, 0.4]:
+        nobs = smp.ttest_sample_size_one_tail(2.0, power, 0.05, ddof=2)
+        assert_allclose(nobs, 3, rtol=1e-15)
+    # The sample size of the normal test is below ddof + 1, that of the
+    # t-test above it
+    nobs_normal = smp.normal_sample_size_one_tail(2.0, 0.5, 0.05)
+    nobs = smp.ttest_sample_size_one_tail(2.0, 0.5, 0.05, ddof=2)
+    assert nobs_normal < 3 < nobs
+    assert_allclose(smp.ttest_power_het(2.0, nobs, 0.05, ddof=2, alternative="larger"), 0.5)
+    # If std_null is larger than std_alternative, then the power first
+    # decreases with the sample size. It is 0.0407 at nobs = 2 and has a
+    # minimum of 0.0202 at about nobs = 7.4. The sample size is the root on
+    # the increasing part of the power curve, here below the sample size of
+    # the normal test.
+    target = 0.0305
+    nobs = smp.ttest_sample_size_one_tail(0.3, target, 0.05, 2, 1)
+    assert 7.4 < nobs < smp.normal_sample_size_one_tail(0.3, target, 0.05, 2, 1)
+    power = smp.ttest_power_het(0.3, nobs * np.array([1, 1.1, 2]), 0.05, 2, 1, "larger")
+    assert_allclose(power[0], target)
+    assert np.all(np.diff(power) > 0)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
 @pytest.mark.parametrize(
-    "name", ["diff", "nobs", "alpha", "std_null", "std_alternative", "df"]
+    "name, value",
+    [
+        ("diff", 0),
+        ("diff", np.nan),
+        ("diff", np.inf),
+        ("std_null", 0),
+        ("std_null", -1),
+        ("std_null", np.inf),
+        ("std_null", np.nan),
+        ("std_alternative", 0),
+        ("std_alternative", -1),
+        ("std_alternative", np.inf),
+        ("std_alternative", np.nan),
+    ],
 )
-def test_ttest_power_het_nan(name):
-    kwds = dict(diff=0.3, nobs=20, alpha=0.05, std_null=1, std_alternative=2, df=19)
-    expected = smp.ttest_power_het(**kwds)
-    kwds[name] = [kwds[name], np.nan]
-    actual = smp.ttest_power_het(**kwds)
-    assert_allclose(actual, [expected, np.nan])
+def test_ttest_sample_size_one_tail_invalid_values_nan(name, value):
+    kwds = dict(diff=0.5, power=0.8, alpha=0.05, std_null=1.0, std_alternative=2.0)
+    expected = smp.ttest_sample_size_one_tail(**kwds)
+    kwds[name] = [kwds[name], value]
+    nobs = smp.ttest_sample_size_one_tail(**kwds)
+    assert_allclose(nobs[0], expected, rtol=1e-14)
+    assert np.isnan(nobs[1])
+
+
+def test_ttest_sample_size_one_tail_raises():
+    for value in (0, 1, -0.1, np.nan, [0.8, 1.0]):
+        with pytest.raises(ValueError, match="power must be in the range"):
+            smp.ttest_sample_size_one_tail(0.5, value, 0.05)
+        with pytest.raises(ValueError, match="alpha must be in the range"):
+            smp.ttest_sample_size_one_tail(0.5, 0.8, value)
+    for ddof in (-1, np.inf, np.nan):
+        with pytest.raises(ValueError, match="ddof must be non-negative and finite"):
+            smp.ttest_sample_size_one_tail(0.5, 0.8, 0.05, ddof=ddof)
+    # also if there is no sample size to compute
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        smp.ttest_sample_size_one_tail(0, 0.8, 1.5)
+    with pytest.raises(ValueError, match="ddof must be non-negative and finite"):
+        smp.ttest_sample_size_one_tail(0, 0.8, 0.05, ddof=-1)
 
 
 @pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
