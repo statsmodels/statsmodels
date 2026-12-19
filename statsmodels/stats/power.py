@@ -40,7 +40,7 @@ from scipy import optimize, special, stats
 from statsmodels.base.data import _integer_to_double
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.tools.rootfinding import brentq_expanding
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, float_like, string_like
 from statsmodels.tools.validation.validation import _check_complex
 
 # Undocumented short form accepted for backwards compatibility by
@@ -563,6 +563,155 @@ def normal_power_het(
     return pow_
 
 
+def ttest_power_het(
+    diff,
+    nobs,
+    alpha,
+    std_null=1.0,
+    std_alternative=None,
+    alternative="two-sided",
+    *,
+    ddof=1,
+):
+    """
+    Calculate power of a t distributed test statistic with heterogeneous scales
+
+    This is the t distribution version of `normal_power_het`, for a test
+    statistic whose standard deviation differs under the null and the
+    alternative hypothesis.
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    diff : float or array_like
+        Difference in the estimated means or statistics under the
+        alternative.
+    nobs : float or array_like
+        Number of observations.
+    alpha : float or array_like in interval (0,1)
+        Significance level, e.g., 0.05, is the probability of a type I
+        error, that is wrong rejections if the Null Hypothesis is true.
+    std_null : float or array_like, optional
+        Standard deviation under the null hypothesis without division by
+        sqrt(nobs). Default is 1.
+    std_alternative : float or array_like, optional
+        Standard deviation under the alternative hypothesis without division
+        by sqrt(nobs). If None, ``std_alternative`` is set to the value of
+        ``std_null``.
+    alternative : {"two-sided", "larger", "smaller"}, optional
+        Whether the power is calculated for a two-sided (default) or a
+        one-sided test, with the alternative hypothesis that the difference
+        is larger or smaller than 0.
+    ddof : float, optional
+        Degrees of freedom correction, a non-negative number. The degrees of
+        freedom of the t distribution are ``df = nobs - ddof``. Default is 1,
+        the one-sample t-test.
+
+    Returns
+    -------
+    power : float or ndarray
+        Power of the test, e.g., 0.8, is one minus the probability of a
+        type II error. Power is the probability that the test correctly
+        rejects the Null Hypothesis if the Alternative Hypothesis is true.
+        The power is nan where ``nobs``, ``std_null`` or ``std_alternative``
+        is not positive and finite, or where ``df = nobs - ddof`` is not
+        positive.
+
+    Raises
+    ------
+    ValueError
+        If ``alpha`` is not in the interval (0, 1), or if ``ddof`` is
+        negative or not finite.
+
+    See Also
+    --------
+    normal_power_het
+        The power with a normal distributed test statistic.
+    ttest_power
+        The power of the t-test, equal to this power if ``std_null`` and
+        ``std_alternative`` are equal.
+    ttest_sample_size_one_tail
+        The sample size for a given power.
+
+    Notes
+    -----
+    The test statistic is ``T = sqrt(nobs) * d / s``, where ``d`` is the
+    estimate of the difference and ``s`` the estimate of its standard
+    deviation, with ``df`` degrees of freedom. Under the alternative
+    hypothesis the power is computed for
+
+    ``T = (sqrt(nobs) * diff + std_alternative * Z) / (std_null * sqrt(V / df))``
+
+    with independent ``Z``, a standard normal random variable, and ``V``, a
+    chi-square random variable with ``df`` degrees of freedom. The scaled
+    statistic ``T * std_null / std_alternative`` has the noncentral t
+    distribution with noncentrality ``sqrt(nobs) * diff / std_alternative``.
+    The null hypothesis is rejected if ``T`` is in the tails of the t
+    distribution with ``df`` degrees of freedom.
+
+    The power is exact if ``std_null`` is equal to ``std_alternative``, and
+    then equal to the power of `ttest_power` with effect size
+    ``diff / std_null`` and ``df = nobs - ddof``. Otherwise it is an
+    approximation. An example is the two-sample t-test with pooled variance
+    if the variances of the two groups differ. With ``nobs1`` and ``nobs2``
+    observations, group variances ``var1`` and ``var2`` and
+    ``nobs = nobs1 + nobs2``, ``ddof=2``,
+
+    ``std_alternative = sqrt(nobs * (var1 / nobs1 + var2 / nobs2))``
+
+    is the standard deviation of the difference in means and
+
+    ``std_null = sqrt(nobs * var_pooled * (1 / nobs1 + 1 / nobs2))``
+
+    with the expected value of the pooled variance,
+    ``var_pooled = ((nobs1 - 1) * var1 + (nobs2 - 1) * var2) / (nobs - 2)``.
+    The pooled variance is not a scaled chi-square random variable with
+    ``nobs - 2`` degrees of freedom if the variances differ.
+    """
+    diff = array_like(diff, "diff", mindim=0)
+    nobs = array_like(nobs, "nobs", mindim=0)
+    alpha = array_like(alpha, "alpha", mindim=0)
+    std_null = array_like(std_null, "std_null", mindim=0)
+    std_alternative = array_like(
+        std_alternative, "std_alternative", mindim=0, optional=True
+    )
+    ddof = float_like(ddof, "ddof")
+    alternative = string_like(
+        alternative,
+        "alternative",
+        options=("two-sided", "larger", "smaller"),
+        lower=False,
+    )
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    if not (np.isfinite(ddof) and ddof >= 0):
+        raise ValueError(f"ddof must be non-negative and finite, got {ddof}")
+    if std_alternative is None:
+        std_alternative = std_null
+
+    df = nobs - ddof
+    # The power is nan for invalid values, elementwise as in ttest_power. The
+    # critical values and the noncentral t functions are nan where df <= 0 or
+    # nobs is not finite, but not for invalid scales.
+    valid = (
+        np.isfinite(std_null)
+        & (std_null > 0)
+        & np.isfinite(std_alternative)
+        & (std_alternative > 0)
+    )
+    alpha_ = alpha / 2 if alternative == "two-sided" else alpha
+    with np.errstate(invalid="ignore", divide="ignore"):
+        std_ratio = std_null / std_alternative
+        nc = diff * np.sqrt(nobs) / std_alternative
+    power = 0.0
+    if alternative in ("two-sided", "larger"):
+        power = nct_sf(std_ratio * stats.t.isf(alpha_, df), df, nc)
+    if alternative in ("two-sided", "smaller"):
+        power = power + nct_cdf(std_ratio * stats.t.ppf(alpha_, df), df, nc)
+    return np.where(valid, power, np.nan)[()]
+
+
 def normal_sample_size_one_tail(diff, power, alpha, std_null=1.0, std_alternative=None):
     """
     Explicit sample size computation if only one tail is relevant
@@ -625,6 +774,173 @@ def normal_sample_size_one_tail(diff, power, alpha, std_null=1.0, std_alternativ
     crit = stats.norm.isf(alpha)
     n1 = (np.maximum(crit * std_null - crit_power * std_alternative, 0) / diff) ** 2
     return n1
+
+
+def ttest_sample_size_one_tail(
+    diff, power, alpha, std_null=1.0, std_alternative=None, *, ddof=1
+):
+    """
+    Sample size of a t distributed test statistic if only one tail is relevant
+
+    This is the t distribution version of `normal_sample_size_one_tail`. It
+    solves the power in the tail of ``diff`` of `ttest_power_het` for the
+    number of observations. Use alpha/2 to compute the one tail approximation
+    to the two-sided test, i.e., consider only one tail of two-sided test.
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    diff : float or array_like
+        Difference in the estimated means or statistics under the
+        alternative.
+    power : float or array_like in interval (0,1)
+        Power of the test, e.g., 0.8, is one minus the probability of a type
+        II error. Power is the probability that the test correctly rejects
+        the Null Hypothesis if the Alternative Hypothesis is true.
+    alpha : float or array_like in interval (0,1)
+        Significance level, e.g., 0.05, is the probability of a type I
+        error, that is wrong rejections if the Null Hypothesis is true.
+        Note: alpha is used for one tail. Use alpha/2 for two-sided
+        alternative.
+    std_null : float or array_like, optional
+        Standard deviation under the null hypothesis without division by
+        sqrt(nobs). Default is 1.
+    std_alternative : float or array_like, optional
+        Standard deviation under the alternative hypothesis without division
+        by sqrt(nobs). If None, ``std_alternative`` is set to the value of
+        ``std_null``.
+    ddof : float, optional
+        Degrees of freedom correction, a non-negative number. The degrees of
+        freedom of the t distribution are ``df = nobs - ddof``. Default is 1,
+        the one-sample t-test.
+
+    Returns
+    -------
+    nobs : float or ndarray
+        Sample size to achieve the desired power. If the power is at least
+        ``power`` for all sample sizes with at least one degree of freedom,
+        then ``nobs`` is ``ddof + 1``. ``nobs`` is nan where ``diff`` is 0 or
+        not finite, or where ``std_null`` or ``std_alternative`` is not
+        positive and finite.
+
+    Raises
+    ------
+    ValueError
+        If ``power`` or ``alpha`` is not in the interval (0, 1), or if
+        ``ddof`` is negative or not finite.
+
+    See Also
+    --------
+    normal_sample_size_one_tail
+        The sample size with a normal distributed test statistic.
+    ttest_power_het
+        The power of the test statistic.
+
+    Notes
+    -----
+    The sample size is not an integer. The power of the t-test is not
+    monotonic in the sample size if the degrees of freedom are small, and
+    the sample size is the root of the power equation that is found by a
+    search that starts at the sample size of `normal_sample_size_one_tail`.
+    """
+    diff = array_like(diff, "diff", mindim=0)
+    power = array_like(power, "power", mindim=0)
+    alpha = array_like(alpha, "alpha", mindim=0)
+    std_null = array_like(std_null, "std_null", mindim=0)
+    std_alternative = array_like(
+        std_alternative, "std_alternative", mindim=0, optional=True
+    )
+    ddof = float_like(ddof, "ddof")
+    if not np.all(np.greater(power, 0) & np.less(power, 1)):
+        raise ValueError(f"power must be in the range (0, 1), got {power}")
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    if not (np.isfinite(ddof) and ddof >= 0):
+        raise ValueError(f"ddof must be non-negative and finite, got {ddof}")
+    if std_alternative is None:
+        std_alternative = std_null
+
+    # the power in the tail of diff is the power in the upper tail of |diff|
+    diff, power, alpha, std_null, std_alternative = np.broadcast_arrays(
+        np.abs(diff), power, alpha, std_null, std_alternative
+    )
+    valid = (
+        np.isfinite(diff)
+        & (diff > 0)
+        & np.isfinite(std_null)
+        & (std_null > 0)
+        & np.isfinite(std_alternative)
+        & (std_alternative > 0)
+    )
+    nobs = np.full(diff.shape, np.nan)
+    for idx in np.ndindex(diff.shape):
+        if valid[idx]:
+            nobs[idx] = _ttest_nobs_one_tail(
+                diff[idx],
+                power[idx],
+                alpha[idx],
+                std_null[idx],
+                std_alternative[idx],
+                ddof,
+            )
+    return nobs[()]
+
+
+def _ttest_nobs_one_tail(diff, power, alpha, std_null, std_alternative, ddof):
+    """
+    Sample size of the upper tail of ttest_power_het for scalar arguments
+
+    Parameters
+    ----------
+    diff : float
+        Positive difference under the alternative.
+    power : float
+        Power of the test, in the interval (0, 1).
+    alpha : float
+        Significance level of the upper tail, in the interval (0, 1).
+    std_null : float
+        Positive standard deviation under the null hypothesis.
+    std_alternative : float
+        Positive standard deviation under the alternative hypothesis.
+    ddof : float
+        Non-negative degrees of freedom correction.
+
+    Returns
+    -------
+    float
+        The sample size. See `ttest_sample_size_one_tail`.
+    """
+
+    def func(nobs):
+        power_nobs = ttest_power_het(
+            diff,
+            nobs,
+            alpha,
+            std_null,
+            std_alternative,
+            alternative="larger",
+            ddof=ddof,
+        )
+        return power_nobs - power
+
+    # at least one degree of freedom
+    nobs_min = ddof + 1
+    nobs_normal = normal_sample_size_one_tail(
+        diff, power, alpha, std_null, std_alternative
+    )
+    upp = max(nobs_normal, nobs_min)
+    # the power increases to 1 with the sample size since diff > 0
+    while func(upp) < 0:
+        upp = 2 * upp
+    # halve the degrees of freedom until the power is below the target, the
+    # power is not monotonic in the sample size for small degrees of freedom
+    low = upp
+    while low > nobs_min:
+        low = max(ddof + (low - ddof) / 2, nobs_min)
+        if func(low) < 0:
+            return optimize.brentq(func, low, upp)
+    return nobs_min
 
 
 def ftest_anova_power(effect_size, nobs, alpha, k_groups=2, df=None):
