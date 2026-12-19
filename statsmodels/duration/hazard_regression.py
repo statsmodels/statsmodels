@@ -187,21 +187,41 @@ def _tie_terms(xp0, xp1, xp0d, xp1d, ndeath, wdeath, efron):
 
 
 def _sum_risk_sets(values, first, last, nperiods):
-    """Accumulate risk-set totals without subtracting departed subjects.
+    """
+    Sum the values of the subjects at risk at each failure time
 
-    An interval is added to its disjoint dyadic tree nodes. Propagating each
-    node to its children then gives the total at every event. Positive hazard
-    weights are only added, so removing a much larger subject cannot erase a
-    smaller subject's contribution to a later risk set.
+    Parameters
+    ----------
+    values : ndarray
+        The values of the subjects, one row for each subject.
+    first : ndarray
+        The index of the first failure time at which each subject is at risk.
+    last : ndarray
+        The index of the last failure time at which each subject is at risk.
+        A subject with ``first > last`` is never at risk.
+    nperiods : int
+        The number of failure times.
+
+    Returns
+    -------
+    ndarray
+        The sums of `values` over the risk sets, one row for each failure
+        time.
+
+    Notes
+    -----
+    The interval of failure times of a subject is added to its disjoint
+    nodes of a dyadic tree over the failure times. Propagating each node to
+    its children then gives the total at every failure time. Values are only
+    added, so a subject leaving the risk set with a much larger value than
+    the others cannot erase their contribution to a later risk set, as
+    subtracting it from a running sum would.
     """
     size = 1 << (nperiods - 1).bit_length()
     totals = np.zeros((2 * size, values.shape[1]), dtype=values.dtype)
+    # An empty interval, left >= right, stays empty when both are halved
     left = first + size
     right = last + size + 1
-    empty = left >= right
-    left[empty] = size
-    right[empty] = size
-
     while np.any(left < right):
         take = (left < right) & (left % 2 != 0)
         np.add.at(totals, left[take], values[take])
@@ -223,20 +243,36 @@ def _sum_risk_sets(values, first, last, nperiods):
 
 
 def _sum_risk_intervals(values, first, last):
-    """Sum inclusive event intervals without subtracting cumulative totals.
-
-    All subjects are processed together at each level of a pairwise reduction.
-    This avoids an event-by-subject matrix and the loss of small interval sums
-    when two large cumulative hazards are subtracted. Empty risk intervals
-    contribute zero.
     """
+    Sum the values of the failure times at which each subject is at risk
+
+    Parameters
+    ----------
+    values : ndarray
+        The values of the failure times, one row for each failure time.
+    first : ndarray
+        The index of the first failure time at which each subject is at risk.
+    last : ndarray
+        The index of the last failure time at which each subject is at risk.
+        A subject with ``first > last`` is never at risk and its sum is 0.
+
+    Returns
+    -------
+    ndarray
+        The sums of the rows ``first`` to ``last`` of `values`, one row for
+        each subject.
+
+    Notes
+    -----
+    All subjects are processed together at each level of a pairwise
+    reduction of `values`. This avoids a matrix of failure times by
+    subjects, and the loss of small sums when two large cumulative sums are
+    subtracted.
+    """
+    # An empty interval, left >= right, stays empty when both are halved
     left = first.copy()
     right = last + 1
-    empty = left >= right
-    left[empty] = 0
-    right[empty] = 0
     result = np.zeros((len(first),) + values.shape[1:], dtype=values.dtype)
-
     while np.any(left < right):
         take = (left < right) & (left % 2 != 0)
         result[take] += values[left[take]]
@@ -249,11 +285,10 @@ def _sum_risk_intervals(values, first, last):
         left //= 2
         right //= 2
         if np.any(left < right):
+            # The last of an odd number of values is not needed at the next
+            # level: the intervals that end with it have taken it at this one
             npaired = 2 * (len(values) // 2)
-            paired = values[:npaired:2] + values[1:npaired:2]
-            if npaired < len(values):
-                paired = np.concatenate((paired, values[-1:]), axis=0)
-            values = paired
+            values = values[:npaired:2] + values[1:npaired:2]
 
     return result
 
@@ -1682,7 +1717,34 @@ class PHReg(model.LikelihoodModel):
         return first, last
 
     def _residuals(self, params, score):
-        """Compute residuals from interval risk totals and compensators."""
+        """
+        Score or martingale residuals at a given vector of parameters
+
+        Parameters
+        ----------
+        params : ndarray
+            The parameter vector at which the residuals are calculated.
+        score : bool
+            If True, the score residuals are returned, otherwise the
+            martingale residuals.
+
+        Returns
+        -------
+        ndarray
+            The score residuals, with the shape of `exog`, or the martingale
+            residuals, one for each observation. Observations that are not
+            used are NaN.
+
+        Notes
+        -----
+        The sums over the risk set at each failure time and, for each
+        subject, the sums of the increments of the cumulative hazard over the
+        failure times at which it is at risk are computed with
+        `_sum_risk_sets` and `_sum_risk_intervals`, in a time that grows like
+        ``n log(n)`` and not like ``n`` times the number of failure times.
+        With case weights, the risk sets are weighted and the residuals are
+        not.
+        """
         surv = self.surv
         efron = self.ties == "efron"
         shape = self.exog.shape if score else self.exog.shape[:1]
@@ -1691,53 +1753,51 @@ class PHReg(model.LikelihoodModel):
         for stx in range(surv.nstrat):
             uft_ix = surv.ufailt_ix[stx]
             exog_s = surv.exog_s[stx]
+            w = surv.weights_s[stx]
             strat_ix = surv.stratum_rows[stx]
-            nobs, nvar = exog_s.shape
 
             linpred = np.dot(exog_s, params)
             if surv.offset_s is not None:
                 linpred += surv.offset_s[stx]
             linpred -= linpred.max()
             e_linpred = np.exp(linpred)
+            # the risk sets are weighted, the residuals are not
+            we_linpred = e_linpred * w
 
             first, last = self._risk_range(stx)
             if score:
-                # Score differences are invariant to a stratum-wise shift.
-                # Center before factoring compensators, so large common
-                # covariate offsets do not cancel after event aggregation.
-                score_exog = np.asarray(exog_s, dtype=np.result_type(exog_s.dtype, np.float64))
-                center = np.partition(score_exog, nobs // 2, axis=0)[nobs // 2].copy()
-                with np.errstate(over="ignore", invalid="ignore"):
-                    score_exog = score_exog - center
-                overflow = ~np.isfinite(score_exog).all(axis=0)
-                score_exog[:, overflow] = exog_s[:, overflow]
-            nterms = nvar + 1 if score else 1
-            values = np.empty((nobs, nterms), dtype=np.result_type(e_linpred.dtype, np.float64))
-            values[:, 0] = e_linpred
-            if score:
-                values[:, 1:] = e_linpred[:, None] * score_exog
-            increments = _sum_risk_sets(values, first, last, len(uft_ix))
-            del values
-
-            if score:
-                resid_s = np.zeros((nobs, nvar), dtype=np.float64)
+                # The score residuals do not change if the covariates are
+                # shifted. Centering them keeps large common values from
+                # cancelling in the compensator, the difference of the sums
+                # over the failure times of x * h and of h * xbar.
+                score_exog = exog_s - np.median(exog_s, axis=0)
+                values = np.column_stack(
+                    (we_linpred, we_linpred[:, None] * score_exog)
+                )
+                resid_s = np.zeros(exog_s.shape)
             else:
-                resid_s = surv.status_s[stx].astype(np.float64, copy=True)
+                values = we_linpred[:, None]
+                resid_s = surv.status_s[stx].astype(np.float64)
+            # the sums over the risk set at each failure time
+            increments = _sum_risk_sets(values, first, last, len(uft_ix))
 
-            # Reuse the risk-total array for each event's compensator terms.
-            # _tie_terms supplies the current Breslow/Efron formulas unchanged.
+            # Replace the sums by the increment of the cumulative hazard, and
+            # of the hazard times the average of the covariates, at each
+            # failure time
             for i, ix in enumerate(uft_ix):
-                xp0d = e_linpred[ix].sum()
+                xp0d = we_linpred[ix].sum()
                 if score:
                     xp1 = increments[i, 1:]
-                    xp1d = np.dot(e_linpred[ix], score_exog[ix, :])
+                    xp1d = np.dot(we_linpred[ix], score_exog[ix, :])
                 else:
                     xp1 = xp1d = np.zeros(1)
                 h, hx, hf, hxf, xbar = _tie_terms(
-                    increments[i, 0], xp1, xp0d, xp1d, len(ix), efron
+                    increments[i, 0], xp1, xp0d, xp1d, len(ix), w[ix].sum(), efron
                 )
                 increments[i, 0] = h
-
+                # The subjects that fail add their event and have the weight
+                # 1 - f in the steps of the Efron approximation, which is
+                # corrected here for the compensator subtracted below
                 if score:
                     increments[i, 1:] = hx
                     resid_s[ix, :] += (score_exog[ix, :] - xbar) + (
@@ -1746,6 +1806,7 @@ class PHReg(model.LikelihoodModel):
                 else:
                     resid_s[ix] += e_linpred[ix] * hf
 
+            # the compensator of each subject over the times it is at risk
             compensator = _sum_risk_intervals(increments, first, last)
             if score:
                 resid_s -= e_linpred[:, None] * (
