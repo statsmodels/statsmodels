@@ -211,6 +211,21 @@ The specific result classes are:
 
    OrderedResults
 
+The ``get_diagnostic`` method of the results of a count model, for example
+:meth:`PoissonResults.get_diagnostic
+<statsmodels.discrete.discrete_model.PoissonResults.get_diagnostic>`,
+returns an instance of one of the following classes, with specification
+and diagnostic tests and plots:
+
+.. currentmodule:: statsmodels.discrete.diagnostic
+.. module:: statsmodels.discrete.diagnostic
+
+.. autosummary::
+   :toctree: generated/
+
+   CountDiagnostic
+   PoissonDiagnostic
+
 
 :class:`DiscreteModel` is a superclass of all discrete regression models. The
 estimation results are returned as an instance of one of the subclasses of

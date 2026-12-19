@@ -12,23 +12,53 @@ from .copulas import Copula
 
 
 def copula_bv_ev(u, transform, args=()):
-    """generic bivariate extreme value copula
+    r"""
+    Evaluate the cdf of a bivariate extreme value copula.
 
     Parameters
     ----------
-    u : tuple
-        Pair ``(u, v)`` of values in [0, 1] at which the copula is
-        evaluated.
-    transform : instance of transformation class
-        Pickand's dependence function with required methods including
-        first and second derivatives.
+    u : sequence of float or ndarray
+        The values ``(u, v)``, each in [0, 1], at which the cdf is
+        evaluated: two floats, two arrays of the same shape, or an array of
+        shape (2, n) with ``u`` in the first row and ``v`` in the second.
+    transform : callable
+        The Pickands dependence function A, called as
+        ``transform(t, *args)``, for example an instance of one of the
+        classes in :mod:`statsmodels.distributions.copula.depfunc_ev`.
     args : tuple, optional
-        Optional copula parameters, passed to `transform`.
+        The parameters of the dependence function, passed to `transform`.
 
     Returns
     -------
-    ndarray
-        CDF values at evaluation points.
+    float or ndarray
+        The values of the cdf.
+
+    See Also
+    --------
+    ExtremeValueCopula
+        The extreme value copula. Its ``cdf`` method takes ``u`` and ``v``
+        in the columns of an array.
+
+    Notes
+    -----
+    The cdf of the bivariate extreme value copula with the Pickands
+    dependence function A is
+
+    .. math::
+
+       C(u, v) = \exp\left(\log(u v) \,
+                 A\left(\frac{\log(u)}{\log(u v)}\right)\right)
+
+    .. versionadded:: 0.16.0
+
+       Available from ``statsmodels.distributions.copula.api``.
+
+    Examples
+    --------
+    >>> from statsmodels.distributions.copula.api import copula_bv_ev, depfunc_ev
+    >>> cdf = copula_bv_ev((0.3, 0.6), depfunc_ev.HR(), args=(2.0,))
+    >>> print(f"{cdf:.6f}")
+    0.186426
     """
     u, v = u
     return np.exp(np.log(u * v) * (transform(np.log(u)/np.log(u*v), *args)))
