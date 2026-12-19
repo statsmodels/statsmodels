@@ -673,10 +673,6 @@ def combine_effects(
             A single sample raises ValueError, and a single column is
             used as 1-d. A single sample gave nan with warnings, a column
             gave results that were arrays or wrong.
-
-       Complex ``effect`` and ``variance`` with a nonzero imaginary part are deprecated
-       and give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
-       0.18 is released.
     variance : array_like
         Variance of mean or effect size measure for all samples.
     method_re : {"iterated", "pm", "chi2", "dl"}, optional
@@ -745,6 +741,10 @@ def combine_effects(
         The DerSimonian and Laird estimate of ``tau2`` is truncated at zero.
         Previously a negative ``tau2`` was used, which could produce a random
         effects mean outside the range of the effects.
+
+        Complex ``effect`` and ``variance`` with a nonzero imaginary part are deprecated
+        and give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+        0.18 is released.
 
     The attributes ``h2`` and ``i2`` of the results are ``q / (k - 1)`` and
     ``1 - 1 / h2``, where ``q`` is the test statistic of the homogeneity test

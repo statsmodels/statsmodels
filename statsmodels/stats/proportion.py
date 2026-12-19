@@ -1220,9 +1220,9 @@ def binom_test_reject_interval(value, nobs, alpha=0.05, alternative="two-sided")
         ``value``, ``nobs`` and ``alpha`` can be array_like. Invalid
         arguments raise a ``ValueError``.
 
-       Complex ``value``, ``nobs`` and ``alpha`` with a nonzero imaginary part are
-       deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
-       statsmodels 0.18 is released.
+        Complex ``value``, ``nobs`` and ``alpha`` with a nonzero imaginary part are
+        deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+        statsmodels 0.18 is released.
     """
     value = _check_complex(value, "value")
     nobs = _check_complex(nobs, "nobs")

@@ -135,7 +135,16 @@ from statsmodels.stats.sandwich_covariance import (
     S_white_simple,
 )
 from statsmodels.stats.stattools import durbin_watson, jarque_bera, medcouple
-from statsmodels.stats.weightstats import DescrStatsW, zconfint, ztest, ztost
+from statsmodels.stats.weightstats import (
+    CompareMeans,
+    DescrStatsW,
+    ttest_ind,
+    ttost_ind,
+    ttost_paired,
+    zconfint,
+    ztest,
+    ztost,
+)
 from statsmodels.tools.grouputils import group_sums
 from statsmodels.tools.tools import fullrank, recipr, recipr0
 from statsmodels.treatment.treatment_effects import ate_ipw
@@ -1596,6 +1605,109 @@ SCALAR_CALLS = {
         ["mean1", "sd1", "nobs1", "mean2", "sd2", "nobs2"],
     ),
 }
+
+
+def _weightstats_data():
+    rng = np.random.default_rng(1219)
+    x1 = rng.normal(0.0, 1.0, size=40)
+    x2 = rng.normal(0.4, 1.2, size=35)
+    # paired with x1
+    x3 = x1 + rng.normal(0.2, 0.5, size=40)
+    return x1, x2, x3
+
+
+_WS_X1, _WS_X2, _WS_X3 = _weightstats_data()
+_DESCR = DescrStatsW(_WS_X1)
+_COMPARE = CompareMeans.from_data(_WS_X1, _WS_X2)
+
+
+def _compare_means_summary(**kwargs):
+    # the numbers of the table, whose cells are text; a complex number such as
+    # "-0.6789+0.0000j" cannot be read as a float
+    table = _COMPARE.summary(**kwargs)
+    return np.array([float(cell) for cell in table.data[1][1:]])
+
+
+SCALAR_CALLS.update(
+    {
+        "DescrStatsW.quantile": (
+            _DESCR.quantile,
+            dict(probs=[0.1, 0.5, 0.9], return_pandas=False),
+            ["probs"],
+        ),
+        "DescrStatsW.tconfint_mean": (
+            _DESCR.tconfint_mean,
+            dict(alpha=0.05),
+            ["alpha"],
+        ),
+        "DescrStatsW.zconfint_mean": (
+            _DESCR.zconfint_mean,
+            dict(alpha=0.05),
+            ["alpha"],
+        ),
+        "DescrStatsW.ttest_mean": (_DESCR.ttest_mean, dict(value=0.1), ["value"]),
+        "DescrStatsW.ttost_mean": (
+            _DESCR.ttost_mean,
+            dict(low=-0.5, upp=0.5),
+            ["low", "upp"],
+        ),
+        "DescrStatsW.ztest_mean": (_DESCR.ztest_mean, dict(value=0.1), ["value"]),
+        "DescrStatsW.ztost_mean": (
+            _DESCR.ztost_mean,
+            dict(low=-0.5, upp=0.5),
+            ["low", "upp"],
+        ),
+        "CompareMeans.summary": (
+            _compare_means_summary,
+            dict(alpha=0.05, value=0.1),
+            ["alpha", "value"],
+        ),
+        "CompareMeans.ttest_ind": (_COMPARE.ttest_ind, dict(value=0.1), ["value"]),
+        "CompareMeans.ztest_ind": (_COMPARE.ztest_ind, dict(value=0.1), ["value"]),
+        "CompareMeans.tconfint_diff": (
+            _COMPARE.tconfint_diff,
+            dict(alpha=0.05),
+            ["alpha"],
+        ),
+        "CompareMeans.zconfint_diff": (
+            _COMPARE.zconfint_diff,
+            dict(alpha=0.05),
+            ["alpha"],
+        ),
+        "CompareMeans.ttost_ind": (
+            _COMPARE.ttost_ind,
+            dict(low=-0.5, upp=0.5),
+            ["low", "upp"],
+        ),
+        "CompareMeans.ztost_ind": (
+            _COMPARE.ztost_ind,
+            dict(low=-0.5, upp=0.5),
+            ["low", "upp"],
+        ),
+        "ttest_ind": (ttest_ind, dict(x1=_WS_X1, x2=_WS_X2, value=0.1), ["value"]),
+        "ttost_ind": (
+            ttost_ind,
+            dict(x1=_WS_X1, x2=_WS_X2, low=-0.5, upp=0.5),
+            ["low", "upp"],
+        ),
+        "ttost_paired": (
+            ttost_paired,
+            dict(x1=_WS_X1, x2=_WS_X3, low=-0.5, upp=0.5),
+            ["low", "upp"],
+        ),
+        "ztest": (ztest, dict(x1=_WS_X1, x2=_WS_X2, value=0.1), ["value"]),
+        "zconfint": (
+            zconfint,
+            dict(x1=_WS_X1, x2=_WS_X2, value=0.1, alpha=0.05),
+            ["value", "alpha"],
+        ),
+        "ztost": (
+            ztost,
+            dict(x1=_WS_X1, low=-0.5, upp=0.5, x2=_WS_X2),
+            ["low", "upp"],
+        ),
+    }
+)
 SCALAR_CASES = {
     f"{label} {name}": (
         name,
