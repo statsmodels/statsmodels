@@ -234,28 +234,51 @@ def anova_single(model, **kwargs):
 
 
 def _anova1_rank_deficient(model, endog, exog, slices, has_intercept):
-    """Sequential sums of squares and effective df for a singular OLS fit.
+    """
+    Sequential sums of squares and effective df for a singular OLS fit
 
+    Parameters
+    ----------
+    model : RegressionResults
+        The results of the OLS model, whose rank the decomposition must have.
+    endog : ndarray
+        The dependent variable, ``wendog`` of the model.
+    exog : ndarray
+        The rank-deficient design matrix, ``wexog`` of the model.
+    slices : list of slice
+        The columns of `exog` of each term, in the order of the terms.
+    has_intercept : bool
+        Whether the first term is the intercept.
+
+    Returns
+    -------
+    df : ndarray
+        The number of directions that each term adds to the span of the
+        preceding terms.
+    sum_sq : ndarray
+        The sum of squares of the projection of `endog` on these directions.
+
+    Notes
+    -----
     Each block contributes the part of its column space orthogonal to all
-    preceding blocks. Nonzero columns are first normalized to unit length
-    so rescaling an aliased column cannot change which term receives its
-    effect. Singular values of residualized blocks use a common absolute
-    tolerance, ``max(exog.shape) * eps * norm(normalized_exog, 2)``.
+    preceding blocks. Nonzero columns are first divided by their largest
+    absolute value, so that rescaling an aliased column cannot change which
+    term receives its effect. Singular values of residualized blocks use a
+    common absolute tolerance, ``max(exog.shape) * eps * norm(scaled_exog, 2)``.
     Reorthogonalization prevents roundoff in an aliased column from being
     counted as a new direction. Squared effects, rather than differences of
     residual sums of squares, avoid cancellation for small effects.
 
-    Rank and residual checks keep this decomposition consistent with the
-    supplied fit, whose numerical rank convention can differ near singularity.
+    The rule can count a different number of directions than the rank of the
+    fit, which is computed from the columns as given, near singularity. A
+    ValueError is then raised, so that the sums of squares of one numerical
+    model are not combined with the residual degrees of freedom of another.
     """
     exog = np.asarray(exog, dtype=float)
     eps = np.finfo(exog.dtype).eps
-    # Scale by the largest entry first so column norms cannot overflow or
-    # underflow merely because a covariate is measured in extreme units.
+    # The units of a covariate must not change which directions are counted
     scales = np.max(np.abs(exog), axis=0)
     exog = np.divide(exog, scales, out=np.zeros_like(exog), where=scales != 0)
-    norms = np.linalg.norm(exog, axis=0)
-    np.divide(exog, norms, out=exog, where=norms != 0)
     tol = max(exog.shape) * eps * np.linalg.norm(exog, 2)
     basis = np.empty((exog.shape[0], 0))
     # Center before projecting out the intercept to avoid losing small effects
@@ -283,15 +306,15 @@ def _anova1_rank_deficient(model, endog, exog, slices, has_intercept):
             basis = np.column_stack((basis, new_basis))
 
     # Do not silently combine one numerical model's numerator with another
-    # model's residual degrees of freedom or residual variance.
-    resid_tol = 10 * max(exog.shape) * eps * np.linalg.norm(endog)
-    if df.sum() != model.model.rank or not np.allclose(
-        resid, model.resid, rtol=0, atol=resid_tol
-    ):
+    # model's residual degrees of freedom or residual variance. The residuals
+    # are not compared: those of the fit are only accurate to its condition
+    # number, which is large for a covariate such as a calendar year next to
+    # the intercept.
+    if df.sum() != model.model.rank:
         raise ValueError(
             "Type I ANOVA decomposition is inconsistent with the fitted "
-            "model's numerical rank or residuals. Rescale or remove "
-            "nearly collinear columns before fitting the model."
+            "model's numerical rank. Rescale or remove nearly collinear "
+            "columns before fitting the model."
         )
     return df, sum_sq
 
@@ -346,8 +369,9 @@ def anova1_lm_single(
     slices = [
         mgr.get_slice(model_spec, name) for name in mgr.get_term_names(model_spec)
     ]
-    rank = model.model.rank
-    if isinstance(model.model, OLS) and rank is not None and rank < exog.shape[1]:
+    # Rank-deficient designs are only decomposed for OLS. The fit of a WLS,
+    # GLS or GLSAR model must have full rank, see _check_full_rank.
+    if isinstance(model.model, OLS) and model.model.rank < exog.shape[1]:
         df, sum_sq = _anova1_rank_deficient(
             model, endog, exog, slices, mgr.has_intercept(model_spec)
         )
@@ -375,19 +399,21 @@ def anova1_lm_single(
     table.loc[index, ["df", "sum_sq"]] = np.c_[df[~idx], sum_sq]
     # fill in residual
     table.loc["Residual", ["sum_sq", "df"]] = model.ssr, model.df_resid
-    if test == "F":
+    if test is not None:
         if model.df_resid > 0:
-            table[test] = (table["sum_sq"] / table["df"]) / (
-                model.ssr / model.df_resid
-            )
-            table[pr_test] = stats.f.sf(table["F"], table["df"], model.df_resid)
+            scale = model.ssr / model.df_resid
+            # A term without degrees of freedom has the sum of squares 0 and
+            # no statistic: 0 / 0 is NaN for the F statistic.
+            if test == "F":
+                table[test] = (table["sum_sq"] / table["df"]) / scale
+                table[pr_test] = stats.f.sf(table[test], table["df"], model.df_resid)
+            else:
+                # sum of squares divided by the scale estimate of the model
+                table[test] = (table["sum_sq"] / scale).where(table["df"] > 0)
+                table[pr_test] = stats.chi2.sf(table[test], table["df"])
         else:
+            # without residual degrees of freedom there is no scale estimate
             table[[test, pr_test]] = np.nan
-        table.loc["Residual", [test, pr_test]] = np.nan, np.nan
-    elif test == "Chisq":
-        # sum of squares divided by the scale estimate of the model
-        table[test] = table["sum_sq"] / (model.ssr / model.df_resid)
-        table[pr_test] = stats.chi2.sf(table[test], table["df"])
         table.loc["Residual", [test, pr_test]] = np.nan, np.nan
     table["mean_sq"] = table["sum_sq"] / table["df"]
     return table
@@ -670,8 +696,8 @@ def anova_lm(*args, **kwargs):
         If a single model with a rank-deficient design matrix is passed for
         Type II or III, or for Type I with a model other than OLS. Also raised
         if a singular OLS model's Type I decomposition disagrees with the
-        fitted model's numerical rank or residuals; rescale or remove nearly
-        collinear columns before fitting in this case.
+        fitted model's numerical rank; rescale or remove nearly collinear
+        columns before fitting in this case.
         If `test` is not one of the values listed, or if it is "Cp" for the
         table of a single model.
     TypeError
@@ -682,20 +708,23 @@ def anova_lm(*args, **kwargs):
     Model statistics are given in the order of args. Models must have been fit
     using the formula api.
 
-    Type II and III tables require full column rank. Type I tables for OLS
-    allow redundant columns, including empty interaction cells and unused
-    factor levels. Each term's degrees of freedom count the new directions
-    added to the span of the preceding terms. A wholly redundant term has
-    zero degrees of freedom and sum of squares, and undefined mean square,
-    F statistic and p-value. This is a sequential test of model subspaces;
-    it does not identify coefficients of aliased terms. The F statistic and
-    p-value are also undefined when there are no residual degrees of freedom.
+    Type II and III tables require full column rank, as do the Type I tables
+    of WLS, GLS and GLSAR models. Type I tables for OLS allow redundant
+    columns, including empty interaction cells and unused factor levels.
+    Each term's degrees of freedom count the new directions added to the
+    span of the preceding terms. A wholly redundant term has zero degrees of
+    freedom and sum of squares, and undefined mean square, statistic and
+    p-value. This is a sequential test of model subspaces; it does not
+    identify coefficients of aliased terms. The statistic and p-value are
+    also undefined when there are no residual degrees of freedom.
 
-    For singular OLS designs, nonzero columns are normalized to unit length
-    before the sequential decomposition. A new direction is retained if its
-    singular value exceeds ``max(nobs, ncols) * eps`` times the largest
-    singular value of the normalized full design. Near this numerical cutoff,
-    degrees of freedom can depend on the order and conditioning of the terms.
+    For singular OLS designs, nonzero columns are divided by their largest
+    absolute value before the sequential decomposition. A new direction is
+    retained if its singular value exceeds ``max(nobs, ncols) * eps`` times
+    the largest singular value of the scaled full design. Near this
+    numerical cutoff, degrees of freedom can depend on the order and
+    conditioning of the terms. If they do not add up to the rank of the
+    fitted model, ValueError is raised.
 
     In particular, a factor ``B`` nested within ``A`` can be specified as
     ``A/B`` with labels of ``B`` unique to each level of ``A``, including
@@ -703,9 +732,14 @@ def anova_lm(*args, **kwargs):
     the residual mean square as the denominator. Random-effects nested
     designs can require different error terms.
 
-    .. versionchanged:: 0.15.1
-        Type I ANOVA supports rank-deficient OLS models when the sequential
-        decomposition agrees with the fitted model's rank and residuals.
+    .. versionchanged:: 0.16.0
+
+       Type I tables of OLS models with a rank-deficient design matrix give
+       each term the number of directions it adds to the preceding terms as
+       its degrees of freedom. A redundant term has zero degrees of freedom
+       and sum of squares. Before, redundant terms were assigned arbitrary
+       sums of squares, degrees of freedom and p-values. With no residual
+       degrees of freedom, the statistic and p-value are NaN.
 
     **Type I**: Sequential sums of squares. Each term is tested after the
     terms that precede it in the model. Consequently, the results depend
