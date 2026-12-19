@@ -3302,6 +3302,30 @@ def test_cov_params_approx_finite_difference(approx_centered, approx_type):
     assert_allclose(res.cov_params_default, desired, rtol=0.1)
 
 
+@pytest.mark.parametrize("method", ["fit", "smooth", "filter"])
+def test_cov_kwds_not_changed(method):
+    # The dict of the caller is not changed, so that a second call with it
+    # uses the centered finite differences that it asks for. The keys were
+    # removed from it, and the second call used complex-step differentiation,
+    # whose variances differ here by 0.1% to 7%.
+    endog = np.random.default_rng(20261219).standard_normal(100)
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0))
+    func = getattr(mod, method)
+    args, kwds = ((), {"disp": False}) if method == "fit" else (([0.1, 1.0],), {})
+    cov_kwds = {"approx_complex_step": False, "approx_centered": True}
+    for _ in range(2):
+        with pytest.warns(PrecisionWarning, match="finite differences"):
+            res = func(*args, cov_type="approx", cov_kwds=cov_kwds, **kwds)
+        assert cov_kwds == {"approx_complex_step": False, "approx_centered": True}
+        assert "(centered finite differences)" in res.cov_kwds["description"]
+        with pytest.warns(PrecisionWarning, match="finite differences"):
+            hessian = mod.hessian(
+                res.params, approx_complex_step=False, approx_centered=True
+            )
+        desired = np.linalg.inv(-res.nobs_effective * hessian)
+        assert_allclose(res.cov_params(), desired, rtol=1e-10)
+
+
 def test_cov_params_approx_not_psd_warns():
     # At these parameters minus the Hessian of the loglikelihood (closed
     # form) is indefinite, so the covariance matrix computed from its inverse

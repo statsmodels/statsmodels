@@ -697,6 +697,12 @@ class MLEModel(tsbase.TimeSeriesModel):
             - 'approx_centered' : bool, optional - If True, numerical
               approximations computed using finite difference methods use a
               centered approximation. Default is False.
+
+            .. versionchanged:: 0.16.0
+
+               The dict is not changed. Before, 'approx_complex_step' and
+               'approx_centered' were removed from it, so that a later call
+               with the same dict used complex-step differentiation.
         method : str, optional
             The `method` determines which solver from `scipy.optimize`
             is used, and it can be chosen from among the following strings:
@@ -3235,9 +3241,9 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         # Setup the cache
         self._cache = {}
 
-        # Handle covariance matrix calculation
-        if cov_kwds is None:
-            cov_kwds = {}
+        # Handle covariance matrix calculation; copy cov_kwds so that the
+        # caller's dict does not change
+        cov_kwds = {} if cov_kwds is None else dict(cov_kwds)
         self._cov_approx_complex_step = cov_kwds.pop("approx_complex_step", True)
         self._cov_approx_centered = cov_kwds.pop("approx_centered", False)
         try:
