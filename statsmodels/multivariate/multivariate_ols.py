@@ -252,9 +252,11 @@ def multivariate_stats(eigenvals,
 
     U = results.loc["Hotelling-Lawley trace", "Value"]
     if n > 0:
-        b = (p + 2*n) * (q + 2*n) / 2 / (2*n + 1) / (n - 1)
+        # McKeon's 4 + (p q + 2) / (b - 1) with
+        # b = (p + 2 n) (q + 2 n) / (2 (2 n + 1) (n - 1)), written without
+        # the division by n - 1. It is 2 n + 2 if s = 1, and 4 if n = 1
         df1 = p * q
-        df2 = 4 + (p*q + 2) / (b - 1)
+        df2 = 4 + 2*(p*q + 2)*(2*n + 1)*(n - 1) / (p*q + 2 + 2*n*(p + q + 1))
         c = (df2 - 2) / 2 / n
         F = df2 / df1 * U / c
     else:
