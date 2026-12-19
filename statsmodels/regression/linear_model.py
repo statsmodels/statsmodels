@@ -2886,6 +2886,13 @@ class RegressionResults(base.LikelihoodModelResults):
         wresid = self.wresid
         return np.dot(wresid, wresid) / self.df_resid
 
+    @Appender(base.LikelihoodModelResults.remove_data.__doc__)
+    def remove_data(self):
+        # cov_params, bse and get_prediction need the scale, which is computed
+        # from the residuals. remove_data keeps a computed scale.
+        _ = self.scale
+        super().remove_data()
+
     @cache_readonly
     def ssr(self):
         """Sum of squared (whitened) residuals"""

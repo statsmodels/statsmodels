@@ -1,0 +1,6 @@
+- ``predict`` and ``get_prediction`` work after ``remove_data()`` when the new
+  exog is a 1-d sequence (one observation, or one value per observation for a
+  model with one exog column); OLS, WLS, GLS, GLM and the discrete models
+  raised AttributeError. ``get_prediction`` of OLS, WLS and GLS no longer
+  raises TypeError after ``remove_data()`` when the scale had not been
+  computed before. :pr:`12252`
