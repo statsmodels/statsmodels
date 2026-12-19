@@ -10,7 +10,7 @@ converted, nothing warns, and nothing complex is stored or returned. The same
 values stored as float64 must not warn.
 """
 
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 import functools
 import warnings
 
@@ -83,7 +83,17 @@ from statsmodels.robust.covariance import (
 )
 from statsmodels.robust.norms import estimate_location
 from statsmodels.robust.scale import scale_tau, scale_trimmed
-from statsmodels.stats import diagnostic_gen, multivariate, oneway
+from statsmodels.stats import (
+    diagnostic_gen,
+    gof,
+    meta_analysis,
+    multivariate,
+    nonparametric,
+    oneway,
+    power,
+    proportion,
+    rates,
+)
 from statsmodels.stats.anova import AnovaRM
 from statsmodels.stats.contingency_tables import cochrans_q
 from statsmodels.stats.contrast import Contrast, wald_test_noncent_generic
@@ -178,6 +188,18 @@ def _real(dtype):
     return cast
 
 
+def _attributes(obj):
+    # also of objects with __slots__ and no __dict__, such as the dataclasses
+    # that the tests in stats.proportion and stats.rates return
+    if hasattr(obj, "__dict__"):
+        return vars(obj)
+    names = []
+    for cls in type(obj).__mro__:
+        slots = getattr(cls, "__slots__", ())
+        names += [slots] if isinstance(slots, str) else list(slots)
+    return {name: getattr(obj, name) for name in names if hasattr(obj, name)}
+
+
 def _leaves(obj, depth=2):
     # the arrays returned, or stored as attributes of a returned object
     if isinstance(obj, (np.ndarray, pd.Series, pd.DataFrame, np.generic, complex)):
@@ -190,8 +212,8 @@ def _leaves(obj, depth=2):
     elif isinstance(obj, dict):
         for value in obj.values():
             yield from _leaves(value, depth - 1)
-    elif hasattr(obj, "__dict__"):
-        for value in vars(obj).values():
+    else:
+        for value in _attributes(obj).values():
             yield from _leaves(value, depth - 1)
 
 
@@ -216,8 +238,8 @@ def _leaf_items(obj, path="", depth=2):
     elif isinstance(obj, dict):
         for key, value in obj.items():
             yield from _leaf_items(value, f"{path}[{key!r}]", depth - 1)
-    elif hasattr(obj, "__dict__"):
-        for key, value in vars(obj).items():
+    else:
+        for key, value in _attributes(obj).items():
             yield from _leaf_items(value, f"{path}.{key}", depth - 1)
 
 
@@ -588,6 +610,19 @@ def _combine_effects(cast, which):
     else:
         res = combine_effects(effect, cast(variance))
     return res.summary_frame().to_numpy(), res.test_homogeneity().pvalue
+
+
+def _scalar_call(cast, func, kwargs, name):
+    # An array is cast as it is. A scalar of complex128 or float64 is passed as
+    # a Python scalar and one of complex64 or float32 as a NumPy scalar, so that
+    # both kinds of scalars are tested.
+    kwargs = dict(kwargs)
+    value = cast(np.asarray(kwargs[name]))
+    if value.ndim == 0:
+        python = value.dtype in (np.complex128, np.float64)
+        value = value.item() if python else value[()]
+    kwargs[name] = value
+    return func(**kwargs)
 
 
 def _not_psd_corr():
@@ -1050,6 +1085,525 @@ CASES.update(
         for which in ("x", "sample")
     }
 )
+# Counts, sample sizes, rates, proportions, effect sizes and the settings of
+# tests computed from them: one valid call each, and the arguments to cast
+SCALAR_CALLS = {
+    "test_proportions_2indep": (
+        proportion.test_proportions_2indep,
+        dict(count1=30.0, nobs1=100.0, count2=45.0, nobs2=110.0, value=-0.05),
+        ["count1", "nobs1", "count2", "nobs2", "value"],
+    ),
+    "score_test_proportions_2indep": (
+        proportion.score_test_proportions_2indep,
+        dict(count1=30.0, nobs1=100.0, count2=45.0, nobs2=110.0, value=-0.05),
+        ["count1", "nobs1", "count2", "nobs2", "value"],
+    ),
+    "tost_proportions_2indep": (
+        proportion.tost_proportions_2indep,
+        dict(count1=30.0, nobs1=100.0, count2=45.0, nobs2=110.0, low=-0.2, upp=0.2),
+        ["count1", "nobs1", "count2", "nobs2", "low", "upp"],
+    ),
+    "confint_proportions_2indep": (
+        proportion.confint_proportions_2indep,
+        dict(count1=30.0, nobs1=100.0, count2=45.0, nobs2=110.0, alpha=0.1),
+        ["count1", "nobs1", "count2", "nobs2", "alpha"],
+    ),
+    "power_proportions_2indep": (
+        proportion.power_proportions_2indep,
+        dict(diff=0.1, prop2=0.4, nobs1=100.0, ratio=1.5, alpha=0.05, value=0.0),
+        ["diff", "prop2", "nobs1", "ratio", "alpha", "value"],
+    ),
+    "samplesize_proportions_2indep_onetail": (
+        proportion.samplesize_proportions_2indep_onetail,
+        dict(diff=0.1, prop2=0.4, power=0.8, ratio=1.5, alpha=0.05, value=0.0),
+        ["diff", "prop2", "power", "ratio", "alpha", "value"],
+    ),
+    "proportion_effectsize": (
+        proportion.proportion_effectsize,
+        dict(prop1=0.3, prop2=0.4),
+        ["prop1", "prop2"],
+    ),
+    "proportion_confint": (
+        proportion.proportion_confint,
+        dict(count=30.0, nobs=100.0, alpha=0.1),
+        ["alpha"],
+    ),
+    "proportions_ztest": (
+        proportion.proportions_ztest,
+        dict(count=30.0, nobs=100.0, value=0.4),
+        ["count", "nobs", "value"],
+    ),
+    "binom_test": (
+        proportion.binom_test,
+        dict(count=30.0, nobs=100.0, prop=0.4),
+        ["count", "nobs", "prop"],
+    ),
+    "binom_test_reject_interval": (
+        proportion.binom_test_reject_interval,
+        dict(value=0.4, nobs=100.0, alpha=0.05),
+        ["value", "nobs", "alpha"],
+    ),
+    "binom_tost": (
+        proportion.binom_tost,
+        dict(count=30.0, nobs=100.0, low=0.2, upp=0.4),
+        ["count", "nobs", "low", "upp"],
+    ),
+    "binom_tost_reject_interval": (
+        proportion.binom_tost_reject_interval,
+        dict(low=0.2, upp=0.4, nobs=100.0, alpha=0.05),
+        ["low", "upp", "nobs", "alpha"],
+    ),
+    "power_binom_tost": (
+        proportion.power_binom_tost,
+        dict(low=0.2, upp=0.4, nobs=100.0, p_alt=0.3, alpha=0.05),
+        ["low", "upp", "nobs", "p_alt", "alpha"],
+    ),
+    "power_ztost_prop": (
+        proportion.power_ztost_prop,
+        dict(low=0.2, upp=0.4, nobs=100.0, p_alt=0.3, alpha=0.05, variance_prop=0.3),
+        ["low", "upp", "nobs", "p_alt", "alpha", "variance_prop"],
+    ),
+    "proportions_chisquare": (
+        proportion.proportions_chisquare,
+        # float32 nobs * value must be exact for the check of the sums in scipy
+        dict(count=30.0, nobs=100.0, value=0.5),
+        ["count", "nobs", "value"],
+    ),
+    "std_prop": (proportion.std_prop, dict(prop=0.3, nobs=100.0), ["prop", "nobs"]),
+    "proportions_ztost": (
+        proportion.proportions_ztost,
+        dict(count=30.0, nobs=100.0, low=0.2, upp=0.4),
+        ["count", "nobs", "low", "upp"],
+    ),
+    "confint_proportions_paired": (
+        proportion.confint_proportions_paired,
+        dict(table=[[20.0, 15.0], [5.0, 60.0]], alpha=0.1),
+        ["alpha"],
+    ),
+    "multinomial_proportions_confint": (
+        proportion.multinomial_proportions_confint,
+        dict(counts=[20.0, 35.0, 45.0], alpha=0.1),
+        ["alpha"],
+    ),
+    "proportions_chisquare_allpairs": (
+        proportion.proportions_chisquare_allpairs,
+        dict(count=[20.0, 35.0, 45.0], nobs=[100.0, 110.0, 120.0]),
+        ["count", "nobs"],
+    ),
+    "proportions_chisquare_pairscontrol": (
+        proportion.proportions_chisquare_pairscontrol,
+        dict(count=[20.0, 35.0, 45.0], nobs=[100.0, 110.0, 120.0]),
+        ["count", "nobs"],
+    ),
+    "test_poisson_2indep": (
+        rates.test_poisson_2indep,
+        dict(count1=30.0, exposure1=100.0, count2=45.0, exposure2=110.0, value=0.9),
+        ["count1", "exposure1", "count2", "exposure2", "value"],
+    ),
+    "tost_poisson_2indep": (
+        rates.tost_poisson_2indep,
+        dict(
+            count1=30.0, exposure1=100.0, count2=45.0, exposure2=110.0, low=0.6, upp=1.5
+        ),
+        ["count1", "exposure1", "count2", "exposure2", "low", "upp"],
+    ),
+    "nonequivalence_poisson_2indep": (
+        rates.nonequivalence_poisson_2indep,
+        dict(
+            count1=30.0, exposure1=100.0, count2=45.0, exposure2=110.0, low=0.9, upp=1.1
+        ),
+        ["count1", "exposure1", "count2", "exposure2", "low", "upp"],
+    ),
+    "confint_poisson_2indep": (
+        rates.confint_poisson_2indep,
+        dict(count1=30.0, exposure1=100.0, count2=45.0, exposure2=110.0, alpha=0.1),
+        ["count1", "exposure1", "count2", "exposure2", "alpha"],
+    ),
+    "etest_poisson_2indep": (
+        rates.etest_poisson_2indep,
+        dict(count1=30.0, exposure1=100.0, count2=45.0, exposure2=110.0, value=0.9),
+        ["count1", "exposure1", "count2", "exposure2", "value"],
+    ),
+    "power_poisson_ratio_2indep": (
+        rates.power_poisson_ratio_2indep,
+        dict(
+            rate1=0.3,
+            rate2=0.4,
+            nobs1=100.0,
+            exposure=2.0,
+            value=1.1,
+            alpha=0.05,
+            dispersion=1.2,
+        ),
+        ["rate1", "rate2", "nobs1", "exposure", "value", "alpha", "dispersion"],
+    ),
+    "power_poisson_diff_2indep": (
+        rates.power_poisson_diff_2indep,
+        dict(rate1=0.3, rate2=0.4, nobs1=100.0, alpha=0.05, value=0.02),
+        ["rate1", "rate2", "nobs1", "alpha", "value"],
+    ),
+    "power_equivalence_poisson_2indep": (
+        rates.power_equivalence_poisson_2indep,
+        dict(
+            rate1=5.0,
+            rate2=5.2,
+            nobs1=100.0,
+            low=0.8,
+            upp=1.25,
+            exposure=2.0,
+            alpha=0.05,
+            dispersion=1.2,
+        ),
+        ["rate1", "rate2", "nobs1", "low", "upp", "exposure", "alpha", "dispersion"],
+    ),
+    "power_negbin_ratio_2indep": (
+        rates.power_negbin_ratio_2indep,
+        dict(
+            rate1=0.3,
+            rate2=0.4,
+            nobs1=100.0,
+            exposure=2.0,
+            value=1.1,
+            alpha=0.05,
+            dispersion=0.2,
+        ),
+        ["rate1", "rate2", "nobs1", "exposure", "value", "alpha", "dispersion"],
+    ),
+    "power_equivalence_neginb_2indep": (
+        rates.power_equivalence_neginb_2indep,
+        dict(
+            rate1=5.0,
+            rate2=5.2,
+            nobs1=100.0,
+            low=0.8,
+            upp=1.25,
+            exposure=2.0,
+            alpha=0.05,
+            dispersion=0.2,
+        ),
+        ["rate1", "rate2", "nobs1", "low", "upp", "exposure", "alpha", "dispersion"],
+    ),
+    "confint_poisson": (
+        rates.confint_poisson,
+        dict(count=30.0, exposure=100.0, alpha=0.1, method="score"),
+        ["count", "exposure", "alpha"],
+    ),
+    "test_poisson": (
+        rates.test_poisson,
+        dict(count=30.0, nobs=100.0, value=0.4, method="score", dispersion=1.2),
+        ["count", "nobs", "value", "dispersion"],
+    ),
+    "confint_quantile_poisson": (
+        rates.confint_quantile_poisson,
+        dict(
+            count=30.0,
+            exposure=100.0,
+            prob=0.9,
+            exposure_new=2.0,
+            alpha=0.1,
+            method="exact-c",
+        ),
+        ["count", "exposure", "prob", "exposure_new", "alpha"],
+    ),
+    "tolerance_int_poisson": (
+        rates.tolerance_int_poisson,
+        dict(
+            count=30.0,
+            exposure=100.0,
+            prob=0.9,
+            exposure_new=2.0,
+            alpha=0.1,
+            method="score",
+        ),
+        ["count", "exposure", "prob", "exposure_new", "alpha"],
+    ),
+    "ncf_cdf": (
+        power.ncf_cdf,
+        dict(x=2.0, dfn=3.0, dfd=40.0, nc=1.5),
+        ["x", "dfn", "dfd", "nc"],
+    ),
+    "ncf_ppf": (
+        power.ncf_ppf,
+        dict(q=0.4, dfn=3.0, dfd=40.0, nc=1.5),
+        ["q", "dfn", "dfd", "nc"],
+    ),
+    "ncf_sf": (
+        power.ncf_sf,
+        dict(x=2.0, dfn=3.0, dfd=40.0, nc=1.5),
+        ["x", "dfn", "dfd", "nc"],
+    ),
+    "nct_cdf": (power.nct_cdf, dict(x=2.0, df=40.0, nc=1.5), ["x", "df", "nc"]),
+    "nct_sf": (power.nct_sf, dict(x=2.0, df=40.0, nc=1.5), ["x", "df", "nc"]),
+    "normal_power_het": (
+        power.normal_power_het,
+        dict(diff=0.3, nobs=50.0, alpha=0.05, std_null=1.0, std_alternative=1.2),
+        ["diff", "nobs", "alpha", "std_null", "std_alternative"],
+    ),
+    "normal_sample_size_one_tail": (
+        power.normal_sample_size_one_tail,
+        dict(diff=0.3, power=0.8, alpha=0.05, std_null=1.0, std_alternative=1.2),
+        ["diff", "power", "alpha", "std_null", "std_alternative"],
+    ),
+    "ttest_power": (
+        power.ttest_power,
+        dict(effect_size=0.3, nobs=50.0, alpha=0.05, df=45.0),
+        ["effect_size", "nobs", "alpha", "df"],
+    ),
+    "normal_power": (
+        power.normal_power,
+        dict(effect_size=0.3, nobs=50.0, alpha=0.05, sigma=1.2),
+        ["effect_size", "nobs", "alpha", "sigma"],
+    ),
+    "ftest_anova_power": (
+        power.ftest_anova_power,
+        dict(effect_size=0.3, nobs=50.0, alpha=0.05, k_groups=3.0, df=45.0),
+        ["effect_size", "nobs", "alpha", "k_groups", "df"],
+    ),
+    "ftest_power": (
+        power.ftest_power,
+        dict(effect_size=0.3, df2=40.0, df1=3.0, alpha=0.05, ncc=1.0),
+        ["effect_size", "df2", "df1", "alpha", "ncc"],
+    ),
+    "ftest_power_f2": (
+        power.ftest_power_f2,
+        dict(effect_size=0.1, df_num=3.0, df_denom=40.0, alpha=0.05, ncc=1.0),
+        ["effect_size", "df_num", "df_denom", "alpha", "ncc"],
+    ),
+    "TTestPower.power": (
+        power.TTestPower().power,
+        dict(effect_size=0.3, nobs=50.0, alpha=0.05, df=45.0),
+        ["effect_size", "nobs", "alpha", "df"],
+    ),
+    "TTestPower.solve_power nobs": (
+        power.TTestPower().solve_power,
+        dict(effect_size=0.3, nobs=None, alpha=0.05, power=0.8),
+        ["effect_size", "alpha", "power"],
+    ),
+    "TTestPower.solve_power effect_size": (
+        power.TTestPower().solve_power,
+        dict(effect_size=None, nobs=50.0, alpha=0.05, power=0.8),
+        ["nobs"],
+    ),
+    "TTestIndPower.power": (
+        power.TTestIndPower().power,
+        dict(effect_size=0.3, nobs1=50.0, alpha=0.05, ratio=1.5, df=120.0),
+        ["effect_size", "nobs1", "alpha", "ratio", "df"],
+    ),
+    "TTestIndPower.solve_power nobs1": (
+        power.TTestIndPower().solve_power,
+        dict(effect_size=0.3, nobs1=None, alpha=0.05, power=0.8, ratio=1.5),
+        ["effect_size", "alpha", "power", "ratio"],
+    ),
+    "TTestIndPower.solve_power effect_size": (
+        power.TTestIndPower().solve_power,
+        dict(effect_size=None, nobs1=50.0, alpha=0.05, power=0.8, ratio=1.5),
+        ["nobs1"],
+    ),
+    "NormalIndPower.power": (
+        power.NormalIndPower().power,
+        dict(effect_size=0.3, nobs1=50.0, alpha=0.05, ratio=1.5),
+        ["effect_size", "nobs1", "alpha", "ratio"],
+    ),
+    "NormalIndPower.solve_power nobs1": (
+        power.NormalIndPower().solve_power,
+        dict(effect_size=0.3, nobs1=None, alpha=0.05, power=0.8, ratio=1.5),
+        ["effect_size", "alpha", "power", "ratio"],
+    ),
+    "NormalIndPower.solve_power effect_size": (
+        power.NormalIndPower().solve_power,
+        dict(effect_size=None, nobs1=50.0, alpha=0.05, power=0.8, ratio=1.5),
+        ["nobs1"],
+    ),
+    "FTestAnovaPower.power": (
+        power.FTestAnovaPower().power,
+        dict(effect_size=0.3, nobs=50.0, alpha=0.05, k_groups=3.0),
+        ["effect_size", "nobs", "alpha", "k_groups"],
+    ),
+    "FTestAnovaPower.solve_power nobs": (
+        power.FTestAnovaPower().solve_power,
+        dict(effect_size=0.3, nobs=None, alpha=0.05, power=0.8, k_groups=3.0),
+        ["effect_size", "alpha", "power", "k_groups"],
+    ),
+    "FTestAnovaPower.solve_power effect_size": (
+        power.FTestAnovaPower().solve_power,
+        dict(effect_size=None, nobs=50.0, alpha=0.05, power=0.8, k_groups=3.0),
+        ["nobs"],
+    ),
+    "FTestPower.power": (
+        power.FTestPower().power,
+        dict(effect_size=0.3, df_num=3.0, df_denom=40.0, alpha=0.05, ncc=1.0),
+        ["effect_size", "df_num", "df_denom", "alpha", "ncc"],
+    ),
+    "FTestPower.solve_power alpha": (
+        power.FTestPower().solve_power,
+        dict(
+            effect_size=0.3, df_num=3.0, df_denom=40.0, alpha=None, power=0.8, ncc=1.0
+        ),
+        ["effect_size", "df_num", "df_denom", "power", "ncc"],
+    ),
+    "FTestPower.solve_power effect_size": (
+        power.FTestPower().solve_power,
+        dict(
+            effect_size=None, df_num=3.0, df_denom=40.0, alpha=0.05, power=0.8, ncc=1.0
+        ),
+        ["alpha"],
+    ),
+    "FTestPowerF2.power": (
+        power.FTestPowerF2().power,
+        dict(effect_size=0.1, df_num=3.0, df_denom=40.0, alpha=0.05, ncc=1.0),
+        ["effect_size", "df_num", "df_denom", "alpha", "ncc"],
+    ),
+    "FTestPowerF2.solve_power alpha": (
+        power.FTestPowerF2().solve_power,
+        dict(
+            effect_size=0.1, df_num=3.0, df_denom=40.0, alpha=None, power=0.8, ncc=1.0
+        ),
+        ["effect_size", "df_num", "df_denom", "power", "ncc"],
+    ),
+    "FTestPowerF2.solve_power effect_size": (
+        power.FTestPowerF2().solve_power,
+        dict(
+            effect_size=None, df_num=3.0, df_denom=40.0, alpha=0.05, power=0.8, ncc=1.0
+        ),
+        ["alpha"],
+    ),
+    "GofChisquarePower.power": (
+        power.GofChisquarePower().power,
+        dict(effect_size=0.3, nobs=50.0, alpha=0.05, n_bins=4.0),
+        ["alpha"],
+    ),
+    "GofChisquarePower.solve_power nobs": (
+        power.GofChisquarePower().solve_power,
+        dict(effect_size=0.3, nobs=None, alpha=0.05, power=0.8, n_bins=4.0),
+        ["alpha", "power"],
+    ),
+    "chisquare_power": (
+        gof.chisquare_power,
+        dict(effect_size=0.3, nobs=50.0, n_bins=4.0, alpha=0.05),
+        ["alpha"],
+    ),
+    "chisquare_effectsize": (
+        gof.chisquare_effectsize,
+        dict(probs0=[0.2, 0.3, 0.5], probs1=[0.25, 0.25, 0.5]),
+        ["probs0", "probs1"],
+    ),
+    "samplesize_rank_compare_onetail": (
+        nonparametric.samplesize_rank_compare_onetail,
+        dict(
+            synthetic_sample=[1.2, 3.4, 2.2, 5.1, 0.7],
+            reference_sample=[2.1, 1.1, 0.4, 3.3],
+            alpha=0.05,
+            power=0.8,
+            nobs_ratio=1.5,
+        ),
+        ["synthetic_sample", "reference_sample", "alpha", "power", "nobs_ratio"],
+    ),
+    "cohensd2problarger": (nonparametric.cohensd2problarger, dict(d=0.4), ["d"]),
+    "rank_compare_2ordinal": (
+        nonparametric.rank_compare_2ordinal,
+        dict(count1=[5.0, 10.0, 15.0], count2=[8.0, 12.0, 6.0]),
+        ["count1", "count2"],
+    ),
+    "anova_generic nobs": (
+        oneway.anova_generic,
+        dict(means=[1.0, 1.5, 2.2], variances=[1.0, 1.3, 0.8], nobs=[20.0, 25.0, 30.0]),
+        ["nobs"],
+    ),
+    "confint_effectsize_oneway": (
+        oneway.confint_effectsize_oneway,
+        dict(f_stat=3.5, df=(2.0, 60.0), alpha=0.1, nobs=63.0),
+        ["f_stat", "df", "alpha", "nobs"],
+    ),
+    "confint_noncentrality": (
+        oneway.confint_noncentrality,
+        dict(f_stat=3.5, df=(2.0, 60.0), alpha=0.1),
+        ["f_stat", "df", "alpha"],
+    ),
+    "convert_effectsize_fsqu f2": (
+        oneway.convert_effectsize_fsqu,
+        dict(f2=0.2),
+        ["f2"],
+    ),
+    "convert_effectsize_fsqu eta2": (
+        oneway.convert_effectsize_fsqu,
+        dict(eta2=0.2),
+        ["eta2"],
+    ),
+    "effectsize_oneway": (
+        oneway.effectsize_oneway,
+        dict(means=[1.0, 1.5, 2.2], vars_=[1.0, 1.3, 0.8], nobs=[20.0, 25.0, 30.0]),
+        ["means", "vars_", "nobs"],
+    ),
+    "equivalence_oneway_generic": (
+        oneway.equivalence_oneway_generic,
+        dict(
+            f_stat=1.5,
+            n_groups=3.0,
+            nobs=np.array([25.0, 25.0, 25.0]),
+            equiv_margin=0.5,
+            df=(2.0, 72.0),
+            alpha=0.05,
+        ),
+        ["f_stat", "n_groups", "nobs", "equiv_margin", "df", "alpha"],
+    ),
+    "f2_to_wellek": (
+        oneway.f2_to_wellek,
+        dict(f2=0.2, n_groups=3.0),
+        ["f2", "n_groups"],
+    ),
+    "fstat_to_wellek": (
+        oneway.fstat_to_wellek,
+        dict(f_stat=3.5, n_groups=3.0, nobs_mean=25.0),
+        ["f_stat", "n_groups", "nobs_mean"],
+    ),
+    "wellek_to_f2": (
+        oneway.wellek_to_f2,
+        dict(eps=0.5, n_groups=3.0),
+        ["eps", "n_groups"],
+    ),
+    "power_equivalence_oneway": (
+        oneway.power_equivalence_oneway,
+        dict(
+            f2_alt=0.05,
+            equiv_margin=0.5,
+            nobs_t=75.0,
+            n_groups=3.0,
+            df=(2.0, 72.0),
+            alpha=0.05,
+        ),
+        ["f2_alt", "equiv_margin", "nobs_t", "n_groups", "df", "alpha"],
+    ),
+    "effectsize_2proportions": (
+        meta_analysis.effectsize_2proportions,
+        dict(
+            count1=[20.0, 30.0],
+            nobs1=[100.0, 110.0],
+            count2=[25.0, 40.0],
+            nobs2=[100.0, 120.0],
+        ),
+        ["count1", "nobs1", "count2", "nobs2"],
+    ),
+    "effectsize_smd": (
+        meta_analysis.effectsize_smd,
+        dict(
+            mean1=[1.0, 1.2],
+            sd1=[0.5, 0.6],
+            nobs1=[20.0, 30.0],
+            mean2=[0.8, 1.1],
+            sd2=[0.4, 0.7],
+            nobs2=[25.0, 35.0],
+        ),
+        ["mean1", "sd1", "nobs1", "mean2", "sd2", "nobs2"],
+    ),
+}
+SCALAR_CASES = {
+    f"{label} {name}": (
+        name,
+        functools.partial(_scalar_call, func=func, kwargs=kwargs, name=name),
+    )
+    for label, (func, kwargs, names) in SCALAR_CALLS.items()
+    for name in names
+}
 # Complex input raised a TypeError here before it was deprecated, and still
 # does after the warning
 # Raise after the warning, as before, when the imaginary part is not zero
@@ -1180,9 +1734,25 @@ def test_complex_input_warns(case, dtype):
 
 
 @pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
-@pytest.mark.parametrize("case", sorted(CASES))
+@pytest.mark.parametrize("case", sorted(SCALAR_CASES))
+def test_complex_scalar_warns(case, dtype):
+    # The warning is given where the value enters. Most of these functions
+    # raise afterwards, as before, because complex values cannot be compared or
+    # passed to the distributions in scipy.stats, which is not tested.
+    name, func = SCALAR_CASES[case]
+    with warnings.catch_warnings(record=True) as record, suppress(Exception):
+        warnings.simplefilter("always")
+        func(_nonzero_imaginary(dtype))
+    _check_warnings(record, name, drops=False)
+
+
+ALL_CASES = {**CASES, **SCALAR_CASES}
+
+
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+@pytest.mark.parametrize("case", sorted(ALL_CASES))
 def test_complex_zero_imaginary_part_is_real(case, dtype):
-    _, func = CASES[case]
+    _, func = ALL_CASES[case]
     with warnings.catch_warnings():
         warnings.simplefilter("error", FutureWarning)
         warnings.simplefilter("error", np.exceptions.ComplexWarning)
@@ -1192,9 +1762,9 @@ def test_complex_zero_imaginary_part_is_real(case, dtype):
     _assert_leaves_equal(out, func(_real(dtype)))
 
 
-@pytest.mark.parametrize("case", sorted(CASES))
+@pytest.mark.parametrize("case", sorted(ALL_CASES))
 def test_real_input_does_not_warn(case):
-    _, func = CASES[case]
+    _, func = ALL_CASES[case]
     with warnings.catch_warnings():
         warnings.simplefilter("error", FutureWarning)
         func(lambda arr: np.asarray(arr, dtype=np.float64))

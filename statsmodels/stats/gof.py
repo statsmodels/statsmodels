@@ -657,6 +657,10 @@ def chisquare_power(effect_size, nobs, n_bins, alpha=0.05, ddof=0):
        effect_size, nobs and n_bins can be lists or tuples. They used to
        raise a TypeError.
 
+       Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     This can also be used to calculate the power for power divergence test.
     However, for the range of more extreme values of the power divergence
     parameter, this power is not a very good approximation for samples of
@@ -672,6 +676,7 @@ def chisquare_power(effect_size, nobs, n_bins, alpha=0.05, ddof=0):
     statsmodels.stats.GofChisquarePower
 
     """
+    alpha = _check_complex(alpha, "alpha")
     effect_size = array_like(effect_size, "effect_size", mindim=0)
     nobs = array_like(nobs, "nobs", mindim=0)
     n_bins = array_like(n_bins, "n_bins", mindim=0)
@@ -731,7 +736,13 @@ def chisquare_effectsize(probs0, probs1, correction=None, cohen=True, axis=0):
        raise an error, or, if the shapes happened to broadcast, return a
        wrong effect size. Each array was normalized over its own `axis`
        before broadcasting.
+
+       Complex ``probs0`` and ``probs1`` with a nonzero imaginary part are deprecated
+       and give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+       0.18 is released.
     """
+    probs0 = _check_complex(probs0, "probs0")
+    probs1 = _check_complex(probs1, "probs1")
     probs0 = np.asarray(probs0, float)
     probs1 = np.asarray(probs1, float)
 
