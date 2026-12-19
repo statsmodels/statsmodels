@@ -1,0 +1,2 @@
+- The ``offset`` attribute of ``OrdinalGEE`` and ``NominalGEE`` is None when
+  no offset is given; it was an array of zeros. :pr:`11804`

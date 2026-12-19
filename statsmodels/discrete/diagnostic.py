@@ -48,12 +48,9 @@ class CountDiagnostic:
         """
         Predicted probabilities of the counts for each observation
 
-        Returns
-        -------
-        ndarray
-            Array with observations in rows and the counts 0, ..., `y_max`
-            in columns. The counts go up to the largest observed count if
-            `y_max` is None.
+        An ndarray with the observations in rows and the counts 0, ...,
+        `y_max` in columns. The counts go up to the largest observed count
+        if `y_max` is None.
         """
         if self.y_max is not None:
             kwds = {"y_values": np.arange(self.y_max + 1)}

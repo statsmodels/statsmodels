@@ -145,8 +145,8 @@ class ExpandedNormal(rv_continuous):
     Notes
     -----
     With k cumulants, the density is the normal density times a sum of Hermite
-    polynomials, which contains all terms of the Edgeworth series up to order
-    n**(-(k - 2) / 2). The expansion is for the density of a continuous
+    polynomials, which contains all terms of the Edgeworth series [1]_, [2]_,
+    [3]_ up to order n**(-(k - 2) / 2). The expansion is for the density of a continuous
     variable: for a discrete one, such as the Poisson distribution, it
     approximates the probability mass function by a density.
 
@@ -184,12 +184,12 @@ class ExpandedNormal(rv_continuous):
 
     References
     ----------
-    .. [*] E.A. Cornish and R.A. Fisher, Moments and cumulants in the
+    .. [1] E.A. Cornish and R.A. Fisher, Moments and cumulants in the
          specification of distributions, Revue de l'Institut Internat.
          de Statistique. 5: 307 (1938), reprinted in
          R.A. Fisher, Contributions to Mathematical Statistics. Wiley, 1950.
-    .. [*] https://en.wikipedia.org/wiki/Edgeworth_series
-    .. [*] S. Blinnikov and R. Moessner, Expansions for nearly Gaussian
+    .. [2] https://en.wikipedia.org/wiki/Edgeworth_series
+    .. [3] S. Blinnikov and R. Moessner, Expansions for nearly Gaussian
         distributions, Astron. Astrophys. Suppl. Ser. 130, 193 (1998)
     """
 
