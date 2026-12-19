@@ -633,6 +633,17 @@ def test_binom_test():
     assert_almost_equal(ci_low, binom_test_greater.conf_int[0], decimal=13)
 
 
+@pytest.mark.parametrize(
+    "count, nobs",
+    [(51.0, 235), (51, 235.0), (np.float64(51.0), np.float64(235.0))],
+)
+def test_binom_test_two_sided_integral_float(count, nobs):
+    # binomtest in SciPy 1.15 and older raised a TypeError for a float k or n,
+    # also with an integral value. R binom.test(51, 235, 1/6), as in test_binom_test
+    pval = smprop.binom_test(count, nobs, prop=1.0 / 6)
+    assert_allclose(pval, 0.0437479701823997, rtol=1e-12)
+
+
 @pytest.mark.parametrize("convert", [list, tuple, np.asarray])
 def test_binom_test_one_sided_array_like(convert):
     # The one-sided tests broadcast over count; a list or tuple raised a

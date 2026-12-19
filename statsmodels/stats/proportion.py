@@ -22,7 +22,12 @@ from statsmodels.base.data import _integer_to_double
 from statsmodels.stats.base import AllPairsResults, LimitedIterationMixin
 from statsmodels.stats.weightstats import _zstat_generic2
 from statsmodels.tools.sm_exceptions import HypothesisTestWarning
-from statsmodels.tools.validation import array_like, float_like, string_like
+from statsmodels.tools.validation import (
+    array_like,
+    float_like,
+    is_int_like,
+    string_like,
+)
 from statsmodels.tools.validation.validation import _check_complex
 
 FLOAT_INFO = np.finfo(float)
@@ -1297,7 +1302,9 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
     Notes
     -----
     This uses scipy.stats.binomtest for the two-sided alternative. Whether
-    it accepts arrays depends on the version of SciPy.
+    it accepts arrays depends on the version of SciPy. Scalar ``count`` and
+    ``nobs`` that are floats with an integral value, such as ``30.0``, are
+    passed to it as integers.
 
     The one-sided alternatives broadcast over `count`, `nobs` and `prop`,
     which is used by `binom_tost` and `test_poisson_2indep`.
@@ -1330,6 +1337,12 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
         raise ValueError("count must not exceed nobs")
 
     if alternative == "two-sided":
+        # binomtest in SciPy 1.15 and older accepts only integers for k and n,
+        # not a float with an integral value such as 30.0
+        if is_int_like(count):
+            count = int(count)
+        if is_int_like(nobs):
+            nobs = int(nobs)
         pval = stats.binomtest(count, n=nobs, p=prop).pvalue
     elif alternative == "larger":
         pval = stats.binom.sf(np.subtract(count, 1), nobs, prop)
