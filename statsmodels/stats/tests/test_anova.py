@@ -930,7 +930,92 @@ def test_anova_lm_chisq_typ1():
     )
 
 
-@pytest.mark.parametrize("test", ["Chisq", "Cp", None])
+def test_anova_lm_lrt_alias():
+    # "LRT" is an alias of "Chisq", anova(m0, m1, m2, m3, test = "LRT") has
+    # the p-values of test = "Chisq"
+    models = kidney_models()
+    for args in (models, models[-1:]):
+        table = anova_lm(*args, test="LRT")
+        pd.testing.assert_frame_equal(table, anova_lm(*args, test="Chisq"))
+    table = anova_lm(*models, test="LRT")
+    np.testing.assert_allclose(
+        table["Pr(>Chisq)"].values, np.r_[np.nan, kidney_chisq_pvalue], rtol=1e-8
+    )
+
+
+# R 4.6.2, the models of kidney_models
+# a <- anova(m0, m1, m2, m3, test = "Cp"); a$Cp
+# a <- anova(m0, m1, m2, m3, test = "Cp", scale = 1.7); a$Cp
+kidney_cp = {
+    None: [50.0095140674042, 48.7434952323222, 33.9195523628094, 35.4312419330165],
+    1.7: [52.3358400694340, 53.3961472363819, 43.2248563709286, 49.3891979451953],
+}
+
+
+@pytest.mark.parametrize("scale", [None, 1.7])
+def test_anova_lm_cp_compare(scale):
+    # Mallows' Cp of each model, ssr + 2 * scale * (nobs - df_resid), and no
+    # p-value. Both were 0.
+    table = anova_lm(*kidney_models(), test="Cp", scale=scale)
+    assert list(table.columns) == ["df_resid", "ssr", "df_diff", "ss_diff", "Cp"]
+    np.testing.assert_allclose(table["Cp"].values, kidney_cp[scale], rtol=1e-10)
+
+
+def test_anova_lm_none_compare():
+    # test=None leaves out the statistic and its p-value, which were columns
+    # named None and "Pr(>None)" holding 0.
+    # R 4.6.2, a <- anova(m0, m1, m2, m3, test = NULL)
+    table = anova_lm(*kidney_models(), test=None)
+    assert list(table.columns) == ["df_resid", "ssr", "df_diff", "ss_diff"]
+    np.testing.assert_allclose(
+        table["ssr"].values,
+        [48.9358400694340, 46.5961472363819, 29.6248563709286, 28.9891979451953],
+        rtol=1e-10,
+    )
+    np.testing.assert_allclose(
+        table["ss_diff"].values,
+        [np.nan, 2.339692833052169, 16.971290865453263, 0.635658425733308],
+        rtol=1e-10,
+    )
+    np.testing.assert_equal(table["df_diff"].values, [0, 1, 2, 2])
+
+
+def test_anova_lm_none_typ1():
+    # R 4.6.2, anova(m3), which ignores test
+    table = anova_lm(kidney_models()[-1], typ=1, test=None)
+    assert list(table.columns) == ["df", "sum_sq", "mean_sq"]
+    np.testing.assert_equal(table["df"].values, [1, 2, 2, 54])
+    np.testing.assert_allclose(
+        table["sum_sq"].values,
+        [2.339692833052168, 16.97129086545328, 0.635658425733308, 28.98919794519528],
+        rtol=1e-10,
+    )
+
+
+@pytest.mark.parametrize("typ", [1, 2, 3])
+def test_anova_lm_cp_single_raises(typ):
+    # A table of a single model had a column Cp and a p-value, both 0
+    with pytest.raises(ValueError, match="test='Cp' is only available for model"):
+        anova_lm(kidney_models()[-1], typ=typ, test="Cp")
+
+
+@pytest.mark.parametrize("test", ["chisq", "f", "LRt", "Wald", ""])
+@pytest.mark.parametrize("typ", [1, 2, 3])
+def test_anova_lm_test_invalid(test, typ):
+    # Any other value gave a statistic and a p-value of 0
+    models = kidney_models()
+    match = "test must be one of: 'F', 'Chisq', 'LRT', 'Cp'"
+    with pytest.raises(ValueError, match=match):
+        anova_lm(models[-1], typ=typ, test=test)
+    with pytest.raises(ValueError, match=match):
+        anova_lm(*models, test=test)
+    with pytest.raises(TypeError, match="test must be a string or None"):
+        anova_lm(models[-1], typ=typ, test=1)
+    with pytest.raises(TypeError, match="test must be a string or None"):
+        anova_lm(*models, test=1)
+
+
+@pytest.mark.parametrize("test", ["Chisq", "LRT", None])
 @pytest.mark.parametrize("typ", [2, 3])
 @pytest.mark.parametrize("robust", [None, "hc3"])
 def test_anova_lm_typ23_test(typ, robust, test):
@@ -942,7 +1027,10 @@ def test_anova_lm_typ23_test(typ, robust, test):
     table = anova_lm(res, typ=typ, robust=robust, test=test)
     np.testing.assert_allclose(table["sum_sq"], table_f["sum_sq"], rtol=1e-12)
     np.testing.assert_equal(table["df"].values, table_f["df"].values)
-    if test == "Chisq":
+    if test is None:
+        assert list(table.columns) == ["sum_sq", "df"]
+        np.testing.assert_allclose(table.loc["Residual", "sum_sq"], res.ssr)
+    else:
         chisq = table_f["F"].values * table_f["df"].values
         np.testing.assert_allclose(table["Chisq"].values, chisq, rtol=1e-12)
         pvalue = stats.chi2.sf(chisq, table_f["df"].values)
