@@ -10,7 +10,3 @@
   ``confint_mvmean_fromstats``, ``hasconst`` of ``OaxacaBlinder`` and ``std``
   of its ``two_fold`` and ``three_fold`` are used by their truth value; values
   such as 0, 1 and ``numpy.False_`` took the other branch. :pr:`12176`
-- ``OaxacaBlinder.variance`` rounds the trimming bounds of the bootstrap
-  standard errors instead of truncating them, which depended on rounding
-  errors. The standard errors change for some ``n`` and ``conf``, not for the
-  defaults. :pr:`12176`
