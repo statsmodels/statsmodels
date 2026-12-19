@@ -1067,6 +1067,13 @@ def _ordered_results_at(model, params, cov):
 
 _UCLA_LEVELS = ["unlikely", "somewhat likely", "very likely"]
 _UCLA_VARS = ["pared", "public", "gpa"]
+# The links of the marginal effects tests. The density of cloglog, unlike
+# those of logit and probit, is not symmetric, so that f(t - x b) differs
+# from f(x b - t).
+_MARGEFF_DISTR = {"logit": "logit", "probit": "probit", "cloglog": stats.gumbel_l}
+_MARGEFF_DISTR_PARAMS = [
+    pytest.param(distr, id=name) for name, distr in _MARGEFF_DISTR.items()
+]
 
 
 def _ucla_results_polr(distr):
@@ -1085,7 +1092,9 @@ def _ucla_results_polr(distr):
     jac[4, 3:] = [-1, 1] / np.diff(thresh)
     data = pd.read_csv(Path(__file__).parent / "results" / "ologit_ucla.csv")
     endog = pd.Categorical(data["apply"], categories=_UCLA_LEVELS, ordered=True)
-    model = OrderedModel(pd.Series(endog, name="apply"), data[_UCLA_VARS], distr=distr)
+    model = OrderedModel(
+        pd.Series(endog, name="apply"), data[_UCLA_VARS], distr=_MARGEFF_DISTR[distr]
+    )
     params = np.r_[coefs[:3], thresh[0], np.log(np.diff(thresh))]
     return _ordered_results_at(model, params, jac @ cov @ jac.T)
 
@@ -1189,14 +1198,16 @@ def four_levels():
     return endog, exog
 
 
-@pytest.mark.parametrize("distr", ["logit", "probit"])
+@pytest.mark.parametrize("distr", _MARGEFF_DISTR_PARAMS)
 def test_derivative_predict(four_levels, distr):
     # the analytic derivative of the probabilities with respect to params
     from statsmodels.tools.numdiff import approx_fprime
 
     endog, exog = four_levels
     model = OrderedModel(endog, exog, distr=distr)
-    params = np.array([0.8, -0.6, 0.3, -0.5, 0.2, 0.1])
+    # at the estimates, where no probability is zero up to rounding, which
+    # some are for cloglog at other params, so that their log is -inf
+    params = np.asarray(model.fit(method="bfgs", disp=0).params)
     for transform in ["dydx", "eydx"]:
         deriv = model._derivative_predict(params, exog, transform)
         assert deriv.shape == (len(endog), 4, 6)
@@ -1237,51 +1248,25 @@ def _effects_by_differences(model, params, exog, method="dydx", discrete=True):
     return np.stack(out, axis=1)
 
 
-@pytest.mark.parametrize("kwargs", [{"dummy": True, "count": True}, {}])
-@pytest.mark.parametrize("distr", ["logit", "probit"])
-def test_margeff_numerical(four_levels, distr, kwargs):
-    # The effects are the average derivatives of the probabilities, or the
-    # average changes for dummy and count variables, and their covariance
-    # is J V J' with J the derivative of the effects with respect to params,
-    # both by numerical differences of predict.
-    from statsmodels.tools.numdiff import approx_fprime
-
-    endog, exog = four_levels
-    res = OrderedModel(endog, exog, distr=distr).fit(method="bfgs", disp=0)
-    params = np.asarray(res.params)
-    discrete = bool(kwargs)
-
-    def effects(params):
-        eff = _effects_by_differences(res.model, params, exog, discrete=discrete)
-        return eff.mean(0)
-
-    marg = res.get_margeff(**kwargs)
-    # rtol: central differences
-    assert_allclose(marg.margeff, effects(params), rtol=1e-7)
-    jac = approx_fprime(params, lambda p: effects(p).ravel("F"), centered=True)
-    cov = jac @ np.asarray(res.cov_params()) @ jac.T
-    # rtol: nested numerical differences. atol: covariances close to zero
-    # have an absolute error of about 1e-9, the largest is about 1e-3.
-    assert_allclose(marg.margeff_cov, cov, rtol=1e-4, atol=1e-5 * np.abs(cov).max())
-    se = np.sqrt(np.diag(cov)).reshape(3, 4, order="F")
-    assert_allclose(marg.margeff_se, se, rtol=1e-4)
-
-
 @pytest.mark.parametrize(
-    "at, method, atexog",
+    "at, method, discrete, atexog",
     [
-        ("all", "dydx", False),
-        ("all", "eydx", False),
-        ("mean", "eydx", False),
-        ("overall", "dydx", True),
-        ("overall", "eydx", True),
+        ("overall", "dydx", False, False),
+        ("overall", "dydx", True, False),
+        ("all", "dydx", True, False),
+        ("all", "eydx", True, False),
+        ("mean", "eydx", True, False),
+        ("overall", "dydx", True, True),
+        ("overall", "eydx", True, True),
     ],
 )
-@pytest.mark.parametrize("distr", ["logit", "probit"])
-def test_margeff_discrete_at(four_levels, distr, at, method, atexog):
-    # The effects with a dummy and a count variable at each observation, at
-    # the mean, and averaged over the rows of a 2-d atexog, and their
-    # standard errors, by numerical differences of predict
+@pytest.mark.parametrize("distr", _MARGEFF_DISTR_PARAMS)
+def test_margeff_numerical(four_levels, distr, at, method, discrete, atexog):
+    # The effects are the derivatives of the probabilities, or their changes
+    # for the dummy and count variables, at each observation, at the mean or
+    # averaged over the rows of exog or of a 2-d atexog. Their covariance is
+    # J V J' with J the derivative of the effects with respect to params.
+    # Both are checked against numerical differences of predict.
     from statsmodels.tools.numdiff import approx_fprime
 
     endog, exog = four_levels
@@ -1303,10 +1288,12 @@ def test_margeff_discrete_at(four_levels, distr, at, method, atexog):
         exog = exog.mean(0, keepdims=True)
 
     def effects(params):
-        eff = _effects_by_differences(res.model, params, exog, method)
+        eff = _effects_by_differences(res.model, params, exog, method, discrete)
         return eff if at == "all" else eff.mean(0)
 
-    marg = res.get_margeff(at=at, method=method, dummy=True, count=True, **kwargs)
+    marg = res.get_margeff(
+        at=at, method=method, dummy=discrete, count=discrete, **kwargs
+    )
     # rtol: central differences. atol: the effects at single observations
     # close to zero have a rounding error of about 1e-10, the largest are
     # about 0.3.
@@ -1318,8 +1305,12 @@ def test_margeff_discrete_at(four_levels, distr, at, method, atexog):
             params, lambda p: effects(p).ravel("F"), epsilon=1e-3, centered=True
         )
         cov = jac @ np.asarray(res.cov_params()) @ jac.T
+        # rtol: nested numerical differences. atol: covariances close to
+        # zero have an absolute error of about 1e-9, the largest is about
+        # 1e-3.
+        atol = 1e-5 * np.abs(cov).max()
+        assert_allclose(marg.margeff_cov, cov, rtol=1e-4, atol=atol)
         se = np.sqrt(np.diag(cov)).reshape(3, 4, order="F")
-        # rtol: nested numerical differences
         assert_allclose(marg.margeff_se, se, rtol=1e-5)
 
 

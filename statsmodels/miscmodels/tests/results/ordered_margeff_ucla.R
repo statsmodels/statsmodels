@@ -44,9 +44,12 @@ add <- function(out, distr, at, method, dummy) {
     estimate = fmt(out$estimate), std_error = fmt(out$std.error)
   ))
 }
-for (distr in c("logit", "probit")) {
+# cloglog has an asymmetric density, unlike logit and probit, and is
+# OrderedModel with distr=scipy.stats.gumbel_l
+methods <- c(logit = "logistic", probit = "probit", cloglog = "cloglog")
+for (distr in names(methods)) {
   fit <- polr(apply ~ pared + public + gpa, data = d, Hess = TRUE,
-              method = if (distr == "logit") "logistic" else "probit")
+              method = methods[[distr]])
   coefs <- c(coef(fit), fit$zeta)
   cov <- vcov(fit)
   params <- rbind(params, data.frame(
