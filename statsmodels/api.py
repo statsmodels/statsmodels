@@ -38,6 +38,7 @@ __all__ = [
     "QuantRegSmoothed",
     "RecursiveLS",
     "SurvfuncRight",
+    "TruncatedLFGeneralizedPoisson",
     "TruncatedLFNegativeBinomialP",
     "TruncatedLFPoisson",
     "VCSpec",
@@ -105,6 +106,7 @@ from .discrete.discrete_model import (
 )
 from .discrete.truncated_model import (
     HurdleCountModel,
+    TruncatedLFGeneralizedPoisson,
     TruncatedLFNegativeBinomialP,
     TruncatedLFPoisson,
 )

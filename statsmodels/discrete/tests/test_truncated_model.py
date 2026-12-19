@@ -7,7 +7,7 @@ import warnings
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pytest
-from scipy import special, stats
+from scipy import optimize, special, stats
 
 from statsmodels import datasets
 import statsmodels.api as sm
@@ -1056,6 +1056,62 @@ def test_truncated_genpoisson_default_fit():
     assert_allclose(res.params, params_r, rtol=1e-3)
 
 
+@pytest.mark.parametrize("method", ["bfgs", "lbfgs", "newton"])
+@pytest.mark.parametrize("p", [1, 2])
+def test_truncated_genpoisson_fit_equidispersed(p, method):
+    # Zero-truncated Poisson counts, the generalized Poisson model with
+    # alpha = 0. With p=2 the default fit stopped at alpha -0.18, where
+    # 1 + alpha * y is negative for the largest counts; bfgs and newton did
+    # not converge, lbfgs reported convergence. The reference maximizes the
+    # log-likelihood written out.
+    rng = np.random.default_rng(7)
+    nobs = 1000
+    exog = add_constant(rng.normal(size=nobs))
+    endog = rng.poisson(np.exp(0.5 + 0.4 * exog[:, 1]))
+    nonzero = endog > 0
+    endog, exog = endog[nonzero], exog[nonzero]
+
+    def loglike(params):
+        # zero-truncated generalized Poisson log-likelihood, P(0) = exp(-mu / a1)
+        mu = np.exp(exog @ params[:-1])
+        a1 = 1 + params[-1] * mu ** (p - 1)
+        a2 = mu + (a1 - 1) * endog
+        llf = (
+            np.log(mu)
+            + (endog - 1) * np.log(a2)
+            - endog * np.log(a1)
+            - special.gammaln(endog + 1)
+            - a2 / a1
+        )
+        return np.sum(llf - np.log1p(-np.exp(-mu / a1)))
+
+    res_opt = optimize.minimize(
+        lambda params: -loglike(params),
+        np.zeros(3),
+        method="Nelder-Mead",
+        options={"xatol": 1e-10, "fatol": 1e-12, "maxiter": 20000},
+    )
+    res = TruncatedLFGeneralizedPoisson(endog, exog, p=p).fit(method=method, disp=0)
+    assert res.mle_retvals["converged"]
+    assert_allclose(res.llf, loglike(res.params), rtol=1e-12)
+    # bfgs and lbfgs stop at their gradient tolerance, up to 3e-6 from the
+    # maximum
+    assert_allclose(res.llf, -res_opt.fun, rtol=1e-9)
+    # atol for alpha, which is close to zero: 5e-5 is 1/250 of its bse
+    assert_allclose(res.params, res_opt.x, rtol=1e-4, atol=5e-5)
+    # the counts are not overdispersed
+    assert np.abs(res.params[-1]) < 2 * res.bse[-1]
+
+
+def test_truncated_genpoisson_exported():
+    # public like the other truncated count models
+    from statsmodels.discrete import truncated_model
+
+    assert "TruncatedLFGeneralizedPoisson" in truncated_model.__all__
+    assert "TruncatedLFGeneralizedPoisson" in sm.__all__
+    assert sm.TruncatedLFGeneralizedPoisson is TruncatedLFGeneralizedPoisson
+
+
 def _count_pmf(model_class, p, mu, alpha, support):
     # probability mass function of the untruncated count distribution of the
     # main model with mean mu, computed with scipy or from the closed form
@@ -1956,10 +2012,9 @@ def test_truncated_exposure_matches_offset(model_class, count_data_exposure):
     )
 
 
-# the bfgs fit of TruncatedLFGeneralizedPoisson does not converge on this
-# data, so its fitted params are not compared
 @pytest.mark.parametrize(
-    "model_class", [TruncatedLFPoisson, TruncatedLFNegativeBinomialP]
+    "model_class",
+    [TruncatedLFPoisson, TruncatedLFNegativeBinomialP, TruncatedLFGeneralizedPoisson],
 )
 def test_truncated_exposure_fit_matches_offset(model_class, count_data_exposure):
     # GH-8842
@@ -1974,6 +2029,84 @@ def test_truncated_exposure_fit_matches_offset(model_class, count_data_exposure)
     assert_allclose(res_exposure.params, res_offset.params, rtol=1e-6)
     assert_allclose(res_exposure.llf, res_offset.llf, rtol=1e-10)
     assert_allclose(res_exposure.bse, res_offset.bse, rtol=1e-5)
+
+
+@pytest.mark.parametrize("p", [1, 2])
+@pytest.mark.parametrize(
+    "counts, kind, truncation",
+    [
+        ("overdispersed", "offset", 0),
+        ("overdispersed", "exposure", 1),
+        # alpha < 0, the lower bound of the parameter space limits the search
+        ("underdispersed", "exposure", 0),
+        # alpha is larger than 1 with p=1
+        ("very overdispersed", "offset", 0),
+    ],
+)
+def test_truncated_genpoisson_start_params(
+    count_data_exposure, counts, kind, truncation, p
+):
+    # The default start values are the estimates of the truncated Poisson
+    # model with the same offset or exposure and truncation, and the alpha
+    # that maximizes the generalized Poisson log-likelihood given them
+    endog, exog, exposure = count_data_exposure
+    rng = np.random.default_rng(20261219)
+    mean = exposure * np.exp(0.5 + 0.3 * exog[:, 1])
+    if counts == "underdispersed":
+        endog = rng.binomial(5, mean / (1 + mean))
+    elif counts == "very overdispersed":
+        endog = rng.negative_binomial(0.5, 0.5 / (0.5 + mean))
+    if kind == "offset":
+        kwds = {"offset": np.log(exposure)}
+    else:
+        kwds = {"exposure": exposure}
+    model = TruncatedLFGeneralizedPoisson(
+        endog, exog, truncation=truncation, p=p, **kwds
+    )
+    res = model.fit(maxiter=300, disp=0)
+
+    # truncated Poisson log-likelihood, written out
+    kept = endog > truncation
+    y, x, log_exposure = endog[kept], exog[kept], np.log(exposure[kept])
+    counts_truncated = np.arange(truncation + 1)[:, None]
+
+    def neg_loglike(params):
+        mu = np.exp(x @ params + log_exposure)
+        prob_truncated = stats.poisson.pmf(counts_truncated, mu).sum(0)
+        return -np.sum(stats.poisson.logpmf(y, mu) - np.log1p(-prob_truncated))
+
+    res_poi = optimize.minimize(
+        neg_loglike,
+        np.zeros(2),
+        method="Nelder-Mead",
+        options={"xatol": 1e-10, "fatol": 1e-12},
+    )
+    mu = np.exp(x @ res_poi.x + log_exposure)
+
+    def logpmf_genpoisson(counts, alpha):
+        a1 = 1 + alpha * mu ** (p - 1)
+        a2 = mu + (a1 - 1) * counts
+        return (
+            np.log(mu)
+            + (counts - 1) * np.log(a2)
+            - counts * np.log(a1)
+            - special.gammaln(counts + 1)
+            - a2 / a1
+        )
+
+    def neg_loglike_alpha(alpha):
+        prob_truncated = np.exp(logpmf_genpoisson(counts_truncated, alpha)).sum(0)
+        return -np.sum(logpmf_genpoisson(y, alpha) - np.log1p(-prob_truncated))
+
+    # a1 > 0 and a2 > 0 for alpha > lower
+    lower = max(-1 / np.max(mu ** (p - 1)), -np.min(mu ** (2 - p) / y))
+    res_alpha = optimize.minimize_scalar(
+        neg_loglike_alpha, bounds=(lower, 10), method="bounded"
+    )
+    # rtol: the optimizers stop at their tolerances, they differ by up to
+    # 5e-8 relative
+    start = np.append(res_poi.x, res_alpha.x)
+    assert_allclose(res.mle_settings["start_params"], start, rtol=1e-6)
 
 
 def test_truncated_poisson_exposure_loglike(count_data_exposure):
