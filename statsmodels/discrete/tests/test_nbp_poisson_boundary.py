@@ -21,6 +21,7 @@ import warnings
 import numpy as np
 from numpy.testing import assert_allclose
 import pytest
+from scipy import stats
 
 from statsmodels.datasets import cpunish
 from statsmodels.discrete.count_model import (
@@ -234,6 +235,10 @@ def test_fit_poisson_limit(model_class, kwds, seed, llf_limit, llf_ref, method):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         res = model.fit(method=method, disp=0)
+        if not zero_inflated:
+            # log(alpha) is -inf, and its delta method standard error inf
+            assert np.isneginf(res.lnalpha)
+            assert np.isposinf(res.lnalpha_std_err)
 
     # the entries of the optimizer that describe its estimate are dropped
     assert res.mle_retvals == {"converged": True, "warnflag": 0}
@@ -481,6 +486,45 @@ def test_fit_singular_exog_start_params():
         res = model.fit(start_params=[0, 0, 0, 0.1], disp=0)
     # the reference of nb2 in OVERDISPERSED_CASES, bfgs stops within 1e-7
     assert_allclose(res.llf, -799.2043953866, rtol=1e-7)
+
+
+@pytest.mark.parametrize("model_class, kwds", LIMIT_MODEL_CASES)
+def test_poisson_limit_distribution(model_class, kwds):
+    # At alpha = 0 the distribution is the Poisson (zero-inflated Poisson)
+    # distribution. predict(which="prob") and get_distribution gave nan.
+    zero_inflated = model_class is ZeroInflatedNegativeBinomialP
+    endog, exog = _poisson_limit_data(3 if zero_inflated else 1, zero_inflated)
+    model = model_class(endog, exog, **kwds)
+    mu = np.exp(exog @ [0.5, 0.3])
+    y = np.arange(endog.max() + 1)
+    if zero_inflated:
+        # logit link of the inflation probability, with a constant
+        params_limit = np.array([-0.8, 0.5, 0.3])
+        model_limit = ZeroInflatedPoisson(endog, exog)
+        prob_infl = 1 / (1 + np.exp(0.8))
+        pmf = (1 - prob_infl) * stats.poisson.pmf(y, mu[:, None])
+        pmf[:, 0] += prob_infl
+        whiches = ["mean", "mean-main", "linear", "mean-nonzero", "prob-zero"]
+        whiches += ["prob-main", "var"]
+    else:
+        params_limit = np.array([0.5, 0.3])
+        model_limit = Poisson(endog, exog)
+        pmf = stats.poisson.pmf(y, mu[:, None])
+        whiches = ["mean", "linear", "var"]
+    params = np.r_[params_limit, 0.0]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        prob = model.predict(params, which="prob")
+        distr = model.get_distribution(params)
+        pmf_distr = distr.pmf(y[:, None]).T
+        predicted = {which: model.predict(params, which=which) for which in whiches}
+
+    assert_allclose(prob, pmf, rtol=1e-13)
+    assert_allclose(pmf_distr, pmf, rtol=1e-13)
+    assert_allclose(prob, model_limit.predict(params_limit, which="prob"), rtol=1e-13)
+    for which, value in predicted.items():
+        expected = model_limit.predict(params_limit, which=which)
+        assert_allclose(value, expected, rtol=1e-13)
 
 
 @pytest.mark.parametrize(

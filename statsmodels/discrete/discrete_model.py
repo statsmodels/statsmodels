@@ -4152,6 +4152,8 @@ class NegativeBinomial(CountModel):
     then computed from the Hessian at alpha = 0, and ``mle_retvals`` holds
     only ``converged``, True, and ``warnflag``, 0. With ``maxiter=0`` no
     optimization runs, and ``fit`` returns the results at ``start_params``.
+    At alpha = 0, ``get_distribution`` and ``predict(which="prob")`` give
+    the Poisson distribution.
 
     .. versionchanged:: 0.16.0
 
@@ -4166,6 +4168,8 @@ class NegativeBinomial(CountModel):
        ``fit`` returns the Poisson estimate with alpha = 0 when it is the
        maximum. The fit stopped at a small alpha, below the maximum of the
        log-likelihood, or with ``method="ncg"`` at a log-likelihood of nan.
+       At alpha = 0, ``get_distribution`` and ``predict(which="prob")``
+       returned nan.
 
     References
     ----------
@@ -4845,6 +4849,9 @@ class NegativeBinomial(CountModel):
             else:  # nb1
                 p = 1
 
+            if params[-1] == 0:
+                # the Poisson limit
+                return stats.poisson(mu)
             alpha = params[-1]
             q = 2 - p
             size = 1.0 / alpha * mu**q
@@ -5301,14 +5308,16 @@ class NegativeBinomialP(CountModel):
         then computed from the Hessian at alpha = 0, and ``mle_retvals``
         holds only ``converged``, True, and ``warnflag``, 0. With
         ``maxiter=0`` no optimization runs, and the fit returns the results
-        at ``start_params``.
+        at ``start_params``. At alpha = 0, ``get_distribution`` and
+        ``predict(which="prob")`` give the Poisson distribution.
 
         .. versionchanged:: 0.16.0
 
            The fit returns the Poisson estimate with alpha = 0 when it is the
            maximum. The fit stopped at a small alpha, below the maximum of
            the log-likelihood, or at a negative alpha with a log-likelihood
-           of nan.
+           of nan. At alpha = 0, ``get_distribution`` and
+           ``predict(which="prob")`` returned nan.
         """
         use_transparams = bool_like(use_transparams, "use_transparams", optional=True)
         if use_transparams is None:
@@ -5486,6 +5495,9 @@ class NegativeBinomialP(CountModel):
                 y_values = np.atleast_2d(np.arange(0, np.max(self.endog) + 1))
 
             mu = np.exp(linpred)
+            if params[-1] == 0:
+                # the Poisson limit
+                return stats.poisson.pmf(y_values, mu[:, None])
             size, prob = self.convert_params(params, mu)
             return nbinom.pmf(y_values, size[:, None], prob[:, None])
         else:
@@ -5555,6 +5567,9 @@ class NegativeBinomialP(CountModel):
     def get_distribution(self, params, exog=None, exposure=None, offset=None):
         """Get a frozen instance of distribution"""
         mu = self.predict(params, exog=exog, exposure=exposure, offset=offset)
+        if params[-1] == 0:
+            # the Poisson limit
+            return stats.poisson(mu)
         size, prob = self.convert_params(params, mu)
         # distr = nbinom(size[:, None], prob[:, None])
         distr = nbinom(size, prob)
@@ -6318,17 +6333,20 @@ class NegativeBinomialResults(CountResults):
 
     @cache_readonly
     def lnalpha(self):
-        """Natural log of alpha"""
-        return np.log(self.params[-1])
+        """Natural log of alpha, -inf at alpha = 0"""
+        with np.errstate(divide="ignore"):
+            return np.log(self.params[-1])
 
     @cache_readonly
     def lnalpha_std_err(self):
         """
         Standard error of the natural log of alpha
 
-        This is the delta method standard error, ``bse[-1] / params[-1]``.
+        This is the delta method standard error, ``bse[-1] / params[-1]``,
+        inf at alpha = 0.
         """
-        return self.bse[-1] / self.params[-1]
+        with np.errstate(divide="ignore"):
+            return self.bse[-1] / self.params[-1]
 
 
 class NegativeBinomialPResults(NegativeBinomialResults):

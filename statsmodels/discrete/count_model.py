@@ -1099,7 +1099,8 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
     parameters is then computed from the Hessian at alpha = 0, and
     ``mle_retvals`` holds only ``converged``, True, and ``warnflag``, 0.
     With ``maxiter=0`` no optimization runs, and ``fit`` returns the results
-    at ``start_params``.
+    at ``start_params``. At alpha = 0, ``get_distribution`` and
+    ``predict(which="prob")`` give the zero-inflated Poisson distribution.
 
     .. versionchanged:: 0.16.0
 
@@ -1112,7 +1113,8 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
        ``fit`` returns the zero-inflated Poisson estimate with alpha = 0
        when it is the maximum. The fit stopped at a small alpha, below the
        maximum of the log-likelihood, or at a negative alpha with a
-       log-likelihood of nan.
+       log-likelihood of nan. At alpha = 0, ``get_distribution`` and
+       ``predict(which="prob")`` returned nan.
     """.format(
         params=base._model_params_doc,
         extra_params=_doc_zi_params
@@ -1217,7 +1219,11 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
         mu = self.model_main.predict(
             params_main, exog, exposure=np.exp(exposure), offset=offset
         )[:, None]
-        result = self.distribution.pmf(y_values, mu, params_main[-1], p, w)
+        if params[-1] == 0:
+            # the zero-inflated Poisson limit
+            result = zipoisson.pmf(y_values, mu, w)
+        else:
+            result = self.distribution.pmf(y_values, mu, params_main[-1], p, w)
         return result[0] if transform else result
 
     def _predict_var(self, params, mu, prob_infl):
@@ -1279,6 +1285,9 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
         w = self.predict(params, exog=exog, exog_infl=exog_infl,
                          exposure=exposure, offset=offset, which="prob-main")
 
+        if params[-1] == 0:
+            # the zero-inflated Poisson limit
+            return zipoisson(mu, 1 - w)
         # distr = self.distribution(mu[:, None], params[-1], p, 1 - w[:, None])
         distr = self.distribution(mu, params[-1], p, 1 - w)
         return distr
