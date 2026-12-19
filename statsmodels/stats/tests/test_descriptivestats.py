@@ -8,7 +8,6 @@ from statsmodels.iolib.table import SimpleTable
 from statsmodels.stats import descriptivestats
 from statsmodels.stats.descriptivestats import (
     PERCENTILES,
-    Describe,
     Description,
     describe,
     nancount,
@@ -120,10 +119,15 @@ def test_deprecated_constants():
         descriptivestats.NOT_A_NAME  # noqa: B018
 
 
-def test_describe_deprecated():
-    with pytest.warns(FutureWarning, match="Describe is deprecated"):
-        with pytest.raises(NotImplementedError, match="Describe has been removed"):
-            Describe(pd.DataFrame({"a": [1.0, 2.0]}))
+def test_describe_removed():
+    # Describe raised NotImplementedError since 0.14.0 and is removed.
+    # Description and describe replace it.
+    import statsmodels.stats.api as sms
+
+    with pytest.raises(AttributeError, match="has no attribute 'Describe'"):
+        descriptivestats.Describe  # noqa: B018
+    assert "Describe" not in sms.__all__
+    assert not hasattr(sms, "Describe")
 
 
 data5 = [
