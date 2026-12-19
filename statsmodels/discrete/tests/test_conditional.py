@@ -262,6 +262,67 @@ def test_logit_large_balanced_group(offset):
     assert_allclose(model.score([0.0]), expected_score, rtol=1e-12)
 
 
+def _logit_groups_data(seed, n_groups, size):
+    # groups with a random intercept and about half events
+    rng = np.random.default_rng(seed)
+    nobs = n_groups * size
+    groups = np.repeat(np.arange(n_groups), size)
+    exog = rng.standard_normal((nobs, 2))
+    linear = exog @ np.array([0.5, -0.3]) + rng.standard_normal(n_groups)[groups]
+    endog = (rng.uniform(size=nobs) < 1 / (1 + np.exp(-linear))).astype(float)
+    return endog, exog, groups
+
+
+def test_logit_exact_reference_groups_of_100():
+    # 20 groups of 100 observations with 13 to 95 events. Reference values
+    # from R 4.6.2, survival::clogit(y ~ x1 + x2 + strata(g), method="exact",
+    # control=coxph.control(iter.max=20, eps=1e-12)), which converges in 4
+    # iterations. It does not converge for groups of 1000.
+    endog, exog, groups = _logit_groups_data(1, 20, 100)
+    model = ConditionalLogit(endog, exog, groups=groups)
+    params = np.array([0.497559654548, -0.246766262858])
+    bse = np.array([0.053172854555, 0.050904212287])
+    llf = -1100.759262062838
+    assert_allclose(model.loglike(params), llf, rtol=1e-12)
+    # atol: the score is zero at the estimate, the reference params are
+    # rounded to 1e-12 and the Hessian is about 350
+    assert_allclose(model.score(params), [0, 0], atol=1e-8)
+    # the Hessian of the model is numerical
+    cov = np.linalg.inv(-model.hessian(params))
+    assert_allclose(np.sqrt(np.diag(cov)), bse, rtol=1e-6)
+
+    res = model.fit(disp=0)
+    # bfgs stops with a relative error of about 2e-5 in params
+    assert_allclose(res.params, params, rtol=2e-4)
+    assert_allclose(res.llf, llf, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "params, llf, score",
+    [
+        (
+            [0.5, -0.3],
+            -1060.440536373219,
+            [19.258979263277723, -12.57559733855023],
+        ),
+        (
+            [3.0, -2.0],
+            -1761.0210057009213,
+            [-283.66374273603105, 200.89033361409355],
+        ),
+    ],
+)
+def test_logit_groups_of_1000(params, llf, score):
+    # Two groups of 1000 observations with 422 and 173 events. The groups
+    # raised a RecursionError. The references are the normalizing sums over
+    # the subsets of each group, by the recursion over its observations, and
+    # their derivatives, computed with 60-digit decimal numbers.
+    endog, exog, groups = _logit_groups_data(2, 2, 1000)
+    model = ConditionalLogit(endog, exog, groups=groups)
+    assert_allclose(model.loglike(np.array(params)), llf, rtol=1e-12)
+    assert_allclose(model.score(np.array(params)), score, rtol=1e-10)
+
+
 @pytest.mark.parametrize("shift", [0.0, 300.0, -300.0])
 @pytest.mark.parametrize("endog", [[1, 0], [0, 1]])
 def test_logit_matched_pair(endog, shift):
