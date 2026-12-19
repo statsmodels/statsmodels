@@ -71,6 +71,9 @@ Non-Linearity Tests
   - Multiplier test for Null hypothesis that linear specification is
     correct
 
+:py:func:`linear_reset <statsmodels.stats.diagnostic.linear_reset>`
+  - Ramsey's RESET test for functional form misspecification.
+
 :py:func:`acorr_linear_rainbow <statsmodels.stats.diagnostic.acorr_linear_rainbow>`
   - Multiplier test for Null hypothesis that linear specification is
     correct.
