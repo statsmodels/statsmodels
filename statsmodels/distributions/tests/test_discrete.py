@@ -1238,6 +1238,65 @@ class TestDiscretizedModel:
             with pytest.raises(ValueError, match="which="):
                 mod.predict([1.0], which=which)
 
+    @pytest.mark.parametrize(
+        "name, add_scale, names",
+        [
+            ("gamma", True, ["a", "s"]),
+            ("gamma", False, ["a"]),
+            ("expon", True, ["s"]),
+            ("lognorm", True, ["s", "scale"]),
+        ],
+    )
+    def test_param_names(self, name, add_scale, names):
+        # The parameters have the names of the shape parameters. They were
+        # named par0, par1, ... by the first fit. The scale of lognorm, whose
+        # shape parameter is called s, raised SyntaxError
+        distr = DiscretizedCount(getattr(stats, name), add_scale=add_scale)
+        assert distr.shapes == ", ".join(names)
+        mod = DiscretizedModel(self.y, distr=distr)
+        assert mod.exog_names == names
+        res = mod.fit(disp=False)
+        assert mod.exog_names == names
+        rows = [str(row[0]).strip() for row in res.summary().tables[1].data[1:]]
+        assert rows == names
+        # every parameter is counted once, no constant
+        k_params = len(names)
+        df = [res.df_model, res.df_resid]
+        assert_allclose(df, [0, len(self.y) - k_params], rtol=1e-12)
+        assert_allclose(res.aic, -2 * res.llf + 2 * k_params, rtol=1e-12)
+
+    def test_no_parameters(self):
+        # Without shape parameters and scale the distribution has no
+        # parameters, and the model no names
+        mod = DiscretizedModel(
+            self.y, distr=DiscretizedCount(stats.expon, add_scale=False)
+        )
+        assert mod.exog_names is None
+        q = np.exp(-1)
+        llf = np.sum(np.log(1 - q) + self.y * np.log(q))
+        assert_allclose(mod.loglike([]), llf, rtol=1e-12)
+
+    def test_lognorm(self):
+        # P(k <= X < k + 1) for a lognormal X with shape s and the scale, which
+        # is called scale because the shape parameter of lognorm is called s
+        distr = DiscretizedCount(stats.lognorm)
+        k = np.arange(15)
+        cdf = stats.lognorm.cdf(np.arange(16), 0.8, scale=2.0)
+        assert_allclose(distr.pmf(k, 0.8, 2.0), np.diff(cdf), rtol=1e-10)
+        assert_allclose(distr.pmf(k, s=0.8, scale=2.0), np.diff(cdf), rtol=1e-10)
+        assert_allclose(distr(s=0.8, scale=2.0).pmf(k), np.diff(cdf), rtol=1e-10)
+
+        y = np.repeat(np.arange(5), [46, 76, 24, 9, 1])
+        res = DiscretizedModel(y, distr=distr).fit(disp=False)
+        s, scale = res.params
+        cdf = stats.lognorm.cdf(np.arange(6), s, scale=scale)
+        assert_allclose(res.llf, np.log(np.diff(cdf))[y].sum(), rtol=1e-12)
+        # a hypothesis on the scale, by name
+        tt = res.t_test("scale = 1")
+        assert_allclose(tt.effect, scale, rtol=1e-12)
+        assert_allclose(tt.sd, res.bse[1], rtol=1e-12)
+        assert_allclose(tt.tvalue, (scale - 1) / res.bse[1], rtol=1e-12)
+
 
 @pytest.mark.singleton_randomstate
 @pytest.mark.parametrize(
