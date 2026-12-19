@@ -17,6 +17,7 @@ from statsmodels.stats._inference_tools import _mover_confint
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.stats.weightstats import _zstat_generic2
 from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation.validation import _check_complex
 
 # shorthand
 norm = stats.norm
@@ -121,6 +122,10 @@ def test_poisson(
        square roots of int8 and uint8 counts were half precision, which changed the
        results of the ``"sqrt"`` method.
 
+       Complex ``count``, ``nobs``, ``value`` and ``dispersion`` with a nonzero
+       imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     Parameters
     ----------
     count : array_like
@@ -177,6 +182,10 @@ def test_poisson(
     --------
     confint_poisson
     """
+    count = _check_complex(count, "count")
+    nobs = _check_complex(nobs, "nobs")
+    value = _check_complex(value, "value")
+    dispersion = _check_complex(dispersion, "dispersion")
 
     # Lists and tuples are converted. Scalars, arrays and pandas objects are
     # used as they are, so that the results have the types of the arguments.
@@ -303,6 +312,10 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
        square roots of int8 and uint8 counts were half precision, which changed the
        ``"sqrt"`` intervals.
 
+       Complex ``count``, ``exposure`` and ``alpha`` with a nonzero imaginary part are
+       deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
+
     Parameters
     ----------
     count : array_like
@@ -399,6 +412,9 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
        https://doi.org/10.1080/03610920802255856.
 
     """
+    count = _check_complex(count, "count")
+    exposure = _check_complex(exposure, "exposure")
+    alpha = _check_complex(alpha, "alpha")
     count = array_like(count, "count", dtype=np.floating, mindim=0)
     exposure = array_like(exposure, "exposure", dtype=np.floating, mindim=0)
     alpha = array_like(alpha, "alpha", dtype=None, mindim=0)
@@ -584,6 +600,12 @@ def tolerance_int_poisson(
     -----
     Verified against R package tolerance `poistol.int`.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``count``, ``exposure``, ``prob``, ``exposure_new`` and ``alpha`` with a
+       nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
+
     See Also
     --------
     confint_poisson
@@ -598,6 +620,8 @@ def tolerance_int_poisson(
        Poisson and Binomial Variables.” Journal of Quality Technology 13 (2):
        100-110. https://doi.org/10.1080/00224065.1981.11980998.
     """
+    prob = _check_complex(prob, "prob")
+    exposure_new = _check_complex(exposure_new, "exposure_new")
     count, exposure, prob, alpha = _asarray_sequence(count, exposure, prob, alpha)
     if np.any(np.asarray(count) < 0):
         raise ValueError("count must be non-negative")
@@ -686,11 +710,21 @@ def confint_quantile_poisson(
     confint_poisson
     tolerance_int_poisson
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``count``, ``exposure``, ``prob``, ``exposure_new`` and ``alpha`` with a
+       nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
+
     References
     ----------
     Hahn, Gerald J, and William Q Meeker. 2010. Statistical Intervals: A Guide
     for Practitioners.
     """
+    prob = _check_complex(prob, "prob")
+    exposure_new = _check_complex(exposure_new, "exposure_new")
     count, exposure, prob, alpha = _asarray_sequence(count, exposure, prob, alpha)
     if np.any(np.asarray(count) < 0):
         raise ValueError("count must be non-negative")
@@ -1036,6 +1070,10 @@ def test_poisson_2indep(
        NumPy integer and boolean counts and exposures are converted to double. The
        products of int8 counts overflowed and gave wrong score tests.
 
+       Complex ``count1``, ``exposure1``, ``count2``, ``exposure2`` and ``value`` with a
+       nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
+
     Parameters
     ----------
     count1 : int or array_like
@@ -1152,6 +1190,11 @@ def test_poisson_2indep(
        https://doi.org/10.1016/j.csda.2006.02.004.
 
     """
+    count1 = _check_complex(count1, "count1")
+    exposure1 = _check_complex(exposure1, "exposure1")
+    count2 = _check_complex(count2, "count2")
+    exposure2 = _check_complex(exposure2, "exposure2")
+    value = _check_complex(value, "value")
     # Some methods use the counts as given, and Python arithmetic with lists
     # and tuples fails. Scalars and pandas objects are kept as they are, so
     # that the results keep their types.
@@ -1401,6 +1444,10 @@ def etest_poisson_2indep(
        Integer and boolean counts and exposures are converted to double. int8 counts
        raised a ``ValueError``.
 
+       Complex ``count1``, ``exposure1``, ``count2``, ``exposure2`` and ``value`` with a
+       nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
+
     Parameters
     ----------
     count1 : int
@@ -1454,6 +1501,11 @@ def etest_poisson_2indep(
     for the Difference of Two Poisson Means.” Computational Statistics & Data
     Analysis 51 (6): 3085-99. https://doi.org/10.1016/j.csda.2006.02.004.
     """
+    count1 = _check_complex(count1, "count1")
+    exposure1 = _check_complex(exposure1, "exposure1")
+    count2 = _check_complex(count2, "count2")
+    exposure2 = _check_complex(exposure2, "exposure2")
+    value = _check_complex(value, "value")
     alternative = string_like(
         alternative,
         "alternative",
@@ -1639,6 +1691,10 @@ def tost_poisson_2indep(
        NumPy integer and boolean counts and exposures are converted to double. The
        products of int8 counts overflowed and gave wrong tests.
 
+       Complex ``count1``, ``exposure1``, ``count2``, ``exposure2``, ``low`` and ``upp``
+       with a nonzero imaginary part are deprecated and give a ``FutureWarning``. They
+       will raise a ``TypeError`` after statsmodels 0.18 is released.
+
     Parameters
     ----------
     count1 : int
@@ -1700,6 +1756,8 @@ def tost_poisson_2indep(
     test_poisson_2indep
     confint_poisson_2indep
     """
+    low = _check_complex(low, "low")
+    upp = _check_complex(upp, "upp")
     low, upp = _asarray_sequence(low, upp)
     if not np.all(np.less_equal(low, upp)):
         raise ValueError(
@@ -1811,6 +1869,10 @@ def nonequivalence_poisson_2indep(
        NumPy integer and boolean counts and exposures are converted to double. The
        products of int8 counts overflowed and gave wrong tests.
 
+       Complex ``count1``, ``exposure1``, ``count2``, ``exposure2``, ``low`` and ``upp``
+       with a nonzero imaginary part are deprecated and give a ``FutureWarning``. They
+       will raise a ``TypeError`` after statsmodels 0.18 is released.
+
     Parameters
     ----------
     count1 : int
@@ -1863,6 +1925,8 @@ def nonequivalence_poisson_2indep(
        Econometrics 7 (2): 21. https://doi.org/10.3390/econometrics7020021.
 
     """
+    low = _check_complex(low, "low")
+    upp = _check_complex(upp, "upp")
     low, upp = _asarray_sequence(low, upp)
     if not np.all(np.less_equal(low, upp)):
         raise ValueError(
@@ -1923,6 +1987,10 @@ def confint_poisson_2indep(
        NumPy integer and boolean counts and exposures are converted to double. The score
        intervals of int8 counts were wrong, and with ``compare="diff"`` also those of
        uint8 counts.
+
+       Complex ``count1``, ``exposure1``, ``count2``, ``exposure2`` and ``alpha`` with a
+       nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -2039,6 +2107,11 @@ def confint_poisson_2indep(
        Ratio of Two Poisson Rates." Computational Statistics & Data Analysis
        34 (3): 345-356. https://doi.org/10.1016/S0167-9473(99)00100-0.
     """
+    count1 = _check_complex(count1, "count1")
+    exposure1 = _check_complex(exposure1, "exposure1")
+    count2 = _check_complex(count2, "count2")
+    exposure2 = _check_complex(exposure2, "exposure2")
+    alpha = _check_complex(alpha, "alpha")
     # Some methods use the counts as given, and Python arithmetic with lists
     # and tuples fails. Scalars and pandas objects are kept as they are, so
     # that the results keep their types.
@@ -2354,6 +2427,11 @@ def power_poisson_ratio_2indep(
        NumPy integer and boolean sample sizes are converted to double. The square roots
        of int8 and uint8 sample sizes were half precision, which changed the power.
 
+       Complex ``rate1``, ``rate2``, ``nobs1``, ``exposure``, ``value``, ``alpha`` and
+       ``dispersion`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Parameters
     ----------
     rate1 : float
@@ -2438,6 +2516,13 @@ def power_poisson_ratio_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
+    rate1 = _check_complex(rate1, "rate1")
+    rate2 = _check_complex(rate2, "rate2")
+    nobs1 = _check_complex(nobs1, "nobs1")
+    exposure = _check_complex(exposure, "exposure")
+    value = _check_complex(value, "value")
+    alpha = _check_complex(alpha, "alpha")
+    dispersion = _check_complex(dispersion, "dispersion")
     alpha, dispersion = _asarray_sequence(alpha, dispersion)
     if np.any(np.asarray(nobs1) <= 0):
         raise ValueError("nobs1 must be positive")
@@ -2646,6 +2731,11 @@ def power_equivalence_poisson_2indep(
        NumPy integer and boolean sample sizes are converted to double. The square roots
        of int8 and uint8 sample sizes were half precision, which changed the power.
 
+       Complex ``rate1``, ``rate2``, ``nobs1``, ``low``, ``upp``, ``exposure``,
+       ``alpha`` and ``dispersion`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
+
     Parameters
     ----------
     rate1 : float
@@ -2735,6 +2825,14 @@ def power_equivalence_poisson_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
+    rate1 = _check_complex(rate1, "rate1")
+    rate2 = _check_complex(rate2, "rate2")
+    nobs1 = _check_complex(nobs1, "nobs1")
+    low = _check_complex(low, "low")
+    upp = _check_complex(upp, "upp")
+    exposure = _check_complex(exposure, "exposure")
+    alpha = _check_complex(alpha, "alpha")
+    dispersion = _check_complex(dispersion, "dispersion")
     low, upp, alpha, dispersion = _asarray_sequence(low, upp, alpha, dispersion)
     if np.any(np.asarray(nobs1) <= 0):
         raise ValueError("nobs1 must be positive")
@@ -2945,6 +3043,10 @@ def power_poisson_diff_2indep(
        NumPy integer and boolean sample sizes are converted to double. The square roots
        of int8 and uint8 sample sizes were half precision, which changed the power.
 
+       Complex ``rate1``, ``rate2``, ``nobs1``, ``alpha`` and ``value`` with a nonzero
+       imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     Parameters
     ----------
     rate1 : float
@@ -3017,6 +3119,11 @@ def power_poisson_diff_2indep(
     .. [2] PASS manual chapter 436
 
     """
+    rate1 = _check_complex(rate1, "rate1")
+    rate2 = _check_complex(rate2, "rate2")
+    nobs1 = _check_complex(nobs1, "nobs1")
+    alpha = _check_complex(alpha, "alpha")
+    value = _check_complex(value, "value")
     (alpha,) = _asarray_sequence(alpha)
     if np.any(np.asarray(nobs1) <= 0):
         raise ValueError("nobs1 must be positive")
@@ -3187,6 +3294,11 @@ def power_negbin_ratio_2indep(
        NumPy integer and boolean sample sizes are converted to double. The square roots
        of int8 and uint8 sample sizes were half precision, which changed the power.
 
+       Complex ``rate1``, ``rate2``, ``nobs1``, ``exposure``, ``value``, ``alpha`` and
+       ``dispersion`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Parameters
     ----------
     rate1 : float
@@ -3272,6 +3384,13 @@ def power_negbin_ratio_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
+    rate1 = _check_complex(rate1, "rate1")
+    rate2 = _check_complex(rate2, "rate2")
+    nobs1 = _check_complex(nobs1, "nobs1")
+    exposure = _check_complex(exposure, "exposure")
+    value = _check_complex(value, "value")
+    alpha = _check_complex(alpha, "alpha")
+    dispersion = _check_complex(dispersion, "dispersion")
     alpha, dispersion = _asarray_sequence(alpha, dispersion)
     if np.any(np.asarray(nobs1) <= 0):
         raise ValueError("nobs1 must be positive")
@@ -3361,6 +3480,11 @@ def power_equivalence_neginb_2indep(
 
        NumPy integer and boolean sample sizes are converted to double. The square roots
        of int8 and uint8 sample sizes were half precision, which changed the power.
+
+       Complex ``rate1``, ``rate2``, ``nobs1``, ``low``, ``upp``, ``exposure``,
+       ``alpha`` and ``dispersion`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
 
     Parameters
     ----------
@@ -3456,6 +3580,14 @@ def power_equivalence_neginb_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
+    rate1 = _check_complex(rate1, "rate1")
+    rate2 = _check_complex(rate2, "rate2")
+    nobs1 = _check_complex(nobs1, "nobs1")
+    low = _check_complex(low, "low")
+    upp = _check_complex(upp, "upp")
+    exposure = _check_complex(exposure, "exposure")
+    alpha = _check_complex(alpha, "alpha")
+    dispersion = _check_complex(dispersion, "dispersion")
     low, upp, alpha, dispersion = _asarray_sequence(low, upp, alpha, dispersion)
     if np.any(np.asarray(nobs1) <= 0):
         raise ValueError("nobs1 must be positive")

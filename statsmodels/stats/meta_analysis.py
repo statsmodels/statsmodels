@@ -414,6 +414,10 @@ def effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2):
        correction of int8 and uint8 sample sizes overflowed, which gave wrong effect
        sizes or nan.
 
+       Complex ``mean1``, ``sd1``, ``nobs1``, ``mean2``, ``sd2`` and ``nobs2`` with a
+       nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
+
     Parameters
     ----------
     mean1 : array_like
@@ -447,6 +451,12 @@ def effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2):
         Chapman & Hall/CRC Biostatistics Series.
         Boca Raton: CRC Press/Taylor & Francis Group.
     """
+    mean1 = _check_complex(mean1, "mean1")
+    sd1 = _check_complex(sd1, "sd1")
+    nobs1 = _check_complex(nobs1, "nobs1")
+    mean2 = _check_complex(mean2, "mean2")
+    sd2 = _check_complex(sd2, "sd2")
+    nobs2 = _check_complex(nobs2, "nobs2")
     # TODO: not used yet, design and options ?
     # k = len(mean1)
     # if row_names is None:
@@ -527,6 +537,12 @@ def effectsize_2proportions(
     Lists and tuples are converted to arrays, arrays and pandas objects are used
     as they are and the results have the same type.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``count1``, ``nobs1``, ``count2`` and ``nobs2`` with a nonzero imaginary
+       part are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
+       after statsmodels 0.18 is released.
+
     See Also
     --------
     statsmodels.stats.contingency_tables
@@ -542,6 +558,10 @@ def effectsize_2proportions(
         Treatment Effect in Meta-Analysis with Zero Cells. Statistics in
         Medicine 28 (5): 721-38.
     """
+    count1 = _check_complex(count1, "count1")
+    nobs1 = _check_complex(nobs1, "nobs1")
+    count2 = _check_complex(count2, "count2")
+    nobs2 = _check_complex(nobs2, "nobs2")
 
     statistic = string_like(
         statistic,

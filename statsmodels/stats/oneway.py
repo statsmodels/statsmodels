@@ -87,6 +87,12 @@ def effectsize_oneway(means, vars_, nobs, use_var="unequal", ddof_between=0):
     We might add additional returns, if those are needed to support power
     and sample size applications.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``means``, ``vars_`` and ``nobs`` with a nonzero imaginary part are
+       deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
+
     Examples
     --------
     The following shows how to compute effect size and power for each of the
@@ -139,6 +145,9 @@ def effectsize_oneway(means, vars_, nobs, use_var="unequal", ddof_between=0):
     0.3765792117047725
 
     """
+    means = _check_complex(means, "means")
+    vars_ = _check_complex(vars_, "vars_")
+    nobs = _check_complex(nobs, "nobs")
     # the code here is largely a copy of onway_generic with adjustments
     use_var = string_like(
         use_var, "use_var", options=("unequal", "equal", "bf"), lower=True
@@ -244,7 +253,16 @@ def convert_effectsize_fsqu(f2=None, eta2=None):
     EffectSizeFsquResult
         A namedtuple with f2 and eta2 as attributes.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``f2`` and ``eta2`` with a nonzero imaginary part are deprecated and give
+       a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
+    f2 = _check_complex(f2, "f2")
+    eta2 = _check_complex(eta2, "eta2")
     if f2 is not None:
         f2 = np.asarray(f2, dtype=float)[()]
         # f2 = 0 is eta2 = 1 / inf = 0
@@ -375,7 +393,16 @@ def wellek_to_f2(eps, n_groups):
     f2 : float or ndarray
         Effect size Cohen's f-squared.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``eps`` and ``n_groups`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
     """
+    eps = _check_complex(eps, "eps")
+    n_groups = _check_complex(n_groups, "n_groups")
     f2 = 1 / n_groups * eps**2
     return f2
 
@@ -399,7 +426,17 @@ def f2_to_wellek(f2, n_groups):
     -------
     eps : float or ndarray
         Wellek's effect size used in anova equivalence test
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``f2`` and ``n_groups`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
     """
+    f2 = _check_complex(f2, "f2")
+    n_groups = _check_complex(n_groups, "n_groups")
     eps = np.sqrt(n_groups * f2)
     return eps
 
@@ -426,7 +463,17 @@ def fstat_to_wellek(f_stat, n_groups, nobs_mean):
     eps : float or ndarray
         Wellek's effect size used in anova equivalence test
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``f_stat``, ``n_groups`` and ``nobs_mean`` with a nonzero imaginary part
+       are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
+       after statsmodels 0.18 is released.
     """
+    f_stat = _check_complex(f_stat, "f_stat")
+    n_groups = _check_complex(n_groups, "n_groups")
+    nobs_mean = _check_complex(nobs_mean, "nobs_mean")
     es = f_stat * (n_groups - 1) / nobs_mean
     return es
 
@@ -437,6 +484,12 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
 
     This does not yet handle non-negativity constraint on nc.
     Currently only two-sided alternative is supported.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``f_stat``, ``df`` and ``alpha`` with a nonzero imaginary part are
+       deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -480,6 +533,9 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
        Contrast Analysis.” Psychological Methods 9 (2): 164-82.
        https://doi.org/10.1037/1082-989X.9.2.164.
     """
+    f_stat = _check_complex(f_stat, "f_stat")
+    df = _check_complex(df, "df")
+    alpha = _check_complex(alpha, "alpha")
 
     df1, df2 = df
     alternative = string_like(
@@ -545,6 +601,12 @@ def confint_effectsize_oneway(f_stat, df, alpha=0.05, nobs=None):
     This does not yet handle non-negativity constraint on nc.
     Currently only two-sided alternative is supported.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``f_stat``, ``df``, ``alpha`` and ``nobs`` with a nonzero imaginary part
+       are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
+       after statsmodels 0.18 is released.
+
     Parameters
     ----------
     f_stat : float
@@ -588,6 +650,8 @@ def confint_effectsize_oneway(f_stat, df, alpha=0.05, nobs=None):
     >>> ci_nc = confint_noncentrality(f_stat, (df1, df2), alpha=0.1)
     >>> ci_es = smo._fstat2effectsize(ci_nc / df1, (df1, df2))
     """
+    df = _check_complex(df, "df")
+    nobs = _check_complex(nobs, "nobs")
 
     df1, df2 = df
     if nobs is None:
@@ -733,7 +797,12 @@ def anova_generic(
        and gives a ``FutureWarning``. It will raise a ``TypeError`` after statsmodels
        0.18 is released.
 
+       Complex ``nobs`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     """
+    nobs = _check_complex(nobs, "nobs")
     means = _check_complex(means, "means")
     variances = _check_complex(variances, "variances")
     use_var = string_like(
@@ -1329,6 +1398,13 @@ def equivalence_oneway_generic(
     This means that the equivalence margins are not fully comparable across
     methods for treating unequal variances.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``f_stat``, ``n_groups``, ``nobs``, ``equiv_margin``, ``df`` and
+       ``alpha`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     Wellek, Stefan. 2010. Testing Statistical Hypotheses of Equivalence and
@@ -1345,6 +1421,12 @@ def equivalence_oneway_generic(
     https://doi.org/10.1080/19466315.2019.1654915.
 
     """
+    f_stat = _check_complex(f_stat, "f_stat")
+    n_groups = _check_complex(n_groups, "n_groups")
+    nobs = _check_complex(nobs, "nobs")
+    equiv_margin = _check_complex(equiv_margin, "equiv_margin")
+    df = _check_complex(df, "df")
+    alpha = _check_complex(alpha, "alpha")
     if not np.all(np.greater(equiv_margin, 0)):
         raise ValueError(
             f"equiv_margin must be positive, got {equiv_margin}"
@@ -1575,7 +1657,22 @@ def power_equivalence_oneway(
     pow_alt : float
         Power of the equivalence test at given equivalence effect size under
         the alternative.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``f2_alt``, ``equiv_margin``, ``nobs_t``, ``n_groups``, ``df`` and
+       ``alpha`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
+    f2_alt = _check_complex(f2_alt, "f2_alt")
+    equiv_margin = _check_complex(equiv_margin, "equiv_margin")
+    nobs_t = _check_complex(nobs_t, "nobs_t")
+    n_groups = _check_complex(n_groups, "n_groups")
+    df = _check_complex(df, "df")
+    alpha = _check_complex(alpha, "alpha")
 
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")

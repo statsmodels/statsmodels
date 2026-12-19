@@ -41,6 +41,7 @@ from statsmodels.base.data import _integer_to_double
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.tools.rootfinding import brentq_expanding
 from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation.validation import _check_complex
 
 # Undocumented short form accepted for backwards compatibility by
 # ttest_power, normal_power and normal_power_het. Deprecated in favor of
@@ -107,7 +108,16 @@ def nct_cdf(x, df, nc):
     that is nan too, then the probability is below the resolution of the
     function and 0 (``x < 0 < nc``) or 1 (``nc < 0 < x``) is returned.
     Values in the tails are therefore not accurate in a relative sense.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``x``, ``df`` and ``nc`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
     """
+    x = _check_complex(x, "x")
+    df = _check_complex(df, "df")
+    nc = _check_complex(nc, "nc")
     res = special.nctdtr(df, nc, x)
     nan = np.asarray(np.isnan(res))
     if not nan.any():
@@ -164,6 +174,10 @@ def nct_sf(x, df, nc):
 
        Integer and boolean `x` and `nc` are converted to double. Their negatives wrapped
        around for unsigned integers, and the result was wrong.
+
+       Complex ``x``, ``df`` and ``nc`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
     """
     x, nc = _integer_to_double(x), _integer_to_double(nc)
     return nct_cdf(np.negative(x), df, np.negative(nc))
@@ -193,7 +207,17 @@ def ncf_cdf(x, dfn, dfd, nc):
     Notes
     -----
     This uses ``scipy.special.ncfdtr``.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``x``, ``dfn``, ``dfd`` and ``nc`` with a nonzero imaginary part are
+       deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
     """
+    x = _check_complex(x, "x")
+    dfn = _check_complex(dfn, "dfn")
+    dfd = _check_complex(dfd, "dfd")
+    nc = _check_complex(nc, "nc")
     return special.ncfdtr(dfn, dfd, nc, x)
 
 
@@ -230,7 +254,15 @@ def ncf_sf(x, dfn, dfd, nc):
        The upper tail keeps its relative accuracy, where
        ``1 - ncf_cdf(x, dfn, dfd, nc)`` returned 0 or lost all digits.
        ``x < 0`` returns 1.0 instead of nan.
+
+       Complex ``x``, ``dfn``, ``dfd`` and ``nc`` with a nonzero imaginary part are
+       deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
     """
+    x = _check_complex(x, "x")
+    dfn = _check_complex(dfn, "dfn")
+    dfd = _check_complex(dfd, "dfd")
+    nc = _check_complex(nc, "nc")
     res = 1 - special.ncfdtr(dfn, dfd, nc, x)
     x_, dfn_, dfd_, nc_ = np.broadcast_arrays(x, dfn, dfd, nc)
     sf = np.where(
@@ -267,7 +299,17 @@ def ncf_ppf(q, dfn, dfd, nc):
     Notes
     -----
     This uses ``scipy.special.ncfdtri``.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``q``, ``dfn``, ``dfd`` and ``nc`` with a nonzero imaginary part are
+       deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
     """
+    q = _check_complex(q, "q")
+    dfn = _check_complex(dfn, "dfn")
+    dfd = _check_complex(dfd, "dfd")
+    nc = _check_complex(nc, "nc")
     return special.ncfdtri(dfn, dfd, nc, q)
 
 
@@ -280,6 +322,10 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
        NumPy integer and boolean values are converted to double. With int8 and uint8
        sample sizes the square root was half precision and products overflowed, which
        gave a wrong power or nan.
+
+       Complex ``effect_size``, ``nobs``, ``alpha`` and ``df`` with a nonzero imaginary
+       part are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
+       after statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -310,6 +356,10 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
     """
+    effect_size = _check_complex(effect_size, "effect_size")
+    nobs = _check_complex(nobs, "nobs")
+    alpha = _check_complex(alpha, "alpha")
+    df = _check_complex(df, "df")
     effect_size, nobs, alpha, df = _asarray_sequence(effect_size, nobs, alpha, df)
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -364,6 +414,10 @@ def normal_power(effect_size, nobs, alpha, alternative="two-sided", sigma=1.0):
        sample sizes the square root was half precision and products overflowed, which
        gave a wrong power or nan.
 
+       Complex ``effect_size``, ``nobs``, ``alpha`` and ``sigma`` with a nonzero
+       imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     Parameters
     ----------
     effect_size : float or array_like
@@ -388,6 +442,10 @@ def normal_power(effect_size, nobs, alpha, alternative="two-sided", sigma=1.0):
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
     """
+    effect_size = _check_complex(effect_size, "effect_size")
+    nobs = _check_complex(nobs, "nobs")
+    alpha = _check_complex(alpha, "alpha")
+    sigma = _check_complex(sigma, "sigma")
     effect_size, nobs, alpha, sigma = _asarray_sequence(
         effect_size, nobs, alpha, sigma
     )
@@ -434,6 +492,10 @@ def normal_power_het(
        sample sizes the square root was half precision and products overflowed, which
        gave a wrong power or nan.
 
+       Complex ``diff``, ``nobs``, ``alpha``, ``std_null`` and ``std_alternative`` with
+       a nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
+
     Parameters
     ----------
     diff : float or array_like
@@ -462,6 +524,11 @@ def normal_power_het(
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
     """
+    diff = _check_complex(diff, "diff")
+    nobs = _check_complex(nobs, "nobs")
+    alpha = _check_complex(alpha, "alpha")
+    std_null = _check_complex(std_null, "std_null")
+    std_alternative = _check_complex(std_alternative, "std_alternative")
     diff, nobs, alpha, std_null, std_alternative = _asarray_sequence(
         diff, nobs, alpha, std_null, std_alternative
     )
@@ -535,7 +602,19 @@ def normal_sample_size_one_tail(diff, power, alpha, std_null=1.0, std_alternativ
         ``nobs`` will be zero. This will be the case when power <= alpha if
         std_alternative is equal to std_null.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``diff``, ``power``, ``alpha``, ``std_null`` and ``std_alternative`` with
+       a nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
     """
+    diff = _check_complex(diff, "diff")
+    power = _check_complex(power, "power")
+    alpha = _check_complex(alpha, "alpha")
+    std_null = _check_complex(std_null, "std_null")
+    std_alternative = _check_complex(std_alternative, "std_alternative")
     diff, power, alpha, std_null, std_alternative = _asarray_sequence(
         diff, power, alpha, std_null, std_alternative
     )
@@ -577,7 +656,20 @@ def ftest_anova_power(effect_size, nobs, alpha, k_groups=2, df=None):
         Power of the test, e.g., 0.8, is one minus the probability of a
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``effect_size``, ``nobs``, ``alpha``, ``k_groups`` and ``df`` with a
+       nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
     """
+    effect_size = _check_complex(effect_size, "effect_size")
+    nobs = _check_complex(nobs, "nobs")
+    alpha = _check_complex(alpha, "alpha")
+    k_groups = _check_complex(k_groups, "k_groups")
+    df = _check_complex(df, "df")
     effect_size, nobs, alpha, k_groups = _asarray_sequence(
         effect_size, nobs, alpha, k_groups
     )
@@ -634,7 +726,18 @@ def ftest_power(effect_size, df2, df1, alpha, ncc=1):
     ftest_power with ncc=0 should also be correct for f_test in regression
     models, with df_num (df1) as number of constraints and d_denom (df2) as
     df_resid.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``effect_size``, ``df2``, ``df1``, ``alpha`` and ``ncc`` with a nonzero
+       imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
     """
+    effect_size = _check_complex(effect_size, "effect_size")
+    df2 = _check_complex(df2, "df2")
+    df1 = _check_complex(df1, "df1")
+    alpha = _check_complex(alpha, "alpha")
+    ncc = _check_complex(ncc, "ncc")
     effect_size, df2, df1, alpha = _asarray_sequence(effect_size, df2, df1, alpha)
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -699,7 +802,18 @@ def ftest_power_f2(effect_size, df_num, df_denom, alpha, ncc=1):
     ftest_power with ncc=0 should also be correct for f_test in regression
     models, with df_num (df1) as number of constraints and d_denom (df2) as
     df_resid.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``effect_size``, ``df_num``, ``df_denom``, ``alpha`` and ``ncc`` with a
+       nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
     """
+    effect_size = _check_complex(effect_size, "effect_size")
+    df_num = _check_complex(df_num, "df_num")
+    df_denom = _check_complex(df_denom, "df_denom")
+    alpha = _check_complex(alpha, "alpha")
+    ncc = _check_complex(ncc, "ncc")
     # a list effect_size used to be repeated by the multiplication below
     effect_size, df_num, df_denom, alpha = _asarray_sequence(
         effect_size, df_num, df_denom, alpha
@@ -1150,6 +1264,10 @@ class TTestPower(Power):
            sample sizes the square root was half precision and products overflowed,
            which gave a wrong power or nan.
 
+           Complex ``effect_size``, ``nobs``, ``alpha`` and ``df`` with a nonzero
+           imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+           ``TypeError`` after statsmodels 0.18 is released.
+
         Parameters
         ----------
         effect_size : float
@@ -1247,7 +1365,13 @@ class TTestPower(Power):
         of the power equation, for example because it has no solution, a
         ``ConvergenceWarning`` is issued and ``nan`` is returned.
 
+        .. versionchanged:: 0.16.0
+
+           Complex ``effect_size``, ``nobs``, ``alpha`` and ``power`` with a nonzero
+           imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+           ``TypeError`` after statsmodels 0.18 is released.
         """
+        power = _check_complex(power, "power")
         # Validate `alternative` up front so an invalid value raises a clear
         # error instead of being swallowed by the root finder (GH#9378).
         # Otherwise e.g. ``alternative="one-sided"`` returns ``nan`` with a
@@ -1310,6 +1434,10 @@ class TTestIndPower(Power):
            sample sizes the square root was half precision and products overflowed,
            which gave a wrong power or nan.
 
+           Complex ``effect_size``, ``nobs1``, ``alpha``, ``ratio`` and ``df`` with a
+           nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+           raise a ``TypeError`` after statsmodels 0.18 is released.
+
         Parameters
         ----------
         effect_size : float
@@ -1369,6 +1497,8 @@ class TTestIndPower(Power):
            ``ValueError``.
 
         """
+        nobs1 = _check_complex(nobs1, "nobs1")
+        ratio = _check_complex(ratio, "ratio")
 
         # negative ratios have no sample-size interpretation and used to
         # crash with a bare ZeroDivisionError or return nan
@@ -1483,7 +1613,12 @@ class TTestIndPower(Power):
            negative or NaN ``ratio`` raises a ``ValueError``, it used to
            return nan with a ``ConvergenceWarning``.
 
+           Complex ``effect_size``, ``nobs1``, ``alpha``, ``power`` and ``ratio`` with a
+           nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+           raise a ``TypeError`` after statsmodels 0.18 is released.
+
         """
+        power = _check_complex(power, "power")
         if ratio is not None:
             # validate before the root finding, which swallows ValueError and
             # returns nan with a ConvergenceWarning instead
@@ -1540,6 +1675,10 @@ class NormalIndPower(Power):
            sizes the square root was half precision and products overflowed, which gave
            a wrong power or nan.
 
+           Complex ``effect_size``, ``nobs1``, ``alpha`` and ``ratio`` with a nonzero
+           imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+           ``TypeError`` after statsmodels 0.18 is released.
+
         Parameters
         ----------
         effect_size : float
@@ -1583,6 +1722,8 @@ class NormalIndPower(Power):
         ValueError
             If ``ratio`` is negative or NaN.
         """
+        nobs1 = _check_complex(nobs1, "nobs1")
+        ratio = _check_complex(ratio, "ratio")
         if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
         # a negative or NaN ratio used to fall into the one sample case below
@@ -1686,7 +1827,12 @@ class NormalIndPower(Power):
            ``ValueError``. The root finding used to swallow the error and
            return nan with a ``ConvergenceWarning``, or the power of the one
            sample test was used for a negative ``ratio``.
+
+           Complex ``effect_size``, ``nobs1``, ``alpha``, ``power`` and ``ratio`` with a
+           nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+           raise a ``TypeError`` after statsmodels 0.18 is released.
         """
+        power = _check_complex(power, "power")
         if ratio is not None:
             # validate before the root finding, which swallows ValueError and
             # returns nan with a ConvergenceWarning instead
@@ -1800,7 +1946,15 @@ class FTestPower(Power):
 
         ftest_power with ncc=0 should also be correct for f_test in regression
         models, with df_num and d_denom as defined there. (not verified yet)
+
+        .. versionchanged:: 0.16.0
+
+           Complex ``effect_size``, ``df_num``, ``df_denom``, ``alpha`` and ``ncc`` with
+           a nonzero imaginary part are deprecated and give a ``FutureWarning``. They
+           will raise a ``TypeError`` after statsmodels 0.18 is released.
         """
+        df_num = _check_complex(df_num, "df_num")
+        df_denom = _check_complex(df_denom, "df_denom")
         if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
         if np.any(np.asarray(df_num) <= 0) or np.any(np.asarray(df_denom) <= 0):
@@ -1881,7 +2035,14 @@ class FTestPower(Power):
         of the power equation, for example because it has no solution, a
         ``ConvergenceWarning`` is issued and ``nan`` is returned.
 
+        .. versionchanged:: 0.16.0
+
+           Complex ``effect_size``, ``df_num``, ``df_denom``, ``alpha``, ``power`` and
+           ``ncc`` with a nonzero imaginary part are deprecated and give a
+           ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
         """
+        power = _check_complex(power, "power")
         if kwargs:
             if "nobs" in kwargs:
                 warnings.warn("nobs is not used", stacklevel=2)
@@ -1974,6 +2135,12 @@ class FTestPowerF2(Power):
 
         ftest_power with ncc=0 should also be correct for f_test in regression
         models, with df_num and d_denom as defined there. (not verified yet)
+
+        .. versionchanged:: 0.16.0
+
+           Complex ``effect_size``, ``df_num``, ``df_denom``, ``alpha`` and ``ncc`` with
+           a nonzero imaginary part are deprecated and give a ``FutureWarning``. They
+           will raise a ``TypeError`` after statsmodels 0.18 is released.
         """
         if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -2045,7 +2212,14 @@ class FTestPowerF2(Power):
         of the power equation, for example because it has no solution, a
         ``ConvergenceWarning`` is issued and ``nan`` is returned.
 
+        .. versionchanged:: 0.16.0
+
+           Complex ``effect_size``, ``df_num``, ``df_denom``, ``alpha``, ``power`` and
+           ``ncc`` with a nonzero imaginary part are deprecated and give a
+           ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
         """
+        power = _check_complex(power, "power")
 
         return super().solve_power(
             effect_size=effect_size,
@@ -2093,6 +2267,13 @@ class FTestAnovaPower(Power):
             type II error. Power is the probability that the test correctly
             rejects the Null Hypothesis if the Alternative Hypothesis is true.
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``effect_size``, ``nobs``, ``alpha`` and ``k_groups`` with a nonzero
+           imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+           ``TypeError`` after statsmodels 0.18 is released.
         """
         return ftest_anova_power(effect_size, nobs, alpha, k_groups=k_groups)
 
@@ -2152,7 +2333,13 @@ class FTestAnovaPower(Power):
            Effect sizes larger than 1 are found, and nan with a
            ``ConvergenceWarning`` is returned if there is no solution. Both
            cases used to raise a ``ValueError``.
+
+           Complex ``effect_size``, ``nobs``, ``alpha``, ``power`` and ``k_groups`` with
+           a nonzero imaginary part are deprecated and give a ``FutureWarning``. They
+           will raise a ``TypeError`` after statsmodels 0.18 is released.
         """
+        power = _check_complex(power, "power")
+        k_groups = _check_complex(k_groups, "k_groups")
         # update start values for root finding
         if k_groups is not None:
             self.start_ttp["nobs"] = k_groups * 10
@@ -2250,6 +2437,13 @@ class GofChisquarePower(Power):
             type II error. Power is the probability that the test correctly
             rejects the Null Hypothesis if the Alternative Hypothesis is true.
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
         """
         from statsmodels.stats.gof import chisquare_power
 
@@ -2304,7 +2498,13 @@ class GofChisquarePower(Power):
         of the power equation, for example because it has no solution, a
         ``ConvergenceWarning`` is issued and ``nan`` is returned.
 
+        .. versionchanged:: 0.16.0
+
+           Complex ``alpha`` and ``power`` with a nonzero imaginary part are deprecated
+           and give a ``FutureWarning``. They will raise a ``TypeError`` after
+           statsmodels 0.18 is released.
         """
+        power = _check_complex(power, "power")
         return super().solve_power(
             effect_size=effect_size, nobs=nobs, n_bins=n_bins, alpha=alpha, power=power
         )

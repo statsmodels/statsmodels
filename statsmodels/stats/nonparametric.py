@@ -681,6 +681,12 @@ def rank_compare_2ordinal(count1, count2, ddof=1, use_t=True):
 
         p = P(x1 > x2) + 0.5 * P(x1 = x2)
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``count1`` and ``count2`` with a nonzero imaginary part are deprecated
+       and give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+       0.18 is released.
+
     Parameters
     ----------
     count1 : array_like
@@ -722,6 +728,8 @@ def rank_compare_2ordinal(count1, count2, ddof=1, use_t=True):
     function `rank_compare_2indep`.
 
     """
+    count1 = _check_complex(count1, "count1")
+    count2 = _check_complex(count2, "count2")
 
     # a column of counts is squeezed, the dtype is kept for nobs
     count1 = array_like(count1, "count1", dtype=None, ndim=1)
@@ -1066,7 +1074,16 @@ def cohensd2problarger(d):
     -------
     prob : float or ndarray
         Prob(x1 > x2)
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``d`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
+    d = _check_complex(d, "d")
 
     return stats.norm.cdf(d / np.sqrt(2))
 
@@ -1272,6 +1289,13 @@ def samplesize_rank_compare_onetail(
     the reference group sample size is larger, equal to, or smaller
     than the treatment group sample size, respectively.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``synthetic_sample``, ``reference_sample``, ``alpha``, ``power`` and
+       ``nobs_ratio`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Examples
     --------
     The data for the placebo group of a clinical trial published in
@@ -1304,6 +1328,11 @@ def samplesize_rank_compare_onetail(
     .. [2] Thall, P. F., and Vail, S. C. "Some covariance models for longitudinal
         count data with overdispersion". Biometrics, pp. 657-671, 1990.
     """
+    synthetic_sample = _check_complex(synthetic_sample, "synthetic_sample")
+    reference_sample = _check_complex(reference_sample, "reference_sample")
+    alpha = _check_complex(alpha, "alpha")
+    power = _check_complex(power, "power")
+    nobs_ratio = _check_complex(nobs_ratio, "nobs_ratio")
     synthetic_sample = np.asarray(synthetic_sample)
     reference_sample = np.asarray(reference_sample)
 

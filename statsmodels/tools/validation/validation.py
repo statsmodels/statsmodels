@@ -87,8 +87,9 @@ def _check_complex(obj, name):
     -------
     object
         A copy of `obj` with real values if it is complex with zero imaginary
-        part, as an ndarray unless it is a pandas object, and otherwise `obj`
-        itself.
+        part, as an ndarray unless it is a pandas object or a scalar, and
+        otherwise `obj` itself. A Python complex becomes a float and a NumPy
+        complex scalar a NumPy real scalar.
     """
     if isinstance(obj, pd.DataFrame):
         # by column, since a frame with other columns is an object array
@@ -116,6 +117,10 @@ def _check_complex(obj, name):
     else:
         arr = np.asarray(obj)
         if np.all(arr.imag == 0):
+            if arr.ndim == 0 and not isinstance(obj, np.ndarray):
+                # a scalar, such as a count or a sample size, stays a scalar
+                real = arr.real[()]
+                return real if isinstance(obj, np.generic) else real.item()
             # a copy, so that the result does not share memory with obj
             return arr.real.copy()
     warnings.warn(

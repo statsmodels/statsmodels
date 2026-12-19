@@ -449,6 +449,23 @@ def test_check_complex_zero_imaginary_part(complex_dtype, real_dtype):
     assert out.dtype == np.float64
 
 
+@pytest.mark.parametrize(
+    "x, expected_type",
+    [
+        (2 + 0j, float),
+        (np.complex128(2), np.float64),
+        (np.complex64(2), np.float32),
+        (np.array(2 + 0j), np.ndarray),
+    ],
+    ids=["complex", "complex128", "complex64", "0-d array"],
+)
+def test_check_complex_zero_imaginary_part_scalar(x, expected_type):
+    # a scalar, such as a count, stays a scalar of the same kind
+    out = _check_complex(x, "x")
+    assert type(out) is expected_type
+    assert out == 2.0
+
+
 def test_check_complex_zero_imaginary_part_pandas():
     index = pd.date_range("2000-01-01", periods=3, name="date")
     s = pd.Series([1.0, 2.0, 3.0], index=index, name="y", dtype=complex)

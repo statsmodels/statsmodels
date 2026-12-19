@@ -211,6 +211,12 @@ def proportion_confint(
     """
     Confidence interval for a binomial proportion
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Parameters
     ----------
     count : {int or float, array_like}
@@ -290,6 +296,7 @@ def proportion_confint(
        "Interval Estimation for a Binomial Proportion", Statistical
        Science 16 (2): 101-133. doi:10.1214/ss/1009213286.
     """
+    alpha = _check_complex(alpha, "alpha")
     is_scalar = np.isscalar(count) and np.isscalar(nobs)
     is_pandas = isinstance(count, (pd.Series, pd.DataFrame))
     count_a = array_like(count, "count", optional=False, mindim=None)
@@ -527,6 +534,10 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+       Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Levin, Bruce, "A representation for multinomial cumulative
@@ -551,6 +562,7 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
            small counts in a large number of cells," Journal of Statistical
            Software, Vol. 5, No. 6, 2000, pp. 1-24.
     """
+    alpha = _check_complex(alpha, "alpha")
     alpha = float_like(alpha, "alpha")
     if not 0 < alpha < 1:
         raise ValueError("alpha must be in (0, 1), bounds excluded")
@@ -921,6 +933,10 @@ def proportion_effectsize(prop1, prop2, method="normal"):
        Integer and boolean `prop1` and `prop2` are converted to double. The effect size
        of int8, uint8 and boolean proportions was computed in half precision.
 
+       Complex ``prop1`` and ``prop2`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -929,6 +945,8 @@ def proportion_effectsize(prop1, prop2, method="normal"):
     >>> sm.stats.proportion_effectsize([0.3, 0.4, 0.5], 0.4)
     array([-0.21015893,  0.        ,  0.20135792])
     """
+    prop1 = _check_complex(prop1, "prop1")
+    prop2 = _check_complex(prop2, "prop2")
     if method != "normal":
         raise ValueError('only "normal" is implemented')
     if np.any(np.asarray(prop1) < 0) or np.any(np.asarray(prop1) > 1):
@@ -972,7 +990,17 @@ def std_prop(prop, nobs):
     std : float, ndarray, Series or DataFrame
         standard error for a proportion of nobs independent observations. A
         pandas object if prop or nobs is one.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``prop`` and ``nobs`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
     """
+    prop = _check_complex(prop, "prop")
+    nobs = _check_complex(nobs, "nobs")
     prop = _sequence_to_array(prop)
     nobs = _sequence_to_array(nobs)
     return np.sqrt(prop * (1.0 - prop) / nobs)
@@ -1059,7 +1087,17 @@ def binom_tost(count, nobs, low, upp):
         p-value of equivalence test
     pval_low, pval_upp : float or ndarray
         p-values of lower and upper one-sided tests
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``count``, ``nobs``, ``low`` and ``upp`` with a nonzero imaginary part
+       are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
+       after statsmodels 0.18 is released.
     """
+    low = _check_complex(low, "low")
+    upp = _check_complex(upp, "upp")
     if np.any(np.asarray(low) >= np.asarray(upp)):
         raise ValueError(
             f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
@@ -1098,7 +1136,19 @@ def binom_tost_reject_interval(low, upp, nobs, alpha=0.05):
         lower and upper bound of rejection region. x_low has the shape that
         low, nobs and alpha broadcast to, and x_upp the shape of upp, nobs
         and alpha.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``low``, ``upp``, ``nobs`` and ``alpha`` with a nonzero imaginary part
+       are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
+       after statsmodels 0.18 is released.
     """
+    low = _check_complex(low, "low")
+    upp = _check_complex(upp, "upp")
+    nobs = _check_complex(nobs, "nobs")
+    alpha = _check_complex(alpha, "alpha")
     if not np.all(np.less(low, upp)):
         raise ValueError(
             f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
@@ -1169,7 +1219,14 @@ def binom_test_reject_interval(value, nobs, alpha=0.05, alternative="two-sided")
 
         ``value``, ``nobs`` and ``alpha`` can be array_like. Invalid
         arguments raise a ``ValueError``.
+
+       Complex ``value``, ``nobs`` and ``alpha`` with a nonzero imaginary part are
+       deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
     """
+    value = _check_complex(value, "value")
+    nobs = _check_complex(nobs, "nobs")
+    alpha = _check_complex(alpha, "alpha")
     alternative = string_like(
         alternative,
         "alternative",
@@ -1244,7 +1301,16 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
 
     The one-sided alternatives broadcast over `count`, `nobs` and `prop`,
     which is used by `binom_tost` and `test_poisson_2indep`.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``count``, ``nobs`` and ``prop`` with a nonzero imaginary part are
+       deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
     """
+    count = _check_complex(count, "count")
+    nobs = _check_complex(nobs, "nobs")
+    prop = _check_complex(prop, "prop")
     alternative = string_like(
         alternative,
         "alternative",
@@ -1315,7 +1381,13 @@ def power_binom_tost(low, upp, nobs, p_alt=None, alpha=0.05):
 
         The power is zero if the rejection region is empty. Previously a
         negative value was returned.
+
+       Complex ``low``, ``upp``, ``nobs``, ``p_alt`` and ``alpha`` with a nonzero
+       imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
     """
+    nobs = _check_complex(nobs, "nobs")
+    p_alt = _check_complex(p_alt, "p_alt")
     if p_alt is None:
         p_alt = 0.5 * (np.asarray(low) + np.asarray(upp))
     elif not np.all(np.greater_equal(p_alt, 0) & np.less_equal(p_alt, 1)):
@@ -1437,11 +1509,23 @@ def power_ztost_prop(
     The ``dist='binom'`` results match PASS,
     The ``dist='norm'`` results look reasonable, but no benchmark is available.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``low``, ``upp``, ``nobs``, ``p_alt``, ``alpha`` and ``variance_prop``
+       with a nonzero imaginary part are deprecated and give a ``FutureWarning``. They
+       will raise a ``TypeError`` after statsmodels 0.18 is released.
+
     References
     ----------
     SAS Manual: Chapter 68: The Power Procedure, Computational Resources
     PASS Chapter 110: Equivalence Tests for One Proportion.
     """
+    low = _check_complex(low, "low")
+    upp = _check_complex(upp, "upp")
+    nobs = _check_complex(nobs, "nobs")
+    p_alt = _check_complex(p_alt, "p_alt")
+    alpha = _check_complex(alpha, "alpha")
+    variance_prop = _check_complex(variance_prop, "variance_prop")
     if not np.all(np.less(low, upp)):
         raise ValueError(
             f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
@@ -1582,7 +1666,16 @@ def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var
     produces the same p-value as ``proportions_chisquare``, since the
     chisquare is the distribution of the square of a standard normal
     distribution.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``count``, ``nobs`` and ``value`` with a nonzero imaginary part are
+       deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
     """
+    count = _check_complex(count, "count")
+    nobs = _check_complex(nobs, "nobs")
+    value = _check_complex(value, "value")
     # TODO: verify that this really holds
     # TODO: add continuity correction or other improvements for small samples
     # TODO: change options similar to propotion_ztost ?
@@ -1681,7 +1774,15 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
     Notes
     -----
     checked only for 1 sample case
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``count``, ``nobs``, ``low`` and ``upp`` with a nonzero imaginary part
+       are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
+       after statsmodels 0.18 is released.
     """
+    low = _check_complex(low, "low")
+    upp = _check_complex(upp, "upp")
     if np.any(np.asarray(low) >= np.asarray(upp)):
         raise ValueError(
             f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
@@ -1759,7 +1860,16 @@ def proportions_chisquare(count, nobs, value=None):
     all proportions are jointly tested against this value. If value is not
     given and count and nobs are not scalar, then the null hypothesis is
     that all samples have the same proportion.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``count``, ``nobs`` and ``value`` with a nonzero imaginary part are
+       deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
     """
+    count = _check_complex(count, "count")
+    nobs = _check_complex(nobs, "nobs")
+    value = _check_complex(value, "value")
     count = np.asarray(count)
     nobs = np.atleast_1d(nobs)
     if not np.all(np.isfinite(count)):
@@ -1828,6 +1938,12 @@ def proportions_chisquare_allpairs(count, nobs, multitest_method="hs"):
     Notes
     -----
     Yates continuity correction is not available.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``count`` and ``nobs`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
     """
     count = np.asarray(count)
     nobs = np.broadcast_to(np.asarray(nobs), count.shape)
@@ -1882,6 +1998,12 @@ def proportions_chisquare_pairscontrol(
     Yates continuity correction is not available.
 
     ``value`` and ``alternative`` options are not yet implemented.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``count`` and ``nobs`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
     """
     _ = string_like(
         alternative,
@@ -1929,6 +2051,10 @@ def confint_proportions_2indep(
        score intervals of int8 and uint8 counts were wrong or raised, and depending on
        ``compare`` also those of int16 and uint64 counts, such as the sum of a uint8
        indicator.
+
+       Complex ``count1``, ``nobs1``, ``count2``, ``nobs2`` and ``alpha`` with a nonzero
+       imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -2029,6 +2155,11 @@ def confint_proportions_2indep(
        in Statistics - Theory and Methods 40 (7): 1271-82.
        https://doi.org/10.1080/03610920903576580.
     """
+    count1 = _check_complex(count1, "count1")
+    nobs1 = _check_complex(nobs1, "nobs1")
+    count2 = _check_complex(count2, "count2")
+    nobs2 = _check_complex(nobs2, "nobs2")
+    alpha = _check_complex(alpha, "alpha")
     if np.any(np.asarray(count1) < 0) or np.any(np.asarray(count2) < 0):
         raise ValueError("count1 and count2 must be non-negative")
     if np.any(np.asarray(nobs1) <= 0) or np.any(np.asarray(nobs2) <= 0):
@@ -2277,6 +2408,12 @@ def confint_proportions_paired(table, method="newcomb", alpha=0.05):
     (``moverpairci`` with Wilson base and the phi correction) and
     ``PropCIs`` (``diffpropci.Wald.mp``).
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Newcombe, Robert G. 1998. "Improved Confidence Intervals for the
@@ -2297,6 +2434,7 @@ def confint_proportions_paired(table, method="newcomb", alpha=0.05):
     >>> confint_proportions_paired(table, method="wald")
     (-0.0566130751996..., 0.2187752373618...)
     """
+    alpha = _check_complex(alpha, "alpha")
     method = string_like(method, "method", options=("newcomb", "newcombe", "wald"))
     alpha = float_like(alpha, "alpha")
     if not 0 < alpha < 1:
@@ -2455,6 +2593,10 @@ def score_test_proportions_2indep(
        NumPy integer and boolean counts and sample sizes are converted to double. The
        products of int8 and boolean counts overflowed and gave a wrong statistic.
 
+       Complex ``count1``, ``nobs1``, ``count2``, ``nobs2`` and ``value`` with a nonzero
+       imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     Parameters
     ----------
     count1, nobs1 : int
@@ -2495,6 +2637,11 @@ def score_test_proportions_2indep(
     Status: experimental, the type or extra information in the return might
     change.
     """
+    count1 = _check_complex(count1, "count1")
+    nobs1 = _check_complex(nobs1, "nobs1")
+    count2 = _check_complex(count2, "count2")
+    nobs2 = _check_complex(nobs2, "nobs2")
+    value = _check_complex(value, "value")
     compare = string_like(
         compare, "compare", options=("diff", "ratio", "or", "odds-ratio"), lower=False
     )
@@ -2718,6 +2865,10 @@ def test_proportions_2indep(
        score methods gave wrong results for int8 and boolean counts, and the
        ``"logit-smoothed"`` method also for uint8 and int16 counts.
 
+       Complex ``count1``, ``nobs1``, ``count2``, ``nobs2`` and ``value`` with a nonzero
+       imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     Parameters
     ----------
     count1 : int
@@ -2806,6 +2957,11 @@ def test_proportions_2indep(
     - 'ratio': 'log-adjusted',
     - 'odds-ratio': 'logit-adjusted'
     """
+    count1 = _check_complex(count1, "count1")
+    nobs1 = _check_complex(nobs1, "nobs1")
+    count2 = _check_complex(count2, "count2")
+    nobs2 = _check_complex(nobs2, "nobs2")
+    value = _check_complex(value, "value")
     method_default = {
         "diff": "agresti-caffo",
         "ratio": "log-adjusted",
@@ -3137,7 +3293,15 @@ def tost_proportions_2indep(
 
     The TOST equivalence test delegates to `test_proportions_2indep` and has
     the same method and comparison options.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``count1``, ``nobs1``, ``count2``, ``nobs2``, ``low`` and ``upp`` with a
+       nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
     """
+    low = _check_complex(low, "low")
+    upp = _check_complex(upp, "upp")
 
     tt1 = test_proportions_2indep(
         count1,
@@ -3264,6 +3428,10 @@ def power_proportions_2indep(
        NumPy integer and boolean sample sizes are converted to double. The square roots
        of int8 and uint8 sample sizes were half precision, which changed the power.
 
+       Complex ``diff``, ``prop2``, ``nobs1``, ``ratio``, ``alpha`` and ``value`` with a
+       nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
+
     Parameters
     ----------
     diff : float or array_like
@@ -3297,6 +3465,12 @@ def power_proportions_2indep(
         If return_results is False, then only the power is returned as a
         float, or as an ndarray if an argument is array_like.
     """
+    diff = _check_complex(diff, "diff")
+    prop2 = _check_complex(prop2, "prop2")
+    nobs1 = _check_complex(nobs1, "nobs1")
+    ratio = _check_complex(ratio, "ratio")
+    alpha = _check_complex(alpha, "alpha")
+    value = _check_complex(value, "value")
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_power_het
 
@@ -3378,7 +3552,18 @@ def samplesize_proportions_2indep_onetail(
     nobs1 : float, ndarray or Series
         Number of observations in sample 1. An ndarray if an argument is
         array_like, a Series if diff or prop2 is a Series.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``diff``, ``prop2``, ``power``, ``ratio``, ``alpha`` and ``value`` with a
+       nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
     """
+    prop2 = _check_complex(prop2, "prop2")
+    ratio = _check_complex(ratio, "ratio")
+    value = _check_complex(value, "value")
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_sample_size_one_tail
 
