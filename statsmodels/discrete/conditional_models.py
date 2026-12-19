@@ -91,13 +91,12 @@ class _ConditionalModel(base.LikelihoodModel):
 
         # Split the data into groups and remove the groups that do not
         # contribute to the conditional likelihood
-        exog = array_like(exog, "exog", ndim=2)
         offset = getattr(self, "offset", None)
         self._endog_grp = []
         self._exog_grp = []
         self._groupsize = []
         if offset is not None:
-            offset = array_like(offset, "offset")
+            offset = np.asarray(offset)
             self._offset_grp = []
         self._offset = []
         self._sumy = []
