@@ -35,7 +35,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tools.tools import nan_dot, recipr
 from statsmodels.tools.validation import bool_like, float_like, is_int_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
 
 ERROR_INIT_KWARGS = False
 
@@ -1422,7 +1422,7 @@ class Results:
             exog_index = exog.index
 
         if exog is not None:
-            exog = np.asarray(exog)
+            exog = np.asarray(_integer_to_double(exog))
             if exog.ndim == 1 and _exog_is_one_column(self.model):
                 exog = exog[:, None]
             exog = np.atleast_2d(exog)  # needed in count model shape[1]

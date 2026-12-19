@@ -11,7 +11,7 @@ import warnings
 
 import numpy as np
 
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
 
 from . import utils
 
@@ -75,6 +75,7 @@ def plot_corr(dcorr, xnames=None, ynames=None, title=None, normcolor=False,
 
     .. plot:: plots/graphics_correlation_plot_corr.py
     """
+    dcorr = np.asarray(_integer_to_double(dcorr))
     dcorr = _check_complex(dcorr, "dcorr")
     if ax is None:
         create_colorbar = True

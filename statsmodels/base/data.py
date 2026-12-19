@@ -419,9 +419,12 @@ class ModelData:
         # for consistent outputs if endog is (n,1)
         # We call __array__() to convert to an array if the object is array-like
         # but not yet an array. For actual ndarrays, this does nothing.
+        # nullable dtypes convert before __array__(), which raises on pd.NA
+        endog = _integer_to_double(endog)
         yarr = _integer_to_double(self._get_yarr(endog.__array__()))
         xarr = None
         if exog is not None:
+            exog = _integer_to_double(exog)
             xarr = _integer_to_double(self._get_xarr(exog.__array__()))
             if xarr.ndim == 1:
                 xarr = xarr[:, None]
