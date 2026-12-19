@@ -79,6 +79,7 @@ provide a set of functions like sampling, PDF, CDF.
    StudentTCopula
    ExtremeValueCopula
    IndependenceCopula
+   copula_bv_ev
    rvs_kernel
 
 The Archimedean generator transforms used by ``ArchimedeanCopula`` and the
