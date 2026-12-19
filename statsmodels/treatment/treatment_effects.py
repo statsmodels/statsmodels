@@ -41,6 +41,7 @@ from statsmodels.regression.linear_model import WLS
 from statsmodels.stats.contrast import ContrastResults
 from statsmodels.tools.docstring import indent
 from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 def _mom_olsex(params, model):
@@ -94,7 +95,16 @@ def ate_ipw(endog, tind, prob, weighted=True, probt=None):
         Potential outcome mean for the untreated (control) group.
     pom1 : float
         Potential outcome mean for the treated group.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
+    endog = _check_complex(endog, "endog")
     w1 = (tind / prob)
     w0 = (1. - tind) / (1. - prob)
 

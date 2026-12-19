@@ -740,9 +740,13 @@ def S_hac_simple(x, nlags=None, weights_func=weights_bartlett):
        Integer and boolean `x` are converted to double. The products of small integer
        scores, such as int8, overflowed.
 
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     """
 
-    x = array_like(x, "x", dtype=np.floating, mindim=0)
+    x = array_like(x, "x", dtype=np.floating, mindim=0, allow_complex=False)
     if x.ndim == 1:
         x = x[:, None]
     n_periods = x.shape[0]
@@ -786,8 +790,12 @@ def S_white_simple(x):
        Integer and boolean `x` are converted to double. The products of small integer
        scores, such as int8, overflowed.
 
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     """
-    x = array_like(x, "x", dtype=np.floating, mindim=0)
+    x = array_like(x, "x", dtype=np.floating, mindim=0, allow_complex=False)
     if x.ndim == 1:
         x = x[:, None]
     return np.dot(x.T, x)
@@ -1258,10 +1266,14 @@ def S_nw_panel(xw, weights, groupidx):
 
        Integer and boolean `xw` are converted to double. The products of small integer
        scores, such as int8, overflowed.
+
+       Complex ``xw`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
     nlags = len(weights)-1
 
-    xw = array_like(xw, "xw", dtype=np.floating, mindim=0)
+    xw = array_like(xw, "xw", dtype=np.floating, mindim=0, allow_complex=False)
     S = weights[0] * np.dot(xw.T, xw)  # weights just for completeness
     for lag in range(1, nlags+1):
         xw0, xwlag = lagged_groups(xw, lag, groupidx)

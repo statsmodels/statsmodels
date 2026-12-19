@@ -27,6 +27,7 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
+from statsmodels.tools.validation.validation import _check_complex
 
 from . import norms
 from ._qn import _qn
@@ -728,6 +729,10 @@ def scale_trimmed(data, alpha, center="median", axis=0, distr=None, distargs=Non
        that of the full sample. The trimmed sample used to be empty and the
        scale 0.
 
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Examples
     --------
     for normal distribution
@@ -754,7 +759,7 @@ def scale_trimmed(data, alpha, center="median", axis=0, distr=None, distargs=Non
     if distargs is None:
         distargs = ()
 
-    x = np.array(data, copy=True)  # make copy for inplace sort
+    x = np.array(_check_complex(data, "data"), copy=True)  # make copy for inplace sort
     if axis is None:
         x = x.ravel()
         axis = 0
@@ -903,6 +908,12 @@ def scale_tau(
     The normalization has been added to match R robustbase.
     R robustbase uses by default ddof=0, with option to set it to 2.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Maronna, Ricardo A, and Ruben H Zamar. “Robust Estimates of Location
@@ -910,7 +921,7 @@ def scale_tau(
        (November 1, 2002): 307-17. https://doi.org/10.1198/004017002188618509.
     """
 
-    x = np.asarray(data)
+    x = np.asarray(_check_complex(data, "data"))
     nobs = x.shape[0]
 
     med_x = np.median(x, 0)

@@ -90,7 +90,12 @@ def corr_nearest(corr, threshold=1e-15, n_fact=100):
        rounding prevents for most matrices with 10 or more columns. All
        iterations ran and an ``IterationLimitWarning`` was issued although
        the iterations had converged. Results change by 1e-12 or less.
+
+       Complex ``corr`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
+    corr = _check_complex(corr, "corr")
     k_vars = corr.shape[0]
     if k_vars != corr.shape[1]:
         raise ValueError("matrix is not square")
@@ -171,7 +176,14 @@ def corr_clipped(corr, threshold=1e-15):
 
     ``cov_clipped`` is 40 or more times faster than ``cov_nearest`` in simple
     example, but has a slightly larger approximation error.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``corr`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
+    corr = _check_complex(corr, "corr")
     x_new, clipped = clip_evals(corr, value=threshold)
     if not clipped:
         return corr
@@ -292,6 +304,12 @@ def cov_nearest(
     range of -1e-16.
 
     Assumes input covariance matrix is symmetric.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``cov`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     from statsmodels.stats.moment_helpers import corr2cov, cov2corr
@@ -607,6 +625,10 @@ class FactoredPSDMatrix:
            A 1d `root` gave wrong results instead of being used as a
            single column.
 
+       Complex ``diag`` and ``root`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
+
     Notes
     -----
     The matrix is represented internally in the form Diag^{1/2}(I +
@@ -620,8 +642,10 @@ class FactoredPSDMatrix:
     """
 
     def __init__(self, diag, root):
-        self.diag = array_like(diag, "diag", dtype=np.floating)
-        self.root = array_like(root, "root", dtype=np.floating, ndim=2)
+        self.diag = array_like(diag, "diag", dtype=np.floating, allow_complex=False)
+        self.root = array_like(
+            root, "root", dtype=np.floating, ndim=2, allow_complex=False
+        )
         root = self.root / np.sqrt(self.diag)[:, None]
         u, s, vt = np.linalg.svd(root, 0)
         self.factor = u
@@ -780,6 +804,10 @@ def corr_nearest_factor(
        target with an exact one-factor structure, or stop at ``maxiter``.
        Results change; exact factor structures are now recovered.
 
+       Complex ``corr`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     This routine is useful when one has an approximate correlation
     matrix that is not positive semidefinite, and there is need to
     estimate the inverse, square root, or inverse square root of the
@@ -823,6 +851,7 @@ def corr_nearest_factor(
     >>> rslt = corr_nearest_factor(corr, 3)
     """
 
+    corr = _check_complex(corr, "corr")
     p, _ = corr.shape
 
     # Starting values (following the PCA method in BHR).
@@ -945,6 +974,12 @@ def cov_nearest_factor_homog(cov, rank, *, rng=None):
     The one-dimensional search for the optimal value of k is not
     convex, so a local minimum could be obtained.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``cov`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Examples
     --------
     Hard thresholding a covariance matrix may result in a matrix that
@@ -960,6 +995,7 @@ def cov_nearest_factor_homog(cov, rank, *, rng=None):
     >>> rslt = cov_nearest_factor_homog(cov, 3)
     """
 
+    cov = _check_complex(cov, "cov")
     m, n = cov.shape
     rng = check_random_state(rng)
     Q, Lambda, _ = svds(cov, rank, **{RANDOM_STATE_RNG: rng})
@@ -1265,12 +1301,17 @@ class GaussianMultivariateKernel(MultivariateKernel):
            The univariate kernels were summed instead of multiplied, which
            gave wrong weights if `loc` has more than one column.
 
+           Complex ``x`` and ``loc`` with a nonzero imaginary part are deprecated and
+           give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+           0.18 is released.
+
         .. versionchanged:: 0.16.0
 
            Integer and boolean `loc` are converted to double. The squared distances of
            small integer points and locations, such as int8, overflowed.
         """
-        loc = array_like(loc, "loc", dtype=np.floating, mindim=0)
+        x = _check_complex(x, "x")
+        loc = array_like(loc, "loc", dtype=np.floating, mindim=0, allow_complex=False)
         return np.exp(-(((x - loc) ** 2) / (2 * self.bw2)).sum(1)) / self.bwk
 
 

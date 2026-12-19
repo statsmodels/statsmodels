@@ -1760,6 +1760,11 @@ def ztest(
     -----
     usevar can be pooled or unequal in two sample case
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``x1`` and ``x2`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
     # TODO: this should delegate to CompareMeans like ttest_ind
     #       However that does not implement ddof
@@ -1774,13 +1779,13 @@ def ztest(
     # a list ddof cannot be subtracted from nobs
     ddof = np.asarray(ddof)
 
-    x1 = np.asarray(x1)
+    x1 = np.asarray(_check_complex(x1, "x1"))
     nobs1 = x1.shape[0]
     x1_mean = x1.mean(0)
     x1_var = x1.var(0)
 
     if x2 is not None:
-        x2 = np.asarray(x2)
+        x2 = np.asarray(_check_complex(x2, "x2"))
         nobs2 = x2.shape[0]
         x2_mean = x2.mean(0)
         x2_var = x2.var(0)
@@ -1858,6 +1863,12 @@ def zconfint(
 
     ``value`` shifts the confidence interval so it is centered at
     `x1_mean - x2_mean - value`
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``x1`` and ``x2`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
     # usevar is not used, always pooled
     # mostly duplicate code from ztest
@@ -1868,12 +1879,12 @@ def zconfint(
     # a list ddof cannot be subtracted from nobs
     ddof = np.asarray(ddof)
 
-    x1 = np.asarray(x1)
+    x1 = np.asarray(_check_complex(x1, "x1"))
     nobs1 = x1.shape[0]
     x1_mean = x1.mean(0)
     x1_var = x1.var(0)
     if x2 is not None:
-        x2 = np.asarray(x2)
+        x2 = np.asarray(_check_complex(x2, "x2"))
         nobs2 = x2.shape[0]
         x2_mean = x2.mean(0)
         x2_var = x2.var(0)
@@ -1927,6 +1938,11 @@ def ztost(x1, low, upp, x2=None, usevar="pooled", ddof=1.0):
     -----
     checked only for 1 sample case
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``x1`` and ``x2`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
     if np.any(np.asarray(low) >= np.asarray(upp)):
         # bounds may be vectorized per endpoint, so compare elementwise

@@ -17,6 +17,7 @@ from statsmodels.base.data import _integer_to_double
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.tools.sm_exceptions import InvalidTestWarning
 from statsmodels.tools.validation import float_like, string_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 @dataclass(frozen=True, slots=True)
@@ -652,6 +653,10 @@ def combine_effects(
             A single sample raises ValueError, and a single column is
             used as 1-d. A single sample gave nan with warnings, a column
             gave results that were arrays or wrong.
+
+       Complex ``effect`` and ``variance`` with a nonzero imaginary part are deprecated
+       and give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+       0.18 is released.
     variance : array_like
         Variance of mean or effect size measure for all samples.
     method_re : {"iterated", "pm", "chi2", "dl"}, optional
@@ -756,6 +761,8 @@ def combine_effects(
 
     # lists and tuples are converted so that the computations below work, arrays
     # and pandas objects are used as they are
+    effect = _check_complex(effect, "effect")
+    variance = _check_complex(variance, "variance")
     effect, variance = (
         _integer_to_double(np.asarray(v) if isinstance(v, (list, tuple)) else v)
         for v in (effect, variance)

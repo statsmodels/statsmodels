@@ -20,6 +20,7 @@ from scipy.special import comb
 
 from statsmodels.base.data import _integer_to_double
 from statsmodels.tools.validation import bool_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 def _convert_to_multidim(x):
@@ -411,9 +412,13 @@ def cov2corr(cov, return_std=False, *, result_object: bool | None = None):
 
        Integer and boolean `cov` is converted to double. The standard deviations of int8
        and uint8 covariances were computed in half precision.
+
+       Complex ``cov`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
     result_object = bool_like(result_object, "result_object", optional=True)
-    cov = _integer_to_double(np.asanyarray(cov))
+    cov = _integer_to_double(np.asanyarray(_check_complex(cov, "cov")))
     if np.any(np.diag(cov) < 0):
         raise ValueError(
             "diagonal of cov must be non-negative (variances), got "
@@ -479,5 +484,14 @@ def se_cov(cov):
     -------
     std : ndarray
         Standard deviation from diagonal of cov.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``cov`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
+    cov = _check_complex(cov, "cov")
     return np.sqrt(np.diag(cov))

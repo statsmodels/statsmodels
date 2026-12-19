@@ -4,6 +4,7 @@ from scipy.optimize import minimize_scalar
 from statsmodels.base.data import _integer_to_double
 from statsmodels.robust import mad
 from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 class BoxCox:
@@ -49,6 +50,10 @@ class BoxCox:
            data was half precision, so the transformation and the lambda of
            ``method="loglik"`` changed slightly.
 
+           Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
+
         References
         ----------
         Guerrero, Victor M. 1993. "Time-series analysis supported by power
@@ -61,7 +66,7 @@ class BoxCox:
         Box, G. E. P., and D. R. Cox. 1964. "An Analysis of Transformations".
         *Journal of the Royal Statistical Society*. 26 (2): 211-252.
         """
-        x = _integer_to_double(np.asarray(x))
+        x = _integer_to_double(np.asarray(_check_complex(x, "x")))
 
         if np.any(x <= 0):
             raise ValueError("Non-positive x.")
@@ -100,9 +105,17 @@ class BoxCox:
         -------
         y : ndarray
             The untransformed series.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
         """
         method = string_like(method, "method", options=("naive",))
-        x = np.asarray(x)
+        x = np.asarray(_check_complex(x, "x"))
 
         if method == "naive":
             if np.isclose(lmbda, 0.0):

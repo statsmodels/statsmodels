@@ -442,12 +442,18 @@ def fdrcorrection(pvals, alpha=0.05, method="indep", is_sorted=False):
     are also available in the function ``multipletests``, as ``method="fdr_bh"`` and
     ``method="fdr_by"``, respectively.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``pvals`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     See Also
     --------
     multipletests
 
     """
-    pvals = np.asarray(pvals)
+    pvals = np.asarray(_check_complex(pvals, "pvals"))
     if pvals.ndim != 1:
         raise ValueError("pvals must be 1-dimensional, that is of shape (n,)")
     # alpha == 1 is allowed here: fdrcorrection_twostage legitimately calls
@@ -711,6 +717,10 @@ def fdrcorrection_twostage(
 
            Boolean maxiter is used as documented. True and False were
            used as maxiter=1 and maxiter=0.
+
+       Complex ``pvals`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     iter : None, optional
         Removed keyword that is kept only for backwards compatibility.
         Passing anything other than the default ``None`` raises a

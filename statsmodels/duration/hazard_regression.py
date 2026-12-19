@@ -36,6 +36,7 @@ from statsmodels.tools.validation import (
     int_like,
     string_like,
 )
+from statsmodels.tools.validation.validation import _check_complex
 
 _predict_docstring = """
     Returns predicted values from the proportional hazards
@@ -2566,12 +2567,18 @@ class rv_discrete_float:
 
     Only a limited number of methods are implemented here compared to
     the other scipy distribution classes.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``xk`` and ``pk`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     def __init__(self, xk, pk):
 
-        self.xk = xk
-        self.pk = pk
+        self.xk = _check_complex(xk, "xk")
+        self.pk = _check_complex(pk, "pk")
         self.cpk = np.cumsum(self.pk, axis=1)
 
     @deprecate_kwarg("random_state", "rng")

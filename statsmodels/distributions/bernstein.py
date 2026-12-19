@@ -22,6 +22,7 @@ from statsmodels.distributions.tools import (
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.validation import array_like, int_like, is_int_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 class BernsteinDistribution:
@@ -48,10 +49,18 @@ class BernsteinDistribution:
         Total number of bins in the grid.
     _grid : _Grid
         Instance with grid helper methods and attributes.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``cdf_grid`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     def __init__(self, cdf_grid):
-        self.cdf_grid = cdf_grid = np.asarray(cdf_grid)
+        self.cdf_grid = cdf_grid = np.asarray(_check_complex(cdf_grid, "cdf_grid"))
         self.k_dim = cdf_grid.ndim
         self.k_grid = cdf_grid.shape
         self.k_grid_product = np.prod([i - 1 for i in self.k_grid])
@@ -378,6 +387,14 @@ class BernsteinDistributionUV(BernsteinDistribution):
     ----------
     cdf_grid : array_like
         cdf values on a equal spaced grid of the unit interval [0, 1].
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``cdf_grid`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     def cdf(self, x, method="binom"):
