@@ -2707,29 +2707,51 @@ def _check_equivalence_margins(low, upp):
         )
 
 
-def _check_low_zero_method_var(low, method_var):
+def _finite_margins(low, upp):
     """
-    Check that the variance method of the equivalence powers allows low = 0
+    Equivalence margins for the variance under the null hypothesis
 
     Parameters
     ----------
-    low : float or array_like
+    low : float or ndarray
         Lower equivalence margin for the rate ratio.
-    method_var : str
-        The validated method for the variance under the null hypothesis.
+    upp : float or ndarray
+        Upper equivalence margin for the rate ratio.
 
-    Raises
-    ------
-    NotImplementedError
-        If any element of ``low`` is 0 and ``method_var`` is not "alt". The
-        variance under the null hypothesis at a rate ratio of 0 is infinite.
+    Returns
+    -------
+    low, upp : ndarray
+        The margins with a margin of 0 or inf replaced by 1, so that the
+        variance under the null hypothesis can be computed without division
+        by zero or inf. The variance at a rate ratio of 0 or inf is infinite,
+        and ``_var_null_open_margins`` sets it.
     """
-    if method_var != "alt" and np.any(np.equal(low, 0)):
-        raise NotImplementedError(
-            f'method_var="{method_var}" is not available for low=0, where the '
-            "variance under the null hypothesis is infinite. Use "
-            'method_var="alt" for the one-sided test.'
-        )
+    low = np.where(np.equal(low, 0) | np.isposinf(low), 1.0, low)
+    upp = np.where(np.equal(upp, 0) | np.isposinf(upp), 1.0, upp)
+    return low, upp
+
+
+def _var_null_open_margins(v0_low, v0_upp, low, upp):
+    """
+    Variances under the null hypothesis at the equivalence margins
+
+    Parameters
+    ----------
+    v0_low, v0_upp : float or ndarray
+        The variances at the margins returned by ``_finite_margins``.
+    low : float or ndarray
+        Lower equivalence margin for the rate ratio.
+    upp : float or ndarray
+        Upper equivalence margin for the rate ratio.
+
+    Returns
+    -------
+    v0_low, v0_upp : ndarray
+        The variances, inf at a margin of 0 or inf.
+    """
+    v0_low = np.where(np.equal(low, 0) | np.isposinf(low), np.inf, v0_low)
+    v0_upp = np.where(np.equal(upp, 0) | np.isposinf(upp), np.inf, v0_upp)
+    return v0_low, v0_upp
 
 
 def power_equivalence_poisson_2indep(
@@ -2784,6 +2806,9 @@ def power_equivalence_poisson_2indep(
             negative margin returned nan.
     upp : float or array_like
         Upper equivalence margin for the rate ratio, rate1 / rate2.
+        ``upp=np.inf`` gives the power of the one-sided test of the null
+        hypothesis ``rate1 / rate2 <= low``. With ``low=0`` and
+        ``upp=np.inf`` the null hypothesis is empty and the power is 1.
     nobs_ratio : float or array_like, optional
         Sample size ratio, nobs2 = nobs_ratio * nobs1. All values must be
         positive and finite.
@@ -2806,13 +2831,15 @@ def power_equivalence_poisson_2indep(
         The variance of the test statistic for the null hypothesis given the
         rates under the alternative, can be either equal to the rates under
         the alternative ``method_var="alt"``, or estimated under the
-        constrained of the null hypothesis, ``method_var="score"``.
-        ``method_var="score"`` raises a ``NotImplementedError`` for
-        ``low=0``, where the variance under the null hypothesis is infinite.
+        constrained of the null hypothesis, ``method_var="score"``. With
+        ``method_var="score"`` the variance under the null hypothesis is
+        infinite at ``low=0`` and at ``upp=np.inf``, and `std_null_low` or
+        `std_null_upp` of the results is inf.
 
         .. versionchanged:: 0.16.0
 
-            It used to return nan for ``low=0``.
+            ``low=0`` and ``upp=np.inf`` give the power of the one-sided
+            test, as with ``method_var="alt"``. The power used to be nan.
     return_results : bool, optional
         If true, then a results instance with extra information is returned,
         otherwise only the computed power is returned.
@@ -2829,6 +2856,12 @@ def power_equivalence_poisson_2indep(
 
     Notes
     -----
+    A margin of 0 or inf is an empty side of the null hypothesis, which the
+    test always rejects, and the power is that of the one-sided test at the
+    other margin. With ``method_var="score"`` the variance under the null
+    hypothesis grows without bound as a margin approaches 0 or inf, and the
+    power falls toward 0. It is not continuous at a margin of 0 or inf.
+
     .. versionchanged:: 0.16.0
 
         The power is changed if ``nobs_ratio`` is not equal to 1. The variances
@@ -2880,14 +2913,15 @@ def power_equivalence_poisson_2indep(
     method_var = string_like(
         method_var, "method_var", options=("score", "alt"), lower=False
     )
-    _check_low_zero_method_var(low, method_var)
     if method_var == "alt":
         v0_low = v0_upp = v1
     else:  # method_var == "score"
-        v0_low = dispersion / exposure * (low + nobs_ratio) ** 2
-        v0_low /= low * nobs_ratio * (rate1 + (nobs_ratio * rate2))
-        v0_upp = dispersion / exposure * (upp + nobs_ratio) ** 2
-        v0_upp /= upp * nobs_ratio * (rate1 + (nobs_ratio * rate2))
+        low_v0, upp_v0 = _finite_margins(low, upp)
+        v0_low = dispersion / exposure * (low_v0 + nobs_ratio) ** 2
+        v0_low /= low_v0 * nobs_ratio * (rate1 + (nobs_ratio * rate2))
+        v0_upp = dispersion / exposure * (upp_v0 + nobs_ratio) ** 2
+        v0_upp /= upp_v0 * nobs_ratio * (rate1 + (nobs_ratio * rate2))
+        v0_low, v0_upp = _var_null_open_margins(v0_low, v0_upp, low, upp)
 
     # log(0) = -inf for low = 0, the one-sided test
     with np.errstate(divide="ignore"):
@@ -2972,8 +3006,14 @@ def _power_equivalence_het(
 
     # Note: rejection region is an interval [low, upp]
     # Here we compute the complement of the two tail probabilities
-    p1 = norm.sf((np.sqrt(nobs) * es_low - crit * s0_low) / s1)
-    p2 = norm.cdf((np.sqrt(nobs) * es_upp + crit * s0_upp) / s1)
+    with np.errstate(invalid="ignore"):
+        # inf - inf at a margin of 0 or inf with an infinite std_null
+        p1 = norm.sf((np.sqrt(nobs) * es_low - crit * s0_low) / s1)
+        p2 = norm.cdf((np.sqrt(nobs) * es_upp + crit * s0_upp) / s1)
+    # A margin of 0 or inf, an infinite effect size, is an empty side of the
+    # null hypothesis that is always rejected, the test is one-sided
+    p1 = np.where(np.isposinf(es_low), 0.0, p1)[()]
+    p2 = np.where(np.isneginf(es_upp), 0.0, p2)[()]
     # the two tail probabilities add up to more than one if the margins are
     # too narrow for the sample size, and the power is zero then
     pow_ = np.maximum(1 - (p1 + p2), 0)
@@ -3534,6 +3574,9 @@ def power_equivalence_neginb_2indep(
             negative margin returned nan.
     upp : float or array_like
         Upper equivalence margin for the rate ratio, rate1 / rate2.
+        ``upp=np.inf`` gives the power of the one-sided test of the null
+        hypothesis ``rate1 / rate2 <= low``. With ``low=0`` and
+        ``upp=np.inf`` the null hypothesis is empty and the power is 1.
     nobs_ratio : float or array_like, optional
         Sample size ratio, nobs2 = nobs_ratio * nobs1. All values must be
         positive and finite.
@@ -3558,14 +3601,15 @@ def power_equivalence_neginb_2indep(
         alternative ``method_var="alt"``, or estimated under the constrained
         of the null hypothesis, ``method_var="score"``, or based on a moment
         constrained estimate, ``method_var="ftotal"``. see references.
-        ``method_var="score"`` and ``"ftotal"`` raise a
-        ``NotImplementedError`` for ``low=0``, where the variance under the
-        null hypothesis is infinite.
+        With ``method_var="score"`` and ``"ftotal"`` the variance under the
+        null hypothesis is infinite at ``low=0`` and at ``upp=np.inf``, and
+        `std_null_low` or `std_null_upp` of the results is inf.
 
         .. versionchanged:: 0.16.0
 
-            They used to return nan or, for "score", to raise a
-            ``ZeroDivisionError`` for ``low=0``.
+            ``low=0`` and ``upp=np.inf`` give the power of the one-sided
+            test, as with ``method_var="alt"``. The power used to be nan or,
+            for "score" and ``low=0``, a ``ZeroDivisionError`` was raised.
     return_results : bool, optional
         If true, then a results instance with extra information is returned,
         otherwise only the computed power is returned.
@@ -3582,6 +3626,13 @@ def power_equivalence_neginb_2indep(
 
     Notes
     -----
+    A margin of 0 or inf is an empty side of the null hypothesis, which the
+    test always rejects, and the power is that of the one-sided test at the
+    other margin. With ``method_var="score"`` and ``"ftotal"`` the variance
+    under the null hypothesis grows without bound as a margin approaches 0 or
+    inf, and the power falls toward 0. It is not continuous at a margin of 0
+    or inf.
+
     .. versionchanged:: 0.16.0
 
         The power is changed if ``nobs_ratio`` is not equal to 1. The variances
@@ -3637,16 +3688,16 @@ def power_equivalence_neginb_2indep(
     method_var = string_like(
         method_var, "method_var", options=("score", "alt", "ftotal"), lower=False
     )
-    _check_low_zero_method_var(low, method_var)
+    low_v0, upp_v0 = _finite_margins(low, upp)
     if method_var == "alt":
         v0_low = v0_upp = v1
     elif method_var == "ftotal":
-        v0_low = (low + nobs_ratio) ** 2 / (
-            exposure * nobs_ratio * low * (rate1 + nobs_ratio * rate2)
+        v0_low = (low_v0 + nobs_ratio) ** 2 / (
+            exposure * nobs_ratio * low_v0 * (rate1 + nobs_ratio * rate2)
         )
         v0_low += (1 + nobs_ratio) / nobs_ratio * dispersion
-        v0_upp = (upp + nobs_ratio) ** 2 / (
-            exposure * nobs_ratio * upp * (rate1 + nobs_ratio * rate2)
+        v0_upp = (upp_v0 + nobs_ratio) ** 2 / (
+            exposure * nobs_ratio * upp_v0 * (rate1 + nobs_ratio * rate2)
         )
         v0_upp += (1 + nobs_ratio) / nobs_ratio * dispersion
     else:  # method_var == "score"
@@ -3655,7 +3706,7 @@ def power_equivalence_neginb_2indep(
             rate2,
             nobs_ratio,
             exposure=exposure,
-            value=low,
+            value=low_v0,
             dispersion=dispersion,
         )[0]
         v0_upp = _var_cmle_negbin(
@@ -3663,9 +3714,11 @@ def power_equivalence_neginb_2indep(
             rate2,
             nobs_ratio,
             exposure=exposure,
-            value=upp,
+            value=upp_v0,
             dispersion=dispersion,
         )[0]
+    if method_var != "alt":
+        v0_low, v0_upp = _var_null_open_margins(v0_low, v0_upp, low, upp)
 
     # log(0) = -inf for low = 0, the one-sided test
     with np.errstate(divide="ignore"):
