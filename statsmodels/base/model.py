@@ -748,6 +748,7 @@ class LikelihoodModel(Model):
         start_params=None,
         return_auxiliary=False,
         k_params=None,
+        init_kwds=None,
         **fit_kwds,
     ):
         """
@@ -778,6 +779,10 @@ class LikelihoodModel(Model):
             If True, then return the auxiliary results. Currently not used.
         k_params : int or None, optional
             If None, then we try to infer from start_params or model.
+        init_kwds : dict, optional
+            Keyword arguments of the auxiliary model that replace those of
+            the model, for example a penalty restricted to the kept
+            parameters.
         **fit_kwds : keyword arguments
             fit_kwds are used in the optimization of the transformed model.
 
@@ -803,8 +808,10 @@ class LikelihoodModel(Model):
             # ignore k_params in this case, or verify consisteny?
 
         # build auxiliary model and fit
-        init_kwds = self._get_init_kwds()
-        mod_constr = self.__class__(self.endog, self.exog[:, keep_index], **init_kwds)
+        kwds_constr = self._get_init_kwds()
+        if init_kwds is not None:
+            kwds_constr.update(init_kwds)
+        mod_constr = self.__class__(self.endog, self.exog[:, keep_index], **kwds_constr)
         res_constr = mod_constr.fit(**fit_kwds)
         # switch name, only need keep_index for params below
         keep_index = keep_index_p
