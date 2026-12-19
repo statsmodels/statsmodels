@@ -19,7 +19,7 @@ from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib import summary2
 from statsmodels.regression.linear_model import RegressionResultsWrapper
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import bool_like, string_like
+from statsmodels.tools.validation import bool_like, int_like, string_like
 
 __docformat__ = "restructuredtext en"
 
@@ -187,13 +187,17 @@ def multivariate_stats(eigenvals,
        degrees of freedom. They were s (s n + 1), so that its F value and
        p-value were wrong unless s = 2.
 
+       `r_err_sscp` and `r_contrast` are converted to int. With uint8 values
+       and `r_err_sscp` smaller than `r_contrast` the results were wrong.
+
     References
     ----------
     .. [*] https://support.sas.com/documentation/cdl/en/statug/63033/HTML/default/viewer.htm#statug_introreg_sect012.htm
     """
     v = df_resid
-    p = r_err_sscp
-    q = r_contrast
+    # unsigned ranks wrap around in p - q
+    p = int_like(r_err_sscp, "r_err_sscp")
+    q = int_like(r_contrast, "r_contrast")
     s = np.min([p, q])
     ind = eigenvals > tolerance
     # n_e = ind.sum()

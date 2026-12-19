@@ -12,6 +12,7 @@ from statsmodels.compat.pandas import deprecate_kwarg
 import numpy as np
 from scipy import stats
 
+from statsmodels.base.data import _integer_to_double
 from statsmodels.distributions.copula.copulas import Copula
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.validation import array_like
@@ -377,6 +378,11 @@ class StudentTCopula(EllipticalCopula):
     The ``args`` keyword is provided for a consistent interface across
     copulas.
 
+    .. versionchanged:: 0.16.0
+
+       An integer `df` is converted to double. With an int8, uint8 or int16
+       `df` the results could be wrong.
+
     References
     ----------
     .. [1] Joe, Harry, 2014, Dependence modeling with copulas. CRC press.
@@ -385,6 +391,8 @@ class StudentTCopula(EllipticalCopula):
 
     def __init__(self, corr=None, df=None, k_dim=2):
         super().__init__(k_dim=k_dim)
+        # small integer types overflow in the t distributions
+        df = _integer_to_double(df)
         if corr is None:
             corr = np.eye(k_dim)
         elif k_dim == 2 and np.size(corr) == 1:

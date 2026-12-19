@@ -11,6 +11,7 @@ License: BSD-3
 import numpy as np
 from scipy import stats
 
+from statsmodels.base.data import _integer_to_double
 from statsmodels.tools.numdiff import (
     _approx_fprime_cs_scalar,
     _approx_fprime_scalar,
@@ -80,6 +81,13 @@ class AsymLogistic(PickandDependence):
     restrictions:
      - theta in (0,1]
      - a1, a2 in [0,1]
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `theta` is converted to double in `deriv2`. With a uint8
+       `theta` the result could be wrong.
     """
     k_args = 3
 
@@ -120,6 +128,7 @@ class AsymLogistic(PickandDependence):
         return d1
 
     def deriv2(self, t, a1, a2, theta):
+        theta = _integer_to_double(theta)
         t = array_like(t, "t", dtype=None, mindim=0)
         b = theta
         d2 = ((1 - b) * (a1 * t)**(1/b) * (a2 * (1 - t))**(1/b) *
@@ -139,6 +148,13 @@ class AsymNegLogistic(PickandDependence):
     restrictions:
      - theta in (0,inf)
      - a1, a2 in (0,1]
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `theta` is converted to double. With a uint8 `theta` the
+       results could be wrong.
     """
     k_args = 3
 
@@ -162,6 +178,7 @@ class AsymNegLogistic(PickandDependence):
         ndarray or float
             Value(s) of the Pickands dependence function at `t`.
         """
+        theta = _integer_to_double(theta)
         t = array_like(t, "t", dtype=None, mindim=0)
 
         a1, a2 = a2, a1
@@ -170,6 +187,7 @@ class AsymNegLogistic(PickandDependence):
         return transf
 
     def deriv(self, t, a1, a2, theta):
+        theta = _integer_to_double(theta)
         t = array_like(t, "t", dtype=None, mindim=0)
         a1, a2 = a2, a1
         m1 = -1 / theta
@@ -183,6 +201,7 @@ class AsymNegLogistic(PickandDependence):
         return d1
 
     def deriv2(self, t, a1, a2, theta):
+        theta = _integer_to_double(theta)
         t = array_like(t, "t", dtype=None, mindim=0)
         b = theta
         a1, a2 = a2, a1
@@ -211,6 +230,13 @@ class AsymMixed(PickandDependence):
      - theta + 3*k > 0
      - theta + k <= 1
      - theta + 2*k <= 1
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `theta` is converted to double in `deriv`. With a uint8
+       `theta` the result could be wrong.
     """
     k_args = 2
 
@@ -239,6 +265,7 @@ class AsymMixed(PickandDependence):
         return transf
 
     def deriv(self, t, theta, k):
+        theta = _integer_to_double(theta)
         t = array_like(t, "t", dtype=None, mindim=0)
         d_dt = - (theta + k) + 2 * theta * t + 3 * k * t**2
         return d_dt

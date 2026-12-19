@@ -19,11 +19,17 @@ def _check_positive(value, name, scalar=False):
     Parameters
     ----------
     value : float or array_like
-        The tuning constant to check. It is not converted or modified.
+        The tuning constant to check.
     name : str
         Name of the constant, used in the error messages.
     scalar : bool, optional
         If True, then only a scalar is accepted.
+
+    Returns
+    -------
+    float or ndarray
+        The constant as a float, or as an array. An integer array is
+        converted to double, a floating point array is returned unchanged.
 
     Raises
     ------
@@ -36,9 +42,10 @@ def _check_positive(value, name, scalar=False):
         message names the offending elements of an array.
     """
     if scalar or not (isinstance(value, np.ndarray) or np.ndim(value) > 0):
-        if not float_like(value, name, strict=True) > 0:
+        out = float_like(value, name, strict=True)
+        if not out > 0:
             raise ValueError(f"{name} must be positive, got {value}")
-        return
+        return out
 
     arr = array_like(value, name, dtype=None)
     if arr.dtype.kind not in "iuf":
@@ -59,6 +66,8 @@ def _check_positive(value, name, scalar=False):
             f"{name} must be positive, got non-positive or nan elements: "
             f"{shown}{more}"
         )
+    # small integer types overflow or wrap around in the norms
+    return arr if arr.dtype.kind == "f" else arr.astype(np.double)
 
 
 def _check_positive_even_int(value, name):
@@ -118,8 +127,12 @@ def _check_hampel(a, b, c):
     Parameters
     ----------
     a, b, c : float
-        The tuning constants of :class:`Hampel`. They are not converted or
-        modified.
+        The tuning constants of :class:`Hampel`.
+
+    Returns
+    -------
+    tuple of float
+        The constants `a`, `b` and `c` as float.
 
     Raises
     ------
@@ -137,6 +150,7 @@ def _check_hampel(a, b, c):
             f"tuning constants must satisfy 0 < a <= b <= c, "
             f"got a={a}, b={b}, c={c}"
         )
+    return a_, b_, c_
 
 
 class RobustNorm:
@@ -415,6 +429,10 @@ class HuberT(RobustNorm):
        The tuning constant is validated. Zero, negative and nan values raise
        a ``ValueError`` instead of creating a degenerate norm.
 
+       The tuning constant is stored as a float, and an integer array as a
+       double array, so that a NumPy integer constant gives the results of the
+       same float constant.
+
     The tuning constant is validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
     ``norm.t = value``, is not validated.
@@ -424,8 +442,7 @@ class HuberT(RobustNorm):
     redescending = "not"
 
     def __init__(self, t=1.345):
-        _check_positive(t, "t")
-        self.t = t
+        self.t = _check_positive(t, "t")
 
     def _set_tuning_param(self, c, inplace=False):
         """
@@ -450,8 +467,7 @@ class HuberT(RobustNorm):
         This needs to wipe cached attributes that depend on the parameter.
         """
         if inplace:
-            _check_positive(c, "t")
-            self.t = c
+            self.t = _check_positive(c, "t")
             return self
         else:
             return self.__class__(t=c)
@@ -629,6 +645,10 @@ class RamsayE(RobustNorm):
        The tuning constant is validated. Zero, negative and nan values raise
        a ``ValueError`` instead of creating a degenerate norm.
 
+       The tuning constant is stored as a float, and an integer array as a
+       double array, so that a NumPy integer constant gives the results of the
+       same float constant. With a uint8 `a`, the results were wrong.
+
     The tuning constant is validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
     ``norm.a = value``, is not validated.
@@ -638,8 +658,7 @@ class RamsayE(RobustNorm):
     redescending = "soft"
 
     def __init__(self, a=.3):
-        _check_positive(a, "a")
-        self.a = a
+        self.a = _check_positive(a, "a")
 
     def _set_tuning_param(self, c, inplace=False):
         """
@@ -665,8 +684,7 @@ class RamsayE(RobustNorm):
         """
         # todo : change default to inplace=False, when tools are fixed
         if inplace:
-            _check_positive(c, "a")
-            self.a = c
+            self.a = _check_positive(c, "a")
             return self
         else:
             return self.__class__(a=c)
@@ -812,6 +830,10 @@ class AndrewWave(RobustNorm):
        The tuning constant is validated. Zero, negative and nan values raise
        a ``ValueError`` instead of creating a degenerate norm.
 
+       The tuning constant is stored as a float, and an integer array as a
+       double array, so that a NumPy integer constant gives the results of the
+       same float constant.
+
     The tuning constant is validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
     ``norm.a = value``, is not validated.
@@ -821,8 +843,7 @@ class AndrewWave(RobustNorm):
     redescending = "hard"
 
     def __init__(self, a=1.339):
-        _check_positive(a, "a")
-        self.a = a
+        self.a = _check_positive(a, "a")
 
     def _set_tuning_param(self, c, inplace=False):
         """
@@ -847,8 +868,7 @@ class AndrewWave(RobustNorm):
         This needs to wipe cached attributes that depend on the parameter.
         """
         if inplace:
-            _check_positive(c, "a")
-            self.a = c
+            self.a = _check_positive(c, "a")
             return self
         else:
             return self.__class__(a=c)
@@ -1033,6 +1053,10 @@ class TrimmedMean(RobustNorm):
        The tuning constant is validated. Zero, negative and nan values raise
        a ``ValueError`` instead of creating a degenerate norm.
 
+       The tuning constant is stored as a float, and an integer array as a
+       double array, so that a NumPy integer constant gives the results of the
+       same float constant.
+
     The tuning constant is validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
     ``norm.c = value``, is not validated.
@@ -1042,8 +1066,7 @@ class TrimmedMean(RobustNorm):
     redescending = "hard"
 
     def __init__(self, c=2.):
-        _check_positive(c, "c")
-        self.c = c
+        self.c = _check_positive(c, "c")
 
     def _set_tuning_param(self, c, inplace=False):
         """
@@ -1068,8 +1091,7 @@ class TrimmedMean(RobustNorm):
         This needs to wipe cached attributes that depend on the parameter.
         """
         if inplace:
-            _check_positive(c, "c")
-            self.c = c
+            self.c = _check_positive(c, "c")
             return self
         else:
             return self.__class__(c=c)
@@ -1240,6 +1262,9 @@ class Hampel(RobustNorm):
        creating a degenerate norm. Array valued constants raise a
        ``TypeError``, they never worked in the methods of the norm.
 
+       The tuning constants are stored as float, so that NumPy integer
+       constants give the results of the same float constants.
+
     The tuning constants are validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
     for example ``norm.c = value``, is not validated.
@@ -1249,10 +1274,7 @@ class Hampel(RobustNorm):
     redescending = "hard"
 
     def __init__(self, a=2., b=4., c=8.):
-        _check_hampel(a, b, c)
-        self.a = a
-        self.b = b
-        self.c = c
+        self.a, self.b, self.c = _check_hampel(a, b, c)
 
     def _set_tuning_param(self, c, inplace=False):
         """
@@ -1280,7 +1302,7 @@ class Hampel(RobustNorm):
         This needs to wipe cached attributes that depend on the parameter.
         """
         # check c first, so that the error refers to the value that was passed
-        _check_positive(c, "c", scalar=True)
+        c = _check_positive(c, "c", scalar=True)
         a = c / 4
         b = c / 2
         if inplace:
@@ -1520,6 +1542,10 @@ class TukeyBiweight(RobustNorm):
        The tuning constant is validated. Zero, negative and nan values raise
        a ``ValueError`` instead of creating a degenerate norm.
 
+       The tuning constant is stored as a float, and an integer array as a
+       double array, so that a NumPy integer constant gives the results of the
+       same float constant.
+
     The tuning constant is validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
     ``norm.c = value``, is not validated.
@@ -1529,8 +1555,7 @@ class TukeyBiweight(RobustNorm):
     redescending = "hard"
 
     def __init__(self, c=4.685):
-        _check_positive(c, "c")
-        self.c = c
+        self.c = _check_positive(c, "c")
 
     def __repr__(self):
         return f"{self.__class__.__name__}(c={self.c})"
@@ -1599,8 +1624,7 @@ class TukeyBiweight(RobustNorm):
         """
         # todo : change default to inplace=False, when tools are fixed
         if inplace:
-            _check_positive(c, "c")
-            self.c = c
+            self.c = _check_positive(c, "c")
             return self
         else:
             return self.__class__(c=c)
@@ -1788,6 +1812,10 @@ class TukeyQuartic(RobustNorm):
        values raise a ``TypeError`` or ``ValueError`` instead of creating a
        degenerate norm.
 
+       The tuning constant `c` is stored as a float, and an integer array as a
+       double array, so that a NumPy integer `c` gives the results of the same
+       float constant.
+
     The constants are validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
     for example ``norm.c = value``, is not validated.
@@ -1798,7 +1826,7 @@ class TukeyQuartic(RobustNorm):
 
     def __init__(self, c=3.61752, k=4):
         # TODO: c needs to be changed if k != 4
-        _check_positive(c, "c")
+        c = _check_positive(c, "c")
         _check_positive_even_int(k, "k")
         self.c = c
         self.k = k
@@ -1826,8 +1854,7 @@ class TukeyQuartic(RobustNorm):
         This needs to wipe cached attributes that depend on the parameter.
         """
         if inplace:
-            _check_positive(c, "c")
-            self.c = c
+            self.c = _check_positive(c, "c")
             return self
         else:
             return self.__class__(c=c, k=self.k)
@@ -2039,6 +2066,11 @@ class StudentT(RobustNorm):
        The constants `c` and `df` are validated. Zero, negative and nan
        values raise a ``ValueError`` instead of creating a degenerate norm.
 
+       The constants `c` and `df` are stored as float, and an integer array `c`
+       as a double array. With an int8 `df` the results were wrong, with an
+       int16 `df` they lost precision, and a uint8 `df` raised an
+       ``OverflowError``.
+
     The constants are validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
     for example ``norm.c = value``, is not validated.
@@ -2064,8 +2096,9 @@ class StudentT(RobustNorm):
 
     def __init__(self, c=None, df=4):
         if c is not None:
-            _check_positive(c, "c")
-        _check_positive(df, "df", scalar=True)
+            c = _check_positive(c, "c")
+        # the warning below shows df as given
+        df_ = _check_positive(df, "df", scalar=True)
         if c is None:
             c = 2.3849
             # the default changes to 2.3849 / sqrt(df), the same for df=1
@@ -2082,7 +2115,7 @@ class StudentT(RobustNorm):
                     stacklevel=2,
                 )
         self.c = c
-        self.df = df
+        self.df = df_
 
     def _set_tuning_param(self, c, inplace=False):
         """
@@ -2107,7 +2140,7 @@ class StudentT(RobustNorm):
         This needs to wipe cached attributes that depend on the parameter.
         """
         # checked here, None would give the default of the constructor
-        _check_positive(c, "c")
+        c = _check_positive(c, "c")
         if inplace:
             self.c = c
             return self

@@ -37,6 +37,7 @@ from numpy import inf
 import scipy.integrate
 from scipy.special import factorial
 
+from statsmodels.tools.validation import float_like
 from statsmodels.tools.validation.validation import _check_complex
 
 __all__ = [
@@ -96,6 +97,11 @@ class CustomKernel:
     kernel scaled by `norm_const`. `__call__` and `density` use `shape` as
     given, so `shape` must integrate to one for `density` to be a density
     estimate. All kernels of ``KDEUnivariate`` are normalized.
+
+    .. versionchanged:: 0.16.0
+
+       The bandwidth `h` is stored as a float. With an int8 `h` the density
+       could be wrong.
     """
 
     # MC: Not sure how this will look in the end - or even still exist.
@@ -110,7 +116,7 @@ class CustomKernel:
             self._shape = shape
         else:
             raise TypeError("shape must be a callable object/function")
-        self._h = h
+        self.h = h
         self._L2Norm = None
         self._kernel_var = None
         self._normal_reference_constant = None
@@ -122,7 +128,8 @@ class CustomKernel:
 
     def seth(self, value):
         """Setter for kernel bandwidth, h"""
-        self._h = value
+        # small integer types overflow in the density
+        self._h = float_like(value, "h")
 
     h = property(geth, seth, doc="Kernel Bandwidth")
 

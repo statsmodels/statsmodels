@@ -121,6 +121,13 @@ class ArchimedeanCopula(Copula):
         Dimension, number of components in the multivariate random variable.
         Currently only bivariate copulas are verified. Support for more than
         2 dimension is incomplete.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer parameters in `args` are converted to double. With small integer
+       types, such as int8, uint8 or int16, the results could be wrong.
     """
 
     def __init__(self, transform, args=(), k_dim=2):
@@ -140,8 +147,8 @@ class ArchimedeanCopula(Copula):
         if len(args) == 0 or args == (None,):
             # second condition because we converted None to tuple
             args = self.args
-
-        return args
+        # small integer types overflow or wrap around in the generators
+        return tuple(_integer_to_double(arg) for arg in args)
 
     def _handle_u(self, u):
         u = np.asarray(u)
@@ -313,6 +320,10 @@ class ClaytonCopula(ArchimedeanCopula):
     -----
     The method ``rvs`` requires ``theta > 0``.
 
+    .. versionchanged:: 0.16.0
+
+       An integer `theta`, and integer parameters in `args`, are converted to
+       double. With an int8, uint8 or int16 `theta` the results could be wrong.
     """
 
     def __init__(self, theta=None, k_dim=2):
@@ -540,6 +551,10 @@ class FrankCopula(ArchimedeanCopula):
     -----
     The method ``rvs`` requires ``theta > 0``.
 
+    .. versionchanged:: 0.16.0
+
+       An integer `theta`, and integer parameters in `args`, are converted to
+       double. With an int8, uint8 or int16 `theta` the results could be wrong.
     """
 
     def __init__(self, theta=None, k_dim=2):
@@ -830,6 +845,12 @@ class GumbelCopula(ArchimedeanCopula):
         Dimension, number of components in the multivariate random
         variable.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `theta`, and integer parameters in `args`, are converted to
+       double. With a uint8 `theta` the results could be wrong.
     """
 
     def __init__(self, theta=None, k_dim=2):

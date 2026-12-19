@@ -490,10 +490,15 @@ class HuberScale:
 
     The iteration starts at the normalized median absolute deviation of the
     residuals, :func:`mad`.
+
+    .. versionchanged:: 0.16.0
+
+       `d` is stored as a float. With a uint8 `d` the scale was wrong.
     """
 
     def __init__(self, d=2.5, tol=1e-08, maxiter=30):
-        self.d = d
+        # small integer types wrap around in the Huber constant
+        self.d = float_like(d, "d")
         self.tol = tol
         self.maxiter = maxiter
 
