@@ -263,12 +263,18 @@
 - header: Multivariate Methods
   id: multivariate
   links:
+  - img: ../_static/images/cancorr_permutation.png
+    target: notebooks/generated/cancorr_permutation.html
+    text: Canonical Correlation Permutation Tests
   - img: ../_static/images/pca_fertility_factors.png
     target: notebooks/generated/pca_fertility_factors.html
     text: Principal Component Analysis
   - img: ../_static/images/multivariate_ls.png
     target: notebooks/generated/multivariate_ls.html
     text: Multivariate Least Squares
+  - img: ../_static/images/ridge_cancorr.png
+    target: notebooks/generated/ridge_cancorr.html
+    text: Ridge Canonical Correlation Analysis
 - header: User Notes
   id: user
   links:
