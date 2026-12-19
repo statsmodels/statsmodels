@@ -1285,6 +1285,11 @@ class TestDiscretizedModel:
         assert_allclose(distr.pmf(k, 0.8, 2.0), np.diff(cdf), rtol=1e-10)
         assert_allclose(distr.pmf(k, s=0.8, scale=2.0), np.diff(cdf), rtol=1e-10)
         assert_allclose(distr(s=0.8, scale=2.0).pmf(k), np.diff(cdf), rtol=1e-10)
+        # s is not the first shape parameter of powerlognorm
+        distr_c = DiscretizedCount(stats.powerlognorm)
+        assert distr_c.shapes == "c, s, scale"
+        mod = DiscretizedModel(self.y, distr=distr_c)
+        assert mod.exog_names == ["c", "s", "scale"]
 
         y = np.repeat(np.arange(5), [46, 76, 24, 9, 1])
         res = DiscretizedModel(y, distr=distr).fit(disp=False)
