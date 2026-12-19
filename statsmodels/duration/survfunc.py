@@ -331,7 +331,10 @@ class CumIncidenceRight:
     ``exp(-(d1**2 + ... + dp**2) / h**2)``, the product of the Gaussian
     kernels, with bandwidth ``h = bw_factor * n**(-1/(4 + p))``.
     See `SurvfuncRight` for the connection to Zeng (2004) and the
-    trade-off between the two kernels.
+    trade-off between the two kernels.  The smaller bandwidths of Zeng
+    (2004), multiples of ``n**(-1/3)``, are the undersmoothing needed for
+    root-n inference on the averaged estimate, and with exog these
+    estimates report no standard errors (`cinc_se` is NaN).
 
     With exog, the frequency weights are only used to average the local
     estimates.  They do not change the kernel weights, the bandwidth or the
@@ -505,6 +508,9 @@ class SurvfuncRight:
     Zeng (2004) uses the product kernel, on scores that are not
     standardized, with bandwidths that are multiples of ``n**(-1/3)``;
     ``bw_factor = n**(-1/6)`` gives that rate with ``kernel="product"``.
+    That smaller bandwidth is the undersmoothing needed for root-n
+    inference on the averaged estimate, and with exog these estimates
+    report no standard errors (`surv_prob_se` is NaN).
     The sum kernel gives an observation that is close to the point in one
     score only about half of the largest weight, so its local estimates
     are not local in both scores at once.  In simulations with dependent
