@@ -508,7 +508,7 @@ def _test_poisson_dispersion_generic(
         ex_list.append(score_obs)
 
     if exog_new_control is not None:
-        ex_list.append(score_obs)
+        ex_list.append(exog_new_control)
 
     if len(ex_list) > 1:
         ex = np.column_stack(ex_list)
