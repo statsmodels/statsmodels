@@ -35,6 +35,7 @@ from statsmodels.distributions.mixture_rvs import MixtureDistribution
 from statsmodels.duration.hazard_regression import rv_discrete_float
 from statsmodels.duration.survfunc import CumIncidenceRight, survdiff
 from statsmodels.emplike.descriptive import DescStat, DescStatUV
+from statsmodels.formula._manager import FormulaManager
 from statsmodels.gam.smooth_basis import (
     PolynomialSmoother,
     UnivariateCubicCyclicSplines,
@@ -1775,6 +1776,14 @@ RAISES = {
     "test_chisquare_binning expected": TypeError,
     "test_cov_spherical cov": TypeError,
 }
+# With formulaic, the formulas pass complex data to the model, which warns and
+# fits, and the cubic cyclic spline raises formulaic's own error
+FORMULAIC = FormulaManager().engine == "formulaic"
+if FORMULAIC:
+    from formulaic.errors import FactorEvaluationError
+
+    del RAISES["OLS.from_formula data"]
+    RAISES["UnivariateCubicCyclicSplines x"] = FactorEvaluationError
 # Converted to double after the warning, which drops the imaginary part with a
 # ComplexWarning, as before
 DROPS_IMAGINARY = {
@@ -1963,6 +1972,8 @@ PLOT_RAISES = {
     "scatter_ellipse data": ValueError,
     "violinplot data": ValueError,
 }
+if FORMULAIC:
+    del PLOT_RAISES["plot_partregress data"]
 
 
 @pytest.mark.matplotlib
