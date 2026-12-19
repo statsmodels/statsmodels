@@ -622,14 +622,14 @@ _gee_ordinal_example = """
 """
 
 _gee_nominal_example = """
-    Fit a nominal regression model using GEE, with a constant added to
-    the covariates:
+    Fit a nominal regression model using GEE, with independence
+    working dependence and a constant added to the covariates:
 
     >>> import statsmodels.api as sm
     >>> import statsmodels.formula.api as smf
-    >>> gor = sm.cov_struct.GlobalOddsRatio("nominal")
+    >>> ind = sm.cov_struct.NominalIndependence()
     >>> exog = sm.add_constant(exog)
-    >>> model = sm.NominalGEE(endog, exog, groups, cov_struct=gor)
+    >>> model = sm.NominalGEE(endog, exog, groups, cov_struct=ind)
     >>> result = model.fit()
     >>> print(result.summary())
 
@@ -637,7 +637,7 @@ _gee_nominal_example = """
 
     >>> import statsmodels.api as sm
     >>> model = sm.NominalGEE.from_formula("y ~ x1 + x2", groups,
-                     data, cov_struct=gor)
+                     data, cov_struct=ind)
     >>> result = model.fit()
     >>> print(result.summary())
 
@@ -645,7 +645,7 @@ _gee_nominal_example = """
 
     >>> import statsmodels.formula.api as smf
     >>> model = smf.nominal_gee("y ~ x1 + x2", groups, data,
-                                cov_struct=gor)
+                                cov_struct=ind)
     >>> result = model.fit()
     >>> print(result.summary())
 """
@@ -3886,6 +3886,17 @@ wrap.populate_wrapper(OrdinalGEEResultsWrapper, OrdinalGEEResults)
 _gee_nominal_notes = (
     _gee_nominal_intercept
     + """
+    Use NominalIndependence, the default dependence structure, with the
+    robust covariance of the estimates, the default of ``fit``, which is
+    valid under any dependence within the clusters.  The global odds ratio
+    is generally not a valid working dependence structure for a nominal
+    response (see GlobalOddsRatio).
+
+    .. deprecated:: 0.16.0
+
+       ``GlobalOddsRatio("nominal")`` is deprecated and will raise a
+       ``ValueError`` after statsmodels 0.18 is released.
+
     .. versionchanged:: 0.16.0
 
        The estimates and standard errors of a response with more than two

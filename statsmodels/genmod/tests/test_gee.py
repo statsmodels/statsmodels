@@ -2170,8 +2170,9 @@ class TestGEE:
         assert_allclose(rslt1.params, cf1, rtol=1e-5)
         assert_allclose(rslt1.standard_errors(), se1, rtol=1e-5)
 
-        # Test with global odds ratio dependence
-        va = cov_struct.GlobalOddsRatio("nominal")
+        # Test with global odds ratio dependence, deprecated for nominal data
+        with pytest.warns(FutureWarning, match=r'GlobalOddsRatio\("nominal"\)'):
+            va = cov_struct.GlobalOddsRatio("nominal")
         mod2 = gee.NominalGEE(endog, exog, groups, cov_struct=va)
         rslt2 = mod2.fit(start_params=rslt1.params)
 
@@ -5206,9 +5207,10 @@ def test_margeff_nominal_clustered():
     from statsmodels.tools.numdiff import approx_fprime
 
     endog, exog, groups = _nominal_margeff_data(n_per_group=4)
-    model = gee.NominalGEE(
-        endog, exog, groups, cov_struct=cov_struct.GlobalOddsRatio("nominal")
-    )
+    # GlobalOddsRatio("nominal") is deprecated
+    with pytest.warns(FutureWarning, match=r'GlobalOddsRatio\("nominal"\)'):
+        gor = cov_struct.GlobalOddsRatio("nominal")
+    model = gee.NominalGEE(endog, exog, groups, cov_struct=gor)
     res = model.fit()
     params = np.asarray(res.params)
     marg = res.get_margeff()
