@@ -1,0 +1,2 @@
+- Add ``CountDiagnostic`` and ``PoissonDiagnostic`` to the discrete
+  models documentation. :issue:`7564`, :pr:`12275`
