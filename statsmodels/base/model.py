@@ -65,6 +65,17 @@ _extra_param_doc = """
         formula interface."""
 
 
+def _exog_is_one_column(model):
+    # Whether the exog of model has one column, so that 1-d exog in predict
+    # holds one value per observation. remove_data deletes exog and keeps
+    # _k_exog_cols. exog is read while the model has it: models pickled by
+    # an earlier version have no _k_exog_cols, and NonlinearLS, which does
+    # not call Model.__init__, keeps a 1-d exog.
+    if model.exog is None:
+        return model._k_exog_cols == 1
+    return model.exog.ndim == 1 or model.exog.shape[1] == 1
+
+
 class Model:
     __doc__ = f"""
     A (predictive) statistical model. Intended to be subclassed, not used
@@ -1358,7 +1369,7 @@ class Results:
         is_pandas = _is_using_pandas(exog, None)
         exog_index = None
         if is_pandas:
-            if exog.ndim == 2 or self.model._k_exog_cols == 1:
+            if exog.ndim == 2 or _exog_is_one_column(self.model):
                 exog_index = exog.index
             else:
                 exog_index = [exog.index.name]
@@ -1405,7 +1416,7 @@ class Results:
 
         if exog is not None:
             exog = np.asarray(exog)
-            if exog.ndim == 1 and self.model._k_exog_cols == 1:
+            if exog.ndim == 1 and _exog_is_one_column(self.model):
                 exog = exog[:, None]
             exog = np.atleast_2d(exog)  # needed in count model shape[1]
 

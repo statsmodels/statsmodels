@@ -506,6 +506,16 @@ REMOVE_DATA_MODELS = {
 }
 
 
+def _remove_data_exog(name, ndim):
+    if name == "NegativeBinomial":
+        # one exog column: a 1-d sequence holds one value per observation
+        exog_2d = np.array([[1.0], [1.0]])
+        return exog_2d, exog_2d[:, 0] if ndim == 1 else exog_2d
+    # a 1-d sequence is one observation
+    exog_2d = np.array([[1.0, 0.3]])
+    return exog_2d, list(exog_2d[0]) if ndim == 1 else exog_2d
+
+
 @pytest.mark.parametrize("ndim", [1, 2])
 @pytest.mark.parametrize("name", list(REMOVE_DATA_MODELS))
 def test_predict_after_remove_data(name, ndim):
@@ -514,14 +524,7 @@ def test_predict_after_remove_data(name, ndim):
     # removed exog, and get_prediction of OLS, WLS and GLS raised for any exog
     # because the scale was computed from the removed residuals
     data = _remove_data_data()
-    if name == "NegativeBinomial":
-        # one exog column: a 1-d sequence holds one value per observation
-        exog_2d = np.array([[1.0], [1.0]])
-        exog_new = exog_2d[:, 0] if ndim == 1 else exog_2d
-    else:
-        # a 1-d sequence is one observation
-        exog_2d = np.array([[1.0, 0.3]])
-        exog_new = list(exog_2d[0]) if ndim == 1 else exog_2d
+    exog_2d, exog_new = _remove_data_exog(name, ndim)
     warn = name == "NegativeBinomial"
 
     full = REMOVE_DATA_MODELS[name](*data)
@@ -540,9 +543,40 @@ def test_predict_after_remove_data(name, ndim):
     assert pred.predicted.shape == (exog_2d.shape[0],)
 
 
-def test_predict_after_remove_data_one_column_series():
+def _pickled_before_k_exog_cols(results):
+    # results as pickled by statsmodels 0.15 and earlier, whose model did not
+    # store the number of exog columns
+    del results.model._k_exog_cols
+    return check_pickle(results)[0]
+
+
+@pytest.mark.parametrize("name", list(REMOVE_DATA_MODELS))
+def test_predict_old_pickle_1d_exog(name):
+    # Results pickled by an earlier version keep their exog, from which the
+    # number of columns is read as before
+    data = _remove_data_data()
+    exog_2d, exog_new = _remove_data_exog(name, 1)
+    warn = name == "NegativeBinomial"
+
+    full = REMOVE_DATA_MODELS[name](*data)
+    expected = full.predict(exog_2d)
+    with pytest.warns(UserWarning, match="log-link") if warn else nullcontext():
+        pred_full = full.get_prediction(exog_2d)
+
+    res = _pickled_before_k_exog_cols(REMOVE_DATA_MODELS[name](*data))
+    assert not hasattr(res.model, "_k_exog_cols")
+    assert_allclose(res.predict(exog_new), expected, rtol=1e-13)
+    with pytest.warns(UserWarning, match="log-link") if warn else nullcontext():
+        pred = res.get_prediction(exog_new)
+    assert_allclose(pred.predicted, pred_full.predicted, rtol=1e-13)
+    assert_allclose(pred.se, pred_full.se, rtol=1e-13)
+
+
+@pytest.mark.parametrize("state", ["remove_data", "old_pickle"])
+def test_predict_one_column_series(state):
     # With one exog column, a Series holds one value per observation and the
-    # prediction keeps its index
+    # prediction keeps its index, after remove_data and for results pickled
+    # by an earlier version
     rng = np.random.default_rng(5521)
     x = pd.Series(rng.standard_normal(50), name="x")
     y = pd.Series(2 * x + rng.standard_normal(50), name="y")
@@ -550,7 +584,10 @@ def test_predict_after_remove_data_one_column_series():
     exog_new = pd.Series([0.5, -1.0, 2.0], index=["a", "b", "c"], name="x")
     expected = exog_new.to_numpy() * res.params.iloc[0]
 
-    res.remove_data()
+    if state == "remove_data":
+        res.remove_data()
+    else:
+        res = _pickled_before_k_exog_cols(res)
     pred = res.predict(exog_new)
     assert_allclose(pred.to_numpy(), expected, rtol=1e-13)
     assert list(pred.index) == ["a", "b", "c"]
