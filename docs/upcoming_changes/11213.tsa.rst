@@ -1,0 +1,6 @@
+- ``DynamicFactorMQ`` now includes the intervening months when monthly and
+  quarterly data are combined: a missing month becomes a NaN row, so partial
+  quarters no longer require manual padding. The same padding applies to
+  ``DynamicFactorMQ.append`` and ``DynamicFactorMQ.extend`` when the monthly
+  update is shorter than the quarterly update (an empty monthly update with a
+  new quarter still raises). :issue:`7452`, :pr:`11213`
