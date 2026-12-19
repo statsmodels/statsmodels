@@ -1435,7 +1435,12 @@ def summary_table(res, alpha=0.05):
        whitened residual, while the residual is not whitened. The standard
        error of the predicted mean now uses ``cov_params()``, as the
        prediction interval did, so it is also robust if the results use a
-       robust covariance type.
+       robust covariance type. The confidence interval of the predicted mean
+       and the prediction interval are those of ``res.get_prediction()``:
+       they use the t distribution if ``res.use_t`` is True and the normal
+       distribution otherwise. Before, they always used the t distribution
+       with ``df_resid`` degrees of freedom, also for results with a robust
+       covariance type, whose ``use_t`` is False by default.
 
     Parameters
     ----------
@@ -1454,32 +1459,15 @@ def summary_table(res, alpha=0.05):
        column_names for table (Note: rows of table are observations)
     """
 
-    from scipy import stats
-
     infl = OLSInfluence(res)
 
-    # standard error for predicted mean, sqrt of the diagonal of X cov X'
-    exog = res.model.exog
-    cov_params = np.asarray(res.cov_params())
-    predict_mean_se = np.sqrt((exog * np.dot(cov_params, exog.T).T).sum(1))
-
-    tppf = stats.t.isf(alpha / 2.0, res.df_resid)
-    predict_mean_ci = np.column_stack(
-        [
-            res.fittedvalues - tppf * predict_mean_se,
-            res.fittedvalues + tppf * predict_mean_se,
-        ]
-    )
-
-    # standard error for predicted observation, with the same t quantile as
-    # the interval of the mean
-    predict_se = res.get_prediction().se_obs
-    predict_ci = np.column_stack(
-        [
-            res.fittedvalues - tppf * predict_se,
-            res.fittedvalues + tppf * predict_se,
-        ]
-    )
+    # standard error for predicted mean, sqrt of the diagonal of X cov X', and
+    # the intervals of get_prediction, which use the t distribution if
+    # res.use_t and the normal distribution otherwise
+    pred = res.get_prediction()
+    predict_mean_se = pred.se_mean
+    predict_mean_ci = pred.conf_int(alpha=alpha)
+    predict_ci = pred.conf_int(obs=True, alpha=alpha)
 
     # standard deviation of the residual res.resid, mse (1 - h) / w for WLS
     # with the diagonal h of the hat matrix of the whitened exog

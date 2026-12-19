@@ -1344,7 +1344,8 @@ def test_summary_table_robust_cov(cov_type):
     cov = xtx_inv @ (exog.T * omega) @ exog @ xtx_inv
     se_mean = np.sqrt(np.einsum("ij,jk,ik->i", exog, cov, exog))
     assert_allclose(data[:, 3], se_mean, rtol=1e-10)
-    q = stats.t.isf(0.025, n - 3)
+    # use_t is False by default for a robust cov_type
+    q = stats.norm.isf(0.025)
     fitted = exog @ res.params
     mean_ci = np.column_stack([fitted - q * se_mean, fitted + q * se_mean])
     assert_allclose(data[:, 4:6], mean_ci, rtol=1e-10)
@@ -1354,6 +1355,51 @@ def test_summary_table_robust_cov(cov_type):
     assert_allclose(data[:, 6:8], predict_ci, rtol=1e-10)
     # the residual columns do not depend on cov_type
     assert_allclose(data[:, 9], np.sqrt(res.mse_resid * (1 - hat)), rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "cov_type, use_t, df",
+    [
+        ("nonrobust", None, 27),
+        ("nonrobust", False, None),
+        ("HC1", None, None),
+        ("HC1", True, 27),
+        ("cluster", True, 9),
+    ],
+)
+def test_summary_table_use_t(cov_type, use_t, df):
+    # The intervals use the t distribution if use_t is True, with
+    # n_groups - 1 degrees of freedom for a cluster covariance, and the
+    # normal distribution otherwise, as get_prediction does. They always
+    # used the t distribution with df_resid degrees of freedom.
+    from scipy import stats
+
+    from statsmodels.stats.outliers_influence import summary_table
+
+    rng = np.random.default_rng(29)
+    n = 30
+    exog = np.column_stack([np.ones(n), rng.standard_normal((n, 2))])
+    endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(n) * (1 + exog[:, 1] ** 2)
+    cov_kwds = None
+    if cov_type == "cluster":
+        cov_kwds = {"groups": np.repeat(np.arange(10), 3)}
+    res = OLS(endog, exog).fit(cov_type=cov_type, cov_kwds=cov_kwds, use_t=use_t)
+    _, data, _ = summary_table(res, alpha=0.1)
+
+    q = stats.norm.isf(0.05) if df is None else stats.t.isf(0.05, df)
+    fitted = exog @ res.params
+    se_mean = np.sqrt(np.einsum("ij,jk,ik->i", exog, res.cov_params(), exog))
+    se_obs = np.sqrt(se_mean**2 + res.mse_resid)
+    assert_allclose(data[:, 3], se_mean, rtol=1e-10)
+    mean_ci = np.column_stack([fitted - q * se_mean, fitted + q * se_mean])
+    assert_allclose(data[:, 4:6], mean_ci, rtol=1e-10)
+    predict_ci = np.column_stack([fitted - q * se_obs, fitted + q * se_obs])
+    assert_allclose(data[:, 6:8], predict_ci, rtol=1e-10)
+    # the table has the values of get_prediction
+    frame = res.get_prediction().summary_frame(alpha=0.1)
+    columns = ["mean_se", "mean_ci_lower", "mean_ci_upper"]
+    columns += ["obs_ci_lower", "obs_ci_upper"]
+    assert_allclose(data[:, 3:8], frame[columns], rtol=1e-12)
 
 
 def _wls_leave_one_out(endog, exog, weights):
