@@ -1170,7 +1170,15 @@ SCALAR_CALLS = {
     ),
     "power_ztost_prop": (
         proportion.power_ztost_prop,
-        dict(low=0.2, upp=0.4, nobs=100.0, p_alt=0.3, alpha=0.05, variance_prop=0.3),
+        dict(
+            low=0.2,
+            upp=0.4,
+            nobs=100.0,
+            p_alt=0.3,
+            alpha=0.05,
+            variance_prop=0.3,
+            nested_limits=False,
+        ),
         ["low", "upp", "nobs", "p_alt", "alpha", "variance_prop"],
     ),
     "proportions_chisquare": (

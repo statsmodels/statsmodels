@@ -24,6 +24,7 @@ from statsmodels.stats.weightstats import _zstat_generic2
 from statsmodels.tools.sm_exceptions import HypothesisTestWarning
 from statsmodels.tools.validation import (
     array_like,
+    bool_like,
     float_like,
     is_int_like,
     string_like,
@@ -1418,23 +1419,44 @@ class _ZtostCritLimits(tuple):
     """
     Tuple of length one with the critical limits of power_ztost_prop
 
-    Indexing warns because the second return value of power_ztost_prop
-    becomes the tuple of the limits itself in statsmodels 0.18.0. Iteration
-    and unpacking do not warn.
+    power_ztost_prop returns it if ``nested_limits`` is not given. Using the
+    limits warns, because the default of ``nested_limits`` changes to False
+    after statsmodels 0.18 is released, and the second return value is then
+    the tuple of the limits itself. Indexing, iteration, unpacking, ``len``,
+    ``bool`` and ``np.asarray`` warn; equality, ``repr``, copying and
+    pickling do not.
     """
 
     __slots__ = ()
 
-    def __getitem__(self, index):
+    @staticmethod
+    def _warn():
         warnings.warn(
             "The second return value of power_ztost_prop is a tuple of length "
-            "one that contains the tuple (k_low, k_upp, z_low, z_upp). In "
-            "statsmodels 0.18.0, it will be the tuple (k_low, k_upp, z_low, "
-            "z_upp) itself, and indexing it will give the limits.",
+            "one that contains the tuple (k_low, k_upp, z_low, z_upp). The "
+            "default of nested_limits changes to False after statsmodels 0.18 "
+            "is released, and the second return value is then the tuple "
+            "(k_low, k_upp, z_low, z_upp) itself. Pass nested_limits=False to "
+            "get it now, or nested_limits=True to keep the tuple of length one "
+            "and silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            # the caller of the special method
+            stacklevel=3,
         )
+
+    def __getitem__(self, index):
+        self._warn()
         return super().__getitem__(index)
+
+    def __iter__(self):
+        # also used for unpacking and np.asarray
+        self._warn()
+        return super().__iter__()
+
+    def __len__(self):
+        # also used for bool
+        self._warn()
+        return super().__len__()
 
 
 def power_ztost_prop(
@@ -1448,6 +1470,8 @@ def power_ztost_prop(
     discrete=True,
     continuity=0,
     critval_continuity=0,
+    *,
+    nested_limits=None,
 ):
     """
     Power of proportions equivalence test based on normal distribution
@@ -1487,21 +1511,32 @@ def power_ztost_prop(
         If this is non-zero, then the critical values of the tost rejection
         region are adjusted before converting to integers. This affects both
         distributions, ``dist='norm'`` and ``dist='binom'``.
+    nested_limits : bool, optional
+        The form of the second return value. If True, it is a tuple of length
+        one that contains the tuple of the critical limits ``(k_low, k_upp,
+        z_low, z_upp)``. If False, it is the tuple of the critical limits
+        itself. If not given, the tuple of length one is returned, and a
+        ``FutureWarning`` is issued when it is used: indexed, iterated,
+        unpacked, converted with ``np.asarray``, or its length or truth value
+        taken. Using only the power does not warn.
+
+        .. versionadded:: 0.16.0
+
+        .. deprecated:: 0.16.0
+
+           The default changes to False after statsmodels 0.18 is released.
+           Pass ``nested_limits=False`` to get the tuple of the limits now,
+           or ``nested_limits=True`` to keep the tuple of length one and
+           silence the warning.
 
     Returns
     -------
     power : float or ndarray
         statistical power of the equivalence test.
-    ((k_low, k_upp, z_low, z_upp),) : tuple
-        tuple of length one that contains the tuple of the critical limits in
-        intermediate steps, floats or ndarrays.
-
-        .. deprecated:: 0.16.0
-
-           In statsmodels 0.18.0, the second return value will be the
-           tuple ``(k_low, k_upp, z_low, z_upp)`` itself, so that
-           indexing it gives the limits. Indexing the tuple of length one
-           raises a FutureWarning.
+    limits : tuple
+        The critical limits in intermediate steps, ``(k_low, k_upp, z_low,
+        z_upp)``, floats or ndarrays, if ``nested_limits=False``. Otherwise a
+        tuple of length one that contains this tuple.
 
     Notes
     -----
@@ -1552,6 +1587,9 @@ def power_ztost_prop(
     ):
         raise ValueError("p_alt must be in the range [0, 1]")
     dist = string_like(dist, "dist", options=("norm", "binom"), lower=False)
+    nested_limits = bool_like(
+        nested_limits, "nested_limits", optional=True, strict=True
+    )
 
     mean_low = low
     var_low = std_prop(low, nobs) ** 2
@@ -1561,7 +1599,7 @@ def power_ztost_prop(
     var_alt = std_prop(p_alt, nobs) ** 2
     if variance_prop is not None:
         var_low = var_upp = std_prop(variance_prop, nobs) ** 2
-    power = _power_ztost(
+    power, limits = _power_ztost(
         mean_low,
         var_low,
         mean_upp,
@@ -1575,7 +1613,12 @@ def power_ztost_prop(
         continuity=continuity,
         critval_continuity=critval_continuity,
     )
-    return np.maximum(power[0], 0), _ZtostCritLimits(power[1:])
+    power = np.maximum(power, 0)
+    if nested_limits is None:
+        return power, _ZtostCritLimits((limits,))
+    if nested_limits:
+        return power, (limits,)
+    return power, limits
 
 
 def _table_proportion(count, nobs):
