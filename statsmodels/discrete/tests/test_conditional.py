@@ -246,6 +246,22 @@ def test_logit_balanced_group_log_space(beta, shift):
     assert_allclose(model.score(np.array([beta])), [expected_score], atol=1e-9)
 
 
+@pytest.mark.parametrize("offset", [0.0, 300.0, -1000.0])
+def test_logit_large_balanced_group(offset):
+    # PR10530 requests the balanced group whose raw normalizer overflows.
+    nobs = 2000
+    n1 = nobs // 2
+    exog = np.linspace(-1, 1, nobs)[:, None]
+    endog = np.r_[np.zeros(n1), np.ones(n1)]
+    model = ConditionalLogit(
+        endog, exog, groups=np.zeros(nobs), offset=np.full(nobs, offset)
+    )
+    expected_ll = -(gammaln(nobs + 1) - 2 * gammaln(n1 + 1))
+    expected_score = endog @ exog - n1 * exog.mean(axis=0)
+    assert_allclose(model.loglike([0.0]), expected_ll, rtol=1e-13)
+    assert_allclose(model.score([0.0]), expected_score, rtol=1e-12)
+
+
 @pytest.mark.parametrize("shift", [0.0, 300.0, -300.0])
 @pytest.mark.parametrize("endog", [[1, 0], [0, 1]])
 def test_logit_matched_pair(endog, shift):
