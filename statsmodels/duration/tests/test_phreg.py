@@ -1670,8 +1670,10 @@ def test_exact_conditional_logit():
     params = np.array([0.4, -0.3])
     assert_allclose(mod.loglike(params), mod_cl.loglike(params), rtol=1e-12)
     assert_allclose(mod.score(params), mod_cl.score(params), rtol=1e-10)
-    # ConditionalLogit has a numerical Hessian
-    assert_allclose(mod.hessian(params), mod_cl.hessian(params), rtol=1e-6)
+    # ConditionalLogit has a forward-difference Hessian of its score. atol:
+    # rounding errors of the score of a few 1e-15 divided by the step, about
+    # 6e-9, are about 1e-6, also in the small off-diagonal element
+    assert_allclose(mod.hessian(params), mod_cl.hessian(params), rtol=1e-6, atol=5e-6)
     res = mod.fit(disp=0)
     assert_allclose(mod_cl.score(res.params), np.zeros(2), atol=1e-8)
 
