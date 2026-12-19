@@ -18,6 +18,7 @@ from pandas import DataFrame
 
 from statsmodels.base.data import _integer_to_double
 from statsmodels.graphics import utils
+from statsmodels.tools.validation.validation import _check_complex
 
 __all__ = ["mosaic"]
 
@@ -813,6 +814,10 @@ def mosaic(data, index=None, ax=None, horizontal=True, gap=0.005,
        small integer counts, such as uint8, wrapped around, which gave wrong tiles and
        colors, or raised for int8.
 
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     A Brief History of the Mosaic Display
@@ -889,6 +894,7 @@ def mosaic(data, index=None, ax=None, horizontal=True, gap=0.005,
 
     .. plot :: plots/graphics_mosaicplot_mosaic.py
     """
+    data = _check_complex(data, "data")
     if isinstance(data, DataFrame) and index is None:
         raise ValueError("You must pass an index if data is a DataFrame."
                          " See examples.")

@@ -35,7 +35,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tools.tools import nan_dot, recipr
 from statsmodels.tools.validation import bool_like, float_like, is_int_like
-from statsmodels.tools.validation.validation import _warn_complex
+from statsmodels.tools.validation.validation import _check_complex
 
 ERROR_INIT_KWARGS = False
 
@@ -106,8 +106,8 @@ class Model:
         hasconst = kwargs.pop("hasconst", None)
         # RollingWLS calls Model.__init__ without subclassing Model
         if not getattr(self, "_allow_complex_data", False):
-            _warn_complex(endog, "endog")
-            _warn_complex(exog, "exog")
+            endog = _check_complex(endog, "endog")
+            exog = _check_complex(exog, "exog")
         self.data = self._handle_data(endog, exog, missing, hasconst, **kwargs)
         self.k_constant = self.data.k_constant
         self.exog = self.data.exog
@@ -236,6 +236,8 @@ class Model:
         # TODO: provide a docs template for args/kwargs from child models
         # TODO: subset could use syntax. issue #469.
         mgr = FormulaManager()
+        # converted here too, since data is stored as data.frame below
+        data = _check_complex(data, "data")
         if subset is not None:
             data = data.loc[subset]
         eval_env = kwargs.pop("eval_env", None)
@@ -1349,6 +1351,7 @@ class Results:
 
     def _transform_predict_exog(self, exog, transform=True):
 
+        exog = _check_complex(exog, "exog")
         is_pandas = _is_using_pandas(exog, None)
         exog_index = None
         if is_pandas:
@@ -1457,6 +1460,12 @@ class Results:
 
         Row indices as in pandas data frames are supported, and added to the
         returned prediction.
+
+        .. versionchanged:: 0.16.0
+
+           Complex ``exog`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
         """
         exog, exog_index = self._transform_predict_exog(exog, transform=transform)
 

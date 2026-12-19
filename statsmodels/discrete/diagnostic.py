@@ -20,6 +20,7 @@ from statsmodels.discrete._diagnostics_count import (
 )
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.sm_exceptions import ModelWarning
+from statsmodels.tools.validation.validation import _check_complex
 
 
 class CountDiagnostic:
@@ -274,6 +275,12 @@ class PoissonDiagnostic(CountDiagnostic):
         conditional means of the estimated Poisson distribution are large.
         In these cases, p-values will not be accurate.
 
+        .. versionchanged:: 0.16.0
+
+           Complex ``exog_infl`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
+
         References
         ----------
         .. [1] He, Hua, Hui Zhang, Peng Ye, and Wan Tang. 2019. “A Test of
@@ -294,6 +301,7 @@ class PoissonDiagnostic(CountDiagnostic):
                Analysis 40 (1): 75-96.
                https://doi.org/10.1016/S0167-9473(01)00104-9.
         """
+        exog_infl = _check_complex(exog_infl, "exog_infl")
         from statsmodels.tools.validation import string_like
 
         method = string_like(method, "method", options=("prob", "broek"))

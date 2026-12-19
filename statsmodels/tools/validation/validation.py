@@ -62,29 +62,71 @@ def _floating_dtype(obj):
     return np.dtype(np.double)
 
 
-def _warn_complex(obj, name):
+def _check_complex(obj, name):
     """
-    Warn that complex data are deprecated
+    Use complex data with zero imaginary part as real data, warn for others
 
-    No statistic in statsmodels is defined for complex data. Complex data give
-    complex or wrong results, or a results method raises, so complex data are
-    deprecated where they enter. Arrays, pandas objects, including a DataFrame
-    with a complex column, and sequences are checked. A ragged sequence, which
-    is not an array, is left to the caller's own check.
+    No statistic in statsmodels is defined for complex data. Complex data whose
+    imaginary parts are all 0 are real data stored as complex, so they are
+    converted to the real dtype of the same precision, float32 for complex64
+    and float64 for complex128. pandas objects keep their type and index, and
+    only the complex columns of a DataFrame are converted. Other complex data
+    give complex or wrong results, or a results method raises, so they are
+    deprecated where they enter and are returned unchanged. Arrays, pandas
+    objects and sequences are checked. A ragged sequence, which is not an
+    array, is returned unchanged for the caller's own check.
+
+    Parameters
+    ----------
+    obj : object
+        The data to check.
+    name : str
+        The name of the data, used in the warning.
+
+    Returns
+    -------
+    object
+        A copy of `obj` with real values if it is complex with zero imaginary
+        part, as an ndarray unless it is a pandas object, and otherwise `obj`
+        itself.
     """
-    try:
-        is_complex = np.iscomplexobj(obj)
-    except ValueError:
-        return
-    if is_complex:
-        warnings.warn(
-            f"{name} is complex. Statistics are not defined for complex data, "
-            "and their results can be complex or wrong. Complex data are "
-            "deprecated and will raise a TypeError after statsmodels 0.18 is "
-            f"released. If the imaginary part is 0, pass np.real({name}).",
-            FutureWarning,
-            stacklevel=2,
-        )
+    if isinstance(obj, pd.DataFrame):
+        # by column, since a frame with other columns is an object array
+        is_complex = any(dtype.kind == "c" for dtype in obj.dtypes)
+    else:
+        try:
+            is_complex = np.iscomplexobj(obj)
+        except ValueError:
+            return obj
+    if not is_complex:
+        return obj
+    if isinstance(obj, pd.DataFrame):
+        columns = [i for i, dtype in enumerate(obj.dtypes) if dtype.kind == "c"]
+        values = [obj.iloc[:, i].to_numpy() for i in columns]
+        if all(np.all(v.imag == 0) for v in values):
+            obj = obj.copy()
+            for i, v in zip(columns, values, strict=True):
+                # by position, which also works with duplicate column labels
+                obj.isetitem(i, v.real.copy())
+            return obj
+    elif isinstance(obj, pd.Series):
+        values = obj.to_numpy()
+        if np.all(values.imag == 0):
+            return pd.Series(values.real.copy(), index=obj.index, name=obj.name)
+    else:
+        arr = np.asarray(obj)
+        if np.all(arr.imag == 0):
+            # a copy, so that the result does not share memory with obj
+            return arr.real.copy()
+    warnings.warn(
+        f"{name} is complex with a nonzero imaginary part. Statistics are not "
+        "defined for complex data, and their results can be complex or wrong. "
+        "Complex data with a nonzero imaginary part are deprecated and will "
+        "raise a TypeError after statsmodels 0.18 is released.",
+        FutureWarning,
+        stacklevel=2,
+    )
+    return obj
 
 
 def array_like(
@@ -141,13 +183,15 @@ def array_like(
         Whether to ensure the returned array is writeable
     allow_complex : bool, optional
         Whether complex input is accepted. Default is True. If False, complex
-        input is deprecated: it gives a ``FutureWarning`` and is converted as
-        before, and it will raise a ``TypeError`` after statsmodels 0.18 is
-        released. Use False for data, for which no statistic is defined, and
-        True for values that can be complex, such as parameters during
-        complex step differentiation. Complex input is deprecated in the same
-        way whenever ``dtype`` is a real dtype, such as the default double,
-        because the conversion drops the imaginary part.
+        input whose imaginary part is 0 is converted to the real dtype of the
+        same precision, float32 for complex64 and float64 for complex128.
+        Other complex input is deprecated: it gives a ``FutureWarning`` and is
+        converted as before, and it will raise a ``TypeError`` after
+        statsmodels 0.18 is released. Use False for data, for which no
+        statistic is defined, and True for values that can be complex, such
+        as parameters during complex step differentiation. Complex input is
+        checked in the same way whenever ``dtype`` is a real dtype, such as
+        the default double, because the conversion drops the imaginary part.
 
     Returns
     -------
@@ -175,10 +219,12 @@ def array_like(
 
     .. versionchanged:: 0.16.0
 
-       Complex input converted to a real ``dtype``, including the default
-       double, gives a ``FutureWarning`` and will raise a ``TypeError`` after
-       statsmodels 0.18 is released. It was converted with NumPy's
-       ``ComplexWarning``, which drops the imaginary part.
+       Complex input with a nonzero imaginary part converted to a real
+       ``dtype``, including the default double, gives a ``FutureWarning`` and
+       will raise a ``TypeError`` after statsmodels 0.18 is released. It was
+       converted with NumPy's ``ComplexWarning``, which drops the imaginary
+       part. Complex input whose imaginary part is 0 is converted without a
+       warning.
 
     Examples
     --------
@@ -245,7 +291,7 @@ def array_like(
         and np.dtype(dtype).kind in "biuf"
     )
     if real_dtype or not allow_complex:
-        _warn_complex(obj, name)
+        obj = _check_complex(obj, name)
     if dtype is np.floating:
         dtype = _floating_dtype(obj)
     # "E" makes np.require return a base-class ndarray, as np.asarray does

@@ -21,6 +21,7 @@ from statsmodels.stats.power import ncf_cdf, ncf_ppf
 from statsmodels.stats.robust_compare import TrimmedMean, scale_transform
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.validation import array_like, float_like, string_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 def effectsize_oneway(means, vars_, nobs, use_var="unequal", ddof_between=0):
@@ -728,7 +729,13 @@ def anova_generic(
        Integer and boolean `variances` are converted to double. With small integer
        `variances` and `nobs`, such as int8, their products overflowed.
 
+       Complex ``means`` or ``variances`` with a nonzero imaginary part is deprecated
+       and gives a ``FutureWarning``. It will raise a ``TypeError`` after statsmodels
+       0.18 is released.
+
     """
+    means = _check_complex(means, "means")
+    variances = _check_complex(variances, "variances")
     use_var = string_like(
         use_var, "use_var", options=("unequal", "equal", "bf"), lower=True
     )
@@ -890,6 +897,12 @@ def anova_oneway(
     The default might change to including fractional observations as in the
     original articles by Yuen.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     Brown, Morton B., and Alan B. Forsythe. 1974. “The Small Sample Behavior
@@ -960,7 +973,7 @@ def _oneway_samples(data, groups):
     elif isinstance(data, pd.DataFrame):
         # wide format, one sample per column
         data = [data.iloc[:, i] for i in range(data.shape[1])]
-    args = [np.asarray(x) for x in data]
+    args = [np.asarray(_check_complex(x, "data")) for x in data]
     if any(x.ndim != 1 for x in args):
         raise ValueError("data arrays have to be one-dimensional")
     return args
@@ -1859,6 +1872,14 @@ def test_scale_oneway(
     --------
     anova_oneway
     scale_transform
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     xxd = [
@@ -2027,6 +2048,14 @@ def equivalence_scale_oneway(
     anova_oneway
     scale_transform
     equivalence_oneway
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
     xxd = [
         scale_transform(x, center=center, transform=transform, trim_frac=trim_frac_mean)

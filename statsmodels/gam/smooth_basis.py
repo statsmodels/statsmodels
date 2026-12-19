@@ -21,7 +21,7 @@ from statsmodels.base.data import _integer_to_double
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.tools.linalg import transf_constraints
 from statsmodels.tools.validation import is_bool_like, is_int_like, string_like
-from statsmodels.tools.validation.validation import _warn_complex
+from statsmodels.tools.validation.validation import _check_complex
 
 # Obtain b splines from patsy
 
@@ -311,8 +311,13 @@ def get_knots_bsplines(x=None, df=None, knots=None, degree=3,
 
        Integer and boolean `x` is converted to double. With ``spacing="equal"`` the
        range of small integer data, such as int8, wrapped around.
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
     # based on patsy memorize_finish
+    x = _check_complex(x, "x")
     if all_knots is not None:
         return all_knots
 
@@ -566,14 +571,15 @@ class UnivariateGamSmoother(metaclass=ABCMeta):
        such as int8 or int16, overflowed, and the domain transform of the cubic splines
        wrapped around.
 
-       Complex ``x`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
     def __init__(self, x, constraints=None, variable_name="x"):
+        x = _check_complex(x, "x")
         self.x = x = _integer_to_double(x)
         self.constraints = constraints
         self.variable_name = variable_name
-        _warn_complex(x, "x")
         self.nobs, self.k_variables = len(x), 1
 
         base4 = self._smooth_basis_for_single_variable()
@@ -1006,6 +1012,7 @@ class UnivariateCubicCyclicSplines(UnivariateGamSmoother):
         creating the column and parameter names for the basis functions.
     """
     def __init__(self, x, df, constraints=None, variable_name="x"):
+        x = _check_complex(x, "x")
         self.degree = 3
         self.df = df
         self.x = x
@@ -1158,7 +1165,7 @@ class AdditiveGamSmoother(metaclass=ABCMeta):
         else:
             data_names = None
 
-        x = np.asarray(x)
+        x = np.asarray(_check_complex(x, "x"))
 
         if x.ndim == 1:
             self.x = x.copy()

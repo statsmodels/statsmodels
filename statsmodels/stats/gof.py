@@ -24,7 +24,7 @@ import numpy as np
 from scipy import special, stats
 
 from statsmodels.tools.validation import array_like, int_like, string_like
-from statsmodels.tools.validation.validation import _warn_complex
+from statsmodels.tools.validation.validation import _check_complex
 
 
 # copied from regression/stats.utils
@@ -434,12 +434,13 @@ def gof_binning_discrete(rvs, distfn, arg, nsupp=20):
 
     .. versionchanged:: 0.16.0
 
-       Complex ``rvs`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``rvs`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     """
 
-    _warn_complex(rvs, "rvs")
+    rvs = _check_complex(rvs, "rvs")
     nsupp = int_like(nsupp, "nsupp")
     if nsupp < 1:
         raise ValueError(f"nsupp must be an integer >= 1, got {nsupp}")

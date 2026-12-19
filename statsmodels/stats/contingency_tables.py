@@ -37,7 +37,7 @@ from statsmodels import iolib
 from statsmodels.tools import sm_exceptions
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.validation import array_like, float_like, string_like
-from statsmodels.tools.validation.validation import _warn_complex
+from statsmodels.tools.validation.validation import _check_complex
 
 
 def _make_df_square(table):
@@ -149,8 +149,9 @@ class Table:
 
     .. versionchanged:: 0.16.0
 
-       Complex ``table`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``table`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------
@@ -160,8 +161,8 @@ class Table:
 
     def __init__(self, table, shift_zeros=True):
 
+        table = _check_complex(table, "table")
         self.table_orig = table
-        _warn_complex(table, "table")
         self.table = np.asarray(table, dtype=np.float64)
 
         _check_cell_counts(self.table)
@@ -1132,13 +1133,18 @@ class StratifiedTable:
 
     .. versionchanged:: 0.16.0
 
-       Complex ``tables`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``tables`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     def __init__(self, tables, shift_zeros=False):
 
-        _warn_complex(tables, "tables")
+        if isinstance(tables, np.ndarray):
+            tables = _check_complex(tables, "tables")
+        else:
+            # a list of 2x2 tables, which as an array would be read as 2x2xn
+            tables = list(_check_complex(tables, "tables"))
         if isinstance(tables, np.ndarray):
             sp = tables.shape
             if (len(sp) != 3) or (sp[0] != 2) or (sp[1] != 2):
@@ -1985,8 +1991,9 @@ def cochrans_q(x, return_object=None):
 
     .. versionchanged:: 0.16.0
 
-       Complex ``x`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------
@@ -2005,7 +2012,7 @@ def cochrans_q(x, return_object=None):
             stacklevel=2,
         )
 
-    _warn_complex(x, "x")
+    x = _check_complex(x, "x")
     x = np.asarray(x, dtype=np.float64)
     gruni = np.unique(x)
     N, k = x.shape

@@ -44,6 +44,7 @@ from statsmodels.tools.validation import (
     int_like,
     string_like,
 )
+from statsmodels.tools.validation.validation import _check_complex
 
 from .scale import mad
 
@@ -590,12 +591,19 @@ def cov_ogk(
     given by tau_scale with normalization but ddof=0.
     CovOGK of R package rrcov does not agree with this in the default options.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Maronna, Ricardo A, and Ruben H Zamar. “Robust Estimates of Location
        and Dispersion for High-Dimensional Datasets.” Technometrics 44, no. 4
        (November 1, 2002): 307-17. https://doi.org/10.1198/004017002188618509.
     """
+    data = _check_complex(data, "data")
     if reweight is False:
         # treat false the same as None
         reweight = None
@@ -2237,6 +2245,12 @@ class CovDetMCD:
     This differs from CovMcd in R which uses the observed fraction of
     observations above the metric trimming threshold.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Hubert, Mia, Peter Rousseeuw, Dina Vanpaemel, and Tim Verdonck. 2015.
@@ -2251,6 +2265,7 @@ class CovDetMCD:
 
     def __init__(self, data):
         # no options yet, methods were written as functions
+        data = _check_complex(data, "data")
         self.data = np.asarray(data)
 
     def _cstep(self, x, mean, cov, h, maxiter=2, tol=1e-8):
@@ -2604,6 +2619,12 @@ class CovDetS:
     optimization change. With different starting sets, the estimate can
     converge to a different local optimum.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Hubert, Mia, Peter Rousseeuw, Dina Vanpaemel, and Tim Verdonck. 2015.
@@ -2618,6 +2639,7 @@ class CovDetS:
 
     def __init__(self, data, norm=None, breakdown_point=0.5):
         # no options yet, methods were written as functions
+        data = _check_complex(data, "data")
         self.data = np.asarray(data)
         self.nobs, k_vars = self.data.shape
         self.k_vars = k_vars
@@ -2866,6 +2888,12 @@ class CovDetMM:
     Alternatively, the user can provide a norm instance with desired tuning
     parameter.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Hubert, Mia, Peter Rousseeuw, Dina Vanpaemel, and Tim Verdonck. 2015.
@@ -2889,6 +2917,7 @@ class CovDetMM:
     """
 
     def __init__(self, data, norm=None, breakdown_point=0.5, efficiency=0.95):
+        data = _check_complex(data, "data")
         self.data = np.asarray(data)
         self.nobs, k_vars = self.data.shape
         self.k_vars = k_vars

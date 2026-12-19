@@ -443,8 +443,9 @@ def lagmat(
 
     .. versionchanged:: 0.16.0
 
-       Complex ``x`` is deprecated and gives a ``FutureWarning``. It will raise
-       a ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     Examples
     --------

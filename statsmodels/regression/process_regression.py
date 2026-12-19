@@ -31,7 +31,7 @@ from statsmodels.tools.sm_exceptions import (
     MissingDataError,
     ValueWarning,
 )
-from statsmodels.tools.validation.validation import _warn_complex
+from statsmodels.tools.validation.validation import _check_complex
 
 
 class ProcessCovariance:
@@ -373,8 +373,9 @@ class ProcessMLE(base.LikelihoodModel):
     -----
     .. versionchanged:: 0.16.0
 
-       Complex ``time`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``exog_scale``, ``exog_smooth``, ``exog_noise`` or ``time`` with a
+       nonzero imaginary part is deprecated and gives a ``FutureWarning``. It will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
 
     """
 
@@ -391,6 +392,9 @@ class ProcessMLE(base.LikelihoodModel):
         **kwargs,
     ):
 
+        exog_scale = _check_complex(exog_scale, "exog_scale")
+        exog_smooth = _check_complex(exog_smooth, "exog_smooth")
+        exog_noise = _check_complex(exog_noise, "exog_noise")
         missing = kwargs.get("missing", "none")
         # Model.from_formula sets missing_idx for rows already dropped from endog/exog
         missing_idx = kwargs.pop("missing_idx", None)
@@ -406,7 +410,7 @@ class ProcessMLE(base.LikelihoodModel):
         exog_smooth = extra["exog_smooth"]
         exog_noise = extra["exog_noise"]
         time = extra["time"]
-        _warn_complex(time, "time")
+        time = _check_complex(time, "time")
         groups = extra["groups"]
         # The rows with missing values are already dropped
         kwargs["missing"] = "none"

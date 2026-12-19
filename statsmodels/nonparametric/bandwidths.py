@@ -5,7 +5,7 @@ from scipy.stats import norm, scoreatpercentile
 
 from statsmodels.nonparametric import kde_kernels as kernels
 from statsmodels.tools.validation import float_like
-from statsmodels.tools.validation.validation import _warn_complex
+from statsmodels.tools.validation.validation import _check_complex
 
 
 def _select_sigma(x, percentile=25):
@@ -35,7 +35,7 @@ def _select_sigma(x, percentile=25):
     ----------
     Silverman (1986) p.47
     """
-    _warn_complex(x, "x")
+    x = _check_complex(x, "x")
     percentile, normalize = _normal_percentile_range(percentile)
     iqr = scoreatpercentile(x, 100 - percentile) - scoreatpercentile(x, percentile)
     IQR = iqr / normalize
@@ -150,8 +150,9 @@ def bw_scott(x, kernel=None):
 
     .. versionchanged:: 0.16.0
 
-       Complex ``x`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------
@@ -191,8 +192,9 @@ def bw_silverman(x, kernel=None):
 
     .. versionchanged:: 0.16.0
 
-       Complex ``x`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------
@@ -244,8 +246,9 @@ def bw_normal_reference(x, kernel=None):
 
     .. versionchanged:: 0.16.0
 
-       Complex ``x`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------
@@ -321,8 +324,9 @@ def select_bandwidth(x, bw, kernel, *, weights=None):
 
     .. versionchanged:: 0.16.0
 
-       Complex ``x`` is deprecated and gives a ``FutureWarning``. It will raise a
-       ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------

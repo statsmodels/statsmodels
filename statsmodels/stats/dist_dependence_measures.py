@@ -25,6 +25,7 @@ from scipy.stats import norm
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import HypothesisTestWarning
 from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 class DistDependStat(NamedTuple):
@@ -370,6 +371,14 @@ def distance_statistics(x, y, x_dist=None, y_dist=None):
         A named tuple of distance dependence statistics. See
         :class:`DistDependStat` for the full list of fields.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` or ``y`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Szekely, G.J., Rizzo, M.L., and Bakirov, N.K. (2007)
@@ -389,6 +398,8 @@ def distance_statistics(x, y, x_dist=None, y_dist=None):
     S=0.10892061635588891)
 
     """
+    x = _check_complex(x, "x")
+    y = _check_complex(y, "y")
     x, y = _validate_and_tranform_x_and_y(x, y)
 
     n = x.shape[0]

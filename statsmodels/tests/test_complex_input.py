@@ -1,11 +1,13 @@
 """
-Complex data are deprecated where they enter a model or a function
+Complex data are checked where they enter a model or a function
 
 No statistic in statsmodels is defined for complex data. Models fit complex
 data, but results are complex arrays, some of them wrong, and many results
-methods raise. Each case passes one complex argument through the public API
-and must give a FutureWarning that names it. The same values stored as float64
-must not warn.
+methods raise. Each case passes one complex argument through the public API.
+With a nonzero imaginary part it must give a FutureWarning that names it.
+With a zero imaginary part the data are real data stored as complex: they are
+converted, nothing warns, and nothing complex is stored or returned. The same
+values stored as float64 must not warn.
 """
 
 from contextlib import nullcontext
@@ -19,12 +21,28 @@ from scipy import stats
 
 import statsmodels.api as sm
 from statsmodels.discrete.count_model import ZeroInflatedPoisson
+from statsmodels.discrete.diagnostic import PoissonDiagnostic
+from statsmodels.distributions.copula.api import CopulaDistribution, GaussianCopula
 from statsmodels.duration.survfunc import survdiff
-from statsmodels.emplike.descriptive import DescStat
-from statsmodels.gam.smooth_basis import PolynomialSmoother
+from statsmodels.emplike.descriptive import DescStat, DescStatUV
+from statsmodels.gam.smooth_basis import (
+    PolynomialSmoother,
+    UnivariateCubicCyclicSplines,
+    UnivariatePolynomialSmoother,
+    get_knots_bsplines,
+)
+from statsmodels.graphics.boxplots import beanplot, violinplot
+from statsmodels.graphics.correlation import plot_corr
 from statsmodels.graphics.dotplots import dot_plot
 from statsmodels.graphics.factorplots import interaction_plot
 from statsmodels.graphics.gofplots import qqline
+from statsmodels.graphics.mosaicplot import mosaic
+from statsmodels.graphics.plot_grids import scatter_ellipse
+from statsmodels.graphics.regressionplots import (
+    add_ellipse,
+    ceres_resids,
+    plot_partregress,
+)
 from statsmodels.graphics.tsaplots import month_plot, quarter_plot
 from statsmodels.imputation.ros import impute_ros
 from statsmodels.nonparametric.api import KDEMultivariate, KernelReg
@@ -34,21 +52,36 @@ from statsmodels.regression.gmm import IVGMM
 from statsmodels.regression.mixed_linear_model import VCSpec
 from statsmodels.regression.process_regression import ProcessMLE
 from statsmodels.regression.rolling import RollingOLS
+from statsmodels.robust.covariance import CovDetMCD, CovDetMM, CovDetS, cov_ogk
+from statsmodels.stats import diagnostic_gen, multivariate, oneway
+from statsmodels.stats.anova import AnovaRM
 from statsmodels.stats.contingency_tables import cochrans_q
 from statsmodels.stats.correlation_tools import corr_thresholded
 from statsmodels.stats.covariance import corr_rank
-from statsmodels.stats.descriptivestats import sign_test
-from statsmodels.stats.diagnostic import breaks_cusumolsresid
+from statsmodels.stats.descriptivestats import Description, sign_test
+from statsmodels.stats.diagnostic import breaks_cusumolsresid, het_goldfeldquandt
+from statsmodels.stats.dist_dependence_measures import distance_statistics
 from statsmodels.stats.gof import gof_binning_discrete
 from statsmodels.stats.multicomp import MultiComparison
 from statsmodels.stats.multitest import NullDistribution
 from statsmodels.stats.nonparametric import jonckheere_terpstra, rankdata_2samp
+from statsmodels.stats.oneway import anova_generic, anova_oneway
 from statsmodels.stats.outliers_influence import variance_inflation_factor
 from statsmodels.stats.proportion import multinomial_proportions_confint
 from statsmodels.stats.robust_compare import scale_transform
 from statsmodels.stats.stattools import durbin_watson, jarque_bera, medcouple
 from statsmodels.stats.weightstats import DescrStatsW
+from statsmodels.tools.grouputils import group_sums
 from statsmodels.tools.tools import fullrank, recipr, recipr0
+from statsmodels.tsa.arima.estimators.burg import burg
+from statsmodels.tsa.arima.estimators.durbin_levinson import durbin_levinson
+from statsmodels.tsa.arima.estimators.gls import gls as arima_gls
+from statsmodels.tsa.arima.estimators.hannan_rissanen import hannan_rissanen
+from statsmodels.tsa.arima.estimators.innovations import innovations, innovations_mle
+from statsmodels.tsa.arima.estimators.statespace import statespace
+from statsmodels.tsa.arima.estimators.yule_walker import (
+    yule_walker as arima_yule_walker,
+)
 from statsmodels.tsa.innovations.arma_innovations import arma_score, arma_scoreobs
 from statsmodels.tsa.interp.denton import dentonm
 from statsmodels.tsa.statespace.mlemodel import MLEModel
@@ -64,6 +97,88 @@ from statsmodels.tsa.stl.mstl import MSTL
 from statsmodels.tsa.tsatools import lagmat
 
 NOBS = 60
+
+
+def _nonzero_imaginary(dtype):
+    def cast(arr):
+        return (np.asarray(arr) + 0.5j).astype(dtype)
+
+    return cast
+
+
+def _zero_imaginary(dtype):
+    def cast(arr):
+        return np.asarray(arr).astype(dtype)
+
+    return cast
+
+
+def _real(dtype):
+    # the real dtype of the same precision, which zero imaginary parts become
+    def cast(arr):
+        return np.asarray(arr).astype(np.empty(0, dtype).real.dtype)
+
+    return cast
+
+
+def _leaves(obj, depth=2):
+    # the arrays returned, or stored as attributes of a returned object
+    if isinstance(obj, (np.ndarray, pd.Series, pd.DataFrame, np.generic, complex)):
+        yield obj
+    elif depth == 0 or isinstance(obj, type):
+        return
+    elif isinstance(obj, (tuple, list)):
+        for value in obj:
+            yield from _leaves(value, depth - 1)
+    elif isinstance(obj, dict):
+        for value in obj.values():
+            yield from _leaves(value, depth - 1)
+    elif hasattr(obj, "__dict__"):
+        for value in vars(obj).values():
+            yield from _leaves(value, depth - 1)
+
+
+def _complex_leaves(obj):
+    def is_complex(value):
+        if isinstance(value, pd.DataFrame):
+            return any(dtype.kind == "c" for dtype in value.dtypes)
+        return np.iscomplexobj(value)
+
+    return [value for value in _leaves(obj) if is_complex(value)]
+
+
+def _leaf_items(obj, path="", depth=2):
+    # the arrays returned, or stored as attributes of a returned object, by path
+    if isinstance(obj, (np.ndarray, pd.Series, pd.DataFrame, np.generic, complex)):
+        yield path, obj
+    elif depth == 0 or isinstance(obj, type):
+        return
+    elif isinstance(obj, (tuple, list)):
+        for i, value in enumerate(obj):
+            yield from _leaf_items(value, f"{path}[{i}]", depth - 1)
+    elif isinstance(obj, dict):
+        for key, value in obj.items():
+            yield from _leaf_items(value, f"{path}[{key!r}]", depth - 1)
+    elif hasattr(obj, "__dict__"):
+        for key, value in vars(obj).items():
+            yield from _leaf_items(value, f"{path}.{key}", depth - 1)
+
+
+def _assert_leaves_equal(actual, expected):
+    actual, expected = dict(_leaf_items(actual)), dict(_leaf_items(expected))
+    assert actual.keys() == expected.keys()
+    for key, exp in expected.items():
+        if "._tmp" in key:
+            # work buffers of uninitialized memory, such as GLM._tmp_like_exog
+            continue
+        if isinstance(exp, pd.DataFrame):
+            numeric = all(dtype.kind in "fiub" for dtype in exp.dtypes)
+        else:
+            numeric = np.asarray(exp).dtype.kind in "fiub"
+        if numeric:
+            act = np.asarray(actual[key], dtype=np.float64)
+            exp = np.asarray(exp, dtype=np.float64)
+            assert_allclose(act, exp, rtol=1e-12, equal_nan=True, err_msg=key)
 
 
 def _data():
@@ -140,10 +255,90 @@ def _survival(cast, which):
     return survdiff(time, status, _groups() % 2, entry=entry)
 
 
-def _process_mle(cast):
+def _process_mle(cast, which="time"):
     endog, exog, positive, _ = _data()
-    time = np.tile(np.arange(10.0), NOBS // 10)
-    return ProcessMLE(endog, exog, exog, exog, None, cast(time), _groups())
+    args = {
+        "exog_scale": exog,
+        "exog_smooth": exog,
+        "exog_noise": exog,
+        "time": np.tile(np.arange(10.0), NOBS // 10),
+    }
+    args[which] = cast(args[which])
+    return ProcessMLE(endog, exog, *args.values(), _groups())
+
+
+def _formula_frame(cast):
+    endog, exog, positive, _ = _data()
+    return pd.DataFrame({"y": cast(endog), "x": exog[:, 1], "z": positive})
+
+
+def _multivariate():
+    endog, exog, positive, _ = _data()
+    return np.column_stack([endog, exog[:, 1], positive])
+
+
+def _survfunc(cast, which):
+    _, _, positive, _ = _data()
+    args = {
+        "time": 2.0 * positive,
+        "status": (positive > 1.3).astype(float),
+        "freq_weights": 1.0 + (positive > 1.5),
+    }
+    args[which] = cast(args[which])
+    return sm.SurvfuncRight(**args)
+
+
+def _chisquare_binning(cast, which):
+    # observed choices, one-hot in rows, and their predicted probabilities
+    rng = np.random.default_rng(1218)
+    prob = rng.dirichlet([2.0, 3.0, 4.0], size=NOBS)
+    choice = (prob.cumsum(1) < rng.random((NOBS, 1))).sum(1)
+    args = {"counts": np.eye(3)[choice], "expected": prob}
+    args[which] = cast(args[which])
+    return diagnostic_gen.test_chisquare_binning(
+        *args.values(), sort_var=prob[:, 0], bins=5
+    )
+
+
+def _anova_rm(cast):
+    rng = np.random.default_rng(1218)
+    data = pd.DataFrame(
+        {
+            "subject": np.repeat(np.arange(20), 3),
+            "cond": np.tile(["a", "b", "c"], 20),
+            "y": cast(rng.standard_normal(60)),
+        }
+    )
+    return AnovaRM(data, "y", "subject", within=["cond"]).fit()
+
+
+def _cov_tests(cast, which):
+    cov = np.cov(_multivariate(), rowvar=False)
+    if which == "cov_null":
+        return multivariate.test_cov(cov, NOBS, cast(np.eye(3)))
+    if which == "cov_list":
+        return multivariate.test_cov_oneway([cast(cov), 1.1 * cov], [NOBS, NOBS])
+    func = {
+        "test_cov": lambda cov: multivariate.test_cov(cov, NOBS, np.eye(3)),
+        "test_cov_spherical": lambda cov: multivariate.test_cov_spherical(cov, NOBS),
+        "test_cov_diagonal": lambda cov: multivariate.test_cov_diagonal(cov, NOBS),
+        "test_cov_blockdiagonal": lambda cov: multivariate.test_cov_blockdiagonal(
+            cov, NOBS, [1, 2]
+        ),
+    }[which]
+    return func(cast(cov))
+
+
+def _arima_gls(cast, which):
+    endog, exog, _, _ = _data()
+    args = {"endog": endog, "exog": exog[:, 1:]}
+    args[which] = cast(args[which])
+    return arima_gls(*args.values(), order=(1, 0, 0))
+
+
+def _copula(cast, method):
+    dist = CopulaDistribution(GaussianCopula(corr=0.5), [stats.norm, stats.norm])
+    return getattr(dist, method)(cast(_multivariate()[:, :2]))
 
 
 def _mixedlm_vc(cast):
@@ -160,6 +355,11 @@ def _tables(cast, which):
         return sm.stats.Table(cast(counts))
     if which == "Table2x2":
         return sm.stats.Table2x2(cast(counts[:2, :2]))
+    if which == "StratifiedTable array":
+        # a 2x2xn array, not a list of tables
+        return sm.stats.StratifiedTable(
+            cast(np.dstack([counts[:2, :2], counts[2:, 2:]]))
+        )
     return sm.stats.StratifiedTable([cast(counts[:2, :2]), cast(counts[2:, 2:])])
 
 
@@ -319,6 +519,10 @@ CASES = {
     "Table table": ("table", lambda c: _tables(c, "Table")),
     "Table2x2 table": ("table", lambda c: _tables(c, "Table2x2")),
     "StratifiedTable tables": ("tables", lambda c: _tables(c, "StratifiedTable")),
+    "StratifiedTable tables array": (
+        "tables",
+        lambda c: _tables(c, "StratifiedTable array"),
+    ),
     "multinomial_proportions_confint counts": (
         "counts",
         lambda c: multinomial_proportions_confint(c(_data()[3][:5] + 1)),
@@ -346,10 +550,191 @@ CASES = {
         "zscores",
         lambda c: NullDistribution(c(_data()[0] - 1.0), null_lb=-2, null_ub=2),
     ),
+    "ProcessMLE exog_scale": ("exog_scale", lambda c: _process_mle(c, "exog_scale")),
+    "ProcessMLE exog_smooth": (
+        "exog_smooth",
+        lambda c: _process_mle(c, "exog_smooth"),
+    ),
+    "ProcessMLE exog_noise": ("exog_noise", lambda c: _process_mle(c, "exog_noise")),
+    "OLS.predict exog": (
+        "exog",
+        lambda c: sm.OLS(*_data()[:2]).fit().predict(c(_data()[1])),
+    ),
+    "OLS.from_formula data": (
+        "data",
+        lambda c: sm.OLS.from_formula(
+            "y ~ x", data=pd.DataFrame({"y": c(_data()[0]), "x": _data()[1][:, 1]})
+        ),
+    ),
+    "SurvfuncRight time": ("time", lambda c: _survfunc(c, "time")),
+    "SurvfuncRight status": ("status", lambda c: _survfunc(c, "status")),
+    "SurvfuncRight freq_weights": (
+        "freq_weights",
+        lambda c: _survfunc(c, "freq_weights"),
+    ),
+    "burg endog": ("endog", lambda c: burg(c(_data()[0]), ar_order=2)),
+    "durbin_levinson endog": (
+        "endog",
+        lambda c: durbin_levinson(c(_data()[0]), ar_order=2),
+    ),
+    "arima gls endog": ("endog", lambda c: _arima_gls(c, "endog")),
+    "arima gls exog": ("exog", lambda c: _arima_gls(c, "exog")),
+    "hannan_rissanen endog": (
+        "endog",
+        lambda c: hannan_rissanen(
+            c(_data()[0]), ar_order=1, ma_order=1, unbiased=False
+        ),
+    ),
+    "innovations endog": ("endog", lambda c: innovations(c(_data()[0]), ma_order=2)),
+    "innovations_mle endog": (
+        "endog",
+        lambda c: innovations_mle(c(_data()[0]), order=(1, 0, 0)),
+    ),
+    "arima statespace endog": (
+        "endog",
+        lambda c: statespace(c(_data()[0]), order=(1, 0, 0)),
+    ),
+    "arima statespace exog": (
+        "exog",
+        lambda c: statespace(_data()[0], exog=c(_data()[1][:, 1]), order=(1, 0, 0)),
+    ),
+    "arima yule_walker endog": (
+        "endog",
+        lambda c: arima_yule_walker(c(_data()[0]), ar_order=2),
+    ),
+    "group_sums x": ("x", lambda c: group_sums(c(_data()[1]), _groups())),
+    "het_goldfeldquandt y": (
+        "y",
+        lambda c: het_goldfeldquandt(c(_data()[0]), _data()[1], result_object=True),
+    ),
+    "het_goldfeldquandt x": (
+        "x",
+        lambda c: het_goldfeldquandt(_data()[0], c(_data()[1]), result_object=True),
+    ),
+    "cov_ogk data": ("data", lambda c: cov_ogk(c(_multivariate()))),
+    "CovDetMCD data": ("data", lambda c: CovDetMCD(c(_multivariate())).fit(h=40)),
+    "CovDetS data": ("data", lambda c: CovDetS(c(_multivariate())).fit()),
+    "CovDetMM data": ("data", lambda c: CovDetMM(c(_multivariate())).fit()),
+    "DescStatUV endog": (
+        "endog",
+        lambda c: DescStatUV(c(_data()[0])).test_mean(1.0, result_object=True),
+    ),
+    "Description data": ("data", lambda c: Description(c(_data()[0])).frame),
+    "test_chisquare_binning counts": (
+        "counts",
+        lambda c: _chisquare_binning(c, "counts"),
+    ),
+    "test_chisquare_binning expected": (
+        "expected",
+        lambda c: _chisquare_binning(c, "expected"),
+    ),
+    "distance_statistics x": (
+        "x",
+        lambda c: distance_statistics(c(_data()[1][:, 1]), _data()[0]),
+    ),
+    "distance_statistics y": (
+        "y",
+        lambda c: distance_statistics(_data()[1][:, 1], c(_data()[0])),
+    ),
+    "test_cov cov": ("cov", lambda c: _cov_tests(c, "test_cov")),
+    "test_cov cov_null": ("cov_null", lambda c: _cov_tests(c, "cov_null")),
+    "test_cov_spherical cov": ("cov", lambda c: _cov_tests(c, "test_cov_spherical")),
+    "test_cov_diagonal cov": ("cov", lambda c: _cov_tests(c, "test_cov_diagonal")),
+    "test_cov_blockdiagonal cov": (
+        "cov",
+        lambda c: _cov_tests(c, "test_cov_blockdiagonal"),
+    ),
+    "test_cov_oneway cov_list": ("cov_list", lambda c: _cov_tests(c, "cov_list")),
+    "anova_generic means": (
+        "means",
+        lambda c: anova_generic(c([1.0, 1.2, 0.9]), [1.0, 1.1, 0.8], [20, 20, 20]),
+    ),
+    "anova_generic variances": (
+        "variances",
+        lambda c: anova_generic([1.0, 1.2, 0.9], c([1.0, 1.1, 0.8]), [20, 20, 20]),
+    ),
+    "anova_oneway data": (
+        "data",
+        lambda c: anova_oneway([c(_data()[0][:30]), _data()[0][30:]]),
+    ),
+    "test_scale_oneway data": (
+        "data",
+        lambda c: oneway.test_scale_oneway([c(_data()[0][:30]), _data()[0][30:]]),
+    ),
+    "equivalence_scale_oneway data": (
+        "data",
+        lambda c: oneway.equivalence_scale_oneway(
+            [c(_data()[0][:30]), _data()[0][30:]], 0.5
+        ),
+    ),
+    "AnovaRM data": ("data", _anova_rm),
+    "DescrStatsW data": (
+        "data",
+        lambda c: DescrStatsW(c(_data()[0])).ttest_mean(1.0),
+    ),
+    "get_knots_bsplines x": (
+        "x",
+        lambda c: get_knots_bsplines(c(_data()[1][:, 1]), df=6),
+    ),
+    "UnivariateCubicCyclicSplines x": (
+        "x",
+        lambda c: UnivariateCubicCyclicSplines(c(_data()[1][:, 1]), df=6),
+    ),
+    "UnivariatePolynomialSmoother x": (
+        "x",
+        lambda c: UnivariatePolynomialSmoother(c(_data()[1][:, 1]), degree=3),
+    ),
+    "CopulaDistribution.cdf y": ("y", lambda c: _copula(c, "cdf")),
+    "CopulaDistribution.pdf y": ("y", lambda c: _copula(c, "pdf")),
+    "CopulaDistribution.logpdf y": ("y", lambda c: _copula(c, "logpdf")),
+    "PoissonDiagnostic exog_infl": (
+        "exog_infl",
+        lambda c: PoissonDiagnostic(
+            sm.Poisson(_data()[3], _data()[1]).fit(disp=0)
+        ).test_poisson_zeroinflation(method="broek", exog_infl=c(_data()[1])),
+    ),
+    "ceres_resids cond_means": (
+        "cond_means",
+        lambda c: ceres_resids(
+            sm.OLS(_data()[0], _multivariate()).fit(),
+            1,
+            cond_means=c(_multivariate()[:, 1:2] ** 2),
+        ),
+    ),
 }
 # Complex input raised a TypeError here before it was deprecated, and still
 # does after the warning
-RAISES = {"impute_ros observations"}
+# Raise after the warning, as before, when the imaginary part is not zero
+RAISES = {
+    "AnovaRM data": TypeError,
+    "CopulaDistribution.cdf y": TypeError,
+    "CopulaDistribution.logpdf y": TypeError,
+    "CopulaDistribution.pdf y": TypeError,
+    "CovDetMCD data": TypeError,
+    "CovDetMM data": TypeError,
+    "CovDetS data": TypeError,
+    "DescStatUV endog": ValueError,
+    "Description data": TypeError,
+    "OLS.from_formula data": TypeError,
+    "PoissonDiagnostic exog_infl": TypeError,
+    "SurvfuncRight freq_weights": TypeError,
+    "SurvfuncRight status": TypeError,
+    "UnivariateCubicCyclicSplines x": TypeError,
+    "anova_generic means": TypeError,
+    "anova_generic variances": TypeError,
+    "arima statespace endog": ValueError,
+    "cov_ogk data": TypeError,
+    "distance_statistics x": ValueError,
+    "distance_statistics y": ValueError,
+    "get_knots_bsplines x": TypeError,
+    "group_sums x": TypeError,
+    "het_goldfeldquandt x": TypeError,
+    "het_goldfeldquandt y": TypeError,
+    "impute_ros observations": TypeError,
+    "test_chisquare_binning counts": TypeError,
+    "test_chisquare_binning expected": TypeError,
+    "test_cov_spherical cov": TypeError,
+}
 # Converted to double after the warning, which drops the imaginary part with a
 # ComplexWarning, as before
 DROPS_IMAGINARY = {
@@ -388,20 +773,39 @@ DROPS_IMAGINARY = {
 }
 
 
+def _check_warnings(record, name, drops):
+    # All warnings are recorded, since complex data can give other warnings
+    # later on, such as those of a model that a function fits to the data
+    future = [str(w.message) for w in record if issubclass(w.category, FutureWarning)]
+    assert any(msg.startswith(f"{name} is complex") for msg in future), future
+    if drops:
+        # the imaginary part is dropped with a warning, as before
+        complex_warning = np.exceptions.ComplexWarning
+        assert any(issubclass(w.category, complex_warning) for w in record)
+
+
 @pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_complex_input_warns(case, dtype):
     name, func = CASES[case]
+    raises = pytest.raises(RAISES[case]) if case in RAISES else nullcontext()
+    with warnings.catch_warnings(record=True) as record, raises:
+        warnings.simplefilter("always")
+        func(_nonzero_imaginary(dtype))
+    _check_warnings(record, name, drops=case in DROPS_IMAGINARY)
 
-    def cast(arr):
-        return np.asarray(arr).astype(dtype)
 
-    raises = pytest.raises(TypeError) if case in RAISES else nullcontext()
-    drops = nullcontext()
-    if case in DROPS_IMAGINARY:
-        drops = pytest.warns(np.exceptions.ComplexWarning)
-    with drops, pytest.warns(FutureWarning, match=f"^{name} is complex"), raises:
-        func(cast)
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+@pytest.mark.parametrize("case", sorted(CASES))
+def test_complex_zero_imaginary_part_is_real(case, dtype):
+    _, func = CASES[case]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        warnings.simplefilter("error", np.exceptions.ComplexWarning)
+        out = func(_zero_imaginary(dtype))
+    assert _complex_leaves(out) == []
+    # the same results as the same values stored as real data
+    _assert_leaves_equal(out, func(_real(dtype)))
 
 
 @pytest.mark.parametrize("case", sorted(CASES))
@@ -442,6 +846,56 @@ PLOT_CASES = {
             ax, "q", x=np.sort(_data()[0]), y=c(np.sort(_data()[0])), dist=stats.norm
         ),
     ),
+    "violinplot data": (
+        "data",
+        lambda c, ax: violinplot([c(_data()[0][:30]), _data()[0][30:]], ax=ax),
+    ),
+    "beanplot data": (
+        "data",
+        lambda c, ax: beanplot([c(_data()[0][:30]), _data()[0][30:]], ax=ax),
+    ),
+    "plot_corr dcorr": (
+        "dcorr",
+        lambda c, ax: plot_corr(c(np.corrcoef(_multivariate(), rowvar=False)), ax=ax),
+    ),
+    "mosaic data": (
+        "data",
+        lambda c, ax: mosaic(c(np.array([[10.0, 20.0], [30.0, 40.0]])), ax=ax),
+    ),
+    "scatter_ellipse data": (
+        "data",
+        lambda c, ax: scatter_ellipse(c(_multivariate()), fig=ax.figure),
+    ),
+    "add_ellipse x": (
+        "x",
+        lambda c, ax: add_ellipse(c(_data()[1][:, 1]), _data()[0], ax=ax),
+    ),
+    "add_ellipse y": (
+        "y",
+        lambda c, ax: add_ellipse(_data()[1][:, 1], c(_data()[0]), ax=ax),
+    ),
+    "plot_partregress data": (
+        "data",
+        lambda c, ax: plot_partregress(
+            "y",
+            "x",
+            ["z"],
+            data=_formula_frame(c),
+            obs_labels=False,
+            ax=ax,
+            result_object=True,
+        ),
+    ),
+}
+# Raise after the warning, as before, when the imaginary part is not zero
+PLOT_RAISES = {
+    "add_ellipse x": TypeError,
+    "add_ellipse y": TypeError,
+    "beanplot data": ValueError,
+    "plot_corr dcorr": TypeError,
+    "plot_partregress data": TypeError,
+    "scatter_ellipse data": ValueError,
+    "violinplot data": ValueError,
 }
 
 
@@ -453,15 +907,28 @@ def test_plot_complex_data_warns(case, dtype, close_figures):
 
     name, func = PLOT_CASES[case]
     ax = plt.figure().add_subplot()
+    raises = nullcontext()
+    if case in PLOT_RAISES:
+        raises = pytest.raises(PLOT_RAISES[case])
+    with warnings.catch_warnings(record=True) as record, raises:
+        warnings.simplefilter("always")
+        func(_nonzero_imaginary(dtype), ax)
+    _check_warnings(record, name, drops=case not in PLOT_RAISES)
 
-    def cast(arr):
-        return np.asarray(arr).astype(dtype)
 
-    with (
-        pytest.warns(np.exceptions.ComplexWarning),
-        pytest.warns(FutureWarning, match=f"^{name} is complex"),
-    ):
-        func(cast, ax)
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+@pytest.mark.parametrize("case", sorted(PLOT_CASES))
+def test_plot_complex_zero_imaginary_part_is_real(case, dtype, close_figures):
+    import matplotlib.pyplot as plt
+
+    _, func = PLOT_CASES[case]
+    ax = plt.figure().add_subplot()
+    # matplotlib warns if it drops an imaginary part
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        warnings.simplefilter("error", np.exceptions.ComplexWarning)
+        func(_zero_imaginary(dtype), ax)
 
 
 @pytest.mark.matplotlib
@@ -488,17 +955,48 @@ def test_plot_real_data_does_not_warn(case, close_figures):
 def test_model_complex_endog_containers(container):
     endog, exog, _, _ = _data()
     with pytest.warns(FutureWarning, match="^endog is complex"):
-        sm.OLS(container(endog.astype(complex)), exog, missing="drop")
+        sm.OLS(container(endog + 0.5j), exog, missing="drop")
 
 
-def test_model_complex_column_of_frame():
+@pytest.mark.parametrize(
+    "container",
+    [
+        list,
+        lambda arr: pd.Series(arr, index=pd.RangeIndex(10, 10 + NOBS)),
+        lambda arr: pd.DataFrame({"y": arr}, index=pd.RangeIndex(10, 10 + NOBS)),
+    ],
+    ids=["list", "Series", "DataFrame"],
+)
+def test_model_complex_endog_zero_imaginary_part(container):
+    endog, exog, _, _ = _data()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        mod = sm.OLS(container(endog.astype(complex)), exog, missing="drop")
+    assert mod.endog.dtype == np.float64
+    assert_allclose(mod.endog, endog, rtol=1e-15)
+    if container is not list:
+        # the pandas index is kept
+        assert list(mod.data.row_labels) == list(range(10, 10 + NOBS))
+
+
+@pytest.mark.parametrize("imaginary", [0.0, 0.5], ids=["zero", "nonzero"])
+def test_model_complex_column_of_frame(imaginary):
     # only one column of the DataFrame is complex
     endog, exog, _, _ = _data()
-    frame = pd.DataFrame({"const": exog[:, 0], "x": exog[:, 1].astype(complex)})
-    # pandas exog is converted to double, without the imaginary part
-    with pytest.warns(np.exceptions.ComplexWarning):
-        with pytest.warns(FutureWarning, match="^exog is complex"):
-            sm.OLS(endog, frame)
+    frame = pd.DataFrame({"const": exog[:, 0], "x": exog[:, 1] + 1j * imaginary})
+    if imaginary:
+        # pandas exog is converted to double, without the imaginary part
+        with pytest.warns(np.exceptions.ComplexWarning):
+            with pytest.warns(FutureWarning, match="^exog is complex"):
+                mod = sm.OLS(endog, frame)
+    else:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)
+            warnings.simplefilter("error", np.exceptions.ComplexWarning)
+            mod = sm.OLS(endog, frame)
+    assert mod.exog.dtype == np.float64
+    assert_allclose(mod.exog, exog, rtol=1e-15)
+    assert mod.exog_names == ["const", "x"]
 
 
 @pytest.mark.parametrize(
@@ -519,11 +1017,25 @@ def test_state_space_complex_endog_does_not_warn(model):
 
 
 def test_complex_input_results_unchanged():
-    # Until complex data raise, the estimates are those of the real data,
-    # stored as complex
+    # Until complex data raise, the estimates are the complex least squares
+    # estimates
     endog, exog, _, _ = _data()
-    expected = sm.OLS(endog, exog).fit().params
+    endog = endog + 1j * np.linspace(-1.0, 1.0, NOBS)
+    expected = np.linalg.lstsq(exog, endog, rcond=None)[0]
     with pytest.warns(FutureWarning, match="^endog is complex"):
-        res = sm.OLS(endog.astype(complex), exog).fit()
+        res = sm.OLS(endog, exog).fit()
     assert np.iscomplexobj(res.params)
     assert_allclose(res.params, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+def test_complex_zero_imaginary_part_results(dtype):
+    # real data stored as complex give the results of the real data
+    endog, exog, _, _ = _data()
+    real = np.finfo(dtype).dtype
+    expected = sm.OLS(endog.astype(real), exog).fit()
+    res = sm.OLS(endog.astype(dtype), exog).fit()
+    assert res.params.dtype == np.float64
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.f_pvalue, expected.f_pvalue, rtol=1e-12)
+    res.summary()

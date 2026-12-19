@@ -11,7 +11,7 @@ from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.tools import add_constant
 from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.validation import _warn_complex
+from statsmodels.tools.validation.validation import _check_complex
 
 from . import utils
 
@@ -872,8 +872,9 @@ def qqline(ax, line, x=None, y=None, dist=None, fmt="r-", **lineoptions):
 
     .. versionchanged:: 0.16.0
 
-       Complex ``x`` or ``y`` is deprecated and gives a ``FutureWarning``. It will raise
-       a ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``x`` or ``y`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     Examples
     --------
@@ -951,8 +952,8 @@ def qqline(ax, line, x=None, y=None, dist=None, fmt="r-", **lineoptions):
         raise ValueError("If line is not 45, x and y cannot be None.")
     x = np.array(x)
     y = np.array(y)
-    _warn_complex(x, "x")
-    _warn_complex(y, "y")
+    x = _check_complex(x, "x")
+    y = _check_complex(y, "y")
     if line == "r":
         # could use ax.lines[0].get_xdata(), get_ydata(),
         # but don't know axes are "clean"

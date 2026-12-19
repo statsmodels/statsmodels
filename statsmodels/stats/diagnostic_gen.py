@@ -19,6 +19,7 @@ from statsmodels.stats.effect_size import (
 )
 from statsmodels.tools.sm_exceptions import ModelWarning
 from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,8 +150,16 @@ def test_chisquare_binning(
 
     Note: If there are ties in the ``sort_var`` array, then the split of
     observations into groups will depend on the sort algorithm.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``counts`` or ``expected`` with a nonzero imaginary part is deprecated
+       and gives a ``FutureWarning``. It will raise a ``TypeError`` after statsmodels
+       0.18 is released.
     """
 
+    counts = _check_complex(counts, "counts")
+    expected = _check_complex(expected, "expected")
     observed = np.asarray(counts)
     expected = np.asarray(expected)
     nobs = observed.shape[0]

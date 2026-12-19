@@ -15,6 +15,8 @@ TODO: update script to use sharex, sharey, and visible=False
 import numpy as np
 from scipy import stats
 
+from statsmodels.tools.validation.validation import _check_complex
+
 from . import utils
 
 __all__ = ["scatter_ellipse"]
@@ -104,6 +106,12 @@ def scatter_ellipse(data, level=0.9, varnames=None, ell_kwds=None,
     Looks reasonable with 5 or 6 variables, becomes too crowded with 8 and
     too sparse with 1.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -118,6 +126,7 @@ def scatter_ellipse(data, level=0.9, varnames=None, ell_kwds=None,
 
     .. plot:: plots/graphics_plot_grids_scatter_ellipse.py
     """
+    data = _check_complex(data, "data")
     fig = utils.create_mpl_fig(fig)
     import matplotlib.ticker as mticker
 
