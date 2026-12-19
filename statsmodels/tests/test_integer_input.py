@@ -20,9 +20,27 @@ from scipy import stats
 import statsmodels.api as sm
 from statsmodels.base.transform import BoxCox
 from statsmodels.discrete.count_model import ZeroInflatedPoisson
-from statsmodels.distributions.copula.api import FrankCopula
+from statsmodels.distributions.copula.api import (
+    ArchimedeanCopula,
+    ClaytonCopula,
+    ExtremeValueCopula,
+    FrankCopula,
+    GumbelCopula,
+    StudentTCopula,
+)
 from statsmodels.distributions.copula.archimedean import tau_frank
+from statsmodels.distributions.copula.depfunc_ev import (
+    AsymLogistic,
+    AsymMixed,
+    AsymNegLogistic,
+)
+from statsmodels.distributions.copula.transforms import (
+    TransfClayton,
+    TransfFrank,
+    TransfGumbel,
+)
 from statsmodels.distributions.empirical_distribution import monotone_fn_inverter
+from statsmodels.distributions.skewt import ACSkewT_gen
 from statsmodels.emplike.aft_el import emplikeAFT
 from statsmodels.gam.smooth_basis import (
     CubicSplines,
@@ -32,7 +50,8 @@ from statsmodels.gam.smooth_basis import (
     get_knots_bsplines,
 )
 from statsmodels.imputation.ros import impute_ros
-from statsmodels.nonparametric import kernels
+from statsmodels.multivariate.multivariate_ols import multivariate_stats
+from statsmodels.nonparametric import kde_kernels, kernels
 from statsmodels.nonparametric.api import (
     KDEMultivariate,
     KDEMultivariateConditional,
@@ -41,7 +60,10 @@ from statsmodels.nonparametric.api import (
 )
 from statsmodels.othermod.betareg import BetaModel
 from statsmodels.regression.gmm import IVGMM
+from statsmodels.robust import norms
 from statsmodels.robust.covariance import cov_gk, cov_gk1, cov_weighted, mahalanobis
+from statsmodels.robust.scale import HuberScale
+from statsmodels.robust.tools import scale_bias_cov_biw
 from statsmodels.stats import multivariate, proportion, rates
 from statsmodels.stats.contrast import contrastfromcols
 from statsmodels.stats.correlation_tools import FactoredPSDMatrix, kernel_covariance
@@ -561,6 +583,98 @@ def _frank(make):
     )
 
 
+def _copulas(make):
+    # copula parameters given as NumPy integer scalars
+    two, three, five = _scalars(make, 2, 3, 5)
+    u = np.random.default_rng(1219).uniform(0.05, 0.95, (25, 2))
+    out = []
+    for cop in (
+        ClaytonCopula(theta=two),
+        FrankCopula(theta=three),
+        GumbelCopula(theta=three),
+        ArchimedeanCopula(TransfFrank(), args=(three,)),
+        ExtremeValueCopula(AsymLogistic(), args=(0.5, 0.8, two)),
+    ):
+        out += [cop.cdf(u), cop.pdf(u), cop.logpdf(u)]
+    # the parameter as an argument of the method
+    clayton = ClaytonCopula()
+    out += [clayton.cdf(u, args=(two,)), clayton.pdf(u, args=(two,))]
+    t_copula = StudentTCopula(corr=[[1.0, 0.4], [0.4, 1.0]], df=five)
+    out += [t_copula.pdf(u), t_copula.logpdf(u), t_copula.tau()]
+    return tuple(out)
+
+
+def _copula_generators(make):
+    # the generators and dependence functions, called directly
+    one, two, three = _scalars(make, 1, 2, 3)
+    t = np.linspace(0.05, 0.95, 9)
+    phi = np.linspace(0.2, 3.0, 9)
+    clayton, frank, gumbel = TransfClayton(), TransfFrank(), TransfGumbel()
+    neg_logistic = AsymNegLogistic()
+    return (
+        clayton.evaluate(t, two),
+        clayton.deriv(t, two),
+        clayton.deriv2(t, two),
+        clayton.deriv_inverse(phi, two),
+        frank.evaluate(t, three),
+        frank.inverse(phi, three),
+        frank.deriv2_inverse(phi, three),
+        frank.deriv3_inverse(phi, three),
+        frank.deriv4_inverse(phi, three),
+        gumbel.deriv(t, two),
+        gumbel.deriv3_inverse(phi, two),
+        AsymLogistic().deriv2(t, 0.5, 0.8, two),
+        neg_logistic(t, 0.5, 0.8, two),
+        neg_logistic.deriv(t, 0.5, 0.8, two),
+        neg_logistic.deriv2(t, 0.5, 0.8, two),
+        # an int k keeps theta + k in uint8, so its negation wrapped around
+        AsymMixed().deriv(t, one, 0),
+    )
+
+
+def _skewt(make):
+    df, alpha = _scalars(make, 5, 2)
+    x = np.linspace(-2.0, 2.0, 11)
+    dist = ACSkewT_gen(name="skewt")
+    return (
+        dist.pdf(x, df, 2.0),
+        dist.logpdf(x, df, 2.0),
+        dist.stats(6.0, alpha, moments="mvsk"),
+    )
+
+
+def _robust_constants(make):
+    one, two, four, five = _scalars(make, 1, 2, 4, 5)
+    z = np.linspace(-6.0, 6.0, 25)
+    out = []
+    for norm in (norms.RamsayE(a=one), norms.StudentT(c=2.0, df=four)):
+        out += [norm.rho(z), norm.psi(z), norm.weights(z)]
+    resid = np.random.default_rng(1219).standard_normal(100)
+    out += [HuberScale(d=two)(98, 100, resid), scale_bias_cov_biw(five, 3)]
+    return tuple(out)
+
+
+def _kernel_bandwidth(make):
+    # the density divides by nobs * h, which overflowed for an int8 h
+    (three,) = _scalars(make, 3)
+    xs = np.random.default_rng(1219).standard_normal(60) * 3
+    out = []
+    for kernel in (kde_kernels.Gaussian, kde_kernels.Epanechnikov):
+        out.append(kernel(h=three).density(xs, 0.5))
+        k = kernel(h=2.0)
+        k.seth(three)
+        out.append(k.density(xs, 0.5))
+    return tuple(out)
+
+
+def _multivariate_stats(make):
+    # the ranks p < q wrapped around in p - q for uint8
+    p, q = _scalars(make, 2, 3)
+    # squared canonical correlations, one for each of the min(p, q) roots
+    eigenvals = np.array([0.6, 0.25])
+    return multivariate_stats(eigenvals, p, q, 96).to_numpy(dtype=float)
+
+
 def _kim_smoother(make):
     # log probabilities, which are not integers in practice, only checked for
     # the conversion
@@ -610,6 +724,12 @@ CASES = {
     "kernel_covariance": _kernel_covariance,
     "BoxCox": _boxcox,
     "FrankCopula and tau_frank": _frank,
+    "copulas": _copulas,
+    "copula generators and dependence functions": _copula_generators,
+    "ACSkewT_gen": _skewt,
+    "robust norms and scales": _robust_constants,
+    "kernel bandwidth": _kernel_bandwidth,
+    "multivariate_stats": _multivariate_stats,
     "cy_kim_smoother_log": _kim_smoother,
     "nan_dot": lambda make: nan_dot(make((5, 3)), make((3, 4))),
     "gam smoothers": _gam_smoothers,

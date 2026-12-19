@@ -415,15 +415,35 @@ def test_invalid_array_names_elements(way):
 @pytest.mark.parametrize("way", set_ways)
 @pytest.mark.parametrize(
     "value",
-    [1e-3, 2, 2.0, np.float32(1.5), np.int64(3), np.float64(2.5), np.inf],
+    [
+        1e-3,
+        2,
+        2.0,
+        np.float32(1.5),
+        np.int64(3),
+        np.int8(3),
+        np.uint8(3),
+        np.float64(2.5),
+        np.inf,
+    ],
 )
 @pytest.mark.parametrize("cls, name", norms_one_constant)
-def test_valid_constant_stored_as_given(cls, name, value, way):
-    # the original object is stored, the validation does not convert it
+def test_valid_constant_stored_as_float(cls, name, value, way):
+    # small integer types overflow or wrap around in the norms
     norm = set_constant(cls, name, value, way)
     stored = getattr(norm, name)
-    assert stored is value
-    assert type(stored) is type(value)
+    assert type(stored) is float
+    assert_allclose(stored, float(value), rtol=1e-15)
+
+
+@pytest.mark.parametrize("way", set_ways)
+@pytest.mark.parametrize("cls, name", norms_array_constant)
+def test_integer_array_constant_stored_as_double(cls, name, way):
+    value = np.array([1, 2, 3], dtype=np.uint8)
+    norm = set_constant(cls, name, value, way)
+    stored = getattr(norm, name)
+    assert stored.dtype == np.float64
+    assert_allclose(stored, [1.0, 2.0, 3.0], rtol=1e-15)
 
 
 @pytest.mark.parametrize("way", set_ways)
@@ -535,13 +555,17 @@ def test_tukeyquartic_wrong_type_k_raises(k):
         norms.TukeyQuartic(k=k)
 
 
-@pytest.mark.parametrize("df", [0.5, 1, 4, 30.0, np.int64(3), np.float32(2), np.inf])
+@pytest.mark.parametrize(
+    "df",
+    [0.5, 1, 4, 30.0, np.int64(3), np.int8(3), np.uint8(3), np.float32(2), np.inf],
+)
 def test_studentt_valid_df(df):
     norm = norms.StudentT(c=2.3849, df=df)
-    assert norm.df is df
+    assert type(norm.df) is float
+    assert_allclose(norm.df, float(df), rtol=1e-15)
     # df is kept by _set_tuning_param
-    assert norm._set_tuning_param(3.0).df is df
-    assert norm._set_tuning_param(3.0, inplace=True).df is df
+    assert norm._set_tuning_param(3.0).df is norm.df
+    assert norm._set_tuning_param(3.0, inplace=True).df is norm.df
 
 
 @pytest.mark.parametrize("df", [0, 0.0, -1, -np.inf, np.nan])
@@ -691,17 +715,28 @@ def test_hampel_invalid_constants_raise(a, b, c):
         (2.0, 8.0, 8.0),
         (2.0, 2.0, 2.0),
         (np.float32(1), np.float32(2), np.float32(3)),
+        (np.int8(1), np.uint8(2), np.int16(3)),
     ],
 )
 def test_hampel_valid_constants(a, b, c):
-    # ties and a <= b <= c are valid, the original objects are stored
+    # ties and a <= b <= c are valid, the constants are stored as float
     norm = norms.Hampel(a=a, b=b, c=c)
-    assert norm.a is a
-    assert norm.b is b
-    assert norm.c is c
+    for name, value in zip("abc", (a, b, c), strict=True):
+        stored = getattr(norm, name)
+        assert type(stored) is float
+        assert_allclose(stored, float(value), rtol=1e-15)
     x = np.array([-9.0, -2.0, 0.5, 6.0])
     assert np.isfinite(norm.psi(x)).all()
     assert np.isfinite(norm.weights(x)).all()
+
+
+@pytest.mark.parametrize("inplace", [False, True])
+def test_hampel_set_tuning_param_stored_as_float(inplace):
+    norm = norms.Hampel()._set_tuning_param(np.int8(8), inplace=inplace)
+    for name, value in zip("abc", (2.0, 4.0, 8.0), strict=True):
+        stored = getattr(norm, name)
+        assert type(stored) is float
+        assert_allclose(stored, value, rtol=1e-15)
 
 
 @pytest.mark.parametrize(
