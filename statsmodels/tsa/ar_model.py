@@ -12,7 +12,6 @@ import numpy as np
 import pandas as pd
 from scipy.stats import gaussian_kde, norm
 
-from statsmodels.base.data import _integer_to_double
 import statsmodels.base.wrapper as wrap
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import OLS
@@ -29,7 +28,7 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
 from statsmodels.tsa.arima_process import arma2ma
 from statsmodels.tsa.base import tsa_model
 from statsmodels.tsa.base.prediction import PredictionResults

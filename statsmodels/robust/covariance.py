@@ -32,7 +32,6 @@ import numpy as np
 from scipy import linalg, stats
 from scipy.linalg.lapack import get_lapack_funcs
 
-from statsmodels.base.data import _integer_to_double
 import statsmodels.robust.norms as rnorms
 import statsmodels.robust.scale as rscale
 import statsmodels.robust.tools as rtools
@@ -44,7 +43,7 @@ from statsmodels.tools.validation import (
     int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
 
 from .scale import mad
 
@@ -394,7 +393,8 @@ def mahalanobis(data, cov=None, cov_inv=None, sqrt=False):
     .. versionchanged:: 0.16.0
 
        Integer and boolean `cov` is converted to double. An int8 or uint8 `cov` raised a
-       TypeError.
+       TypeError, as did a half precision `cov`, an object array of numbers and a
+       DataFrame with pandas nullable dtypes, which are also converted to double.
     """
     # another option would be to allow also cov^{-0.5) as keyword
     x = np.asarray(data)
@@ -402,7 +402,7 @@ def mahalanobis(data, cov=None, cov_inv=None, sqrt=False):
         # einsum might be a bit faster
         d = (x * cov_inv.dot(x.T).T).sum(1)
     elif cov is not None:
-        cov = _integer_to_double(np.asarray(cov))
+        cov = array_like(cov, "cov", dtype=np.floating, mindim=0)
         if cov.ndim == 2 and cov.shape[0] == cov.shape[1] and _is_singular(cov):
             # A singular covariance, for example a starting covariance, must
             # not abort the candidate.

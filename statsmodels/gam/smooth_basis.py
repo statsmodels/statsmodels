@@ -17,7 +17,6 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from statsmodels.base.data import _integer_to_double
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.tools.linalg import transf_constraints
 from statsmodels.tools.validation import (
@@ -26,7 +25,7 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
 
 # Obtain b splines from patsy
 

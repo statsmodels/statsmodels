@@ -13,9 +13,9 @@ import sys
 import numpy as np
 from scipy import integrate, optimize, stats
 
-from statsmodels.base.data import _integer_to_double
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _integer_to_double
 
 from . import transforms
 from .copulas import Copula

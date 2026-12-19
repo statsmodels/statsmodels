@@ -1109,10 +1109,9 @@ def test_basic_endog():
     res = mod.filter([])
     assert_equal(res.filter_results.endog, [[1]])
 
-    mod = MLEModel(["a"], **kwargs)
     # raises error due to inability coerce string to numeric
-    with pytest.raises(ValueError):
-        mod.filter([])
+    with pytest.raises(ValueError, match="could not convert string to float"):
+        MLEModel(["a"], **kwargs)
 
     # Check that a different iterable tpyes give the expected result
     endog = [1.0, 2.0]

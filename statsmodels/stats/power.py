@@ -37,11 +37,10 @@ import warnings
 import numpy as np
 from scipy import optimize, special, stats
 
-from statsmodels.base.data import _integer_to_double
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.tools.rootfinding import brentq_expanding
 from statsmodels.tools.validation import array_like, float_like, string_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
 
 # Undocumented short form accepted for backwards compatibility by
 # ttest_power, normal_power and normal_power_het. Deprecated in favor of

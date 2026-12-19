@@ -18,9 +18,8 @@ from typing import NamedTuple
 import numpy as np
 from scipy.special import comb
 
-from statsmodels.base.data import _integer_to_double
 from statsmodels.tools.validation import bool_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
 
 
 def _convert_to_multidim(x):

@@ -12,10 +12,10 @@ from statsmodels.compat.pandas import deprecate_kwarg
 import numpy as np
 from scipy import stats
 
-from statsmodels.base.data import _integer_to_double
 from statsmodels.distributions.copula.copulas import Copula
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _integer_to_double
 
 
 def _spearmans_rho_t(corr, df, n=400):

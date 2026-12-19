@@ -18,7 +18,6 @@ import numpy as np
 import pandas as pd
 from scipy import optimize, stats
 
-from statsmodels.base.data import _integer_to_double
 from statsmodels.stats.base import AllPairsResults, LimitedIterationMixin
 from statsmodels.stats.weightstats import _zstat_generic2
 from statsmodels.tools.sm_exceptions import HypothesisTestWarning
@@ -29,7 +28,7 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
 
 FLOAT_INFO = np.finfo(float)
 
@@ -2919,7 +2918,9 @@ def test_proportions_2indep(
 
        NumPy integer and boolean counts and sample sizes are converted to double. The
        score methods gave wrong results for int8 and boolean counts, and the
-       ``"logit-smoothed"`` method also for uint8 and int16 counts.
+       ``"logit-smoothed"`` method also for uint8 and int16 counts. NumPy half
+       precision counts and sample sizes are also converted, which changes the
+       results of some methods slightly.
 
        Complex ``count1``, ``nobs1``, ``count2``, ``nobs2`` and ``value`` with a nonzero
        imaginary part are deprecated and give a ``FutureWarning``. They will raise a
@@ -3041,7 +3042,13 @@ def test_proportions_2indep(
 
     # integer counts overflow in the products of the score and smoothed methods
     count1, nobs1, count2, nobs2 = (
-        _integer_to_double(np.asarray(x)) for x in (count1, nobs1, count2, nobs2)
+        array_like(x, name, dtype=np.floating, mindim=0)
+        for x, name in (
+            (count1, "count1"),
+            (nobs1, "nobs1"),
+            (count2, "count2"),
+            (nobs2, "nobs2"),
+        )
     )
 
     p1 = count1 / nobs1

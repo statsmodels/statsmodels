@@ -6,10 +6,8 @@
 import numpy as np
 from scipy.stats import gaussian_kde
 
-from statsmodels.base.data import _integer_to_double
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import string_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation import array_like, string_like
 
 from . import utils
 
@@ -106,7 +104,8 @@ def violinplot(
 
        Integer and boolean data are converted to double. With ``cutoff_type="abs"`` the
        range of small unsigned data, such as uint8, wrapped around, and the violins were
-       drawn over the wrong range.
+       drawn over the wrong range. Half precision data are also converted to double,
+       and so are object arrays of numbers, which raised a ``ValueError``.
 
        Complex ``data`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
@@ -154,7 +153,7 @@ def violinplot(
     fig, ax = utils.create_mpl_ax(ax)
 
     data = [
-        _integer_to_double(np.asarray(_check_complex(values, "data")))
+        array_like(values, "data", dtype=np.floating, mindim=0, allow_complex=False)
         for values in data
     ]
     if positions is None:
@@ -348,7 +347,8 @@ def beanplot(
 
        Integer and boolean data are converted to double. With ``cutoff_type="abs"`` the
        range of small unsigned data, such as uint8, wrapped around, and the violins were
-       drawn over the wrong range.
+       drawn over the wrong range. Half precision data are also converted to double,
+       and so are object arrays of numbers, which raised a ``ValueError``.
 
        Complex ``data`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
@@ -392,7 +392,7 @@ def beanplot(
     fig, ax = utils.create_mpl_ax(ax)
 
     data = [
-        _integer_to_double(np.asarray(_check_complex(values, "data")))
+        array_like(values, "data", dtype=np.floating, mindim=0, allow_complex=False)
         for values in data
     ]
     if positions is None:

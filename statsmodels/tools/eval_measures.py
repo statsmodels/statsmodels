@@ -10,8 +10,8 @@ License: BSD-3
 """
 import numpy as np
 
-from statsmodels.base.data import _integer_to_double
 from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _integer_to_double
 
 
 def _nan_reduction_result(arr, axis):
