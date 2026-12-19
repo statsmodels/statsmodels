@@ -830,6 +830,12 @@ def test_pandas_results(model_class):
 
     assert_allclose(result.params, result_np.params, rtol=1e-10)
     assert_allclose(result.bse, result_np.bse, rtol=1e-8)
+    # A Series of params, as the results hold, is a valid argument of the model
+    params = result.params + 0.25
+    assert isinstance(params, pd.Series)
+    expected_ll = model.loglike(params.to_numpy())
+    assert_allclose(model.loglike(params), expected_ll, rtol=1e-12)
+    assert_allclose(model.score(params), model.score(params.to_numpy()), rtol=1e-12)
     for name in ["params", "bse", "tvalues", "pvalues"]:
         values = getattr(result, name)
         assert isinstance(values, pd.Series)

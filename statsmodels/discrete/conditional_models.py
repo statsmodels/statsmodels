@@ -512,6 +512,7 @@ class ConditionalLogit(_ConditionalModel):
             groups.
         """
 
+        params = array_like(params, "params", ndim=1)
         ll = 0
         for design, offset in self._single_batches:
             linear = design @ params + offset
@@ -536,6 +537,7 @@ class ConditionalLogit(_ConditionalModel):
             The score vector at `params`, summed over all groups.
         """
 
+        params = array_like(params, "params", ndim=1)
         score = 0
         for design, offset in self._single_batches:
             linear = design @ params + offset
