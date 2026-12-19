@@ -60,7 +60,7 @@ from statsmodels.tools.sm_exceptions import (
     PerfectSeparationWarning,
     SpecificationWarning,
 )
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation import array_like, bool_like, string_like
 
 try:
     import cvxopt  # noqa:F401
@@ -252,6 +252,23 @@ def _log_alpha_hessian(hessian):
         return hess
 
     return wrapper
+
+
+def _log_alpha_start_params(start_params):
+    """
+    Copy start_params with the last element, alpha, replaced by log(alpha)
+
+    For the fits of NegativeBinomialP and ZeroInflatedNegativeBinomialP that
+    optimize over log(alpha).
+    """
+    start_params = np.array(start_params, dtype=float, copy=True)
+    if start_params[-1] <= 0:
+        raise ValueError(
+            "alpha, the last element of start_params, must be positive when "
+            "the fit optimizes over log(alpha)"
+        )
+    start_params[-1] = np.log(start_params[-1])
+    return start_params
 
 
 # Private Model Classes
@@ -4546,7 +4563,7 @@ class NegativeBinomial(CountModel):
                 start_params = np.append(start_params, max(0.05, a))
         elif use_lnalpha:
             # transform user provided start_params dispersion, see #3918
-            start_params = np.array(start_params, dtype=float, copy=True)
+            start_params = np.array(start_params, copy=True)
             start_params[-1] = np.log(start_params[-1])
 
         if callback is None:
@@ -5080,7 +5097,7 @@ class NegativeBinomialP(CountModel):
         full_output=1,
         disp=1,
         callback=None,
-        use_transparams=False,
+        use_transparams=None,
         cov_type="nonrobust",
         cov_kwds=None,
         use_t=None,
@@ -5093,10 +5110,14 @@ class NegativeBinomialP(CountModel):
         Parameters
         ----------
         %(fit_params)s
-        use_transparams : bool
-            If True, use an internal transformation to impose the
-            no-underdispersion constraint, alpha > 0. Default is False.
-            The transformation is ignored if ``method`` is "newton" or "ncg".
+        use_transparams : bool, optional
+            If True, optimize over log(alpha), which imposes the
+            no-underdispersion constraint, alpha > 0. If False, optimize over
+            alpha. The default optimizes over log(alpha) unless ``method`` is
+            "newton" or "ncg", which step in alpha, as ``NegativeBinomial``
+            does. True is ignored, with a warning, if ``method`` is "newton"
+            or "ncg". The alpha of ``start_params`` must be positive when the
+            fit optimizes over log(alpha).
 
             .. versionchanged:: 0.16.0
 
@@ -5105,6 +5126,11 @@ class NegativeBinomialP(CountModel):
                used the Hessian with respect to alpha, so that optimizers
                that use the Hessian, such as method="minimize" with
                min_method="trust-exact", could stop away from the maximum.
+
+               The default optimizes over log(alpha) unless ``method`` is
+               "newton" or "ncg". The default was False, and the fit over
+               alpha could step to a negative alpha, with a log-likelihood
+               of nan, when the data are not overdispersed.
         cov_type : str, optional
             Covariance estimator to use when computing parameter covariance.
             "HC1", "HC2" and "HC3" are not implemented and fall back to "HC0"
@@ -5117,16 +5143,17 @@ class NegativeBinomialP(CountModel):
             Additional keyword arguments for the preliminary Poisson fit used
             to construct starting values when ``start_params`` is None.
         """
-        if use_transparams and method not in ["newton", "ncg"]:
-            self._transparams = True
-        else:
-            if use_transparams:
-                warnings.warn(
-                    'Parameter "use_transparams" is ignored',
-                    RuntimeWarning,
-                    stacklevel=2,
-                )
-            self._transparams = False
+        use_transparams = bool_like(use_transparams, "use_transparams", optional=True)
+        if use_transparams is None:
+            use_transparams = method not in ["newton", "ncg"]
+        elif use_transparams and method in ["newton", "ncg"]:
+            warnings.warn(
+                'Parameter "use_transparams" is ignored',
+                RuntimeWarning,
+                stacklevel=2,
+            )
+        use_lnalpha = use_transparams and method not in ["newton", "ncg"]
+        self._transparams = False
         if start_params is None:
             offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
             if np.size(offset) == 1 and offset == 0:
@@ -5149,13 +5176,10 @@ class NegativeBinomialP(CountModel):
             start_params = np.append(start_params, max(0.05, a))
 
         skip_hessian = kwargs.get("skip_hessian", False)
-        if self._transparams:
+        if use_lnalpha:
             # the optimizer works with log(alpha), the covariance is computed
             # with respect to alpha after the fit
-            start_params = np.array(start_params, dtype=float, copy=True)
-            if start_params[-1] <= 0:
-                raise ValueError("alpha in start_params must be positive when use_transparams=True")
-            start_params[-1] = np.log(start_params[-1])
+            start_params = _log_alpha_start_params(start_params)
             kwargs["skip_hessian"] = True
 
         if callback is None:
@@ -5163,19 +5187,23 @@ class NegativeBinomialP(CountModel):
             def callback(*x):
                 return x
 
-        mlefit = super().fit(
-            start_params=start_params,
-            maxiter=maxiter,
-            method=method,
-            disp=disp,
-            full_output=full_output,
-            callback=callback,
-            **kwargs,
-        )
+        try:
+            self._transparams = use_lnalpha
+            mlefit = super().fit(
+                start_params=start_params,
+                maxiter=maxiter,
+                method=method,
+                disp=disp,
+                full_output=full_output,
+                callback=callback,
+                **kwargs,
+            )
+        finally:
+            # params hold alpha outside of the optimization, also if it raised
+            self._transparams = False
         if optim_kwds_prelim is not None:
             mlefit.mle_settings["optim_kwds_prelim"] = optim_kwds_prelim
-        if use_transparams and method not in ["newton", "ncg"]:
-            self._transparams = False
+        if use_lnalpha:
             self._log_alpha_to_alpha(mlefit, skip_hessian)
 
         nbinfit = NegativeBinomialPResults(self, mlefit._results)

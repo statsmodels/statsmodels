@@ -22,6 +22,7 @@ from statsmodels.discrete.discrete_model import (
     Poisson,
     Probit,
     _discrete_results_docs,
+    _log_alpha_start_params,
     _validate_l1_method,
 )
 from statsmodels.distributions import zigenpoisson, zinegbin, zipoisson
@@ -62,6 +63,9 @@ class GenericZeroInflated(CountModel):
     exog_infl : ndarray
         A reference to the zero-inflated exogenous design.
     """
+
+    # fit optimizes over log(alpha), the last parameter, if True
+    _fit_log_alpha = False
 
     def __init__(
         self,
@@ -207,15 +211,32 @@ class GenericZeroInflated(CountModel):
             def callback(*x):
                 return x
 
-        mlefit = super().fit(
-            start_params=start_params,
-            maxiter=maxiter,
-            disp=disp,
-            method=method,
-            full_output=full_output,
-            callback=callback,
-            **kwargs
-        )
+        # newton and ncg step in alpha, the other methods in log(alpha)
+        use_lnalpha = self._fit_log_alpha and method not in ["newton", "ncg"]
+        skip_hessian = kwargs.get("skip_hessian", False)
+        if use_lnalpha:
+            # the covariance is computed with respect to alpha after the fit
+            start_params = _log_alpha_start_params(start_params)
+            kwargs["skip_hessian"] = True
+            self.model_main._transparams = True
+
+        try:
+            mlefit = super().fit(
+                start_params=start_params,
+                maxiter=maxiter,
+                disp=disp,
+                method=method,
+                full_output=full_output,
+                callback=callback,
+                **kwargs
+            )
+        finally:
+            if use_lnalpha:
+                # params hold alpha outside of the optimization, also if it
+                # raised
+                self.model_main._transparams = False
+        if use_lnalpha:
+            self._log_alpha_to_alpha(mlefit, skip_hessian)
 
         zipfit = self.result_class(self, mlefit._results)
         result = self.result_class_wrapper(zipfit)
@@ -1040,6 +1061,18 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
         A reference to the exogenous design.
     exog_infl : ndarray
         A reference to the zero-inflated exogenous design.
+
+    Notes
+    -----
+    ``fit`` optimizes over log(alpha), unless ``method`` is "newton" or
+    "ncg", which step in alpha. The alpha of ``start_params`` must then be
+    positive.
+
+    .. versionchanged:: 0.16.0
+
+       ``fit`` optimized over alpha with every method, and could step to a
+       negative alpha, with a log-likelihood of nan, when the counts of the
+       main model are not overdispersed.
     """.format(
         params=base._model_params_doc,
         extra_params=_doc_zi_params
@@ -1049,6 +1082,8 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
     """
         + base._missing_param_doc,
     )
+
+    _fit_log_alpha = True
 
     def __init__(
         self,
@@ -1094,6 +1129,12 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
         params_main = params[self.k_inflate:]
         score = self.model_main.score_obs(params_main)
         hfbb, hfba, hfaa = self.model_main.hessian_factor(params_main)
+        if self.model_main._transparams:
+            # during the fit over log(alpha), score is with respect to
+            # log(alpha) and the factors with respect to alpha
+            alpha = np.exp(params[-1])
+            hfba = alpha * hfba
+            hfaa = alpha**2 * hfaa + score[:, -1]
         w = self.model_infl.predict(params[:self.k_inflate])
         w = np.clip(w, np.finfo(float).eps, 1 - np.finfo(float).eps)
         tau = np.ones_like(self.endog, dtype=float)

@@ -596,8 +596,11 @@ class TestZeroInflatedNegativeBinomialP(CheckGeneric):
     def test_minimize(self):
         # check additional optimizers using the `minimize` option
         model = self.res1.model
-        # use the same start_params, but avoid recomputing
-        start_params = self.res1.mle_settings["start_params"]
+        # use the same start_params, but avoid recomputing. The settings hold
+        # the start_params of the optimizer, with log(alpha), as in the fits
+        # of NegativeBinomial over log(alpha).
+        start_params = self.res1.mle_settings["start_params"].copy()
+        start_params[-1] = np.exp(start_params[-1])
 
         res_ncg = model.fit(
             start_params=start_params,
@@ -1183,6 +1186,33 @@ def test_zi_fit_callback_and_cov_kwds():
     # default small sample correction
     corr = n_groups / (n_groups - 1) * (nobs - 1) / (nobs - k_params)
     assert_allclose(res_cl2.bse, np.sqrt(np.diag(cov_cl) * corr), rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "p, alpha, invertible",
+    [(1, 0.05, True), (2, 0.05, True), (1, 10.0, False), (2, 2.0, False)],
+)
+def test_zinb_log_alpha_cov_params_at_start(p, alpha, invertible):
+    # The fit optimizes over log(alpha). With maxiter=0 the results are at
+    # start_params, and the covariance is from the Hessian with respect to
+    # alpha. At alpha=0.05 it is negative definite, but the Hessian with
+    # respect to log(alpha) is not; at the larger alpha it is the reverse.
+    model, start = _zi_model(sm.ZeroInflatedNegativeBinomialP, p)
+    start[-1] = alpha
+    hessian = model.hessian(start)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        res = model.fit(start_params=start, method="bfgs", maxiter=0, disp=False)
+    categories = {w.category for w in caught}
+    assert_allclose(res.params, start, rtol=1e-14)
+    if invertible:
+        assert len(caught) == 1
+        assert categories == {ConvergenceWarning}
+        assert_allclose(res.cov_params(), np.linalg.inv(-hessian), rtol=1e-9)
+    else:
+        assert len(caught) == 2
+        assert categories == {ConvergenceWarning, HessianInversionWarning}
+        assert np.all(np.isnan(res.bse))
 
 
 @pytest.mark.parametrize("model_class, p", _ZI_MODELS[:2])
