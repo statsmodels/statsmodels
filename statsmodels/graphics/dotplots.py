@@ -1,8 +1,7 @@
 import numpy as np
 
-from statsmodels.base.data import _integer_to_double
 from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
 
 from . import utils
 

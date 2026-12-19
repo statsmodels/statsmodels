@@ -762,6 +762,83 @@ def test_integer_input(name, dtype):
         assert_allclose(np.asarray(act, dtype=float), exp, rtol=1e-10)
 
 
+def _as_kind(values, kind):
+    values = np.asarray(values)
+    if kind == "Int8":
+        return (pd.DataFrame if values.ndim == 2 else pd.Series)(values, dtype=kind)
+    # a NumPy scalar for a scalar value
+    return values.astype(kind)[()]
+
+
+def _boxcox_kinds(convert):
+    x = convert(np.r_[1:10, 2:8])
+    box_cox = BoxCox()
+    return (
+        *box_cox.transform_boxcox(x, method="loglik"),
+        box_cox.transform_boxcox(x, 0.5)[0],
+    )
+
+
+def _mahalanobis_kinds(convert):
+    x = np.random.default_rng(1219).standard_normal((20, 2))
+    return mahalanobis(x, cov=convert([[30, 10], [10, 20]]))
+
+
+def _proportions_kinds(convert):
+    counts = [convert(v) for v in (45, 100, 62, 95)]
+    out = []
+    for compare in ("diff", "ratio", "odds-ratio"):
+        res = proportion.test_proportions_2indep(*counts, compare=compare)
+        out += [res.statistic, res.pvalue]
+    return tuple(out)
+
+
+def _power_equivalence_kinds(convert):
+    nobs = convert([50, 100, 120])
+    return (
+        rates.power_equivalence_poisson_2indep(5.0, 5.2, nobs, 0.8, 1.25),
+        rates.power_equivalence_neginb_2indep(5.0, 5.2, nobs, 0.8, 1.25),
+    )
+
+
+def _varmax_kinds(convert):
+    y = np.random.default_rng(1219).integers(1, 9, (60, 2))
+    return sm.tsa.VARMAX(convert(y), order=(1, 0)).endog
+
+
+# array_like(..., dtype=np.floating) also converts half precision data, which
+# were used in half precision, and object arrays and pandas nullable dtypes,
+# which raised or were kept as object arrays
+KIND_CASES = [
+    ("BoxCox", _boxcox_kinds, "float16"),
+    ("BoxCox", _boxcox_kinds, "object"),
+    ("BoxCox", _boxcox_kinds, "Int8"),
+    ("mahalanobis", _mahalanobis_kinds, "float16"),
+    ("mahalanobis", _mahalanobis_kinds, "object"),
+    ("mahalanobis", _mahalanobis_kinds, "Int8"),
+    ("test_proportions_2indep", _proportions_kinds, "float16"),
+    ("power_equivalence", _power_equivalence_kinds, "float16"),
+    ("VARMAX", _varmax_kinds, "float16"),
+    ("VARMAX", _varmax_kinds, "Int8"),
+]
+
+
+@pytest.mark.parametrize(
+    "func, kind",
+    [case[1:] for case in KIND_CASES],
+    ids=[f"{case[0]}-{case[2]}" for case in KIND_CASES],
+)
+def test_other_input_kinds(func, kind):
+    expected = func(lambda values: _as_kind(values, np.float64))
+    actual = func(lambda values: _as_kind(values, kind))
+    if not isinstance(expected, tuple):
+        expected, actual = (expected,), (actual,)
+    assert len(actual) == len(expected)
+    for act, exp in zip(actual, expected, strict=True):
+        assert np.asarray(act).dtype == np.float64
+        assert_allclose(act, exp, rtol=1e-12)
+
+
 @pytest.mark.parametrize("dtype", DTYPES, ids=lambda dt: np.dtype(dt).name)
 @pytest.mark.parametrize("model", [sm.Poisson, sm.NegativeBinomial])
 def test_count_model_offset(model, dtype):

@@ -32,10 +32,9 @@ has only weights.
 import numpy as np
 from scipy import stats
 
-from statsmodels.base.data import _integer_to_double
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.validation import string_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
 
 # Undocumented short forms accepted for backwards compatibility by
 # _tstat_generic, _tconfint_generic, _zstat_generic, _zstat_generic2,

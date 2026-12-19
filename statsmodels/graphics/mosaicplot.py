@@ -16,9 +16,8 @@ import numpy as np
 from numpy import array, cumsum, iterable, r_
 from pandas import DataFrame
 
-from statsmodels.base.data import _integer_to_double
 from statsmodels.graphics import utils
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
 
 __all__ = ["mosaic"]
 

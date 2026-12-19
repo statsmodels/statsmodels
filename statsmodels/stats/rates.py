@@ -12,12 +12,11 @@ from typing import ClassVar
 import numpy as np
 from scipy import optimize, stats
 
-from statsmodels.base.data import _integer_to_double
 from statsmodels.stats._inference_tools import _mover_confint
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.stats.weightstats import _zstat_generic2
 from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
 
 # shorthand
 norm = stats.norm
@@ -1546,8 +1545,13 @@ def etest_poisson_2indep(
     )
     # NumPy integer counts overflow in the products below
     y1, n1, y2, n2 = (
-        _integer_to_double(np.asarray(x))
-        for x in (count1, exposure1, count2, exposure2)
+        array_like(x, name, dtype=np.floating, mindim=0)
+        for x, name in (
+            (count1, "count1"),
+            (exposure1, "exposure1"),
+            (count2, "count2"),
+            (exposure2, "exposure2"),
+        )
     )
     _check_counts_exposures_2indep(y1, n1, y2, n2)
     d = n2 / n1
@@ -2774,6 +2778,7 @@ def power_equivalence_poisson_2indep(
 
        NumPy integer and boolean sample sizes are converted to double. The square roots
        of int8 and uint8 sample sizes were half precision, which changed the power.
+       Half precision `nobs1` is also converted to double.
 
        Complex ``rate1``, ``rate2``, ``nobs1``, ``low``, ``upp``, ``exposure``,
        ``alpha`` and ``dispersion`` with a nonzero imaginary part are deprecated and
@@ -2905,7 +2910,7 @@ def power_equivalence_poisson_2indep(
     _check_rates(rate1, rate2)
     # np.sqrt of int8 and uint8 sample sizes is half precision
     rate1, rate2 = np.asarray(rate1), np.asarray(rate2)
-    nobs1 = _integer_to_double(np.asarray(nobs1))
+    nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0)
 
     nobs2 = nobs_ratio * nobs1
     v1 = dispersion / exposure * (1 / rate1 + 1 / (nobs_ratio * rate2))
@@ -3542,6 +3547,7 @@ def power_equivalence_neginb_2indep(
 
        NumPy integer and boolean sample sizes are converted to double. The square roots
        of int8 and uint8 sample sizes were half precision, which changed the power.
+       Half precision `nobs1` is also converted to double.
 
        Complex ``rate1``, ``rate2``, ``nobs1``, ``low``, ``upp``, ``exposure``,
        ``alpha`` and ``dispersion`` with a nonzero imaginary part are deprecated and
@@ -3678,7 +3684,7 @@ def power_equivalence_neginb_2indep(
     _check_rates(rate1, rate2)
     # np.sqrt of int8 and uint8 sample sizes is half precision
     rate1, rate2 = np.asarray(rate1), np.asarray(rate2)
-    nobs1 = _integer_to_double(np.asarray(nobs1))
+    nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0)
 
     nobs2 = nobs_ratio * nobs1
 

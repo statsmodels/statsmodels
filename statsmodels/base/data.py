@@ -15,6 +15,7 @@ from pandas import DataFrame, MultiIndex, Series, isnull
 from statsmodels.tools._decorators import cache_readonly, cache_writable
 import statsmodels.tools.data as data_util
 from statsmodels.tools.sm_exceptions import MissingDataError
+from statsmodels.tools.validation.validation import _integer_to_double
 
 
 def _asarray_2d_null_rows(x):
@@ -28,33 +29,6 @@ def _asarray_2d_null_rows(x):
     if x.ndim == 1:
         x = x[:, None]
     return np.any(isnull(x), axis=1)[:, None]
-
-
-def _integer_to_double(arr):
-    """
-    Convert boolean and integer data to double
-
-    Models compute in floating point. Products of integer data, such as the
-    sum of squares of an int8 endog, overflow silently in the integer dtype.
-    Arrays, NumPy scalars and pandas objects, also with a nullable integer or
-    boolean dtype, are converted and keep their type. The integer and boolean
-    columns of a DataFrame are converted and its other columns are kept.
-    Floating point data, other dtypes and values without a dtype, such as
-    Python scalars, are returned unchanged.
-    """
-    if isinstance(arr, DataFrame):
-        columns = [
-            i for i, dtype in enumerate(arr.dtypes) if dtype.kind in ("b", "i", "u")
-        ]
-        if columns:
-            # by position, which also works with duplicate column labels
-            arr = arr.copy()
-            for i in columns:
-                arr.isetitem(i, arr.iloc[:, i].astype(np.double))
-        return arr
-    if getattr(getattr(arr, "dtype", None), "kind", None) in ("b", "i", "u"):
-        return arr.astype(np.double)
-    return arr
 
 
 def _nan_rows(*arrs):

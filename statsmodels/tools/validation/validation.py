@@ -134,6 +134,38 @@ def _check_complex(obj, name):
     return obj
 
 
+def _integer_to_double(arr):
+    """
+    Convert boolean and integer data to double
+
+    Models compute in floating point. Products of integer data, such as the
+    sum of squares of an int8 endog, overflow silently in the integer dtype.
+    Arrays, NumPy scalars and pandas objects, also with a nullable integer or
+    boolean dtype, are converted and keep their type. The integer and boolean
+    columns of a DataFrame are converted and its other columns are kept.
+    Floating point data, other dtypes and values without a dtype, such as
+    Python scalars, are returned unchanged.
+
+    Use it where the type of the input must be kept, for example a pandas
+    object whose index is used later or a scalar that is returned as a
+    scalar. Use ``array_like(x, "x", dtype=np.floating)`` instead where the
+    input is converted to an ndarray anyway.
+    """
+    if isinstance(arr, pd.DataFrame):
+        columns = [
+            i for i, dtype in enumerate(arr.dtypes) if dtype.kind in ("b", "i", "u")
+        ]
+        if columns:
+            # by position, which also works with duplicate column labels
+            arr = arr.copy()
+            for i in columns:
+                arr.isetitem(i, arr.iloc[:, i].astype(np.double))
+        return arr
+    if getattr(getattr(arr, "dtype", None), "kind", None) in ("b", "i", "u"):
+        return arr.astype(np.double)
+    return arr
+
+
 def array_like(
     obj,
     name,

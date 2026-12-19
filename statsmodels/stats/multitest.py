@@ -11,8 +11,8 @@ from typing import NamedTuple
 
 import numpy as np
 
-from statsmodels.base.data import _integer_to_double
 from statsmodels.stats._knockoff import RegressionFDR
+from statsmodels.tools.validation.validation import _integer_to_double
 
 __all__ = [
     "LocalFDRCorrectionResult",

@@ -203,11 +203,12 @@ def test_violinplot_outline(groups, side, positions, plot_opts, width, close_fig
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
-@pytest.mark.parametrize("dtype", ["uint8", "int8"])
+@pytest.mark.parametrize("dtype", ["uint8", "int8", "float16", "object"])
 @pytest.mark.parametrize("plot", [violinplot, beanplot], ids=["violin", "bean"])
-def test_violin_bean_integer_data(plot, dtype, close_figures):
+def test_violin_bean_data_dtypes(plot, dtype, close_figures):
     # cutoff_type="abs" subtracts cutoff_val from the minimum of the data,
-    # which wrapped around for small unsigned data
+    # which wrapped around for small unsigned data. Half precision data were
+    # used in half precision, and object arrays raised.
     rng = np.random.default_rng(1218)
     data = [np.r_[1, rng.integers(1, 90, 49)] for _ in range(3)]
     plot_opts = {"cutoff_val": 5, "cutoff_type": "abs"}

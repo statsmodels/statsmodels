@@ -21,7 +21,7 @@ import warnings
 import numpy as np
 from scipy.special import erf
 
-from statsmodels.base.data import _integer_to_double
+from statsmodels.tools.validation.validation import _integer_to_double
 
 # TODO:
 # - make sure we only receive int input for wang-ryzin and aitchison-aitken
