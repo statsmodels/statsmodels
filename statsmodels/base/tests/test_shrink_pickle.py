@@ -7,6 +7,7 @@ Author: Josef Perktold
 
 from statsmodels.compat.pandas import assert_series_equal
 
+from contextlib import nullcontext
 import copy
 from io import BytesIO
 import pickle
@@ -475,6 +476,84 @@ class TestRemoveDataPicklePoissonRegularized(RemoveDataPickle):
         self.model_args = (y_count, x)
         self.fit_kwargs = dict(method="l1", disp=0, alpha=10)
         self.regularized = True
+
+
+def _remove_data_data():
+    rng = np.random.default_rng(3471)
+    nobs = 100
+    x = rng.standard_normal(nobs)
+    exog = sm.add_constant(x)
+    endog = 1 + 0.5 * x + rng.standard_normal(nobs)
+    counts = rng.poisson(np.exp(0.2 + 0.3 * x)).astype(float)
+    counts_nb = rng.negative_binomial(2, 2 / (2 + np.exp(0.2)), size=nobs)
+    lag = np.abs(np.subtract.outer(np.arange(nobs), np.arange(nobs)))
+    return endog, exog, counts, counts_nb.astype(float), 0.5**lag
+
+
+REMOVE_DATA_MODELS = {
+    "OLS": lambda y, x, c, cnb, sig: sm.OLS(y, x).fit(),
+    "WLS": lambda y, x, c, cnb, sig: sm.WLS(
+        y, x, weights=np.linspace(1, 2, len(y))
+    ).fit(),
+    "GLS": lambda y, x, c, cnb, sig: sm.GLS(y, x, sigma=sig).fit(),
+    "GLM": lambda y, x, c, cnb, sig: sm.GLM(c, x, family=sm.families.Poisson()).fit(),
+    "Logit": lambda y, x, c, cnb, sig: sm.Logit((y > 1).astype(float), x).fit(disp=0),
+    "Poisson": lambda y, x, c, cnb, sig: sm.Poisson(c, x).fit(disp=0),
+    # one exog column (the constant) and the extra parameter alpha
+    "NegativeBinomial": lambda y, x, c, cnb, sig: sm.NegativeBinomial(
+        cnb, np.ones(len(y))
+    ).fit(disp=0),
+}
+
+
+@pytest.mark.parametrize("ndim", [1, 2])
+@pytest.mark.parametrize("name", list(REMOVE_DATA_MODELS))
+def test_predict_after_remove_data(name, ndim):
+    # predict and get_prediction raised after remove_data for new exog given
+    # as a 1-d sequence, because the number of exog columns was read from the
+    # removed exog, and get_prediction of OLS, WLS and GLS raised for any exog
+    # because the scale was computed from the removed residuals
+    data = _remove_data_data()
+    if name == "NegativeBinomial":
+        # one exog column: a 1-d sequence holds one value per observation
+        exog_2d = np.array([[1.0], [1.0]])
+        exog_new = exog_2d[:, 0] if ndim == 1 else exog_2d
+    else:
+        # a 1-d sequence is one observation
+        exog_2d = np.array([[1.0, 0.3]])
+        exog_new = list(exog_2d[0]) if ndim == 1 else exog_2d
+    warn = name == "NegativeBinomial"
+
+    full = REMOVE_DATA_MODELS[name](*data)
+    expected = full.predict(exog_2d)
+    with pytest.warns(UserWarning, match="log-link") if warn else nullcontext():
+        pred_full = full.get_prediction(exog_2d)
+
+    res = REMOVE_DATA_MODELS[name](*data)
+    res.remove_data()
+    assert res.model.exog is None
+    assert_allclose(res.predict(exog_new), expected, rtol=1e-13)
+    with pytest.warns(UserWarning, match="log-link") if warn else nullcontext():
+        pred = res.get_prediction(exog_new)
+    assert_allclose(pred.predicted, pred_full.predicted, rtol=1e-13)
+    assert_allclose(pred.se, pred_full.se, rtol=1e-13)
+    assert pred.predicted.shape == (exog_2d.shape[0],)
+
+
+def test_predict_after_remove_data_one_column_series():
+    # With one exog column, a Series holds one value per observation and the
+    # prediction keeps its index
+    rng = np.random.default_rng(5521)
+    x = pd.Series(rng.standard_normal(50), name="x")
+    y = pd.Series(2 * x + rng.standard_normal(50), name="y")
+    res = sm.OLS(y, x).fit()
+    exog_new = pd.Series([0.5, -1.0, 2.0], index=["a", "b", "c"], name="x")
+    expected = exog_new.to_numpy() * res.params.iloc[0]
+
+    res.remove_data()
+    pred = res.predict(exog_new)
+    assert_allclose(pred.to_numpy(), expected, rtol=1e-13)
+    assert list(pred.index) == ["a", "b", "c"]
 
 
 def test_pickle_fit_constrained_formula():

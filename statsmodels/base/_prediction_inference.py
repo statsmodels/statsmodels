@@ -513,9 +513,7 @@ def _get_exog_predict(self, exog=None, transform=True, row_labels=None):
                 row_labels = None
 
         exog = np.asarray(exog)
-        if exog.ndim == 1 and (
-            self.model.exog.ndim == 1 or self.model.exog.shape[1] == 1
-        ):
+        if exog.ndim == 1 and self.model._k_exog_cols == 1:
             exog = exog[:, None]
         exog = np.atleast_2d(exog)  # needed in count model shape[1]
     else:

@@ -112,6 +112,9 @@ class Model:
         self.k_constant = self.data.k_constant
         self.exog = self.data.exog
         self.endog = self.data.endog
+        # predict reads the number of exog columns to tell whether 1-d exog
+        # is one observation or one column; remove_data keeps it
+        self._k_exog_cols = 0 if self.exog is None else self.exog.shape[1]
         self._data_attr = []
         self._data_attr.extend(["exog", "endog", "data.exog", "data.endog"])
         if "formula" not in kwargs:  # will not be able to unpickle without these
@@ -1355,9 +1358,7 @@ class Results:
         is_pandas = _is_using_pandas(exog, None)
         exog_index = None
         if is_pandas:
-            if exog.ndim == 2 or (
-                self.model.exog is not None and self.model.exog.shape[1] == 1
-            ):
+            if exog.ndim == 2 or self.model._k_exog_cols == 1:
                 exog_index = exog.index
             else:
                 exog_index = [exog.index.name]
@@ -1404,9 +1405,7 @@ class Results:
 
         if exog is not None:
             exog = np.asarray(exog)
-            if exog.ndim == 1 and (
-                self.model.exog.ndim == 1 or self.model.exog.shape[1] == 1
-            ):
+            if exog.ndim == 1 and self.model._k_exog_cols == 1:
                 exog = exog[:, None]
             exog = np.atleast_2d(exog)  # needed in count model shape[1]
 
