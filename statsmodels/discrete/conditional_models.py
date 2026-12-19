@@ -525,9 +525,13 @@ class ConditionalLogit(_ConditionalModel):
 
     def _log_normalizer(self, eta, n_selected, x=None):
         if n_selected == 1:
-            log_z = logsumexp(eta)
-            mean = None if x is None else np.exp(eta - log_z) @ x
-            return log_z, mean
+            # eta is shifted to a maximum of 0, the weights do not overflow.
+            # scipy's logsumexp is slow for the many small groups of matched
+            # data.
+            weights = np.exp(eta)
+            total = weights.sum()
+            mean = None if x is None else weights @ x / total
+            return np.log(total), mean
 
         log_mass = np.full(n_selected + 1, -np.inf, dtype=eta.dtype)
         log_mass[0] = 0
