@@ -150,6 +150,23 @@ distribution in the pattern of the distributions in ``scipy.stats``.
    ACSkewT_gen
    acskewt
 
+Edgeworth Expansion
+-------------------
+
+The Edgeworth expansion of the density of a distribution with given
+cumulants around the normal density, a continuous distribution in the
+pattern of the distributions in ``scipy.stats``.
+
+.. module:: statsmodels.distributions.edgeworth
+   :synopsis: Edgeworth expansion of the normal distribution
+
+.. currentmodule:: statsmodels.distributions.edgeworth
+
+.. autosummary::
+   :toctree: generated/
+
+   ExpandedNormal
+
 Distribution Extras
 -------------------
 
