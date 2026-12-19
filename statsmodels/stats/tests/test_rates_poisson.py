@@ -1,5 +1,5 @@
 # we cannot import test_poisson_2indep directly, pytest treats that as test
-from statsmodels.compat.python import PYTHON_IMPL_WASM
+import warnings
 
 import numpy as np
 from numpy import arange
@@ -1126,11 +1126,59 @@ def test_confint_poisson_2indep_score_log_values():
 @pytest.mark.parametrize("counts", [(0, 4), (3, 0), (0, 0)])
 def test_confint_poisson_2indep_score_log_zero_count(counts):
     # with a zero count log(count1 / count2) is not finite and the score-log
-    # test rejects every ratio, previously the waldcc start values of the
-    # numerical inversion were returned
+    # test rejects every ratio, there is no interval to invert. It raises as
+    # 'wald-log' does; previously the waldcc start values of the numerical
+    # inversion were returned
     count1, count2 = counts
-    ci = confint_poisson_2indep(count1, 10, count2, 10, method="score-log")
-    assert_equal(ci, (np.nan, np.nan))
+    match = "count1 and count2 must be positive with method 'score-log'.*'score'"
+    with pytest.raises(ValueError, match=match):
+        confint_poisson_2indep(count1, 10, count2, 10, method="score-log")
+
+
+@pytest.mark.parametrize("method", ["score-log", "wald-log"])
+@pytest.mark.parametrize("counts", [(0, 4), (3, 0), (0, 0)])
+def test_poisson_2indep_log_methods_zero_count_raises(method, counts):
+    # log(count1 / count2) is not finite for a zero count. 'wald-log' returned
+    # a nan statistic and p-value, and 'score-log' an infinite statistic with
+    # a p-value of 0 for one zero count, with RuntimeWarnings
+    count1, count2 = counts
+    match = (
+        f"count1 and count2 must be positive with method '{method}'.*"
+        "Use method 'score' or 'exact-cond' for zero counts"
+    )
+    with pytest.raises(ValueError, match=match):
+        smr.test_poisson_2indep(count1, 10, count2, 10, method=method)
+    # arrays are checked elementwise
+    with pytest.raises(ValueError, match=match):
+        smr.test_poisson_2indep(
+            np.array([5, count1]), 10, np.array([6, count2]), 10, method=method
+        )
+    # the equivalence test uses test_poisson_2indep
+    with pytest.raises(ValueError, match=match):
+        smr.tost_poisson_2indep(count1, 10, count2, 10, 0.5, 2, method=method)
+
+
+@pytest.mark.parametrize(
+    "method",
+    ["score", "wald", "sqrt", "exact-cond", "cond-midp", "etest-score", "etest-wald"],
+)
+def test_poisson_2indep_zero_count2_ratio(method):
+    # The ratio of the rates is inf for count2 = 0, the division warned.
+    # Exposures 100 and 200, the expected share of count1 under the null is
+    # 1/3.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = smr.test_poisson_2indep(5, 100, 0, 200, method=method)
+    assert np.isposinf(res.ratio)
+    if method == "score":
+        # (y1 - y2 * r_d) / sqrt((y1 + y2) * r_d) with r_d = 1 / 2
+        stat = 5 / np.sqrt(5 / 2)
+        assert_allclose(res.statistic, stat, rtol=1e-13)
+        assert_allclose(res.pvalue, 2 * stats.norm.sf(stat), rtol=1e-13)
+    elif method == "exact-cond":
+        # all 5 events in sample 1, which has probability (1/3)**5 under the
+        # null and the smallest probability of all outcomes
+        assert_allclose(res.pvalue, (1 / 3) ** 5, rtol=1e-13)
 
 
 def test_confint_poisson_2indep():
@@ -1404,19 +1452,18 @@ class TestMethodsCompare2indep:
             rtol = 1e-12
         assert_allclose(tst2.pvalue, tst.pvalue, rtol=rtol)
 
-        # check corner case count2 = 0, see issue #8313
-        if not PYTHON_IMPL_WASM:  # No fp exception support in WASM
-            with pytest.warns(RuntimeWarning):
-                smr.test_poisson_2indep(
-                    count1,
-                    n1,
-                    0,
-                    n2,
-                    method=meth,
-                    compare=compare,
-                    value=None,
-                    alternative="two-sided",
-                )
+        # check corner case count2 = 0, see issue #8313. The ratio of the
+        # rates is inf without a RuntimeWarning, and the methods based on the
+        # log of the counts raise.
+        kwds = dict(method=meth, compare=compare, alternative="two-sided")
+        if meth in ("score-log", "wald-log"):
+            with pytest.raises(ValueError, match="must be positive with method"):
+                smr.test_poisson_2indep(count1, n1, 0, n2, **kwds)
+            return
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            tst0 = smr.test_poisson_2indep(count1, n1, 0, n2, **kwds)
+        assert np.isposinf(tst0.ratio)
 
     @pytest.mark.parametrize(
         "compare, meth",
