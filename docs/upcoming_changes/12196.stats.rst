@@ -1,2 +1,0 @@
-- ``ttost_paired`` computes paired differences in floating point to prevent
-  integer overflow from changing the test results. :pr:`12196`

@@ -1630,6 +1630,10 @@ def ttost_paired(x1, x2, low, upp, transform=None, weights=None):
     hypothesis that the difference between the two samples is larger than
     the thresholds given by low and upp.
 
+    .. versionchanged:: 0.16.0
+       Paired differences are computed in floating point to prevent integer
+       overflow when subtracting the samples.
+
     Parameters
     ----------
     x1 : array_like

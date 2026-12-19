@@ -1,0 +1,4 @@
+- In ``ttost_paired``, differences between unsigned or narrow signed integers
+  could wrap around and give incorrect p-values. For example, a drop from
+  80 to 75 in unsigned 8-bit data gave a difference of 251 instead of -5.
+  Paired differences are now computed in floating point. :pr:`12196`
