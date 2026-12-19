@@ -127,6 +127,19 @@ def distance_covariance_test(x, y, B=None, method="auto", rng=None):
     from independence, including nonlinear or nonmonotone dependence
     structure.
 
+    If `x` or `y` is constant, its distance variance is 0 and `x` and `y`
+    are independent. Both methods then return a test statistic of 0 and a
+    p-value of 1, without a warning. This agrees with the distance
+    correlation of 0 of constant input (see :func:`distance_correlation`),
+    and 1 is the exact permutation p-value, since every permutation of the
+    rows of `y` gives the same statistic.
+
+    .. versionchanged:: 0.16.0
+
+       Constant `x` or `y` gives a test statistic of 0 and a p-value of 1.
+       The asymptotic method returned nan for both, and the empirical
+       method warned and fell back to the asymptotic p-value, nan.
+
     References
     ----------
     .. [1] Szekely, G.J., Rizzo, M.L., and Bakirov, N.K. (2007)
@@ -159,11 +172,18 @@ def distance_covariance_test(x, y, B=None, method="auto", rng=None):
 
     if (method == "auto" and n <= 500) or method == "emp":
         chosen_method = "emp"
-        rng = check_random_state(rng)
-        test_statistic, pval = _empirical_pvalue(x, y, B, n, stats, rng)
-
     else:  # method == "asym", or method == "auto" and n > 500
         chosen_method = "asym"
+
+    if stats.dvar_x == 0 or stats.dvar_y == 0:
+        # A constant x or y is independent of the other. Every permutation of
+        # y gives the statistic 0, so the exact permutation p-value is 1.
+        return np.float64(0.0), np.float64(1.0), chosen_method
+
+    if chosen_method == "emp":
+        rng = check_random_state(rng)
+        test_statistic, pval = _empirical_pvalue(x, y, B, n, stats, rng)
+    else:
         test_statistic, pval = _asymptotic_pvalue(stats)
 
     # In case we got an extreme p-value (0 or 1) when using the empirical
