@@ -182,6 +182,42 @@ class TestDistDependenceMeasures:
         assert_almost_equal(stats.dvar_x, dvar_x, 6)
         assert_almost_equal(stats.dvar_y, dvar_y, 6)
 
+    @pytest.mark.filterwarnings("error")
+    @pytest.mark.parametrize("constant", ["x", "y", "both"])
+    @pytest.mark.parametrize(
+        "method, nobs, chosen",
+        [("emp", 20, "emp"), ("asym", 20, "asym"), ("auto", 20, "emp"),
+         ("auto", 501, "asym")],
+    )
+    def test_constant_input_test(self, constant, method, nobs, chosen):
+        # A constant x or y is independent of the other, and the test gives
+        # the statistic 0 and the p-value 1 for both methods, as the distance
+        # correlation is 0. The asymptotic method gave 0 / 0 (nan with a
+        # RuntimeWarning), and the empirical one fell back to it with a
+        # HypothesisTestWarning.
+        rng = np.random.default_rng(1913)
+        x = rng.standard_normal(nobs)
+        y = np.column_stack([x**2, rng.standard_normal(nobs)])
+        if constant in ("x", "both"):
+            x = np.full(nobs, 3.5)
+        if constant in ("y", "both"):
+            y = np.full((nobs, 2), -1.0)
+        # Every permutation of the rows of y gives the statistic 0 of the
+        # data, so the exact permutation p-value #{T* >= T} / B is 1
+        for _ in range(3):
+            perm = rng.permutation(nobs)
+            perm_stat = ddm.distance_statistics(x, y[perm]).test_statistic
+            # 0 is exact: the doubly centered distances of a constant are 0
+            assert_allclose(perm_stat, 0.0, rtol=1e-15)
+
+        statistic, pval, chosen_method = ddm.distance_covariance_test(
+            x, y, method=method, rng=rng
+        )
+
+        assert chosen_method == chosen
+        assert_allclose(statistic, 0.0, rtol=1e-15)
+        assert_allclose(pval, 1.0, rtol=1e-15)
+
     def test_missing_values_dcor_nan(self):
         # Missing values still give nan, not the 0 of constant input
         x = np.array(range(1, 21), dtype=float)
