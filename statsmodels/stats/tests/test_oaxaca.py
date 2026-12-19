@@ -9,6 +9,7 @@
 import numpy as np
 from numpy.testing import assert_allclose
 import pytest
+from scipy import stats
 
 from statsmodels.datasets.ccard.data import load_pandas
 from statsmodels.stats.oaxaca import OaxacaBlinder, OaxacaResults
@@ -26,7 +27,12 @@ def test_oaxaca_results():
 
     stata_results = np.array([158.7504, 321.7482, 75.45371, -238.4515])
     stata_results_pooled = np.array([158.7504, 130.8095, 27.94091])
-    stata_results_std = np.array([653.10389, 64.584796, 655.0323717])
+    # Not from Stata: the standard deviations (ddof=0) of the 5000 bootstrap
+    # replications drawn with RandomState(0), recomputed with numpy's lstsq
+    # as in test_variance_bootstrap_recomputed. The standard errors of the
+    # other bootstrap tests below with RandomState(0) were recomputed in the
+    # same way.
+    stata_results_std = np.array([716.95384, 69.729289, 718.16627])
     endow, coef, inter, gap = model.three_fold().params
     unexp, exp, gap = model.two_fold().params
     endow_var, coef_var, inter_var = model.three_fold(True).std
@@ -239,17 +245,22 @@ class TestOaxacaPandasNoConstPassed:
 
 
 @pytest.mark.parametrize(
-    "n_boot, conf, low, high", [(50, 0.9, 5, 45), (20, 0.99, 0, 20)]
+    "n_boot, conf, low, high",
+    [(50, 0.9, 5, 45), (25, 0.9, 2, 23), (30, None, 0, 30), (30, 1, 0, 30)],
 )
 def test_variance_trimming_rounds(n_boot, conf, low, high):
     # The bootstrap standard errors are the standard deviations (ddof=0) of
     # the sorted replications low to high - 1, with low = round(n (1 - conf))
-    # and high = round(n conf). Truncation gave low = 4 for n=50, conf=0.9
-    # (50 * (1 - 0.9) is 4.999999999999999), and high = 19 for n=20,
-    # conf=0.99. The replications are recomputed from the same draws of the
-    # Generator: the rows are resampled with rng.integers(0, nobs, nobs) and
-    # each group (homeowners first, the group with the larger mean) is fitted
-    # by least squares.
+    # and high = n - low, divided by the standard deviation of the standard
+    # normal distribution truncated at its 1 - conf and conf quantiles. The
+    # default and conf=1 keep all replications. Truncation gave low = 4 for
+    # n=50, conf=0.9 (50 * (1 - 0.9) is 4.999999999999999); high =
+    # round(n conf) was 22 for n=25, conf=0.9, which dropped 2 replications
+    # at the lower end and 3 at the upper end; the default was conf=0.99; and
+    # the standard deviation was not rescaled. The replications are
+    # recomputed from the same draws of the Generator: the rows are resampled
+    # with rng.integers(0, nobs, nobs) and each group (homeowners first, the
+    # group with the larger mean) is fitted by least squares.
     seed = 2911
     model = OaxacaBlinder(endog, exog, 3, rng=np.random.default_rng(seed))
     res = model.three_fold(std=True, n=n_boot, conf=conf)
@@ -267,7 +278,12 @@ def test_variance_trimming_rounds(n_boot, conf, low, high):
         m1, m2 = x1.mean(0), x2.mean(0)
         reps.append([(m1 - m2) @ b2, m2 @ (b1 - b2), (m1 - m2) @ (b1 - b2)])
     reps = np.sort(np.asarray(reps), axis=0)
-    np.testing.assert_allclose(res.std, reps[low:high].std(0), rtol=1e-8)
+    if conf in (None, 1):
+        scale = 1.0
+    else:
+        z = stats.norm.ppf(conf)
+        scale = stats.truncnorm(-z, z).std()
+    np.testing.assert_allclose(res.std, reps[low:high].std(0) / scale, rtol=1e-8)
 
 
 class TestOaxacaPandasNoSwapNoConstPassed:
@@ -308,7 +324,7 @@ class TestOneModel:
         unexp, exp, gap = self.one_model.params
         unexp_std, exp_std = self.one_model.std
         one_params_stata_results = np.array([75.45370, 83.29673, 158.75044])
-        one_std_stata_results = np.array([64.58479, 71.05619])
+        one_std_stata_results = np.array([69.72929, 78.60551])
 
         np.testing.assert_almost_equal(unexp, one_params_stata_results[0], 3)
         np.testing.assert_almost_equal(exp, one_params_stata_results[1], 3)
@@ -330,7 +346,7 @@ class TestZeroModel:
         unexp, exp, gap = self.zero_model.params
         unexp_std, exp_std = self.zero_model.std
         zero_params_stata_results = np.array([-162.9978, 321.7482, 158.75044])
-        zero_std_stata_results = np.array([668.1512, 653.10389])
+        zero_std_stata_results = np.array([731.80685, 716.95384])
 
         np.testing.assert_almost_equal(unexp, zero_params_stata_results[0], 3)
         np.testing.assert_almost_equal(exp, zero_params_stata_results[1], 3)
@@ -389,7 +405,9 @@ def test_variance_bootstrap_recomputed(decomp):
     # rng.integers(0, nobs, nobs) and fits each group (homeowners first, the
     # group with the larger mean) by least squares. With n=40 and conf=0.75
     # the standard deviation (ddof=0) is taken over the sorted replications
-    # 10 to 29, int(40 * 0.25) to int(40 * 0.75) - 1.
+    # 10 to 29, round(40 * 0.25) to 40 - round(40 * 0.25) - 1, and divided by
+    # the standard deviation of the standard normal distribution truncated
+    # at its 0.25 and 0.75 quantiles.
     n_boot = 40
     model = OaxacaBlinder(endog, exog, 3, rng=np.random.default_rng(7349))
     if decomp == "three_fold":
@@ -421,7 +439,8 @@ def test_variance_bootstrap_recomputed(decomp):
             b_star = (b1 + b2) / 2
         reps.append([m1 @ (b1 - b_star) + m2 @ (b_star - b2), (m1 - m2) @ b_star])
     reps = np.sort(np.asarray(reps), axis=0)[10:30]
-    assert_allclose(res.std, reps.std(0), rtol=1e-8)
+    scale = stats.truncnorm(*stats.norm.ppf([0.25, 0.75])).std()
+    assert_allclose(res.std, reps.std(0) / scale, rtol=1e-8)
 
 
 @pytest.mark.slow
@@ -437,7 +456,7 @@ class TestOmegaModel:
         unexp, exp, gap = self.omega_model.params
         unexp_std, exp_std = self.omega_model.std
         nue_params_stata_results = np.array([19.52467, 139.22577, 158.75044])
-        nue_std_stata_results = np.array([59.82744, 48.25425])
+        nue_std_stata_results = np.array([64.46488, 52.06164])
 
         np.testing.assert_almost_equal(unexp, nue_params_stata_results[0], 3)
         np.testing.assert_almost_equal(exp, nue_params_stata_results[1], 3)
@@ -488,7 +507,7 @@ class TestPooledModel:
         unexp, exp, gap = self.pooled_model.params
         unexp_std, exp_std = self.pooled_model.std
         pool_params_stata_results = np.array([27.940908, 130.809536, 158.75044])
-        pool_std_stata_results = np.array([89.209487, 58.612367])
+        pool_std_stata_results = np.array([96.345306, 63.947188])
 
         np.testing.assert_almost_equal(unexp, pool_params_stata_results[0], 3)
         np.testing.assert_almost_equal(exp, pool_params_stata_results[1], 3)
@@ -526,6 +545,26 @@ def test_variance_unknown_decomp_type_raises(decomp_type):
     model = OaxacaBlinder(endog, exog, 3, rng=np.random.default_rng(0))
     with pytest.raises(ValueError, match="decomp_type must be 2 or 3"):
         model.variance(decomp_type, n=3)
+
+
+@pytest.mark.parametrize("decomp", ["two_fold", "three_fold"])
+@pytest.mark.parametrize(
+    "conf, error, match",
+    [
+        (0.5, ValueError, r"conf must be in \(0.5, 1\], got 0.5"),
+        (0.2, ValueError, r"conf must be in \(0.5, 1\], got 0.2"),
+        (-0.9, ValueError, r"conf must be in \(0.5, 1\], got -0.9"),
+        (1.5, ValueError, r"conf must be in \(0.5, 1\], got 1.5"),
+        ("0.95", TypeError, "conf must be float_like"),
+    ],
+)
+def test_variance_conf_invalid_raises(decomp, conf, error, match):
+    # A conf of at most 0.5 kept no replications and returned nan, one above
+    # 1 kept only some of the largest replications, and a str raised only
+    # after all replications
+    model = OaxacaBlinder(endog, exog, 3, rng=np.random.default_rng(0))
+    with pytest.raises(error, match=match):
+        getattr(model, decomp)(std=True, n=100, conf=conf)
 
 
 @pytest.mark.slow

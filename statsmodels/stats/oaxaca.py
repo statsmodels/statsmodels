@@ -49,11 +49,12 @@ from textwrap import dedent
 import warnings
 
 import numpy as np
+from scipy import stats
 
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.tools import add_constant
-from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation import array_like, float_like
 
 
 class OaxacaBlinder:
@@ -226,7 +227,7 @@ class OaxacaBlinder:
         self.unexplained = None
         self.explained = None
 
-    def variance(self, decomp_type, n=5000, conf=0.99):
+    def variance(self, decomp_type, n=5000, conf=None):
         """
         A helper function to calculate the variance/std
 
@@ -246,21 +247,31 @@ class OaxacaBlinder:
             standard errors. This defaults to 5000, but is overridden by
             ``self.submitted_n`` when it is not None.
         conf : float, optional
-            The confidence level used when trimming the bootstrap
-            distribution before computing the standard deviation. This
-            defaults to 0.99, but is overridden by ``self.submitted_conf``
-            when it is not None. The standard deviation is that of the
-            sorted replications ``round(n * (1 - conf))`` to
-            ``round(n * conf) - 1`` (counting from 0).
+            Trims the bootstrap replications for a standard error that is
+            robust to outlying replications. The ``round(n * (1 - conf))``
+            smallest and as many largest replications are dropped, and the
+            standard deviation of the others is divided by
+            ``sqrt(1 - 2 * z * phi(z) / (2 * conf - 1))``, where ``z`` is
+            the ``conf`` quantile and ``phi`` the density of the standard
+            normal distribution. This is the standard deviation of a
+            standard normal distribution truncated at its ``1 - conf`` and
+            ``conf`` quantiles, so that the result estimates the standard
+            error when the replications are normally distributed. Must be
+            in (0.5, 1]. The default, None, and 1 use the standard
+            deviation of all replications. Overridden by
+            ``self.submitted_conf`` when it is not None.
 
             .. versionchanged:: 0.16.0
 
-                The bounds are rounded. They were truncated, which depends
-                on rounding errors (``n * (1 - conf)`` is
-                499.9999999999999 for ``n=5000`` and ``conf=0.9``, which
-                dropped 499 replications at the lower end and 500 at the
-                upper end) and dropped one replication at the upper end
-                and none at the lower end for ``n=20`` and ``conf=0.99``.
+                The default is the standard deviation of all
+                replications. It was the standard deviation of the
+                replications without the 1% smallest and largest
+                (``conf=0.99``), which understates the bootstrap standard
+                error, by about 6.5% when the replications are normally
+                distributed. A ``conf`` drops the same number of
+                replications at each end, the bounds are rounded instead
+                of truncated, the standard deviation is rescaled, and
+                values outside (0.5, 1] raise ValueError.
 
         Returns
         -------
@@ -274,6 +285,9 @@ class OaxacaBlinder:
             n = self.submitted_n
         if self.submitted_conf is not None:
             conf = self.submitted_conf
+        conf = float_like(conf, "conf", optional=True)
+        if conf is not None and not 0.5 < conf <= 1:
+            raise ValueError(f"conf must be in (0.5, 1], got {conf}")
         if self.submitted_weight is not None:
             submitted_weight = [
                 self.submitted_weight,
@@ -376,17 +390,26 @@ class OaxacaBlinder:
                 unexp_eff_list.append(unexplained)
                 exp_eff_list.append(explained)
 
-        high, low = round(n * conf), round(n * (1 - conf))
+        if conf is None or conf == 1:
+            low, high, scale = 0, n, 1.0
+        else:
+            # Drop as many replications at each end, and rescale by the
+            # standard deviation of the standard normal distribution
+            # truncated at its 1 - conf and conf quantiles
+            low = round(n * (1 - conf))
+            high = n - low
+            z = stats.norm.ppf(conf)
+            scale = np.sqrt(1 - 2 * z * stats.norm.pdf(z) / (2 * conf - 1))
         if decomp_type == 3:
             return [
-                np.std(np.sort(endow_eff_list)[low:high]),
-                np.std(np.sort(coef_eff_list)[low:high]),
-                np.std(np.sort(int_eff_list)[low:high]),
+                np.std(np.sort(endow_eff_list)[low:high]) / scale,
+                np.std(np.sort(coef_eff_list)[low:high]) / scale,
+                np.std(np.sort(int_eff_list)[low:high]) / scale,
             ]
         else:  # decomp_type == 2
             return [
-                np.std(np.sort(unexp_eff_list)[low:high]),
-                np.std(np.sort(exp_eff_list)[low:high]),
+                np.std(np.sort(unexp_eff_list)[low:high]) / scale,
+                np.std(np.sort(exp_eff_list)[low:high]) / scale,
             ]
 
     def three_fold(self, std=False, n=None, conf=None):
@@ -406,10 +429,17 @@ class OaxacaBlinder:
             The number of iterations to use to calculate the bootstrapped
             standard errors. This defaults to 5000.
         conf : float, optional
-            This is the confidence required for the standard error
-            calculation. Defaults to .99, but could be anything less
-            than or equal to one. One is heavily discouraged, due to the
-            extreme outliers inflating the variance.
+            Trims the bootstrap replications for standard errors that are
+            robust to outlying replications, see ``OaxacaBlinder.variance``.
+            Must be in (0.5, 1]. The default, None, uses the standard
+            deviation of all replications.
+
+            .. versionchanged:: 0.16.0
+
+                The default is the standard deviation of all replications.
+                It was the trimmed standard deviation of ``conf=0.99``,
+                which understates the bootstrap standard error. The
+                trimmed standard deviation of a ``conf`` is rescaled.
 
         Returns
         -------
@@ -508,10 +538,17 @@ class OaxacaBlinder:
             The number of iterations to use to calculate the bootstrapped
             standard errors. This defaults to 5000.
         conf : float, optional
-            This is the confidence required for the standard error
-            calculation. Defaults to .99, but could be anything less
-            than or equal to one. One is heavily discouraged, due to the
-            extreme outliers inflating the variance.
+            Trims the bootstrap replications for standard errors that are
+            robust to outlying replications, see ``OaxacaBlinder.variance``.
+            Must be in (0.5, 1]. The default, None, uses the standard
+            deviation of all replications.
+
+            .. versionchanged:: 0.16.0
+
+                The default is the standard deviation of all replications.
+                It was the trimmed standard deviation of ``conf=0.99``,
+                which understates the bootstrap standard error. The
+                trimmed standard deviation of a ``conf`` is rescaled.
 
         Returns
         -------
