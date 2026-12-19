@@ -6,7 +6,7 @@ Author: Josef Perktold
 """
 
 import numpy as np
-from numpy.testing import assert_, assert_almost_equal, assert_equal
+from numpy.testing import assert_, assert_allclose, assert_almost_equal, assert_equal
 import pytest
 
 import statsmodels.stats.weightstats as smws
@@ -447,9 +447,9 @@ def test_ttost_paired_scores(dtype):
     diff = [5, -5, 0, 0]
     left = stats.ttest_1samp(diff, -10, alternative="greater")
     right = stats.ttest_1samp(diff, 10, alternative="less")
-    assert_almost_equal(lower, (*left, 3), decimal=12)
-    assert_almost_equal(upper, (*right, 3), decimal=12)
-    assert_almost_equal(pvalue, max(left.pvalue, right.pvalue), decimal=12)
+    assert_allclose(lower, (*left, 3), rtol=1e-12)
+    assert_allclose(upper, (*right, 3), rtol=1e-12)
+    assert_allclose(pvalue, max(left.pvalue, right.pvalue), rtol=1e-12)
 
 
 class TestTosti1(CheckTostMixin):
