@@ -1,0 +1,3 @@
+- ``KDEUnivariate.entropy`` returned about 0 for samples far from zero or
+  with a narrow bandwidth; it now returns the entropy of the estimated
+  density. :issue:`1313`, :pr:`10534`
