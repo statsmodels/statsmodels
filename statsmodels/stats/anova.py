@@ -662,10 +662,12 @@ def anova_lm(*args, **kwargs):
     anova : DataFrame
         When args is a single model, return is DataFrame with columns:
 
-        sum_sq : float64
-            Sum of squares for model terms.
         df : float64
             Degrees of freedom for model terms.
+        sum_sq : float64
+            Sum of squares for model terms.
+        mean_sq : float64
+            Sum of squares divided by the degrees of freedom.
         F : float64
             F statistic value for significance of adding model terms.
         PR(>F) : float64
@@ -679,11 +681,11 @@ def anova_lm(*args, **kwargs):
             Sum of squares of residuals in models.
         df_diff : float64
             Degrees of freedom difference from previous model in args
-        ss_dff : float64
+        ss_diff : float64
             Difference in ssr from previous model in args
         F : float64
             F statistic comparing to previous model in args
-        PR(>F): float64
+        Pr(>F) : float64
             P-value for significance comparing to previous model in args
 
         The columns of the statistic and of its p-value are named after
@@ -833,8 +835,8 @@ def anova_lm(*args, **kwargs):
         # for earlier scipy - stats.f.sf(np.nan, 10, 2) -> 0 not nan
         table.loc[table["F"].isna(), pr_test] = np.nan
     elif test == "Chisq":
-        # as in R, the reduction of the residual sum of squares divided by
-        # the scale
+        # the reduction of the residual sum of squares divided by the scale,
+        # chi-square with df_diff degrees of freedom
         table[test] = table["ss_diff"] / scale
         table[pr_test] = stats.chi2.sf(table[test], table["df_diff"])
     elif test == "Cp":
