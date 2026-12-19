@@ -238,3 +238,15 @@ methods and attributes defined by :class:`DiscreteModel` and
    :toctree: generated/
 
    GenericZeroInflated
+
+Diagnostic Tests
+----------------
+
+.. currentmodule:: statsmodels.discrete.diagnostic
+.. module:: statsmodels.discrete.diagnostic
+
+.. autosummary::
+   :toctree: generated/
+
+   CountDiagnostic
+   PoissonDiagnostic
