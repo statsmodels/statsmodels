@@ -1,0 +1,5 @@
+- ``fit``, ``smooth`` and ``filter`` of state space models removed
+  ``"approx_complex_step"`` and ``"approx_centered"`` from the ``cov_kwds``
+  dict passed to them, so that a later call with the same dict silently
+  computed the covariance matrix with complex-step differentiation instead
+  of the finite differences it asked for. The dict is no longer changed. :pr:`12274`
