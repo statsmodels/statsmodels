@@ -745,6 +745,92 @@ class _DoubledCovariance(GaussianCovariance):
         return 2 * super().get_cov(time, sc, sm)
 
 
+# Whether BFGS reports convergence in a replication depends on the platform.
+# The bootstrap and the hand-written replications make the same fits
+@pytest.mark.filterwarnings("ignore::statsmodels.tools.sm_exceptions.ConvergenceWarning")
+@pytest.mark.parametrize(
+    "method, rng_type, noise, cov, nrep",
+    [
+        ("bfgs", np.random.default_rng, False, None, 3),
+        ("bfgs", np.random.RandomState, True, _DoubledCovariance, 2),
+        (None, np.random.default_rng, False, None, 2),
+    ],
+)
+def test_bootstrap_resamples_groups(method, rng_type, noise, cov, nrep, monkeypatch):
+    # The bootstrap of the base class resampled single observations, which
+    # repeats time points within a group, and its default method "nm" is not
+    # a method of ProcessMLE.fit
+    rng = np.random.default_rng(20261219)
+    y, x_mean, x_sc, x_sm, x_no, time, groups = setup1(50, model1, noise, rng=rng)
+    cov = None if cov is None else cov()
+    res = ProcessMLE(y, x_mean, x_sc, x_sm, x_no, time, groups, cov=cov).fit(
+        method="bfgs"
+    )
+
+    # Hand-written group bootstrap: draw the groups with replacement and
+    # number them, so that a group drawn twice enters as two groups
+    rng = rng_type(912)
+    labels = np.unique(groups)
+    expected = []
+    for _ in range(nrep):
+        pick = rng.choice(labels, size=len(labels))
+        idx = np.concatenate([np.flatnonzero(groups == g) for g in pick])
+        new_groups = np.repeat(np.arange(len(pick)), 5)
+        mod = ProcessMLE(
+            y[idx],
+            x_mean[idx],
+            x_sc[idx],
+            x_sm[idx],
+            x_no[idx] if noise else None,
+            time[idx],
+            new_groups,
+            cov=cov,
+        )
+        expected.append(mod.fit(method=method).params)
+    expected = np.array(expected)
+
+    models = []
+    fit = ProcessMLE.fit
+
+    def fit_spy(self, *args, **kwargs):
+        models.append(self)
+        return fit(self, *args, **kwargs)
+
+    monkeypatch.setattr(ProcessMLE, "fit", fit_spy)
+    mean, std, params = res.bootstrap(nrep=nrep, method=method, rng=rng_type(912))
+    assert_allclose(params, expected, rtol=1e-10)
+    assert_allclose(mean, expected.mean(0), rtol=1e-10)
+    assert_allclose(std, expected.std(0), rtol=1e-10)
+    assert res.bootstrap_results is params
+
+    assert len(models) == nrep
+    n_repeated = 0
+    for mod in models:
+        assert mod.cov is res.model.cov
+        assert mod.endog.shape == (50,)
+        assert len(np.unique(mod.groups)) == 10
+        for g in np.unique(mod.groups):
+            # five observations at distinct time points
+            assert len(np.unique(mod.time[mod.groups == g])) == 5
+        # groups drawn more than once
+        n_repeated += 10 - len(np.unique(mod.endog[::5]))
+    assert n_repeated > 0
+
+
+def test_bootstrap_options(capsys):
+    res = ProcessMLE(*_fit_data()).fit(method="bfgs")
+    assert capsys.readouterr().out == ""
+    _, _, params = res.bootstrap(nrep=1, method="bfgs", disp=True, store=False, rng=0)
+    # disp prints the log-likelihood and the norm of the score
+    out = capsys.readouterr().out.split()
+    assert out[0] == "L="
+    assert "|G|=" in out
+    assert params.shape == (1, res.params.shape[0])
+    assert not hasattr(res, "bootstrap_results")
+    with pytest.raises(ValueError, match="nrep must be a positive"):
+        res.bootstrap(nrep=0)
+
+
 def _formula_data(nobs=40):
     rng = np.random.default_rng(20261126)
     return pd.DataFrame(
