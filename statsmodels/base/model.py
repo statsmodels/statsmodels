@@ -2472,6 +2472,18 @@ class LikelihoodModelResults(Results):
         Currently there are no multiple testing corrected confidence intervals
         available.
 
+        Interaction terms are not supported. If the factor of `term_name` also
+        appears in an interaction term, the comparisons use only the
+        coefficients of `term_name`, so they depend on the coding of the other
+        variables of the interaction. With treatment coding, they compare the
+        levels at the reference levels of the other factors. A
+        HypothesisTestWarning says so.
+
+        .. versionchanged:: 0.16.0
+
+           A main effect whose factor also appears in an interaction term
+           gives a HypothesisTestWarning.
+
         Examples
         --------
         >>> res = ols("np.log(Days+1) ~ C(Weight) + C(Duration)", data).fit()
