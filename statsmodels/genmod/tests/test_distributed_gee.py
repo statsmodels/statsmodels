@@ -206,22 +206,136 @@ def test_single_partition_exchangeable_matches_gee():
 def test_partition_dependence_solves_equations():
     # with partition-specific dependence parameters the estimate solves the
     # combined estimating equations at those parameters
+    # Nested does not pool them
     endog, exog, groups = make_data("binomial")
+    # two nested pairs per cluster
+    dep_data = np.tile([0, 0, 1, 1], N_GROUPS)
     mod = DistributedGEE(
-        as_tuples(split(endog, exog, groups)),
+        split(endog, exog, groups, dep_data=dep_data),
         family=families.Binomial(),
-        cov_struct=cs.Exchangeable(),
+        cov_struct=cs.Nested(),
     )
     res = mod.fit(ctol=1e-10, maxiter=50)
     assert res.converged
-    amat, score, _, _, dep_params = mod._refine_pass(res.params)
+    amat, score, _, _, dep_params, dep_stats = mod._refine_pass(res.params)
+    assert dep_stats is None
     assert np.all(np.abs(np.linalg.solve(amat, score)) < 1e-8 * res.bse)
-    assert len(set(dep_params)) == N_PARTS
+    assert len({tuple(dep) for dep in dep_params}) == N_PARTS
     full = GEE(
-        endog, exog, groups, family=families.Binomial(), cov_struct=cs.Exchangeable()
+        endog,
+        exog,
+        groups,
+        dep_data=dep_data,
+        family=families.Binomial(),
+        cov_struct=cs.Nested(),
     ).fit(**FULL_FIT)
     # an approximation of the full-data GEE
     assert np.all(np.abs(res.params - full.params) < full.bse)
+
+
+POOLED = {
+    "exchangeable": cs.Exchangeable,
+    "unstructured": cs.Unstructured,
+    "stationary": lambda: cs.Stationary(max_lag=2, grid=True),
+    "stationary-nogrid": lambda: cs.Stationary(max_lag=2, grid=False),
+    "autoregressive": lambda: cs.Autoregressive(grid=True),
+}
+
+
+@pytest.mark.parametrize("family", ["poisson", "binomial"])
+@pytest.mark.parametrize("structure", list(POOLED))
+def test_pooled_dependence_matches_gee(structure, family):
+    endog, exog, groups = make_data(family)
+    time = np.tile(np.arange(GROUP_SIZE), N_GROUPS)
+    fam = FAMILIES[family]
+    full = GEE(
+        endog, exog, groups, time=time, family=fam(), cov_struct=POOLED[structure]()
+    ).fit(**FULL_FIT)
+    res = DistributedGEE(
+        split(endog, exog, groups, time=time),
+        family=fam(),
+        cov_struct=POOLED[structure](),
+    ).fit(ctol=1e-10)
+    assert res.converged
+    assert_allclose(res.params, full.params, rtol=1e-9)
+    assert_allclose(res.bse, full.bse, rtol=1e-8)
+    for dep in res.dep_params:
+        assert_allclose(dep, full.cov_struct.dep_params, rtol=1e-8, atol=1e-12)
+
+
+def test_autoregressive_nogrid_not_pooled():
+    endog, exog, groups = make_data("poisson")
+    time = np.tile(np.arange(GROUP_SIZE), N_GROUPS)
+    mod = DistributedGEE(
+        split(endog, exog, groups, time=time),
+        family=families.Poisson(),
+        cov_struct=cs.Autoregressive(grid=False),
+    )
+    *_, dep_params, dep_stats = mod._first_pass()
+    assert dep_stats is None
+    assert len(set(dep_params)) == N_PARTS
+
+
+def test_exchangeable_bias_correction_not_pooled():
+    endog, exog, groups = make_data("poisson")
+    parts = split(endog, exog, groups)
+    mod = DistributedGEE(
+        parts,
+        family=families.Poisson(),
+        cov_struct=cs.Exchangeable(bias_correction=True),
+    )
+    *_, dep_params, dep_stats = mod._first_pass()
+    assert dep_stats is None
+    assert len(set(dep_params)) == N_PARTS
+    res = mod.fit(ctol=1e-10)
+
+    # an overridden update is not pooled either
+    class Unpooled(cs.Exchangeable):
+        def update(self, params):
+            super().update(params)
+
+    plain = DistributedGEE(parts, family=families.Poisson(), cov_struct=Unpooled())
+    assert np.all(np.array(res.dep_params) > plain.fit(ctol=1e-10).dep_params)
+
+
+def test_overridden_update_not_pooled():
+    # a subclass's own update is not pooled
+    class HalfExchangeable(cs.Exchangeable):
+        def update(self, params):
+            super().update(params)
+            self.dep_params /= 2
+
+    endog, exog, groups = make_data("poisson")
+    mod = DistributedGEE(
+        as_tuples(split(endog, exog, groups)),
+        family=families.Poisson(),
+        cov_struct=HalfExchangeable(),
+    )
+    *_, dep_stats = mod._first_pass()
+    assert dep_stats is None
+    full = GEE(
+        endog, exog, groups, family=families.Poisson(), cov_struct=cs.Exchangeable()
+    ).fit(**FULL_FIT)
+    res = mod.fit(ctol=1e-10)
+    assert len(set(res.dep_params)) == N_PARTS
+    assert np.all(np.array(res.dep_params) < 0.75 * full.cov_struct.dep_params)
+
+
+def test_pooled_unstructured_missing_time():
+    # the first partition lacks the last time, so its sums are padded
+    endog, exog, groups = make_data("gaussian")
+    time = np.tile(np.arange(GROUP_SIZE), N_GROUPS)
+    first = np.isin(groups, np.unique(groups)[: N_GROUPS // N_PARTS])
+    keep = ~(first & (time == GROUP_SIZE - 1))
+    endog, exog, groups, time = endog[keep], exog[keep], groups[keep], time[keep]
+    full = GEE(endog, exog, groups, time=time, cov_struct=cs.Unstructured())
+    full = full.fit(**FULL_FIT)
+    parts = split(endog, exog, groups, time=time)
+    assert parts[0]["time"].max() == GROUP_SIZE - 2
+    res = DistributedGEE(parts, cov_struct=cs.Unstructured()).fit(ctol=1e-10)
+    assert_allclose(res.params, full.params, rtol=1e-9)
+    for dep in res.dep_params:
+        assert_allclose(dep, full.cov_struct.dep_params, rtol=1e-8)
 
 
 def test_exposure_in_dict_partitions():
@@ -408,12 +522,11 @@ def test_not_converged_inference_at_params():
     )
     with pytest.warns(ConvergenceWarning):
         res = mod.fit(maxiter=1)
-    amat, _, cmat, _, dep_params = mod._refine_pass(res.params)
+    amat, _, cmat, _, _, _ = mod._refine_pass(res.params)
     assert_allclose(res.cov_params(), mod._sandwich(amat, cmat), rtol=1e-12)
 
 
-def test_default_maxiter_partition_dependence():
-    # partition-specific dependence parameters slow the refinement down,
+def test_pooled_dependence_with_partition_shift():
     # here a covariate left out of the model shifts across partitions
     rng = np.random.default_rng(0)
     n_groups, size, n_parts = 200, 5, 4
@@ -426,7 +539,16 @@ def test_default_maxiter_partition_dependence():
     parts = as_tuples(split(endog, add_constant(x), groups, n_parts=n_parts))
     res = DistributedGEE(parts, cov_struct=cs.Exchangeable()).fit()
     assert res.converged
-    assert res.n_iter > 10
+    first = DistributedGEE(parts, cov_struct=cs.Exchangeable()).fit(maxiter=0)
+    assert np.ptp(first.dep_params) > 0.1
+    full = GEE(
+        np.concatenate([p[0] for p in parts]),
+        np.concatenate([p[1] for p in parts]),
+        groups,
+        cov_struct=cs.Exchangeable(),
+    ).fit(**FULL_FIT)
+    assert_allclose(res.params, full.params, rtol=1e-9)
+    assert_allclose(res.dep_params, [full.cov_struct.dep_params] * n_parts, rtol=1e-8)
 
 
 def test_update_dep_false_follows_gee_initialization():

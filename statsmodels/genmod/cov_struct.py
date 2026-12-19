@@ -85,6 +85,13 @@ class CovStruct:
         """
         raise NotImplementedError
 
+    def _dep_stats(self):
+        """Additive cluster sums behind `update`, or None if not poolable."""
+
+    def _dep_params_from_stats(self, stats):
+        """Set `dep_params` from (possibly pooled) `_dep_stats` sums."""
+        raise NotImplementedError
+
     def covariance_matrix(self, endog_expval, index):
         """
         Returns the working covariance or correlation matrix for a
@@ -310,7 +317,9 @@ class Unstructured(CovStruct):
 
     @Appender(CovStruct.update.__doc__)
     def update(self, params):
+        self._dep_params_from_stats(self._dep_stats())
 
+    def _dep_stats(self):
         endog = self.model.endog_li
         varfunc = self.model.family.variance
         cached_means = self.model.cached_means
@@ -337,8 +346,12 @@ class Unstructured(CovStruct):
                 sw = np.ones(len(resid))
             csum[np.ix_(ix, ix)] += np.outer(sw, sw)
             cov[np.ix_(ix, ix)] += np.outer(sw * resid, sw * resid)
+        return csum, cov
+
+    def _dep_params_from_stats(self, stats):
+        csum, cov = stats
         ddof = self.model.ddof_scale
-        cov /= csum - ddof
+        cov = cov / (csum - ddof)
 
         sd = np.sqrt(np.diag(cov))
         cov /= np.outer(sd, sd)
@@ -396,14 +409,18 @@ class Exchangeable(CovStruct):
 
     @Appender(CovStruct.update.__doc__)
     def update(self, params):
-
         if self.bias_correction:
             self._update_maee()
             return
 
-        endog = self.model.endog_li
+        self._dep_params_from_stats(self._dep_stats())
 
-        nobs = self.model.nobs
+    def _dep_stats(self):
+        if self.bias_correction:
+            # MAEE is not additive across clusters
+            return None
+
+        endog = self.model.endog_li
 
         varfunc = self.model.family.variance
 
@@ -433,7 +450,10 @@ class Exchangeable(CovStruct):
             fsum2 += (sw.sum() ** 2 - np.sum(sw * sw)) / 2
             ngrp = len(resid)
             n_pairs += 0.5 * ngrp * (ngrp - 1)
+        return scale, fsum1, residsq_sum, fsum2, n_pairs, self.model.nobs
 
+    def _dep_params_from_stats(self, stats):
+        scale, fsum1, residsq_sum, fsum2, n_pairs, nobs = stats
         ddof = self.model.ddof_scale
         scale /= fsum1 * (nobs - ddof) / float(nobs)
         residsq_sum /= scale
@@ -798,6 +818,33 @@ class Stationary(CovStruct):
         else:
             self.update_nogrid(params)
 
+    def _dep_stats(self):
+        if self.grid:
+            return self._dep_stats_grid()
+        return self._dep_stats_nogrid()
+
+    def _dep_params_from_stats(self, stats):
+        if self.grid:
+            self._dep_params_from_stats_grid(stats)
+        else:
+            self._dep_params_from_stats_nogrid(stats)
+
+    def _dep_params_from_stats_grid(self, stats):
+        dep_params, ngrp = stats
+        # A lag without pairs has no information; it is not used by any group.
+        dep_params = dep_params / np.maximum(ngrp, 1)
+        dep_params /= dep_params[0]
+        self.dep_params = dep_params
+
+    def _dep_params_from_stats_nogrid(self, stats):
+        dep_params, dn, resid_ssq, resid_ssq_n = stats
+        dep_params = dep_params.copy()
+        i0 = np.flatnonzero(dn > 0)
+        dep_params[i0] /= dn[i0]
+        resid_msq = resid_ssq / resid_ssq_n
+        dep_params /= resid_msq
+        self.dep_params = dep_params
+
     def update_grid(self, params):
         """
         Update the dependence parameters for equally spaced data.
@@ -812,7 +859,9 @@ class Stationary(CovStruct):
         params : sequence of float
             Working values for the regression parameters.
         """
+        self._dep_params_from_stats_grid(self._dep_stats_grid())
 
+    def _dep_stats_grid(self):
         endog = self.model.endog_li
         cached_means = self.model.cached_means
         varfunc = self.model.family.variance
@@ -831,11 +880,7 @@ class Stationary(CovStruct):
                 v = resid[j:]
                 dep_params[j] += np.sum(resid[0:-j] * v) / len(v)
                 ngrp[j] += 1
-
-        # A lag without pairs has no information; it is not used by any group.
-        dep_params /= np.maximum(ngrp, 1)
-        dep_params /= dep_params[0]
-        self.dep_params = dep_params
+        return dep_params, ngrp
 
     def update_nogrid(self, params):
         """
@@ -851,7 +896,9 @@ class Stationary(CovStruct):
         params : sequence of float
             Working values for the regression parameters.
         """
+        self._dep_params_from_stats_nogrid(self._dep_stats_nogrid())
 
+    def _dep_stats_nogrid(self):
         endog = self.model.endog_li
         cached_means = self.model.cached_means
         varfunc = self.model.family.variance
@@ -885,12 +932,7 @@ class Stationary(CovStruct):
             if len(ii) > 0:
                 dn[ii] += 1
                 dep_params[ii] += vs[ii] / vd[ii]
-
-        i0 = np.flatnonzero(dn > 0)
-        dep_params[i0] /= dn[i0]
-        resid_msq = resid_ssq / resid_ssq_n
-        dep_params /= resid_msq
-        self.dep_params = dep_params
+        return dep_params, dn, resid_ssq, resid_ssq_n
 
     @Appender(CovStruct.covariance_matrix.__doc__)
     def covariance_matrix(self, endog_expval, index):
@@ -1134,24 +1176,33 @@ class Autoregressive(CovStruct):
             self._update_nogrid(params)
 
     def _update_grid(self, params):
+        self._dep_params_from_stats(self._dep_stats())
+
+    def _dep_stats(self):
+        # only the grid estimator is a ratio of sums
+        if not self.grid:
+            return None
 
         cached_means = self.model.cached_means
-        scale = self.model.estimate_scale()
         varfunc = self.model.family.variance
         endog = self.model.endog_li
 
+        # the scale cancels in the ratio
         lag0, lag1 = 0.0, 0.0
         for i in range(self.model.num_group):
 
             expval, _ = cached_means[i]
-            stdev = np.sqrt(scale * varfunc(expval))
+            stdev = np.sqrt(varfunc(expval))
             resid = (endog[i] - expval) / stdev
 
             n = len(resid)
             if n > 1:
                 lag1 += np.sum(resid[0:-1] * resid[1:]) / (n - 1)
                 lag0 += np.sum(resid**2) / n
+        return lag0, lag1
 
+    def _dep_params_from_stats(self, stats):
+        lag0, lag1 = stats
         self.dep_params = lag1 / lag0
 
     def _update_nogrid(self, params):
