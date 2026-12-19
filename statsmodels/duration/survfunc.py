@@ -273,9 +273,18 @@ class CumIncidenceRight:
     dimred : bool, optional
         If True, proportional hazards regression models are used to
         reduce exog to two columns by predicting overall events and
-        censoring in two separate models.  If False, exog is used
+        censoring in two separate models.  The kernel weights of every
+        cause use these two columns.  If False, exog is used
         directly for calculating kernel weights without dimension
         reduction.
+
+        .. versionchanged:: 0.16.0
+
+           The two models are fit to the events of any cause and to the
+           censoring. Before, they were fit to the events of the first cause
+           and to the censoring or the events of any other cause, so that
+           with two or more causes the estimates change. With one cause, the
+           estimates are unchanged.
     kernel : {"sum", "product"}, optional
         The kernel for kernel-based estimation, the sum (the default) or
         the product of a Gaussian kernel in each predictor.  Only used if

@@ -109,26 +109,27 @@ def _kernel_cumincidence(time, status, exog, freq_weights, dimred=True,
         kernel, nobs, 2 if dimred else exog.shape[1], bw_factor
     )
 
+    # Dimension reduction step: the risk scores of all-cause events and of
+    # censoring, the same for every cause
+    if dimred:
+        sfe = PHReg(time, exog, statusa).fit()
+        fitval_e = sfe.predict().predicted_values
+        sfc = PHReg(time, exog, (status == 0).astype(np.float64)).fit()
+        fitval_c = sfc.predict().predicted_values
+        exog2d = np.hstack((fitval_e[:, None], fitval_c[:, None]))
+        exog2d -= exog2d.mean(0)
+        exog2d /= exog2d.std(0)
+    elif kernel == "product":
+        exog2d = exog / exog.std(0)
+    else:
+        exog2d = exog
+
     ip = []
     sp = [None] * nobs
     n_risk = [None] * nobs
     kd = [None] * nobs
     for k in range(ngrp):
         status0 = (status == k + 1).astype(np.float64)
-
-        # Dimension reduction step
-        if dimred:
-            sfe = PHReg(time, exog, status0).fit()
-            fitval_e = sfe.predict().predicted_values
-            sfc = PHReg(time, exog, 1 - status0).fit()
-            fitval_c = sfc.predict().predicted_values
-            exog2d = np.hstack((fitval_e[:, None], fitval_c[:, None]))
-            exog2d -= exog2d.mean(0)
-            exog2d /= exog2d.std(0)
-        elif kernel == "product":
-            exog2d = exog / exog.std(0)
-        else:
-            exog2d = exog
 
         ip0 = 0
         for i in range(nobs):
@@ -144,10 +145,12 @@ def _kernel_cumincidence(time, status, exog, freq_weights, dimred=True,
                 denom = np.bincount(rtime, weights=kd[i])
                 denom = np.cumsum(denom[::-1])[::-1]
                 num = np.bincount(rtime, weights=kd[i] * statusa)
-                rat = num / denom
+                # The hazard is 0 where all kernel weights are (almost) 0
                 tr = 1e-15
-                ii = np.flatnonzero((denom < tr) & (num < tr))
-                rat[ii] = 0
+                rat = np.divide(
+                    num, denom, out=np.zeros_like(num),
+                    where=(denom >= tr) | (num >= tr)
+                )
                 ratc = 1 - rat
                 ratc = np.clip(ratc, 1e-10, np.inf)
                 lrat = np.log(ratc)
@@ -161,8 +164,14 @@ def _kernel_cumincidence(time, status, exog, freq_weights, dimred=True,
                              minlength=len(utime))
 
             # The cumulative incidence function probabilities.  Carry
-            # forward once the effective sample size drops below 1.
-            ip1 = np.cumsum(sp[i] * d0 / n_risk[i])
+            # forward once the effective sample size drops below 1, which
+            # includes the times where no weight is at risk.
+            ip1 = np.cumsum(
+                np.divide(
+                    sp[i] * d0, n_risk[i], out=np.zeros_like(d0),
+                    where=n_risk[i] > 0
+                )
+            )
             jj = len(ip1) - np.searchsorted(n_risk[i][::-1], 1)
             if jj < len(ip1):
                 ip1[jj:] = ip1[jj - 1]
@@ -264,10 +273,11 @@ def _kernel_survfunc(time, status, exog, freq_weights, kernel="sum",
         denom = np.bincount(rtime, weights=kd)
         denom = np.cumsum(denom[::-1])[::-1]
         num = np.bincount(rtime, weights=kd * status)
-        rat = num / denom
+        # The hazard is 0 where all kernel weights are (almost) 0
         tr = 1e-15
-        ii = np.flatnonzero((denom < tr) & (num < tr))
-        rat[ii] = 0
+        rat = np.divide(
+            num, denom, out=np.zeros_like(num), where=(denom >= tr) | (num >= tr)
+        )
         ratc = 1 - rat
         ratc = np.clip(ratc, 1e-12, np.inf)
         lrat = np.log(ratc)
