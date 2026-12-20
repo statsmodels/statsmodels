@@ -1,3 +1,5 @@
 - ``NegativeBinomial`` has ``score_factor``, ``hessian_factor`` and
   ``parameterization`` (2 for "nb2", 1 for "nb1"), as ``NegativeBinomialP``
-  has. :pr:`12323`
+  has. For "geometric", which has no ``alpha``, ``parameterization`` is None
+  and ``score_factor`` and ``hessian_factor`` raise a
+  ``NotImplementedError``. :pr:`12323`

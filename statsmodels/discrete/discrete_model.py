@@ -4608,10 +4608,12 @@ class NegativeBinomial(CountModel):
     @property
     def parameterization(self):
         """
-        The power p of the variance, 2 for nb2, 1 for nb1 and None for geometric
+        The p of NegativeBinomialP, 2 for nb2, 1 for nb1 and None for geometric
 
-        The variance of nb2 and nb1 is :math:`\\mu + \\alpha \\mu^p`, as in
-        NegativeBinomialP with the same p.
+        nb2 and nb1 are NegativeBinomialP with ``p=2`` and ``p=1``, whose
+        variance is :math:`\\mu + \\alpha \\mu^p`. The variance of geometric
+        is :math:`\\mu + \\mu^2`, that of nb2 with :math:`\\alpha = 1`. It has
+        no :math:`\\alpha`, and its parameterization is None.
 
         .. versionadded:: 0.16.0
         """

@@ -119,8 +119,12 @@ def check_jac(self, res=None):
     score = res1.model.score(res1.params)
     assert_almost_equal(jacsum, score, DECIMAL_9)  # Poisson has low precision ?
 
-    if isinstance(res1.model, (NegativeBinomial, MNLogit)):
-        # skip the rest
+    model = res1.model
+    if isinstance(model, MNLogit) or (
+        isinstance(model, NegativeBinomial) and model.loglike_method == "geometric"
+    ):
+        # skip the rest: no score_factor and hessian_factor, geometric has no
+        # alpha
         return
 
     # check score_factor
@@ -3964,6 +3968,42 @@ def test_negative_binomial_score_test_exog_extra(loglike_method, p, kwds):
     expected = score @ np.linalg.solve(-mod_full.hessian(params_full), score)
     result = res.score_test(exog_extra=extra, params_constrained=params)
     assert_allclose(result.statistic, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("loglike_method", ["nb2", "nb1", "geometric"])
+def test_negative_binomial_parameterization(loglike_method):
+    # nb2 and nb1 are NegativeBinomialP with p=parameterization; geometric,
+    # which has no alpha, is nb2 with alpha=1
+    endog, exog, _, _ = _count_model_data(nobs=100)
+    mod = NegativeBinomial(endog, exog, loglike_method=loglike_method)
+    beta = np.array([0.5, 0.2, -0.1])
+    if loglike_method == "geometric":
+        assert mod.parameterization is None
+        params, p, alpha = beta, 2, 1.0
+    else:
+        assert mod.parameterization == {"nb2": 2, "nb1": 1}[loglike_method]
+        params, p, alpha = np.r_[beta, 0.7], mod.parameterization, 0.7
+    mod_p = NegativeBinomialP(endog, exog, p=p)
+    params_p = np.r_[beta, alpha]
+    assert_allclose(mod.loglike(params), mod_p.loglike(params_p), rtol=1e-12)
+    mu = np.exp(exog @ beta)
+    var = mod.predict(params, which="var")
+    assert_allclose(var, mu + alpha * mu**p, rtol=1e-12)
+
+
+@pytest.mark.parametrize("loglike_method", ["nb2", "nb1"])
+def test_negative_binomial_score_factor_endog(loglike_method):
+    # score_factor with endog is that of the model with this endog, whose
+    # score_obs is the complex-step derivative of loglikeobs
+    endog, exog, _, _ = _count_model_data(nobs=100)
+    endog_new = np.random.default_rng(12267).permutation(endog)
+    params = np.array([0.5, 0.2, -0.1, 0.7])
+    mod = NegativeBinomial(endog, exog, loglike_method=loglike_method)
+    mod_new = NegativeBinomial(endog_new, exog, loglike_method=loglike_method)
+    dparams, dalpha = mod.score_factor(params, endog=endog_new)
+    score_obs = np.column_stack([dparams[:, None] * exog, dalpha])
+    assert_allclose(score_obs, mod_new.score_obs(params), rtol=1e-10)
+    assert not np.allclose(score_obs, mod.score_obs(params), rtol=1e-3)
 
 
 def test_negative_binomial_geometric_score_test_exog_extra():
