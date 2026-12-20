@@ -1695,3 +1695,20 @@ def test_kernel_cumincidence2():
     time = rs.randint(0, 10, size=n)
     status = rs.randint(0, 3, size=n)
     CumIncidenceRight(time, status, exog=x, bw_factor=10000)
+
+
+@pytest.mark.parametrize("dtype", [np.uint8, bool])
+def test_kernel_cumincidence_integer_exog(dtype):
+    # The sum kernel of dimred=False takes differences of the exog rows,
+    # which wrapped around for unsigned integers (giving nan) and raised for
+    # bool, so exog is converted to double
+    rng = np.random.default_rng(12267)
+    nobs = 40
+    time = rng.integers(1, 20, size=nobs).astype(float)
+    status = rng.integers(0, 3, size=nobs)
+    x = rng.integers(0, 2, size=(nobs, 2))
+    expected = CumIncidenceRight(time, status, exog=x.astype(float), dimred=False)
+    result = CumIncidenceRight(time, status, exog=x.astype(dtype), dimred=False)
+    assert len(result.cinc) == 2
+    for k in range(2):
+        assert_allclose(result.cinc[k], expected.cinc[k], rtol=1e-12)
