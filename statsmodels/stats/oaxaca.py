@@ -154,7 +154,7 @@ class OaxacaBlinder:
     ):
         if str(type(exog)).find("pandas") != -1:
             bifurcate = exog.columns.get_loc(bifurcate)
-            endog, exog = np.array(endog), np.array(exog)
+            endog, exog = np.array(endog), array_like(exog, "exog")
         else:
             exog = array_like(exog, "exog", ndim=2)
 

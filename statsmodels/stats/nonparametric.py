@@ -55,10 +55,8 @@ def rankdata_2samp(x1, x2):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
     """
-    x1 = _check_complex(x1, "x1")
-    x2 = _check_complex(x2, "x2")
-    x1 = np.asarray(x1)
-    x2 = np.asarray(x2)
+    x1 = array_like(x1, "x1", dtype=np.floating, allow_complex=False)
+    x2 = array_like(x2, "x2", dtype=np.floating, allow_complex=False)
 
     nobs1 = len(x1)
     nobs2 = len(x2)
@@ -614,8 +612,8 @@ def rank_compare_2indep(x1, x2, use_t=True):
            https://doi.org/10.1080/00031305.2017.1305291.
 
     """
-    x1 = np.asarray(x1)
-    x2 = np.asarray(x2)
+    x1 = array_like(x1, "x1", dtype=np.floating)
+    x2 = array_like(x2, "x2", dtype=np.floating)
 
     nobs1 = len(x1)
     nobs2 = len(x2)
