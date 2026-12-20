@@ -15,7 +15,6 @@ import pandas as pd
 import pytest
 
 from statsmodels.multivariate.factor import Factor
-from statsmodels.multivariate.factor_rotation import promax
 from statsmodels.tools.sm_exceptions import SpecificationWarning
 
 try:
@@ -241,6 +240,142 @@ def test_pa_stopping_rule():
     assert np.max(np.abs(comm[stop] - comm[-1])) > 1e-6
 
 
+# Loadings of an exact three-factor structure, for which equamax
+# (kappa = 3 / 18) differs from varimax (kappa = 1 / 9)
+LOAD3 = np.array(
+    [
+        [0.8, 0.2, 0.1],
+        [0.7, 0.3, -0.1],
+        [0.6, 0.1, 0.3],
+        [0.2, 0.7, 0.2],
+        [0.3, 0.6, -0.2],
+        [0.1, 0.8, 0.1],
+        [0.2, 0.1, 0.7],
+        [-0.1, 0.3, 0.6],
+        [0.4, 0.2, 0.5],
+    ]
+)
+
+
+def _rotation_results_r():
+    # R 4.6.2 with psych 2.6.9 and GPArotation 2026.8-2.  The unrotated
+    # loadings A are
+    #   fa(Y, nfactors=k, fm="pa", rotate="none", SMC=TRUE, min.err=1e-14,
+    #      max.iter=100000)$loadings
+    # with Y from test_example_compare_to_R_output (k = 2), or the
+    # correlation matrix of LOAD3 (k = 3), with the signs of the columns
+    # matched to those of statsmodels: A %*% diag(c(1, -1)) and
+    # A %*% diag(c(1, -1, -1)).  The rotations are run to convergence:
+    #   equamax: cfT(A, kappa=k/(2*p), eps=1e-14, maxit=100000), T = Th
+    #   promax: Promax(A, m=4, eps=1e-14, maxit=100000),
+    #           T = t(solve(rotmat))
+    #   biquartimin: oblimin(A, gam=0.5, eps=1e-14, maxit=100000), T = Th
+    return {
+        2: {
+            "equamax": (
+                [
+                    [0.9882909590, -0.1258771133],
+                    [0.9742379764, -0.1535509673],
+                    [0.8441767147, -0.5027208126],
+                    [0.2060146242, -0.5555844454],
+                ],
+                [[0.9454930936, -0.3256421500], [0.3256421500, 0.9454930936]],
+            ),
+            "promax": (
+                [
+                    [1.0085784662, 0.0223110937],
+                    [0.9788399585, -0.0131701992],
+                    [0.6549842829, -0.4525998756],
+                    [-0.0663790317, -0.6271047920],
+                ],
+                [[0.9826709482, -0.7031294760], [0.1853585917, 0.7110618397]],
+            ),
+            "biquartimin": (
+                [
+                    [1.0861933638, 0.1143770098],
+                    [1.0370474506, 0.0638836576],
+                    [0.4757717143, -0.5577574428],
+                    [-0.3790443953, -0.8540994091],
+                ],
+                [[0.9906248052, -0.8795204516], [0.1366107436, 0.4758610882]],
+            ),
+        },
+        3: {
+            "equamax": (
+                [
+                    [0.7990576645, -0.1506568922, -0.1697331719],
+                    [0.7116290023, 0.0468341457, -0.2852905991],
+                    [0.5869494835, -0.3339630620, -0.0629204027],
+                    [0.2080781974, -0.2548567771, -0.6795229848],
+                    [0.3249562459, 0.1456794743, -0.6026449444],
+                    [0.1157413041, -0.1570369541, -0.7886338476],
+                    [0.1679341016, -0.7137347641, -0.0487936890],
+                    [-0.1214935305, -0.6130380436, -0.2634837360],
+                    [0.3800422826, -0.5304285943, -0.1556064581],
+                ],
+                [
+                    [0.6656850537, -0.4401821437, -0.6025803594],
+                    [0.4029430460, 0.8916867291, -0.2062320997],
+                    [0.6280925974, -0.1055199391, 0.7709508619],
+                ],
+            ),
+            "promax": (
+                [
+                    [0.8318252117, -0.0409308987, 0.0328586193],
+                    [0.7347415611, 0.1663249827, -0.1358643422],
+                    [0.5948294445, -0.2702161185, 0.1139454790],
+                    [0.0423149501, -0.1755169412, -0.6679629763],
+                    [0.2445252567, 0.2518757247, -0.5930610580],
+                    [-0.0722898098, -0.0740358177, -0.8210490973],
+                    [0.0793057833, -0.7226876011, 0.0596447052],
+                    [-0.2787846518, -0.6328432248, -0.2601027302],
+                    [0.3163015506, -0.4934023814, -0.0214421544],
+                ],
+                [
+                    [0.8432211746, -0.6016802108, -0.7768083550],
+                    [0.3138891789, 0.7923887983, -0.1834325646],
+                    [0.4364076467, -0.1005033149, 0.6024294763],
+                ],
+            ),
+            "biquartimin": (
+                [
+                    [0.9611255461, 0.0355027995, 0.1759871596],
+                    [0.8260682595, 0.2925520907, -0.0880139998],
+                    [0.6939108300, -0.2642771138, 0.2856269266],
+                    [-0.0895179786, -0.0597629023, -0.7786791274],
+                    [0.1771391756, 0.4284252341, -0.7420197721],
+                    [-0.2465085765, 0.0730801510, -1.0047899861],
+                    [0.0698149147, -0.8180762282, 0.2313729393],
+                    [-0.4001902599, -0.6908399002, -0.2344122750],
+                    [0.3370296308, -0.5182963150, 0.1217331724],
+                ],
+                [
+                    [0.9202062053, -0.7319125364, -0.8974157779],
+                    [0.2199218130, 0.6809638613, -0.0733473384],
+                    [0.3238131188, -0.0243363671, 0.4350460774],
+                ],
+            ),
+        },
+    }
+
+
+def _assert_rotation_r(res, method):
+    loadings, rotation = _rotation_results_r()[res.n_comp][method]
+    res.rotate(method)
+    # rotate stops the gradient projection algorithm when the norm of the
+    # projected gradient is below 1e-5, which leaves the loadings and the
+    # rotation matrix up to about 2e-5 from the converged rotation
+    assert_allclose(res.loadings, loadings, atol=5e-5)
+    assert_allclose(res.rotation_matrix, rotation, atol=5e-5)
+
+
+@pytest.mark.parametrize("method", ["equamax", "promax", "biquartimin"])
+def test_rotate_three_factors(method):
+    res = Factor(corr=_exact_corr(LOAD3), n_factor=3).fit(maxiter=5000, tol=1e-12)
+    assert_allclose(res.communality, (LOAD3**2).sum(1), rtol=1e-9)
+    _assert_rotation_r(res, method)
+
+
 def test_example_compare_to_R_output():
     # Testing basic functions and compare to R output
 
@@ -267,6 +402,7 @@ def test_example_compare_to_R_output():
     # a <- fa(Y, nfactors=2, fm="pa", rotate="oblimin", SMC=TRUE, min.err=1e-10)
     # b <- cbind(a$loadings[,1], a$loadings[,2])
     # b
+    # equamax, promax and biquartimin: see _rotation_results_r
 
     # No rotation without squared multiple correlations prior
     # produce same results as in R `fa`
@@ -317,15 +453,10 @@ def test_example_compare_to_R_output():
     )
     assert_array_almost_equal(results.loadings, a.T, decimal=8)
 
-    results.rotate("equamax")  # Not the same as R fa
-
-    results.rotate("promax")  # Not the same as R fa
-    # promax applied to the unrotated loadings
-    loadings, rotation = promax(results.loadings_no_rot)
-    assert_allclose(results.loadings, loadings, rtol=1e-13)
-    assert_allclose(results.rotation_matrix, rotation, rtol=1e-13)
-
-    results.rotate("biquartimin")  # Not the same as R fa
+    # With two factors equamax is varimax
+    _assert_rotation_r(results, "equamax")
+    _assert_rotation_r(results, "promax")
+    _assert_rotation_r(results, "biquartimin")
 
     results.rotate("oblimin")  # Same as R fa
     a = np.array(
