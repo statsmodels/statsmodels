@@ -6,6 +6,7 @@ from numpy.testing import assert_allclose, assert_almost_equal
 import pandas as pd
 import pytest
 from scipy import optimize, stats
+from scipy.spatial import ConvexHull, Delaunay
 
 from statsmodels.datasets import star98
 from statsmodels.emplike.descriptive import (
@@ -553,3 +554,91 @@ def test_mv_mean_contour(close_figures, monkeypatch):
     assert p0 > 0.99
     p_far = mv.mv_test_mean(mean_mv + 10, result_object=True).pvalue
     assert p_far < 1e-6
+
+
+@pytest.mark.parametrize("where", ["below", "min", "max", "above"])
+def test_test_mean_outside_range(where):
+    # The empirical likelihood ratio is 0 unless mu0 is strictly between the
+    # smallest and the largest observation, since no positive weights have
+    # the mean mu0 (Owen, 2001, ch. 2), so -2 log of it is inf
+    x = np.random.default_rng(12345).standard_normal(40)
+    mu0 = {
+        "below": x.min() - 1,
+        "min": x.min(),
+        "max": x.max(),
+        "above": x.max() + 1,
+    }[where]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(x).test_mean(mu0, return_weights=True)
+    assert res.llr == np.inf
+    assert res.pvalue == 0
+    assert res.weights.shape == (40,)
+    assert np.all(np.isnan(res.weights))
+
+
+@pytest.mark.parametrize("end", ["min", "max"])
+def test_test_mean_inside_range(end):
+    # just inside the range the statistic is finite
+    x = np.random.default_rng(12345).standard_normal(40)
+    span = x.max() - x.min()
+    mu0 = x.min() + 1e-3 * span if end == "min" else x.max() - 1e-3 * span
+    res = DescStat(x).test_mean(mu0, return_weights=True)
+    assert_allclose(res.llr, el_mean_llr(x, mu0), rtol=1e-10)
+    assert_allclose(res.weights.sum(), 1, rtol=1e-10)
+
+
+def _hull_data():
+    rng = np.random.default_rng(12345)
+    return rng.standard_normal((40, 2)) + np.array([1.0, 2.0])
+
+
+@pytest.mark.parametrize("where", ["near", "far", "vertex", "edge"])
+def test_mv_test_mean_outside_hull(where):
+    # The empirical likelihood ratio is 0 unless the mean is strictly inside
+    # the convex hull of the observations, so -2 log of it is inf
+    x = _hull_data()
+    hull = ConvexHull(x)
+    if where == "near":
+        mu = np.array([2.9, 0.4])
+        # inside the range of each variable, but not in the hull
+        assert np.all((x.min(0) < mu) & (mu < x.max(0)))
+    elif where == "far":
+        mu = np.array([30.0, 2.0])
+    elif where == "vertex":
+        mu = x[hull.vertices[0]]
+    else:
+        # the midpoint of an edge of the hull
+        mu = x[hull.simplices[0]].mean(0)
+    if where in ("near", "far"):
+        assert Delaunay(x).find_simplex(mu) < 0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(x).mv_test_mean(mu, return_weights=True)
+    assert res.llr == np.inf
+    assert res.pvalue == 0
+    assert res.weights.shape == (40,)
+    assert np.all(np.isnan(res.weights))
+
+
+def test_mv_test_mean_inside_hull_not_converged():
+    # So close to a vertex that the Newton iteration does not converge, but
+    # inside the hull: the statistic is finite, with a warning
+    x = _hull_data()
+    vertex = x[ConvexHull(x).vertices[0]]
+    mv = DescStat(x)
+
+    def mean_on_ray(t):
+        return x.mean(0) + t * (vertex - x.mean(0))
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        farther = mv.mv_test_mean(mean_on_ray(1 - 1e-5), result_object=True)
+    with pytest.warns(ConvergenceWarning, match="Newton iteration") as rec:
+        res = mv.mv_test_mean(mean_on_ray(1 - 1e-6), result_object=True)
+    assert rec[0].filename == __file__
+    assert np.isfinite(res.llr)
+    # the statistic increases along a ray from the sample mean, since the
+    # confidence regions are convex and nested
+    assert res.llr > farther.llr
+    assert_allclose(res.pvalue, stats.chi2.sf(res.llr, 2), rtol=1e-12)
