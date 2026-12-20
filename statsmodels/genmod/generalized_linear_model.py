@@ -296,7 +296,10 @@ class GLM(base.LikelihoodModel):
     ``cov_type="hac-panel"`` the same weight in all rows of a panel unit,
     which then stands for as many identical units: the results are those of
     the data with each unit repeated by its weight as new units. Other
-    frequency weights raise a ``ValueError`` there.
+    frequency weights raise a ``ValueError`` there, for "hac-panel" only
+    where the lags or the number of units are used (lags, the cluster
+    correction or the df correction). Without lags, "HAC" is the White
+    covariance and accepts any frequency weights.
     ``cov_type="hac-groupsum"``, which sums the scores within periods,
     accepts any frequency weights.
 

@@ -488,14 +488,18 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
       results, also the number of units of ``use_correction='cluster'`` and
       of ``df_correction``, are the ones of the data with each unit repeated
       by its weight as new units. Weights that differ within a unit raise a
-      ``ValueError``.
+      ``ValueError`` where the lags or the number of units are used:
+      ``maxlags`` other than 0, ``use_correction='cluster'`` or
+      ``df_correction``. Otherwise the covariance is the White covariance of
+      the data with each row repeated by its weight.
 
       .. versionchanged:: 0.16.0
 
          With frequency weights, the small sample corrections and the
          degrees of freedom count the sum of the weights and the units
          repeated by their weights instead of the rows and the units, and
-         weights that differ within a unit raise a ``ValueError``.
+         weights that differ within a unit raise a ``ValueError`` where the
+         lags or the number of units are used.
 
     **Reminder**: ``use_correction`` in "hac-groupsum" and "hac-panel" is
     not bool, needs to be in {False, 'hac', 'cluster'}.
@@ -683,8 +687,11 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         else:
             raise ValueError("either time or groups needs to be given")
         groupidx = lzip([0] + tt, tt + [nobs_])
-        # with frequency weights, each unit repeated by its weight
-        self.n_groups = n_groups = sw._hac_n_series(self, groupidx)
+        # with frequency weights, each unit repeated by its weight; the
+        # number is not defined, and raises, if the weights differ within a
+        # unit and df_correction uses it
+        needed_for = "the number of units of df_correction" if adjust_df else None
+        self.n_groups = n_groups = sw._hac_n_series(self, groupidx, needed_for)
         res.cov_params_default = sw.cov_nw_panel(
             self,
             maxlags,

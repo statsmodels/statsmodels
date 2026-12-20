@@ -505,7 +505,7 @@ def _get_sandwich_arrays(results, cov_type=""):
     return xu, hessian_inv, nobs, df_resid
 
 
-def _hac_n_series(results, groupidx):
+def _hac_n_series(results, groupidx, needed_for=None):
     """
     Number of time series of a HAC covariance, counting frequency weights
 
@@ -513,7 +513,9 @@ def _hac_n_series(results, groupidx):
     `cov_hac_simple` or each panel unit in `cov_nw_panel`, as consecutive
     periods. A copy of a row is not a later period, so a frequency weight can
     only stand for identical copies of the whole series, each of them a series
-    of its own, and it has to be the same in all rows of the series.
+    of its own, and it has to be the same in all rows of the series where the
+    lags or the number of series are used. Without lags, the White covariance
+    does not depend on the order of the rows and is defined for any weights.
 
     Parameters
     ----------
@@ -522,19 +524,24 @@ def _hac_n_series(results, groupidx):
         frequency weights.
     groupidx : list of tuple
         The start and end index of each series.
+    needed_for : str, optional
+        What needs the frequency weights to be the same within each series,
+        for the message of the error. If None, weights that differ within a
+        series do not raise.
 
     Returns
     -------
     int or float
         The number of series, ``len(groupidx)``. For a model fitted with
-        frequency weights, the sum of the frequency weights of the series,
-        the number of series in the data with each series repeated by its
-        weight.
+        frequency weights that are the same in all rows of each series, the
+        sum of the weights of the series, the number of series in the data
+        with each series repeated by its weight.
 
     Raises
     ------
     ValueError
-        If the frequency weights differ within a series.
+        If the frequency weights differ within a series and `needed_for` is
+        given.
     """
     model = getattr(results, "model", None)
     if not getattr(model, "_has_freq_weights", False):
@@ -543,15 +550,20 @@ def _hac_n_series(results, groupidx):
     n_series = 0.0
     for lo, up in groupidx:
         if np.any(freq_weights[lo:up] != freq_weights[lo]):
+            if needed_for is None:
+                # the number of series is not defined, but not used either
+                return len(groupidx)
             raise ValueError(
                 f"freq_weights differ within the time series in rows {lo} to "
-                f"{up - 1}. The HAC covariances take the rows of a time "
-                "series, or of a panel unit with 'hac-panel', as consecutive "
-                "periods, so a frequency weight can only stand for identical "
-                "copies of the whole series and has to be the same in all of "
-                "its rows. For several observations in one period, use "
-                "cov_type='hac-groupsum' with the period of each row as time, "
-                "which sums their scores within periods."
+                f"{up - 1}, so {needed_for} is not defined. The HAC "
+                "covariances take the rows of a time series, or of a panel "
+                "unit with 'hac-panel', as consecutive periods, so a "
+                "frequency weight can only stand for identical copies of the "
+                "whole series and has to be the same in all of its rows for "
+                "the lags and for the number of series. For several "
+                "observations in one period, use cov_type='hac-groupsum' with "
+                "the period of each row as time, which sums their scores "
+                "within periods."
             )
         n_series += freq_weights[lo]
     return n_series
@@ -1266,7 +1278,9 @@ def cov_hac_simple(results, nlags=None, weights_func=weights_bartlett,
     xu, hessian_inv, nobs, df_resid = _get_sandwich_arrays(results)
     if nlags != 0:
         # with lags, the order of the rows matters
-        _hac_n_series(results, [(0, xu.shape[0])])
+        _hac_n_series(
+            results, [(0, xu.shape[0])], "the HAC covariance with lags"
+        )
     sigma = S_hac_simple(xu, nlags=nlags, weights_func=weights_func)
 
     cov_hac = _HCCM2(hessian_inv, sigma)
@@ -1434,7 +1448,7 @@ def cov_nw_panel(results, nlags, groupidx, weights_func=weights_bartlett,
     ------
     ValueError
         If the model was fitted with frequency weights that differ within a
-        unit.
+        unit, and `nlags` is not 0 or `use_correction` is 'cluster'.
 
     Notes
     -----
@@ -1454,18 +1468,22 @@ def cov_nw_panel(results, nlags, groupidx, weights_func=weights_bartlett,
     have to be the same in all rows of a unit. The covariance and both small
     sample corrections are then the ones of the data with each unit repeated
     by its weight as new units. Frequency weights that differ within a unit
-    raise a ``ValueError``. For several observations of a unit in one period,
-    use `cov_nw_groupsum` or `cov_cluster`. With frequency weights, the
-    identity with `cov_cluster` above does not hold, since `cov_cluster`
+    raise a ``ValueError`` with lags and with the 'cluster' correction,
+    which counts the units. With ``nlags=0`` and without the 'cluster'
+    correction, the order of the rows and the units are not used, and the
+    covariance is the White covariance of the data with each row repeated by
+    its weight for any weights. For several observations of a unit in one
+    period, use `cov_nw_groupsum` or `cov_cluster`. With frequency weights,
+    the identity with `cov_cluster` above does not hold, since `cov_cluster`
     keeps the copies of a row in its cluster.
 
     .. versionchanged:: 0.16.0
 
        With frequency weights, the corrections count the sum of the weights
        and the units repeated by their weights, and weights that differ
-       within a unit raise a ``ValueError``. The covariance without
-       correction is unchanged where the weights are the same within each
-       unit.
+       within a unit raise a ``ValueError`` with lags or the 'cluster'
+       correction. The covariance without correction is unchanged where the
+       weights are the same within each unit or ``nlags=0``.
     """
     _check_panel_use_correction(use_correction)
     if nlags == 0:  # so we can reproduce HC0 White
@@ -1474,8 +1492,9 @@ def cov_nw_panel(results, nlags, groupidx, weights_func=weights_bartlett,
         weights = weights_func(nlags)
 
     xu, hessian_inv, nobs, df_resid = _get_sandwich_arrays(results)
-    # the number of units, with each unit repeated by its frequency weight
-    n_groups = _hac_n_series(results, groupidx)
+    if nlags != 0:
+        # with lags, the order of the rows of a unit matters
+        _hac_n_series(results, groupidx, "the 'hac-panel' covariance with lags")
 
     S_hac = S_nw_panel(xu, weights, groupidx)
     cov_hac = _HCCM2(hessian_inv, S_hac)
@@ -1483,6 +1502,10 @@ def cov_nw_panel(results, nlags, groupidx, weights_func=weights_bartlett,
         if use_correction == "hac":
             cov_hac *= nobs / float(df_resid)
         elif use_correction in ["c", "clu", "cluster"]:
+            # the number of units, each repeated by its frequency weight
+            n_groups = _hac_n_series(
+                results, groupidx, "the number of units of the 'cluster' correction"
+            )
             cov_hac *= n_groups / (n_groups - 1.)
             cov_hac *= ((nobs-1.) / float(df_resid))
 

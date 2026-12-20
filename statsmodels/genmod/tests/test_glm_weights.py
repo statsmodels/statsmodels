@@ -1360,25 +1360,90 @@ def test_hac_freq_weights_equal_repeated_series(use_correction):
     assert_allclose(res.cov_params(), res_rep.cov_params(), rtol=1e-9)
 
 
+@pytest.mark.parametrize("use_correction", [False, "hac"])
+def test_hac_panel_freq_weights_no_lags_repeated_rows(use_correction):
+    # #2827: without lags, the cluster correction and the df correction,
+    # hac-panel uses neither the order of the rows of a unit nor the number
+    # of units. It is the White covariance, so frequency weights that differ
+    # within a unit give the results of the data with repeated rows. The
+    # "hac" correction counted rows.
+    endog, exog, groups, _, fweights = _panel_freq_weights(False)
+    cov_kwds = {"maxlags": 0, "use_correction": use_correction, "df_correction": False}
+    res = GLM(
+        endog, exog, family=sm.families.Poisson(), freq_weights=fweights
+    ).fit(cov_type="hac-panel", cov_kwds={"groups": groups, **cov_kwds})
+    res_rep = GLM(
+        np.repeat(endog, fweights),
+        np.repeat(exog, fweights, axis=0),
+        family=sm.families.Poisson(),
+    ).fit(
+        cov_type="hac-panel",
+        cov_kwds={"groups": np.repeat(groups, fweights), **cov_kwds},
+    )
+
+    # the two IRLS fits agree to rounding, not to the convergence tolerance
+    assert_allclose(res.cov_params(), res_rep.cov_params(), rtol=1e-9)
+    # HC0 times nobs / df_resid with the "hac" correction, where nobs is the
+    # number of rows of the repeated data
+    nobs = fweights.sum()
+    factor = nobs / (nobs - exog.shape[1]) if use_correction else 1
+    res_hc0 = GLM(
+        endog, exog, family=sm.families.Poisson(), freq_weights=fweights
+    ).fit(cov_type="HC0")
+    assert_allclose(res.cov_params(), res_hc0.cov_params() * factor, rtol=1e-12)
+
+
 @pytest.mark.parametrize(
-    "cov_type, cov_kwds, unit_weights",
+    "cov_type, cov_kwds, unit_weights, needed_for",
     [
-        ("HAC", {"maxlags": 1}, False),
-        ("HAC", {"maxlags": None}, False),
-        ("HAC", {"maxlags": 1}, True),
-        ("hac-panel", {"maxlags": 2, "groups": "groups"}, False),
-        ("hac-panel", {"maxlags": 0, "time": "time"}, False),
+        ("HAC", {"maxlags": 1}, False, "the HAC covariance with lags"),
+        ("HAC", {"maxlags": None}, False, "the HAC covariance with lags"),
+        ("HAC", {"maxlags": 1}, True, "the HAC covariance with lags"),
+        (
+            "hac-panel",
+            {
+                "maxlags": 2,
+                "groups": "groups",
+                "use_correction": False,
+                "df_correction": False,
+            },
+            False,
+            "the 'hac-panel' covariance with lags",
+        ),
+        (
+            "hac-panel",
+            {
+                "maxlags": 0,
+                "time": "time",
+                "use_correction": "cluster",
+                "df_correction": False,
+            },
+            False,
+            "the number of units of the 'cluster' correction",
+        ),
+        (
+            "hac-panel",
+            {"maxlags": 0, "groups": "groups", "use_correction": False},
+            False,
+            "the number of units of df_correction",
+        ),
     ],
 )
-def test_hac_freq_weights_differ_in_series_raises(cov_type, cov_kwds, unit_weights):
+def test_hac_freq_weights_differ_in_series_raises(
+    cov_type, cov_kwds, unit_weights, needed_for
+):
     # #2827: HAC and hac-panel take the rows of a time series, the whole data
     # or a unit, as consecutive periods, so frequency weights that differ
-    # within a series have no data with repeated rows
+    # within a series have no data with repeated rows where the lags or the
+    # number of series are used. df_correction is on by default.
     endog, exog, groups, time, fweights = _panel_freq_weights(unit_weights)
     data = {"groups": groups, "time": time}
-    cov_kwds = {key: data.get(val, val) for key, val in cov_kwds.items()}
+    cov_kwds = {
+        key: data[val] if key in data else val for key, val in cov_kwds.items()
+    }
     mod = GLM(endog, exog, family=sm.families.Poisson(), freq_weights=fweights)
-    with pytest.raises(ValueError, match="freq_weights differ within the time"):
+    msg = f"freq_weights differ within the time series in rows .*, so {needed_for}"
+    with pytest.raises(ValueError, match=msg):
         mod.fit(cov_type=cov_type, cov_kwds=cov_kwds)
 
 
