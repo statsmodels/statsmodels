@@ -26,6 +26,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tools.testing import warns_or_none
 from statsmodels.tools.tools import Bunch
+import statsmodels.tsa.arima.model as arima_model
 from statsmodels.tsa.statespace import sarimax, tools
 
 from .results import results_sarimax
@@ -3723,3 +3724,38 @@ def test_sarimax_tz_aware_subdaily_offset_change_warns():
     with pytest.warns(ValueWarning, match="daylight saving time") as w:
         sarimax.SARIMAX(y, order=(1, 0, 0), seasonal_order=(1, 0, 0, 24))
     assert_equal(Path(w[0].filename).name, Path(__file__).name)
+
+
+def _dst_warnings(record):
+    return [w for w in record if "daylight saving time" in str(w.message)]
+
+
+def test_sarimax_tz_aware_subdaily_dst_warns_arima():
+    # ARIMA creates the model one frame deeper inside statsmodels than
+    # SARIMAX does, and the warning still points at the caller.
+    rng = np.random.default_rng(20261218)
+    index = pd.date_range("2020-01-01", periods=100, freq="h", tz="Europe/London")
+    y = pd.Series(rng.standard_normal(len(index)), index=index)
+    with pytest.warns(ValueWarning, match="daylight saving time") as record:
+        arima_model.ARIMA(y, order=(1, 0, 0), seasonal_order=(1, 0, 0, 24))
+    dst = _dst_warnings(record)
+    assert len(dst) == 1
+    assert_equal(Path(dst[0].filename).name, Path(__file__).name)
+
+
+def test_sarimax_tz_aware_subdaily_dst_warns_append():
+    # append creates a new model from the results, many frames deeper inside
+    # statsmodels than creating the model directly.
+    rng = np.random.default_rng(20261218)
+    index = pd.date_range("2020-01-01", periods=100, freq="h", tz="Europe/London")
+    y = pd.Series(rng.standard_normal(len(index)), index=index)
+    with pytest.warns(ValueWarning, match="daylight saving time"):
+        mod = sarimax.SARIMAX(y, order=(1, 0, 0), seasonal_order=(1, 0, 0, 24))
+    res = mod.smooth([0.3, 0.3, 1.0])
+    new_index = pd.date_range(index[-1] + pd.Timedelta(hours=1), periods=10, freq="h")
+    y_new = pd.Series(rng.standard_normal(len(new_index)), index=new_index)
+    with pytest.warns(ValueWarning, match="daylight saving time") as record:
+        res.append(y_new)
+    dst = _dst_warnings(record)
+    assert len(dst) == 1
+    assert_equal(Path(dst[0].filename).name, Path(__file__).name)
