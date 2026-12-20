@@ -1513,7 +1513,13 @@ class VARProcess:
 
         Parameters
         ----------
-        y : ndarray (p x k)
+        y : array_like (p x k)
+            The observations before the forecast period, from the oldest to
+            the most recent. At least p rows; the last p are used.
+
+            .. versionchanged:: 0.16.0
+
+               A DataFrame or a list is accepted. They raised an error.
         steps : int
         exog_future : array_like, optional
             Future values of the exogenous variables, including any trend
@@ -1537,6 +1543,7 @@ class VARProcess:
            Forecasts of a VARProcess with at most an intercept work. They
            raised an AttributeError.
         """
+        y = array_like(y, "y", dtype=np.floating, ndim=2)
         if not isinstance(self, VARResults):
             if exog_future is not None or self.k_trend > 1 or self.k_exog_user:
                 raise ValueError(
@@ -1631,7 +1638,7 @@ steps ({steps}) observations.
 
         Parameters
         ----------
-        y : ndarray or None
+        y : array_like or None
             The initial values to use for the forecasts. If None,
             the last k_ar values of the original endogenous variables are
             used. A VARProcess that is not estimation results needs y.
@@ -1639,7 +1646,8 @@ steps ({steps}) observations.
             .. versionchanged:: 0.16.0
 
                None uses the last k_ar observations. It raised an
-               AttributeError.
+               AttributeError. A DataFrame or a list is accepted. They
+               raised an error.
         steps : int
             Number of steps ahead to forecast
         alpha : float, optional

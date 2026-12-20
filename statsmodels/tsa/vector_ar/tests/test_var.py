@@ -3045,6 +3045,31 @@ def test_forecast_needs_initial_values_and_steps(bivariate_var_data):
         forecast(y[-2:], res.coefs, res.intercept, -1)
 
 
+@pytest.mark.parametrize("form", ["DataFrame", "Float64", "list"])
+def test_forecast_y_array_like(bivariate_var_data, form):
+    # A DataFrame y raised KeyError: -1 and a list AttributeError. They give
+    # the forecasts of the same values as an ndarray
+    y = bivariate_var_data
+    res = VAR(pd.DataFrame(y, columns=["a", "b"])).fit(2)
+    process = VARProcess(res.coefs, res.coefs_exog, res.sigma_u)
+    last = y[-2:]
+    y_form = pd.DataFrame(last, columns=["a", "b"], index=[250, 251])
+    if form == "Float64":
+        y_form = y_form.astype("Float64")
+    elif form == "list":
+        y_form = last.tolist()
+    expected = res.forecast(last, 3)
+    # the first step is y_{T+1} = nu + A_1 y_T + A_2 y_{T-1}
+    first = res.intercept + res.coefs[0] @ last[-1] + res.coefs[1] @ last[-2]
+    assert_allclose(expected[0], first, rtol=1e-12)
+    assert_allclose(res.forecast(y_form, 3), expected, rtol=1e-12)
+    assert_allclose(process.forecast(y_form, 3), expected, rtol=1e-12)
+    interval = res.forecast_interval(y_form, 3)
+    expected_interval = res.forecast_interval(last, 3)
+    for actual, desired in zip(interval, expected_interval, strict=True):
+        assert_allclose(actual, desired, rtol=1e-12)
+
+
 @pytest.mark.parametrize("form", ["1d", "series", "column"])
 def test_var_single_variable_raises(form):
     y = np.random.default_rng(0).standard_normal(50)
