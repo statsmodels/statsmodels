@@ -3891,6 +3891,26 @@ def test_poisson_results_predict_prob(n, use_exog):
     assert_allclose(prob, stats.poisson.pmf(counts[None, :], mu[:, None]), rtol=1e-12)
 
 
+@pytest.mark.parametrize("formula", [False, True])
+def test_poisson_results_predict_prob_dataframe(formula):
+    # With a DataFrame exog, predict returns a Series, which pandas 3 does not
+    # index with [:, None]
+    endog, exog, exposure, _ = _count_model_data(nobs=60)
+    data = pd.DataFrame({"y": endog, "a": exog[:, 1], "b": exog[:, 2]})
+    if formula:
+        res = Poisson.from_formula("y ~ a + b", data).fit(disp=0)
+        new = data.iloc[:7]
+    else:
+        exog_df = pd.DataFrame(exog, columns=["const", "a", "b"])
+        res = Poisson(data["y"], exog_df).fit(disp=0)
+        new = exog_df.iloc[:7]
+    prob = res.predict_prob(exog=new, exposure=exposure[:7])
+    mu = np.exp(exog[:7] @ np.asarray(res.params)) * exposure[:7]
+    counts = np.arange(endog.max() + 1)
+    assert isinstance(prob, np.ndarray)
+    assert_allclose(prob, stats.poisson.pmf(counts[None, :], mu[:, None]), rtol=1e-12)
+
+
 @pytest.mark.parametrize("cls, kwds", [(Poisson, {}), (NegativeBinomial, {})])
 def test_count_model_derivatives_default_exog(cls, kwds):
     # The derivatives that are used by the margins use the exog of the model

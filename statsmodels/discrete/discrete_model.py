@@ -6442,7 +6442,9 @@ class PoissonResults(CountResults):
             offset=offset,
             transform=transform,
             which="mean",
-        )[:, None]
+        )
+        # predict returns a Series if exog is a DataFrame
+        mu = np.asarray(mu)[:, None]
         # uses broadcasting
         return stats.poisson.pmf(counts, mu)
 
