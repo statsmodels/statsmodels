@@ -106,16 +106,36 @@ def _check_data(data):
         )
 
 
-def _maybe_convert_data(data):
-    if (
-        not isinstance(data, pd.DataFrame)
-        or PD_LT_3
-        or not any(isinstance(dt, pd.StringDtype) for dt in data.dtypes)
+def _maybe_convert_data(data, using_patsy):
+    """
+    Convert the columns of a DataFrame that the formula engines mishandle.
+
+    The nullable and pyarrow numeric and boolean columns become columns of
+    their NumPy dtype if they hold no missing values (``pd.NA``). Otherwise
+    they become float64 with NA as NaN, except that boolean columns become
+    object columns of bool with NA as NaN for patsy, which treats NumPy bool
+    data as categorical. On pandas 3 or later, string columns become object
+    columns. Other data are returned unchanged.
+    """
+
+    def is_nullable(dtype):
+        # the masked and pyarrow numeric and boolean dtypes, not SparseDtype
+        return dtype.kind in "biuf" and hasattr(dtype, "numpy_dtype")
+
+    if not isinstance(data, pd.DataFrame) or not any(
+        is_nullable(dt) or (not PD_LT_3 and isinstance(dt, pd.StringDtype))
+        for dt in data.dtypes
     ):
         return data
     data = data.copy()
     for col in data:
-        if isinstance(data[col].dtype, pd.StringDtype):
+        dtype = data[col].dtype
+        if is_nullable(dtype) and not data[col].hasnans:
+            data[col] = data[col].to_numpy(dtype=dtype.numpy_dtype)
+        elif is_nullable(dtype):
+            to = object if dtype.kind == "b" and using_patsy else float
+            data[col] = data[col].to_numpy(dtype=to, na_value=np.nan)
+        elif not PD_LT_3 and isinstance(dtype, pd.StringDtype):
             data[col] = data[col].astype(object)
     return data
 
@@ -533,7 +553,7 @@ class FormulaManager:
         # Convert Polars objects to pandas
         data = _to_pandas(data)
         _check_data(data)
-        data = _maybe_convert_data(data)
+        data = _maybe_convert_data(data, self._using_patsy)
         data = _check_complex(data, "data")
         if is_int_like(eval_env, strict=True):
             eval_env = int(eval_env) + 1
