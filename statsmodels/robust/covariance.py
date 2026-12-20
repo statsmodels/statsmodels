@@ -88,7 +88,7 @@ def median(x):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
     """
-    return np.median(_check_complex(x, "x"), axis=0)
+    return np.median(array_like(x, "x", dtype=np.floating, allow_complex=False), axis=0)
 
 
 def _check_standardizing_scale(scale):
@@ -397,7 +397,7 @@ def mahalanobis(data, cov=None, cov_inv=None, sqrt=False):
        DataFrame with pandas nullable dtypes, which are also converted to double.
     """
     # another option would be to allow also cov^{-0.5) as keyword
-    x = np.asarray(data)
+    x = array_like(data, "data", dtype=np.floating, mindim=0)
     if cov_inv is not None:
         # einsum might be a bit faster
         d = (x * cov_inv.dot(x.T).T).sum(1)

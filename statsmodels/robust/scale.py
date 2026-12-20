@@ -27,7 +27,6 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex
 
 from . import norms
 from ._qn import _qn
@@ -352,7 +351,7 @@ class Huber:
 
         psi(x) = np.clip(x, -self.c, self.c)
         """
-        a = np.asarray(a)
+        a = array_like(a, "a", dtype=np.floating, mindim=None)
         if mu is None:
             n = a.shape[axis] - 1
             mu = np.median(a, axis=axis)
@@ -764,7 +763,8 @@ def scale_trimmed(data, alpha, center="median", axis=0, distr=None, distargs=Non
     if distargs is None:
         distargs = ()
 
-    x = np.array(_check_complex(data, "data"), copy=True)  # make copy for inplace sort
+    # make copy for inplace sort
+    x = array_like(data, "data", dtype=np.floating, allow_complex=False).copy()
     if axis is None:
         x = x.ravel()
         axis = 0
@@ -926,7 +926,7 @@ def scale_tau(
        (November 1, 2002): 307-17. https://doi.org/10.1198/004017002188618509.
     """
 
-    x = np.asarray(_check_complex(data, "data"))
+    x = array_like(data, "data", dtype=np.floating, mindim=None, allow_complex=False)
     nobs = x.shape[0]
 
     med_x = np.median(x, 0)
