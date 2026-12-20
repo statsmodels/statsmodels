@@ -137,7 +137,11 @@ def check_jac(self, res=None):
         sf0, sf1 = sf
         s2 = np.column_stack((sf0[:, None] * exog, sf1))
 
-    assert_allclose(s2, s1, rtol=1e-10)
+    # The score_obs of NegativeBinomial is the complex-step derivative of
+    # loglikeobs, whose rounding error is absolute: 5e-15 for scores of 4e-6
+    # with NumPy 2.5 and SciPy 1.18 on Linux
+    atol = 1e-12 * np.abs(s1).max() if isinstance(model, NegativeBinomial) else 0
+    assert_allclose(s2, s1, rtol=1e-10, atol=atol)
 
     # check hessian_factor
     h1 = res1.model.hessian(res1.params)
@@ -4002,7 +4006,10 @@ def test_negative_binomial_score_factor_endog(loglike_method):
     mod_new = NegativeBinomial(endog_new, exog, loglike_method=loglike_method)
     dparams, dalpha = mod.score_factor(params, endog=endog_new)
     score_obs = np.column_stack([dparams[:, None] * exog, dalpha])
-    assert_allclose(score_obs, mod_new.score_obs(params), rtol=1e-10)
+    expected = mod_new.score_obs(params)
+    # atol: the rounding error of the complex-step derivative is absolute
+    atol = 1e-12 * np.abs(expected).max()
+    assert_allclose(score_obs, expected, rtol=1e-10, atol=atol)
     assert not np.allclose(score_obs, mod.score_obs(params), rtol=1e-3)
 
 
