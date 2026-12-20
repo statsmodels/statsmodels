@@ -549,7 +549,7 @@ class OrderedModel(GenericLikelihoodModel):
             offset = array_like(offset, "offset", ndim=1)
 
         if exog is not None:
-            _exog = np.asarray(exog)
+            _exog = array_like(exog, "exog", dtype=np.floating, mindim=None)
             _params = np.asarray(params)
             linpred = _exog.dot(_params[: -(self.k_levels - 1)])
         else:  # means self.exog is also None
