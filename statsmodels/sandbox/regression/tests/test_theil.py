@@ -3,8 +3,6 @@ Created on Mon May 05 17:29:56 2014
 
 Author: Josef Perktold
 """
-from statsmodels.compat.scipy import SP_LT_116
-
 from pathlib import Path
 import warnings
 
@@ -15,17 +13,17 @@ import pytest
 
 from statsmodels.gam.tests.results import results_pls
 from statsmodels.gam.tests.test_penalized import CheckGAMMixin, data_mcycle
+from statsmodels.regression import penalized as new_penalized
 from statsmodels.regression.linear_model import GLS, OLS
 from statsmodels.sandbox.regression import penalized
 from statsmodels.sandbox.regression.penalized import (
     TheilGLS,
     TheilRegressionResults,
 )
-from statsmodels.tools.sm_exceptions import SingularMatrixWarning
 
 # TheilGLS is deprecated; these tests check TheilGLS itself
 pytestmark = pytest.mark.filterwarnings(
-    "ignore:statsmodels.sandbox.regression.penalized.TheilGLS is not used"
+    "ignore:statsmodels.sandbox.regression.penalized.TheilGLS is deprecated"
     ":FutureWarning"
 )
 
@@ -76,8 +74,6 @@ class TestTheilTextile:
         cov_r = np.array([[0.15**2, -0.01], [-0.01, 0.15**2]])
         mod = TheilGLS(endog, exog, r_matrix, q_matrix=r_mean, sigma_prior=cov_r)
         cls.res1 = mod.fit(cov_type="data-prior", use_t=True)
-        # cls.res1._cache['scale'] = 0.0001852252884817586 # from tg_mixed
-        cls.res1._cache["scale"] = 0.00018334123641580062  # from OLS
         from statsmodels.regression.tests.results import (
             results_theil_textile as resmodule,
         )
@@ -89,21 +85,15 @@ class TestTheilTextile:
         params2, bse2, tvalues2, pvalues2, ci_low, ci_upp = pt
         assert_allclose(self.res1.params, params2, rtol=2e-6)
 
-        # TODO tgmixed seems to use scale from initial OLS, not from final res
-        # np.sqrt(res.scale / res_ols.scale)
-        # see below mse_resid which is equal to scale
-        corr_fact = 0.9836026210570028
-        corr_fact = 0.97376865041463734
-        corr_fact = 1
-        assert_allclose(self.res1.bse / corr_fact, bse2, rtol=2e-6)
-        assert_allclose(self.res1.tvalues * corr_fact, tvalues2, rtol=2e-6)
-        # pvalues are very small
-        # assert_allclose(self.res1.pvalues, pvalues2, atol=2e-6)
-        # assert_allclose(self.res1.pvalues, pvalues2, rtol=0.7)
+        # tgmixed uses the scale of OLS without the restrictions
+        res_ols = OLS(self.res1.model.endog, self.res1.model.exog).fit()
+        assert_allclose(self.res1.scale, res_ols.scale, rtol=1e-12)
+        assert_allclose(self.res1.bse, bse2, rtol=2e-6)
+        assert_allclose(self.res1.tvalues, tvalues2, rtol=2e-6)
+        assert_allclose(self.res1.pvalues, pvalues2, rtol=1e-4)
         ci = self.res1.conf_int()
-        # not scale corrected
-        assert_allclose(ci[:, 0], ci_low, rtol=0.01)
-        assert_allclose(ci[:, 1], ci_upp, rtol=0.01)
+        assert_allclose(ci[:, 0], ci_low, rtol=5e-6)
+        assert_allclose(ci[:, 1], ci_upp, rtol=5e-6)
         assert_allclose(self.res1.rsquared, self.res2.r2, rtol=2e-6)
 
         # Note: tgmixed is using k_exog for df_resid
@@ -113,7 +103,7 @@ class TestTheilTextile:
         )
 
         assert_allclose(
-            self.res1.fittedvalues, self.res_predict["fittedvalues"], atol=5e7
+            self.res1.fittedvalues, self.res_predict["fittedvalues"], rtol=2e-7
         )
 
     def test_other(self):
@@ -121,15 +111,11 @@ class TestTheilTextile:
         assert_allclose(np.squeeze(tc[0]), self.res2.compat, rtol=2e-6)
         assert_allclose(np.squeeze(tc[1]), self.res2.pvalue, rtol=2e-6)
 
+        # the hat matrix used the sandwich covariance, which gave 0.6946
         frac = self.res1.share_data()
-        # TODO check again, I guess tgmixed uses final scale in hatmatrix
-        # but I'm not sure, it passed in previous version, but now we override
-        # scale with OLS scale
-        # assert_allclose(frac, self.res2.frac_sample, rtol=2e-6)
-        # regression tests: known behaviour of the deprecated TheilGLS, whose
-        # hat matrix uses the sandwich covariance; with the inverse of the
-        # penalized cross-product it is 0.7935369, as frac_sample of tgmixed
-        assert_allclose(frac, 0.6946116246864239, rtol=2e-6)
+        assert_allclose(frac, self.res2.frac_sample, rtol=2e-6)
+        assert_allclose(self.res1.hatmatrix_trace(), 3 * frac, rtol=1e-12)
+        assert_allclose(self.res1.hatmatrix_diag.sum(), 3 * frac, rtol=1e-12)
 
     def test_no_penalization(self):
         res_ols = OLS(self.res1.model.endog, self.res1.model.exog).fit()
@@ -137,18 +123,17 @@ class TestTheilTextile:
         assert_allclose(res_theil.params, res_ols.params, rtol=1e-10)
         assert_allclose(res_theil.bse, res_ols.bse, rtol=1e-10)
 
-    @pytest.mark.smoke
     def test_summary(self):
-        if SP_LT_116:
-            with pytest.warns(UserWarning, match=r".*kurtosistest.*"):
-                self.res1.summary()
-        else:
-            self.res1.summary()
+        text = self.res1.summary().as_text()
+        assert "Mixed estimation" in text
+        assert f"{self.res1.share_data():#8.3f}".strip() in text
 
 
 class CheckEquivalenceMixin:
 
-    tol = {"default": (1e-4, 1e-20)}
+    # the effective df of a parameter that is restricted with a large
+    # weight is small but positive, about 2.5e-4 here
+    tol = {"default": (1e-4, 1e-20), "df_model": (1e-3, 0)}
 
     @classmethod
     def get_sample(cls):
@@ -172,7 +157,10 @@ class CheckEquivalenceMixin:
             "bic",
             # 'fittedvalues', 'resid'
         ]
-        attributes_inference = ["bse", "tvalues", "pvalues"]
+        # the scale of TheilGLS is that of the fit without the restrictions,
+        # so bse and tvalues are compared after correcting for the scale;
+        # the pvalues also differ by the residual df
+        attributes_inference = ["bse", "tvalues"]
         import copy
 
         attributes = copy.copy(attributes_fit)
@@ -180,9 +168,14 @@ class CheckEquivalenceMixin:
         if not getattr(self, "skip_inference", False):
             attributes.extend(attributes_inference)
 
+        scale_ratio = np.sqrt(self.res2.scale / self.res1.scale)
         for att in attributes:
             r1 = getattr(self.res1, att)
             r2 = getattr(self.res2, att)
+            if att == "bse":
+                r1 = r1 * scale_ratio
+            elif att == "tvalues":
+                r1 = r1 / scale_ratio
             if not np.size(r1) == 1:
                 r1 = r1[: len(r2)]
 
@@ -232,8 +225,9 @@ class TestTheil3(CheckEquivalenceMixin):
         # sp = np.zeros(5), np.ones(5)
         r_matrix = np.eye(5, 10, 5)
         mod1 = TheilGLS(y, xd, r_matrix=r_matrix)  # sigma_prior=[0, 0, 1., 1.])
-        with pytest.warns(SingularMatrixWarning, match="The design matrix is rank-deficient"):
-            # x is intentionally repeated
+        # x is repeated, but the restrictions identify the parameters
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
             cls.res1 = mod1.fit(0.001, cov_type="data-prior")
         cls.res2 = OLS(y, x).fit()
 
@@ -289,10 +283,12 @@ class TestTheilLinRestrictionApprox(CheckEquivalenceMixin):
         import copy
 
         tol = copy.copy(cls.tol)
+        # the effective df of the restriction is 0.185
         tol2 = {
             "default": (0.15, 0),
             "params": (0.05, 0),
             "pvalues": (0.02, 0.001),
+            "df_model": (0.2, 0),
         }
         tol.update(tol2)
         cls.tol = tol
@@ -413,17 +409,22 @@ class TestTheilPanel:
         )
         assert_allclose(res.params, params1)
 
-        pen_weight_aicc = mod.select_pen_weight(method="aicc")
-        pen_weight_gcv = mod.select_pen_weight(method="gcv")
-        pen_weight_cv = mod.select_pen_weight(method="cv")
-        pen_weight_bic = mod.select_pen_weight(method="bic")
-        assert_allclose(pen_weight_gcv, pen_weight_aicc, rtol=0.1)
-        # regression tests: known behaviour of the deprecated TheilGLS, the
-        # criteria use the hat matrix from the sandwich covariance
-        assert_allclose(pen_weight_aicc, 4.77333984, rtol=1e-4)
-        assert_allclose(pen_weight_gcv, 4.45546875, rtol=1e-4)
-        assert_allclose(pen_weight_bic, 9.35957031, rtol=1e-4)
-        assert_allclose(pen_weight_cv, 1.99277344, rtol=1e-4)
+        # the prior is far from the data, so that the criteria prefer a
+        # small weight; fmin, with an absolute tolerance of 1e-4, finds the
+        # minimum of the new class
+        mod_new = new_penalized.TheilGLS(y, x, r_matrix=R, q_matrix=r, sigma_prior=1)
+        for method in ["aic", "gcv", "cv"]:
+            pen_weight = mod.select_pen_weight(method, optim_args={"disp": False})
+            # a 1-element array, as returned by fmin
+            assert_equal(pen_weight.shape, (1,))
+            expected = mod_new.select_pen_weight(method)
+            assert_allclose(pen_weight, expected, rtol=0.05)
+        # from the start at 1, fmin finds a local minimum of aicc
+        pen_weight = mod.select_pen_weight(method="aicc").item()
+        value = mod.fit(pen_weight).aicc
+        assert mod.fit(pen_weight * 0.95).aicc > value
+        assert mod.fit(pen_weight * 1.05).aicc > value
+        assert mod_new.fit(mod_new.select_pen_weight("aicc")).aicc < value
 
     def test_combine_subset_regression(self):
         # split sample into two, use first sample as prior for second
@@ -454,30 +455,16 @@ class TestTheilPanel:
         res_olsf = OLS(ys, xs[:, :k]).fit()
 
         assert_allclose(res_1p.params, res_olsf.params, rtol=1e-9)
+        # the scale is that of OLS on the second sample
+        assert_allclose(res_1p.scale, res_ols1.scale, rtol=1e-12)
         corr_fact = np.sqrt(res_1p.scale / res_olsf.scale)
-        # corrct for differences in scale computation
-        assert_allclose(res_1p.bse, res_olsf.bse * corr_fact, rtol=1e-3)
+        assert_allclose(res_1p.bse, res_olsf.bse * corr_fact, rtol=1e-9)
 
-        # regression test, does not verify numbers; known behaviour of the
-        # deprecated TheilGLS, the scale uses df_resid from the hat matrix
-        # from the sandwich covariance
-        # especially why are these smaller than OLS on full sample
-        # in larger sample, nobs=600, those were close to full OLS
-        bse1 = np.array(
-            [
-                0.26589869,
-                0.15224812,
-                0.38407399,
-                0.75679949,
-                0.66084200,
-                0.54174080,
-                0.53697607,
-                0.66006377,
-                0.38228551,
-                0.53920485,
-            ]
-        )
-        assert_allclose(res_1s.bse, bse1, rtol=1e-7)
+        # the sandwich covariance treats the first sample as fixed
+        x1 = xs[n05:, :k]
+        xtx_inv = np.linalg.inv(x1.T @ x1 + xs[:n05, :k].T @ xs[:n05, :k])
+        cov = res_ols1.scale * xtx_inv @ x1.T @ x1 @ xtx_inv
+        assert_allclose(res_1s.bse, np.sqrt(np.diag(cov)), rtol=1e-9)
 
 
 class TestTheilPLS5(CheckGAMMixin):
@@ -489,7 +476,7 @@ class TestTheilPLS5(CheckGAMMixin):
         exog, penalty_matrix, restriction = cls._init()
         endog = data_mcycle["accel"]
         # TheilGLS is deprecated; this class tests TheilGLS itself
-        with pytest.warns(FutureWarning, match="TheilGLS is not used"):
+        with pytest.warns(FutureWarning, match="TheilGLS is deprecated"):
             modp = TheilGLS(endog, exog, r_matrix=restriction)
         # scaling of penweith in R mgcv
         s_scale_r = 0.02630734
@@ -500,9 +487,17 @@ class TestTheilPLS5(CheckGAMMixin):
         cls.res2 = results_pls.pls5
 
         cls.rtol_fitted = 1e-7
-        # known behaviour of the deprecated TheilGLS: its hat matrix uses the
-        # sandwich covariance, so its trace (edf) and scale differ from mgcv
-        cls.covp_corrfact = 0.99786932844203202
+        # the scale is that of OLS, mgcv uses ssr / (nobs - edf)
+        cls.covp_corrfact = sigma_e / cls.res2.scale
+
+    def test_edf(self):
+        # the hat matrix used the sandwich covariance, which gave an edf of
+        # 4.6629 and a scale that differed from mgcv by 0.2%
+        res1, res2 = self.res1, self.res2
+        assert_allclose(res1.hatmatrix_trace(), res2.edf, rtol=1e-6)
+        assert_allclose(res1.hatmatrix_diag, res2.hat, rtol=1e-6)
+        assert_allclose(res1.mse_resid, res2.scale, rtol=1e-6)
+        assert_allclose(res1.gcv, res2.gcv_ubre, rtol=1e-6)
 
     def test_cov_robust(self):
         res1 = self.res1
@@ -519,29 +514,39 @@ class TestTheilPLS5(CheckGAMMixin):
 
 def test_theil_deprecated():
     y, x = CheckEquivalenceMixin.get_sample()
-    match = r"penalized\.TheilGLS is not used by statsmodels and is deprecated"
+    match = (
+        r"penalized\.TheilGLS is deprecated and will be removed in statsmodels "
+        r"0\.18\.0\. Use statsmodels\.regression\.penalized\.TheilGLS instead"
+    )
     with pytest.warns(FutureWarning, match=match) as record:
         mod = TheilGLS(y, x, sigma_prior=[0, 0, 1.0, 1.0])
     assert len(record) == 1
     # the warning points at the caller
     assert record[0].filename == __file__
-    # fit does not warn again for the results class
+    # fit does not warn again
     with warnings.catch_warnings():
-        warnings.simplefilter("error", FutureWarning)
+        warnings.simplefilter("error")
         res = mod.fit(1.0)
     assert isinstance(res, TheilRegressionResults)
+    assert isinstance(res, new_penalized.TheilGLSResults)
+    assert_allclose(mod.sigma_prior_inv, np.diag([0, 0, 1.0, 1.0]), rtol=1e-12)
 
-    # the results class warns when it is created for another model
-    res_ols = OLS(y, x).fit()
-    match = r"penalized\.TheilRegressionResults is not used by statsmodels"
-    with pytest.warns(FutureWarning, match=match) as record:
-        TheilRegressionResults(
-            res_ols.model,
-            res_ols.params,
-            normalized_cov_params=res_ols.normalized_cov_params,
-        )
-    assert len(record) == 1
-    assert record[0].filename == __file__
+    # a zero variance in sigma_prior leaves the restriction out; the default
+    # covariance is the sandwich
+    mod_new = new_penalized.TheilGLS(y, x, r_matrix=np.eye(5)[3:], sigma_prior=1)
+    res_new = mod_new.fit(1.0, cov_type="sandwich")
+    assert_allclose(res.params, res_new.params, rtol=1e-12)
+    assert_allclose(res.bse, res_new.bse, rtol=1e-12)
+    assert_allclose(res.edf, res_new.edf, rtol=1e-12)
+    assert res.cov_type == "sandwich"
+    assert res.use_t
+
+    # the old names
+    assert_equal(res.penalization_factor, 1.0)
+    assert_equal(res.hatmatrix_diag, res.hat_matrix_diag)
+    assert_equal(res.hatmatrix_trace(), res.hat_matrix_trace)
+    assert_equal(res.share_data(), res.share_sample)
+    assert_allclose(res.share_data(), res_new.share_sample, rtol=1e-12)
 
 
 @pytest.mark.parametrize(
