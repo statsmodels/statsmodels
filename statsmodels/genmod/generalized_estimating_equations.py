@@ -3477,7 +3477,7 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
             self.time_orig = None
             time = np.zeros((len(endog), 1))
 
-        exog = np.asarray(exog)
+        exog = array_like(exog, "exog", dtype=np.floating)
         endog = np.asarray(endog)
         groups = np.asarray(groups)
         # One row per observation, as in GEE
@@ -4143,7 +4143,7 @@ class NominalGEE(_MulticategoryGEE, GEE):
             self.time_orig = None
             time = np.zeros((len(endog), 1))
 
-        exog = np.asarray(exog)
+        exog = array_like(exog, "exog", dtype=np.floating)
         endog = np.asarray(endog)
         groups = np.asarray(groups)
         # One row per observation, as in GEE
