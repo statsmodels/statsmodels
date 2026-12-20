@@ -3,7 +3,6 @@ import warnings
 import numpy as np
 
 from statsmodels.tools.validation import array_like, float_like, int_like
-from statsmodels.tools.validation.validation import _check_complex
 
 from . import _tables
 
@@ -2484,7 +2483,7 @@ def estimate_location(a, scale, norm=None, axis=0, initial=None,
     rejection point of the current location, the iterations stop and the
     current locations are returned.
     """
-    a = np.asarray(_check_complex(a, "a"))
+    a = array_like(a, "a", dtype=np.floating, mindim=0, allow_complex=False)
     if norm is None:
         norm = HuberT()
 
