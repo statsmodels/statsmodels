@@ -498,9 +498,11 @@ def _varma_tools(make):
     # half precision
     apoly = _fixed(make, [[[2, 0], [0, 1]], [[1, 1], [0, 1]]])
     acov = _fixed(make, [[[50, 20], [20, 60]], [[10, 5], [5, 12]]])
+    with pytest.warns(FutureWarning, match="varfilter in statsmodels.tsa"):
+        filtered = varfilter(make((50, 2)), _fixed(make, [[1, 2], [3, 1]]))
     return (
         VarmaPoly(apoly).reduceform(apoly),
-        varfilter(make((50, 2)), _fixed(make, [[1, 2], [3, 1]])),
+        filtered,
         acf_to_acorr(acov),
         sumofsq(make(50)),
     )
