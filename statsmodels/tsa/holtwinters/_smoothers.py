@@ -3,10 +3,11 @@ Pure-Python twin of the Holt-Winters smoothers
 
 This module holds the pure-Python twin of the Cython smoothers in
 ``statsmodels.tsa.holtwinters._exponential_smoothers``: ``HoltWintersArgs``,
-``holt_init``, ``holt_win_init`` and the nine smoothers that
-``statsmodels.tsa.holtwinters.PY_SMOOTHERS`` maps to. The twin is kept as the
-reference that the Cython smoothers are tested against. ``ExponentialSmoothing``
-does not use it at run time: it uses the Cython smoothers in ``SMOOTHERS``.
+``holt_init``, ``holt_win_init`` and the nine smoothers that ``PY_SMOOTHERS``
+maps to. The twin is kept as the reference that the Cython smoothers are tested
+against. ``ExponentialSmoothing`` does not use it at run time: it uses the
+Cython smoothers in ``SMOOTHERS``. ``statsmodels.tsa.holtwinters.PY_SMOOTHERS``
+is deprecated and will be removed after statsmodels 0.18 is released.
 
 The Python smoothers map the smoothing parameters with ``to_restricted`` from
 ``statsmodels.tsa.holtwinters._transform``, which ``ExponentialSmoothing`` uses
@@ -534,3 +535,18 @@ def holt_win_mul_add_dam(x, hw_args: HoltWintersArgs):
             + (gammac * s[i - 1])
         )
     return hw_args.y - ((lvl * b**phi) + s[: -(m - 1)])
+
+
+# The Python smoothers by (seasonal, trend), as SMOOTHERS in model.py holds
+# the Cython smoothers
+PY_SMOOTHERS = {
+    ("mul", "add"): holt_win_add_mul_dam,
+    ("mul", "mul"): holt_win_mul_mul_dam,
+    ("mul", None): holt_win__mul,
+    ("add", "add"): holt_win_add_add_dam,
+    ("add", "mul"): holt_win_mul_add_dam,
+    ("add", None): holt_win__add,
+    (None, "add"): holt_add_dam,
+    (None, "mul"): holt_mul_dam,
+    (None, None): holt__,
+}

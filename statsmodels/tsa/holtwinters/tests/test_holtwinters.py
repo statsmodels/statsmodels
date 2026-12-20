@@ -26,8 +26,8 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tools.testing import warns_or_none
 from statsmodels.tsa.exponential_smoothing.ets import ETSModel
+import statsmodels.tsa.holtwinters as hw
 from statsmodels.tsa.holtwinters import (
-    PY_SMOOTHERS,
     SMOOTHERS,
     ExponentialSmoothing,
     Holt,
@@ -38,6 +38,7 @@ from statsmodels.tsa.holtwinters._exponential_smoothers import (
     _test_to_restricted,
 )
 from statsmodels.tsa.holtwinters._smoothers import (
+    PY_SMOOTHERS,
     HoltWintersArgs as PyHoltWintersArgs,
 )
 from statsmodels.tsa.holtwinters._transform import (
@@ -1192,6 +1193,28 @@ def test_equivalence_cython_python_model_usage(hw_twin_case):
     err_cy = cy_func(unrestricted[sel], cy_hw_args)
     _assert_hw_twins_agree(err_py, err_cy, y)
     _assert_hw_twins_agree(err_py, full_residuals(p), y)
+
+
+def test_py_smoothers_deprecated():
+    match = "holtwinters.PY_SMOOTHERS is not used by ExponentialSmoothing"
+    with pytest.warns(FutureWarning, match=match) as rec:
+        from_package = hw.PY_SMOOTHERS
+    # the warning points at the caller
+    assert rec[0].filename == __file__
+    match = "holtwinters.model.PY_SMOOTHERS is not used by ExponentialSmoothing"
+    with pytest.warns(FutureWarning, match=match) as rec:
+        from_model = hw_model.PY_SMOOTHERS
+    assert rec[0].filename == __file__
+    # both names give the Python twin, keyed as SMOOTHERS
+    assert from_package is PY_SMOOTHERS
+    assert from_model is PY_SMOOTHERS
+    assert set(PY_SMOOTHERS) == set(SMOOTHERS)
+    assert "PY_SMOOTHERS" not in hw.__all__
+    # other names still raise
+    with pytest.raises(AttributeError, match="has no attribute 'not_a_name'"):
+        hw.not_a_name  # noqa: B018
+    with pytest.raises(ImportError, match="cannot import name 'not_a_name'"):
+        from statsmodels.tsa.holtwinters.model import not_a_name  # noqa: F401
 
 
 def test_direct_holt_add():
