@@ -31,7 +31,6 @@ from statsmodels.regression.linear_model import GLS, OLS, WLS
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.tools import maybe_unwrap_results
 from statsmodels.tools.validation import array_like, bool_like
-from statsmodels.tools.validation.validation import _check_complex
 
 from ._regressionplots_doc import (
     _plot_added_variable_doc,
