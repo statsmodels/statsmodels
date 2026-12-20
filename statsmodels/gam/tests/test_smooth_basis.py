@@ -439,6 +439,31 @@ def test_bsplines_variable_names_from_pandas(kind):
     assert_allclose(bs.basis, expected.basis, rtol=1e-15)
 
 
+@pytest.mark.parametrize("kind", ["unnamed_series", "int_name_series", "int_frame"])
+def test_bsplines_variable_names_unnamed_and_int_labels(kind):
+    # an unnamed Series gets the name of an ndarray, x0, and integer labels
+    # are used as str, as the same labels given as str. Both raised a
+    # TypeError when the names of the basis columns were created.
+    rng = np.random.default_rng(12267)
+    arr = rng.uniform(size=(40, 2))
+    if kind == "unnamed_series":
+        x, x_expected, names = pd.Series(arr[:, 0]), arr[:, 0], ["x0"]
+    elif kind == "int_name_series":
+        # a column of a DataFrame with integer labels
+        x, x_expected = pd.DataFrame(arr)[1], pd.Series(arr[:, 1], name="1")
+        names = ["1"]
+    else:
+        x, x_expected = pd.DataFrame(arr), pd.DataFrame(arr, columns=["0", "1"])
+        names = ["0", "1"]
+    df = [5, 6][: len(names)]
+    degree = [3] * len(names)
+    bs = BSplines(x, df=df, degree=degree)
+    expected = BSplines(x_expected, df=df, degree=degree)
+    assert bs.variable_names == names
+    assert bs.col_names == expected.col_names
+    assert_allclose(bs.basis, expected.basis, rtol=1e-15)
+
+
 @pytest.mark.parametrize(
     "df, degree",
     [(6, 3), (np.int64(6), np.int64(3)), (np.int32(6), np.int16(3)), (6.0, 3.0)],

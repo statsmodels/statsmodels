@@ -1185,9 +1185,10 @@ class AdditiveGamSmoother(metaclass=ABCMeta):
 
         # get pandas names before using asarray
         if isinstance(x, pd.DataFrame):
-            data_names = x.columns.tolist()
+            data_names = [str(name) for name in x.columns]
         elif isinstance(x, pd.Series):
-            data_names = [x.name]
+            # an unnamed Series gets the names of an ndarray
+            data_names = None if x.name is None else [str(x.name)]
         else:
             data_names = None
 
