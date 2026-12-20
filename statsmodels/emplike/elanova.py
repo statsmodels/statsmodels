@@ -35,7 +35,8 @@ class ANOVAResult(NamedTuple):
         The p-value of the test statistic.
     mu : float
         The common mean, either the value supplied by the caller or the
-        maximum empirical likelihood estimate.
+        maximum empirical likelihood estimate, which is nan if no common mean
+        is possible.
     weights : ndarray or None
         The observation weights that maximize the likelihood.
     """
@@ -44,6 +45,42 @@ class ANOVAResult(NamedTuple):
     pvalue: float
     mu: float
     weights: np.ndarray | None
+
+
+def _no_common_mean(groups, mu=None):
+    """
+    Check whether no positive weights give every group the common mean
+
+    Parameters
+    ----------
+    groups : list of ndarray
+        The data of each group.
+    mu : float, optional
+        The common mean.  If None, any common mean.
+
+    Returns
+    -------
+    bool
+        True if `mu` is not a possible mean of every group or, if `mu` is
+        None, if no value is.  The possible means of a group are the values
+        strictly between its smallest and its largest observation, or the
+        value of its observations if they are all equal.
+    """
+    lows = np.array([group.min() for group in groups])
+    highs = np.array([group.max() for group in groups])
+    constant = lows == highs
+    if mu is None:
+        if not constant.any():
+            return bool(lows.max() >= highs.min())
+        # a constant group has a single possible mean
+        if np.ptp(lows[constant]) > 0:
+            return True
+        mu = lows[constant][0]
+    # comparisons with nan are False, so that nan is not reported
+    outside = np.where(
+        constant, (mu < lows) | (mu > highs), (mu <= lows) | (mu >= highs)
+    )
+    return bool(outside.any())
 
 
 class _ANOVAOpt(_OptFuncts):
@@ -78,7 +115,9 @@ class _ANOVAOpt(_OptFuncts):
             obs_num = new_obs_num
         est_vect = endog_asarray
         wts = np.ones(est_vect.shape[0]) * (1.0 / (est_vect.shape[0]))
-        eta_star = self._modif_newton(np.zeros(num_groups), est_vect, wts)
+        eta_star, self._converged = self._modif_newton(
+            np.zeros(num_groups), est_vect, wts, return_converged=True
+        )
         denom = 1.0 + np.dot(eta_star, est_vect.T)
         self.new_weights = 1.0 / nobs * 1.0 / denom
         llr = np.sum(np.log(nobs * self.new_weights))
@@ -201,6 +240,23 @@ class ANOVA(_ANOVAOpt):
             .. versionchanged:: 0.16.0
 
                The statistic was returned without a warning.
+
+        Notes
+        -----
+        Positive weights on the observations of a group give it a mean
+        strictly between its smallest and its largest observation, or the
+        value of its observations if they are all equal.  The empirical
+        likelihood ratio is 0 if `mu` is not such a mean of every group, or,
+        if `mu` is None, if no value is.  The test statistic is then
+        infinite: ``statistic`` is ``inf``, the p-value is 0, the weights are
+        nan and, if `mu` is None, the common mean is nan.
+
+        .. versionchanged:: 0.16.0
+
+           Such groups gave a large finite statistic, which depended on the
+           iteration limit of the Newton iteration for the Lagrange
+           multiplier, and a common mean found where the optimization over
+           it stopped.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         mu = _legacy_arg(
@@ -223,23 +279,31 @@ class ANOVA(_ANOVAOpt):
             mu_common = mu
             # every group mean is restricted
             df = self.num_groups
+            warnflag = 0
         else:
             res = optimize.fmin_powell(
                 self._opt_common_mu, mu_start, full_output=1, disp=False
             )
             # the minimum and the warning flag, the last of the output
             llr, warnflag = res[1], res[-1]
-            if warnflag:
-                warnings.warn(
-                    "The Powell optimization over the common mean did not "
-                    "converge, so the statistic may be too large and the "
-                    "p-value too small.",
-                    ConvergenceWarning,
-                    stacklevel=2,
-                )
             mu_common = float(np.squeeze(res[0]))
             # one restriction is used to estimate the common mean
             df = self.num_groups - 1
+        if not self._converged and _no_common_mean(self.endog, mu):
+            # the Newton iteration for the Lagrange multiplier fails for every
+            # common mean
+            llr = np.inf
+            self.new_weights = np.full(self.nobs, np.nan)
+            if mu is None:
+                mu_common = np.nan
+        elif warnflag:
+            warnings.warn(
+                "The Powell optimization over the common mean did not "
+                "converge, so the statistic may be too large and the "
+                "p-value too small.",
+                ConvergenceWarning,
+                stacklevel=2,
+            )
         # 1 - chi2.cdf(llr, df) loses the upper tail to cancellation
         pval = chi2.sf(llr, df)
 
