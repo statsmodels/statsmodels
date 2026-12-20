@@ -19,7 +19,7 @@ from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib import summary2
 from statsmodels.regression.linear_model import RegressionResultsWrapper
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import bool_like, int_like, string_like
+from statsmodels.tools.validation import array_like, bool_like, int_like, string_like
 
 __docformat__ = "restructuredtext en"
 
@@ -756,7 +756,7 @@ class MultivariateLS(_MultivariateOLS):
         if exog is None:
             exog = self.exog
         else:
-            exog = np.asarray(exog)
+            exog = array_like(exog, "exog", dtype=np.floating)
         return exog @ params
 
 
