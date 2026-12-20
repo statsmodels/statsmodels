@@ -157,3 +157,44 @@ def test_boolean(engine, data, dtype, missing, formula):
     kept = predicted.drop(predicted.index[rows])
     assert_allclose(kept, expected.fittedvalues, rtol=1e-12)
     assert np.isnan(predicted.iloc[rows]).all()
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+@pytest.mark.parametrize("dtype", ["string", "string[pyarrow]"])
+@pytest.mark.parametrize("missing", [False, True])
+def test_string(engine, data, dtype, missing):
+    # The results of object strings, without the rows with missing values
+    if "pyarrow" in dtype:
+        pytest.importorskip("pyarrow")
+    data = data[["y", "x2"]].fillna(1.0)
+    labels = np.array(["a", "b", "c", "d"] * 10, dtype=object)
+    data["s"] = pd.Series(labels, index=data.index, dtype=object)
+    rows = [2, 9] if missing else []
+    data.iloc[rows, 2] = np.nan
+    nullable = data.astype({"s": dtype})
+    expected = smf.ols("y ~ s + x2", data).fit()
+    result = smf.ols("y ~ s + x2", nullable).fit()
+    assert_allclose(result.params, expected.params, rtol=1e-12)
+    assert list(result.params.index) == list(expected.params.index)
+    assert result.nobs == expected.nobs == len(data) - len(rows)
+    predicted = result.predict(nullable)
+    kept = predicted.drop(predicted.index[rows])
+    assert_allclose(kept, expected.fittedvalues, rtol=1e-12)
+    assert np.isnan(predicted.iloc[rows]).all()
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+def test_dict_data(engine, data, nullable_dtype):
+    # The Series of a dict are converted like the columns of a DataFrame
+    nullable = data[["y", "x1", "x2"]].astype(nullable_dtype)
+    nullable["s"] = pd.Series(["a", "b"] * 20, index=data.index, dtype="string")
+    nullable.iloc[[5], 3] = pd.NA
+    formula = "y ~ x1 + x2 + s"
+    expected = smf.ols(formula, nullable).fit()
+    with pytest.warns(DeprecationWarning, match="dict data structures"):
+        model = smf.ols(formula, {col: nullable[col] for col in nullable})
+    result = model.fit()
+    assert_allclose(result.params, expected.params, rtol=1e-12)
+    assert list(result.params.index) == list(expected.params.index)
+    assert result.nobs == expected.nobs
+    assert list(result.model.data.row_labels) == list(expected.model.data.row_labels)

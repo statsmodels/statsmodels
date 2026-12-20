@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from statsmodels.compat.pandas import PD_LT_3
-
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 import os
@@ -108,35 +106,51 @@ def _check_data(data):
 
 def _maybe_convert_data(data, using_patsy):
     """
-    Convert the columns of a DataFrame that the formula engines mishandle.
+    Convert the columns of formula data that the formula engines mishandle.
 
-    The nullable and pyarrow numeric and boolean columns become columns of
-    their NumPy dtype if they hold no missing values (``pd.NA``). Otherwise
-    they become float64 with NA as NaN, except that boolean columns become
-    object columns of bool with NA as NaN for patsy, which treats NumPy bool
-    data as categorical. On pandas 3 or later, string columns become object
-    columns. Other data are returned unchanged.
+    The nullable and pyarrow numeric and boolean columns of a DataFrame, and
+    such Series in a dict, become columns of their NumPy dtype if they hold
+    no missing values (``pd.NA``). Otherwise they become float64 with NA as
+    NaN, except that boolean columns become object columns of bool with NA
+    as NaN for patsy, which treats NumPy bool data as categorical. String
+    columns become object columns with NA as NaN. Other data are returned
+    unchanged.
     """
 
     def is_nullable(dtype):
         # the masked and pyarrow numeric and boolean dtypes, not SparseDtype
         return dtype.kind in "biuf" and hasattr(dtype, "numpy_dtype")
 
+    def needs_conversion(dtype):
+        return is_nullable(dtype) or isinstance(dtype, pd.StringDtype)
+
+    def convert(col):
+        dtype = col.dtype
+        if isinstance(dtype, pd.StringDtype):
+            values = col.to_numpy(dtype=object, na_value=np.nan)
+        elif not col.hasnans:
+            values = col.to_numpy(dtype=dtype.numpy_dtype)
+        else:
+            to = object if dtype.kind == "b" and using_patsy else float
+            values = col.to_numpy(dtype=to, na_value=np.nan)
+        # The dtype keeps object strings, which pandas 3 would infer as str
+        return pd.Series(values, index=col.index, name=col.name, dtype=values.dtype)
+
+    if isinstance(data, dict):
+        converted = {
+            key: convert(val)
+            for key, val in data.items()
+            if isinstance(val, pd.Series) and needs_conversion(val.dtype)
+        }
+        return {**data, **converted} if converted else data
     if not isinstance(data, pd.DataFrame) or not any(
-        is_nullable(dt) or (not PD_LT_3 and isinstance(dt, pd.StringDtype))
-        for dt in data.dtypes
+        needs_conversion(dt) for dt in data.dtypes
     ):
         return data
     data = data.copy()
     for col in data:
-        dtype = data[col].dtype
-        if is_nullable(dtype) and not data[col].hasnans:
-            data[col] = data[col].to_numpy(dtype=dtype.numpy_dtype)
-        elif is_nullable(dtype):
-            to = object if dtype.kind == "b" and using_patsy else float
-            data[col] = data[col].to_numpy(dtype=to, na_value=np.nan)
-        elif not PD_LT_3 and isinstance(dtype, pd.StringDtype):
-            data[col] = data[col].astype(object)
+        if needs_conversion(data[col].dtype):
+            data[col] = convert(data[col])
     return data
 
 

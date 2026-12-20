@@ -9,3 +9,10 @@
   also without missing values). With formulaic, the levels of ``C(x)`` of an
   integer column with missing values are now named as for float64 data with NaN
   (``C(x)[T.1.0]``). :issue:`12267`, :pr:`12299`
+- ``string`` columns of formula data work with both formula engines on every
+  pandas version, and their missing values (``pd.NA``) are treated like NaN, as
+  in object columns. Before, patsy raised ``TypeError`` for such columns with
+  missing values (with pandas 2.2 and patsy 0.5.6 also without), and on pandas 2
+  formulaic raised ``ValueError`` for any ``string`` column. The nullable and
+  ``string`` Series of dict data (deprecated) are converted like the columns of
+  a DataFrame. :issue:`12267`, :pr:`12299`
