@@ -20,6 +20,7 @@ import pandas as pd
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.tools.linalg import transf_constraints
 from statsmodels.tools.validation import (
+    array_like,
     float_like,
     is_bool_like,
     is_int_like,
@@ -1185,7 +1186,7 @@ class AdditiveGamSmoother(metaclass=ABCMeta):
         else:
             data_names = None
 
-        x = np.asarray(_check_complex(x, "x"))
+        x = array_like(x, "x", dtype=np.floating, allow_complex=False)
 
         if x.ndim == 1:
             self.x = x.copy()

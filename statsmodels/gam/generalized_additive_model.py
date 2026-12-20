@@ -44,6 +44,8 @@ from statsmodels.tools.sm_exceptions import (
     SpecificationWarning,
     ValueWarning,
 )
+from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _to_float
 
 
 def _transform_predict_exog(model, exog, model_spec):
@@ -134,7 +136,7 @@ def _transform_predict_exog(model, exog, model_spec):
                     exog = exog.reindex(exog_index)
             exog_index = exog.index
 
-    exog = np.asarray(exog)
+    exog = array_like(exog, "exog", dtype=np.floating)
     return exog, exog_index
 
 
@@ -213,7 +215,7 @@ class GLMGamResults(GLMResults):
             design matrix for the prediction
         """
         if exog_smooth is not None:
-            exog_smooth = np.asarray(exog_smooth)
+            exog_smooth = array_like(exog_smooth, "exog_smooth", dtype=np.floating)
         exog_index = None
         if transform is False:
             # the following allows that either or both exog are not None
@@ -223,7 +225,7 @@ class GLMGamResults(GLMResults):
             elif exog is None:
                 ex = exog_smooth
             else:
-                ex = np.column_stack((exog, exog_smooth))
+                ex = np.column_stack((_to_float(exog), exog_smooth))
         else:
             # transform exog_linear if needed
             if exog is not None and hasattr(self.model, "model_spec_linear"):
@@ -237,7 +239,7 @@ class GLMGamResults(GLMResults):
                 if exog is None:
                     ex = ex_smooth
                 else:
-                    ex = np.column_stack((exog, ex_smooth))
+                    ex = np.column_stack((_to_float(exog), ex_smooth))
             else:
                 ex = exog
 
