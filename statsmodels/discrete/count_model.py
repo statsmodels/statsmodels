@@ -521,6 +521,12 @@ class GenericZeroInflated(CountModel):
             Explanatory variables for the zero-inflation model.
             ``exog_infl`` has to be provided if ``exog`` was provided unless
             ``exog_infl`` in the model is only a constant.
+
+            .. versionchanged:: 0.16.0
+
+               A ValueError is raised if ``exog_infl`` is required but not
+               provided. The ``exog_infl`` of the model was used, which gave
+               wrong predictions or raised.
         offset : array_like, optional
             Offset is added to the linear predictor of the mean function with
             coefficient equal to 1.
@@ -570,6 +576,11 @@ class GenericZeroInflated(CountModel):
                 exog_infl = self.exog_infl
             elif self._no_exog_infl:
                 exog_infl = np.ones((len(exog), 1))
+            else:
+                raise ValueError(
+                    "exog_infl is required if exog is given and the model has "
+                    "an exog_infl"
+                )
         else:
             exog_infl = array_like(exog_infl, "exog_infl", dtype=np.floating)
             if exog_infl.ndim == 1 and self.k_inflate == 1:

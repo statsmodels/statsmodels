@@ -1139,6 +1139,26 @@ def test_zi_predict_exog_without_exog_infl():
     _, exog, _ = _zi_simulated()
     with pytest.raises(ValueError):
         model.predict(params, exog=exog[:5])
+    # The exog_infl of the model was used. With one row or as many rows as the
+    # model, the predictions had a wrong shape or wrong values.
+    res = model.fit(start_params=params, disp=0)
+    msg = "exog_infl is required"
+    for exog_new in [exog[:1], exog[0], exog[::-1]]:
+        with pytest.raises(ValueError, match=msg):
+            model.predict(res.params, exog=exog_new)
+        with pytest.raises(ValueError, match=msg):
+            res.predict(exog=exog_new, which="prob-zero")
+        with pytest.raises(ValueError, match=msg):
+            res.get_prediction(exog=exog_new)
+
+    # the inflation model only has a constant
+    endog, exog, _ = _zi_simulated()
+    model = sm.ZeroInflatedPoisson(endog, exog)
+    res = model.fit(disp=0)
+    pred = res.predict(exog=exog[:3])
+    expected = res.predict(exog=exog[:3], exog_infl=np.ones((3, 1)))
+    assert_allclose(pred, expected, rtol=1e-13)
+    assert_allclose(pred, res.predict()[:3], rtol=1e-13)
 
 
 @pytest.mark.parametrize("model_class, p", _ZI_MODELS)
