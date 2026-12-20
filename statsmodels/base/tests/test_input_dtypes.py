@@ -10,12 +10,15 @@ import pytest
 
 from statsmodels.discrete.discrete_model import Logit, NegativeBinomial, Poisson
 from statsmodels.genmod import families
+from statsmodels.genmod.bayes_mixed_glm import BinomialBayesMixedGLM
+from statsmodels.genmod.cov_struct import Unstructured
 from statsmodels.genmod.generalized_estimating_equations import GEE
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.regression.mixed_linear_model import MixedLM
 from statsmodels.regression.quantile_regression import QuantReg
 from statsmodels.robust.robust_linear_model import RLM
+from statsmodels.tools.sm_exceptions import MissingDataError
 from statsmodels.tsa.ar_model import AutoReg
 from statsmodels.tsa.arima.model import ARIMA
 
@@ -422,3 +425,56 @@ def test_survfunc_right_float64_exog():
     control = SurvfuncRight(time, status, exog=exog.to_numpy())
     case = SurvfuncRight(time, status, exog=exog.astype("Float64"))
     assert_allclose(case.surv_prob, control.surv_prob, **TOL)
+
+
+@pytest.mark.parametrize("missing", ["none", "raise", "drop"])
+def test_model_exog_frame_with_na(nullable_dtype, missing):
+    # NA in a nullable exog frame is handled like NaN in float64, issue #12267
+    rng = np.random.default_rng(12267)
+    exog = pd.DataFrame(
+        rng.integers(0, 10, size=(50, 2)).astype(float), columns=["a", "b"]
+    )
+    endog = pd.Series(rng.integers(0, 10, size=50).astype(float))
+    exog.iloc[[3, 17], 0] = np.nan
+    if missing == "drop":
+        expected = OLS(endog, exog, missing=missing).fit().params
+        res = OLS(endog, exog.astype(nullable_dtype), missing=missing).fit()
+        assert_allclose(res.params, expected, rtol=1e-12)
+    else:
+        with pytest.raises(MissingDataError):
+            OLS(endog, exog, missing=missing)
+        with pytest.raises(MissingDataError):
+            OLS(endog, exog.astype(nullable_dtype), missing=missing)
+
+
+@pytest.mark.parametrize("dtype", ["Int64", "UInt8", "int64[pyarrow]"])
+def test_integer_labels_nullable_dtype(dtype):
+    # labels that must be integer, such as the time of GEE and the variance
+    # component index of the Bayes mixed GLMs, accept nullable integer data
+    if "pyarrow" in dtype:
+        pytest.importorskip("pyarrow")
+    rng = np.random.default_rng(12267)
+    nobs = 60
+    groups = np.repeat(np.arange(15), 4)
+    time = np.tile(np.arange(4), 15)
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal(nobs)])
+    endog = exog[:, 1] + rng.standard_normal(nobs)
+    expected = GEE(endog, exog, groups, time=time, cov_struct=Unstructured()).fit()
+    res = GEE(
+        endog,
+        exog,
+        groups,
+        time=pd.Series(time, dtype=dtype),
+        cov_struct=Unstructured(),
+    ).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.bse, expected.bse, rtol=1e-12)
+
+    ident = np.zeros(15, dtype=np.int64)
+    model = BinomialBayesMixedGLM(
+        (endog > 0).astype(float),
+        exog,
+        np.eye(15)[groups],
+        pd.Series(ident, dtype=dtype),
+    )
+    np.testing.assert_equal(model.ident, ident)

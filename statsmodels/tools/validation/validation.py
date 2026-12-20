@@ -182,6 +182,26 @@ def _to_float(arr):
     return arr
 
 
+def _nullable_to_numpy(arr):
+    """
+    Convert nullable pandas data to NumPy dtypes, keeping integer data integer
+
+    Without missing values, the nullable columns get the NumPy dtype of their
+    values, for example int64 for Int64 and bool for boolean, as ``np.asarray``
+    gives them. Data with missing values (``pd.NA``) are converted by
+    ``_to_float``, so that NA becomes nan in double columns.
+    """
+    if arr.isna().to_numpy().any():
+        return _to_float(arr)
+    if isinstance(arr, pd.Series):
+        return arr.astype(getattr(arr.dtype, "numpy_dtype", arr.dtype))
+    arr = arr.copy()
+    for i, dtype in enumerate(arr.dtypes):
+        if not isinstance(dtype, np.dtype) and hasattr(dtype, "numpy_dtype"):
+            arr.isetitem(i, arr.iloc[:, i].astype(dtype.numpy_dtype))
+    return arr
+
+
 def array_like(
     obj,
     name,
@@ -352,8 +372,9 @@ def array_like(
         for dtype in (obj.dtypes if isinstance(obj, pd.DataFrame) else [obj.dtype])
     ):
         # a pandas object with a nullable dtype, which np.require cannot read
-        # as is, converts to plain dtypes first
-        obj = _to_float(obj)
+        # as is, converts to plain dtypes first; with dtype=None, data without
+        # missing values keep their dtype, so that integer labels stay integer
+        obj = _nullable_to_numpy(obj) if dtype is None else _to_float(obj)
     # "E" makes np.require return a base-class ndarray, as np.asarray does
     reqs = ["E", "W"] if writeable else ["E"]
     if order == "C" or contiguous:
