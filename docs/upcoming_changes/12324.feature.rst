@@ -1,0 +1,8 @@
+- ``RegressionResults.compare_lm_test`` and ``compare_lr_test`` with
+  ``large_sample=True`` have a keyword ``fix_psd`` for results with two-way
+  clustered covariance. The two-way cluster covariance of the scores need
+  not be positive semi-definite, and the statistic was then negative with a
+  p-value of 1.0. ``fix_psd=True`` sets its negative eigenvalues to zero, as
+  Cameron, Gelbach and Miller (2011) suggest, and uses its pseudo-inverse,
+  so the statistic is not negative. A positive semi-definite covariance
+  gives the same results whatever ``fix_psd`` is. :pr:`12324`
