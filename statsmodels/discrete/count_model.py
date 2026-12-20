@@ -615,24 +615,27 @@ class GenericZeroInflated(CountModel):
         tmp_endog = self.model_main.endog
         tmp_offset = getattr(self.model_main, "offset", False)
         tmp_exposure = getattr(self.model_main, "exposure", False)
-        self.model_main.exog = exog
-        self.model_main.endog = np.zeros(exog.shape[0])
-        self.model_main.offset = offset
-        self.model_main.exposure = exposure
-        llf = self.model_main.loglikeobs(params_main)
-        self.model_main.exog = tmp_exog
-        self.model_main.endog = tmp_endog
-        # tmp_offset might be an array with elementwise equality testing
-        # if np.size(tmp_offset) == 1 and tmp_offset[0] == 'no':
-        if tmp_offset is False:
-            del self.model_main.offset
-        else:
-            self.model_main.offset = tmp_offset
-        # if np.size(tmp_exposure) == 1 and tmp_exposure[0] == 'no':
-        if tmp_exposure is False:
-            del self.model_main.exposure
-        else:
-            self.model_main.exposure = tmp_exposure
+        # restore the model also if loglikeobs raises
+        try:
+            self.model_main.exog = exog
+            self.model_main.endog = np.zeros(exog.shape[0])
+            self.model_main.offset = offset
+            self.model_main.exposure = exposure
+            llf = self.model_main.loglikeobs(params_main)
+        finally:
+            self.model_main.exog = tmp_exog
+            self.model_main.endog = tmp_endog
+            # tmp_offset might be an array with elementwise equality testing
+            # if np.size(tmp_offset) == 1 and tmp_offset[0] == 'no':
+            if tmp_offset is False:
+                del self.model_main.offset
+            else:
+                self.model_main.offset = tmp_offset
+            # if np.size(tmp_exposure) == 1 and tmp_exposure[0] == 'no':
+            if tmp_exposure is False:
+                del self.model_main.exposure
+            else:
+                self.model_main.exposure = tmp_exposure
         # end hack
 
         prob_zero = (1 - prob_main) + prob_main * np.exp(llf)

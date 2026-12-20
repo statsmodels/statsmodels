@@ -1111,6 +1111,27 @@ def test_zi_get_prediction_row_labels_transform(which):
     assert_allclose(pred.summary_frame(), expected, rtol=1e-13)
 
 
+@pytest.mark.parametrize("model_class, p", _ZI_MODELS)
+def test_zi_predict_error_keeps_model(model_class, p):
+    # predict replaces the data of the main model to compute P(y=0). If that
+    # raised, the main model kept the new data, and a later fit raised.
+    model, params = _zi_model(model_class, p)
+    expected = model.loglikeobs(params), model.score(params), model.predict(params)
+    with pytest.raises((ValueError, IndexError)):
+        # one observation with an offset of the wrong length
+        model.predict(
+            params,
+            exog=model.exog[0],
+            exog_infl=model.exog_infl[0],
+            offset=np.zeros(5),
+        )
+    assert_equal(model.model_main.exog, model.exog)
+    assert_equal(model.model_main.endog, model.endog)
+    result = model.loglikeobs(params), model.score(params), model.predict(params)
+    for res, exp in zip(result, expected, strict=True):
+        assert_allclose(res, exp, rtol=1e-13)
+
+
 def test_zi_predict_exog_without_exog_infl():
     # exog_infl has to be provided with exog unless the inflation model only
     # has a constant
