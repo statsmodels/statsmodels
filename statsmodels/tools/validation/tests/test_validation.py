@@ -238,6 +238,39 @@ class TestArrayLike:
         assert a.dtype == np.float64
         np.testing.assert_equal(a, np.asarray(x, dtype=np.float64))
 
+    @pytest.mark.parametrize(
+        "x, dtype",
+        [
+            (pd.Series([1, 2, 3], dtype="Int64"), np.int64),
+            (pd.Series([True, False], dtype="boolean"), np.bool_),
+            (pd.Series([1.5, 2.0], dtype="Float32"), np.float32),
+            (pd.DataFrame({"a": [1, 2], "b": [3, 4]}, dtype="UInt8"), np.uint8),
+            (
+                pd.DataFrame({"a": pd.array([1, 2], dtype="Int64"), "b": [3, 4]}),
+                np.int64,
+            ),
+        ],
+        ids=["int64", "boolean", "float32", "uint8-frame", "mixed-frame"],
+    )
+    def test_dtype_none_nullable_keeps_dtype(self, x, dtype):
+        # without missing values, nullable data keep the NumPy dtype of their
+        # values, so that integer labels stay integer
+        a = array_like(x, "a", dtype=None, maxdim=2)
+        assert a.dtype == dtype
+        np.testing.assert_equal(a, np.asarray(x, dtype=dtype))
+
+    def test_dtype_none_nullable_missing(self):
+        # missing values become NaN in double data
+        x = pd.DataFrame(
+            {
+                "a": pd.array([1, None], dtype="Int64"),
+                "b": pd.array([True, False], dtype="boolean"),
+            }
+        )
+        a = array_like(x, "a", dtype=None, maxdim=2)
+        assert a.dtype == np.float64
+        np.testing.assert_equal(a, [[1.0, 1.0], [np.nan, 0.0]])
+
     @pytest.mark.parametrize("dtype", [np.floating, None])
     @pytest.mark.parametrize("complex_dtype", [np.complex64, np.complex128])
     def test_allow_complex_false_warns(self, dtype, complex_dtype, use_pandas):
