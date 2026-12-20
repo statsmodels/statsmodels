@@ -126,7 +126,7 @@ from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import ValueWarning
 from statsmodels.tools.tools import maybe_unwrap_results
-from statsmodels.tools.validation import bool_like, int_like
+from statsmodels.tools.validation import bool_like, dict_like, int_like, string_like
 
 _mice_data_example_1 = """
     >>> imp = mice.MICEData(data)
@@ -188,6 +188,11 @@ class MICEData:
         The data set, which is copied internally.
     perturbation_method : {"gaussian", "boot"}, optional
         The default perturbation method for all variables.  See Notes.
+
+        .. versionchanged:: 0.16.0
+
+           Any other value raises a ValueError.  Before, the error was
+           raised at the first update.
     k_pmm : int, optional
         The number of nearest neighbors to use during predictive mean
         matching, for the variables without their own value from
@@ -263,6 +268,12 @@ class MICEData:
         if not _is_string_dtype(data.columns.dtype):
             msg = "MICEData data column names should be string type"
             raise ValueError(msg)
+        perturbation_method = string_like(
+            perturbation_method,
+            "perturbation_method",
+            options=("gaussian", "boot"),
+            lower=False,
+        )
 
         self.rng = check_random_state(rng)
         self.regularized = {}
@@ -463,10 +474,22 @@ class MICEData:
             Determines the method for perturbing parameters in the
             imputation model.  If None, uses the default specified at
             class initialization.
+
+            .. versionchanged:: 0.16.0
+
+               Any other value raises a ValueError.  Before, the error was
+               raised at the first update of the variable.
         regularized : bool, optional
             If True, `fit_regularized` rather than `fit` is called
             when fitting the imputation model for this variable.  If
-            True, perturbation_method must be set to boot.
+            True, the perturbation method of the variable must be "boot".
+
+            .. versionchanged:: 0.16.0
+
+               A ValueError is raised if `regularized` is True and the
+               perturbation method is not "boot".  Before, the "gaussian"
+               method ignored `regularized` and fit the imputation model
+               without regularization.
 
         Notes
         -----
@@ -480,6 +503,21 @@ class MICEData:
               ndarray, a Series or an object with a `predicted_values`
               attribute.
         """
+        perturbation_method = string_like(
+            perturbation_method,
+            "perturbation_method",
+            optional=True,
+            options=("gaussian", "boot"),
+            lower=False,
+        )
+        regularized = bool_like(regularized, "regularized")
+        if regularized:
+            method = perturbation_method or self.perturbation_method[endog_name]
+            if method != "boot":
+                raise ValueError(
+                    "regularized=True requires the 'boot' perturbation method, "
+                    f"but the perturbation method of {endog_name} is '{method}'"
+                )
 
         if formula is None:
             main_effects = [x for x in self.data.columns if x != endog_name]
@@ -712,7 +750,6 @@ class MICEData:
             ix = np.argsort(miss.mean(0))
         elif column_order == "pattern":
             cv = np.cov(miss.T)
-            u, s, vt = np.linalg.svd(cv, 0)
             ix = np.argsort(cv[:, 0])
         elif column_order == "raw":
             ix = np.arange(len(cols))
@@ -1035,16 +1072,30 @@ class MICEData:
         -------
         Figure
             The matplotlib figure on which the histograms were drawn.
+
+        Notes
+        -----
+        The histograms are drawn with ``histtype="step"`` unless the
+        keyword arguments give another ``histtype``.
+
+        .. versionchanged:: 0.16.0
+
+           The dictionaries of keyword arguments are not modified.  Before,
+           ``histtype="step"`` was added to them.
         """
 
         from statsmodels.graphics import utils as gutils
 
-        if imp_hist_args is None:
-            imp_hist_args = {}
-        if obs_hist_args is None:
-            obs_hist_args = {}
-        if all_hist_args is None:
-            all_hist_args = {}
+        hist_args = []
+        for name, args in (
+            ("imp_hist_args", imp_hist_args),
+            ("obs_hist_args", obs_hist_args),
+            ("all_hist_args", all_hist_args),
+        ):
+            args = dict_like(args, name, optional=True)
+            # A copy, so that the caller's dict does not get the histtype
+            hist_args.append({"histtype": "step", **(args or {})})
+        imp_hist_args, obs_hist_args, all_hist_args = hist_args
 
         if ax is None:
             fig, ax = gutils.create_mpl_ax(ax)
@@ -1058,10 +1109,6 @@ class MICEData:
 
         imp = self.data[col_name].iloc[ixm]
         obs = self.data[col_name].iloc[ixo]
-
-        for di in imp_hist_args, obs_hist_args, all_hist_args:
-            if "histtype" not in di:
-                di["histtype"] = "step"
 
         ha, la = [], []
         if len(imp) > 0:
