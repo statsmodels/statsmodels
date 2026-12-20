@@ -6111,6 +6111,54 @@ def test_influence_one_step(family, weighted):
     assert_allclose(infl.leverage.sum(), 3, rtol=1e-10)
 
 
+@pytest.mark.parametrize(
+    "kind, make_cov",
+    [
+        # the default dependence structures of the two models
+        ("ordinal", cov_struct.OrdinalIndependence),
+        ("nominal", cov_struct.NominalIndependence),
+        ("ordinal", lambda: cov_struct.GlobalOddsRatio("ordinal")),
+    ],
+    ids=["ordinal", "nominal", "ordinal-odds-ratio"],
+)
+def test_influence_multicategory(kind, make_cov):
+    # OrdinalGEE and NominalGEE: one scoring step from the params without each
+    # group, dependence held fixed, as in test_influence_one_step
+    path = Path(__file__).parent / "results"
+    data = pd.read_csv(path / f"gee_{kind}_multgee.csv")
+    if kind == "ordinal":
+        model_class, exog = gee.OrdinalGEE, data[["x"]]
+    else:
+        model_class, exog = gee.NominalGEE, tools.add_constant(data[["x"]])
+    groups = data["id"].to_numpy()
+
+    def make_model(keep, cs, update_dep):
+        return model_class(
+            data["y"][keep],
+            exog[keep],
+            groups[keep],
+            time=data["time"][keep],
+            cov_struct=cs,
+            update_dep=update_dep,
+        )
+
+    res = make_model(np.ones(len(data), bool), make_cov(), True).fit()
+    infl = res.get_influence()
+    dep_params = res.cov_struct.dep_params
+    d_params = []
+    for g in infl.group_labels[:20]:
+        cs = make_cov()
+        cs.dep_params = dep_params
+        mod_g = make_model(groups != g, cs, False)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", IterationLimitWarning)
+            res_g = mod_g.fit(maxiter=1, start_params=res.params)
+        d_params.append(res.params - res_g.params)
+    # rtol: params of the full fit solve the score equations up to ctol
+    assert_allclose(infl.d_params[:20], d_params, rtol=1e-5)
+    assert_allclose(infl.leverage.sum(), len(res.params), rtol=1e-10)
+
+
 def test_influence_bias_reduced():
     # the Mancl-DeRouen covariance is the sum of outer products of d_params
     endog, exog, groups, _ = _influence_data(families.Binomial())
