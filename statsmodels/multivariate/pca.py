@@ -16,6 +16,10 @@ from statsmodels.tools.validation import (
     string_like,
 )
 
+# A residual sum of squares at most this multiple of the total sum of squares
+# is 0 up to rounding, so the components found so far span the data
+_SSR_ZERO_RTOL = 1000 * np.finfo(np.float64).eps
+
 
 def _norm(x):
     """
@@ -559,7 +563,7 @@ estimates are based on only {eff_series} (effective) series."""
         # Once the residual sum of squares is 0 up to rounding, the rank of
         # the data is reached, and further components would be fitted to the
         # rounding noise
-        ssr_zero = 1000 * np.finfo(np.float64).eps * (x**2).sum()
+        ssr_zero = _SSR_ZERO_RTOL * (x**2).sum()
         n_found = ncomp
         for i in range(ncomp):
             if (x**2).sum() <= ssr_zero:
@@ -715,7 +719,7 @@ estimates are based on only {eff_series} (effective) series."""
         ess = self._ess
         # A residual sum of squares within rounding error of 0, as with all
         # components, is 0: its log would be the log of rounding noise
-        invalid = ess <= 1000 * np.finfo(np.float64).eps * self._tss
+        invalid = ess <= _SSR_ZERO_RTOL * self._tss
         if invalid.any():
             last_obs = (np.where(invalid)[0]).min()
             ess = ess[:last_obs]
