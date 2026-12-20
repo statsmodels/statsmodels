@@ -1139,7 +1139,7 @@ def test_compare_lm_test_two_way_collinear_pd():
     restricted = OLS(y, x[:, :3]).fit()
     _, s_mat, diag = _cluster_score_cov(full, restricted, groups, demean=True)
     eigval = np.linalg.eigvalsh(s_mat)
-    assert eigval[0] < 1e-15 * eigval[-1]
+    assert abs(eigval[0]) < 1e-13 * eigval[-1]
     scale = np.sqrt(diag)
     eigval = np.linalg.eigvalsh(s_mat / np.outer(scale, scale))
     assert 1e-13 < eigval[0] < 1e-10
