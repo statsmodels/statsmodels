@@ -14,7 +14,8 @@ from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._lstsq import default_rcond
 from statsmodels.tools.sm_exceptions import HypothesisTestWarning, MissingDataError
 from statsmodels.tools.tools import pinv_extended
-from statsmodels.tools.validation import int_like, is_int_like, string_like
+from statsmodels.tools.validation import array_like, int_like, is_int_like, string_like
+from statsmodels.tools.validation.validation import _to_float
 import statsmodels.tsa.base.tsa_model as tsbase
 from statsmodels.tsa.coint_tables import c_sja, c_sjt
 from statsmodels.tsa.tsatools import duplication_matrix, lagmat, vec
@@ -112,6 +113,8 @@ def select_order(
     maxlags = int_like(maxlags, "maxlags", optional=False)
     if maxlags < 0:
         raise ValueError(f"maxlags must be non-negative, got {maxlags}")
+    exog = array_like(exog, "exog", dtype=np.floating, optional=True)
+    exog_coint = array_like(exog_coint, "exog_coint", dtype=np.floating, optional=True)
     for p in range(1, maxlags + 2):  # +2 because k_ar_VECM == k_ar_VAR - 1
         exogs = []
         if "co" in deterministic or "ci" in deterministic:
@@ -664,7 +667,7 @@ def select_coint_rank(endog, det_order, k_ar_diff, method="trace", signif=0.05):
     if signif not in possible_signif_values:
         raise ValueError("Please choose a significance level from 0.1, 0.05, or 0.01")
 
-    endog = np.asarray(endog)
+    endog = array_like(endog, "endog", dtype=np.floating)
     coint_result = coint_johansen(endog, det_order, k_ar_diff)
     test_stat = coint_result.lr1 if method == "trace" else coint_result.lr2
     crit_vals = coint_result.cvt if method == "trace" else coint_result.cvm
@@ -744,7 +747,7 @@ def coint_johansen(endog, det_order, k_ar_diff):
     """
     import warnings
 
-    endog = np.asarray(endog)
+    endog = array_like(endog, "endog", dtype=np.floating)
     if det_order not in [-1, 0, 1]:
         warnings.warn(
             "Critical values are only available for a det_order of -1, 0, or 1.",
@@ -1138,6 +1141,7 @@ class VECM(tsbase.TimeSeriesModel):
         seasons=0,
         first_season=0,
     ):
+        exog_coint = _to_float(exog_coint)
         if exog_coint is not None and missing in ("drop", "raise"):
             endog, exog, exog_coint = _handle_missing_rows(
                 endog, exog, exog_coint, missing
@@ -2144,6 +2148,10 @@ class VECMResults:
             with the point forecast and the lower and upper bounds, each an
             ndarray (steps x neqs).
         """
+        exog_fc = array_like(exog_fc, "exog_fc", dtype=np.floating, optional=True)
+        exog_coint_fc = array_like(
+            exog_coint_fc, "exog_coint_fc", dtype=np.floating, optional=True
+        )
         if self.exog is not None and exog_fc is None:
             raise ValueError(
                 "exog_fc is None: Please pass the future values "
