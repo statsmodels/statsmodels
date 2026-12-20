@@ -19,7 +19,7 @@ from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib import summary2
 from statsmodels.regression.linear_model import RegressionResultsWrapper
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import bool_like, string_like
+from statsmodels.tools.validation import array_like, bool_like, int_like, string_like
 
 __docformat__ = "restructuredtext en"
 
@@ -187,13 +187,17 @@ def multivariate_stats(eigenvals,
        degrees of freedom. They were s (s n + 1), so that its F value and
        p-value were wrong unless s = 2.
 
+       `r_err_sscp` and `r_contrast` are converted to int. With uint8 values
+       and `r_err_sscp` smaller than `r_contrast` the results were wrong.
+
     References
     ----------
     .. [*] https://support.sas.com/documentation/cdl/en/statug/63033/HTML/default/viewer.htm#statug_introreg_sect012.htm
     """
     v = df_resid
-    p = r_err_sscp
-    q = r_contrast
+    # unsigned ranks wrap around in p - q
+    p = int_like(r_err_sscp, "r_err_sscp")
+    q = int_like(r_contrast, "r_contrast")
     s = np.min([p, q])
     ind = eigenvals > tolerance
     # n_e = ind.sum()
@@ -248,9 +252,11 @@ def multivariate_stats(eigenvals,
 
     U = results.loc["Hotelling-Lawley trace", "Value"]
     if n > 0:
-        b = (p + 2*n) * (q + 2*n) / 2 / (2*n + 1) / (n - 1)
+        # McKeon's 4 + (p q + 2) / (b - 1) with
+        # b = (p + 2 n) (q + 2 n) / (2 (2 n + 1) (n - 1)), written without
+        # the division by n - 1. It is 2 n + 2 if s = 1, and 4 if n = 1
         df1 = p * q
-        df2 = 4 + (p*q + 2) / (b - 1)
+        df2 = 4 + 2*(p*q + 2)*(2*n + 1)*(n - 1) / (p*q + 2 + 2*n*(p + q + 1))
         c = (df2 - 2) / 2 / n
         F = df2 / df1 * U / c
     else:
@@ -750,7 +756,7 @@ class MultivariateLS(_MultivariateOLS):
         if exog is None:
             exog = self.exog
         else:
-            exog = np.asarray(exog)
+            exog = array_like(exog, "exog", dtype=np.floating)
         return exog @ params
 
 

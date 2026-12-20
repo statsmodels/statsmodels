@@ -959,7 +959,8 @@ def _adjust_points(points, k_vars, name):
     Returns
     -------
     ndarray
-        The points, of shape (n_points, k_vars).
+        The points, of shape (n_points, k_vars). Integer and boolean points
+        are converted to double.
 
     Notes
     -----
@@ -967,7 +968,7 @@ def _adjust_points(points, k_vars, name):
     with ``k_vars`` rows is not transposed, so that the orientation of the
     points does not depend on their number.
     """
-    points = np.atleast_1d(np.asarray(points))
+    points = array_like(points, name, dtype=np.floating)
     if points.ndim > 2:
         points = np.squeeze(points)
     if points.ndim == 2 and points.shape[1] != k_vars:
@@ -996,7 +997,8 @@ def _adjust_data(data, k_vars, name):
     Returns
     -------
     ndarray
-        The data, of shape (nobs, k_vars).
+        The data, of shape (nobs, k_vars). Integer and boolean data are
+        converted to double.
 
     Raises
     ------
@@ -1012,7 +1014,7 @@ def _adjust_data(data, k_vars, name):
     observation.  The constructors that call this function are wrapped by
     ``deprecate_kwarg``, so that the warning points at their caller.
     """
-    arr = np.asarray(data)
+    arr = array_like(data, name, dtype=np.floating, allow_complex=False)
     if arr.ndim > 2:
         arr = np.squeeze(arr)
     if arr.ndim == 2 and arr.shape[1] != k_vars:

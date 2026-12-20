@@ -20,6 +20,7 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
+from statsmodels.tools.validation.validation import _to_float
 
 if TYPE_CHECKING:
     from statsmodels.tools.typing import NDArray
@@ -317,6 +318,7 @@ def detrend(x, order=1, axis=0):
     """
     order = int_like(order, "order")
     axis = int_like(axis, "axis")
+    x = _to_float(x)
     if x.ndim > 2:
         raise NotImplementedError("x.ndim > 2 is not implemented until it is needed")
     ndim = max(x.ndim, 1)
@@ -441,6 +443,12 @@ def lagmat(
     be 'forward' or 'both' since it is not possible to consistently extend
     index values.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Examples
     --------
     >>> from statsmodels.tsa.tsatools import lagmat
@@ -507,7 +515,7 @@ def lagmat(
     original = string_like(original, "original", options=("ex", "sep", "in"))
 
     orig = x
-    x = array_like(x, "x", ndim=2, dtype=None)
+    x = array_like(x, "x", ndim=2, dtype=None, allow_complex=False)
     is_pandas = _is_using_pandas(orig, None) and use_pandas
     trim = "none" if trim is None else trim
     trim = trim.lower()
@@ -645,7 +653,7 @@ def lagmat2ds(x, maxlag0, maxlagex=None, dropex=0, trim="forward", use_pandas=Fa
             lagsli.append(lags.iloc[:, dropex : maxlagex + 1])
         return pd.concat(lagsli, axis=1)
     elif is_pandas:
-        x = np.asanyarray(x)
+        x = array_like(x, "x", dtype=np.floating)
 
     lagsli = [lagmat(x[:, 0], maxlag, trim=trim, original="in")[:, : maxlag0 + 1]]
     for k in range(1, nvar):

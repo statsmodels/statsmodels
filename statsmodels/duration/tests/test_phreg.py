@@ -683,6 +683,88 @@ def test_residuals_sums(name):
         assert_allclose(np.nansum(res.martingale_residuals[strata == g]), 0, atol=1e-10)
 
 
+def _residuals_by_definition(time, status, exog, ties, params, **kwds):
+    # The score and martingale residuals from their definition, with the
+    # subjects at risk found at every failure time. The covariates are
+    # centered, which does not change the score residuals.
+    nobs = len(time)
+    strata = kwds.get("strata", np.zeros(nobs))
+    entry = kwds.get("entry", np.zeros(nobs))
+    weights = kwds.get("weights", np.ones(nobs))
+    linpred = exog @ params + kwds.get("offset", np.zeros(nobs))
+    score = np.full(exog.shape, np.nan)
+    martingale = np.full(nobs, np.nan)
+    for g in np.unique(strata):
+        rows = np.flatnonzero(strata == g)
+        t, d, a, w = time[rows], status[rows], entry[rows], weights[rows]
+        x = exog[rows] - exog[rows].mean(0)
+        e = np.exp(linpred[rows] - linpred[rows].max())
+        resid = np.zeros(x.shape)
+        compensator = np.zeros(len(rows))
+        for u in np.unique(t[d == 1]):
+            risk = (a <= u) & (u <= t)
+            dead = (t == u) & (d == 1)
+            ndeath = dead.sum()
+            f = np.arange(ndeath) / ndeath if ties == "efron" else np.zeros(1)
+            we = w * e
+            denom = we[risk].sum() - f * we[dead].sum()
+            xbar = we[risk] @ x[risk] - np.outer(f, we[dead] @ x[dead])
+            xbar /= denom[:, None]
+            haz = w[dead].sum() / len(f) / denom
+            # The weight of a subject in each step: 1 if it is at risk, and
+            # 1 - f if it fails in the steps of the Efron approximation
+            share = risk[:, None] * np.where(dead[:, None], 1 - f, 1.0)
+            compensator += e * (share @ haz)
+            resid -= e[:, None] * ((share @ haz)[:, None] * x - (share * haz) @ xbar)
+            resid[dead] += x[dead] - xbar.mean(0)
+        # subjects censored before the first or entering after the last
+        # failure time are not used
+        used = (t >= t[d == 1].min()) & (a <= t[d == 1].max())
+        score[rows[used]] = resid[used]
+        martingale[rows[used]] = (d - compensator)[used]
+    return score, martingale
+
+
+@pytest.mark.parametrize("ties", ["breslow", "efron"])
+@pytest.mark.parametrize(
+    "design", ["untied", "tied", "strata", "entry", "weights", "offset"]
+)
+def test_residuals_definition(design, ties):
+    # The risk sets and the compensators of the subjects are summed over
+    # all failure times at once, the residuals are those of the definition
+    rng = np.random.default_rng(10740)
+    nobs = 150
+    exog = rng.standard_normal((nobs, 3))
+    # a calendar year
+    exog[:, 2] = 2000.0 + rng.integers(0, 21, nobs)
+    time = rng.exponential(size=nobs)
+    status = (rng.uniform(size=nobs) < 0.8).astype(float)
+    data = {
+        "strata": rng.integers(0, 3, nobs),
+        "entry": np.floor(4 * time * rng.uniform(size=nobs)) / 4,
+        "weights": rng.uniform(0.5, 2.0, nobs),
+        "offset": 0.5 * rng.standard_normal(nobs),
+    }
+    if design != "untied":
+        time = np.ceil(4 * time) / 4
+    kwds = {design: data[design]} if design in data else {}
+    res = PHReg(time, exog, status, ties=ties, **kwds).fit(disp=0)
+    score, martingale = _residuals_by_definition(
+        time, status, exog, ties, res.params, **kwds
+    )
+    # A residual close to 0 is the difference of terms of the size of the
+    # largest residuals, and is only accurate relative to them: atol applies
+    # to the residuals divided by the largest one
+    assert_equal(np.isnan(res.score_residuals), np.isnan(score))
+    scale = np.nanmax(np.abs(score), 0)
+    assert_allclose(res.score_residuals / scale, score / scale, rtol=1e-12, atol=1e-12)
+    assert_equal(np.isnan(res.martingale_residuals), np.isnan(martingale))
+    scale = np.nanmax(np.abs(martingale))
+    assert_allclose(
+        res.martingale_residuals / scale, martingale / scale, rtol=1e-12, atol=1e-12
+    )
+
+
 @pytest.mark.parametrize(
     "kwds",
     [{"freq_weights": "w"}, {"event": "status"}, {"tie": "efron"}, {"groups": "g"}],
@@ -1128,6 +1210,82 @@ def test_get_distribution_var_std(case):
     assert_allclose(dist.var(), var, rtol=1e-10)
     assert_allclose(dist.std(), np.sqrt(var), rtol=1e-10)
     assert_equal(np.isnan(dist.var()), ~used)
+
+
+def test_get_distribution_scale():
+    # The model has no scale parameter: scale 1 is accepted, as Mediation
+    # passes the scale of the fitted model, which is 1. Another value is
+    # ignored with a FutureWarning, and will raise after 0.18.
+    time, status, exog, _, strata, _ = _baseline_hazard_data()
+    res = PHReg(time, exog, status, strata=strata).fit(disp=0)
+    assert_allclose(res.scale, 1.0, rtol=1e-15)
+    dist = res.model.get_distribution(res.params)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for scale in (1, np.float64(1.0), res.scale, None):
+            dist_s = res.model.get_distribution(res.params, scale=scale)
+            assert_allclose(dist_s.xk, dist.xk, rtol=1e-15)
+            assert_allclose(dist_s.pk, dist.pk, rtol=1e-15)
+    with pytest.warns(FutureWarning, match="no scale parameter") as record:
+        dist_s = res.model.get_distribution(res.params, scale=2.0)
+    assert record[0].filename == __file__
+    assert_allclose(dist_s.pk, dist.pk, rtol=1e-15)
+    with pytest.raises(TypeError, match="scale"):
+        res.model.get_distribution(res.params, scale="2")
+
+
+def test_rvs_n():
+    # rvs draws one value from each distribution, so n is the number of
+    # distributions, as Mediation passes it. Another value is ignored with a
+    # FutureWarning, and will raise after 0.18.
+    time, status, exog, _, _, _ = _baseline_hazard_data()
+    dist = PHReg(time, exog, status).fit(disp=0).get_distribution()
+    n_dist = dist.xk.shape[0]
+    expected = dist.rvs(rng=np.random.default_rng(0))
+    assert expected.shape == (n_dist,)
+    # Each draw is a support point of its distribution with positive mass
+    pos = (dist.xk == expected[:, None]).argmax(1)
+    assert np.all(dist.pk[np.arange(n_dist), pos] > 0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for n in (n_dist, np.int64(n_dist), float(n_dist), None):
+            draws = dist.rvs(n, rng=np.random.default_rng(0))
+            assert_allclose(draws, expected, rtol=1e-15)
+    with pytest.warns(FutureWarning, match="n must be 80") as record:
+        draws = dist.rvs(5, rng=np.random.default_rng(0))
+    assert record[0].filename == __file__
+    assert_allclose(draws, expected, rtol=1e-15)
+    with pytest.raises(TypeError, match="n"):
+        dist.rvs(5.5)
+
+
+def test_mediation_phreg_mediator_no_warning():
+    # Mediation passes the scale of the fitted mediator model to
+    # get_distribution and the number of rows to rvs, so that a proportional
+    # hazards mediator gives no warning.
+    from statsmodels.regression.linear_model import OLS
+    from statsmodels.stats.mediation import Mediation
+
+    rng = np.random.default_rng(3121)
+    n = 200
+    treat = rng.integers(0, 2, n).astype(float)
+    mtime = rng.exponential(np.exp(-0.5 * treat))
+    mstatus = (rng.uniform(size=n) < 0.8).astype(float)
+    y = 0.5 * treat + mtime + rng.normal(size=n)
+    df = pd.DataFrame({"y": y, "treat": treat, "mtime": mtime, "mstatus": mstatus})
+    outcome_model = OLS.from_formula("y ~ treat + mtime", data=df)
+    mediator_model = PHReg.from_formula("mtime ~ treat", status="mstatus", data=df)
+    med = Mediation(outcome_model, mediator_model, "treat", "mtime")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        res = med.fit(n_rep=5, rng=np.random.default_rng(0))
+    # The outcome model is linear without an interaction, so in each draw
+    # the direct effect is the treatment coefficient and the mediated effect
+    # does not depend on the treatment level either. The mediator times of
+    # the treated are shorter, so the mediated effects are negative.
+    assert_allclose(res.ADE_ctrl, res.ADE_tx, rtol=1e-10)
+    assert_allclose(res.ACME_ctrl, res.ACME_tx, rtol=1e-10)
+    assert np.all(res.ACME_ctrl < 0)
 
 
 def _weights_model(case, weights="w"):
@@ -1594,8 +1752,10 @@ def test_exact_conditional_logit():
     params = np.array([0.4, -0.3])
     assert_allclose(mod.loglike(params), mod_cl.loglike(params), rtol=1e-12)
     assert_allclose(mod.score(params), mod_cl.score(params), rtol=1e-10)
-    # ConditionalLogit has a numerical Hessian
-    assert_allclose(mod.hessian(params), mod_cl.hessian(params), rtol=1e-6)
+    # ConditionalLogit has a forward-difference Hessian of its score. atol:
+    # rounding errors of the score of a few 1e-15 divided by the step, about
+    # 6e-9, are about 1e-6, also in the small off-diagonal element
+    assert_allclose(mod.hessian(params), mod_cl.hessian(params), rtol=1e-6, atol=5e-6)
     res = mod.fit(disp=0)
     assert_allclose(mod_cl.score(res.params), np.zeros(2), atol=1e-8)
 

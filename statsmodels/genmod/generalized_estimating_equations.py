@@ -91,6 +91,7 @@ from statsmodels.tools.validation import (
     is_float_like,
     string_like,
 )
+from statsmodels.tools.validation.validation import _check_complex
 
 
 class ParameterConstraint:
@@ -231,6 +232,11 @@ _gee_init_doc = """
            in the order of the rows then, so ``Stationary`` with
            ``grid=False`` and ``GEEResults.plot_isotropic_dependence``
            used wrong times.
+
+        .. versionchanged:: 0.16.0
+           Complex ``time`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
     family : family class instance, optional
 %(family_doc)s
     cov_struct : CovStruct class instance, optional
@@ -616,14 +622,14 @@ _gee_ordinal_example = """
 """
 
 _gee_nominal_example = """
-    Fit a nominal regression model using GEE, with a constant added to
-    the covariates:
+    Fit a nominal regression model using GEE, with independence
+    working dependence and a constant added to the covariates:
 
     >>> import statsmodels.api as sm
     >>> import statsmodels.formula.api as smf
-    >>> gor = sm.cov_struct.GlobalOddsRatio("nominal")
+    >>> ind = sm.cov_struct.NominalIndependence()
     >>> exog = sm.add_constant(exog)
-    >>> model = sm.NominalGEE(endog, exog, groups, cov_struct=gor)
+    >>> model = sm.NominalGEE(endog, exog, groups, cov_struct=ind)
     >>> result = model.fit()
     >>> print(result.summary())
 
@@ -631,7 +637,7 @@ _gee_nominal_example = """
 
     >>> import statsmodels.api as sm
     >>> model = sm.NominalGEE.from_formula("y ~ x1 + x2", groups,
-                     data, cov_struct=gor)
+                     data, cov_struct=ind)
     >>> result = model.fit()
     >>> print(result.summary())
 
@@ -639,7 +645,7 @@ _gee_nominal_example = """
 
     >>> import statsmodels.formula.api as smf
     >>> model = smf.nominal_gee("y ~ x1 + x2", groups, data,
-                                cov_struct=gor)
+                                cov_struct=ind)
     >>> result = model.fit()
     >>> print(result.summary())
 """
@@ -730,7 +736,9 @@ class GEE(GLM):
 
         groups = np.asarray(groups)  # in case groups is pandas
         # keep the dtype of time, Unstructured needs integer times
-        time = array_like(time, "time", dtype=None, maxdim=2, optional=True)
+        time = array_like(
+            time, "time", dtype=None, maxdim=2, optional=True, allow_complex=False
+        )
         weights = array_like(weights, "weights", ndim=1, optional=True)
         # An offset or exposure with one column, such as df[["off"]], is used
         # as a 1d array, as weights are. Other shapes keep their names and
@@ -1623,6 +1631,44 @@ class GEE(GLM):
             cov = c * (bmati @ meat @ bmati) + delta * xi * scale * bmati
 
         return cov * self.scaling_factor
+
+    def _cluster_influence(self, params):
+        """Leverage and one-step parameter change from deleting each group."""
+
+        self.update_cached_means(params)
+        weights = getattr(self, "weights_li", None)
+        varfunc = self.family.variance
+
+        dmats, gmats, resids = [], [], []
+        for i in range(self.num_group):
+            expval, lpr = self.cached_means[i]
+            resid = self.endog_li[i] - expval
+            dmat = self.mean_deriv(self.exog_li[i], lpr)
+            sdev = np.sqrt(varfunc(expval))
+            rslt = self.cov_struct.covariance_matrix_solve(expval, i, sdev, (dmat,))
+            # D' V^{-1} W, the weight of the group's residuals in the score
+            gmat = rslt[0].T
+            if weights is not None:
+                gmat = gmat * weights[i]
+            dmats.append(dmat)
+            gmats.append(gmat)
+            resids.append(resid)
+
+        bmati = np.linalg.inv(sum(g @ d for g, d in zip(gmats, dmats, strict=True)))
+        leverage = np.empty(self.num_group)
+        d_params = np.empty((self.num_group, len(bmati)))
+        for i, (dmat, gmat, resid) in enumerate(zip(dmats, gmats, resids, strict=True)):
+            # nonzero eigenvalues of the hat matrix D B^{-1} D' V^{-1} W
+            lev = np.linalg.eigvals(bmati @ gmat @ dmat).real
+            leverage[i] = lev.sum()
+            if lev.max() > 1 - 1e-8:
+                d_params[i] = np.nan
+                continue
+            hmat = dmat @ bmati @ gmat
+            aresid = np.linalg.solve(np.eye(len(resid)) - hmat, resid)
+            d_params[i] = bmati @ (gmat @ aresid)
+
+        return leverage, d_params
 
     def _starting_params(self):
 
@@ -2743,6 +2789,32 @@ class GEEResults(GLMResults):
 
         return trace
 
+    def get_influence(self):
+        """
+        Get an instance of GEEInfluence with cluster deletion diagnostics.
+
+        Returns
+        -------
+        GEEInfluence
+            The leverage of each group and the one-step change in the
+            parameters, and Cook's distance, from deleting each group.
+
+        See Also
+        --------
+        statsmodels.stats.outliers_influence.GEEInfluence
+            The diagnostics and their definitions.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Returns a ``GEEInfluence`` instance. Before, the method was
+           inherited from ``GLMResults`` and raised a ``TypeError``.
+        """
+        from statsmodels.stats.outliers_influence import GEEInfluence
+
+        return GEEInfluence(self)
+
     # FIXME: alias to be removed, temporary backwards compatibility
     split_resid = resid_split
     centered_resid = resid_centered
@@ -3334,6 +3406,12 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
 
     .. versionchanged:: 0.16.0
 
+       Complex ``exog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
+    .. versionchanged:: 0.16.0
+
        The values of the response in the names of the threshold
        parameters have one decimal, or as many as are needed to tell them
        apart. With one decimal, values such as 1.0 and 1.04 gave the same
@@ -3445,6 +3523,7 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
             The offset, repeated in the same way.
         """
 
+        exog = _check_complex(exog, "exog")
         self.endog_orig = endog.copy()
         self.exog_orig = exog.copy()
         self.groups_orig = groups.copy()
@@ -3459,7 +3538,7 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
             self.time_orig = None
             time = np.zeros((len(endog), 1))
 
-        exog = np.asarray(exog)
+        exog = array_like(exog, "exog", dtype=np.floating)
         endog = np.asarray(endog)
         groups = np.asarray(groups)
         # One row per observation, as in GEE
@@ -3932,6 +4011,17 @@ wrap.populate_wrapper(OrdinalGEEResultsWrapper, OrdinalGEEResults)
 _gee_nominal_notes = (
     _gee_nominal_intercept
     + """
+    Use NominalIndependence, the default dependence structure, with the
+    robust covariance of the estimates, the default of ``fit``, which is
+    valid under any dependence within the clusters.  The global odds ratio
+    is generally not a valid working dependence structure for a nominal
+    response (see GlobalOddsRatio).
+
+    .. deprecated:: 0.16.0
+
+       ``GlobalOddsRatio("nominal")`` is deprecated and will raise a
+       ``ValueError`` after statsmodels 0.18 is released.
+
     .. versionchanged:: 0.16.0
 
        The estimates and standard errors of a response with more than two
@@ -3962,6 +4052,12 @@ _gee_nominal_notes = (
        The values of the response in the parameter names have one
        decimal, or as many as are needed to tell them apart. With one
        decimal, values such as 1.0 and 1.04 gave the same names.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``exog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 """
 )
 
@@ -4093,6 +4189,7 @@ class NominalGEE(_MulticategoryGEE, GEE):
             The offset, repeated once per value.
         """
 
+        exog = _check_complex(exog, "exog")
         self.endog_orig = endog.copy()
         self.exog_orig = exog.copy()
         self.groups_orig = groups.copy()
@@ -4107,7 +4204,7 @@ class NominalGEE(_MulticategoryGEE, GEE):
             self.time_orig = None
             time = np.zeros((len(endog), 1))
 
-        exog = np.asarray(exog)
+        exog = array_like(exog, "exog", dtype=np.floating)
         endog = np.asarray(endog)
         groups = np.asarray(groups)
         # One row per observation, as in GEE

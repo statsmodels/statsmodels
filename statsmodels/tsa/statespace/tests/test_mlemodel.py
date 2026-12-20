@@ -4,7 +4,6 @@ Tests for the generic MLEModel
 Author: Chad Fulton
 License: Simplified-BSD
 """
-from statsmodels.compat.pandas import MONTH_END
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import inspect
@@ -1110,10 +1109,9 @@ def test_basic_endog():
     res = mod.filter([])
     assert_equal(res.filter_results.endog, [[1]])
 
-    mod = MLEModel(["a"], **kwargs)
     # raises error due to inability coerce string to numeric
-    with pytest.raises(ValueError):
-        mod.filter([])
+    with pytest.raises(ValueError, match="could not convert string to float"):
+        MLEModel(["a"], **kwargs)
 
     # Check that a different iterable tpyes give the expected result
     endog = [1.0, 2.0]
@@ -1695,13 +1693,13 @@ def test_states_index_periodindex():
 
 def test_states_index_dateindex():
     nobs = 10
-    ix = pd.date_range(start="2000", periods=nobs, freq=MONTH_END)
+    ix = pd.date_range(start="2000", periods=nobs, freq="ME")
     endog = pd.Series(np.zeros(nobs), index=ix)
 
     mod = sarimax.SARIMAX(endog, order=(2, 0, 0))
     res = mod.smooth([0.5, 0.1, 1.0])
 
-    predicted_ix = pd.date_range(start=ix[0], periods=nobs + 1, freq=MONTH_END)
+    predicted_ix = pd.date_range(start=ix[0], periods=nobs + 1, freq="ME")
     cols = pd.Index(["state.0", "state.1"])
 
     check_states_index(res.states, ix, predicted_ix, cols)
@@ -3264,6 +3262,35 @@ def test_observed_information_matrix_small_units(scale):
     assert_allclose(info[1] * scale**4, info[0], rtol=1e-8)
 
 
+@pytest.mark.parametrize("scale", [1e-2, 1e-3])
+@pytest.mark.parametrize("approx_centered", [False, True])
+def test_harvey_finite_difference_small_units(scale, approx_centered):
+    # As above, the information matrix of the data rescaled by c, scaled back,
+    # is that of the original data, and so are the Harvey scores, which scale
+    # by c**-2. The reference are the complex-step derivatives of the original
+    # data, exact to rounding error. Finite differences took the steps of a
+    # parameter of 0.1 for the variances, far too large for data in small
+    # units. They are accurate to about 1e-7 (forward) and 1e-9 (centered).
+    params = np.array([1.2, 0.3])
+    rtol = 1e-8 if approx_centered else 1e-6
+    mods = []
+    for c in [1, scale]:
+        mod = structural.UnobservedComponents(
+            c * _AR1_ENDOG, "llevel", use_exact_diffuse=True
+        )
+        mod.ssm.tolerance = 0
+        mods.append(mod)
+    kwds = {"approx_complex_step": False, "approx_centered": approx_centered}
+    desired = mods[0].observed_information_matrix(params)
+    actual = mods[1].observed_information_matrix(scale**2 * params, **kwds)
+    assert_allclose(actual * scale**4, desired, rtol=rtol)
+    desired = mods[0].score_obs(params, method="harvey")
+    actual = mods[1].score_obs(scale**2 * params, method="harvey", **kwds)
+    # The errors scale with the largest score
+    atol = rtol * np.max(np.abs(desired))
+    assert_allclose(actual * scale**2, desired, rtol=rtol, atol=atol)
+
+
 @pytest.mark.parametrize("approx_centered", [False, True])
 def test_hessian_finite_difference_ar1(approx_centered):
     # Second derivatives by finite differences of finite differences are only
@@ -3278,7 +3305,93 @@ def test_hessian_finite_difference_ar1(approx_centered):
     assert_allclose(actual, cf.hessian / mod.nobs, rtol=0.1)
 
 
-COV_NOT_PSD = "Covariance matrix is not positive semidefinite"
+@pytest.mark.parametrize("scale", [1e-2, 1e-3])
+@pytest.mark.parametrize("approx_centered", [False, True])
+def test_finite_difference_derivatives_small_units_ar1(scale, approx_centered):
+    # Rescaling the data by c rescales the variance by c**2, and the first
+    # and second derivatives with respect to it by c**-2 and c**-4, so that,
+    # scaled back, the derivatives are those of the original data (closed
+    # form). Finite differences took the steps of a parameter of 0.1 for the
+    # variance, far too large for data in small units. The first derivatives
+    # are accurate to about 1e-7 (forward) and 1e-9 (centered). As in
+    # test_hessian_finite_difference_ar1, the second derivatives are far less
+    # accurate, and forward differences of forward differences lose more
+    # digits to the size of the loglikelihood, which grows in small units
+    # (15% for the AR coefficient at 1e-3, with the same steps as before), so
+    # they are checked to the precision that catches a wrong element or scale.
+    cf = _ar1_closed_form(_AR1_ENDOG, *_AR1_PARAMS)
+    mod = sarimax.SARIMAX(scale * _AR1_ENDOG, order=(1, 0, 0))
+    params = _AR1_PARAMS * [1, scale**2]
+    d = np.array([1, scale**2])
+    kwds = {"approx_complex_step": False, "approx_centered": approx_centered}
+    rtol = 1e-8 if approx_centered else 2e-6
+    hessian_rtol = 0.1 if approx_centered else 0.5
+    assert_allclose(mod.score(params, **kwds) * d, cf.score_obs.sum(0), rtol=rtol)
+    # The errors scale with the largest score
+    atol = rtol * np.max(np.abs(cf.score_obs))
+    actual = mod.score_obs(params, **kwds) * d
+    assert_allclose(actual, cf.score_obs, rtol=rtol, atol=atol)
+    actual = mod.opg_information_matrix(params, **kwds) * np.outer(d, d)
+    assert_allclose(actual, cf.opg, rtol=rtol)
+    with pytest.warns(PrecisionWarning, match="finite differences"):
+        actual = mod.hessian(params, **kwds) * np.outer(d, d)
+    assert_allclose(actual, cf.hessian / mod.nobs, rtol=hessian_rtol)
+    # The steps need the loglikelihood of each observation, which is not
+    # stored with memory conservation
+    mod.ssm.memory_no_likelihood = True
+    with pytest.warns(PrecisionWarning, match="finite differences"):
+        actual = mod.hessian(params, **kwds) * np.outer(d, d)
+    assert_allclose(actual, cf.hessian / mod.nobs, rtol=hessian_rtol)
+    assert mod.ssm.memory_no_likelihood
+
+
+@pytest.mark.parametrize("scale", [1e-2, 1e-3])
+def test_finite_difference_zero_variance_small_units(scale):
+    # A variance at zero, the boundary, has no step relative to it. Its step
+    # is that of its scale in one observation (here about that of the other
+    # variance), which follows the units of the data. As above, the scores of
+    # the rescaled data, scaled back, are those of the original data, whose
+    # complex-step derivatives are exact to rounding error. Forward
+    # differences are accurate to about 1e-7 here.
+    params = np.array([1.2, 0.0])
+    scores = []
+    for c, kwds in [(1, {}), (scale, {"approx_complex_step": False})]:
+        mod = structural.UnobservedComponents(
+            c * _AR1_ENDOG, "llevel", use_exact_diffuse=True
+        )
+        mod.ssm.tolerance = 0
+        scores.append(mod.score(c**2 * params, **kwds) * c**2)
+    assert_allclose(scores[1], scores[0], rtol=1e-6)
+
+
+def test_finite_difference_steps_natural_units():
+    # For data in natural units, where the scale of every parameter in one
+    # observation is above 0.1, the steps are the usual ones,
+    # EPS**(1/2) * max(|x|, 0.1), also for a coefficient below 0.1
+    endog = np.random.default_rng(0).standard_normal(200)
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0))
+    params = np.array([0.05, 1.0])
+    epsilon = np.finfo(float).eps ** (1 / 2) * np.maximum(np.abs(params), 0.1)
+    desired = approx_fprime(params, mod.loglike, epsilon=epsilon)
+    actual = mod.score(params, approx_complex_step=False)
+    assert_allclose(actual, desired, rtol=1e-14)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_finite_difference_steps_variance_below_rounding():
+    # A variance far below the rounding error of the loglikelihood, as
+    # estimates at the boundary often are, does not change the loglikelihood
+    # by a step relative to it, so that its scores give no scale. It keeps the
+    # usual step, EPS**(1/2) * 0.1, and no warning is raised
+    mod = structural.UnobservedComponents(_AR1_ENDOG, "llevel", use_exact_diffuse=True)
+    params = np.array([1.2, 1e-20])
+    epsilon = np.finfo(float).eps ** (1 / 2) * np.maximum(np.abs(params), 0.1)
+    desired = approx_fprime(params, mod.loglike, epsilon=epsilon)
+    actual = mod.score(params, approx_complex_step=False)
+    assert_allclose(actual, desired, rtol=1e-14)
+
+
+COV_NOT_PSD ="Covariance matrix is not positive semidefinite"
 
 
 @pytest.mark.parametrize(
@@ -3301,6 +3414,35 @@ def test_cov_params_approx_finite_difference(approx_centered, approx_type):
     # As above, the finite difference Hessian is only accurate to about 2%
     desired = np.linalg.inv(-cf.hessian)
     assert_allclose(res.cov_params_default, desired, rtol=0.1)
+
+
+@pytest.mark.parametrize("method", ["fit", "smooth", "filter"])
+def test_cov_kwds_not_changed(method):
+    # The dict of the caller is not changed, so that a second call with it
+    # uses the centered finite differences that it asks for. The keys were
+    # removed from it, and the second call used complex-step differentiation,
+    # whose variances differ here by 0.1% to 7%.
+    endog = np.random.default_rng(20261219).standard_normal(100)
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0))
+    func = getattr(mod, method)
+    args, kwds = ((), {"disp": False}) if method == "fit" else (([0.1, 1.0],), {})
+    cov_kwds = {"approx_complex_step": False, "approx_centered": True}
+    for _ in range(2):
+        with pytest.warns(PrecisionWarning, match="finite differences"):
+            res = func(*args, cov_type="approx", cov_kwds=cov_kwds, **kwds)
+        assert cov_kwds == {"approx_complex_step": False, "approx_centered": True}
+        assert "(centered finite differences)" in res.cov_kwds["description"]
+        with pytest.warns(PrecisionWarning, match="finite differences"):
+            hessian = mod.hessian(
+                res.params, approx_complex_step=False, approx_centered=True
+            )
+        desired = np.linalg.inv(-res.nobs_effective * hessian)
+        # An element that is exactly zero in desired is rounding error in
+        # cov_params() (-2.6e-18 against 0.0 on Pyodide), so atol is small
+        # relative to the largest element instead of zero
+        assert_allclose(
+            res.cov_params(), desired, rtol=1e-10, atol=1e-12 * np.abs(desired).max()
+        )
 
 
 def test_cov_params_approx_not_psd_warns():

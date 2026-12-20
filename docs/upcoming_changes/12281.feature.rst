@@ -1,0 +1,4 @@
+- ``ttest_power_het`` computes the power of a t-test whose standard deviation
+  differs under the null and the alternative hypothesis, the t distribution
+  version of ``normal_power_het``. ``ttest_sample_size_one_tail`` computes
+  its sample size, the t version of ``normal_sample_size_one_tail``. :issue:`9260`, :pr:`12281`

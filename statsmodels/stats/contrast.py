@@ -1,5 +1,7 @@
 from statsmodels.compat.numpy import inplace_reshape
 
+import warnings
+
 import numpy as np
 import pandas as pd
 from scipy import stats
@@ -7,8 +9,10 @@ from scipy.stats import f as fdist, t as student_t
 
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.stats.multitest import multipletests
+from statsmodels.tools.sm_exceptions import HypothesisTestWarning
 from statsmodels.tools.tools import clean0, fullrank
-from statsmodels.tools.validation import float_like
+from statsmodels.tools.validation import array_like, bool_like, float_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 # TODO: should this be public if it's just a container?
@@ -295,6 +299,14 @@ class Contrast:
     contrast_matrix : ndarray
         The contrast matrix, C.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``term`` and ``design`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -340,8 +352,10 @@ class Contrast:
     contrast_matrix = property(_get_matrix)
 
     def __init__(self, term, design):
-        self.term = np.asarray(term)
-        self.design = np.asarray(design)
+        self.term = array_like(term, "term", dtype=np.floating, allow_complex=False)
+        self.design = array_like(
+            design, "design", dtype=np.floating, allow_complex=False
+        )
         # Populated by `compute_matrix`; declared here so they exist (as
         # None) even before `compute_matrix`/`contrast_matrix` has been
         # accessed.
@@ -427,9 +441,16 @@ def contrastfromcols(L, D, pseudo=None):
         The q x p contrast matrix C, with one contrast in each row.
         Dimensions of length 1 are removed, so that a single contrast
         (q = 1) has shape (p,).
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `D` are converted to double. Products of small integer
+       designs and contrasts, such as int8, overflowed.
     """
     L = np.asarray(L)
-    D = np.asarray(D)
+    D = array_like(D, "D", dtype=np.floating, mindim=0)
 
     n, p = D.shape
 
@@ -749,7 +770,7 @@ def _embed_constraints(contrasts, k_params, idx_start):
 
 
 def t_test_pairwise(
-    result, term_name, method="hs", alpha=0.05, factor_labels=None, ignore=False
+    result, term_name, method="hs", alpha=0.05, factor_labels=None, ignore=None
 ):
     """
     Perform pairwise t_test with multiple testing corrected p-values
@@ -775,8 +796,12 @@ def t_test_pairwise(
         level. If not provided, then the labels from the formula's
         model_spec are used.
     ignore : bool, optional
-        If True, an interaction term does not raise a ValueError. The
-        comparisons of an interaction term are not checked.
+        Has no effect. An interaction term raises a ValueError whatever the
+        value of `ignore`.
+
+        .. deprecated:: 0.16.0
+           Passing ``ignore`` gives a FutureWarning. The keyword will be
+           removed after statsmodels 0.18 is released.
 
     Returns
     -------
@@ -799,7 +824,31 @@ def t_test_pairwise(
 
     Currently there are no multiple testing corrected confidence intervals
     available.
+
+    Interaction terms are not supported. If the factor of `term_name` also
+    appears in an interaction term, the comparisons use only the
+    coefficients of `term_name`, so they depend on the coding of the other
+    variables of the interaction. With treatment coding, they compare the
+    levels at the reference levels of the other factors. A
+    HypothesisTestWarning says so.
+
+    .. versionchanged:: 0.16.0
+
+       An interaction term raises a ValueError also with ``ignore=True``,
+       which returned comparisons that used only part of the interaction
+       coefficients. A main effect whose factor also appears in an
+       interaction term gives a HypothesisTestWarning.
     """
+    if ignore is not None:
+        bool_like(ignore, "ignore")
+        warnings.warn(
+            "ignore has no effect and is deprecated: an interaction term "
+            "raises a ValueError whatever its value. The keyword will be "
+            "removed after statsmodels 0.18 is released. Remove ignore "
+            "from the call to silence this warning.",
+            FutureWarning,
+            stacklevel=2,
+        )
 
     mgr = FormulaManager()
     model_spec = result.model.data.model_spec
@@ -812,9 +861,28 @@ def t_test_pairwise(
     term_idx = term_names.index(term_name)
     term = model_spec.terms[term_idx]
     idx_start = model_spec.term_slices[term].start
-    if not ignore and len(term.factors) > 1:
-        raise ValueError("interaction effects not yet supported")
+    if len(term.factors) > 1:
+        raise ValueError(
+            f"interaction effects are not supported: {term_name!r} is an "
+            "interaction term."
+        )
     factor = term.factors[0]
+    interactions = [
+        name
+        for name, other in zip(term_names, model_spec.terms, strict=True)
+        if len(other.factors) > 1 and factor in other.factors
+    ]
+    if interactions:
+        warnings.warn(
+            f"{term_name!r} also appears in the interaction term(s) "
+            f"{', '.join(interactions)}. The pairwise comparisons use only "
+            f"the coefficients of {term_name!r}, so they depend on the coding "
+            "of the other variables of the interaction: with treatment "
+            "coding, they compare the levels at the reference levels of the "
+            "other factors.",
+            HypothesisTestWarning,
+            stacklevel=2,
+        )
     cat = mgr.get_factor_categories(factor, model_spec)
     # cat = model_spec.encoder_state[factor][1]["categories"]
     # model_spec.factor_infos[factor].categories
@@ -979,7 +1047,15 @@ def wald_test_noncent_generic(
     Notes
     -----
     Status : experimental, API will likely change
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``params`` and ``cov_params`` with a nonzero imaginary part are
+       deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
     """
+    params = _check_complex(params, "params")
+    cov_params = _check_complex(cov_params, "cov_params")
     if value is None:
         value = 0
     if diff is None:

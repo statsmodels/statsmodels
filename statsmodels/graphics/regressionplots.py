@@ -31,6 +31,7 @@ from statsmodels.regression.linear_model import GLS, OLS, WLS
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.tools import maybe_unwrap_results
 from statsmodels.tools.validation import array_like, bool_like
+from statsmodels.tools.validation.validation import _check_complex
 
 from ._regressionplots_doc import (
     _plot_added_variable_doc,
@@ -138,11 +139,18 @@ def add_ellipse(x, y, ax=None, alpha=0.95, **ellipse_kwargs):
     -------
     Figure
         The figure that holds the instance.
-    """
-    fig, ax = utils.create_mpl_ax(ax)
 
-    x = np.asarray(x)
-    y = np.asarray(y)
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` or ``y`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+    """
+    x = array_like(x, "x", dtype=np.floating, allow_complex=False)
+    y = array_like(y, "y", dtype=np.floating, allow_complex=False)
+    fig, ax = utils.create_mpl_ax(ax)
 
     if x.size != y.size:
         raise ValueError("x and y must be the same size")
@@ -1360,8 +1368,17 @@ def ceres_resids(results, focus_exog, frac=0.66, cond_means=None):
     column of exog (except the focus column) against the focus column.
 
     Currently only supports GLM, GEE, and OLS models.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``cond_means`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
+    cond_means = array_like(
+        cond_means, "cond_means", dtype=np.floating, optional=True, allow_complex=False
+    )
     model = results.model
 
     if not isinstance(model, (GLM, GEE, OLS)):

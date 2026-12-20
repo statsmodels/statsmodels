@@ -5,6 +5,8 @@ Created on Fri Mar 01 14:56:56 2013
 Author: Josef Perktold
 """
 
+import copy
+import pickle
 import warnings
 
 import numpy as np
@@ -633,6 +635,17 @@ def test_binom_test():
     assert_almost_equal(ci_low, binom_test_greater.conf_int[0], decimal=13)
 
 
+@pytest.mark.parametrize(
+    "count, nobs",
+    [(51.0, 235), (51, 235.0), (np.float64(51.0), np.float64(235.0))],
+)
+def test_binom_test_two_sided_integral_float(count, nobs):
+    # binomtest in SciPy 1.15 and older raised a TypeError for a float k or n,
+    # also with an integral value. R binom.test(51, 235, 1/6), as in test_binom_test
+    pval = smprop.binom_test(count, nobs, prop=1.0 / 6)
+    assert_allclose(pval, 0.0437479701823997, rtol=1e-12)
+
+
 @pytest.mark.parametrize("convert", [list, tuple, np.asarray])
 def test_binom_test_one_sided_array_like(convert):
     # The one-sided tests broadcast over count; a list or tuple raised a
@@ -873,40 +886,114 @@ def test_power_ztost_prop_continuity(continuity):
     power = stats.norm.cdf(z_upp) - stats.norm.cdf(z_low)
 
     res = smprop.power_ztost_prop(
-        low, upp, nobs, p_alt, alpha=alpha, discrete=False, continuity=continuity
+        low,
+        upp,
+        nobs,
+        p_alt,
+        alpha=alpha,
+        discrete=False,
+        continuity=continuity,
+        nested_limits=False,
     )
     assert_allclose(res[0], power, rtol=1e-12)
-    # unpack the tuple of length one, indexing it warns
-    (limits,) = res[1]
-    assert_allclose(limits, (k_low, k_upp, z_low, z_upp), rtol=1e-12)
+    assert_allclose(res[1], (k_low, k_upp, z_low, z_upp), rtol=1e-12)
 
 
-def test_power_ztost_prop_crit_limits_deprecated():
-    # The second return value is a tuple of length one that contains the
-    # critical limits. It becomes the tuple of the limits in statsmodels
-    # 0.18.0, so that indexing it warns. Unpacking and iterating do not warn.
-    low, upp, nobs, p_alt, alpha = 0.4, 0.6, 100, 0.52, 0.05
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        power, crit = smprop.power_ztost_prop(
-            low, upp, nobs, p_alt, alpha=alpha, discrete=False
-        )
-        (limits,) = crit
-        assert len(crit) == 1
-        assert list(crit) == [limits]
-    with pytest.warns(FutureWarning, match=r"In statsmodels 0\.18\.0, it will be"):
-        limits_indexed = crit[0]
-    assert limits_indexed is limits
-    with pytest.warns(FutureWarning, match="tuple of length one"):
-        assert crit[:] == (limits,)
-    # closed form of the TOST rejection region and its z-values
+def _ztost_prop_closed_form(low, upp, nobs, p_alt, alpha):
+    # closed form of the TOST rejection region, its z-values and the power
     crit_z = stats.norm.isf(alpha)
     k_low = low + crit_z * np.sqrt(low * (1 - low) / nobs)
     k_upp = upp - crit_z * np.sqrt(upp * (1 - upp) / nobs)
     sd_alt = np.sqrt(p_alt * (1 - p_alt) / nobs)
-    expected = (k_low, k_upp, (k_low - p_alt) / sd_alt, (k_upp - p_alt) / sd_alt)
-    assert_allclose(limits, expected, rtol=1e-12)
-    assert_allclose(power, stats.norm.cdf(expected[3]) - stats.norm.cdf(expected[2]))
+    limits = (k_low, k_upp, (k_low - p_alt) / sd_alt, (k_upp - p_alt) / sd_alt)
+    power = stats.norm.cdf(limits[3]) - stats.norm.cdf(limits[2])
+    return power, limits
+
+
+@pytest.mark.parametrize("nested_limits", [True, False])
+def test_power_ztost_prop_nested_limits(nested_limits):
+    # True keeps the tuple of length one, False gives the tuple of the
+    # critical limits, both without a warning
+    low, upp, nobs, p_alt, alpha = 0.4, 0.6, 100, 0.52, 0.05
+    power_cf, limits_cf = _ztost_prop_closed_form(low, upp, nobs, p_alt, alpha)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        power, crit = smprop.power_ztost_prop(
+            low,
+            upp,
+            nobs,
+            p_alt,
+            alpha=alpha,
+            discrete=False,
+            nested_limits=nested_limits,
+        )
+        assert type(crit) is tuple
+        if nested_limits:
+            assert len(crit) == 1
+            (limits,) = crit
+        else:
+            limits = crit
+        assert len(limits) == 4
+        assert_allclose(limits, limits_cf, rtol=1e-12)
+        assert_allclose(power, power_cf, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "use, expected",
+    [
+        (lambda crit: crit[0], "limits"),
+        (lambda crit: crit[:1], "limits"),
+        (list, "limits"),
+        (lambda crit: next(iter(crit)), "limits"),
+        (np.asarray, "limits"),
+        (len, 1),
+        (bool, True),
+    ],
+    ids=["index", "slice", "list", "iterate", "asarray", "len", "bool"],
+)
+def test_power_ztost_prop_crit_limits_deprecated(use, expected):
+    # Without nested_limits, the second return value is a tuple of length
+    # one that contains the critical limits, and using it warns because the
+    # default of nested_limits changes to False after statsmodels 0.18
+    low, upp, nobs, p_alt, alpha = 0.4, 0.6, 100, 0.52, 0.05
+    power_cf, limits_cf = _ztost_prop_closed_form(low, upp, nobs, p_alt, alpha)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        # using only the power does not warn
+        power, crit = smprop.power_ztost_prop(
+            low, upp, nobs, p_alt, alpha=alpha, discrete=False
+        )
+        assert_allclose(power, power_cf, rtol=1e-12)
+        # neither do equality, repr, copies and pickling
+        nested = smprop.power_ztost_prop(
+            low, upp, nobs, p_alt, alpha=alpha, discrete=False, nested_limits=True
+        )[1]
+        assert crit == nested
+        assert repr(crit) == repr(nested)
+        assert copy.deepcopy(crit) == nested
+        assert pickle.loads(pickle.dumps(crit)) == nested
+    with pytest.warns(FutureWarning, match="nested_limits=False to get it now"):
+        value = use(crit)
+    if expected == "limits":
+        assert_allclose(np.squeeze(value), limits_cf, rtol=1e-12)
+    else:
+        # len and bool of the tuple of length one
+        assert value == expected
+
+
+def test_power_ztost_prop_crit_limits_unpack_deprecated():
+    low, upp, nobs, p_alt, alpha = 0.4, 0.6, 100, 0.52, 0.05
+    _, limits_cf = _ztost_prop_closed_form(low, upp, nobs, p_alt, alpha)
+    res = smprop.power_ztost_prop(low, upp, nobs, p_alt, alpha=alpha, discrete=False)
+    with pytest.warns(FutureWarning, match="nested_limits=True to keep"):
+        (limits,) = res[1]
+    assert_allclose(limits, limits_cf, rtol=1e-12)
+
+
+@pytest.mark.parametrize("nested_limits", ["False", 0, np.array([True])])
+def test_power_ztost_prop_nested_limits_invalid(nested_limits):
+    with pytest.raises(TypeError, match="nested_limits must be a bool"):
+        smprop.power_ztost_prop(0.4, 0.6, 100, 0.5, nested_limits=nested_limits)
 
 
 def test_ztost():

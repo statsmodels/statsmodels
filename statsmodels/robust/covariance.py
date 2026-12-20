@@ -43,6 +43,7 @@ from statsmodels.tools.validation import (
     int_like,
     string_like,
 )
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 from .scale import mad
 
@@ -78,8 +79,16 @@ def median(x):
     -------
     float or ndarray
         Median over axis 0.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
-    return np.median(x, axis=0)
+    return np.median(array_like(x, "x", dtype=np.floating, allow_complex=False), axis=0)
 
 
 def _check_standardizing_scale(scale):
@@ -380,14 +389,20 @@ def mahalanobis(data, cov=None, cov_inv=None, sqrt=False):
     `cov` is used. This is the case if a variable has a variance of zero, or
     if the rank of the correlation matrix is below its dimension, using the
     default tolerance of `numpy.linalg.matrix_rank`.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `cov` is converted to double. An int8 or uint8 `cov` raised a
+       TypeError, as did a half precision `cov`, an object array of numbers and a
+       DataFrame with pandas nullable dtypes, which are also converted to double.
     """
     # another option would be to allow also cov^{-0.5) as keyword
-    x = np.asarray(data)
+    x = array_like(data, "data", dtype=np.floating, mindim=0)
     if cov_inv is not None:
         # einsum might be a bit faster
         d = (x * cov_inv.dot(x.T).T).sum(1)
     elif cov is not None:
-        cov = np.asarray(cov)
+        cov = array_like(cov, "cov", dtype=np.floating, mindim=0)
         if cov.ndim == 2 and cov.shape[0] == cov.shape[1] and _is_singular(cov):
             # A singular covariance, for example a starting covariance, must
             # not abort the candidate.
@@ -424,7 +439,15 @@ def cov_gk1(x, y, scale_func=mad):
     float or ndarray
         GK covariance between x and y. If x and y are 2-D, then the array
         of the covariances between their columns.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `x` and `y` are converted to double. Their sum and difference
+       wrapped around for small integer data, such as int8.
     """
+    x, y = _to_float(x), _to_float(y)
     s1 = scale_func(x + y)
     s2 = scale_func(x - y)
     return (s1**2 - s2**2) / 4
@@ -451,6 +474,7 @@ def cov_gk(data, scale_func=mad):
     -----
     This uses a loop over pairs of variables with cov_gk1 to avoid large
     intermediate arrays.
+
     """
     x = array_like(data, "data", dtype=None, shape=(None, None))
     nobs, k_vars = x.shape
@@ -575,6 +599,12 @@ def cov_ogk(
     given by tau_scale with normalization but ddof=0.
     CovOGK of R package rrcov does not agree with this in the default options.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Maronna, Ricardo A, and Ruben H Zamar. “Robust Estimates of Location
@@ -588,7 +618,7 @@ def cov_ogk(
         beta = reweight  # alias, need more reweighting options
     else:
         beta = 0.9
-    x = array_like(data, "data", dtype=None, shape=(None, None))
+    x = array_like(data, "data", dtype=None, shape=(None, None), allow_complex=False)
     nobs, k_vars = x.shape
     z = x
     transf0 = np.eye(k_vars)
@@ -1228,6 +1258,15 @@ def cov_weighted(
     wmean = ave (w_i x_i)
     wcov = ave (w_i (x_i - m) (x_i - m)')
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `data` and `weights` are converted to double. Weighted sums
+       and cross products of small integer data, such as int8, overflowed.
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Rocke, D. M., and D. L. Woodruff. 1993. Computation of Robust
@@ -1236,6 +1275,8 @@ def cov_weighted(
        doi:10.1111/j.1467-9574.1993.tb01404.x.
     """
 
+    data = _check_complex(data, "data")
+    data, weights = _to_float(data), _to_float(weights)
     wsum = weights.sum()
     if weights_cov is None:
         weights_cov = weights
@@ -1868,6 +1909,14 @@ class CovM:
         Only "S", the S-estimator, is implemented (case-insensitive). Other
         values raise a ValueError. Currently only the S-estimator has
         automatic selection of the scale function.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     def __init__(
@@ -1880,7 +1929,7 @@ class CovM:
             msg = f"method {method} option not recognize or implemented"
             raise ValueError(msg)
 
-        self.data = np.asarray(data)
+        self.data = array_like(data, "data", dtype=np.floating, allow_complex=False)
         self.k_vars = k_vars = self.data.shape[1]
 
         # Todo: check interface for scale bias
@@ -2216,6 +2265,12 @@ class CovDetMCD:
     This differs from CovMcd in R which uses the observed fraction of
     observations above the metric trimming threshold.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Hubert, Mia, Peter Rousseeuw, Dina Vanpaemel, and Tim Verdonck. 2015.
@@ -2230,7 +2285,7 @@ class CovDetMCD:
 
     def __init__(self, data):
         # no options yet, methods were written as functions
-        self.data = np.asarray(data)
+        self.data = array_like(data, "data", dtype=np.floating, allow_complex=False)
 
     def _cstep(self, x, mean, cov, h, maxiter=2, tol=1e-8):
         """
@@ -2583,6 +2638,12 @@ class CovDetS:
     optimization change. With different starting sets, the estimate can
     converge to a different local optimum.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Hubert, Mia, Peter Rousseeuw, Dina Vanpaemel, and Tim Verdonck. 2015.
@@ -2597,7 +2658,7 @@ class CovDetS:
 
     def __init__(self, data, norm=None, breakdown_point=0.5):
         # no options yet, methods were written as functions
-        self.data = np.asarray(data)
+        self.data = array_like(data, "data", dtype=np.floating, allow_complex=False)
         self.nobs, k_vars = self.data.shape
         self.k_vars = k_vars
 
@@ -2845,6 +2906,12 @@ class CovDetMM:
     Alternatively, the user can provide a norm instance with desired tuning
     parameter.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Hubert, Mia, Peter Rousseeuw, Dina Vanpaemel, and Tim Verdonck. 2015.
@@ -2868,7 +2935,7 @@ class CovDetMM:
     """
 
     def __init__(self, data, norm=None, breakdown_point=0.5, efficiency=0.95):
-        self.data = np.asarray(data)
+        self.data = array_like(data, "data", dtype=np.floating, allow_complex=False)
         self.nobs, k_vars = self.data.shape
         self.k_vars = k_vars
         self.breakdown_point = breakdown_point

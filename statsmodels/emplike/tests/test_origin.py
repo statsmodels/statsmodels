@@ -2,6 +2,7 @@ import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
+import pandas as pd
 import pytest
 from scipy import optimize, stats
 
@@ -170,6 +171,75 @@ def test_el_test_df_two_regressors(origin_two_regressors, param_nums):
     b0 = res.params[param_nums] + 0.2
     out = res.el_test(b0, param_nums, result_object=True)
     assert_allclose(out.pvalue, stats.chi2.sf(out.llr, len(param_nums)), rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    ("b0_vals", "param_nums"),
+    [
+        (1.2, 1),
+        ((1.2,), (1,)),
+        (pd.Series([1.2]), pd.Series([1])),
+        ([[1.2]], [[1]]),
+        ([1.2], [-2]),
+    ],
+    ids=["scalars", "tuples", "series", "columns", "negative"],
+)
+def test_el_test_arg_forms(origin_two_regressors, b0_vals, param_nums):
+    # the same test as b0_vals=[1.2], param_nums=[1]
+    res = origin_two_regressors
+    expected = res.el_test([1.2], [1], result_object=True)
+    out = res.el_test(b0_vals, param_nums, result_object=True)
+    assert_allclose(out.llr, expected.llr, rtol=1e-12)
+    assert_allclose(out.pvalue, stats.chi2.sf(expected.llr, 1), rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("b0_vals", "param_nums", "error", "match"),
+    [
+        ([1.2], [1.0], TypeError, "integers"),
+        # [False] tested the intercept
+        ([1.2], [False], TypeError, "integers"),
+        ([1.2], [True, True], TypeError, "integers"),
+        ([1.2], ["1"], TypeError, "integers"),
+        ([1.2], [0], ValueError, "distinct positions from 1 to 2"),
+        ([1.2], [3], ValueError, "distinct positions"),
+        # -3 is the intercept
+        ([1.2], [-3], ValueError, "distinct positions"),
+        ([1.2, 2.0], [1, 1], ValueError, "distinct positions"),
+        ([1.2, 2.0], [2, -1], ValueError, "distinct positions"),
+        ([], [], ValueError, "distinct positions"),
+        ([1.2], [1, 2], ValueError, "one value for each"),
+        (None, [1], TypeError, "b0_vals"),
+    ],
+)
+def test_el_test_invalid_args(origin_two_regressors, b0_vals, param_nums, error, match):
+    with pytest.raises(error, match=match):
+        origin_two_regressors.el_test(b0_vals, param_nums, result_object=True)
+
+
+@pytest.mark.parametrize("param_nums", [[True], np.True_, np.array([True])])
+def test_el_test_bool_position_deprecated(origin_two_regressors, param_nums):
+    # the intercept was prepended to param_nums, so True tested the first slope
+    res = origin_two_regressors
+    expected = res.el_test([1.2], [1], result_object=True)
+    with pytest.warns(FutureWarning, match="Passing param_nums in this form") as rec:
+        out = res.el_test([1.2], param_nums, result_object=True)
+    assert rec[0].filename == __file__
+    assert_allclose(out.llr, expected.llr, rtol=1e-12)
+    assert_allclose(out.pvalue, stats.chi2.sf(expected.llr, 1), rtol=1e-12)
+
+
+@pytest.mark.parametrize("value", ["yes", 2, None])
+def test_el_test_return_weights_deprecated(origin_two_regressors, value):
+    # values that are only truthy or falsy worked; they warn and are used as
+    # their truth value
+    res = origin_two_regressors
+    expected = res.el_test([1.2], [1], return_weights=bool(value), result_object=False)
+    with pytest.warns(FutureWarning, match="Passing return_weights"):
+        out = res.el_test([1.2], [1], return_weights=value, result_object=False)
+    assert_equal(len(out), len(expected))
+    for actual, desired in zip(out, expected, strict=True):
+        assert_allclose(actual, desired, rtol=1e-12)
 
 
 def test_conf_int_el_pvalue_two_regressors(origin_two_regressors):

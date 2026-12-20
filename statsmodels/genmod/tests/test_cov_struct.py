@@ -9,6 +9,7 @@ give the same fit.
 """
 
 from pathlib import Path
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose
@@ -66,6 +67,14 @@ def _load_categorical(fname):
     return data[:, 1], data[:, 2:], data[:, 0]
 
 
+def _global_odds_ratio(endog_type):
+    # GlobalOddsRatio("nominal") is deprecated
+    if endog_type.lower() == "nominal":
+        with pytest.warns(FutureWarning, match=r'GlobalOddsRatio\("nominal"\)'):
+            return cov_struct.GlobalOddsRatio(endog_type)
+    return cov_struct.GlobalOddsRatio(endog_type)
+
+
 def _fitted_structures():
     # One fitted model for each dependence structure.  The unstructured
     # correlation is estimated from complete clusters, so that it is
@@ -106,7 +115,7 @@ def _fitted_structures():
         endog, exog, groups = _load_categorical(CATEGORICAL_DATA[klass])
         model = klass(endog, exog, groups, cov_struct=cs_ind)
         out[f"{kind}_ind"] = model, model.fit()
-        gor = cov_struct.GlobalOddsRatio(kind)
+        gor = _global_odds_ratio(kind)
         model = klass(endog, exog, groups, cov_struct=gor)
         out[f"gor_{kind}"] = model, model.fit(start_params=out[f"{kind}_ind"][1].params)
     return out
@@ -819,7 +828,7 @@ def _crude_or_reference(endog, groups, endog_type):
 def test_global_odds_ratio(endog_type, klass, klass_ind):
     endog, exog, groups = _load_categorical(CATEGORICAL_DATA[klass])
     result0 = klass(endog, exog, groups, cov_struct=klass_ind()).fit(ctol=CTOL)
-    gor = cov_struct.GlobalOddsRatio(endog_type)
+    gor = _global_odds_ratio(endog_type)
     model = klass(endog, exog, groups, cov_struct=gor)
     result = model.fit(ctol=CTOL, start_params=result0.params)
 
@@ -853,7 +862,7 @@ def test_global_odds_ratio_pairs_both_orders(endog_type, klass, swap):
         endog[:2] = endog[1::-1]
     groups = np.repeat(np.arange(len(pairs)), 2)
     exog = np.linspace(-1, 1, len(endog))[:, None]
-    gor = cov_struct.GlobalOddsRatio(endog_type)
+    gor = _global_odds_ratio(endog_type)
     klass(endog, exog, groups, cov_struct=gor)
     assert_allclose(gor.crude_or, 1.5, rtol=1e-12)
     assert_allclose(gor.dep_params, 1.5, rtol=1e-12)
@@ -868,7 +877,7 @@ def test_global_odds_ratio_endog_type_case(endog_type):
     endog, exog, groups = _load_categorical(CATEGORICAL_DATA[gee.OrdinalGEE])
     out = []
     for name in [endog_type, endog_type.lower()]:
-        gor = cov_struct.GlobalOddsRatio(name)
+        gor = _global_odds_ratio(name)
         model = gee.OrdinalGEE(endog, exog, groups, cov_struct=gor)
         assert gor.endog_type == endog_type.lower()
         expval = np.linspace(0.6, 0.2, len(model.endog_li[0]))
@@ -890,6 +899,26 @@ def test_global_odds_ratio_endog_type_invalid(endog_type, error):
         cov_struct.GlobalOddsRatio(endog_type)
 
 
+@pytest.mark.parametrize("endog_type", ["nominal", "NOMINAL"])
+def test_global_odds_ratio_nominal_deprecated(endog_type):
+    # The global odds ratio is generally not a valid working dependence
+    # structure for a nominal response.  "nominal" still gives the fit it
+    # gave before (test_global_odds_ratio) and warns at the caller.
+    match = r'GlobalOddsRatio\("nominal"\) is deprecated.*NominalIndependence'
+    with pytest.warns(FutureWarning, match=match) as record:
+        gor = cov_struct.GlobalOddsRatio(endog_type)
+    assert gor.endog_type == "nominal"
+    assert len(record) == 1
+    assert record[0].filename == __file__
+
+
+def test_global_odds_ratio_ordinal_no_warning():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        gor = cov_struct.GlobalOddsRatio("ordinal")
+    assert gor.endog_type == "ordinal"
+
+
 @pytest.mark.parametrize(
     "endog_type, klass, klass_ind",
     [
@@ -908,7 +937,7 @@ def test_global_odds_ratio_row_order(endog_type, klass, klass_ind):
     for rows in [np.arange(len(endog)), shuffled]:
         y, x, g = endog[rows], exog[rows], groups[rows]
         result0 = klass(y, x, g, cov_struct=klass_ind()).fit(ctol=CTOL)
-        gor = cov_struct.GlobalOddsRatio(endog_type)
+        gor = _global_odds_ratio(endog_type)
         result = klass(y, x, g, cov_struct=gor).fit(
             ctol=CTOL, start_params=result0.params
         )

@@ -1,12 +1,16 @@
 import copy
+from types import SimpleNamespace
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
+from scipy import stats
 
 import statsmodels.api as sm
 from statsmodels.imputation.bayes_mi import MI, BayesGaussMI
+from statsmodels.imputation.tests.results import results_barnard_rubin
 
 
 def test_pat_all_patterns():
@@ -57,7 +61,7 @@ def test_pat_six_variables():
 
     # The analysis through MI has finite estimates
     mi = MI(bm, sm.OLS, lambda d: (d[:, 0], d[:, 1:]), burn=0, nrep=3, skip=1)
-    r = mi.fit()
+    r = mi.fit(use_t=False)
     assert np.isfinite(r.params).all()
     assert np.isfinite(r.bse).all()
 
@@ -252,7 +256,7 @@ def test_MI():
         rs = np.random.RandomState(2342)
         imp = BayesGaussMI(x.copy(), rng=rs)
         mi = MI(imp, sm.OLS, model_args_fn, burn=0)
-        r = mi.fit()
+        r = mi.fit(use_t=False)
         r.summary()  # smoke test
         # TODO: why does the test tolerance need to be so slack?
         # There is unexpected variation across versions
@@ -324,7 +328,7 @@ MI_COV_HC1 = [
 def test_MI_rubin_rules():
     imp = FixedImputer(_fixed_datasets())
     mi = MI(imp, sm.OLS, _endog_exog, burn=0, nrep=3, skip=0)
-    r = mi.fit(results_cb=lambda res: res)
+    r = mi.fit(results_cb=lambda res: res, use_t=False)
 
     assert_allclose(r.params, MI_PARAMS, rtol=1e-10)
     assert_allclose(r.cov_params(), MI_COV, rtol=1e-10)
@@ -339,6 +343,92 @@ def test_MI_rubin_rules():
     assert_allclose(table["FMI"].to_numpy(dtype=float), MI_LAMBDA, rtol=1e-10)
 
 
+class OLSNoDfResid:
+    """OLS as an analysis model whose results have no df_resid"""
+
+    def __init__(self, model):
+        self.model = model
+
+    @classmethod
+    def from_formula(cls, formula, data):
+        return cls(sm.OLS.from_formula(formula, data))
+
+    def fit(self):
+        res = self.model.fit()
+        return SimpleNamespace(params=res.params, cov_params=res.cov_params)
+
+
+def _mi_imputed_datasets(model):
+    imp = FixedImputer(results_barnard_rubin.imputed_datasets())
+    return MI(imp, model, lambda d: (d,), formula="y ~ x1 + x2", burn=0, nrep=5, skip=0)
+
+
+@pytest.mark.parametrize("complete_df", [True, False])
+def test_MI_barnard_rubin(complete_df):
+    # use_t=True gives t inference with the Barnard-Rubin degrees of freedom
+    # and the fraction of missing information with the df term, using the
+    # df_resid of OLS (57) or, if the results have none, the large-sample
+    # degrees of freedom.
+    res = results_barnard_rubin
+    expected = res.dfcom_57 if complete_df else res.dfcom_inf
+    mi = _mi_imputed_datasets(sm.OLS if complete_df else OLSNoDfResid)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        r = mi.fit(use_t=True)
+
+    assert r.use_t
+    assert_allclose(r.params, res.params, rtol=1e-10)
+    assert_allclose(r.bse, res.bse, rtol=1e-10)
+    assert_allclose(r.lambda_, res.lam, rtol=1e-10)
+    assert_allclose(r.df_resid, expected["dfcom"], rtol=1e-15)
+    assert_allclose(r.df_resid_inference, expected["df"], rtol=1e-10)
+    assert_allclose(r.fmi, expected["fmi"], rtol=1e-10)
+    assert_allclose(r.pvalues, expected["pvalues"], rtol=1e-10)
+    assert_allclose(r.conf_int(), expected["conf_int_95"], rtol=1e-10)
+    assert_allclose(r.conf_int(0.1), expected["conf_int_90"], rtol=1e-10)
+    if complete_df:
+        table = r.summary().tables[1]
+        pvalues = table["P>|t|"].to_numpy(dtype=float)
+        assert_allclose(pvalues, expected["pvalues"], rtol=1e-10)
+        fmi = table["FMI"].to_numpy(dtype=float)
+        assert_allclose(fmi, expected["fmi"], rtol=1e-10)
+
+
+@pytest.mark.parametrize("use_t", ["no", 1])
+def test_MI_use_t_invalid(use_t):
+    mi = _mi_imputed_datasets(sm.OLS)
+    with pytest.raises(TypeError, match="use_t must be a bool"):
+        mi.fit(use_t=use_t)
+
+
+@pytest.mark.parametrize("use_t", [None, False])
+def test_MI_use_t_normal(use_t):
+    # use_t=False keeps the normal distribution and the FMI without the df
+    # term; the default does the same with a FutureWarning
+    res = results_barnard_rubin
+    mi = _mi_imputed_datasets(sm.OLS)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        r = mi.fit(use_t=use_t)
+    if use_t is None:
+        assert len(record) == 1
+        assert record[0].category is FutureWarning
+        assert "After statsmodels 0.18 is released" in str(record[0].message)
+        assert record[0].filename == __file__
+    else:
+        assert len(record) == 0
+
+    assert not r.use_t
+    assert not hasattr(r, "df_resid_inference")
+    assert_allclose(r.fmi, res.lam, rtol=1e-10)
+    assert_allclose(r.lambda_, res.lam, rtol=1e-10)
+    params, bse = np.asarray(res.params), np.asarray(res.bse)
+    assert_allclose(r.pvalues, 2 * stats.norm.sf(np.abs(params / bse)), rtol=1e-9)
+    q = stats.norm.ppf(0.975) * bse
+    expected = np.column_stack([params - q, params + q])
+    assert_allclose(r.conf_int(), expected, rtol=1e-10)
+
+
 @pytest.mark.parametrize("how", ["fit_args", "fit_kwds"])
 def test_MI_fit_args_fit_kwds(how):
     # OLS.fit(method, cov_type) through fit_args, or cov_type through fit_kwds
@@ -348,7 +438,7 @@ def test_MI_fit_args_fit_kwds(how):
         kwds = {"fit_kwds": lambda d: {"cov_type": "HC1"}}
     imp = FixedImputer(_fixed_datasets())
     mi = MI(imp, sm.OLS, _endog_exog, burn=0, nrep=3, skip=0, **kwds)
-    r = mi.fit()
+    r = mi.fit(use_t=False)
     assert_allclose(r.params, MI_PARAMS, rtol=1e-10)
     assert_allclose(r.cov_params(), MI_COV_HC1, rtol=1e-10)
 
@@ -366,7 +456,7 @@ def test_MI_xfunc():
         skip=0,
         xfunc=lambda d: d * np.r_[1.0, 1.0, 2.0],
     )
-    r = mi.fit()
+    r = mi.fit(use_t=False)
     scale = np.r_[1.0, 1.0, 0.5]
     assert_allclose(r.params, np.asarray(MI_PARAMS) * scale, rtol=1e-10)
     assert_allclose(r.cov_params(), np.outer(scale, scale) * MI_COV, rtol=1e-10)
@@ -403,7 +493,7 @@ def test_MI_stat():
         rs = np.random.RandomState(2342)
         imp = BayesGaussMI(x.copy(), rng=rs)
         mi = MI(imp, sm.OLS, model_args, nrep=100, skip=10)
-        r = mi.fit()
+        r = mi.fit(use_t=False)
 
         # Check the SE
         d = np.abs(r.bse[0] - exp[j]) / exp[j]
@@ -435,7 +525,7 @@ def test_mi_formula():
     def results_cb(x):
         return x
 
-    r = mi.fit(results_cb=results_cb)
+    r = mi.fit(results_cb=results_cb, use_t=False)
     r.summary()  # smoke test
     # TODO: why does the test tolerance need to be so slack?
     # There is unexpected variation across versions

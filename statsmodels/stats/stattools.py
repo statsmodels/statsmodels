@@ -46,8 +46,18 @@ def durbin_watson(resids, axis=0):
     always be between 0 and 4. The closer to 0 the statistic, the more
     evidence for positive serial correlation. The closer to 4, the more
     evidence for negative serial correlation.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean ``resids`` are converted to double. The squared
+       differences of small integer data overflowed and gave a wrong
+       statistic.
+
+       Complex ``resids`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
-    resids = np.asarray(resids)
+    resids = array_like(resids, "resids", dtype=np.floating, allow_complex=False)
     diff_resids = np.diff(resids, 1, axis=axis)
     dw = np.sum(diff_resids**2, axis=axis) / np.sum(resids**2, axis=axis)
     return dw
@@ -85,7 +95,7 @@ def omni_normtest(resids, axis=0):
     """
     # TODO: change to exception in summary branch and catch in summary()
     #   behavior changed between scipy 0.9 and 0.10
-    resids = np.asarray(resids)
+    resids = array_like(resids, "resids", dtype=np.floating, mindim=0)
     axis = int_like(axis, "axis", optional=False)
     if axis >= resids.ndim or axis < -resids.ndim:
         # an out-of-range axis used to leak a bare IndexError from the
@@ -145,8 +155,14 @@ def jarque_bera(resids, axis=0):
 
     where n is the number of data points, S is the sample skewness, and K is
     the sample kurtosis of the data.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``resids`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
-    resids = np.atleast_1d(np.asarray(resids, dtype=float))
+    resids = array_like(resids, "resids")
     if resids.size < 2:
         raise ValueError("resids must contain at least 2 elements")
     # Calculate residual skewness and kurtosis
@@ -920,13 +936,19 @@ def medcouple(y, axis=0, use_fast=True):
     .. [*] Guy Brys, Mia Hubert and Anja Struyf (2004) A Robust Measure
        of Skewness; JCGS 13 (4), 996-1017.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``y`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [*] M. Hubert and E. Vandervieren, "An adjusted boxplot for skewed
        distributions" Computational Statistics & Data Analysis, vol. 52, pp.
        5186-5201, August 2008.
     """
-    y = np.asarray(y, dtype=np.double)  # GH 4243
+    y = array_like(y, "y")  # GH 4243
     if axis is None:
         return _medcouple_1d(y.ravel(), use_fast=use_fast)
 

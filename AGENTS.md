@@ -256,10 +256,35 @@ in review. Check before submitting:
   `float64`. When in doubt, convert to `float64`; `array_like` does this by
   default (`dtype=np.double`), so do not pass `dtype=None` only to keep an
   integer dtype. Do not add separate code paths for integer input, or tests
-  of integer-only behavior such as integer overflow. Keep an integer dtype
-  only for values the code needs as integers: indices, lags, group or
-  category labels, and counts used as sizes or repeats (as `np.intp`, see
-  "Testing conventions").
+  of integer-only behavior such as integer overflow; test instead that
+  integer input gives the `float64` result (see "Testing conventions"). Keep
+  an integer dtype only for values the code needs as integers: indices,
+  lags, group or category labels, and counts used as sizes or repeats (as
+  `np.intp`, see "Testing conventions"). Convert with these helpers:
+  - `array_like(x, "x", dtype=np.floating)` where the data become an
+    ndarray. It converts integer, boolean and half precision input to
+    `float64` and keeps `float32`, `float64` and complex input. Add
+    `mindim=0` where a scalar must stay 0-d; by default it becomes 1-d.
+  - `allow_complex=False` in `array_like` for data, since no statistic is
+    defined for complex values. Complex input whose imaginary part is 0 is
+    converted to the real dtype of the same precision, and other complex
+    input gives a deprecation `FutureWarning`. Keep complex input only
+    where it is valid, such as parameters during complex step
+    differentiation.
+  - `_to_float(x)` from `statsmodels.tools.validation.validation`
+    where the type of the input must be kept: a pandas object whose index
+    is used later, or a value that may be an array or a scalar and is
+    returned the same way. It converts integer and boolean dtypes and the
+    pandas nullable and pyarrow dtypes (`Int64`, `Float64`, `boolean`,
+    `double[pyarrow]`, ...), with missing values (`pd.NA`) as NaN, also
+    those columns of a DataFrame, and returns everything else unchanged.
+    `np.asarray` of a DataFrame with such columns is an object array, so
+    convert pandas input with one of these helpers. A parameter that can
+    only be a scalar uses `float_like` instead.
+  - `_check_complex(x, "x")` from the same module for the complex check of
+    a value that `array_like` does not convert. Do not pass the result of
+    `_to_float` or `_check_complex` to `np.asarray` or `array_like`: that
+    is one `array_like` call, with `allow_complex=False`.
 - For the degenerate input that a change touches (empty, constant, NaN,
   rank-deficient design), raise a clear error or return NaN by a documented
   rule, and test it. Do not return a plausible number silently. Silence a
@@ -283,6 +308,30 @@ in review. Check before submitting:
 - A regression test must fail on `main` and pass with the fix: run it on both,
   and check that each branch the change adds is guarded (alter the changed
   line and a test must fail). Parametrize over the cases the code branches on.
+- Test a function that takes numeric array input with several dtypes, not
+  only `float64`, and check that each gives the `float64` result. The usual
+  set is `bool`, `int8`, `uint8`, `np.intp`, `float32` and `float64`, all
+  holding the same values (0 and 1 where `bool` is included), parametrized
+  over the dtype. Compare `float32` at single precision where the code keeps
+  it. A missing conversion at entry shows up this way: small integer types
+  overflow in products (`x @ x`, `x**2`), `uint8` wraps around in negation
+  and differences (`-x`, `x - y`, `np.diff`), and `np.sqrt` or `np.log` of
+  `int8`, `uint8` or `bool` data is half precision. Add other dtypes where
+  the function calls for them, for example `bool` for arguments that are
+  masks or indicators.
+- Where a function takes pandas input, also test the pandas dtypes that hold
+  missing values with the `nullable_dtype` fixture (masked `Float64`, `Int64`,
+  ... and pyarrow dtypes): the input with `pd.NA` must give the result of the
+  float64 input with NaN in the same places.
+- Where a function accepts complex input, also test `complex64` and
+  `complex128`, with two kinds of values: real data promoted to complex, so
+  that the imaginary part is 0, and complex data with a nonzero imaginary
+  part, including purely imaginary values (real part 0). Promoted real data
+  must give the `float64` result; check complex data against a closed form
+  or another package. Code written for real data often fails for complex
+  data, even when the imaginary part is 0: `x.T @ x` needs the conjugate
+  transpose, sorting and `<` compare complex values lexicographically, and a
+  cast to a real dtype drops the imaginary part with only a `ComplexWarning`.
 - Use `rtol`, and give a reason for every `atol` (the default `atol` of
   `np.isclose` is 1e-8 and treats small valid values as zero). Do not assert
   exact zero or NaN for a value that is zero only because of rounding, and do

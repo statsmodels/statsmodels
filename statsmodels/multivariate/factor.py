@@ -188,7 +188,7 @@ class Factor(Model):
             if endog_names is None:
                 # The column names of a DataFrame correlation matrix
                 endog_names = getattr(corr, "columns", None)
-            corr = self.corr = np.asarray(corr)
+            corr = self.corr = array_like(corr, "corr", dtype=np.floating)
             k_endog = self.corr.shape[0]
             self.endog = None
 
@@ -939,7 +939,7 @@ class FactorResults:
 
         if transform is False and endog is not None:
             # no transformation in this case
-            endog = np.asarray(endog)
+            endog = array_like(endog, "endog", dtype=np.floating)
         else:
             # we need to standardize with the original mean and scale
             if self.model.endog is not None:
@@ -948,7 +948,7 @@ class FactorResults:
                 if endog is None:
                     endog = self.model.endog
                 else:
-                    endog = np.asarray(endog)
+                    endog = array_like(endog, "endog", dtype=np.floating)
             else:
                 raise ValueError(
                     "If transform is True, then `endog` needs to be available "

@@ -36,6 +36,7 @@ import numpy as np
 from scipy import special
 
 from statsmodels.base.model import GenericLikelihoodModel
+from statsmodels.tools.validation import array_like
 
 # redefine some shortcuts
 np_log = np.log
@@ -220,4 +221,6 @@ class TLinearModel(GenericLikelihoodModel):
         """
         if exog is None:
             exog = self.exog
+        else:
+            exog = array_like(exog, "exog", dtype=np.floating, mindim=None)
         return np.dot(exog, params[:self.exog.shape[1]])

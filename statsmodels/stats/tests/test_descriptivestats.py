@@ -8,7 +8,6 @@ from statsmodels.iolib.table import SimpleTable
 from statsmodels.stats import descriptivestats
 from statsmodels.stats.descriptivestats import (
     PERCENTILES,
-    Describe,
     Description,
     describe,
     nancount,
@@ -120,10 +119,15 @@ def test_deprecated_constants():
         descriptivestats.NOT_A_NAME  # noqa: B018
 
 
-def test_describe_deprecated():
-    with pytest.warns(FutureWarning, match="Describe is deprecated"):
-        with pytest.raises(NotImplementedError, match="Describe has been removed"):
-            Describe(pd.DataFrame({"a": [1.0, 2.0]}))
+def test_describe_removed():
+    # Describe raised NotImplementedError since 0.14.0 and is removed.
+    # Description and describe replace it.
+    import statsmodels.stats.api as sms
+
+    with pytest.raises(AttributeError, match="has no attribute 'Describe'"):
+        descriptivestats.Describe  # noqa: B018
+    assert "Describe" not in sms.__all__
+    assert not hasattr(sms, "Describe")
 
 
 data5 = [
@@ -412,6 +416,21 @@ def test_description_no_columns_selected(data, kwargs, match):
         Description(data, **kwargs)
 
 
+@pytest.mark.parametrize("dtype", [bool, "boolean"])
+def test_description_bool_columns(dtype):
+    # bool columns are 0/1 numeric data. They were dropped, and data with only
+    # bool columns raised.
+    x = np.arange(40) % 3 == 0
+    data = pd.DataFrame({"a": x, "b": ~x}, dtype=dtype)
+    expected = Description(data.astype(float)).frame
+    pd.testing.assert_frame_equal(Description(data).frame, expected)
+    assert (data.dtypes == dtype).all()
+    data["c"] = np.linspace(0.0, 1.0, 40)
+    res = Description(data).frame
+    assert list(res.columns) == ["a", "b", "c"]
+    assert_allclose(res.loc["mean", "a"], x.mean(), rtol=1e-14)
+
+
 def test_large_ntop(df):
     res = Description(df, ntop=15)
     assert "top_15" in res.frame.index
@@ -666,6 +685,19 @@ def test_std_err(df):
     """
     np.testing.assert_allclose(
         Description(df["a"]).frame.loc["std_err"], scipy.stats.sem(df["a"])
+    )
+
+
+def test_std_err_float32():
+    # float32 data raised a TypeError with pandas 3, which does not set the
+    # double standard errors in the float32 standard deviations
+    x = np.random.default_rng(1218).standard_normal(50).astype(np.float32)
+    res = Description(x).frame
+    # pandas computes the standard deviation of float32 data in float32
+    assert_allclose(
+        res.loc["std_err"].to_numpy(dtype=float),
+        scipy.stats.sem(x.astype(np.float64)),
+        rtol=1e-5,
     )
 
 

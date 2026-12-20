@@ -54,9 +54,11 @@ We can load a dataframe with selected columns from the unit test module.
     # Optimal penalization weights alpha can be obtained through generalized
     # cross-validation or k-fold cross-validation.
     # The alpha above are from the unit tests against the R mgcv package.
-    # The rng provided ensures reproducibility of the k-fold cross-validation results.
+    # The rng provided to each method ensures reproducibility: the
+    # generalized cross-validation search takes random steps and the
+    # k-fold cross-validation assigns observations to folds at random.
 
-    gam_bs.select_penweight()[0]
+    gam_bs.select_penweight(rng=np.random.default_rng(20260709))[0]
     rng = np.random.default_rng(20260709)
     gam_bs.select_penweight_kfold(rng=rng)[0]
 

@@ -8,7 +8,7 @@ import inspect
 import warnings
 
 import numpy as np
-from numpy.testing import assert_allclose, assert_equal
+from numpy.testing import assert_allclose, assert_array_equal, assert_equal
 import pandas as pd
 import pytest
 import scipy.stats
@@ -743,6 +743,104 @@ class _DoubledCovariance(GaussianCovariance):
     # which covariance the model uses
     def get_cov(self, time, sc, sm):
         return 2 * super().get_cov(time, sc, sm)
+
+
+# Whether BFGS reports convergence in a replication depends on the platform.
+# The bootstrap and the hand-written replications fit the same models, which
+# is compared exactly. Where BFGS stops depends on rounding in the linear
+# algebra of the platform (on macOS one estimate differs by 1e-7 relative), so
+# the estimates are compared to the accuracy of BFGS and not to rounding
+@pytest.mark.filterwarnings("ignore::statsmodels.tools.sm_exceptions.ConvergenceWarning")
+@pytest.mark.parametrize(
+    "method, rng_type, noise, cov, nrep",
+    [
+        ("bfgs", np.random.default_rng, False, None, 3),
+        ("bfgs", np.random.RandomState, True, _DoubledCovariance, 2),
+        (None, np.random.default_rng, False, None, 2),
+    ],
+)
+def test_bootstrap_resamples_groups(method, rng_type, noise, cov, nrep, monkeypatch):
+    # The bootstrap of the base class resampled single observations, which
+    # repeats time points within a group, and its default method "nm" is not
+    # a method of ProcessMLE.fit
+    rng = np.random.default_rng(20261219)
+    y, x_mean, x_sc, x_sm, x_no, time, groups = setup1(50, model1, noise, rng=rng)
+    cov = None if cov is None else cov()
+    res = ProcessMLE(y, x_mean, x_sc, x_sm, x_no, time, groups, cov=cov).fit(
+        method="bfgs"
+    )
+
+    # Hand-written group bootstrap: draw the groups with replacement and
+    # number them, so that a group drawn twice enters as two groups
+    rng = rng_type(912)
+    labels = np.unique(groups)
+    expected = []
+    hand_models = []
+    for _ in range(nrep):
+        pick = rng.choice(labels, size=len(labels))
+        idx = np.concatenate([np.flatnonzero(groups == g) for g in pick])
+        new_groups = np.repeat(np.arange(len(pick)), 5)
+        mod = ProcessMLE(
+            y[idx],
+            x_mean[idx],
+            x_sc[idx],
+            x_sm[idx],
+            x_no[idx] if noise else None,
+            time[idx],
+            new_groups,
+            cov=cov,
+        )
+        expected.append(mod.fit(method=method).params)
+        hand_models.append(mod)
+    expected = np.array(expected)
+
+    models = []
+    fit = ProcessMLE.fit
+
+    def fit_spy(self, *args, **kwargs):
+        models.append(self)
+        return fit(self, *args, **kwargs)
+
+    monkeypatch.setattr(ProcessMLE, "fit", fit_spy)
+    mean, std, params = res.bootstrap(nrep=nrep, method=method, rng=rng_type(912))
+    # atol is the accuracy of BFGS for an estimate that is close to zero
+    tol = {"rtol": 1e-5, "atol": 1e-5}
+    assert_allclose(params, expected, **tol)
+    assert_allclose(mean, expected.mean(0), **tol)
+    assert_allclose(std, expected.std(0), **tol)
+    assert res.bootstrap_results is params
+
+    assert len(models) == nrep
+    for mod, hand in zip(models, hand_models, strict=True):
+        for name in ("endog", "exog", "exog_scale", "exog_smooth", "time", "groups"):
+            assert_array_equal(getattr(mod, name), getattr(hand, name))
+        if noise:
+            assert_array_equal(mod.exog_noise, hand.exog_noise)
+    n_repeated = 0
+    for mod in models:
+        assert mod.cov is res.model.cov
+        assert mod.endog.shape == (50,)
+        assert len(np.unique(mod.groups)) == 10
+        for g in np.unique(mod.groups):
+            # five observations at distinct time points
+            assert len(np.unique(mod.time[mod.groups == g])) == 5
+        # groups drawn more than once
+        n_repeated += 10 - len(np.unique(mod.endog[::5]))
+    assert n_repeated > 0
+
+
+def test_bootstrap_options(capsys):
+    res = ProcessMLE(*_fit_data()).fit(method="bfgs")
+    assert capsys.readouterr().out == ""
+    _, _, params = res.bootstrap(nrep=1, method="bfgs", disp=True, store=False, rng=0)
+    # disp prints the log-likelihood and the norm of the score
+    out = capsys.readouterr().out.split()
+    assert out[0] == "L="
+    assert "|G|=" in out
+    assert params.shape == (1, res.params.shape[0])
+    assert not hasattr(res, "bootstrap_results")
+    with pytest.raises(ValueError, match="nrep must be a positive"):
+        res.bootstrap(nrep=0)
 
 
 def _formula_data(nobs=40):

@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 from statsmodels.tsa.arima.tools import standardize_lag_order, validate_basic
 from statsmodels.tsa.base.tsa_model import TimeSeriesModel
 from statsmodels.tsa.statespace.tools import (
@@ -19,6 +19,17 @@ from statsmodels.tsa.statespace.tools import (
     prepare_trend_spec,
     unconstrain_stationary_univariate as unconstrain,
 )
+
+
+class _SpecificationData(TimeSeriesModel):
+    """
+    The data of a specification
+
+    The model that uses the specification, such as the state space SARIMAX,
+    decides whether complex data are supported.
+    """
+
+    _allow_complex_data = True
 
 
 class SARIMAXSpecification:
@@ -413,7 +424,7 @@ class SARIMAXSpecification:
         if (validate_specification and validate_exog and exog is not None and
                 len(self.trend_poly) > 0 and self.trend_poly[0] == 1):
             # Figure out if we have any constant columns
-            x = np.asanyarray(exog)
+            x = array_like(exog, "exog", dtype=np.floating)
             ptp0 = np.ptp(x, axis=0)
             col_is_const = ptp0 == 0
             nz_const = col_is_const & (x[0] != 0)
@@ -472,8 +483,8 @@ class SARIMAXSpecification:
         # Create an underlying time series model, to handle endog / exog,
         # especially validating shapes, retrieving names, and potentially
         # providing us with a time series index
-        self._model = TimeSeriesModel(endog, exog=exog, dates=dates, freq=freq,
-                                      missing=missing)
+        self._model = _SpecificationData(endog, exog=exog, dates=dates,
+                                         freq=freq, missing=missing)
         self.endog = None if faux_endog else self._model.endog
         self.exog = self._model.exog
 

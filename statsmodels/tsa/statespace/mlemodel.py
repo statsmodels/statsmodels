@@ -23,7 +23,6 @@ import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.eval_measures import aic, aicc, bic, hqic
 from statsmodels.tools.numdiff import (
-    _get_epsilon,
     approx_fprime,
     approx_fprime_cs,
     approx_hess3,
@@ -93,7 +92,7 @@ def _handle_args(names, defaults, *args, **kwargs):
 
 def _relative_epsilon(params, s, floor=None):
     """
-    Steps of complex-step derivatives, relative to the parameters
+    Steps of numerical derivatives, relative to the parameters
 
     Parameters
     ----------
@@ -207,6 +206,10 @@ class MLEModel(tsbase.TimeSeriesModel):
     child class (and the `transform` and `untransform` methods, if needed).
     """
 
+    # The state space representation has complex variants, so complex endog is
+    # not deprecated as in other models
+    _allow_complex_data = True
+
     def __init__(self, endog, k_states, exog=None, dates=None, freq=None, **kwargs):
         # Initialize the model base
         super().__init__(endog=endog, exog=exog, dates=dates, freq=freq, missing="none")
@@ -242,12 +245,13 @@ class MLEModel(tsbase.TimeSeriesModel):
         exog : ndarray or None
             The exogenous data, if any.
         """
-        endog = np.require(
-            np.array(self.data.orig_endog, copy=True), requirements=["W", "C"]
+        # integer and boolean data are converted to double, as in ModelData
+        endog = array_like(
+            self.data.orig_endog, "endog", dtype=np.floating, mindim=0, order="C"
         ).copy()
         exog = self.data.orig_exog
         if exog is not None:
-            exog = np.array(exog)
+            exog = array_like(exog, "exog", dtype=np.floating).copy()
 
         # Base class may allow 1-dim data, whereas we need 2-dim
         if endog.ndim == 1:
@@ -691,6 +695,12 @@ class MLEModel(tsbase.TimeSeriesModel):
             - 'approx_centered' : bool, optional - If True, numerical
               approximations computed using finite difference methods use a
               centered approximation. Default is False.
+
+            .. versionchanged:: 0.16.0
+
+               The dict is not changed. Before, 'approx_complex_step' and
+               'approx_centered' were removed from it, so that a later call
+               with the same dict used complex-step differentiation.
         method : str, optional
             The `method` determines which solver from `scipy.optimize`
             is used, and it can be chosen from among the following strings:
@@ -1367,7 +1377,13 @@ class MLEModel(tsbase.TimeSeriesModel):
                     _res.forecasts_error_cov.imag / epsilon[i]
                 )
         elif not approx_centered:
-            epsilon = _get_epsilon(params, 2, None, n)
+            epsilon = self._finite_difference_epsilon(
+                params,
+                2,
+                transformed=transformed,
+                includes_fixed=includes_fixed,
+                **kwargs,
+            )
             ei = np.zeros((n,), float)
             for i in range(n):
                 ei[i] = epsilon[i]
@@ -1388,7 +1404,17 @@ class MLEModel(tsbase.TimeSeriesModel):
                 ) / epsilon[i]
                 ei[i] = 0.0
         else:
-            epsilon = _get_epsilon(params, 3, None, n) / 2.0
+            epsilon = (
+                self._finite_difference_epsilon(
+                    params,
+                    3,
+                    centered=True,
+                    transformed=transformed,
+                    includes_fixed=includes_fixed,
+                    **kwargs,
+                )
+                / 2.0
+            )
             ei = np.zeros((n,), float)
             for i in range(n):
                 ei[i] = epsilon[i]
@@ -1480,6 +1506,14 @@ class MLEModel(tsbase.TimeSeriesModel):
            With ``transformed=False``, the parameters were transformed twice
            in the numerical derivatives, which gave wrong values, and with
            fixed parameters it raised unless ``includes_fixed`` was True.
+
+           With finite differences, the step of a parameter below 0.1 in
+           absolute value is that of the larger of the parameter and its
+           scale in one observation (the inverse of the root mean square of
+           its scores), if that scale is below 0.1. Before, it was always that
+           of a parameter of 0.1, which is far too large for parameters such
+           as the variances of data in small units, and gave a wrong
+           information matrix.
 
         References
         ----------
@@ -1601,6 +1635,18 @@ class MLEModel(tsbase.TimeSeriesModel):
             divided by the number of observations in the loglikelihood,
             ``nobs - loglikelihood_burn``.
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           With finite differences, the step of a parameter below 0.1 in
+           absolute value is that of the larger of the parameter and its
+           scale in one observation (the inverse of the root mean square of
+           its scores), if that scale is below 0.1. Before, it was always that
+           of a parameter of 0.1, which is far too large for parameters such
+           as the variances of data in small units, and gave a wrong
+           information matrix.
+
         References
         ----------
         Berndt, Ernst R., Bronwyn Hall, Robert Hall, and Jerry Hausman. 1974.
@@ -1637,10 +1683,62 @@ class MLEModel(tsbase.TimeSeriesModel):
         kwargs["complex_step"] = True
         return approx_fprime_cs(params, self.loglike, epsilon=epsilon, kwargs=kwargs)
 
+    def _finite_difference_epsilon(self, params, s, centered=False, **kwargs):
+        """
+        Steps of finite-difference derivatives of the loglikelihood
+
+        The steps are ``EPS**(1/s) * max(|params|, floor)``, relative to the
+        parameters as given (`kwargs` are passed to `loglikeobs`). Steps
+        relative to a parameter that is zero, or close to zero, would be so
+        small that rounding errors dominate, so they are floored by the
+        smaller of 0.1 and the scale of the parameter in one observation, the
+        inverse of the root mean square of its scores. These scores are finite
+        differences with steps relative to the parameters (those of a
+        parameter of 0.1 for a parameter that is zero). Unlike a fixed floor of
+        0.1, this floor follows the units of the data. It only matters for
+        parameters below 0.1 in absolute value.
+        """
+        params = np.array(params, ndmin=1)
+        floor = np.full(params.shape, 0.1)
+        small = np.abs(params) < 0.1
+        if np.any(small):
+
+            def loglikeobs(small_params):
+                full_params = params.copy()
+                full_params[small] = small_params
+                return self.loglikeobs(full_params, **kwargs)
+
+            # The loglikelihood of each observation is needed even if memory
+            # conservation does not store it
+            memory_no_likelihood = self.ssm.memory_no_likelihood
+            self.ssm.memory_no_likelihood = False
+            try:
+                score_obs = approx_fprime(
+                    params[small],
+                    loglikeobs,
+                    epsilon=_relative_epsilon(params[small], 3 if centered else 2),
+                    centered=centered,
+                )
+            finally:
+                self.ssm.memory_no_likelihood = memory_no_likelihood
+            nobs = self.nobs - self.ssm.loglikelihood_burn
+            # A parameter that does not change the loglikelihood keeps 0.1
+            with np.errstate(divide="ignore"):
+                scale = np.sqrt(nobs / np.sum(score_obs**2, axis=0))
+            floor[small] = np.fmin(0.1, scale)
+        return _relative_epsilon(params, s, floor=floor)
+
     def _score_finite_difference(self, params, approx_centered=False, **kwargs):
         kwargs["transformed"] = True
+        epsilon = self._finite_difference_epsilon(
+            params, 3 if approx_centered else 2, centered=approx_centered, **kwargs
+        )
         return approx_fprime(
-            params, self.loglike, kwargs=kwargs, centered=approx_centered
+            params,
+            self.loglike,
+            epsilon=epsilon,
+            kwargs=kwargs,
+            centered=approx_centered,
         )
 
     def _score_harvey(self, params, approx_complex_step=True, **kwargs):
@@ -1806,6 +1904,12 @@ class MLEModel(tsbase.TimeSeriesModel):
            0.1 in absolute value. Before, they took the steps of a parameter
            of 0.1, which are far too large for parameters such as the
            variances of data in small units, and gave wrong scores.
+
+           With finite differences, the step of a parameter below 0.1 in
+           absolute value is that of the larger of the parameter and its
+           scale in one observation (the inverse of the root mean square of
+           its scores), if that scale is below 0.1. Before, it was always that
+           of a parameter of 0.1, and gave wrong scores in the same way.
         """
         (
             transformed,
@@ -1950,6 +2054,12 @@ class MLEModel(tsbase.TimeSeriesModel):
            0.1 in absolute value. Before, they took the steps of a parameter
            of 0.1, which are far too large for parameters such as the
            variances of data in small units, and gave wrong scores.
+
+           With finite differences, the step of a parameter below 0.1 in
+           absolute value is that of the larger of the parameter and its
+           scale in one observation (the inverse of the root mean square of
+           its scores), if that scale is below 0.1. Before, it was always that
+           of a parameter of 0.1, and gave wrong scores in the same way.
         """
         method = string_like(method, "method", options=("approx", "harvey"))
 
@@ -2022,9 +2132,16 @@ class MLEModel(tsbase.TimeSeriesModel):
             # Differentiate with respect to the parameters as given, so that
             # fixed parameters are set after any transformation
             kwargs["includes_fixed"] = includes_fixed
+            epsilon = self._finite_difference_epsilon(
+                params[free_index],
+                3 if approx_centered else 2,
+                centered=approx_centered,
+                **kwargs,
+            )
             return approx_fprime(
                 params[free_index],
                 self.loglikeobs,
+                epsilon=epsilon,
                 kwargs=kwargs,
                 centered=approx_centered,
             )
@@ -2098,7 +2215,9 @@ class MLEModel(tsbase.TimeSeriesModel):
            root mean square of its scores), if that scale is below 0.1.
            Before, it was always that of a parameter of 0.1, which is far too
            large for parameters such as the variances of data in small units,
-           and gave a wrong Hessian.
+           and gave a wrong Hessian. The same holds for finite differences
+           (``approx_complex_step=False``), with every method, where the scale
+           is computed from finite-difference scores.
         """
         transformed, method, approx_complex_step, approx_centered, kwargs = (
             _handle_args(
@@ -2229,9 +2348,11 @@ class MLEModel(tsbase.TimeSeriesModel):
         )
 
         if not approx_centered:
-            epsilon = _get_epsilon(params, 3, None, len(params))
+            epsilon = self._finite_difference_epsilon(params, 3, **kwargs)
         else:
-            epsilon = _get_epsilon(params, 4, None, len(params)) / 2
+            epsilon = (
+                self._finite_difference_epsilon(params, 4, centered=True, **kwargs) / 2
+            )
         hessian = approx_fprime(
             params,
             self._score_finite_difference,
@@ -2512,7 +2633,7 @@ class MLEModel(tsbase.TimeSeriesModel):
                     " additional exogenous values via the"
                     " `exog` argument."
                 )
-            exog = np.array(exog)
+            exog = array_like(exog, "exog", dtype=np.floating)
             required_exog_shape = (out_of_sample, self.k_exog)
             try:
                 exog = exog.reshape(required_exog_shape)
@@ -3229,9 +3350,9 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         # Setup the cache
         self._cache = {}
 
-        # Handle covariance matrix calculation
-        if cov_kwds is None:
-            cov_kwds = {}
+        # Handle covariance matrix calculation; copy cov_kwds so that the
+        # caller's dict does not change
+        cov_kwds = {} if cov_kwds is None else dict(cov_kwds)
         self._cov_approx_complex_step = cov_kwds.pop("approx_complex_step", True)
         self._cov_approx_centered = cov_kwds.pop("approx_centered", False)
         try:

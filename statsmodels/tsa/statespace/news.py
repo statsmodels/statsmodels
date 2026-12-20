@@ -4,8 +4,6 @@ News for state space models
 Author: Chad Fulton
 License: BSD-3
 """
-from statsmodels.compat.pandas import FUTURE_STACK
-
 import numpy as np
 import pandas as pd
 
@@ -498,7 +496,7 @@ class NewsResults:
         # tolerance are left out, so that a date or variable whose impacts
         # are all within the tolerance selects no rows rather than raising a
         # KeyError
-        s = self.weights.stack(level=[0, 1], **FUTURE_STACK)
+        s = self.weights.stack(level=[0, 1], future_stack=True)
         df = s.rename("weight").to_frame()
         if len(self.updates_iloc):
             df["forecast (prev)"] = self.update_forecasts
@@ -524,7 +522,7 @@ class NewsResults:
 
     @property
     def _revision_grouped_impacts(self):
-        s = self.revision_grouped_impacts.stack(**FUTURE_STACK)
+        s = self.revision_grouped_impacts.stack(future_stack=True)
         df = s.rename("impact").to_frame()
         df = df.reindex(["revision date", "revised variable", "impact"],
                         axis=1)
@@ -607,7 +605,7 @@ class NewsResults:
     def _get_revision_details_by_impact(self, key=None):
         # The revision_details_by_impact table, with the rows of `key`
         # selected as in _get_details_by_impact
-        weights = self.revision_weights.stack(level=[0, 1], **FUTURE_STACK)
+        weights = self.revision_weights.stack(level=[0, 1], future_stack=True)
         df = pd.concat([
             self.revised.reindex(weights.index),
             self.revised_prev.rename("observed (prev)").reindex(weights.index),
@@ -695,7 +693,7 @@ class NewsResults:
         example, viewing the details of data updates on a particular variable
         or date of interest.
         """
-        s = self.weights.stack(level=[0, 1], **FUTURE_STACK)
+        s = self.weights.stack(level=[0, 1], future_stack=True)
         df = s.rename("weight").to_frame()
         if len(self.updates_iloc):
             df["forecast (prev)"] = self.update_forecasts
@@ -787,7 +785,7 @@ class NewsResults:
         allows, for example, viewing the details of data revisions on a
         particular variable or date of interest.
         """
-        weights = self.revision_weights.stack(level=[0, 1], **FUTURE_STACK)
+        weights = self.revision_weights.stack(level=[0, 1], future_stack=True)
 
         df = pd.concat([
             self.revised_prev.rename("observed (prev)").reindex(weights.index),
@@ -1176,7 +1174,7 @@ class NewsResults:
         # rounding errors and is shown as 1.0 or 0. (The grouped revisions
         # have no weight.)
         weights = self.weights if source == "news" else self.revision_weights
-        weights = weights.stack(level=[0, 1], **FUTURE_STACK)
+        weights = weights.stack(level=[0, 1], future_stack=True)
         scales = np.abs(weights).groupby(level=[1, 3]).max()
         pairs = pd.MultiIndex.from_arrays([details.index.get_level_values(3),
                                            details.index.get_level_values(1)])
@@ -1770,7 +1768,7 @@ class NewsResults:
             # Drop the all-NaN rows, as stack did before pandas 3
             impacts = (impacts.unstack("update date")
                               .groupby(groupby).sum(min_count=1)
-                              .stack("update date", **FUTURE_STACK)
+                              .stack("update date", future_stack=True)
                               .dropna(how="all")
                               .swaplevel()
                               .sort_index())

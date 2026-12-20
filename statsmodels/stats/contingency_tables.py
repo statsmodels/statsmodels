@@ -37,6 +37,7 @@ from statsmodels import iolib
 from statsmodels.tools import sm_exceptions
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.validation import array_like, float_like, string_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 def _make_df_square(table):
@@ -146,6 +147,12 @@ class Table:
     distributed, with each unit being classified with respect to two
     categorical variables.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``table`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     Definitions of residuals:
@@ -154,8 +161,9 @@ class Table:
 
     def __init__(self, table, shift_zeros=True):
 
+        table = _check_complex(table, "table")
         self.table_orig = table
-        self.table = np.asarray(table, dtype=np.float64)
+        self.table = array_like(table, "table")
 
         _check_cell_counts(self.table)
 
@@ -1122,10 +1130,21 @@ class StratifiedTable:
     undefined. Their logarithms, standard errors, and confidence
     intervals may consequently contain infinite or undefined values.
     These calculations may also generate NumPy RuntimeWarnings.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``tables`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     def __init__(self, tables, shift_zeros=False):
 
+        if isinstance(tables, np.ndarray):
+            tables = _check_complex(tables, "tables")
+        else:
+            # a list of 2x2 tables, which as an array would be read as 2x2xn
+            tables = list(_check_complex(tables, "tables"))
         if isinstance(tables, np.ndarray):
             sp = tables.shape
             if (len(sp) != 3) or (sp[0] != 2) or (sp[1] != 2):
@@ -1970,6 +1989,12 @@ def cochrans_q(x, return_object=None):
     The Null hypothesis of the test is that all treatments have the
     same effect.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     https://en.wikipedia.org/wiki/Cochran_test
@@ -1987,7 +2012,7 @@ def cochrans_q(x, return_object=None):
             stacklevel=2,
         )
 
-    x = np.asarray(x, dtype=np.float64)
+    x = array_like(x, "x")
     gruni = np.unique(x)
     N, k = x.shape
     if k < 2:

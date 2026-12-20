@@ -24,6 +24,7 @@ import numpy as np
 from scipy import special, stats
 
 from statsmodels.tools.validation import array_like, int_like, string_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 # copied from regression/stats.utils
@@ -155,8 +156,8 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
     >>> powerdiscrepancy(np.column_stack((observed,2*observed)), np.column_stack((10*expected,20*expected)), lambd=-1, axis=0)
     (array([[ 2.77258872,  5.54517744]]), array([[ 0.59657359,  0.2357868 ]]))
     """
-    o = np.array(observed)
-    e = np.array(expected)
+    o = array_like(observed, "observed", dtype=np.floating)
+    e = array_like(expected, "expected", dtype=np.floating)
 
     axis = int_like(axis, "axis", strict=True)
     # Only in-range negative axes are aliases of ``axis + o.ndim``.  Leave
@@ -431,8 +432,15 @@ def gof_binning_discrete(rvs, distfn, arg, nsupp=20):
       optimal number of bins ? (check easyfit),
       recommendation in literature at least 5 expected observations in each bin
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``rvs`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     """
 
+    rvs = _check_complex(rvs, "rvs")
     nsupp = int_like(nsupp, "nsupp")
     if nsupp < 1:
         raise ValueError(f"nsupp must be an integer >= 1, got {nsupp}")
@@ -589,14 +597,14 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
 
     '''
 
-    f_obs = np.asarray(f_obs)
+    f_obs = array_like(f_obs, "f_obs", dtype=np.floating)
     n_bins = len(f_obs)
     nobs = f_obs.sum(0)
     if f_exp is None:
         # uniform distribution, for each column if f_obs is 2-d
         f_exp = np.broadcast_to(nobs / float(n_bins), f_obs.shape)
 
-    f_exp = np.asarray(f_exp, float)
+    f_exp = array_like(f_exp, "f_exp", dtype=np.floating)
 
     df = n_bins - 1 - ddof
     chisq = ((f_obs - f_exp)**2 / f_exp).sum(0)
@@ -649,6 +657,10 @@ def chisquare_power(effect_size, nobs, n_bins, alpha=0.05, ddof=0):
        effect_size, nobs and n_bins can be lists or tuples. They used to
        raise a TypeError.
 
+       Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     This can also be used to calculate the power for power divergence test.
     However, for the range of more extreme values of the power divergence
     parameter, this power is not a very good approximation for samples of
@@ -664,6 +676,7 @@ def chisquare_power(effect_size, nobs, n_bins, alpha=0.05, ddof=0):
     statsmodels.stats.GofChisquarePower
 
     """
+    alpha = _check_complex(alpha, "alpha")
     effect_size = array_like(effect_size, "effect_size", mindim=0)
     nobs = array_like(nobs, "nobs", mindim=0)
     n_bins = array_like(n_bins, "n_bins", mindim=0)
@@ -723,9 +736,13 @@ def chisquare_effectsize(probs0, probs1, correction=None, cohen=True, axis=0):
        raise an error, or, if the shapes happened to broadcast, return a
        wrong effect size. Each array was normalized over its own `axis`
        before broadcasting.
+
+       Complex ``probs0`` and ``probs1`` with a nonzero imaginary part are deprecated
+       and give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+       0.18 is released.
     """
-    probs0 = np.asarray(probs0, float)
-    probs1 = np.asarray(probs1, float)
+    probs0 = array_like(probs0, "probs0")
+    probs1 = array_like(probs1, "probs1")
 
     if np.any(probs0 < 0) or np.any(probs1 < 0):
         raise ValueError("probs0 and probs1 must be non-negative")

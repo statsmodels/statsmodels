@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-from statsmodels.compat.pandas import (
-    call_cached_func,
-    to_numpy,
-)
+from statsmodels.compat.pandas import call_cached_func
 
 from collections.abc import Iterable, Sequence
 import datetime as dt
@@ -31,6 +28,7 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 from statsmodels.tsa.arima_process import arma2ma
 from statsmodels.tsa.base import tsa_model
 from statsmodels.tsa.base.prediction import PredictionResults
@@ -86,7 +84,22 @@ AR.
 
 
 def sumofsq(x: np.ndarray, axis: int = 0) -> float | np.ndarray:
-    """Helper function to calculate sum of squares along first axis"""
+    """
+    Helper function to calculate sum of squares along first axis
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `x` are converted to double. The squares of small integer
+       data, such as int8, overflowed.
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+    """
+    x = _check_complex(x, "x")
+    x = _to_float(np.asarray(x) if isinstance(x, (list, tuple)) else x)
     return np.sum(x**2, axis=axis)
 
 
@@ -360,7 +373,7 @@ class AutoReg(tsa_model.TimeSeriesModel):
         self._k_ar = x.shape[1]
         deterministic = self._deterministics.in_sample()
         if deterministic.shape[1]:
-            x = np.c_[to_numpy(deterministic), x]
+            x = np.c_[deterministic.to_numpy(), x]
             deterministic_names = list(deterministic.columns)
             exog_names = deterministic_names + exog_names
         if self.exog is not None:
@@ -573,7 +586,7 @@ class AutoReg(tsa_model.TimeSeriesModel):
         x = np.zeros((add_forecasts, self._x.shape[1]))
         oos_exog = self._deterministics.out_of_sample(steps=add_forecasts)
         n_deterministic = oos_exog.shape[1]
-        x[:, :n_deterministic] = to_numpy(oos_exog)
+        x[:, :n_deterministic] = oos_exog.to_numpy()
         # skip the AR columns
         loc = n_deterministic + len(self._lags)
         if self.exog is not None:
@@ -786,11 +799,11 @@ class AutoReg(tsa_model.TimeSeriesModel):
         params = array_like(params, "params")
         assert isinstance(params, np.ndarray)
         if isinstance(exog, pd.DataFrame):
-            _exog = exog
+            _exog = _to_float(exog)
         else:
             _exog = array_like(exog, "exog", ndim=2, optional=True)
         if isinstance(exog_oos, pd.DataFrame):
-            _exog_oos = exog_oos
+            _exog_oos = _to_float(exog_oos)
         else:
             _exog_oos = array_like(exog_oos, "exog_oos", ndim=2, optional=True)
         start = 0 if start is None else start
@@ -2162,7 +2175,12 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         if isinstance(existing.data.orig_exog, (pd.Series, pd.DataFrame)):
             exog = _check(existing.data.orig_exog, exog, "exog")
         elif exog is not None:
-            exog = _check(existing.exog, np.asarray(exog), "endog", use_pandas=False)
+            exog = _check(
+                existing.exog,
+                array_like(exog, "exog", dtype=np.floating),
+                "endog",
+                use_pandas=False,
+            )
         return self.apply(endog, exog, refit=refit, fit_kwargs=fit_kwargs)
 
 

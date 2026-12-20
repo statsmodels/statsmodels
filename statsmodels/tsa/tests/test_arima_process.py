@@ -1,5 +1,3 @@
-from statsmodels.compat.pandas import QUARTER_END
-
 import ast
 import datetime as dt
 import importlib.util
@@ -656,7 +654,7 @@ def test_from_estimation(d, seasonal):
     ar = [0.8] if not seasonal else [0.8, 0, 0, 0.2, -0.16]
     ma = [0.4] if not seasonal else [0.4, 0, 0, 0.2, -0.08]
     ap = ArmaProcess.from_coeffs(ar, ma, 500)
-    idx = pd.date_range(dt.datetime(1900, 1, 1), periods=500, freq=QUARTER_END)
+    idx = pd.date_range(dt.datetime(1900, 1, 1), periods=500, freq="QE")
     rs = np.random.RandomState(12345111)
     data = ap.generate_sample(500, distrvs=rs.standard_normal)
     if d == 1:
@@ -1418,6 +1416,28 @@ def test_from_roots_empty_2d_deprecated():
         process = ArmaProcess.from_roots(arroots=np.zeros((0, 2)))
     assert_allclose(process.ar, [1.0], rtol=1e-15)
     assert_allclose(process.ma, [1.0], rtol=1e-15)
+
+
+def test_from_roots_conjugate_pairs_real():
+    # Complex roots in conjugate pairs give a polynomial with real coefficients
+    ar = np.array([1.0, -0.5, 0.25])
+    ma = np.array([1.0, 0.4, 0.3])
+    expected = ArmaProcess(ar, ma)
+    assert np.iscomplexobj(expected.arroots)
+    assert np.iscomplexobj(expected.maroots)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        process = ArmaProcess.from_roots(expected.maroots, expected.arroots)
+    assert not np.iscomplexobj(process.ar)
+    assert_allclose(process.ar, ar, rtol=1e-12)
+    assert_allclose(process.ma, ma, rtol=1e-12)
+
+
+def test_from_roots_complex_polynomial_deprecated():
+    # A complex root without its conjugate gives complex coefficients, which
+    # are deprecated like other complex data
+    with pytest.warns(FutureWarning, match="^ar is complex"):
+        ArmaProcess.from_roots(arroots=[2.0 + 1.0j])
 
 
 @pytest.mark.parametrize("form", COEFFICIENT_FORMS)

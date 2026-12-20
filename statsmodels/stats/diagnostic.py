@@ -1831,10 +1831,16 @@ def het_goldfeldquandt(
        residual degrees of freedom.
 
     Results are identical to R, but the drop option is defined differently.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``y`` or ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
     result_object = bool_like(result_object, "result_object", optional=True)
-    x = np.asarray(x)
-    y = np.asarray(y)  # **2
+    x = array_like(x, "x", dtype=np.floating, mindim=0, allow_complex=False)
+    y = array_like(y, "y", dtype=np.floating, allow_complex=False)  # **2
     if x.ndim != 2:
         # a 1-d x failed when its shape was unpacked
         raise ValueError(
@@ -2424,13 +2430,19 @@ def linear_lm(resid, exog, func=None):
     regression of the residuals on the combined original and transformed
     regressors. The Null hypothesis is that the linear specification is
     correct.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean ``exog`` are converted to double before ``func``
+       is applied. The squares of small integer data overflowed and gave a
+       wrong test.
     """
     if func is None:
 
         def func(x):
             return np.power(x, 2)
 
-    exog = np.asarray(exog)
+    exog = array_like(exog, "exog", dtype=np.floating)
     exog_aux = np.column_stack((exog, func(exog[:, 1:])))
 
     nobs, k_vars = exog.shape
@@ -2776,12 +2788,21 @@ def breaks_cusumolsresid(resid, ddof=0):
     From examples it looks like there is little power for standard cusum if
     exog (other than constant) have mean zero.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean ``resid`` are converted to double. The sum of
+       squares of small integer data overflowed and gave a wrong statistic.
+
+       Complex ``resid`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     Ploberger, Werner, and Walter Kramer. “The Cusum Test with OLS Residuals.”
     Econometrica 60, no. 2 (March 1992): 271-285.
     """
-    resid = np.asarray(resid).ravel()
+    resid = array_like(resid, "resid", dtype=np.floating, allow_complex=False).ravel()
     nobs = len(resid)
     nobssigma2 = (resid**2).sum()
     if ddof > 0:

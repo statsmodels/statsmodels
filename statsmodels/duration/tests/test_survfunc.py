@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 from scipy.stats import chi2
 
+from statsmodels.duration.hazard_regression import PHReg
 from statsmodels.duration.survfunc import (
     CumIncidenceRight,
     SurvfuncRight,
@@ -142,6 +143,8 @@ _x3 = np.arange(6.0).reshape(3, 2)
             {"exog": _x3, "entry": [0, 0, 0]},
             "exog and entry cannot both",
         ),
+        (SurvfuncRight, ([1, 2, 3], [1, 0, 1]), {"kernel": "gauss"}, "kernel"),
+        (CumIncidenceRight, ([1, 2, 3], [1, 0, 2]), {"kernel": "gauss"}, "kernel"),
     ],
 )
 def test_invalid_arguments(cls, args, kwds, match):
@@ -1114,6 +1117,59 @@ def test_survdiff_entry_3():
     assert_allclose(p, 0.00937041)
 
 
+def _strata_entry_data():
+    # Distinct times, so that the logrank test equals the score test of a Cox
+    # model with Breslow ties
+    rng = np.random.default_rng(1218)
+    n = 120
+    group = rng.integers(0, 3, n)
+    strata = rng.integers(0, 3, n)
+    time = rng.exponential(1.0 + 0.5 * group + 0.3 * strata)
+    entry = time * rng.uniform(0, 0.7, n)
+    status = (rng.uniform(size=n) < 0.8).astype(float)
+    return time, status, group, strata, entry
+
+
+@pytest.mark.parametrize("container", [np.asarray, list, pd.Series])
+def test_survdiff_strata_entry(container):
+    # Each stratum uses the entry times of its own subjects. The stratified
+    # logrank test is the score test at zero of a stratified PHReg with
+    # Breslow ties; survival::coxph with Surv(entry, time, status) and
+    # strata() gives the same statistic, 0.564572205717
+    time, status, group, strata, entry = _strata_entry_data()
+    chisq, pvalue = survdiff(
+        time, status, group, strata=strata, entry=container(entry)
+    )
+    dummies = (group[:, None] == np.arange(1, 3)).astype(float)
+    mod = PHReg(
+        time, dummies, status=status, entry=entry, strata=strata, ties="breslow"
+    )
+    score = mod.score(np.zeros(2))
+    expected = score @ np.linalg.solve(-mod.hessian(np.zeros(2)), score)
+    assert_allclose(chisq, expected, rtol=1e-10)
+    assert_allclose(pvalue, chi2.sf(expected, 2), rtol=1e-10)
+
+
+@pytest.mark.parametrize("weight_type", [None, "gb", "tw", "fh"])
+def test_survdiff_strata_entry_all_at_risk(weight_type):
+    # Entry times before all event times leave every risk set unchanged
+    time, status, group, strata, _ = _strata_entry_data()
+    kwargs = {"fh_p": 0.5} if weight_type == "fh" else {}
+    actual = survdiff(
+        time,
+        status,
+        group,
+        weight_type=weight_type,
+        strata=strata,
+        entry=np.zeros_like(time),
+        **kwargs,
+    )
+    expected = survdiff(
+        time, status, group, weight_type=weight_type, strata=strata, **kwargs
+    )
+    assert_allclose(actual, expected, rtol=1e-10)
+
+
 def test_incidence2():
     # Check that the cumulative incidence functions for all competing
     # risks sum to the complementary survival function.
@@ -1216,6 +1272,297 @@ def test_kernel_tied_times_large_bandwidth(dimred):
     sf_k = SurvfuncRight(time, status1, exog=x, bw_factor=1e6)
     assert_allclose(sf_k.surv_times, sf.surv_times)
     assert_allclose(sf_k.surv_prob, sf.surv_prob, rtol=1e-7)
+
+
+def _product_kernel_weights(scores, bw_factor):
+    # Product Gaussian kernel exp(-|z_i - z_j|**2 / h**2) of the standardized
+    # predictors, h = bw_factor * n**(-1/(4 + d)): row i holds the weights
+    # of all observations for the local estimate at observation i
+    n, d = scores.shape
+    z = (scores - scores.mean(0)) / scores.std(0)
+    h = bw_factor * n ** (-1 / (4 + d))
+    dist2 = ((z[:, None, :] - z[None, :, :]) ** 2).sum(2)
+    return np.exp(-dist2 / h**2)
+
+
+def _risk_scores(time, status, x):
+    # The linear predictors of the proportional hazards regressions of the
+    # events and of the censoring
+    from statsmodels.duration.hazard_regression import PHReg
+
+    lp_e = PHReg(time, x, status).fit().predict().predicted_values
+    lp_c = PHReg(time, x, 1 - status).fit().predict().predicted_values
+    return np.column_stack([lp_e, lp_c])
+
+
+@pytest.mark.parametrize("bw_factor", [1.0, 2.5])
+@pytest.mark.parametrize("weighted", [False, True])
+def test_kernel_survfunc_product_hand_computed(bw_factor, weighted):
+    # Zeng (2004), section 2, step 5, with a product kernel:
+    # S(t) = sum_i w_i prod_{j: Y_j <= t, R_j = 1}
+    #        (1 - K_ij / sum_{m: Y_m >= Y_j} K_im) / sum_i w_i
+    # computed term by term. The frequency weights only weight the average
+    # of the local estimates.
+    rng = np.random.default_rng(5313)
+    n = 30
+    x = rng.normal(size=(n, 2))
+    time = rng.exponential(np.exp(-0.5 * x[:, 0]))
+    status = (rng.uniform(size=n) < 0.7).astype(float)
+    # The last time is censored: if it is an event, the local estimates are
+    # clipped at 1e-12 instead of 0
+    status[np.argmax(time)] = 0
+    weights = rng.integers(1, 4, size=n).astype(float) if weighted else None
+
+    kd = _product_kernel_weights(_risk_scores(time, status, x), bw_factor)
+    event_times = np.sort(time[status == 1])
+    local = np.ones((n, len(event_times)))
+    for i in range(n):
+        surv = 1.0
+        for k, t in enumerate(event_times):
+            j = np.flatnonzero(time == t)[0]
+            surv *= 1 - kd[i, j] / kd[i, time >= t].sum()
+            local[i, k] = surv
+    w = np.ones(n) if weights is None else weights
+    expected = (w[:, None] * local).sum(0) / w.sum()
+
+    sf = SurvfuncRight(
+        time, status, exog=x, bw_factor=bw_factor, kernel="product",
+        freq_weights=weights,
+    )
+    assert_allclose(sf.surv_times, event_times)
+    assert_allclose(sf.surv_prob, expected, rtol=1e-10)
+    # The sum kernel, the default, gives another estimate
+    sf_sum = SurvfuncRight(
+        time, status, exog=x, bw_factor=bw_factor, freq_weights=weights
+    )
+    assert np.max(np.abs(sf_sum.surv_prob - expected)) > 1e-3
+
+
+@pytest.mark.parametrize("dimred", [False, True])
+def test_kernel_cumincidence_product_hand_computed(dimred):
+    # The local estimate at observation i is the cumulative incidence
+    # sum_{t_l <= t} S_i(t_l-) d_ik(t_l) / n_i(t_l), with S_i the local
+    # Kaplan-Meier estimate of all causes and the kernel-weighted numbers
+    # of events of cause k, d_ik, and at risk, n_i. Once n_i drops below 1
+    # the local estimate is kept constant. The estimate is the average of
+    # the local estimates. The kernel uses the standardized risk scores of
+    # all-cause events and of censoring, or the standardized columns of
+    # exog. Before, it used the risk scores of the first cause and of
+    # censoring or any other cause, for all causes.
+    rng = np.random.default_rng(2071)
+    n = 40
+    x = rng.normal(size=(n, 3))
+    time = rng.exponential(np.exp(-0.5 * x[:, 0]))
+    status = rng.integers(0, 3, size=n)
+    status[np.argmax(time)] = 0
+
+    if dimred:
+        scores = _risk_scores(time, (status >= 1).astype(float), x)
+    else:
+        scores = x
+    kd = _product_kernel_weights(scores, 1.0)
+    utime = np.sort(time)
+    expected = np.zeros((2, n))
+    n_carried = 0
+    for i in range(n):
+        surv, cinc, carry = 1.0, np.zeros(2), False
+        for j, t in enumerate(utime):
+            n_risk = kd[i, time >= t].sum()
+            carry = carry or n_risk < 1
+            events = kd[i] * (time == t)
+            if not carry:
+                d_k = np.array([events[status == k].sum() for k in (1, 2)])
+                cinc += surv * d_k / n_risk
+            surv *= 1 - events[status > 0].sum() / n_risk
+            expected[:, j] += cinc / n
+        n_carried += carry
+    # With the product kernel the weighted number at risk drops below 1
+    assert n_carried > n // 2
+
+    ci = CumIncidenceRight(time, status, exog=x, dimred=dimred, kernel="product")
+    assert_allclose(ci.times, utime)
+    for k in range(2):
+        assert_allclose(ci.cinc[k], expected[k], rtol=1e-10)
+    ci_sum = CumIncidenceRight(time, status, exog=x, dimred=dimred)
+    assert np.max(np.abs(ci_sum.cinc[0] - expected[0])) > 1e-3
+
+
+@pytest.mark.parametrize("kernel", ["sum", "product"])
+@pytest.mark.parametrize("n_causes", [1, 2, 3])
+def test_kernel_cumincidence_dimred_scores(n_causes, kernel):
+    # With dimred, the kernel uses the standardized risk scores of all-cause
+    # events and of censoring for every cause, so the estimate is the one
+    # without dimred on these two scores. With one cause these are the
+    # scores used before, and the estimate is unchanged. The rows are
+    # sorted by time, as in the estimator, so that the regressions are the
+    # same.
+    rng = np.random.default_rng(3317)
+    n = 80
+    x = rng.normal(size=(n, 3))
+    time = rng.exponential(np.exp(-0.5 * x[:, 0]))
+    order = np.argsort(time)
+    x, time = x[order], time[order]
+    status = rng.integers(0, n_causes + 1, size=n)
+
+    scores = _risk_scores(time, (status >= 1).astype(float), x)
+    scores = scores - scores.mean(0)
+    scores = scores / scores.std(0)
+    ci = CumIncidenceRight(time, status, exog=x, kernel=kernel)
+    ci_scores = CumIncidenceRight(
+        time, status, exog=scores, kernel=kernel, dimred=False
+    )
+    assert len(ci.cinc) == n_causes
+    for k in range(n_causes):
+        assert_allclose(ci.cinc[k], ci_scores.cinc[k], rtol=1e-10)
+
+
+def test_kernel_cumincidence_sum_all_cause():
+    # The local cumulative incidences of all causes sum to 1 minus the local
+    # all-cause survival function, as long as no weighted number at risk
+    # is below 1, after which the local cumulative incidences are kept
+    # constant. With the product kernel the local all-cause survival
+    # functions are those of SurvfuncRight for the all-cause events, which
+    # uses the same two risk scores, so the identity holds for the
+    # averages. The two estimators fit the regressions on differently
+    # ordered rows, which changes the results at the rounding level.
+    rng = np.random.default_rng(8712)
+    n = 100
+    x = rng.normal(size=(n, 2))
+    time = rng.exponential(np.exp(-0.5 * x[:, 0] + 0.5 * x[:, 1]))
+    status = rng.integers(0, 3, size=n)
+    all_cause = (status >= 1).astype(float)
+    bw_factor = 4.0
+
+    ci = CumIncidenceRight(time, status, exog=x, kernel="product", bw_factor=bw_factor)
+    sf = SurvfuncRight(time, all_cause, exog=x, kernel="product", bw_factor=bw_factor)
+    kd = _product_kernel_weights(_risk_scores(time, all_cause, x), bw_factor)
+    min_n_risk = np.array([kd[:, time >= t].sum(1).min() for t in sf.surv_times])
+    defined = min_n_risk >= 1
+    assert defined.sum() >= 20
+
+    total = sum(ci.cinc)[np.searchsorted(ci.times, sf.surv_times)]
+    assert_allclose(total[defined], 1 - sf.surv_prob[defined], rtol=1e-8)
+
+
+@pytest.mark.parametrize("kernel", ["sum", "product"])
+def test_kernel_survfunc_dependent_censoring(kernel):
+    # The failure times have hazard exp(x0) and the censoring times hazard
+    # 0.7 * exp(2 * x0 + 0.5 * x1), so the censoring depends on the failure
+    # times through x0, and the Kaplan-Meier estimate is too large. The
+    # marginal survival function is S(t) = E[exp(-t * exp(x0))], x0 standard
+    # normal, here by Gauss-Hermite quadrature. Over 20 seeds the largest
+    # error of either kernel estimate at these times was 0.056 (standard
+    # deviation about 0.02), and the largest error of Kaplan-Meier was at
+    # least 0.087. The tolerance is absolute: these are probabilities.
+    grid = np.array([0.25, 0.5, 1.0])
+    gh_x, gh_w = np.polynomial.hermite_e.hermegauss(60)
+    truth = [(gh_w * np.exp(-t * np.exp(gh_x))).sum() / gh_w.sum() for t in grid]
+
+    rng = np.random.default_rng(11)
+    n = 1000
+    x = rng.standard_normal((n, 2))
+    fail = rng.exponential(np.exp(-x[:, 0]))
+    cens = rng.exponential(np.exp(-2 * x[:, 0] - 0.5 * x[:, 1]) / 0.7)
+    time = np.minimum(fail, cens)
+    status = (fail <= cens).astype(float)
+
+    def at_grid(sf):
+        return sf.surv_prob[np.searchsorted(sf.surv_times, grid, side="right") - 1]
+
+    # Far from a point, the kernel weights of the unstandardized scores
+    # underflow to 0, so that the weighted numbers at risk and of failures
+    # are 0. The hazard is 0 there; before, 0 / 0 gave a RuntimeWarning.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        sf = SurvfuncRight(time, status, exog=x, kernel=kernel)
+    assert_allclose(at_grid(sf), truth, rtol=0, atol=0.06)
+    # The estimates of statsmodels 0.15, to the precision of the fitted
+    # regressions
+    before = {
+        "sum": [0.726339994269486, 0.563075390134713, 0.391673242727242],
+        "product": [0.728757814417583, 0.586991553392754, 0.383836228963661],
+    }
+    assert_allclose(at_grid(sf), before[kernel], rtol=1e-7)
+    km = SurvfuncRight(time, status)
+    assert np.max(np.abs(at_grid(km) - truth)) > 0.08
+
+
+def test_kernel_cumincidence_dependent_censoring():
+    # Two causes with hazards 0.6 * exp(x0) and 0.5 * exp(-1.5 * x1), and
+    # censoring with hazard 0.5 * exp(1.5 * x1), x0 and x1 independent
+    # standard normal, so the censoring depends on the times of cause 2
+    # through x1. The hazard of censoring or cause 2 is symmetric in x1, so
+    # the risk score of "censoring or any cause but the first", which the
+    # kernel used before, hardly depends on x1, and the estimate of cause 2
+    # was too large. The true cumulative incidence of cause k is
+    # E[hk / (h1 + h2) * (1 - exp(-(h1 + h2) * t))], here by Gauss-Hermite
+    # quadrature. The test averages the estimates of 4 samples of 600
+    # (about 35% censored). Over 15 seeds, the error of this average for
+    # cause 2 at these times had mean 0.002 and 0.014 and standard deviation
+    # 0.013 and 0.012 (largest 0.026 and 0.037); with the scores used before,
+    # mean 0.041 and 0.066, standard deviation 0.016 and 0.015. The
+    # tolerance is absolute: these are probabilities.
+    grid = np.array([0.8, 1.5])
+    gh_x, gh_w = np.polynomial.hermite_e.hermegauss(60)
+    gh_w = gh_w / gh_w.sum()
+    h1 = 0.6 * np.exp(gh_x)[:, None]
+    h2 = 0.5 * np.exp(-1.5 * gh_x)[None, :]
+    weight = gh_w[:, None] * gh_w[None, :] * h2 / (h1 + h2)
+    truth = [(weight * (1 - np.exp(-(h1 + h2) * t))).sum() for t in grid]
+
+    rng = np.random.default_rng(20261219)
+    n, n_samples = 600, 4
+    cinc2 = np.zeros(2)
+    cinc2_aj = np.zeros(2)
+    for _ in range(n_samples):
+        x = rng.standard_normal((n, 2))
+        fail1 = rng.exponential(np.exp(-x[:, 0]) / 0.6)
+        fail2 = rng.exponential(np.exp(1.5 * x[:, 1]) / 0.5)
+        cens = rng.exponential(np.exp(-1.5 * x[:, 1]) / 0.5)
+        fail = np.minimum(fail1, fail2)
+        time = np.minimum(fail, cens)
+        status = np.where(fail <= cens, np.where(fail1 <= fail2, 1, 2), 0)
+
+        ci = CumIncidenceRight(time, status, exog=x)
+        idx = np.searchsorted(ci.times, grid, side="right") - 1
+        cinc2 += ci.cinc[1][idx] / n_samples
+        # The estimate without exog
+        aj = CumIncidenceRight(time, status)
+        idx = np.searchsorted(aj.times, grid, side="right") - 1
+        cinc2_aj += aj.cinc[1][idx] / n_samples
+    assert_allclose(cinc2, truth, rtol=0, atol=0.045)
+    assert np.max(cinc2_aj - truth) > 0.06
+
+
+@pytest.mark.parametrize("dimred", [False, True])
+def test_kernel_cumincidence_unscaled_exog(dimred):
+    # With covariates on very different scales, the kernel weights of the sum
+    # kernel underflow to 0 far from a point, so that the weighted numbers at
+    # risk and of failures are 0 at some times. The hazard there is 0, and
+    # the local estimate is kept constant once the weighted number at risk is
+    # below 1. Before, 0 / 0 gave RuntimeWarnings. The values are those of
+    # statsmodels before the change; with dimred they depend on the fitted
+    # regressions.
+    rng = np.random.default_rng(20261219)
+    n = 1000
+    x = rng.standard_normal((n, 3)) * np.array([1.0, 5.0, 20.0])
+    fail = rng.exponential(np.exp(-0.3 * x[:, 0]))
+    cens = rng.exponential(2 * np.exp(-0.05 * x[:, 2]))
+    time = np.minimum(fail, cens)
+    status = (fail <= cens).astype(float)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        ci = CumIncidenceRight(time, status, exog=x, dimred=dimred)
+    grid = np.array([0.1, 0.5, 1.0, 2.0, 4.0])
+    cinc = ci.cinc[0][np.searchsorted(ci.times, grid, side="right") - 1]
+    if dimred:
+        expected = [0.0851470913764947, 0.379844771895896, 0.614708141639851,
+                    0.851236934151806, 0.948072849904229]
+    else:
+        expected = [0.0861398476116177, 0.379110473270620, 0.613939928114585,
+                    0.853139623016955, 0.941054268522051]
+    assert_allclose(cinc, expected, rtol=1e-7 if dimred else 1e-10)
 
 
 @pytest.mark.smoke
@@ -1348,3 +1695,20 @@ def test_kernel_cumincidence2():
     time = rs.randint(0, 10, size=n)
     status = rs.randint(0, 3, size=n)
     CumIncidenceRight(time, status, exog=x, bw_factor=10000)
+
+
+@pytest.mark.parametrize("dtype", [np.uint8, bool])
+def test_kernel_cumincidence_integer_exog(dtype):
+    # The sum kernel of dimred=False takes differences of the exog rows,
+    # which wrapped around for unsigned integers (giving nan) and raised for
+    # bool, so exog is converted to double
+    rng = np.random.default_rng(12267)
+    nobs = 40
+    time = rng.integers(1, 20, size=nobs).astype(float)
+    status = rng.integers(0, 3, size=nobs)
+    x = rng.integers(0, 2, size=(nobs, 2))
+    expected = CumIncidenceRight(time, status, exog=x.astype(float), dimred=False)
+    result = CumIncidenceRight(time, status, exog=x.astype(dtype), dimred=False)
+    assert len(result.cinc) == 2
+    for k in range(2):
+        assert_allclose(result.cinc[k], expected.cinc[k], rtol=1e-12)

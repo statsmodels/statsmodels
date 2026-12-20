@@ -1,5 +1,5 @@
 # we cannot import test_poisson_2indep directly, pytest treats that as test
-from statsmodels.compat.python import PYTHON_IMPL_WASM
+import warnings
 
 import numpy as np
 from numpy import arange
@@ -1126,11 +1126,59 @@ def test_confint_poisson_2indep_score_log_values():
 @pytest.mark.parametrize("counts", [(0, 4), (3, 0), (0, 0)])
 def test_confint_poisson_2indep_score_log_zero_count(counts):
     # with a zero count log(count1 / count2) is not finite and the score-log
-    # test rejects every ratio, previously the waldcc start values of the
-    # numerical inversion were returned
+    # test rejects every ratio, there is no interval to invert. It raises as
+    # 'wald-log' does; previously the waldcc start values of the numerical
+    # inversion were returned
     count1, count2 = counts
-    ci = confint_poisson_2indep(count1, 10, count2, 10, method="score-log")
-    assert_equal(ci, (np.nan, np.nan))
+    match = "count1 and count2 must be positive with method 'score-log'.*'score'"
+    with pytest.raises(ValueError, match=match):
+        confint_poisson_2indep(count1, 10, count2, 10, method="score-log")
+
+
+@pytest.mark.parametrize("method", ["score-log", "wald-log"])
+@pytest.mark.parametrize("counts", [(0, 4), (3, 0), (0, 0)])
+def test_poisson_2indep_log_methods_zero_count_raises(method, counts):
+    # log(count1 / count2) is not finite for a zero count. 'wald-log' returned
+    # a nan statistic and p-value, and 'score-log' an infinite statistic with
+    # a p-value of 0 for one zero count, with RuntimeWarnings
+    count1, count2 = counts
+    match = (
+        f"count1 and count2 must be positive with method '{method}'.*"
+        "Use method 'score' or 'exact-cond' for zero counts"
+    )
+    with pytest.raises(ValueError, match=match):
+        smr.test_poisson_2indep(count1, 10, count2, 10, method=method)
+    # arrays are checked elementwise
+    with pytest.raises(ValueError, match=match):
+        smr.test_poisson_2indep(
+            np.array([5, count1]), 10, np.array([6, count2]), 10, method=method
+        )
+    # the equivalence test uses test_poisson_2indep
+    with pytest.raises(ValueError, match=match):
+        smr.tost_poisson_2indep(count1, 10, count2, 10, 0.5, 2, method=method)
+
+
+@pytest.mark.parametrize(
+    "method",
+    ["score", "wald", "sqrt", "exact-cond", "cond-midp", "etest-score", "etest-wald"],
+)
+def test_poisson_2indep_zero_count2_ratio(method):
+    # The ratio of the rates is inf for count2 = 0, the division warned.
+    # Exposures 100 and 200, the expected share of count1 under the null is
+    # 1/3.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = smr.test_poisson_2indep(5, 100, 0, 200, method=method)
+    assert np.isposinf(res.ratio)
+    if method == "score":
+        # (y1 - y2 * r_d) / sqrt((y1 + y2) * r_d) with r_d = 1 / 2
+        stat = 5 / np.sqrt(5 / 2)
+        assert_allclose(res.statistic, stat, rtol=1e-13)
+        assert_allclose(res.pvalue, 2 * stats.norm.sf(stat), rtol=1e-13)
+    elif method == "exact-cond":
+        # all 5 events in sample 1, which has probability (1/3)**5 under the
+        # null and the smallest probability of all outcomes
+        assert_allclose(res.pvalue, (1 / 3) ** 5, rtol=1e-13)
 
 
 def test_confint_poisson_2indep():
@@ -1404,19 +1452,18 @@ class TestMethodsCompare2indep:
             rtol = 1e-12
         assert_allclose(tst2.pvalue, tst.pvalue, rtol=rtol)
 
-        # check corner case count2 = 0, see issue #8313
-        if not PYTHON_IMPL_WASM:  # No fp exception support in WASM
-            with pytest.warns(RuntimeWarning):
-                smr.test_poisson_2indep(
-                    count1,
-                    n1,
-                    0,
-                    n2,
-                    method=meth,
-                    compare=compare,
-                    value=None,
-                    alternative="two-sided",
-                )
+        # check corner case count2 = 0, see issue #8313. The ratio of the
+        # rates is inf without a RuntimeWarning, and the methods based on the
+        # log of the counts raise.
+        kwds = dict(method=meth, compare=compare, alternative="two-sided")
+        if meth in ("score-log", "wald-log"):
+            with pytest.raises(ValueError, match="must be positive with method"):
+                smr.test_poisson_2indep(count1, n1, 0, n2, **kwds)
+            return
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            tst0 = smr.test_poisson_2indep(count1, n1, 0, n2, **kwds)
+        assert np.isposinf(tst0.ratio)
 
     @pytest.mark.parametrize(
         "compare, meth",
@@ -2612,29 +2659,119 @@ def test_power_equivalence_low_zero_one_sided(func, kwds, func_one_sided):
     assert func(1.0, 1.1, 100, 0, 0, **kwds) == 0
 
 
+@pytest.mark.filterwarnings("error::RuntimeWarning")
 @pytest.mark.parametrize(
-    "func, kwds, method_var",
+    "func, kwds, func_one_sided, method_var",
     [
-        (power_equivalence_poisson_2indep, {}, "score"),
-        (power_equivalence_neginb_2indep, {"dispersion": 0.5}, "score"),
-        (power_equivalence_neginb_2indep, {"dispersion": 0.5}, "ftotal"),
+        (power_equivalence_poisson_2indep, {}, power_poisson_ratio_2indep, "alt"),
+        (power_equivalence_poisson_2indep, {}, power_poisson_ratio_2indep, "score"),
+        (
+            power_equivalence_neginb_2indep,
+            {"dispersion": 0.5},
+            power_negbin_ratio_2indep,
+            "alt",
+        ),
+        (
+            power_equivalence_neginb_2indep,
+            {"dispersion": 0.5},
+            power_negbin_ratio_2indep,
+            "score",
+        ),
+        (
+            power_equivalence_neginb_2indep,
+            {"dispersion": 0.5},
+            power_negbin_ratio_2indep,
+            "ftotal",
+        ),
     ],
 )
-def test_power_equivalence_low_zero_not_implemented(func, kwds, method_var):
-    # The variance under the null hypothesis at a ratio of 0 is infinite. The
-    # power was nan, and the negative binomial "score" raised a
-    # ZeroDivisionError
-    match = f'method_var="{method_var}" is not available for low=0'
-    for low in [0, 0.0, np.array([0.8, 0.0])]:
-        with pytest.raises(NotImplementedError, match=match):
-            func(1.0, 1.1, 100, low, 1.5, method_var=method_var, **kwds)
-    # positive margins work, the power is between that of the narrower and of
-    # the wider interval
+def test_power_equivalence_open_margin_one_sided(
+    func, kwds, func_one_sided, method_var
+):
+    # A margin of 0 or inf is an empty side of the null hypothesis that is
+    # always rejected. The power is the power of the one-sided test at the
+    # other margin, the ratio test with value = upp and alternative "smaller"
+    # for low = 0, and with value = low and alternative "larger" for
+    # upp = inf, with the same variance under the null hypothesis. With
+    # "score" and "ftotal", low = 0 raised NotImplementedError (nan in 0.15),
+    # and upp = inf returned nan with a RuntimeWarning.
+    kwds = {"nobs_ratio": 2, "method_var": method_var, **kwds}
+    args = (1.0, 1.1, 100)
+    for low, upp, value, alternative in [
+        (0, 1.25, 1.25, "smaller"),
+        (0.0, 1.5, 1.5, "smaller"),
+        (0.8, np.inf, 0.8, "larger"),
+        (0.9, np.inf, 0.9, "larger"),
+    ]:
+        res = func(*args, low, upp, return_results=True, **kwds)
+        expected = func_one_sided(
+            *args, value=value, alternative=alternative, return_results=True, **kwds
+        )
+        assert_allclose(res.power, expected.power, rtol=1e-12)
+        # the variance under the null hypothesis is infinite on the empty
+        # side, except with method_var="alt"
+        std_open = res.std_null_low if low == 0 else res.std_null_upp
+        std_margin = res.std_null_upp if low == 0 else res.std_null_low
+        assert_allclose(std_margin, expected.std_null, rtol=1e-12)
+        if method_var == "alt":
+            assert_allclose(std_open, res.std_alt, rtol=1e-12)
+        else:
+            assert np.isposinf(std_open)
+        # the tail probabilities of the two sides are scalars, one of them 0
+        assert all(np.isscalar(p) for p in res.power_margins)
+        assert_allclose(sum(res.power_margins), 1 - expected.power, rtol=1e-12)
+    # both margins open: the null hypothesis is empty and the power is 1
+    assert_allclose(func(*args, 0, np.inf, **kwds), 1, rtol=1e-15)
+    # the intervals [0, 0] and [inf, inf] are empty and have no power
+    for margin in [0, np.inf]:
+        res = func(*args, margin, margin, return_results=True, **kwds)
+        # atol, the power is 0
+        assert_allclose(res.power, 0, atol=1e-15)
+        if method_var != "alt":
+            assert np.isposinf(res.std_null_low)
+            assert np.isposinf(res.std_null_upp)
+    # elementwise in arrays of margins
+    res = func(*args, np.array([0, 0.8, 0.8]), np.array([1.5, 1.5, np.inf]), **kwds)
+    expected = [
+        func(*args, low, upp, **kwds) for low, upp in [(0, 1.5), (0.8, 1.5), (0.8, np.inf)]
+    ]
+    assert_allclose(res, expected, rtol=1e-12)
+    # positive margins, the power is between that of the narrower and of the
+    # wider interval
     powers = [
-        func(1.0, 1.1, 1000, low, upp, method_var=method_var, **kwds)
+        func(1.0, 1.1, 1000, low, upp, **kwds)
         for low, upp in [(0.9, 1.4), (0.8, 1.5), (0.7, 1.6)]
     ]
     assert 0 < powers[0] < powers[1] < powers[2] < 1
+
+
+# MKpower 1.1, power.nb.test(n, mu0, mu1, theta, duration=1, ssize.ratio,
+# sig.level=0.05, alternative="one.sided", approach), the one-sided test of a
+# rate ratio of 1. n and mu0 are the size and rate of the control group, the
+# second sample here; ssize.ratio is the size of the treatment group relative
+# to it. approach=2 is method_var="alt", approach=3 is method_var="ftotal".
+MKPOWER_NB_ONE_SIDED = [
+    # (n, mu0, mu1, theta, ssize.ratio, power approach 2, power approach 3)
+    (400, 1.3, 1.0, 2, 1, 0.934270378739, 0.935409094536),
+    (400, 1.0, 1.3, 2, 1, 0.934270378739, 0.935409094536),
+    (300, 1.0, 0.8, 1, 2, 0.705917720275, 0.696336732175),
+    (250, 0.8, 1.0, 4, 0.5, 0.547461765027, 0.530416800887),
+]
+
+
+@pytest.mark.parametrize("n, mu0, mu1, theta, ratio, power2, power3", MKPOWER_NB_ONE_SIDED)
+def test_power_equivalence_neginb_one_sided_mkpower(
+    n, mu0, mu1, theta, ratio, power2, power3
+):
+    # The one-sided test of a rate ratio of 1 is the equivalence test with a
+    # margin of 0 (H0: ratio >= 1) or inf (H0: ratio <= 1)
+    low, upp = (0, 1) if mu1 < mu0 else (1, np.inf)
+    kwds = dict(nobs_ratio=1 / ratio, dispersion=1 / theta)
+    args = (mu1, mu0, n * ratio, low, upp)
+    power = power_equivalence_neginb_2indep(*args, method_var="alt", **kwds)
+    assert_allclose(power, power2, rtol=1e-10)
+    power = power_equivalence_neginb_2indep(*args, method_var="ftotal", **kwds)
+    assert_allclose(power, power3, rtol=1e-10)
 
 
 def test_power_equivalence_dispersion_raises():
@@ -2682,6 +2819,15 @@ def test_poisson_tost_nonequivalence_invalid_interval_raises():
         smr.nonequivalence_poisson_2indep(5, 100, 3, 100, low=2, upp=1)
     res = smr.tost_poisson_2indep(5, 100, 3, 100, low=0.5, upp=2)
     assert np.isfinite(res.pvalue)
+
+
+def test_nonequivalence_poisson_title_and_hypotheses():
+    # nonequivalence_poisson_2indep had title and diff-hypotheses
+    # copy-pasted from the equivalence version
+    res = smr.nonequivalence_poisson_2indep(
+        10, 100, 5, 100, low=0.5, upp=2.0
+    )
+    assert "Non-equivalence" in res.title
 
 
 @pytest.mark.parametrize(

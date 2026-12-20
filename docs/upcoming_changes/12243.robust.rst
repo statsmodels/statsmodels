@@ -1,0 +1,6 @@
+- ``HuberScale`` stores ``d`` as a float and ``scale_bias_cov_biw`` converts
+  ``c`` to float. With a uint8 ``d``, or an int8 or uint8 ``c``, the results
+  were wrong. :pr:`12243`
+- ``multivariate_stats`` converts ``r_err_sscp`` and ``r_contrast`` to int.
+  With uint8 values and ``r_err_sscp`` smaller than ``r_contrast`` the
+  statistics were wrong. :pr:`12243`

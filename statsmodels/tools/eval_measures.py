@@ -11,6 +11,7 @@ License: BSD-3
 import numpy as np
 
 from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _to_float
 
 
 def _nan_reduction_result(arr, axis):
@@ -126,7 +127,8 @@ def rmspe(y, y_hat, axis=0, zeros=np.nan):
     Returns
     -------
     rmspe : ndarray or float
-       Root Mean Squared Percentage Error along given axis.
+       Root Mean Squared Percentage Error along given axis, in percent.
+       Computed as ``100 * sqrt(mean(((y - y_hat) / y) ** 2))``.
 
     Notes
     -----
@@ -139,6 +141,12 @@ def rmspe(y, y_hat, axis=0, zeros=np.nan):
        Integer and boolean inputs are now converted to float64, so results for
        narrow integer types such as int16 and uint8 are no longer wrong.
 
+    .. versionchanged:: 0.16.0
+
+       The factor of 100 was incorrectly applied inside the square root,
+       producing results that were ``sqrt(100)`` times too small.  Results
+       are now 10 times larger than in previous versions.
+
     """
     y_hat = array_like(y_hat, "y_hat", mindim=None)
     y = array_like(y, "y", mindim=None)
@@ -147,8 +155,7 @@ def rmspe(y, y_hat, axis=0, zeros=np.nan):
     loc = loc.ravel()
     percentage_error = np.full_like(error, zeros)
     percentage_error.flat[loc] = error.flat[loc] / y.flat[loc]
-    mspe = np.nanmean(percentage_error ** 2, axis=axis) * 100
-    return np.sqrt(mspe)
+    return np.sqrt(np.nanmean(percentage_error ** 2, axis=axis)) * 100
 
 
 def maxabs(x1, x2, axis=0):
@@ -561,11 +568,19 @@ def bic(llf, nobs, df_modelwc):
     bic : float, ndarray or Series
         information criterion
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `nobs`, such as an int8 or uint8 NumPy integer, is converted to
+       double. Its log was half precision.
+
     References
     ----------
     https://en.wikipedia.org/wiki/Bayesian_information_criterion
 
     """
+    nobs = _to_float(nobs)
     return -2.0 * llf + np.log(nobs) * df_modelwc
 
 
@@ -587,11 +602,19 @@ def hqic(llf, nobs, df_modelwc):
     hqic : float, ndarray or Series
         information criterion
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `nobs`, such as an int8 or uint8 NumPy integer, is converted to
+       double. Its log was half precision.
+
     References
     ----------
     Wikipedia does not say much
 
     """
+    nobs = _to_float(nobs)
     return -2.0 * llf + 2 * np.log(np.log(nobs)) * df_modelwc
 
 
@@ -643,13 +666,18 @@ def aic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     See, for example, lecture notes by Herman Bierens.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `sigma2` is converted to double. Its log was half precision
+       for int8 and uint8 values.
+
     References
     ----------
     https://en.wikipedia.org/wiki/Akaike_information_criterion
 
     """
     if not islog:
-        sigma2 = np.log(sigma2)
+        sigma2 = np.log(_to_float(sigma2))
     return sigma2 + aic(0, nobs, df_modelwc) / nobs
 
 
@@ -681,13 +709,18 @@ def aicc_sigma(sigma2, nobs, df_modelwc, islog=False):
     information criteria. These should be used to compare for comparable
     models.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `sigma2` is converted to double. Its log was half precision
+       for int8 and uint8 values.
+
     References
     ----------
     https://en.wikipedia.org/wiki/Akaike_information_criterion#AICc
 
     """
     if not islog:
-        sigma2 = np.log(sigma2)
+        sigma2 = np.log(_to_float(sigma2))
     return sigma2 + aicc(0, nobs, df_modelwc) / nobs
 
 
@@ -719,13 +752,19 @@ def bic_sigma(sigma2, nobs, df_modelwc, islog=False):
     information criteria. These should be used to compare for comparable
     models.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `sigma2` and an integer `nobs`, such as an int8 or uint8
+       NumPy integer, are converted to double. Their log was half precision for int8 and
+       uint8 values.
+
     References
     ----------
     https://en.wikipedia.org/wiki/Bayesian_information_criterion
 
     """
     if not islog:
-        sigma2 = np.log(sigma2)
+        sigma2 = np.log(_to_float(sigma2))
     return sigma2 + bic(0, nobs, df_modelwc) / nobs
 
 
@@ -757,13 +796,19 @@ def hqic_sigma(sigma2, nobs, df_modelwc, islog=False):
     information criteria. These should be used to compare for comparable
     models.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `sigma2` and an integer `nobs`, such as an int8 or uint8
+       NumPy integer, are converted to double. Their log was half precision for int8 and
+       uint8 values.
+
     References
     ----------
     xxx
 
     """
     if not islog:
-        sigma2 = np.log(sigma2)
+        sigma2 = np.log(_to_float(sigma2))
     return sigma2 + hqic(0, nobs, df_modelwc) / nobs
 
 

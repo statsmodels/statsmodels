@@ -16,6 +16,7 @@ from scipy import stats
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.tools.sm_exceptions import InvalidTestWarning
 from statsmodels.tools.validation import float_like, string_like
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 
 @dataclass(frozen=True, slots=True)
@@ -406,6 +407,16 @@ def effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2):
     Lists and tuples are converted to arrays, arrays and pandas objects are used
     as they are and the results have the same type.
 
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean sample sizes are converted to double. The bias
+       correction of int8 and uint8 sample sizes overflowed, which gave wrong effect
+       sizes or nan.
+
+       Complex ``mean1``, ``sd1``, ``nobs1``, ``mean2``, ``sd2`` and ``nobs2`` with a
+       nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
+
     Parameters
     ----------
     mean1 : array_like
@@ -439,14 +450,21 @@ def effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2):
         Chapman & Hall/CRC Biostatistics Series.
         Boca Raton: CRC Press/Taylor & Francis Group.
     """
+    mean1 = _check_complex(mean1, "mean1")
+    sd1 = _check_complex(sd1, "sd1")
+    nobs1 = _check_complex(nobs1, "nobs1")
+    mean2 = _check_complex(mean2, "mean2")
+    sd2 = _check_complex(sd2, "sd2")
+    nobs2 = _check_complex(nobs2, "nobs2")
     # TODO: not used yet, design and options ?
     # k = len(mean1)
     # if row_names is None:
     #    row_names = list(range(k))
     # crit = stats.norm.isf(alpha / 2)
     # var_diff_uneq = sd1**2 / nobs1 + sd2**2 / nobs2
+    # NumPy integer sample sizes overflow in nobs1 + nobs2 and 4 * nobs - 9
     mean1, sd1, nobs1, mean2, sd2, nobs2 = (
-        np.asarray(v) if isinstance(v, (list, tuple)) else v
+        _to_float(np.asarray(v) if isinstance(v, (list, tuple)) else v)
         for v in (mean1, sd1, nobs1, mean2, sd2, nobs2)
     )
     var_diff = (sd1**2 * (nobs1 - 1) + sd2**2 * (nobs2 - 1)) / (nobs1 + nobs2 - 2)
@@ -518,6 +536,12 @@ def effectsize_2proportions(
     Lists and tuples are converted to arrays, arrays and pandas objects are used
     as they are and the results have the same type.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``count1``, ``nobs1``, ``count2`` and ``nobs2`` with a nonzero imaginary
+       part are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
+       after statsmodels 0.18 is released.
+
     See Also
     --------
     statsmodels.stats.contingency_tables
@@ -533,6 +557,10 @@ def effectsize_2proportions(
         Treatment Effect in Meta-Analysis with Zero Cells. Statistics in
         Medicine 28 (5): 721-38.
     """
+    count1 = _check_complex(count1, "count1")
+    nobs1 = _check_complex(nobs1, "nobs1")
+    count2 = _check_complex(count2, "count2")
+    nobs2 = _check_complex(nobs2, "nobs2")
 
     statistic = string_like(
         statistic,
@@ -672,6 +700,12 @@ def combine_effects(
         Additional keyword arguments passed to the function that estimates
         the random effects variance if ``method_re`` is "iterated" or "pm".
 
+        .. versionchanged:: 0.16.0
+
+            The iteration no longer returns 0 when it starts above the
+            solution of the estimating equation, and a negative
+            ``tau2_start`` raises ``ValueError``.
+
     Returns
     -------
     results : CombineResults
@@ -713,6 +747,10 @@ def combine_effects(
         Previously a negative ``tau2`` was used, which could produce a random
         effects mean outside the range of the effects.
 
+        Complex ``effect`` and ``variance`` with a nonzero imaginary part are deprecated
+        and give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+        0.18 is released.
+
     The attributes ``h2`` and ``i2`` of the results are ``q / (k - 1)`` and
     ``1 - 1 / h2``, where ``q`` is the test statistic of the homogeneity test
     and ``k`` is the number of studies. They are floored at their lower bounds,
@@ -731,6 +769,11 @@ def combine_effects(
         computed more accurately when effect estimates share a large common
         offset.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `effect` and `variance` are converted to double. The standard
+       errors of int8 and uint8 variances were computed in half precision.
+
     References
     ----------
     Borenstein, Michael. 2009. Introduction to Meta-Analysis.
@@ -743,8 +786,11 @@ def combine_effects(
 
     # lists and tuples are converted so that the computations below work, arrays
     # and pandas objects are used as they are
+    effect = _check_complex(effect, "effect")
+    variance = _check_complex(variance, "variance")
     effect, variance = (
-        np.asarray(v) if isinstance(v, (list, tuple)) else v for v in (effect, variance)
+        _to_float(np.asarray(v) if isinstance(v, (list, tuple)) else v)
+        for v in (effect, variance)
     )
     # a single column is a 1-d sample, a Series for a one-column DataFrame
     effect, variance = (
@@ -849,6 +895,8 @@ def _fit_tau_iterative(eff, var_eff, tau2_start=0, atol=1e-5, maxiter=50):
     converged : bool
         True if iteration has converged.
     """
+    if tau2_start < 0:
+        raise ValueError(f"tau2_start must be non-negative, got {tau2_start}")
     tau2 = tau2_start
     k = eff.shape[0]
     converged = False
@@ -859,16 +907,24 @@ def _fit_tau_iterative(eff, var_eff, tau2_start=0, atol=1e-5, maxiter=50):
         q_w = w.dot(resid_sq)
         # estimating equation
         ee = q_w - (k - 1)
-        if ee < 0:
-            tau2 = 0
-            converged = 0
-            break
         if np.allclose(ee, 0, atol=atol):
+            if tau2 > 0 and ee < 0:
+                w0 = 1 / var_eff
+                m0 = w0.dot(eff) / w0.sum(0)
+                if w0.dot((eff - m0) ** 2) <= k - 1:
+                    tau2 = 0.0
+            converged = True
+            break
+        if ee < 0 and tau2 == 0:
             converged = True
             break
         # update tau2
-        delta = ee / (w**2).dot(resid_sq)
-        tau2 += delta
+        denom = (w**2).dot(resid_sq)
+        if denom == 0:
+            tau2 = 0.0
+            continue
+        delta = ee / denom
+        tau2 = max(0.0, tau2 + delta)
 
     return tau2, converged
 

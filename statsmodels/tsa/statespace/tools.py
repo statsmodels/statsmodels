@@ -9,11 +9,12 @@ import warnings
 
 import numpy as np
 import pandas as pd
+from pandas.api.types import is_bool_dtype, is_integer_dtype
 from scipy.linalg import solve_sylvester
 from scipy.linalg.blas import find_best_blas_type
 
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.validation import is_int_like
+from statsmodels.tools.validation import array_like, is_int_like
 
 from . import (
     _cfa_simulation_smoother,
@@ -232,6 +233,13 @@ def companion_matrix(polynomial):
     The coefficients from this form are defined to be :math:`c_i = - a_i`, and
     it is the :math:`c_i` coefficients that this function expects to be
     provided.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean coefficients are converted to double. The matrix
+       had the integer dtype, so the coefficients divided by a leading
+       coefficient other than 1 were truncated, and the negated coefficients
+       of unsigned integer polynomials wrapped around.
     """
     identity_matrix = False
     if is_int_like(polynomial):
@@ -257,10 +265,19 @@ def companion_matrix(polynomial):
 
             # Check if we just have a scalar polynomial
             if m == 1:
-                polynomial = np.asanyarray(polynomial)
+                polynomial = array_like(
+                    polynomial, "polynomial", dtype=np.floating, mindim=None
+                )
+            else:
+                # the coefficient matrices are negated, so integer matrices
+                # are converted to floating point
+                polynomial = [
+                    array_like(c, "polynomial", dtype=np.floating, mindim=None)
+                    for c in polynomial
+                ]
             # Check if 1 was passed as the first argument (indicating an
             # identity matrix)
-            elif np.ndim(polynomial[0]) == 0 and polynomial[0] == 1:
+            if m != 1 and np.ndim(polynomial[0]) == 0 and polynomial[0] == 1:
                 # Replace C_0 with the identity matrix on a copy: mutating the
                 # caller's list (or crashing on a tuple) is a side effect the
                 # caller does not expect.
@@ -269,13 +286,15 @@ def companion_matrix(polynomial):
                 identity_matrix = True
         elif np.ndim(polynomial) == 3:
             # Coefficient matrices stacked along the first axis
-            polynomial = np.asarray(polynomial)
+            polynomial = array_like(polynomial, "polynomial", dtype=np.floating, ndim=3)
             m = polynomial.shape[1]
             if m == 1:
                 polynomial = polynomial[:, 0, 0]
         else:
             m = 1
-            polynomial = np.asanyarray(polynomial)
+            polynomial = array_like(
+                polynomial, "polynomial", dtype=np.floating, mindim=None
+            )
 
     matrix = np.zeros((n * m, n * m), dtype=np.asanyarray(polynomial).dtype)
     idx = np.diag_indices((n - 1) * m)
@@ -292,6 +311,10 @@ def companion_matrix(polynomial):
             for i in range(n):
                 matrix[i * m:(i + 1) * m, :m] = -np.dot(inv, polynomial[i+1]).T
     return matrix
+
+
+def _is_integer_or_bool(dtype):
+    return is_integer_dtype(dtype) or is_bool_dtype(dtype)
 
 
 def diff(series, k_diff=1, k_seasonal_diff=None, seasonal_periods=1):
@@ -326,9 +349,35 @@ def diff(series, k_diff=1, k_seasonal_diff=None, seasonal_periods=1):
     differenced : ndarray, Series, or DataFrame
         The differenced array. Will be a Series or DataFrame if `series` is a
         pandas object.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean data, also in a Series or DataFrame, are converted
+       to double. The differences of small integer data overflowed, those of
+       unsigned integers wrapped around, and those of nullable integers kept
+       their integer dtype.
     """
     pandas = _is_using_pandas(series, None)
-    differenced = np.asanyarray(series) if not pandas else series
+    if pandas:
+        # Series.diff wraps around for unsigned integers and keeps the dtype
+        # of nullable integers, so integer and boolean data are differenced
+        # as double
+        if series.ndim == 1:
+            differenced = series.astype(
+                np.float64 if _is_integer_or_bool(series.dtype) else series.dtype
+            )
+        else:
+            differenced = series.astype(
+                {
+                    col: np.float64
+                    for col, dt in series.dtypes.items()
+                    if _is_integer_or_bool(dt)
+                }
+            )
+    else:
+        differenced = array_like(series, "series", dtype=np.floating)
 
     # Seasonal differencing
     if k_seasonal_diff is not None:
@@ -514,6 +563,13 @@ def is_invertible(polynomial, threshold=1 - 1e-10):
     Finally, a companion matrix can be formed using the coefficients of the
     polynomial. Then the eigenvalues of that matrix give the roots of the
     polynomial. This last method is the one actually used.
+
+    .. versionchanged:: 0.16.0
+
+       Integer coefficients give the result of the same coefficients as
+       floating point numbers. Their companion matrix was truncated, or
+       wrapped around for unsigned integers, which could report a polynomial
+       with a unit root as invertible and an invertible one as not.
     """
     # First method:
     # np.all(np.abs(np.roots(np.r_[1, params])) < 1)
@@ -553,8 +609,13 @@ def solve_discrete_lyapunov(a, q, complex_step=False):
     which allows passing through the complex numbers in the matrix a
     (usually the transition matrix) in order to allow complex step
     differentiation.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `a` are converted to double. For unsigned integer `a`, the
+       difference with the identity matrix wrapped around and the solution was wrong.
     """
-    a = np.asarray(a)
+    a = array_like(a, "a", dtype=np.floating)
     eye = np.eye(a.shape[0], dtype=a.dtype)
     if not complex_step:
         aH = a.conj().transpose()
@@ -588,6 +649,13 @@ def constrain_stationary_univariate(unconstrained):
         Constrained parameters of, e.g., an autoregressive or moving average
         component, used in likelihood evaluation.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `unconstrained` are converted to double. The constrained
+       parameters had the integer dtype and were truncated, for example to 0.
+
     References
     ----------
     .. [*] Monahan, John F. 1984.
@@ -596,6 +664,7 @@ def constrain_stationary_univariate(unconstrained):
        Biometrika 71 (2) (August 1): 403-404.
     """
 
+    unconstrained = array_like(unconstrained, "unconstrained", dtype=np.floating)
     n = unconstrained.shape[0]
     y = np.zeros((n, n), dtype=unconstrained.dtype)
     r = unconstrained/((1 + unconstrained**2)**0.5)
@@ -929,6 +998,12 @@ def constrain_stationary_multivariate_python(unconstrained, error_variance,
     While this function can be used even in the univariate case, it is much
     slower, so in that case `constrain_stationary_univariate` is preferred.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `error_variance` is converted to double. With an unsigned
+       integer `error_variance`, the transformed variance was computed in single
+       precision.
+
     References
     ----------
     .. [1] Ansley, Craig F., and Robert Kohn. 1986.
@@ -941,6 +1016,9 @@ def constrain_stationary_multivariate_python(unconstrained, error_variance,
        American Statistical Association
     """
 
+    error_variance = array_like(
+        error_variance, "error_variance", dtype=np.floating, mindim=0
+    )
     use_list = type(unconstrained) is list
     if not use_list:
         k_endog, order = unconstrained.shape
@@ -1047,6 +1125,11 @@ def constrain_stationary_multivariate(unconstrained, variance,
     While this function can be used even in the univariate case, it is much
     slower, so in that case `constrain_stationary_univariate` is preferred.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `unconstrained` and `variance` are converted to double. Small
+       integer input, such as int8, was transformed in single precision.
+
     References
     ----------
     .. [1] Ansley, Craig F., and Robert Kohn. 1986.
@@ -1068,6 +1151,11 @@ def constrain_stationary_multivariate(unconstrained, variance,
     if order < 1:
         raise ValueError("Must have order at least 1")
 
+    # small integer input would select single precision
+    unconstrained, variance = (
+        array_like(value, name, dtype=np.floating, mindim=0)
+        for value, name in ((unconstrained, "unconstrained"), (variance, "variance"))
+    )
     if prefix is None:
         prefix, dtype, _ = find_best_blas_type(
             [unconstrained, variance])

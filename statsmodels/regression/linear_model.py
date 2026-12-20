@@ -52,12 +52,14 @@ from statsmodels.tools._decorators import cache_readonly, cache_writable
 from statsmodels.tools._lstsq import QRSVD, default_rcond, numerical_rank
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
     InvalidTestWarning,
     MissingDataError,
     SingularMatrixWarning,
 )
 from statsmodels.tools.tools import pinv_extended
 from statsmodels.tools.validation import (
+    array_like,
     bool_like,
     float_like,
     int_like,
@@ -65,6 +67,7 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
+from statsmodels.tools.validation.validation import _to_float
 
 from . import _prediction as pred
 
@@ -264,7 +267,9 @@ def _get_sigma(sigma, nobs):
     """
     if sigma is None:
         return None, None
-    sigma = np.asarray(sigma).squeeze()
+    sigma = array_like(
+        sigma, "sigma", dtype=np.floating, mindim=None, allow_complex=False
+    ).squeeze()
     if sigma.ndim == 0:
         sigma = np.repeat(sigma, nobs)
     if sigma.ndim == 1:
@@ -857,7 +862,7 @@ class RegressionModel(base.LikelihoodModel):
         if exog is None:
             exog = self.exog
 
-        return np.dot(exog, params)
+        return np.dot(_to_float(exog), params)
 
     def _obs_var_weights(self):
         """
@@ -1046,6 +1051,15 @@ class GLS(RegressionModel):
        interface, a 2-d `sigma` refers to all rows of the data; before, it
        raised a ``ValueError`` if a row was dropped.
 
+    .. versionchanged:: 0.16.0
+
+       An integer or boolean `sigma` is converted to double. The whitening
+       matrix of a small integer `sigma`, such as int8, was computed in half
+       or single precision.
+
+       A complex `sigma` is deprecated and gives a ``FutureWarning``. It will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -1085,7 +1099,7 @@ class GLS(RegressionModel):
         nobs = len(endog) if missing_idx is None else len(missing_idx)
         sigma_2d_nan = False
         if missing == "drop" and sigma is not None:
-            sigma_arr = np.asarray(sigma, dtype=float).squeeze()
+            sigma_arr = array_like(sigma, "sigma", dtype=np.floating).squeeze()
             sigma_2d_nan = (
                 sigma_arr.shape == (nobs, nobs) and np.isnan(sigma_arr).any()
             )
@@ -1348,6 +1362,16 @@ class WLS(RegressionModel):
        missing values are handled. Before, ``-inf`` in exog, and inf or nan in
        the other arrays, were not detected until the model was fit.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean ``weights`` are converted to double. The square
+       root and log of small integer weights, such as int8, were computed in
+       half precision.
+
+       Complex ``weights`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -1372,7 +1396,9 @@ class WLS(RegressionModel):
     ):
         if type(self) is WLS:
             self._check_kwargs(kwargs)
-        weights = np.array(weights)
+        weights = array_like(
+            weights, "weights", dtype=np.floating, mindim=None, allow_complex=False
+        )
         if weights.shape == ():
             if (
                 missing == "drop"
@@ -1746,7 +1772,7 @@ class OLS(WLS):
             exog = self.exog
             if offset is None:
                 offset = self.offset
-        fitted = np.dot(exog, params)
+        fitted = np.dot(_to_float(exog), params)
         if offset is not None:
             fitted = fitted + np.asarray(offset, dtype=float)
         return fitted
@@ -2415,6 +2441,12 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
     autocorrelations, whereas this implementation uses autocovariances.
     The two formulations are equivalent up to normalization by the variance.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -2436,7 +2468,7 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
     method = string_like(method, "method", options=("adjusted", "mle"))
 
     # TODO: Require??
-    x = np.array(x, dtype=np.float64)
+    x = array_like(x, "x").copy()  # demeaned in place below
     order = int_like(order, "order", optional=False)
     if order < 0:
         # a negative order used to leak a bare IndexError from the
@@ -2852,6 +2884,13 @@ class RegressionResults(base.LikelihoodModelResults):
         """
         wresid = self.wresid
         return np.dot(wresid, wresid) / self.df_resid
+
+    @Appender(base.LikelihoodModelResults.remove_data.__doc__)
+    def remove_data(self):
+        # cov_params, bse and get_prediction need the scale, which is computed
+        # from the residuals. remove_data keeps a computed scale.
+        _ = self.scale
+        super().remove_data()
 
     @cache_readonly
     def ssr(self):
@@ -3514,20 +3553,22 @@ class RegressionResults(base.LikelihoodModelResults):
             s_inv = inv(s_hac / n)
         elif cov_type == "cluster":
             # cluster robust standard errors
-            groups = np.asarray(self.cov_kwds["groups"])
+            groups = array_like(self.cov_kwds["groups"], "groups", dtype=None)
             # TODO: Might need demean option in S_crosssection by group?
+            # S_crosssection needs integer labels, and nullable integer labels
+            # are float after the conversion: use the integer group codes
+            from statsmodels.tools.grouputils import combine_indices
+
             if groups.ndim == 2:
                 # two-way: S(groups 0) + S(groups 1) - S(intersection),
                 # Cameron, Gelbach and Miller (2011)
-                from statsmodels.tools.grouputils import combine_indices
-
                 s_cluster = (
-                    sw.S_crosssection(scores, groups[:, 0])
-                    + sw.S_crosssection(scores, groups[:, 1])
+                    sw.S_crosssection(scores, combine_indices(groups[:, 0])[0])
+                    + sw.S_crosssection(scores, combine_indices(groups[:, 1])[0])
                     - sw.S_crosssection(scores, combine_indices(groups)[0])
                 )
             else:
-                s_cluster = sw.S_crosssection(scores, groups)
+                s_cluster = sw.S_crosssection(scores, combine_indices(groups)[0])
             s_inv = inv(s_cluster / n)
         else:
             raise ValueError(
@@ -3886,7 +3927,12 @@ class RegressionResults(base.LikelihoodModelResults):
             then the same small sample correction as in the case of
             `covtype='cluster'` is used.
           ``df_correction`` : bool, optional
-            The adjustment to df_resid, see cov_type 'cluster' above
+            The adjustment to df_resid, see cov_type 'cluster' above. The
+            degrees of freedom are the number of panel units minus one, as in
+            Stata's ``xtscc``, where the number of units is one plus the number
+            of times ``time`` decreases from one observation to the next, so
+            the data have to be stacked by unit with ``time`` increasing within
+            each unit.
 
         - 'hac-panel': heteroscedasticity and autocorrelation robust standard
           errors in panel data. The data needs to be sorted in this case, the
@@ -4051,7 +4097,7 @@ class RegressionResults(base.LikelihoodModelResults):
                 )
             elif groups.ndim == 2:
                 if hasattr(groups, "values"):
-                    groups = groups.values
+                    groups = array_like(groups, "groups", dtype=None)
                 if adjust_df:
                     # need to find number of groups
                     # duplicate work
@@ -4707,6 +4753,11 @@ class OLSResults(RegressionResults):
             Can either be 'nm' for Nelder-Mead or 'powell' for Powell.  The
             optimization method that optimizes over nuisance parameters.
             The default is 'nm'.
+
+            .. versionchanged:: 0.16.0
+
+               A ``ConvergenceWarning`` is issued when the optimization does
+               not converge.  The statistic was returned without a warning.
         stochastic_exog : bool, optional
             When True, the exogenous variables are assumed to be stochastic.
             When the regressors are nonstochastic, moment conditions are
@@ -4762,6 +4813,13 @@ class OLSResults(RegressionResults):
         nuisance_params : ndarray, optional
             The parameter vector that maximizes the likelihood ratio at
             b0_vals.
+
+        Warns
+        -----
+        ConvergenceWarning
+            If the optimization over the nuisance parameters does not
+            converge.  The statistic is then the smallest value found, which
+            may be too large, and the p-value may be too small.
 
         Examples
         --------
@@ -4820,7 +4878,7 @@ class OLSResults(RegressionResults):
                 stochastic_exog,
             )
             if method == "nm":
-                llr = optimize.fmin(
+                opt = optimize.fmin(
                     opt_fun_inst._opt_nuis_regress,
                     x0,
                     maxfun=10000,
@@ -4828,12 +4886,23 @@ class OLSResults(RegressionResults):
                     full_output=1,
                     disp=0,
                     args=args,
-                )[1]
-            if method == "powell":
-                llr = optimize.fmin_powell(
+                )
+            else:
+                opt = optimize.fmin_powell(
                     opt_fun_inst._opt_nuis_regress, x0, full_output=1, disp=0,
                     args=args,
-                )[1]
+                )
+            # the minimum and the warning flag, the last of the full output
+            llr, warnflag = opt[1], opt[-1]
+            if warnflag:
+                name = "Nelder-Mead" if method == "nm" else "Powell"
+                warnings.warn(
+                    f"The {name} optimization over the nuisance parameters "
+                    "did not converge, so the statistic may be too large and "
+                    "the p-value too small.",
+                    ConvergenceWarning,
+                    stacklevel=2,
+                )
 
             # 1 - stats.chi2.cdf(llr, df) loses the upper tail
             pval = stats.chi2.sf(llr, len(param_nums))

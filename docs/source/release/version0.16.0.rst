@@ -148,14 +148,15 @@ Behavior changes
 - The name of the column ``"Cont. Int. Hi."`` in the data frame returned by
   ``DiscreteMargins.summary_frame`` is corrected to ``"Conf. Int. Hi."``.
   :pr:`10506`
-- :func:`~statsmodels.stats.anova.anova_lm` raises a ``ValueError`` for a
-  single model with a rank-deficient design matrix, for example a duplicated
-  column, an empty cell of an interaction or more columns than observations.
-  The Type I, II and III tables of such a model assigned arbitrary sums of
-  squares, degrees of freedom and p-values to the redundant terms. The
-  weighted design matrix is checked, so a factor level that only appears in
-  observations with zero weight is also rejected. :issue:`5398`,
-  :issue:`8506`, :pr:`10340`, :pr:`10622`
+- :func:`~statsmodels.stats.anova.anova_lm` raises a ``ValueError`` for the
+  Type II and III tables of a single model with a rank-deficient design
+  matrix, for example a duplicated column, an empty cell of an interaction or
+  more columns than observations, and for the Type I table of such a WLS, GLS
+  or GLSAR model. These tables assigned arbitrary sums of squares, degrees of
+  freedom and p-values to the redundant terms. The weighted design matrix is
+  checked, so a factor level that only appears in observations with zero
+  weight is also rejected. :issue:`5398`, :issue:`8506`, :pr:`10340`,
+  :pr:`10622`
 - :meth:`~statsmodels.genmod.generalized_linear_model.GLM.information` returns
   the positive definite expected (Fisher) information matrix ``X' W X / scale``
   as documented for ``LikelihoodModel.information``. It previously returned the

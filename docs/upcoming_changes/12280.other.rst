@@ -1,0 +1,7 @@
+- ``fit(trim=True)`` of models with ``PenalizedMixin`` estimates the
+  parameters that are not trimmed with the penalty of these parameters, the
+  requested ``method`` and the estimates of the first fit as start values.
+  Before, penalty weights that are an array, for example a weight 0 for the
+  intercept, a penalty with a restriction, and models with an extra
+  parameter such as ``alpha`` of ``NegativeBinomialP`` raised an exception,
+  and the refit always used bfgs from the default start values. :pr:`12280`

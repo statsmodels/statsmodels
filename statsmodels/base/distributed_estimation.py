@@ -11,6 +11,7 @@ from statsmodels.stats.regularized_covariance import (
     _calc_nodewise_weight,
 )
 from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation.validation import _to_float
 
 """
 Distributed estimation routines. Currently, we support several
@@ -537,8 +538,13 @@ class DistributedModel:
             ex: dask.distributed
         init_kwds_generator : generator or None, optional
             Additional keyword generator that produces model init_kwds
-            that may vary based on data partition.  The current usecase
-            is for WLS and GLS
+            that may vary based on data partition, for example the
+            ``weights`` of WLS or the ``sigma`` of GLS. WLS and GLS do not
+            implement the ``score`` that the default estimation method,
+            _est_regularized_debiased, needs, so with them it raises
+            ``NotImplementedError``. Use a naive method instead, for example
+            ``estimation_method=_est_unregularized_naive`` (or
+            ``_est_regularized_naive``) with ``join_method=_join_naive``.
 
         Returns
         -------
@@ -551,7 +557,9 @@ class DistributedModel:
         ------
         NotImplementedError
             If the default debiased estimation method is used with a model
-            whose ``fit_regularized`` does not accept ``alpha``, e.g. GEE.
+            whose ``fit_regularized`` does not accept ``alpha``, e.g. GEE, or
+            when the first partition is fit, with a model that does not
+            implement ``score``, e.g. WLS and GLS.
         """
 
         if fit_kwds is None:
@@ -638,8 +646,9 @@ class DistributedModel:
             Keywords needed for the model fitting.
         init_kwds_generator : generator or None, optional
             Additional keyword generator that produces model init_kwds
-            that may vary based on data partition.  The current usecase
-            is for WLS and GLS
+            that may vary based on data partition, for example the
+            ``weights`` of WLS or the ``sigma`` of GLS. WLS and GLS need a
+            naive estimation method, see `fit`.
 
         Returns
         -------
@@ -689,8 +698,9 @@ class DistributedModel:
             ex: dask.distributed
         init_kwds_generator : generator or None, optional
             Additional keyword generator that produces model init_kwds
-            that may vary based on data partition.  The current usecase
-            is for WLS and GLS
+            that may vary based on data partition, for example the
+            ``weights`` of WLS or the ``sigma`` of GLS. WLS and GLS need a
+            naive estimation method, see `fit`.
 
         Returns
         -------
@@ -777,4 +787,5 @@ class DistributedResults(LikelihoodModelResults):
             See self.model.predict.
         """
 
+        exog = _to_float(exog)
         return self.model.predict(self.params, exog, *args, **kwargs)

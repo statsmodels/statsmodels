@@ -220,6 +220,12 @@ def variance_inflation_factor(exog, exog_idx, *, standardize=True):
     -----
     This function does not save the auxiliary regression.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``exog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     See Also
     --------
     statsmodels.stats.multicollinearity.vif
@@ -230,7 +236,7 @@ def variance_inflation_factor(exog, exog_idx, *, standardize=True):
     ----------
     https://en.wikipedia.org/wiki/Variance_inflation_factor
     """
-    exog = np.asarray(exog, dtype=float)
+    exog = array_like(exog, "exog")
     k_vars = exog.shape[1]
 
     exog_idx = int_like(exog_idx, "exog_idx")
@@ -1427,7 +1433,12 @@ def summary_table(res, alpha=0.05):
        whitened residual, while the residual is not whitened. The standard
        error of the predicted mean now uses ``cov_params()``, as the
        prediction interval did, so it is also robust if the results use a
-       robust covariance type.
+       robust covariance type. The confidence interval of the predicted mean
+       and the prediction interval are those of ``res.get_prediction()``:
+       they use the t distribution if ``res.use_t`` is True and the normal
+       distribution otherwise. Before, they always used the t distribution
+       with ``df_resid`` degrees of freedom, also for results with a robust
+       covariance type, whose ``use_t`` is False by default.
 
     Parameters
     ----------
@@ -1446,32 +1457,15 @@ def summary_table(res, alpha=0.05):
        column_names for table (Note: rows of table are observations)
     """
 
-    from scipy import stats
-
     infl = OLSInfluence(res)
 
-    # standard error for predicted mean, sqrt of the diagonal of X cov X'
-    exog = res.model.exog
-    cov_params = np.asarray(res.cov_params())
-    predict_mean_se = np.sqrt((exog * np.dot(cov_params, exog.T).T).sum(1))
-
-    tppf = stats.t.isf(alpha / 2.0, res.df_resid)
-    predict_mean_ci = np.column_stack(
-        [
-            res.fittedvalues - tppf * predict_mean_se,
-            res.fittedvalues + tppf * predict_mean_se,
-        ]
-    )
-
-    # standard error for predicted observation, with the same t quantile as
-    # the interval of the mean
-    predict_se = res.get_prediction().se_obs
-    predict_ci = np.column_stack(
-        [
-            res.fittedvalues - tppf * predict_se,
-            res.fittedvalues + tppf * predict_se,
-        ]
-    )
+    # standard error for predicted mean, sqrt of the diagonal of X cov X', and
+    # the intervals of get_prediction, which use the t distribution if
+    # res.use_t and the normal distribution otherwise
+    pred = res.get_prediction()
+    predict_mean_se = pred.se_mean
+    predict_mean_ci = pred.conf_int(alpha=alpha)
+    predict_ci = pred.conf_int(obs=True, alpha=alpha)
 
     # standard deviation of the residual res.resid, mse (1 - h) / w for WLS
     # with the diagonal h of the hat matrix of the whitened exog
@@ -1680,3 +1674,115 @@ class GLMInfluence(MLEInfluence):
         # and not for a weighted response, i.e., not the self.exog, self.endog
         # this will be relevant for WLS comparing fitted endog versus wendog
         return self.d_linpred / self._get_prediction.linpred.se
+
+
+class GEEInfluence:
+    """
+    Cluster deletion diagnostics for GEE.
+
+    The influence of each group, or cluster, on the parameter estimates,
+    using the one-step approximation of Preisser and Qaqish (1996) to the
+    change in the parameters when the group is deleted.
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    results : GEEResults
+        The results of a fitted GEE model.
+
+    Attributes
+    ----------
+    results : GEEResults
+        The results instance.
+    k_params : int
+        The number of parameters.
+    group_labels : ndarray
+        The label of each group, in the order of the rows of the
+        diagnostics.
+
+    See Also
+    --------
+    statsmodels.genmod.generalized_estimating_equations.GEEResults.get_influence
+        Create an instance from GEE results.
+
+    Notes
+    -----
+    The leverage matrix of group ``i`` is
+    ``H_i = D_i B^{-1} D_i' V_i^{-1} W_i`` with
+    ``B = sum_j D_j' V_j^{-1} W_j D_j``, and the one-step change from
+    deleting it is ``B^{-1} D_i' V_i^{-1} W_i (I - H_i)^{-1} r_i``. The
+    dependence parameters and scale are held fixed, so the change is exact
+    for a linear model with independence.
+
+    A group whose ``H_i`` has an eigenvalue of 1 (above ``1 - 1e-8``), such
+    as one with its own dummy variable, gets NaN.
+
+    ``dfbetas`` and ``cooks_distance`` use the naive covariance, as
+    Preisser and Qaqish (1996) recommend.
+
+    References
+    ----------
+    .. [1] Preisser, J. S. and Qaqish, B. F. (1996). Deletion diagnostics
+       for generalised estimating equations. Biometrika, 83, 551-562.
+    """
+
+    def __init__(self, results):
+        self.results = results = maybe_unwrap_results(results)
+        if results.model.constraint is not None:
+            raise NotImplementedError(
+                "Influence diagnostics are not available for constrained models"
+            )
+        self.k_params = len(results.params)
+        self.group_labels = results.model.group_labels
+
+    @cache_readonly
+    def _cluster_influence(self):
+        params = np.asarray(self.results.params)
+        return self.results.model._cluster_influence(params)
+
+    @cache_readonly
+    def leverage(self):
+        """Leverage of each group, the trace of ``H_i``."""
+        return self._cluster_influence[0]
+
+    @cache_readonly
+    def d_params(self):
+        """``params`` minus the one-step estimate without each group."""
+        return self._cluster_influence[1]
+
+    @cache_readonly
+    def params_one(self):
+        """One-step parameter estimates without each group."""
+        return np.asarray(self.results.params) - self.d_params
+
+    @cache_readonly
+    def dfbetas(self):
+        """``d_params`` divided by the naive standard errors."""
+        return self.d_params / np.sqrt(np.diag(self.results.cov_naive))
+
+    @cache_readonly
+    def cooks_distance(self):
+        """Cook's distance of each group, using the naive covariance."""
+        d = self.d_params
+        return (d * np.linalg.solve(self.results.cov_naive, d.T).T).sum(1) / (
+            self.k_params
+        )
+
+    def summary_frame(self):
+        """
+        Create a DataFrame with the influence of each group
+
+        Returns
+        -------
+        DataFrame
+            The ``dfbetas`` in columns ``dfb_<name>``, ``cooks_d`` and
+            ``leverage``, indexed by the group labels.
+        """
+        from pandas import DataFrame
+
+        names = ["dfb_" + name for name in self.results.model.exog_names]
+        frame = DataFrame(self.dfbetas, columns=names, index=self.group_labels)
+        frame["cooks_d"] = self.cooks_distance
+        frame["leverage"] = self.leverage
+        return frame

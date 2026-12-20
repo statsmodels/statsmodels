@@ -37,6 +37,7 @@ import statsmodels.regression.linear_model as lm
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     DomainWarning,
+    IterationLimitWarning,
     SingularMatrixWarning,
     SpecificationWarning,
     ValueWarning,
@@ -2170,8 +2171,9 @@ class TestGEE:
         assert_allclose(rslt1.params, cf1, rtol=1e-5)
         assert_allclose(rslt1.standard_errors(), se1, rtol=1e-5)
 
-        # Test with global odds ratio dependence
-        va = cov_struct.GlobalOddsRatio("nominal")
+        # Test with global odds ratio dependence, deprecated for nominal data
+        with pytest.warns(FutureWarning, match=r'GlobalOddsRatio\("nominal"\)'):
+            va = cov_struct.GlobalOddsRatio("nominal")
         mod2 = gee.NominalGEE(endog, exog, groups, cov_struct=va)
         rslt2 = mod2.fit(start_params=rslt1.params)
 
@@ -5261,9 +5263,10 @@ def test_margeff_nominal_clustered():
     from statsmodels.tools.numdiff import approx_fprime
 
     endog, exog, groups = _nominal_margeff_data(n_per_group=4)
-    model = gee.NominalGEE(
-        endog, exog, groups, cov_struct=cov_struct.GlobalOddsRatio("nominal")
-    )
+    # GlobalOddsRatio("nominal") is deprecated
+    with pytest.warns(FutureWarning, match=r'GlobalOddsRatio\("nominal"\)'):
+        gor = cov_struct.GlobalOddsRatio("nominal")
+    model = gee.NominalGEE(endog, exog, groups, cov_struct=gor)
     res = model.fit()
     params = np.asarray(res.params)
     marg = res.get_margeff()
@@ -6093,3 +6096,296 @@ def test_ordinal_predict_formula(engine, monkeypatch):
     assert res.model.model_spec is not None
     assert res_pickled.model.model_spec is not None
     assert _ordinal_multgee_model().model_spec is None
+
+
+def _influence_data(family):
+    endog, exog, groups = _small_cluster_data()
+    if isinstance(family, families.Binomial):
+        endog = (endog > 1).astype(float)
+    elif isinstance(family, families.Poisson):
+        endog = np.round(np.exp(endog / 3))
+    weights = np.random.default_rng(7254).uniform(0.5, 2, len(endog))
+    return endog, exog, groups, weights
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_influence_gaussian_independence(weighted):
+    # exact refits without each group
+    endog, exog, groups, weights = _influence_data(families.Gaussian())
+    weights = weights if weighted else None
+    res = gee.GEE(endog, exog, groups, weights=weights).fit()
+    infl = res.get_influence()
+    d_params = []
+    for g in range(12):
+        ix = groups != g
+        w = weights[ix] if weighted else None
+        res_g = gee.GEE(endog[ix], exog[ix], groups[ix], weights=w).fit()
+        d_params.append(res.params - res_g.params)
+    assert_allclose(infl.d_params, d_params, rtol=1e-8)
+    assert_allclose(infl.params_one, res.params - infl.d_params, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "family", [families.Gaussian(), families.Binomial(), families.Poisson()]
+)
+@pytest.mark.parametrize("weighted", [False, True])
+def test_influence_one_step(family, weighted):
+    # one scoring step from params without each group, dependence held fixed
+    endog, exog, groups, weights = _influence_data(family)
+    weights = weights if weighted else None
+    res = gee.GEE(
+        endog,
+        exog,
+        groups,
+        family=family,
+        cov_struct=cov_struct.Exchangeable(),
+        weights=weights,
+    ).fit()
+    infl = res.get_influence()
+    dep_params = res.cov_struct.dep_params
+    d_params = []
+    for g in range(12):
+        ix = groups != g
+        cs = cov_struct.Exchangeable()
+        cs.dep_params = dep_params
+        mod_g = gee.GEE(
+            endog[ix],
+            exog[ix],
+            groups[ix],
+            family=family,
+            cov_struct=cs,
+            weights=weights[ix] if weighted else None,
+            update_dep=False,
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", IterationLimitWarning)
+            res_g = mod_g.fit(maxiter=1, start_params=res.params)
+        d_params.append(res.params - res_g.params)
+    # params of the full fit solve the score equations up to ctol
+    assert_allclose(infl.d_params, d_params, rtol=1e-6)
+    assert_allclose(infl.leverage.sum(), 3, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "kind, make_cov",
+    [
+        # the default dependence structures of the two models
+        ("ordinal", cov_struct.OrdinalIndependence),
+        ("nominal", cov_struct.NominalIndependence),
+        ("ordinal", lambda: cov_struct.GlobalOddsRatio("ordinal")),
+    ],
+    ids=["ordinal", "nominal", "ordinal-odds-ratio"],
+)
+def test_influence_multicategory(kind, make_cov):
+    # OrdinalGEE and NominalGEE: one scoring step from the params without each
+    # group, dependence held fixed, as in test_influence_one_step
+    path = Path(__file__).parent / "results"
+    data = pd.read_csv(path / f"gee_{kind}_multgee.csv")
+    if kind == "ordinal":
+        model_class, exog = gee.OrdinalGEE, data[["x"]]
+    else:
+        model_class, exog = gee.NominalGEE, tools.add_constant(data[["x"]])
+    groups = data["id"].to_numpy()
+
+    def make_model(keep, cs, update_dep):
+        return model_class(
+            data["y"][keep],
+            exog[keep],
+            groups[keep],
+            time=data["time"][keep],
+            cov_struct=cs,
+            update_dep=update_dep,
+        )
+
+    res = make_model(np.ones(len(data), bool), make_cov(), True).fit()
+    infl = res.get_influence()
+    dep_params = res.cov_struct.dep_params
+    d_params = []
+    for g in infl.group_labels[:20]:
+        cs = make_cov()
+        cs.dep_params = dep_params
+        mod_g = make_model(groups != g, cs, False)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", IterationLimitWarning)
+            res_g = mod_g.fit(maxiter=1, start_params=res.params)
+        d_params.append(res.params - res_g.params)
+    # rtol: params of the full fit solve the score equations up to ctol
+    assert_allclose(infl.d_params[:20], d_params, rtol=1e-5)
+    assert_allclose(infl.leverage.sum(), len(res.params), rtol=1e-10)
+
+
+def test_influence_bias_reduced():
+    # the Mancl-DeRouen covariance is the sum of outer products of d_params
+    endog, exog, groups, _ = _influence_data(families.Binomial())
+    mod = gee.GEE(
+        endog,
+        exog,
+        groups,
+        family=families.Binomial(),
+        cov_struct=cov_struct.Exchangeable(),
+    )
+    res = mod.fit(cov_type="bias_reduced")
+    infl = res.get_influence()
+    assert_allclose(infl.d_params.T @ infl.d_params, res.cov_robust_bc, rtol=1e-10)
+
+
+def test_influence_summary_frame():
+    endog, exog, groups, _ = _influence_data(families.Gaussian())
+    labels = np.repeat([f"g{g:02d}" for g in range(12)], 4)
+    df = pd.DataFrame(exog[:, 1:], columns=["x1", "x2"])
+    df["y"], df["g"] = endog, labels
+    res = gee.GEE.from_formula("y ~ x1 + x2", groups="g", data=df).fit()
+    infl = res.get_influence()
+    frame = infl.summary_frame()
+    assert_equal(list(frame.index), sorted(set(labels)))
+    assert_equal(
+        list(frame.columns),
+        ["dfb_Intercept", "dfb_x1", "dfb_x2", "cooks_d", "leverage"],
+    )
+    cov_naive = res.cov_naive
+    assert_allclose(
+        frame.iloc[:, :3], infl.d_params / np.sqrt(np.diag(cov_naive)), rtol=1e-12
+    )
+    cooks = [d @ np.linalg.inv(cov_naive) @ d / 3 for d in infl.d_params]
+    assert_allclose(frame["cooks_d"], cooks, rtol=1e-10)
+    assert_allclose(frame["leverage"], infl.leverage, rtol=1e-12)
+
+
+def test_influence_leverage_one():
+    # a group with its own dummy has a leverage eigenvalue of 1
+    endog, exog, groups, _ = _influence_data(families.Gaussian())
+    exog = np.column_stack((exog, groups == 0))
+    res = gee.GEE(endog, exog, groups).fit()
+    infl = res.get_influence()
+    assert np.isnan(infl.d_params[0]).all()
+    assert np.isnan(infl.cooks_distance[0])
+    assert np.isfinite(infl.d_params[1:]).all()
+
+
+def test_influence_constraint():
+    endog, exog, groups, _ = _influence_data(families.Gaussian())
+    lhs = np.array([[0.0, 1.0, 1.0]])
+    res = gee.GEE(endog, exog, groups, constraint=(lhs, np.zeros(1))).fit()
+    with pytest.raises(NotImplementedError, match="constrained"):
+        res.get_influence()
+
+
+def _maee_data(family):
+    rng = np.random.default_rng(3)
+    # np.repeat needs intp counts, which are 32 bit on Pyodide
+    sizes = rng.integers(4, 9, size=8).astype(np.intp)
+    groups = np.repeat(np.arange(8), sizes)
+    n = len(groups)
+    exog = np.column_stack([np.ones(n), rng.normal(size=n), rng.normal(size=n)])
+    u = rng.normal(size=8)[groups]
+    if family == "gaussian":
+        endog = exog @ [1, 0.5, -0.5] + u + rng.normal(size=n)
+    else:
+        lpr = exog @ [0, 0.5, -0.5] + u
+        endog = (rng.uniform(size=n) < 1 / (1 + np.exp(-lpr))).astype(float)
+    return endog, exog, groups
+
+
+@pytest.mark.parametrize(
+    "family, dep_params, params",
+    [
+        # fixed point of the MAEE equations computed separately with numpy
+        ("gaussian", 0.3618676571316427, [1.27795243, 0.66920076, -0.52463231]),
+        ("binomial", 0.2948860925990428, [0.29951264, 1.00744746, -0.66875185]),
+    ],
+)
+def test_exchangeable_bias_correction(family, dep_params, params):
+    endog, exog, groups = _maee_data(family)
+    fam = {"gaussian": families.Gaussian(), "binomial": families.Binomial()}[family]
+    model = gee.GEE(
+        endog,
+        exog,
+        groups=groups,
+        family=fam,
+        cov_struct=cov_struct.Exchangeable(bias_correction=True),
+    )
+    res = model.fit(maxiter=200, ctol=1e-12)
+    alpha = res.cov_struct.dep_params
+    assert_allclose(alpha, dep_params, rtol=1e-8)
+    assert_allclose(res.params, params, rtol=1e-6)
+
+    # MAEE moment equations hold, with (I - H)^{-1} = V (V - D B^{-1} D')^{-1}
+    lpr = exog @ res.params
+    mu = fam.link.inverse(lpr)
+    a = fam.variance(mu)
+    d = exog * fam.link.inverse_deriv(lpr)[:, None]
+    idx = [np.flatnonzero(groups == k) for k in np.unique(groups)]
+    vmats = []
+    for ix in idx:
+        r = alpha * np.ones((len(ix), len(ix)))
+        np.fill_diagonal(r, 1)
+        vmats.append(np.sqrt(np.outer(a[ix], a[ix])) * r)
+    bmat = sum(
+        d[ix].T @ np.linalg.solve(v, d[ix]) for ix, v in zip(idx, vmats, strict=True)
+    )
+    diag, pair, npairs = 0.0, 0.0, 0.0
+    for ix, v in zip(idx, vmats, strict=True):
+        omega = d[ix] @ np.linalg.solve(bmat, d[ix].T)
+        cmat = v @ np.linalg.inv(v - omega)
+        e = endog[ix] - mu[ix]
+        amat = np.outer(cmat @ e, e) / np.sqrt(np.outer(a[ix], a[ix]))
+        diag += np.trace(amat)
+        m = len(ix)
+        # amat is not symmetric: both products of a pair enter, so that the
+        # estimate does not depend on the order within the group
+        both = (amat[j, k] + amat[k, j] for j in range(m) for k in range(j + 1, m))
+        pair += sum(both) / 2
+        npairs += m * (m - 1) / 2
+    scale = diag / (len(endog) - exog.shape[1])
+    assert_allclose(alpha, pair / npairs / scale, rtol=1e-8)
+
+    # without the correction the estimate is unchanged
+    res0 = gee.GEE(
+        endog,
+        exog,
+        groups=groups,
+        family=fam,
+        cov_struct=cov_struct.Exchangeable(bias_correction=False),
+    ).fit()
+    res1 = gee.GEE(
+        endog, exog, groups=groups, family=fam, cov_struct=cov_struct.Exchangeable()
+    ).fit()
+    assert_allclose(res0.cov_struct.dep_params, res1.cov_struct.dep_params, rtol=0)
+
+
+@pytest.mark.parametrize("family", ["gaussian", "binomial"])
+def test_exchangeable_bias_correction_row_order(family):
+    # an exchangeable structure cannot depend on the order within a group
+    endog, exog, groups = _maee_data(family)
+    fam = {"gaussian": families.Gaussian(), "binomial": families.Binomial()}[family]
+    rng = np.random.default_rng(12)
+    order = np.concatenate(
+        [rng.permutation(np.flatnonzero(groups == k)) for k in np.unique(groups)]
+    )
+    assert (order != np.arange(len(order))).any()
+    res = []
+    for ix in (np.arange(len(order)), order):
+        model = gee.GEE(
+            endog[ix],
+            exog[ix],
+            groups=groups[ix],
+            family=fam,
+            cov_struct=cov_struct.Exchangeable(bias_correction=True),
+        )
+        res.append(model.fit(maxiter=200, ctol=1e-12))
+    alpha = [r.cov_struct.dep_params for r in res]
+    assert_allclose(alpha[1], alpha[0], rtol=1e-8)
+    assert_allclose(res[1].params, res[0].params, rtol=1e-6)
+
+
+def test_exchangeable_bias_correction_weights():
+    endog, exog, groups = _maee_data("gaussian")
+    model = gee.GEE(
+        endog,
+        exog,
+        groups=groups,
+        weights=np.ones(len(endog)),
+        cov_struct=cov_struct.Exchangeable(bias_correction=True),
+    )
+    with pytest.raises(NotImplementedError, match="weights"):
+        model.fit()
