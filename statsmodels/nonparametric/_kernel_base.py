@@ -8,9 +8,11 @@ from __future__ import annotations
 from statsmodels.compat.scipy import _mquantiles
 
 import copy
+import functools
+import warnings
 
 import numpy as np
-from scipy import optimize
+from scipy import optimize, spatial
 
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.validation import array_like
@@ -65,25 +67,55 @@ def _compute_min_std_IQR(data):
     return dispersion
 
 
+NORMAL_REFERENCE_MSG = (
+    "The normal reference bandwidths of this model will change after "
+    "statsmodels 0.18 is released. The bandwidth of a continuous variable "
+    "will be 1.06 * min(std, IQR / 1.349) * nobs ** (-1 / (4 + q)), where "
+    "std and IQR are its standard deviation and interquartile range and q "
+    "is the number of continuous variables, instead of "
+    "1.06 * std * nobs ** (-1 / (4 + k_vars)). The bandwidth of a discrete "
+    "variable will be 0, so that the probabilities of its levels are "
+    "estimated by their relative frequencies, instead of the rule of thumb "
+    "for continuous variables applied to the numeric codes of its levels. "
+    "Pass bw explicitly to silence this warning: the bw attribute of this "
+    "model to keep the current bandwidths, or the future ones to use them "
+    "now."
+)
+
+
+def _ignore_normal_reference_warning(func):
+    # The models of the sub-samples of the efficient bandwidth estimation use
+    # the bandwidth method of the full model, which warns once itself
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore",
+                message="The normal reference bandwidths of this model",
+                category=FutureWarning,
+            )
+            return func(*args, **kwargs)
+
+    return wrapper
+
+
+@_ignore_normal_reference_warning
 def _compute_subset(
     class_type,
-    data,
+    sub_data,
     bw,
     co,
     do,
     n_cvars,
     ix_ord,
     ix_unord,
-    n_sub,
     class_vars,
-    randomize,
-    bound,
     generator,
 ):
     """
     Compute bw on subset of data
 
-    Called from ``GenericKDE._compute_efficient_*``.
+    Called from ``GenericKDE._compute_efficient``.
 
     Parameters
     ----------
@@ -91,8 +123,8 @@ def _compute_subset(
         The class name, one of {"KDEMultivariate", "KDEMultivariateConditional",
         "KernelReg"}, used to determine which class to instantiate on the
         subset of data.
-    data : ndarray
-        The full data array from which the subset is drawn.
+    sub_data : ndarray
+        The sub-sample of the data.
     bw : str
         The bandwidth selection method (e.g. "cv_ml", "cv_ls" or
         "normal_reference") used to fit the sub-sample model.
@@ -110,18 +142,10 @@ def _compute_subset(
     ix_unord : ndarray
         Boolean index array indicating which variables are unordered
         discrete.
-    n_sub : int
-        The size of the sub-sample.
     class_vars : tuple
         Additional variables required to instantiate `class_type`.
-    randomize : bool
-        If True, a random sub-sample of size `n_sub` is drawn from `data`.
-        If False, the sub-sample is sliced from `data` using `bound`.
-    bound : tuple of int
-        The (start, stop) indices used to slice `data` when `randomize`
-        is False.
     generator : numpy.random.Generator or numpy.random.RandomState
-        The random number generator used when `randomize` is True.
+        The random number generator passed to the sub-sample model.
 
     Returns
     -------
@@ -134,12 +158,6 @@ def _compute_subset(
     -----
     Needs to be outside the class in order for joblib to be able to pickle it.
     """
-    if randomize:
-        generator.shuffle(data)
-        sub_data = data[:n_sub, :]
-    else:
-        sub_data = data[bound[0] : bound[1], :]
-
     if class_type == "KDEMultivariate":
         from .kernel_density import KDEMultivariate
 
@@ -169,7 +187,7 @@ def _compute_subset(
     elif class_type == "KernelReg":
         from .kernel_regression import KernelReg
 
-        var_type, k_vars, reg_type = class_vars
+        var_type, k_vars, reg_type, ckertype, okertype, ukertype = class_vars
         endog = _adjust_shape(sub_data[:, 0], 1)
         exog = _adjust_shape(sub_data[:, 1:], k_vars)
         sub_model = KernelReg(
@@ -178,6 +196,9 @@ def _compute_subset(
             reg_type=reg_type,
             var_type=var_type,
             bw=bw,
+            ckertype=ckertype,
+            okertype=okertype,
+            ukertype=ukertype,
             defaults=EstimatorSettings(efficient=False),
             rng=generator,
         )
@@ -193,11 +214,14 @@ def _compute_subset(
         sub_data = sub_data[:, 1:]
 
     dispersion = _compute_min_std_IQR(sub_data)
+    # the size of the sub-sample, which differs from n_sub if n_sub does
+    # not divide nobs or nobs < n_sub
+    n_obs_sub = sub_data.shape[0]
 
-    fct = dispersion * n_sub ** (-1.0 / (n_cvars + co))
-    fct[ix_unord] = n_sub ** (-2.0 / (n_cvars + do))
-    fct[ix_ord] = n_sub ** (-2.0 / (n_cvars + do))
-    sample_scale_sub = sub_model.bw / fct  # TODO: check if correct
+    fct = dispersion * n_obs_sub ** (-1.0 / (n_cvars + co))
+    fct[ix_unord] = n_obs_sub ** (-2.0 / (n_cvars + do))
+    fct[ix_ord] = n_obs_sub ** (-2.0 / (n_cvars + do))
+    sample_scale_sub = sub_model.bw / fct
     bw_sub = sub_model.bw
     return sample_scale_sub, bw_sub
 
@@ -231,8 +255,11 @@ class GenericKDE:
         if not isinstance(bw, str):
             self._bw_method = "user-specified"
             res = array_like(bw, "bw", ndim=1)
-            if np.any(res <= 0):
-                raise ValueError("bw must be positive")
+            # the kernel of a discrete variable with a zero bandwidth is the
+            # indicator of the level
+            ix_cont, _, _ = _get_type_pos(self.data_type)
+            if np.any(res < 0) or np.any(res[ix_cont] == 0):
+                raise ValueError("bw must be positive, or 0 for discrete variables")
         else:
             # The user specified a bandwidth selection method
             if bw not in ("normal_reference", "cv_ml", "cv_ls"):
@@ -297,8 +324,10 @@ class GenericKDE:
         Computes the bandwidth by estimating the scaling factor (c)
 
         Uses n_res resamples of size ``n_sub`` (in `randomize` case), or by
-        dividing ``nobs`` into as many ``n_sub`` blocks as needed (if
-        `randomize` is False).
+        dividing ``nobs`` into ``nobs // n_sub`` blocks of consecutive
+        observations (if `randomize` is False).  If ``n_sub`` does not divide
+        ``nobs``, the remaining observations are spread over the blocks, so
+        that some blocks are larger than ``n_sub``.
 
         Parameters
         ----------
@@ -333,16 +362,22 @@ class GenericKDE:
         do = 4  # 2*order of discrete kernel
         _, ix_ord, ix_unord = _get_type_pos(self.data_type)
 
-        # Define bounds for slicing the data
+        # Draw the sub-samples here and not in the jobs: joblib passes a
+        # copy of the generator to each job in another process, so that all
+        # random sub-samples would be the same, and can pass the data as a
+        # read-only array
         if self.randomize:
             # randomize chooses blocks of size n_sub, independent of nobs
-            bounds = [None] * self.n_res
+            sub_samples = []
+            for _ in range(self.n_res):
+                self._generator.shuffle(data)
+                sub_samples.append(data[:n_sub, :].copy())
         else:
-            bounds = [(i * n_sub, (i + 1) * n_sub) for i in range(nobs // n_sub)]
-            if nobs % n_sub > 0:
-                bounds.append((nobs - nobs % n_sub, nobs))
+            # spread the remainder nobs % n_sub over the blocks, a separate
+            # last block can have fewer observations than variables
+            sub_samples = np.array_split(data, max(nobs // n_sub, 1))
 
-        n_blocks = self.n_res if self.randomize else len(bounds)
+        n_blocks = len(sub_samples)
         sample_scale = np.empty((n_blocks, self.k_vars))
         only_bw = np.empty((n_blocks, self.k_vars))
 
@@ -352,38 +387,32 @@ class GenericKDE:
             res = joblib.Parallel(n_jobs=self.n_jobs)(
                 joblib.delayed(_compute_subset)(
                     class_type,
-                    data,
+                    sub_data,
                     bw,
                     co,
                     do,
                     n_cvars,
                     ix_ord,
                     ix_unord,
-                    n_sub,
                     class_vars,
-                    self.randomize,
-                    bounds[i],
                     self._generator,
                 )
-                for i in range(n_blocks)
+                for sub_data in sub_samples
             )
         else:
             res = []
-            for i in range(n_blocks):
+            for sub_data in sub_samples:
                 res.append(
                     _compute_subset(
                         class_type,
-                        data,
+                        sub_data,
                         bw,
                         co,
                         do,
                         n_cvars,
                         ix_ord,
                         ix_unord,
-                        n_sub,
                         class_vars,
-                        self.randomize,
-                        bounds[i],
                         self._generator,
                     )
                 )
@@ -395,7 +424,6 @@ class GenericKDE:
         s = self._compute_dispersion(data)
         order_func = np.median if self.return_median else np.mean
         m_scale = order_func(sample_scale, axis=0)
-        # TODO: Check if 1/5 is correct in line below!
         bw = m_scale * s * nobs ** (-1.0 / (n_cvars + co))
         bw[ix_ord] = m_scale[ix_ord] * nobs ** (-2.0 / (n_cvars + do))
         bw[ix_unord] = m_scale[ix_unord] * nobs ** (-2.0 / (n_cvars + do))
@@ -422,6 +450,25 @@ class GenericKDE:
         self.efficient = defaults.efficient
         self.return_only_bw = defaults.return_only_bw
         self.n_jobs = defaults.n_jobs
+
+    def _uses_generator(self, bw):
+        """
+        Whether the bandwidth selection draws random sub-samples
+
+        Parameters
+        ----------
+        bw : array_like, str or None
+            The bandwidth argument of the estimator.
+
+        Returns
+        -------
+        bool
+            True if the efficient estimation with ``randomize`` selects
+            the bandwidth, the only use of the random number generator
+            in the estimators.  A user-specified bandwidth is not
+            selected.
+        """
+        return self.efficient and self.randomize and (bw is None or isinstance(bw, str))
 
     def _normal_reference(self):
         """
@@ -453,6 +500,69 @@ class GenericKDE:
         bw = 1.06 * X * self.nobs ** (-1.0 / (4 + self.data.shape[1]))
         return self._set_bw_bounds(bw)
 
+    def _future_normal_reference(self):
+        """
+        The normal reference bandwidths after statsmodels 0.18 is released
+
+        Returns
+        -------
+        ndarray
+            The bandwidths of the normal reference rule of thumb of the
+            continuous variables, and 0 for the discrete variables.
+
+        Notes
+        -----
+        The bandwidth of a continuous variable is
+
+        ``h = 1.06 * min(s, IQR / 1.349) * n ** (-1 / (4 + q))``
+
+        where ``s`` and ``IQR`` are the standard deviation and the
+        interquartile range of the variable, ``n`` is the number of
+        observations and ``q`` is the number of continuous variables.  The
+        efficient bandwidth estimation rescales the bandwidths of the
+        sub-samples with the same scale and rate, so that the normal
+        reference bandwidths of the sub-samples are rescaled to the normal
+        reference bandwidths of the full sample.
+        """
+        ix_cont, _, _ = _get_type_pos(self.data_type)
+        bw = np.zeros(self.data.shape[1])
+        n_cont = np.count_nonzero(ix_cont)
+        if n_cont > 0:
+            dispersion = _compute_min_std_IQR(self.data[:, ix_cont])
+            bw[ix_cont] = 1.06 * dispersion * self.nobs ** (-1.0 / (4 + n_cont))
+        return bw
+
+    def _normal_reference_changes(self):
+        """
+        Whether the normal reference bandwidths change after 0.18
+
+        Returns
+        -------
+        bool
+            True if the bandwidths are normal reference bandwidths that
+            differ from :meth:`_future_normal_reference`.
+        """
+        if self._bw_method != "normal_reference":
+            return False
+        # The bandwidth of a discrete variable is positive now and 0 in the
+        # future.  The future efficient bandwidths equal the future
+        # bandwidths of the full sample, except with return_only_bw, whose
+        # bandwidths of the sub-samples differ from them, so that it warns.
+        future = self._future_normal_reference()
+        return not np.allclose(self.bw, future, rtol=1e-10, atol=0)
+
+    def _warn_normal_reference(self):
+        """
+        Warn if the normal reference bandwidths change after 0.18
+
+        Called by the ``__init__`` methods of the density estimators after
+        the bandwidth is computed.  The cross-validation methods start at the
+        normal reference bandwidths and do not warn.
+        """
+        if self._normal_reference_changes():
+            # the __init__ methods are wrapped by deprecate_kwarg
+            warnings.warn(NORMAL_REFERENCE_MSG, FutureWarning, stacklevel=4)
+
     def _get_bw_bounds(self):
         """
         The range of bandwidths in which the kernels of the variables are defined
@@ -469,8 +579,8 @@ class GenericKDE:
         Notes
         -----
         The bandwidth of an unordered variable is the smoothing probability of
-        the Aitchison-Aitken kernel, which is a probability mass function
-        only for ``bw <= (levels - 1) / levels``.  This upper end is the fully
+        the Aitchison-Aitken kernel, with the usual smoothing range ending
+        at ``bw = (levels - 1) / levels``. This upper end is the fully
         smoothed, uniform kernel, while a larger value puts less weight on an
         observed level than on the unobserved ones.  The number of levels is
         the number of distinct values in the data.  A variable with a single
@@ -580,6 +690,20 @@ class GenericKDE:
         )
         return reflect(res.x)
 
+    def _cv_initial_bw(self):
+        """
+        The starting bandwidths of the cross-validation
+
+        The normal reference bandwidths, except for the unordered variables,
+        whose normal reference bandwidths depend on the numeric codes of the
+        levels. They start in the middle of their range instead.
+        """
+        bw = self._normal_reference()
+        _, _, ix_unord = _get_type_pos(self.data_type)
+        _, upper = self._get_bw_bounds()
+        bw[ix_unord] = upper[ix_unord] / 2
+        return self._set_bw_bounds(bw)
+
     def _cv_ml(self):
         r"""
         Returns the cross validation maximum likelihood bandwidth parameter
@@ -609,8 +733,7 @@ class GenericKDE:
         .. math:: K_{h}(X_{i},X_{j})=\prod_{s=1}^
                         {q}h_{s}^{-1}k\left(\frac{X_{is}-X_{js}}{h_{s}}\right)
         """
-        # the initial value for the optimization is the normal_reference
-        h0 = self._normal_reference()
+        h0 = self._cv_initial_bw()
         return self._minimize_bw(self.loo_likelihood, h0, args=(np.log,), xtol=1e-3)
 
     def _cv_ls(self):
@@ -636,7 +759,7 @@ class GenericKDE:
         conditional (``KDEMultivariateConditional``) and unconditional
         (``KDEMultivariate``) kernel density estimation.
         """
-        h0 = self._normal_reference()
+        h0 = self._cv_initial_bw()
         return self._minimize_bw(self.imse, h0, xtol=1e-3)
 
     def loo_likelihood(self):
@@ -666,35 +789,43 @@ class EstimatorSettings:
         the scaling factor of each subsample.  This is useful for large
         samples (nobs >> 300) and/or multiple variables (k_vars > 3).
         If False (default), all data is used at the same time.
+
+        The scaling factor of a sub-sample is its bandwidth divided by
+        ``s * n_sub ** (-1 / (4 + q))`` for a continuous variable, with ``s``
+        the minimum of the standard deviation and the interquartile range
+        divided by 1.349 and ``q`` the number of continuous variables, and
+        divided by ``n_sub ** (-2 / (4 + q))`` for a discrete variable.  The
+        bandwidth of the full sample is the median or mean of the scaling
+        factors times the same expression for the full sample.
     randomize : bool, optional
-        If True, the bandwidth estimation is to be performed by
-        taking `n_res` random resamples (with replacement) of size `n_sub` from
-        the full sample.  If set to False (default), the estimation is
-        performed by slicing the full sample in sub-samples of size `n_sub` so
-        that all samples are used once.
+        If True, the bandwidth estimation is to be performed by taking
+        `n_res` random sub-samples of size `n_sub` from the full sample, each
+        drawn without replacement.  If set to False (default), the estimation
+        is performed by slicing the full sample in sub-samples of size `n_sub`
+        so that all samples are used once.
+    n_res : int, optional
+        The number of random sub-samples used to estimate the bandwidth.
+        Only has an effect if ``randomize == True``.  Default value is 25.
     n_sub : int, optional
         Size of the sub-samples.  Default is 50.
-    n_res : int, optional
-        The number of random re-samples used to estimate the bandwidth.
-        Only has an effect if ``randomize == True``.  Default value is 25.
     return_median : bool, optional
         If True (default), the estimator uses the median of all scaling factors
         for each sub-sample to estimate the bandwidth of the full sample.
         If False, the estimator uses the mean.
     return_only_bw : bool, optional
-        If True, the estimator is to use the bandwidth and not the
-        scaling factor.  This is *not* theoretically justified.
-        Should be used only for experimenting.
+        If True, the bandwidth is the median of the bandwidths of the
+        sub-samples, which is not scaled to the full sample.  This is *not*
+        theoretically justified.  Should be used only for experimenting.
     n_jobs : int, optional
         The number of jobs to use for parallel estimation with
-        ``joblib.Parallel``.  Default is -1, meaning ``n_cores - 1``, with
-        ``n_cores`` the number of available CPU cores.
+        ``joblib.Parallel``.  Default is -1, meaning all available CPU cores.
+        Without joblib the sub-samples are estimated one after the other.
         See the `joblib documentation
         <https://joblib.readthedocs.io/en/latest/generated/joblib.Parallel.html>`_ for more details.
 
     Examples
     --------
-    >>> settings = EstimatorSettings(randomize=True, n_jobs=3)
+    >>> settings = EstimatorSettings(efficient=True, randomize=True, n_jobs=3)
     >>> k_dens = KDEMultivariate(data, var_type, defaults=settings)
     """
 
@@ -810,6 +941,106 @@ def _adjust_shape(dat, k_vars):
     return dat
 
 
+def _adjust_points(points, k_vars, name):
+    """
+    Returns evaluation points as an array of shape (n_points, k_vars)
+
+    Parameters
+    ----------
+    points : array_like
+        The points.  A 2-D array has one row per point and one column per
+        variable.  A 1-D array is a single point if ``k_vars > 1``, and has
+        one point per element if ``k_vars == 1``, as a scalar has one point.
+    k_vars : int
+        The number of variables.
+    name : str
+        The name of the argument, used in the error message.
+
+    Returns
+    -------
+    ndarray
+        The points, of shape (n_points, k_vars). Integer and boolean points
+        are converted to double.
+
+    Notes
+    -----
+    Unlike :func:`_adjust_shape` for the data of the variables, a 2-D array
+    with ``k_vars`` rows is not transposed, so that the orientation of the
+    points does not depend on their number.
+    """
+    points = array_like(points, name, dtype=np.floating)
+    if points.ndim > 2:
+        points = np.squeeze(points)
+    if points.ndim == 2 and points.shape[1] != k_vars:
+        raise ValueError(
+            f"{name} must have one row per point and one column per variable, "
+            f"{k_vars} columns, but has shape {points.shape}"
+        )
+    return _adjust_shape(points, k_vars)
+
+
+def _adjust_data(data, k_vars, name):
+    """
+    Returns the data of the variables as an array of shape (nobs, k_vars)
+
+    Parameters
+    ----------
+    data : array_like
+        The data.  A 2-D array has one row per observation and one column
+        per variable.  1-D data is one observation if ``k_vars > 1``, and has
+        one observation per element if ``k_vars == 1``.
+    k_vars : int
+        The number of variables.
+    name : str
+        The name of the argument, used in the warning.
+
+    Returns
+    -------
+    ndarray
+        The data, of shape (nobs, k_vars). Integer and boolean data are
+        converted to double.
+
+    Raises
+    ------
+    ValueError
+        If `data` is 2-D with neither ``k_vars`` columns nor ``k_vars`` rows.
+
+    Notes
+    -----
+    A 2-D array with ``k_vars`` rows and another number of columns, such as a
+    sequence of the variables, is still read with one column per observation
+    as :func:`_adjust_shape` reads it, with a FutureWarning.  After
+    statsmodels 0.18 is released, it will be read with one row per
+    observation.  The constructors that call this function are wrapped by
+    ``deprecate_kwarg``, so that the warning points at their caller.
+    """
+    arr = array_like(data, name, dtype=np.floating, allow_complex=False)
+    if arr.ndim > 2:
+        arr = np.squeeze(arr)
+    if arr.ndim == 2 and arr.shape[1] != k_vars:
+        if arr.shape[0] != k_vars:
+            columns = "column" if k_vars == 1 else "columns"
+            raise ValueError(
+                f"{name} must have one row per observation and one column per "
+                f"variable, {k_vars} {columns}, but has shape {arr.shape}"
+            )
+        import warnings
+
+        nobs = arr.shape[1]
+        variables = "variable" if k_vars == 1 else "variables"
+        warnings.warn(
+            f"{name} of shape {arr.shape} is read as {nobs} observations of "
+            f"{k_vars} {variables}, one column per observation. After "
+            f"statsmodels 0.18 is released, 2-D {name} will be read with one "
+            "row per observation and one column per variable. Pass an array "
+            f"of shape ({nobs}, {k_vars}), for example np.column_stack of the "
+            "variables, to keep the current result and silence this warning.",
+            FutureWarning,
+            stacklevel=4,
+        )
+    return _adjust_shape(arr, k_vars)
+
+
 def gpke(
     bw,
     data,
@@ -819,6 +1050,8 @@ def gpke(
     okertype="wangryzin",
     ukertype="aitchisonaitken",
     tosum=True,
+    *,
+    num_levels=None,
 ):
     r"""
     Returns the non-normalized Generalized Product Kernel Estimator
@@ -842,6 +1075,12 @@ def gpke(
     tosum : bool, optional
         Whether or not to sum the calculated array of densities.  Default is
         True.
+    num_levels : array_like, optional
+        Number of unordered levels for each variable in the full training
+        sample. Used by the Aitchison-Aitken density and convolution kernels
+        to retain support when `data` is a subset. Entries for other variable
+        types and kernels are ignored. If omitted, support is inferred from
+        `data` as before.
 
     Returns
     -------
@@ -875,7 +1114,16 @@ def gpke(
     Kval = np.empty(data.shape)
     for ii, vtype in enumerate(var_type):
         func = kernel_func[kertypes[vtype]]
-        Kval[:, ii] = func(bw[ii], data[:, ii], data_predict[ii])
+        if (
+            vtype == "u"
+            and num_levels is not None
+            and ukertype in ("aitchisonaitken", "aitchisonaitken_convolution")
+        ):
+            Kval[:, ii] = func(
+                bw[ii], data[:, ii], data_predict[ii], num_levels=num_levels[ii]
+            )
+        else:
+            Kval[:, ii] = func(bw[ii], data[:, ii], data_predict[ii])
 
     iscontinuous = np.array([c == "c" for c in var_type])
     dens = Kval.prod(axis=1) / np.prod(bw[iscontinuous])
@@ -885,8 +1133,82 @@ def gpke(
         return dens
 
 
+def pairwise_product_kernel(
+    bw,
+    data,
+    var_type,
+    ckertype="gaussian",
+    okertype="wangryzin",
+    ukertype="aitchisonaitken",
+):
+    """
+    Returns the product kernel at every pair of observations
+
+    Summing row-wise or col-wise gives the `gpke` evaluated at each data
+    point in `data`.
+
+    Parameters
+    ----------
+    bw : 1-D ndarray, shape (k_vars,)
+        Bandwidth parameters for the kernel functions.
+    data : 2-D ndarray, shape (nobs, k_vars)
+        Points at which the kernel function is evaluated.
+    var_type : str
+        The type of the variables, one character per variable:
+
+            - c: continuous
+            - u: unordered (discrete)
+            - o: ordered (discrete)
+
+    ckertype : str, optional
+        The kernel used for the continuous variables. The default is
+        "gaussian".
+    okertype : str, optional
+        The kernel used for the ordered discrete variables. The default is
+        "wangryzin".
+    ukertype : str, optional
+        The kernel used for the unordered discrete variables. The default is
+        "aitchisonaitken".
+
+    Returns
+    -------
+    K : 2-D ndarray, shape (nobs, nobs)
+        The array whose (i, j) element is K(x_i, x_j), where K is the
+        product kernel of `gpke`.
+    """
+    bw = np.asarray(bw, dtype=float)
+    nobs, k_vars = np.shape(data)
+    # full vectorization only for continuous gaussian kernel
+    if (ckertype == "gaussian") and (set(var_type) == set("c")):
+        VI = np.diag(1 / bw) ** 2
+        D = (
+            spatial.distance.squareform(
+                spatial.distance.pdist(data, metric="mahalanobis", VI=VI)
+            )
+            ** 2
+        )
+        K = np.exp(-0.5 * D) * (1.0 / np.sqrt(2 * np.pi)) ** k_vars
+        K = K / np.prod(bw)
+    else:
+        # the kernels are evaluated elementwise at all pairs, observation j
+        # of Xi and observation i of x at position j * nobs + i, so that
+        # column i is the gpke at data[i]
+        kertypes = dict(c=ckertype, o=okertype, u=ukertype)
+        K = np.ones(nobs * nobs)
+        for ii, vtype in enumerate(var_type):
+            func = kernel_func[kertypes[vtype]]
+            column = data[:, ii]
+            K *= func(bw[ii], np.repeat(column, nobs), np.tile(column, nobs))
+        iscontinuous = np.array([c == "c" for c in var_type])
+        K = K.reshape(nobs, nobs) / np.prod(bw[iscontinuous])
+
+    return K
+
+
 def initialize_generator(
     entropy: int | np.random.RandomState | np.random.Generator | None,
+    warn: bool = True,
+    stacklevel: int = 4,
 ) -> np.random.Generator | np.random.RandomState:
     """
     Handle seed transformation to a NumPy random generator object
@@ -909,20 +1231,29 @@ def initialize_generator(
             using None will initialize a new numpy.random.default_rng using
             system entropy.
 
+    warn : bool, optional
+        Whether to warn if `entropy` is None.  A caller that does not use
+        the generator passes False, because the change of the default
+        does not change its results.
+    stacklevel : int, optional
+        The stack level of the warning.  The default 4 is the caller of
+        an ``__init__`` method that is wrapped by ``deprecate_kwarg``.
+
     Returns
     -------
     generator : numpy.random.Generator or numpy.random.RandomState
         The object that is used for random number generation.
     """
     if entropy is None:
-        import warnings
+        if warn:
+            import warnings
 
-        warnings.warn(
-            "After 0.18 or January 2028, whichever comes first, the "
-            "default behavior will switch to using an entropy initialized "
-            "numpy.random.Generator.",
-            FutureWarning,
-            stacklevel=3,
-        )
+            warnings.warn(
+                "After 0.18 or January 2028, whichever comes first, the "
+                "default behavior will switch to using an entropy initialized "
+                "numpy.random.Generator.",
+                FutureWarning,
+                stacklevel=stacklevel,
+            )
         return np.random.mtrand._rand
     return check_random_state(entropy)

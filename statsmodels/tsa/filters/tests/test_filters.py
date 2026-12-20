@@ -1,4 +1,4 @@
-from statsmodels.compat.pandas import PD_LT_3_1_0, QUARTER_END, assert_index_equal
+from statsmodels.compat.pandas import PD_LT_3_1_0, assert_index_equal
 
 from datetime import datetime
 from pathlib import Path
@@ -670,7 +670,7 @@ def test_hpfilter_one_sided_last_value(lamb):
 
 def test_hpfilter_one_sided_pandas():
     dta = macrodata.load_pandas().data
-    dta.index = date_range(start="1959-01-01", end="2009-10-01", freq=QUARTER_END)
+    dta.index = date_range(start="1959-01-01", end="2009-10-01", freq="QE")
     res = hpfilter(dta["realgdp"], one_sided=True)
     res_np = hpfilter(dta["realgdp"].values, one_sided=True)
     assert_equal(res.trend.values, res_np.trend)
@@ -953,7 +953,7 @@ def test_cffilter_returns_cycletrendresult():
 def test_bking_pandas():
     # 1d
     dta = macrodata.load_pandas().data
-    index = date_range(start="1959-01-01", end="2009-10-01", freq=QUARTER_END)
+    index = date_range(start="1959-01-01", end="2009-10-01", freq="QE")
     dta.index = index
     filtered = bkfilter(dta["infl"])
     nd_filtered = bkfilter(dta["infl"].values)
@@ -974,7 +974,7 @@ def test_bking_pandas():
 def test_cfitz_pandas():
     # 1d
     dta = macrodata.load_pandas().data
-    index = date_range(start="1959-01-01", end="2009-10-01", freq=QUARTER_END)
+    index = date_range(start="1959-01-01", end="2009-10-01", freq="QE")
     dta.index = index
     cycle, _ = cffilter(dta["infl"])
     ndcycle = cffilter(dta["infl"].values).cycle
@@ -994,7 +994,7 @@ def test_cfitz_pandas():
 
 def test_hpfilter_pandas():
     dta = macrodata.load_pandas().data
-    index = date_range(start="1959-01-01", end="2009-10-01", freq=QUARTER_END)
+    index = date_range(start="1959-01-01", end="2009-10-01", freq="QE")
     dta.index = index
     cycle = hpfilter(dta["realgdp"]).cycle
     ndcycle = hpfilter(dta["realgdp"].values).cycle
@@ -1043,11 +1043,11 @@ class TestFilters:
             184,
         ]
         cls.data = DataFrame(
-            data, date_range(start="1/1/1951", periods=len(data), freq=QUARTER_END)
+            data, date_range(start="1/1/1951", periods=len(data), freq="QE")
         )
         data[9] = np.nan
         cls.datana = DataFrame(
-            data, date_range(start="1/1/1951", periods=len(data), freq=QUARTER_END)
+            data, date_range(start="1/1/1951", periods=len(data), freq="QE")
         )
         from .results import filter_results
 

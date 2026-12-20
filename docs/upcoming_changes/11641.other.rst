@@ -1,0 +1,6 @@
+- ``fit_random`` of the deprecated
+  :class:`~statsmodels.miscmodels.nonlinls.NonlinearLS` works: each row of
+  the result holds the fitted parameters, the flag ``ier`` of
+  ``scipy.optimize.leastsq`` and the starting values. It raised for every
+  input. The default starting values no longer use the global NumPy random
+  state. :pr:`11641`

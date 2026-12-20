@@ -1,4 +1,5 @@
 from statsmodels.compat.pandas import assert_frame_equal, assert_series_equal
+from statsmodels.compat.scipy import csr_array
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
@@ -1136,8 +1137,8 @@ def test_group_sums_3d_bincount():
 )
 @pytest.mark.parametrize(
     "to_dummy",
-    [np.asarray, sparse.csr_matrix, sparse.csr_array, "dummy_sparse"],
-    ids=["ndarray", "csr_matrix", "csr_array", "dummy_sparse"],
+    [np.asarray, csr_array, sparse.csr_array, "dummy_sparse"],
+    ids=["ndarray", "compat_csr_array", "csr_array", "dummy_sparse"],
 )
 def test_group_sums_dummy(to_dummy, group, as_list):
     # A scipy sparse array raised a ValueError. With three observations, x

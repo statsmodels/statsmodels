@@ -74,12 +74,15 @@ unreviewed, or exploratory AI output.
 Concretely, every pull request must:
 
 - **Lint cleanly.** All Python code must pass ``ruff`` with the
-  project’s configuration, with no new warnings or errors. You can check
-  your changes locally, for example:
+  project’s configuration, with no new warnings or errors. Check your
+  changes locally from the root of the repository with:
 
   .. code:: bash
 
-     ruff check . --fix
+     ruff check .
+
+  Adding ``--fix`` also corrects the problems that ``ruff`` can fix
+  automatically.
 
   CI will fail on lint errors, and PRs with unresolved lint failures will not be reviewed.
 

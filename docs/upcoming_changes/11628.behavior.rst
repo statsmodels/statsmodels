@@ -1,0 +1,5 @@
+- A ``start_scale`` given to
+  :meth:`~statsmodels.robust.covariance.CovM.fit` without ``start_shape``
+  was replaced by a scale computed from the sample covariance matrix. It is
+  now used, so the starting values of such fits change, and so can the
+  estimate. :pr:`11628`

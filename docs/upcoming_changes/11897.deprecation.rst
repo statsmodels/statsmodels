@@ -1,0 +1,3 @@
+- ``ACSkewT_gen`` of ``statsmodels.sandbox.distributions.extras`` has moved to
+  ``statsmodels.distributions.skewt``. The old name still works, with a
+  ``FutureWarning``, and will be removed in statsmodels 0.18.0. :pr:`11897`

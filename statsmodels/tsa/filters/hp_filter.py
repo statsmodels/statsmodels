@@ -1,7 +1,6 @@
-from statsmodels.compat.scipy import SP_LT_2
+from statsmodels.compat.scipy import dia_array, eye_array
 
 import numpy as np
-from scipy import sparse
 from scipy.sparse.linalg import spsolve
 
 from statsmodels.tools.validation import (
@@ -119,7 +118,7 @@ def hpfilter(x, lamb=1600, one_sided=False):
     >>> import pandas as pd
     >>> dta = sm.datasets.macrodata.load_pandas().data
     >>> index = pd.period_range('1959Q1', '2009Q3', freq='Q')
-    >>> dta = dta.set_index(index)
+    >>> dta = dta.set_axis(index)
 
     >>> cycle, trend = sm.tsa.filters.hpfilter(dta.realgdp, 1600)
     >>> gdp_decomp = dta[['realgdp']]
@@ -157,12 +156,8 @@ def hpfilter(x, lamb=1600, one_sided=False):
     offsets = np.array([0, 1, 2])
     data = np.repeat([[1.], [-2.], [1.]], nobs, axis=1)
 
-    if SP_LT_2:
-        eye = sparse.eye(nobs, nobs)
-        K = sparse.dia_matrix((data, offsets), shape=(nobs - 2, nobs))
-    else:
-        eye = sparse.eye_array(nobs, nobs)
-        K = sparse.dia_array((data, offsets), shape=(nobs - 2, nobs))
+    eye = eye_array(nobs, nobs)
+    K = dia_array((data, offsets), shape=(nobs - 2, nobs))
 
     use_umfpack = True
     trend = spsolve((eye+lamb*K.T.dot(K)).tocsc(), x, use_umfpack=use_umfpack)

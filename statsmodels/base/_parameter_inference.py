@@ -6,12 +6,13 @@ Created on Wed May 30 15:11:09 2018
 
 from dataclasses import dataclass
 from typing import ClassVar
+import warnings
 
 import numpy as np
-from scipy import stats
+from scipy import linalg, stats
 
 from statsmodels.stats.base import LimitedIterationMixin
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation import array_like, bool_like, string_like
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,7 +50,7 @@ class ScoreTestResult(LimitedIterationMixin[float]):
 
 
 # this is a copy from stats._diagnostic_other to avoid circular imports
-def _lm_robust(score, constraint_matrix, score_deriv_inv, cov_score, cov_params=None):
+def _lm_robust(score, constraint_matrix, score_deriv_inv, cov_score):
     """general formula for score/LM test
 
     generalized score or lagrange multiplier test for implicit constraints
@@ -77,10 +78,6 @@ def _lm_robust(score, constraint_matrix, score_deriv_inv, cov_score, cov_params=
     cov_score : ndarray, symmetric, square
         covariance matrix of the score (denoted `B` below). This is the
         inner part of a sandwich estimator.
-    cov_params : ndarray, symmetric, square, optional
-        covariance of full parameter vector evaluated at constrained
-        parameter estimate (denoted `V` below). This can be specified
-        instead of cov_score.
 
     Returns
     -------
@@ -92,27 +89,19 @@ def _lm_robust(score, constraint_matrix, score_deriv_inv, cov_score, cov_params=
 
     """
     # shorthand alias
-    R, Ainv, B, V = constraint_matrix, score_deriv_inv, cov_score, cov_params
+    R, Ainv, B = constraint_matrix, score_deriv_inv, cov_score
 
     k_constraints = np.linalg.matrix_rank(R)
     tmp = R.dot(Ainv)
     wscore = tmp.dot(score)  # C Ainv score
 
-    if B is None and V is None:
-        # only Ainv is given, so we assume information matrix identity holds
-        # computational short cut, should be same if Ainv == inv(B)
-        lm_stat = score.dot(Ainv.dot(score))
-    else:
-        # information matrix identity does not hold
-        if V is None:
-            inner = tmp.dot(B).dot(tmp.T)
-        else:
-            inner = R.dot(V).dot(R.T)
+    # information matrix identity does not hold
+    inner = tmp.dot(B).dot(tmp.T)
 
-        # lm_stat2 = wscore.dot(np.linalg.pinv(inner).dot(wscore))
-        # Let's assume inner is invertible,
-        # TODO: check if usecase for pinv exists
-        lm_stat = wscore.dot(np.linalg.solve(inner, wscore))
+    # lm_stat2 = wscore.dot(np.linalg.pinv(inner).dot(wscore))
+    # Let's assume inner is invertible,
+    # TODO: check if usecase for pinv exists
+    lm_stat = wscore.dot(np.linalg.solve(inner, wscore))
     pval = stats.chi2.sf(lm_stat, k_constraints)
     return ScoreTestResult(
         statistic=lm_stat,
@@ -143,12 +132,14 @@ def _full_rank_exog_extra(exog, exog_extra, tol=1e-7):
         Relative tolerance for the rank. The columns of `exog_extra` are
         projected on `exog` and the residuals divided by the norms of the
         columns of `exog_extra`. The rank is the number of singular values of
-        the scaled residuals larger than `tol`. For a single column this is
-        the criterion of R's ``lm`` with its default tolerance: the column is
-        redundant if its norm after projecting out `exog` is less than `tol`
-        times its norm. For several columns it differs from the sequential
-        rule of ``lm``. R's ``glm`` uses a tighter tolerance, 1e-11 by
-        default.
+        the scaled residuals larger than `tol`. For a single column, the
+        column is redundant if its norm after projecting out `exog` is less
+        than `tol` times its norm. For several columns it differs from the
+        sequential rule of a pivoted QR decomposition, which drops a column
+        if its norm after projecting out `exog` and the columns kept before
+        it is less than `tol` times its norm. A tighter tolerance, such as
+        1e-11, keeps columns that are linearly dependent on other columns up
+        to noise of relative size 1e-9 or 1e-8.
 
     Returns
     -------
@@ -212,6 +203,7 @@ def score_test(
     scale=None,
     observed=True,
     *,
+    demean: bool | None = None,
     return_object: bool | None = None,
 ):
     """score test for restrictions or for omitted variables
@@ -252,6 +244,13 @@ def score_test(
         of constraints is the rank of `exog_extra` after projecting out
         `exog`, and the joint test statistic is computed from a basis of
         that space, see Notes. This is not implemented for the 2-tuple.
+
+        .. versionchanged:: 0.16.0
+
+           For models with a second parameter component, such as
+           NegativeBinomialP and GeneralizedPoisson, an array_like
+           exog_extra is added to the mean, as with ``(exog_extra, None)``.
+           Before, it raised an AttributeError.
     params_constrained : array_like, optional
         estimated parameter of the restricted model. This can be the
         parameter estimate for the current when testing for omitted
@@ -259,9 +258,27 @@ def score_test(
     hypothesis : {'joint', 'separate'}, optional
         If hypothesis is 'joint', then the chisquare test results for the
         joint hypothesis that all constraints hold is returned.
-        If hypothesis is 'separate', then z-test results for each constraint
-        is returned.
+        If hypothesis is 'separate', then z-test results for each parameter
+        are returned. The z-statistic of a parameter that the constraints
+        restrict is its score divided by the standard deviation of the score
+        at the constrained estimates, which accounts for the estimation of
+        the parameters that the constraints do not restrict. It is nan if
+        that standard deviation is zero, for example for a column of
+        exog_extra that is in the span of exog. The scores of the other
+        parameters are zero at the constrained estimates.
         This is currently only implemented for cov_type="nonrobust".
+
+        .. versionchanged:: 0.16.0
+
+           The standard deviation of the score accounts for the estimation
+           of the parameters that the constraints do not restrict. Before,
+           it was the square root of the diagonal of the information matrix,
+           so that the z-statistics were too small, and a single constraint
+           did not give the same p-value as the joint test. This requires
+           exog_extra or the results of fit_constrained. With
+           params_constrained, the old statistics are returned with a
+           FutureWarning, and an exception will be raised after statsmodels
+           0.18 is released.
     cov_type : str, optional
         Warning: only partially implemented so far, currently only "nonrobust"
         and "HC0" are supported.
@@ -269,17 +286,31 @@ def score_test(
         tests is used.
         If the cov_type argument is not None, then it will be used instead of
         the Wald cov_type given in fit.
+
+        .. versionchanged:: 0.16.0
+
+           With "HC0", the test for omitted variables in a multinomial model
+           such as MNLogit tests the parameters of the extra columns in all
+           equations. Before, it tested the wrong parameters.
     cov_kwds : dict, optional
-        Keyword arguments for the specified `cov_type`.
-    k_constraints : int or None, optional
+        Not used. The cov_types of the score test, "nonrobust" and "HC0",
+        have no options.
+
+        .. deprecated:: 0.16.0
+
+            This parameter has no effect and will be removed after
+            statsmodels 0.18 is released. Passing a value other than None
+            gives a FutureWarning.
+    k_constraints : int, optional
         Number of constraints that were used in the estimation of params
         restricted relative to the number of exog in the model.
-        This must be provided if no exog_extra are given. If exog_extra is
-        not None, then k_constraints is assumed to be zero if it is None.
-    r_matrix : array_like or None, optional
+        This must be provided if exog_extra is None and the results are not
+        those of fit_constrained. With exog_extra, the number of constraints
+        is the rank of exog_extra given the exog of the model, see Notes.
+    r_matrix : array_like, optional
         Restriction matrix for the constraints. If not provided, it is
         constructed from `self.constraints` or from `exog_extra`.
-    scale : float or None, optional
+    scale : float, optional
         Optional scale to use in the score and Hessian calculation, for
         example for the results of a fit_constrained estimation with fixed
         scale.
@@ -289,6 +320,19 @@ def score_test(
         information matrix is used. This currently only applies to GLM where
         EIM is available.
         Warning: This option might still change.
+    demean : bool, optional
+        Whether the covariance of the score for cov_type "HC0" centers the
+        scores of the observations at their mean. If True, it is nobs times
+        the sample covariance of score_obs, with divisor nobs - 1. If False,
+        it is the uncentered outer product of score_obs, which gives the
+        regression-based robust score statistic, see Notes. Not used for
+        cov_type "nonrobust". The default, None, is the same as True and
+        gives a FutureWarning when the "HC0" statistic is computed: after
+        statsmodels 0.18 is released, the default changes to False. Pass
+        False to use the uncentered statistic now, or True to keep the
+        centered statistic.
+
+        .. versionadded:: 0.16.0
     return_object : bool, optional
         No longer used. ``score_test`` always returns a ``ScoreTestResult``,
         which unpacks as the ``(statistic, pvalue)`` tuple this function has
@@ -297,8 +341,12 @@ def score_test(
 
         .. deprecated:: 0.15.0
 
-            This parameter has no effect and will be removed in a future
-            release.
+            This parameter has no effect and will be removed after
+            statsmodels 0.18 is released.
+
+        .. versionchanged:: 0.16.0
+
+            Passing return_object gives a FutureWarning.
 
     Returns
     -------
@@ -322,8 +370,20 @@ def score_test(
 
     cov_type is 'HC0'
 
-    The covariance matrix of the score is the simple empirical covariance of
-    score_obs without degrees of freedom correction.
+    The covariance matrix of the score is computed from score_obs, the
+    scores of the observations at the constrained estimates. With
+    ``demean=True``, it is nobs times the sample covariance of score_obs,
+    that is, the outer product of the scores of the observations centered
+    at their mean and divided by nobs - 1. The statistic is (nobs - 1) /
+    nobs times the robust score statistic that uses the centered outer
+    product of the scores. With ``demean=False``, it is the uncentered
+    outer product of the scores. For omitted variables, the statistic is
+    then the regression-based robust score statistic of Wooldridge (1991):
+    nobs minus the sum of squared residuals of the regression of a column
+    of ones on the scores of the parameters of `exog_extra` after
+    projecting out the scores of the estimated parameters. Under the null
+    hypothesis the mean of the scores converges to zero, and the centered
+    and the uncentered outer product have the same limit.
 
     Redundant columns in `exog_extra`
 
@@ -331,15 +391,15 @@ def score_test(
     out the `exog` of the model. The rank is the number of singular values
     larger than 1e-7 of the matrix of the residuals of this projection, with
     each column divided by the norm of the corresponding column of
-    `exog_extra`. For a single column this is the tolerance of R's ``lm``:
-    the column is redundant if the norm of its residual is less than 1e-7
-    times its norm. For several columns this is not the sequential rule of
-    ``lm``, so a column can be dropped here that ``lm`` keeps and the other
-    way round. R's ``glm``, and so ``anova(..., test="Rao")``, uses the
-    tighter tolerance ``min(1e-7, epsilon / 1000)``, which is 1e-11 with the
-    default ``epsilon``. It keeps columns that are linearly dependent on
-    other columns up to noise of relative size 1e-9 or 1e-8, which are
-    dropped here.
+    `exog_extra`. For a single column, the column is redundant if the norm
+    of its residual is less than 1e-7 times its norm. For several columns
+    this is not the sequential rule of a pivoted QR decomposition with the
+    same tolerance, which drops a column if the norm of its residual after
+    projecting out `exog` and the columns kept before it is less than 1e-7
+    times its norm, so a column can be dropped here that the sequential
+    rule keeps and the other way round. A tighter tolerance, such as 1e-11,
+    keeps columns that are linearly dependent on other columns up to noise
+    of relative size 1e-9 or 1e-8, which are dropped here.
 
     If `exog_extra` has redundant columns and `hypothesis` is "joint", then
     it is replaced by an orthonormal basis of its columns after projecting
@@ -366,10 +426,35 @@ def score_test(
         `exog_extra` are redundant. A ValueError is raised if all columns
         are redundant, if `exog_extra` has nan or infinite values or if it
         does not have as many rows as `exog`.
+
+    References
+    ----------
+    .. [*] Wooldridge, J. M. (1991). On the application of robust,
+       regression-based diagnostics to models of conditional means and
+       conditional variances. Journal of Econometrics, 47(1), 5-46.
     """
     hypothesis = string_like(
         hypothesis, "hypothesis", options=("joint", "separate"), lower=False
     )
+    demean = bool_like(demean, "demean", optional=True, strict=True)
+    if return_object is not None:
+        warnings.warn(
+            "return_object has no effect and will be removed after "
+            "statsmodels 0.18 is released. score_test always returns a "
+            "ScoreTestResult. Stop passing return_object to silence this "
+            "warning.",
+            FutureWarning,
+            stacklevel=3,
+        )
+    if cov_kwds is not None:
+        warnings.warn(
+            "cov_kwds has no effect and will be removed after statsmodels "
+            "0.18 is released. The cov_types of score_test, nonrobust and "
+            "HC0, have no options. Stop passing cov_kwds to silence this "
+            "warning.",
+            FutureWarning,
+            stacklevel=3,
+        )
     # TODO: we are computing unnecessary things for cov_type nonrobust
     if hasattr(self, "_results"):
         # use numpy if we have wrapper, not relevant if method
@@ -414,8 +499,6 @@ def score_test(
         hessian = model.hessian(params_constrained, **hess_kwd)
 
     else:
-        if cov_type == "V":
-            raise ValueError("if exog_extra is not None, then cov_type cannot be V")
         if hasattr(self, "constraints"):
             raise NotImplementedError(
                 "if exog_extra is not None, then self "
@@ -434,7 +517,7 @@ def score_test(
                 # redundant columns are replaced by a basis, GH#5364
                 exog_extra, k_extra = _full_rank_exog_extra(model.exog, exog_extra)
             else:
-                exog_extra = np.asarray(exog_extra)
+                exog_extra = array_like(exog_extra, "exog_extra", dtype=np.floating)
                 if exog_extra.ndim == 1:
                     exog_extra = exog_extra[:, None]
                 k_extra = exog_extra.shape[1]
@@ -448,17 +531,31 @@ def score_test(
             if isinstance(model, GLM):
                 hessian_factor *= -1
 
-            if hessian_factor.ndim == 3:
+            if isinstance(score_factor, tuple):
+                # models with a second parameter component, such as
+                # NegativeBinomialP and GeneralizedPoisson, have score and
+                # Hessian factors for both components; exog_extra is added
+                # to the mean component
+                sh = _scorehess_extra(
+                    self, params_constrained, exog_extra, None, hess_kwds=hess_kwd
+                )
+                score_obs, hessian, k_constraints, r_matrix = sh
+            elif hessian_factor.ndim == 3:
                 # Multinomial-type model: score_factor is (n, J-1),
                 # hessian_factor is (n, J-1, J-1).
                 # Each extra exog column adds J-1 parameters.
                 n_eq = score_factor.shape[1]  # J-1
                 k_constraints = k_extra * n_eq
-                # r_matrix selects the last k_constraints parameters
-                # in the extended parameter vector of length
-                # (K + k_extra) * n_eq
-                n_params_ext = ex.shape[1] * n_eq
-                r_matrix = np.eye(n_params_ext)[-k_constraints:]
+                # The extended parameter vector of length (K + k_extra) * n_eq
+                # has the K + k_extra parameters of each equation in turn.
+                # r_matrix selects the last k_extra parameters of each
+                # equation, those of the extra columns.
+                K_ext = ex.shape[1]
+                idx_extra = (
+                    K_ext * np.arange(n_eq)[:, None]
+                    + np.arange(K_ext - k_extra, K_ext)
+                ).ravel()
+                r_matrix = np.eye(n_eq * K_ext)[idx_extra]
                 # score_obs: Kronecker product per observation
                 # (n, J-1, K_ext) -> (n, (J-1)*K_ext)
                 score_obs = (score_factor[:, :, None]
@@ -466,8 +563,7 @@ def score_test(
                 # Hessian: block matrix ((J-1)*K_ext, (J-1)*K_ext)
                 # H[(j*K_ext):((j+1)*K_ext), (l*K_ext):((l+1)*K_ext)]
                 #   = ex.T @ diag(hf[:, j, l]) @ ex
-                K_ext = ex.shape[1]
-                hessian = np.empty((n_eq * K_ext, n_eq * K_ext))
+                hessian =np.empty((n_eq * K_ext, n_eq * K_ext))
                 for j in range(n_eq):
                     for ll in range(n_eq):
                         hessian[j*K_ext:(j+1)*K_ext,
@@ -475,42 +571,44 @@ def score_test(
                             (ex.T * hessian_factor[:, j, ll]) @ ex
                         )
             else:
-                # Scalar or two-parameter models
+                # models with a single linear predictor
                 k_constraints = k_extra
                 # TODO use diag instead of full np.eye
                 r_matrix = np.eye(len(self.params) + k_constraints
                                   )[-k_constraints:]
-                if score_factor.ndim == 1:
-                    score_obs = (score_factor[:, None] * ex)
-                else:
-                    sf = score_factor
-                    score_obs = np.column_stack(
-                        (sf[:, :1] * ex, sf[:, 1:]))
-                hessian = np.dot(ex.T * hessian_factor, ex)
+                score_obs = (score_factor[:, None] * ex)
+                hessian =np.dot(ex.T * hessian_factor, ex)
 
             score = score_obs.sum(0)
 
     if cov_type == "nonrobust":
         cov_score_test = -hessian
     elif cov_type.upper() == "HC0":
+        if demean is None:
+            warnings.warn(
+                'score_test with cov_type="HC0" uses the covariance of the '
+                "scores centered at their mean (demean=True). After "
+                "statsmodels 0.18 is released, the default changes to the "
+                "uncentered outer product of the scores (demean=False), the "
+                "regression-based robust score statistic. Pass demean=False "
+                "to use it now, or demean=True to keep the current statistic, "
+                "to silence this warning.",
+                FutureWarning,
+                stacklevel=3,
+            )
+            demean = True
         hinv = -np.linalg.inv(hessian)
-        cov_score = nobs * np.cov(score_obs.T)
+        if demean:
+            cov_score = nobs * np.cov(score_obs.T)
+        else:
+            cov_score = score_obs.T @ score_obs
         # temporary to try out
-        lm = _lm_robust(score, r_matrix, hinv, cov_score, cov_params=None)
+        lm = _lm_robust(score, r_matrix, hinv, cov_score)
         return lm
         # alternative is to use only the center, but it is singular
         # https://github.com/statsmodels/statsmodels/pull/2096#issuecomment-393646205
         # cov_score_test_inv = cov_lm_robust(score, r_matrix, hinv,
         #                                   cov_score, cov_params=None)
-    elif cov_type.upper() == "V":
-        # TODO: this does not work, V in fit_constrained results is singular
-        # we need cov_params without the zeros in it
-        hinv = -np.linalg.inv(hessian)
-        cov_score = nobs * np.cov(score_obs.T)
-        V = self.cov_params_default
-        # temporary to try out
-        lm = _lm_robust(score, r_matrix, hinv, cov_score, cov_params=V)
-        return lm
     else:
         msg = 'Only cov_type "nonrobust" and "HC0" are available.'
         raise NotImplementedError(msg)
@@ -526,9 +624,35 @@ def score_test(
             distribution="chi2",
         )
     else:  # hypothesis == "separate"
-        diff = score
         bse = np.sqrt(np.diag(cov_score_test))
-        stat = diff / bse
+        if r_matrix is None:
+            warnings.warn(
+                "hypothesis='separate' without exog_extra and without the "
+                "results of fit_constrained does not account for the "
+                "estimation of the parameters that the constraints do not "
+                "restrict, so that the z-statistics are too small. This will "
+                "raise an exception after statsmodels 0.18 is released. Use "
+                "the results of fit_constrained instead.",
+                FutureWarning,
+                stacklevel=3,
+            )
+        else:
+            # covariance of the score at the constrained estimates,
+            # A - A N (N' A N)^{-1} N' A, where the columns of N are a basis
+            # of the directions that the constraints do not restrict
+            r_matrix = np.asarray(r_matrix)
+            null_basis = linalg.null_space(r_matrix)
+            a_n = cov_score_test @ null_basis
+            cov_score = cov_score_test - a_n @ np.linalg.solve(
+                null_basis.T @ a_n, a_n.T
+            )
+            restricted = np.any(r_matrix != 0, axis=0)
+            var = np.diag(cov_score)[restricted]
+            # the score has no variance, for example, for a column of
+            # exog_extra in the span of exog
+            no_var = var <= 1e-14 * bse[restricted] ** 2
+            bse[restricted] = np.where(no_var, np.nan, np.sqrt(np.abs(var)))
+        stat = score / bse
         pval = stats.norm.sf(np.abs(stat)) * 2
         return ScoreTestResult(
             statistic=stat,
@@ -564,11 +688,13 @@ def _scorehess_extra(
     k_mean = exog_o1.shape[1]
     k_prec = exog_o2.shape[1]
     if exog_extra is not None:
+        exog_extra = array_like(exog_extra, "exog_extra", dtype=np.floating)
         exog = np.column_stack((exog_o1, exog_extra))
     else:
         exog = exog_o1
 
     if exog2_extra is not None:
+        exog2_extra = array_like(exog2_extra, "exog2_extra", dtype=np.floating)
         exog2 = np.column_stack((exog_o2, exog2_extra))
     else:
         exog2 = exog_o2

@@ -5,7 +5,7 @@ to untie these from LikelihoodModel so that they may be re-used generally
 
 from __future__ import annotations
 
-from statsmodels.compat.scipy import SP_LT_115, SP_LT_118
+from statsmodels.compat.scipy import BASINHOPPING_RNG, SP_LT_115, SP_LT_118
 
 import contextlib
 from typing import TYPE_CHECKING, Any
@@ -14,6 +14,8 @@ import warnings
 import numpy as np
 from scipy import optimize
 
+from statsmodels.nonparametric._kernel_base import initialize_generator
+from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.validation import bool_like, string_like
 
 if TYPE_CHECKING:
@@ -214,6 +216,14 @@ class Optimizer:
                     Initial step size for use in the random displacement.
                 interval : int
                     The interval for how often to update the `stepsize`.
+                rng : int, numpy.random.Generator or numpy.random.RandomState
+                    The random number generator of the random displacements,
+                    or an integer that seeds a ``Generator``. If neither `rng`
+                    nor `seed` is given, the global ``RandomState`` of NumPy
+                    is used. `rng` was ignored before 0.16.0.
+                seed : int, numpy.random.Generator or numpy.random.RandomState
+                    The same as `rng`, except that an integer seeds a
+                    ``RandomState``. Only one of `rng` and `seed` can be given.
                 minimizer : dict
                     Extra keyword arguments to be passed to the minimizer
                     `scipy.optimize.minimize()`, for example 'method' - the
@@ -430,6 +440,18 @@ def _fit_minimize(
     else:
         constraints = ()
 
+    if retall:
+        # minimize does not return the iterations, collect them with the
+        # callback, starting at start_params as with the other solvers
+        allvecs = [np.array(start_params, dtype=float)]
+        user_callback = callback
+
+        def callback(xk, *args):
+            allvecs.append(np.array(xk, dtype=float))
+            if user_callback is not None:
+                return user_callback(xk, *args)
+            return None
+
     res = optimize.minimize(
         f,
         start_params,
@@ -455,7 +477,7 @@ def _fit_minimize(
             "converged": res.success,
         }
         if retall:
-            retvals.update({"allvecs": res.values()})
+            retvals.update({"allvecs": allvecs})
 
     return xopt, retvals
 
@@ -1420,6 +1442,35 @@ def _fit_powell(
     return xopt, retvals
 
 
+def _basinhopping_rng(seed=None, rng=None):
+    """
+    The random number generator to pass to basinhopping
+
+    Parameters
+    ----------
+    seed : {int, array_like of int, numpy.random.Generator, numpy.random.RandomState}, optional
+        The name of `rng` before SciPy 1.15. An integer seeds a
+        ``RandomState``, as it did in every version of SciPy.
+    rng : {int, array_like of int, numpy.random.Generator, numpy.random.RandomState}, optional
+        An integer seeds a ``Generator``. If neither `rng` nor `seed` is
+        given, the global ``RandomState`` of NumPy is used, as in
+        ``initialize_generator``. Only one of `seed` and `rng` can be given.
+
+    Returns
+    -------
+    {numpy.random.Generator, numpy.random.RandomState}
+        The value of the keyword ``BASINHOPPING_RNG`` of basinhopping. It
+        makes the steps follow ``numpy.random.seed`` when neither is given,
+        in every version of SciPy. basinhopping uses the global state for
+        None until SciPy 2.4.
+    """
+    if seed is not None and rng is not None:
+        raise ValueError("seed and rng cannot both be given")
+    if seed is not None:
+        return check_random_state(seed, deprecated=True, warn=False)
+    return initialize_generator(rng, warn=False)
+
+
 def _fit_basinhopping(
     f,
     score,
@@ -1496,7 +1547,7 @@ def _fit_basinhopping(
     T = kwargs.setdefault("T", 1.0)
     stepsize = kwargs.setdefault("stepsize", 0.5)
     interval = kwargs.setdefault("interval", 50)
-    seed = kwargs.get("seed")
+    rng = _basinhopping_rng(kwargs.get("seed"), kwargs.get("rng"))
     minimizer_kwargs = kwargs.get("minimizer", {})
     minimizer_kwargs["args"] = fargs
     minimizer_kwargs["jac"] = score
@@ -1515,7 +1566,7 @@ def _fit_basinhopping(
         disp=disp,
         callback=callback,
         interval=interval,
-        seed=seed,
+        **{BASINHOPPING_RNG: rng},
     )
     xopt = retvals.x
     if full_output:

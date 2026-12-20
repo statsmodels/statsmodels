@@ -29,14 +29,16 @@ Methods: An Applied Physics Corporation (APC) nondispersive infrared gas analyze
 # suggested notes
 NOTE = """::
 
-    Number of observations: 2225
+    Number of observations: 2284 (weekly, 29 March 1958 - 29 December 2001)
     Number of variables: 2
     Variable name definitions:
 
-        date - sample date in YYMMDD format
+        date - sample date (a Saturday) in YYYYMMDD format
         co2 - CO2 Concentration ppmv
 
-    The data returned by load_pandas contains the dates as the index.
+    The data returned by load_pandas contains the dates as the index. The
+    2225 weeks with a measurement are the weekly averages of the source;
+    co2 is NaN for the other 59 weeks.
 """
 
 

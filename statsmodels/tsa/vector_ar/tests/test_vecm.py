@@ -2392,6 +2392,73 @@ def test_llf_real(deterministic, k_ar_diff, coint_rank, seasons, expected):
     assert_allclose(res.llf, gauss, rtol=1e-9)
 
 
+@pytest.mark.parametrize("k_ar_diff", [0, 3])
+@pytest.mark.parametrize("coint_rank", [0, 1, 2])
+@pytest.mark.parametrize("deterministic", ["n", "ci", "cili"])
+def test_vecm_fit_reparameterized(k_ar_diff, coint_rank, deterministic):
+    # GH 9081: the model of an invertible linear transformation of the data
+    # is the transformed model. The moment matrices of the residuals were
+    # inverted, which squares the condition number of about 2e6 of this
+    # transformation, and the fitted values were off by up to 2e3 relative
+    # and the log-likelihood by up to 1.1 relative. The West German
+    # interest and inflation data are also used for the JMulTi references.
+    endog = e6.load_pandas().data[["Dp", "R"]].to_numpy()
+    transform = np.array([[1.0, 1.0], [0.0, 1e-6]])
+    kwargs = {
+        "k_ar_diff": k_ar_diff,
+        "coint_rank": coint_rank,
+        "deterministic": deterministic,
+    }
+    expected = VECM(endog, **kwargs).fit()
+    actual = VECM(endog @ transform, **kwargs).fit()
+    recovered = np.linalg.solve(transform.T, actual.fittedvalues.T).T
+    assert_allclose(recovered, expected.fittedvalues, rtol=1e-6)
+    log_jacobian = np.linalg.slogdet(transform)[1]
+    assert_allclose(actual.llf + actual.nobs * log_jacobian, expected.llf, rtol=1e-8)
+
+
+@pytest.mark.parametrize("scale", [1e-8, 1e-4, 1e4, 1e8])
+def test_vecm_change_measurement_units(scale):
+    # GH 9081: measuring the inflation in other units only rescales the
+    # estimates. The moment matrices of the residuals were inverted, and the
+    # fitted values were off by 5e-11 to 5e-3 relative.
+    endog = e6.load_pandas().data[["Dp", "R"]].to_numpy()
+    units = np.array([scale, 1.0])
+    kwargs = {"k_ar_diff": 3, "coint_rank": 1, "deterministic": "cili"}
+    expected = VECM(endog, **kwargs).fit()
+    actual = VECM(endog * units, **kwargs).fit()
+    assert_allclose(actual.fittedvalues / units, expected.fittedvalues, rtol=1e-11)
+    # The first row of beta is normalized to 1
+    assert_allclose(actual.beta * units[:, None] / scale, expected.beta, rtol=1e-11)
+    assert_allclose(actual.alpha * scale / units[:, None], expected.alpha, rtol=1e-11)
+    gamma_units = np.outer(units, 1 / np.tile(units, 3))
+    assert_allclose(actual.gamma / gamma_units, expected.gamma, rtol=1e-11)
+    sigma_units = np.outer(units, units)
+    assert_allclose(actual.sigma_u / sigma_units, expected.sigma_u, rtol=1e-11)
+    # the log of the Jacobian of the change of units
+    llf = actual.llf + actual.nobs * np.log(scale)
+    assert_allclose(llf, expected.llf, rtol=1e-11)
+
+
+@pytest.mark.parametrize("case", ["duplicate", "zero", "lags"])
+def test_vecm_singular_short_run_regressors(case):
+    # An exogenous constant next to the constant of deterministic="co", a
+    # zero exogenous variable and more short-run regressors than
+    # observations do not identify the short-run coefficients. The rank is
+    # checked explicitly, not by a failing factorization.
+    endog = e6.load_pandas().data[["Dp", "R"]].to_numpy()
+    nobs = endog.shape[0]
+    if case == "duplicate":
+        model = VECM(endog, exog=np.ones((nobs, 1)), deterministic="co")
+    elif case == "zero":
+        model = VECM(endog, exog=np.zeros((nobs, 1)))
+    else:
+        # 5 observations and 12 lagged differences
+        model = VECM(endog[:12], k_ar_diff=6)
+    with pytest.raises(np.linalg.LinAlgError, match="Singular matrix"):
+        model.fit()
+
+
 @pytest.mark.parametrize("coint_rank", [5, 7])
 def test_vecm_coint_rank_above_neqs(coint_rank):
     # A coint_rank above neqs was accepted silently: the model is the one
@@ -2757,3 +2824,71 @@ def test_summary_no_parameters(deterministic):
     assert res.det_coef.size == res.gamma.size == res.alpha.size == 0
     with pytest.raises(ValueError, match="no estimated parameters"):
         res.summary()
+
+
+@pytest.mark.parametrize("nan_in", ["endog", "exog", "exog_coint"])
+@pytest.mark.parametrize("pandas", [False, True])
+def test_vecm_missing_drop_exog_coint(nan_in, pandas):
+    # missing="drop" dropped the rows of endog and exog but not those of
+    # exog_coint, so that the rows of endog before a dropped row were used
+    # with the next row of exog_coint. The estimates must be those of the
+    # model fitted to the data without the rows that have a missing value.
+    from contextlib import nullcontext
+
+    import pandas as pd
+
+    from statsmodels.datasets import danish_data
+    from statsmodels.tools.sm_exceptions import ValueWarning
+
+    data = danish_data.load_pandas().data[["lrm", "lry", "ibo", "ide"]]
+    t = np.arange(1.0, len(data) + 1)
+    clean = {
+        "endog": data.to_numpy(),
+        "exog": np.sqrt(t)[:, None],
+        "exog_coint": np.column_stack((t, np.log(t))),
+    }
+    arrays = {key: value.copy() for key, value in clean.items()}
+    arrays[nan_in][10, -1] = np.nan
+    if pandas:
+        arrays = {key: pd.DataFrame(value) for key, value in arrays.items()}
+    kwargs = {"k_ar_diff": 1, "coint_rank": 1, "deterministic": "co"}
+    # the index without the dropped row is not supported for forecasting
+    warns = pytest.warns(ValueWarning, match="unsupported index")
+    with warns if pandas else nullcontext():
+        model = VECM(
+            arrays["endog"],
+            exog=arrays["exog"],
+            exog_coint=arrays["exog_coint"],
+            missing="drop",
+            **kwargs,
+        )
+    res = model.fit()
+    keep = np.arange(len(data)) != 10
+    expected = VECM(
+        clean["endog"][keep],
+        exog=clean["exog"][keep],
+        exog_coint=clean["exog_coint"][keep],
+        **kwargs,
+    ).fit()
+    assert res.nobs == expected.nobs == len(data) - 1 - 2
+    for name in ("alpha", "beta", "det_coef_coint", "gamma", "det_coef", "sigma_u"):
+        assert_allclose(getattr(res, name), getattr(expected, name), rtol=1e-10)
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+
+
+def test_vecm_missing_exog_coint_raise_and_length():
+    from statsmodels.datasets import danish_data
+    from statsmodels.tools.sm_exceptions import MissingDataError
+
+    endog = danish_data.load_pandas().data[["lrm", "lry", "ibo", "ide"]].to_numpy()
+    exog_coint = np.arange(1.0, len(endog) + 1)
+    exog_coint[5] = np.nan
+    # a missing value in exog_coint is missing data, as in endog and exog
+    with pytest.raises(MissingDataError):
+        VECM(endog, exog_coint=exog_coint, missing="raise")
+    # without missing values "raise" changes nothing
+    res = VECM(endog[6:], exog_coint=exog_coint[6:], missing="raise").fit()
+    expected = VECM(endog[6:], exog_coint=exog_coint[6:]).fit()
+    assert_allclose(res.det_coef_coint, expected.det_coef_coint, rtol=1e-12)
+    with pytest.raises(ValueError, match="exog_coint must have as many rows"):
+        VECM(endog, exog_coint=exog_coint[1:], missing="drop")

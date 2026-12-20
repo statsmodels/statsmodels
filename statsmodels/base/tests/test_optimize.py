@@ -6,6 +6,7 @@ import pytest
 
 from statsmodels.base.model import GenericLikelihoodModel
 from statsmodels.base.optimizer import (
+    _basinhopping_rng,
     _fit_basinhopping,
     _fit_bfgs,
     _fit_cg,
@@ -212,6 +213,47 @@ def test_minimize_no_hess_method(min_method):
     assert_allclose(res.params, res_default.params, rtol=1e-4)
 
 
+@pytest.mark.parametrize("min_method", ["BFGS", "Nelder-Mead", "trust-ncg"])
+def test_minimize_retall(min_method):
+    # minimize returned the values of the optimizer result as allvecs instead
+    # of the parameters at each iteration
+    rng = np.random.default_rng(12345)
+    exog = np.column_stack((np.ones(50), rng.standard_normal(50)))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(50)
+    shift = 3.0
+    desired = np.linalg.lstsq(exog, endog - shift, rcond=None)[0]
+    calls = []
+    # Nelder-Mead checks the fit without a callback of the user
+    use_callback = min_method != "Nelder-Mead"
+
+    def callback(xk, *args):
+        calls.append(np.copy(xk))
+
+    model = _ShiftedLeastSquares(endog, exog)
+    res = model.fit(
+        method="minimize",
+        min_method=min_method,
+        fargs=(shift,),
+        disp=0,
+        retall=True,
+        skip_hessian=True,
+        callback=callback if use_callback else None,
+        maxiter=1000,
+        **({"xatol": 1e-10, "fatol": 1e-12} if min_method == "Nelder-Mead" else {}),
+    )
+    allvecs = res.mle_retvals["allvecs"]
+    assert isinstance(allvecs, list)
+    # the iterations start at the default start_params, 0.1 for each
+    # parameter, and end at the estimate
+    assert len(allvecs) > 2
+    assert_allclose(allvecs[0], [0.1, 0.1], rtol=1e-15)
+    assert_allclose(allvecs[-1], res.params, rtol=1e-15)
+    assert_allclose(res.params, desired, rtol=1e-6)
+    if use_callback:
+        # the callback of the user is still called at each iteration
+        assert_allclose(np.array(calls), np.array(allvecs[1:]), rtol=1e-15)
+
+
 def test_fit_invalid_method_raises():
     from statsmodels.discrete.discrete_model import Poisson
 
@@ -249,6 +291,36 @@ def test_fit_unsupported_optimizer_kwargs_raise(method, kwargs, unsupported):
     # A keyword argument that the optimizer uses is accepted
     res = mod.fit(method="bfgs", disp=0, gtol=1e-8)
     assert res.mle_retvals["converged"]
+
+
+class _PoissonGeneric(GenericLikelihoodModel):
+    def loglikeobs(self, params):
+        xb = self.exog @ params
+        return self.endog * xb - np.exp(xb)
+
+
+@pytest.mark.parametrize("cov_kwds", [None, {}])
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0"])
+@pytest.mark.parametrize("model", ["poisson", "logit", "generic"])
+def test_fit_cov_kwds_none_or_empty(model, cov_type, cov_kwds):
+    # cov_kwds=None, the default of the results classes, and an empty dict
+    # were passed on to the optimizer, which raised a TypeError
+    from statsmodels.discrete.discrete_model import Logit, Poisson
+
+    exog = np.column_stack((np.ones(10), np.arange(10) / 10.0))
+    endog = np.array([1, 2, 1, 3, 2, 4, 3, 5, 4, 6], dtype=float)
+    fit_kwds = {"method": "newton", "disp": 0}
+    if model == "poisson":
+        mod = Poisson(endog, exog)
+    elif model == "logit":
+        mod = Logit((endog > 2.5).astype(float), exog)
+    else:
+        mod = _PoissonGeneric(endog, exog)
+    expected = mod.fit(cov_type=cov_type, **fit_kwds)
+    res = mod.fit(cov_type=cov_type, cov_kwds=cov_kwds, **fit_kwds)
+    assert res.cov_type == cov_type
+    assert_allclose(res.params, expected.params, rtol=1e-13)
+    assert_allclose(res.bse, expected.bse, rtol=1e-13)
 
 
 @pytest.fixture
@@ -372,6 +444,175 @@ def test_fit_fargs(method):
     )
     assert res.mle_retvals["converged"]
     assert_allclose(res.params, desired, rtol=1e-6)
+
+
+def _basinhopping_steps(**options):
+    # The points that basinhopping evaluates are set by its random numbers
+    evaluated = []
+
+    def func(x):
+        evaluated.append(np.array(x))
+        return float(np.sum(x**2) + 3 * np.sum(np.sin(5 * x)))
+
+    xopt, _ = _fit_basinhopping(
+        func,
+        None,
+        np.array([2.0, -1.5]),
+        (),
+        {"niter": 15, **options},
+        disp=0,
+    )
+    return xopt, np.array(evaluated)
+
+
+@pytest.mark.parametrize("seed", [5, 12345])
+def test_basinhopping_integer_seed(seed):
+    # An integer seed has always seeded a RandomState. SciPy 1.15 and later
+    # seed a Generator from an integer rng, which takes other steps.
+    xopt, steps = _basinhopping_steps(seed=seed)
+    xopt_rs, steps_rs = _basinhopping_steps(seed=np.random.RandomState(seed))
+    assert_allclose(steps, steps_rs, rtol=1e-12)
+    assert_allclose(xopt, xopt_rs, rtol=1e-12)
+    xopt_g, steps_g = _basinhopping_steps(seed=np.random.default_rng(seed))
+    assert steps_g.shape != steps.shape or not np.allclose(steps_g, steps)
+
+
+@pytest.mark.parametrize("seed", [5, 12345])
+def test_basinhopping_rng_keyword(seed):
+    # rng was allowed but ignored, so that the steps came from the global state
+    expected = _basinhopping_steps(rng=np.random.default_rng(seed))
+    for rng in (seed, np.random.default_rng(seed)):
+        xopt, steps = _basinhopping_steps(rng=rng)
+        assert_allclose(steps, expected[1], rtol=1e-12)
+        assert_allclose(xopt, expected[0], rtol=1e-12)
+    # an integer rng and an integer seed are not the same steps
+    steps_seed = _basinhopping_steps(seed=seed)[1]
+    assert steps_seed.shape != expected[1].shape or not np.allclose(
+        steps_seed, expected[1]
+    )
+    with pytest.raises(ValueError, match="seed and rng cannot both be given"):
+        _basinhopping_steps(seed=seed, rng=seed)
+
+
+@pytest.mark.singleton_randomstate
+@pytest.mark.thread_unsafe(reason="Uses the global random state")
+def test_basinhopping_default_global_state():
+    # Without seed and rng the steps follow numpy.random.seed in every
+    # version of SciPy, as they did until SciPy 2.4 changes the default
+    np.random.seed(2345)
+    first = _basinhopping_steps()[1]
+    np.random.seed(2345)
+    second = _basinhopping_steps()[1]
+    assert_allclose(second, first, rtol=1e-12)
+    third = _basinhopping_steps()[1]
+    assert third.shape != first.shape or not np.allclose(third, first)
+
+
+def test_basinhopping_rng_helper():
+    assert _basinhopping_rng() is np.random.mtrand._rand
+    state = np.random.RandomState(1)
+    generator = np.random.default_rng(1)
+    for value in (state, generator):
+        assert _basinhopping_rng(seed=value) is value
+        assert _basinhopping_rng(rng=value) is value
+    assert_allclose(
+        _basinhopping_rng(seed=5).random_sample(3),
+        np.random.RandomState(5).random_sample(3),
+        rtol=1e-15,
+    )
+    assert_allclose(
+        _basinhopping_rng(rng=5).random(3),
+        np.random.default_rng(5).random(3),
+        rtol=1e-15,
+    )
+    with pytest.raises(ValueError, match="seed and rng cannot both be given"):
+        _basinhopping_rng(seed=1, rng=1)
+
+
+@pytest.mark.parametrize("method", ["nm", "bfgs", "powell", "cg"])
+def test_generic_fit_retall(method):
+    # GenericLikelihoodModel.fit did not pass retall to the solver
+    rng = np.random.default_rng(12345)
+    exog = np.column_stack((np.ones(50), rng.standard_normal(50)))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(50)
+    shift = 3.0
+    desired = np.linalg.lstsq(exog, endog - shift, rcond=None)[0]
+    options = {"nm": {"xtol": 1e-8, "ftol": 1e-10}}
+    model = _ShiftedLeastSquares(endog, exog)
+    fit_kwds = {"fargs": (shift,), "disp": 0, "skip_hessian": True}
+    fit_kwds.update(options.get(method, {}))
+    res = model.fit(method=method, **fit_kwds)
+    assert res.mle_settings["retall"] is False
+    assert "allvecs" not in res.mle_retvals
+
+    res = model.fit(method=method, retall=True, **fit_kwds)
+    assert res.mle_settings["retall"] is True
+    allvecs = res.mle_retvals["allvecs"]
+    # the iterations start at the default start_params, 0.1 for each
+    # parameter, and end at the estimate
+    assert len(allvecs) > 2
+    assert_allclose(allvecs[0], [0.1, 0.1], rtol=1e-15)
+    assert_allclose(allvecs[-1], res.params, rtol=1e-15)
+    assert_allclose(res.params, desired, rtol=1e-6)
+
+
+@pytest.fixture(scope="module")
+def poisson_model():
+    from statsmodels.discrete.discrete_model import Poisson
+
+    rng = np.random.default_rng(2468)
+    exog = np.column_stack((np.ones(100), rng.standard_normal((100, 2))))
+    endog = rng.poisson(np.exp(exog @ [0.2, 0.3, -0.2])).astype(float)
+    mod = Poisson(endog, exog)
+    return mod, mod.fit(method="newton", disp=0)
+
+
+def test_lbfgs_loglike_and_score(poisson_model):
+    mod, res_newton = poisson_model
+
+    def loglike_and_score(params):
+        return mod.loglike(params), mod.score(params)
+
+    res = mod.fit(
+        method="lbfgs",
+        disp=0,
+        loglike_and_score=loglike_and_score,
+        pgtol=1e-10,
+        factr=10,
+    )
+    # the interior optimum is the same, lbfgs stops at a small gradient
+    assert_allclose(res.params, res_newton.params, rtol=1e-6)
+    with pytest.raises(ValueError, match="epsilon was provided"):
+        mod.fit(method="lbfgs", disp=0, epsilon=1e-6)
+    with pytest.raises(ValueError, match="gradient approximation was requested"):
+        mod.fit(
+            method="lbfgs",
+            disp=0,
+            approx_grad=True,
+            loglike_and_score=loglike_and_score,
+        )
+
+
+def test_ncg_retall(poisson_model):
+    mod, res_newton = poisson_model
+    res = mod.fit(method="ncg", disp=0, retall=True)
+    allvecs = res.mle_retvals["allvecs"]
+    assert len(allvecs) > 1
+    assert_allclose(allvecs[-1], res.params, rtol=1e-15)
+    assert_allclose(res.params, res_newton.params, rtol=1e-6)
+
+
+def test_basinhopping_minimizer_with_hessian(poisson_model):
+    # minimizers that use the Hessian receive it
+    mod, res_newton = poisson_model
+    res = mod.fit(
+        method="basinhopping",
+        disp=0,
+        niter=2,
+        minimizer={"method": "trust-ncg"},
+        seed=np.random.default_rng(13),
+    )
+    assert_allclose(res.params, res_newton.params, rtol=1e-6)
 
 
 def _newton_funcs(region, curvature):

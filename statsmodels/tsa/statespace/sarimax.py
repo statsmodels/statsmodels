@@ -16,6 +16,7 @@ from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import EstimationWarning, SpecificationWarning
 from statsmodels.tools.tools import Bunch
+from statsmodels.tools.validation import array_like
 from statsmodels.tsa.arima.params import SARIMAXParams
 from statsmodels.tsa.arima.specification import SARIMAXSpecification
 from statsmodels.tsa.tsatools import lagmat
@@ -1841,7 +1842,8 @@ class SARIMAX(MLEModel):
             nobs = self.data.orig_endog.shape[0] + out_of_sample
             tmp_endog = np.zeros((nobs, self.k_endog))
             if exog is not None:
-                tmp_exog = np.c_[self.data.orig_exog.T, exog.T].T
+                orig_exog = array_like(self.data.orig_exog, "exog", dtype=np.floating)
+                tmp_exog = np.c_[orig_exog.T, exog.T].T
             else:
                 tmp_exog = None
         else:
@@ -2012,6 +2014,22 @@ class SARIMAXResults(MLEResults):
         # Handle removing data
         self._data_attr_model.extend(["orig_endog", "orig_exog"])
 
+    def _get_append_model(self, endog, exog, history_start, clone_kwargs):
+        model = self.model
+        if not model.simple_differencing:
+            return super()._get_append_model(endog, exog, history_start, clone_kwargs)
+
+        # The specification retains the raw index and name from before differencing.
+        end = self.nobs + len(endog) - 1
+        endog, exog = self._get_append_data(
+            endog, exog, history_start, model._spec._model)
+        mod = model.clone(endog, exog=exog, **clone_kwargs)
+        if isinstance(model._index, pd.RangeIndex) and not model._index_generated:
+            # Integer labels on the differenced scale may start at 1,
+            # independently of the labels of the raw observations.
+            _, _, _, mod._index = model._get_prediction_index(end - mod.nobs + 1, end)
+        return mod
+
     def extend(self, endog, exog=None, **kwargs):
         """
         Recreate the results object for new data that extends the original data
@@ -2039,6 +2057,13 @@ class SARIMAXResults(MLEResults):
         See Also
         --------
         statsmodels.tsa.statespace.mlemodel.MLEResults.extend
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           With simple differencing, differences across the sample boundary
+           are included when extending the results.
         """
         # The time trend continues from the end of this sample, which starts
         # at the model's trend_offset (itself shifted if the results were
@@ -2051,6 +2076,16 @@ class SARIMAXResults(MLEResults):
         # sample would raise as though it collided with a constant trend.
         # Disable just that check and leave the rest of the validation active.
         kwargs.setdefault("validate_exog", False)
+        model = self.model
+        if model.simple_differencing:
+            history = model.k_diff + model.k_seasonal_diff * model.seasonal_periods
+            if history:
+                # The clone differences these raw observations together with
+                # the new data, leaving only new periods for the filter.
+                start = max(0, len(model.data.orig_endog) - history)
+                fit_kwargs = kwargs.pop("fit_kwargs", None)
+                mod = self._get_append_model(endog, exog, start, kwargs)
+                return self._extend(mod, fit_kwargs)
         return super().extend(endog, exog=exog, **kwargs)
 
     @cache_readonly

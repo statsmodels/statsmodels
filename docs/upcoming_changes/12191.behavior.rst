@@ -1,0 +1,8 @@
+- The ``rng`` option of ``fit(method="basinhopping")`` is now used. It was
+  accepted and ignored, so that the random steps came from the global NumPy
+  ``RandomState``. ``seed`` and ``rng`` cannot both be given. Without either,
+  the global ``RandomState`` is passed to SciPy explicitly in the generic
+  optimizers, in ``GLMGam.select_penweight`` and in the ``"basinhopping"``
+  method of ``ExponentialSmoothing``, so that the steps still follow
+  ``numpy.random.seed`` when SciPy 2.4 stops using the global state for None.
+  :pr:`12191`

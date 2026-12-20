@@ -1,0 +1,4 @@
+- ``ConditionalLogit`` raised a RecursionError for groups of about 1000 or
+  more observations. The conditional likelihood and score are now computed in
+  logs by an iterative recursion over the observations of a group, so that
+  groups of any size can be used, and large groups no longer overflow. :issue:`6668`, :pr:`12258`

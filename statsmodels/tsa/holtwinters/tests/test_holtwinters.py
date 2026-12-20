@@ -2,7 +2,7 @@
 Author: Terence L van Zyl
 Modified: Kevin Sheppard
 """
-from statsmodels.compat.pandas import MONTH_END, infer_freq
+from statsmodels.compat.pandas import infer_freq
 from statsmodels.compat.pytest import pytest_warns
 from statsmodels.compat.scipy import BASINHOPPING_RNG
 
@@ -21,6 +21,7 @@ import scipy.stats
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     EstimationWarning,
+    HessianInversionWarning,
     ValueWarning,
 )
 from statsmodels.tools.testing import warns_or_none
@@ -41,6 +42,7 @@ from statsmodels.tsa.holtwinters._smoothers import (
     to_restricted,
     to_unrestricted,
 )
+import statsmodels.tsa.holtwinters.model as hw_model
 from statsmodels.tsa.tests._contract import SERIES_FORMS, series_forms
 
 base, _ = os.path.split(Path(__file__).resolve())
@@ -119,7 +121,7 @@ def ses():
     for i in range(1, 1200):
         y[i] = y[i - 1] + e[i] - 0.2 * e[i - 1]
     y = y[200:]
-    index = pd.date_range("2000-1-1", periods=y.shape[0], freq=MONTH_END)
+    index = pd.date_range("2000-1-1", periods=y.shape[0], freq="ME")
     return pd.Series(y, index=index, name="y")
 
 
@@ -874,6 +876,41 @@ def test_invalid_start_param_length():
     mod = ExponentialSmoothing(housing_data, initialization_method="estimated")
     with pytest.raises(ValueError):
         mod.fit(start_params=np.array([0.5]))
+
+
+@pytest.mark.singleton_randomstate
+@pytest.mark.thread_unsafe(reason="Replaces basinhopping in the module")
+def test_basin_hopping_rng_keywords(monkeypatch):
+    # seed and rng are translated to the keyword of the installed SciPy, and
+    # the default is the global random state, which SciPy 2.4 stops using
+    calls = []
+    basinhopping = hw_model.basinhopping
+
+    def record(*args, **kwargs):
+        calls.append(kwargs)
+        return basinhopping(*args, **kwargs)
+
+    monkeypatch.setattr(hw_model, "basinhopping", record)
+    mod = ExponentialSmoothing(
+        housing_data, trend="add", initialization_method="estimated"
+    )
+
+    def fit(**options):
+        res = mod.fit(method="basinhopping", minimize_kwargs={"niter": 2, **options})
+        assert {"seed", "rng"} & set(calls[-1]) == {BASINHOPPING_RNG}
+        return res, calls[-1][BASINHOPPING_RNG]
+
+    _, value = fit()
+    assert value is np.random.mtrand._rand
+    res_seed, value = fit(seed=98789437)
+    assert isinstance(value, np.random.RandomState)
+    res_rng, value = fit(rng=np.random.RandomState(98789437))
+    assert isinstance(value, np.random.RandomState)
+    assert_allclose(res_seed.sse, res_rng.sse, rtol=1e-12)
+    _, value = fit(rng=98789437)
+    assert isinstance(value, np.random.Generator)
+    with pytest.raises(ValueError, match="seed and rng cannot both be given"):
+        fit(seed=1, rng=1)
 
 
 def test_basin_hopping():
@@ -1744,30 +1781,31 @@ def test_simulate_expected_r(
     assert_almost_equal(expected, sim.values, 5)
 
 
-@pytest.mark.parametrize("trend", ["add", "mul"])
-@pytest.mark.parametrize("error", ["add", "mul"])
-def test_simulate_fitted_innovations(austourists, trend, error):
+def _check_simulate_fitted_innovations(endog, trend, error, damped_trend, seasonal):
+    kwargs = {}
+    if damped_trend:
+        kwargs["damping_trend"] = 0.9
     res = ExponentialSmoothing(
-        austourists,
+        endog,
         trend=trend,
-        seasonal="add",
+        seasonal=seasonal,
         seasonal_periods=4,
-        damped_trend=True,
+        damped_trend=damped_trend,
         initialization_method="known",
         initial_level=40,
         initial_trend=0.5 if trend == "add" else 1.01,
-        initial_seasonal=[2, -3, 0, 1],
+        initial_seasonal=[2, -3, 0, 1] if seasonal == "add" else [1.1, 0.9, 1, 1],
     ).fit(
         smoothing_level=0.4,
         smoothing_trend=0.25,
         smoothing_seasonal=0.2,
-        damping_trend=0.9,
         optimized=False,
+        **kwargs,
     )
     # Starting at the fitted state and replaying the observed innovations
     # must reproduce the observations at every subsequent step.
     start = 12
-    observed = np.asarray(austourists)[start:]
+    observed = np.asarray(endog)[start:]
     fitted = np.asarray(res.fittedvalues)[start:]
     innovations = observed - fitted
     if error == "mul":
@@ -1776,6 +1814,27 @@ def test_simulate_fitted_innovations(austourists, trend, error):
         len(observed), anchor=start, error=error, random_errors=innovations[:, None]
     )
     assert_allclose(simulated, observed)
+
+
+@pytest.mark.parametrize("trend", ["add", "mul"])
+@pytest.mark.parametrize("error", ["add", "mul"])
+def test_simulate_fitted_innovations(austourists, trend, error):
+    _check_simulate_fitted_innovations(austourists, trend, error, True, "add")
+
+
+@pytest.mark.parametrize("trend", ["add", "mul"])
+@pytest.mark.parametrize("error", ["add", "mul"])
+@pytest.mark.parametrize(
+    "damped_trend, seasonal",
+    [(False, "add"), (False, "mul"), (True, "mul")],
+    ids=["undamped-add", "undamped-mul", "damped-mul"],
+)
+def test_simulate_fitted_innovations_options(
+    austourists, trend, error, damped_trend, seasonal
+):
+    _check_simulate_fitted_innovations(
+        austourists, trend, error, damped_trend, seasonal
+    )
 
 
 def test_simulate_keywords(austourists):
@@ -1825,6 +1884,55 @@ def test_simulate_keywords(austourists):
         res = fit.simulate(4, repetitions=10, rng=10).values
     res2 = fit.simulate(4, repetitions=10, rng=np.random.RandomState(10)).values
     assert np.all(res == res2)
+
+
+@pytest.mark.parametrize("anchor", [0, "start"], ids=["anchor-0", "anchor-start"])
+@pytest.mark.parametrize("seasonal", [None, "add"], ids=["level", "seasonal"])
+@pytest.mark.parametrize(
+    "trend, damped",
+    [(None, False), ("add", False), ("add", True)],
+    ids=["no-trend", "trend", "damped-trend"],
+)
+def test_simulate_anchor_start(austourists, trend, damped, seasonal, anchor):
+    # Anchoring at the start of the sample (a model without seasonality
+    # raised a ValueError) begins the simulation at the initial states.
+    level0, trend0, seasons0 = 40.0, 0.5, [2.0, -3.0, 0.0, 1.0]
+    phi = 0.9
+    res = ExponentialSmoothing(
+        austourists,
+        trend=trend,
+        damped_trend=damped,
+        seasonal=seasonal,
+        seasonal_periods=4 if seasonal else None,
+        initialization_method="known",
+        initial_level=level0,
+        initial_trend=trend0 if trend else None,
+        initial_seasonal=seasons0 if seasonal else None,
+    ).fit(
+        smoothing_level=0.4,
+        smoothing_trend=0.25 if trend else None,
+        smoothing_seasonal=0.2 if seasonal else None,
+        damping_trend=phi if damped else None,
+        optimized=False,
+    )
+    nobs = len(austourists)
+
+    # Without errors the simulation is the forecast from the initial states,
+    # computed here in closed form.
+    steps = np.arange(1, 7)
+    expected = np.full(steps.shape, level0)
+    if trend:
+        expected += trend0 * (np.cumsum(phi**steps) if damped else steps)
+    if seasonal:
+        expected += np.asarray(seasons0)[(steps - 1) % 4]
+    sim = res.simulate(6, anchor=anchor, random_errors=np.zeros((6, 1)))
+    assert_allclose(np.asarray(sim), expected, rtol=1e-12)
+
+    # Replaying the fitted innovations must reproduce the whole sample.
+    observed = np.asarray(austourists)
+    innovations = observed - np.asarray(res.fittedvalues)
+    sim = res.simulate(nobs, anchor=anchor, random_errors=innovations[:, None])
+    assert_allclose(np.asarray(sim), observed, rtol=1e-12)
 
 
 def test_simulate_boxcox(austourists):
@@ -1978,6 +2086,9 @@ def test_alternative_minimizers(method, ses):
     if method == "trust-constr":
         # scipy trust-constr may warn when the approximated gradient is flat
         ctx = warns_or_none(UserWarning, match="delta_grad == 0.0")
+    elif method == "TNC":
+        # TNC can stop at the optimum without reporting success, as on Pyodide
+        ctx = warns_or_none(ConvergenceWarning, match="Optimization failed")
     with ctx:
         res = mod.fit(method=method, start_params=sv, minimize_kwargs=minimize_kwargs)
     assert_allclose(res.params["smoothing_level"], 0.77232545, rtol=1e-3)
@@ -2249,7 +2360,7 @@ def test_forecast_index_types(ses, index_typ):
     if index_typ == "period":
         index = pd.period_range("2000-1-1", periods=nobs + 36, freq="M")
     elif index_typ == "date_range":
-        index = pd.date_range("2000-1-1", periods=nobs + 36, freq=MONTH_END)
+        index = pd.date_range("2000-1-1", periods=nobs + 36, freq="ME")
     elif index_typ == "range":
         index = pd.RangeIndex(nobs + 36)
         kwargs["seasonal_periods"] = 12
@@ -2548,7 +2659,12 @@ def test_seasonal_forecast_uses_final_season(trend, seasonal):
     }
     for i, value in enumerate(initial_seasonal):
         ets_params[f"initial_seasonal.{i}"] = value
-    ets_res = ets.smooth([ets_params[name] for name in ets.param_names])
+    # the parameters are not estimates of ETSModel: its covariance matrix is
+    # not positive semidefinite there
+    with pytest.warns(
+        HessianInversionWarning, match="Covariance matrix is not positive"
+    ):
+        ets_res = ets.smooth([ets_params[name] for name in ets.param_names])
     assert_allclose(res.fittedvalues, ets_res.fittedvalues, rtol=1e-10)
     assert_allclose(fcast, ets_res.forecast(h), rtol=1e-10)
 

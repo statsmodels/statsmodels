@@ -1,0 +1,6 @@
+- ``MICE.fit``, ``MICE.combine`` and ``MI.fit`` issue a ``FutureWarning``
+  when ``use_t`` is not given. They still use the normal distribution for
+  p-values and confidence intervals, but after statsmodels 0.18 is released
+  the default will change to the t distribution with Barnard-Rubin degrees
+  of freedom. Pass ``use_t=True`` to use it now, or ``use_t=False`` to keep
+  the normal distribution and silence the warning. :pr:`12206`

@@ -1,0 +1,4 @@
+- ``MixedLM`` with a singular random effects covariance matrix gave NaN parameters
+  and NaN simulated values in ``get_distribution`` on Pyodide, where
+  ``np.linalg.cholesky`` returns an array of NaN instead of raising ``LinAlgError``.
+  It now gives the same results as on other platforms. :pr:`11689`

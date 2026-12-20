@@ -2,14 +2,17 @@ from statsmodels.compat.pandas import assert_frame_equal, assert_series_equal
 
 from io import StringIO
 from textwrap import dedent
+import warnings
 
 import numpy as np
 import numpy.testing as npt
 from numpy.testing import assert_equal
 import pandas as pd
 import pytest
+from scipy import stats
 
 from statsmodels.imputation import ros
+from statsmodels.tools.sm_exceptions import ValueWarning
 
 
 def load_basic_data():
@@ -472,14 +475,20 @@ class Test__ros_sort:
 
     def test_baseline(self):
         result = ros._ros_sort(self.df, "conc", "censored")
-        assert_frame_equal(result, self.expected_baseline)
+        assert_frame_equal(result.reset_index(drop=True), self.expected_baseline)
+        # The rows keep their index labels. The data are sorted already, so
+        # the stable sort keeps the input order within each group.
+        censored = self.df["censored"].to_numpy()
+        expected_index = np.r_[np.flatnonzero(censored), np.flatnonzero(~censored)]
+        assert_equal(result.index.to_numpy(), expected_index)
 
     def test_censored_greater_than_max(self):
         df = self.df.copy()
         max_row = df["conc"].idxmax()
         df.loc[max_row, "censored"] = True
         result = ros._ros_sort(df, "conc", "censored")
-        assert_frame_equal(result, self.expected_with_warning)
+        assert_frame_equal(result.reset_index(drop=True), self.expected_with_warning)
+        assert max_row not in result.index
 
 
 class Test_cohn_numbers:
@@ -764,9 +773,111 @@ def test__do_ros():
     )
 
     df = load_basic_data()
-    df = ros._do_ros(df, "conc", "censored", np.log, np.exp)
-    result = df["final"].values
-    npt.assert_array_almost_equal(result, expected)
+    result = ros._do_ros(df, "conc", "censored", np.log, np.exp)
+    # The rows are in the input order. The expected values are those of the
+    # censored rows followed by those of the uncensored rows, in input order.
+    censored = df["censored"].to_numpy()
+    order = np.r_[np.flatnonzero(censored), np.flatnonzero(~censored)]
+    npt.assert_array_almost_equal(result["final"].to_numpy()[order], expected)
+    pd.testing.assert_index_equal(result.index, df.index)
+
+
+def test_impute_ros_input_order_small():
+    # ROS returned [e, e, 2, 3, 4, 5] here, sorted with the censored values
+    # first, while substitution returns the input order.
+    obs = np.array([5.0, 1.0, 3.0, 2.0, 4.0, 1.5])
+    cen = np.array([False, True, False, False, False, True])
+    # Hand computation of ROS: the probability of exceeding each detection
+    # limit (1 and 1.5) is 4 / 6, so both censored observations have the
+    # plotting position (1 - 4 / 6) / 2 and the uncensored observations
+    # 2, 3, 4, 5 have 2 / 6 + 4 / 6 * r / 5 for r = 1, ..., 4.
+    plot_pos = 2 / 6 + 4 / 6 * np.arange(1, 5) / 5
+    slope, intercept = np.polyfit(
+        stats.norm.ppf(plot_pos), np.log([2.0, 3.0, 4.0, 5.0]), 1
+    )
+    imputed = np.exp(intercept + slope * stats.norm.ppf(1 / 6))
+    expected = np.array([5.0, imputed, 3.0, 2.0, 4.0, imputed])
+    npt.assert_allclose(ros.impute_ros(obs, cen), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("as_array", [True, False])
+@pytest.mark.parametrize("input_type", ["series", "frame"])
+@pytest.mark.parametrize("n_high", [0, 1, 2])
+def test_impute_ros_input_order(n_high, input_type, as_array):
+    # The data of Test_ROS_HelselAppendixB in random order with a label
+    # index: six observations censored at 1, three censored at 10, nine
+    # uncensored, and n_high censored above the largest uncensored one.
+    obs = np.array([1.0] * 6 + [10.0] * 3 + [3.0, 7, 9, 12, 15, 20, 27, 33, 50])
+    obs = np.r_[obs, [60.0, 70.0][:n_high]]
+    cen = np.array([True] * 9 + [False] * 9 + [True] * n_high)
+    perm = np.random.default_rng(1988).permutation(obs.shape[0])
+    if input_type == "series":
+        index = [f"s{i}" for i in perm]
+    else:
+        # several samples per site, so the index has duplicate labels
+        index = [f"site{i % 4}" for i in perm]
+    df = pd.DataFrame(
+        {"obs": obs[perm], "cen": cen[perm], "other": np.arange(perm.shape[0])},
+        index=index,
+    )
+    # The published ROS estimates of Helsel and Cohn (1988) for each
+    # detection limit, in increasing order, go to the censored observations
+    # in input order. The estimates are truncated to two decimals in the
+    # source (the 0.4785 computed here is given as 0.47), hence rtol=2e-2.
+    dl1 = perm < 6
+    dl10 = (perm >= 6) & (perm < 9)
+    uncensored = (perm >= 9) & (perm < 18)
+    high = perm >= 18
+    expected = np.full(perm.shape[0], np.nan)
+    expected[dl1] = [0.47, 0.85, 1.11, 1.27, 1.76, 2.34]
+    expected[dl10] = [2.50, 3.03, 4.80]
+
+    if input_type == "series":
+        args = (df["obs"], df["cen"])
+    else:
+        args = ("obs", "cen", df)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        result = ros.impute_ros(*args, as_array=as_array)
+    if n_high:
+        assert len(record) == 1
+        assert record[0].category is ValueWarning
+        msg = f"the imputed values of {n_high} of the {9 + n_high} censored"
+        assert msg in str(record[0].message)
+        assert record[0].filename == __file__
+    else:
+        assert len(record) == 0
+
+    if as_array:
+        assert isinstance(result, np.ndarray)
+        final = result
+    else:
+        pd.testing.assert_index_equal(result.index, df.index)
+        assert_series_equal(result["obs"], df["obs"])
+        assert_series_equal(result["cen"], df["cen"])
+        estimated = result["estimated"].to_numpy()
+        assert np.isnan(estimated[uncensored | high]).all()
+        npt.assert_allclose(estimated[cen[perm]], expected[cen[perm]], rtol=2e-2)
+        final = result["final"].to_numpy()
+    npt.assert_allclose(final[~uncensored], expected[~uncensored], rtol=2e-2)
+    # Uncensored observations are copied
+    npt.assert_allclose(final[uncensored], obs[perm][uncensored], rtol=1e-15)
+
+
+def test_impute_ros_tied_uncensored_input_order():
+    # Tied uncensored observations get their ranks, and so their plotting
+    # positions, in input order.
+    obs = np.array([1.0, 1.0, 1.0, 2.0, 3, 3, 3, 3, 3, 3, 3, 3, 5, 7, 9])
+    cen = np.arange(obs.shape[0]) < 3
+    perm = np.random.default_rng(1005).permutation(obs.shape[0])
+    obs, cen = obs[perm], cen[perm]
+    result = ros.impute_ros(obs, cen, as_array=False)
+    # Hand computation: the probability of exceeding the detection limit 1
+    # is 12 / 15, so the uncensored observation of rank r has the plotting
+    # position 3 / 15 + 12 / 15 * r / 13.
+    ranks = stats.rankdata(obs[~cen], method="ordinal")
+    expected = 3 / 15 + 12 / 15 * ranks / 13
+    npt.assert_allclose(result["plot_pos"][~cen], expected, rtol=1e-14)
 
 
 class CheckROSMixin:
@@ -781,6 +892,23 @@ class CheckROSMixin:
         npt.assert_array_almost_equal(
             sorted(result), sorted(self.expected_final), decimal=self.decimal
         )
+
+    def test_ros_frame(self):
+        result = ros.impute_ros(self.rescol, self.cencol, df=self.df, as_array=False)
+        assert isinstance(result, pd.DataFrame)
+        npt.assert_array_almost_equal(
+            sorted(result["final"]), sorted(self.expected_final), decimal=self.decimal
+        )
+        # Uncensored observations are kept, censored ones are replaced by the
+        # estimates of the ROS fit if there is one.
+        censored = result[self.cencol].to_numpy(dtype=bool)
+        npt.assert_array_equal(
+            result["final"][~censored], result[self.rescol][~censored]
+        )
+        if "estimated" in result:
+            npt.assert_allclose(
+                result["final"][censored], result["estimated"][censored], rtol=1e-14
+            )
 
     def test_cohn(self):
         cols = ["nuncen_above", "nobs_below", "ncen_equal", "prob_exceedance"]

@@ -1,12 +1,12 @@
 ---
 name: statsmodels
-description: Guide practical statistical modeling with statsmodels, including model choice, formulas and design matrices, fitting, diagnostics, inference, model comparison, and prediction. Use when analyzing data with statsmodels or when choosing, fitting, diagnosing, predicting with, or interpreting a statsmodels model or result.
+description: Guide practical statistical modeling with statsmodels, including model choice, formulas and design matrices, fitting, diagnostics, inference, model comparison, and prediction. Use when analyzing data with statsmodels or when choosing, fitting, diagnosing, predicting with, or interpreting a statsmodels model or result. Not for developing or contributing to statsmodels itself; that guidance is in AGENTS.md.
 ---
 
 # statsmodels user workflows
 
-Use this skill for practical statistical modeling with the APIs in the current
-statsmodels repository. Keep the work focused on model specification, fitting,
+Use this skill for practical statistical modeling with the installed
+statsmodels. Keep the work focused on model specification, fitting,
 inference, diagnostics, and prediction. Do not add repository contribution or
 development instructions to the user-facing workflow.
 
@@ -24,8 +24,7 @@ Before choosing a model, establish:
   which rows are eligible for analysis.
 
 Choose a model whose likelihood, mean-variance relationship, dependence
-structure, and estimand match those decisions. A model that converges can
-still be inappropriate for the data or question.
+structure, and estimand match those decisions.
 
 ## Route common model families
 
@@ -57,12 +56,15 @@ Intercept rules are model-specific:
 
 - `OrderedModel` requires no explicit or implicit constant in its final design
   matrix. A constant is not separately identified from its thresholds, and a
-  remaining constant raises `ValueError`. Formula handling has special cases,
-  especially with categorical terms, so inspect the resulting design matrix.
-- `ConditionalLogit` also rejects an intercept. Omit it from an array design;
-  with a formula, use a no-intercept specification such as `y ~ 0 + x1 + x2`
-  and pass `groups=...`. Group-specific intercepts are conditioned out and
-  are not estimated as ordinary parameters.
+  remaining constant raises `ValueError`. Its `from_formula` removes the
+  formula intercept, so do not write `0 +` with a categorical term: the full
+  set of indicators is an implicit constant and raises.
+- `ConditionalLogit` also rejects an intercept: an array design or formula
+  that keeps one raises `ValueError`. With a formula, write
+  `y ~ 0 + x1 + x2` and pass `groups=...`; `from_formula` looks for the
+  literal `0 +`, so `- 1` also drops the intercept but still warns.
+  Group-specific intercepts are conditioned out and are not estimated as
+  ordinary parameters.
 
 Treat missing data as part of the specification. Inspect missingness before
 fitting, choose explicit handling such as `missing="drop"` or
@@ -90,6 +92,16 @@ fitted results require a compatible design matrix, including its constant.
 Prediction intervals and confidence intervals for predictions are not the
 same as confidence intervals for parameters.
 
+Before reporting results, check:
+
+- which rows were analyzed (`results.nobs`) and how missing values were handled;
+- that an iterative fit converged: `results.mle_retvals["converged"]` for
+  maximum likelihood fits such as `Logit`, `results.converged` for `GLM`;
+- that `model.exog_names` has the intended intercept and categorical coding;
+- which covariance was used (`results.cov_type`);
+- whether a reported interval is for a parameter, a mean prediction, or a new
+  observation.
+
 Read the relevant reference before giving detailed guidance:
 
 - [Quick start](references/quick_start.md) for runnable OLS, Logit, and GLM
@@ -99,6 +111,7 @@ Read the relevant reference before giving detailed guidance:
 - [Diagnostics and inference](references/diagnostics_and_inference.md) for
   result objects, covariance choices, tests, and interpretation limits.
 
-Use APIs present in the current repository and avoid version-pinned external
-metadata. When a model-specific option or result is uncertain, inspect that
-model's current docstring or source before stating that it is supported.
+Use APIs present in the installed statsmodels (`statsmodels.__version__`) and
+avoid version-pinned external metadata. When a model-specific option or result
+is uncertain, inspect that model's docstring or source in the installed
+version before stating that it is supported.

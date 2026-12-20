@@ -1,0 +1,4 @@
+- ``average_grid``, ``nearest_matrix_margins``, ``frequencies_fromdata`` and
+  ``approx_copula_pdf`` in ``statsmodels.distributions.tools`` are deprecated
+  and will be removed after statsmodels 0.18 is released. They warn with a
+  ``FutureWarning``; statsmodels does not use them. :pr:`12011`

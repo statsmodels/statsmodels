@@ -1,0 +1,5 @@
+- ``groups`` and ``time`` in ``cov_kwds`` of ``fit(cov_type=...)`` and
+  ``get_robustcov_results`` can have one row for each row of the data before
+  ``missing="drop"`` removed the rows with missing values; the dropped rows
+  are removed from them. Before, such an array raised a ``ValueError``.
+  :issue:`1220`, :pr:`11926`

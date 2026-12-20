@@ -1,0 +1,2 @@
+- ``TreatmentEffect.ra`` raised an ``AttributeError`` without a selection
+  model. :pr:`12132`

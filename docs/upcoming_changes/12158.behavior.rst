@@ -1,0 +1,5 @@
+- ``GEE.fit_regularized`` raises ``NotImplementedError`` for a model with a
+  linear constraint. It returned the coefficients of the model reduced by
+  the constraint, fewer than the model has, as the parameters without a
+  warning, and with pandas data ``params`` raised a ``ValueError``.
+  :pr:`12158`

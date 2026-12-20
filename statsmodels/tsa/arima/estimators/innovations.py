@@ -14,6 +14,7 @@ from scipy.optimize import minimize
 from statsmodels.tools.sm_exceptions import SpecificationWarning
 from statsmodels.tools.tools import Bunch
 from statsmodels.tools.validation import int_like
+from statsmodels.tools.validation.validation import _check_complex
 from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
 from statsmodels.tsa.arima.estimators.hannan_rissanen import (
     _validate_fixed_params,
@@ -138,11 +139,18 @@ def innovations(endog, ma_order=0, demean=True, *, ar_order=0, m=None):
     This procedure assumes that the series is stationary. The estimates may
     imply a non-stationary or non-invertible process.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Brockwell, Peter J., and Richard A. Davis. 2016.
        Introduction to Time Series and Forecasting. Springer.
     """
+    endog = _check_complex(endog, "endog")
     spec = max_spec = SARIMAXSpecification(
         endog, ar_order=ar_order, ma_order=ma_order
     )
@@ -362,11 +370,18 @@ def innovations_mle(
     TODO: add support for secondary optimization that does not enforce
           stationarity / invertibility, starting from first step's parameters
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Brockwell, Peter J., and Richard A. Davis. 2016.
        Introduction to Time Series and Forecasting. Springer.
     """
+    endog = _check_complex(endog, "endog")
     spec = SARIMAXSpecification(
         endog,
         order=order,

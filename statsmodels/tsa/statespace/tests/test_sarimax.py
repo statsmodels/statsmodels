@@ -1888,6 +1888,31 @@ class Test_seasonal_arma_diff_seasonal_diff(SARIMAXCoverageTest):
         assert isinstance(self.result.cov_params_opg, np.ndarray)
 
 
+@pytest.mark.thread_unsafe(reason="statespace cython is not thread safe")
+@pytest.mark.parametrize(
+    "cls", [Test_seasonal_arma_trend_ct, Test_seasonal_arma_diff_seasonal_diff]
+)
+def test_loglike_explosive_stata_estimates(cls):
+    # Stata's estimates of these models have a seasonal AR root outside the
+    # unit circle. The filter computes the loglikelihood from the Lyapunov
+    # solution, which is not a covariance matrix there, and reproduces
+    # Stata's (-277.6305 and -166.3303, see test_loglike of the classes),
+    # but MLEModel.loglike is -inf, so that a fit does not end there.
+    test = cls()
+    test.setup_class()
+    params = dict(zip(test.model.param_names, test.true_params, strict=True))
+    # The eigenvalues of the transition matrix of the AR states are the roots
+    # of z**12 - phi_4 z**8 - phi_8 z**4 - phi_12
+    polynomial = np.zeros(13)
+    polynomial[0] = 1
+    polynomial[[4, 8, 12]] = [-params[f"ar.S.L{lag}"] for lag in (4, 8, 12)]
+    assert np.max(np.abs(np.roots(polynomial))) > 1.005
+
+    llf = test.model.filter(test.true_params).llf
+    assert_allclose(llf, test.true_loglike, atol=0.7 * 10 ** (-test.decimal))
+    assert test.model.loglike(test.true_params) == -np.inf
+
+
 class TestSeasonalARMADiffuse(SARIMAXCoverageTest):
     # // SARMA and diffuse initialization
     # arima wpi, sarima(3, 0, 2, 4) noconstant vce(oim) diffuse
@@ -2815,6 +2840,90 @@ def test_extend_results():
     # Check that we get an error if we try to extend without exog
     with pytest.raises(ValueError, match="Cloning a model with an exogenous"):
         res2.extend(endog[50:])
+
+
+@pytest.mark.parametrize(
+    "d, D, s, q, extend_kwargs",
+    [
+        (1, 0, 0, 0, {}),
+        (0, 1, 4, 0, {}),
+        (2, 2, 4, 0, {}),
+        (1, 0, 0, 0, {"seasonal_order": None}),
+        (1, 0, 0, 0, {"order": (1.0, 1.0, 0.0)}),
+        (1, 0, 0, 1, {}),
+    ],
+)
+@pytest.mark.parametrize("use_exog", [False, True])
+@pytest.mark.parametrize("index_type", ["array", "date", "integer"])
+def test_extend_simple_differencing(d, D, s, q, extend_kwargs, use_exog, index_type):
+    rng = np.random.default_rng(382)
+    endog = rng.normal(size=32)
+    exog = rng.normal(size=(32, 2)) if use_exog else None
+    if index_type != "array":
+        if index_type == "date":
+            index = pd.date_range("2000-01-01", periods=len(endog), freq="D")
+        else:
+            index = pd.Index(np.arange(len(endog)))
+        endog = pd.Series(endog, index=index, name="response")
+        if use_exog:
+            exog = pd.DataFrame(exog, index=index, columns=["a", "b"])
+
+    # Disable steady-state approximation so both filters update every covariance.
+    spec = dict(order=(1, d, q), seasonal_order=(0, D, 0, s),
+                simple_differencing=True, tolerance=0)
+    model_params = [0.6, -0.3, 1.0] if q else [0.6, 1.0]
+    params = [0.4, -0.2, *model_params] if use_exog else model_params
+    res = sarimax.SARIMAX(
+        endog[:20], exog=exog[:20] if use_exog else None, **spec
+    ).filter(params)
+    for start, stop in [(20, 21), (21, 25)]:
+        x = exog[start:stop] if use_exog else None
+        res = res.extend(endog[start:stop], exog=x, **extend_kwargs)
+        # Reference: filter all raw observations to date at the same parameters.
+        ref = sarimax.SARIMAX(
+            endog[:stop], exog=exog[:stop] if use_exog else None, **spec
+        ).filter(params)
+        n = stop - start
+        assert res.nobs == n
+        assert_allclose(res.model.endog, ref.model.endog[-n:])
+        if use_exog:
+            assert_allclose(res.model.exog, ref.model.exog[-n:])
+        assert_allclose(res.filtered_state, ref.filtered_state[:, -n:])
+        assert_allclose(res.llf_obs, ref.llf_obs[-n:])
+        future = exog[stop:stop + 2] if use_exog else None
+        predicted = res.forecast(2, exog=future)
+        expected = ref.forecast(2, exog=future)
+        assert_allclose(predicted, expected, rtol=1e-12)
+        if index_type != "array":
+            assert res.fittedvalues.index.equals(index[start:stop])
+            assert predicted.index.equals(expected.index)
+            assert res.model.endog_names == ref.model.endog_names
+
+    # Appending to the last extension re-filters that window from its initial state.
+    x = exog[25:27] if use_exog else None
+    appended = res.append(endog[25:27], exog=x, copy_initialization=True)
+    ref = sarimax.SARIMAX(
+        endog[:27], exog=exog[:27] if use_exog else None, **spec
+    ).filter(params)
+    assert_allclose(appended.filtered_state, ref.filtered_state[:, -appended.nobs:])
+    x = exog[27:29] if use_exog else None
+    actual, expected = appended.forecast(2, exog=x), ref.forecast(2, exog=x)
+    assert_allclose(actual, expected, rtol=1e-12)
+    if index_type != "array":
+        assert actual.index.equals(expected.index)
+
+
+def test_append_simple_differencing_dates():
+    index = pd.date_range("2000-01-01", periods=12, freq="D")
+    endog = pd.Series([1, 3, 7, 12, 8, 17, 14, 21, 22, 19, 28, 13],
+                      index=index, name="response")
+    spec = dict(order=(1, 1, 0), simple_differencing=True)
+    params = [0.6, 1.0]
+    res = sarimax.SARIMAX(endog[:8], **spec).filter(params).append(endog[8:])
+    # Reference: filter the complete, unsplit sample with the same AR coefficient.
+    ref = sarimax.SARIMAX(endog, **spec).filter(params)
+    pd.testing.assert_series_equal(res.fittedvalues, ref.fittedvalues)
+    pd.testing.assert_series_equal(res.forecast(), ref.forecast())
 
 
 def test_extend_by_one():

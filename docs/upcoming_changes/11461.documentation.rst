@@ -1,0 +1,6 @@
+- The docstrings of ``statsmodels.iolib.summary2`` say that
+  ``yname``, ``skip_header`` and ``float_format`` of
+  ``summary_params`` are not used, give the default of ``xname``,
+  and correct ``drop_omitted`` of ``summary_col``, the formatting
+  of floats by ``Summary.add_dict`` and the type of
+  ``Summary.title``. :pr:`11461`

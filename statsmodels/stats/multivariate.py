@@ -7,13 +7,14 @@ License: BSD-3
 
 from dataclasses import dataclass
 from typing import ClassVar
+import warnings
 
 import numpy as np
 from scipy import stats
 
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.stats.moment_helpers import cov2corr
-from statsmodels.tools.validation import array_like, float_like, int_like
+from statsmodels.tools.validation import array_like, bool_like, float_like, int_like
 
 
 # shortcut function
@@ -61,9 +62,14 @@ def test_mvmean(data, mean_null=0, return_results=True):
     Parameters
     ----------
     data : array_like
-        data with observations in rows and variables in columns
+        data with observations in rows and variables in columns. A
+        1-dimensional array is treated as a single variable (one column).
+        The number of observations must be larger than the number of
+        variables.
     mean_null : array_like, optional
-        mean of the multivariate data under the null hypothesis
+        mean of the multivariate data under the null hypothesis. It is either
+        a scalar, which is used for all variables, or has one element for
+        each variable.
     return_results : bool, optional
         If true, then a results instance is returned. If False, then only
         the test statistic and pvalue are returned.
@@ -76,9 +82,35 @@ def test_mvmean(data, mean_null=0, return_results=True):
         If return_results is false, then only the test statistic and the
         pvalue are returned.
 
+    Raises
+    ------
+    ValueError
+        If the number of observations is not larger than the number of
+        variables, or if ``mean_null`` does not have one element for each
+        variable.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The arguments are validated. A 1-dimensional ``data`` is treated as a
+       single variable instead of raising an unrelated error, and a
+       ``mean_null`` of the wrong shape or too few observations raise a
+       ``ValueError`` instead of an unrelated error or a meaningless result.
     """
-    x = np.asarray(data)
+    x = array_like(data, "data", ndim=2)
+    return_results = bool_like(return_results, "return_results")
     nobs, k_vars = x.shape
+    if nobs <= k_vars:
+        raise ValueError(
+            "the number of observations must be larger than the number of "
+            "variables"
+        )
+    mean_null = array_like(mean_null, "mean_null", ndim=1)
+    if mean_null.shape[0] not in (1, k_vars):
+        raise ValueError(
+            "mean_null must be a scalar or have one element for each variable"
+        )
     mean = x.mean(0)
     # np.cov returns a 0-d array when there is a single variable; keep the
     # covariance 2-d so np.linalg.solve works for k_vars == 1 as well.
@@ -108,7 +140,8 @@ def test_mvmean_2indep(data1, data2):
     Parameters
     ----------
     data1 : array_like
-        first sample data with observations in rows and variables in columns
+        first sample data with observations in rows and variables in columns.
+        A 1-dimensional array is treated as a single variable (one column).
     data2 : array_like
         second sample data with observations in rows and variables in columns
 
@@ -116,6 +149,21 @@ def test_mvmean_2indep(data1, data2):
     -------
     HotellingResult
         Result object with attributes statistic, pvalue, t2 and df.
+
+    Raises
+    ------
+    ValueError
+        If the samples have a different number of variables, if a sample has
+        fewer than 2 observations, or if the total number of observations is
+        not larger than the number of variables plus one.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The test works with a single variable, which raised a ``LinAlgError``.
+       Too few observations raise a ``ValueError`` instead of an unrelated
+       error or a NaN result.
     """
     x1 = array_like(data1, "x1", ndim=2)
     x2 = array_like(data2, "x2", ndim=2)
@@ -124,10 +172,17 @@ def test_mvmean_2indep(data1, data2):
     if k_vars2 != k_vars:
         msg = "both samples need to have the same number of columns"
         raise ValueError(msg)
+    if min(nobs1, nobs2) < 2 or nobs1 + nobs2 <= k_vars + 1:
+        raise ValueError(
+            "each sample needs at least 2 observations and the total number "
+            "of observations must be larger than the number of variables "
+            "plus one"
+        )
     mean1 = x1.mean(0)
     mean2 = x2.mean(0)
-    cov1 = np.cov(x1, rowvar=False, ddof=1)
-    cov2 = np.cov(x2, rowvar=False, ddof=1)
+    # np.cov returns a 0-d array when there is a single variable
+    cov1 = np.atleast_2d(np.cov(x1, rowvar=False, ddof=1))
+    cov2 = np.atleast_2d(np.cov(x2, rowvar=False, ddof=1))
     nobs_t = nobs1 + nobs2
     combined_cov = ((nobs1 - 1) * cov1 + (nobs2 - 1) * cov2) / (nobs_t - 2)
     diff = mean1 - mean2
@@ -150,7 +205,8 @@ def confint_mvmean(data, lin_transf=None, alpha=0.05, simult=False):
     Parameters
     ----------
     data : array_like
-        data with observations in rows and variables in columns
+        data with observations in rows and variables in columns. A
+        1-dimensional array is treated as a single variable (one column).
     lin_transf : array_like or None, optional
         The linear transformation or contrast matrix for transforming the
         vector of means. If this is None, then the identity matrix is used
@@ -164,6 +220,11 @@ def confint_mvmean(data, lin_transf=None, alpha=0.05, simult=False):
         Otherwise, a simultaneous confidence interval is returned.
         Warning: additional simultaneous confidence intervals might be added
         and the default for those might change.
+
+        .. versionchanged:: 0.16.0
+
+            Other false values than False, such as 0 or numpy.False_, give
+            the pointwise interval. They gave the simultaneous interval.
 
     Returns
     -------
@@ -186,27 +247,32 @@ def confint_mvmean(data, lin_transf=None, alpha=0.05, simult=False):
     Bonferroni corrected simultaneous confidence interval might be added in
     future
 
+    .. versionchanged:: 0.16.0
+
+        The simultaneous confidence interval uses the sample covariance with
+        denominator ``nobs - 1``, as in Johnson and Wichern. Previously it used
+        the denominator ``nobs`` and was too narrow by the factor
+        ``sqrt((nobs - 1) / nobs)``.
+
     References
     ----------
     Johnson, Richard A., and Dean W. Wichern. 2007. Applied Multivariate
     Statistical Analysis. 6th ed. Upper Saddle River, N.J: Pearson Prentice
     Hall.
     """
-    x = np.asarray(data)
+    x = array_like(data, "data", ndim=2)
     nobs, k_vars = x.shape
-    if lin_transf is None:
-        lin_transf = np.eye(k_vars)
     mean = x.mean(0)
-    cov = np.cov(x, rowvar=False, ddof=0)
+    cov = np.cov(x, rowvar=False, ddof=1)
 
     ci = confint_mvmean_fromstats(
-        mean, cov, nobs, lin_transf=lin_transf, alpha=alpha, simult=simult
+        mean, cov, nobs, lin_transf=lin_transf, alpha=alpha, simult=simult, ddof=1
     )
     return ci
 
 
 def confint_mvmean_fromstats(
-    mean, cov, nobs, lin_transf=None, alpha=0.05, simult=False
+    mean, cov, nobs, lin_transf=None, alpha=0.05, simult=False, ddof=None
 ):
     """
     Confidence interval for linear transformation of a multivariate mean
@@ -219,7 +285,8 @@ def confint_mvmean_fromstats(
     mean : array_like
         Mean of the multivariate data.
     cov : array_like
-        Covariance matrix of the multivariate data.
+        Covariance matrix of the multivariate data, with the denominator
+        ``nobs - ddof``.
     nobs : int
         Number of observations used in the estimation of mean and cov.
     lin_transf : array_like or None, optional
@@ -236,6 +303,25 @@ def confint_mvmean_fromstats(
         Warning: additional simultaneous confidence intervals might be added
         and the default for those might change.
 
+        .. versionchanged:: 0.16.0
+
+            Other false values than False, such as 0 or numpy.False_, give
+            the pointwise interval. They gave the simultaneous interval.
+    ddof : {0, 1}, optional
+        The denominator of `cov` is ``nobs - ddof``: 1 for the sample
+        covariance, 0 for the covariance with denominator ``nobs``. If None
+        (default), it is 0 for the pointwise and 1 for the simultaneous
+        interval.
+
+        .. versionadded:: 0.16.0
+
+        .. versionchanged:: 0.16.0
+
+            The default for the pointwise interval will change to 1 in
+            statsmodels 0.18.0, the denominator ``nobs - 1`` that the
+            simultaneous interval uses. Until then the pointwise interval
+            issues a FutureWarning if `ddof` is not given.
+
     Returns
     -------
     low : ndarray
@@ -254,8 +340,15 @@ def confint_mvmean_fromstats(
     Result 5.3 page 225.
     This looks like Sheffe simultaneous confidence intervals.
 
+    Both use the sample covariance, the covariance with denominator
+    ``nobs - 1``, which is `cov` rescaled by ``(nobs - ddof) / (nobs - 1)``.
+
     Bonferroni corrected simultaneous confidence interval might be added in
     future
+
+    .. versionchanged:: 0.16.0
+       When `lin_transf` is None, the identity matrix is used as documented.
+       Previously the omitted default raised a ``ValueError``.
 
     References
     ----------
@@ -270,22 +363,42 @@ def confint_mvmean_fromstats(
     nobs = float_like(nobs, "nobs")
     if not nobs > 0:
         raise ValueError(f"nobs must be positive, got {nobs}")
+    ddof = int_like(ddof, "ddof", optional=True)
+    if ddof not in (None, 0, 1):
+        raise ValueError(f"ddof must be 0, 1 or None, got {ddof}")
     mean = np.asarray(mean)
-    cov = np.asarray(cov)
-    c = np.atleast_2d(lin_transf)
+    cov = array_like(cov, "cov", dtype=np.floating)
     k_vars = len(mean)
+    if lin_transf is None:
+        lin_transf = np.eye(k_vars)
+    c = np.atleast_2d(lin_transf)
 
-    if simult is False:
+    if simult is not None and not simult:
         values = c.dot(mean)
-        quad_form = (c * cov.dot(c.T).T).sum(1)
+        if ddof is None:
+            warnings.warn(
+                "The pointwise interval of confint_mvmean_fromstats takes cov "
+                "to have the denominator nobs (ddof=0). In statsmodels 0.18.0 "
+                "it will take the denominator nobs - 1 (ddof=1) of the sample "
+                "covariance, as the simultaneous interval does. Pass ddof=1 "
+                "for the future behavior, or ddof=0 to keep the current one, "
+                "and silence this warning.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            ddof = 0
+        # quadratic form of the sample covariance, denominator nobs - 1
+        quad_form = (c * cov.dot(c.T).T).sum(1) * (nobs - ddof) / (nobs - 1)
         df = nobs - 1
         t_critval = stats.t.isf(alpha / 2, df)
-        ci_diff = np.sqrt(quad_form / df) * t_critval
+        ci_diff = np.sqrt(quad_form / nobs) * t_critval
         low = values - ci_diff
         upp = values + ci_diff
     else:
+        if ddof is None:
+            ddof = 1
         values = c.dot(mean)
-        quad_form = (c * cov.dot(c.T).T).sum(1)
+        quad_form = (c * cov.dot(c.T).T).sum(1) * (nobs - ddof) / (nobs - 1)
         factor = (nobs - 1) * k_vars / (nobs - k_vars) / nobs
         df = (k_vars, nobs - k_vars)
         f_critval = stats.f.isf(alpha, df[0], df[1])
@@ -366,7 +479,13 @@ def test_cov(cov, nobs, cov_null):
         Covariance matrix of the data, estimated with denominator ``(N - 1)``,
         i.e., `ddof=1`.
     nobs : int
-        number of observations used in the estimation of the covariance
+        number of observations used in the estimation of the covariance,
+        at least 2.
+
+        .. versionchanged:: 0.16.0
+
+            Smaller values raise ValueError. Previously 0 gave nan, a
+            negative number a test statistic and 1 ZeroDivisionError.
     cov_null : array_like
         covariance under the null hypothesis
 
@@ -395,6 +514,8 @@ def test_cov(cov, nobs, cov_null):
     # Bartlett 1954 has fewer terms
     cov = array_like(cov, "cov", ndim=2)
     nobs = int_like(nobs, "nobs")
+    if nobs < 2:
+        raise ValueError(f"nobs must be larger than 1, got {nobs}")
     cov_null = array_like(cov_null, "cov_null", ndim=2)
 
     S = cov * (nobs - 1) / nobs
@@ -430,7 +551,7 @@ def test_cov_spherical(cov, nobs):
        H0 &: \Sigma = \sigma I \\
        H1 &: \Sigma \neq \sigma I
 
-    where :math:`\sigma_i` is the common variance with unspecified value.
+    where :math:`\sigma` is the common variance with unspecified value.
 
     Parameters
     ----------
@@ -445,6 +566,14 @@ def test_cov_spherical(cov, nobs):
     CovTestResult
         Result object with ``statistic, pvalue`` and other attributes like
         ``df``.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``cov`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------
@@ -465,7 +594,7 @@ def test_cov_spherical(cov, nobs):
 
     # unchanged Stata formula, but denom is cov cancels, AFAICS
     # Bartlett 1954 correction factor in IIIc
-    cov = np.asarray(cov)
+    cov = array_like(cov, "cov", dtype=np.floating, allow_complex=False)
     k = cov.shape[0]
 
     statistic = nobs - 1 - (2 * k**2 + k + 2) / (6 * k)
@@ -504,6 +633,14 @@ def test_cov_diagonal(cov, nobs):
         Result object with ``statistic, pvalue`` and other attributes like
         ``df``.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``cov`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     Rencher, Alvin C., and William F. Christensen. 2012. Methods of
@@ -516,7 +653,7 @@ def test_cov_diagonal(cov, nobs):
     """
     if not np.all(np.greater(nobs, 0)):
         raise ValueError(f"nobs must be positive, got {nobs}")
-    cov = np.asarray(cov)
+    cov = array_like(cov, "cov", dtype=np.floating, allow_complex=False)
     k = cov.shape[0]
     R = cov2corr(cov)
 
@@ -581,13 +718,27 @@ def test_cov_blockdiagonal(cov, nobs, block_len):
     nobs : int or array_like
         number of observations used in the estimation of the covariance
     block_len : list of int
-        list of length of each square block
+        list of length of each square block. The last block can be left
+        out, it is the remainder. There must be at least two blocks.
+
+        .. versionchanged:: 0.16.0
+
+            A single block raises ValueError. Previously it raised
+            ZeroDivisionError.
 
     Returns
     -------
     CovTestResult
         Result object with ``statistic, pvalue`` and other attributes like
         ``df``.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``cov`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------
@@ -601,13 +752,18 @@ def test_cov_blockdiagonal(cov, nobs, block_len):
     """
     if not np.all(np.greater(nobs, 0)):
         raise ValueError(f"nobs must be positive, got {nobs}")
-    cov = np.asarray(cov)
+    cov = array_like(cov, "cov", dtype=np.floating, allow_complex=False)
     cov_blocks = _get_blocks(cov, block_len)[0]
     k = cov.shape[0]
     k_blocks = [c.shape[0] for c in cov_blocks]
     if k != sum(k_blocks):
         msg = "sample covariances and blocks do not have matching shape"
         raise ValueError(msg)
+    if sum(ki > 0 for ki in k_blocks) < 2:
+        raise ValueError(
+            "block_len must give at least two blocks, got one block of all "
+            f"{k} variables"
+        )
     logdet_blocks = sum(_logdet(c) for c in cov_blocks)
     a2 = k**2 - sum(ki**2 for ki in k_blocks)
     a3 = k**3 - sum(ki**3 for ki in k_blocks)
@@ -694,11 +850,21 @@ def test_cov_oneway(cov_list, nobs_list):
 
     where :math:`\Sigma_i` is the covariance of sample `i`.
 
+    .. versionchanged:: 0.16.0
+
+       ``nobs_list`` is converted to double. The sums and products of int8, uint8 and
+       int16 sample sizes overflowed and gave a wrong statistic.
+
     Parameters
     ----------
     cov_list : list of array_like
         Covariance matrices of the sample, estimated with denominator
-        ``(N - 1)``, i.e., `ddof=1`.
+        ``(N - 1)``, i.e., `ddof=1`. At least two samples are needed.
+
+        .. versionchanged:: 0.16.0
+
+            A single sample raises ValueError. Previously it raised
+            ZeroDivisionError.
     nobs_list : list of int
         List of the number of observations used in the estimation of the
         covariance for each sample.
@@ -715,8 +881,31 @@ def test_cov_oneway(cov_list, nobs_list):
     -----
     approximations to distribution of test statistic is by Box
 
+    The F approximation has two forms, which depend on the sign of
+    ``c2 - c1**2`` for the correction terms ``c1`` and ``c2`` of Box. The
+    form for ``c2 < c1**2`` is used, for example, for a single variable and
+    for two samples of about the same size with two variables.
+
+    .. versionchanged:: 0.16.0
+
+       The F statistic for ``c2 < c1**2`` is ``a2 M / (a1 (b - M))``, where
+       ``M`` is Box's statistic, ``a1`` and ``a2`` are the degrees of
+       freedom and ``b = a2 / (1 - c1 + 2 / a2)``. It is infinite, with a
+       p-value of 0, when ``M >= b``. Before, ``b + M`` was used instead of
+       ``b - M``, which gave an F statistic that was too small and a p-value
+       that was too large.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``cov_list`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
+    Box, G. E. P. 1949. "A General Distribution Theory for a Class of
+    Likelihood Criteria." Biometrika 36 (3/4): 317-46.
+
     Rencher, Alvin C., and William F. Christensen. 2012. Methods of
     Multivariate Analysis: Rencher/Methods. Wiley Series in Probability and
     Statistics. Hoboken, NJ, USA: John Wiley & Sons, Inc.
@@ -725,13 +914,20 @@ def test_cov_oneway(cov_list, nobs_list):
     StataCorp, L. P. Stata Multivariate Statistics: Reference Manual.
     Stata Press Publication.
     """
-    if np.any(np.asarray(nobs_list) <= 0):
+    # integer sample sizes overflow in the sums and squares below
+    nobs_list = array_like(nobs_list, "nobs_list", dtype=np.floating, ndim=1)
+    if np.any(nobs_list <= 0):
         raise ValueError(
             f"nobs must be positive in all samples, got {nobs_list}"
         )
     # Note stata uses nobs in cov, this uses nobs - 1
-    cov_list = [np.asarray(cov) for cov in cov_list]
+    cov_list = [
+        array_like(cov, "cov_list", dtype=np.floating, allow_complex=False)
+        for cov in cov_list
+    ]
     m = len(cov_list)
+    if m < 2:
+        raise ValueError(f"test_cov_oneway needs at least two samples, got {m}")
     nobs = sum(nobs_list)  # total number of observations
     k = cov_list[0].shape[0]
 
@@ -756,8 +952,14 @@ def test_cov_oneway(cov_list, nobs_list):
     if c2 > c1**2:
         statistic_f = b1 * stat0
     else:
+        # Box's approximation for c2 < c1**2 is F = a2 M / (a1 (b - M))
+        # with b = 1 / b2. It grows without bound as M approaches b, so
+        # M >= b gives an infinite F and a p-value of 0.
         tmp = b2 * stat0
-        statistic_f = a2 / a1 * tmp / (1 + tmp)
+        if tmp >= 1:
+            statistic_f = np.inf
+        else:
+            statistic_f = a2 / a1 * tmp / (1 - tmp)
     df_f = (a1, a2)
     pvalue_f = stats.f.sf(statistic_f, *df_f)
     return CovOnewayResult(

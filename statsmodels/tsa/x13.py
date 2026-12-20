@@ -319,7 +319,7 @@ def _convert_out_to_series(x, dates, name):
     from pandas import read_csv
 
     out = read_csv(StringIO(x), skiprows=2, header=None, sep="\t", engine="python")
-    return out.set_index(dates).rename(columns={1: name})[name]
+    return out.set_axis(dates).rename(columns={1: name})[name]
 
 
 def _open_and_read(fname):

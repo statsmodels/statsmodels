@@ -902,9 +902,7 @@ class ARDL(AutoReg):
         if fixed is not None:
             fixed = check_exog(fixed, "fixed", self._fixed, True)
         if fixed_oos is not None:
-            fixed_oos = check_exog(
-                np.asarray(fixed_oos), "fixed_oos", self._fixed, False
-            )
+            fixed_oos = check_exog(fixed_oos, "fixed_oos", self._fixed, False)
         # The maximum number of 1-step predictions that can be made,
         # which depends on the model and lags
         if self._fixed.shape[1] or not self._causal:
@@ -2246,23 +2244,23 @@ class UECM(ARDL):
 
     A basic model where all variables have 3 lags included
 
-    >>> UECM(data.lrm, 3, data[["lry", "ibo", "ide"]], 3)
+    >>> UECM(data.lrm, 3, data[["lry", "ibo", "ide"]], 3)  # doctest: +SKIP
 
     A dictionary can be used to pass custom lag orders
 
-    >>> UECM(data.lrm, [1, 3], exog, {"lry": 1, "ibo": 3, "ide": 2})
+    >>> UECM(data.lrm, 3, exog, {"lry": 1, "ibo": 3, "ide": 2})  # doctest: +SKIP
 
     Setting causal removes the 0-th lag from the exogenous variables
 
     >>> exog_lags = {"lry": 1, "ibo": 3, "ide": 2}
-    >>> UECM(data.lrm, 3, exog, exog_lags, causal=True)
+    >>> UECM(data.lrm, 3, exog, exog_lags, causal=True)  # doctest: +SKIP
 
     When using NumPy arrays, the dictionary keys are the column index.
 
     >>> import numpy as np
     >>> lrma = np.asarray(lrm)
     >>> exoga = np.asarray(exog)
-    >>> UECM(lrma, 3, exoga, {0: 1, 1: 3, 2: 2})
+    >>> UECM(lrma, 3, exoga, {0: 1, 1: 3, 2: 2})  # doctest: +SKIP
 
     The estimated coefficient names use the ``D.`` and ``.Lk`` notation
     described in the Notes section
@@ -2324,7 +2322,6 @@ class UECM(ARDL):
                 "order must be None, a positive integer, or a dict "
                 "containing positive integers or None"
             )
-        # TODO: Check order is >= 1
         order = super()._check_order(order)
         if not order:
             raise ValueError("Model must contain at least one exogenous variable")

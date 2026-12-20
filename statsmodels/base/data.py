@@ -15,11 +15,7 @@ from pandas import DataFrame, MultiIndex, Series, isnull
 from statsmodels.tools._decorators import cache_readonly, cache_writable
 import statsmodels.tools.data as data_util
 from statsmodels.tools.sm_exceptions import MissingDataError
-
-
-def _asarray_2dcolumns(x):
-    if np.asarray(x).ndim > 1 and np.asarray(x).squeeze().ndim == 1:
-        return
+from statsmodels.tools.validation.validation import _to_float
 
 
 def _asarray_2d_null_rows(x):
@@ -133,8 +129,24 @@ class ModelData:
 
             # A design with other columns, from another formula engine or other
             # functions in the frame, would make predict silently wrong
+            spec = mgr.spec
             columns = getattr(d.get("orig_exog"), "columns", None)
-            if columns is not None and list(design.columns) != list(columns):
+            design_columns = list(design.columns)
+            if columns is not None and design_columns != list(columns):
+                # from_formula removes the drop_cols terms, for example the
+                # intercept of PHReg and OrderedModel; remove them again
+                kept = set(columns)
+                spec_cols = list(mgr.get_term_names(spec))
+                for col in design_columns:
+                    if col in kept:
+                        continue
+                    if mgr.engine == "formulaic" and col == "Intercept":
+                        col = "1"
+                    if col in spec_cols:
+                        spec_cols.remove(col)
+                spec = spec.subset(spec_cols)
+                design_columns = list(mgr.get_column_names(spec))
+            if columns is not None and design_columns != list(columns):
                 raise ValueError(
                     f"The formula {d['formula']!r} gives the columns "
                     f"{list(design.columns)} when the pickle is loaded, but the "
@@ -142,7 +154,7 @@ class ModelData:
                     "engine, or a function that the formula uses, differs from "
                     "the one that estimated the model."
                 )
-            self.model_spec = mgr.spec
+            self.model_spec = spec
             del d["restore_model_spec"]
         self.__dict__.update(d)
 
@@ -194,7 +206,12 @@ class ModelData:
                 # should not be here
                 pass
 
-            if check_implicit and not hasconst:
+            if check_implicit and not hasconst and self.exog.shape[1] == 0:
+                # An exog without columns cannot span a constant. matrix_rank
+                # raises on it for older NumPy, so skip the rank check.
+                self.k_constant = 0
+                self.const_idx = None
+            elif check_implicit and not hasconst:
                 # look for implicit constant
                 # Compute rank of augmented matrix
                 augmented_exog = np.column_stack(
@@ -235,7 +252,9 @@ class ModelData:
             How to handle missing data, either "raise" or "drop".
         **kwargs
             Extra arrays to be checked for missing data alongside endog
-            and exog.
+            and exog. A square 2-d array is an nobs x nobs matrix, such as
+            the `sigma` of GLS, whose rows and columns are dropped. The other
+            arrays have one row for each observation, whose rows are dropped.
 
         Returns
         -------
@@ -245,6 +264,15 @@ class ModelData:
         missing_idx : list of str
             The row indices that contained missing values and were
             dropped, or an empty list if there was no missing data.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Only the rows of a 2-d array that is not square are dropped. Before,
+           every 2-d array was treated as an nobs x nobs matrix, so that an
+           array with two or more columns, such as the `exog_precision` of
+           ``BetaModel``, raised an exception if there were missing values.
         """
         none_array_names = []
 
@@ -280,8 +308,16 @@ class ModelData:
                 elif value_array.squeeze().ndim == 1:
                     combined += (np.asarray(value_array),)
                     combined_names += [key]
+                # 2d arrays with one row for each observation, such as
+                # additional regressors, of which only rows are dropped
+                elif value_array.ndim == 2 and (
+                    value_array.shape[0] != value_array.shape[1]
+                ):
+                    combined += (np.asarray(value_array),)
+                    combined_names += [key]
 
-                # grab 2d arrays that are _assumed_ to be symmetric
+                # square 2d arrays are _assumed_ to be nobs x nobs matrices,
+                # such as sigma of GLS, of which rows and columns are dropped
                 elif value_array.ndim == 2:
                     combined_2d += (np.asarray(value_array),)
                     combined_2d_names += [key]
@@ -292,6 +328,8 @@ class ModelData:
 
         if missing_idx is not None:
             nan_mask = missing_idx
+            # the rows that the formula kept, which endog and exog have
+            formula_rows = ~missing_idx
             updated_row_mask = None
             if combined:  # there were extra arrays not handled by patsy
                 combined_nans = _nan_rows(*combined)
@@ -301,19 +339,19 @@ class ModelData:
                         "and extra arrays given to model."
                     )
                 # for going back and updated endog/exog
-                updated_row_mask = combined_nans[~nan_mask]
+                updated_row_mask = combined_nans[formula_rows]
                 nan_mask |= combined_nans  # for updating extra arrays only
             if combined_2d:
-                combined_2d_nans = _nan_rows(combined_2d)
+                combined_2d_nans = _nan_rows(*combined_2d)
                 if combined_2d_nans.shape[0] != nan_mask.shape[0]:
                     raise ValueError(
                         "Shape mismatch between endog/exog "
                         "and extra 2d arrays given to model."
                     )
                 if updated_row_mask is not None:
-                    updated_row_mask |= combined_2d_nans[~nan_mask]
+                    updated_row_mask |= combined_2d_nans[formula_rows]
                 else:
-                    updated_row_mask = combined_2d_nans[~nan_mask]
+                    updated_row_mask = combined_2d_nans[formula_rows]
                 nan_mask |= combined_2d_nans
 
         else:
@@ -381,10 +419,13 @@ class ModelData:
         # for consistent outputs if endog is (n,1)
         # We call __array__() to convert to an array if the object is array-like
         # but not yet an array. For actual ndarrays, this does nothing.
-        yarr = self._get_yarr(endog.__array__())
+        # nullable dtypes convert before __array__(), which raises on pd.NA
+        endog = _to_float(endog)
+        yarr = _to_float(self._get_yarr(endog.__array__()))
         xarr = None
         if exog is not None:
-            xarr = self._get_xarr(exog.__array__())
+            exog = _to_float(exog)
+            xarr = _to_float(self._get_xarr(exog.__array__()))
             if xarr.ndim == 1:
                 xarr = xarr[:, None]
             if xarr.ndim != 2:
@@ -570,9 +611,11 @@ class PandasData(ModelData):
     """
 
     def _convert_endog_exog(self, endog, exog=None):
-        # TODO: remove this when we handle dtype systematically
-        endog = np.asarray(endog)
-        exog = exog if exog is None else np.asarray(exog, dtype=float)
+        # A DataFrame with nullable columns is an object array, and one with NA
+        # cannot be converted to float: convert the columns, NA becomes NaN
+        endog = np.asarray(_to_float(endog))
+        if exog is not None:
+            exog = np.asarray(_to_float(exog), dtype=float)
         if endog.dtype == object:
             raise ValueError(
                 "Pandas data cast to numpy dtype of object. "
@@ -637,7 +680,17 @@ class PandasData(ModelData):
         return DataFrame(result, index=self.xnames, columns=self.ynames)
 
     def attach_cov(self, result):
-        return DataFrame(result, index=self.cov_names, columns=self.cov_names)
+        names = self.cov_names
+        # cov_params(r_matrix=..., other=... or column=...) returns the
+        # covariance of linear combinations or of a subset of the parameters,
+        # which the parameter names do not label
+        if (
+            result is not None
+            and names is not None
+            and np.shape(result) != (len(names), len(names))
+        ):
+            return result
+        return DataFrame(result, index=names, columns=names)
 
     def attach_cov_eq(self, result):
         return DataFrame(result, index=self.ynames, columns=self.ynames)

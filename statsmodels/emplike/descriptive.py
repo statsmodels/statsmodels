@@ -16,6 +16,7 @@ Owen, A. (2001). "Empirical Likelihood." Chapman and Hall
 """
 
 import itertools
+import numbers
 from typing import NamedTuple
 import warnings
 
@@ -25,7 +26,9 @@ from scipy.stats import chi2, kurtosis, skew
 
 from statsmodels.base.optimizer import _fit_newton
 from statsmodels.graphics import utils
-from statsmodels.tools.validation import bool_like
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.validation import array_like, bool_like, is_int_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 class EmpLikeTestResult(NamedTuple):
@@ -53,6 +56,23 @@ class EmpLikeTestResult(NamedTuple):
     weights: np.ndarray | None
 
 
+def _warn_not_converged(warnflag, optimizer, nuisance):
+    """
+    Warn if the optimization over the nuisance parameters did not converge
+
+    A nonzero `warnflag` of the scipy optimizer means that it stopped before
+    it converged, so that the statistic, the smallest value found, may be too
+    large.
+    """
+    if warnflag:
+        warnings.warn(
+            f"The {optimizer} optimization over {nuisance} did not converge, "
+            "so the statistic may be too large and the p-value too small.",
+            ConvergenceWarning,
+            stacklevel=3,
+        )
+
+
 def _warn_return_weights(name):
     """Emit the ``return_weights`` variable-arity FutureWarning for ``name``."""
     warnings.warn(
@@ -65,6 +85,146 @@ def _warn_return_weights(name):
         FutureWarning,
         stacklevel=3,
     )
+
+
+def _legacy_arg(value, name, convert, legacy, expected):
+    """
+    Convert an argument, accepting a form that worked before with a warning
+
+    Parameters
+    ----------
+    value : object
+        The argument.
+    name : str
+        The name of the argument, used in the warning.
+    convert : callable
+        The conversion of the valid forms.  It raises a TypeError or a
+        ValueError for any other form.
+    legacy : callable
+        The conversion used before 0.16.0, restricted to the forms that gave
+        the same result as a valid form.  It raises a TypeError or a
+        ValueError for any other form.
+    expected : str
+        The valid forms, used in the warning.
+
+    Returns
+    -------
+    object
+        The converted argument.  A form that only `legacy` accepts issues a
+        FutureWarning; a form that neither accepts raises the error of
+        `convert`.
+    """
+    try:
+        return convert(value)
+    except (TypeError, ValueError) as exc:
+        error = exc
+    try:
+        converted = legacy(value)
+    except (TypeError, ValueError):
+        raise error from None
+    warnings.warn(
+        f"Passing {name} in this form is deprecated and will raise a "
+        f"{type(error).__name__} after statsmodels 0.18 is released.  Pass "
+        f"{expected} instead.",
+        FutureWarning,
+        stacklevel=3,
+    )
+    return converted
+
+
+def _legacy_number(value, sequences=True):
+    """
+    Return the single number or bool that value holds as a float
+
+    Arithmetic and comparisons used such a value as that number before 0.16.0.
+    Lists and tuples are accepted only if `sequences`, and other containers,
+    such as a Series, not at all: they failed or gave a different result.
+    """
+    types = (numbers.Real, np.bool_, np.number, np.ndarray)
+    if sequences:
+        types += (list, tuple)
+    arr = np.asarray(value) if isinstance(value, types) else None
+    if arr is None or arr.dtype.kind not in "biuf":
+        raise TypeError("value is not a single real number")
+    # item raises a ValueError unless arr holds a single value
+    return float(arr.item())
+
+
+def _int_positions(param_nums):
+    """
+    Convert param_nums to a 1-d array of integers
+
+    Parameters
+    ----------
+    param_nums : array_like of int
+        The positions of the tested parameters.
+
+    Returns
+    -------
+    ndarray
+        The positions as a 1-d integer array.
+    """
+    param_nums = array_like(param_nums, "param_nums", dtype=None, ndim=1)
+    if not all(is_int_like(val, strict=True) for val in param_nums):
+        raise TypeError(f"param_nums must contain integers, got {param_nums}")
+    return param_nums
+
+
+def _check_test_values(b0_vals, param_nums, nparams, first=0, broadcast=False):
+    """
+    Validate the hypothesized values and positions of a parameter test
+
+    Parameters
+    ----------
+    b0_vals : array_like
+        The hypothesized values, one for each entry of `param_nums`.
+    param_nums : array_like of int
+        The distinct positions of the tested parameters.  Negative positions
+        count from the end.
+    nparams : int
+        The number of parameters.
+    first : int, optional
+        The first position that can be tested.
+    broadcast : bool, optional
+        If True, a single value in `b0_vals` is used for every tested
+        parameter with a FutureWarning.  If False, this raises.
+
+    Returns
+    -------
+    b0_vals : ndarray
+        The hypothesized values as a 1-d float array.
+    param_nums : ndarray
+        The positions as a 1-d integer array.
+    """
+    b0_vals = array_like(b0_vals, "b0_vals", ndim=1)
+    param_nums = _int_positions(param_nums)
+    positions = np.where(param_nums < 0, param_nums + nparams, param_nums)
+    if (
+        positions.size == 0
+        or np.any(positions < first)
+        or np.any(positions >= nparams)
+        or np.unique(positions).size != positions.size
+    ):
+        raise ValueError(
+            f"param_nums must be distinct positions from {first} to "
+            f"{nparams - 1} (negative positions count from the end), got "
+            f"{param_nums}"
+        )
+    if broadcast and b0_vals.size == 1 and param_nums.size > 1:
+        warnings.warn(
+            "Using a single value of b0_vals for every entry of param_nums is "
+            "deprecated and will raise a ValueError after statsmodels 0.18 is "
+            "released.  Pass one value for each entry of param_nums.",
+            FutureWarning,
+            stacklevel=3,
+        )
+        b0_vals = np.repeat(b0_vals, param_nums.size)
+    if b0_vals.size != param_nums.size:
+        raise ValueError(
+            f"b0_vals must have one value for each entry of param_nums, got "
+            f"{b0_vals.size} values for {param_nums.size} entries"
+        )
+    return b0_vals, param_nums
 
 
 def DescStat(endog):
@@ -85,7 +245,7 @@ def DescStat(endog):
         If k=1, the function returns a univariate instance, DescStatUV.
         If k>1, the function returns a multivariate instance, DescStatMV.
     """
-    endog = np.asarray(endog)
+    endog = array_like(endog, "endog", dtype=np.floating)
 
     if endog.size == 0:
         raise ValueError("endog must contain data")
@@ -260,7 +420,8 @@ class _OptFuncts:
 
         # the modified Newton method uses its own extension of the log
         kwds = {"tol": 1e-8, "step_halving": False}
-        eta = eta.squeeze()
+        # keep one dimension when there is a single estimating equation
+        eta = np.ravel(eta)
         res = _fit_newton(f, grad, eta, (), kwds, hess=hess, maxiter=50, disp=0)
         return res[0]
 
@@ -597,19 +758,28 @@ class DescStatUV(_OptFuncts):
 
     Parameters
     ----------
-    endog : 1darray
-        Data to be analyzed
+    endog : ndarray
+        Data to be analyzed, a 1-d array or a single column.
 
     Attributes
     ----------
-    endog : 1darray
-        Data to be analyzed
+    endog : ndarray
+        Data to be analyzed, as a 1-d array.
 
     nobs : int
         Number of observations
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     def __init__(self, endog):
+        endog = _check_complex(endog, "endog")
         self.endog = np.squeeze(endog)
         self.nobs = endog.shape[0]
 
@@ -686,20 +856,31 @@ class DescStatUV(_OptFuncts):
         sig : float, optional
             Significance level. Default is .05
 
-        method : str, optional
-            Root finding method,  Can be 'nested-brent' or
-            'gamma'.  Default is 'gamma'
+        method : {"gamma", "nested-brent"}, optional
+            Root finding method.  Default is 'gamma'
 
             'gamma' Tries to solve for the gamma parameter in the
             Lagrange (see Owen pg 22) and then determine the weights.
 
-            'nested brent' uses Brent's method to find the confidence
+            'nested-brent' uses Brent's method to find the confidence
             intervals but must maximize the likelihood ratio on every
             iteration.
 
             gamma is generally much faster.  If the optimization does not
             converge, try expanding the gamma_high and gamma_low
             variables.
+
+        epsilon : float, optional
+            When using 'nested-brent', the fraction of the distance between
+            the mean and the maximum (minimum) of the data by which the
+            search stops short of the maximum (minimum).  This is to protect
+            against the likelihood ratio being zero at the maximum
+            (minimum) value of the data.
+
+            When using 'gamma', amount to decrease (increase) the
+            minimum (maximum) by to start the search for gamma.
+            If function returns f(a) and f(b) must have different signs,
+            consider lowering epsilon.
 
         gamma_low : float, optional
             Lower bound for gamma when finding lower limit.
@@ -710,19 +891,6 @@ class DescStatUV(_OptFuncts):
             Upper bound for gamma when finding upper limit.
             If function returns f(a) and f(b) must have different signs,
             consider raising gamma_high.
-
-        epsilon : float, optional
-            When using 'nested-brent', amount to decrease (increase)
-            from the maximum (minimum) of the data when
-            starting the search.  This is to protect against the
-            likelihood ratio being zero at the maximum (minimum)
-            value of the data.  If data is very small in absolute value
-            (<10 ``**`` -6) consider shrinking epsilon
-
-            When using 'gamma', amount to decrease (increase) the
-            minimum (maximum) by to start the search for gamma.
-            If function returns f(a) and f(b) must have different signs,
-            consider lowering epsilon.
 
         Returns
         -------
@@ -798,6 +966,18 @@ class DescStatUV(_OptFuncts):
             Otherwise (the deprecated default), the plain ``(llr, pvalue)``
             tuple.
 
+        Warns
+        -----
+        ConvergenceWarning
+            If the bounded optimization over the mean does not converge.
+            The statistic is then the smallest value found, which may be
+            too large, and the p-value may be too small.
+
+            .. versionchanged:: 0.16.0
+
+               SciPy's ``OptimizeWarning`` about its ``maxfun`` argument was
+               issued instead.
+
         Examples
         --------
         >>> import numpy as np
@@ -810,7 +990,12 @@ class DescStatUV(_OptFuncts):
         self.sig2_0 = sig2_0
         mu_max = max(self.endog)
         mu_min = min(self.endog)
-        llr = optimize.fminbound(self._opt_var, mu_min, mu_max, full_output=1)[1]
+        res = optimize.fminbound(
+            self._opt_var, mu_min, mu_max, full_output=1, disp=0
+        )
+        # the minimum and the error flag, the second and third of the output
+        llr = res[1]
+        _warn_not_converged(res[2], "bounded", "the mean")
         p_val = chi2.sf(llr, 1)
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatUV.test_var")
@@ -827,14 +1012,14 @@ class DescStatUV(_OptFuncts):
         lower_bound : float, optional
             The minimum value the lower confidence interval can
             take. The p-value from test_var(lower_bound) must be lower
-            than 1 - significance level. Default is .99 confidence
-            limit assuming normality
+            than the significance level. Default is the lower limit of
+            the 99.98% confidence interval assuming normality.
 
         upper_bound : float, optional
             The maximum value the upper confidence interval
             can take. The p-value from test_var(upper_bound) must be lower
-            than 1 - significance level.  Default is .99 confidence
-            limit assuming normality
+            than the significance level.  Default is the upper limit of
+            the 99.98% confidence interval assuming normality.
 
         sig : float, optional
             The significance level. Default is .05
@@ -907,7 +1092,7 @@ class DescStatUV(_OptFuncts):
             Increments to evaluate the mean
 
         var_step : float
-            Increments to evaluate the mean
+            Increments to evaluate the variance
 
         levs : sequence of float, optional
             Which values of significance the contour lines will be drawn.
@@ -972,14 +1157,28 @@ class DescStatUV(_OptFuncts):
 
             Otherwise (the deprecated default), the plain ``(llr, pvalue)``
             tuple.
+
+        Warns
+        -----
+        ConvergenceWarning
+            If the Powell optimization over the mean and the variance does
+            not converge.  The statistic is then the smallest value found,
+            which may be too large, and the p-value may be too small.
+
+            .. versionchanged:: 0.16.0
+
+               The statistic was returned without a warning.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         self.skew0 = skew0
         start_nuisance = np.array([self.endog.mean(), self.endog.var()])
 
-        llr = optimize.fmin_powell(
+        res = optimize.fmin_powell(
             self._opt_skew, start_nuisance, full_output=1, disp=0
-        )[1]
+        )
+        # the minimum and the warning flag, the last of the output
+        llr = res[1]
+        _warn_not_converged(res[-1], "Powell", "the mean and the variance")
         p_val = chi2.sf(llr, 1)
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatUV.test_skew")
@@ -1026,14 +1225,28 @@ class DescStatUV(_OptFuncts):
 
             Otherwise (the deprecated default), the plain ``(llr, pvalue)``
             tuple.
+
+        Warns
+        -----
+        ConvergenceWarning
+            If the Powell optimization over the mean and the variance does
+            not converge.  The statistic is then the smallest value found,
+            which may be too large, and the p-value may be too small.
+
+            .. versionchanged:: 0.16.0
+
+               The statistic was returned without a warning.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         self.kurt0 = kurt0
         start_nuisance = np.array([self.endog.mean(), self.endog.var()])
 
-        llr = optimize.fmin_powell(
+        res = optimize.fmin_powell(
             self._opt_kurt, start_nuisance, full_output=1, disp=0
-        )[1]
+        )
+        # the minimum and the warning flag, the last of the output
+        llr = res[1]
+        _warn_not_converged(res[-1], "Powell", "the mean and the variance")
         p_val = chi2.sf(llr, 1)
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatUV.test_kurt")
@@ -1084,15 +1297,29 @@ class DescStatUV(_OptFuncts):
 
             Otherwise (the deprecated default), the plain ``(llr, pvalue)``
             tuple.
+
+        Warns
+        -----
+        ConvergenceWarning
+            If the Powell optimization over the mean and the variance does
+            not converge.  The statistic is then the smallest value found,
+            which may be too large, and the p-value may be too small.
+
+            .. versionchanged:: 0.16.0
+
+               The statistic was returned without a warning.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         self.skew0 = skew0
         self.kurt0 = kurt0
         start_nuisance = np.array([self.endog.mean(), self.endog.var()])
 
-        llr = optimize.fmin_powell(
+        res = optimize.fmin_powell(
             self._opt_skew_kurt, start_nuisance, full_output=1, disp=0
-        )[1]
+        )
+        # the minimum and the warning flag, the last of the output
+        llr = res[1]
+        _warn_not_converged(res[-1], "Powell", "the mean and the variance")
         p_val = chi2.sf(llr, 2)
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatUV.test_joint_skew_kurt")
@@ -1235,9 +1462,18 @@ class DescStatMV(_OptFuncts):
 
     nobs : int
         Number of observations
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     def __init__(self, endog):
+        endog = array_like(endog, "endog", dtype=np.floating, allow_complex=False)
         self.endog = endog
         self.nobs = endog.shape[0]
 
@@ -1248,9 +1484,14 @@ class DescStatMV(_OptFuncts):
 
         Parameters
         ----------
-        mu_array : 1d array
+        mu_array : array_like
             Hypothesized values for the mean.  Must have same number of
             elements as columns in endog
+
+            .. versionchanged:: 0.16.0
+
+               Lists and other array_like values are accepted. Only an
+               ndarray was accepted before.
 
         return_weights : bool, optional
             If True, returns the weights that maximize the
@@ -1283,6 +1524,7 @@ class DescStatMV(_OptFuncts):
             tuple.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
+        mu_array = array_like(mu_array, "mu_array", ndim=1)
         endog = self.endog
         nobs = self.nobs
         if len(mu_array) != endog.shape[1]:
@@ -1339,15 +1581,20 @@ class DescStatMV(_OptFuncts):
         step2 : float
             Increment of evaluations for variable 2
         levs : sequence of float, optional
-            Levels to be drawn on the contour plot.
-            Default =  (.001, .01, .05, .1, .2)
-        plot_dta : bool, optional
-            If True, makes a scatter plot of the data on
-            top of the contour plot. Default is False.
+            The p-values at which the contour lines are drawn, in
+            increasing order.  Default =  (.001, .01, .05, .1, .2)
         var1_name : str, optional
             Name of variable 1 to be plotted on the x-axis
         var2_name : str, optional
             Name of variable 2 to be plotted on the y-axis
+        plot_dta : bool, optional
+            If True, makes a scatter plot of the data on
+            top of the contour plot. Default is False.
+
+        Returns
+        -------
+        Figure
+            The contour plot of the p-value of the test of the mean.
 
         Notes
         -----
@@ -1431,6 +1678,17 @@ class DescStatMV(_OptFuncts):
 
             Otherwise (the deprecated default), the plain ``(llr, pvalue)``
             tuple.
+
+        Warns
+        -----
+        ConvergenceWarning
+            If the Nelder-Mead optimization over the means and the variances
+            does not converge.  The statistic is then the smallest value
+            found, which may be too large, and the p-value may be too small.
+
+            .. versionchanged:: 0.16.0
+
+               The statistic was returned without a warning.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         nobs = self.nobs
@@ -1449,9 +1707,10 @@ class DescStatMV(_OptFuncts):
         x0 = np.zeros(5)
         weights0 = np.array([1.0 / nobs] * int(nobs))
         args = (corr0, endog, nobs, x0, weights0)
-        llr = optimize.fmin(self._opt_correl, nuis0, args=args, full_output=1, disp=0)[
-            1
-        ]
+        res = optimize.fmin(self._opt_correl, nuis0, args=args, full_output=1, disp=0)
+        # the minimum and the warning flag, the last of the output
+        llr = res[1]
+        _warn_not_converged(res[-1], "Nelder-Mead", "the means and the variances")
         p_val = chi2.sf(llr, 1)
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatMV.test_corr")

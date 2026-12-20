@@ -2,14 +2,15 @@
 Author: Samuel Scherrer
 """
 
-from statsmodels.compat.pandas import QUARTER_END
 from statsmodels.compat.platform import PLATFORM_32, PLATFORM_LINUX32
+from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 from itertools import product
 import json
 import pathlib
 import pickle
 import re
+import warnings
 
 import numpy as np
 from numpy.testing import (
@@ -23,9 +24,10 @@ import scipy.stats
 
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.numdiff import approx_hess_cs
+from statsmodels.tools.numdiff import approx_hess3, approx_hess_cs
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
+    HessianInversionWarning,
     MissingDataError,
     PrecisionWarning,
 )
@@ -43,6 +45,15 @@ from statsmodels.tsa.exponential_smoothing.initialization import (
 )
 import statsmodels.tsa.statespace.exponential_smoothing as statespace
 from statsmodels.tsa.tests._contract import series_forms
+
+COV_NOT_PSD = "Covariance matrix is not positive semidefinite"
+# Many models here end their fit with a smoothing parameter at a bound, or are
+# smoothed at given parameters, where the covariance matrix of the parameters
+# is not positive semidefinite. The warning is tested in
+# test_cov_params_not_psd_warns.
+pytestmark = pytest.mark.filterwarnings(
+    f"ignore:{COV_NOT_PSD}:statsmodels.tools.sm_exceptions.HessianInversionWarning"
+)
 
 # This contains tests for the exponential smoothing implementation in
 # tsa/exponential_smoothing/ets.py.
@@ -272,7 +283,7 @@ def austourists():
         61.09776802,
         66.05576122,
     ]
-    index = pd.date_range("1999-01-01", "2015-12-31", freq=QUARTER_END)
+    index = pd.date_range("1999-01-01", "2015-12-31", freq="QE")
     return pd.Series(data, index)
 
 
@@ -1290,6 +1301,27 @@ GH8551_MODELS = [
 ]
 
 
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="needs the LinAlgError of a NaN matrix, which Pyodide does not raise")
+def test_cov_params_not_calculated_summary():
+    # With a NaN initial level the Hessian is not finite and the covariance
+    # matrix cannot be calculated. The summary says so, and does not report a
+    # singular covariance matrix with condition number NaN.
+    endog = np.random.default_rng(0).standard_normal(30) + 10
+    model = ETSModel(endog)
+    with warnings.catch_warnings():
+        # the loglikelihood of the complex-step Hessian at NaN
+        warnings.simplefilter("ignore", RuntimeWarning)
+        res = model.smooth([0.5, np.nan])
+    assert np.all(np.isnan(res.cov_params_default))
+    assert res.cov_kwds["description"].startswith(
+        "Covariance matrix could not be calculated"
+    )
+    with pytest.warns(UserWarning, match="subset of data"):
+        text = res.summary().as_text()
+    assert "Covariance matrix could not be calculated" in text
+    assert "singular or near-singular" not in text
+
+
 @pytest.mark.parametrize("data, error, trend, damped, seasonal", GH8551_MODELS)
 def test_estimated_start_params_are_heuristic_states(
     austourists, data, error, trend, damped, seasonal
@@ -2211,6 +2243,38 @@ def test_get_prediction_exact(austourists, name):
     assert_allclose(frame["mean"] - frame["pi_lower"], half_width, rtol=1e-10)
 
 
+@pytest.mark.parametrize("phi", [0.9, 0.999999, 1.0])
+@pytest.mark.parametrize("seasonal", [None, "add"])
+def test_damped_forecast_variance(austourists, seasonal, phi):
+    model = ETSModel(
+        austourists,
+        trend="add",
+        damped_trend=True,
+        seasonal=seasonal,
+        seasonal_periods=4 if seasonal else None,
+    )
+    params = fixed_params(model)
+    params[model.param_names.index("damping_trend")] = phi
+    res = model.smooth(params, param_index="integer")
+
+    # Each column adds a unit innovation at a different forecast period.
+    # Subtract the last (unperturbed) path to get the innovation weights.
+    steps = 10
+    errors = np.eye(steps, steps + 1)
+    paths = res.simulate(
+        steps, anchor="end", repetitions=steps + 1, random_errors=errors
+    )
+    paths = np.asarray(paths)
+    weights = paths[:, :-1] - paths[:, -1:]
+    expected = (weights**2).sum(axis=1)
+    pred = res.get_prediction(start=res.nobs, end=res.nobs + steps - 1)
+    relative = pred.var_pred_mean / res.mse
+    assert_allclose(relative, expected, rtol=1e-12)
+    if phi == 1.0:
+        name = "AAA" if seasonal else "AAN"
+        assert_allclose(relative, R_RELATIVE_FORECAST_VARIANCE[name], rtol=1e-12)
+
+
 def test_forecast_closed_form(setup_model):
     # The point forecasts of Hyndman et al. (2008), Table 2.1, from the last
     # states: l + phi_h b (additive trend) or l b^phi_h (multiplicative), with
@@ -2353,7 +2417,7 @@ def test_dates_freq_missing(austourists):
     # freq is the frequency of an index without one
     index = pd.DatetimeIndex(austourists.index.tolist())
     assert index.freq is None
-    res = ETSModel(pd.Series(values, index=index), freq=QUARTER_END)
+    res = ETSModel(pd.Series(values, index=index), freq="QE")
     assert (
         res.smooth(params, param_index="integer")
         .forecast(4)
@@ -3680,3 +3744,66 @@ def test_get_prediction_index(oildata, method):
     # the same values, none of them NaN
     assert np.isfinite(expected_frame.to_numpy()).all()
     assert_allclose(frame.to_numpy(), expected_frame.to_numpy(), rtol=1e-12)
+
+
+def test_cov_params_not_psd_warns():
+    # Data without a trend: the fit of the additive trend ends with the
+    # smoothing parameter of the trend at its lower bound (beta = 1e-4 *
+    # alpha), not at a maximum of the loglikelihood. At these rounded
+    # estimates the Hessian of the loglikelihood (central differences) has a
+    # positive eigenvalue, and the covariance matrix from the complex-step
+    # Hessian has a negative variance.
+    e = np.random.default_rng(0).standard_normal(60)
+    endog = 10 + np.cumsum(e) * 0.1 + e
+    model = ETSModel(endog, error="add", trend="add")
+    params = np.array([0.27, 0.27e-4, 10.14, 0.0026])
+    assert np.linalg.eigvalsh(approx_hess3(params, model.loglike))[-1] > 0
+    with pytest.warns(HessianInversionWarning, match=COV_NOT_PSD):
+        res = model.smooth(params)
+    assert np.diag(res.cov_params_default)[1] < 0
+    assert np.isnan(res.bse[1])
+    assert COV_NOT_PSD in res.summary().as_text()
+
+
+def test_cov_params_positive_definite_no_warning():
+    # Simple exponential smoothing at its rounded estimates, a maximum of the
+    # loglikelihood (negative definite central-difference Hessian)
+    rng = np.random.default_rng(12345)
+    e = rng.standard_normal(100)
+    level = 10 + np.cumsum(0.5 * e)
+    endog = np.r_[10, level[:-1]] + e
+    model = ETSModel(endog)
+    params = np.array([0.49, 9.19])
+    assert np.linalg.eigvalsh(approx_hess3(params, model.loglike))[-1] < 0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", HessianInversionWarning)
+        res = model.smooth(params)
+    assert COV_NOT_PSD not in res.summary().as_text()
+
+
+def test_simulate_deprecated_random_state():
+    # random_state was renamed to rng in 0.15 without keeping the old keyword,
+    # so it raised a TypeError instead of warning, also in get_prediction
+    endog = 10 + np.cumsum(np.random.default_rng(20261215).standard_normal(40))
+    res = ETSModel(endog, trend="add").smooth([0.5, 0.1, 10.0, 0.5])
+    with pytest.warns(FutureWarning, match="random_state"):
+        sim = res.simulate(5, repetitions=3, random_state=np.random.default_rng(7))
+    desired = res.simulate(5, repetitions=3, rng=np.random.default_rng(7))
+    assert_allclose(sim, desired)
+
+    with pytest.warns(FutureWarning, match="random_state"):
+        pred = res.get_prediction(
+            start=38,
+            end=42,
+            method="simulated",
+            simulate_repetitions=50,
+            random_state=np.random.default_rng(7),
+        )
+    desired = res.get_prediction(
+        start=38,
+        end=42,
+        method="simulated",
+        simulate_repetitions=50,
+        rng=np.random.default_rng(7),
+    )
+    assert_allclose(pred.summary_frame(), desired.summary_frame())

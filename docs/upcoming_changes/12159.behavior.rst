@@ -1,0 +1,4 @@
+- ``GLM`` uses an ``offset`` or ``exposure`` with one column, such as
+  ``df[["log_pop"]]``, as a 1-d array. ``fit`` raised a broadcast error, and
+  ``predict`` and ``get_prediction`` of ``GLM`` and ``GEE`` results returned
+  an (nobs, nobs) array instead of nobs predictions. :pr:`12159`

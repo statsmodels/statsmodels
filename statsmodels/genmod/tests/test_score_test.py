@@ -45,8 +45,10 @@ def test_score_test_exog_extra_1d(model_class):
     assert res_2d.k_constraint == 1
     assert_allclose(res_1d.statistic, res_2d.statistic, rtol=1e-12)
     assert_allclose(res_1d.pvalue, res_2d.pvalue, rtol=1e-12)
-    res_1d_hc = score_test(res, exog_extra=extra, cov_type="HC0")
-    res_2d_hc = score_test(res, exog_extra=extra[:, None], cov_type="HC0")
+    res_1d_hc = score_test(res, exog_extra=extra, cov_type="HC0", demean=True)
+    res_2d_hc = score_test(
+        res, exog_extra=extra[:, None], cov_type="HC0", demean=True
+    )
     assert_allclose(res_1d_hc.statistic, res_2d_hc.statistic, rtol=1e-12)
     assert_allclose(res_1d_hc.pvalue, res_2d_hc.pvalue, rtol=1e-12)
     # the score test of the discrete models uses the same code
@@ -87,9 +89,11 @@ class CheckScoreTest:
         cov_type = "HC0"
         res_full_hc = mod_full.fit(cov_type=cov_type, start_params=res_full.params)
         wald = res_full_hc.wald_test(restriction, scalar=True)
-        _res = score_test(res_constr, cov_type=cov_type)
+        _res = score_test(res_constr, cov_type=cov_type, demean=True)
         lm_constr = np.hstack([_res.statistic, _res.pvalue, _res.k_constraint])
-        _res = score_test(res_drop, exog_extra=self.exog_extra, cov_type=cov_type)
+        _res = score_test(
+            res_drop, exog_extra=self.exog_extra, cov_type=cov_type, demean=True
+        )
         lm_extra = np.hstack([_res.statistic, _res.pvalue, _res.k_constraint])
 
         res_wald = np.hstack([wald.statistic, wald.pvalue, [wald.df_denom]])
@@ -110,6 +114,13 @@ class CheckScoreTest:
             assert_allclose(
                 lm_wooldridge.pval3, self.res_pvalue[1], rtol=self.rtol_wooldridge
             )
+            # the robust statistic of the auxiliary regression uses the
+            # uncentered outer product of the scores
+            _res = score_test(
+                res_drop, exog_extra=self.exog_extra, cov_type=cov_type, demean=False
+            )
+            assert_allclose(_res.statistic, lm_wooldridge.c3, rtol=1e-10)
+            assert_allclose(_res.pvalue, lm_wooldridge.pval3, rtol=1e-9)
             # smoke test
             lm_wooldridge.summary()
 
@@ -129,7 +140,7 @@ class TestScoreTest(CheckScoreTest):
             [0.1392791916012645, 0.8892295323009850],
             [0.2129554490802097, 0.8313617120611572],
             [0.1493501809372359, 0.8812773205886350],
-            [0.1493501809372359, 0.8812773205886350],
+            [0.2283606437508836, 0.8193658828622639],
             [0.1454862255574059, 0.8843269904545624],
             [0.2281321688124869, 0.8195434922982738],
         ]
@@ -185,7 +196,7 @@ class TestScoreTestDispersed(TestScoreTest):
             [1.2647363371056124e02, 0.0000000000000000e00],
             [1.1939362149777617e02, 0.0000000000000000e00],
             [4.5394051864300318e00, 5.6413139746586543e-06],
-            [4.5394051864300318e00, 5.6413139746586543e-06],
+            [4.2756919432068520e00, 1.9054455130642396e-05],
             [2.9164548934767525e00, 3.5403391013549782e-03],
             [4.2714141112771529e00, 1.9423733575592056e-05],
         ]
@@ -209,7 +220,7 @@ class TestScoreTestPoisson(TestScoreTest):
             [0.1392791916012645, 0.8892295323009850],
             [0.2129554490802097, 0.8313617120611572],
             [0.1493501809372359, 0.8812773205886350],
-            [0.1493501809372359, 0.8812773205886350],
+            [0.2283606437508836, 0.8193658828622639],
             [0.1454862255574059, 0.8843269904545624],
             [0.2281321688124869, 0.8195434922982738],
         ]
@@ -255,7 +266,7 @@ class TestScoreTestPoissonDispersed(TestScoreTestPoisson):
             [1.2647363371056124e02, 0.0000000000000000e00],
             [1.1939362149777617e02, 0.0000000000000000e00],
             [4.5394051864300318e00, 5.6413139746586543e-06],
-            [4.5394051864300318e00, 5.6413139746586543e-06],
+            [4.2756919432068520e00, 1.9054455130642396e-05],
             [2.9164548934767525e00, 3.5403391013549782e-03],
             [4.2714141112771529e00, 1.9423733575592056e-05],
         ]
@@ -326,9 +337,11 @@ class TestScoreTestRedundantExtra:
     @pytest.mark.parametrize("cov_type", ["nonrobust", "HC0"])
     def test_exact_redundant(self, cov_type):
         for res in (self.res_glm, self.res_poisson):
-            st = res.score_test(exog_extra=self.exog_extra, cov_type=cov_type)
+            st = res.score_test(
+                exog_extra=self.exog_extra, cov_type=cov_type, demean=True
+            )
             st_red = res.score_test(
-                exog_extra=self.exog_extra_redundant, cov_type=cov_type
+                exog_extra=self.exog_extra_redundant, cov_type=cov_type, demean=True
             )
             assert st_red.k_constraint == 2
             assert_allclose(st_red.statistic, st.statistic, rtol=1e-10)
@@ -527,8 +540,10 @@ class TestScoreTestRedundantExtra:
                 res.score_test(exog_extra=self.exog[:, 1], cov_type="HC0")
             # with a column outside the span of exog the test has 1 constraint
             exog_extra = np.column_stack((self.exog[:, 1], self.exog_extra[:, 0]))
-            st = res.score_test(exog_extra=exog_extra, cov_type="HC0")
-            st1 = res.score_test(exog_extra=self.exog_extra[:, 0], cov_type="HC0")
+            st = res.score_test(exog_extra=exog_extra, cov_type="HC0", demean=True)
+            st1 = res.score_test(
+                exog_extra=self.exog_extra[:, 0], cov_type="HC0", demean=True
+            )
             assert st.k_constraint == 1
             assert_allclose(st.statistic, st1.statistic, rtol=1e-10)
             assert_allclose(st.pvalue, st1.pvalue, rtol=1e-10)

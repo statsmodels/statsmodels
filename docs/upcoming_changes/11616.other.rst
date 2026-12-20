@@ -1,0 +1,7 @@
+- Models drop the rows with missing values of a 2-d array argument with one
+  row per observation and two or more columns, such as a two-column
+  ``exog_precision`` of :class:`~statsmodels.othermod.betareg.BetaModel`.
+  Such arrays were treated as nobs x nobs matrices like the ``sigma`` of
+  GLS, and a missing value raised an ``IndexError`` with ``missing="drop"``
+  or a shape mismatch error with the formula interface. Square arrays are
+  handled as before. :pr:`11616`

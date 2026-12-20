@@ -14,6 +14,8 @@ Author: Terence L van Zyl
 Modified: Kevin Sheppard
 """
 
+from statsmodels.compat.scipy import BASINHOPPING_RNG
+
 from collections.abc import Hashable, Sequence
 import contextlib
 from typing import Any
@@ -25,6 +27,7 @@ from scipy.optimize import basinhopping, least_squares, minimize
 from scipy.special import inv_boxcox
 from scipy.stats import boxcox
 
+from statsmodels.base.optimizer import _basinhopping_rng
 from statsmodels.tools.validation import (
     array_like,
     bool_like,
@@ -985,6 +988,9 @@ class ExponentialSmoothing(TimeSeriesModel):
                 "stepsize": 0.01,
             }
             default_kwargs.update(kwargs)
+            default_kwargs[BASINHOPPING_RNG] = _basinhopping_rng(
+                default_kwargs.pop("seed", None), default_kwargs.pop("rng", None)
+            )
             obj = opt_wrapper(func)
             res = basinhopping(obj, initial_p, **default_kwargs)
             success = res.lowest_optimization_result.success
@@ -1082,7 +1088,8 @@ class ExponentialSmoothing(TimeSeriesModel):
             "SLSQP", "Powell", or "trust-constr", or SciPy's basinhopping
             or least_squares functions. The valid keywords are optimizer
             specific. Consult SciPy's documentation for the full set of
-            options.
+            options. basinhopping uses the global ``RandomState`` of NumPy
+            unless `rng` or `seed` is given.
         use_brute : bool, optional
             Search for good starting values using a brute force (grid)
             optimizer. If False, a naive set of starting values is used.
@@ -1678,6 +1685,8 @@ class SimpleExpSmoothing(ExponentialSmoothing):
             "SLSQP", "Powell", or "trust-constr", or SciPy's basinhopping
             or least_squares. The valid keywords are optimizer specific.
             Consult SciPy's documentation for the full set of options.
+            basinhopping uses the global ``RandomState`` of NumPy unless `rng`
+            or `seed` is given.
 
         Returns
         -------
@@ -1835,6 +1844,8 @@ class Holt(ExponentialSmoothing):
             "SLSQP", "Powell", or "trust-constr", or SciPy's basinhopping
             or least_squares. The valid keywords are optimizer specific.
             Consult SciPy's documentation for the full set of options.
+            basinhopping uses the global ``RandomState`` of NumPy unless `rng`
+            or `seed` is given.
 
         Returns
         -------

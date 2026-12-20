@@ -1,0 +1,3 @@
+- ``rmspe`` applied the factor of 100 inside the square root, computing
+  ``sqrt(mean(pe² * 100))`` instead of ``100 * sqrt(mean(pe²))``.  Results
+  are now 10 times larger than in previous versions. :pr:`12141`

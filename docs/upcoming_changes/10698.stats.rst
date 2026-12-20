@@ -1,0 +1,5 @@
+- ``brentq_expanding`` converts integer starting bounds to float. For a
+  function without a root, an integer bound grew beyond the range of a
+  64-bit integer while the bracket was expanded, and a function that turns
+  it into an array failed. It now raises the ``ValueError`` of ``brentq``
+  that the function has the same sign at both bounds. :pr:`10698`

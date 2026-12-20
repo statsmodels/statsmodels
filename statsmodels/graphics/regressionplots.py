@@ -19,6 +19,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
+from scipy import stats
 from scipy.stats import chi2
 
 from statsmodels.formula._manager import FormulaManager
@@ -27,10 +28,10 @@ from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.graphics import utils
 from statsmodels.nonparametric.smoothers_lowess import lowess
 from statsmodels.regression.linear_model import GLS, OLS, WLS
-from statsmodels.sandbox.regression.predstd import wls_prediction_std
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.tools import maybe_unwrap_results
-from statsmodels.tools.validation import bool_like
+from statsmodels.tools.validation import array_like, bool_like
+from statsmodels.tools.validation.validation import _check_complex
 
 from ._regressionplots_doc import (
     _plot_added_variable_doc,
@@ -69,6 +70,14 @@ __all__ = [
 def _high_leverage(results):
     # TODO: replace 1 with k_constant
     return 2.0 * (results.df_model + 1) / results.nobs
+
+
+def _obs_prediction_interval(results):
+    # 95% prediction interval of a new observation at each fitted value. It
+    # uses the t distribution with df_resid degrees of freedom also when
+    # use_t is False, as the plots did before they used get_prediction.
+    half = stats.t.isf(0.025, results.df_resid) * results.get_prediction().se_obs
+    return results.fittedvalues - half, results.fittedvalues + half
 
 
 def add_lowess(ax, lines_idx=0, frac=0.2, *, exog=None, endog=None, **lowess_kwargs):
@@ -119,8 +128,8 @@ def add_ellipse(x, y, ax=None, alpha=0.95, **ellipse_kwargs):
     y : array_like, 1-dim
         Data for the y-axis.
     ax : AxesSubplot, optional
-        The ellipse patch will be added to this axis. If None, the current
-        matplotlib axis is used.
+        The ellipse patch will be added to this axis. If None, a new figure
+        with a single axis is created.
     alpha : float, optional
         Confidence level (e.g., 0.95 for 95%).
     ellipse_kwargs
@@ -130,11 +139,18 @@ def add_ellipse(x, y, ax=None, alpha=0.95, **ellipse_kwargs):
     -------
     Figure
         The figure that holds the instance.
-    """
-    fig, ax = utils.create_mpl_ax(ax)
 
-    x = np.asarray(x)
-    y = np.asarray(y)
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` or ``y`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+    """
+    x = array_like(x, "x", dtype=np.floating, allow_complex=False)
+    y = array_like(y, "y", dtype=np.floating, allow_complex=False)
+    fig, ax = utils.create_mpl_ax(ax)
 
     if x.size != y.size:
         raise ValueError("x and y must be the same size")
@@ -236,6 +252,7 @@ def plot_fit(results, exog_idx, y_true=None, ax=None, vlines=True, **kwargs):
 
     # maybe add option for wendog, wexog
     y = results.model.endog
+    y_true = array_like(y_true, "y_true", ndim=1, shape=(len(y),), optional=True)
     x1 = results.model.exog[:, exog_idx]
     x1_argsort = np.argsort(x1)
     y = y[x1_argsort]
@@ -250,7 +267,7 @@ def plot_fit(results, exog_idx, y_true=None, ax=None, vlines=True, **kwargs):
         x1, results.fittedvalues[x1_argsort], "D", color="r", label="fitted", **kwargs
     )
     if vlines is True:
-        _, iv_l, iv_u = wls_prediction_std(results)
+        iv_l, iv_u = _obs_prediction_interval(results)
         ax.vlines(
             x1, iv_l[x1_argsort], iv_u[x1_argsort], linewidth=1, color="k", alpha=0.7
         )
@@ -319,7 +336,7 @@ def plot_regress_exog(results, exog_idx, fig=None):
     # maybe add option for wendog, wexog
     y_name = results.model.endog_names
     x1 = results.model.exog[:, exog_idx]
-    prstd, iv_l, iv_u = wls_prediction_std(results)
+    iv_l, iv_u = _obs_prediction_interval(results)
 
     ax = fig.add_subplot(2, 2, 1)
     ax.plot(x1, results.model.endog, "o", color="b", alpha=0.9, label=y_name)
@@ -378,10 +395,11 @@ class PartRegressPlotResult(NamedTuple):
     fig : Figure
         If ``ax`` is None, the created figure. Otherwise the figure to
         which ``ax`` is connected.
-    coords : tuple of ndarray or None
+    coords : tuple of Series or ndarray, or None
         The ``(x_coords, y_coords)`` of the plotted points, i.e., the
         residuals of ``exog_i`` and ``endog`` after partialling out
-        ``exog_others``. These are computed to draw the plot, so they are
+        ``exog_others``. They are Series if the inputs are pandas objects and
+        ndarrays otherwise. These are computed to draw the plot, so they are
         always reported. ``None`` only when there were no other regressors
         to partial out, in which case no residuals exist.
     """
@@ -473,11 +491,12 @@ def plot_partregress(
         fig : Figure
             If `ax` is None, the created figure.  Otherwise the figure to
             which `ax` is connected.
-        coords : tuple of ndarray or None
-            The ``(x_coords, y_coords)`` of the plotted points. Always
-            populated, including when ``ret_coords=False``, because the
-            residuals are computed to draw the plot; ``None`` only when
-            there were no other regressors to partial out.
+        coords : tuple of Series or ndarray, or None
+            The ``(x_coords, y_coords)`` of the plotted points; Series for
+            pandas inputs, ndarrays otherwise. Always populated, including
+            when ``ret_coords=False``, because the residuals are computed to
+            draw the plot; ``None`` only when there were no other
+            regressors to partial out.
 
         ``PartRegressPlotResult`` has the same length and contents as the
         plain ``(fig, coords)`` tuple it replaces, so it unpacks and
@@ -535,7 +554,7 @@ def plot_partregress(
     mgr = FormulaManager()
     if isinstance(exog_others, str):
         RHS = mgr.get_matrices(exog_others, data, eval_env=eval_env, pandas=False)
-    elif isinstance(exog_others, list):
+    elif isinstance(exog_others, list) and all(isinstance(e, str) for e in exog_others):
         RHS = "+".join(exog_others)
         RHS = mgr.get_matrices(RHS, data, eval_env=eval_env, pandas=False)
     else:
@@ -553,7 +572,7 @@ def plot_partregress(
     if RHS_isemtpy:
         endog = np.asarray(endog)
         exog_i = np.asarray(exog_i)
-        ax.plot(endog, exog_i, "o", **kwargs)
+        ax.plot(exog_i, endog, "o", **kwargs)
         fitted_line = OLS(endog, exog_i).fit()
         x_axis_endog_name = "x" if isinstance(exog_i, np.ndarray) else exog_i.name
         y_axis_endog_name = (
@@ -653,8 +672,8 @@ def plot_partregress_grid(results, exog_idx=None, grid=None, fig=None):
         all.
     grid : tuple[int], optional
         If grid is given, then it is used for the arrangement of the subplots.
-        The format of grid is  (nrows, ncols). If grid is None, then ncol is
-        one, if there are only 2 subplots, and the number of columns is two
+        The format of grid is (nrows, ncols). If grid is None, then ncols is
+        one, if there is only 1 subplot, and the number of columns is two
         otherwise.
     fig : Figure, optional
         If given, this figure is simply returned.  Otherwise a new figure is
@@ -717,8 +736,6 @@ def plot_partregress_grid(results, exog_idx=None, grid=None, fig=None):
     ncols = 1 if nrows == len(exog_idx) else 2
     if grid is not None:
         nrows, ncols = grid
-    if ncols > 1:
-        title_kwargs = {"fontdict": {"fontsize": "small"}}
 
     # for indexing purposes
     other_names = np.array(results.model.exog_names)
@@ -732,7 +749,6 @@ def plot_partregress_grid(results, exog_idx=None, grid=None, fig=None):
             pd.Series(exog[:, idx], name=other_names[idx]),
             exog_others,
             ax=ax,
-            title_kwargs=title_kwargs,
             obs_labels=False,
             result_object=False,
         )
@@ -974,6 +990,8 @@ def abline_plot(
 
     .. plot:: plots/graphics_regression_abline.py
     """
+    horiz = array_like(horiz, "horiz", ndim=1, optional=True)
+    vert = array_like(vert, "vert", ndim=1, optional=True)
     if ax is not None:  # get axis limits first thing, do not change these
         x = ax.get_xlim()
     else:
@@ -1008,9 +1026,9 @@ def abline_plot(
 
         def remove(self):
             ax = self.axes
-            if self.id_xlim_callback:
+            if self.id_xlim_callback is not None:
                 ax.callbacks.disconnect(self.id_xlim_callback)
-            if self.id_ylim_callback:
+            if self.id_ylim_callback is not None:
                 ax.callbacks.disconnect(self.id_ylim_callback)
             super().remove()
 
@@ -1030,10 +1048,12 @@ def abline_plot(
     line.id_xlim_callback = ax.callbacks.connect("xlim_changed", line.update_datalim)
     line.id_ylim_callback = ax.callbacks.connect("ylim_changed", line.update_datalim)
 
-    if horiz:
-        ax.hline(horiz)
-    if vert:
-        ax.vline(vert)
+    if horiz is not None:
+        for value in horiz:
+            ax.axhline(value)
+    if vert is not None:
+        for value in vert:
+            ax.axvline(value)
     return fig
 
 
@@ -1059,6 +1079,14 @@ def _influence_plot(
     **kwargs,
 ):
     # leverage and resid kwds are used only internally for MLEInfluence
+    if kwargs:
+        warnings.warn(
+            "Additional keyword arguments are ignored by influence plots. Passing "
+            "them is deprecated and will raise a TypeError after statsmodels 0.18 "
+            "is released.",
+            FutureWarning,
+            stacklevel=3,
+        )
     infl = influence
     fig, ax = utils.create_mpl_ax(ax)
 
@@ -1322,10 +1350,10 @@ def ceres_resids(results, focus_exog, frac=0.66, cond_means=None):
         Lowess smoothing parameter for estimating the conditional
         means.  Not used if `cond_means` is provided.
     cond_means : array_like, optional
-        If provided, the columns of this array are the conditional
+        If provided, the columns of this (nobs, k) array are the conditional
         means E[exog | focus exog], where exog ranges over some
         or all of the columns of exog other than focus exog.  If
-        this is an empty nx0 array, the conditional means are
+        this is an empty (nobs, 0) array, the conditional means are
         treated as being zero.  If None, the conditional means are
         estimated.
 
@@ -1340,8 +1368,17 @@ def ceres_resids(results, focus_exog, frac=0.66, cond_means=None):
     column of exog (except the focus column) against the focus column.
 
     Currently only supports GLM, GEE, and OLS models.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``cond_means`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
+    cond_means = array_like(
+        cond_means, "cond_means", dtype=np.floating, optional=True, allow_complex=False
+    )
     model = results.model
 
     if not isinstance(model, (GLM, GEE, OLS)):
@@ -1428,6 +1465,7 @@ def partial_resids(results, focus_exog):
     # TODO: see Cook et al (1998) for a more general definition
 
     # The calculation follows equation (8) from Cook's paper.
+    results = maybe_unwrap_results(results)
     model = results.model
     resid = model.endog - results.predict()
 
@@ -1488,8 +1526,15 @@ def added_variable_resids(
     regression.
 
     Currently only GLM, GEE, and OLS models are supported.
+
+    .. versionchanged:: 0.16.0
+
+       The weights of the observations of a GLM (`freq_weights`,
+       `var_weights` and the number of binomial trials) are included in
+       the weights used for the focus predictor. They were left out.
     """
 
+    results = maybe_unwrap_results(results)
     model = results.model
     if not isinstance(model, (GEE, GLM, OLS)):
         raise ValueError(
@@ -1537,9 +1582,9 @@ def added_variable_resids(
     import statsmodels.regression.linear_model as lm
 
     if isinstance(model, (GLM, GEE)) and use_glm_weights:
+        # GEE subclasses GLM, with iweights and n_trials equal to 1
         weights = model.family.weights(results.fittedvalues)
-        if hasattr(model, "data_weights"):
-            weights = weights * model.data_weights
+        weights = weights * model.iweights * model.n_trials
         lm_results = lm.WLS(focus_exog_vals, reduced_exog, weights).fit()
     else:
         lm_results = lm.OLS(focus_exog_vals, reduced_exog).fit()

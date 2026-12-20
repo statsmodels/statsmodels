@@ -7,6 +7,7 @@ License: BSD-3
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
+import pytest
 
 import statsmodels.base._penalties as smpen
 from statsmodels.tools.numdiff import approx_fprime, approx_hess
@@ -82,6 +83,29 @@ class TestL2Constraints1(CheckPenalty):
         assert_allclose(pen.func(x.T), f, rtol=1e-7, atol=1e-8)
 
 
+class TestL2ConstraintsWeights(CheckPenalty):
+    # one weight for each row of a square restriction
+
+    @classmethod
+    def setup_class(cls):
+        x0 = np.linspace(-0.2, 0.2, 11)
+        cls.params = np.column_stack((x0, -0.5 * x0))
+        cls.pen = smpen.L2ConstraintsPenalty(
+            weights=[1.0, 2.0], restriction=[[1, 0], [1, 1]]
+        )
+
+
+class TestL2ConstraintsWeightsNonSquare(CheckPenalty):
+
+    @classmethod
+    def setup_class(cls):
+        x0 = np.linspace(-0.2, 0.2, 11)
+        cls.params = np.column_stack((x0, -0.5 * x0, 0.3 * x0))
+        cls.pen = smpen.L2ConstraintsPenalty(
+            weights=[1.0, 2.0], restriction=[[1, -1, 0], [0, 1, -1]]
+        )
+
+
 class TestSmoothedSCAD(CheckPenalty):
 
     @classmethod
@@ -89,6 +113,116 @@ class TestSmoothedSCAD(CheckPenalty):
         x0 = np.linspace(-0.2, 0.2, 11)
         cls.params = np.column_stack((x0, x0))
         cls.pen = smpen.SCADSmoothed(tau=0.05, c0=0.05)
+
+
+class TestSmoothedSCADRestriction:
+    # the penalty with a restriction matrix R is the penalty of R params
+
+    restriction = np.array([[1.0, -1.0, 0.0], [0.0, 1.0, -1.0]])
+    weights = 2.0
+    # R params is in the quadratic segment below c0, between tau and
+    # c * tau, and above c * tau
+    params = [
+        np.array([0.405, 0.4, 0.2]),
+        np.array([-0.3, 0.1, 0.105]),
+        np.array([0.6, 0.1, -0.05]),
+    ]
+
+    @classmethod
+    def setup_class(cls):
+        cls.pen = smpen.SCADSmoothed(
+            0.1, c0=0.01, weights=cls.weights, restriction=cls.restriction
+        )
+        cls.pen_r = smpen.SCADSmoothed(0.1, c0=0.01, weights=cls.weights)
+
+    def test_func(self):
+        for x in self.params:
+            expected = self.pen_r.func(self.restriction @ x)
+            assert_allclose(self.pen.func(x), expected, rtol=1e-12)
+
+    def test_derivatives(self):
+        for x in self.params:
+            assert_allclose(
+                self.pen.deriv(x),
+                approx_fprime(x, self.pen.func, centered=True),
+                rtol=1e-7,
+            )
+            deriv2 = self.pen.deriv2(x)
+            assert_equal(deriv2.shape, (len(x), len(x)))
+            assert_allclose(deriv2, approx_hess(x, self.pen.func), rtol=1e-4)
+
+    def test_c0_larger_than_tau(self):
+        with pytest.raises(ValueError, match="c0 cannot be larger than tau"):
+            smpen.SCADSmoothed(0.1, c0=0.11)
+
+
+class TestSmoothedSCADRestrictionWeights(TestSmoothedSCADRestriction):
+    # one weight for each row of the restriction
+    weights = np.array([1.0, 3.0])
+
+
+class TestSmoothedSCADRestrictionSquare(TestSmoothedSCADRestriction):
+    restriction = np.array([[1.0, 0.0], [1.0, 1.0]])
+    weights = np.array([1.0, 3.0])
+    params = [
+        np.array([0.005, 0.0]),
+        np.array([0.2, -0.05]),
+        np.array([0.5, -0.3]),
+    ]
+
+
+def test_l2_univariate():
+    weights = np.array([0.5, 1.0, 2.0])
+    params = np.array([-0.3, 0.2, 1.5])
+    pen = smpen.L2Univariate(weights=weights)
+    assert_allclose(pen.func(params), weights * params**2, rtol=1e-14)
+    assert_allclose(pen.deriv(params), 2 * weights * params, rtol=1e-14)
+    assert_allclose(pen.deriv2(params), 2 * weights, rtol=1e-14)
+    assert_allclose(smpen.L2Univariate().func(params), params**2, rtol=1e-14)
+
+
+def test_none_penalty():
+    with pytest.warns(UserWarning, match="^keyword arguments are ignored$"):
+        pen = smpen.NonePenalty(alpha=1.0)
+    params = np.ones((3, 4))
+    assert_equal(pen.func(params), np.zeros(4))
+    assert_equal(pen.func(params[:, 0]), 0)
+    assert_equal(pen.deriv(params[:, 0]), np.zeros(3))
+    assert_equal(pen.deriv2(params[:, 0]), np.zeros(3))
+
+
+def test_psd():
+    # the penalty is -weight * log(det(mat)), its derivative is with
+    # respect to the elements of the lower triangle of the symmetric mat
+    weight = 0.7
+    pen = smpen.PSD(weight)
+    mat = np.array([[2.0, 0.5, 0.1], [0.5, 1.0, -0.3], [0.1, -0.3, 1.5]])
+    idx = np.tril_indices(3)
+    assert_allclose(
+        pen.func(mat, np.linalg.inv(mat)),
+        -weight * np.log(np.linalg.det(mat)),
+        rtol=1e-12,
+    )
+
+    def func_tril(tril):
+        mat_ = np.zeros((3, 3))
+        mat_[idx] = tril
+        mat_ = mat_ + np.tril(mat_, -1).T
+        return pen.func(mat_, None)
+
+    deriv = pen.deriv(mat, np.linalg.inv(mat))
+    assert_allclose(deriv, approx_fprime(mat[idx], func_tril), rtol=1e-6)
+    # not positive definite
+    mat_nonpd = np.array([[1.0, 2.0], [2.0, 1.0]])
+    assert_equal(pen.func(mat_nonpd, np.linalg.inv(mat_nonpd)), np.inf)
+
+
+def test_psd_cholesky_returns_nan(monkeypatch):
+    # Pyodide has no floating point exception flags, so there np.linalg.cholesky
+    # returns NaN for a matrix that is not positive definite instead of raising
+    monkeypatch.setattr(np.linalg, "cholesky", lambda a: np.full_like(a, np.nan))
+    mat_nonpd = np.array([[1.0, 2.0], [2.0, 1.0]])
+    assert_equal(smpen.PSD(0.7).func(mat_nonpd, None), np.inf)
 
 
 class TestPseudoHuber(CheckPenalty):

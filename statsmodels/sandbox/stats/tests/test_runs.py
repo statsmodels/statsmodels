@@ -1,218 +1,107 @@
 """
-Tests corresponding to sandbox.stats.runs
+Tests of the deprecated module statsmodels.sandbox.stats.runs
+
+The moved code and its tests are in statsmodels.stats.runs. The deprecated
+helpers TotalRunsProb, RunsProb and median_test_ksample are tested here, through
+their deprecated names, so that their tests go with the sandbox.
 """
 
+import importlib
+import re
+import warnings
+
 import numpy as np
-from numpy.testing import assert_allclose, assert_almost_equal, assert_array_equal
+from numpy.testing import assert_allclose
 import pytest
 from scipy import stats
 
-from statsmodels.sandbox.stats.runs import (
-    Runs,
-    RunsProb,
-    TotalRunsProb,
-    median_test_ksample,
-    runstest_1samp,
-    runstest_2samp,
+from statsmodels.stats import runs
+
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore", FutureWarning)
+    from statsmodels.sandbox.stats.runs import (
+        RunsProb,
+        TotalRunsProb,
+        median_test_ksample,
+    )
+
+MOVED = ["Runs", "runstest_1samp", "runstest_2samp"]
+
+
+def test_moved_names_are_the_public_names():
+    assert sorted(runs.__all__) == MOVED
+
+
+def test_import_does_not_warn():
+    module = importlib.import_module("statsmodels.sandbox.stats.runs")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        # runs the module code again
+        importlib.reload(module)
+        import statsmodels.sandbox.stats.runs  # noqa: F401
+
+
+@pytest.mark.parametrize("name", MOVED)
+def test_moved(name):
+    from statsmodels.sandbox.stats import runs as sandbox_runs
+
+    message = (
+        f"statsmodels.sandbox.stats.runs.{name} has moved to "
+        f"statsmodels.stats.runs.{name}. The old location is deprecated and will "
+        "be removed in statsmodels 0.18.0."
+    )
+    with pytest.warns(FutureWarning, match=f"^{re.escape(message)}$") as record:
+        obj = getattr(sandbox_runs, name)
+    assert obj is getattr(runs, name)
+    # the warning points at the line that uses the old name
+    assert record[0].filename == __file__
+
+
+@pytest.mark.parametrize(
+    "name, text",
+    [
+        ("TotalRunsProb", "is not used by statsmodels and is deprecated. It will"),
+        ("RunsProb", "is not used by statsmodels and is deprecated. It will"),
+        (
+            "median_test_ksample",
+            (
+                "is deprecated and will be removed in statsmodels 0.18.0. "
+                "Use scipy.stats.median_test(..., correction=False) "
+                "instead."
+            ),
+        ),
+    ],
 )
+def test_deprecated(name, text):
+    from statsmodels.sandbox.stats import runs as sandbox_runs
+
+    match = f"statsmodels.sandbox.stats.runs.{name} is"
+    with pytest.warns(FutureWarning, match=match) as record:
+        obj = getattr(sandbox_runs, name)
+    # the deprecated code is kept here, under its own name, and is not in
+    # statsmodels.stats.runs
+    assert obj.__module__ == "statsmodels.sandbox.stats.runs"
+    assert obj.__name__ == name
+    assert not hasattr(runs, name)
+    assert not hasattr(runs, f"_{name}")
+    message = str(record[0].message)
+    assert text in message
+    assert "removed in statsmodels 0.18.0" in message
+    assert record[0].filename == __file__
 
 
-def test_mean_cutoff():
-    x = [1] * 5 + [2] * 6 + [3] * 8
-    cutoff = "mean"
-    expected = (-4.007095978613213, 6.146988816717466e-05)
-    results = runstest_1samp(x, cutoff=cutoff, correction=False)
-    assert_almost_equal(expected, results)
+def test_from_import_warns():
+    with pytest.warns(FutureWarning, match="moved to statsmodels.stats.runs"):
+        from statsmodels.sandbox.stats.runs import runstest_1samp
+    x = np.array([1.0, 3, 2, 5, 4, 6, 8, 7, 9, 10])
+    assert_allclose(runstest_1samp(x), runs.runstest_1samp(x))
 
 
-def test_median_cutoff():
-    x = [1] * 5 + [2] * 6 + [3] * 8
-    cutoff = "median"
-    expected = (-3.944254410803499, 8.004864125547193e-05)
-    results = runstest_1samp(x, cutoff=cutoff, correction=False)
-    assert_almost_equal(expected, results)
+def test_unknown_name():
+    from statsmodels.sandbox.stats import runs as sandbox_runs
 
-
-def test_numeric_cutoff():
-    x = [1] * 5 + [2] * 6 + [3] * 8
-    cutoff = 2
-    expected = (-3.944254410803499, 8.004864125547193e-05)
-    results = runstest_1samp(x, cutoff=cutoff, correction=False)
-    assert_almost_equal(expected, results)
-
-
-def test_invalid_string_cutoff_raises():
-    x = [1] * 5 + [2] * 6 + [3] * 8
-    with pytest.raises(ValueError, match="cutoff"):
-        runstest_1samp(x, cutoff="not-a-cutoff")
-
-
-def test_single_run():
-    x = [1] * 10
-    expected = (-2.8856349, 0.0039062)
-    results = runstest_1samp(x)
-    assert_almost_equal(expected, results)
-
-
-class TestRunsClass:
-    def test_basic_attributes(self):
-        x1 = np.array([1, 1, 1, 0, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1])
-        r = Runs(x1)
-        assert r.n_runs == 11
-        assert r.n_pos == (x1 == 1).sum()
-        assert_array_equal(r.runs, [3, 2, 1, 1, 1, 1, 3, 1, 1, 1, 1])
-        # every run length is accounted for as either pos or neg
-        assert r.runs_pos.sum() + r.runs_neg.sum() == len(x1)
-
-    def test_all_same_value_is_single_run(self):
-        r = Runs(np.ones(6))
-        assert r.n_runs == 1
-        assert_array_equal(r.runs, [6])
-
-    def test_runs_test_matches_runstest_1samp(self):
-        x1 = np.array([1, 1, 1, 0, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1])
-        z, p = Runs(x1).runs_test()
-        z2, p2 = runstest_1samp(x1, cutoff=0.5)
-        assert_allclose((z, p), (z2, p2))
-
-
-def test_runstest_2samp_no_ties():
-    rs = np.random.RandomState(0)
-    x = rs.normal(size=20)
-    y = rs.normal(loc=3, size=20)
-    z, p = runstest_2samp(x, y)
-    # very separated samples should show up as far too few runs (large
-    # negative z, small p-value)
-    assert z < 0
-    assert p < 0.01
-
-
-def test_runstest_2samp_with_groups_argument():
-    rs = np.random.RandomState(0)
-    x = rs.normal(size=15)
-    y = rs.normal(size=15)
-    combined = np.concatenate([x, y])
-    groups = np.concatenate([np.zeros(15), np.ones(15)])
-    z1, p1 = runstest_2samp(combined, groups=groups)
-    z2, p2 = runstest_2samp(x, y)
-    assert_allclose((z1, p1), (z2, p2))
-
-
-# Reference values below were derived independently by oracle/B_oracle.py,
-# which counts runs and computes the Wald-Wolfowitz mean/variance and p-value
-# without calling runstest_2samp or Runs.
-_EXPECTED_LABEL_CASE = (0.7637626158259734, 0.445008718746736)
-
-
-def test_runstest_2samp_non_binary_numeric_labels():
-    # Arbitrary (including negative) labels must decode to the same 0/1
-    # partition as the canonical labels.
-    x = np.arange(1, 9)
-    g01 = np.array([0, 1, 0, 0, 1, 1, 0, 1])
-    assert_allclose(
-        runstest_2samp(x, groups=g01, correction=False), _EXPECTED_LABEL_CASE
-    )
-    for labels in (np.where(g01 == 0, 10, 20), np.where(g01 == 0, -1, -5)):
-        assert_allclose(
-            runstest_2samp(x, groups=labels, correction=False), _EXPECTED_LABEL_CASE
-        )
-
-
-def test_runstest_2samp_swapped_labels_are_equivalent():
-    x = np.arange(1, 9)
-    g01 = np.array([0, 1, 0, 0, 1, 1, 0, 1])
-    g_hi = np.where(g01 == 0, 10, 20)
-    g_swap = np.where(g01 == 0, 20, 10)
-    res_hi = runstest_2samp(x, groups=g_hi, correction=False)
-    res_swap = runstest_2samp(x, groups=g_swap, correction=False)
-    assert_allclose(res_hi, _EXPECTED_LABEL_CASE)
-    assert_allclose(res_swap, _EXPECTED_LABEL_CASE)
-    assert_allclose(res_hi, res_swap)
-
-
-def test_runstest_2samp_string_labels():
-    x = np.arange(1, 9)
-    g01 = np.array([0, 1, 0, 0, 1, 1, 0, 1])
-    gstr = np.where(g01 == 0, "alpha", "beta")
-    assert_allclose(
-        runstest_2samp(x, groups=gstr, correction=False), _EXPECTED_LABEL_CASE
-    )
-
-
-def test_runstest_2samp_python_list_labels():
-    x = np.arange(1, 9)
-    for labels in ([0, 1, 0, 0, 1, 1, 0, 1], [10, 20, 10, 10, 20, 20, 10, 20]):
-        assert_allclose(
-            runstest_2samp(x, groups=labels, correction=False), _EXPECTED_LABEL_CASE
-        )
-
-
-def test_runstest_2samp_ndarray_labels_match_two_sample_form():
-    x = np.arange(1, 9)
-    g01 = np.array([0, 1, 0, 0, 1, 1, 0, 1])
-    expected = runstest_2samp(x[g01 == 0], x[g01 == 1], correction=False)
-    assert_allclose(runstest_2samp(x, groups=g01.copy(), correction=False), expected)
-    assert_allclose(
-        runstest_2samp(x, groups=np.where(g01 == 0, 10, 20), correction=False),
-        expected,
-    )
-
-
-def test_runstest_2samp_ties_non_binary_labels():
-    # Same root cause on the tie-breaking branch: labels must be normalized
-    # before Runs sees them.  Use float data so the unrelated integer-dtype
-    # tie bug (xfail test below) does not interfere.
-    x = np.array([1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 5.0])
-    g01 = np.array([0, 1, 0, 1, 0, 1, 0, 1])
-    for labels in (g01, np.where(g01 == 0, 10, 20), [0, 1, 0, 1, 0, 1, 0, 1]):
-        assert_allclose(
-            runstest_2samp(x, groups=labels, correction=False), _EXPECTED_LABEL_CASE
-        )
-
-
-def test_runstest_2samp_requires_y_or_groups():
-    with pytest.raises(ValueError, match="either y or groups"):
-        runstest_2samp(np.arange(10))
-
-
-def test_runstest_2samp_wrong_number_of_groups_raises():
-    with pytest.raises(ValueError, match="not exactly two groups"):
-        runstest_2samp(
-            np.arange(9), groups=np.array([0, 0, 0, 1, 1, 1, 2, 2, 2])
-        )
-
-
-def test_runstest_2samp_with_ties(capsys):
-    # forces the tie-breaking branch (adds/subtracts a small eps and takes
-    # the max-p-value result of the two perturbations); needs float input,
-    # see test_runstest_2samp_with_ties_integer_input_raises below
-    x = np.array([1, 2, 2, 3, 3, 4], dtype=float)
-    y = np.array([2, 3, 3, 4, 5, 5], dtype=float)
-    z, p = runstest_2samp(x, y)
-    assert np.isfinite(z)
-    assert 0 <= p <= 1
-    captured = capsys.readouterr()
-    assert "ties detected" in captured.out
-
-
-@pytest.mark.xfail(
-    reason=(
-        "BUG: runstest_2samp's tie-breaking branch does "
-        "`xx = x.copy(); xx[groups == gruni[0]] += eps` where eps is a "
-        "float. If the input arrays are integer-dtyped (a reasonable "
-        "thing to pass for count/discrete data, which is exactly when "
-        "ties are most likely), `xx` is also integer-dtyped and the "
-        "in-place += with a float eps raises UFuncTypeError under numpy's "
-        "same_kind casting rule. The same call with float-dtyped input "
-        "(otherwise identical) works fine, see test_runstest_2samp_with_ties."
-    ),
-    raises=TypeError,
-    strict=True,
-)
-def test_runstest_2samp_with_ties_integer_input_raises():
-    x = np.array([1, 2, 2, 3, 3, 4])
-    y = np.array([2, 3, 3, 4, 5, 5])
-    runstest_2samp(x, y)
+    with pytest.raises(AttributeError, match="has no attribute 'runs_test'"):
+        sandbox_runs.runs_test  # noqa: B018
 
 
 class TestTotalRunsProb:
@@ -233,10 +122,10 @@ class TestTotalRunsProb:
 
 
 def test_runsprob_pdf_matches_reference_values():
-    # reference values ported from this module's own inert (not run as a
-    # doctest) triple-quoted example block; loose tolerance since these
-    # are sums of many comb()-based terms and differ slightly at the 1e-6
-    # level from the scipy version originally used to compute them
+    # reference values from an example that was kept, unused, in the source
+    # of the module; loose tolerance since these are sums of many
+    # comb()-based terms and differ slightly at the 1e-6 level from the
+    # scipy version originally used to compute them
     vals = [
         np.sum([RunsProb().pdf(xi, k, 16, 10 / 16.0) for xi in range(16)])
         for k in range(3)

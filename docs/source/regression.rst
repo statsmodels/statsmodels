@@ -155,6 +155,7 @@ Model Classes
    :toctree: generated/
 
    QuantReg
+   QuantRegSmoothed
 
 .. module:: statsmodels.regression.recursive_ls
    :synopsis: Recursive least squares using the Kalman Filter
@@ -217,6 +218,7 @@ results class of the other linear models.
    CompareLRTestResult
    ELTestResult
    OLSResults
+   WLSResults
    PredictionResults
 
 .. currentmodule:: statsmodels.base.elastic_net
@@ -232,6 +234,7 @@ results class of the other linear models.
    :toctree: generated/
 
    QuantRegResults
+   QuantRegSmoothedResults
 
 .. currentmodule:: statsmodels.regression.recursive_ls
 

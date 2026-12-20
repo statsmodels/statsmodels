@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-from statsmodels.compat.pandas import PD_LT_3
-from statsmodels.compat.patsy import ensure_patsy_compat
-
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 import os
@@ -14,11 +11,10 @@ import pandas as pd
 
 from statsmodels.tools.data import _to_pandas
 from statsmodels.tools.validation import is_int_like, string_like
+from statsmodels.tools.validation.validation import _check_complex
 
 HAVE_PATSY = False
 HAVE_FORMULAIC = False
-
-ensure_patsy_compat()
 
 try:
     import patsy
@@ -108,17 +104,53 @@ def _check_data(data):
         )
 
 
-def _maybe_convert_data(data):
-    if (
-        not isinstance(data, pd.DataFrame)
-        or PD_LT_3
-        or not any(isinstance(dt, pd.StringDtype) for dt in data.dtypes)
+def _maybe_convert_data(data, using_patsy):
+    """
+    Convert the columns of formula data that the formula engines mishandle.
+
+    The nullable and pyarrow numeric and boolean columns of a DataFrame, and
+    such Series in a dict, become columns of their NumPy dtype if they hold
+    no missing values (``pd.NA``). Otherwise they become float64 with NA as
+    NaN, except that boolean columns become object columns of bool with NA
+    as NaN for patsy, which treats NumPy bool data as categorical. String
+    columns become object columns with NA as NaN. Other data are returned
+    unchanged.
+    """
+
+    def is_nullable(dtype):
+        # the masked and pyarrow numeric and boolean dtypes, not SparseDtype
+        return dtype.kind in "biuf" and hasattr(dtype, "numpy_dtype")
+
+    def needs_conversion(dtype):
+        return is_nullable(dtype) or isinstance(dtype, pd.StringDtype)
+
+    def convert(col):
+        dtype = col.dtype
+        if isinstance(dtype, pd.StringDtype):
+            values = col.to_numpy(dtype=object, na_value=np.nan)
+        elif not col.hasnans:
+            values = col.to_numpy(dtype=dtype.numpy_dtype)
+        else:
+            to = object if dtype.kind == "b" and using_patsy else float
+            values = col.to_numpy(dtype=to, na_value=np.nan)
+        # The dtype keeps object strings, which pandas 3 would infer as str
+        return pd.Series(values, index=col.index, name=col.name, dtype=values.dtype)
+
+    if isinstance(data, dict):
+        converted = {
+            key: convert(val)
+            for key, val in data.items()
+            if isinstance(val, pd.Series) and needs_conversion(val.dtype)
+        }
+        return {**data, **converted} if converted else data
+    if not isinstance(data, pd.DataFrame) or not any(
+        needs_conversion(dt) for dt in data.dtypes
     ):
         return data
     data = data.copy()
     for col in data:
-        if isinstance(data[col].dtype, pd.StringDtype):
-            data[col] = data[col].astype(object)
+        if needs_conversion(data[col].dtype):
+            data[col] = convert(data[col])
     return data
 
 
@@ -535,7 +567,8 @@ class FormulaManager:
         # Convert Polars objects to pandas
         data = _to_pandas(data)
         _check_data(data)
-        data = _maybe_convert_data(data)
+        data = _maybe_convert_data(data, self._using_patsy)
+        data = _check_complex(data, "data")
         if is_int_like(eval_env, strict=True):
             eval_env = int(eval_env) + 1
         if self._using_patsy:

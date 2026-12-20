@@ -1,13 +1,9 @@
 from __future__ import annotations
 
 from statsmodels.compat.pandas import (
-    MONTH_END,
     PD_LT_3_1_0,
-    QUARTER_END,
-    YEAR_END,
     _infer_freq_returns_offset,
     is_int_index,
-    to_numpy,
 )
 
 from abc import ABC, abstractmethod
@@ -662,7 +658,7 @@ class CalendarDeterministicTerm(DeterministicTerm, ABC):
                 f'freq "{freq}" is not supported by {type(self).__name__}. Its '
                 "terms are computed from periods, so freq must be a frequency "
                 "that pandas supports for periods, for example "
-                f'"D", "W", "{MONTH_END}", "{QUARTER_END}" or "{YEAR_END}", or '
+                '"D", "W", "ME", "QE" or "YE", or '
                 'one of the start-anchored frequencies "MS", "QS" and "YS" (or '
                 '"BMS", "BQS" and "BYS"), which are mapped to end-anchored ones '
                 "unless map_start_anchored is False."
@@ -681,7 +677,7 @@ class CalendarDeterministicTerm(DeterministicTerm, ABC):
         delta = index - index.to_period(self._period_freq).to_timestamp()
         pi = index.to_period(self._period_freq)
         gap = (pi + 1).to_timestamp() - pi.to_timestamp()
-        return to_numpy(delta) / to_numpy(gap)
+        return delta.to_numpy() / gap.to_numpy()
 
     def _check_index_type(
         self,
@@ -1462,7 +1458,7 @@ you can pass additional components using the additional_terms input.""")
         terms: pd.DataFrame = pd.concat(raw_terms, axis=1)
         terms = self._remove_zeros_ones(terms)
         if self._drop:
-            terms_arr = to_numpy(terms)
+            terms_arr = terms.to_numpy()
             res = qr(terms_arr, mode="r", pivoting=True)
             r = res[0]
             p = res[-1]
