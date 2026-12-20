@@ -1,5 +1,3 @@
-from statsmodels.compat.pandas import FUTURE_STACK
-
 from collections import defaultdict
 import os
 from pathlib import Path
@@ -41,11 +39,11 @@ if __name__ == "__main__":
     df.index.names = ("k", "case", "I1")
     df.columns = quantiles
 
-    for key, row in df.iterrows():
-        crit_vals[key] = [round(val, 7) for val in list(row)]
+    for key, row in zip(df.index, df.to_numpy().tolist(), strict=True):
+        crit_vals[key] = [round(val, 7) for val in row]
 
     def setup_regressors(df, low_pow=3, high_pow=3, cut=70, log=False):
-        s = df.stack(**FUTURE_STACK).reset_index()
+        s = df.stack(future_stack=True).reset_index()
         q = s.level_0 / 10000
         y = stats.norm.ppf(q)
         cv = s[0]

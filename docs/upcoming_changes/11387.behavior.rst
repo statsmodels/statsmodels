@@ -1,0 +1,7 @@
+- :class:`~statsmodels.tsa.statespace.structural.UnobservedComponents`
+  with a cycle and data with a business-anchored annual, quarterly or
+  monthly frequency (such as ``"BYE"``, ``"BQS"`` or ``"BME"``)
+  uses the default bounds of the cycle period and the start of the
+  cycle frequency of the calendar frequency, as for ``"YE"``,
+  ``"QS"`` or ``"ME"``. These data got the bounds for data without
+  a known frequency, so their fits change. :pr:`11387`

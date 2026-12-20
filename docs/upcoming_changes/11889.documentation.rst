@@ -1,0 +1,4 @@
+- Add a docstring to ``tukeyhsd`` and correct those of ``MultiComparison`` and
+  ``TukeyHSDResults``: ``allpairtest`` returns a 3-tuple, ``std_pairs`` is the
+  standard error of a difference divided by sqrt(2), and the example of
+  ``plot_simultaneous`` runs. :pr:`11889`

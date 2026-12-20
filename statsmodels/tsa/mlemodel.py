@@ -24,9 +24,16 @@ class TSMLEModel(LikelihoodModel):
     """
     Univariate time series model for estimation with maximum likelihood
 
+    Parameters
+    ----------
+    endog : array_like
+        The observed time series.
+    exog : array_like, optional
+        Exogenous regressors.
+
     Notes
     -----
-    This is not working yet.
+    This is not working yet. A subclass must implement `loglike`.
     """
 
     def __init__(self, endog, exog=None):
@@ -35,7 +42,7 @@ class TSMLEModel(LikelihoodModel):
             "statsmodels API; it has had no test coverage, its docstring "
             "says \"This is not working yet\", and it has been superseded "
             "by statsmodels.tsa.statespace. It will be removed after "
-            "statsmodels 0.16 is released. If you rely on this class, "
+            "statsmodels 0.17 is released. If you rely on this class, "
             "please open an issue at "
             "https://github.com/statsmodels/statsmodels/issues.",
             FutureWarning,
@@ -49,6 +56,23 @@ class TSMLEModel(LikelihoodModel):
         # self.initialize()
 
     def geterrors(self, params):
+        """
+        Errors (residuals) of the model
+
+        Parameters
+        ----------
+        params : array_like
+            The model parameters.
+
+        Returns
+        -------
+        ndarray
+            The errors evaluated at `params`.
+
+        Notes
+        -----
+        Must be overridden by a subclass.
+        """
         raise NotImplementedError
 
     def loglike(self, params):
@@ -59,6 +83,11 @@ class TSMLEModel(LikelihoodModel):
         ----------
         params : array_like
             The model parameters
+
+        Returns
+        -------
+        float
+            The log-likelihood evaluated at `params`.
 
         Notes
         -----
@@ -89,17 +118,27 @@ class TSMLEModel(LikelihoodModel):
         ----------
         start_params : array_like, optional
             Initial guess of the solution for the loglikelihood maximization.
+            If not provided, the model's ``_start_params`` attribute is used
+            when it exists.
         maxiter : int, optional
             The maximum number of iterations to perform.
         method : str, optional
             The optimizer to use.  The default is "fmin".
         tol : float, optional
-            The convergence tolerance.
+            The convergence tolerance of ``method="newton"``. The other
+            methods do not take it.
+
+        Returns
+        -------
+        LikelihoodModelResults
+            The results of the maximum likelihood estimation.
         """
         if start_params is None and hasattr(self, "_start_params"):
             start_params = self._start_params
         # start_params = np.concatenate((0.05*np.ones(self.nar + self.nma), [1]))
+        # Only method="newton" has a tol argument
+        kwargs = {"tol": tol} if method == "newton" else {}
         mlefit = super().fit(
-            start_params=start_params, maxiter=maxiter, method=method, tol=tol
+            start_params=start_params, maxiter=maxiter, method=method, **kwargs
         )
         return mlefit

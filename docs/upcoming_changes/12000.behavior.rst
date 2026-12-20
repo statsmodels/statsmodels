@@ -1,0 +1,6 @@
+- The ``pmf``, ``cdf`` and ``sf`` of ``DiscretizedCount`` with a non-zero
+  ``d_offset`` use the documented ``y = floor(x + d_offset)``, as ``rvs``,
+  ``ppf`` and ``isf`` do. They used the opposite sign, so that the
+  probabilities did not sum to one and the log-likelihood of
+  ``DiscretizedModel`` was wrong. Results for the default ``d_offset=0`` are
+  unchanged. :pr:`12000`

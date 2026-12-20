@@ -1,0 +1,5 @@
+- ``DiscretizedModel`` names its parameters after the shape parameters of the
+  distribution, for example ``a`` and ``s`` for a discretized gamma
+  distribution, in ``summary``, ``exog_names`` and string hypotheses of
+  ``t_test`` and ``wald_test``; they were ``par0``, ``par1``, ..., so
+  hypotheses written with those names need the new names. :pr:`12255`

@@ -1,5 +1,3 @@
-from statsmodels.compat.pandas import QUARTER_END
-
 from pathlib import Path
 import threading
 
@@ -190,7 +188,7 @@ def matlab_results():
         ].copy()
         dta_Q = us_data[["GDPC1", "ULCNFB"]].copy()
         dta_Q.index = dta_Q.index.to_timestamp()
-        dta_Q = dta_Q.resample(QUARTER_END).last()
+        dta_Q = dta_Q.resample("QE").last()
         dta_Q.index = dta_Q.index.to_period()
 
         dta_M["CPIAUCSL"] = (dta_M["CPIAUCSL"] / dta_M["CPIAUCSL"].shift(1) - 1) * 100

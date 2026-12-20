@@ -1,0 +1,8 @@
+- The ``mahalanobis`` distances in the results of
+  :meth:`~statsmodels.robust.covariance.CovM.fit`, ``CovDetS.fit`` and
+  ``CovDetMM.fit`` were computed with ``shape / scale`` instead of the
+  covariance ``shape * scale**2``, so that they were too large by the
+  factor ``scale**1.5`` and depended on the units of the data; for the hbk
+  data times 10 they flagged all 75 observations as outliers at the 0.975
+  chi-square cutoff. They now use the covariance, as documented. The
+  estimates do not change. :pr:`11579`

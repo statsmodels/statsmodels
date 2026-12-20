@@ -1,0 +1,4 @@
+- ``stats``, ``mean``, ``var``, ``std``, ``moment`` and ``fit`` without
+  starting values of the skew t distribution ``ACSkewT_gen`` raised a
+  ``TypeError`` with NumPy 2.5. The moments are computed in closed form; the
+  mean for ``df <= 1`` is nan. :pr:`11893`

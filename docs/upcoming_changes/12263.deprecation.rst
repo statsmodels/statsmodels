@@ -1,0 +1,3 @@
+- ``Describe`` is removed from ``statsmodels.stats.descriptivestats`` and
+  ``statsmodels.stats.api``. It has raised NotImplementedError since
+  statsmodels 0.14.0; use ``Description`` or ``describe`` instead. :pr:`12263`

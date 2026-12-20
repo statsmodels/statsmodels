@@ -28,11 +28,10 @@ get function drop imag if close to zero from numpy/scipy source, where?
 
 """
 
+import warnings
+
 import numpy as np
 from numpy import fft
-
-# import scipy.fftpack as fft
-from scipy import signal
 
 from statsmodels.graphics.utils import _import_mpl
 
@@ -44,6 +43,17 @@ from statsmodels.tsa.arima_process import ArmaProcess
 
 class ArmaFft(ArmaProcess):
     """fft tools for arma processes
+
+    .. deprecated:: 0.16.0
+
+       ``ArmaFft`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use :class:`statsmodels.tsa.arima_process.ArmaProcess`
+       (``periodogram`` with ``normalization="2pi"`` for the spectral
+       density, ``acovf`` for the autocovariances) or
+       :func:`scipy.signal.lfilter` instead. Its ``spdshift`` method is
+       known to omit the factor ``1 / (2 * pi)``, ``spdmapoly`` is known to
+       return complex values that are not the spectral density, and
+       ``filter2`` always raises an ImportError.
 
     This class contains several methods that are providing the same or similar
     returns to try out and test different implementations.
@@ -68,6 +78,15 @@ class ArmaFft(ArmaProcess):
     """
 
     def __init__(self, ar, ma, n):
+        warnings.warn(
+            f"statsmodels.sandbox.tsa.fftarma.{type(self).__name__} is "
+            "deprecated and will be removed in statsmodels 0.18.0. "
+            "Use statsmodels.tsa.arima_process.ArmaProcess "
+            '(periodogram with normalization="2pi", acovf) or '
+            "scipy.signal.lfilter instead.",
+            FutureWarning,
+            stacklevel=2,
+        )
         # duplicates now that are subclassing ArmaProcess
         super().__init__(ar, ma)
 
@@ -359,7 +378,9 @@ class ArmaFft(ArmaProcess):
     def spdmapoly(self, w, twosided=False):
         """ma only, need division for ar, use LagPolynomial"""
         if w is None:
-            w = np.linspace(0, np.pi, nfreq)
+            # nfreq is undefined, so w=None raises NameError (deprecated, not
+            # fixed)
+            w = np.linspace(0, np.pi, nfreq)  # noqa: F821
         return 0.5 / np.pi * self.mapoly(np.exp(w * 1j))
 
     def plot4(self, fig=None, nobs=100, nacf=20, nfreq=100):
@@ -394,143 +415,41 @@ class ArmaFft(ArmaProcess):
 
 
 def spdar1(ar, w):
+    """
+    Spectral density of an AR(1) process
+
+    .. deprecated:: 0.16.0
+
+       ``spdar1`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use
+       :func:`statsmodels.tsa.arima_process.arma_periodogram` with
+       ``normalization="2pi"`` instead. It is known to use only the first
+       lag coefficient when ``ar`` is a lag polynomial with more than one
+       lag.
+
+    Parameters
+    ----------
+    ar : float or sequence of float
+        The AR(1) coefficient ``rho``, or the AR lag polynomial
+        ``[1, -rho]``.
+    w : array_like
+        The frequencies.
+
+    Returns
+    -------
+    ndarray
+        The spectral density ``1 / (2 * pi * (1 + rho**2 - 2 * rho * cos(w)))``.
+    """
+    warnings.warn(
+        "statsmodels.sandbox.tsa.fftarma.spdar1 is deprecated and will be "
+        "removed in statsmodels 0.18.0. Use "
+        "statsmodels.tsa.arima_process.arma_periodogram with "
+        'normalization="2pi" instead.',
+        FutureWarning,
+        stacklevel=2,
+    )
     if np.ndim(ar) == 0:
         rho = ar
     else:
         rho = -ar[1]
     return 0.5 / np.pi / (1 + rho * rho - 2 * rho * np.cos(w))
-
-
-if __name__ == "__main__":
-
-    def maxabs(x, y):
-        return np.max(np.abs(x - y))
-
-    nobs = 200  # 10000
-    ar = [1, 0.0]
-    ma = [1, 0.0]
-    ar2 = np.zeros(nobs)
-    ar2[:2] = [1, -0.9]
-
-    uni = np.zeros(nobs)
-    uni[0] = 1.0
-    # arrep = signal.lfilter(ma, ar, ar2)
-    # marep = signal.lfilter([1],arrep, uni)
-    # same faster:
-    arcomb = np.convolve(ar, ar2, mode="same")
-    marep = signal.lfilter(ma, arcomb, uni)  # [len(ma):]
-    print(marep[:10])
-    mafr = fft.fft(marep)
-
-    rvs = np.random.normal(size=nobs)
-    datafr = fft.fft(rvs)
-    y = fft.ifft(mafr * datafr)
-    print(np.corrcoef(np.c_[y[2:], y[1:-1], y[:-2]], rowvar=0))
-
-    arrep = signal.lfilter([1], marep, uni)
-    print(arrep[:20])  # roundtrip to ar
-    arfr = fft.fft(arrep)
-    yfr = fft.fft(y)
-    x = fft.ifft(arfr * yfr).real  # imag part is e-15
-    # the next two are equal, roundtrip works
-    print(x[:5])
-    print(rvs[:5])
-    print(np.corrcoef(np.c_[x[2:], x[1:-1], x[:-2]], rowvar=0))
-
-    # ARMA filter using fft with ratio of fft of ma/ar lag polynomial
-    # seems much faster than using lfilter
-
-    # padding, note arcomb is already full length
-    arcombp = np.zeros(nobs)
-    arcombp[: len(arcomb)] = arcomb
-    map_ = np.zeros(nobs)  # rename: map was shadowing builtin
-    map_[: len(ma)] = ma
-    ar0fr = fft.fft(arcombp)
-    ma0fr = fft.fft(map_)
-    y2 = fft.ifft(ma0fr / ar0fr * datafr)
-    # the next two are (almost) equal in real part, almost zero but different in imag
-    print(y2[:10])
-    print(y[:10])
-    print(maxabs(y, y2))  # from chfdiscrete
-    # 1.1282071239631782e-014
-
-    ar = [1, -0.4]
-    ma = [1, 0.2]
-
-    arma1 = ArmaFft([1, -0.5, 0, 0, 0, 00, -0.7, 0.3], [1, 0.8], nobs)
-
-    nfreq = nobs
-    w = np.linspace(0, np.pi, nfreq)
-    w2 = np.linspace(0, 2 * np.pi, nfreq)
-
-    plt = _import_mpl()
-
-    plt.close("all")
-
-    plt.figure()
-    spd1, w1 = arma1.spd(2**10)
-    print(spd1.shape)
-    _ = plt.plot(spd1)
-    plt.title("spd fft complex")
-
-    plt.figure()
-    spd2, w2 = arma1.spdshift(2**10)
-    print(spd2.shape)
-    _ = plt.plot(w2, spd2)
-    plt.title("spd fft shift")
-
-    plt.figure()
-    spd3, w3 = arma1.spddirect(2**10)
-    print(spd3.shape)
-    _ = plt.plot(w3, spd3)
-    plt.title("spd fft direct")
-
-    plt.figure()
-    spd3b = arma1._spddirect2(2**10)
-    print(spd3b.shape)
-    _ = plt.plot(spd3b)
-    plt.title("spd fft direct mirrored")
-
-    plt.figure()
-    spdr, wr = arma1.spdroots(w)
-    print(spdr.shape)
-    plt.plot(w, spdr)
-    plt.title("spd from roots")
-
-    plt.figure()
-    spdar1_ = spdar1(arma1.ar, w)
-    print(spdar1_.shape)
-    _ = plt.plot(w, spdar1_)
-    plt.title("spd ar1")
-
-    plt.figure()
-    wper, spdper = arma1.periodogram(nfreq)
-    print(spdper.shape)
-    _ = plt.plot(w, spdper)
-    plt.title("periodogram")
-
-    startup = 1000
-    rvs = arma1.generate_sample(startup + 10000)[startup:]
-    import matplotlib.mlab as mlb
-
-    plt.figure()
-    sdm, wm = mlb.psd(x)
-    print("sdm.shape", sdm.shape)
-    sdm = sdm.ravel()
-    plt.plot(wm, sdm)
-    plt.title("matplotlib")
-
-    from nitime.algorithms import LD_AR_est
-
-    # yule_AR_est(s, order, Nfreqs)
-    wnt, spdnt = LD_AR_est(rvs, 10, 512)
-    plt.figure()
-    print("spdnt.shape", spdnt.shape)
-    _ = plt.plot(spdnt.ravel())
-    print(spdnt[:10])
-    plt.title("nitime")
-
-    fig = plt.figure()
-    arma1.plot4(fig)
-
-    # plt.show()

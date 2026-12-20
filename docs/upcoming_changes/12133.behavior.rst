@@ -1,0 +1,4 @@
+- ``TreatmentEffect.ipw`` and ``ra`` raise a ``ValueError`` for a
+  zero-dimensional or one-element array ``effect_group``, which was
+  undocumented and gave the estimates of "all" or raised another error.
+  :pr:`12133`

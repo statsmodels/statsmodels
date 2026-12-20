@@ -139,13 +139,29 @@ class TestRlm(CheckRlmResultsMixin):
     def test_summary2(self):
         self.res1.summary2()
 
-    @pytest.mark.smoke
     def test_chisq(self):
-        assert isinstance(self.res1.chisq, np.ndarray)
+        # chisq is the square of the z statistic, so its chi2(1) tail
+        # probability is the two-sided normal p-value
+        chisq = self.res1.chisq
+        assert isinstance(chisq, np.ndarray)
+        assert_allclose(chisq, self.res1.tvalues**2, rtol=1e-12)
+        assert_allclose(stats.chi2.sf(chisq, 1), self.res1.pvalues, rtol=1e-10)
 
-    @pytest.mark.smoke
     def test_predict(self):
-        assert isinstance(self.model.predict(self.res1.params), np.ndarray)
+        model = self.res1.model
+        params = self.res1.params
+        fitted = model.predict(params)
+        assert isinstance(fitted, np.ndarray)
+        # the reference fitted values are endog minus the reference residuals
+        assert_almost_equal(fitted, model.endog - self.res2.resid, DECIMAL_4)
+        # a new design: the rows of exog, as array, list and DataFrame
+        exog_new = model.exog[[2, 5, 11]]
+        expected = exog_new @ params
+        for exog in (exog_new, exog_new.tolist(), pd.DataFrame(exog_new)):
+            pred = model.predict(params, exog=exog)
+            assert isinstance(pred, np.ndarray)
+            assert_allclose(pred, expected, rtol=1e-13)
+            assert_allclose(pred, fitted[[2, 5, 11]], rtol=1e-13)
 
 
 class TestHampel(TestRlm):
@@ -339,6 +355,31 @@ def test_rlm_start_values_errors():
         model.fit(start_params=start_params)
 
 
+@pytest.mark.parametrize("update_scale", [True, False])
+def test_rlm_start_scale(update_scale):
+    data = load_stackloss()
+    exog = sm.add_constant(data.exog, prepend=False)
+    model = RLM(data.endog, exog, M=norms.HuberT())
+    start_scale = 3.5
+    res = model.fit(start_scale=start_scale, update_scale=update_scale, tol=1e-12)
+    resid = data.endog - exog @ res.params
+    if update_scale:
+        # the start scale only enters the first weights; the scale is then
+        # reestimated, and HuberT has a unique solution
+        res_default = model.fit(tol=1e-12)
+        assert_allclose(res.params, res_default.params, rtol=1e-7)
+        assert_allclose(res.scale, mad(resid, center=0), rtol=1e-12)
+        assert res.fit_options["scale_est"] == "mad"
+    else:
+        assert_allclose(res.scale, start_scale, rtol=1e-15)
+        assert res.fit_options["scale_est"] == "fixed"
+    # the weighted normal equations hold at the reported scale; the score is
+    # zero, so atol, after dividing by the size of the terms of each sum
+    weights = norms.HuberT().weights(resid / res.scale)
+    score = exog.T @ (weights * resid)
+    assert_allclose(score / (np.abs(exog.T) @ np.abs(resid)), 0, atol=1e-10)
+
+
 def test_rlm_scale_est_callback_receives_model():
     data = sm.datasets.stackloss.load_pandas()
     exog = sm.add_constant(data.exog, prepend=False)
@@ -468,6 +509,15 @@ def test_fit_history_scale():
     assert_allclose(hist_scale[-1], res.scale)
 
 
+def test_summary_fit_options_note():
+    # the text summary notes that the fit options are those of the last fit
+    data = load_stackloss()
+    data.exog = sm.add_constant(data.exog, prepend=False)
+    res = RLM(data.endog, data.exog, M=norms.HuberT()).fit()
+    text = str(res.summary())
+    assert text.count("If the model instance has been used for another fit") == 1
+
+
 def test_summary_after_remove_data():
     # summary() must still work after remove_data() has been called
     data = load_stackloss()
@@ -496,6 +546,62 @@ def test_summary_title():
     smry = res.summary(title=custom_title)
     assert custom_title in str(smry)
     assert default_title not in str(smry)
+
+
+@pytest.mark.parametrize("d", [2.5, 1.345])
+def test_summary_huber_scale_name(d):
+    # The summaries showed the default object repr of HuberScale, with its
+    # memory address, which also widened the summary table.
+    data = load_stackloss()
+    data.exog = sm.add_constant(data.exog, prepend=False)
+    res = RLM(data.endog, data.exog, M=norms.HuberT()).fit(scale_est=HuberScale(d=d))
+    text = str(res.summary())
+    rows = [row for row in text.splitlines() if row.startswith("Scale Est.:")]
+    assert rows[0].split() == ["Scale", "Est.:", f"HuberScale(d={d})"]
+    assert "object at" not in text
+    # the object repr widened the top table to 126 characters
+    rule_widths = [len(row) for row in text.splitlines() if set(row) == {"="}]
+    assert max(rule_widths) <= 80
+    text2 = str(res.summary2())
+    assert f"HuberScale(d={d})" in text2
+    assert "object at" not in text2
+    assert repr(HuberScale(d=d)) == f"HuberScale(d={d})"
+
+
+def _scale_aad(resid):
+    return np.sqrt(np.pi / 2) * np.mean(np.abs(resid - np.median(resid)))
+
+
+def _scale_aad_model(model, resid):
+    return _scale_aad(resid)
+
+
+@pytest.mark.parametrize("two_args", [False, True])
+def test_summary_scale_est_function_name(two_args):
+    # The summaries showed the repr of a function given as scale_est,
+    # "<function _scale_aad at 0x...>", which also widened the
+    # summary table.
+    data = load_stackloss()
+    data.exog = sm.add_constant(data.exog, prepend=False)
+    func = _scale_aad_model if two_args else _scale_aad
+    res = RLM(data.endog, data.exog, M=norms.HuberT()).fit(scale_est=func)
+    assert res.fit_options["scale_est"] == func.__name__
+    text = str(res.summary())
+    rows = [row for row in text.splitlines() if row.startswith("Scale Est.:")]
+    assert rows[0].split() == ["Scale", "Est.:", func.__name__]
+    assert "<function" not in text
+    rule_widths = [len(row) for row in text.splitlines() if set(row) == {"="}]
+    assert max(rule_widths) <= 80
+    text2 = str(res.summary2())
+    rows2 = [row for row in text2.splitlines() if "Scale Est.:" in row]
+    assert rows2[0].split()[-3:] == ["Scale", "Est.:", func.__name__]
+    assert "<function" not in text2
+    # the function estimated the scale from the final residuals; a function
+    # of the residuals alone is corrected by sqrt(nobs / df_resid)
+    expected = _scale_aad(res.resid)
+    if not two_args:
+        expected *= np.sqrt(res.nobs / res.df_resid)
+    assert_allclose(res.scale, expected, rtol=1e-12)
 
 
 def test_fit_invalid_options_raise():
@@ -541,6 +647,29 @@ def test_rlm_results_direct_construction_validates_cov():
 
     with pytest.raises(ValueError, match="cov"):
         RLMResults(mod, res.params, res.normalized_cov_params, res.scale, cov="H4")
+
+
+@pytest.mark.parametrize("return_fmt", ["text", "html"])
+def test_summary_return_fmt_deprecated(return_fmt):
+    # return_fmt has never changed the output; passing it warns
+    data = load_stackloss()
+    data.exog = sm.add_constant(data.exog, prepend=False)
+    res = RLM(data.endog, data.exog, M=norms.HuberT()).fit()
+
+    def without_clock(smry):
+        # the Date and Time rows change between two calls
+        lines = smry.as_text().splitlines()
+        return [line for line in lines if not line.startswith(("Date:", "Time:"))]
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        expected = without_clock(res.summary())
+
+    with pytest.warns(FutureWarning, match="return_fmt of RLMResults") as record:
+        smry = res.summary(return_fmt=return_fmt)
+    assert record[0].filename == __file__
+    assert isinstance(smry, Summary)
+    assert without_clock(smry) == expected
 
 
 def test_mad_iqr_nonpositive_c_raises():

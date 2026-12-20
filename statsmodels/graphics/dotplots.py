@@ -1,6 +1,7 @@
 import numpy as np
 
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation.validation import _check_complex
 
 from . import utils
 
@@ -27,7 +28,8 @@ def dot_plot(points, intervals=None, lines=None, sections=None,
         of `intervals` are either scalars or sequences of length 2.  A
         scalar indicates the half width of a symmetric interval.  A
         sequence of length 2 contains the left and right half-widths
-        (respectively) of a nonsymmetric interval.  If None, no
+        (respectively) of a nonsymmetric interval.  The elements must
+        be all scalars or all sequences of length 2.  If None, no
         intervals are drawn.
     lines : array_like, optional
         A grouping variable indicating which points/intervals are
@@ -76,15 +78,15 @@ def dot_plot(points, intervals=None, lines=None, sections=None,
         they are drawn vertically.
     show_names : {'both', 'left', 'right'}, optional
         Determines whether labels (names) are shown in the left and/or
-        right margins (top/bottom margins if `horizontal` is True).
-        If `both`, labels are drawn in both margins, if 'left', labels
-        are drawn in the left or top margin.  If `right`, labels are
-        drawn in the right or bottom margin.
+        right margins (bottom/top margins if `horizontal` is False).
+        If 'both', labels are drawn in both margins, if 'left', labels
+        are drawn in the left (bottom) margin.  If 'right', labels are
+        drawn in the right (top) margin.
     fmt_left_name : callable, optional
-        The left/top margin names are passed through this function
+        The left (bottom) margin names are passed through this function
         before drawing on the plot.
     fmt_right_name : callable, optional
-        The right/bottom margin names are passed through this function
+        The right (top) margin names are passed through this function
         before drawing on the plot.
     show_section_titles : bool or None, optional
         If None, section titles are drawn only if there is more than
@@ -103,6 +105,15 @@ def dot_plot(points, intervals=None, lines=None, sections=None,
     -----
     `points`, `intervals`, `lines`, `sections`, `styles` must all have
     the same length whenever present.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `points` are converted to double. The interval ends of small
+       integer points, such as uint8 counts, wrapped around.
+
+       Complex ``points`` or ``intervals`` with a nonzero imaginary part is deprecated
+       and gives a ``FutureWarning``. It will raise a ``TypeError`` after statsmodels
+       0.18 is released.
 
     References
     ----------
@@ -129,17 +140,31 @@ def dot_plot(points, intervals=None, lines=None, sections=None,
     from matplotlib import transforms
 
     # Convert to numpy arrays if that is not what we are given.
-    points = np.asarray(points)
+    points = array_like(points, "points", dtype=np.floating)
 
     def asarray_or_none(x):
         return None if x is None else np.asarray(x)
 
-    intervals = asarray_or_none(intervals)
+    intervals = array_like(intervals, "intervals", dtype=np.floating, optional=True)
+    points = _check_complex(points, "points")
+    intervals = _check_complex(intervals, "intervals")
     lines = asarray_or_none(lines)
     sections = asarray_or_none(sections)
     styles = asarray_or_none(styles)
 
     show_names = string_like(show_names, "show_names", options=("both", "left", "right"))
+
+    # The orders are searched with `in` and `list.index`, which a Series
+    # (membership in its index) and an ndarray (no index method) do not
+    # support. Plain lists of the elements do.
+    def list_or_none(x, name):
+        if x is None:
+            return None
+        return array_like(x, name, dtype=None, ndim=1).tolist()
+
+    section_order = list_or_none(section_order, "section_order")
+    line_order = list_or_none(line_order, "line_order")
+    styles_order = list_or_none(styles_order, "styles_order")
 
     # Total number of points
     npoint = len(points)

@@ -1,0 +1,7 @@
+- ``GLMGam.fit_regularized`` raises ``NotImplementedError`` for the elastic
+  net with ``L1_wt`` greater than 0, its default, and for ``refit=True`` with
+  ``method="l1_slsqp"``. Before, these raised ``AttributeError``. The ridge
+  fit (``L1_wt=0``) and ``method="l1_slsqp"`` without refit are unchanged.
+  The docstrings of ``GLMGam.fit_regularized`` and
+  ``LogitGam.fit_regularized`` say that their penalty is added to the
+  smoothing penalty. :issue:`6219`, :pr:`12217`

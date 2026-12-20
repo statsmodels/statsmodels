@@ -1,0 +1,4 @@
+- ``QIF.fit`` no longer overwrites a ``start_params`` array or Series with the
+  estimate, and accepts integer ``start_params``, which raised an error.
+  ``maxiter``, ``tol``, ``gtol`` and ``ddof_scale`` are validated;
+  ``maxiter=0`` raised an ``UnboundLocalError``. :pr:`11723`

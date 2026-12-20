@@ -86,6 +86,47 @@ from statsmodels.compat.python import lmap, lrange
 import csv
 from itertools import cycle, zip_longest
 from pathlib import Path
+import warnings
+
+from statsmodels.tools.validation import (
+    int_like,
+    is_bool_like,
+    is_int_like,
+    string_like,
+)
+
+
+def _csv_labels(value, name):
+    """
+    Return a bool, or the headers or stubs of csv2st as a tuple of str
+    """
+    if is_bool_like(value, strict=True):
+        return bool(value)
+    if isinstance(value, str):
+        warnings.warn(
+            f"{name} that is a str is split into its characters. This is "
+            "deprecated and will raise a TypeError after statsmodels 0.18 is "
+            f"released. Pass {name} as a sequence of str.",
+            FutureWarning,
+            stacklevel=3,
+        )
+    try:
+        return tuple(str(val) for val in value)
+    except TypeError:
+        raise TypeError(f"{name} must be a bool or a sequence of str") from None
+
+
+def _has_items(seq):
+    """
+    Test whether a sequence of headers or stubs is not empty
+
+    The truth value of an array or a pandas object is ambiguous, so the length
+    is used when there is one. An iterator has no length and is not empty.
+    """
+    try:
+        return len(seq) > 0
+    except TypeError:
+        return bool(seq)
 
 
 def csv2st(csvfile, headers=False, stubs=False, title=None):
@@ -94,7 +135,7 @@ def csv2st(csvfile, headers=False, stubs=False, title=None):
 
     Parameters
     ----------
-    csvfile : str
+    csvfile : str or path-like
         Path to a file containing comma separated values.
     headers : bool or tuple of str, optional
         The first row may contain headers: set headers=True. Can also
@@ -110,12 +151,23 @@ def csv2st(csvfile, headers=False, stubs=False, title=None):
     SimpleTable
         The table created from the CSV file.
     """
+    headers = _csv_labels(headers, "headers")
+    stubs = _csv_labels(stubs, "stubs")
+    try:
+        title = string_like(title, "title", optional=True, lower=False)
+    except TypeError:
+        warnings.warn(
+            "title must be a str or None. Any other type is deprecated and "
+            "will raise a TypeError after statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=2,
+        )
     rows = list()
     with Path(csvfile).open(encoding="utf-8") as fh:
         reader = csv.reader(fh)
         use_stubs = stubs is True
         if headers is True:
-            _headers = next(reader)
+            _headers = next(reader, [])  # none for a file without rows
             if use_stubs:
                 # The first column of the header row labels the stub
                 # column, which has no corresponding entry once the stub
@@ -124,7 +176,7 @@ def csv2st(csvfile, headers=False, stubs=False, title=None):
         elif headers is False:
             _headers = ()
         else:
-            _headers = tuple(str(val) for val in headers)
+            _headers = headers
         if use_stubs:
             _stubs = list()
             for row in reader:
@@ -132,13 +184,13 @@ def csv2st(csvfile, headers=False, stubs=False, title=None):
                     _stubs.append(row[0])
                     rows.append(row[1:])
         else:  # no stubs, or stubs provided
+            _stubs = () if stubs is False else stubs
             for row in reader:
                 if row:
                     rows.append(row)
-        if stubs is False:
-            _stubs = ()
-    ncols = len(rows[0])
-    if any(len(row) != ncols for row in rows):
+    if not rows and not _headers:
+        raise OSError("The CSV file has no rows.")
+    if any(len(row) != len(rows[0]) for row in rows):
         raise OSError("All rows of CSV file must have same length.")
     return SimpleTable(data=rows, headers=_headers, stubs=_stubs, title=title)
 
@@ -156,14 +208,15 @@ class SimpleTable(list):
 
     Examples
     --------
+    >>> from statsmodels.iolib.table import SimpleTable
     >>> mydata = [[11,12],[21,22]]  # data MUST be 2-dimensional
     >>> myheaders = [ "Column 1", "Column 2" ]
     >>> mystubs = [ "Row 1", "Row 2" ]
-    >>> tbl = text.SimpleTable(mydata, myheaders, mystubs, title="Title")
+    >>> tbl = SimpleTable(mydata, myheaders, mystubs, title="Title")
     >>> print( tbl )
     >>> print( tbl.as_html() )
         # set column specific data formatting
-    >>> tbl = text.SimpleTable(mydata, myheaders, mystubs, data_fmts=["%3.2f","%d"])
+    >>> tbl = SimpleTable(mydata, myheaders, mystubs, data_fmts=["%3.2f","%d"])
     >>> print( tbl.as_csv() )
     >>> with open('c:/temp/temp.tex','w') as fh:
     ...    fh.write( tbl.as_latex_tabular() )
@@ -178,12 +231,24 @@ class SimpleTable(list):
             R rows by K columns of table elements
         headers : sequence of str, optional
             sequence of K strings, one per header
+
+            .. deprecated:: 0.16.0
+
+               A str, which is split into characters, is deprecated and will
+               raise a TypeError after statsmodels 0.18 is released.
         stubs : sequence of str, optional
-            sequence of R strings, one per stub
+            sequence of R strings, one per stub. A str is deprecated as for
+            `headers`.
         title : str, optional
             title of the table
         datatypes : list of int, optional
             indexes to `data_fmts`
+
+            .. versionchanged:: 0.16.0
+
+               NumPy integers are indexes, as ints are. Bools are not. A
+               ``colwidths`` option that is a NumPy integer or an integral
+               float is the width of every column, as an int is.
         txt_fmt : dict, optional
             text formatting options
         ltx_fmt : dict, optional
@@ -259,9 +324,19 @@ class SimpleTable(list):
         -----
         A header row does not receive a stub.
         """
-        if headers:
+        for name, labels in (("headers", headers), ("stubs", stubs)):
+            if isinstance(labels, str) and labels:
+                warnings.warn(
+                    f"{name} that is a str is split into its characters. This "
+                    "is deprecated and will raise a TypeError after "
+                    f"statsmodels 0.18 is released. Pass {name} as a sequence "
+                    "of str.",
+                    FutureWarning,
+                    stacklevel=3,
+                )
+        if _has_items(headers):
             self.insert_header_row(0, headers, dec_below="header_dec_below")
-        if stubs:
+        if _has_items(stubs):
             self.insert_stubs(0, stubs)
 
     def insert(self, idx, row, datatype=None):
@@ -271,19 +346,54 @@ class SimpleTable(list):
         Parameters
         ----------
         idx : int
-            The index at which to insert the row.
+            The index at which to insert the row. A bool is deprecated.
         row : sequence of data or cells
             The row to insert.
-        datatype : str, optional
-            The datatype of the row, e.g., 'data' or 'header'. If None,
-            taken from ``row.datatype`` if available.
+        datatype : str or int, optional
+            The datatype of the row, e.g., 'data' or 'header', or the index
+            of a data format, which is the datatype of its cells that have
+            none of their own. Other types are deprecated. If None,
+            taken from ``row.datatype`` if available, otherwise 'data'.
+            The cells of a 'data' row that have no datatype of their own
+            have the datatypes of the columns of the data, as in a new table.
+
+            .. versionchanged:: 0.16.0
+
+               A row of data can be inserted: before, the table could not be
+               formatted, as its cells had no datatype that is a format.
         """
+        if isinstance(idx, bool):
+            warnings.warn(
+                "idx that is a bool is deprecated and will raise a TypeError "
+                "after statsmodels 0.18 is released. Pass an int.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            idx = int(idx)
+        idx = int_like(idx, "idx", strict=True)
         if datatype is None:
+            datatype = getattr(row, "datatype", None)
+        if datatype is None:
+            datatype = "data"
+        if not is_int_like(datatype, strict=True):
             try:
-                datatype = row.datatype
-            except AttributeError:
-                pass
+                datatype = string_like(datatype, "datatype", lower=False)
+            except TypeError:
+                warnings.warn(
+                    "datatype must be a str or an int. Any other type is "
+                    "deprecated and will raise a TypeError after statsmodels "
+                    "0.18 is released.",
+                    FutureWarning,
+                    stacklevel=2,
+                )
         row = self._Row(row, datatype=datatype, table=self)
+        if datatype == "data":
+            # the cells of a data row have the datatypes of the data columns
+            dtypes = cycle(self._datatypes or lrange(len(row)))
+            for cell in row:
+                dtype = next(dtypes)
+                if cell._datatype in (None, "data"):
+                    cell.datatype = dtype
         list.insert(self, idx, row)
 
     def insert_header_row(self, rownum, headers, dec_below="header_dec_below"):
@@ -367,7 +477,12 @@ class SimpleTable(list):
 
     def pad(self, s, width, align):
         """
-        DEPRECATED: just use the pad function
+        Pad a string; use the pad function of this module instead
+
+        .. deprecated:: 0.16.0
+
+           ``SimpleTable.pad`` is deprecated and will be removed after
+           statsmodels 0.18 is released. Use ``statsmodels.iolib.table.pad``.
 
         Parameters
         ----------
@@ -383,6 +498,13 @@ class SimpleTable(list):
         str
             The padded string.
         """
+        warnings.warn(
+            "SimpleTable.pad is deprecated and will be removed after "
+            "statsmodels 0.18 is released. Use statsmodels.iolib.table.pad "
+            "instead.",
+            FutureWarning,
+            stacklevel=2,
+        )
         return pad(s, width, align)
 
     def _get_colwidths(self, output_format, **fmt_dict):
@@ -411,8 +533,8 @@ class SimpleTable(list):
             return [0] * ncols
         elif request is None:  # assume no extra space desired (e.g, CSV)
             request = [0] * ncols
-        elif isinstance(request, int):
-            request = [request] * ncols
+        elif is_int_like(request):
+            request = [int(request)] * ncols
         elif len(request) < ncols:
             request = [request[i % len(request)] for i in range(ncols)]
         min_widths = []
@@ -475,10 +597,7 @@ class SimpleTable(list):
         """
         output_format = get_output_format(output_format)
         # first get the default formatting
-        try:
-            fmt = self.output_formats[output_format].copy()
-        except KeyError as exc:
-            raise ValueError(f"Unknown format: {output_format}") from exc
+        fmt = self.output_formats[output_format].copy()
         # then, add formatting specific to this call
         fmt.update(fmt_dict)
         return fmt
@@ -502,7 +621,7 @@ class SimpleTable(list):
         """
         # fetch the format, which may just be default_csv_format
         fmt = self._get_fmt("csv", **fmt_dict)
-        return self.as_text(**fmt)
+        return self._as_text("csv", fmt)
 
     def as_text(self, **fmt_dict):
         """
@@ -521,9 +640,29 @@ class SimpleTable(list):
         """
         # fetch the text format, override with fmt_dict
         fmt = self._get_fmt("txt", **fmt_dict)
+        return self._as_text("txt", fmt)
+
+    def _as_text(self, output_format, fmt):
+        """
+        Return the table as text, with the row formats of an output format
+
+        Parameters
+        ----------
+        output_format : str
+            One of 'txt' or 'csv'.
+        fmt : dict
+            The formatting options of the table.
+
+        Returns
+        -------
+        str
+            The table formatted as text.
+        """
         # get rows formatted as strings
-        formatted_rows = [row.as_string("text", **fmt) for row in self]
-        rowlen = len(formatted_rows[-1])  # do not use header row
+        formatted_rows = [row.as_string(output_format, **fmt) for row in self]
+        # The width of the last row, without the decoration line below it (a
+        # table without data rows ends with the header row and its rule)
+        rowlen = len(formatted_rows[-1].split("\n")[0])
 
         # place decoration above the table body, if desired
         table_dec_above = fmt.get("table_dec_above", "=")
@@ -803,10 +942,7 @@ class Row(list):
         """
         output_format = get_output_format(output_format)
         # first get the default formatting
-        try:
-            fmt = default_fmts[output_format].copy()
-        except KeyError as exc:
-            raise ValueError(f"Unknown format: {output_format}") from exc
+        fmt = default_fmts[output_format].copy()
         # second get table specific formatting (if possible)
         try:
             fmt.update(self.table.output_formats[output_format])
@@ -910,7 +1046,7 @@ class Row(list):
             result = row_as_string
         else:
             output_format = get_output_format(output_format)
-            if output_format == "txt":
+            if output_format in ("txt", "csv"):
                 row0len = len(row_as_string)
                 dec_len = len(dec_below)
                 repeat, addon = divmod(row0len, dec_len)
@@ -951,8 +1087,9 @@ class Cell:
         if isinstance(data, Cell):
             # might have passed a Cell instance
             self.data = data.data
-            self._datatype = data.datatype
-            self._fmt = data._fmt
+            # a cell without a row and a datatype has no datatype to copy
+            self._datatype = data.datatype if data.row is not None else data._datatype
+            self._fmt = dict(data._fmt)
         else:
             self.data = data
             self._datatype = datatype
@@ -982,10 +1119,7 @@ class Cell:
         """
         output_format = get_output_format(output_format)
         # first get the default formatting
-        try:
-            fmt = default_fmts[output_format].copy()
-        except KeyError as exc:
-            raise ValueError(f"Unknown format: {output_format}") from exc
+        fmt = default_fmts[output_format].copy()
         # then get any table specific formatting
         try:
             fmt.update(self.row.table.output_formats[output_format])
@@ -1021,8 +1155,8 @@ class Cell:
         fmt = self._get_fmt(output_format, **fmt_dict)
         datatype = self.datatype
         data_aligns = fmt.get("data_aligns", "c")
-        if isinstance(datatype, int):
-            align = data_aligns[datatype % len(data_aligns)]
+        if is_int_like(datatype, strict=True):
+            align = data_aligns[int(datatype) % len(data_aligns)]
         elif datatype == "stub":
             # still support deprecated `stubs_align`
             align = fmt.get("stubs_align") or fmt.get("stub_align", "l")
@@ -1099,8 +1233,8 @@ class Cell:
             if data_fmt is None:
                 data_fmt = "%s"
             data_fmts = [data_fmt]
-        if isinstance(datatype, int):
-            datatype = datatype % len(data_fmts)  # constrain to indexes
+        if is_int_like(datatype, strict=True):
+            datatype = int(datatype) % len(data_fmts)  # constrain to indexes
             data_fmt = data_fmts[datatype]
             if isinstance(data_fmt, str):
                 content = data_fmt % (data,)

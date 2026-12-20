@@ -1,0 +1,5 @@
+- Correct the docstrings of ``DiscreteResults``, its ``get_margeff``,
+  ``info_criteria`` and ``summary``, and of
+  ``statsmodels.discrete.discrete_margins``: the accepted values of ``at`` and
+  ``method``, the errors raised, the return values and the attributes of
+  ``DiscreteMargins``. :pr:`11959`

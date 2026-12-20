@@ -1,0 +1,4 @@
+- The Notes of ``SurvfuncRight`` and ``CumIncidenceRight`` say why the
+  default bandwidth of the product kernel is larger than the bandwidths of
+  Zeng (2004): those undersmooth for root-n inference, and with ``exog`` the
+  estimates report no standard errors. :pr:`12278`

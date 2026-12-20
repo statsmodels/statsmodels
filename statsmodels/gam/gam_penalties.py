@@ -146,9 +146,9 @@ class MultivariateGamPenalty(Penalty):
     ----------
     multivariate_smoother : instance
         instance of additive smoother or spline class
-    alpha : list of float
-        default penalty weight, list with length equal to the number of smooth
-        terms. ``alpha`` can also be provided to each method.
+    alpha : sequence of float
+        default penalty weight, one for each smooth term. ``alpha`` can also
+        be provided to each method.
     weights : array_like, optional
         currently not used
         is a list of doubles of the same length as alpha or a list
@@ -163,9 +163,8 @@ class MultivariateGamPenalty(Penalty):
     ----------
     multivariate_smoother : instance
         instance of additive smoother or spline class
-    alpha : list of float
-        default penalty weight, list with length equal to the number of smooth
-        terms
+    alpha : sequence of float
+        default penalty weight, one for each smooth term
     weights : array_like
         currently not used
     start_idx : int
@@ -236,7 +235,7 @@ class MultivariateGamPenalty(Penalty):
         ----------
         params : ndarray
             coefficients in the regression model
-        alpha : list of float, optional
+        alpha : sequence of float, optional
             penalty weights
 
         Returns
@@ -262,7 +261,7 @@ class MultivariateGamPenalty(Penalty):
         ----------
         params : ndarray
             coefficients in the regression model
-        alpha : list of float, optional
+        alpha : sequence of float, optional
             penalty weights
 
         Returns
@@ -288,7 +287,7 @@ class MultivariateGamPenalty(Penalty):
         ----------
         params : ndarray
             coefficients in the regression model
-        alpha : list of float, optional
+        alpha : sequence of float, optional
             penalty weights
 
         Returns
@@ -312,7 +311,7 @@ class MultivariateGamPenalty(Penalty):
 
         Parameters
         ----------
-        alpha : list of float, optional
+        alpha : sequence of float, optional
             penalty weights
 
         Returns

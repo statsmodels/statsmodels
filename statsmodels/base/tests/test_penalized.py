@@ -9,16 +9,22 @@ import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
+import pandas as pd
 import pytest
+from scipy import stats
 
 from statsmodels.base._penalized import PenalizedMixin
 import statsmodels.base._penalties as smpen
-from statsmodels.discrete.discrete_model import Logit, Poisson, Probit
+from statsmodels.discrete.discrete_model import (
+    Logit,
+    NegativeBinomialP,
+    Poisson,
+    Probit,
+)
 from statsmodels.genmod.families import family
 from statsmodels.genmod.generalized_linear_model import GLM
-from statsmodels.sandbox.regression.penalized import TheilGLS
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.testing import warns_or_none
+from statsmodels.tools.testing import Holder, warns_or_none
 
 
 class PoissonPenalized(PenalizedMixin, Poisson):
@@ -34,6 +40,10 @@ class ProbitPenalized(PenalizedMixin, Probit):
 
 
 class GLMPenalized(PenalizedMixin, GLM):
+    pass
+
+
+class NegativeBinomialPPenalized(PenalizedMixin, NegativeBinomialP):
     pass
 
 
@@ -562,12 +572,15 @@ class TestPenalizedLogitOraclePenalized2(CheckPenalizedLogit):
         modp = LogitPenalized(y, x[:, : cls.k_nonzero], penal=cls.penalty)
         modp.pen_weight *= 0.5
         modp.penal.tau = 0.05
-        cls.res2 = modp.fit(method="bfgs", maxiter=100, disp=0)
+        # The refit of the trimmed fit starts at the estimates of the first
+        # fit, so that both fits need a small gtol to agree
+        fit_kwds = {"method": "bfgs", "maxiter": 1000, "gtol": 1e-8, "disp": 0}
+        cls.res2 = modp.fit(**fit_kwds)
 
         mod = LogitPenalized(y, x, penal=cls.penalty)
         mod.pen_weight *= 0.5
         mod.penal.tau = 0.05
-        cls.res1 = mod.fit(method="bfgs", maxiter=100, trim=True, disp=0)
+        cls.res1 = mod.fit(trim=True, **fit_kwds)
 
         cls.exog_index = slice(None, cls.k_nonzero, None)
 
@@ -789,6 +802,252 @@ class TestPenalizedGLMGaussianL2(CheckPenalizedGaussian):
         cls.rtol = 1e-5
 
 
+@pytest.fixture(scope="module")
+def poisson_ridge_data():
+    rng = np.random.default_rng(4321)
+    exog = np.column_stack((np.ones(200), rng.standard_normal((200, 2))))
+    endog = rng.poisson(np.exp(0.5 + 0.3 * exog[:, 1]))
+    return endog, exog
+
+
+def test_penalized_derivatives_pen_weight(poisson_ridge_data):
+    # With an L2 penalty, the penalized log-likelihood and its derivatives
+    # are those of the model minus pen_weight times the closed-form penalty.
+    # An explicit pen_weight overrides the one of the model.
+    endog, exog = poisson_ridge_data
+    weights = np.array([0.0, 1.0, 2.0])
+    mod = PoissonPenalized(
+        endog, exog, penal=smpen.L2(weights=weights), pen_weight=5.0
+    )
+    mod_unpen = Poisson(endog, exog)
+    params = np.array([0.4, 0.2, -0.1])
+    pen_weight = 3.0
+    pen_deriv = 2 * weights * params
+    llf = mod_unpen.loglike(params) - pen_weight * np.sum(weights * params**2)
+    score = mod_unpen.score(params) - pen_weight * pen_deriv
+    hessian = mod_unpen.hessian(params) - pen_weight * np.diag(2 * weights)
+    assert_allclose(mod.loglike(params, pen_weight=pen_weight), llf, rtol=1e-13)
+    assert_allclose(mod.score(params, pen_weight=pen_weight), score, rtol=1e-13)
+    assert_allclose(
+        mod.score_obs(params, pen_weight=pen_weight),
+        mod_unpen.score_obs(params) - pen_weight / len(endog) * pen_deriv,
+        rtol=1e-13,
+    )
+    assert_allclose(mod.hessian(params, pen_weight=pen_weight), hessian, rtol=1e-13)
+    for method, rtol in [("fd", 1e-7), ("cs", 1e-12)]:
+        assert_allclose(
+            mod.score_numdiff(params, pen_weight=pen_weight, method=method),
+            score,
+            rtol=rtol,
+        )
+    assert_allclose(
+        mod.hessian_numdiff(params, pen_weight=pen_weight), hessian, rtol=1e-5
+    )
+    with pytest.raises(ValueError, match="method not recognized"):
+        mod.score_numdiff(params, method="bad")
+
+
+def test_trim_nothing_dropped(poisson_ridge_data):
+    # No parameter is below the threshold of trim, the estimates are those
+    # of the ridge regression of the elastic net with
+    # alpha = 2 * pen_weight * weights / nobs
+    endog, exog = poisson_ridge_data
+    weights = np.array([0.0, 1.0, 1.0])
+    penal = smpen.L2(weights=weights)
+    mod = PoissonPenalized(endog, exog, penal=penal, pen_weight=4.0)
+    res = mod.fit(method="newton", trim=True, disp=0)
+    res_enet = GLM(endog, exog, family=family.Poisson()).fit_regularized(
+        alpha=2 * 4.0 * weights / len(endog), L1_wt=0.0, cnvrg_tol=1e-12
+    )
+    assert np.all(np.abs(res.params) > 1e-4)
+    assert_allclose(res.params, res_enet.params, rtol=1e-5)
+
+
+@pytest.mark.parametrize("position", [0, 2])
+def test_trim_drops_small_parameter(position):
+    # The parameter of an irrelevant column is shrunk below the threshold of
+    # trim and set to zero, also when it is the first parameter. The other
+    # parameters are larger than c * tau of the SCAD penalty, where the
+    # penalty is flat, so the trimmed estimates are the unpenalized MLE of
+    # the model without the irrelevant column.
+    rng = np.random.default_rng(20261218)
+    nobs = 500
+    x = rng.standard_normal((nobs, 3))
+    endog = rng.poisson(np.exp(0.5 + 0.5 * x[:, 1] - 0.45 * x[:, 2]))
+    exog_keep = np.column_stack((np.ones(nobs), x[:, 1:]))
+    exog = np.insert(exog_keep, position, x[:, 0], axis=1)
+    keep = np.arange(4) != position
+    mod = PoissonPenalized(endog, exog, penal=smpen.SCADSmoothed(0.1, c0=0.0001))
+    fit_kwds = {"method": "bfgs", "disp": 0, "maxiter": 1000, "gtol": 1e-8}
+    res_notrim = mod.fit(**fit_kwds)
+    assert 0 < np.abs(res_notrim.params[position]) < 1e-4
+
+    res = mod.fit(trim=True, **fit_kwds)
+    res_mle = Poisson(endog, exog_keep).fit(method="newton", tol=1e-12, disp=0)
+    # the penalty is flat beyond c * tau = 0.37
+    assert np.all(np.abs(res_mle.params) > 0.4)
+    assert_equal(res.params[position], 0)
+    assert_equal(res.bse[position], 0)
+    # bfgs stops at the tolerance of its gradient, a relative difference of
+    # about 3e-9 here
+    assert_allclose(res.params[keep], res_mle.params, rtol=1e-6)
+    assert_allclose(res.bse[keep], res_mle.bse, rtol=1e-6)
+
+
+@pytest.fixture(scope="module")
+def trim_data():
+    # The slopes of columns 1 and 3 are in the part of the SCAD penalty with
+    # tau = 0.1 that shrinks them, the penalized fits set the slopes of the
+    # columns 2, 4 and 5 to less than the trim threshold.
+    rng = np.random.default_rng(20261219)
+    nobs = 2000
+    exog = np.column_stack((np.ones(nobs), rng.standard_normal((nobs, 5))))
+    linpred = 0.2 + 0.3 * exog[:, 1] - 0.25 * exog[:, 3]
+    binomial = (rng.uniform(size=nobs) < 1 / (1 + np.exp(-linpred))).astype(float)
+    poisson = rng.poisson(np.exp(linpred))
+    mean = np.exp(linpred)
+    negbin = rng.negative_binomial(2, 2 / (2 + mean))
+    keep = np.array([True, True, False, True, False, False])
+    return Holder(
+        exog=exog, binomial=binomial, poisson=poisson, negbin=negbin, keep=keep
+    )
+
+
+@pytest.mark.parametrize("restricted", [False, True])
+@pytest.mark.parametrize(
+    "fam, endog_name, pen_weight",
+    [(family.Binomial, "binomial", 800.0), (family.Poisson, "poisson", 2000.0)],
+)
+def test_trim_refit_subset_penalty(trim_data, fam, endog_name, pen_weight, restricted):
+    # The trimmed fit is the penalized fit on the kept columns with the
+    # penalty weights of the kept parameters, plus zeros for the trimmed
+    # parameters. The intercept is not penalized. The restriction selects
+    # the slopes, so that its rows have the weights of the slopes and the
+    # penalty is the same as without the restriction.
+    endog = getattr(trim_data, endog_name)
+    exog = trim_data.exog
+    keep = trim_data.keep
+    weights = np.array([0, 1, 1, 0.5, 1, 1])
+    if restricted:
+        penal = smpen.SCADSmoothed(
+            0.1, c0=1e-4, weights=weights[1:], restriction=np.eye(6)[1:]
+        )
+    else:
+        penal = smpen.SCADSmoothed(0.1, c0=1e-4, weights=weights)
+    mod = GLMPenalized(endog, exog, family=fam(), penal=penal, pen_weight=pen_weight)
+    res_notrim = mod.fit(method="newton", disp=0)
+    assert np.all(np.abs(res_notrim.params[keep]) > 0.05)
+    assert np.all(np.abs(res_notrim.params[~keep]) < 5e-5)
+
+    res = mod.fit(method="newton", trim=True, disp=0)
+    penal_keep = smpen.SCADSmoothed(0.1, c0=1e-4, weights=weights[keep])
+    mod_keep = GLMPenalized(
+        endog, exog[:, keep], family=fam(), penal=penal_keep, pen_weight=pen_weight
+    )
+    res_keep = mod_keep.fit(method="newton", disp=0)
+    assert res.results_constrained.method == "newton"
+    assert_equal(res.params[~keep], 0)
+    assert_equal(res.bse[~keep], 0)
+    # both newton fits converge to the same estimates, the relative
+    # difference is about 1e-15 here
+    assert_allclose(res.params[keep], res_keep.params, rtol=1e-8)
+    assert_allclose(res.bse[keep], res_keep.bse, rtol=1e-8)
+
+
+def test_trim_refit_method_start_params(trim_data):
+    # The refit of the kept parameters uses the requested method and starts
+    # at the estimates of the first fit. The trimmed results keep the names
+    # of the exog DataFrame.
+    names = ["const", "x1", "x2", "x3", "x4", "x5"]
+    exog = pd.DataFrame(trim_data.exog, columns=names)
+    keep = trim_data.keep
+    weights = np.array([0, 1, 1, 0.5, 1, 1])
+    penal = smpen.SCADSmoothed(0.1, c0=1e-4, weights=weights)
+    mod = PoissonPenalized(trim_data.poisson, exog, penal=penal)
+    res_notrim = mod.fit(method="newton", disp=0)
+    res = mod.fit(method="newton", trim=True, disp=0)
+    assert res.mle_settings["optimizer"] == "newton"
+    # the first fit of fit(trim=True) is the same computation as res_notrim
+    assert_allclose(
+        res.mle_settings["start_params"],
+        res_notrim.params.to_numpy()[keep],
+        rtol=1e-13,
+    )
+    assert res.params.index.tolist() == names
+    assert_equal(res.params.to_numpy()[~keep], 0)
+
+    penal_keep = smpen.SCADSmoothed(0.1, c0=1e-4, weights=weights[keep])
+    mod_keep = PoissonPenalized(
+        trim_data.poisson, trim_data.exog[:, keep], penal=penal_keep
+    )
+    res_keep = mod_keep.fit(method="newton", disp=0)
+    assert_allclose(res.params.to_numpy()[keep], res_keep.params, rtol=1e-8)
+
+
+@pytest.mark.filterwarnings(
+    "error::statsmodels.tools.sm_exceptions.ConvergenceWarning"
+)
+def test_trim_refit_extra_params(trim_data):
+    # The refit keeps the extra parameter alpha of NegativeBinomialP with its
+    # penalty weight.
+    keep = np.append(trim_data.keep, True)
+    weights = np.array([0, 1, 1, 0.5, 1, 1, 0])
+    penal = smpen.SCADSmoothed(0.1, c0=1e-4, weights=weights)
+    mod = NegativeBinomialPPenalized(trim_data.negbin, trim_data.exog, penal=penal)
+    # newton does not converge for the full model, and with a smaller gtol
+    # bfgs loses precision before its gradient reaches the tolerance
+    fit_kwds = {"method": "bfgs", "disp": 0, "maxiter": 1000, "gtol": 1e-6}
+    res_notrim = mod.fit(**fit_kwds)
+    assert np.all(np.abs(res_notrim.params[~keep]) < 5e-5)
+
+    res = mod.fit(trim=True, **fit_kwds)
+    penal_keep = smpen.SCADSmoothed(0.1, c0=1e-4, weights=weights[keep])
+    mod_keep = NegativeBinomialPPenalized(
+        trim_data.negbin, trim_data.exog[:, keep[:-1]], penal=penal_keep
+    )
+    res_keep = mod_keep.fit(**fit_kwds)
+    assert_equal(res.params[~keep], 0)
+    # bfgs stops at the tolerance of its gradient, a relative difference of
+    # about 6e-6 here
+    assert_allclose(res.params[keep], res_keep.params, rtol=1e-4)
+    assert_allclose(res.bse[keep], res_keep.bse, rtol=1e-4)
+
+
+def _penalized_ls_sandwich(endog, exog, restriction, pen_weight):
+    """Closed form of the L2 penalized least squares estimate
+
+    The penalty weight is scaled by the OLS residual variance ``s2``::
+
+        A = X'X + pen_weight * s2 * R'R
+        params = A^{-1} X'y
+
+    The covariance is the sandwich ``scale * A^{-1} X'X A^{-1}`` with
+    ``scale = ssr / (nobs - edf)``, where ``edf = trace(S S')`` for the
+    smoother ``S = X A^{-1} X'``. p-values use the normal distribution.
+    """
+    nobs, k_vars = exog.shape
+    xx = exog.T @ exog
+    resid_ols = endog - exog @ np.linalg.solve(xx, exog.T @ endog)
+    s2 = resid_ols @ resid_ols / (nobs - k_vars)
+    a_inv = np.linalg.inv(xx + pen_weight * s2 * restriction.T @ restriction)
+    params = a_inv @ (exog.T @ endog)
+    fittedvalues = exog @ params
+    resid = endog - fittedvalues
+    a_inv_xx = a_inv @ xx
+    # trace(S S') = trace(A^{-1} X'X A^{-1} X'X)
+    scale = resid @ resid / (nobs - np.trace(a_inv_xx @ a_inv_xx))
+    bse = np.sqrt(scale * np.diag(a_inv_xx @ a_inv))
+    tvalues = params / bse
+    pvalues = 2 * stats.norm.sf(np.abs(tvalues))
+    return Holder(
+        params=params,
+        bse=bse,
+        tvalues=tvalues,
+        pvalues=pvalues,
+        fittedvalues=fittedvalues,
+    )
+
+
 class TestPenalizedGLMGaussianL2Theil(CheckPenalizedGaussian):
     # L2 penalty on redundant exog
 
@@ -800,9 +1059,11 @@ class TestPenalizedGLMGaussianL2Theil(CheckPenalizedGaussian):
         k = x.shape[1]
         cov_type = "HC0"
         restriction = np.eye(k)[2:]
-        modp = TheilGLS(y, x, r_matrix=restriction)
-        # the corresponding Theil penweight seems to be 2 * nobs / sigma2_e
-        cls.res2 = modp.fit(pen_weight=120.74564413221599 * 1000, use_t=False)
+        # pen_weight * s2 = 1000 = 2 * nobs, the same penalty as the default
+        # pen_weight = nobs of GLMPenalized
+        cls.res2 = _penalized_ls_sandwich(
+            y, x, restriction, pen_weight=120.74564413221599 * 1000
+        )
 
         pen = smpen.L2ConstraintsPenalty(restriction=restriction)
         mod = GLMPenalized(y, x, family=family.Gaussian(), penal=pen)
@@ -820,8 +1081,8 @@ class TestPenalizedGLMGaussianL2Theil(CheckPenalizedGaussian):
 
     def test_params_table(self):
         # override inherited because match is not good except for params and predict
-        # The cov_type in GLMPenalized and in TheilGLS are not the same
-        # both use sandwiches but TheilGLS sandwich is not HC
+        # The cov_type in GLMPenalized and in the reference are not the same
+        # both use sandwiches but the reference sandwich is not HC
         # relative difference in bse up to 7%
         res1 = self.res1
         res2 = self.res2
@@ -838,7 +1099,7 @@ class TestPenalizedGLMGaussianL2Theil(CheckPenalizedGaussian):
         assert_allclose(
             res1.pvalues[exog_index], res2.pvalues[exog_index], rtol=0.1, atol=5e-3
         )
-        assert_allclose(res1.predict(), res2.predict(), rtol=1e-5)
+        assert_allclose(res1.predict(), res2.fittedvalues, rtol=1e-5)
 
 
 def test_loglikeobs_sums_to_loglike():

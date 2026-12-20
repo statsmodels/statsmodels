@@ -1,0 +1,8 @@
+- The percentages of the variance explained in the axis labels of
+  :meth:`~statsmodels.multivariate.factor.FactorResults.plot_loadings` and
+  the proportions in
+  :meth:`~statsmodels.multivariate.factor.FactorResults.plot_scree` were
+  divided by the number of factors instead of the number of variables, so
+  they were too large: for example 101.6% instead of 40.6% for the first of
+  two factors of five variables. They are now divided by the number of
+  variables. :pr:`11585`

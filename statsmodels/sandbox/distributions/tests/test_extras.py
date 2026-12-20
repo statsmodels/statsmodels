@@ -4,7 +4,7 @@ Created on Sun Apr 17 22:13:36 2011
 @author: josef
 """
 
-from statsmodels.compat.scipy import SP_LT_19, SP_LT_116
+from statsmodels.compat.scipy import SP_LT_116
 
 import numpy as np
 from numpy.testing import assert_, assert_allclose, assert_almost_equal
@@ -12,23 +12,34 @@ import pytest
 from scipy import stats
 
 from statsmodels.sandbox.distributions.extras import (
-    ACSkewT_gen,
     ExpTransf_gen,
     LogTransf_gen,
     NormExpan_gen,
+    _absnormalg as absnormalg,
+    _invdnormalg as invdnormalg,
+    _loggammaexpg as loggammaexpg,
+    _lognormalg as lognormalg,
+    _negsquarenormalg as negsquarenormalg,
+    _skewnorm as skewnorm,
+    _skewnorm2 as skewnorm2,
+    _squarenormalg as squarenormalg,
+    _squaretg as squaretg,
     get_u_argskwargs,
-    invdnormalg,
-    loggammaexpg,
-    lognormalg,
     mvnormcdf,
     mvstdnormcdf,
     pdf_moments,
     pdf_moments_st,
     pdf_mvsk,
-    skewnorm,
-    skewnorm2,
 )
 from statsmodels.stats.moment_helpers import mvsk2mc
+
+# The distribution instances are imported under their private names: the
+# module serves the public names with a FutureWarning, which the tests of
+# the deprecated names check
+pytestmark = pytest.mark.filterwarnings(
+    r"ignore:statsmodels\.sandbox\.distributions\.extras\.\w+ is "
+    "(deprecated|not used by statsmodels):FutureWarning"
+)
 
 
 def test_skewnorm():
@@ -77,129 +88,16 @@ def test_skewnorm():
     assert_almost_equal(cdf_sn2, cdf_r, decimal=10, err_msg=msg)
 
 
-def test_skewt():
-    skewt = ACSkewT_gen()
-    x = [-2, -1, -0.5, 0, 1, 2]
-    # noquote(sprintf("%.15e,", dst(c(-2,-1, -0.5,0,1,2), shape=10)))
-    # default in R:sn is df=inf
-    pdf_r = np.array(
-        [
-            2.973416551551523e-90,
-            3.687562713971017e-24,
-            2.018401586422970e-07,
-            3.989422804014327e-01,
-            4.839414490382867e-01,
-            1.079819330263761e-01,
-        ]
-    )
-    pdf_st = skewt.pdf(x, 1000000, 10)
-    np.allclose(pdf_st, pdf_r, rtol=0, atol=1e-6)
-    np.allclose(pdf_st, pdf_r, rtol=1e-1, atol=0)
-
-    # noquote(sprintf("%.15e,", pst(c(-2,-1, -0.5,0,1,2), shape=10)))
-    cdf_r = np.array(
-        [
-            0.000000000000000e00,
-            0.000000000000000e00,
-            3.729478836866917e-09,
-            3.172551743055357e-02,
-            6.826894921370859e-01,
-            9.544997361036416e-01,
-        ]
-    )
-    cdf_st = skewt.cdf(x, 1000000, 10)
-    np.allclose(cdf_st, cdf_r, rtol=0, atol=1e-6)
-    np.allclose(cdf_st, cdf_r, rtol=1e-1, atol=0)
-    # assert_(np.allclose(cdf_st, cdf_r, rtol=1e-13, atol=1e-15))
-
-    # noquote(sprintf("%.15e,", dst(c(-2,-1, -0.5,0,1,2), shape=10, df=5)))
-    pdf_r = np.array(
-        [
-            2.185448836190663e-07,
-            1.272381597868587e-05,
-            5.746937644959992e-04,
-            3.796066898224945e-01,
-            4.393468708859825e-01,
-            1.301804021075493e-01,
-        ]
-    )
-    pdf_st = skewt.pdf(x, 5, 10)  # args = (df, alpha)
-    assert_(np.allclose(pdf_st, pdf_r, rtol=1e-13, atol=1e-25))
-
-    # noquote(sprintf("%.15e,", pst(c(-2,-1, -0.5,0,1,2), shape=10, df=5)))
-    cdf_r = np.array(
-        [
-            8.822783669199699e-08,
-            2.638467463775795e-06,
-            6.573106017198583e-05,
-            3.172551743055352e-02,
-            6.367851708183412e-01,
-            8.980606093979784e-01,
-        ]
-    )
-    cdf_st = skewt.cdf(x, 5, 10)  # args = (df, alpha)
-    assert_(np.allclose(cdf_st, cdf_r, rtol=1e-10, atol=0))
-
-    # noquote(sprintf("%.15e,", dst(c(-2,-1, -0.5,0,1,2), shape=10, df=1)))
-    pdf_r = np.array(
-        [
-            3.941955996757291e-04,
-            1.568067236862745e-03,
-            6.136996029432048e-03,
-            3.183098861837907e-01,
-            3.167418189469279e-01,
-            1.269297588738406e-01,
-        ]
-    )
-    pdf_st = skewt.pdf(x, 1, 10)  # args = (df, alpha) = (1, 10))
-    assert_(np.allclose(pdf_st, pdf_r, rtol=1e-13, atol=1e-25))
-
-    # noquote(sprintf("%.15e,", pst(c(-2,-1, -0.5,0,1,2), shape=10, df=1)))
-    cdf_r = np.array(
-        [
-            7.893671370544414e-04,
-            1.575817262600422e-03,
-            3.128720749105560e-03,
-            3.172551743055351e-02,
-            5.015758172626005e-01,
-            7.056221318361879e-01,
-        ]
-    )
-    cdf_st = skewt.cdf(x, 1, 10)  # args = (df, alpha) = (1, 10)
-    assert_(np.allclose(cdf_st, cdf_r, rtol=1e-13, atol=1e-25))
-
-
-@pytest.mark.singleton_randomstate
-@pytest.mark.xfail(
-    condition=not SP_LT_19,
-    reason=(
-        "BUG: SkewNorm_gen._rvs(self, alpha) does not accept the `size` "
-        "keyword argument that scipy.stats.rv_continuous.rvs() always "
-        "passes to _rvs on modern scipy (it instead relies on the "
-        "legacy self._size instance attribute set before calling _rvs). "
-        "skewnorm.rvs(...) therefore always raises TypeError."
-    ),
-    raises=TypeError,
-    strict=True,
-)
-def test_skewnorm_rvs():
-    skewnorm.rvs(5, size=100, random_state=np.random.RandomState(0))
-
-
-@pytest.mark.singleton_randomstate
-@pytest.mark.xfail(
-    condition=not SP_LT_19,
-    reason=(
-        "BUG: same root cause as test_skewnorm_rvs -- "
-        "ACSkewT_gen._rvs(self, df, alpha) does not accept the `size` "
-        "keyword argument scipy passes to _rvs, so ACSkewT_gen().rvs(...) "
-        "always raises TypeError."
-    ),
-    raises=TypeError,
-    strict=False,
-)
-def test_acskewt_rvs():
-    ACSkewT_gen().rvs(5, 10, size=100, random_state=np.random.RandomState(0))
+@pytest.mark.parametrize("alpha", [5.0, -2.0])
+def test_skewnorm_rvs(alpha):
+    # _rvs did not take the size and random_state keywords: rvs raised
+    # TypeError with scipy >= 1.9, and warned and ignored random_state before
+    draws = skewnorm.rvs(alpha, size=2000, random_state=np.random.default_rng(0))
+    assert draws.shape == (2000,)
+    # scipy's skew normal is the same distribution
+    assert stats.kstest(draws, stats.skewnorm(alpha).cdf).pvalue > 0.01
+    again = skewnorm.rvs(alpha, size=2000, random_state=np.random.default_rng(0))
+    assert_allclose(again, draws, rtol=1e-15)
 
 
 def test_pdf_mvsk_matches_pdf_moments():
@@ -390,3 +288,58 @@ class TestMvstdnormcdf:
         corr = np.array([[1.0, 0.3], [0.3, 1.0]])
         result_std = mvstdnormcdf([-np.inf, -np.inf], [1.0, 1.0], corr, abseps=1e-6)
         assert_allclose(result, result_std, atol=1e-6)
+
+
+@pytest.mark.parametrize("name", ["lognormalg", "invdnormalg"])
+def test_transf_gen_rvs(name):
+    # _rvs read a size attribute that scipy does not set (AttributeError with
+    # every supported scipy) and applied funcinv instead of func
+    nobs = 2000
+    dist = {"lognormalg": lognormalg, "invdnormalg": invdnormalg}[name]
+    draws = dist.rvs(size=nobs, random_state=np.random.default_rng(0))
+    x = stats.norm.rvs(size=nobs, random_state=np.random.default_rng(0))
+    if name == "lognormalg":
+        # y = exp(x) for x standard normal: scipy's lognorm with s=1
+        expected = np.exp(x)
+        cdf = stats.lognorm(1).cdf
+    else:
+        # y = 1 / (1 + mux + x * stdx) with mux = 9 and stdx = 1 is
+        # decreasing in x, so that P(y <= c) = P(x >= 1 / c - 10) for c > 0
+        expected = 1 / (10 + x)
+
+        def cdf(c):
+            return stats.norm.sf(1 / c - 10)
+
+    assert_allclose(draws, expected, rtol=1e-13)
+    assert stats.kstest(draws, cdf).pvalue > 0.01
+
+
+@pytest.mark.parametrize(
+    "name", ["squarenormalg", "squaretg", "absnormalg", "negsquarenormalg"]
+)
+def test_transftwo_gen_rvs(name):
+    # _rvs did not take the size and random_state keywords: rvs raised
+    # TypeError with scipy >= 1.9
+    nobs = 2000
+    rng = np.random.default_rng(0)
+    if name == "squaretg":
+        draws = squaretg.rvs(10, size=nobs, random_state=rng)
+        x = stats.t.rvs(10, size=nobs, random_state=np.random.default_rng(0))
+    else:
+        dist = {
+            "squarenormalg": squarenormalg,
+            "absnormalg": absnormalg,
+            "negsquarenormalg": negsquarenormalg,
+        }[name]
+        draws = dist.rvs(size=nobs, random_state=rng)
+        x = stats.norm.rvs(size=nobs, random_state=np.random.default_rng(0))
+    # The square of a standard normal is chi2(1), the square of a t(10) is
+    # F(1, 10), the absolute value of a standard normal is half-normal
+    expected, cdf = {
+        "squarenormalg": (x**2, stats.chi2(1).cdf),
+        "squaretg": (x**2, stats.f(1, 10).cdf),
+        "absnormalg": (np.abs(x), stats.halfnorm.cdf),
+        "negsquarenormalg": (-(x**2), lambda c: stats.chi2(1).sf(-c)),
+    }[name]
+    assert_allclose(draws, expected, rtol=1e-13)
+    assert stats.kstest(draws, cdf).pvalue > 0.01

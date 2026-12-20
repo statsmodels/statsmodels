@@ -1,0 +1,8 @@
+- ``NegativeBinomial`` with ``loglike_method`` ``"nb1"`` or ``"nb2"``, and
+  ``GeneralizedPoisson`` and ``NegativeBinomialP`` with
+  ``use_transparams=True``, optimize over log(alpha), but gave the optimizer
+  the Hessian with respect to alpha. Optimizers that use the Hessian, such
+  as ``method="minimize"`` with ``min_method="dogleg"`` or
+  ``"trust-exact"``, could therefore stop far from the maximum, sometimes
+  reporting convergence. The optimizer now gets the Hessian with respect to
+  log(alpha). Fits with other optimizers do not change. :issue:`3747`, :pr:`12218`

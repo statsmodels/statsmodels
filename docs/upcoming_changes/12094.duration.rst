@@ -1,0 +1,3 @@
+- The standard errors of ``CumIncidenceRight`` were NaN at the last time when
+  everyone at risk fails then, for example when the largest time is an
+  uncensored event. They are now finite. :pr:`12094`

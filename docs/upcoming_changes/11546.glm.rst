@@ -1,0 +1,4 @@
+- ``added_variable_resids`` and ``plot_added_variable`` of a GLM use the prior
+  weights (``freq_weights``, ``var_weights`` and the trials of a binomial
+  ``endog``) in the weighted least squares. They were left out, so the x axis
+  was wrong for a GLM with weights. :pr:`11546`

@@ -11,7 +11,7 @@ Jeff Gill's *Generalized Linear Models: A Unified Approach*
 
 http://jgill.wustl.edu/research/books.html
 """
-DESCRSHORT = """Math scores for 303 student with 10 explanatory factors"""
+DESCRSHORT = """Math scores for 303 school districts with 20 explanatory variables"""
 
 DESCRLONG = """
 This data is on the California education policy and outcomes (STAR program
@@ -27,9 +27,9 @@ The data used in this example is only a subset of the original source.
 
 NOTE = """::
 
-    Number of Observations - 303 (counties in California).
+    Number of Observations - 303 (unified school districts in California).
 
-    Number of Variables - 13 and 8 interaction terms.
+    Number of Variables - 22 (14 variables and 8 interaction terms).
 
     Definition of variables names::
 
@@ -56,12 +56,12 @@ NOTE = """::
         above.
 
         PERMINTE_AVYRSEXP
-        PEMINTE_AVSAL
+        PERMINTE_AVSAL
         AVYRSEXP_AVSAL
         PERSPEN_PTRATIO
         PERSPEN_PCTAF
         PTRATIO_PCTAF
-        PERMINTE_AVTRSEXP_AVSAL
+        PERMINTE_AVYRSEXP_AVSAL
         PERSPEN_PTRATIO_PCTAF
 """
 
@@ -73,7 +73,10 @@ def load():
     Returns
     -------
     Dataset
-        A class of the data with array attributes 'endog' and 'exog'.
+        A `Dataset` instance with ``data``, ``names``, ``endog``, ``exog``,
+        ``endog_name`` and ``exog_name`` attributes. ``endog`` holds the
+        number of students above (NABOVE) and below (NBELOW) the national
+        median.
     """
     return load_pandas()
 
@@ -85,7 +88,10 @@ def load_pandas():
     Returns
     -------
     Dataset
-        A class of the data with array attributes 'endog' and 'exog'.
+        A `Dataset` instance with ``data``, ``names``, ``endog``, ``exog``,
+        ``endog_name`` and ``exog_name`` attributes. ``endog`` holds the
+        number of students above (NABOVE) and below (NBELOW) the national
+        median.
     """
     data = _get_data()
     return du.process_pandas(data, endog_idx=["NABOVE", "NBELOW"])

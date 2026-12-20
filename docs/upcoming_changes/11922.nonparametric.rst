@@ -1,0 +1,7 @@
+- The normal reference bandwidth of the continuous regressors of
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelReg`,
+  ``bw="normal_reference"``, is
+  ``1.06 * min(std, IQR / 1.349) * nobs ** (-1 / (4 + q))`` with ``q`` the
+  number of continuous regressors, the rule used by
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariate` after
+  statsmodels 0.18. :pr:`11922`

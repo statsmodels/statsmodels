@@ -1,0 +1,4 @@
+- ``robust_skewness`` with a negative ``axis``, for example ``axis=-1``, now
+  gives the same result as the equivalent non-negative axis. Before, square
+  input returned wrong values of the third and fourth skewness measures and
+  other shapes raised a ``ValueError``. :pr:`11673`

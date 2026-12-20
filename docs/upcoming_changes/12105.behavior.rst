@@ -1,0 +1,5 @@
+- The empirical likelihood tests failed with a single estimating equation:
+  ``OLSResults.el_test`` of a model with one parameter returned an infinite
+  statistic and a p-value of 0, and ``conf_int_el`` and
+  ``AFTResults.test_beta`` of a model with one regressor raised. They now
+  return the test. :pr:`12105`

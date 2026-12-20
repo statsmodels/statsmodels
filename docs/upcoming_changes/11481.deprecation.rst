@@ -1,0 +1,4 @@
+- A ``use_t`` or ``keep_headers`` of ``summary_params_2dflat``
+  that is not a bool is deprecated. It is used as before and
+  gives a ``FutureWarning``, and will raise an error after
+  statsmodels 0.18 is released. :pr:`11481`

@@ -1,0 +1,4 @@
+- ``Mediation.fit(method="bootstrap")`` with a ``WLS`` outcome or mediator
+  model used to keep the weights in their original order, so the bootstrap
+  estimates were wrong for non-constant weights. The weights are now resampled
+  with the rows. :pr:`11938`

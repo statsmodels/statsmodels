@@ -1,0 +1,2 @@
+- ``fit_constrained`` of ``Logit`` and ``Probit`` uses ``start_params``, which
+  it ignored. :pr:`11976`

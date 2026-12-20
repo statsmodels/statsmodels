@@ -1,0 +1,4 @@
+- The ``as_df`` argument of :func:`~statsmodels.datasets.webuse` is
+  deprecated. It has no effect, since ``webuse`` always returns a DataFrame,
+  and passing it emits a ``FutureWarning``. It will be removed after
+  statsmodels 0.18 is released. :pr:`12046`

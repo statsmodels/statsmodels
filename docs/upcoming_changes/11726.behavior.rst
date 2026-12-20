@@ -1,0 +1,8 @@
+- ``fit_map`` and ``fit_vb`` of ``BinomialBayesMixedGLM`` and
+  ``PoissonBayesMixedGLM`` with ``scale_fe=True`` report the intercept and the
+  posterior covariance (``fit_map``) or the intercept's posterior variance
+  (``fit_vb``) for the original ``exog``, as documented. The intercept was
+  that of the centered covariates, and the covariance of ``fit_map`` that of
+  the scaled coefficients. Without a constant column, the covariates are
+  scaled but no longer centered. The results of these fits change. ``fit_vb``
+  accepts a list ``mean``, which raised a ``TypeError``. :pr:`11726`

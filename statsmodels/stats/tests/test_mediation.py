@@ -174,6 +174,84 @@ def test_mediation_fit_rng_types(method, rng):
     assert np.all(np.isfinite(np.asarray(summ)))
 
 
+@pytest.mark.parametrize(
+    "method, full",
+    [("para", "parametric"), ("param", "parametric"), ("boot", "bootstrap")],
+)
+def test_mediation_fit_method_abbreviation(method, full):
+    # "para" passed the check for the parametric method and fitted the initial
+    # models, but the replications compared the name with "parametric" and
+    # ran the bootstrap.
+    med_obj = _make_mediation_example(np.random.RandomState(7120))
+    res = med_obj.fit(method=method, n_rep=10, rng=11)
+    res_full = med_obj.fit(method=full, n_rep=10, rng=11)
+    # The same computation twice; the parametric and bootstrap methods differ
+    # at O(1). Two runs can differ in the last bits (the BLAS of macOS), an
+    # absolute error of the order of eps times the size of the effects, so
+    # atol is scaled by that size.
+    for t in 0, 1:
+        for name in "indirect_effects", "direct_effects":
+            actual = getattr(res, name)[t]
+            desired = getattr(res_full, name)[t]
+            atol = 1e-12 * np.abs(desired).max()
+            assert_allclose(actual, desired, rtol=1e-10, atol=atol)
+
+
+def test_bootstrap_wls_weights():
+    # Without an interaction, the direct effect is the exposure coefficient
+    # of the weighted regression on the resampled rows.
+    treatment = np.repeat([0.0, 1.0], 5)
+    mediator = np.array([0, 1, 0.5, 2, -1, 1, 1.5, 3, 0, 2])
+    x = np.column_stack((np.ones_like(treatment), treatment, mediator))
+    y = np.array([1, 3, 1.5, 4, -1, 4, 5, 7, 3, 10])
+    weights = np.array([1, 2, 1, 2, 1, 1, 2, 1, 2, 0.1])
+    model = Mediation(
+        sm.WLS(y, x, weights=weights),
+        sm.OLS(mediator, x[:, :2]),
+        exposure=(1, 1),
+        mediator=2,
+    )
+    result = model.fit(method="bootstrap", n_rep=1, rng=42)
+
+    # The bootstrap draws the outcome rows first. Solve the weighted
+    # least squares problem independently on those rows.
+    rows = np.random.default_rng(42).integers(0, len(y), len(y))
+    scale = np.sqrt(weights[rows])
+    coef = np.linalg.lstsq(x[rows] * scale[:, None], y[rows] * scale, rcond=None)[0]
+    assert_allclose(result.ADE_avg[0], coef[1], rtol=1e-12)
+
+
+@pytest.mark.parametrize("which", ["outcome_model", "mediator_model"])
+def test_bootstrap_wls_weights_each_model(which):
+    # The outcome model and the mediator model are fit by the same method.
+    # Each resamples its weights together with its rows.
+    treatment = np.repeat([0.0, 1.0], 5)
+    mediator = np.array([0, 1, 0.5, 2, -1, 1, 1.5, 3, 0, 2])
+    x = np.column_stack((np.ones_like(treatment), treatment, mediator))
+    y = np.array([1, 3, 1.5, 4, -1, 4, 5, 7, 3, 10])
+    weights = {
+        "outcome_model": np.array([1, 2, 1, 2, 1, 1, 2, 1, 2, 0.1]),
+        "mediator_model": np.array([2, 1, 0.5, 1, 3, 1, 0.2, 1, 2, 1]),
+    }
+    model = Mediation(
+        sm.WLS(y, x, weights=weights["outcome_model"]),
+        sm.WLS(mediator, x[:, :2], weights=weights["mediator_model"]),
+        exposure=(1, 1),
+        mediator=2,
+    )
+    fitted = getattr(model, which)
+    result = model._fit_model(fitted, {}, np.random.default_rng(42), boot=True)
+
+    # Solve the weighted least squares problem independently on the rows
+    # that the first draw of the generator selects.
+    rows = np.random.default_rng(42).integers(0, len(y), len(y))
+    scale = np.sqrt(weights[which][rows])
+    expected = np.linalg.lstsq(
+        fitted.exog[rows] * scale[:, None], fitted.endog[rows] * scale, rcond=None
+    )[0]
+    assert_allclose(result.params, expected, rtol=1e-10)
+
+
 def test_mediation_boot_rng_reproducible_and_varies():
     # An int/array seed should behave like check_random_state everywhere
     # else in statsmodels: reproducible across calls, and each of the
@@ -192,6 +270,39 @@ def test_mediation_boot_rng_reproducible_and_varies():
     indirect = np.asarray(res1.indirect_effects)
     # Successive bootstrap replications must not all be identical.
     assert not np.allclose(indirect[0][:, 0], indirect[0][:, 1])
+
+
+def test_mediator_name_from_formula():
+    # mediator=None takes the name from the left side of the formula of the
+    # mediator model; the analysis is the one with the name given.
+    rs = np.random.RandomState(5823)
+    n = 80
+    exp = rs.binomial(1, 0.5, size=n)
+    med = 0.5 * exp + rs.normal(size=n)
+    out = 0.3 * med + 0.2 * exp + rs.normal(size=n)
+    df = pd.DataFrame({"exp": exp, "med": med, "out": out})
+    outcome_model = sm.OLS.from_formula("out ~ exp + med", df)
+    mediator_model = sm.OLS.from_formula("med ~ exp", df)
+
+    med_guessed = Mediation(outcome_model, mediator_model, "exp")
+    med_named = Mediation(outcome_model, mediator_model, "exp", "med")
+    assert med_guessed.mediator == "med"
+    assert med_guessed._med_pos_outcome == med_named._med_pos_outcome == 2
+    smry_guessed = med_guessed.fit(n_rep=20, rng=31).summary()
+    smry_named = med_named.fit(n_rep=20, rng=31).summary()
+    assert_allclose(smry_guessed.to_numpy(), smry_named.to_numpy(), rtol=1e-13)
+
+    # without a formula the name cannot be inferred
+    outcome_model = sm.OLS(out, sm.add_constant(np.column_stack([exp, med])))
+    mediator_model = sm.OLS(med, sm.add_constant(exp))
+    with pytest.raises(ValueError, match="cannot infer mediator name"):
+        Mediation(outcome_model, mediator_model, (1, 1))
+
+
+def test_mediation_fit_unknown_method_raises():
+    med_obj = _make_mediation_example(np.random.RandomState(2394))
+    with pytest.raises(ValueError, match="method must be either"):
+        med_obj.fit(method="delta", n_rep=5, rng=0)
 
 
 @pytest.mark.slow
@@ -252,6 +363,41 @@ def test_framing_example_moderator_formula():
     med_rslt = med.fit(method="parametric", n_rep=100, rng=rs)
     diff = np.asarray(med_rslt.summary() - framing_moderated_4231)
     assert_allclose(diff, 0, atol=1e-6)
+
+
+@pytest.mark.parametrize("method", ["parametric", "bootstrap"])
+@pytest.mark.parametrize("family", ["binomial", "poisson"])
+def test_discrete_mediator_model(method, family):
+    # Logit and Poisson mediator models raised TypeError: their
+    # get_distribution has no scale parameter. They are the GLM Binomial and
+    # Poisson models with the same estimates, so with the same draws the
+    # analysis is the one with the GLM mediator model.
+    rs = np.random.RandomState(3108)
+    n = 200
+    exp = rs.binomial(1, 0.5, size=n)
+    if family == "binomial":
+        med = rs.binomial(1, 1 / (1 + np.exp(0.3 - 0.9 * exp)))
+        discrete, glm_family = sm.Logit, sm.families.Binomial()
+    else:
+        med = rs.poisson(np.exp(0.2 + 0.5 * exp))
+        discrete, glm_family = sm.Poisson, sm.families.Poisson()
+    out = 0.5 * med + 0.3 * exp + rs.normal(size=n)
+    df = pd.DataFrame({"exp": exp, "med": med, "out": out})
+    outcome_model = sm.OLS.from_formula("out ~ exp + med", df)
+
+    mediator_model = discrete.from_formula("med ~ exp", df)
+    med_discrete = Mediation(
+        outcome_model, mediator_model, "exp", "med", mediator_fit_kwargs={"disp": 0}
+    )
+    res = med_discrete.fit(method=method, n_rep=30, rng=4)
+    mediator_model = sm.GLM.from_formula("med ~ exp", df, family=glm_family)
+    res_glm = Mediation(outcome_model, mediator_model, "exp", "med").fit(
+        method=method, n_rep=30, rng=4
+    )
+    # atol: some p-values are zero
+    assert_allclose(
+        res.summary().to_numpy(), res_glm.summary().to_numpy(), rtol=1e-8, atol=1e-12
+    )
 
 
 def t_est_mixedlm():

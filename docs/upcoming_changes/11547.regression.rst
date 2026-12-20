@@ -1,0 +1,4 @@
+- ``added_variable_resids``, ``partial_resids``, ``plot_added_variable`` and
+  ``plot_partial_residuals``, also as methods of GLM and GEE results, work for
+  results of a model fitted with a formula or pandas data. They raised
+  ``KeyError``. :pr:`11547`

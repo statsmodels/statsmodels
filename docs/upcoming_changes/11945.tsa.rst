@@ -1,0 +1,3 @@
+- :class:`~statsmodels.tsa.forecasting.theta.ThetaModel` estimated a nonzero
+  drift for a constant series, so its forecasts trended away from the
+  constant. The drift is now 0 and the forecasts are the constant. :pr:`11945`

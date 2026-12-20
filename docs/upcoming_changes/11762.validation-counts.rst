@@ -1,0 +1,5 @@
+- ``confint_proportions_2indep(..., compare="odds-ratio")`` with
+  ``method="logit"`` raises ValueError for a count of 0 or equal to nobs, and
+  with ``method="logit-smoothed"`` if both counts are 0 or both equal nobs. It
+  raised ZeroDivisionError or returned nan, 0 or inf with RuntimeWarnings. The
+  error points to the default method, "logit-adjusted". :pr:`11762`

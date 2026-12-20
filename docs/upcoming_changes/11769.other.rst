@@ -1,0 +1,2 @@
+- Chi2 Wald tests (``wald_test(..., use_f=False)``) set ``dist_args`` to the
+  degrees of freedom, as F and t tests do; it was empty. :pr:`11769`
