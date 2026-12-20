@@ -517,7 +517,7 @@ def score_test(
                 # redundant columns are replaced by a basis, GH#5364
                 exog_extra, k_extra = _full_rank_exog_extra(model.exog, exog_extra)
             else:
-                exog_extra = np.asarray(exog_extra)
+                exog_extra = array_like(exog_extra, "exog_extra", dtype=np.floating)
                 if exog_extra.ndim == 1:
                     exog_extra = exog_extra[:, None]
                 k_extra = exog_extra.shape[1]
@@ -688,11 +688,13 @@ def _scorehess_extra(
     k_mean = exog_o1.shape[1]
     k_prec = exog_o2.shape[1]
     if exog_extra is not None:
+        exog_extra = array_like(exog_extra, "exog_extra", dtype=np.floating)
         exog = np.column_stack((exog_o1, exog_extra))
     else:
         exog = exog_o1
 
     if exog2_extra is not None:
+        exog2_extra = array_like(exog2_extra, "exog2_extra", dtype=np.floating)
         exog2 = np.column_stack((exog_o2, exog2_extra))
     else:
         exog2 = exog_o2

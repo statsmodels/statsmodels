@@ -11,6 +11,7 @@ from statsmodels.stats.regularized_covariance import (
     _calc_nodewise_weight,
 )
 from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation.validation import _to_float
 
 """
 Distributed estimation routines. Currently, we support several
@@ -786,4 +787,5 @@ class DistributedResults(LikelihoodModelResults):
             See self.model.predict.
         """
 
+        exog = _to_float(exog)
         return self.model.predict(self.params, exog, *args, **kwargs)

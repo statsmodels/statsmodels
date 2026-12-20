@@ -502,7 +502,7 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
             )
         elif groups.ndim == 2:
             if hasattr(groups, "values"):
-                groups = groups.values
+                groups = array_like(groups, "groups", dtype=None)
             if adjust_df:
                 # need to find number of groups
                 # duplicate work

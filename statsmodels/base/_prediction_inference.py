@@ -11,7 +11,7 @@ import pandas as pd
 from scipy import stats
 
 from statsmodels.base.model import _exog_is_one_column
-from statsmodels.tools.validation import float_like, string_like
+from statsmodels.tools.validation import array_like, float_like, string_like
 
 
 # this is similar to ContrastResults after t_test, partially copied, adjusted
@@ -513,7 +513,7 @@ def _get_exog_predict(self, exog=None, transform=True, row_labels=None):
             if callable(row_labels):
                 row_labels = None
 
-        exog = np.asarray(exog)
+        exog = array_like(exog, "exog", dtype=np.floating)
         if exog.ndim == 1 and _exog_is_one_column(self.model):
             exog = exog[:, None]
         exog = np.atleast_2d(exog)  # needed in count model shape[1]
