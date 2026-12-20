@@ -1352,7 +1352,12 @@ class ZeroInflatedResults(CountResults):
             first.
         row_labels : list of str, optional
             If row_labels are provided, then they will replace the
-            generated labels.
+            generated labels. They are not used if average is True.
+
+            .. versionchanged:: 0.16.0
+
+               row_labels are the index of ``summary_frame``. They were
+               ignored.
 
         Returns
         -------
@@ -1374,6 +1379,8 @@ class ZeroInflatedResults(CountResults):
         res = pred.get_prediction_delta(self, exog=exog, which=which,
                                         average=average,
                                         agg_weights=agg_weights,
+                                        transform=transform,
+                                        row_labels=row_labels,
                                         pred_kwds=pred_kwds)
         return res
 
