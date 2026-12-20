@@ -6,6 +6,7 @@ License: Simplified-BSD
 """
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
+import contextlib
 import inspect
 from pathlib import Path
 import re
@@ -27,6 +28,7 @@ from statsmodels.datasets import macrodata, nile
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools.numdiff import approx_fprime, approx_hess3
 from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
     HessianInversionWarning,
     PrecisionWarning,
     ValueWarning,
@@ -4797,3 +4799,148 @@ def test_news_time_varying_dataset_beyond_end_message(comparison_type):
     match = f"providing an {comparison_type} dataset as the `comparison`"
     with pytest.raises(ValueError, match=match):
         res.news(endog[:nobs], exog=exog[:nobs], impact_date=22)
+
+
+def _nile_arma():
+    endog = nile.load_pandas().data["volume"].to_numpy().astype(float)
+    return sarimax.SARIMAX(endog, order=(1, 0, 1), trend="c")
+
+
+@pytest.mark.parametrize("fixed", [False, True])
+def test_fit_converged_short_of_maximum_warns(fixed):
+    # L-BFGS-B stops with its relative reduction test (factr) about 1 short of
+    # the maximum of the loglikelihood of this model in the units of the data,
+    # and reports convergence
+    mod = _nile_arma()
+    if fixed:
+        with pytest.warns(ConvergenceWarning, match="reported convergence"):
+            res = mod.fit_constrained({"ma.L1": -0.2}, disp=False)
+    else:
+        with pytest.warns(ConvergenceWarning, match="reported convergence"):
+            res = mod.fit(disp=False)
+    retvals = res.mle_retvals
+    assert retvals["converged"]
+    assert "FACTR" in retvals["message"]
+    # The predicted increase is that of the score and of the outer product
+    # of gradients covariance of the results, which are computed separately
+    free = res._free_params_index if fixed else slice(None)
+    with mod.fix_params({"ma.L1": -0.2}) if fixed else contextlib.nullcontext():
+        score = mod.score(res.params[free], includes_fixed=False)
+    cov = res.cov_params_opg[free][:, free]
+    assert_allclose(retvals["predicted_gain"], 0.5 * score @ cov @ score, rtol=1e-6)
+    # The increase found is no more than the distance to the maximum, which
+    # BFGS finds from the estimate
+    kwargs = {"method": "bfgs", "gtol": 1e-8, "maxiter": 1000, "disp": False}
+    if fixed:
+        desired = mod.fit_constrained(
+            {"ma.L1": -0.2}, start_params=res.params[free], **kwargs
+        )
+    else:
+        desired = mod.fit(start_params=res.params, **kwargs)
+    assert 0.01 < retvals["found_gain"] <= desired.llf - res.llf
+    # At the maximum, nothing is left
+    assert desired.mle_retvals["predicted_gain"] < 1e-8
+    assert np.isnan(desired.mle_retvals["found_gain"])
+
+
+def test_fit_converged_at_boundary_does_not_warn():
+    # The variance of the level is 0 at the maximum, where the score of this
+    # variance is not 0, so that the predicted increase is large. No step
+    # increases the loglikelihood, and there is no warning.
+    endog = 10 * np.log(macrodata.load_pandas().data["realgdp"].to_numpy())
+    mod = structural.UnobservedComponents(endog, "lltrend")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res = mod.fit(disp=False)
+    assert res.mle_retvals["converged"]
+    assert res.params[0] < 1e-8 * res.params[1]
+    assert res.mle_retvals["predicted_gain"] > 1
+    assert np.isnan(res.mle_retvals["found_gain"])
+    # The estimate is the maximum: BFGS from it gains very little. It stops
+    # with a loss of precision, which does not matter here.
+    desired = mod.fit(
+        start_params=res.params,
+        method="bfgs",
+        gtol=1e-8,
+        maxiter=1000,
+        disp=False,
+        warn_convergence=False,
+    )
+    assert desired.llf - res.llf < 1e-4
+
+
+@pytest.mark.parametrize("method", ["lbfgs", "nm"])
+def test_fit_converged_check_skipped(method):
+    # Neither warn_convergence=False nor another method are checked
+    mod = _nile_arma()
+    kwargs = {"warn_convergence": False} if method == "lbfgs" else {"maxiter": 1000}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res = mod.fit(method=method, disp=False, **kwargs)
+    assert res.mle_retvals["converged"]
+    assert "predicted_gain" not in res.mle_retvals
+    assert "found_gain" not in res.mle_retvals
+
+
+@pytest.mark.parametrize("error", [np.linalg.LinAlgError, ValueError])
+def test_fit_converged_check_skips_failed_points(error, monkeypatch):
+    # A trial point of the check where the loglikelihood raises is skipped:
+    # the first trial point fails, and a shorter step is tried
+    mod = _nile_arma()
+    res = mod.fit(disp=False, warn_convergence=False)
+    loglike = mod.loglike
+    calls = []
+
+    def failing_loglike(params, *args, **kwargs):
+        calls.append(params)
+        if len(calls) == 1:
+            raise error("cannot evaluate")
+        return loglike(params, *args, **kwargs)
+
+    monkeypatch.setattr(mod, "loglike", failing_loglike)
+    predicted, found = mod._remaining_gain(
+        res._results.params, res.mlefit.params, res.llf
+    )
+    assert len(calls) > 1
+    desired = loglike(calls[-1], transformed=False) - res.llf
+    assert_allclose(found, desired, rtol=1e-12)
+    assert found > 0.01
+    assert predicted > 0.01
+
+
+@pytest.mark.parametrize("where", ["score", "jacobian"])
+def test_fit_converged_check_not_finite(where, monkeypatch):
+    # A score that is not finite gives no prediction, and a Jacobian of the
+    # transformation that is not finite no step, without an error or a
+    # warning
+    mod = _nile_arma()
+    res = mod.fit(disp=False, warn_convergence=False)
+    if where == "score":
+        score_obs = mod.score_obs
+
+        def nan_score_obs(*args, **kwargs):
+            out = score_obs(*args, **kwargs)
+            out[0, 0] = np.nan
+            return out
+
+        monkeypatch.setattr(mod, "score_obs", nan_score_obs)
+    else:
+        handle_params = mod.handle_params
+
+        def nan_untransformed(params, *args, **kwargs):
+            out = handle_params(params, *args, **kwargs)
+            if not kwargs.get("transformed", True):
+                out = np.full_like(out, np.nan)
+            return out
+
+        monkeypatch.setattr(mod, "handle_params", nan_untransformed)
+    predicted, found = mod._remaining_gain(
+        res._results.params, res.mlefit.params, res.llf
+    )
+    if where == "score":
+        assert np.isnan(predicted)
+    else:
+        assert predicted > 0.01
+    assert np.isnan(found)
+    # The model is left at the estimate
+    assert_allclose(mod.ssm["state_cov"], [[res.params[-1]]], rtol=1e-12)

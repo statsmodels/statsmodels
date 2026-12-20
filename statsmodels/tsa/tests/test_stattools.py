@@ -5245,11 +5245,14 @@ class TestLeybourneMcCabe:
     def test_dbaa_results(self):
         mdl_file = Path(self.run_dir).joinpath("DBAA.csv")
         mdl = np.asarray(pd.read_csv(mdl_file))
-        # The default ML fit may stop short of convergence on some platforms
-        with warns_or_none(ConvergenceWarning, match="Maximum Likelihood"):
+        # The default ML fit may stop short of convergence on some platforms,
+        # and it may stop short of the maximum while reporting convergence,
+        # which MLEModel.fit checks (with regression="ct", by about 4.5)
+        match = "Maximum Likelihood|The optimizer reported convergence"
+        with warns_or_none(ConvergenceWarning, match=match):
             res = leybourne(mdl, method="mle")
         assert_allclose(res[0:3], [0.096534, 0.602535, 2], rtol=1e-4, atol=1e-4)
-        with warns_or_none(ConvergenceWarning, match="Maximum Likelihood"):
+        with warns_or_none(ConvergenceWarning, match=match):
             res = leybourne(mdl, regression="ct", method="mle")
         assert_allclose(res[0:3], [0.047924, 0.601817, 2], rtol=1e-4, atol=1e-4)
 

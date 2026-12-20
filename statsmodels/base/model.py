@@ -1549,6 +1549,15 @@ class LikelihoodModelResults(Results):
     -----
     The covariance of params is given by scale times normalized_cov_params.
 
+    Every solver returns ``message``, a str with the reason why it stopped.
+    For 'lbfgs' it is the task of L-BFGS-B, which also tells which test
+    stopped a converged run, the norm of the projected gradient (`pgtol`) or
+    the relative reduction of the objective (`factr`).
+
+    .. versionadded:: 0.16.0
+
+       ``message``.
+
     Return values by solver if full_output is True during fit:
 
         'newton'

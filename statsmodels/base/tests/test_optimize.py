@@ -3,6 +3,7 @@ import warnings
 import numpy as np
 from numpy.testing import assert_, assert_allclose, assert_almost_equal
 import pytest
+from scipy.optimize import minimize, rosen, rosen_der, rosen_hess
 
 from statsmodels.base.model import GenericLikelihoodModel
 from statsmodels.base.optimizer import (
@@ -131,7 +132,45 @@ def test_full_output(method):
 
     assert_(retvals is not None)
     assert_("converged" in retvals)
+    assert isinstance(retvals["message"], str)
     assert_(len(xopt) == 1)
+
+
+# The method of scipy.optimize.minimize that each solver uses, with the
+# options that give the defaults of the solver
+_MINIMIZE_METHODS = {
+    "nm": ("Nelder-Mead", {"xatol": 1e-4, "fatol": 1e-4}),
+    "bfgs": ("BFGS", {"gtol": 1e-5, "norm": np.inf}),
+    "lbfgs": ("L-BFGS-B", {}),
+    "cg": ("CG", {"gtol": 1e-5, "norm": np.inf}),
+    "ncg": ("Newton-CG", {"xtol": 1e-5}),
+    "powell": ("Powell", {"xtol": 1e-4, "ftol": 1e-4}),
+}
+
+
+@pytest.mark.parametrize("maxiter", [2, 1000])
+@pytest.mark.parametrize("method", list(_MINIMIZE_METHODS))
+def test_message_is_that_of_scipy(method, maxiter):
+    # The solvers keep the reason why they stopped, which the fmin_*
+    # functions of scipy.optimize do not return, as scipy.optimize.minimize
+    # gives it: convergence, and a stop at maxiter
+    name, options = _MINIMIZE_METHODS[method]
+    start = np.array([-1.2, 1.0])
+    _, retvals = fit_funcs[method](
+        rosen, rosen_der, start, (), {}, maxiter=maxiter, disp=0, hess=rosen_hess
+    )
+    desired = minimize(
+        rosen,
+        start,
+        jac=None if method in ("nm", "powell") else rosen_der,
+        hess=rosen_hess if method == "ncg" else None,
+        method=name,
+        options={"maxiter": maxiter, **options},
+    )
+    # Newton-CG prefixes some of its messages with "Warning: "
+    assert retvals["message"] == desired.message.removeprefix("Warning: ")
+    assert retvals["converged"] == desired.success
+    assert retvals["converged"] == (maxiter == 1000)
 
 
 def test_minimize_scipy_slsqp():
@@ -955,3 +994,31 @@ def test_newton_nonfinite_start_is_not_converged():
     assert np.all(np.isfinite(params))
     assert not retvals["converged"]
     assert retvals["warnflag"] == 2
+
+
+@pytest.mark.parametrize(
+    "case, message",
+    [
+        ("converged", "Optimization terminated successfully."),
+        ("maxiter", "Maximum number of iterations has been exceeded."),
+        ("no step", "No acceptable step was found."),
+        ("not finite", "The parameters or the function value are not finite."),
+    ],
+)
+def test_newton_message(case, message, capsys):
+    # The message is the one that disp prints, for each way to stop
+    f, score, hess = _newton_funcs(1.0, 0.01 if case == "not finite" else 1.0)
+    start = np.array([0.5, 0.25])
+    kwargs = {"step_halving": False} if case == "not finite" else {}
+    if case == "no step":
+
+        def f(x, *args):
+            return 1.0 if np.all(np.asarray(x) == start) else np.nan
+
+    maxiter = 1 if case == "maxiter" else 100
+    _, retvals = _fit_newton(
+        f, score, start, (), kwargs, hess=hess, maxiter=maxiter, disp=True
+    )
+    assert retvals["message"] == message
+    assert retvals["converged"] == (case == "converged")
+    assert message in capsys.readouterr().out

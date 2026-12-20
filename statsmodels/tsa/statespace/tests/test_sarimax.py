@@ -803,7 +803,11 @@ class TestFriedmanStateRegression(Friedman):
 
     @pytest.mark.thread_unsafe(reason="statespace cython is not thread safe")
     def test_mle(self):
-        result = self.model.fit(disp=-1)
+        # The default fit stops about 0.2 short of the maximum, which
+        # MLEModel.fit reports if the optimizer reports convergence. As for
+        # TestFriedmanMLERegression, that can depend on rounding.
+        with warns_or_none(ConvergenceWarning):
+            result = self.model.fit(disp=-1)
         assert_allclose(result.params, self.result.params, atol=1e-1, rtol=2e-1)
 
     def test_regression_parameters(self):
