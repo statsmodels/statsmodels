@@ -1,0 +1,13 @@
+- With ``EstimatorSettings(efficient=True, randomize=True)``, the random
+  sub-samples of
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariate`,
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariateConditional`,
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelReg` and
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelCensoredReg` were
+  all the same when joblib ran the jobs in other processes (the default
+  ``n_jobs=-1``), so the bandwidth was that of a single sub-sample. For data
+  larger than 1 MB, the shuffle also raised
+  ``ValueError: array is read-only``. The sub-samples are drawn before the
+  jobs are started. The bandwidths with ``randomize=True`` and joblib running
+  in other processes change and no longer depend on ``n_jobs``. They do not
+  change with ``n_jobs=1`` or without joblib. :pr:`11831`

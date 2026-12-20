@@ -1,9 +1,9 @@
-'''
+"""
 Created on Nov. 29, 2022
 
 Author: Josef Perktold
 License: BSD-3
-'''
+"""
 
 import numpy as np
 from numpy.testing import assert_allclose
@@ -11,7 +11,6 @@ import pandas as pd
 
 from statsmodels.regression.linear_model import OLS
 from statsmodels.regression.quantile_regression import QuantReg
-
 from statsmodels.robust import norms
 from statsmodels.robust.robust_linear_model import RLM
 
@@ -29,24 +28,24 @@ def std_func(x):
     return 0.1 * np.exp(2.5 + 0.75 * np.abs(x))
 
 
-class TestMQuantiles():
+class TestMQuantiles:
 
     @classmethod
     def setup_class(cls):
 
-        np.random.seed(654123)
+        rs = np.random.RandomState(654123)
 
         # generate an interesting dataset with heteroscedasticity
         nobs = 200
-        x = np.random.uniform(-4, 4, nobs)
-        y = mean_func(x) + std_func(x) * np.random.randn(nobs)
+        x = rs.uniform(-4, 4, nobs)
+        y = mean_func(x) + std_func(x) * rs.randn(nobs)
 
-        cls.df = pd.DataFrame({'temp': x, 'dens': y})
+        cls.df = pd.DataFrame({"temp": x, "dens": y})
 
     def test_ols(self):
         # test expectile at q=0.5 versus OLS
 
-        res_ols = ols('dens ~ temp + I(temp ** 2.0)', self.df).fit(use_t=False)
+        res_ols = ols("dens ~ temp + I(temp ** 2.0)", self.df).fit(use_t=False)
 
         y = res_ols.model.endog
         xx = res_ols.model.exog
@@ -64,14 +63,14 @@ class TestMQuantiles():
         # cov_params inference will not agree
         t_eps = 1e-6
 
-        mod1 = quantreg('dens ~ temp + I(temp ** 2.0)', self.df)
+        mod1 = quantreg("dens ~ temp + I(temp ** 2.0)", self.df)
         y = mod1.endog
         xx = mod1.exog
 
         for q in [0.25, 0.75]:
             # Note HuberT does not agree very closely with quantreg for g=0.5
 
-            res1 = mod1.fit(q=q)
+            res1 = mod1.fit(q=q, bandwidth_scale="resid")
 
             mq_norm = norms.MQuantileNorm(q, norms.HuberT(t=t_eps))
             mod_rlm = RLM(y, xx, M=mq_norm)

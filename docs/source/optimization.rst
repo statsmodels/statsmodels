@@ -9,7 +9,7 @@ of a model.
 
   1. Basic linear models such as :ref:`WLS and OLS <regression>` are directly
      estimated using appropriate linear algebra.
-  2. :ref:`RLM <rlm>` and :ref:`GLM <glm>`, use iteratively re-weighted
+  2. :ref:`RLM <rlm>` and :ref:`GLM <glm_ref>`, use iteratively re-weighted
      least squares. However, you can optionally select one of the scipy
      optimizers discussed below.
   3. For all other models, we use
@@ -30,6 +30,17 @@ associated with that specific optimizer:
 
     tol : float
         Relative error in params acceptable for convergence.
+    step_halving : {True, False, "finite"}
+        What is done with a Newton step that gives an objective that is not
+        finite or larger than the current one. ``True``, the default, halves
+        such a step up to 30 times, ``"finite"`` halves only a step with an
+        objective that is not finite, and ``False`` takes the full step. If no
+        step is found, the iteration stops at the last parameters, the
+        ``warnflag`` of the results is 2, ``converged`` is ``False`` and a
+        ``ConvergenceWarning`` is issued. The iteration stops if the full
+        Newton step is at most ``tol``; a step that was shortened does not end
+        it. ``GLM`` uses ``"finite"`` for the links that are not the canonical
+        link of the family. *Added in 0.16.0.*
 
 - ``nm`` - scipy's ``fmin_nm``
 
@@ -47,7 +58,7 @@ associated with that specific optimizer:
       gtol : float
           Stop when norm of gradient is less than gtol.
       norm : float
-          Order of norm (np.Inf is max, -np.Inf is min)
+          Order of norm (np.inf is max, -np.inf is min)
       epsilon
           If fprime is approximated, use this value for the step
           size. Only relevant if LikelihoodModel.score is None.
@@ -87,7 +98,7 @@ associated with that specific optimizer:
       gtol : float
           Stop when norm of gradient is less than gtol.
       norm : float
-          Order of norm (np.Inf is max, -np.Inf is min)
+          Order of norm (np.inf is max, -np.inf is min)
       epsilon : float
           If fprime is approximated, use this value for the step
           size. Can be scalar or vector.  Only relevant if

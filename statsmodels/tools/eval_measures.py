@@ -1,5 +1,5 @@
-# -*- coding: utf-8 -*-
-"""some measures for evaluation of prediction, tests and model selection
+"""
+Some measures for evaluation of prediction, tests and model selection
 
 Created on Tue Nov 08 15:23:20 2011
 Updated on Wed Jun 03 10:42:20 2020
@@ -11,17 +11,46 @@ License: BSD-3
 import numpy as np
 
 from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _to_float
+
+
+def _nan_reduction_result(arr, axis):
+    """
+    Explicit nan with the shape a reduction of `arr` over `axis` would give
+
+    Used for empty inputs, where the underlying numpy reduction has no
+    identity element. Returns a scalar when the reduction collapses the
+    whole array, otherwise an array of nan with the remaining shape.
+
+    Parameters
+    ----------
+    arr : ndarray
+        The array whose reduced shape determines the shape of the result.
+    axis : None or int
+        The axis that would be reduced over.
+
+    Returns
+    -------
+    float or ndarray
+        ``nan`` if `axis` is None or `arr` is 1d, otherwise an array of
+        ``nan`` with the shape that reducing `arr` over `axis` would give.
+    """
+    if axis is None or arr.ndim <= 1:
+        return np.nan
+    axis = axis % arr.ndim
+    return np.full(arr.shape[:axis] + arr.shape[axis + 1 :], np.nan)
 
 
 def mse(x1, x2, axis=0):
-    """mean squared error
+    """
+    Mean squared error
 
     Parameters
     ----------
     x1, x2 : array_like
        The performance measure depends on the difference between these two
        arrays.
-    axis : int
+    axis : int, optional
        axis along which the summary statistic is calculated
 
     Returns
@@ -32,24 +61,31 @@ def mse(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass, for example
-    numpy matrices will silently produce an incorrect result.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     return np.mean((x1 - x2) ** 2, axis=axis)
 
 
 def rmse(x1, x2, axis=0):
-    """root mean squared error
+    """
+    Root mean squared error
 
     Parameters
     ----------
     x1, x2 : array_like
        The performance measure depends on the difference between these two
        arrays.
-    axis : int
+    axis : int, optional
        axis along which the summary statistic is calculated
 
     Returns
@@ -60,12 +96,16 @@ def rmse(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass, for example
-    numpy matrices will silently produce an incorrect result.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
     return np.sqrt(mse(x1, x2, axis=axis))
 
 
@@ -79,36 +119,55 @@ def rmspe(y, y_hat, axis=0, zeros=np.nan):
       The actual value.
     y_hat : array_like
        The predicted value.
-    axis : int
+    axis : int, optional
        Axis along which the summary statistic is calculated
-    zeros : float
-       Value to assign to error where y is zero
+    zeros : float, optional
+       Value to assign to error where y is zero. Default is nan.
 
     Returns
     -------
     rmspe : ndarray or float
-       Root Mean Squared Percentage Error along given axis.
+       Root Mean Squared Percentage Error along given axis, in percent.
+       Computed as ``100 * sqrt(mean(((y - y_hat) / y) ** 2))``.
+
+    Notes
+    -----
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
+    .. versionchanged:: 0.16.0
+
+       The factor of 100 was incorrectly applied inside the square root,
+       producing results that were ``sqrt(100)`` times too small.  Results
+       are now 10 times larger than in previous versions.
+
     """
-    y_hat = np.asarray(y_hat)
-    y = np.asarray(y)
+    y_hat = array_like(y_hat, "y_hat", mindim=None)
+    y = array_like(y, "y", mindim=None)
     error = y - y_hat
     loc = y != 0
     loc = loc.ravel()
     percentage_error = np.full_like(error, zeros)
     percentage_error.flat[loc] = error.flat[loc] / y.flat[loc]
-    mspe = np.nanmean(percentage_error ** 2, axis=axis) * 100
-    return np.sqrt(mspe)
+    return np.sqrt(np.nanmean(percentage_error ** 2, axis=axis)) * 100
 
 
 def maxabs(x1, x2, axis=0):
-    """maximum absolute error
+    """
+    Maximum absolute error
 
     Parameters
     ----------
     x1, x2 : array_like
        The performance measure depends on the difference between these two
        arrays.
-    axis : int
+    axis : int, optional
        axis along which the summary statistic is calculated
 
     Returns
@@ -119,23 +178,35 @@ def maxabs(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
-    return np.max(np.abs(x1 - x2), axis=axis)
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
+    absdiff = np.abs(x1 - x2)
+    if absdiff.size == 0:
+        # np.max has no identity element for an empty input
+        return _nan_reduction_result(absdiff, axis)
+    return np.max(absdiff, axis=axis)
 
 
 def meanabs(x1, x2, axis=0):
-    """mean absolute error
+    """
+    Mean absolute error
 
     Parameters
     ----------
     x1, x2 : array_like
        The performance measure depends on the difference between these two
        arrays.
-    axis : int
+    axis : int, optional
        axis along which the summary statistic is calculated
 
     Returns
@@ -146,23 +217,31 @@ def meanabs(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     return np.mean(np.abs(x1 - x2), axis=axis)
 
 
 def medianabs(x1, x2, axis=0):
-    """median absolute error
+    """
+    Median absolute error
 
     Parameters
     ----------
     x1, x2 : array_like
        The performance measure depends on the difference between these two
        arrays.
-    axis : int
+    axis : int, optional
        axis along which the summary statistic is calculated
 
     Returns
@@ -173,23 +252,31 @@ def medianabs(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     return np.median(np.abs(x1 - x2), axis=axis)
 
 
 def bias(x1, x2, axis=0):
-    """bias, mean error
+    """
+    bias, mean error
 
     Parameters
     ----------
     x1, x2 : array_like
        The performance measure depends on the difference between these two
        arrays.
-    axis : int
+    axis : int, optional
        axis along which the summary statistic is calculated
 
     Returns
@@ -200,23 +287,31 @@ def bias(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     return np.mean(x1 - x2, axis=axis)
 
 
 def medianbias(x1, x2, axis=0):
-    """median bias, median error
+    """
+    Median bias, median error
 
     Parameters
     ----------
     x1, x2 : array_like
        The performance measure depends on the difference between these two
        arrays.
-    axis : int
+    axis : int, optional
        axis along which the summary statistic is calculated
 
     Returns
@@ -227,23 +322,33 @@ def medianbias(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     return np.median(x1 - x2, axis=axis)
 
 
 def vare(x1, x2, ddof=0, axis=0):
-    """variance of error
+    """
+    Variance of error
 
     Parameters
     ----------
     x1, x2 : array_like
        The performance measure depends on the difference between these two
        arrays.
-    axis : int
+    ddof : int, optional
+       Delta degrees of freedom used in the variance calculation.
+    axis : int, optional
        axis along which the summary statistic is calculated
 
     Returns
@@ -254,23 +359,33 @@ def vare(x1, x2, ddof=0, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     return np.var(x1 - x2, ddof=ddof, axis=axis)
 
 
 def stde(x1, x2, ddof=0, axis=0):
-    """standard deviation of error
+    """
+    Standard deviation of error
 
     Parameters
     ----------
     x1, x2 : array_like
        The performance measure depends on the difference between these two
        arrays.
-    axis : int
+    ddof : int, optional
+       Delta degrees of freedom used in the standard deviation calculation.
+    axis : int, optional
        axis along which the summary statistic is calculated
 
     Returns
@@ -281,11 +396,18 @@ def stde(x1, x2, ddof=0, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     return np.std(x1 - x2, ddof=ddof, axis=axis)
 
 
@@ -299,31 +421,59 @@ def iqr(x1, x2, axis=0):
        One of the inputs into the IQR calculation.
     x2 : array_like
        The other input into the IQR calculation.
-    axis : {None, int}
-       axis along which the summary statistic is calculated
+    axis : int or None, optional
+       Axis along which the summary statistic is calculated. If None, the
+       differences are flattened and the interquartile range of all of them
+       is returned.
 
     Returns
     -------
-    irq : {float, ndarray}
+    iqr : float or ndarray of float
        Interquartile range along given axis.
 
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they must broadcast.
+    The quartiles are those of the broadcast difference ``x1 - x2``.
+
+    The result is the difference between the order statistics at the 0-based
+    positions ``round((n - 1) * 0.75)`` and ``round((n - 1) * 0.25)`` of the
+    ``n`` sorted errors ``x1 - x2``, where the rounding of a tie is to the
+    even integer. There is no interpolation. This equals the difference
+    between the quartiles of R's ``IQR(type = 7)`` and of ``numpy.percentile``
+    with the default method if ``n = 1 (mod 4)``, where both positions are
+    integers. For other ``n``, for example 6 or 10, the results generally
+    differ.
+
+    .. versionchanged:: 0.16.0
+
+       Inputs that are broadcast, an ``x1`` of length 1 or a scalar ``x1``,
+       and ``axis=None`` with ``x1`` and ``x2`` of different shapes, now use
+       the broadcast difference. They used to return 0 (length 1), or raise
+       an error (scalar, and different shapes with ``axis=None``).
+       Singleton dimensions that are not reduced are preserved.
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
     """
-    x1 = array_like(x1, "x1", dtype=None, ndim=None)
-    x2 = array_like(x2, "x1", dtype=None, ndim=None)
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
+    xdiff = x1 - x2
     if axis is None:
-        x1 = x1.ravel()
-        x2 = x2.ravel()
+        xdiff = xdiff.ravel()
         axis = 0
-    xdiff = np.sort(x1 - x2, axis=axis)
-    nobs = x1.shape[axis]
+    xdiff = np.sort(xdiff, axis=axis)
+    # the number of errors, x1 alone can be smaller if the inputs broadcast
+    nobs = xdiff.shape[axis]
+    if nobs == 0:
+        # no observations to take quantiles of
+        return _nan_reduction_result(xdiff, axis)
     idx = np.round((nobs - 1) * np.array([0.25, 0.75])).astype(int)
     sl = [slice(None)] * xdiff.ndim
     sl[axis] = idx
     iqr = np.diff(xdiff[tuple(sl)], axis=axis)
-    iqr = np.squeeze(iqr)  # drop reduced dimension
+    iqr = np.squeeze(iqr, axis=axis)  # drop the reduced dimension only
     return iqr
 
 
@@ -337,7 +487,7 @@ def aic(llf, nobs, df_modelwc):
 
     Parameters
     ----------
-    llf : {float, array_like}
+    llf : float, ndarray or Series
         value of the loglikelihood
     nobs : int
         number of observations
@@ -346,12 +496,13 @@ def aic(llf, nobs, df_modelwc):
 
     Returns
     -------
-    aic : float
+    aic : float, ndarray or Series
         information criterion
 
     References
     ----------
     https://en.wikipedia.org/wiki/Akaike_information_criterion
+
     """
     return -2.0 * llf + 2.0 * df_modelwc
 
@@ -362,7 +513,7 @@ def aicc(llf, nobs, df_modelwc):
 
     Parameters
     ----------
-    llf : {float, array_like}
+    llf : float, ndarray or Series
         value of the loglikelihood
     nobs : int
         number of observations
@@ -371,23 +522,32 @@ def aicc(llf, nobs, df_modelwc):
 
     Returns
     -------
-    aicc : float
+    aicc : float, ndarray or Series
         information criterion
+
+    Notes
+    -----
+    Returns +inf if the effective degrees of freedom, defined as
+    ``nobs - df_modelwc - 1.0``, is <= 0, with the type and shape of `llf`.
+
+    .. versionchanged:: 0.16.0
+
+       An ndarray or Series `llf` gives an ndarray or Series of +inf when
+       the effective degrees of freedom are <= 0. A float +inf was
+       returned. A nan `llf` gives nan, as when the degrees of freedom are
+       positive.
 
     References
     ----------
     https://en.wikipedia.org/wiki/Akaike_information_criterion#AICc
 
-    Notes
-    -----
-    Returns +inf if the effective degrees of freedom, defined as
-    ``nobs - df_modelwc - 1.0``, is <= 0.
     """
     dof_eff = nobs - df_modelwc - 1.0
     if dof_eff > 0:
         return -2.0 * llf + 2.0 * df_modelwc * nobs / dof_eff
     else:
-        return np.inf
+        # the correction is +inf; adding it keeps the type and shape of llf
+        return -2.0 * llf + np.inf
 
 
 def bic(llf, nobs, df_modelwc):
@@ -396,7 +556,7 @@ def bic(llf, nobs, df_modelwc):
 
     Parameters
     ----------
-    llf : {float, array_like}
+    llf : float, ndarray or Series
         value of the loglikelihood
     nobs : int
         number of observations
@@ -405,13 +565,22 @@ def bic(llf, nobs, df_modelwc):
 
     Returns
     -------
-    bic : float
+    bic : float, ndarray or Series
         information criterion
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `nobs`, such as an int8 or uint8 NumPy integer, is converted to
+       double. Its log was half precision.
 
     References
     ----------
     https://en.wikipedia.org/wiki/Bayesian_information_criterion
+
     """
+    nobs = _to_float(nobs)
     return -2.0 * llf + np.log(nobs) * df_modelwc
 
 
@@ -421,7 +590,7 @@ def hqic(llf, nobs, df_modelwc):
 
     Parameters
     ----------
-    llf : {float, array_like}
+    llf : float, ndarray or Series
         value of the loglikelihood
     nobs : int
         number of observations
@@ -430,13 +599,22 @@ def hqic(llf, nobs, df_modelwc):
 
     Returns
     -------
-    hqic : float
+    hqic : float, ndarray or Series
         information criterion
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `nobs`, such as an int8 or uint8 NumPy integer, is converted to
+       double. Its log was half precision.
 
     References
     ----------
     Wikipedia does not say much
+
     """
+    nobs = _to_float(nobs)
     return -2.0 * llf + 2 * np.log(np.log(nobs)) * df_modelwc
 
 
@@ -449,7 +627,7 @@ def aic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Parameters
     ----------
-    sigma2 : float
+    sigma2 : float, ndarray or Series
         estimate of the residual variance or determinant of Sigma_hat in the
         multivariate case. If islog is true, then it is assumed that sigma
         is already log-ed, for example logdetSigma.
@@ -457,10 +635,12 @@ def aic_sigma(sigma2, nobs, df_modelwc, islog=False):
         number of observations
     df_modelwc : int
         number of parameters including constant
+    islog : bool, optional
+        If True, `sigma2` is already log-transformed.
 
     Returns
     -------
-    aic : float
+    aic : float, ndarray or Series
         information criterion
 
     Notes
@@ -484,19 +664,20 @@ def aic_sigma(sigma2, nobs, df_modelwc, islog=False):
     Note: In our definition we do not divide by n in the log-likelihood
     version.
 
-    TODO: Latex math
+    See, for example, lecture notes by Herman Bierens.
 
-    reference for example lecture notes by Herman Bierens
+    .. versionchanged:: 0.16.0
 
-    See Also
-    --------
+       Integer and boolean `sigma2` is converted to double. Its log was half precision
+       for int8 and uint8 values.
 
     References
     ----------
     https://en.wikipedia.org/wiki/Akaike_information_criterion
+
     """
     if not islog:
-        sigma2 = np.log(sigma2)
+        sigma2 = np.log(_to_float(sigma2))
     return sigma2 + aic(0, nobs, df_modelwc) / nobs
 
 
@@ -506,7 +687,7 @@ def aicc_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Parameters
     ----------
-    sigma2 : float
+    sigma2 : float, ndarray or Series
         estimate of the residual variance or determinant of Sigma_hat in the
         multivariate case. If islog is true, then it is assumed that sigma
         is already log-ed, for example logdetSigma.
@@ -514,10 +695,12 @@ def aicc_sigma(sigma2, nobs, df_modelwc, islog=False):
         number of observations
     df_modelwc : int
         number of parameters including constant
+    islog : bool, optional
+        If True, `sigma2` is already log-transformed.
 
     Returns
     -------
-    aicc : float
+    aicc : float, ndarray or Series
         information criterion
 
     Notes
@@ -525,22 +708,29 @@ def aicc_sigma(sigma2, nobs, df_modelwc, islog=False):
     A constant has been dropped in comparison to the loglikelihood base
     information criteria. These should be used to compare for comparable
     models.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `sigma2` is converted to double. Its log was half precision
+       for int8 and uint8 values.
 
     References
     ----------
     https://en.wikipedia.org/wiki/Akaike_information_criterion#AICc
+
     """
     if not islog:
-        sigma2 = np.log(sigma2)
+        sigma2 = np.log(_to_float(sigma2))
     return sigma2 + aicc(0, nobs, df_modelwc) / nobs
 
 
 def bic_sigma(sigma2, nobs, df_modelwc, islog=False):
-    """Bayesian information criterion (BIC) or Schwarz criterion
+    """
+    Bayesian information criterion (BIC) or Schwarz criterion
 
     Parameters
     ----------
-    sigma2 : float
+    sigma2 : float, ndarray or Series
         estimate of the residual variance or determinant of Sigma_hat in the
         multivariate case. If islog is true, then it is assumed that sigma
         is already log-ed, for example logdetSigma.
@@ -548,10 +738,12 @@ def bic_sigma(sigma2, nobs, df_modelwc, islog=False):
         number of observations
     df_modelwc : int
         number of parameters including constant
+    islog : bool, optional
+        If True, `sigma2` is already log-transformed.
 
     Returns
     -------
-    bic : float
+    bic : float, ndarray or Series
         information criterion
 
     Notes
@@ -559,22 +751,30 @@ def bic_sigma(sigma2, nobs, df_modelwc, islog=False):
     A constant has been dropped in comparison to the loglikelihood base
     information criteria. These should be used to compare for comparable
     models.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `sigma2` and an integer `nobs`, such as an int8 or uint8
+       NumPy integer, are converted to double. Their log was half precision for int8 and
+       uint8 values.
 
     References
     ----------
     https://en.wikipedia.org/wiki/Bayesian_information_criterion
+
     """
     if not islog:
-        sigma2 = np.log(sigma2)
+        sigma2 = np.log(_to_float(sigma2))
     return sigma2 + bic(0, nobs, df_modelwc) / nobs
 
 
 def hqic_sigma(sigma2, nobs, df_modelwc, islog=False):
-    """Hannan-Quinn information criterion (HQC)
+    """
+    Hannan-Quinn information criterion (HQC)
 
     Parameters
     ----------
-    sigma2 : float
+    sigma2 : float, ndarray or Series
         estimate of the residual variance or determinant of Sigma_hat in the
         multivariate case. If islog is true, then it is assumed that sigma
         is already log-ed, for example logdetSigma.
@@ -582,10 +782,12 @@ def hqic_sigma(sigma2, nobs, df_modelwc, islog=False):
         number of observations
     df_modelwc : int
         number of parameters including constant
+    islog : bool, optional
+        If True, `sigma2` is already log-transformed.
 
     Returns
     -------
-    hqic : float
+    hqic : float, ndarray or Series
         information criterion
 
     Notes
@@ -594,12 +796,19 @@ def hqic_sigma(sigma2, nobs, df_modelwc, islog=False):
     information criteria. These should be used to compare for comparable
     models.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `sigma2` and an integer `nobs`, such as an int8 or uint8
+       NumPy integer, are converted to double. Their log was half precision for int8 and
+       uint8 values.
+
     References
     ----------
     xxx
+
     """
     if not islog:
-        sigma2 = np.log(sigma2)
+        sigma2 = np.log(_to_float(sigma2))
     return sigma2 + hqic(0, nobs, df_modelwc) / nobs
 
 
@@ -609,23 +818,23 @@ def hqic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
 
 __all__ = [
-    maxabs,
-    meanabs,
-    medianabs,
-    medianbias,
-    mse,
-    rmse,
-    rmspe,
-    stde,
-    vare,
-    aic,
-    aic_sigma,
-    aicc,
-    aicc_sigma,
-    bias,
-    bic,
-    bic_sigma,
-    hqic,
-    hqic_sigma,
-    iqr,
+    "aic",
+    "aic_sigma",
+    "aicc",
+    "aicc_sigma",
+    "bias",
+    "bic",
+    "bic_sigma",
+    "hqic",
+    "hqic_sigma",
+    "iqr",
+    "maxabs",
+    "meanabs",
+    "medianabs",
+    "medianbias",
+    "mse",
+    "rmse",
+    "rmspe",
+    "stde",
+    "vare",
 ]

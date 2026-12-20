@@ -1,0 +1,2 @@
+- The implicit-constant check no longer raises on NumPy 2.0 to 2.2 for an
+  ``exog`` without columns, so ``OLS`` accepts one. :pr:`11736`

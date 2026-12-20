@@ -4,34 +4,8 @@ Empirical CDF Functions
 import numpy as np
 from scipy.interpolate import interp1d
 
-
-def _conf_set(F, alpha=.05):
-    r"""
-    Constructs a Dvoretzky-Kiefer-Wolfowitz confidence band for the eCDF.
-
-    Parameters
-    ----------
-    F : array_like
-        The empirical distributions
-    alpha : float
-        Set alpha for a (1 - alpha) % confidence band.
-
-    Notes
-    -----
-    Based on the DKW inequality.
-
-    .. math:: P \left( \sup_x \left| F(x) - \hat(F)_n(X) \right| >
-       \epsilon \right) \leq 2e^{-2n\epsilon^2}
-
-    References
-    ----------
-    Wasserman, L. 2006. `All of Nonparametric Statistics`. Springer.
-    """
-    nobs = len(F)
-    epsilon = np.sqrt(np.log(2./alpha) / (2 * nobs))
-    lower = np.clip(F - epsilon, 0, 1)
-    upper = np.clip(F + epsilon, 0, 1)
-    return lower, upper
+from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _to_float
 
 
 class StepFunction:
@@ -45,15 +19,32 @@ class StepFunction:
     Parameters
     ----------
     x : array_like
+        The x-values of the step function, 1-dimensional.
     y : array_like
-    ival : float
+        The y-values of the step function, one for each value in `x`,
+        1-dimensional.
+    ival : float, optional
         ival is the value given to the values to the left of x[0]. Default
         is 0.
-    sorted : bool
-        Default is False.
+    sorted : bool, optional
+        Set to True if `x` is already sorted to skip sorting. Default is
+        False.
     side : {'left', 'right'}, optional
         Default is 'left'. Defines the shape of the intervals constituting the
         steps. 'right' correspond to [a, b) intervals and 'left' to (a, b].
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       With ``side="left"``, evaluating the function at negative infinity
+       returns ``ival``; it returned the last value of ``y`` before. Repeated
+       values of an unsorted ``x`` are sorted stably, so the last of the tied
+       ``y`` is used for both values of ``side``; the result depended on the
+       sort algorithm before.
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released. ``y`` can still be complex.
 
     Examples
     --------
@@ -78,35 +69,35 @@ class StepFunction:
     3.0
     """
 
-    def __init__(self, x, y, ival=0., sorted=False, side='left'):  # noqa
+    def __init__(self, x, y, ival=0., sorted=False, side="left"):
 
-        if side.lower() not in ['right', 'left']:
+        if side.lower() not in ["right", "left"]:
             msg = "side can take the values 'right' or 'left'"
             raise ValueError(msg)
         self.side = side
 
-        _x = np.asarray(x)
-        _y = np.asarray(y)
+        _x = array_like(
+            x, "x", dtype=None, mindim=0, shape=(None,), allow_complex=False
+        )
+        _y = array_like(y, "y", dtype=None, mindim=0, shape=(None,))
 
         if _x.shape != _y.shape:
             msg = "x and y do not have the same shape"
-            raise ValueError(msg)
-        if len(_x.shape) != 1:
-            msg = 'x and y must be 1-dimensional'
             raise ValueError(msg)
 
         self.x = np.r_[-np.inf, _x]
         self.y = np.r_[ival, _y]
 
         if not sorted:
-            asort = np.argsort(self.x)
+            asort = np.argsort(self.x, kind="stable")
             self.x = np.take(self.x, asort, 0)
             self.y = np.take(self.y, asort, 0)
         self.n = self.x.shape[0]
 
     def __call__(self, time):
 
-        tind = np.searchsorted(self.x, time, self.side) - 1
+        tind = np.searchsorted(self.x, _to_float(time), self.side) - 1
+        tind = np.maximum(tind, 0)
         return self.y[tind]
 
 
@@ -117,7 +108,7 @@ class ECDF(StepFunction):
     Parameters
     ----------
     x : array_like
-        Observations
+        Observations, 1-dimensional.
     side : {'left', 'right'}, optional
         Default is 'right'. Defines the shape of the intervals constituting the
         steps. 'right' correspond to [a, b) intervals and 'left' to (a, b].
@@ -125,6 +116,14 @@ class ECDF(StepFunction):
     Returns
     -------
     Empirical CDF as a step function.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     Examples
     --------
@@ -136,12 +135,11 @@ class ECDF(StepFunction):
     >>> ecdf([3, 55, 0.5, 1.5])
     array([ 0.75,  1.  ,  0.  ,  0.25])
     """
-    def __init__(self, x, side='right'):
-        x = np.array(x, copy=True)
-        x.sort()
+    def __init__(self, x, side="right"):
+        x = np.sort(np.asarray(x))
         nobs = len(x)
         y = np.linspace(1./nobs, 1, nobs)
-        super(ECDF, self).__init__(x, y, side=side, sorted=True)
+        super().__init__(x, y, side=side, sorted=True)
         # TODO: make `step` an arg and have a linear interpolation option?
         # This is the path with `step` is True
         # If `step` is False, a previous version of the code read
@@ -163,7 +161,7 @@ class ECDFDiscrete(StepFunction):
         If freq_weights is not None, then x will be taken as the support of the
         mass point distribution with freq_weights as counts for x values.
         The x values can be arbitrary sortable values and need not be integers.
-    freq_weights : array_like
+    freq_weights : array_like, optional
         Weights of the observations.  sum(freq_weights) is interpreted as nobs
         for confint.
         If freq_weights is None, then the frequency counts for unique values
@@ -175,6 +173,14 @@ class ECDFDiscrete(StepFunction):
     Returns
     -------
     Weighted ECDF as a step function.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` and ``freq_weights`` with a nonzero imaginary part are deprecated
+       and give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+       0.18 is released.
 
     Examples
     --------
@@ -199,20 +205,22 @@ class ECDFDiscrete(StepFunction):
     >>> print(e1.y, e2.y)
     [0.  0.2 0.4 0.8 1. ] [0.  0.2 0.4 0.8 1. ]
     """
-    def __init__(self, x, freq_weights=None, side='right'):
+    def __init__(self, x, freq_weights=None, side="right"):
         if freq_weights is None:
             x, freq_weights = np.unique(x, return_counts=True)
         else:
             x = np.asarray(x)
         assert len(freq_weights) == len(x)
-        w = np.asarray(freq_weights)
+        w = array_like(
+            freq_weights, "freq_weights", dtype=np.floating, allow_complex=False
+        )
         sw = np.sum(w)
         assert sw > 0
         ax = x.argsort()
         x = x[ax]
         y = np.cumsum(w[ax])
         y = y / sw
-        super(ECDFDiscrete, self).__init__(x, y, side=side, sorted=True)
+        super().__init__(x, y, side=side, sorted=True)
 
 
 def monotone_fn_inverter(fn, x, vectorized=True, **keywords):
@@ -220,8 +228,37 @@ def monotone_fn_inverter(fn, x, vectorized=True, **keywords):
     Given a monotone function fn (no checking is done to verify monotonicity)
     and a set of x values, return an linearly interpolated approximation
     to its inverse from its values on x.
+
+    Parameters
+    ----------
+    fn : callable
+        Monotone function to invert. No check is performed to verify
+        monotonicity.
+    x : array_like
+        Grid of values on which `fn` is evaluated to construct the
+        approximate inverse.
+    vectorized : bool, optional
+        If True, `fn` is called on the whole array `x` at once. If False,
+        `fn` is called separately for each element of `x`. Default is
+        True.
+    **keywords
+        Additional keyword arguments passed to `fn`.
+
+    Returns
+    -------
+    callable
+        Linearly interpolated approximation to the inverse of `fn`,
+        constructed with `scipy.interpolate.interp1d`.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer or boolean grid ``x`` is converted to double before `fn`
+       is evaluated. NumPy evaluates functions such as ``np.sqrt`` of int8
+       data in half precision, which moved the range of the inverse.
     """
-    x = np.asarray(x)
+    x = array_like(x, "x", dtype=np.floating)
     if vectorized:
         y = fn(x, **keywords)
     else:

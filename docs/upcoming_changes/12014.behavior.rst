@@ -1,0 +1,6 @@
+- ``StudentTCopula.spearmans_rho`` returns Spearman's rho of the t copula for
+  the degrees of freedom of the copula, computed by numerical integration with
+  an absolute error below 1e-5. It returned the value of the Gaussian copula,
+  ``6 * arcsin(corr / 2) / pi``, which is the limit for infinite degrees of
+  freedom; for ``corr=0.5`` and ``df=4`` the result is 0.4690 instead of
+  0.4826. :pr:`12014`

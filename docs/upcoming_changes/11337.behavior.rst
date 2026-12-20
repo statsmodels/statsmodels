@@ -1,0 +1,9 @@
+- :meth:`~statsmodels.tsa.statespace.mlemodel.MLEResults.simulate`
+  and
+  :meth:`~statsmodels.tsa.statespace.varmax.VARMAXResults.simulate`
+  without ``initial_state`` and with
+  ``pretransformed_initial_state=False`` transformed the initial state
+  drawn from the predicted state at the anchor again with the
+  initialization of the model, as if it were standard Normal draws.
+  The drawn state is used as it is, whatever the value of the flag,
+  which is for a given ``initial_state``. :pr:`11337`

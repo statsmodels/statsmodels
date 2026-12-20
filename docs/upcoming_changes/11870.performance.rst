@@ -1,0 +1,5 @@
+- The leave-one-out cross-validation (``bw="cv_ls"``) of local constant
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelReg` evaluates
+  the kernel at all pairs of observations at once, which makes the bandwidth
+  search 10 to 30 times faster with the same bandwidths. :issue:`4187`,
+  :pr:`11870`

@@ -1,0 +1,3 @@
+- The docstrings of the ``TreatmentEffect`` methods list every accepted
+  ``effect_group``: "all", "treated", "untreated", "control", 0 and 1.
+  :pr:`12129`

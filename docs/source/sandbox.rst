@@ -4,30 +4,71 @@
 Sandbox
 =======
 
-This sandbox contains code that is for various reasons not ready to be
-included in statsmodels proper. It contains modules from the old stats.models
-code that have not been tested, verified and updated to the new statsmodels
-structure: cox survival model, mixed effects model with repeated measures,
-generalized additive model and the formula framework. The sandbox also
-contains code that is currently being worked on until it fits the pattern
-of statsmodels or is sufficiently tested.
+.. deprecated:: 0.16.0
 
-All sandbox modules have to be explicitly imported to indicate that they are
-not yet part of the core of statsmodels. The quality and testing of the
-sandbox code varies widely.
+   The sandbox is being retired. Its tested and documented parts have moved
+   into statsmodels, and everything else in ``statsmodels.sandbox`` is
+   deprecated and will be removed in statsmodels 0.18.0. Every
+   deprecated name raises a ``FutureWarning`` that names its replacement.
 
+The table shows where the parts of the sandbox went.
 
-Examples
---------
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
 
-There are some examples in the `sandbox.examples` folder. Additional
-examples are directly included in the modules and in subfolders of
-the sandbox.
+   * - Sandbox module
+     - New location or replacement
+   * - ``sandbox.stats.runs``
+     - ``Runs``, ``runstest_1samp`` and ``runstest_2samp`` moved to
+       :mod:`statsmodels.stats.runs`. ``median_test_ksample`` is deprecated
+       for :func:`scipy.stats.median_test`; ``RunsProb`` and
+       ``TotalRunsProb`` are deprecated.
+   * - ``sandbox.stats.multicomp``
+     - ``MultiComparison``, ``TukeyHSDResults`` and the Tukey HSD function
+       ``tukeyhsd`` moved to :mod:`statsmodels.stats.multicomp`. The other
+       functions are deprecated; the Studentized range distribution is
+       :data:`scipy.stats.studentized_range`.
+   * - ``sandbox.regression.gmm``
+     - ``GMM`` and ``GMMResults`` moved to :mod:`statsmodels.base.gmm`;
+       ``IVGMM``, ``NonlinearIVGMM`` and ``IVGMMResults`` moved to
+       :mod:`statsmodels.regression.gmm`. ``IV2SLS``, ``LinearIVGMM``,
+       ``IVRegressionResults``, ``spec_hausman`` and ``DistQuantilesGMM``
+       are deprecated; linear instrumental variable models are available in
+       the linearmodels package.
+   * - ``sandbox.regression.predstd``
+     - Deprecated. Use ``get_prediction`` of the regression results.
+   * - ``sandbox.regression.penalized``
+     - Deprecated (``TheilGLS`` and its helpers are not used by statsmodels).
+   * - ``sandbox.distributions``
+     - ``ACSkewT_gen`` moved to :mod:`statsmodels.distributions.skewt`. The
+       other distributions are deprecated for the distributions in
+       :mod:`scipy.stats` and for
+       :class:`statsmodels.distributions.edgeworth.ExpandedNormal`.
+   * - ``sandbox.nonparametric.kernels``
+     - The kernel classes moved to :mod:`statsmodels.nonparametric.kde_kernels`;
+       :class:`statsmodels.nonparametric.kde.KDEUnivariate` selects them with
+       its ``kernel`` argument. ``NdKernel`` and the smoothing methods of the
+       kernels are deprecated.
+   * - ``sandbox.nonparametric.smoothers``
+     - Deprecated. Use :class:`statsmodels.nonparametric.kernel_regression.KernelReg`
+       with ``reg_type="lc"`` and :meth:`numpy.polynomial.Polynomial.fit`.
+   * - ``sandbox.panel``
+     - Deprecated.
+   * - ``sandbox.tsa``
+     - Deprecated. ``ArmaFft`` and ``spdar1`` are replaced by
+       :class:`statsmodels.tsa.arima_process.ArmaProcess` and
+       :func:`statsmodels.tsa.arima_process.arma_periodogram`; the moving
+       window statistics by the rolling methods of pandas and the filters of
+       :mod:`scipy.ndimage`.
+   * - ``sandbox.tools``
+     - Deprecated. The cross-validation iterators are available in
+       scikit-learn (``sklearn.model_selection``); ``pca`` and ``pcasvd``
+       are replaced by :class:`statsmodels.multivariate.pca.PCA`.
 
 
 Module Reference
 ----------------
-
 
 Time Series analysis :mod:`tsa`
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -39,9 +80,18 @@ series analysis. Most of the models and function have been moved to
 Moving Window Statistics
 """"""""""""""""""""""""
 
+.. deprecated:: 0.16.0
+
+   The moving window statistics in ``statsmodels.sandbox.tsa.movstat`` are
+   deprecated and will be removed in statsmodels 0.18.0.
+
 Most moving window statistics, like rolling mean, moments (up to 4th order), min,
 max, mean, and variance, are covered by the functions for `Moving (rolling)
-statistics/moments <https://pandas.pydata.org/pandas-docs/stable/user_guide/computation.html#window-functions>`_ in Pandas.
+statistics/moments <https://pandas.pydata.org/docs/user_guide/window.html>`_ in Pandas.
+The filters :func:`scipy.ndimage.uniform_filter1d`,
+:func:`scipy.ndimage.rank_filter` and :func:`scipy.ndimage.median_filter`
+with ``mode="nearest"`` repeat the first and last value at the edges, as the
+deprecated functions do.
 
 .. module:: statsmodels.sandbox.tsa
    :synopsis: Experimental time-series analysis models
@@ -55,139 +105,3 @@ statistics/moments <https://pandas.pydata.org/pandas-docs/stable/user_guide/comp
    movstat.movmean
    movstat.movvar
    movstat.movmoment
-
-
-Regression and ANOVA
-^^^^^^^^^^^^^^^^^^^^
-
-.. module:: statsmodels.sandbox.regression.anova_nistcertified
-   :synopsis: Experimental ANOVA estimator
-
-.. currentmodule:: statsmodels.sandbox.regression.anova_nistcertified
-
-The following two ANOVA functions are fully tested against the NIST test data
-for balanced one-way ANOVA. ``anova_oneway`` follows the same pattern as the
-oneway anova function in scipy.stats but with higher precision for badly
-scaled problems. ``anova_ols`` produces the same results as the one way anova
-however using the OLS model class. It also verifies against the NIST tests,
-with some problems in the worst scaled cases. It shows how to do simple ANOVA
-using statsmodels in three lines and is also best taken as a recipe.
-
-
-.. autosummary::
-   :toctree: generated/
-
-   anova_oneway
-   anova_ols
-
-
-The following are helper functions for working with dummy variables and
-generating ANOVA results with OLS. They are best considered as recipes since
-they were written with a specific use in mind. These function will eventually
-be rewritten or reorganized.
-
-.. module:: statsmodels.sandbox.regression
-   :synopsis: Experimental regression tools
-
-.. currentmodule:: statsmodels.sandbox.regression
-
-.. autosummary::
-   :toctree: generated/
-
-   try_ols_anova.data2dummy
-   try_ols_anova.data2groupcont
-   try_ols_anova.data2proddummy
-   try_ols_anova.dropname
-   try_ols_anova.form2design
-
-The following are helper functions for group statistics where groups are
-defined by a label array. The qualifying comments for the previous group
-apply also to this group of functions.
-
-
-.. autosummary::
-   :toctree: generated/
-
-   try_catdata.cat2dummy
-   try_catdata.convertlabels
-   try_catdata.groupsstats_1d
-   try_catdata.groupsstats_dummy
-   try_catdata.groupstatsbin
-   try_catdata.labelmeanfilter
-   try_catdata.labelmeanfilter_nd
-   try_catdata.labelmeanfilter_str
-
-Additional to these functions, sandbox regression still contains several
-examples, that are illustrative of the use of the regression models of
-statsmodels.
-
-
-
-Systems of Regression Equations and Simultaneous Equations
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-The following are for fitting systems of equations models.  Though the returned
-parameters have been verified as accurate, this code is still very
-experimental, and the usage of the models will very likely change significantly
-before they are added to the main codebase.
-
-.. module:: statsmodels.sandbox.sysreg
-   :synopsis: Experimental system regression models
-
-.. currentmodule:: statsmodels.sandbox.sysreg
-
-.. autosummary::
-   :toctree: generated/
-
-   SUR
-   Sem2SLS
-
-Miscellaneous
-^^^^^^^^^^^^^
-.. module:: statsmodels.sandbox.tools.tools_tsa
-   :synopsis: Experimental tools for working with time-series
-
-.. currentmodule:: statsmodels.sandbox.tools.tools_tsa
-
-
-Descriptive Statistics Printing
-"""""""""""""""""""""""""""""""
-
-.. module:: statsmodels.sandbox
-   :synopsis: Experimental tools that have not been fully vetted
-
-.. currentmodule:: statsmodels.sandbox
-
-.. autosummary::
-   :toctree: generated/
-
-   descstats.sign_test
-   descstats.descstats
-
-
-
-
-Original stats.models
-^^^^^^^^^^^^^^^^^^^^^
-
-None of these are fully working. The formula framework is used by cox and
-mixed.
-
-**Mixed Effects Model with Repeated Measures using an EM Algorithm**
-
-:mod:`statsmodels.sandbox.mixed`
-
-
-**Cox Proportional Hazards Model**
-
-:mod:`statsmodels.sandbox.cox`
-
-**Generalized Additive Models**
-
-:mod:`statsmodels.sandbox.gam`
-
-**Formula**
-
-:mod:`statsmodels.sandbox.formula`
-
-

@@ -1,19 +1,23 @@
-# -*- coding: utf-8 -*-
 """
-(Internal) AR(1) model for monthly growth rates aggregated to quarterly freq.
+(Internal) AR(1) model for monthly growth rates aggregated to quarterly freq
 
 Author: Chad Fulton
 License: BSD-3
 """
 import warnings
+
 import numpy as np
 
-from statsmodels.tools.tools import Bunch
-from statsmodels.tsa.statespace import mlemodel, initialization
+from statsmodels.tsa.statespace import initialization, mlemodel
 from statsmodels.tsa.statespace.kalman_smoother import (
-    SMOOTHER_STATE, SMOOTHER_STATE_COV, SMOOTHER_STATE_AUTOCOV)
+    SMOOTHER_STATE,
+    SMOOTHER_STATE_AUTOCOV,
+    SMOOTHER_STATE_COV,
+)
 from statsmodels.tsa.statespace.tools import (
-    constrain_stationary_univariate, unconstrain_stationary_univariate)
+    constrain_stationary_univariate,
+    unconstrain_stationary_univariate,
+)
 
 
 class QuarterlyAR1(mlemodel.MLEModel):
@@ -46,49 +50,88 @@ class QuarterlyAR1(mlemodel.MLEModel):
 
     It supports fitting via the usual quasi-Newton methods, as well as using
     the EM algorithm.
-
     """
     def __init__(self, endog):
         super().__init__(endog, k_states=5, k_posdef=1,
-                         initialization='stationary')
-        self['design'] = [1, 2, 3, 2, 1]
-        self['transition', 1:, :-1] = np.eye(4)
-        self['selection', 0, 0] = 1.
-
-    @property
-    def param_names(self):
-        return ['phi', 'sigma2']
+                         initialization="stationary")
+        self["design"] = [1, 2, 3, 2, 1]
+        self["transition", 1:, :-1] = np.eye(4)
+        self["selection", 0, 0] = 1.
 
     @property
     def start_params(self):
+        """(array) Starting parameters for maximum likelihood estimation"""
         return np.array([0, np.nanvar(self.endog) / 19])
 
     def fit(self, *args, **kwargs):
+        """
+        Fit the model by maximum likelihood via Kalman filter
+
+        Parameters
+        ----------
+        *args
+            Positional arguments passed to the `MLEModel.fit` method.
+        **kwargs
+            Keyword arguments passed to the `MLEModel.fit` method.
+
+        Returns
+        -------
+        MLEResults
+            See `MLEModel.fit` for details.
+
+        Notes
+        -----
+        This is a thin wrapper around `MLEModel.fit` that suppresses any
+        warnings raised during the fit.
+        """
         # Don't show warnings
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             out = super().fit(*args, **kwargs)
         return out
 
-    def fit_em(self, start_params=None, transformed=True, cov_type='none',
-               cov_kwds=None, maxiter=500, tolerance=1e-6,
-               em_initialization=True, mstep_method=None, full_output=True,
-               return_params=False, low_memory=False):
+    def fit_em(self, start_params, maxiter=500, tolerance=1e-6,
+               return_params=True):
+        """
+        Fit the model by maximum likelihood via the EM algorithm
+
+        Only the options that DynamicFactorMQ uses for its starting
+        parameters are supported.
+
+        Parameters
+        ----------
+        start_params : array_like
+            Initial guess of the (transformed) parameters `[phi, sigma2]`.
+        maxiter : int, optional
+            The maximum number of EM iterations to perform. Default is 500.
+        tolerance : float, optional
+            Parameter governing convergence of the EM algorithm, based on the
+            relative change in the loglikelihood between iterations. Default
+            is 1e-6.
+        return_params : bool, optional
+            Has no effect: the array of fitted parameters is always returned.
+            DynamicFactorMQ passes True, as for `fit`.
+
+        Returns
+        -------
+        ndarray
+            The array of fitted parameters `[phi, sigma2]`.
+
+        Raises
+        ------
+        NotImplementedError
+            If some parameters are held fixed via `fix_params`.
+
+        Notes
+        -----
+        The Kalman filter initialization of each iteration after the first is
+        updated using the results of the previous iteration.
+        """
         if self._has_fixed_params:
-            raise NotImplementedError('Cannot fit using the EM algorithm while'
-                                      ' holding some parameters fixed.')
-        if low_memory:
-            raise ValueError('Cannot fit using the EM algorithm when using'
-                             ' low_memory option.')
+            raise NotImplementedError("Cannot fit using the EM algorithm while"
+                                      " holding some parameters fixed.")
 
-        if start_params is None:
-            start_params = self.start_params
-            transformed = True
-        else:
-            start_params = np.array(start_params, ndmin=1)
-
-        if not transformed:
-            start_params = self.transform_params(start_params)
+        start_params = np.array(start_params, ndmin=1)
 
         # Perform expectation-maximization
         llf = []
@@ -97,60 +140,65 @@ class QuarterlyAR1(mlemodel.MLEModel):
         i = 0
         delta = 0
         while i < maxiter and (i < 2 or (delta > tolerance)):
-            out = self._em_iteration(params[-1], init=init,
-                                     mstep_method=mstep_method)
+            out = self._em_iteration(params[-1], init=init)
             llf.append(out[0].llf_obs.sum())
             params.append(out[1])
-            if em_initialization:
-                init = initialization.Initialization(
-                    self.k_states, 'known',
-                    constant=out[0].smoothed_state[..., 0],
-                    stationary_cov=out[0].smoothed_state_cov[..., 0])
+            init = initialization.Initialization(
+                self.k_states, "known",
+                constant=out[0].smoothed_state[..., 0],
+                stationary_cov=out[0].smoothed_state_cov[..., 0])
             if i > 0:
                 delta = (2 * (llf[-1] - llf[-2]) /
                          (np.abs(llf[-1]) + np.abs(llf[-2])))
             i += 1
 
-        # Just return the fitted parameters if requested
-        if return_params:
-            result = params[-1]
-        # Otherwise construct the results class if desired
-        else:
-            if em_initialization:
-                base_init = self.ssm.initialization
-                self.ssm.initialization = init
-            result = self.smooth(params[-1], transformed=True,
-                                 cov_type=cov_type, cov_kwds=cov_kwds)
-            if em_initialization:
-                self.ssm.initialization = base_init
+        return params[-1]
 
-            # Save the output
-            if full_output:
-                em_retvals = Bunch(**{'params': np.array(params),
-                                      'llf': np.array(llf),
-                                      'iter': i})
-                em_settings = Bunch(**{'tolerance': tolerance,
-                                       'maxiter': maxiter})
-            else:
-                em_retvals = None
-                em_settings = None
+    def _em_iteration(self, params0, init=None):
+        """
+        Perform one EM iteration
 
-            result.mle_retvals = em_retvals
-            result.mle_settings = em_settings
+        Parameters
+        ----------
+        params0 : ndarray
+            Parameter vector at the start of this iteration.
+        init : Initialization, optional
+            State initialization to use for the expectation step. If None,
+            the model's existing initialization is used.
 
-        return result
-
-    def _em_iteration(self, params0, init=None, mstep_method=None):
+        Returns
+        -------
+        res : SmootherResults
+            Results object returned from the expectation step.
+        params1 : ndarray
+            Updated parameter vector produced by the maximization step.
+        """
         # (E)xpectation step
         res = self._em_expectation_step(params0, init=init)
 
         # (M)aximization step
-        params1 = self._em_maximization_step(res, params0,
-                                             mstep_method=mstep_method)
+        params1 = self._em_maximization_step(res, params0)
 
         return res, params1
 
     def _em_expectation_step(self, params0, init=None):
+        """
+        Perform the expectation step of the EM algorithm
+
+        Parameters
+        ----------
+        params0 : ndarray
+            Parameter vector at which to evaluate the smoothed states.
+        init : Initialization, optional
+            State initialization to use for smoothing. If None, the model's
+            existing initialization is used.
+
+        Returns
+        -------
+        SmootherResults
+            Smoother results, with the `llf_obs` attribute added, containing
+            the observation-wise loglikelihood values.
+        """
         # (E)xpectation step
         self.update(params0)
         # Re-initialize state, if new initialization is given
@@ -169,7 +217,24 @@ class QuarterlyAR1(mlemodel.MLEModel):
 
         return res
 
-    def _em_maximization_step(self, res, params0, mstep_method=None):
+    def _em_maximization_step(self, res, params0):
+        """
+        Perform the maximization step of the EM algorithm
+
+        Parameters
+        ----------
+        res : SmootherResults
+            Smoother results object produced by `_em_expectation_step`.
+        params0 : ndarray
+            Parameter vector at the start of this iteration, used only to
+            determine the shape and dtype of the returned array.
+
+        Returns
+        -------
+        ndarray
+            Updated parameter vector `[phi, sigma2]` that maximizes the
+            expected complete-data loglikelihood.
+        """
         a = res.smoothed_state.T[..., None]
         cov_a = res.smoothed_state_cov.transpose(2, 0, 1)
         acov_a = res.smoothed_state_autocov.transpose(2, 0, 1)
@@ -194,19 +259,61 @@ class QuarterlyAR1(mlemodel.MLEModel):
         return params1
 
     def transform_params(self, unconstrained):
+        """
+        Transform unconstrained parameters used by the optimizer to
+        constrained parameters used in likelihood evaluation
+
+        Parameters
+        ----------
+        unconstrained : array_like
+            Array of unconstrained parameters `[phi, sigma2]` used by the
+            optimizer, to be transformed.
+
+        Returns
+        -------
+        ndarray
+            Array of constrained parameters `[phi, sigma2]` which may be
+            used in likelihood evaluation.
+        """
         # array no longer accepts inhomogeneous inputs
         return np.hstack([
             constrain_stationary_univariate(unconstrained[:1]),
             unconstrained[1]**2])
 
     def untransform_params(self, constrained):
+        """
+        Transform constrained parameters used in likelihood evaluation to
+        unconstrained parameters used by the optimizer
+
+        Parameters
+        ----------
+        constrained : array_like
+            Array of constrained parameters `[phi, sigma2]` used in
+            likelihood evaluation, to be transformed.
+
+        Returns
+        -------
+        ndarray
+            Array of unconstrained parameters `[phi, sigma2]` used by the
+            optimizer.
+        """
         # array no longer accepts inhomogeneous inputs
         return np.hstack([
             unconstrain_stationary_univariate(constrained[:1]),
             constrained[1] ** 0.5])
 
     def update(self, params, **kwargs):
+        """
+        Update the parameters of the model
+
+        Parameters
+        ----------
+        params : array_like
+            Array of new parameters `[phi, sigma2]`.
+        **kwargs
+            Keyword arguments passed to the parent `update` method.
+        """
         super().update(params, **kwargs)
 
-        self['transition', 0, 0] = params[0]
-        self['state_cov', 0, 0] = params[1]
+        self["transition", 0, 0] = params[0]
+        self["state_cov", 0, 0] = params[1]

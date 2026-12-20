@@ -1,5 +1,5 @@
 #!python
-#cython: language_level=3, wraparound=False, boundscheck=False, cdivision=True
+#cython: language_level=3, wraparound=False, boundscheck=False, cdivision=True, cpow=True
 
 import numpy as np
 
@@ -11,7 +11,7 @@ cdef double LOWER_BOUND = np.sqrt(np.finfo(float).eps)
 
 
 cdef class HoltWintersArgs:
-    cdef long[::1] _xi
+    cdef np.int64_t[::1] _xi
     cdef const double[::1] _y
     cdef double[::1] _p, _l, _b, _s
     cdef double[:, ::1] _bounds
@@ -20,7 +20,7 @@ cdef class HoltWintersArgs:
 
     def __init__(
         self,
-        long[::1] xi,
+        np.int64_t[::1] xi,
         double[::1] p,
         double[:, ::1] bounds,
         const double[::1] y,
@@ -87,7 +87,7 @@ cdef class HoltWintersArgs:
     def transform(self, value):
         self._transform = value
 
-cdef to_restricted(double[::1] p, long[::1] sel, double[:, ::1] bounds):
+cdef to_restricted(double[::1] p, np.int64_t[::1] sel, double[:, ::1] bounds):
     """
     Transform parameters from the unrestricted [0,1] space
 
@@ -136,7 +136,7 @@ cdef object holt_init(double[::1] x, HoltWintersArgs hw_args):
     cdef double alpha, beta, phi, alphac, betac, l0, b0, _
     cdef Py_ssize_t i, n, idx = 0
     cdef double[::1] p
-    cdef long[::1] xi
+    cdef np.int64_t[::1] xi
 
     p = hw_args._p
     xi = hw_args._xi
@@ -241,7 +241,7 @@ cdef object holt_win_init(double[::1] x, HoltWintersArgs hw_args):
     cdef double alpha, beta, gamma, phi, alphac, betac, l0, b0
     cdef Py_ssize_t i, n, idx = 0
     cdef double[::1] p, s
-    cdef long[::1] xi
+    cdef np.int64_t[::1] xi
 
     p = hw_args._p
     xi = hw_args._xi
@@ -439,12 +439,12 @@ def holt_win_mul_add_dam(double[::1] x, HoltWintersArgs hw_args):
     b = hw_args._b
     s = hw_args._s
     m = hw_args._m
-    err[0] = y[0] - ((l[0] * phi * b[0]) + s[0])
+    err[0] = y[0] - ((l[0] * b[0]**phi) + s[0])
     for i in range(1, hw_args._n):
         l[i] = (alpha * y[i - 1]) - (alpha * s[i - 1]) + \
             (alphac * (l[i - 1] * b[i - 1]**phi))
         b[i] = (beta * (l[i] / l[i - 1])) + (betac * b[i - 1]**phi)
         s[i + m - 1] = gamma * y[i - 1] - \
             (gamma * (l[i - 1] * b[i - 1]**phi)) + (gammac * s[i - 1])
-        err[i] = y[i] - ((l[i] * phi * b[i]) + s[i])
+        err[i] = y[i] - ((l[i] * b[i]**phi) + s[i])
     return np.asarray(err)

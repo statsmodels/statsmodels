@@ -12,7 +12,11 @@ Journal of Forecasting, 19(2), 287-290.
 Fioruci, J. A., Pellegrini, T. R., Louzada, F., & Petropoulos, F. (2015).
 The optimized theta method. arXiv preprint arXiv:1503.03529.
 """
-from typing import TYPE_CHECKING, Optional, Tuple
+from __future__ import annotations
+
+from statsmodels.compat.pandas import _infer_freq_returns_offset
+
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -41,6 +45,21 @@ if TYPE_CHECKING:
 
 
 def extend_index(steps: int, index: pd.Index) -> pd.Index:
+    """
+    Extend a pandas index by a number of periods
+
+    Parameters
+    ----------
+    steps : int
+        The number of periods to extend the index by.
+    index : pd.Index
+        The index to extend.
+
+    Returns
+    -------
+    pd.Index
+        The extended index.
+    """
     return DeterministicTerm._extend_index(index, steps)
 
 
@@ -50,28 +69,28 @@ class ThetaModel:
 
     Parameters
     ----------
-    endog : array_like, 1d
-        The data to forecast.
-    period : int, default None
+    endog : array_like
+        The data to forecast, 1-d.
+    period : int, optional
         The period of the data that is used in the seasonality test and
-        adjustment. If None then the period is determined from y's index,
-        if available.
-    deseasonalize : bool, default True
-        A flag indicating whether the deseasonalize the data. If True and
-        use_test is True, the data is only deseasonalized if the null of no
-        seasonal component is rejected.
-    use_test : bool, default True
-        A flag indicating whether test the period-th autocorrelation. If this
-        test rejects using a size of 10%, then decomposition is used. Set to
+        adjustment. If None, the period is determined from y's index, if
+        available.
+    deseasonalize : bool, optional
+        Whether to deseasonalize the data. If True and use_test is True,
+        the data is only deseasonalized if the null of no seasonal
+        component is rejected.
+    use_test : bool, optional
+        Whether to test the period-th autocorrelation. If this test
+        rejects using a size of 10%, then decomposition is used. Set to
         False to skip the test.
-    method : {"auto", "additive", "multiplicative"}, default "auto"
+    method : {"auto", "additive", "multiplicative", "add", "mul"}, optional
         The model used for the seasonal decomposition. "auto" uses a
-        multiplicative if y is non-negative and all estimated seasonal
-        components are positive. If either of these conditions is False,
-        then it uses an additive decomposition.
-    difference : bool, default False
-        A flag indicating to difference the data before testing for
-        seasonality.
+        multiplicative decomposition if y is strictly positive and all
+        estimated seasonal components are positive. If either of these
+        conditions is False, then it uses an additive decomposition. "add"
+        and "mul" are short forms of "additive" and "multiplicative".
+    difference : bool, optional
+        Whether to difference the data before testing for seasonality.
 
     See Also
     --------
@@ -129,7 +148,7 @@ class ThetaModel:
         self,
         endog,
         *,
-        period: Optional[int] = None,
+        period: int | None = None,
         deseasonalize: bool = True,
         use_test: bool = True,
         method: str = "auto",
@@ -138,9 +157,14 @@ class ThetaModel:
         self._y = array_like(endog, "endog", ndim=1)
         if isinstance(endog, pd.DataFrame):
             self.endog_orig = endog.iloc[:, 0]
+        elif not hasattr(endog, "shape"):
+            # A sequence such as a list or a tuple
+            self.endog_orig = self._y
         else:
             self.endog_orig = endog
         self._period = int_like(period, "period", optional=True)
+        if self._period is not None and self._period < 2:
+            raise ValueError(f"period must be >= 2, got {self._period}")
         self._deseasonalize = bool_like(deseasonalize, "deseasonalize")
         self._use_test = (
             bool_like(use_test, "use_test") and self._deseasonalize
@@ -148,7 +172,7 @@ class ThetaModel:
         self._diff = bool_like(difference, "difference")
         self._method = string_like(
             method,
-            "model",
+            "method",
             options=("auto", "additive", "multiplicative", "mul", "add"),
         )
         if self._method == "auto":
@@ -159,7 +183,8 @@ class ThetaModel:
             if idx is not None:
                 pfreq = getattr(idx, "freq", None)
                 if pfreq is None:
-                    pfreq = getattr(idx, "inferred_freq", None)
+                    with _infer_freq_returns_offset():
+                        pfreq = getattr(idx, "inferred_freq", None)
             if pfreq is not None:
                 self._period = freq_to_period(pfreq)
             else:
@@ -181,7 +206,7 @@ class ThetaModel:
         # CV is 10% from a chi2(1), 1.645**2
         self._has_seasonality = stat > 2.705543454095404
 
-    def _deseasonalize_data(self) -> Tuple[np.ndarray, np.ndarray]:
+    def _deseasonalize_data(self) -> tuple[np.ndarray, np.ndarray]:
         y = self._y
         if not self._has_seasonality:
             return self._y, np.empty(0)
@@ -196,19 +221,24 @@ class ThetaModel:
 
     def fit(
         self, use_mle: bool = False, disp: bool = False
-    ) -> "ThetaModelResults":
+    ) -> ThetaModelResults:
         r"""
-        Estimate model parameters.
+        Estimate model parameters
 
         Parameters
         ----------
-        use_mle : bool, default False
+        use_mle : bool, optional
             Estimate the parameters using MLE by fitting an ARIMA(0,1,1) with
             a drift.  If False (the default), estimates parameters using OLS
             of a constant and a time-trend and by fitting a SES to the model
             data.
-        disp : bool, default True
+        disp : bool, optional
             Display iterative output from fitting the model.
+
+        Returns
+        -------
+        ThetaModelResults
+            Model results and forecasting
 
         Notes
         -----
@@ -230,11 +260,6 @@ class ThetaModel:
         .. math::
 
            \tilde{X}_{t+1} = \alpha X_{t} + (1-\alpha)\tilde{X}_{t}
-
-        Returns
-        -------
-        ThetaModelResult
-            Model results and forecasting
         """
         if self._deseasonalize and self._use_test:
             self._test_seasonality()
@@ -252,7 +277,7 @@ class ThetaModel:
             sigma2 = params[-1]
             one_step = res.forecast(1) - b0
         else:
-            ct = add_trend(y, "ct", prepend=True)[:, :2]
+            ct = add_trend(y, "ct", prepend=True, has_constant="add")[:, :2]
             ct[:, 1] -= 1
             _, b0 = np.linalg.lstsq(ct, y, rcond=None)[0]
             res = ExponentialSmoothing(
@@ -293,7 +318,7 @@ class ThetaModel:
 
 class ThetaModelResults:
     """
-    Results class from estimated Theta Models.
+    Results class from estimated Theta Models
 
     Parameters
     ----------
@@ -301,8 +326,10 @@ class ThetaModelResults:
         The estimated trend slope.
     alpha : float
         The estimated SES parameter.
-    sigma2 : float
-        The estimated residual variance from the SES/IMA model.
+    sigma2 : float or None
+        The estimated residual variance from the SES/IMA model. If None,
+        the variance is estimated lazily from an ARIMA(0,1,1) model with
+        drift fit to the deseasonalized data when first accessed.
     one_step : float
         The one-step forecast from the SES.
     seasonal : ndarray
@@ -317,7 +344,7 @@ class ThetaModelResults:
         self,
         b0: float,
         alpha: float,
-        sigma2: Optional[float],
+        sigma2: float | None,
         one_step: float,
         seasonal: np.ndarray,
         use_mle: bool,
@@ -339,9 +366,29 @@ class ThetaModelResults:
 
     @property
     def sigma2(self) -> float:
-        """The estimated residual variance"""
+        """
+        The estimated residual variance
+
+        If the parameters were not estimated using MLE, the variance is
+        estimated from an ARIMA(0,1,1) with drift fit to the deseasonalized
+        data.
+
+        .. versionchanged:: 0.16.0
+
+           The ARIMA(0,1,1) is fit to the deseasonalized data, which the
+           forecasts and the MLE estimates use. It used to be fit to the
+           original data, so for a deseasonalized model the variance also
+           reflected the seasonal pattern, which the forecasts add back.
+        """
         if self._sigma2 is None:
-            mod = SARIMAX(self.model._y, order=(0, 1, 1), trend="c")
+            y = self.model._y
+            if self._seasonal.shape[0]:
+                seasonal = np.resize(self._seasonal, y.shape[0])
+                if self.model.method.startswith("mul"):
+                    y = y / seasonal
+                else:
+                    y = y - seasonal
+            mod = SARIMAX(y, order=(0, 1, 1), trend="c")
             res = mod.fit(disp=False)
             self._sigma2 = np.asarray(res.params)[-1]
         assert self._sigma2 is not None
@@ -358,11 +405,11 @@ class ThetaModelResults:
 
         Parameters
         ----------
-        steps : int
+        steps : int, optional
             The number of steps ahead to compute the forecast components.
-        theta : float
+        theta : float, optional
             The theta value to use when computing the weight to combine
-            the trend and the SES forecasts.
+            the trend and the SES forecasts. Must be at least 1.
 
         Returns
         -------
@@ -425,7 +472,7 @@ class ThetaModelResults:
 
         Parameters
         ----------
-        steps : int
+        steps : int, optional
             The number of steps ahead to compute the forecast components.
 
         Returns
@@ -449,8 +496,7 @@ class ThetaModelResults:
         b0 = self._b0
         nobs = self._nobs
         h = np.arange(1, steps + 1, dtype=np.float64) - 1
-        if alpha > 0:
-            h += 1 / alpha - ((1 - alpha) ** nobs / alpha)
+        h += 1 / alpha - ((1 - alpha) ** nobs / alpha)
         trend = b0 * h
         ses = self._one_step * np.ones(steps)
         if self.model.method.startswith("add"):
@@ -536,12 +582,12 @@ class ThetaModelResults:
         smry.add_table_2cols(
             self, gleft=top_left, gright=top_right, title=title
         )
-        table_fmt = {"data_fmts": ["%s", "%#0.4g"], "data_aligns": "r"}
+        table_fmt = {"data_fmts": ["%#0.4g"], "data_aligns": "r"}
 
         data = np.asarray(self.params)[:, None]
         st = SimpleTable(
             data,
-            ["Parameters", "Estimate"],
+            ["Estimate"],
             list(self.params.index),
             title="Parameter Estimates",
             txt_fmt=table_fmt,
@@ -554,14 +600,16 @@ class ThetaModelResults:
         self, steps: int = 1, theta: float = 2, alpha: float = 0.05
     ) -> pd.DataFrame:
         r"""
+        Compute the prediction intervals for the forecast
+
         Parameters
         ----------
-        steps : int, default 1
+        steps : int, optional
             The number of steps ahead to compute the forecast components.
-        theta : float, default 2
+        theta : float, optional
             The theta value to use when computing the weight to combine
-            the trend and the SES forecasts.
-        alpha : float, default 0.05
+            the trend and the SES forecasts. Must be at least 1.
+        alpha : float, optional
             Significance level for the confidence intervals.
 
         Returns
@@ -571,16 +619,33 @@ class ThetaModelResults:
 
         Notes
         -----
-        The variance of the h-step forecast is assumed to follow from the
-        integrated Moving Average structure of the Theta model, and so is
-        :math:`\sigma^2(1 + (h-1)(1 + (\alpha-1)^2)`. The prediction interval
+        On the deseasonalized scale, the h-step forecast variance follows from the
+        integrated Moving Average structure of the Theta model, an IMA(1,1)
+        with moving average coefficient :math:`\alpha-1`, and so is
+        :math:`\sigma^2(1 + (h-1)\alpha^2)`. The prediction interval
         assumes that innovations are normally distributed.
+
+        With multiplicative seasonal adjustment, the half-width is the
+        half-width of the deseasonalized series times the seasonal factor of
+        each forecast period. This treats the seasonal factors as known and
+        assumes that the noise of the adjusted series is the same size in
+        every season, as in :math:`y = s x` with additive IMA noise in
+        :math:`x`.
+
+        .. versionchanged:: 0.16.0
+
+           The variance is :math:`\sigma^2(1 + (h-1)\alpha^2)`. It used to
+           be :math:`\sigma^2(1 + (h-1)(1 + (\alpha-1)^2))`, which is larger
+           whenever :math:`\alpha < 1`, so the intervals were too wide after
+           the first step. Multiplicative seasonal adjustment also scales the
+           interval half-width by the forecast period's seasonal factor.
         """
-        model_alpha = self.params[1]
-        sigma2_h = (
-            1 + np.arange(steps) * (1 + (model_alpha - 1) ** 2)
-        ) * self.sigma2
+        model_alpha = self.params.iloc[1]
+        sigma2_h = (1 + np.arange(steps) * model_alpha**2) * self.sigma2
         sigma_h = np.sqrt(sigma2_h)
+        if self._seasonal.size and self.model.method.startswith("mul"):
+            locs = (self._nobs + np.arange(steps)) % self._seasonal.size
+            sigma_h *= self._seasonal[locs]
         quantile = stats.norm.ppf(alpha / 2)
         predictions = self.forecast(steps, theta)
         return pd.DataFrame(
@@ -594,33 +659,33 @@ class ThetaModelResults:
         self,
         steps: int = 1,
         theta: float = 2,
-        alpha: Optional[float] = 0.05,
+        alpha: float | None = 0.05,
         in_sample: bool = False,
-        fig: Optional["matplotlib.figure.Figure"] = None,
-        figsize: Tuple[float, float] = None,
-    ) -> "matplotlib.figure.Figure":
+        fig: matplotlib.figure.Figure | None = None,
+        figsize: tuple[float, float] | None = None,
+    ) -> matplotlib.figure.Figure:
         r"""
         Plot forecasts, prediction intervals and in-sample values
 
         Parameters
         ----------
-        steps : int, default 1
+        steps : int, optional
             The number of steps ahead to compute the forecast components.
-        theta : float, default 2
+        theta : float, optional
             The theta value to use when computing the weight to combine
-            the trend and the SES forecasts.
-        alpha : {float, None}, default 0.05
+            the trend and the SES forecasts. Must be at least 1.
+        alpha : float or None, optional
             The tail probability not covered by the confidence interval. Must
             be in (0, 1). Confidence interval is constructed assuming normally
             distributed shocks. If None, figure will not show the confidence
             interval.
-        in_sample : bool, default False
+        in_sample : bool, optional
             Flag indicating whether to include the in-sample period in the
             plot.
-        fig : Figure, default None
+        fig : Figure, optional
             An existing figure handle. If not provided, a new figure is
             created.
-        figsize: tuple[float, float], default None
+        figsize : tuple of float, optional
             Tuple containing the figure size.
 
         Returns
@@ -630,10 +695,26 @@ class ThetaModelResults:
 
         Notes
         -----
-        The variance of the h-step forecast is assumed to follow from the
-        integrated Moving Average structure of the Theta model, and so is
-        :math:`\sigma^2(\alpha^2 + (h-1))`. The prediction interval assumes
-        that innovations are normally distributed.
+        On the deseasonalized scale, the h-step forecast variance follows from the
+        integrated Moving Average structure of the Theta model, an IMA(1,1)
+        with moving average coefficient :math:`\alpha-1`, and so is
+        :math:`\sigma^2(1 + (h-1)\alpha^2)`. The prediction interval
+        assumes that innovations are normally distributed.
+
+        With multiplicative seasonal adjustment, the half-width is the
+        half-width of the deseasonalized series times the seasonal factor of
+        each forecast period. This treats the seasonal factors as known and
+        assumes that the noise of the adjusted series is the same size in
+        every season, as in :math:`y = s x` with additive IMA noise in
+        :math:`x`.
+
+        .. versionchanged:: 0.16.0
+
+           The variance is :math:`\sigma^2(1 + (h-1)\alpha^2)`. It used to
+           be :math:`\sigma^2(1 + (h-1)(1 + (\alpha-1)^2))`, which is larger
+           whenever :math:`\alpha < 1`, so the intervals were too wide after
+           the first step. Multiplicative seasonal adjustment also scales the
+           interval half-width by the forecast period's seasonal factor.
         """
         from statsmodels.graphics.utils import _import_mpl, create_mpl_fig
 
@@ -653,7 +734,7 @@ class ThetaModelResults:
         ax.plot(pred_index, predictions)
         if alpha is not None:
             pi = self.prediction_intervals(steps, theta, alpha)
-            label = "{0:.0%} confidence interval".format(1 - alpha)
+            label = f"{1 - alpha:.0%} confidence interval"
             ax.fill_between(
                 pred_index,
                 pi["lower"],
@@ -662,8 +743,8 @@ class ThetaModelResults:
                 alpha=0.5,
                 label=label,
             )
-
-        ax.legend(loc="best", frameon=False)
+            # The confidence interval is the only artist with a label
+            ax.legend(loc="best", frameon=False)
         fig.tight_layout(pad=1.0)
 
         return fig

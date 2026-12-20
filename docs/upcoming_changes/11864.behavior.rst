@@ -1,0 +1,7 @@
+- At ``x = 0``, the ``bs``, ``invgamma``, ``invgauss``, ``lognorm`` and
+  ``weibull`` kernels of the asymmetric kernel density estimators in
+  ``statsmodels.nonparametric.kernels_asymmetric`` return their limits, so
+  that :func:`~statsmodels.nonparametric.kernels_asymmetric.pdf_kernel_asym`
+  and :func:`~statsmodels.nonparametric.kernels_asymmetric.cdf_kernel_asym`
+  are 0 at 0 for a positive sample. They returned nan, for example on grids
+  that start at 0. :pr:`11864`

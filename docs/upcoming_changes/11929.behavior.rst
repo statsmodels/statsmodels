@@ -1,0 +1,7 @@
+- ``NominalGEE.predict`` and the ``predict`` method of its results take
+  ``exog`` with one row per observation and return an (nobs, J) array of
+  category probabilities. Before, they took the expanded design with one row
+  per observation and non-reference category, and returned the stacked
+  probabilities of those categories. Use ``fittedvalues`` for the stacked
+  fitted probabilities. ``fittedvalues``, ``resid``, ``get_prediction`` and
+  ``get_margeff`` are unchanged. :issue:`11928`, :pr:`11929`

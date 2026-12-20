@@ -1,0 +1,3 @@
+- The Returns section of ``anova_lm`` names the columns ``ss_diff`` and
+  ``Pr(>F)`` of a comparison of models correctly and lists the column
+  ``mean_sq`` of the table of a single model. :pr:`12257`

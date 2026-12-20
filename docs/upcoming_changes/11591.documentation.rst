@@ -1,0 +1,9 @@
+- Correct and complete the docstrings of ``MANOVA``, ``_MultivariateOLS``
+  and ``MultivariateLS``: ``hypotheses`` of ``mv_test`` is a list of tuples
+  whose contrast and transform may be a single string, parsed by either
+  formula engine, and ``MANOVA.mv_test`` tests ``L * params * M = C``;
+  ``yname`` and ``xname`` of ``MultivariateLSResults.summary`` default to
+  the endog and exog names, ``xname`` has one name per exog variable and
+  ``yname_list`` labels every endog table; ``missing``, ``hasconst``,
+  ``fit``, ``predict``, ``conf_int``, ``bse``, ``fittedvalues``, ``resid``
+  and ``resid_distance`` are documented. :pr:`11591`

@@ -1,11 +1,41 @@
-from numpy.testing import assert_almost_equal
+import warnings
+
+import numpy as np
+from numpy.testing import assert_allclose, assert_almost_equal
 import pytest
+from scipy import optimize, stats
 
 from statsmodels.datasets import stackloss
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools import add_constant
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 from .results.el_results import RegressionResults
+
+
+def el_llr(z):
+    """
+    -2 log empirical likelihood ratio that the columns of z have mean 0
+
+    Written independently of statsmodels.emplike: maximizes the concave dual
+    sum(log(1 + lam @ z_i)) by Newton steps that are halved until every
+    1 + lam @ z_i stays positive (Owen, 2001, section 3.14).  Returns the
+    statistic and the empirical likelihood weights.
+    """
+    nobs, k = z.shape
+    lam = np.zeros(k)
+    for _ in range(100):
+        arg = 1 + z @ lam
+        grad = z.T @ (1 / arg)
+        step = np.linalg.solve((z.T / arg**2) @ z, grad)
+        t = 1.0
+        while np.any(1 + z @ (lam + t * step) <= 0):
+            t /= 2
+        lam = lam + t * step
+        if np.max(np.abs(t * step)) <= 1e-15 * (1 + np.max(np.abs(lam))):
+            break
+    arg = 1 + z @ lam
+    return 2 * np.sum(np.log(arg)), 1 / (nobs * arg)
 
 
 class GenRes:
@@ -18,6 +48,74 @@ class GenRes:
         data.exog = add_constant(data.exog)
         cls.res1 = OLS(data.endog, data.exog).fit()
         cls.res2 = RegressionResults()
+
+
+@pytest.mark.parametrize("stochastic_exog", [True, False])
+def test_el_test_all_params(stochastic_exog):
+    # Testing every parameter leaves no nuisance parameter, so the statistic
+    # is the empirical likelihood ratio of the estimating equations at b0.
+    # Nonstochastic regressors add the constraints that the weighted first
+    # and second moments of the regressors equal the sample moments.
+    data = stackloss.load()
+    endog = np.asarray(data.endog)
+    exog = add_constant(np.asarray(data.exog))
+    res = OLS(endog, exog).fit()
+    # a point about one standard deviation from the estimate
+    b0 = res.params + np.linalg.cholesky(res.cov_params()) @ [0.5, -0.4, 0.3, 0.6]
+    out = res.el_test(
+        b0,
+        [0, 1, 2, 3],
+        return_weights=True,
+        stochastic_exog=stochastic_exog,
+        result_object=True,
+    )
+    z = exog * (endog - exog @ b0)[:, None]
+    if not stochastic_exog:
+        x = exog[:, 1:]
+        z = np.column_stack([z, x - x.mean(0), x**2 - (x**2).mean(0)])
+    llr, weights = el_llr(z)
+    assert_allclose(out.statistic, llr, rtol=1e-9)
+    assert_allclose(out.pvalue, stats.chi2.sf(llr, 4), rtol=1e-9)
+    assert_allclose(out.weights, weights, rtol=1e-9)
+
+
+@pytest.mark.thread_unsafe(reason="Patches a scipy.optimize function")
+@pytest.mark.parametrize(
+    ("method", "optimizer", "name"),
+    [("nm", "fmin", "Nelder-Mead"), ("powell", "fmin_powell", "Powell")],
+)
+def test_el_test_warns_without_convergence(monkeypatch, method, optimizer, name):
+    # The iteration limit of the optimization over the nuisance parameters
+    # cannot be set, so the optimizer is patched to stop after one iteration
+    data = stackloss.load()
+    endog = np.asarray(data.endog)
+    exog = add_constant(np.asarray(data.exog))
+    res = OLS(endog, exog).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        converged = res.el_test([0.5], [1], method=method, result_object=True)
+    assert_almost_equal(converged.statistic, RegressionResults().test_beta1[0], 4)
+
+    real_optimizer = getattr(optimize, optimizer)
+    outputs = []
+
+    def one_iteration(*args, **kwargs):
+        out = real_optimizer(*args, **{**kwargs, "maxiter": 1})
+        outputs.append(out)
+        return out
+
+    monkeypatch.setattr(optimize, optimizer, one_iteration)
+    with pytest.warns(ConvergenceWarning, match=f"The {name} optimization") as rec:
+        stopped = res.el_test([0.5], [1], method=method, result_object=True)
+    assert rec[0].filename == __file__
+    # the optimizer reported that it reached the iteration limit
+    assert len(outputs) == 1
+    assert outputs[0][-1] == 2
+    # the statistic is the smallest value found, which is too large
+    llr = outputs[0][1]
+    assert_allclose(stopped.statistic, llr, rtol=1e-15)
+    assert_allclose(stopped.pvalue, stats.chi2.sf(llr, 1), rtol=1e-15)
+    assert stopped.statistic > converged.statistic
 
 
 @pytest.mark.slow
@@ -35,26 +133,26 @@ class TestRegressionPowell(GenRes):
     @pytest.mark.slow
     def test_hypothesis_beta0(self):
         beta0res = self.res1.el_test([-30], [0], return_weights=1,
-                                     method='powell')
+                                     method="powell", result_object=False)
         assert_almost_equal(beta0res[:2], self.res2.test_beta0[:2], 4)
         assert_almost_equal(beta0res[2], self.res2.test_beta0[2], 4)
 
     @pytest.mark.slow
     def test_hypothesis_beta1(self):
         beta1res = self.res1.el_test([.5], [1], return_weights=1,
-                                     method='powell')
+                                     method="powell", result_object=False)
         assert_almost_equal(beta1res[:2], self.res2.test_beta1[:2], 4)
         assert_almost_equal(beta1res[2], self.res2.test_beta1[2], 4)
 
     def test_hypothesis_beta2(self):
         beta2res = self.res1.el_test([1], [2], return_weights=1,
-                                     method='powell')
+                                     method="powell", result_object=False)
         assert_almost_equal(beta2res[:2], self.res2.test_beta2[:2], 4)
         assert_almost_equal(beta2res[2], self.res2.test_beta2[2], 4)
 
     def test_hypothesis_beta3(self):
         beta3res = self.res1.el_test([0], [3], return_weights=1,
-                                     method='powell')
+                                     method="powell", result_object=False)
         assert_almost_equal(beta3res[:2], self.res2.test_beta3[:2], 4)
         assert_almost_equal(beta3res[2], self.res2.test_beta3[2], 4)
 
@@ -62,26 +160,26 @@ class TestRegressionPowell(GenRes):
     @pytest.mark.slow
     def test_ci_beta0(self):
         beta0ci = self.res1.conf_int_el(0, lower_bound=-52.9,
-                                        upper_bound=-24.1, method='powell')
+                                        upper_bound=-24.1, method="powell")
         assert_almost_equal(beta0ci, self.res2.test_ci_beta0, 3)
         #  Slightly lower precision.  CI was obtained from nm method.
 
     @pytest.mark.slow
     def test_ci_beta1(self):
         beta1ci = self.res1.conf_int_el(1, lower_bound=.418, upper_bound=.986,
-                                        method='powell')
+                                        method="powell")
         assert_almost_equal(beta1ci, self.res2.test_ci_beta1, 4)
 
     @pytest.mark.slow
     def test_ci_beta2(self):
         beta2ci = self.res1.conf_int_el(2, lower_bound=.59,
-                                        upper_bound=2.2, method='powell')
+                                        upper_bound=2.2, method="powell")
         assert_almost_equal(beta2ci, self.res2.test_ci_beta2, 5)
 
     @pytest.mark.slow
     def test_ci_beta3(self):
         beta3ci = self.res1.conf_int_el(3, lower_bound=-.39, upper_bound=.01,
-                                        method='powell')
+                                        method="powell")
         assert_almost_equal(beta3ci, self.res2.test_ci_beta3, 6)
 
 
@@ -98,27 +196,27 @@ class TestRegressionNM(GenRes):
 
     def test_hypothesis_beta0(self):
         beta0res = self.res1.el_test([-30], [0], return_weights=1,
-                                     method='nm')
+                                     method="nm", result_object=False)
         assert_almost_equal(beta0res[:2], self.res2.test_beta0[:2], 4)
         assert_almost_equal(beta0res[2], self.res2.test_beta0[2], 4)
 
     def test_hypothesis_beta1(self):
         beta1res = self.res1.el_test([.5], [1], return_weights=1,
-                                     method='nm')
+                                     method="nm", result_object=False)
         assert_almost_equal(beta1res[:2], self.res2.test_beta1[:2], 4)
         assert_almost_equal(beta1res[2], self.res2.test_beta1[2], 4)
 
     @pytest.mark.slow
     def test_hypothesis_beta2(self):
         beta2res = self.res1.el_test([1], [2], return_weights=1,
-                                     method='nm')
+                                     method="nm", result_object=False)
         assert_almost_equal(beta2res[:2], self.res2.test_beta2[:2], 4)
         assert_almost_equal(beta2res[2], self.res2.test_beta2[2], 4)
 
     @pytest.mark.slow
     def test_hypothesis_beta3(self):
         beta3res = self.res1.el_test([0], [3], return_weights=1,
-                                     method='nm')
+                                     method="nm", result_object=False)
         assert_almost_equal(beta3res[:2], self.res2.test_beta3[:2], 4)
         assert_almost_equal(beta3res[2], self.res2.test_beta3[2], 4)
 
@@ -135,21 +233,21 @@ class TestRegressionNM(GenRes):
         #
         # test_descriptive.py, test_ci_skew
 
-        beta0ci = self.res1.conf_int_el(0, method='nm')
+        beta0ci = self.res1.conf_int_el(0, method="nm")
         assert_almost_equal(beta0ci, self.res2.test_ci_beta0, 6)
 
     @pytest.mark.slow
     def test_ci_beta1(self):
-        beta1ci = self.res1.conf_int_el(1, method='nm')
+        beta1ci = self.res1.conf_int_el(1, method="nm")
         assert_almost_equal(beta1ci, self.res2.test_ci_beta1, 6)
 
     @pytest.mark.slow
     def test_ci_beta2(self):
         beta2ci = self.res1.conf_int_el(2, lower_bound=.59, upper_bound=2.2,
-                                        method='nm')
+                                        method="nm")
         assert_almost_equal(beta2ci, self.res2.test_ci_beta2, 6)
 
     @pytest.mark.slow
     def test_ci_beta3(self):
-        beta3ci = self.res1.conf_int_el(3, method='nm')
+        beta3ci = self.res1.conf_int_el(3, method="nm")
         assert_almost_equal(beta3ci, self.res2.test_ci_beta3, 6)

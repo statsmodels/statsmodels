@@ -28,18 +28,15 @@ Residual Diagnostics and Specification Tests
 .. module:: statsmodels.stats.stattools
    :synopsis: Statistical methods and tests that do not fit into other categories
 
+Autocorrelation
+~~~~~~~~~~~~~~~
+
 .. currentmodule:: statsmodels.stats.stattools
 
 .. autosummary::
    :toctree: generated/
 
    durbin_watson
-   jarque_bera
-   omni_normtest
-   medcouple
-   robust_skewness
-   robust_kurtosis
-   expected_robust_kurtosis
 
 .. module:: statsmodels.stats.diagnostic
    :synopsis: Statistical methods and tests to diagnose model fit problems
@@ -52,29 +49,68 @@ Residual Diagnostics and Specification Tests
    acorr_breusch_godfrey
    acorr_ljungbox
    acorr_lm
+   LMTestResult
 
-   breaks_cusumolsresid
-   breaks_hansen
-   recursive_olsresiduals
+Forecast Evaluation
+~~~~~~~~~~~~~~~~~~~
 
-   compare_cox
-   compare_encompassing
-   compare_j
+.. currentmodule:: statsmodels.stats.diagnostic
+
+.. autosummary::
+   :toctree: generated/
+
+   pesaran_timmermann
+   PesaranTimmermannResult
+
+.. currentmodule:: statsmodels.tsa.stattools
+
+.. autosummary::
+   :toctree: generated/
+
+   diebold_mariano_test
+   DieboldMarianoResult
+   clark_west_test
+   ClarkWestResult
+
+
+Heteroscedasticity
+~~~~~~~~~~~~~~~~~~
+
+.. currentmodule:: statsmodels.stats.diagnostic
+
+.. autosummary::
+   :toctree: generated/
 
    het_arch
    het_breuschpagan
    het_goldfeldquandt
+   GoldfeldQuandtResult
    het_white
-   spec_white
 
-   linear_harvey_collier
-   linear_lm
-   linear_rainbow
-   linear_reset
+Kurtosis
+~~~~~~~~
 
+.. currentmodule:: statsmodels.stats.stattools
 
-Outliers and influence measures
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.. autosummary::
+   :toctree: generated/
+
+   robust_kurtosis
+   expected_robust_kurtosis
+
+Normality
+~~~~~~~~~
+
+.. currentmodule:: statsmodels.stats.stattools
+
+.. autosummary::
+   :toctree: generated/
+
+   jarque_bera
+   omni_normtest
+
+Outliers and Influence
+~~~~~~~~~~~~~~~~~~~~~~
 
 .. module:: statsmodels.stats.outliers_influence
    :synopsis: Statistical methods and measures for outliers and influence
@@ -87,7 +123,66 @@ Outliers and influence measures
    OLSInfluence
    GLMInfluence
    MLEInfluence
+   GEEInfluence
    variance_inflation_factor
+
+Multicollinearity
+~~~~~~~~~~~~~~~~~
+
+.. module:: statsmodels.stats.multicollinearity
+   :synopsis: Measures and diagnostics for multicollinearity
+
+.. currentmodule:: statsmodels.stats.multicollinearity
+
+.. autosummary::
+   :toctree: generated/
+
+   vif
+   vif_ridge
+   collinear_index
+
+Skewness
+~~~~~~~~
+
+.. currentmodule:: statsmodels.stats.stattools
+
+.. autosummary::
+   :toctree: generated/
+   
+   medcouple
+   robust_skewness
+
+Stability
+~~~~~~~~~
+
+.. currentmodule:: statsmodels.stats.diagnostic
+
+.. autosummary::
+   :toctree: generated/
+
+   breaks_cusumolsresid
+   breaks_hansen
+   recursive_olsresiduals
+
+Specification test
+~~~~~~~~~~~~~~~~~~
+
+.. currentmodule:: statsmodels.stats.diagnostic
+
+.. autosummary::
+   :toctree: generated/
+
+   compare_cox
+   compare_encompassing
+   compare_j
+   compare_vuong
+   NonNestedTestResult
+   VuongTestResult
+   spec_white
+   linear_harvey_collier
+   linear_lm
+   linear_rainbow
+   linear_reset
 
 See also the notes on :ref:`notes on regression diagnostics <diagnostics>`
 
@@ -110,6 +205,8 @@ for the LinearModelResults, these methods are designed for use with OLS.
    sandwich_covariance.cov_cluster
    sandwich_covariance.cov_cluster_2groups
    sandwich_covariance.cov_white_simple
+   sandwich_covariance.weights_bartlett
+   sandwich_covariance.weights_uniform
 
 The following are standalone versions of the heteroscedasticity robust
 standard errors attached to LinearModelResults
@@ -142,6 +239,8 @@ some tests for goodness of fit for univariate distributions
    gof_chisquare_discrete
    gof_binning_discrete
    chisquare_effectsize
+   chisquare
+   ChisquareResult
 
 .. currentmodule:: statsmodels.stats.diagnostic
 
@@ -158,20 +257,16 @@ some tests for goodness of fit for univariate distributions
 Non-Parametric Tests
 --------------------
 
-.. module:: statsmodels.sandbox.stats.runs
-   :synopsis: Experimental statistical methods and tests to analyze runs
+.. module:: statsmodels.stats.runs
+   :synopsis: Runs tests for randomness and for two samples
 
-.. currentmodule:: statsmodels.sandbox.stats.runs
+.. currentmodule:: statsmodels.stats.runs
 
 .. autosummary::
    :toctree: generated/
 
-   mcnemar
-   symmetry_bowker
-   median_test_ksample
    runstest_1samp
    runstest_2samp
-   cochrans_q
    Runs
 
 .. currentmodule:: statsmodels.stats.descriptivestats
@@ -188,10 +283,16 @@ Non-Parametric Tests
 
    rank_compare_2indep
    rank_compare_2ordinal
+   samplesize_rank_compare_onetail
+   SamplesizeRankCompareResult
    RankCompareResult
+   ProbSuperiorResult
+   TostProbSuperiorResult
    cohensd2problarger
    prob_larger_continuous
    rankdata_2samp
+   jonckheere_terpstra
+   JonckheereTerpstraResult
 
 
 Descriptive Statistics
@@ -216,6 +317,9 @@ Interrater Reliability and Agreement
 The main function that statsmodels has currently available for interrater
 agreement measures and tests is Cohen's Kappa. Fleiss' Kappa is currently
 only implemented as a measures but without associated results statistics.
+Krippendorff's alpha measures agreement for nominal, ordinal, interval and
+ratio data with any number of raters and missing ratings, with a bootstrap
+confidence interval in :func:`krippendorff_alpha_bootstrap`.
 
 .. module:: statsmodels.stats.inter_rater
 .. currentmodule:: statsmodels.stats.inter_rater
@@ -225,22 +329,26 @@ only implemented as a measures but without associated results statistics.
 
    cohens_kappa
    fleiss_kappa
+   krippendorff_alpha
+   krippendorff_alpha_bootstrap
+   KrippendorffAlphaBootstrapResult
    to_table
    aggregate_raters
 
 Multiple Tests and Multiple Comparison Procedures
 -------------------------------------------------
 
-`multipletests` is a function for p-value correction, which also includes p-value
-correction based on fdr in `fdrcorrection`.
+`multipletests` is a function for p-value correction, which includes p-value
+correction based on fdr in `fdrcorrection` and based on local fdr in
+`local_fdr_correction`.
 `tukeyhsd` performs simultaneous testing for the comparison of (independent) means.
 These three functions are verified.
-GroupsStats and MultiComparison are convenience classes to multiple comparisons similar
-to one way ANOVA, but still in development
-
-.. module:: statsmodels.sandbox.stats.multicomp
-   :synopsis: Experimental methods for controlling size while performing multiple comparisons
-
+MultiComparison is a convenience class for multiple comparisons similar to one way
+ANOVA: Tukey HSD and Games-Howell in `MultiComparison.tukeyhsd` and
+`pairwise_tukeyhsd`, with the results in `TukeyHSDResults`, and pairwise tests with
+a p-value correction in `MultiComparison.allpairtest`.
+`MultiComparison.dunnett_t3` performs Dunnett's T3 test for the pairwise comparison of
+means when the variances differ across groups.
 
 .. currentmodule:: statsmodels.stats.multitest
 
@@ -249,15 +357,8 @@ to one way ANOVA, but still in development
 
    multipletests
    fdrcorrection
-
-.. currentmodule:: statsmodels.sandbox.stats.multicomp
-
-.. autosummary::
-   :toctree: generated/
-
-   GroupsStats
-   MultiComparison
-   TukeyHSDResults
+   local_fdr_correction
+   LocalFDRCorrectionResult
 
 .. module:: statsmodels.stats.multicomp
    :synopsis: Methods for controlling size while performing multiple comparisons
@@ -267,7 +368,10 @@ to one way ANOVA, but still in development
 .. autosummary::
    :toctree: generated/
 
+   MultiComparison
+   TukeyHSDResults
    pairwise_tukeyhsd
+   tukeyhsd
 
 .. module:: statsmodels.stats.multitest
    :synopsis: Multiple testing p-value and FDR adjustments
@@ -293,39 +397,17 @@ to one way ANOVA, but still in development
    CorrelationEffects
    OLSEffects
    ForwardEffects
-   OLSEffects
    RegModelEffects
 
 The following functions are not (yet) public
 
-.. currentmodule:: statsmodels.sandbox.stats.multicomp
+.. currentmodule:: statsmodels.stats.multitest
 
 .. autosummary::
    :toctree: generated/
 
-   varcorrection_pairs_unbalanced
-   varcorrection_pairs_unequal
-   varcorrection_unbalanced
-   varcorrection_unequal
+   _ecdf
 
-   StepDown
-   catstack
-   ccols
-   compare_ordered
-   distance_st_range
-   ecdf
-   get_tukeyQcrit
-   homogeneous_subsets
-   maxzero
-   maxzerodown
-   mcfdr
-   qcrit
-   randmvn
-   rankdata
-   rejectionline
-   set_partition
-   set_remove_subs
-   tiecorrect
 
 .. _tost:
 
@@ -402,6 +484,8 @@ equations.
    FTestPower
    normal_power_het
    normal_sample_size_one_tail
+   ttest_power_het
+   ttest_sample_size_one_tail
    tt_solve_power
    tt_ind_solve_power
    zt_ind_solve_power
@@ -439,7 +523,6 @@ proportions that can be used with NormalIndPower.
    proportions_chisquare_allpairs
    proportions_chisquare_pairscontrol
 
-   proportion_effectsize
    power_binom_tost
    power_ztost_prop
    samplesize_confint_proportion
@@ -451,12 +534,24 @@ Status: experimental, API might change, added in 0.12
    :toctree: generated
 
    test_proportions_2indep
+   Proportions2indepTestResult
    confint_proportions_2indep
    power_proportions_2indep
+   PowerProportionsResult
    tost_proportions_2indep
+   TostProportionsResult
    samplesize_proportions_2indep_onetail
    score_test_proportions_2indep
+   ScoreTestProportionsResult
    _score_confint_inversion
+
+Statistics for two paired samples
+Status: experimental, API might change
+
+.. autosummary::
+   :toctree: generated
+
+   confint_proportions_paired
 
 
 Rates
@@ -481,6 +576,7 @@ statistical function for one sample
    :toctree: generated
 
    test_poisson
+   PoissonTestResult
    confint_poisson
    confint_quantile_poisson
    tolerance_int_poisson
@@ -491,20 +587,28 @@ statistical function for two independent samples
    :toctree: generated
 
    test_poisson_2indep
+   PoissonTest2indepResult
    etest_poisson_2indep
    confint_poisson_2indep
    tost_poisson_2indep
+   TostPoissonResult
    nonequivalence_poisson_2indep
+   NonequivalencePoissonResult
 
 functions for statistical power
 
 .. autosummary::
    :toctree: generated
 
+   PowerResult
    power_poisson_ratio_2indep
+   PowerRatioResult
    power_equivalence_poisson_2indep
+   PowerEquivalenceResult
    power_poisson_diff_2indep
+   PowerDiffResult
    power_negbin_ratio_2indep
+   PowerNegbinRatioResult
    power_equivalence_neginb_2indep
 
 
@@ -531,11 +635,28 @@ Status: experimental, API might change, added in 0.12
    confint_mvmean
    confint_mvmean_fromstats
    test_mvmean_2indep
+   HotellingResult
    test_cov
    test_cov_blockdiagonal
    test_cov_diagonal
    test_cov_oneway
+   CovOnewayResult
    test_cov_spherical
+   CovTestResult
+
+.. module:: statsmodels.stats.multivariate_tools
+   :synopsis: Tools for multivariate analysis
+
+.. currentmodule:: statsmodels.stats.multivariate_tools
+
+.. autosummary::
+   :toctree: generated
+
+   cancorr
+   cc_ranktest
+   CCRankTestResult
+   cc_stats
+   CCStatsResult
 
 
 .. _oneway_stats:
@@ -559,25 +680,35 @@ Status: experimental, API might change, added in 0.12
 
    anova_oneway
    anova_generic
+   AnovaResult
+   icc_oneway
+   IccOnewayResult
    equivalence_oneway
    equivalence_oneway_generic
+   EquivalenceOnewayResult
    power_equivalence_oneway
    _power_equivalence_oneway_emp
 
    test_scale_oneway
+   ScaleAnovaResult
    equivalence_scale_oneway
+   ScaleEquivalenceResult
 
    confint_effectsize_oneway
+   ConfintEffectSizeResult
    confint_noncentrality
    convert_effectsize_fsqu
+   EffectSizeFsquResult
    effectsize_oneway
    f2_to_wellek
    fstat_to_wellek
    wellek_to_f2
    _fstat2effectsize
+   FstatEffectSizeResult
 
    scale_transform
    simulate_power_equivalence_oneway
+   SimulatePowerEquivalenceResult
 
 
 .. _robust_stats:
@@ -628,6 +759,7 @@ inverse covariance or precision matrix.
    corr_nearest_factor
    corr_thresholded
    cov_nearest
+   CovNearestResult
    cov_nearest_factor_homog
    FactoredPSDMatrix
    kernel_covariance
@@ -638,6 +770,27 @@ inverse covariance or precision matrix.
    :toctree: generated/
 
    RegularizedInvCovariance
+
+Correlation Consistent at the Normal Distribution
+--------------------------------------------------
+
+Rank-based correlation estimators (Gaussian-rank, Spearman, Kendall's tau,
+and quadrant correlation) can be transformed so that they are consistent
+estimators of the Pearson correlation when the underlying data are jointly
+normal.
+
+.. module:: statsmodels.stats.covariance
+   :synopsis: Correlation and covariance estimators consistent at the normal distribution
+
+.. currentmodule:: statsmodels.stats.covariance
+
+.. autosummary::
+   :toctree: generated/
+
+   transform_corr_normal
+   corr_normal_scores
+   corr_quadrant
+   corr_rank
 
 These are utility functions to convert between central and non-central moments, skew,
 kurtosis and cummulants.
@@ -659,6 +812,7 @@ kurtosis and cummulants.
    mvsk2mc
    mvsk2mnc
    cov2corr
+   Cov2CorrResult
    corr2cov
    se_cov
 
@@ -703,6 +857,13 @@ This function attempts to port the functionality of the oaxaca command in STATA 
    :synopsis: Oaxaca-Blinder Decomposition
 
 .. currentmodule:: statsmodels.stats.oaxaca
+
+The decomposition results' :meth:`OaxacaResults.summary` method returns a
+formatted string, which can be assigned to a variable or written to a file.
+It no longer prints to standard output. Code that relied on this printing
+behavior should use ``print(result.summary())`` to display the summary.
+The returned text preserves the effect order and five-decimal formatting
+and has no trailing newline; explicit ``print`` adds the newline as before.
 
 .. autosummary::
    :toctree: generated/
@@ -754,6 +915,7 @@ Status: experimental, API might change, added in 0.12
    effectsize_2proportions
    effectsize_smd
    CombineResults
+   HomogeneityTestResult
 
 The module also includes internal functions to compute random effects
 variance.

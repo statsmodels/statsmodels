@@ -3,7 +3,7 @@ from numpy import log
 
 from statsmodels.datasets import utils as du
 
-__docformat__ = 'restructuredtext'
+__docformat__ = "restructuredtext"
 
 COPYRIGHT = """This is public domain."""
 TITLE = __doc__
@@ -20,7 +20,7 @@ DESCRLONG = DESCRSHORT
 NOTE = """::
 
     Number of observations - 944
-    Number of variables - 10
+    Number of variables - 11
 
     Variables name definitions::
 
@@ -30,11 +30,11 @@ NOTE = """::
                 0 - Strong Democrat
                 1 - Weak Democrat
                 2 - Independent-Democrat
-                3 - Independent-Indpendent
+                3 - Independent-Independent
                 4 - Independent-Republican
                 5 - Weak Republican
                 6 - Strong Republican
-            age : Age of respondent.
+            age - Age of respondent.
             educ - Education level of respondent
                 1 - 1-8 grades
                 2 - Some high school
@@ -90,30 +90,34 @@ NOTE = """::
 
 
 def load_pandas():
-    """Load the anes96 data and returns a Dataset class.
+    """
+    Load the anes96 data and returns a Dataset class.
 
     Returns
     -------
     Dataset
-        See DATASET_PROPOSAL.txt for more information.
+        A `Dataset` instance with ``data``, ``names``, ``endog``, ``exog``,
+        ``endog_name`` and ``exog_name`` attributes.
     """
     data = _get_data()
     return du.process_pandas(data, endog_idx=5, exog_idx=[10, 2, 6, 7, 8])
 
 
 def load():
-    """Load the anes96 data and returns a Dataset class.
+    """
+    Load the anes96 data and returns a Dataset class.
 
     Returns
     -------
     Dataset
-        See DATASET_PROPOSAL.txt for more information.
+        A `Dataset` instance with ``data``, ``names``, ``endog``, ``exog``,
+        ``endog_name`` and ``exog_name`` attributes.
     """
     return load_pandas()
 
 
 def _get_data():
-    data = du.load_csv(__file__, 'anes96.csv', sep=r'\s')
+    data = du.load_csv(__file__, "anes96.csv", sep=r"\s")
     data = du.strip_column_names(data)
-    data['logpopul'] = log(data['popul'] + .1)
+    data["logpopul"] = log(data["popul"] + .1)
     return data.astype(float)

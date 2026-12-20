@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Created on Mon Aug 04 08:00:16 2014
 
@@ -9,39 +8,47 @@ License: BSD-3
 
 from statsmodels.compat.python import lzip
 
+import sys
+import warnings
+
 import numpy as np
 
+from statsmodels.tools.sm_exceptions import SpecificationWarning
+from statsmodels.tools.validation import array_like
+
 descriptions = {
-    'HC0': 'Standard Errors are heteroscedasticity robust (HC0)',
-    'HC1': 'Standard Errors are heteroscedasticity robust (HC1)',
-    'HC2': 'Standard Errors are heteroscedasticity robust (HC2)',
-    'HC3': 'Standard Errors are heteroscedasticity robust (HC3)',
-    'HAC': 'Standard Errors are heteroscedasticity and autocorrelation '
-           'robust (HAC) using {maxlags} lags and '
-           '{correction} small sample correction',
-    'fixed_scale': 'Standard Errors are based on fixed scale',
-    'cluster': 'Standard Errors are robust to cluster correlation (cluster)',
-    'HAC-Panel': 'Standard Errors are robust to '
-                 'cluster correlation (HAC-Panel)',
-    'HAC-Groupsum': 'Driscoll and Kraay Standard Errors are robust to '
-                    'cluster correlation (HAC-Groupsum)',
-    'none': 'Covariance matrix not calculated.',
-    'approx': 'Covariance matrix calculated using numerical ({approx_type}) '
-              'differentiation.',
-    'OPG': 'Covariance matrix calculated using the outer product of '
-           'gradients ({approx_type}).',
-    'OIM': 'Covariance matrix calculated using the observed information '
-           'matrix ({approx_type}) described in Harvey (1989).',
-    'robust': 'Quasi-maximum likelihood covariance matrix used for '
-              'robustness to some misspecifications; calculated using '
-              'numerical ({approx_type}) differentiation.',
-    'robust-OIM': 'Quasi-maximum likelihood covariance matrix used for '
-                  'robustness to some misspecifications; calculated using the '
-                  'observed information matrix ({approx_type}) described in '
-                  'Harvey (1989).',
-    'robust-approx': 'Quasi-maximum likelihood covariance matrix used for '
-                     'robustness to some misspecifications; calculated using '
-                     'numerical ({approx_type}) differentiation.',
+    "HC0": "Standard Errors are heteroscedasticity robust (HC0)",
+    "HC1": "Standard Errors are heteroscedasticity robust (HC1)",
+    "HC2": "Standard Errors are heteroscedasticity robust (HC2)",
+    "HC3": "Standard Errors are heteroscedasticity robust (HC3)",
+    "HAC": "Standard Errors are heteroscedasticity and autocorrelation "
+           "robust (HAC) using {maxlags} lags and "
+           "{correction} small sample correction",
+    "fixed_scale": "Standard Errors are based on fixed scale",
+    "cluster": "Standard Errors are robust to cluster correlation (CRV1)",
+    "cluster-crv3": "Standard Errors are robust to cluster correlation (CRV3)",
+    "cluster-jk": "Standard Errors are robust to cluster correlation",
+    "HAC-Panel": "Standard Errors are robust to "
+                 "cluster correlation (HAC-Panel)",
+    "HAC-Groupsum": "Driscoll and Kraay Standard Errors are robust to "
+                    "cluster correlation (HAC-Groupsum)",
+    "none": "Covariance matrix not calculated.",
+    "approx": "Covariance matrix calculated using numerical ({approx_type}) "
+              "differentiation.",
+    "OPG": "Covariance matrix calculated using the outer product of "
+           "gradients ({approx_type}).",
+    "OIM": "Covariance matrix calculated using the observed information "
+           "matrix ({approx_type}) described in Harvey (1989).",
+    "robust": "Quasi-maximum likelihood covariance matrix used for "
+              "robustness to some misspecifications; calculated using "
+              "numerical ({approx_type}) differentiation.",
+    "robust-OIM": "Quasi-maximum likelihood covariance matrix used for "
+                  "robustness to some misspecifications; calculated using the "
+                  "observed information matrix ({approx_type}) described in "
+                  "Harvey (1989).",
+    "robust-approx": "Quasi-maximum likelihood covariance matrix used for "
+                     "robustness to some misspecifications; calculated using "
+                     "numerical ({approx_type}) differentiation.",
 }
 
 
@@ -52,31 +59,111 @@ def normalize_cov_type(cov_type):
     Parameters
     ----------
     cov_type : str
+        The covariance type to normalize.
 
     Returns
     -------
-    normalized_cov_type : str
+    str
+        The normalized covariance type.
     """
-    if cov_type == 'nw-panel':
-        cov_type = 'hac-panel'
-    if cov_type == 'nw-groupsum':
-        cov_type = 'hac-groupsum'
+    if cov_type == "nw-panel":
+        cov_type = "hac-panel"
+    if cov_type == "nw-groupsum":
+        cov_type = "hac-groupsum"
     return cov_type
 
 
-def get_robustcov_results(self, cov_type='HC1', use_t=None, **kwds):
-    """create new results instance with robust covariance as default
+def _stacklevel_outside_statsmodels():
+    """
+    Stack level of the first caller that is not statsmodels library code
+
+    The result is meant for the ``stacklevel`` argument of ``warnings.warn`` in
+    the function that calls this helper, so that the warning is attributed to
+    user code and not to one of the many statsmodels frames between the user
+    and the warning. Modules in a ``tests`` package are treated as user code.
+    """
+    level = 1
+    frame = sys._getframe(1)  # the function that issues the warning
+    while frame.f_back is not None:
+        name = frame.f_globals.get("__name__", "")
+        in_library = (
+            name == "statsmodels" or name.startswith("statsmodels.")
+        ) and ".tests." not in name
+        if not in_library:
+            break
+        frame = frame.f_back
+        level += 1
+    return level
+
+
+def _drop_missing_rows_cov_kwds(model, kwds):
+    """
+    Drop the rows removed by ``missing="drop"`` from ``groups`` and ``time``
 
     Parameters
     ----------
-    cov_type : str
-        the type of robust sandwich estimator to use. see Notes below
-    use_t : bool
+    model : Model
+        The model of the results. The positions of the dropped rows are in
+        ``model.data.missing_row_idx``.
+    kwds : dict
+        The keywords of the covariance type.
+
+    Returns
+    -------
+    dict
+        A copy of ``kwds`` in which ``groups`` and ``time`` have one row for
+        each observation used by the model. An array that has this length
+        already is not changed.
+
+    Raises
+    ------
+    ValueError
+        If rows were dropped and ``groups`` or ``time`` has neither the
+        number of observations used by the model nor the number of rows
+        before the missing values were dropped.
+    """
+    dropped = getattr(getattr(model, "data", None), "missing_row_idx", None)
+    if dropped is None or len(dropped) == 0:
+        return kwds
+    # endog, since exog can be None in GenericLikelihoodModel
+    nobs = model.endog.shape[0]
+    nobs_all = nobs + len(dropped)
+    keep = np.ones(nobs_all, dtype=bool)
+    keep[dropped] = False
+    kwds = dict(kwds)
+    for key in ("groups", "time"):
+        value = kwds.get(key)
+        if value is None:
+            continue
+        if key == "groups" and not hasattr(value, "shape"):
+            # a list with one array of group labels for each way
+            value = np.asarray([np.squeeze(np.asarray(group)) for group in value]).T
+        arr = array_like(value, key, dtype=None, maxdim=2)
+        if arr.shape[0] == nobs_all:
+            kwds[key] = arr[keep]
+        elif arr.shape[0] != nobs:
+            raise ValueError(
+                f"{key} has {arr.shape[0]} rows. Missing values were dropped "
+                f"from the data, so it needs {nobs} rows, one for each "
+                f"observation used, or {nobs_all} rows, one for each row of "
+                "the data before they were dropped."
+            )
+    return kwds
+
+
+def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
+    """Create new results instance with robust covariance as default
+
+    Parameters
+    ----------
+    cov_type : str, optional
+        The type of robust sandwich estimator to use. See Notes below.
+    use_t : bool, optional
         If true, then the t distribution is used for inference.
         If false, then the normal distribution is used.
     kwds : depends on cov_type
         Required or optional arguments for robust covariance calculation.
-        see Notes below
+        See Notes below.
 
     Returns
     -------
@@ -107,21 +194,72 @@ def get_robustcov_results(self, cov_type='HC1', use_t=None, **kwds):
 
       - no keyword arguments
 
+      HC1, HC2 and HC3 are only available for results classes that
+      implement them, i.e. linear regression models. For other models,
+      e.g. GLM and discrete models, HC0 is used instead, a
+      ``SpecificationWarning`` is issued and ``cov_type`` is set to 'HC0'.
+      A small sample correction can be added to HC0 with the
+      ``scaling_factor`` keyword in ``cov_kwds``. For example,
+      ``scaling_factor=nobs / (nobs - 1.)`` reproduces the robust standard
+      errors of Stata for Poisson and GLM.
+
+      .. versionchanged:: 0.16.0
+
+         Requesting HC1, HC2 or HC3 in a model without these options now
+         issues a ``SpecificationWarning`` and reports ``cov_type`` 'HC0'.
+         Previously, the HC0 covariance was used silently while ``cov_type``
+         and the summary reported the requested type. The numerical results
+         are unchanged.
+
     - 'HAC': heteroskedasticity-autocorrelation robust covariance
 
-      ``maxlags`` :  integer, required
+      ``maxlags`` : int, required
         number of lags to use
 
-      ``kernel`` : {callable, str}, optional
-        kernels currently available kernels are ['bartlett', 'uniform'],
+      ``kernel`` : callable or str, optional
+        currently available kernels are ['bartlett', 'uniform'],
         default is Bartlett
 
       ``use_correction``: bool, optional
         If true, use small sample correction
 
-    - 'cluster': clustered covariance estimator
+    - 'cluster': clustered covariance estimator (CRV1)
 
-      ``groups`` : array_like[int], required :
+      ``groups`` : array_like, required
+        Labels of the clusters. One column, or a 1-d array, for one-way
+        clustering. Two columns, or a list of two 1-d arrays, for two-way
+        clustering, in which case the degrees of freedom are based on the
+        smaller number of clusters.
+
+      ``use_correction``: bool, optional
+        If True the sandwich covariance is calculated with a small
+        sample correction.
+        If False the sandwich covariance is calculated without
+        small sample correction.
+
+        .. versionchanged:: 0.16.0
+           With frequency weights, the number of observations in the
+           small sample correction is the sum of the weights. It was the
+           number of rows.
+
+      ``df_correction``: bool, optional
+        If True (default), then the degrees of freedom for the
+        inferential statistics and hypothesis tests, such as
+        pvalues, f_pvalue, conf_int, and t_test and f_test, are
+        based on the number of groups minus one instead of the
+        total number of observations minus the number of explanatory
+        variables. `df_resid` of the results instance is also
+        adjusted. When `use_t` is also True, then pvalues are
+        computed using the Student's t distribution using the
+        corrected values. These may differ substantially from
+        p-values based on the normal if the number of groups is
+        small.
+        If False, then `df_resid` of the results instance is not
+        adjusted.
+
+    - 'cluster-crv3': clustered covariance estimator (CRV3)
+
+      ``groups`` : array_like of int, required
         Integer-valued index of clusters or groups.
 
       ``use_correction``: bool, optional
@@ -140,11 +278,44 @@ def get_robustcov_results(self, cov_type='HC1', use_t=None, **kwds):
         adjusted. When `use_t` is also True, then pvalues are
         computed using the Student's t distribution using the
         corrected values. These may differ substantially from
-        p-values based on the normal is the number of groups is
+        p-values based on the normal if the number of groups is
         small.
         If False, then `df_resid` of the results instance is not
         adjusted.
 
+      Currently only supported for linear regression models (OLS, WLS)
+      that expose `wexog`/`wendog`; not available for GLM or discrete
+      models.
+
+    - 'cluster-jk': clustered covariance estimator via the cluster-jk
+
+      ``groups`` : array_like of int, required
+        Integer-valued index of clusters or groups.
+
+      ``use_correction``: bool, optional
+        If True the sandwich covariance is calculated with a small
+        sample correction.
+        If False the sandwich covariance is calculated without
+        small sample correction.
+
+      ``df_correction``: bool, optional
+        If True (default), then the degrees of freedom for the
+        inferential statistics and hypothesis tests, such as
+        pvalues, f_pvalue, conf_int, and t_test and f_test, are
+        based on the number of groups minus one instead of the
+        total number of observations minus the number of explanatory
+        variables. `df_resid` of the results instance is also
+        adjusted. When `use_t` is also True, then pvalues are
+        computed using the Student's t distribution using the
+        corrected values. These may differ substantially from
+        p-values based on the normal if the number of groups is
+        small.
+        If False, then `df_resid` of the results instance is not
+        adjusted.
+
+      Currently only supported for linear regression models (OLS, WLS)
+      that expose `wexog`/`wendog`; not available for GLM or discrete
+      models.
 
     - 'hac-groupsum': Driscoll and Kraay, heteroscedasticity and
       autocorrelation robust covariance for panel data
@@ -152,18 +323,23 @@ def get_robustcov_results(self, cov_type='HC1', use_t=None, **kwds):
 
       ``time`` : array_like, required
         index of time periods
-      ``maxlags`` : integer, required
+      ``maxlags`` : int, required
         number of lags to use
-      ``kernel`` : {callable, str}, optional
+      ``kernel`` : callable or str, optional
         The available kernels are ['bartlett', 'uniform']. The default is
         Bartlett.
       ``use_correction`` : {False, 'hac', 'cluster'}, optional
-        If False the the sandwich covariance is calculated without small
+        If False the sandwich covariance is calculated without small
         sample correction. If `use_correction = 'cluster'` (default),
         then the same small sample correction as in the case of
         `covtype='cluster'` is used.
       ``df_correction`` : bool, optional
-        The adjustment to df_resid, see cov_type 'cluster' above
+        The adjustment to df_resid, see cov_type 'cluster' above. The
+        degrees of freedom are the number of panel units minus one, as in
+        Stata's ``xtscc``, where the number of units is one plus the number
+        of times ``time`` decreases from one observation to the next, so the
+        data have to be stacked by unit with ``time`` increasing within each
+        unit.
 
     - 'hac-panel': heteroscedasticity and autocorrelation robust standard
       errors in panel data. The data needs to be sorted in this case, the
@@ -172,13 +348,13 @@ def get_robustcov_results(self, cov_type='HC1', use_t=None, **kwds):
       specified by group indicators or by increasing time periods. One of
       ``groups`` or ``time`` is required. # TODO: we need more options here
 
-      ``groups`` : array_like[int]
-        indicator for groups
-      ``time`` : array_like[int]
+      ``groups`` : array_like
+        Labels of the panel units
+      ``time`` : array_like
         index of time periods
       ``maxlags`` : int, required
         number of lags to use
-      ``kernel`` : {callable, str}, optional
+      ``kernel`` : callable or str, optional
         Available kernels are ['bartlett', 'uniform'], default
         is Bartlett
       ``use_correction`` : {False, 'hac', 'cluster'}, optional
@@ -192,178 +368,234 @@ def get_robustcov_results(self, cov_type='HC1', use_t=None, **kwds):
 
     .. todo:: Currently there is no check for extra or misspelled keywords,
          except in the case of cov_type `HCx`
+
+    .. versionchanged:: 0.16.0
+
+       If the model dropped rows with missing values (``missing="drop"``),
+       ``groups`` and ``time`` can have one row for each row of the data
+       before they were dropped. The rows that the model dropped are then
+       dropped from them too. Before, they needed one row for each
+       observation that the model used, so that an array aligned with the
+       original data raised an exception. An array that has one row for each
+       observation used is still accepted. Any other length raises a
+       ``ValueError``.
     """
 
     import statsmodels.stats.sandwich_covariance as sw
 
     cov_type = normalize_cov_type(cov_type)
 
-    if 'kernel' in kwds:
-        kwds['weights_func'] = kwds.pop('kernel')
-    if 'weights_func' in kwds and not callable(kwds['weights_func']):
-        kwds['weights_func'] = sw.kernel_dict[kwds['weights_func']]
-
+    if "kernel" in kwds:
+        kwds["weights_func"] = kwds.pop("kernel")
+    if "weights_func" in kwds and not callable(kwds["weights_func"]):
+        kwds["weights_func"] = sw.kernel_dict[kwds["weights_func"]]
     # pop because HCx raises if any kwds
-    sc_factor = kwds.pop('scaling_factor', None)
+
+    sc_factor = kwds.pop("scaling_factor", None)
+    kwds = _drop_missing_rows_cov_kwds(self.model, kwds)
 
     # TODO: make separate function that returns a robust cov plus info
-    use_self = kwds.pop('use_self', False)
+
+    use_self = kwds.pop("use_self", False)
     if use_self:
         res = self
     else:
         # this does not work for most models, use raw instance instead from fit
-        res = self.__class__(self.model, self.params,
-                   normalized_cov_params=self.normalized_cov_params,
-                   scale=self.scale)
 
+        res = self.__class__(
+            self.model,
+            self.params,
+            normalized_cov_params=self.normalized_cov_params,
+            scale=self.scale,
+        )
     res.cov_type = cov_type
     # use_t might already be defined by the class, and already set
+
     if use_t is None:
         use_t = self.use_t
-    res.cov_kwds = {'use_t':use_t}  # store for information
+    res.cov_kwds = {"use_t": use_t}  # store for information
     res.use_t = use_t
 
     adjust_df = False
-    if cov_type in ['cluster', 'hac-panel', 'hac-groupsum']:
-        df_correction = kwds.get('df_correction', None)
+    if cov_type.lower() in [
+        "cluster", "cluster-crv3", "cluster-jk", "hac-panel", "hac-groupsum"
+    ]:
+        df_correction = kwds.get("df_correction", None)
         # TODO: check also use_correction, do I need all combinations?
-        if df_correction is not False: # i.e. in [None, True]:
-            # user did not explicitely set it to False
-            adjust_df = True
 
-    res.cov_kwds['adjust_df'] = adjust_df
+        if df_correction is not False:  # i.e., in [None, True]:
+            # user did not explicitly set it to False
+
+            adjust_df = True
+    res.cov_kwds["adjust_df"] = adjust_df
 
     # verify and set kwds, and calculate cov
     # TODO: this should be outsourced in a function so we can reuse it in
     #       other models
     # TODO: make it DRYer   repeated code for checking kwds
-    if cov_type.upper() in ('HC0', 'HC1', 'HC2', 'HC3'):
-        if kwds:
-            raise ValueError('heteroscedasticity robust covariance '
-                             'does not use keywords')
-        res.cov_kwds['description'] = descriptions[cov_type.upper()]
 
-        res.cov_params_default = getattr(self, 'cov_' + cov_type.upper(), None)
+    if cov_type.upper() in ("HC0", "HC1", "HC2", "HC3"):
+        if kwds:
+            raise ValueError(
+                "heteroscedasticity robust covariance does not use keywords"
+            )
+        hc_type = cov_type.upper()
+        res.cov_params_default = getattr(self, "cov_" + hc_type, None)
         if res.cov_params_default is None:
             # results classes that do not have cov_HCx attribute
-            res.cov_params_default = sw.cov_white_simple(self,
-                                                         use_correction=False)
-    elif cov_type.lower() == 'hac':
-        maxlags = kwds['maxlags']   # required?, default in cov_hac_simple
-        res.cov_kwds['maxlags'] = maxlags
-        weights_func = kwds.get('weights_func', sw.weights_bartlett)
-        res.cov_kwds['weights_func'] = weights_func
-        use_correction = kwds.get('use_correction', False)
-        res.cov_kwds['use_correction'] = use_correction
-        res.cov_kwds['description'] =  descriptions['HAC'].format(
-            maxlags=maxlags, correction=['without', 'with'][use_correction])
+            # only HC0 is available, see GH#7798
+            if hc_type != "HC0":
+                warnings.warn(
+                    f"cov_type '{cov_type}' was requested for "
+                    f"{self.model.__class__.__name__}, but HC1, HC2 and HC3 are "
+                    "only implemented for linear regression models. Using 'HC0' "
+                    "instead. Use cov_type='HC0' with "
+                    "cov_kwds={'scaling_factor': nobs / (nobs - 1)} for a small "
+                    "sample correction like the one used by Stata.",
+                    SpecificationWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+                hc_type = "HC0"
+                res.cov_type = hc_type
 
-        res.cov_params_default = sw.cov_hac_simple(self, nlags=maxlags,
-                                             weights_func=weights_func,
-                                             use_correction=use_correction)
-    elif cov_type.lower() == 'cluster':
-        #cluster robust standard errors, one- or two-way
-        groups = kwds['groups']
-        if not hasattr(groups, 'shape'):
+            res.cov_params_default = sw.cov_white_simple(self, use_correction=False)
+        res.cov_kwds["description"] = descriptions[hc_type]
+    elif cov_type.lower() == "hac":
+        maxlags = kwds["maxlags"]  # required?, default in cov_hac_simple
+        res.cov_kwds["maxlags"] = maxlags
+        weights_func = kwds.get("weights_func", sw.weights_bartlett)
+        res.cov_kwds["weights_func"] = weights_func
+        use_correction = kwds.get("use_correction", False)
+        res.cov_kwds["use_correction"] = use_correction
+        res.cov_kwds["description"] = descriptions["HAC"].format(
+            maxlags=maxlags, correction=["without", "with"][use_correction]
+        )
+
+        res.cov_params_default = sw.cov_hac_simple(
+            self,
+            nlags=maxlags,
+            weights_func=weights_func,
+            use_correction=use_correction,
+        )
+    elif cov_type.lower() in ("cluster", "cluster-crv3", "cluster-jk"):
+        # cluster robust standard errors, one- or two-way
+
+        crv_type = cov_type.lower()
+
+        groups = kwds["groups"]
+        if not hasattr(groups, "shape"):
+            groups = [np.squeeze(np.asarray(group)) for group in groups]
             groups = np.asarray(groups).T
-
         if groups.ndim >= 2:
             groups = groups.squeeze()
-
-        res.cov_kwds['groups'] = groups
-        use_correction = kwds.get('use_correction', True)
-        res.cov_kwds['use_correction'] = use_correction
+        res.cov_kwds["groups"] = groups
+        use_correction = kwds.get("use_correction", True)
+        res.cov_kwds["use_correction"] = use_correction
         if groups.ndim == 1:
             if adjust_df:
                 # need to find number of groups
                 # duplicate work
+
                 self.n_groups = n_groups = len(np.unique(groups))
-            res.cov_params_default = sw.cov_cluster(self, groups,
-                                             use_correction=use_correction)
-
+            res.cov_params_default = sw.cov_cluster(
+                self, groups, use_correction=use_correction, crv_type=crv_type
+            )
         elif groups.ndim == 2:
-            if hasattr(groups, 'values'):
-                groups = groups.values
-
+            if hasattr(groups, "values"):
+                groups = array_like(groups, "groups", dtype=None)
             if adjust_df:
                 # need to find number of groups
                 # duplicate work
-                n_groups0 = len(np.unique(groups[:,0]))
+
+                n_groups0 = len(np.unique(groups[:, 0]))
                 n_groups1 = len(np.unique(groups[:, 1]))
                 self.n_groups = (n_groups0, n_groups1)
-                n_groups = min(n_groups0, n_groups1) # use for adjust_df
-
+                n_groups = min(n_groups0, n_groups1)  # use for adjust_df
             # Note: sw.cov_cluster_2groups has 3 returns
-            res.cov_params_default = sw.cov_cluster_2groups(self, groups,
-                                         use_correction=use_correction)[0]
-        else:
-            raise ValueError('only two groups are supported')
-        res.cov_kwds['description'] = descriptions['cluster']
 
-    elif cov_type.lower() == 'hac-panel':
-        #cluster robust standard errors
-        res.cov_kwds['time'] = time = kwds.get('time', None)
-        res.cov_kwds['groups'] = groups = kwds.get('groups', None)
-        #TODO: nlags is currently required
-        #nlags = kwds.get('nlags', True)
-        #res.cov_kwds['nlags'] = nlags
-        #TODO: `nlags` or `maxlags`
-        res.cov_kwds['maxlags'] = maxlags = kwds['maxlags']
-        use_correction = kwds.get('use_correction', 'hac')
-        res.cov_kwds['use_correction'] = use_correction
-        weights_func = kwds.get('weights_func', sw.weights_bartlett)
-        res.cov_kwds['weights_func'] = weights_func
+            res.cov_params_default = sw.cov_cluster_2groups(
+                self, groups, use_correction=use_correction, crv_type=crv_type
+            )[0]
+        else:
+            raise ValueError("only two groups are supported")
+        res.cov_kwds["description"] = descriptions[crv_type]
+    elif cov_type.lower() == "hac-panel":
+        # cluster robust standard errors
+
+        res.cov_kwds["time"] = time = kwds.get("time", None)
+        res.cov_kwds["groups"] = groups = kwds.get("groups", None)
+        # TODO: nlags is currently required
+        # nlags = kwds.get('nlags', True)
+        # res.cov_kwds['nlags'] = nlags
+        # TODO: `nlags` or `maxlags`
+
+        res.cov_kwds["maxlags"] = maxlags = kwds["maxlags"]
+        use_correction = kwds.get("use_correction", "hac")
+        res.cov_kwds["use_correction"] = use_correction
+        weights_func = kwds.get("weights_func", sw.weights_bartlett)
+        res.cov_kwds["weights_func"] = weights_func
         # TODO: clumsy time index in cov_nw_panel
+
         if groups is not None:
             groups = np.asarray(groups)
             tt = (np.nonzero(groups[:-1] != groups[1:])[0] + 1).tolist()
             nobs_ = len(groups)
         elif time is not None:
             # TODO: clumsy time index in cov_nw_panel
+
             time = np.asarray(time)
             tt = (np.nonzero(time[1:] < time[:-1])[0] + 1).tolist()
             nobs_ = len(time)
         else:
-            raise ValueError('either time or groups needs to be given')
+            raise ValueError("either time or groups needs to be given")
         groupidx = lzip([0] + tt, tt + [nobs_])
         self.n_groups = n_groups = len(groupidx)
-        res.cov_params_default = sw.cov_nw_panel(self, maxlags, groupidx,
-                                            weights_func=weights_func,
-                                            use_correction=use_correction)
-        res.cov_kwds['description'] = descriptions['HAC-Panel']
-
-    elif cov_type.lower() == 'hac-groupsum':
+        res.cov_params_default = sw.cov_nw_panel(
+            self,
+            maxlags,
+            groupidx,
+            weights_func=weights_func,
+            use_correction=use_correction,
+        )
+        res.cov_kwds["description"] = descriptions["HAC-Panel"]
+    elif cov_type.lower() == "hac-groupsum":
         # Driscoll-Kraay standard errors
-        res.cov_kwds['time'] = time = kwds['time']
-        #TODO: nlags is currently required
-        #nlags = kwds.get('nlags', True)
-        #res.cov_kwds['nlags'] = nlags
-        #TODO: `nlags` or `maxlags`
-        res.cov_kwds['maxlags'] = maxlags = kwds['maxlags']
-        use_correction = kwds.get('use_correction', 'cluster')
-        res.cov_kwds['use_correction'] = use_correction
-        weights_func = kwds.get('weights_func', sw.weights_bartlett)
-        res.cov_kwds['weights_func'] = weights_func
+
+        res.cov_kwds["time"] = time = kwds["time"]
+        # TODO: nlags is currently required
+        # nlags = kwds.get('nlags', True)
+        # res.cov_kwds['nlags'] = nlags
+        # TODO: `nlags` or `maxlags`
+
+        res.cov_kwds["maxlags"] = maxlags = kwds["maxlags"]
+        use_correction = kwds.get("use_correction", "cluster")
+        res.cov_kwds["use_correction"] = use_correction
+        weights_func = kwds.get("weights_func", sw.weights_bartlett)
+        res.cov_kwds["weights_func"] = weights_func
         if adjust_df:
             # need to find number of groups
-            tt = (np.nonzero(time[1:] < time[:-1])[0] + 1)
-            self.n_groups = n_groups = len(tt) + 1
-        res.cov_params_default = sw.cov_nw_groupsum(self, maxlags, time,
-                                        weights_func=weights_func,
-                                        use_correction=use_correction)
-        res.cov_kwds['description'] = descriptions['HAC-Groupsum']
-    else:
-        raise ValueError('cov_type not recognized. See docstring for ' +
-                         'available options and spelling')
 
+            tt = np.nonzero(time[1:] < time[:-1])[0] + 1
+            self.n_groups = n_groups = len(tt) + 1
+        res.cov_params_default = sw.cov_nw_groupsum(
+            self,
+            maxlags,
+            time,
+            weights_func=weights_func,
+            use_correction=use_correction,
+        )
+        res.cov_kwds["description"] = descriptions["HAC-Groupsum"]
+    else:
+        raise ValueError(
+            "cov_type not recognized. See docstring for available options and spelling"
+        )
     # generic optional factor to scale covariance
 
-    res.cov_kwds['scaling_factor'] = sc_factor
+    res.cov_kwds["scaling_factor"] = sc_factor
     if sc_factor is not None:
         res.cov_params_default *= sc_factor
-
     if adjust_df:
         # Note: df_resid is used for scale and others, add new attribute
-        res.df_resid_inference = n_groups - 1
 
+        res.df_resid_inference = n_groups - 1
     return res

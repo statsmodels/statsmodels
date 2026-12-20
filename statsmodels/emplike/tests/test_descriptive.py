@@ -1,16 +1,68 @@
+import itertools
+import warnings
+
 import numpy as np
-from numpy.testing import assert_almost_equal
+from numpy.testing import assert_allclose, assert_almost_equal
+import pandas as pd
+import pytest
+from scipy import optimize, stats
 
 from statsmodels.datasets import star98
-from statsmodels.emplike.descriptive import DescStat
+from statsmodels.emplike.descriptive import (
+    DescStat,
+    DescStatMV,
+    DescStatUV,
+    EmpLikeTestResult,
+)
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 from .results.el_results import DescStatRes
+
+
+def el_mean_llr(x, mu):
+    """
+    -2 log empirical likelihood ratio for the mean (Owen, 2001, ch. 2)
+
+    Written independently of DescStatUV: the Lagrange multiplier solves
+    sum(z / (1 + lam * z)) = 0 on the interval where every 1 + lam * z > 0.
+    """
+    z = x - mu
+    lo, hi = -1.0 / z.max(), -1.0 / z.min()
+    pad = 1e-10 * (hi - lo)
+    lam = optimize.brentq(
+        lambda t: np.sum(z / (1 + t * z)), lo + pad, hi - pad, xtol=1e-14
+    )
+    return 2 * np.sum(np.log1p(lam * z))
+
+
+def el_mean_ci(x, sig):
+    """Empirical likelihood interval for the mean by inverting el_mean_llr"""
+    crit = stats.chi2.ppf(1 - sig, 1)
+    span = x.max() - x.min()
+
+    def f(mu):
+        return el_mean_llr(x, mu) - crit
+
+    lower = optimize.brentq(f, x.min() + 1e-9 * span, x.mean(), xtol=1e-12)
+    upper = optimize.brentq(f, x.mean(), x.max() - 1e-9 * span, xtol=1e-12)
+    return lower, upper
+
+
+def weighted_moments(x, w):
+    """Mean, variance, skewness and excess kurtosis of x under weights w"""
+    mean = np.sum(w * x)
+    dev = x - mean
+    var = np.sum(w * dev**2)
+    skew = np.sum(w * dev**3) / var**1.5
+    kurt = np.sum(w * dev**4) / var**2 - 3
+    return mean, var, skew, kurt
 
 
 class GenRes:
     """
     Reads in the data and creates class instance to be tested
     """
+
     @classmethod
     def setup_class(cls):
         data = star98.load()
@@ -25,43 +77,95 @@ class GenRes:
 class TestDescriptiveStatistics(GenRes):
     @classmethod
     def setup_class(cls):
-        super(TestDescriptiveStatistics, cls).setup_class()
+        super().setup_class()
 
     def test_test_mean(self):
-        assert_almost_equal(self.res1.test_mean(14),
-                            self.res2.test_mean_14, 4)
+        res = self.res1.test_mean(14, result_object=True)
+        assert_almost_equal(res[:2], self.res2.test_mean_14, 4)
 
     def test_test_mean_weights(self):
-        assert_almost_equal(self.res1.test_mean(14, return_weights=1)[2],
-                            self.res2.test_mean_weights, 4)
+        assert_almost_equal(
+            self.res1.test_mean(14, return_weights=1)[2], self.res2.test_mean_weights, 4
+        )
 
     def test_ci_mean(self):
         assert_almost_equal(self.res1.ci_mean(), self.res2.ci_mean, 4)
 
+    @pytest.mark.parametrize("method", ["gamma", "nested-brent"])
+    @pytest.mark.parametrize("sig", [0.05, 0.1])
+    def test_ci_mean_methods(self, method, sig):
+        ci = self.res1.ci_mean(sig=sig, method=method)
+        assert_allclose(ci, el_mean_ci(self.res1.endog, sig), rtol=1e-8)
+        if sig == 0.05:
+            # Hansen's MATLAB package, see DescStatRes
+            assert_allclose(ci, self.res2.ci_mean, rtol=1e-6)
+
+    @pytest.mark.thread_unsafe("calculation sets attributes and is not thread safe")
     def test_test_var(self):
-        assert_almost_equal(self.res1.test_var(3),
-                            self.res2.test_var_3, 4)
+        res = self.res1.test_var(3, result_object=True)
+        assert_almost_equal(res[:2], self.res2.test_var_3, 4)
 
+    @pytest.mark.thread_unsafe("calculation sets attributes and is not thread safe")
     def test_test_var_weights(self):
-        assert_almost_equal(self.res1.test_var(3, return_weights=1)[2],
-                            self.res2.test_var_weights, 4)
+        assert_almost_equal(
+            self.res1.test_var(3, return_weights=1)[2], self.res2.test_var_weights, 4
+        )
 
+    @pytest.mark.thread_unsafe("calculation sets attributes and is not thread safe")
     def test_ci_var(self):
         assert_almost_equal(self.res1.ci_var(), self.res2.ci_var, 4)
 
+    @pytest.mark.thread_unsafe("calculation sets attributes and is not thread safe")
+    def test_ci_var_bounds(self):
+        # Skewed data whose empirical likelihood interval reaches beyond both
+        # normal-theory default bounds, so the bounds must be given.
+        x = np.random.default_rng(3).lognormal(0, 1, 40)
+        uv = DescStat(x)
+        sig = 0.1
+        ci = uv.ci_var(lower_bound=0.1 * x.var(), upper_bound=8 * x.var(), sig=sig)
+        assert ci[0] < x.var() < ci[1]
+        for limit in ci:
+            res = uv.test_var(limit, result_object=True)
+            # the limit solves llr = chi2 critical value ...
+            assert_allclose(res.llr, stats.chi2.ppf(1 - sig, 1), rtol=1e-6)
+            # ... and is the variance of the reweighted data
+            assert_allclose(res.weights.sum(), 1, rtol=1e-8)
+            assert_allclose(weighted_moments(x, res.weights)[1], limit, rtol=1e-7)
+
     def test_mv_test_mean(self):
-        assert_almost_equal(self.mvres1.mv_test_mean(np.array([14, 56])),
-                            self.res2.mv_test_mean, 4)
+        assert_almost_equal(
+            self.mvres1.mv_test_mean(np.array([14, 56]), result_object=True)[:2],
+            self.res2.mv_test_mean,
+            4,
+        )
 
     def test_mv_test_mean_weights(self):
-        assert_almost_equal(self.mvres1.mv_test_mean(np.array([14, 56]),
-                                                     return_weights=1)[2],
-                            self.res2.mv_test_mean_wts, 4)
+        assert_almost_equal(
+            self.mvres1.mv_test_mean(np.array([14, 56]), return_weights=1)[2],
+            self.res2.mv_test_mean_wts,
+            4,
+        )
 
+    @pytest.mark.parametrize(
+        "mu_array",
+        [[14, 56], (14.0, 56.0), pd.Series([14.0, 56.0]), np.array([[14], [56]])],
+        ids=["list", "tuple", "series", "column"],
+    )
+    def test_mv_test_mean_array_like(self, mu_array):
+        res = self.mvres1.mv_test_mean(mu_array, result_object=True)
+        assert_allclose(res[:2], self.res2.mv_test_mean, rtol=1e-5)
+
+    @pytest.mark.parametrize("mu_array", [[14.0], [14.0, 56.0, 1.0]])
+    def test_mv_test_mean_wrong_length(self, mu_array):
+        with pytest.raises(ValueError, match="same number of elements"):
+            self.mvres1.mv_test_mean(mu_array, result_object=True)
+
+    @pytest.mark.thread_unsafe("calculation sets attributes and is not thread safe")
     def test_test_skew(self):
-        assert_almost_equal(self.res1.test_skew(0),
-                            self.res2.test_skew, 4)
+        res = self.res1.test_skew(0, result_object=True)
+        assert_almost_equal(res[:2], self.res2.test_skew, 4)
 
+    @pytest.mark.thread_unsafe("calculation sets attributes and is not thread safe")
     def test_ci_skew(self):
         # This will be tested in a round about way since MATLAB fails when
         # computing CI with multiple nuisance parameters.  The process is:
@@ -72,46 +176,380 @@ class TestDescriptiveStatistics(GenRes):
         skew_ci = self.res1.ci_skew()
         lower_lim = skew_ci[0]
         upper_lim = skew_ci[1]
-        ul_pval = self.res1.test_skew(lower_lim)[1]
-        ll_pval = self.res1.test_skew(upper_lim)[1]
-        assert_almost_equal(ul_pval, .050000, 4)
-        assert_almost_equal(ll_pval, .050000, 4)
+        ul_pval = self.res1.test_skew(lower_lim, result_object=True).pvalue
+        ll_pval = self.res1.test_skew(upper_lim, result_object=True).pvalue
+        assert_almost_equal(ul_pval, 0.050000, 4)
+        assert_almost_equal(ll_pval, 0.050000, 4)
 
+    @pytest.mark.thread_unsafe("calculation sets attributes and is not thread safe")
+    def test_ci_skew_bounds(self):
+        sig = 0.1
+        ci = self.res1.ci_skew(sig=sig, upper_bound=0.2, lower_bound=-0.9)
+        x = self.res1.endog
+        for limit in ci:
+            res = self.res1.test_skew(limit, result_object=True)
+            assert_allclose(res.llr, stats.chi2.ppf(1 - sig, 1), rtol=1e-6)
+            # the limit is the skewness of the reweighted data
+            assert_allclose(weighted_moments(x, res.weights)[2], limit, rtol=1e-6)
+
+    @pytest.mark.thread_unsafe("calculation sets attributes and is not thread safe")
     def test_ci_skew_weights(self):
-        assert_almost_equal(self.res1.test_skew(0, return_weights=1)[2],
-                            self.res2.test_skew_wts, 4)
+        assert_almost_equal(
+            self.res1.test_skew(0, return_weights=1)[2], self.res2.test_skew_wts, 4
+        )
 
+    @pytest.mark.thread_unsafe("calculation sets attributes and is not thread safe")
     def test_test_kurt(self):
-        assert_almost_equal(self.res1.test_kurt(0),
-                            self.res2.test_kurt_0, 4)
+        res = self.res1.test_kurt(0, result_object=True)
+        assert_almost_equal(res[:2], self.res2.test_kurt_0, 4)
 
+    @pytest.mark.thread_unsafe("calculation sets attributes and is not thread safe")
     def test_ci_kurt(self):
         # Same strategy for skewness CI
-        kurt_ci = self.res1.ci_kurt(upper_bound=.5, lower_bound=-1.5)
+        kurt_ci = self.res1.ci_kurt(upper_bound=0.5, lower_bound=-1.5)
         lower_lim = kurt_ci[0]
         upper_lim = kurt_ci[1]
-        ul_pval = self.res1.test_kurt(upper_lim)[1]
-        ll_pval = self.res1.test_kurt(lower_lim)[1]
-        assert_almost_equal(ul_pval, .050000, 4)
-        assert_almost_equal(ll_pval, .050000, 4)
+        ul_pval = self.res1.test_kurt(upper_lim, result_object=True).pvalue
+        ll_pval = self.res1.test_kurt(lower_lim, result_object=True).pvalue
+        assert_almost_equal(ul_pval, 0.050000, 4)
+        assert_almost_equal(ll_pval, 0.050000, 4)
 
+    @pytest.mark.thread_unsafe("calculation sets attributes and is not thread safe")
+    def test_ci_kurt_default_bounds(self):
+        ci = self.res1.ci_kurt()
+        x = self.res1.endog
+        for limit in ci:
+            res = self.res1.test_kurt(limit, result_object=True)
+            assert_allclose(res.llr, stats.chi2.ppf(0.95, 1), rtol=1e-6)
+            # the limit is the excess kurtosis of the reweighted data
+            assert_allclose(weighted_moments(x, res.weights)[3], limit, rtol=1e-6)
+
+    @pytest.mark.thread_unsafe("calculation sets attributes and is not thread safe")
     def test_joint_skew_kurt(self):
-        assert_almost_equal(self.res1.test_joint_skew_kurt(0, 0),
-                            self.res2.test_joint_skew_kurt, 4)
+        assert_almost_equal(
+            self.res1.test_joint_skew_kurt(0, 0, result_object=True)[:2],
+            self.res2.test_joint_skew_kurt,
+            4,
+        )
 
+    @pytest.mark.thread_unsafe("calculation sets attributes and is not thread safe")
     def test_test_corr(self):
-        assert_almost_equal(self.mvres1.test_corr(.5),
-                            self.res2.test_corr, 4)
+        res = self.mvres1.test_corr(0.5, result_object=True)
+        assert_almost_equal(res[:2], self.res2.test_corr, 4)
 
+    @pytest.mark.thread_unsafe("calculation sets attributes and is not thread safe")
     def test_ci_corr(self):
         corr_ci = self.mvres1.ci_corr()
         lower_lim = corr_ci[0]
         upper_lim = corr_ci[1]
-        ul_pval = self.mvres1.test_corr(upper_lim)[1]
-        ll_pval = self.mvres1.test_corr(lower_lim)[1]
-        assert_almost_equal(ul_pval, .050000, 4)
-        assert_almost_equal(ll_pval, .050000, 4)
+        ul_pval = self.mvres1.test_corr(upper_lim, result_object=True).pvalue
+        ll_pval = self.mvres1.test_corr(lower_lim, result_object=True).pvalue
+        assert_almost_equal(ul_pval, 0.050000, 4)
+        assert_almost_equal(ll_pval, 0.050000, 4)
 
+    @pytest.mark.thread_unsafe("calculation sets attributes and is not thread safe")
+    def test_ci_corr_bounds(self):
+        sig = 0.1
+        ci = self.mvres1.ci_corr(sig=sig, upper_bound=0.67, lower_bound=0.25)
+        x = self.mvres1.endog
+        for limit in ci:
+            res = self.mvres1.test_corr(limit, result_object=True)
+            assert_allclose(res.pvalue, sig, rtol=1e-5)
+            # the limit is the correlation of the reweighted data
+            w = res.weights
+            dev = x - w @ x
+            cov = (w * dev.T) @ dev
+            corr = cov[0, 1] / np.sqrt(cov[0, 0] * cov[1, 1])
+            assert_allclose(corr, limit, rtol=1e-6)
+
+    @pytest.mark.thread_unsafe("calculation sets attributes and is not thread safe")
     def test_test_corr_weights(self):
-        assert_almost_equal(self.mvres1.test_corr(.5, return_weights=1)[2],
-                            self.res2.test_corr_weights, 4)
+        assert_almost_equal(
+            self.mvres1.test_corr(0.5, return_weights=1)[2],
+            self.res2.test_corr_weights,
+            4,
+        )
+
+    @pytest.mark.parametrize(
+        "endog",
+        [
+            np.array([]),
+            np.zeros((2, 2, 2)),
+        ],
+    )
+    def test_descstat_invalid_input(self, endog):
+        with pytest.raises(ValueError):
+            DescStat(endog)
+
+    @pytest.mark.parametrize(
+        ("endog", "cls", "nobs"),
+        [
+            (2.5, DescStatUV, 1),
+            ([1.0, 2.0, 4.0], DescStatUV, 3),
+            ([[1.0], [2.0], [4.0]], DescStatUV, 3),
+            (pd.DataFrame({"a": [1.0, 2.0, 4.0], "b": [0.0, 1.0, 1.0]}),
+             DescStatMV, 3),
+        ],
+        ids=["scalar", "list", "column", "dataframe"],
+    )
+    def test_descstat_dispatch(self, endog, cls, nobs):
+        res = DescStat(endog)
+        assert type(res) is cls
+        assert res.nobs == nobs
+        assert_allclose(res.endog, np.squeeze(np.asarray(endog, dtype=float)))
+
+
+@pytest.mark.parametrize(
+    ("attr", "args"),
+    [
+        ("test_mean", (14,)),
+        ("test_var", (3,)),
+        ("test_skew", (0,)),
+        ("test_kurt", (0,)),
+        ("test_joint_skew_kurt", (0, 0)),
+    ],
+)
+@pytest.mark.thread_unsafe("calculation sets attributes and is not thread safe")
+def test_univariate_namedtuple(attr, args):
+    data = np.asarray(star98.load().exog)[:50, 5]
+    meth = getattr(DescStat(data), attr)
+
+    # return_weights=True already yields three values, so the NamedTuple is
+    # adopted silently
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        full = meth(*args, return_weights=True)
+    assert isinstance(full, EmpLikeTestResult)
+    assert len(full) == 3
+
+    # the two-value path still warns and still returns a plain tuple
+    with pytest.warns(FutureWarning, match=attr):
+        legacy = meth(*args)
+    assert not isinstance(legacy, EmpLikeTestResult)
+    assert len(legacy) == 2
+    assert_almost_equal(legacy, full[:2], 10)
+
+    # opting in or out is silent either way
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        opted_in = meth(*args, result_object=True)
+        opted_out = meth(*args, result_object=False)
+    assert isinstance(opted_in, EmpLikeTestResult)
+    assert opted_in.weights is not None
+    assert len(opted_out) == 2
+
+
+@pytest.mark.parametrize(
+    ("attr", "args"),
+    [
+        ("mv_test_mean", (np.array([14, 56]),)),
+        ("test_corr", (0.5,)),
+    ],
+)
+@pytest.mark.thread_unsafe("calculation sets attributes and is not thread safe")
+def test_multivariate_namedtuple(attr, args):
+    data = np.asarray(star98.load().exog)[:50, 5:7]
+    meth = getattr(DescStat(data), attr)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        full = meth(*args, return_weights=True)
+    assert isinstance(full, EmpLikeTestResult)
+    assert len(full) == 3
+
+    with pytest.warns(FutureWarning, match=attr):
+        legacy = meth(*args)
+    assert len(legacy) == 2
+    assert_almost_equal(legacy, full[:2], 10)
+
+
+# For each test: its arguments, the scipy optimizer over the nuisance
+# parameters, the option that stops it early, the position of its convergence
+# flag in the full output, the stored result, the degrees of freedom and the
+# name of the optimization in the warning
+STOPPED_OPTIMIZERS = {
+    "test_var": ((3,), "fminbound", {"maxfun": 1}, 2, "test_var_3", 1, "bounded"),
+    "test_skew": ((0,), "fmin_powell", {"maxiter": 1}, -1, "test_skew", 1, "Powell"),
+    "test_kurt": ((0,), "fmin_powell", {"maxiter": 1}, -1, "test_kurt_0", 1, "Powell"),
+    "test_joint_skew_kurt": (
+        (0, 0),
+        "fmin_powell",
+        {"maxiter": 1},
+        -1,
+        "test_joint_skew_kurt",
+        2,
+        "Powell",
+    ),
+    "test_corr": ((0.5,), "fmin", {"maxiter": 1}, -1, "test_corr", 1, "Nelder-Mead"),
+}
+
+
+@pytest.mark.parametrize("attr", list(STOPPED_OPTIMIZERS))
+@pytest.mark.thread_unsafe(reason="Patches scipy.optimize")
+def test_warns_without_convergence(monkeypatch, attr):
+    # The iteration limits of the optimizations over the nuisance parameters
+    # cannot be set, so the optimizer is patched to stop early
+    args, optimizer, stop, flag_pos, ref, df, name = STOPPED_OPTIMIZERS[attr]
+    data = np.asarray(star98.load().exog)[:50]
+    endog = data[:, 5:7] if attr == "test_corr" else data[:, 5]
+    meth = getattr(DescStat(endog), attr)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        converged = meth(*args, result_object=True)
+    # Matlab, see DescStatRes in results/el_results.py; the stored values have
+    # five or six significant digits
+    assert_allclose(converged[:2], getattr(DescStatRes(), ref), rtol=1e-4)
+
+    real_optimizer = getattr(optimize, optimizer)
+    outputs = []
+
+    def stop_early(*opt_args, **opt_kwargs):
+        out = real_optimizer(*opt_args, **{**opt_kwargs, **stop})
+        outputs.append(out)
+        return out
+
+    monkeypatch.setattr(optimize, optimizer, stop_early)
+    with pytest.warns(ConvergenceWarning, match=f"The {name} optimization") as rec:
+        stopped = meth(*args, result_object=True)
+    # only this warning, attributed to the caller
+    assert [w.category for w in rec] == [ConvergenceWarning]
+    assert rec[0].filename == __file__
+    # the optimizer reported that it stopped before it converged
+    assert len(outputs) == 1
+    assert outputs[0][flag_pos] != 0
+    # the statistic is the value where the optimizer stopped, above the minimum
+    llr = outputs[0][1]
+    assert_allclose(stopped.llr, llr, rtol=1e-15)
+    assert_allclose(stopped.pvalue, stats.chi2.sf(llr, df), rtol=1e-15)
+    assert stopped.llr > converged.llr
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib and monkeypatches Axes.contour")
+@pytest.mark.matplotlib
+def test_uv_plot_contour(close_figures, monkeypatch):
+    from matplotlib.axes import Axes
+    from matplotlib.figure import Figure
+
+    rng = np.random.default_rng(348203)
+    data = rng.standard_normal(150) * 2 + 5
+    uv = DescStat(data)
+    mean0 = data.mean()
+    var0 = data.var()
+
+    captured = {}
+    real_contour = Axes.contour
+
+    def fake_contour(self, *args, **kwargs):
+        captured["args"] = args
+        captured["kwargs"] = kwargs
+        return real_contour(self, *args, **kwargs)
+
+    monkeypatch.setattr(Axes, "contour", fake_contour)
+
+    fig = uv.plot_contour(mean0 - 3, mean0 + 3, var0 * 0.5, var0 * 1.5, 0.5, 0.5)
+    assert isinstance(fig, Figure)
+
+    mu_vect, var_vect, z = captured["args"]
+    levels = captured["kwargs"]["levels"]
+    # levels are significance levels and must be passed to matplotlib in
+    # increasing order -- matplotlib raises ValueError otherwise, which the
+    # (.2, .1, .05, .01, .001) default used to trigger.
+    assert list(levels) == sorted(levels)
+
+    z = np.asarray(z)
+    # z holds p-values (see _opt_var(..., pval=True)), so must lie in [0, 1]
+    assert np.all((z >= 0) & (z <= 1))
+
+    # independent recomputation via _opt_var, which is separately exercised
+    # (against MATLAB-verified reference values) by test_test_var/test_ci_var
+    z_expected = np.empty_like(z)
+    for i, sig0 in enumerate(var_vect):
+        uv.sig2_0 = sig0
+        for j, mu0 in enumerate(mu_vect):
+            z_expected[i, j] = uv._opt_var(mu0, pval=True)
+    assert_allclose(z, z_expected)
+
+    # the grid point closest to the sample (mean, var) should be the least
+    # rejected (highest p-value) point on the grid, and clearly "inside"
+    # even the tightest conventional confidence region
+    i_star = int(np.argmin(np.abs(np.array(var_vect) - var0)))
+    j_star = int(np.argmin(np.abs(np.array(mu_vect) - mean0)))
+    assert (i_star, j_star) == np.unravel_index(np.argmax(z), z.shape)
+    assert z[i_star, j_star] > 0.5
+
+
+@pytest.mark.matplotlib
+def test_mv_mean_contour_names_and_data(close_figures):
+    rng = np.random.default_rng(5512)
+    data = rng.standard_normal((30, 2)) + np.array([1.0, -1.0])
+    mv = DescStat(data)
+    fig = mv.mv_mean_contour(
+        0.5, 1.5, -1.5, -0.5, 0.5, 0.5, var1_name="x1", var2_name="x2",
+        plot_dta=True,
+    )
+    ax = fig.axes[0]
+    assert ax.get_xlabel() == "x1"
+    assert ax.get_ylabel() == "x2"
+    # the data are drawn as points over the contours
+    assert_allclose(ax.lines[0].get_xydata(), data, rtol=1e-12)
+
+
+def test_mv_mean_contour_requires_two_variables():
+    mv = DescStat(np.random.default_rng(0).standard_normal((10, 3)))
+    with pytest.raises(ValueError, match="exactly two variables"):
+        mv.mv_mean_contour(-1, 1, -1, 1, 0.5, 0.5)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib and monkeypatches Axes.contour")
+@pytest.mark.matplotlib
+def test_mv_mean_contour(close_figures, monkeypatch):
+    from matplotlib.axes import Axes
+    from matplotlib.figure import Figure
+
+    rng = np.random.default_rng(9082)
+    cov = np.array([[1.0, 0.3], [0.3, 1.0]])
+    data = rng.standard_normal((250, 2)) @ cov + np.array([2.0, -1.0])
+    mv = DescStat(data)
+    mean_mv = data.mean(0)
+
+    captured = {}
+    real_contour = Axes.contour
+
+    def fake_contour(self, *args, **kwargs):
+        captured["args"] = args
+        captured["kwargs"] = kwargs
+        return real_contour(self, *args, **kwargs)
+
+    monkeypatch.setattr(Axes, "contour", fake_contour)
+
+    fig = mv.mv_mean_contour(
+        mean_mv[0] - 1, mean_mv[0] + 1, mean_mv[1] - 1, mean_mv[1] + 1, 0.25, 0.25
+    )
+    assert isinstance(fig, Figure)
+
+    x, y, z = captured["args"]
+    z = np.asarray(z)
+    # z must hold p-values (bounded in [0, 1]), not the unbounded -2 log
+    # likelihood ratio statistic -- which can run into the thousands and
+    # would make every requested level (<= 0.2) meaningless/degenerate,
+    # since it would then only ever be crossed in an infinitesimal region
+    # right at the sample mean.
+    assert np.all((z >= 0) & (z <= 1))
+
+    # independent recomputation via mv_test_mean, which is separately
+    # exercised (against MATLAB-verified reference values) by
+    # test_mv_test_mean
+    pairs = list(itertools.product(x, y))
+    z_expected = np.array(
+        [mv.mv_test_mean(np.asarray(i), result_object=True).pvalue for i in pairs]
+    )
+    X, Y = np.meshgrid(x, y)
+    z_expected = z_expected.reshape(X.shape[1], Y.shape[0]).T
+    assert_allclose(z, z_expected)
+
+    # the sample mean lies deep inside the confidence region (p ~ 1); a
+    # point far away in every direction is clearly excluded (p ~ 0)
+    p0 = mv.mv_test_mean(mean_mv, result_object=True).pvalue
+    assert p0 > 0.99
+    p_far = mv.mv_test_mean(mean_mv + 10, result_object=True).pvalue
+    assert p_far < 1e-6

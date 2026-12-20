@@ -1,0 +1,4 @@
+- Correct the docstrings of the prediction results of GLM and the discrete
+  models: ``conf_int`` returns one row per prediction, and the docstring of
+  ``get_prediction`` describes how ``which`` and ``average`` select the linear
+  predictor, the endpoint transformation or the delta method. :pr:`12078`

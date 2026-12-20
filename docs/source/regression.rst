@@ -44,13 +44,13 @@ Technical Documentation
 
 The statistical model is assumed to be
 
- :math:`Y = X\beta + \mu`,  where :math:`\mu\sim N\left(0,\Sigma\right).`
+ :math:`Y = X\beta + \epsilon`,  where :math:`\epsilon\sim N\left(0,\Sigma\right).`
 
 Depending on the properties of :math:`\Sigma`, we have currently four classes available:
 
 * GLS : generalized least squares for arbitrary covariance :math:`\Sigma`
-* OLS : ordinary least squares for i.i.d. errors :math:`\Sigma=\textbf{I}`
-* WLS : weighted least squares for heteroskedastic errors :math:`\text{diag}\left  (\Sigma\right)`
+* OLS : ordinary least squares for i.i.d. errors :math:`\Sigma=\sigma^2\textbf{I}`
+* WLS : weighted least squares for heteroskedastic errors :math:`\Sigma=\text{diag}\left(\sigma_1^2, \ldots, \sigma_n^2\right)`
 * GLSAR : feasible generalized least squares with autocorrelated AR(p) errors
   :math:`\Sigma=\Sigma\left(\rho\right)`
 
@@ -120,7 +120,7 @@ normalized_cov_params : array
     A `p` x `p` array equal to :math:`(X^{T}\Sigma^{-1}X)^{-1}`.
 sigma : array
     The `n` x `n` covariance matrix of the error terms:
-    :math:`\mu\sim N\left(0,\Sigma\right)`.
+    :math:`\epsilon\sim N\left(0,\Sigma\right)`.
 wexog : array
     The whitened design matrix :math:`\Psi^{T}X`.
 wendog : array
@@ -143,6 +143,7 @@ Model Classes
    WLS
    GLSAR
    yule_walker
+   YuleWalkerResult
    burg
 
 .. module:: statsmodels.regression.quantile_regression
@@ -154,6 +155,7 @@ Model Classes
    :toctree: generated/
 
    QuantReg
+   QuantRegSmoothed
 
 .. module:: statsmodels.regression.recursive_ls
    :synopsis: Recursive least squares using the Kalman Filter
@@ -213,7 +215,10 @@ results class of the other linear models.
    :toctree: generated/
 
    RegressionResults
+   CompareLRTestResult
+   ELTestResult
    OLSResults
+   WLSResults
    PredictionResults
 
 .. currentmodule:: statsmodels.base.elastic_net
@@ -229,6 +234,7 @@ results class of the other linear models.
    :toctree: generated/
 
    QuantRegResults
+   QuantRegSmoothedResults
 
 .. currentmodule:: statsmodels.regression.recursive_ls
 

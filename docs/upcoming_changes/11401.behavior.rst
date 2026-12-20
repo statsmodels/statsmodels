@@ -1,0 +1,4 @@
+- ``DescrStatsW.quantile`` returned truncated integer values for integer data
+  when a probability fell on a cumulative-weight boundary.
+  ``DescrStatsW([1, 2], weights=[1, 1]).quantile([0.5])`` returned 1 and now
+  returns 1.5, the midpoint of the two observations. :pr:`11401`

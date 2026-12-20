@@ -4,24 +4,23 @@ Durbin-Levinson recursions for estimating AR(p) model parameters.
 Author: Chad Fulton
 License: BSD-3
 """
-from statsmodels.compat.pandas import deprecate_kwarg
-
 import numpy as np
 
 from statsmodels.tools.tools import Bunch
+from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
 from statsmodels.tsa.arima.params import SARIMAXParams
 from statsmodels.tsa.arima.specification import SARIMAXSpecification
 from statsmodels.tsa.stattools import acovf
 
 
-@deprecate_kwarg("unbiased", "adjusted")
 def durbin_levinson(endog, ar_order=0, demean=True, adjusted=False):
     """
-    Estimate AR parameters at multiple orders using Durbin-Levinson recursions.
+    Estimate AR parameters at multiple orders using Durbin-Levinson recursions
 
     Parameters
     ----------
-    endog : array_like or SARIMAXSpecification
+    endog : array_like
         Input time series array, assumed to be stationary.
     ar_order : int, optional
         Autoregressive order. Default is 0.
@@ -35,13 +34,17 @@ def durbin_levinson(endog, ar_order=0, demean=True, adjusted=False):
 
     Returns
     -------
-    parameters : list of SARIMAXParams objects
-        List elements correspond to estimates at different `ar_order`. For
-        example, parameters[0] is an `SARIMAXParams` instance corresponding to
-        `ar_order=0`.
-    other_results : Bunch
-        Includes one component, `spec`, containing the `SARIMAXSpecification`
-        instance corresponding to the input arguments.
+    ARMAEstimationResult
+        A result object with fields:
+
+        parameters : list of SARIMAXParams objects
+            List elements correspond to estimates at different `ar_order`.
+            For example, parameters[0] is an `SARIMAXParams` instance
+            corresponding to `ar_order=0`.
+        other_results : Bunch
+            Includes one component, `spec`, containing the
+            `SARIMAXSpecification` instance corresponding to the input
+            arguments.
 
     Notes
     -----
@@ -49,19 +52,26 @@ def durbin_levinson(endog, ar_order=0, demean=True, adjusted=False):
 
     This procedure assumes that the series is stationary.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Brockwell, Peter J., and Richard A. Davis. 2016.
        Introduction to Time Series and Forecasting. Springer.
     """
+    endog = _check_complex(endog, "endog")
     spec = max_spec = SARIMAXSpecification(endog, ar_order=ar_order)
     endog = max_spec.endog
 
     # Make sure we have a consecutive process
     if not max_spec.is_ar_consecutive:
-        raise ValueError('Durbin-Levinson estimation unavailable for models'
-                         ' with seasonal or otherwise non-consecutive AR'
-                         ' orders.')
+        raise ValueError("Durbin-Levinson estimation unavailable for models"
+                         " with seasonal or otherwise non-consecutive AR"
+                         " orders.")
 
     gamma = acovf(endog, adjusted=adjusted, fft=True, demean=demean,
                   nlag=max_spec.ar_order)
@@ -101,7 +111,7 @@ def durbin_levinson(endog, ar_order=0, demean=True, adjusted=False):
 
         # Construct other results
     other_results = Bunch({
-        'spec': spec,
+        "spec": spec,
     })
 
-    return out, other_results
+    return ARMAEstimationResult(out, other_results)

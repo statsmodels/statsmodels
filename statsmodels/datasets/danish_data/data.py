@@ -8,8 +8,8 @@ __docformat__ = "restructuredtext"
 COPYRIGHT = """This is public domain."""
 TITLE = __doc__
 SOURCE = """
-Danish data used in S. Johansen and K. Juselius.  For estimating
-estimating a money demand function::
+Danish data used in S. Johansen and K. Juselius for estimating
+a money demand function::
 
     [1] Johansen, S. and Juselius, K. (1990), Maximum Likelihood Estimation
         and Inference on Cointegration - with Applications to the Demand
@@ -22,7 +22,8 @@ DESCRSHORT = """Danish Money Demand Data"""
 DESCRLONG = DESCRSHORT
 
 NOTE = """::
-    Number of Observations - 55
+
+    Number of Observations - 55 (quarterly, 1974Q1 - 1987Q3)
 
     Number of Variables - 5
 
@@ -37,6 +38,18 @@ NOTE = """::
 
 
 def load_pandas():
+    """
+    Load the Danish money demand data and return a Dataset class.
+
+    Returns
+    -------
+    Dataset
+        A `Dataset` instance with ``data`` and ``names`` attributes.
+
+    Notes
+    -----
+    The Dataset instance does not contain endog and exog attributes.
+    """
     data = _get_data()
     data.index.freq = "QS-JAN"
     return du.Dataset(data=data, names=list(data.columns))
@@ -44,12 +57,12 @@ def load_pandas():
 
 def load():
     """
-    Load the US macro data and return a Dataset class.
+    Load the Danish money demand data and return a Dataset class.
 
     Returns
     -------
     Dataset
-        See DATASET_PROPOSAL.txt for more information.
+        A `Dataset` instance with ``data`` and ``names`` attributes.
 
     Notes
     -----
@@ -67,10 +80,3 @@ def _get_data():
         data.loc[data.index[i], "period"] = f"{parts[0]}-{month:02d}-01"
     data["period"] = pd.to_datetime(data.period)
     return data.set_index("period").astype(float)
-
-
-variable_names = ["lrm", "lry", "lpy", "ibo", "ide"]
-
-
-def __str__():
-    return "danish_data"

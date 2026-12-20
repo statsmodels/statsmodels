@@ -1,0 +1,3 @@
+- A ``correction`` of ``runstest_1samp`` and ``Runs.runs_test`` that is not a
+  bool (or the integer 0 or 1) is deprecated. It gives a ``FutureWarning`` and
+  will raise a ``TypeError`` in statsmodels 0.18.0. :pr:`11883`

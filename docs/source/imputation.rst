@@ -29,8 +29,6 @@ values for the variable will always be positive.  The user also has
 the option to specify which model is used to produce imputed values
 for each variable.
 
-.. code
-
 
 Classes
 -------
@@ -42,6 +40,8 @@ Classes
 
    MICE
    MICEData
+   MICEResults
+   PatsyFormula
 
 .. currentmodule:: statsmodels.imputation.bayes_mi
 
@@ -50,6 +50,7 @@ Classes
 
    MI
    BayesGaussMI
+   MIResults
 
 
 Implementation Details
@@ -58,3 +59,17 @@ Implementation Details
 Internally, this function uses
 `pandas.isnull <https://pandas.pydata.org/pandas-docs/stable/user_guide/missing_data.html#working-with-missing-data>`_.
 Anything that returns True from this function will be treated as missing data.
+
+
+Regression on Order Statistics
+-------------------------------
+
+:func:`~statsmodels.imputation.ros.impute_ros` imputes left-censored
+(non-detect) values in a dataset using Regression on Order Statistics (ROS).
+
+.. currentmodule:: statsmodels.imputation.ros
+
+.. autosummary::
+   :toctree: generated/
+
+   impute_ros

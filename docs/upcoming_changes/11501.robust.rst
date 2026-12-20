@@ -1,0 +1,4 @@
+- :class:`~statsmodels.robust.scale.Huber` raises its default ``maxiter`` from
+  30 to 1000. The joint location and scale iteration converges linearly and
+  often needed more than 30 iterations. Scalar ``mu`` and ``initscale`` no
+  longer raise. :issue:`550`, :pr:`11501`

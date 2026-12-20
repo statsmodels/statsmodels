@@ -1,0 +1,3 @@
+- ``score_test`` of ``NegativeBinomialP`` and ``GeneralizedPoisson`` raised an
+  ``AttributeError`` for an array ``exog_extra``. The columns are now added to
+  the mean, as with ``(exog_extra, None)``. :pr:`12090`

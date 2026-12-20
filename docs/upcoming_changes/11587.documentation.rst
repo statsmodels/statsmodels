@@ -1,0 +1,10 @@
+- Correct the docstrings of the functions in
+  ``statsmodels.multivariate.factor_rotation``: in ``rotate_factors`` the
+  column term of the Crawford-Ferguson criterion is ``+kappa/4`` and not
+  ``-1/4``, the columns of an oblique rotation matrix have unit length (it
+  is not a normal matrix), the ``partial_target`` method is orthogonal only,
+  and ``*method_args``, ``**algorithm_kwargs``, the default algorithm,
+  ``tol`` and the initial rotation ``T`` are documented; ``procrustes``
+  computes the unconstrained least squares solution ``(A'A)^{-1} A'H``, not
+  the orthogonal Procrustes rotation; ``H`` accepts any ``array_like``.
+  :pr:`11587`

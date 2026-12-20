@@ -1,0 +1,10 @@
+- ``QuantReg.fit(vcov="robust")``, the default, did not give heteroskedasticity
+  robust standard errors. It used one estimate of the density of the errors
+  for all observations, so the covariance did not depend on the regressors
+  as it should and was identical to the one of ``vcov="iid"`` at ``q=0.5``. It
+  is now the kernel sandwich of Powell (1991), which estimates the density at
+  each observation, so the default standard errors, t-values, p-values and
+  confidence intervals of valid input change. On the Engel data the standard
+  error of the income coefficient at the median is 0.0314 with the default
+  kernel (0.0373 with ``kernel="gau"``) instead of 0.0132. ``vcov="iid"`` is
+  unchanged. :issue:`10782`, :pr:`11281`

@@ -1,0 +1,5 @@
+- ``cohens_kappa`` raises a ``ValueError`` that names the problem for a table
+  of zeros, for a table with nan or infinite counts and for counts whose sum
+  overflows. A table of zeros or with non-finite counts warned about invalid
+  divisions and then failed with an ``AssertionError`` without a message.
+  :pr:`10799`

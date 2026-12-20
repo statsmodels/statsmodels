@@ -1,0 +1,3 @@
+- ``RegressionResults.compare_lm_test`` and ``compare_lr_test`` with
+  ``large_sample=True`` support results with two-way clustered covariance.
+  :pr:`11563`

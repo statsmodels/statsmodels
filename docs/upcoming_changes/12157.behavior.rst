@@ -1,0 +1,4 @@
+- ``QIF`` with the ``NegativeBinomial`` family fixes the scale at 1, as
+  ``GLM`` and ``GEE`` do. ``QIFResults.scale`` and the summary showed an
+  estimated dispersion. The parameters and their standard errors do not
+  change. :pr:`12157`

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Created on Thu Aug 30 12:26:38 2012
 Author: Josef Perktold
@@ -38,9 +37,13 @@ function jc =  c_sja(n,p)
 
 """
 
+import warnings
+
 import numpy as np
 
-ss_ejcp0 = '''\
+from statsmodels.tools.validation import int_like
+
+ss_ejcp0 = """\
          2.9762  4.1296  6.9406
          9.4748 11.2246 15.0923
         15.7175 17.7961 22.2519
@@ -52,9 +55,9 @@ ss_ejcp0 = '''\
         51.8528 54.9629 61.3449
         57.7954 61.0404 67.6415
         63.7248 67.0756 73.8856
-        69.6513 73.0946 80.0937'''
+        69.6513 73.0946 80.0937"""
 
-ss_ejcp1 = '''\
+ss_ejcp1 = """\
          2.7055   3.8415   6.6349
         12.2971  14.2639  18.5200
         18.8928  21.1314  25.8650
@@ -66,9 +69,9 @@ ss_ejcp1 = '''\
         55.2412  58.4332  64.9960
         61.2041  64.5040  71.2525
         67.1307  70.5392  77.4877
-        73.0563  76.5734  83.7105'''
+        73.0563  76.5734  83.7105"""
 
-ss_ejcp2 = '''\
+ss_ejcp2 = """\
          2.7055   3.8415   6.6349
         15.0006  17.1481  21.7465
         21.8731  24.2522  29.2631
@@ -80,29 +83,95 @@ ss_ejcp2 = '''\
         58.5316  61.8051  68.5030
         64.5292  67.9040  74.7434
         70.4630  73.9355  81.0678
-        76.4081  79.9878  87.2395'''
+        76.4081  79.9878  87.2395"""
 
-ejcp0 = np.array(ss_ejcp0.split(),float).reshape(-1,3)
-ejcp1 = np.array(ss_ejcp1.split(),float).reshape(-1,3)
-ejcp2 = np.array(ss_ejcp2.split(),float).reshape(-1,3)
+ejcp0 = np.array(ss_ejcp0.split(), float).reshape(-1, 3)
+ejcp1 = np.array(ss_ejcp1.split(), float).reshape(-1, 3)
+ejcp2 = np.array(ss_ejcp2.split(), float).reshape(-1, 3)
+
+
+def _check_p(p):
+    # An integer outside -1 to 1 is valid and gives NaN, but a value that is
+    # not an integer is an error. ValueError, not the TypeError of int_like,
+    # as c_sjt raised a ValueError for 0.5 before.
+    if isinstance(p, (bool, np.bool_)):
+        # A bool selected the table of 0 or 1
+        warnings.warn(
+            "p must be an integer. Passing a bool is deprecated and will raise "
+            "a ValueError after statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=3,
+        )
+        return int(p)
+    try:
+        return int_like(p, "p")
+    except TypeError:
+        raise ValueError(f"p must be an integer, got {p!r}") from None
 
 
 def c_sja(n, p):
-    if ((p > 1) or (p < -1)):
-        jc = np.full(3, np.nan)
-    elif ((n > 12) or (n < 1)):
+    """
+    Critical values for the Johansen maximum eigenvalue statistic
+
+    Parameters
+    ----------
+    n : int
+        The dimension of the VAR system. Must be between 1 and 12,
+        inclusive.
+    p : int
+        The order of the time polynomial in the null hypothesis, -1 for no
+        deterministic part, 0 for a constant term, or 1 for a constant and
+        a linear trend.
+
+        .. versionchanged:: 0.16.0
+
+           A value that is not an integer raises ValueError. A value
+           between -1 and 1 raised an UnboundLocalError, and a value
+           outside returned NaN.
+
+        .. deprecated:: 0.16.0
+
+           A bool is deprecated and will raise a ValueError after
+           statsmodels 0.18 is released. It is used as 0 or 1.
+
+    Returns
+    -------
+    ndarray
+        Array of critical values for the maximum eigenvalue statistic at
+        the 90%, 95%, and 99% levels. NaNs are returned if ``n`` or ``p``
+        is out of range.
+
+        .. versionchanged:: 0.16.0
+
+           A new array is returned. It used to be a view of the table, so
+           changing it changed the values returned by later calls.
+
+    Notes
+    -----
+    The values returned by this function were generated using a method
+    described in MacKinnon (1996), using his FORTRAN program johdist.f.
+
+    References
+    ----------
+    MacKinnon, Haug, Michelis (1996) 'Numerical distribution functions of
+    likelihood ratio tests for cointegration', Queen's University Institute
+    for Economic Research Discussion paper.
+    """
+    p = _check_p(p)
+    if ((p > 1) or (p < -1)) or ((n > 12) or (n < 1)):
         jc = np.full(3, np.nan)
     elif p == -1:
-        jc = ejcp0[n-1,:]
+        jc = ejcp0[n-1, :]
     elif p == 0:
-        jc = ejcp1[n-1,:]
-    elif p == 1:
-        jc = ejcp2[n-1,:]
+        jc = ejcp1[n-1, :]
+    else:
+        jc = ejcp2[n-1, :]
 
-    return jc
+    # A copy, so that changing the result does not change the table
+    return jc.copy()
 
 
-'''
+"""
 function jc = c_sjt(n,p)
 % PURPOSE: find critical values for Johansen trace statistic
 % ------------------------------------------------------------
@@ -150,10 +219,10 @@ function jc = c_sjt(n,p)
 %       248.77 256.23 270.47
 %       293.83 301.95 318.14];
 %
-'''
+"""
 
 
-ss_tjcp0 = '''\
+ss_tjcp0 = """\
          2.9762   4.1296   6.9406
         10.4741  12.3212  16.3640
         21.7781  24.2761  29.5147
@@ -165,10 +234,10 @@ ss_tjcp0 = '''\
        173.2292 179.5199 191.8122
        212.4721 219.4051 232.8291
        255.6732 263.2603 277.9962
-       302.9054 311.1288 326.9716'''
+       302.9054 311.1288 326.9716"""
 
 
-ss_tjcp1 = '''\
+ss_tjcp1 = """\
           2.7055   3.8415   6.6349
          13.4294  15.4943  19.9349
          27.0669  29.7961  35.4628
@@ -180,9 +249,9 @@ ss_tjcp1 = '''\
         190.8714 197.3772 210.0366
         232.1030 239.2468 253.2526
         277.3740 285.1402 300.2821
-        326.5354 334.9795 351.2150'''
+        326.5354 334.9795 351.2150"""
 
-ss_tjcp2 = '''\
+ss_tjcp2 = """\
            2.7055   3.8415   6.6349
           16.1619  18.3985  23.1485
           32.0645  35.0116  41.0815
@@ -194,33 +263,69 @@ ss_tjcp2 = '''\
          208.3582 215.1268 228.2226
          251.6293 259.0267 273.3838
          298.8836 306.8988 322.4264
-         350.1125 358.7190 375.3203'''
+         350.1125 358.7190 375.3203"""
 
-tjcp0 = np.array(ss_tjcp0.split(),float).reshape(-1,3)
-tjcp1 = np.array(ss_tjcp1.split(),float).reshape(-1,3)
-tjcp2 = np.array(ss_tjcp2.split(),float).reshape(-1,3)
+tjcp0 = np.array(ss_tjcp0.split(), float).reshape(-1, 3)
+tjcp1 = np.array(ss_tjcp1.split(), float).reshape(-1, 3)
+tjcp2 = np.array(ss_tjcp2.split(), float).reshape(-1, 3)
 
 
 def c_sjt(n, p):
-    if ((p > 1) or (p < -1)):
-        jc = np.full(3, np.nan)
-    elif ((n > 12) or (n < 1)):
+    """
+    Critical values for the Johansen trace statistic
+
+    Parameters
+    ----------
+    n : int
+        The dimension of the VAR system. Must be between 1 and 12,
+        inclusive.
+    p : int
+        The order of the time polynomial in the null hypothesis, -1 for no
+        deterministic part, 0 for a constant term, or 1 for a constant and
+        a linear trend.
+
+        .. versionchanged:: 0.16.0
+
+           A value that is not an integer raises ValueError. A value
+           outside -1 to 1 returned NaN, and the error message for a value
+           between them was "invalid p".
+
+        .. deprecated:: 0.16.0
+
+           A bool is deprecated and will raise a ValueError after
+           statsmodels 0.18 is released. It is used as 0 or 1.
+
+    Returns
+    -------
+    ndarray
+        Array of critical values for the trace statistic at the 90%, 95%,
+        and 99% levels. NaNs are returned if ``n`` or ``p`` is out of range.
+
+        .. versionchanged:: 0.16.0
+
+           A new array is returned. It used to be a view of the table, so
+           changing it changed the values returned by later calls.
+
+    Notes
+    -----
+    The values returned by this function were generated using a method
+    described in MacKinnon (1996), using his FORTRAN program johdist.f.
+
+    References
+    ----------
+    MacKinnon, Haug, Michelis (1996) 'Numerical distribution functions of
+    likelihood ratio tests for cointegration', Queen's University Institute
+    for Economic Research Discussion paper.
+    """
+    p = _check_p(p)
+    if ((p > 1) or (p < -1)) or ((n > 12) or (n < 1)):
         jc = np.full(3, np.nan)
     elif p == -1:
-        jc = tjcp0[n-1,:]
+        jc = tjcp0[n-1, :]
     elif p == 0:
-        jc = tjcp1[n-1,:]
-    elif p == 1:
-        jc = tjcp2[n-1,:]
+        jc = tjcp1[n-1, :]
     else:
-        raise ValueError('invalid p')
+        jc = tjcp2[n-1, :]
 
-    return jc
-
-
-if __name__ == '__main__':
-    for p in range(-2, 3, 1):
-        for n in range(12):
-            print(n, p)
-            print(c_sja(n, p))
-            print(c_sjt(n, p))
+    # A copy, so that changing the result does not change the table
+    return jc.copy()

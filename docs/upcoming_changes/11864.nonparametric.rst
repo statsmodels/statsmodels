@@ -1,0 +1,4 @@
+- The ``recipinvgauss`` kernel of the asymmetric kernel density estimators
+  returns the reciprocal inverse Gaussian kernel of Scaillet (2004) for
+  ``0 <= x <= bw``, where it integrates to less than 1. It returned nan there.
+  :pr:`11864`

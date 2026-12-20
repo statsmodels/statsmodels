@@ -1,41 +1,42 @@
 #!/usr/bin/env bash
 
-if [[ ${USE_CONDA} == "true" ]]; then
-  conda config --set always_yes true
-  conda update --all --quiet
-  conda create -n statsmodels-test python=${PYTHON_VERSION} -y
-  conda init
-  echo ${PATH}
-  source activate statsmodels-test
-  echo ${PATH}
-  which python
-  CMD="conda install numpy"
-else
-  CMD="python -m pip install numpy"
-fi
+CMD="python -m pip install numpy"
 
+echo "Python location: $(where python)"
 python -m pip install --upgrade pip setuptools wheel build
-python -m pip install "cython>=0.29.28,<3.0.0" "pytest~=7.0.1" pytest-xdist coverage pytest-cov ipython jupyter notebook nbconvert "property_cached>=1.6.3" black==20.8b1 isort flake8 nbconvert==5.6.1 coveralls setuptools_scm[toml]~=7.0.0
+python -m pip install --group dev
 
-if [[ -n ${NUMPY} ]]; then CMD="$CMD==${NUMPY}"; fi;
+python -m pip uninstall numpy scipy pandas cython -y
+
+if [[ -n ${NUMPY_VERSION} ]]; then CMD="$CMD==${NUMPY_VERSION}"; fi;
 CMD="$CMD scipy"
-if [[ -n ${SCIPY} ]]; then CMD="$CMD==${SCIPY}"; fi;
+if [[ -n ${SCIPY_VERSION} ]]; then CMD="$CMD==${SCIPY_VERSION}"; fi;
 CMD="$CMD pandas"
-if [[ -n ${PANDAS} ]]; then CMD="$CMD==${PANDAS}"; fi;
+if [[ -n ${PANDAS_VERSION} ]]; then CMD="$CMD==${PANDAS_VERSION}"; fi;
+CMD="$CMD cython"
+if [[ -n ${CYTHON_VERSION} ]]; then CMD="$CMD==${CYTHON_VERSION}"; fi;
 
 if [[ ${USE_MATPLOTLIB} == true ]]; then
   CMD="$CMD matplotlib"
-  if [[ -n ${MATPLOTLIB} ]]; then
-    CMD="$CMD==${MATPLOTLIB}";
+  if [[ -n ${MATPLOTLIB_VERSION} ]]; then
+    CMD="$CMD==${MATPLOTLIB_VERSION}";
   fi
+else
+  # Uninstall if not needed
+  python -m pip uninstall matplotlib -y || true
 fi
 
-CMD="${CMD} patsy ${BLAS}"
+CMD="${CMD} patsy"
+if [[ -n ${PATSY_VERSION} ]]; then CMD="$CMD==${PATSY_VERSION}"; fi;
+if [[ -n ${FORMULAIC_VERSION} ]]; then CMD="$CMD formulaic==${FORMULAIC_VERSION}"; fi;
 echo $CMD
-eval $CMD
+eval $CMD || exit 1
 
 if [[ ${USE_CVXOPT} = true ]]; then python -m pip install cvxopt; fi
 
 if [ "${PIP_PRE}" = true ]; then
-  python -m pip install -i https://pypi.anaconda.org/scipy-wheels-nightly/simple numpy pandas scipy --upgrade --use-deprecated=legacy-resolver
+  python -m pip install -i https://pypi.anaconda.org/scientific-python-nightly-wheels/simple numpy pandas scipy --upgrade --use-deprecated=legacy-resolver
+  if [[ ${USE_MATPLOTLIB} == true ]]; then
+    python -m pip install -i https://pypi.anaconda.org/scientific-python-nightly-wheels/simple matplotlib --upgrade --use-deprecated=legacy-resolver
+  fi
 fi

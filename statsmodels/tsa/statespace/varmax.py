@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Vector Autoregressive Moving Average with eXogenous regressors model
 
@@ -6,26 +5,32 @@ Author: Chad Fulton
 License: Simplified-BSD
 """
 
+
 import contextlib
 from warnings import warn
 
-import pandas as pd
 import numpy as np
+import pandas as pd
 
-from statsmodels.compat.pandas import Appender
-from statsmodels.tools.tools import Bunch
-from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tsa.vector_ar import var_model
 import statsmodels.base.wrapper as wrap
+from statsmodels.tools.data import _is_using_pandas
+from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import EstimationWarning
+from statsmodels.tools.tools import Bunch
+from statsmodels.tools.validation import string_like
+from statsmodels.tsa.vector_ar import var_model
 
+from .initialization import Initialization
 from .kalman_filter import INVERT_UNIVARIATE, SOLVE_LU
 from .mlemodel import MLEModel, MLEResults, MLEResultsWrapper
-from .initialization import Initialization
 from .tools import (
-    is_invertible, concat, prepare_exog,
-    constrain_stationary_multivariate, unconstrain_stationary_multivariate,
-    prepare_trend_spec, prepare_trend_data
+    concat,
+    constrain_stationary_multivariate,
+    is_invertible,
+    prepare_exog,
+    prepare_trend_data,
+    prepare_trend_spec,
+    unconstrain_stationary_multivariate,
 )
 
 
@@ -36,15 +41,15 @@ class VARMAX(MLEModel):
     Parameters
     ----------
     endog : array_like
-        The observed time-series process :math:`y`, , shaped nobs x k_endog.
+        The observed time-series process :math:`y`, shaped nobs x k_endog.
     exog : array_like, optional
         Array of exogenous regressors, shaped nobs x k.
-    order : iterable
+    order : sequence of int, optional
         The (p,q) order of the model for the number of AR and MA parameters to
-        use.
-    trend : str{'n','c','t','ct'} or iterable, optional
+        use. Default is (1, 0).
+    trend : {'n', 'c', 't', 'ct'} or iterable, optional
         Parameter controlling the deterministic trend polynomial :math:`A(t)`.
-        Can be specified as a string where 'c' indicates a constant (i.e. a
+        Can be specified as a string where 'c' indicates a constant (i.e., a
         degree zero component of the trend polynomial), 't' indicates a
         linear trend with time, and 'ct' is both. Can also be specified as an
         iterable defining the non-zero polynomial exponents to include, in
@@ -75,31 +80,30 @@ class VARMAX(MLEModel):
 
     Attributes
     ----------
-    order : iterable
+    order : sequence of int
         The (p,q) order of the model for the number of AR and MA parameters to
         use.
-    trend : str{'n','c','t','ct'} or iterable
+    trend : {'n', 'c', 't', 'ct'} or iterable
         Parameter controlling the deterministic trend polynomial :math:`A(t)`.
-        Can be specified as a string where 'c' indicates a constant (i.e. a
+        Can be specified as a string where 'c' indicates a constant (i.e., a
         degree zero component of the trend polynomial), 't' indicates a
         linear trend with time, and 'ct' is both. Can also be specified as an
         iterable defining the non-zero polynomial exponents to include, in
         increasing order. For example, `[1,1,0,1]` denotes
         :math:`a + bt + ct^3`.
-    error_cov_type : {'diagonal', 'unstructured'}, optional
+    error_cov_type : {'diagonal', 'unstructured'}
         The structure of the covariance matrix of the error term, where
         "unstructured" puts no restrictions on the matrix and "diagonal"
-        requires it to be a diagonal matrix (uncorrelated errors). Default is
-        "unstructured".
-    measurement_error : bool, optional
+        requires it to be a diagonal matrix (uncorrelated errors).
+    measurement_error : bool
         Whether or not to assume the endogenous observations `endog` were
-        measured with error. Default is False.
-    enforce_stationarity : bool, optional
+        measured with error.
+    enforce_stationarity : bool
         Whether or not to transform the AR parameters to enforce stationarity
-        in the autoregressive component of the model. Default is True.
-    enforce_invertibility : bool, optional
+        in the autoregressive component of the model.
+    enforce_invertibility : bool
         Whether or not to transform the MA parameters to enforce invertibility
-        in the moving average component of the model. Default is True.
+        in the moving average component of the model.
 
     Notes
     -----
@@ -130,8 +134,8 @@ class VARMAX(MLEModel):
        Berlin: Springer.
     """
 
-    def __init__(self, endog, exog=None, order=(1, 0), trend='c',
-                 error_cov_type='unstructured', measurement_error=False,
+    def __init__(self, endog, exog=None, order=(1, 0), trend="c",
+                 error_cov_type="unstructured", measurement_error=False,
                  enforce_stationarity=True, enforce_invertibility=True,
                  trend_offset=1, **kwargs):
 
@@ -149,18 +153,21 @@ class VARMAX(MLEModel):
         self.k_ma = int(order[1])
 
         # Check for valid model
-        if error_cov_type not in ['diagonal', 'unstructured']:
-            raise ValueError('Invalid error covariance matrix type'
-                             ' specification.')
+        self.error_cov_type = string_like(
+            error_cov_type,
+            "error_cov_type",
+            options=("diagonal", "unstructured"),
+            lower=False,
+        )
         if self.k_ar == 0 and self.k_ma == 0:
-            raise ValueError('Invalid VARMAX(p,q) specification; at least one'
-                             ' p,q must be greater than zero.')
+            raise ValueError("Invalid VARMAX(p,q) specification; at least one"
+                             " p,q must be greater than zero.")
 
         # Warn for VARMA model
         if self.k_ar > 0 and self.k_ma > 0:
-            warn('Estimation of VARMA(p,q) models is not generically robust,'
-                 ' due especially to identification issues.',
-                 EstimationWarning)
+            warn("Estimation of VARMA(p,q) models is not generically robust,"
+                 " due especially to identification issues.",
+                 EstimationWarning, stacklevel=2)
 
         # Trend
         self.trend = trend
@@ -191,13 +198,13 @@ class VARMAX(MLEModel):
         k_states = k_endog * self._k_order
 
         # By default, initialize as stationary
-        kwargs.setdefault('initialization', 'stationary')
+        kwargs.setdefault("initialization", "stationary")
 
         # By default, use LU decomposition
-        kwargs.setdefault('inversion_method', INVERT_UNIVARIATE | SOLVE_LU)
+        kwargs.setdefault("inversion_method", INVERT_UNIVARIATE | SOLVE_LU)
 
         # Initialize the state space model
-        super(VARMAX, self).__init__(
+        super().__init__(
             endog, exog=exog, k_states=k_states, k_posdef=k_posdef, **kwargs
         )
 
@@ -207,19 +214,19 @@ class VARMAX(MLEModel):
 
         # Initialize the parameters
         self.parameters = {}
-        self.parameters['trend'] = self.k_endog * self.k_trend
-        self.parameters['ar'] = self.k_endog**2 * self.k_ar
-        self.parameters['ma'] = self.k_endog**2 * self.k_ma
-        self.parameters['regression'] = self.k_endog * self.k_exog
-        if self.error_cov_type == 'diagonal':
-            self.parameters['state_cov'] = self.k_endog
+        self.parameters["trend"] = self.k_endog * self.k_trend
+        self.parameters["ar"] = self.k_endog**2 * self.k_ar
+        self.parameters["ma"] = self.k_endog**2 * self.k_ma
+        self.parameters["regression"] = self.k_endog * self.k_exog
+        if self.error_cov_type == "diagonal":
+            self.parameters["state_cov"] = self.k_endog
         # These parameters fill in a lower-triangular matrix which is then
         # dotted with itself to get a positive definite matrix.
-        elif self.error_cov_type == 'unstructured':
-            self.parameters['state_cov'] = (
+        elif self.error_cov_type == "unstructured":
+            self.parameters["state_cov"] = (
                 int(self.k_endog * (self.k_endog + 1) / 2)
             )
-        self.parameters['obs_cov'] = self.k_endog * self.measurement_error
+        self.parameters["obs_cov"] = self.k_endog * self.measurement_error
         self.k_params = sum(self.parameters.values())
 
         # Initialize trend data: we create trend data with one more observation
@@ -236,12 +243,12 @@ class VARMAX(MLEModel):
         # If we have exog effects, then the state intercept needs to be
         # time-varying
         if (self.k_trend > 0 and not self._trend_is_const) or self.k_exog > 0:
-            self.ssm['state_intercept'] = np.zeros((self.k_states, self.nobs))
+            self.ssm["state_intercept"] = np.zeros((self.k_states, self.nobs))
             # self.ssm['obs_intercept'] = np.zeros((self.k_endog, self.nobs))
 
         # The design matrix is just an identity for the first k_endog states
         idx = np.diag_indices(self.k_endog)
-        self.ssm[('design',) + idx] = 1
+        self.ssm[("design",) + idx] = 1
 
         # The transition matrix is described in four blocks, where the upper
         # left block is in companion form with the autoregressive coefficient
@@ -249,13 +256,13 @@ class VARMAX(MLEModel):
         if self.k_ar > 0:
             idx = np.diag_indices((self.k_ar - 1) * self.k_endog)
             idx = idx[0] + self.k_endog, idx[1]
-            self.ssm[('transition',) + idx] = 1
+            self.ssm[("transition",) + idx] = 1
         # ... and the  lower right block is in companion form with zeros as the
         # coefficient matrices (it is shaped k_endog * k_ma x k_endog * k_ma).
         idx = np.diag_indices((self.k_ma - 1) * self.k_endog)
         idx = (idx[0] + (_min_k_ar + 1) * self.k_endog,
                idx[1] + _min_k_ar * self.k_endog)
-        self.ssm[('transition',) + idx] = 1
+        self.ssm[("transition",) + idx] = 1
 
         # The selection matrix is described in two blocks, where the upper
         # block selects the all k_posdef errors in the first k_endog rows
@@ -263,27 +270,27 @@ class VARMAX(MLEModel):
         # also selects all k_posdef errors in the first k_endog rows (the lower
         # block is shaped k_endog * k_ma x k).
         idx = np.diag_indices(self.k_endog)
-        self.ssm[('selection',) + idx] = 1
+        self.ssm[("selection",) + idx] = 1
         idx = idx[0] + _min_k_ar * self.k_endog, idx[1]
         if self.k_ma > 0:
-            self.ssm[('selection',) + idx] = 1
+            self.ssm[("selection",) + idx] = 1
 
         # Cache some indices
         if self._trend_is_const and self.k_exog == 0:
-            self._idx_state_intercept = np.s_['state_intercept', :k_endog, :]
+            self._idx_state_intercept = np.s_["state_intercept", :k_endog, :]
         elif self.k_trend > 0 or self.k_exog > 0:
-            self._idx_state_intercept = np.s_['state_intercept', :k_endog, :-1]
+            self._idx_state_intercept = np.s_["state_intercept", :k_endog, :-1]
         if self.k_ar > 0:
-            self._idx_transition = np.s_['transition', :k_endog, :]
+            self._idx_transition = np.s_["transition", :k_endog, :]
         else:
-            self._idx_transition = np.s_['transition', :k_endog, k_endog:]
-        if self.error_cov_type == 'diagonal':
+            self._idx_transition = np.s_["transition", :k_endog, k_endog:]
+        if self.error_cov_type == "diagonal":
             self._idx_state_cov = (
-                ('state_cov',) + np.diag_indices(self.k_endog))
-        elif self.error_cov_type == 'unstructured':
+                ("state_cov",) + np.diag_indices(self.k_endog))
+        elif self.error_cov_type == "unstructured":
             self._idx_lower_state_cov = np.tril_indices(self.k_endog)
         if self.measurement_error:
-            self._idx_obs_cov = ('obs_cov',) + np.diag_indices(self.k_endog)
+            self._idx_obs_cov = ("obs_cov",) + np.diag_indices(self.k_endog)
 
         # Cache some slices
         def _slice(key, offset):
@@ -293,37 +300,63 @@ class VARMAX(MLEModel):
             return param_slice, offset
 
         offset = 0
-        self._params_trend, offset = _slice('trend', offset)
-        self._params_ar, offset = _slice('ar', offset)
-        self._params_ma, offset = _slice('ma', offset)
-        self._params_regression, offset = _slice('regression', offset)
-        self._params_state_cov, offset = _slice('state_cov', offset)
-        self._params_obs_cov, offset = _slice('obs_cov', offset)
+        self._params_trend, offset = _slice("trend", offset)
+        self._params_ar, offset = _slice("ar", offset)
+        self._params_ma, offset = _slice("ma", offset)
+        self._params_regression, offset = _slice("regression", offset)
+        self._params_state_cov, offset = _slice("state_cov", offset)
+        self._params_obs_cov, offset = _slice("obs_cov", offset)
 
         # Variable holding optional final `exog`
         # (note: self._final_trend was set earlier)
         self._final_exog = None
 
         # Update _init_keys attached by super
-        self._init_keys += ['order', 'trend', 'error_cov_type',
-                            'measurement_error', 'enforce_stationarity',
-                            'enforce_invertibility'] + list(kwargs.keys())
+        self._init_keys += ["order", "trend", "trend_offset", "error_cov_type",
+                            "measurement_error", "enforce_stationarity",
+                            "enforce_invertibility"] + list(kwargs.keys())
 
     def clone(self, endog, exog=None, **kwargs):
+        """
+        Clone state space model with new data and optionally new specification
+
+        Parameters
+        ----------
+        endog : array_like
+            The observed time-series process :math:`y`.
+        exog : array_like, optional
+            Array of exogenous regressors, shaped nobs x k.
+        **kwargs
+            Keyword arguments to pass to the new model constructor. Those
+            that are not specified are copied from the specification of the
+            current model.
+
+        Returns
+        -------
+        VARMAX
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Cloning preserves `trend_offset` unless overridden. Previously it
+           defaulted to 1, which could change predictions after appending or
+           applying results with a non-default trend offset.
+        """
         return self._clone_from_init_kwds(endog, exog=exog, **kwargs)
 
     @property
     def _res_classes(self):
-        return {'fit': (VARMAXResults, VARMAXResultsWrapper)}
+        return {"fit": (VARMAXResults, VARMAXResultsWrapper)}
 
     @property
     def start_params(self):
         params = np.zeros(self.k_params, dtype=np.float64)
 
         # A. Run a multivariate regression to get beta estimates
-        endog = pd.DataFrame(self.endog.copy())
+        endog = pd.DataFrame(np.require(self.endog, dtype=np.float64).copy())
         endog = endog.interpolate()
-        endog = np.require(endog.fillna(method='backfill'), requirements="W")
+        endog = np.require(endog.bfill(), dtype=np.float64, requirements="W")
         exog = None
         if self.k_trend > 0 and self.k_exog > 0:
             exog = np.c_[self._trend_data, self.exog]
@@ -355,7 +388,7 @@ class VARMAX(MLEModel):
         ar_params = []
         k_ar = self.k_ar if self.k_ar > 0 else 1
         mod_ar = var_model.VAR(endog)
-        res_ar = mod_ar.fit(maxlags=k_ar, ic=None, trend='n')
+        res_ar = mod_ar.fit(maxlags=k_ar, ic=None, trend="n")
         if self.k_ar > 0:
             ar_params = np.array(res_ar.params).T.ravel()
         endog = res_ar.resid
@@ -371,15 +404,16 @@ class VARMAX(MLEModel):
             stationary = is_invertible([1] + list(-coefficient_matrices))
 
             if not stationary:
-                warn('Non-stationary starting autoregressive parameters'
-                     ' found. Using zeros as starting parameters.')
+                warn("Non-stationary starting autoregressive parameters"
+                     " found. Using zeros as starting parameters.",
+                     EstimationWarning, stacklevel=2)
                 ar_params *= 0
 
         # C. Run a VAR model on the residuals to get MA parameters
         ma_params = []
         if self.k_ma > 0:
             mod_ma = var_model.VAR(endog)
-            res_ma = mod_ma.fit(maxlags=self.k_ma, ic=None, trend='n')
+            res_ma = mod_ma.fit(maxlags=self.k_ma, ic=None, trend="n")
             ma_params = np.array(res_ma.params.T).ravel()
 
             # Test for invertibility
@@ -393,8 +427,9 @@ class VARMAX(MLEModel):
                 invertible = is_invertible([1] + list(-coefficient_matrices))
 
                 if not invertible:
-                    warn('Non-stationary starting moving-average parameters'
-                         ' found. Using zeros as starting parameters.')
+                    warn("Non-stationary starting moving-average parameters"
+                         " found. Using zeros as starting parameters.",
+                         EstimationWarning, stacklevel=2)
                     ma_params *= 0
 
         # Transform trend / exog params from mean form to intercept form
@@ -429,9 +464,9 @@ class VARMAX(MLEModel):
             params[self._params_regression] = exog_params.ravel()
 
         # 5. State covariance terms
-        if self.error_cov_type == 'diagonal':
+        if self.error_cov_type == "diagonal":
             params[self._params_state_cov] = res_ar.sigma_u.diagonal()
-        elif self.error_cov_type == 'unstructured':
+        elif self.error_cov_type == "unstructured":
             cov_factor = np.linalg.cholesky(res_ar.sigma_u)
             params[self._params_state_cov] = (
                 cov_factor[self._idx_lower_state_cov].ravel())
@@ -457,15 +492,15 @@ class VARMAX(MLEModel):
             for j in range(self.k_endog):
                 for i in self.polynomial_trend.nonzero()[0]:
                     if i == 0:
-                        param_names += ['intercept.%s' % endog_names[j]]
+                        param_names += [f"intercept.{endog_names[j]}"]
                     elif i == 1:
-                        param_names += ['drift.%s' % endog_names[j]]
+                        param_names += [f"drift.{endog_names[j]}"]
                     else:
-                        param_names += ['trend.%d.%s' % (i, endog_names[j])]
+                        param_names += [f"trend.{i:d}.{endog_names[j]}"]
 
         # 2. AR terms
         param_names += [
-            'L%d.%s.%s' % (i+1, endog_names[k], endog_names[j])
+            f"L{i+1:d}.{endog_names[k]}.{endog_names[j]}"
             for j in range(self.k_endog)
             for i in range(self.k_ar)
             for k in range(self.k_endog)
@@ -473,7 +508,7 @@ class VARMAX(MLEModel):
 
         # 3. MA terms
         param_names += [
-            'L%d.e(%s).%s' % (i+1, endog_names[k], endog_names[j])
+            f"L{i+1:d}.e({endog_names[k]}).{endog_names[j]}"
             for j in range(self.k_endog)
             for i in range(self.k_ma)
             for k in range(self.k_endog)
@@ -481,21 +516,21 @@ class VARMAX(MLEModel):
 
         # 4. Regression terms
         param_names += [
-            'beta.%s.%s' % (self.exog_names[j], endog_names[i])
+            f"beta.{self.exog_names[j]}.{endog_names[i]}"
             for i in range(self.k_endog)
             for j in range(self.k_exog)
         ]
 
         # 5. State covariance terms
-        if self.error_cov_type == 'diagonal':
+        if self.error_cov_type == "diagonal":
             param_names += [
-                'sigma2.%s' % endog_names[i]
+                f"sigma2.{endog_names[i]}"
                 for i in range(self.k_endog)
             ]
-        elif self.error_cov_type == 'unstructured':
+        elif self.error_cov_type == "unstructured":
             param_names += [
-                ('sqrt.var.%s' % endog_names[i] if i == j else
-                 'sqrt.cov.%s.%s' % (endog_names[j], endog_names[i]))
+                (f"sqrt.var.{endog_names[i]}" if i == j else
+                 f"sqrt.cov.{endog_names[j]}.{endog_names[i]}")
                 for i in range(self.k_endog)
                 for j in range(i+1)
             ]
@@ -503,7 +538,7 @@ class VARMAX(MLEModel):
         # 5. Measurement error variance terms
         if self.measurement_error:
             param_names += [
-                'measurement_variance.%s' % endog_names[i]
+                f"measurement_variance.{endog_names[i]}"
                 for i in range(self.k_endog)
             ]
 
@@ -522,13 +557,16 @@ class VARMAX(MLEModel):
 
         Returns
         -------
-        constrained : array_like
+        constrained : ndarray
             Array of constrained parameters which may be used in likelihood
             evaluation.
 
         Notes
         -----
-        Constrains the factor transition to be stationary and variances to be
+        Constrains the autoregressive coefficients to be stationary if
+        `enforce_stationarity` is True, the moving average coefficients to be
+        invertible if `enforce_invertibility` is True, and the variances
+        (with diagonal error covariance and measurement error) to be
         positive.
         """
         unconstrained = np.array(unconstrained, ndmin=1)
@@ -540,10 +578,10 @@ class VARMAX(MLEModel):
         # 2. AR terms: optionally force to be stationary
         if self.k_ar > 0 and self.enforce_stationarity:
             # Create the state covariance matrix
-            if self.error_cov_type == 'diagonal':
+            if self.error_cov_type == "diagonal":
                 state_cov = np.diag(unconstrained[self._params_state_cov]**2)
-            elif self.error_cov_type == 'unstructured':
-                state_cov_lower = np.zeros(self.ssm['state_cov'].shape,
+            elif self.error_cov_type == "unstructured":
+                state_cov_lower = np.zeros(self.ssm["state_cov"].shape,
                                            dtype=unconstrained.dtype)
                 state_cov_lower[self._idx_lower_state_cov] = (
                     unconstrained[self._params_state_cov])
@@ -576,11 +614,11 @@ class VARMAX(MLEModel):
 
         # 5. State covariance terms
         # If we have variances, force them to be positive
-        if self.error_cov_type == 'diagonal':
+        if self.error_cov_type == "diagonal":
             constrained[self._params_state_cov] = (
                 unconstrained[self._params_state_cov]**2)
         # Otherwise, nothing needs to be done
-        elif self.error_cov_type == 'unstructured':
+        elif self.error_cov_type == "unstructured":
             constrained[self._params_state_cov] = (
                 unconstrained[self._params_state_cov])
 
@@ -595,7 +633,7 @@ class VARMAX(MLEModel):
     def untransform_params(self, constrained):
         """
         Transform constrained parameters used in likelihood evaluation
-        to unconstrained parameters used by the optimizer.
+        to unconstrained parameters used by the optimizer
 
         Parameters
         ----------
@@ -605,7 +643,7 @@ class VARMAX(MLEModel):
 
         Returns
         -------
-        unconstrained : array_like
+        unconstrained : ndarray
             Array of unconstrained parameters used by the optimizer.
         """
         constrained = np.array(constrained, ndmin=1)
@@ -617,10 +655,10 @@ class VARMAX(MLEModel):
         # 2. AR terms: optionally were forced to be stationary
         if self.k_ar > 0 and self.enforce_stationarity:
             # Create the state covariance matrix
-            if self.error_cov_type == 'diagonal':
+            if self.error_cov_type == "diagonal":
                 state_cov = np.diag(constrained[self._params_state_cov])
-            elif self.error_cov_type == 'unstructured':
-                state_cov_lower = np.zeros(self.ssm['state_cov'].shape,
+            elif self.error_cov_type == "unstructured":
+                state_cov_lower = np.zeros(self.ssm["state_cov"].shape,
                                            dtype=constrained.dtype)
                 state_cov_lower[self._idx_lower_state_cov] = (
                     constrained[self._params_state_cov])
@@ -653,11 +691,11 @@ class VARMAX(MLEModel):
 
         # 5. State covariance terms
         # If we have variances, then these were forced to be positive
-        if self.error_cov_type == 'diagonal':
+        if self.error_cov_type == "diagonal":
             unconstrained[self._params_state_cov] = (
                 constrained[self._params_state_cov]**0.5)
         # Otherwise, nothing needs to be done
-        elif self.error_cov_type == 'unstructured':
+        elif self.error_cov_type == "unstructured":
             unconstrained[self._params_state_cov] = (
                 constrained[self._params_state_cov])
 
@@ -670,11 +708,11 @@ class VARMAX(MLEModel):
         return unconstrained
 
     def _validate_can_fix_params(self, param_names):
-        super(VARMAX, self)._validate_can_fix_params(param_names)
+        super()._validate_can_fix_params(param_names)
 
         ix = np.cumsum(list(self.parameters.values()))[:-1]
-        (_, ar_names, ma_names, _, _, _) = [
-            arr.tolist() for arr in np.array_split(self.param_names, ix)]
+        (_, ar_names, ma_names, _, _, _) = (
+            arr.tolist() for arr in np.array_split(self.param_names, ix))
 
         if self.enforce_stationarity and self.k_ar > 0:
             if self.k_endog > 1 or self.k_ar > 1:
@@ -683,10 +721,10 @@ class VARMAX(MLEModel):
                     len(param_names.intersection(ar_names)) > 0)
                 if fix_any and not fix_all:
                     raise ValueError(
-                        'Cannot fix individual autoregressive parameters'
-                        ' when `enforce_stationarity=True`. In this case,'
-                        ' must either fix all autoregressive parameters or'
-                        ' none.')
+                        "Cannot fix individual autoregressive parameters"
+                        " when `enforce_stationarity=True`. In this case,"
+                        " must either fix all autoregressive parameters or"
+                        " none.")
         if self.enforce_invertibility and self.k_ma > 0:
             if self.k_endog or self.k_ma > 1:
                 fix_all = param_names.issuperset(ma_names)
@@ -694,13 +732,34 @@ class VARMAX(MLEModel):
                     len(param_names.intersection(ma_names)) > 0)
                 if fix_any and not fix_all:
                     raise ValueError(
-                        'Cannot fix individual moving average parameters'
-                        ' when `enforce_invertibility=True`. In this case,'
-                        ' must either fix all moving average parameters or'
-                        ' none.')
+                        "Cannot fix individual moving average parameters"
+                        " when `enforce_invertibility=True`. In this case,"
+                        " must either fix all moving average parameters or"
+                        " none.")
 
     def update(self, params, transformed=True, includes_fixed=False,
                complex_step=False):
+        """
+        Update the parameters of the model
+
+        Updates the representation matrices to fill in the new parameter
+        values.
+
+        Parameters
+        ----------
+        params : array_like
+            Array of new parameters.
+        transformed : bool, optional
+            Whether or not `params` is already transformed. Default is
+            True.
+        includes_fixed : bool, optional
+            Whether or not `params` includes the fixed parameters in their
+            location in the parameter vector, in addition to the free
+            parameters. Default is False.
+        complex_step : bool, optional
+            Whether or not the current run is because of a complex step
+            differentiation. Default is False.
+        """
         params = self.handle_params(params, transformed=transformed,
                                     includes_fixed=includes_fixed)
 
@@ -713,7 +772,7 @@ class VARMAX(MLEModel):
             self.ssm[self._idx_state_intercept] = intercept.T
 
             if self._final_exog is not None:
-                self.ssm['state_intercept', :self.k_endog, -1] = np.dot(
+                self.ssm["state_intercept", :self.k_endog, -1] = np.dot(
                     self._final_exog, exog_params)
 
         # - Trend
@@ -722,7 +781,7 @@ class VARMAX(MLEModel):
             # just += later
             if not self.mle_regression:
                 zero = np.array(0, dtype=params.dtype)
-                self.ssm['state_intercept', :] = zero
+                self.ssm["state_intercept", :] = zero
 
             trend_params = params[self._params_trend].reshape(
                 self.k_endog, self.k_trend).T
@@ -734,14 +793,14 @@ class VARMAX(MLEModel):
 
             if (self._final_trend is not None
                     and self._idx_state_intercept[-1].stop == -1):
-                self.ssm['state_intercept', :self.k_endog, -1:] += np.dot(
+                self.ssm["state_intercept", :self.k_endog, -1:] += np.dot(
                     self._final_trend, trend_params).T
 
         # Need to set the last state intercept to np.nan (with appropriate
         # dtype) if we don't have the final exog
         if self.mle_regression and self._final_exog is None:
             nan = np.array(np.nan, dtype=params.dtype)
-            self.ssm['state_intercept', :self.k_endog, -1] = nan
+            self.ssm["state_intercept", :self.k_endog, -1] = nan
 
         # 2. Transition
         ar = params[self._params_ar].reshape(
@@ -751,16 +810,16 @@ class VARMAX(MLEModel):
         self.ssm[self._idx_transition] = np.c_[ar, ma]
 
         # 3. State covariance
-        if self.error_cov_type == 'diagonal':
+        if self.error_cov_type == "diagonal":
             self.ssm[self._idx_state_cov] = (
                 params[self._params_state_cov]
             )
-        elif self.error_cov_type == 'unstructured':
-            state_cov_lower = np.zeros(self.ssm['state_cov'].shape,
+        elif self.error_cov_type == "unstructured":
+            state_cov_lower = np.zeros(self.ssm["state_cov"].shape,
                                        dtype=params.dtype)
             state_cov_lower[self._idx_lower_state_cov] = (
                 params[self._params_state_cov])
-            self.ssm['state_cov'] = np.dot(state_cov_lower, state_cov_lower.T)
+            self.ssm["state_cov"] = np.dot(state_cov_lower, state_cov_lower.T)
 
         # 4. Observation covariance
         if self.measurement_error:
@@ -777,8 +836,6 @@ class VARMAX(MLEModel):
             Out-of-sample `exog` values, usually produced by
             `_validate_out_of_sample_exog` to ensure the correct shape (this
             method does not do any additional validation of its own).
-        out_of_sample : int
-            Number of out-of-sample periods.
 
         Notes
         -----
@@ -796,11 +853,11 @@ class VARMAX(MLEModel):
                     exog = exog[:1]
                 try:
                     exog = np.reshape(exog[:1], (self.k_exog,))
-                except ValueError:
-                    raise ValueError('Provided exogenous values are not of the'
-                                     ' appropriate shape. Required %s, got %s.'
-                                     % (str((self.k_exog,)),
-                                        str(exog.shape)))
+                except ValueError as exc:
+                    raise ValueError(
+                        "Provided exogenous values are not of the appropriate shape. "
+                        f"Required {self.k_exog}, got {exog.shape}."
+                    ) from exc
             self._final_exog = exog
         try:
             yield
@@ -814,7 +871,7 @@ class VARMAX(MLEModel):
                  extend_kwargs=None, transformed=True, includes_fixed=False,
                  **kwargs):
         with self._set_final_exog(exog):
-            out = super(VARMAX, self).simulate(
+            out = super().simulate(
                 params, nsimulations, measurement_shocks=measurement_shocks,
                 state_shocks=state_shocks, initial_state=initial_state,
                 anchor=anchor, repetitions=repetitions, exog=exog,
@@ -826,23 +883,38 @@ class VARMAX(MLEModel):
 
 class VARMAXResults(MLEResults):
     """
-    Class to hold results from fitting an VARMAX model.
+    Class to hold results from fitting a VARMAX model
 
     Parameters
     ----------
     model : VARMAX instance
         The fitted model instance
+    params : ndarray
+        Fitted parameters
+    filter_results : FilterResults or SmootherResults
+        The underlying state space model and Kalman filter (and smoother)
+        output
+    cov_type : str, optional
+        The method for calculating the covariance matrix of parameter
+        estimates. See `MLEModel.fit` for a description of available options.
+    cov_kwds : dict, optional
+        A dictionary of arguments affecting covariance matrix computation.
+    **kwargs
+        Additional keyword arguments used to initialize the results object.
 
     Attributes
     ----------
-    specification : dictionary
+    specification : Bunch
         Dictionary including all attributes from the VARMAX model instance.
-    coefficient_matrices_var : ndarray
+    coefficient_matrices_var : ndarray or None
         Array containing autoregressive lag polynomial coefficient matrices,
-        ordered from lowest degree to highest.
-    coefficient_matrices_vma : ndarray
+        ordered from lowest degree to highest, shaped
+        (k_ar, k_endog, k_endog). None if the model has no autoregressive
+        component.
+    coefficient_matrices_vma : ndarray or None
         Array containing moving average lag polynomial coefficients,
-        ordered from lowest degree to highest.
+        ordered from lowest degree to highest, shaped (k_ma, k_endog, k_endog).
+        None if the model has no moving average component.
 
     See Also
     --------
@@ -851,28 +923,24 @@ class VARMAXResults(MLEResults):
     """
     def __init__(self, model, params, filter_results, cov_type=None,
                  cov_kwds=None, **kwargs):
-        super(VARMAXResults, self).__init__(model, params, filter_results,
-                                            cov_type, cov_kwds, **kwargs)
-
-        self.specification = Bunch(**{
+        super().__init__(model, params, filter_results,
+                         cov_type, cov_kwds, **kwargs)
+        self.specification = Bunch(
             # Set additional model parameters
-            'error_cov_type': self.model.error_cov_type,
-            'measurement_error': self.model.measurement_error,
-            'enforce_stationarity': self.model.enforce_stationarity,
-            'enforce_invertibility': self.model.enforce_invertibility,
-            'trend_offset': self.model.trend_offset,
-
-            'order': self.model.order,
-
+            error_cov_type=self.model.error_cov_type,
+            measurement_error=self.model.measurement_error,
+            enforce_stationarity=self.model.enforce_stationarity,
+            enforce_invertibility=self.model.enforce_invertibility,
+            trend_offset=self.model.trend_offset,
+            order=self.model.order,
             # Model order
-            'k_ar': self.model.k_ar,
-            'k_ma': self.model.k_ma,
-
+            k_ar=self.model.k_ar,
+            k_ma=self.model.k_ma,
             # Trend / Regression
-            'trend': self.model.trend,
-            'k_trend': self.model.k_trend,
-            'k_exog': self.model.k_exog,
-        })
+            trend=self.model.trend,
+            k_trend=self.model.k_trend,
+            k_exog=self.model.k_exog,
+        )
 
         # Polynomials / coefficient matrices
         self.coefficient_matrices_var = None
@@ -893,6 +961,36 @@ class VARMAXResults(MLEResults):
             ).reshape(k_endog, k_endog, k_ma).T
 
     def extend(self, endog, exog=None, **kwargs):
+        """
+        Recreate the results object for new data that extends the original data
+
+        Parameters
+        ----------
+        endog : array_like
+            New observations from the modeled time-series process.
+        exog : array_like, optional
+            New observations of exogenous regressors, if applicable.
+        **kwargs
+            Keyword arguments to pass to the new model constructor. Those
+            that are not specified are copied from the specification of the
+            current model.
+
+        Returns
+        -------
+        results : VARMAXResults
+
+        Notes
+        -----
+        The new model is initialized with the predicted state of the first new
+        period, so it uses the predicted timing convention.
+
+        .. versionchanged:: 0.16.0
+
+           With the filtered timing convention (``timing_init_filtered``),
+           the new results were one period late: the new model treated the
+           predicted state of the first new period as the filtered state of
+           the period before.
+        """
         # If we have exog, then the last element of predicted_state and
         # predicted_state_cov are nan (since they depend on the exog associated
         # with the first out-of-sample point), so we need to compute them here
@@ -905,11 +1003,14 @@ class VARMAXResults(MLEResults):
             initial_state = self.predicted_state[..., -1]
             initial_state_cov = self.predicted_state_cov[..., -1]
 
-        kwargs.setdefault('trend_offset', self.nobs + self.model.trend_offset)
+        kwargs.setdefault("trend_offset", self.nobs + self.model.trend_offset)
         mod = self.model.clone(endog, exog=exog, **kwargs)
 
+        # The initial state is the predicted state of the first new period,
+        # so the new model uses the predicted timing convention
+        mod.ssm.timing_init_filtered = False
         mod.ssm.initialization = Initialization(
-            mod.k_states, 'known', constant=initial_state,
+            mod.k_states, "known", constant=initial_state,
             stationary_cov=initial_state_cov)
 
         if self.smoother_results is not None:
@@ -930,8 +1031,6 @@ class VARMAXResults(MLEResults):
             Out-of-sample `exog` values, usually produced by
             `_validate_out_of_sample_exog` to ensure the correct shape (this
             method does not do any additional validation of its own).
-        out_of_sample : int
-            Number of out-of-sample periods.
 
         Notes
         -----
@@ -944,7 +1043,7 @@ class VARMAXResults(MLEResults):
             cache_value = self.filter_results.state_intercept[:, -1]
             mod.update(self.params)
             self.filter_results.state_intercept[:mod.k_endog, -1] = (
-                mod['state_intercept', :mod.k_endog, -1])
+                mod["state_intercept", :mod.k_endog, -1])
             try:
                 yield
             finally:
@@ -983,6 +1082,9 @@ class VARMAXResults(MLEResults):
             tmp_trend_offset = self.model.trend_offset + self.nobs - 1
             tmp_mod = self.model.clone(tmp_endog, exog=tmp_exog,
                                        trend_offset=tmp_trend_offset)
+            # The initial state is the predicted state of the last period, so
+            # the temporary model uses the predicted timing convention
+            tmp_mod.ssm.timing_init_filtered = False
             constant = self.filter_results.predicted_state[:, -2]
             stationary_cov = self.filter_results.predicted_state_cov[:, :, -2]
             tmp_mod.ssm.initialize_known(constant=constant,
@@ -1001,31 +1103,28 @@ class VARMAXResults(MLEResults):
 
     @Appender(MLEResults.get_prediction.__doc__)
     def get_prediction(self, start=None, end=None, dynamic=False,
-                       information_set='predicted', index=None, exog=None,
-                       **kwargs):
+                       information_set="predicted", index=None, exog=None,
+                       extend_kwargs=None, **kwargs):
         if start is None:
             start = 0
 
-        # Handle end (e.g. date)
+        # Handle end (e.g., date)
         _start, _end, out_of_sample, _ = (
             self.model._get_prediction_index(start, end, index, silent=True))
 
         # Normalize `exog`
         exog = self.model._validate_out_of_sample_exog(exog, out_of_sample)
 
-        # Handle trend offset for extended model
-        extend_kwargs = {}
-        if self.model.k_trend > 0:
-            extend_kwargs['trend_offset'] = (
-                self.model.trend_offset + self.nobs)
-
-        # Get the prediction
-        with self._set_final_exog(exog):
-            with self._set_final_predicted_state(exog, out_of_sample):
-                out = super(VARMAXResults, self).get_prediction(
-                    start=start, end=end, dynamic=dynamic,
-                    information_set=information_set, index=index, exog=exog,
-                    extend_kwargs=extend_kwargs, **kwargs)
+        # Get the prediction (the trend offset of the extended model defaults
+        # to the period after the sample, unless `extend_kwargs` sets it)
+        with (
+            self._set_final_exog(exog),
+            self._set_final_predicted_state(exog, out_of_sample),
+        ):
+            out = super().get_prediction(
+                start=start, end=end, dynamic=dynamic,
+                information_set=information_set, index=index, exog=exog,
+                extend_kwargs=extend_kwargs, **kwargs)
         return out
 
     @Appender(MLEResults.simulate.__doc__)
@@ -1033,18 +1132,21 @@ class VARMAXResults(MLEResults):
                  state_shocks=None, initial_state=None, anchor=None,
                  repetitions=None, exog=None, extend_model=None,
                  extend_kwargs=None, **kwargs):
-        if anchor is None or anchor == 'start':
+        if anchor is None or anchor == "start":
             iloc = 0
-        elif anchor == 'end':
+        elif anchor == "end":
             iloc = self.nobs
         else:
             iloc, _, _ = self.model._get_index_loc(anchor)
+            # A key that covers several dates gives a slice of locations
+            if isinstance(iloc, slice):
+                iloc = iloc.start
 
         if iloc < 0:
             iloc = self.nobs + iloc
         if iloc > self.nobs:
-            raise ValueError('Cannot anchor simulation after the estimated'
-                             ' sample.')
+            raise ValueError("Cannot anchor simulation after the estimated"
+                             " sample.")
 
         out_of_sample = max(iloc + nsimulations - self.nobs, 0)
 
@@ -1052,7 +1154,7 @@ class VARMAXResults(MLEResults):
         exog = self.model._validate_out_of_sample_exog(exog, out_of_sample)
 
         with self._set_final_predicted_state(exog, out_of_sample):
-            out = super(VARMAXResults, self).simulate(
+            out = super().simulate(
                 nsimulations, measurement_shocks=measurement_shocks,
                 state_shocks=state_shocks, initial_state=initial_state,
                 anchor=anchor, repetitions=repetitions, exog=exog,
@@ -1062,7 +1164,15 @@ class VARMAXResults(MLEResults):
         return out
 
     def _news_previous_results(self, previous, start, end, periods,
+                               revisions_details_start=False,
                                state_index=None):
+        # TODO: tests for:
+        # - the model cloning used in `kalman_smoother.news` works when we
+        #   have time-varying exog (i.e., or do we need to somehow explicitly
+        #   call the _set_final_exog and _set_final_predicted_state methods
+        #   on the rev_mod / revision_results)
+        # - in the case of revisions to `endog`, should the revised model use
+        #   the `previous` exog? or the `revised` exog?
         # We need to figure out the out-of-sample exog, so that we can add back
         # in the last exog, predicted state
         exog = None
@@ -1070,34 +1180,16 @@ class VARMAXResults(MLEResults):
         if self.model.k_exog > 0 and out_of_sample > 0:
             exog = self.model.exog[-out_of_sample:]
 
-        # We also need to manually compute the `revised` results,
-        rev_endog = self.model.endog[:previous.nobs].copy()
-        rev_endog[previous.filter_results.missing.astype(bool).T] = np.nan
-        has_revisions = not np.allclose(rev_endog, previous.model.endog,
-                                        equal_nan=True)
-        revised_results = None
-        if has_revisions:
-            rev_exog = None
-            if self.model.exog is not None:
-                rev_exog = self.model.exog[:previous.nobs].copy()
-            rev_mod = previous.model.clone(rev_endog, exog=rev_exog)
-            revised = rev_mod.smooth(self.params)
-
         # Compute the news
         with contextlib.ExitStack() as stack:
             stack.enter_context(previous.model._set_final_exog(exog))
             stack.enter_context(previous._set_final_predicted_state(
                 exog, out_of_sample))
 
-            if has_revisions:
-                stack.enter_context(revised.model._set_final_exog(exog))
-                stack.enter_context(revised._set_final_predicted_state(
-                    exog, out_of_sample))
-                revised_results = revised.smoother_results
-
             out = self.smoother_results.news(
                 previous.smoother_results, start=start, end=end,
-                revised=revised_results, state_index=state_index)
+                revisions_details_start=revisions_details_start,
+                state_index=state_index)
         return out
 
     @Appender(MLEResults.summary.__doc__)
@@ -1107,25 +1199,25 @@ class VARMAXResults(MLEResults):
         # Create the model name
         spec = self.specification
         if spec.k_ar > 0 and spec.k_ma > 0:
-            model_name = 'VARMA'
-            order = '(%s,%s)' % (spec.k_ar, spec.k_ma)
+            model_name = "VARMA"
+            order = f"({spec.k_ar},{spec.k_ma})"
         elif spec.k_ar > 0:
-            model_name = 'VAR'
-            order = '(%s)' % (spec.k_ar)
+            model_name = "VAR"
+            order = f"({spec.k_ar})"
         else:
-            model_name = 'VMA'
-            order = '(%s)' % (spec.k_ma)
+            model_name = "VMA"
+            order = f"({spec.k_ma})"
         if spec.k_exog > 0:
-            model_name += 'X'
+            model_name += "X"
         model_name = [model_name + order]
 
         if spec.k_trend > 0:
-            model_name.append('intercept')
+            model_name.append("intercept")
 
         if spec.measurement_error:
-            model_name.append('measurement error')
+            model_name.append("measurement error")
 
-        summary = super(VARMAXResults, self).summary(
+        summary = super().summary(
             alpha=alpha, start=start, model_name=model_name,
             display_params=not separate_params
         )
@@ -1141,14 +1233,14 @@ class VARMAXResults(MLEResults):
                 param_names = []
                 for name in np.array(self.data.param_names)[mask].tolist():
                     if strip_end:
-                        param_name = '.'.join(name.split('.')[:-1])
+                        param_name = ".".join(name.split(".")[:-1])
                     else:
                         param_name = name
                     if name in self.fixed_params:
-                        param_name = '%s (fixed)' % param_name
+                        param_name = f"{param_name} (fixed)"
                     param_names.append(param_name)
 
-                return summary_params(res, yname=None, xname=param_names,
+                return summary_params(res, xname=param_names,
                                       alpha=alpha, use_t=False, title=title)
 
             # Add parameter tables for each endogenous variable
@@ -1189,10 +1281,11 @@ class VARMAXResults(MLEResults):
                         offset + np.arange(i * k_exog, (i + 1) * k_exog))
                     offset += k_endog * k_exog
 
-                # 5. Measurement error variance terms
+                # 5. Measurement error variance terms (the last k_endog
+                # parameters, in the order of the equations)
                 if self.model.measurement_error:
                     masks.append(
-                        np.array(self.model.k_params - i - 1, ndmin=1))
+                        np.array(self.model.k_params - k_endog + i, ndmin=1))
 
                 # Create the table
                 mask = np.concatenate(masks)
@@ -1201,7 +1294,7 @@ class VARMAXResults(MLEResults):
                 endog_names = self.model.endog_names
                 if not isinstance(endog_names, list):
                     endog_names = [endog_names]
-                title = "Results for equation %s" % endog_names[i]
+                title = f"Results for equation {endog_names[i]}"
                 table = make_table(self, mask, title)
                 summary.tables.append(table)
 
@@ -1214,10 +1307,10 @@ class VARMAXResults(MLEResults):
 
             # Add a table for all other parameters
             masks = []
-            for m in (endog_masks, [state_cov_mask]):
-                m = np.array(m).flatten()
-                if len(m) > 0:
-                    masks.append(m)
+            for group in (endog_masks, [state_cov_mask]):
+                flat_mask = np.array(group).flatten()
+                if len(flat_mask) > 0:
+                    masks.append(flat_mask)
             masks = np.concatenate(masks)
             inverse_mask = np.array(list(set(indices).difference(set(masks))))
             if len(inverse_mask) > 0:
@@ -1235,4 +1328,6 @@ class VARMAXResultsWrapper(MLEResultsWrapper):
     _methods = {}
     _wrap_methods = wrap.union_dicts(MLEResultsWrapper._wrap_methods,
                                      _methods)
-wrap.populate_wrapper(VARMAXResultsWrapper, VARMAXResults)  # noqa:E305
+
+
+wrap.populate_wrapper(VARMAXResultsWrapper, VARMAXResults)

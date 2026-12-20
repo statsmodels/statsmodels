@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from statsmodels.compat.numpy import np_matrix_rank
 from statsmodels.compat.python import lzip
 
+from collections import defaultdict
 from functools import reduce
 import warnings
 
@@ -13,24 +15,28 @@ from statsmodels.base.data import handle_data
 from statsmodels.base.optimizer import Optimizer
 import statsmodels.base.wrapper as wrap
 from statsmodels.formula import handle_formula_data
+from statsmodels.formula._manager import FormulaManager
 from statsmodels.stats.contrast import (
     ContrastResults,
     WaldTestResults,
+    _get_formula_param_offset,
     t_test_pairwise,
 )
-from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.decorators import (
+from statsmodels.tools._decorators import (
     cache_readonly,
     cached_data,
     cached_value,
 )
+from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.numdiff import approx_fprime
+from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     HessianInversionWarning,
     ValueWarning,
 )
 from statsmodels.tools.tools import nan_dot, recipr
-from statsmodels.tools.validation import bool_like
+from statsmodels.tools.validation import array_like, bool_like, float_like, is_int_like
+from statsmodels.tools.validation.validation import _check_complex
 
 ERROR_INIT_KWARGS = False
 
@@ -38,19 +44,19 @@ _model_params_doc = """Parameters
     ----------
     endog : array_like
         A 1-d endogenous response variable. The dependent variable.
-    exog : array_like
+    exog : array_like, optional
         A nobs x k array where `nobs` is the number of observations and `k`
         is the number of regressors. An intercept is not included by default
         and should be added by the user. See
         :func:`statsmodels.tools.add_constant`."""
 
 _missing_param_doc = """\
-missing : str
+missing : str, optional
         Available options are 'none', 'drop', and 'raise'. If 'none', no nan
         checking is done. If 'drop', any observations with nans are dropped.
         If 'raise', an error is raised. Default is 'none'."""
 _extra_param_doc = """
-    hasconst : None or bool
+    hasconst : None or bool, optional
         Indicates whether the RHS includes a user-supplied constant. If True,
         a constant is not checked for and k_constant is set to 1 and all
         result statistics are calculated as if a constant is present. If
@@ -60,12 +66,24 @@ _extra_param_doc = """
         formula interface."""
 
 
-class Model:
-    __doc__ = """
-    A (predictive) statistical model. Intended to be subclassed not used.
+def _exog_is_one_column(model):
+    # Whether the exog of model has one column, so that 1-d exog in predict
+    # holds one value per observation. remove_data deletes exog and keeps
+    # _k_exog_cols. exog is read while the model has it: models pickled by
+    # an earlier version have no _k_exog_cols, and NonlinearLS, which does
+    # not call Model.__init__, keeps a 1-d exog.
+    if model.exog is None:
+        return model._k_exog_cols == 1
+    return model.exog.ndim == 1 or model.exog.shape[1] == 1
 
-    %(params_doc)s
-    %(extra_params_doc)s
+
+class Model:
+    __doc__ = f"""
+    A (predictive) statistical model. Intended to be subclassed, not used
+    directly
+
+    {_model_params_doc}
+    {_missing_param_doc + _extra_param_doc}
 
     Attributes
     ----------
@@ -77,8 +95,7 @@ class Model:
     `endog` and `exog` are references to any data provided.  So if the data is
     already stored in numpy arrays and it is changed then `endog` and `exog`
     will change as well.
-    """ % {'params_doc': _model_params_doc,
-           'extra_params_doc': _missing_param_doc + _extra_param_doc}
+    """
 
     # Maximum number of endogenous variables when using a formula
     # Default is 1, which is more common. Override in models when needed
@@ -86,40 +103,55 @@ class Model:
     _formula_max_endog = 1
     # kwargs that are generically allowed, maybe not supported in all models
     _kwargs_allowed = [
-        "missing", 'missing_idx', 'formula', 'design_info', "hasconst",
-        ]
+        "missing",
+        "missing_idx",
+        "formula",
+        "model_spec",
+        "hasconst",
+    ]
+    # Complex endog and exog give a FutureWarning; models whose computations
+    # support complex data set this to True
+    _allow_complex_data = False
 
     def __init__(self, endog, exog=None, **kwargs):
-        missing = kwargs.pop('missing', 'none')
-        hasconst = kwargs.pop('hasconst', None)
-        self.data = self._handle_data(endog, exog, missing, hasconst,
-                                      **kwargs)
+        missing = kwargs.pop("missing", "none")
+        hasconst = kwargs.pop("hasconst", None)
+        # RollingWLS calls Model.__init__ without subclassing Model
+        if not getattr(self, "_allow_complex_data", False):
+            endog = _check_complex(endog, "endog")
+            exog = _check_complex(exog, "exog")
+        self.data = self._handle_data(endog, exog, missing, hasconst, **kwargs)
         self.k_constant = self.data.k_constant
         self.exog = self.data.exog
         self.endog = self.data.endog
+        # predict reads the number of exog columns to tell whether 1-d exog
+        # is one observation or one column; remove_data keeps it
+        self._k_exog_cols = 0 if self.exog is None else self.exog.shape[1]
         self._data_attr = []
-        self._data_attr.extend(['exog', 'endog', 'data.exog', 'data.endog'])
-        if 'formula' not in kwargs:  # will not be able to unpickle without these
-            self._data_attr.extend(['data.orig_endog', 'data.orig_exog'])
+        self._data_attr.extend(["exog", "endog", "data.exog", "data.endog"])
+        if "formula" not in kwargs:  # will not be able to unpickle without these
+            self._data_attr.extend(["data.orig_endog", "data.orig_exog"])
         # store keys for extras if we need to recreate model instance
         # we do not need 'missing', maybe we need 'hasconst'
         self._init_keys = list(kwargs.keys())
         if hasconst is not None:
-            self._init_keys.append('hasconst')
+            self._init_keys.append("hasconst")
 
     def _get_init_kwds(self):
-        """return dictionary with extra keys used in model.__init__
-        """
-        kwds = dict(((key, getattr(self, key, None))
-                     for key in self._init_keys))
+        """Return dictionary with extra keys used in model.__init__"""
+        kwds = {key: getattr(self, key, None) for key in self._init_keys}
 
         return kwds
 
     def _check_kwargs(self, kwargs, keys_extra=None, error=ERROR_INIT_KWARGS):
 
         kwargs_allowed = [
-            "missing", 'missing_idx', 'formula', 'design_info', "hasconst",
-            ]
+            "missing",
+            "missing_idx",
+            "formula",
+            "model_spec",
+            "hasconst",
+        ]
         if keys_extra:
             kwargs_allowed.extend(keys_extra)
 
@@ -127,7 +159,7 @@ class Model:
         if kwargs_invalid:
             msg = "unknown kwargs " + repr(kwargs_invalid)
             if error is False:
-                warnings.warn(msg, ValueWarning)
+                warnings.warn(msg, ValueWarning, stacklevel=2)
             else:
                 raise ValueError(msg)
 
@@ -135,7 +167,7 @@ class Model:
         data = handle_data(endog, exog, missing, hasconst, **kwargs)
         # kwargs arrays could have changed, easier to just attach here
         for key in kwargs:
-            if key in ['design_info', 'formula']:  # leave attached to data
+            if key in ["model_spec", "formula"]:  # leave attached to data
                 continue
             # pop so we do not start keeping all these twice or references
             try:
@@ -145,10 +177,32 @@ class Model:
         return data
 
     @classmethod
-    def from_formula(cls, formula, data, subset=None, drop_cols=None,
-                     *args, **kwargs):
+    def _formula_categorical_endog(cls, endog, kwargs):
         """
-        Create a Model from a formula and dataframe.
+        Convert a categorical response from a formula to the model's endog
+
+        Called by ``from_formula`` for models that accept two response columns
+        when the response is categorical. The default keeps the indicator
+        columns of the formula engine.
+
+        Parameters
+        ----------
+        endog : DataFrame
+            The indicator columns, one for each level of the response.
+        kwargs : dict
+            The keyword arguments that are passed to the model.
+
+        Returns
+        -------
+        DataFrame or Series
+            The response to use in the model.
+        """
+        return endog
+
+    @classmethod
+    def from_formula(cls, formula, data, subset=None, drop_cols=None, *args, **kwargs):
+        """
+        Create a Model from a formula and dataframe
 
         Parameters
         ----------
@@ -156,22 +210,32 @@ class Model:
             The formula specifying the model.
         data : array_like
             The data for the model. See Notes.
-        subset : array_like
+        subset : array_like, optional
             An array-like object of booleans, integers, or index values that
             indicate the subset of df to use in the model. Assumes df is a
             `pandas.DataFrame`.
-        drop_cols : array_like
+        drop_cols : array_like, optional
             Columns to drop from the design matrix.  Cannot be used to
             drop terms involving categoricals.
         *args
             Additional positional argument that are passed to the model.
         **kwargs
-            These are passed to the model with one exception. The
-            ``eval_env`` keyword is passed to patsy. It can be either a
-            :class:`patsy:patsy.EvalEnvironment` object or an integer
-            indicating the depth of the namespace to use. For example, the
-            default ``eval_env=0`` uses the calling namespace. If you wish
-            to use a "clean" environment set ``eval_env=-1``.
+            These are passed to the model with one exception: ``eval_env``,
+            the namespace in which variables of the formula that are not in
+            ``data`` are looked up. None (the default) or 1 is the namespace
+            that calls ``from_formula``, and an integer k is the namespace k
+            stack frames above ``from_formula``. -1 is an empty namespace,
+            and a dict maps names to values.
+
+            .. versionchanged:: 0.16.0
+
+               ``eval_env`` means the same in every model. Before, an
+               integer referred to one stack frame lower in models whose
+               ``from_formula`` calls their parent's (for example GEE, PHReg
+               and MixedLM, where 2 was the calling namespace) and one frame
+               higher in ``RollingOLS`` (where 0 was). A bool raises a
+               TypeError (True was 1), and a 0-d integer array is the
+               integer it holds.
 
         Returns
         -------
@@ -186,46 +250,59 @@ class Model:
         """
         # TODO: provide a docs template for args/kwargs from child models
         # TODO: subset could use syntax. issue #469.
+        mgr = FormulaManager()
+        # converted here too, since data is stored as data.frame below
+        data = _check_complex(data, "data")
         if subset is not None:
             data = data.loc[subset]
-        eval_env = kwargs.pop('eval_env', None)
+        eval_env = kwargs.pop("eval_env", None)
         if eval_env is None:
             eval_env = 2
         elif eval_env == -1:
-            from patsy import EvalEnvironment
-            eval_env = EvalEnvironment({})
-        elif isinstance(eval_env, int):
-            eval_env += 1  # we're going down the stack again
-        missing = kwargs.get('missing', 'drop')
-        if missing == 'none':  # with patsy it's drop or raise. let's raise.
-            missing = 'raise'
+            eval_env = mgr.get_empty_eval_env()
+        elif is_int_like(eval_env, strict=True):
+            eval_env = int(eval_env) + 1  # we're going down the stack again
+        missing = kwargs.get("missing", "drop")
+        if missing == "none":  # with patsy it's drop or raise. let's raise.
+            missing = "raise"
 
-        tmp = handle_formula_data(data, None, formula, depth=eval_env,
-                                  missing=missing)
-        ((endog, exog), missing_idx, design_info) = tmp
+        tmp = handle_formula_data(data, None, formula, depth=eval_env, missing=missing)
+        (endog, exog), missing_idx, model_spec = tmp
         max_endog = cls._formula_max_endog
-        if (max_endog is not None and
-                endog.ndim > 1 and endog.shape[1] > max_endog):
-            raise ValueError('endog has evaluated to an array with multiple '
-                             'columns that has shape {0}. This occurs when '
-                             'the variable converted to endog is non-numeric'
-                             ' (e.g., bool or str).'.format(endog.shape))
+        if max_endog is not None and endog.ndim > 1 and endog.shape[1] > max_endog:
+            raise ValueError(
+                "endog has evaluated to an array with multiple "
+                f"columns that has shape {endog.shape}. This occurs when "
+                "the variable converted to endog is non-numeric"
+                " (e.g., bool or str)."
+            )
+        if max_endog == 2 and endog.ndim == 2 and mgr.is_categorical(endog):
+            # A categorical response is expanded to one indicator column per
+            # level, which would be read as (successes, failures).
+            endog = cls._formula_categorical_endog(endog, kwargs)
         if drop_cols is not None and len(drop_cols) > 0:
             cols = [x for x in exog.columns if x not in drop_cols]
             if len(cols) < len(exog.columns):
                 exog = exog[cols]
-                cols = list(design_info.term_names)
+                spec_cols = list(mgr.get_term_names(model_spec))
                 for col in drop_cols:
                     try:
-                        cols.remove(col)
+                        if mgr.engine == "formulaic" and col == "Intercept":
+                            col = "1"
+                        spec_cols.remove(col)
                     except ValueError:
                         pass  # OK if not present
-                design_info = design_info.subset(cols)
+                # TODO: Patsy migration, need to add method to handle
+                model_spec = model_spec.subset(spec_cols)
 
-        kwargs.update({'missing_idx': missing_idx,
-                       'missing': missing,
-                       'formula': formula,  # attach formula for unpckling
-                       'design_info': design_info})
+        kwargs.update(
+            {
+                "missing_idx": missing_idx,
+                "missing": missing,
+                "formula": formula,  # attach formula for unpckling
+                "model_spec": model_spec,
+            }
+        )
         mod = cls(endog, exog, *args, **kwargs)
         mod.formula = formula
         # since we got a dataframe, attach the original
@@ -234,37 +311,40 @@ class Model:
 
     @property
     def endog_names(self):
-        """
-        Names of endogenous variables.
-        """
+        """Names of endogenous variables"""
         return self.data.ynames
 
     @property
     def exog_names(self) -> list[str] | None:
-        """
-        Names of exogenous variables.
-        """
+        """Names of exogenous variables"""
         return self.data.xnames
 
     def fit(self):
-        """
-        Fit a model to data.
-        """
+        """Fit a model to data"""
         raise NotImplementedError
 
     def predict(self, params, exog=None, *args, **kwargs):
         """
-        After a model has been fit predict returns the fitted values.
+        After a model has been fit, predict returns the fitted values
 
         This is a placeholder intended to be overwritten by individual models.
+
+        Parameters
+        ----------
+        params : array_like
+            The model parameters.
+        exog : array_like, optional
+            The values for which you want to predict.
+        *args
+            Additional positional arguments to pass to the model.
+        **kwargs
+            Additional keyword arguments to pass to the model.
         """
         raise NotImplementedError
 
 
 class LikelihoodModel(Model):
-    """
-    Likelihood model is a subclass of Model.
-    """
+    """Likelihood model is a subclass of Model"""
 
     def __init__(self, endog, exog=None, **kwargs):
         super().__init__(endog, exog, **kwargs)
@@ -272,25 +352,29 @@ class LikelihoodModel(Model):
 
     def initialize(self):
         """
-        Initialize (possibly re-initialize) a Model instance.
+        Initialize (possibly re-initialize) a Model instance
 
-        For example, if the the design matrix of a linear model changes then
-        initialized can be used to recompute values using the modified design
+        For example, if the design matrix of a linear model changes then
+        initialize can be used to recompute values using the modified design
         matrix.
         """
-        pass
 
     # TODO: if the intent is to re-initialize the model with new data then this
     # method needs to take inputs...
 
     def loglike(self, params):
         """
-        Log-likelihood of model.
+        Log-likelihood of model
 
         Parameters
         ----------
         params : ndarray
             The model parameters used to compute the log-likelihood.
+
+        Returns
+        -------
+        float
+            The log-likelihood value evaluated at `params`.
 
         Notes
         -----
@@ -300,14 +384,14 @@ class LikelihoodModel(Model):
 
     def score(self, params):
         """
-        Score vector of model.
+        Score vector of model
 
         The gradient of logL with respect to each parameter.
 
         Parameters
         ----------
         params : ndarray
-            The parameters to use when evaluating the Hessian.
+            The parameters to use when evaluating the score.
 
         Returns
         -------
@@ -318,7 +402,7 @@ class LikelihoodModel(Model):
 
     def information(self, params):
         """
-        Fisher information matrix of model.
+        Fisher information matrix of model
 
         Returns -1 * Hessian of the log-likelihood evaluated at params.
 
@@ -326,12 +410,17 @@ class LikelihoodModel(Model):
         ----------
         params : ndarray
             The model parameters.
+
+        Returns
+        -------
+        ndarray
+            The information matrix evaluated at the parameters.
         """
         raise NotImplementedError
 
     def hessian(self, params):
         """
-        The Hessian matrix of the model.
+        The Hessian matrix of the model
 
         Parameters
         ----------
@@ -345,9 +434,19 @@ class LikelihoodModel(Model):
         """
         raise NotImplementedError
 
-    def fit(self, start_params=None, method='newton', maxiter=100,
-            full_output=True, disp=True, fargs=(), callback=None, retall=False,
-            skip_hessian=False, **kwargs):
+    def fit(
+        self,
+        start_params=None,
+        method="newton",
+        maxiter=100,
+        full_output=True,
+        disp=True,
+        fargs=(),
+        callback=None,
+        retall=False,
+        skip_hessian=False,
+        **kwargs,
+    ):
         """
         Fit method for likelihood based models
 
@@ -397,13 +496,23 @@ class LikelihoodModel(Model):
             after the optimization. If True, then the hessian will not be
             calculated. However, it will be available in methods that use the
             hessian in the optimization (currently only with `"newton"`).
-        kwargs : keywords
+        **kwargs
             All kwargs are passed to the chosen solver with one exception. The
             following keyword controls what happens after the fit::
 
                 warn_convergence : bool, optional
                     If True, checks the model for the converged flag. If the
                     converged flag is False, a ConvergenceWarning is issued.
+
+            .. versionchanged:: 0.16.0
+
+               A keyword argument that the solver does not use raises a
+               ``TypeError``. It issued a ``FutureWarning`` before.
+
+        Returns
+        -------
+        LikelihoodModelResults
+            The fitted model results.
 
         Notes
         -----
@@ -415,6 +524,15 @@ class LikelihoodModel(Model):
             'newton'
                 tol : float
                     Relative error in params acceptable for convergence.
+                step_halving : {True, False, "finite"}
+                    What is done with a Newton step that gives a log-likelihood
+                    that is not finite or lower than the current one. True,
+                    the default, halves such a step up to 30 times, "finite"
+                    halves only a step with a log-likelihood that is not
+                    finite, and False takes the full step. If no step is
+                    found, the iteration stops at the last parameters, the
+                    `warnflag` of the results is 2, `converged` is False and
+                    a ConvergenceWarning is issued.
             'nm' -- Nelder Mead
                 xtol : float
                     Relative error in params acceptable for convergence
@@ -427,7 +545,7 @@ class LikelihoodModel(Model):
                 gtol : float
                     Stop when norm of gradient is less than gtol.
                 norm : float
-                    Order of norm (np.Inf is max, -np.Inf is min)
+                    Order of norm (np.inf is max, -np.inf is min)
                 epsilon
                     If fprime is approximated, use this value for the step
                     size. Only relevant if LikelihoodModel.score is None.
@@ -452,7 +570,7 @@ class LikelihoodModel(Model):
                 gtol : float
                     Stop when norm of gradient is less than gtol.
                 norm : float
-                    Order of norm (np.Inf is max, -np.Inf is min)
+                    Order of norm (np.inf is max, -np.inf is min)
                 epsilon : float
                     If fprime is approximated, use this value for the step
                     size. Can be scalar or vector.  Only relevant if
@@ -494,10 +612,18 @@ class LikelihoodModel(Model):
                     Initial step size for use in the random displacement.
                 interval : int
                     The interval for how often to update the `stepsize`.
+                rng : int, numpy.random.Generator or numpy.random.RandomState
+                    The random number generator of the random displacements,
+                    or an integer that seeds a ``Generator``. If neither `rng`
+                    nor `seed` is given, the global ``RandomState`` of NumPy
+                    is used. `rng` was ignored before 0.16.0.
+                seed : int, numpy.random.Generator or numpy.random.RandomState
+                    The same as `rng`, except that an integer seeds a
+                    ``RandomState``. Only one of `rng` and `seed` can be given.
                 minimizer : dict
                     Extra keyword arguments to be passed to the minimizer
                     `scipy.optimize.minimize()`, for example 'method' - the
-                    minimization method (e.g. 'L-BFGS-B'), or 'tol' - the
+                    minimization method (e.g., 'L-BFGS-B'), or 'tol' - the
                     tolerance for termination. Other arguments are mapped from
                     explicit argument of `fit`:
                       - `args` <- `fargs`
@@ -510,76 +636,89 @@ class LikelihoodModel(Model):
                     For a list of methods and their arguments, see
                     documentation of `scipy.optimize.minimize`.
                     If no method is specified, then BFGS is used.
+
+        .. versionchanged:: 0.16.0
+
+           Added the option ``step_halving`` of ``method="newton"``. Before,
+           a Newton step that gave a log-likelihood that is not finite
+           continued with nan parameters and `converged` was True.
         """
+        if not full_output:
+            warnings.warn(
+                "full_output=False is deprecated and has no effect; fit always "
+                "computes the full optimizer output, which is required to know "
+                "whether the optimizer converged. This argument will be removed "
+                "in a future version.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            full_output = True
+
         Hinv = None  # JP error if full_output=0, Hinv not defined
 
         if start_params is None:
-            if hasattr(self, 'start_params'):
+            if hasattr(self, "start_params"):
                 start_params = self.start_params
             elif self.exog is not None:
                 # fails for shape (K,)?
-                start_params = [0] * self.exog.shape[1]
+                start_params = [0.0] * self.exog.shape[1]
             else:
-                raise ValueError("If exog is None, then start_params should "
-                                 "be specified")
+                raise ValueError(
+                    "If exog is None, then start_params should be specified"
+                )
 
         # TODO: separate args from nonarg taking score and hessian, ie.,
         # user-supplied and numerically evaluated estimate frprime does not take
         # args in most (any?) of the optimize function
 
         nobs = self.endog.shape[0]
-        # f = lambda params, *args: -self.loglike(params, *args) / nobs
 
         def f(params, *args):
             return -self.loglike(params, *args) / nobs
 
-        if method == 'newton':
-            # TODO: why are score and hess positive?
-            def score(params, *args):
-                return self.score(params, *args) / nobs
+        def score(params, *args):
+            return -self.score(params, *args) / nobs
 
-            def hess(params, *args):
-                return self.hessian(params, *args) / nobs
-        else:
-            def score(params, *args):
-                return -self.score(params, *args) / nobs
+        def hess(params, *args):
+            return -self.hessian(params, *args) / nobs
 
-            def hess(params, *args):
-                return -self.hessian(params, *args) / nobs
+        warn_convergence = kwargs.pop("warn_convergence", True)
 
-        warn_convergence = kwargs.pop('warn_convergence', True)
-
-        # Remove covariance args before calling fir to allow strict checking
-        if 'cov_type' in kwargs:
-            cov_kwds = kwargs.get('cov_kwds', {})
-            kwds = {'cov_type': kwargs['cov_type'], 'cov_kwds': cov_kwds}
-            if cov_kwds:
-                del kwargs["cov_kwds"]
-            del kwargs["cov_type"]
+        # Remove covariance args before calling fit to allow strict checking
+        if "cov_type" in kwargs:
+            kwds = {
+                "cov_type": kwargs.pop("cov_type"),
+                "cov_kwds": kwargs.pop("cov_kwds", {}),
+            }
         else:
             kwds = {}
-        if 'use_t' in kwargs:
-            kwds['use_t'] = kwargs['use_t']
+        if "use_t" in kwargs:
+            kwds["use_t"] = kwargs["use_t"]
             del kwargs["use_t"]
 
         optimizer = Optimizer()
-        xopt, retvals, optim_settings = optimizer._fit(f, score, start_params,
-                                                       fargs, kwargs,
-                                                       hessian=hess,
-                                                       method=method,
-                                                       disp=disp,
-                                                       maxiter=maxiter,
-                                                       callback=callback,
-                                                       retall=retall,
-                                                       full_output=full_output)
+        xopt, retvals, optim_settings = optimizer._fit(
+            f,
+            score,
+            start_params,
+            fargs,
+            kwargs,
+            hessian=hess,
+            method=method,
+            disp=disp,
+            maxiter=maxiter,
+            callback=callback,
+            retall=retall,
+            full_output=full_output,
+        )
         # Restore cov_type, cov_kwds and use_t
         optim_settings.update(kwds)
         # NOTE: this is for fit_regularized and should be generalized
-        cov_params_func = kwargs.setdefault('cov_params_func', None)
+        cov_params_func = kwargs.setdefault("cov_params_func", None)
         if cov_params_func:
             Hinv = cov_params_func(self, xopt, retvals)
-        elif method == 'newton' and full_output:
-            Hinv = np.linalg.inv(-retvals['Hessian']) / nobs
+        elif method == "newton" and full_output:
+            Hinv = np.linalg.inv(retvals["Hessian"]) / nobs
         elif not skip_hessian:
             H = -1 * self.hessian(xopt)
             invertible = False
@@ -592,28 +731,43 @@ class LikelihoodModel(Model):
                 Hinv = eigvecs.dot(np.diag(1.0 / eigvals)).dot(eigvecs.T)
                 Hinv = np.asfortranarray((Hinv + Hinv.T) / 2.0)
             else:
-                warnings.warn('Inverting hessian failed, no bse or cov_params '
-                              'available', HessianInversionWarning)
+                warnings.warn(
+                    "Inverting hessian failed, no bse or cov_params available",
+                    HessianInversionWarning,
+                    stacklevel=2,
+                )
                 Hinv = None
 
         # TODO: add Hessian approximation and change the above if needed
-        mlefit = LikelihoodModelResults(self, xopt, Hinv, scale=1., **kwds)
+        mlefit = LikelihoodModelResults(self, xopt, Hinv, scale=1.0, **kwds)
 
         # TODO: hardcode scale?
         mlefit.mle_retvals = retvals
         if isinstance(retvals, dict):
-            if warn_convergence and not retvals['converged']:
+            if warn_convergence and not retvals["converged"]:
                 from statsmodels.tools.sm_exceptions import ConvergenceWarning
-                warnings.warn("Maximum Likelihood optimization failed to "
-                              "converge. Check mle_retvals",
-                              ConvergenceWarning)
+
+                warnings.warn(
+                    "Maximum Likelihood optimization failed to "
+                    "converge. Check mle_retvals",
+                    ConvergenceWarning,
+                    stacklevel=2,
+                )
 
         mlefit.mle_settings = optim_settings
         return mlefit
 
-    def _fit_zeros(self, keep_index=None, start_params=None,
-                   return_auxiliary=False, k_params=None, **fit_kwds):
-        """experimental, fit the model subject to zero constraints
+    def _fit_zeros(
+        self,
+        keep_index=None,
+        start_params=None,
+        return_auxiliary=False,
+        k_params=None,
+        init_kwds=None,
+        **fit_kwds,
+    ):
+        """
+        Experimental, fit the model subject to zero constraints
 
         Intended for internal use cases until we know what we need.
         API will need to change to handle models with two exog.
@@ -630,14 +784,20 @@ class LikelihoodModel(Model):
 
         Parameters
         ----------
-        keep_index : array_like (int or bool) or slice
+        keep_index : array_like (int or bool) or slice, optional
             variables that should be dropped.
-        start_params : None or array_like
+        start_params : array_like, optional
             starting values for the optimization. `start_params` needs to be
             given in the original parameter space and are internally
             transformed.
-        k_params : int or None
+        return_auxiliary : bool, optional
+            If True, then return the auxiliary results. Currently not used.
+        k_params : int or None, optional
             If None, then we try to infer from start_params or model.
+        init_kwds : dict, optional
+            Keyword arguments of the auxiliary model that replace those of
+            the model, for example a penalty restricted to the kept
+            parameters.
         **fit_kwds : keyword arguments
             fit_kwds are used in the optimization of the transformed model.
 
@@ -647,7 +807,7 @@ class LikelihoodModel(Model):
         """
         # we need to append index of extra params to keep_index as in
         # NegativeBinomial
-        if hasattr(self, 'k_extra') and self.k_extra > 0:
+        if hasattr(self, "k_extra") and self.k_extra > 0:
             # we cannot change the original, TODO: should we add keep_index_params?
             keep_index = np.array(keep_index, copy=True)
             k = self.exog.shape[1]
@@ -658,21 +818,22 @@ class LikelihoodModel(Model):
 
         # not all models support start_params, drop if None, hide them in fit_kwds
         if start_params is not None:
-            fit_kwds['start_params'] = start_params[keep_index_p]
+            fit_kwds["start_params"] = start_params[keep_index_p]
             k_params = len(start_params)
             # ignore k_params in this case, or verify consisteny?
 
         # build auxiliary model and fit
-        init_kwds = self._get_init_kwds()
-        mod_constr = self.__class__(self.endog, self.exog[:, keep_index],
-                                    **init_kwds)
+        kwds_constr = self._get_init_kwds()
+        if init_kwds is not None:
+            kwds_constr.update(init_kwds)
+        mod_constr = self.__class__(self.endog, self.exog[:, keep_index], **kwds_constr)
         res_constr = mod_constr.fit(**fit_kwds)
         # switch name, only need keep_index for params below
         keep_index = keep_index_p
 
         if k_params is None:
             k_params = self.exog.shape[1]
-            k_params += getattr(self, 'k_extra', 0)
+            k_params += getattr(self, "k_extra", 0)
 
         params_full = np.zeros(k_params)
         params_full[keep_index] = res_constr.params
@@ -684,8 +845,14 @@ class LikelihoodModel(Model):
         # OLS, WLS swallows extra kwds with **kwargs, but does not have method='nm'
         try:
             # Note: addding full_output=False causes exceptions
-            res = self.fit(maxiter=0, disp=0, method='nm', skip_hessian=True,
-                           warn_convergence=False, start_params=params_full)
+            res = self.fit(
+                maxiter=0,
+                disp=0,
+                method="nm",
+                skip_hessian=True,
+                warn_convergence=False,
+                start_params=params_full,
+            )
             # we get a wrapper back
         except (TypeError, ValueError):
             res = self.fit()
@@ -693,41 +860,45 @@ class LikelihoodModel(Model):
         # Warning: make sure we are not just changing the wrapper instead of
         # results #2400
         # TODO: do we need to change res._results.scale in some models?
-        if hasattr(res_constr.model, 'scale'):
+        if hasattr(res_constr.model, "scale"):
             # Note: res.model is self
             # GLM problem, see #2399,
             # TODO: remove from model if not needed anymore
             res.model.scale = res._results.scale = res_constr.model.scale
 
-        if hasattr(res_constr, 'mle_retvals'):
+        if hasattr(res_constr, "mle_retvals"):
             res._results.mle_retvals = res_constr.mle_retvals
-            # not available for not scipy optimization, e.g. glm irls
+            # not available for not scipy optimization, e.g., glm irls
             # TODO: what retvals should be required?
             # res.mle_retvals['fcall'] = res_constr.mle_retvals.get('fcall', np.nan)
             # res.mle_retvals['iterations'] = res_constr.mle_retvals.get(
             #                                                 'iterations', np.nan)
             # res.mle_retvals['converged'] = res_constr.mle_retvals['converged']
         # overwrite all mle_settings
-        if hasattr(res_constr, 'mle_settings'):
+        if hasattr(res_constr, "mle_settings"):
             res._results.mle_settings = res_constr.mle_settings
 
         res._results.params = params_full
-        if (not hasattr(res._results, 'normalized_cov_params') or
-                res._results.normalized_cov_params is None):
+        if (
+            not hasattr(res._results, "normalized_cov_params")
+            or res._results.normalized_cov_params is None
+        ):
             res._results.normalized_cov_params = np.zeros((k_params, k_params))
         else:
             res._results.normalized_cov_params[...] = 0
 
         # fancy indexing requires integer array
         keep_index = np.array(keep_index)
-        res._results.normalized_cov_params[keep_index[:, None], keep_index] = \
+        res._results.normalized_cov_params[keep_index[:, None], keep_index] = (
             res_constr.normalized_cov_params
+        )
         k_constr = res_constr.df_resid - res._results.df_resid
-        if hasattr(res_constr, 'cov_params_default'):
+        if hasattr(res_constr, "cov_params_default"):
             res._results.cov_params_default = np.zeros((k_params, k_params))
-            res._results.cov_params_default[keep_index[:, None], keep_index] = \
+            res._results.cov_params_default[keep_index[:, None], keep_index] = (
                 res_constr.cov_params_default
-        if hasattr(res_constr, 'cov_type'):
+            )
+        if hasattr(res_constr, "cov_type"):
             res._results.cov_type = res_constr.cov_type
             res._results.cov_kwds = res_constr.cov_kwds
 
@@ -740,11 +911,11 @@ class LikelihoodModel(Model):
 
         # special temporary workaround for RLM
         # need to be able to override robust covariances
-        if hasattr(res.model, 'M'):
-            del res._results._cache['resid']
-            del res._results._cache['fittedvalues']
-            del res._results._cache['sresid']
-            cov = res._results._cache['bcov_scaled']
+        if hasattr(res.model, "M"):
+            del res._results._cache["resid"]
+            del res._results._cache["fittedvalues"]
+            del res._results._cache["sresid"]
+            cov = res._results._cache["bcov_scaled"]
             # inplace adjustment
             cov[...] = 0
             cov[keep_index[:, None], keep_index] = res_constr.bcov_scaled
@@ -753,18 +924,34 @@ class LikelihoodModel(Model):
         return res
 
     def _fit_collinear(self, atol=1e-14, rtol=1e-13, **kwds):
-        """experimental, fit of the model without collinear variables
+        """
+        Experimental, fit of the model without collinear variables
 
         This currently uses QR to drop variables based on the given
         sequence.
         Options will be added in future, when the supporting functions
         to identify collinear variables become available.
+
+        Parameters
+        ----------
+        atol : float
+            Absolute tolerance to use when comparing the diagonal of R to
+            zero to determine collinearity.
+        rtol : float
+            Relative tolerance to use when comparing the diagonal of R to
+            zero to determine collinearity.
+        **kwds
+            Keyword arguments passed to `_fit_zeros`.
+
+        Returns
+        -------
+        Results instance
         """
 
         # ------ copied from PR #2380 remove when merged
         x = self.exog
         tol = atol + rtol * x.var(0)
-        r = np.linalg.qr(x, mode='r')
+        r = np.linalg.qr(x, mode="r")
         mask = np.abs(r.diagonal()) < np.sqrt(tol)
         # TODO add to results instance
         # idx_collinear = np.where(mask)[0]
@@ -775,11 +962,39 @@ class LikelihoodModel(Model):
 # TODO: the below is unfinished
 class GenericLikelihoodModel(LikelihoodModel):
     """
-    Allows the fitting of any likelihood function via maximum likelihood.
+    Allows the fitting of any likelihood function via maximum likelihood
 
     A subclass needs to specify at least the log-likelihood
     If the log-likelihood is specified for each observation, then results that
     require the Jacobian will be available. (The other case is not tested yet.)
+
+    Parameters
+    ----------
+    endog : array_like
+        A 1-d endogenous response variable. The dependent variable.
+    exog : array_like, optional
+        A nobs x k array where `nobs` is the number of observations and `k`
+        is the number of regressors. An intercept is not included by default
+        and should be added by the user.
+    loglike : callable, optional
+        Log-likelihood function. If provided, it is used instead of the
+        class's `loglike`/`loglikeobs` methods for this instance.
+    score : callable, optional
+        Score (gradient) function. If provided, it is used instead of the
+        class's `score` method for this instance.
+    hessian : callable, optional
+        Hessian function. If provided, it is used instead of the class's
+        `hessian` method for this instance.
+    missing : str, optional
+        Available options are 'none', 'drop', and 'raise'. If 'none', no nan
+        checking is done. If 'drop', any observations with nans are dropped.
+        If 'raise', an error is raised. Default is 'none'.
+    extra_params_names : list of str, optional
+        Names for additional parameters that are not part of exog, appended
+        to `exog_names`.
+    **kwds
+        Extra arguments that are used to set model properties when using the
+        formula interface.
 
     Notes
     -----
@@ -803,25 +1018,34 @@ class GenericLikelihoodModel(LikelihoodModel):
 
     Examples
     --------
-    see also subclasses in directory miscmodels
+    See also subclasses in directory miscmodels
 
-    import statsmodels.api as sm
-    data = sm.datasets.spector.load()
-    data.exog = sm.add_constant(data.exog)
-    # in this dir
-    from model import GenericLikelihoodModel
-    probit_mod = sm.Probit(data.endog, data.exog)
-    probit_res = probit_mod.fit()
-    loglike = probit_mod.loglike
-    score = probit_mod.score
-    mod = GenericLikelihoodModel(data.endog, data.exog, loglike, score)
-    res = mod.fit(method="nm", maxiter = 500)
-    import numpy as np
-    np.allclose(res.params, probit_res.params)
+    >>> import numpy as np
+    >>> import statsmodels.api as sm
+    >>> data = sm.datasets.spector.load()
+    >>> data.exog = sm.add_constant(data.exog)
+    >>> # in this dir
+    >>> from model import GenericLikelihoodModel
+    >>> probit_mod = sm.Probit(data.endog, data.exog)
+    >>> probit_res = probit_mod.fit()
+    >>> loglike = probit_mod.loglike
+    >>> score = probit_mod.score
+    >>> mod = GenericLikelihoodModel(data.endog, data.exog, loglike, score)
+    >>> res = mod.fit(method="nm", maxiter=500)
+    >>> np.allclose(res.params, probit_res.params)
     """
-    def __init__(self, endog, exog=None, loglike=None, score=None,
-                 hessian=None, missing='none', extra_params_names=None,
-                 **kwds):
+
+    def __init__(
+        self,
+        endog,
+        exog=None,
+        loglike=None,
+        score=None,
+        hessian=None,
+        missing="none",
+        extra_params_names=None,
+        **kwds,
+    ):
         # let them be none in case user wants to use inheritance
         if loglike is not None:
             self.loglike = loglike
@@ -838,15 +1062,11 @@ class GenericLikelihoodModel(LikelihoodModel):
         # TODO temporary solution, force approx normal
         # self.df_model = 9999
         # somewhere: CacheWriteWarning: 'df_model' cannot be overwritten
-        super(GenericLikelihoodModel, self).__init__(endog, exog,
-                                                     missing=missing,
-                                                     hasconst=hasconst,
-                                                     **kwds
-                                                     )
+        super().__init__(endog, exog, missing=missing, hasconst=hasconst, **kwds)
 
         # this will not work for ru2nmnl, maybe np.ndim of a dict?
         if exog is not None:
-            self.nparams = (exog.shape[1] if np.ndim(exog) == 2 else 1)
+            self.nparams = exog.shape[1] if np.ndim(exog) == 2 else 1
 
         if extra_params_names is not None:
             self._set_extra_params_names(extra_params_names)
@@ -870,41 +1090,34 @@ class GenericLikelihoodModel(LikelihoodModel):
         """
         Initialize (possibly re-initialize) a Model instance. For
         instance, the design matrix of a linear model may change
-        and some things must be recomputed.
+        and some things must be recomputed
         """
-        if not self.score:  # right now score is not optional
-            self.score = lambda x: approx_fprime(x, self.loglike)
-            if not self.hessian:
-                pass
-        else:   # can use approx_hess_p if we have a gradient
-            if not self.hessian:
-                pass
         # Initialize is called by
         # statsmodels.model.LikelihoodModel.__init__
         # and should contain any preprocessing that needs to be done for a model
         if self.exog is not None:
             # assume constant
-            er = np.linalg.matrix_rank(self.exog)
+            er = np_matrix_rank(self.exog)
             self.df_model = float(er - 1)
             self.df_resid = float(self.exog.shape[0] - er)
         else:
             self.df_model = np.nan
             self.df_resid = np.nan
-        super(GenericLikelihoodModel, self).initialize()
+        super().initialize()
 
     def expandparams(self, params):
         """
-        expand to full parameter array when some parameters are fixed
+        Expand to full parameter array when some parameters are fixed
 
         Parameters
         ----------
         params : ndarray
-            reduced parameter array
+            Reduced parameter array.
 
         Returns
         -------
         paramsfull : ndarray
-            expanded parameter array where fixed parameters are included
+            Expanded parameter array where fixed parameters are included.
 
         Notes
         -----
@@ -915,7 +1128,7 @@ class GenericLikelihoodModel(LikelihoodModel):
 
         This can be used in the log-likelihood to ...
 
-        this could also be replaced by a more general parameter
+        This could also be replaced by a more general parameter
         transformation.
         """
         paramsfull = self.fixed_params.copy()
@@ -936,7 +1149,7 @@ class GenericLikelihoodModel(LikelihoodModel):
 
     def loglikeobs(self, params):
         """
-        Log-likelihood of the model for all observations at params.
+        Log-likelihood of the model for all observations at params
 
         Parameters
         ----------
@@ -951,43 +1164,54 @@ class GenericLikelihoodModel(LikelihoodModel):
         return -self.nloglikeobs(params)
 
     def score(self, params):
-        """
-        Gradient of log-likelihood evaluated at params
-        """
+        """Gradient of log-likelihood evaluated at params"""
         kwds = {}
-        kwds.setdefault('centered', True)
+        kwds.setdefault("centered", True)
         return approx_fprime(params, self.loglike, **kwds).ravel()
 
     def score_obs(self, params, **kwds):
         """
         Jacobian/Gradient of log-likelihood evaluated at params for each
-        observation.
+        observation
+
+        Parameters
+        ----------
+        params : array_like
+            The parameters of the model.
+        **kwds
+            Additional keyword arguments passed to the numerical
+            derivative function, e.g., `centered` or `epsilon`.
+
+        Returns
+        -------
+        ndarray
+            The Jacobian of the log-likelihood evaluated at `params` for
+            each observation.
         """
         # kwds.setdefault('epsilon', 1e-4)
-        kwds.setdefault('centered', True)
+        kwds.setdefault("centered", True)
         return approx_fprime(params, self.loglikeobs, **kwds)
 
     def hessian(self, params):
-        """
-        Hessian of log-likelihood evaluated at params
-        """
+        """Hessian of log-likelihood evaluated at params"""
         from statsmodels.tools.numdiff import approx_hess
 
         # need options for hess (epsilon)
         return approx_hess(params, self.loglike)
 
     def hessian_factor(self, params, scale=None, observed=True):
-        """Weights for calculating Hessian
+        """
+        Weights for calculating Hessian
 
         Parameters
         ----------
         params : ndarray
-            parameter at which Hessian is evaluated
-        scale : None or float
+            Parameter at which Hessian is evaluated.
+        scale : None or float, optional
             If scale is None, then the default scale will be calculated.
             Default scale is defined by `self.scaletype` and set in fit.
             If scale is not None, then it is used as a fixed scale.
-        observed : bool
+        observed : bool, optional
             If True, then the observed Hessian is returned. If false then the
             expected information matrix is returned.
 
@@ -996,43 +1220,113 @@ class GenericLikelihoodModel(LikelihoodModel):
         hessian_factor : ndarray, 1d
             A 1d weight vector used in the calculation of the Hessian.
             The hessian is obtained by `(exog.T * hessian_factor).dot(exog)`
+            up to the sign and the scaling that the model uses, see the
+            ``hessian_factor`` of the model. For example, the factors of
+            ``OLS``, ``WLS`` and ``GLS`` are not divided by the scale and
+            ignore `scale` and `observed`.
         """
 
         raise NotImplementedError
 
-    def fit(self, start_params=None, method='nm', maxiter=500, full_output=1,
-            disp=1, callback=None, retall=0, **kwargs):
+    def fit(
+        self,
+        start_params=None,
+        method="nm",
+        maxiter=500,
+        full_output=1,
+        disp=1,
+        callback=None,
+        retall=False,
+        **kwargs,
+    ):
+        """
+        Fit the model via maximum likelihood
 
+        Parameters
+        ----------
+        start_params : array_like, optional
+            Initial guess of the solution for the loglikelihood maximization.
+            The default is an array of 0.1 for each parameter.
+        method : str, optional
+            The `method` determines which solver from `scipy.optimize`
+            is used. See `LikelihoodModel.fit` for the available methods.
+        maxiter : int, optional
+            The maximum number of iterations to perform.
+        full_output : bool, optional
+            Set to True to have all available output in the Results object's
+            mle_retvals attribute.
+        disp : bool, optional
+            Set to True to print convergence messages.
+        callback : callable callback(xk), optional
+            Called after each iteration, as callback(xk), where xk is the
+            current parameter vector.
+        retall : bool, optional
+            Set to True to return list of solutions at each iteration.
+            Available in Results object's mle_retvals attribute.
+        **kwargs
+            Additional keyword arguments passed to `LikelihoodModel.fit`.
+
+        Returns
+        -------
+        GenericLikelihoodModelResults
+            The fitted model results.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The parameters without names in ``exog_names`` are named before
+           the results are created, so that every fit counts them once, as
+           extra parameters, in ``df_model``, ``df_resid``, ``aic`` and
+           ``bic``. Before, without exog the first fit counted them in
+           ``df_model`` too, which doubled their number in ``aic`` and
+           ``bic``, and later fits subtracted them twice from ``df_resid``.
+           With exog the first fit did not subtract them from ``df_resid``.
+           If the model counted them in ``k_extra`` and ``df_resid``, later
+           fits subtracted them twice from ``df_resid``.
+        """
         if start_params is None:
-            if hasattr(self, 'start_params'):
+            if hasattr(self, "start_params"):
                 start_params = self.start_params
             else:
                 start_params = 0.1 * np.ones(self.nparams)
 
         if "cov_type" not in kwargs:
             # this will add default cov_type name and description
-            kwargs["cov_type"] = 'nonrobust'
+            kwargs["cov_type"] = "nonrobust"
 
-        fit_method = super(GenericLikelihoodModel, self).fit
-        mlefit = fit_method(start_params=start_params,
-                            method=method, maxiter=maxiter,
-                            full_output=full_output,
-                            disp=disp, callback=callback, **kwargs)
+        fit_method = super().fit
+        mlefit = fit_method(
+            start_params=start_params,
+            method=method,
+            maxiter=maxiter,
+            full_output=full_output,
+            disp=disp,
+            callback=callback,
+            retall=retall,
+            **kwargs,
+        )
 
-        results_class = getattr(self, 'results_class',
-                                GenericLikelihoodModelResults)
-        genericmlefit = results_class(self, mlefit)
-
-        # amend param names
+        # amend param names before the results are created, so that the
+        # parameters without names are counted once, as extra parameters, in
+        # df_model and df_resid of this and later fits
         exog_names = [] if (self.exog_names is None) else self.exog_names
         k_miss = len(exog_names) - len(mlefit.params)
         if not k_miss == 0:
             if k_miss < 0:
-                self._set_extra_params_names(['par%d' % i
-                                              for i in range(-k_miss)])
+                # a subclass that sets k_extra to count the parameters without
+                # names has subtracted them from df_resid
+                k_counted = getattr(self, "k_extra", 0)
+                self._set_extra_params_names([f"par{i:d}" for i in range(-k_miss)])
+                self.df_resid += k_counted
             else:
                 # I do not want to raise after we have already fit()
-                warnings.warn('more exog_names than parameters', ValueWarning)
+                warnings.warn(
+                    "more exog_names than parameters", ValueWarning, stacklevel=2
+                )
+
+        results_class = getattr(self, "results_class", GenericLikelihoodModelResults)
+        genericmlefit = results_class(self, mlefit)
 
         return genericmlefit
 
@@ -1044,20 +1338,24 @@ class Results:
     Parameters
     ----------
     model : class instance
-        the previously specified model instance
+        The previously specified model instance.
     params : ndarray
-        parameter estimates from the fit model
+        Parameter estimates from the fit model.
+    **kwd
+        Additional keyword arguments used to initialize the results
+        instance.
     """
+
     def __init__(self, model, params, **kwd):
         self.__dict__.update(kwd)
         self.initialize(model, params, **kwd)
         self._data_attr = []
         # Variables to clear from cache
-        self._data_in_cache = ['fittedvalues', 'resid', 'wresid']
+        self._data_in_cache = ["fittedvalues", "resid", "wresid"]
 
     def initialize(self, model, params, **kwargs):
         """
-        Initialize (possibly re-initialize) a Results instance.
+        Initialize (possibly re-initialize) a Results instance
 
         Parameters
         ----------
@@ -1070,28 +1368,33 @@ class Results:
         """
         self.params = params
         self.model = model
-        if hasattr(model, 'k_constant'):
+        if hasattr(model, "k_constant"):
             self.k_constant = model.k_constant
 
     def _transform_predict_exog(self, exog, transform=True):
 
+        exog = _check_complex(exog, "exog")
         is_pandas = _is_using_pandas(exog, None)
         exog_index = None
         if is_pandas:
-            if exog.ndim == 2 or self.params.size == 1:
+            if exog.ndim == 2 or _exog_is_one_column(self.model):
                 exog_index = exog.index
             else:
                 exog_index = [exog.index.name]
 
-        if transform and hasattr(self.model, 'formula') and (exog is not None):
-            # allow both location of design_info, see #7043
-            design_info = (getattr(self.model, "design_info", None) or
-                           self.model.data.design_info)
-            from patsy import dmatrix
+        if transform and hasattr(self.model, "formula") and (exog is not None):
+            # allow both location of model_spec, see #7043
+            model_spec = (
+                getattr(self.model, "model_spec", None) or self.model.data.model_spec
+            )
+            mgr = FormulaManager()
             if isinstance(exog, pd.Series):
                 # we are guessing whether it should be column or row
-                if (hasattr(exog, 'name') and isinstance(exog.name, str) and
-                        exog.name in design_info.describe()):
+                if (
+                    hasattr(exog, "name")
+                    and isinstance(exog.name, str)
+                    and exog.name in mgr.get_description(model_spec)
+                ):
                     # assume we need one column
                     exog = pd.DataFrame(exog)
                 else:
@@ -1101,25 +1404,27 @@ class Results:
             orig_exog_len = len(exog)
             is_dict = isinstance(exog, dict)
             try:
-                exog = dmatrix(design_info, exog, return_type="dataframe")
+                exog = mgr.get_matrices(model_spec, exog, pandas=True, prediction=True)
             except Exception as exc:
-                msg = ('predict requires that you use a DataFrame when '
-                       'predicting from a model\nthat was created using the '
-                       'formula api.'
-                       '\n\nThe original error message returned by patsy is:\n'
-                       '{0}'.format(str(str(exc))))
-                raise exc.__class__(msg)
+                msg = (
+                    "predict requires that you use a DataFrame when "
+                    "predicting from a model\nthat was created using the "
+                    "formula api. \n\nThe original error message returned "
+                    f"by {mgr.engine} is:\n {str(exc)!s}"
+                )
+                raise exc.__class__(msg) from exc
             if orig_exog_len > len(exog) and not is_dict:
                 if exog_index is None:
-                    warnings.warn('nan values have been dropped', ValueWarning)
+                    warnings.warn(
+                        "nan values have been dropped", ValueWarning, stacklevel=2
+                    )
                 else:
                     exog = exog.reindex(exog_index)
             exog_index = exog.index
 
         if exog is not None:
-            exog = np.asarray(exog)
-            if exog.ndim == 1 and (self.model.exog.ndim == 1 or
-                                   self.model.exog.shape[1] == 1):
+            exog = array_like(exog, "exog", dtype=np.floating)
+            if exog.ndim == 1 and _exog_is_one_column(self.model):
                 exog = exog[:, None]
             exog = np.atleast_2d(exog)  # needed in count model shape[1]
 
@@ -1127,7 +1432,7 @@ class Results:
 
     def predict(self, exog=None, transform=True, *args, **kwargs):
         """
-        Call self.model.predict with self.params as the first argument.
+        Call self.model.predict with self.params as the first argument
 
         Parameters
         ----------
@@ -1149,7 +1454,7 @@ class Results:
 
         Returns
         -------
-        array_like
+        ndarray or pandas object
             See self.model.predict.
 
         Notes
@@ -1165,19 +1470,26 @@ class Results:
         If no formula was used, then the provided exog needs to have the
         same number of columns as the original exog in the model. No
         transformation of the data is performed except converting it to
-        a numpy array.
+        a numpy array. In this case the columns are matched by position and
+        not by name, so a DataFrame must have its columns in the same order
+        as the exog used to fit the model; its column labels are ignored.
+        This differs from the formula case above, where the variables are
+        matched by name and the column order does not matter.
 
         Row indices as in pandas data frames are supported, and added to the
         returned prediction.
+
+        .. versionchanged:: 0.16.0
+
+           Complex ``exog`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
         """
-        exog, exog_index = self._transform_predict_exog(exog,
-                                                        transform=transform)
+        exog, exog_index = self._transform_predict_exog(exog, transform=transform)
 
-        predict_results = self.model.predict(self.params, exog, *args,
-                                             **kwargs)
+        predict_results = self.model.predict(self.params, exog, *args, **kwargs)
 
-        if exog_index is not None and not hasattr(predict_results,
-                                                  'predicted_values'):
+        if exog_index is not None and not hasattr(predict_results, "predicted_values"):
             if predict_results.ndim == 1:
                 return pd.Series(predict_results, index=exog_index)
             else:
@@ -1186,11 +1498,7 @@ class Results:
             return predict_results
 
     def summary(self):
-        """
-        Summary
-
-        Not implemented
-        """
+        """Summary of Results, not implemented"""
         raise NotImplementedError
 
 
@@ -1203,13 +1511,18 @@ class LikelihoodModelResults(Results):
     ----------
     model : LikelihoodModel instance or subclass instance
         LikelihoodModelResults holds a reference to the model that is fit.
-    params : 1d array_like
-        parameter estimates from estimated model
-    normalized_cov_params : 2d array
-       Normalized (before scaling) covariance of params. (dot(X.T,X))**-1
-    scale : float
+    params : ndarray
+        Parameter estimates from estimated model. Models with several
+        equations, such as MNLogit, have 2-dim params.
+    normalized_cov_params : ndarray, optional
+        Normalized (before scaling) covariance of params. (dot(X.T,X))**-1
+    scale : float, optional
         For (some subset of models) scale will typically be the
-        mean square error from the estimated model (sigma^2)
+        mean square error from the estimated model (sigma^2).
+    **kwargs
+        The keyword arguments ``use_t``, ``cov_type`` and ``cov_kwds`` of
+        the fit of the model, which set the distribution of the test
+        statistics and the covariance of the parameters.
 
     Attributes
     ----------
@@ -1348,66 +1661,76 @@ class LikelihoodModelResults(Results):
                 True: converged. False: did not converge.
             allvecs : list
                 Results at each iteration.
-        """
+    """
 
     # by default we use normal distribution
     # can be overwritten by instances or subclasses
 
-    def __init__(self, model, params, normalized_cov_params=None, scale=1.,
-                 **kwargs):
-        super(LikelihoodModelResults, self).__init__(model, params)
+    def __init__(self, model, params, normalized_cov_params=None, scale=1.0, **kwargs):
+        super().__init__(model, params)
         self.normalized_cov_params = normalized_cov_params
         self.scale = scale
         self._use_t = False
         # robust covariance
         # We put cov_type in kwargs so subclasses can decide in fit whether to
         # use this generic implementation
-        if 'use_t' in kwargs:
-            use_t = kwargs['use_t']
+        if "use_t" in kwargs:
+            use_t = kwargs["use_t"]
             self.use_t = use_t if use_t is not None else False
-        if 'cov_type' in kwargs:
-            cov_type = kwargs.get('cov_type', 'nonrobust')
-            cov_kwds = kwargs.get('cov_kwds', {})
+        if "cov_type" in kwargs:
+            cov_type = kwargs.get("cov_type", "nonrobust")
+            cov_kwds = kwargs.get("cov_kwds", {})
 
-            if cov_type == 'nonrobust':
-                self.cov_type = 'nonrobust'
-                self.cov_kwds = {'description': 'Standard Errors assume that the ' +
-                                 'covariance matrix of the errors is correctly ' +
-                                 'specified.'}
+            if cov_type == "nonrobust":
+                self.cov_type = "nonrobust"
+                self.cov_kwds = {
+                    "description": "Standard Errors assume that the covariance matrix "
+                    "of the errors is correctly specified."
+                }
             else:
                 from statsmodels.base.covtype import get_robustcov_results
+
                 if cov_kwds is None:
                     cov_kwds = {}
                 use_t = self.use_t
                 # TODO: we should not need use_t in get_robustcov_results
-                get_robustcov_results(self, cov_type=cov_type, use_self=True,
-                                      use_t=use_t, **cov_kwds)
+                get_robustcov_results(
+                    self, cov_type=cov_type, use_self=True, use_t=use_t, **cov_kwds
+                )
 
     def normalized_cov_params(self):
         """See specific model class docstring"""
         raise NotImplementedError
 
-    def _get_robustcov_results(self, cov_type='nonrobust', use_self=True,
-                               use_t=None, **cov_kwds):
+    def _get_robustcov_results(
+        self, cov_type="nonrobust", use_self=True, use_t=None, **cov_kwds
+    ):
         if use_self is False:
-            raise ValueError("use_self should have been removed long ago.  "
-                             "See GH#4401")
+            raise ValueError("use_self should have been removed long ago.  See GH#4401")
         from statsmodels.base.covtype import get_robustcov_results
+
         if cov_kwds is None:
             cov_kwds = {}
 
-        if cov_type == 'nonrobust':
-            self.cov_type = 'nonrobust'
-            self.cov_kwds = {'description': 'Standard Errors assume that the ' +
-                             'covariance matrix of the errors is correctly ' +
-                             'specified.'}
+        if cov_type == "nonrobust":
+            self.cov_type = "nonrobust"
+            self.cov_kwds = {
+                "description": "Standard Errors assume that the covariance matrix "
+                "of the errors is correctly specified."
+            }
+            # Honor an explicitly requested Student-t inference under the
+            # default (nonrobust) covariance, consistent with robust types.
+            if use_t is not None:
+                self.use_t = use_t
         else:
             # TODO: we should not need use_t in get_robustcov_results
-            get_robustcov_results(self, cov_type=cov_type, use_self=True,
-                                  use_t=use_t, **cov_kwds)
+            get_robustcov_results(
+                self, cov_type=cov_type, use_self=True, use_t=use_t, **cov_kwds
+            )
+
     @property
     def use_t(self):
-        """Flag indicating to use the Student's distribution in inference."""
+        """Flag indicating to use the Student's distribution in inference"""
         return self._use_t
 
     @use_t.setter
@@ -1421,10 +1744,11 @@ class LikelihoodModelResults(Results):
 
     @cached_value
     def bse(self):
-        """The standard errors of the parameter estimates."""
+        """The standard errors of the parameter estimates"""
         # Issue 3299
-        if ((not hasattr(self, 'cov_params_default')) and
-                (self.normalized_cov_params is None)):
+        if (not hasattr(self, "cov_params_default")) and (
+            self.normalized_cov_params is None
+        ):
             bse_ = np.empty(len(self.params))
             bse_[:] = np.nan
         else:
@@ -1435,28 +1759,27 @@ class LikelihoodModelResults(Results):
 
     @cached_value
     def tvalues(self):
-        """
-        Return the t-statistic for a given parameter estimate.
-        """
+        """Return the t-statistic for a given parameter estimate"""
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             return self.params / self.bse
 
     @cached_value
     def pvalues(self):
-        """The two-tailed p values for the t-stats of the params."""
+        """The two-tailed p values for the t-stats of the params"""
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             if self.use_t:
-                df_resid = getattr(self, 'df_resid_inference', self.df_resid)
+                df_resid = getattr(self, "df_resid_inference", self.df_resid)
                 return stats.t.sf(np.abs(self.tvalues), df_resid) * 2
             else:
                 return stats.norm.sf(np.abs(self.tvalues)) * 2
 
-    def cov_params(self, r_matrix=None, column=None, scale=None, cov_p=None,
-                   other=None):
+    def cov_params(
+        self, r_matrix=None, column=None, scale=None, cov_p=None, other=None
+    ):
         """
-        Compute the variance/covariance matrix.
+        Compute the variance/covariance matrix
 
         The variance/covariance matrix can be of a linear contrast of the
         estimated parameters or all params multiplied by scale which will
@@ -1464,7 +1787,7 @@ class LikelihoodModelResults(Results):
 
         Parameters
         ----------
-        r_matrix : array_like
+        r_matrix : array_like, optional
             Can be 1d, or 2d.  Can be used alone or with other.
         column : array_like, optional
             Must be used on its own.  Can be 0d or 1d see below.
@@ -1504,24 +1827,30 @@ class LikelihoodModelResults(Results):
 
         ``(scale) * (X.T X)^(-1)[column][:,column]`` if column is 1d
         """
-        if (hasattr(self, 'mle_settings') and
-                self.mle_settings['optimizer'] in ['l1', 'l1_cvxopt_cp']):
+        if getattr(self, "mle_settings", None) and self.mle_settings["optimizer"] in [
+            "l1",
+            "l1_cvxopt_cp",
+        ]:
             dot_fun = nan_dot
         else:
             dot_fun = np.dot
 
-        if (cov_p is None and self.normalized_cov_params is None and
-                not hasattr(self, 'cov_params_default')):
-            raise ValueError('need covariance of parameters for computing '
-                             '(unnormalized) covariances')
+        if (
+            cov_p is None
+            and self.normalized_cov_params is None
+            and not hasattr(self, "cov_params_default")
+        ):
+            raise ValueError(
+                "need covariance of parameters for computing "
+                "(unnormalized) covariances"
+            )
         if column is not None and (r_matrix is not None or other is not None):
-            raise ValueError('Column should be specified without other '
-                             'arguments.')
+            raise ValueError("Column should be specified without other arguments.")
         if other is not None and r_matrix is None:
-            raise ValueError('other can only be specified with r_matrix')
+            raise ValueError("other can only be specified with r_matrix")
 
         if cov_p is None:
-            if hasattr(self, 'cov_params_default'):
+            if hasattr(self, "cov_params_default"):
                 cov_p = self.cov_params_default
             else:
                 if scale is None:
@@ -1542,6 +1871,18 @@ class LikelihoodModelResults(Results):
                 other = r_matrix
             else:
                 other = np.asarray(other)
+            if np.isnan(np.asarray(cov_p)).any():
+                # nan only propagates to restrictions that use the parameter.
+                # nan_dot requires 2-D arrays, reshape to the np.dot result.
+                tmp = nan_dot(
+                    np.atleast_2d(r_matrix),
+                    nan_dot(cov_p, np.atleast_2d(other).T),
+                )
+                if other.ndim == 1:
+                    tmp = tmp[:, 0]
+                if r_matrix.ndim == 1:
+                    tmp = tmp[0]
+                return tmp
             tmp = dot_fun(r_matrix, dot_fun(cov_p, np.transpose(other)))
             return tmp
         else:  # if r_matrix is None and column is None:
@@ -1550,11 +1891,11 @@ class LikelihoodModelResults(Results):
     # TODO: make sure this works as needed for GLMs
     def t_test(self, r_matrix, cov_p=None, use_t=None):
         """
-        Compute a t-test for a each linear hypothesis of the form Rb = q.
+        Compute a t-test for each linear hypothesis of the form Rb = q
 
         Parameters
         ----------
-        r_matrix : {array_like, str, tuple}
+        r_matrix : array_like, str, or tuple
             One of:
 
             - array : If an array is given, a p x k 2d array or length k 1d
@@ -1637,25 +1978,26 @@ class LikelihoodModelResults(Results):
         c2             1.0001      0.249      0.000      1.000       0.437       1.563
         ==============================================================================
         """
-        from patsy import DesignInfo
         use_t = bool_like(use_t, "use_t", strict=True, optional=True)
         if self.params.ndim == 2:
-            names = ['y{}_{}'.format(i[0], i[1])
-                     for i in self.model.data.cov_names]
+            names = [f"y{i[0]}_{i[1]}" for i in self.model.data.cov_names]
         else:
             names = self.model.data.cov_names
-        LC = DesignInfo(names).linear_constraint(r_matrix)
-        r_matrix, q_matrix = LC.coefs, LC.constants
+        mgr = FormulaManager()
+        lc = mgr.get_linear_constraints(r_matrix, names)
+        r_matrix, q_matrix = lc.constraint_matrix, lc.constraint_values
         num_ttests = r_matrix.shape[0]
         num_params = r_matrix.shape[1]
 
-        if (cov_p is None and self.normalized_cov_params is None and
-                not hasattr(self, 'cov_params_default')):
-            raise ValueError('Need covariance of parameters for computing '
-                             'T statistics')
+        if (
+            cov_p is None
+            and self.normalized_cov_params is None
+            and not hasattr(self, "cov_params_default")
+        ):
+            raise ValueError("Need covariance of parameters for computing T statistics")
         params = self.params.ravel(order="F")
         if num_params != params.shape[0]:
-            raise ValueError('r_matrix and params are not aligned')
+            raise ValueError("r_matrix and params are not aligned")
         if q_matrix is None:
             q_matrix = np.zeros(num_ttests)
         else:
@@ -1663,43 +2005,46 @@ class LikelihoodModelResults(Results):
             q_matrix = q_matrix.squeeze()
         if q_matrix.size > 1:
             if q_matrix.shape[0] != num_ttests:
-                raise ValueError("r_matrix and q_matrix must have the same "
-                                 "number of rows")
+                raise ValueError(
+                    "r_matrix and q_matrix must have the same number of rows"
+                )
 
         if use_t is None:
             # switch to use_t false if undefined
-            use_t = (hasattr(self, 'use_t') and self.use_t)
+            use_t = hasattr(self, "use_t") and self.use_t
 
         _effect = np.dot(r_matrix, params)
 
         # Perform the test
         if num_ttests > 1:
-            _sd = np.sqrt(np.diag(self.cov_params(
-                r_matrix=r_matrix, cov_p=cov_p)))
+            _sd = np.sqrt(np.diag(self.cov_params(r_matrix=r_matrix, cov_p=cov_p)))
         else:
             _sd = np.sqrt(self.cov_params(r_matrix=r_matrix, cov_p=cov_p))
         _t = (_effect - q_matrix) * recipr(_sd)
 
-        df_resid = getattr(self, 'df_resid_inference', self.df_resid)
+        df_resid = getattr(self, "df_resid_inference", self.df_resid)
 
         if use_t:
-            return ContrastResults(effect=_effect, t=_t, sd=_sd,
-                                   df_denom=df_resid)
+            return ContrastResults(effect=_effect, t=_t, sd=_sd, df_denom=df_resid)
         else:
-            return ContrastResults(effect=_effect, statistic=_t, sd=_sd,
-                                   df_denom=df_resid,
-                                   distribution='norm')
+            return ContrastResults(
+                effect=_effect,
+                statistic=_t,
+                sd=_sd,
+                df_denom=df_resid,
+                distribution="norm",
+            )
 
     def f_test(self, r_matrix, cov_p=None, invcov=None):
         """
-        Compute the F-test for a joint linear hypothesis.
+        Compute the F-test for a joint linear hypothesis
 
         This is a special case of `wald_test` that always uses the F
         distribution.
 
         Parameters
         ----------
-        r_matrix : {array_like, str, tuple}
+        r_matrix : array_like, str, or tuple
             One of:
 
             - array : An r x k array where r is the number of restrictions to
@@ -1783,18 +2128,27 @@ class LikelihoodModelResults(Results):
         >>> print(f_test)
         <F test: F=array([[ 144.17976065]]), p=6.322026217355609e-08, df_denom=9, df_num=3>
         """
-        res = self.wald_test(r_matrix, cov_p=cov_p, invcov=invcov, use_f=True, scalar=True)
+        res = self.wald_test(
+            r_matrix, cov_p=cov_p, invcov=invcov, use_f=True, scalar=True
+        )
         return res
 
     # TODO: untested for GLMs?
-    def wald_test(self, r_matrix, cov_p=None, invcov=None,
-                  use_f=None, df_constraints=None, scalar=None):
+    def wald_test(
+        self,
+        r_matrix,
+        cov_p=None,
+        invcov=None,
+        use_f=None,
+        df_constraints=None,
+        scalar=True,
+    ):
         """
-        Compute a Wald-test for a joint linear hypothesis.
+        Compute a Wald-test for a joint linear hypothesis
 
         Parameters
         ----------
-        r_matrix : {array_like, str, tuple}
+        r_matrix : array_like, str, or tuple
             One of:
 
             - array : An r x k array where r is the number of restrictions to
@@ -1811,7 +2165,7 @@ class LikelihoodModelResults(Results):
         invcov : array_like, optional
             A q x q array to specify an inverse covariance matrix based on a
             restrictions matrix.
-        use_f : bool
+        use_f : bool, optional
             If True, then the F-distribution is used. If False, then the
             asymptotic distribution, chisquare is used. If use_f is None, then
             the F distribution is used if the model specifies that use_t is True.
@@ -1821,12 +2175,8 @@ class LikelihoodModelResults(Results):
             The number of constraints. If not provided the number of
             constraints is determined from r_matrix.
         scalar : bool, optional
-            Flag indicating whether the Wald test statistic should be returned
-            as a sclar float. The current behavior is to return an array.
-            This will switch to a scalar float after 0.14 is released. To
-            get the future behavior now, set scalar to True. To silence
-            the warning and retain the legacy behavior, set scalar to
-            False.
+            Flag indicating whether the Wald test statistic should be
+            returned as a scalar float (the default) or as an array.
 
         Returns
         -------
@@ -1851,25 +2201,28 @@ class LikelihoodModelResults(Results):
         where the rank of the covariance of the noise is not full.
         """
         use_f = bool_like(use_f, "use_f", strict=True, optional=True)
-        scalar = bool_like(scalar, "scalar", strict=True, optional=True)
+        scalar = bool_like(scalar, "scalar", strict=True)
         if use_f is None:
             # switch to use_t false if undefined
-            use_f = (hasattr(self, 'use_t') and self.use_t)
+            use_f = hasattr(self, "use_t") and self.use_t
 
-        from patsy import DesignInfo
         if self.params.ndim == 2:
-            names = ['y{}_{}'.format(i[0], i[1])
-                     for i in self.model.data.cov_names]
+            names = [f"y{i[0]}_{i[1]}" for i in self.model.data.cov_names]
         else:
             names = self.model.data.cov_names
         params = self.params.ravel(order="F")
-        LC = DesignInfo(names).linear_constraint(r_matrix)
-        r_matrix, q_matrix = LC.coefs, LC.constants
 
-        if (self.normalized_cov_params is None and cov_p is None and
-                invcov is None and not hasattr(self, 'cov_params_default')):
-            raise ValueError('need covariance of parameters for computing '
-                             'F statistics')
+        mgr = FormulaManager()
+        lc = mgr.get_linear_constraints(r_matrix, names)
+        r_matrix, q_matrix = lc.constraint_matrix, lc.constraint_values
+
+        if (
+            self.normalized_cov_params is None
+            and cov_p is None
+            and invcov is None
+            and not hasattr(self, "cov_params_default")
+        ):
+            raise ValueError("need covariance of parameters for computing F statistics")
 
         cparams = np.dot(r_matrix, params[:, None])
         J = float(r_matrix.shape[0])  # number of restrictions
@@ -1881,21 +2234,28 @@ class LikelihoodModelResults(Results):
         if q_matrix.ndim == 1:
             q_matrix = q_matrix[:, None]
             if q_matrix.shape[0] != J:
-                raise ValueError("r_matrix and q_matrix must have the same "
-                                 "number of rows")
+                raise ValueError(
+                    "r_matrix and q_matrix must have the same number of rows"
+                )
         Rbq = cparams - q_matrix
         if invcov is None:
             cov_p = self.cov_params(r_matrix=r_matrix, cov_p=cov_p)
             if np.isnan(cov_p).max():
-                raise ValueError("r_matrix performs f_test for using "
-                                 "dimensions that are asymptotically "
-                                 "non-normal")
+                raise ValueError(
+                    "r_matrix performs f_test for using "
+                    "dimensions that are asymptotically "
+                    "non-normal or have nan covariance"
+                )
             invcov = np.linalg.pinv(cov_p)
             J_ = np.linalg.matrix_rank(cov_p)
             if J_ < J:
-                warnings.warn('covariance of constraints does not have full '
-                              'rank. The number of constraints is %d, but '
-                              'rank is %d' % (J, J_), ValueWarning)
+                warnings.warn(
+                    "covariance of constraints does not have full "
+                    f"rank. The number of constraints is {int(J):d}, but "
+                    f"rank is {J_:d}",
+                    ValueWarning,
+                    stacklevel=2,
+                )
                 J = J_
 
         # TODO streamline computation, we do not need to compute J if given
@@ -1903,61 +2263,76 @@ class LikelihoodModelResults(Results):
             # let caller override J by df_constraint
             J = df_constraints
 
-        if (hasattr(self, 'mle_settings') and
-                self.mle_settings['optimizer'] in ['l1', 'l1_cvxopt_cp']):
+        if getattr(self, "mle_settings", None) and self.mle_settings["optimizer"] in [
+            "l1",
+            "l1_cvxopt_cp",
+        ]:
             F = nan_dot(nan_dot(Rbq.T, invcov), Rbq)
         else:
             F = np.dot(np.dot(Rbq.T, invcov), Rbq)
 
-        df_resid = getattr(self, 'df_resid_inference', self.df_resid)
-        if scalar is None:
-            warnings.warn(
-                "The behavior of wald_test will change after 0.14 to returning "
-                "scalar test statistic values. To get the future behavior now, "
-                "set scalar to True. To silence this message while retaining "
-                "the legacy behavior, set scalar to False.",
-                FutureWarning
-            )
-            scalar = False
         if scalar and F.size == 1:
             F = float(np.squeeze(F))
         if use_f:
-            F /= J
-            return ContrastResults(F=F, df_denom=df_resid,
-                                   df_num=J) #invcov.shape[0])
-        else:
-            return ContrastResults(chi2=F, df_denom=J, statistic=F,
-                                   distribution='chi2', distargs=(J,))
+            # Defer since only needed in F test
+            if hasattr(self, "df_resid_inference"):
+                df_resid = self.df_resid_inference
+            else:
+                df_resid = self.df_resid
 
-    def wald_test_terms(self, skip_single=False, extra_constraints=None,
-                        combine_terms=None, scalar=None):
+            F /= J
+            return ContrastResults(F=F, df_denom=df_resid, df_num=J)  # invcov.shape[0])
+        else:
+            return ContrastResults(
+                chi2=F, df_denom=J, statistic=F, distribution="chi2", dist_args=(J,)
+            )
+
+    def wald_test_terms(
+        self, skip_single=False, extra_constraints=None, combine_terms=None, scalar=True
+    ):
         """
-        Compute a sequence of Wald tests for terms over multiple columns.
+        Compute a sequence of Wald tests for terms over multiple columns
 
         This computes joined Wald tests for the hypothesis that all
         coefficients corresponding to a `term` are zero.
-        `Terms` are defined by the underlying formula or by string matching.
+        `Terms` are defined by the underlying formula. Without a formula,
+        every parameter is a term of its own, named by the model's
+        ``param_names`` if the model has them (for example, state space
+        models) and otherwise by the names of the exog columns.
+
+        .. versionchanged:: 0.16.0
+
+           Without a formula, the terms of models that have ``param_names``
+           are their parameters. Before, the names of the exog columns were
+           used as the names of the first parameters, which mislabelled the
+           tests if the coefficients of exog were not the first parameters,
+           and models without exog raised.
+
+        .. versionchanged:: 0.16.0
+
+           With a formula, zero-inflated and hurdle models test the
+           coefficients of the term's columns. Before, the positions of the
+           columns were taken as positions in the parameters, which start
+           with those of the inflation or zero model.
 
         Parameters
         ----------
-        skip_single : bool
+        skip_single : bool, optional
             If true, then terms that consist only of a single column and,
             therefore, refers only to a single parameter is skipped.
             If false, then all terms are included.
-        extra_constraints : ndarray
-            Additional constraints to test. Note that this input has not been
+        extra_constraints : list of tuple, optional
+            Additional constraints to test, given as a list of (name,
+            constraint_matrix) tuples in the same form as the automatically
+            generated term constraints. Note that this input has not been
             tested.
-        combine_terms : {list[str], None}
+        combine_terms : list of str, optional
             Each string in this list is matched to the name of the terms or
             the name of the exogenous variables. All columns whose name
             includes that string are combined in one joint test.
         scalar : bool, optional
-            Flag indicating whether the Wald test statistic should be returned
-            as a sclar float. The current behavior is to return an array.
-            This will switch to a scalar float after 0.14 is released. To
-            get the future behavior now, set scalar to True. To silence
-            the warning and retain the legacy behavior, set scalar to
-            False.
+            Flag indicating whether the Wald test statistic should be
+            returned as a scalar float (the default) or as an array.
 
         Returns
         -------
@@ -1977,10 +2352,10 @@ class LikelihoodModelResults(Results):
         C(Weight, Sum)                    12.432445  3.99943118767e-05              2        51
         C(Duration, Sum):C(Weight, Sum)    0.176002      0.83912310946              2        51
 
-        >>> res_poi = Poisson.from_formula("Days ~ C(Weight) * C(Duration)", \
-                                           data).fit(cov_type='HC0')
-        >>> wt = res_poi.wald_test_terms(skip_single=False, \
-                                         combine_terms=['Duration', 'Weight'])
+        >>> res_poi = Poisson.from_formula("Days ~ C(Weight) * C(Duration)",
+        ...     data).fit(cov_type='HC0')
+        >>> wt = res_poi.wald_test_terms(skip_single=False,
+        ...     combine_terms=['Duration', 'Weight'])
         >>> print(wt)
                                     chi2             P>chi2  df constraint
         Intercept              15.695625  7.43960374424e-05              1
@@ -1991,25 +2366,24 @@ class LikelihoodModelResults(Results):
         Weight                 30.263368  4.32586407145e-06              4
         """
         # lazy import
-        from collections import defaultdict
+        mgr = FormulaManager()
 
         result = self
         if extra_constraints is None:
             extra_constraints = []
         if combine_terms is None:
             combine_terms = []
-        design_info = getattr(result.model.data, 'design_info', None)
-
-        if design_info is None and extra_constraints is None:
-            raise ValueError('no constraints, nothing to do')
+        model_spec = getattr(result.model.data, "model_spec", None)
 
         identity = np.eye(len(result.params))
         constraints = []
         combined = defaultdict(list)
-        if design_info is not None:
-            for term in design_info.terms:
-                cols = design_info.slice(term)
-                name = term.name()
+        if model_spec is not None:
+            offset = _get_formula_param_offset(result, model_spec)
+            for term in model_spec.terms:
+                cols = mgr.get_slice(model_spec, term)
+                cols = slice(cols.start + offset, cols.stop + offset)
+                name = mgr.get_term_name(term)
                 constraint_matrix = identity[cols]
 
                 # check if in combined
@@ -2028,8 +2402,13 @@ class LikelihoodModelResults(Results):
             for cname in combine_terms:
                 combined_constraints.append((cname, np.vstack(combined[cname])))
         else:
-            # check by exog/params names if there is no formula info
-            for col, name in enumerate(result.model.exog_names):
+            # Without formula info, every parameter is a term. Models whose
+            # parameters are not only the coefficients of exog (state space
+            # models, for example) name them in param_names.
+            param_names = getattr(result.model, "param_names", None)
+            if param_names is None:
+                param_names = result.model.exog_names
+            for col, name in enumerate(param_names):
                 constraint_matrix = np.atleast_2d(identity[col])
 
                 # check if in combined
@@ -2047,36 +2426,42 @@ class LikelihoodModelResults(Results):
                 combined_constraints.append((cname, np.vstack(combined[cname])))
 
         use_t = result.use_t
-        distribution = ['chi2', 'F'][use_t]
+        distribution = ["chi2", "F"][use_t]
 
         res_wald = []
         index = []
         for name, constraint in constraints + combined_constraints + extra_constraints:
             wt = result.wald_test(constraint, scalar=scalar)
-            row = [wt.statistic, wt.pvalue, constraint.shape[0]]
+            # Use rank-adjusted df from wald_test instead of
+            # constraint.shape[0] which ignores rank deficiency.
+            if use_t:
+                df_c = int(wt.df_num)
+            else:
+                df_c = int(wt.df_denom)
+            row = [wt.statistic, wt.pvalue, df_c]
             if use_t:
                 row.append(wt.df_denom)
             res_wald.append(row)
             index.append(name)
 
         # distribution nerutral names
-        col_names = ['statistic', 'pvalue', 'df_constraint']
+        col_names = ["statistic", "pvalue", "df_constraint"]
         if use_t:
-            col_names.append('df_denom')
+            col_names.append("df_denom")
         # TODO: maybe move DataFrame creation to results class
         from pandas import DataFrame
+
         table = DataFrame(res_wald, index=index, columns=col_names)
         res = WaldTestResults(None, distribution, None, table=table)
         # TODO: remove temp again, added for testing
         res.temp = constraints + combined_constraints + extra_constraints
         return res
 
-    def t_test_pairwise(self, term_name, method='hs', alpha=0.05,
-                        factor_labels=None):
+    def t_test_pairwise(self, term_name, method="hs", alpha=0.05, factor_labels=None):
         """
-        Perform pairwise t_test with multiple testing corrected p-values.
+        Perform pairwise t_test with multiple testing corrected p-values
 
-        This uses the formula design_info encoding contrast matrix and should
+        This uses the formula's model_spec encoding contrast matrix and should
         work for all encodings of a main effect.
 
         Parameters
@@ -2085,14 +2470,14 @@ class LikelihoodModelResults(Results):
             The name of the term for which pairwise comparisons are computed.
             Term names for categorical effects are created by patsy and
             correspond to the main part of the exog names.
-        method : {str, list[str]}
+        method : str or list of str, optional
             The multiple testing p-value correction to apply. The default is
             'hs'. See stats.multipletesting.
-        alpha : float
+        alpha : float, optional
             The significance level for multiple testing reject decision.
-        factor_labels : {list[str], None}
+        factor_labels : list of str, optional
             Labels for the factor levels used for pairwise labels. If not
-            provided, then the labels from the formula design_info are used.
+            provided, then the labels from the formula's model_spec are used.
 
         Returns
         -------
@@ -2114,6 +2499,18 @@ class LikelihoodModelResults(Results):
         Currently there are no multiple testing corrected confidence intervals
         available.
 
+        Interaction terms are not supported. If the factor of `term_name` also
+        appears in an interaction term, the comparisons use only the
+        coefficients of `term_name`, so they depend on the coding of the other
+        variables of the interaction. With treatment coding, they compare the
+        levels at the reference levels of the other factors. A
+        HypothesisTestWarning says so.
+
+        .. versionchanged:: 0.16.0
+
+           A main effect whose factor also appears in an interaction term
+           gives a HypothesisTestWarning.
+
         Examples
         --------
         >>> res = ols("np.log(Days+1) ~ C(Weight) + C(Duration)", data).fit()
@@ -2128,20 +2525,22 @@ class LikelihoodModelResults(Results):
         3-1         1.763307   0.000002      True
         3-2         1.130992   0.010212      True
         """
-        res = t_test_pairwise(self, term_name, method=method, alpha=alpha,
-                              factor_labels=factor_labels)
+        res = t_test_pairwise(
+            self, term_name, method=method, alpha=alpha, factor_labels=factor_labels
+        )
         return res
 
     def _get_wald_nonlinear(self, func, deriv=None):
-        """Experimental method for nonlinear prediction and tests
+        """
+        Experimental method for nonlinear prediction and tests
 
         Parameters
         ----------
         func : callable, f(params)
-            nonlinear function of the estimation parameters. The return of
-            the function can be vector valued, i.e. a 1-D array
+            Nonlinear function of the estimation parameters. The return of
+            the function can be vector valued, i.e., a 1-D array.
         deriv : function or None
-            first derivative or Jacobian of func. If deriv is None, then a
+            First derivative or Jacobian of func. If deriv is None, then a
             numerical derivative will be used. If func returns a 1-D array,
             then the `deriv` should have rows corresponding to the elements
             of the return of func.
@@ -2153,34 +2552,27 @@ class LikelihoodModelResults(Results):
 
         """
         from statsmodels.stats._delta_method import NonlinearDeltaCov
+
         func_args = None  # TODO: not yet implemented, maybe skip - use partial
-        nl = NonlinearDeltaCov(func, self.params, self.cov_params(),
-                               deriv=deriv, func_args=func_args)
+        nl = NonlinearDeltaCov(
+            func, self.params, self.cov_params(), deriv=deriv, func_args=func_args
+        )
 
         return nl
 
-    def conf_int(self, alpha=.05, cols=None):
+    def conf_int(self, alpha=0.05):
         """
-        Construct confidence interval for the fitted parameters.
+        Construct confidence interval for the fitted parameters
 
         Parameters
         ----------
         alpha : float, optional
             The significance level for the confidence interval. The default
             `alpha` = .05 returns a 95% confidence interval.
-        cols : array_like, optional
-            Specifies which confidence intervals to return.
-
-        .. deprecated: 0.13
-
-           cols is deprecated and will be removed after 0.14 is released.
-           cols only works when inputs are NumPy arrays and will fail
-           when using pandas Series or DataFrames as input. You can
-           subset the confidence intervals using slices.
 
         Returns
         -------
-        array_like
+        ndarray
             Each row contains [lower, upper] limits of the confidence interval
             for the corresponding parameter. The first column contains all
             lower, the second column contains all upper limits.
@@ -2207,15 +2599,19 @@ class LikelihoodModelResults(Results):
                [      -0.56251721,        0.460309  ],
                [     798.7875153 ,     2859.51541392]])
 
-        >>> results.conf_int(cols=(2,3))
+        >>> results.conf_int()[2:4]
         array([[-0.1115811 ,  0.03994274],
                [-3.12506664, -0.91539297]])
         """
         bse = self.bse
 
+        alpha = float_like(alpha, "alpha")
+        if not 0 < alpha < 1:
+            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+
         if self.use_t:
             dist = stats.t
-            df_resid = getattr(self, 'df_resid_inference', self.df_resid)
+            df_resid = getattr(self, "df_resid_inference", self.df_resid)
             q = dist.ppf(1 - alpha / 2, df_resid)
         else:
             dist = stats.norm
@@ -2224,29 +2620,17 @@ class LikelihoodModelResults(Results):
         params = self.params
         lower = params - q * bse
         upper = params + q * bse
-        if cols is not None:
-            warnings.warn(
-                "cols is deprecated and will be removed after 0.14 is "
-                "released. cols only works when inputs are NumPy arrays and "
-                "will fail when using pandas Series or DataFrames as input. "
-                "Subsets of confidence intervals can be selected using slices "
-                "of the full confidence interval array.",
-                FutureWarning
-            )
-            cols = np.asarray(cols)
-            lower = lower[cols]
-            upper = upper[cols]
         return np.asarray(lzip(lower, upper))
 
     def save(self, fname, remove_data=False):
         """
-        Save a pickle of this instance.
+        Save a pickle of this instance
 
         Parameters
         ----------
-        fname : {str, handle}
+        fname : str or handle
             A string filename or a file handle.
-        remove_data : bool
+        remove_data : bool, optional
             If False (default), then the instance is pickled without changes.
             If True, then all arrays with length nobs are set to None before
             pickling. See the remove_data method.
@@ -2278,7 +2662,7 @@ class LikelihoodModelResults(Results):
 
         Parameters
         ----------
-        fname : {str, handle, pathlib.Path}
+        fname : str, handle, or pathlib.Path
             A string filename or a file handle.
 
         Returns
@@ -2288,15 +2672,23 @@ class LikelihoodModelResults(Results):
         """
 
         from statsmodels.iolib.smpickle import load_pickle
+
         return load_pickle(fname)
 
     def remove_data(self):
         """
-        Remove data arrays, all nobs arrays from result and model.
+        Remove data arrays, all nobs arrays from result and model
 
         This reduces the size of the instance, so it can be pickled with less
         memory. Currently tested for use with predict from an unpickled
         results and model instance.
+
+        .. warning::
+
+           Any data-dependent statistics needed for displaying a model summary
+           can be calculated and memoized by calling ``summary()`` prior to
+           calling ``remove_data()``. In general, if ``summary()`` is not
+           called before ``remove_data()``, ``summary()`` will fail.
 
         .. warning::
 
@@ -2323,25 +2715,29 @@ class LikelihoodModelResults(Results):
         result._data_attr_model : arrays attached to the model
             instance but not to the results instance
         """
+        # The cached attributes of the results class itself, and those that a
+        # base class marks as data with cached_data. The cached values of the
+        # base classes are kept otherwise, so that the statistics computed by
+        # summary() before remove_data() remain available. The class
+        # dictionaries are read because getattr would call the descriptors.
         cls = self.__class__
-        # Note: we cannot just use `getattr(cls, x)` or `getattr(self, x)`
-        # because of redirection involved with property-like accessors
-        cls_attrs = {}
-        for name in dir(cls):
-            try:
-                attr = object.__getattribute__(cls, name)
-            except AttributeError:
-                pass
-            else:
-                cls_attrs[name] = attr
-        data_attrs = [x for x in cls_attrs
-                      if isinstance(cls_attrs[x], cached_data)]
+        data_attrs = [
+            name for name, attr in vars(cls).items() if isinstance(attr, cache_readonly)
+        ]
+        seen = set(vars(cls))
+        for base in cls.__mro__[1:]:
+            for name, attr in vars(base).items():
+                if name not in seen and isinstance(attr, cached_data):
+                    data_attrs.append(name)
+            seen.update(vars(base))
+        # Delete the cached values. Storing None would not reset them, because
+        # cache_readonly caches None like any other value
         for name in data_attrs:
-            self._cache[name] = None
+            self._cache.pop(name, None)
 
         def wipe(obj, att):
             # get to last element in attribute path
-            p = att.split('.')
+            p = att.split(".")
             att_ = p.pop(-1)
             try:
                 obj_ = reduce(getattr, [obj] + p)
@@ -2350,8 +2746,8 @@ class LikelihoodModelResults(Results):
             except AttributeError:
                 pass
 
-        model_only = ['model.' + i for i in getattr(self, "_data_attr_model", [])]
-        model_attr = ['model.' + i for i in self.model._data_attr]
+        model_only = ["model." + i for i in getattr(self, "_data_attr_model", [])]
+        model_attr = ["model." + i for i in self.model._data_attr]
         for att in self._data_attr + model_attr + model_only:
             if att in data_attrs:
                 # these have been handled above, and trying to call wipe
@@ -2361,30 +2757,68 @@ class LikelihoodModelResults(Results):
 
         for key in self._data_in_cache:
             try:
-                self._cache[key] = None
+                self._cache.pop(key, None)
             except (AttributeError, KeyError):
                 pass
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        # Before 0.16.0, remove_data stored None in the cache for the values
+        # it removed, and cache_readonly computed a value cached as None again.
+        # cache_readonly now caches None, so results pickled by an earlier
+        # version would read the removed values as None. Dropping them means
+        # they are computed again, as before. A new dict is needed because
+        # copy.copy passes the __dict__ of the original as state.
+        cache = self.__dict__.get("_cache")
+        if isinstance(cache, dict) and any(val is None for val in cache.values()):
+            self._cache = {key: val for key, val in cache.items() if val is not None}
+
+    def _summary_cache(self, key, compute):
+        """
+        Compute and memoize a value that must survive remove_data().
+
+        ``cache_readonly`` values are unconditionally cleared by
+        ``remove_data()`` (see its docstring), so anything a `summary()`
+        (or similar) implementation needs after `remove_data()` has been
+        called must be memoized some other way. This stores the result of
+        ``compute()`` in a plain dict on the instance, keyed by ``key`` --
+        untouched by ``remove_data()`` -- and only calls ``compute()`` the
+        first time a given ``key`` is requested.
+
+        Parameters
+        ----------
+        key : str
+            Name under which to cache the computed value.
+        compute : callable
+            Zero-argument callable that computes the value; only invoked
+            on the first call for a given ``key``.
+
+        Returns
+        -------
+        The cached (or newly computed) value.
+        """
+        cache = self.__dict__.setdefault("_summary_statistics_cache", {})
+        if key not in cache:
+            cache[key] = compute()
+        return cache[key]
 
 
 class LikelihoodResultsWrapper(wrap.ResultsWrapper):
     _attrs = {
-        'params': 'columns',
-        'bse': 'columns',
-        'pvalues': 'columns',
-        'tvalues': 'columns',
-        'resid': 'rows',
-        'fittedvalues': 'rows',
-        'normalized_cov_params': 'cov',
+        "params": "columns",
+        "bse": "columns",
+        "pvalues": "columns",
+        "tvalues": "columns",
+        "resid": "rows",
+        "fittedvalues": "rows",
+        "normalized_cov_params": "cov",
     }
 
     _wrap_attrs = _attrs
-    _wrap_methods = {
-        'cov_params': 'cov',
-        'conf_int': 'columns'
-    }
+    _wrap_methods = {"cov_params": "cov", "conf_int": "columns"}
 
-wrap.populate_wrapper(LikelihoodResultsWrapper,  # noqa:E305
-                      LikelihoodModelResults)
+
+wrap.populate_wrapper(LikelihoodResultsWrapper, LikelihoodModelResults)
 
 
 class ResultMixin:
@@ -2395,10 +2829,10 @@ class ResultMixin:
         # collect different ways of defining the number of parameters, used for
         # aic, bic
         k_extra = getattr(self.model, "k_extra", 0)
-        if hasattr(self, 'df_model'):
-            if hasattr(self, 'k_constant'):
+        if hasattr(self, "df_model"):
+            if hasattr(self, "k_constant"):
                 hasconst = self.k_constant
-            elif hasattr(self, 'hasconst'):
+            elif hasattr(self, "hasconst"):
                 hasconst = self.hasconst
             else:
                 # default assumption
@@ -2419,32 +2853,31 @@ class ResultMixin:
 
     @cache_readonly
     def score_obsv(self):
-        """cached Jacobian of log-likelihood
-        """
+        """Cached Jacobian of log-likelihood"""
         return self.model.score_obs(self.params)
 
     @cache_readonly
     def hessv(self):
-        """cached Hessian of log-likelihood
-        """
+        """Cached Hessian of log-likelihood"""
         return self.model.hessian(self.params)
 
     @cache_readonly
     def covjac(self):
         """
-        covariance of parameters based on outer product of jacobian of
+        Covariance of parameters based on outer product of jacobian of
         log-likelihood
         """
         #  if not hasattr(self, '_results'):
         #      raise ValueError('need to call fit first')
-        #      #self.fit()
+        #      # self.fit()
         #  self.jacv = jacv = self.jac(self._results.params)
         jacv = self.score_obsv
         return np.linalg.inv(np.dot(jacv.T, jacv))
 
     @cache_readonly
     def covjhj(self):
-        """covariance of parameters based on HJJH
+        """
+        Covariance of parameters based on HJJH
 
         dot product of Hessian, Jacobian, Jacobian, Hessian of likelihood
 
@@ -2458,40 +2891,55 @@ class ResultMixin:
 
     @cache_readonly
     def bsejhj(self):
-        """standard deviation of parameter estimates based on covHJH
-        """
+        """Standard deviation of parameter estimates based on covHJH"""
         return np.sqrt(np.diag(self.covjhj))
 
     @cache_readonly
     def bsejac(self):
-        """standard deviation of parameter estimates based on covjac
-        """
+        """Standard deviation of parameter estimates based on covjac"""
         return np.sqrt(np.diag(self.covjac))
 
-    def bootstrap(self, nrep=100, method='nm', disp=0, store=1):
-        """simple bootstrap to get mean and variance of estimator
+    def bootstrap(self, nrep=100, method="nm", disp=0, store=1, rng=None):
+        """
+        Simple bootstrap to get mean and variance of estimator
 
-        see notes
+        See notes
 
         Parameters
         ----------
-        nrep : int
-            number of bootstrap replications
-        method : str
-            optimization method to use
-        disp : bool
-            If true, then optimization prints results
-        store : bool
+        nrep : int, optional
+            Number of bootstrap replications.
+        method : str, optional
+            Optimization method to use.
+        disp : bool, optional
+            If true, then optimization prints results.
+        store : bool, optional
             If true, then parameter estimates for all bootstrap iterations
-            are attached in self.bootstrap_results
+            are attached in self.bootstrap_results.
+        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            If `rng` is None, a new ``Generator`` is created using fresh
+            entropy from the operating system. If `rng` is an int or array
+            of ints, a new ``Generator`` is created, seeded with `rng`. If
+            `rng` is already a ``Generator`` or ``RandomState`` instance,
+            that instance is used.
 
         Returns
         -------
         mean : ndarray
-            mean of parameter estimates over bootstrap replications
+            Mean of parameter estimates over bootstrap replications.
         std : ndarray
-            standard deviation of parameter estimates over bootstrap
-            replications
+            Standard deviation of parameter estimates over bootstrap
+            replications.
+        results : ndarray
+            Parameter estimates for each bootstrap replication.
+
+        Raises
+        ------
+        NotImplementedError
+            If the loglike function was given to the model, as in
+            ``GenericLikelihoodModel(endog, exog, loglike=loglike)``. It
+            depends only on the parameters and cannot be evaluated on the
+            resampled data.
 
         Notes
         -----
@@ -2500,13 +2948,36 @@ class ResultMixin:
         original endog and exog, and therefore is only correct if observations
         are independently distributed.
 
+        Arrays in the keyword arguments of the model whose first dimension is
+        the number of observations, such as an offset, are resampled with the
+        same rows as endog and exog. The names of the extra parameters, given
+        as ``extra_params_names`` or added by ``fit``, are copied to the
+        models of the replications.
+
         This will be moved to apply only to models with independently
         distributed observations.
+
+        .. versionchanged:: 0.16.0
+
+           The arrays of the observations in the keyword arguments of the
+           model are resampled. Before, they were passed to the models of the
+           bootstrap replications unchanged, so that their rows did not match
+           those of the resampled endog and exog.
+
+           The names of the extra parameters are copied to the models of the
+           replications. Before, these models lacked the extra parameters
+           whose names the model class does not set, and their fit failed
+           unless the model class defines ``start_params``.
         """
         results = []
-        hascloneattr = True if hasattr(self.model, 'cloneattr') else False
-        for i in range(nrep):
-            rvsind = np.random.randint(self.nobs, size=self.nobs)
+        hascloneattr = True if hasattr(self.model, "cloneattr") else False
+        for _ in range(nrep):
+            rng = check_random_state(rng)
+            if isinstance(rng, np.random.Generator):
+                rvsind = rng.integers(self.nobs, size=self.nobs)
+            else:
+                assert isinstance(rng, np.random.RandomState)
+                rvsind = rng.randint(self.nobs, size=self.nobs)
             # this needs to set startparam and get other defining attributes
             # need a clone method on model
             if self.exog is not None:
@@ -2515,8 +2986,41 @@ class ResultMixin:
                 exog_resamp = None
             # build auxiliary model and fit
             init_kwds = self.model._get_init_kwds()
-            fitmod = self.model.__class__(self.endog[rvsind],
-                                          exog=exog_resamp, **init_kwds)
+            # resample the extra arrays of the observations, such as an offset,
+            # with the same rows as endog and exog
+            for key, value in init_kwds.items():
+                if (
+                    isinstance(value, (np.ndarray, pd.Series, pd.DataFrame))
+                    and value.ndim > 0
+                    and value.shape[0] == self.nobs
+                ):
+                    if isinstance(value, np.ndarray):
+                        init_kwds[key] = value[rvsind]
+                    else:
+                        init_kwds[key] = value.iloc[rvsind]
+            fitmod = self.model.__class__(
+                self.endog[rvsind], exog=exog_resamp, **init_kwds
+            )
+            if "loglike" in vars(self.model) and "loglike" not in vars(fitmod):
+                # A loglike function given to GenericLikelihoodModel depends
+                # only on params, so that it would give the estimate of the
+                # original data in every replication.
+                raise NotImplementedError(
+                    "bootstrap is not available if the loglike function is "
+                    "given to the model, because it cannot be evaluated on "
+                    "the resampled data. Subclass GenericLikelihoodModel and "
+                    "compute the loglikelihood from endog and exog instead."
+                )
+            # the names of extra parameters, given as extra_params_names or
+            # added by fit, are not constructor arguments of the model
+            k_names = len(fitmod.exog_names or [])
+            extra_names = self.model.exog_names[k_names:]
+            if extra_names:
+                # as in fit, extra parameters that the model counts in k_extra
+                # are already subtracted from df_resid
+                k_counted = getattr(fitmod, "k_extra", 0)
+                fitmod._set_extra_params_names(extra_names)
+                fitmod.df_resid += k_counted
             if hascloneattr:
                 for attr in self.model.cloneattr:
                     setattr(fitmod, attr, getattr(self.model, attr))
@@ -2529,25 +3033,19 @@ class ResultMixin:
         return results.mean(0), results.std(0), results
 
     def get_nlfun(self, fun):
-        """
-        get_nlfun
-
-        This is not Implemented
-        """
+        """Get delta-method function for nonlinear tests, not implemented"""
         # I think this is supposed to get the delta method that is currently
         # in miscmodels count (as part of Poisson example)
         raise NotImplementedError
 
 
-class _LLRMixin():
-    """Mixin class for Null model and likelihood ratio
-    """
+class _LLRMixin:
+    """Mixin class for Null model and likelihood ratio"""
+
     # methods copied from DiscreteResults, adjusted pseudo R2
 
     def pseudo_rsquared(self, kind="mcf"):
-        """
-        McFadden's pseudo-R-squared. `1 - (llf / llnull)`
-        """
+        """McFadden's pseudo-R-squared. `1 - (llf / llnull)`"""
         kind = kind.lower()
         if kind.startswith("mcf"):
             prsq = 1 - self.llf / self.llnull
@@ -2559,29 +3057,27 @@ class _LLRMixin():
 
     @cache_readonly
     def llr(self):
-        """
-        Likelihood ratio chi-squared statistic; `-2*(llnull - llf)`
-        """
-        return -2*(self.llnull - self.llf)
+        """Likelihood ratio chi-squared statistic; `-2*(llnull - llf)`"""
+        return -2 * (self.llnull - self.llf)
 
     @cache_readonly
     def llr_pvalue(self):
         """
         The chi-squared probability of getting a log-likelihood ratio
         statistic greater than llr.  llr has a chi-squared distribution
-        with degrees of freedom `df_model`.
+        with degrees of freedom `df_model`
         """
         # see also RegressionModel compare_lr_test
         llr = self.llr
         df_full = self.df_resid
         df_restr = self.df_resid_null
-        lrdf = (df_restr - df_full)
+        lrdf = df_restr - df_full
         self.df_lr_null = lrdf
         return stats.distributions.chi2.sf(llr, lrdf)
 
     def set_null_options(self, llnull=None, attach_results=True, **kwargs):
         """
-        Set the fit options for the Null (constant-only) model.
+        Set the fit options for the Null (constant-only) model
 
         This resets the cache for related attributes which is potentially
         fragile. This only sets the option, the null model is estimated
@@ -2589,45 +3085,43 @@ class _LLRMixin():
 
         Parameters
         ----------
-        llnull : {None, float}
+        llnull : float, optional
             If llnull is not None, then the value will be directly assigned to
             the cached attribute "llnull".
-        attach_results : bool
+        attach_results : bool, optional
             Sets an internal flag whether the results instance of the null
             model should be attached. By default without calling this method,
-            thenull model results are not attached and only the loglikelihood
+            the null model results are not attached and only the loglikelihood
             value llnull is stored.
         **kwargs
             Additional keyword arguments used as fit keyword arguments for the
-            null model. The override and model default values.
+            null model. These override the model default values.
 
         Notes
         -----
         Modifies attributes of this instance, and so has no return.
         """
         # reset cache, note we need to add here anything that depends on
-        # llnullor the null model. If something is missing, then the attribute
+        # llnull or the null model. If something is missing, then the attribute
         # might be incorrect.
-        self._cache.pop('llnull', None)
-        self._cache.pop('llr', None)
-        self._cache.pop('llr_pvalue', None)
-        self._cache.pop('prsquared', None)
-        if hasattr(self, 'res_null'):
+        self._cache.pop("llnull", None)
+        self._cache.pop("llr", None)
+        self._cache.pop("llr_pvalue", None)
+        self._cache.pop("prsquared", None)
+        if hasattr(self, "res_null"):
             del self.res_null
 
         if llnull is not None:
-            self._cache['llnull'] = llnull
+            self._cache["llnull"] = llnull
         self._attach_nullmodel = attach_results
         self._optim_kwds_null = kwargs
 
     @cache_readonly
     def llnull(self):
-        """
-        Value of the constant-only loglikelihood
-        """
+        """Value of the constant-only loglikelihood"""
         model = self.model
         kwds = model._get_init_kwds().copy()
-        for key in getattr(model, '_null_drop_keys', []):
+        for key in getattr(model, "_null_drop_keys", []):
             del kwds[key]
         # TODO: what parameters to pass to fit?
         mod_null = model.__class__(model.endog, np.ones(self.nobs), **kwds)
@@ -2635,33 +3129,40 @@ class _LLRMixin():
         # in the meantime, try hard to converge. see
         # TestPoissonConstrained1a.test_smoke
 
-        optim_kwds = getattr(self, '_optim_kwds_null', {}).copy()
+        optim_kwds = getattr(self, "_optim_kwds_null", {}).copy()
 
-        if 'start_params' in optim_kwds:
+        if "start_params" in optim_kwds:
             # user provided
-            sp_null = optim_kwds.pop('start_params')
-        elif hasattr(model, '_get_start_params_null'):
+            sp_null = optim_kwds.pop("start_params")
+        elif hasattr(model, "_get_start_params_null"):
             # get moment estimates if available
             sp_null = model._get_start_params_null()
         else:
             sp_null = None
 
-        opt_kwds = dict(method='bfgs', warn_convergence=False, maxiter=10000,
-                        disp=0)
+        opt_kwds = dict(method="bfgs", warn_convergence=False, maxiter=10000, disp=0)
         opt_kwds.update(optim_kwds)
 
         if optim_kwds:
             res_null = mod_null.fit(start_params=sp_null, **opt_kwds)
         else:
             # this should be a reasonably method case across versions
-            res_null = mod_null.fit(start_params=sp_null, method='nm',
-                                    warn_convergence=False,
-                                    maxiter=10000, disp=0)
-            res_null = mod_null.fit(start_params=res_null.params, method='bfgs',
-                                    warn_convergence=False,
-                                    maxiter=10000, disp=0)
+            res_null = mod_null.fit(
+                start_params=sp_null,
+                method="nm",
+                warn_convergence=False,
+                maxiter=10000,
+                disp=0,
+            )
+            res_null = mod_null.fit(
+                start_params=res_null.params,
+                method="bfgs",
+                warn_convergence=False,
+                maxiter=10000,
+                disp=0,
+            )
 
-        if getattr(self, '_attach_nullmodel', False) is not False:
+        if getattr(self, "_attach_nullmodel", False) is not False:
             self.res_null = res_null
 
         self.k_null = len(res_null.params)
@@ -2671,20 +3172,15 @@ class _LLRMixin():
 
 class GenericLikelihoodModelResults(LikelihoodModelResults, ResultMixin):
     """
-    A results class for the discrete dependent variable models.
-
-    ..Warning :
-
-    The following description has not been updated to this version/class.
-    Where are AIC, BIC, ....? docstring looks like copy from discretemod
+    A results class for the discrete dependent variable models
 
     Parameters
     ----------
-    model : A DiscreteModel instance
-    mlefit : instance of LikelihoodResults
+    model : GenericLikelihoodModel instance
+        The fitted model instance.
+    mlefit : LikelihoodModelResults instance
         This contains the numerical optimization results as returned by
-        LikelihoodModel.fit(), in a superclass of GnericLikelihoodModels
-
+        LikelihoodModel.fit(), in a superclass of GenericLikelihoodModels.
 
     Attributes
     ----------
@@ -2700,7 +3196,7 @@ class GenericLikelihoodModelResults(LikelihoodModelResults, ResultMixin):
         See model definition.
     df_model : float
         See model definition.
-    fitted_values : ndarray
+    fittedvalues : ndarray
         Linear predictor XB.
     llf : float
         Value of the loglikelihood
@@ -2721,11 +3217,15 @@ class GenericLikelihoodModelResults(LikelihoodModelResults, ResultMixin):
         self.endog = model.endog
         self.exog = model.exog
         self.nobs = model.endog.shape[0]
+        # Does not call Results.__init__, so set these directly; needed for
+        # remove_data() to work (it assumes both attributes exist).
+        self._data_attr = ["endog", "exog"]
+        self._data_in_cache = ["fittedvalues", "resid", "wresid"]
 
         # TODO: possibly move to model.fit()
         #       and outsource together with patching names
         k_extra = getattr(self.model, "k_extra", 0)
-        if hasattr(model, 'df_model') and not np.isnan(model.df_model):
+        if hasattr(model, "df_model") and not np.isnan(model.df_model):
             self.df_model = model.df_model
         else:
             df_model = len(mlefit.params) - self.model.k_constant - k_extra
@@ -2733,7 +3233,7 @@ class GenericLikelihoodModelResults(LikelihoodModelResults, ResultMixin):
             # retrofitting the model, used in t_test TODO: check design
             self.model.df_model = df_model
 
-        if hasattr(model, 'df_resid') and not np.isnan(model.df_resid):
+        if hasattr(model, "df_resid") and not np.isnan(model.df_resid):
             self.df_resid = model.df_resid
         else:
             self.df_resid = self.endog.shape[0] - self.df_model - k_extra
@@ -2747,29 +3247,44 @@ class GenericLikelihoodModelResults(LikelihoodModelResults, ResultMixin):
         # checks mainly for adding new models or subclassing
 
         if self.df_model + self.model.k_constant + k_extra != k_params:
-            warnings.warn("df_model + k_constant + k_extra "
-                          "differs from k_params")
+            warnings.warn(
+                "df_model + k_constant + k_extra differs from k_params",
+                UserWarning,
+                stacklevel=2,
+            )
 
         if self.df_resid != self.nobs - k_params:
-            warnings.warn("df_resid differs from nobs - k_params")
+            warnings.warn("df_resid differs from nobs - k_params", stacklevel=2)
 
     def get_prediction(
-            self,
-            exog=None,
-            which="mean",
-            transform=True,
-            row_labels=None,
-            average=False,
-            agg_weights=None,
-            **kwargs
-            ):
+        self,
+        exog=None,
+        which="mean",
+        transform=True,
+        row_labels=None,
+        average=False,
+        agg_weights=None,
+        **kwargs,
+    ):
         """
-        Compute prediction results when endpoint transformation is valid.
+        Compute prediction results when endpoint transformation is valid
 
         Parameters
         ----------
         exog : array_like, optional
-            The values for which you want to predict.
+            The values for which you want to predict. If None, then the
+            model's exog together with the offset and exposure stored in
+            the model are used, as in ``predict``. If exog is given, then
+            the stored offset and exposure are not used unless they are
+            passed explicitly.
+
+            .. versionchanged:: 0.16.0
+
+               Without exog, the stored offset and exposure are now used.
+        which : str, optional
+            Which statistic is to be predicted. Default is "mean".
+            The available statistics and options depend on the model.
+            See the model.predict docstring.
         transform : bool, optional
             If the model was fit via a formula, do you want to pass
             exog through the formula. Default is True. E.g., if you fit
@@ -2777,23 +3292,19 @@ class GenericLikelihoodModelResults(LikelihoodModelResults, ResultMixin):
             you can pass a data structure that contains x1 and x2 in
             their original form. Otherwise, you'd need to log the data
             first.
-        which : str
-            Which statistic is to be predicted. Default is "mean".
-            The available statistics and options depend on the model.
-            see the model.predict docstring
-        row_labels : list of str or None
-            If row_lables are provided, then they will replace the generated
+        row_labels : list of str or None, optional
+            If row_labels are provided, then they will replace the generated
             labels.
-        average : bool
+        average : bool, optional
             If average is True, then the mean prediction is computed, that is,
             predictions are computed for individual exog and then the average
             over observation is used.
             If average is False, then the results are the predictions for all
-            observations, i.e. same length as ``exog``.
+            observations, i.e., same length as ``exog``.
         agg_weights : ndarray, optional
             Aggregation weights, only used if average is True.
             The weights are not normalized.
-        **kwargs :
+        **kwargs
             Some models can take additional keyword arguments, such as offset,
             exposure or additional exog in multi-part models like zero inflated
             models.
@@ -2809,6 +3320,18 @@ class GenericLikelihoodModelResults(LikelihoodModelResults, ResultMixin):
         Notes
         -----
         Status: new in 0.14, experimental
+
+        The confidence intervals use the t distribution if ``use_t`` is True,
+        with ``df_resid_inference`` degrees of freedom if the results have it
+        (``n_groups - 1`` with ``cov_type="cluster"``, for example) and
+        ``df_resid`` otherwise. They use the normal distribution if ``use_t``
+        is False, if ``average`` is True and if ``which`` is not "mean" or
+        "linear".
+
+        .. versionchanged:: 0.16.0
+
+           The t distribution uses ``df_resid_inference`` instead of
+           ``df_resid`` if the results have it.
         """
         from statsmodels.base._prediction_inference import get_prediction
 
@@ -2822,24 +3345,25 @@ class GenericLikelihoodModelResults(LikelihoodModelResults, ResultMixin):
             row_labels=row_labels,
             average=average,
             agg_weights=agg_weights,
-            pred_kwds=pred_kwds
-            )
+            pred_kwds=pred_kwds,
+        )
         return res
 
-    def summary(self, yname=None, xname=None, title=None, alpha=.05):
-        """Summarize the Regression Results
+    def summary(self, yname=None, xname=None, title=None, alpha=0.05):
+        """
+        Summarize the Regression Results
 
         Parameters
         ----------
         yname : str, optional
             Default is `y`
-        xname : list[str], optional
+        xname : list of str, optional
             Names for the exogenous variables, default is "var_xx".
             Must match the number of parameters in the model
         title : str, optional
             Title for the top table. If not None, then this replaces the
             default title
-        alpha : float
+        alpha : float, optional
             significance level for the confidence intervals
 
         Returns
@@ -2853,30 +3377,39 @@ class GenericLikelihoodModelResults(LikelihoodModelResults, ResultMixin):
         statsmodels.iolib.summary.Summary : class to hold summary results
         """
 
-        top_left = [('Dep. Variable:', None),
-                    ('Model:', None),
-                    ('Method:', ['Maximum Likelihood']),
-                    ('Date:', None),
-                    ('Time:', None),
-                    ('No. Observations:', None),
-                    ('Df Residuals:', None),
-                    ('Df Model:', None),
-                    ]
+        top_left = [
+            ("Dep. Variable:", None),
+            ("Model:", None),
+            ("Method:", ["Maximum Likelihood"]),
+            ("Date:", None),
+            ("Time:", None),
+            ("No. Observations:", None),
+            ("Df Residuals:", None),
+            ("Df Model:", None),
+        ]
 
-        top_right = [('Log-Likelihood:', None),
-                     ('AIC:', ["%#8.4g" % self.aic]),
-                     ('BIC:', ["%#8.4g" % self.bic])
-                     ]
+        top_right = [
+            ("Log-Likelihood:", None),
+            ("AIC:", [f"{self.aic:#8.4g}"]),
+            ("BIC:", [f"{self.bic:#8.4g}"]),
+        ]
 
         if title is None:
-            title = self.model.__class__.__name__ + ' ' + "Results"
+            title = self.model.__class__.__name__ + " " + "Results"
 
         # create summary table instance
         from statsmodels.iolib.summary import Summary
+
         smry = Summary()
-        smry.add_table_2cols(self, gleft=top_left, gright=top_right,
-                             yname=yname, xname=xname, title=title)
-        smry.add_table_params(self, yname=yname, xname=xname, alpha=alpha,
-                              use_t=self.use_t)
+        smry.add_table_2cols(
+            self,
+            gleft=top_left,
+            gright=top_right,
+            yname=yname,
+            title=title,
+        )
+        smry.add_table_params(
+            self, yname=yname, xname=xname, alpha=alpha, use_t=self.use_t
+        )
 
         return smry

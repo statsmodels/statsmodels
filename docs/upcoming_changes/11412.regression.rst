@@ -1,0 +1,4 @@
+- ``QuantReg.fit`` raises a ``TypeError`` for a ``q`` that is an array with
+  several values, a string, a list, ``None`` or a bool, and its ``ValueError``
+  for a ``q`` outside (0, 1) names the value and covers NaN, which failed in
+  the SVD. :pr:`11412`

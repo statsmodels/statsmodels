@@ -1,0 +1,5 @@
+- Correct the docstring of ``fit_elasticnet``, used by ``fit_regularized``
+  with ``method="elastic_net"``: ``alpha``, ``L1_wt``, ``cnvrg_tol`` and
+  ``zero_tol`` are floats, and the returned results are a
+  ``RegularizedResults`` without ``refit`` and the results of the model's
+  ``fit`` with it. :pr:`12072`

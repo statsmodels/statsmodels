@@ -1,0 +1,4 @@
+- Results of continuously updating GMM with a ``weights_method`` or ``wargs``
+  other than the default change. The weight matrix, J statistic and standard
+  errors of every such fit are computed at the estimate, not at the last point
+  the optimizer evaluated, and change slightly. :pr:`11903`

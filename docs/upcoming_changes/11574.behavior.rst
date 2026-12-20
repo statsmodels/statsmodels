@@ -1,0 +1,6 @@
+- ``QuantReg`` halves the bandwidth until ``q +- h`` is inside (0, 1), so
+  standard errors that were ``nan`` are finite; ``QuantRegResults.cov_type``
+  is the ``vcov`` value and the summary says "Method: IRLS". The dimension
+  reduction models raise ``MissingDataError`` for missing ``endog``, and
+  ``ProcessMLE`` uses a symmetrized Hessian and labels its statistics
+  ``z``. :issue:`2483`, :pr:`11574`

@@ -4,27 +4,55 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from scipy.stats import norm
+from scipy import stats
 
 from statsmodels.base.data import PandasData
-from statsmodels.tools.decorators import cache_readonly
+from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.eval_measures import aic, aicc, bic, hqic
-from statsmodels.tools.sm_exceptions import PrecisionWarning
 from statsmodels.tools.numdiff import (
     _get_epsilon,
     approx_fprime,
     approx_fprime_cs,
     approx_hess_cs,
 )
-from statsmodels.tools.tools import pinv_extended
+from statsmodels.tools.sm_exceptions import PrecisionWarning
+from statsmodels.tools.tools import _pinv_extended_scaled
+from statsmodels.tools.validation import string_like
 import statsmodels.tsa.base.tsa_model as tsbase
-from statsmodels.tsa.statespace.tools import _safe_cond
+from statsmodels.tsa.statespace.tools import (
+    _COV_NOT_PSD_MESSAGE,
+    _cov_params_not_psd,
+    _safe_cond,
+)
+from statsmodels.tsa.stattools._stattools import (
+    breakvar_heteroskedasticity_test,
+)
 
 
 class StateSpaceMLEModel(tsbase.TimeSeriesModel):
     """
-    This is a temporary base model from ETS, here I just copy everything I need
-    from statespace.mlemodel.MLEModel
+    Temporary base model for use with the exponential smoothing models; copies
+    the functionality needed from statespace.mlemodel.MLEModel
+
+    Parameters
+    ----------
+    endog : array_like
+        The observed time-series process :math:`y`.
+    exog : array_like, optional
+        Array of exogenous regressors.
+    dates : array_like, optional
+        An array-like object of datetime objects. If a pandas object is given
+        for endog or exog, it is assumed to have a DateIndex.
+    freq : str, optional
+        The frequency of the time-series. A Pandas offset or 'B', 'D', 'W',
+        'M', 'A', or 'Q'. This is optional if dates are given.
+    missing : str, optional
+        Available options are 'none', 'drop', and 'raise'. If 'none', no nan
+        checking is done. If 'drop', any observations with nans are dropped.
+        If 'raise', an error is raised. Default is 'none'.
+    **kwargs
+        Keyword arguments used to construct the state space representation
+        of the model and stored so that the model can be recreated.
     """
 
     def __init__(
@@ -64,11 +92,12 @@ class StateSpaceMLEModel(tsbase.TimeSeriesModel):
         for param_name in param_names:
             if param_name not in self.param_names:
                 raise ValueError(
-                    'Invalid parameter name passed: "%s".' % param_name
+                    f'Invalid parameter name passed: "{param_name}".'
                 )
 
     @property
     def k_params(self):
+        """The number of parameters in the model"""
         return len(self.param_names)
 
     @contextlib.contextmanager
@@ -94,7 +123,7 @@ class StateSpaceMLEModel(tsbase.TimeSeriesModel):
         if self._fixed_params is None:
             self._fixed_params = {}
             self._params_index = OrderedDict(
-                zip(self.param_names, np.arange(self.k_params))
+                zip(self.param_names, np.arange(self.k_params), strict=True)
             )
 
         # Cache the current fixed parameters
@@ -123,7 +152,7 @@ class StateSpaceMLEModel(tsbase.TimeSeriesModel):
         # Update associated values
         self._has_fixed_params = True
         self._fixed_params_index = [
-            self._params_index[key] for key in self._fixed_params.keys()
+            self._params_index[key] for key in self._fixed_params
         ]
         self._free_params_index = list(
             set(np.arange(self.k_params)).difference(self._fixed_params_index)
@@ -140,7 +169,7 @@ class StateSpaceMLEModel(tsbase.TimeSeriesModel):
 
     def fit_constrained(self, constraints, start_params=None, **fit_kwds):
         """
-        Fit the model with some parameters subject to equality constraints.
+        Fit the model with some parameters subject to equality constraints
 
         Parameters
         ----------
@@ -168,9 +197,7 @@ class StateSpaceMLEModel(tsbase.TimeSeriesModel):
 
     @property
     def start_params(self):
-        """
-        (array) Starting parameters for maximum likelihood estimation.
-        """
+        """Starting parameters for maximum likelihood estimation"""
         if hasattr(self, "_start_params"):
             return self._start_params
         else:
@@ -179,14 +206,17 @@ class StateSpaceMLEModel(tsbase.TimeSeriesModel):
     @property
     def param_names(self):
         """
-        (list of str) List of human readable parameter names (for parameters
-        actually included in the model).
+        List of human readable parameter names (for parameters actually included in the model)
+
+        Subclasses define them in ``_param_names``. Otherwise they are
+        "param.0", "param.1", ..., one for each of the `start_params`, or
+        an empty list if the model has no `start_params`.
         """
         if hasattr(self, "_param_names"):
             return self._param_names
         else:
             try:
-                names = ["param.%d" % i for i in range(len(self.start_params))]
+                names = [f"param.{i:d}" for i in range(len(self.start_params))]
             except NotImplementedError:
                 names = []
             return names
@@ -195,12 +225,10 @@ class StateSpaceMLEModel(tsbase.TimeSeriesModel):
     def from_formula(
         cls, formula, data, subset=None, drop_cols=None, *args, **kwargs
     ):
-        """
-        Not implemented for state space models
-        """
+        """Not implemented for state space models"""
         raise NotImplementedError
 
-    def _wrap_data(self, data, start_idx, end_idx, names=None):
+    def _wrap_data(self, data, start_idx, end_idx, names=None, index=None):
         # TODO: check if this is reasonable for statespace
         # squeezing data: data may be:
         # - m x n: m dates, n simulations -> squeeze does nothing
@@ -210,40 +238,18 @@ class StateSpaceMLEModel(tsbase.TimeSeriesModel):
         if data.ndim > 1 and data.shape[1] == 1:
             data = np.squeeze(data, axis=1)
         if self.use_pandas:
-            if data.shape[0]:
-                _, _, _, index = self._get_prediction_index(start_idx, end_idx)
-            else:
-                index = None
+            _, _, _, index = self._get_prediction_index(start_idx, end_idx, index)
             if data.ndim < 2:
                 data = pd.Series(data, index=index, name=names)
             else:
                 data = pd.DataFrame(data, index=index, columns=names)
         return data
 
-    def _wrap_results(
-        self,
-        params,
-        result,
-        return_raw,
-        cov_type=None,
-        cov_kwds=None,
-        results_class=None,
-        wrapper_class=None,
-    ):
+    def _wrap_results(self, params, result, return_raw):
         if not return_raw:
             # Wrap in a results object
-            result_kwargs = {}
-            if cov_type is not None:
-                result_kwargs["cov_type"] = cov_type
-            if cov_kwds is not None:
-                result_kwargs["cov_kwds"] = cov_kwds
-
-            if results_class is None:
-                results_class = self._res_classes["fit"][0]
-            if wrapper_class is None:
-                wrapper_class = self._res_classes["fit"][1]
-
-            res = results_class(self, params, result, **result_kwargs)
+            results_class, wrapper_class = self._res_classes["fit"]
+            res = results_class(self, params, result)
             result = wrapper_class(res)
         return result
 
@@ -251,14 +257,14 @@ class StateSpaceMLEModel(tsbase.TimeSeriesModel):
         # the default epsilon can be too small
         # inversion_method = INVERT_UNIVARIATE | SOLVE_LU
         epsilon = _get_epsilon(params, 2., None, len(params))
-        kwargs['transformed'] = True
-        kwargs['complex_step'] = True
+        kwargs["transformed"] = True
+        kwargs["complex_step"] = True
         return approx_fprime_cs(params, self.loglike, epsilon=epsilon,
                                 kwargs=kwargs)
 
     def _score_finite_difference(self, params, approx_centered=False,
                                  **kwargs):
-        kwargs['transformed'] = True
+        kwargs["transformed"] = True
         return approx_fprime(params, self.loglike, kwargs=kwargs,
                              centered=approx_centered)
 
@@ -266,9 +272,9 @@ class StateSpaceMLEModel(tsbase.TimeSeriesModel):
                                    **kwargs):
         params = np.array(params, ndmin=1)
 
-        warnings.warn('Calculation of the Hessian using finite differences'
-                      ' is usually subject to substantial approximation'
-                      ' errors.',
+        warnings.warn("Calculation of the Hessian using finite differences"
+                      " is usually subject to substantial approximation"
+                      " errors.",
                       PrecisionWarning,
                       stacklevel=3,
                       )
@@ -286,14 +292,11 @@ class StateSpaceMLEModel(tsbase.TimeSeriesModel):
         return hessian / (self.nobs_effective)
 
     def _hessian_complex_step(self, params, **kwargs):
-        """
-        Hessian matrix computed by second-order complex-step differentiation
-        on the `loglike` function.
-        """
+        """Hessian matrix computed by second-order complex-step differentiation on the `loglike` function"""
         # the default epsilon can be too small
         epsilon = _get_epsilon(params, 3., None, len(params))
-        kwargs['transformed'] = True
-        kwargs['complex_step'] = True
+        kwargs["transformed"] = True
+        kwargs["complex_step"] = True
         hessian = approx_hess_cs(
             params, self.loglike, epsilon=epsilon, kwargs=kwargs)
 
@@ -304,20 +307,22 @@ class StateSpaceMLEModel(tsbase.TimeSeriesModel):
 
 class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
     r"""
-    Class to hold results from fitting a state space model.
+    Class to hold results from fitting a state space model
 
     Parameters
     ----------
-    model : MLEModel instance
+    model : Model instance
         The fitted model instance
     params : ndarray
         Fitted parameters
+    scale : float, optional
+        An optional scale parameter for the model. Default is 1.0.
 
     Attributes
     ----------
     model : Model instance
         A reference to the model that was fit.
-    nobs : float
+    nobs : int
         The number of observations used to fit the model.
     params : ndarray
         The parameters of the model.
@@ -342,7 +347,7 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
             self._fixed_params = None
             self.fixed_params = []
         self.param_names = [
-            "%s (fixed)" % name if name in self.fixed_params else name
+            f"{name} (fixed)" if name in self.fixed_params else name
             for name in (self.data.param_names or [])
         ]
 
@@ -354,98 +359,83 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
 
     @cache_readonly
     def nobs_effective(self):
+        """The number of observations used to fit the model, after adjustments"""
         raise NotImplementedError
 
     @cache_readonly
     def df_resid(self):
+        """The residual degrees of freedom"""
         return self.nobs_effective - self.df_model
 
     @cache_readonly
     def aic(self):
-        """
-        (float) Akaike Information Criterion
-        """
+        """The Akaike Information Criterion"""
         return aic(self.llf, self.nobs_effective, self.df_model)
 
     @cache_readonly
     def aicc(self):
-        """
-        (float) Akaike Information Criterion with small sample correction
-        """
+        """The Akaike Information Criterion with small sample correction"""
         return aicc(self.llf, self.nobs_effective, self.df_model)
 
     @cache_readonly
     def bic(self):
-        """
-        (float) Bayes Information Criterion
-        """
+        """The Bayes Information Criterion"""
         return bic(self.llf, self.nobs_effective, self.df_model)
 
     @cache_readonly
     def fittedvalues(self):
+        """The predicted values of the model"""
         # TODO
         raise NotImplementedError
 
     @cache_readonly
     def hqic(self):
-        """
-        (float) Hannan-Quinn Information Criterion
-        """
+        """The Hannan-Quinn Information Criterion"""
         # return (-2 * self.llf +
         #         2 * np.log(np.log(self.nobs_effective)) * self.df_model)
         return hqic(self.llf, self.nobs_effective, self.df_model)
 
     @cache_readonly
     def llf(self):
-        """
-        (float) The value of the log-likelihood function evaluated at `params`.
-        """
+        """The value of the log-likelihood function evaluated at `params`"""
         raise NotImplementedError
 
     @cache_readonly
     def mae(self):
-        """
-        (float) Mean absolute error
-        """
+        """The mean absolute error"""
         return np.mean(np.abs(self.resid))
 
     @cache_readonly
     def mse(self):
-        """
-        (float) Mean squared error
-        """
+        """The mean squared error"""
         return self.sse / self.nobs
 
     @cache_readonly
     def pvalues(self):
         """
-        (array) The p-values associated with the z-statistics of the
-        coefficients. Note that the coefficients are assumed to have a Normal
-        distribution.
+        The p-values associated with the z-statistics of the coefficients.
+        Note that the coefficients are assumed to have a Normal distribution.
         """
         pvalues = np.zeros_like(self.zvalues) * np.nan
         mask = np.ones_like(pvalues, dtype=bool)
         mask[self._free_params_index] = True
         mask &= ~np.isnan(self.zvalues)
-        pvalues[mask] = norm.sf(np.abs(self.zvalues[mask])) * 2
+        pvalues[mask] = stats.norm.sf(np.abs(self.zvalues[mask])) * 2
         return pvalues
 
     @cache_readonly
     def resid(self):
+        """The model residuals"""
         raise NotImplementedError
 
     @cache_readonly
     def sse(self):
-        """
-        (float) Sum of squared errors
-        """
+        """The sum of squared errors"""
         return np.sum(self.resid ** 2)
 
     @cache_readonly
     def zvalues(self):
-        """
-        (array) The z-statistics for the coefficients.
-        """
+        """The z-statistics for the coefficients"""
         return self.params / self.bse
 
     def _get_prediction_start_index(self, anchor):
@@ -460,8 +450,6 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
                 iloc = iloc.start
             iloc += 1  # anchor is one before start of prediction/simulation
 
-        if iloc < 0:
-            iloc = self.nobs + iloc
         if iloc > self.nobs:
             raise ValueError("Cannot anchor simulation outside of the sample.")
         return iloc
@@ -483,23 +471,22 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
         if len(self.fixed_params) > 0:
             mask = np.ix_(self._free_params_index, self._free_params_index)
             if len(self.fixed_params) < self.k_params:
-                (tmp, singular_values) = pinv_extended(evaluated_hessian[mask])
+                (tmp, singular_values) = _pinv_extended_scaled(evaluated_hessian[mask])
             else:
                 tmp, singular_values = np.nan, [np.nan]
             neg_cov = np.zeros_like(evaluated_hessian) * np.nan
             neg_cov[mask] = tmp
         else:
-            (neg_cov, singular_values) = pinv_extended(evaluated_hessian)
+            (neg_cov, singular_values) = _pinv_extended_scaled(evaluated_hessian)
 
         self.model.update(self.params, transformed=True, includes_fixed=True)
-        if self._rank is None:
-            self._rank = np.linalg.matrix_rank(np.diag(singular_values))
+        self._rank = np.linalg.matrix_rank(np.diag(singular_values))
         return -neg_cov
 
     @cache_readonly
     def cov_params_approx(self):
         """
-        (array) The variance / covariance matrix. Computed using the numerical
+        The variance / covariance matrix, computed using the numerical
         Hessian approximated by complex step or finite differences methods.
         """
         return self._cov_params_approx(
@@ -514,10 +501,10 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
 
         Parameters
         ----------
-        method : {'ljungbox','boxpierece', None}
+        method : {'ljungbox', 'boxpierce', None}
             The statistical test for serial correlation. If None, an attempt is
             made to select an appropriate test.
-        lags : None, int or array_like
+        lags : int or array_like of int, optional
             If lags is an integer then this is taken to be the largest lag
             that is included, the test result is reported for all smaller lag
             length.
@@ -527,6 +514,11 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
             If lags is None, then the default maxlag is min(10, nobs//5) for
             non-seasonal time series and min (2*m, nobs//5) for seasonal time
             series.
+
+            .. versionchanged:: 0.16.0
+
+               The default for non-seasonal models is min(10, nobs//5). It
+               was min(2, nobs//5), as if they had a season of length 1.
 
         Returns
         -------
@@ -552,52 +544,52 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
         Output is nan for any endogenous variable which has missing values.
         """
         if method is None:
-            method = 'ljungbox'
+            method = "ljungbox"
+        method = string_like(
+            method, "method", options=("ljungbox", "boxpierce")
+        )
 
         if self.standardized_forecasts_error is None:
-            raise ValueError('Cannot compute test statistic when standardized'
-                             ' forecast errors have not been computed.')
+            raise ValueError("Cannot compute test statistic when standardized"
+                             " forecast errors have not been computed.")
 
-        if method == 'ljungbox' or method == 'boxpierce':
-            from statsmodels.stats.diagnostic import acorr_ljungbox
-            if hasattr(self, "loglikelihood_burn"):
-                d = np.maximum(self.loglikelihood_burn, self.nobs_diffuse)
-                # This differs from self.nobs_effective because here we want to
-                # exclude exact diffuse periods, whereas self.nobs_effective
-                # only excludes explicitly burned (usually approximate diffuse)
-                # periods.
-                nobs_effective = self.nobs - d
-            else:
-                nobs_effective = self.nobs_effective
-            output = []
-
-            # Default lags for acorr_ljungbox is 40, but may not always have
-            # that many observations
-            if lags is None:
-                seasonal_periods = getattr(self.model, "seasonal_periods", 0)
-                if seasonal_periods:
-                    lags = min(2 * seasonal_periods, nobs_effective // 5)
-                else:
-                    lags = min(10, nobs_effective // 5)
-
-            cols = [2, 3] if method == 'boxpierce' else [0, 1]
-            for i in range(self.model.k_endog):
-                if hasattr(self, "filter_results"):
-                    x = self.filter_results.standardized_forecasts_error[i][d:]
-                else:
-                    x = self.standardized_forecasts_error
-                results = acorr_ljungbox(
-                    x, lags=lags, boxpierce=(method == 'boxpierce')
-                )
-                output.append(np.asarray(results)[:, cols].T)
-
-            output = np.c_[output]
+        from statsmodels.stats.diagnostic import acorr_ljungbox
+        if hasattr(self, "loglikelihood_burn"):
+            d = np.maximum(self.loglikelihood_burn, self.nobs_diffuse)
+            # This differs from self.nobs_effective because here we want to
+            # exclude exact diffuse periods, whereas self.nobs_effective
+            # only excludes explicitly burned (usually approximate diffuse)
+            # periods.
+            nobs_effective = self.nobs - d
         else:
-            raise NotImplementedError('Invalid serial correlation test'
-                                      ' method.')
+            nobs_effective = self.nobs_effective
+        output = []
+
+        # Default lags for acorr_ljungbox is 40, but may not always have
+        # that many observations
+        if lags is None:
+            seasonal_periods = getattr(self.model, "seasonal_periods", 0)
+            # non-seasonal ETS models have seasonal_periods = 1
+            if seasonal_periods > 1:
+                lags = min(2 * seasonal_periods, nobs_effective // 5)
+            else:
+                lags = min(10, nobs_effective // 5)
+
+        cols = [2, 3] if method == "boxpierce" else [0, 1]
+        for i in range(self.model.k_endog):
+            if hasattr(self, "filter_results"):
+                x = self.filter_results.standardized_forecasts_error[i][d:]
+            else:
+                x = self.standardized_forecasts_error
+            results = acorr_ljungbox(
+                x, lags=lags, boxpierce=(method == "boxpierce")
+            )
+            output.append(np.asarray(results)[:, cols].T)
+
+        output = np.c_[output]
         return output
 
-    def test_heteroskedasticity(self, method, alternative='two-sided',
+    def test_heteroskedasticity(self, method, alternative="two-sided",
                                 use_f=True):
         r"""
         Test for heteroskedasticity of standardized residuals
@@ -613,13 +605,13 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
             The statistical test for heteroskedasticity. Must be 'breakvar'
             for test of a break in the variance. If None, an attempt is
             made to select an appropriate test.
-        alternative : str, 'increasing', 'decreasing' or 'two-sided'
+        alternative : {'increasing', 'decreasing', 'two-sided'}, optional
             This specifies the alternative for the p-value calculation. Default
             is two-sided.
         use_f : bool, optional
             Whether or not to compare against the asymptotic distribution
             (chi-squared) or the approximate small-sample distribution (F).
-            Default is True (i.e. default is to compare against an F
+            Default is True (i.e., default is to compare against an F
             distribution).
 
         Returns
@@ -631,6 +623,10 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
             an array of size 2 corresponding to the first endogenous variable,
             where `het[0][0]` is the test statistic, and `het[0][1]` is the
             p-value.
+
+        See Also
+        --------
+        statsmodels.tsa.stattools.breakvar_heteroskedasticity_test
 
         Notes
         -----
@@ -656,16 +652,17 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
         .. math::
 
             H(h) = \sum_{t=T-h+1}^T  \tilde v_t^2
-            \Bigg / \sum_{t=d+1}^{d+1+h} \tilde v_t^2
+            \Bigg / \sum_{t=d+1}^{d+h} \tilde v_t^2
 
-        where :math:`d` = max(loglikelihood_burn, nobs_diffuse)` (usually
+        where :math:`d` = max(loglikelihood_burn, nobs_diffuse) (usually
         corresponding to diffuse initialization under either the approximate
-        or exact approach).
+        or exact approach) and :math:`h` is :math:`(T - d) / 3` rounded to
+        the nearest integer.
 
         This statistic can be tested against an :math:`F(h,h)` distribution.
         Alternatively, :math:`h H(h)` is asymptotically distributed according
         to :math:`\chi_h^2`; this second test can be applied by passing
-        `asymptotic=True` as an argument.
+        ``use_f=False`` as an argument.
 
         See section 5.4 of [1]_ for the above formula and discussion, as well
         as additional details.
@@ -680,104 +677,47 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
                *Models and the Kalman Filter.* Cambridge University Press.
         """
         if method is None:
-            method = 'breakvar'
+            method = "breakvar"
+        _ = string_like(method, "method", options=("breakvar",))
 
         if self.standardized_forecasts_error is None:
-            raise ValueError('Cannot compute test statistic when standardized'
-                             ' forecast errors have not been computed.')
+            raise ValueError("Cannot compute test statistic when standardized"
+                             " forecast errors have not been computed.")
 
-        if method == 'breakvar':
-            # Store some values
-            if hasattr(self, "filter_results"):
-                squared_resid = (
-                    self.filter_results.standardized_forecasts_error**2
-                )
-                d = np.maximum(self.loglikelihood_burn, self.nobs_diffuse)
-                # This differs from self.nobs_effective because here we want to
-                # exclude exact diffuse periods, whereas self.nobs_effective
-                # only excludes explicitly burned (usually approximate diffuse)
-                # periods.
-                nobs_effective = self.nobs - d
-            else:
-                squared_resid = self.standardized_forecasts_error**2
-                if squared_resid.ndim == 1:
-                    squared_resid = np.asarray(squared_resid)
-                    squared_resid = squared_resid[np.newaxis, :]
-                nobs_effective = self.nobs_effective
-                d = 0
-            squared_resid = np.asarray(squared_resid)
-
-            test_statistics = []
-            p_values = []
-            for i in range(self.model.k_endog):
-                h = int(np.round(nobs_effective / 3))
-                numer_resid = squared_resid[i, -h:]
-                numer_resid = numer_resid[~np.isnan(numer_resid)]
-                numer_dof = len(numer_resid)
-
-                denom_resid = squared_resid[i, d:d + h]
-                denom_resid = denom_resid[~np.isnan(denom_resid)]
-                denom_dof = len(denom_resid)
-
-                if numer_dof < 2:
-                    warnings.warn('Early subset of data for variable %d'
-                                  '  has too few non-missing observations to'
-                                  ' calculate test statistic.' % i,
-                                  stacklevel=2,
-                                  )
-                    numer_resid = np.nan
-                if denom_dof < 2:
-                    warnings.warn('Later subset of data for variable %d'
-                                  '  has too few non-missing observations to'
-                                  ' calculate test statistic.' % i,
-                                  stacklevel=2,
-                                  )
-                    denom_resid = np.nan
-
-                test_statistic = np.sum(numer_resid) / np.sum(denom_resid)
-
-                # Setup functions to calculate the p-values
-                if use_f:
-                    from scipy.stats import f
-                    pval_lower = lambda test_statistics: f.cdf(  # noqa:E731
-                        test_statistics, numer_dof, denom_dof)
-                    pval_upper = lambda test_statistics: f.sf(  # noqa:E731
-                        test_statistics, numer_dof, denom_dof)
-                else:
-                    from scipy.stats import chi2
-                    pval_lower = lambda test_statistics: chi2.cdf(  # noqa:E731
-                        numer_dof * test_statistics, denom_dof)
-                    pval_upper = lambda test_statistics: chi2.sf(  # noqa:E731
-                        numer_dof * test_statistics, denom_dof)
-
-                # Calculate the one- or two-sided p-values
-                alternative = alternative.lower()
-                if alternative in ['i', 'inc', 'increasing']:
-                    p_value = pval_upper(test_statistic)
-                elif alternative in ['d', 'dec', 'decreasing']:
-                    test_statistic = 1. / test_statistic
-                    p_value = pval_upper(test_statistic)
-                elif alternative in ['2', '2-sided', 'two-sided']:
-                    p_value = 2 * np.minimum(
-                        pval_lower(test_statistic),
-                        pval_upper(test_statistic)
-                    )
-                else:
-                    raise ValueError('Invalid alternative.')
-
-                test_statistics.append(test_statistic)
-                p_values.append(p_value)
-
-            output = np.c_[test_statistics, p_values]
+        # Store some values
+        if hasattr(self, "filter_results"):
+            resid = self.filter_results.standardized_forecasts_error
+            d = np.maximum(self.loglikelihood_burn, self.nobs_diffuse)
+            # This differs from self.nobs_effective because here we want to
+            # exclude exact diffuse periods, whereas self.nobs_effective
+            # only excludes explicitly burned (usually approximate diffuse)
+            # periods.
+            nobs_effective = self.nobs - d
         else:
-            raise NotImplementedError('Invalid heteroskedasticity test'
-                                      ' method.')
+            resid = np.asarray(self.standardized_forecasts_error)
+            if resid.ndim == 1:
+                resid = resid[np.newaxis, :]
+            nobs_effective = self.nobs_effective
+            d = 0
+        h = int(np.round(nobs_effective / 3))
+
+        test_statistics = []
+        p_values = []
+        for i in range(self.model.k_endog):
+            _het_result = breakvar_heteroskedasticity_test(
+                resid[i, d:], subset_length=h, alternative=alternative,
+                use_f=use_f
+            )
+            test_statistics.append(_het_result.statistic)
+            p_values.append(_het_result.pvalue)
+
+        output = np.c_[test_statistics, p_values]
 
         return output
 
     def test_normality(self, method):
         """
-        Test for normality of standardized residuals.
+        Test for normality of standardized residuals
 
         Null hypothesis is normality.
 
@@ -787,6 +727,12 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
             The statistical test for normality. Must be 'jarquebera' for
             Jarque-Bera normality test. If None, an attempt is made to select
             an appropriate test.
+
+        Returns
+        -------
+        output : ndarray
+            An array with `(Jarque-Bera, p-value, skew, kurtosis)` for each
+            endogenous variable, sized `(k_endog, 4)`.
 
         See Also
         --------
@@ -804,30 +750,28 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
         observations.
         """
         if method is None:
-            method = 'jarquebera'
+            method = "jarquebera"
+        _ = string_like(method, "method", options=("jarquebera",))
 
         if self.standardized_forecasts_error is None:
-            raise ValueError('Cannot compute test statistic when standardized'
-                             ' forecast errors have not been computed.')
+            raise ValueError("Cannot compute test statistic when standardized"
+                             " forecast errors have not been computed.")
 
-        if method == 'jarquebera':
-            from statsmodels.stats.stattools import jarque_bera
-            if hasattr(self, "loglikelihood_burn"):
-                d = np.maximum(self.loglikelihood_burn, self.nobs_diffuse)
-            else:
-                d = 0
-            output = []
-            for i in range(self.model.k_endog):
-                if hasattr(self, "fiter_results"):
-                    resid = self.filter_results.standardized_forecasts_error[
-                        i, d:
-                    ]
-                else:
-                    resid = self.standardized_forecasts_error
-                mask = ~np.isnan(resid)
-                output.append(jarque_bera(resid[mask]))
+        from statsmodels.stats.stattools import jarque_bera
+        if hasattr(self, "loglikelihood_burn"):
+            d = np.maximum(self.loglikelihood_burn, self.nobs_diffuse)
         else:
-            raise NotImplementedError('Invalid normality test method.')
+            d = 0
+        output = []
+        for i in range(self.model.k_endog):
+            if hasattr(self, "filter_results"):
+                resid = self.filter_results.standardized_forecasts_error[
+                    i, d:
+                ]
+            else:
+                resid = self.standardized_forecasts_error
+            mask = ~np.isnan(resid)
+            output.append(jarque_bera(resid[mask]))
 
         return np.array(output)
 
@@ -848,8 +792,14 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
             Significance level for the confidence intervals. Default is 0.05.
         start : int, optional
             Integer of the start observation. Default is 0.
-        model_name : str
+        title : str, optional
+            The title used for the summary table.
+        model_name : str or list of str, optional
             The name of the model used. Default is to use model class name.
+            The names after the first in a list are shown on separate lines,
+            prefixed by "+".
+        display_params : bool, optional
+            Whether or not to display the parameters table. Default is True.
 
         Returns
         -------
@@ -873,9 +823,9 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
         if self.model._index_dates:
             ix = self.model._index
             d = ix[start]
-            sample = ["%02d-%02d-%02d" % (d.month, d.day, d.year)]
+            sample = [f"{d.month:02d}-{d.day:02d}-{d.year:02d}"]
             d = ix[-1]
-            sample += ["- " + "%02d-%02d-%02d" % (d.month, d.day, d.year)]
+            sample += ["- " + f"{d.month:02d}-{d.day:02d}-{d.year:02d}"]
         else:
             sample = [str(start), " - " + str(self.nobs)]
 
@@ -901,10 +851,10 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
         if not isinstance(model_name, list):
             model_name = [model_name]
 
-        top_left = [("Dep. Variable:", None)]
-        top_left.append(("Model:", [model_name[0]]))
-        for i in range(1, len(model_name)):
-            top_left.append(("", ["+ " + model_name[i]]))
+        top_left = [("Dep. Variable:", None), ("Model:", [model_name[0]])]
+        top_left.extend(
+            ("", ["+ " + model_name[i]]) for i in range(1, len(model_name))
+        )
         top_left += [
             ("Date:", None),
             ("Time:", None),
@@ -914,14 +864,14 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
 
         top_right = [
             ("No. Observations:", [self.nobs]),
-            ("Log Likelihood", ["%#5.3f" % self.llf]),
+            ("Log Likelihood", [f"{self.llf:#5.3f}"]),
         ]
         if hasattr(self, "rsquared"):
-            top_right.append(("R-squared:", ["%#8.3f" % self.rsquared]))
+            top_right.append(("R-squared:", [f"{self.rsquared:#8.3f}"]))
         top_right += [
-            ("AIC", ["%#5.3f" % self.aic]),
-            ("BIC", ["%#5.3f" % self.bic]),
-            ("HQIC", ["%#5.3f" % self.hqic]),
+            ("AIC", [f"{self.aic:#5.3f}"]),
+            ("BIC", [f"{self.bic:#5.3f}"]),
+            ("HQIC", [f"{self.hqic:#5.3f}"]),
         ]
 
         if hasattr(self, "filter_results"):
@@ -929,16 +879,16 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
                     self.filter_results is not None
                     and self.filter_results.filter_concentrated
             ):
-                top_right.append(("Scale", ["%#5.3f" % self.scale]))
+                top_right.append(("Scale", [f"{self.scale:#5.3f}"]))
         else:
-            top_right.append(("Scale", ["%#5.3f" % self.scale]))
+            top_right.append(("Scale", [f"{self.scale:#5.3f}"]))
 
         if hasattr(self, "cov_type"):
             top_left.append(("Covariance Type:", [self.cov_type]))
 
-        format_str = lambda array: [  # noqa:E731
-            ", ".join(["{0:.2f}".format(i) for i in array])
-        ]
+        def format_str(array):
+            return [", ".join([f"{i:.2f}" for i in array])]
+
         diagn_left = [
             ("Ljung-Box (Q):", format_str(lb[:, 0, -1])),
             ("Prob(Q):", format_str(lb[:, 1, -1])),
@@ -976,13 +926,15 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
                 cov_params = cov_params[mask]
             etext.append(
                 "Covariance matrix is singular or near-singular,"
-                " with condition number %6.3g. Standard errors may be"
-                " unstable." % _safe_cond(cov_params)
+                f" with condition number {_safe_cond(cov_params):6.3g}. Standard errors may be"
+                " unstable."
             )
+        if _cov_params_not_psd(self):
+            etext.append(_COV_NOT_PSD_MESSAGE)
 
         if etext:
             etext = [
-                "[{0}] {1}".format(i + 1, text) for i, text in enumerate(etext)
+                f"[{i + 1}] {text}" for i, text in enumerate(etext)
             ]
             etext.insert(0, "Warnings:")
             summary.add_extra_txt(etext)

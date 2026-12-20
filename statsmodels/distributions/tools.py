@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Created on Thu Feb 11 09:19:30 2021
 
@@ -6,12 +5,17 @@ Author: Josef Perktold
 License: BSD-3
 
 """
+
 import warnings
 
 import numpy as np
 from scipy import interpolate, stats
 
+from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.validation import string_like
+
 # helper functions to work on a grid of cdf and pdf, histogram
+
 
 class _Grid:
     """Create Grid values and indices, grid in [0, 1]^d
@@ -23,22 +27,25 @@ class _Grid:
 
     Parameters
     ----------
-    k_grid : tuple or array_like
-        number of elements for axes, this defines k_grid - 1 equal sized
+    k_grid : sequence of int
+        Number of elements for axes, this defines k_grid - 1 equal sized
         intervals of [0, 1] for each axis.
-    eps : float
+    eps : float, optional
         If eps is not zero, then x values will be clipped to [eps, 1 - eps],
-        i.e. to the interior of the unit interval or hyper cube.
-
+        i.e., to the interior of the unit interval or hyper cube.
 
     Attributes
     ----------
-    k_grid : list of number of grid points
-    x_marginal: list of 1-dimensional marginal values
-    idx_flat: integer array with indices
-    x_flat: flattened grid values,
-        rows are grid points, columns represent variables or axis.
-        ``x_flat`` is currently also 2-dim in the univariate 1-dim grid case.
+    k_grid : sequence of int
+        Number of grid points along each axis.
+    x_marginal : list of ndarray
+        List of 1-dimensional marginal grid values, one array per axis.
+    idx_flat : ndarray
+        Integer array with indices.
+    x_flat : ndarray
+        Flattened grid values, rows are grid points, columns represent
+        variables or axis. ``x_flat`` is currently also 2-dim in the
+        univariate 1-dim grid case.
 
     """
 
@@ -48,8 +55,8 @@ class _Grid:
         x_marginal = [np.arange(ki) / (ki - 1) for ki in k_grid]
 
         idx_flat = np.column_stack(
-                np.unravel_index(np.arange(np.prod(k_grid)), k_grid)
-                ).astype(float)
+            np.unravel_index(np.arange(np.prod(k_grid)), k_grid)
+        ).astype(float)
         x_flat = idx_flat / idx_flat.max(0)
         if eps != 0:
             x_marginal = [np.clip(xi, eps, 1 - eps) for xi in x_marginal]
@@ -60,8 +67,17 @@ class _Grid:
         self.x_flat = x_flat
 
 
+def _warn_deprecated(name):
+    warnings.warn(
+        f"{name} is deprecated and will be removed after statsmodels 0.18 "
+        "is released. Nothing in statsmodels uses it.",
+        FutureWarning,
+        stacklevel=3,
+    )
+
+
 def prob2cdf_grid(probs):
-    """Cumulative probabilities from cell provabilites on a grid
+    """Cumulative probabilities from cell probabilities on a grid
 
     Parameters
     ----------
@@ -87,12 +103,17 @@ def cdf2prob_grid(cdf, prepend=0):
     Parameters
     ----------
     cdf : array_like
-        Grid of cumulative probabilities with same shape as probs.
+        Rectangular grid of cumulative probabilities.
+    prepend : int, float, or None, optional
+        Value to prepend to the difference along each axis before taking
+        ``np.diff``. If None, then no value is prepended (i.e., the length
+        along each axis decreases by 1 relative to ``cdf``).
 
     Returns
     -------
-    probs : ndarray
-        Rectangular grid of cell probabilities.
+    ndarray
+        Rectangular grid of cell probabilities. It has the same shape as
+        `cdf` unless `prepend` is None.
 
     """
     if prepend is None:
@@ -108,21 +129,38 @@ def cdf2prob_grid(cdf, prepend=0):
 def average_grid(values, coords=None, _method="slicing"):
     """Compute average for each cell in grid using endpoints
 
+    .. deprecated:: 0.16.0
+
+       ``average_grid`` is deprecated and will be removed after
+       statsmodels 0.18 is released. Nothing in statsmodels uses it except
+       the deprecated ``approx_copula_pdf``.
+
     Parameters
     ----------
-    values : array_like
+    values : ndarray
         Values on a grid that will average over corner points of each cell.
-    coords : None or list of array_like
-        Grid coordinates for each axis use to compute volumne of cell.
+    coords : None or list of array_like, optional
+        Grid coordinates for each axis used to compute the volume of cell.
         If None, then averaged values are not rescaled.
-    _method : {"slicing", "convolve"}
+    _method : {"slicing", "convolve"}, optional
         Grid averaging is implemented using numpy "slicing" or using
         scipy.signal "convolve".
 
     Returns
     -------
-    Grid with averaged cell values.
+    ndarray
+        Grid with averaged cell values. It has one element less than
+        `values` along each axis.
     """
+    _warn_deprecated("average_grid")
+    return _average_grid(values, coords, _method)
+
+
+def _average_grid(values, coords=None, _method="slicing"):
+    """Compute average for each cell in grid using endpoints, no warning"""
+    _method = string_like(
+        _method, "_method", options=("slicing", "convolve"), lower=False
+    )
     k_dim = values.ndim
     if _method == "slicing":
         p = values.copy()
@@ -138,10 +176,10 @@ def average_grid(values, coords=None, _method="slicing"):
 
             p = (p[sl1] + p[sl2]) / 2
 
-    elif _method == "convolve":
+    else:  # _method == "convolve"
         from scipy import signal
-        p = signal.convolve(values, 0.5**k_dim * np.ones([2] * k_dim),
-                            mode="valid")
+
+        p = signal.convolve(values, 0.5**k_dim * np.ones([2] * k_dim), mode="valid")
 
     if coords is not None:
         dx = np.array(1)
@@ -156,20 +194,34 @@ def average_grid(values, coords=None, _method="slicing"):
 def nearest_matrix_margins(mat, maxiter=100, tol=1e-8):
     """nearest matrix with uniform margins
 
+    .. deprecated:: 0.16.0
+
+       ``nearest_matrix_margins`` is deprecated and will be removed after
+       statsmodels 0.18 is released. Nothing in statsmodels uses it except
+       the deprecated ``approx_copula_pdf``.
+
     Parameters
     ----------
-    mat : array_like, 2-D
-        Matrix that will be converted to have uniform margins.
-        Currently, `mat` has to be two dimensional.
-    maxiter : in
+    mat : array_like
+        Array of positive floating point numbers that will be converted to
+        have uniform margins. It can have more than two dimensions.
+    maxiter : int, optional
         Maximum number of iterations.
-    tol : float
+    tol : float, optional
         Tolerance for convergence, defined for difference between largest and
         smallest margin in each dimension.
 
     Returns
     -------
-    ndarray, nearest matrix with uniform margins.
+    ndarray
+        Nearest matrix with uniform margins. The elements sum to one and the
+        sum over all other axes is 1 / n for an axis with n elements.
+
+    Warns
+    -----
+    ConvergenceWarning
+        If the margins are not uniform within `tol` after `maxiter`
+        iterations. The array of the last iteration is returned.
 
     Notes
     -----
@@ -180,13 +232,19 @@ def nearest_matrix_margins(mat, maxiter=100, tol=1e-8):
 
 
     """
+    _warn_deprecated("nearest_matrix_margins")
+    return _nearest_matrix_margins(mat, maxiter=maxiter, tol=tol)
+
+
+def _nearest_matrix_margins(mat, maxiter=100, tol=1e-8):
+    """nearest matrix with uniform margins, no warning"""
     pc = np.asarray(mat)
     converged = False
 
     for _ in range(maxiter):
         pc0 = pc.copy()
         for ax in range(pc.ndim):
-            axs = tuple([i for i in range(pc.ndim) if not i == ax])
+            axs = tuple(i for i in range(pc.ndim) if not i == ax)
             pc0 /= pc.sum(axis=axs, keepdims=True)
         pc = pc0
         pc /= pc.sum()
@@ -194,7 +252,7 @@ def nearest_matrix_margins(mat, maxiter=100, tol=1e-8):
         # check convergence
         mptps = []
         for ax in range(pc.ndim):
-            axs = tuple([i for i in range(pc.ndim) if not i == ax])
+            axs = tuple(i for i in range(pc.ndim) if not i == ax)
             marg = pc.sum(axis=axs, keepdims=False)
             mptps.append(np.ptp(marg))
         if max(mptps) < tol:
@@ -203,8 +261,12 @@ def nearest_matrix_margins(mat, maxiter=100, tol=1e-8):
 
     if not converged:
         from statsmodels.tools.sm_exceptions import ConvergenceWarning
-        warnings.warn("Iterations did not converge, maxiter reached",
-                      ConvergenceWarning)
+
+        warnings.warn(
+            "Iterations did not converge, maxiter reached",
+            ConvergenceWarning,
+            stacklevel=2,
+        )
     return pc
 
 
@@ -213,6 +275,16 @@ def _rankdata_no_ties(x):
 
     This is a simplified version for ranking data if there are no ties.
     Works vectorized across columns.
+
+    Parameters
+    ----------
+    x : ndarray
+        2-D array with observations in rows and variables in columns.
+
+    Returns
+    -------
+    ndarray
+        Ranks of `x`, computed separately for each column.
 
     See Also
     --------
@@ -229,31 +301,37 @@ def _rankdata_no_ties(x):
 def frequencies_fromdata(data, k_bins, use_ranks=True):
     """count of observations in bins (histogram)
 
-    currently only for bivariate data
+    .. deprecated:: 0.16.0
+
+       ``frequencies_fromdata`` is deprecated and will be removed after
+       statsmodels 0.18 is released. Nothing in statsmodels uses it.
 
     Parameters
     ----------
     data : array_like
-        Bivariate data with observations in rows and two columns. Binning is
-        in unit rectangle [0, 1]^2. If use_rank is False, then data should be
-        in unit interval.
+        Data with observations in rows and variables in columns. Binning is
+        in the unit hypercube [0, 1]^k_dim, where k_dim is the number of
+        columns. If use_ranks is False, then data should be in the unit
+        interval.
     k_bins : int
         Number of bins along each dimension in the histogram
-    use_ranks : bool
-        If use_rank is True, then data will be converted to ranks without
+    use_ranks : bool, optional
+        If use_ranks is True, then data will be converted to ranks without
         tie handling.
 
     Returns
     -------
-    bin counts : ndarray
+    ndarray
         Frequencies are the number of observations in a given bin.
-        Bin counts are a 2-dim array with k_bins rows and k_bins columns.
+        Bin counts are a k_dim-dimensional array with k_bins elements along
+        each axis.
 
     Notes
     -----
     This function is intended for internal use and will be generalized in
     future. API will change.
     """
+    _warn_deprecated("frequencies_fromdata")
     data = np.asarray(data)
     k_dim = data.shape[-1]
     k = k_bins + 1
@@ -268,41 +346,56 @@ def frequencies_fromdata(data, k_bins, use_ranks=True):
     return freqr
 
 
-def approx_copula_pdf(copula, k_bins=10, force_uniform=True, use_pdf=False):
+def approx_copula_pdf(copula, k_bins=10, force_uniform=True, use_pdf=False, rng=None):
     """Histogram probabilities as approximation to a copula density.
+
+    .. deprecated:: 0.16.0
+
+       ``approx_copula_pdf`` is deprecated and will be removed after
+       statsmodels 0.18 is released. Nothing in statsmodels uses it.
 
     Parameters
     ----------
     copula : instance
-        Instance of a copula class. Only the ``pdf`` method is used.
-    k_bins : int
+        Instance of a copula class. It needs the attribute ``k_dim`` and the
+        method ``cdf``, or the method ``pdf`` if `use_pdf` is true.
+    k_bins : int, optional
         Number of bins along each dimension in the approximating histogram.
-    force_uniform : bool
+    force_uniform : bool, optional
+        Only used if `use_pdf` is true.
         If true, then the pdf grid will be adjusted to have uniform margins
-        using `nearest_matrix_margin`.
+        using `nearest_matrix_margins`.
         If false, then no adjustment is done and the margins may not be exactly
         uniform.
-    use_pdf : bool
+    use_pdf : bool, optional
         If false, then the grid cell probabilities will be computed from the
         copula cdf.
         If true, then the density, ``pdf``, is used and cell probabilities
         are approximated by averaging the pdf of the cell corners. This is
         only useful if the cdf is not available.
+    rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        The source of the random variables to use in cdf calculation, if
+        needed. If `rng` is None, a new ``Generator`` is created using
+        fresh entropy from the operating system. If `rng` is an int or
+        array of ints, a new ``Generator`` is created, seeded with `rng`.
+        If `rng` is already a ``Generator`` or ``RandomState`` instance,
+        that instance is used.
 
     Returns
     -------
-    bin probabilites : ndarray
+    ndarray
         Probability that random variable falls in given bin. This corresponds
         to a discrete distribution, and is not scaled to bin size to form a
         piecewise uniform, histogram density.
         Bin probabilities are a k-dim array with k_bins segments in each
-        dimensionrows.
+        dimension.
 
     Notes
     -----
     This function is intended for internal use and will be generalized in
     future. API will change.
     """
+    _warn_deprecated("approx_copula_pdf")
     k_dim = copula.k_dim
     k = k_bins + 1
     ks = tuple([k] * k_dim)
@@ -312,14 +405,20 @@ def approx_copula_pdf(copula, k_bins=10, force_uniform=True, use_pdf=False):
         pdfg = copula.pdf(g.x_flat).reshape(*ks)
         # correct for bin size
         pdfg *= 1 / k**k_dim
-        ag = average_grid(pdfg)
+        ag = _average_grid(pdfg)
         if force_uniform:
-            pdf_grid = nearest_matrix_margins(ag, maxiter=100, tol=1e-8)
+            pdf_grid = _nearest_matrix_margins(ag, maxiter=100, tol=1e-8)
         else:
             pdf_grid = ag / ag.sum()
     else:
         g = _Grid([k] * k_dim, eps=1e-6)
-        cdfg = copula.cdf(g.x_flat).reshape(*ks)
+        rng = check_random_state(rng)
+        try:
+            # This is a hack because some copula CDFs are approximate and use
+            # random variates in their calculation, while most do not.
+            cdfg = copula.cdf(g.x_flat, rng=rng).reshape(*ks)
+        except TypeError:
+            cdfg = copula.cdf(g.x_flat).reshape(*ks)
         # correct for bin size
         pdf_grid = cdf2prob_grid(cdfg, prepend=None)
         # TODO: check boundary approximation, eg. undefined at zero
@@ -330,6 +429,7 @@ def approx_copula_pdf(copula, k_bins=10, force_uniform=True, use_pdf=False):
 
 
 # functions to evaluate bernstein polynomials
+
 
 def _eval_bernstein_1d(x, fvals, method="binom"):
     """Evaluate 1-dimensional bernstein polynomial given grid of values.
@@ -343,7 +443,7 @@ def _eval_bernstein_1d(x, fvals, method="binom"):
     fvals : ndarray
         Grid values of coefficients for Bernstein polynomial basis in the
         weighted sum.
-    method: "binom", "beta" or "bpoly"
+    method : {"binom", "beta", "bpoly"}, optional
         Method to construct Bernstein polynomial basis, used for comparison
         of parameterizations.
 
@@ -353,31 +453,31 @@ def _eval_bernstein_1d(x, fvals, method="binom"):
 
     Returns
     -------
-    Bernstein polynomial at evaluation points, weighted sum of Bernstein
-    polynomial basis.
+    ndarray
+        Bernstein polynomial at evaluation points, weighted sum of Bernstein
+        polynomial basis.
     """
+    method = string_like(method, "method", options=("binom", "beta", "bpoly"))
     k_terms = fvals.shape[-1]
     xx = np.asarray(x)
     k = np.arange(k_terms).astype(float)
-    n = k_terms - 1.
+    n = k_terms - 1.0
 
-    if method.lower() == "binom":
+    if method == "binom":
         # Divide by 0 RuntimeWarning here
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             poly_base = stats.binom.pmf(k, n, xx[..., None])
         bp_values = (fvals * poly_base).sum(-1)
-    elif method.lower() == "bpoly":
-        bpb = interpolate.BPoly(fvals[:, None], [0., 1])
+    elif method == "bpoly":
+        bpb = interpolate.BPoly(fvals[:, None], [0.0, 1])
         bp_values = bpb(x)
-    elif method.lower() == "beta":
+    else:  # method == "beta"
         # Divide by 0 RuntimeWarning here
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             poly_base = stats.beta.pdf(xx[..., None], k + 1, n - k + 1) / (n + 1)
         bp_values = (fvals * poly_base).sum(-1)
-    else:
-        raise ValueError("method not recogized")
 
     return bp_values
 
@@ -397,8 +497,9 @@ def _eval_bernstein_2d(x, fvals):
 
     Returns
     -------
-    Bernstein polynomial at evaluation points, weighted sum of Bernstein
-    polynomial basis.
+    ndarray
+        Bernstein polynomial at evaluation points, weighted sum of Bernstein
+        polynomial basis.
     """
     k_terms = fvals.shape
     k_dim = fvals.ndim
@@ -414,15 +515,16 @@ def _eval_bernstein_2d(x, fvals):
     k2 = np.arange(k_terms[1]).astype(float)
 
     # we are building a nobs x n1 x n2 array
-    poly_base = (stats.binom.pmf(k1[None, :, None], n1, x1[:, None, None]) *
-                 stats.binom.pmf(k2[None, None, :], n2, x2[:, None, None]))
+    poly_base = stats.binom.pmf(
+        k1[None, :, None], n1, x1[:, None, None]
+    ) * stats.binom.pmf(k2[None, None, :], n2, x2[:, None, None])
     bp_values = (fvals * poly_base).sum(-1).sum(-1)
 
     return bp_values
 
 
 def _eval_bernstein_dd(x, fvals):
-    """Evaluate d-dimensional bernstein polynomial given grid of valuesv
+    """Evaluate d-dimensional bernstein polynomial given grid of values
 
     experimental
 
@@ -436,8 +538,9 @@ def _eval_bernstein_dd(x, fvals):
 
     Returns
     -------
-    Bernstein polynomial at evaluation points, weighted sum of Bernstein
-    polynomial basis.
+    ndarray
+        Bernstein polynomial at evaluation points, weighted sum of Bernstein
+        polynomial basis.
     """
     k_terms = fvals.shape
     k_dim = fvals.ndim
@@ -447,10 +550,10 @@ def _eval_bernstein_dd(x, fvals):
     # we add terms for each x and expand dimension of poly base in each
     # iteration using broadcasting
 
-    poly_base = np.zeros(x.shape[0])
+    poly_base = np.zeros(xx.shape[0])
     for i in range(k_dim):
         ki = np.arange(k_terms[i]).astype(float)
-        for _ in range(i+1):
+        for _ in range(i + 1):
             ki = ki[..., None]
         ni = k_terms[i] - 1
         xi = xx[:, i]
@@ -459,47 +562,7 @@ def _eval_bernstein_dd(x, fvals):
     poly_base = np.exp(poly_base)
     bp_values = fvals.T[..., None] * poly_base
 
-    for i in range(k_dim):
+    for _ in range(k_dim):
         bp_values = bp_values.sum(0)
 
     return bp_values
-
-
-def _ecdf_mv(data, method="seq", use_ranks=True):
-    """
-    Multivariate empiricial distribution function, empirical copula
-
-
-    Notes
-    -----
-    Method "seq" is faster than method "brute", but supports mainly bivariate
-    case. Speed advantage of "seq" is increasing in number of observations
-    and decreasing in number of variables.
-    (see Segers ...)
-
-    Warning: This does not handle ties. The ecdf is based on univariate ranks
-    without ties. The assignment of ranks to ties depends on the sorting
-    algorithm and the initial ordering of the data.
-
-    When the original data is used instead of ranks, then method "brute"
-    computes the correct ecdf counts even in the case of ties.
-
-    """
-    x = np.asarray(data)
-    n = x.shape[0]
-    if use_ranks:
-        x = _rankdata_no_ties(x) / n
-    if method == "brute":
-        count = [((x <= x[i]).all(1)).sum() for i in range(n)]
-        count = np.asarray(count)
-    elif method.startswith("seq"):
-        sort_idx0 = np.argsort(x[:, 0])
-        x_s0 = x[sort_idx0]
-        x1 = x_s0[:, 1:]
-        count_smaller = [(x1[:i] <= x1[i]).all(1).sum() + 1 for i in range(n)]
-        count = np.empty(x.shape[0])
-        count[sort_idx0] = count_smaller
-    else:
-        raise ValueError("method not available")
-
-    return count, x

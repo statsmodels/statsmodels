@@ -14,6 +14,22 @@ The Datasets Package
 ``statsmodels`` provides data sets (i.e. data *and* meta-data) for use in
 examples, tutorials, model testing, etc.
 
+The Dataset Class
+-----------------
+
+Every loader below returns its data wrapped in a :class:`Dataset
+<statsmodels.datasets.utils.Dataset>` instance.
+
+.. currentmodule:: statsmodels.datasets.utils
+
+.. autosummary::
+   :toctree: ./
+   :template: class_no_members.rst
+
+   Dataset
+
+.. currentmodule:: statsmodels.datasets
+
 Using Datasets from Stata
 -------------------------
 
@@ -93,9 +109,10 @@ If the dataset does not have a clear interpretation of what should be an
 `endog` and `exog`, then you can always access the `data` or `raw_data`
 attributes. This is the case for the `macrodata` dataset, which is a collection
 of US macroeconomic data rather than a dataset with a specific example in mind.
-The `data` attribute contains a record array of the full dataset and the
-`raw_data` attribute contains an ndarray with the names of the columns given
-by the `names` attribute.
+The `data` attribute contains a DataFrame with the full dataset. When every
+column can be cast to float, the `raw_data` attribute contains a copy of it
+with every column converted to float. The `names` attribute lists the names
+of the columns.
 
 .. ipython:: python
 

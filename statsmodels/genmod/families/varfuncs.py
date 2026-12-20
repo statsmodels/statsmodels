@@ -1,7 +1,12 @@
 """
-Variance functions for use with the link functions in statsmodels.family.links
+Variance functions for use with the families in
+statsmodels.genmod.families.family
 """
 import numpy as np
+
+from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _to_float
+
 FLOAT_EPS = np.finfo(float).eps
 
 
@@ -14,16 +19,17 @@ class VarianceFunction:
     call
         Returns an array of ones that is the same shape as `mu`
 
+    See Also
+    --------
+    statsmodels.genmod.families.family : The families that use the variance
+        functions.
+
     Notes
     -----
     After a variance function is initialized, its call method can be used.
 
     Alias for VarianceFunction:
     constant = VarianceFunction()
-
-    See Also
-    --------
-    statsmodels.genmod.families.family
     """
 
     def __call__(self, mu):
@@ -46,6 +52,16 @@ class VarianceFunction:
     def deriv(self, mu):
         """
         Derivative of the variance function v'(mu)
+
+        Parameters
+        ----------
+        mu : array_like
+            mean parameters
+
+        Returns
+        -------
+        v' : ndarray
+            zeros(mu.shape)
         """
         return np.zeros_like(mu)
 
@@ -65,8 +81,8 @@ class Power:
 
     Parameters
     ----------
-    power : float
-        exponent used in power variance function
+    power : float, optional
+        exponent used in power variance function. The default is 1.
 
     Methods
     -------
@@ -82,6 +98,11 @@ class Power:
     mu = Power()
     mu_squared = Power(power=2)
     mu_cubed = Power(power=3)
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `mu` is converted to double. The absolute value of int8 and
+       uint8 `mu` was half precision, and integer powers overflowed.
     """
 
     def __init__(self, power=1.):
@@ -101,6 +122,7 @@ class Power:
         variance : ndarray
             numpy.fabs(mu)**self.power
         """
+        mu = _to_float(mu)
         return np.power(np.fabs(mu), self.power)
 
     def deriv(self, mu):
@@ -108,12 +130,26 @@ class Power:
         Derivative of the variance function v'(mu)
 
         May be undefined at zero.
+
+        .. versionchanged:: 0.16.0
+
+           `mu` is converted to an array, a list and a scalar work and a
+           Series gives an ndarray.
+
+        Parameters
+        ----------
+        mu : array_like
+            mean parameters
+
+        Returns
+        -------
+        v' : ndarray
+            The value of the derivative of the power variance function
         """
 
+        mu = array_like(mu, "mu", dtype=np.floating, mindim=0)
         der = self.power * np.fabs(mu) ** (self.power - 1)
-        ii = np.flatnonzero(mu < 0)
-        der[ii] *= -1
-        return der
+        return np.where(mu < 0, -der, der)
 
 
 mu = Power()
@@ -130,7 +166,7 @@ Returns np.fabs(mu)**2
 
 Notes
 -----
-This is an alias of statsmodels.family.links.Power(power=2)
+This is an alias of statsmodels.genmod.families.varfuncs.Power(power=2)
 """
 mu_cubed = Power(power=3)
 mu_cubed.__doc__ = """
@@ -138,7 +174,7 @@ Returns np.fabs(mu)**3
 
 Notes
 -----
-This is an alias of statsmodels.family.links.Power(power=3)
+This is an alias of statsmodels.genmod.families.varfuncs.Power(power=3)
 """
 
 
@@ -182,6 +218,11 @@ class Binomial:
         """
         Binomial variance function
 
+        .. versionchanged:: 0.16.0
+
+           `mu` is converted to an array, a list works and a Series gives an
+           ndarray.
+
         Parameters
         ----------
         mu : array_like
@@ -190,17 +231,38 @@ class Binomial:
         Returns
         -------
         variance : ndarray
-           variance = mu/n * (1 - mu/n) * self.n
+            variance = mu/n * (1 - mu/n) * self.n
         """
+        mu = array_like(mu, "mu", dtype=None, mindim=0)
         p = self._clean(mu / self.n)
         return p * (1 - p) * self.n
 
     # TODO: inherit from super
     def deriv(self, mu):
         """
-        Derivative of the variance function v'(mu)
+        Derivative of the variance function V'(mu).
+
+        For the Binomial variance V(mu) = p*(1 - p)*n where p = mu/n, the
+        derivative with respect to mu is dV/dmu = 1 - 2*p.
+
+        .. versionchanged:: 0.16.0
+
+           `mu` is converted to an array, a list works and a Series gives an
+           ndarray.
+
+        Parameters
+        ----------
+        mu : array_like
+            mean parameters
+
+        Returns
+        -------
+        V' : ndarray
+            The value of the derivative of the binomial variance function
         """
-        return 1 - 2*mu
+        mu = array_like(mu, "mu", dtype=None, mindim=0)
+        p = self._clean(mu / self.n)
+        return 1 - 2 * p
 
 
 binary = Binomial()
@@ -214,12 +276,12 @@ This is an alias of Binomial(n=1)
 
 
 class NegativeBinomial:
-    '''
+    """
     Negative binomial variance function
 
     Parameters
     ----------
-    alpha : float
+    alpha : float, optional
         The ancillary parameter for the negative binomial variance function.
         `alpha` is assumed to be nonstochastic.  The default is 1.
 
@@ -239,7 +301,7 @@ class NegativeBinomial:
 
     A private method _clean trims the data by machine epsilon so that p is
     in (0,inf)
-    '''
+    """
 
     def __init__(self, alpha=1.):
         self.alpha = alpha
@@ -267,6 +329,17 @@ class NegativeBinomial:
     def deriv(self, mu):
         """
         Derivative of the negative binomial variance function.
+
+        Parameters
+        ----------
+        mu : array_like
+            mean parameters
+
+        Returns
+        -------
+        V' : ndarray
+            The value of the derivative of the negative binomial variance
+            function
         """
 
         p = self._clean(mu)
