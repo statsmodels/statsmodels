@@ -274,10 +274,13 @@ in review. Check before submitting:
   - `_to_float(x)` from `statsmodels.tools.validation.validation`
     where the type of the input must be kept: a pandas object whose index
     is used later, or a value that may be an array or a scalar and is
-    returned the same way. It converts only integer and boolean dtypes,
-    including the integer and boolean columns of a DataFrame, and returns
-    everything else unchanged. A parameter that can only be a scalar uses
-    `float_like` instead.
+    returned the same way. It converts integer and boolean dtypes and the
+    pandas nullable and pyarrow dtypes (`Int64`, `Float64`, `boolean`,
+    `double[pyarrow]`, ...), with missing values (`pd.NA`) as NaN, also
+    those columns of a DataFrame, and returns everything else unchanged.
+    `np.asarray` of a DataFrame with such columns is an object array, so
+    convert pandas input with one of these helpers. A parameter that can
+    only be a scalar uses `float_like` instead.
   - `_check_complex(x, "x")` from the same module for the complex check of
     a value that `array_like` does not convert. Do not pass the result of
     `_to_float` or `_check_complex` to `np.asarray` or `array_like`: that
@@ -316,6 +319,10 @@ in review. Check before submitting:
   `int8`, `uint8` or `bool` data is half precision. Add other dtypes where
   the function calls for them, for example `bool` for arguments that are
   masks or indicators.
+- Where a function takes pandas input, also test the pandas dtypes that hold
+  missing values with the `nullable_dtype` fixture (masked `Float64`, `Int64`,
+  ... and pyarrow dtypes): the input with `pd.NA` must give the result of the
+  float64 input with NaN in the same places.
 - Where a function accepts complex input, also test `complex64` and
   `complex128`, with two kinds of values: real data promoted to complex, so
   that the imaginary part is 0, and complex data with a nonzero imaginary
