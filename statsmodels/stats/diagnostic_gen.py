@@ -19,6 +19,7 @@ from statsmodels.stats.effect_size import (
 )
 from statsmodels.tools.sm_exceptions import ModelWarning
 from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,6 +117,11 @@ def test_chisquare_binning(
         If True, the degrees of freedom for the ordinal case are used when
         ``df`` is not provided. Default is False, i.e., the multinomial
         (unordered) case.
+
+        .. versionchanged:: 0.16.0
+
+           Any true value, for example ``numpy.True_``, selects the ordinal
+           case. Before, only ``True`` did.
     sort_method : str, optional
         Sorting method used by ``numpy.argsort`` when binning by
         ``sort_var``. Default is "quicksort".
@@ -144,10 +150,16 @@ def test_chisquare_binning(
 
     Note: If there are ties in the ``sort_var`` array, then the split of
     observations into groups will depend on the sort algorithm.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``counts`` or ``expected`` with a nonzero imaginary part is deprecated
+       and gives a ``FutureWarning``. It will raise a ``TypeError`` after statsmodels
+       0.18 is released.
     """
 
-    observed = np.asarray(counts)
-    expected = np.asarray(expected)
+    observed = array_like(counts, "counts", dtype=np.floating, allow_complex=False)
+    expected = array_like(expected, "expected", dtype=np.floating, allow_complex=False)
     nobs = observed.shape[0]
     # a scalar is the number of bins, an array the indices that split the
     # observations as in np.array_split
@@ -196,7 +208,7 @@ def test_chisquare_binning(
     chi2_stat = chi2_stat_groups.sum()
     if df is None:
         g, c = freqs.shape
-        if ordered is True:
+        if ordered:
             df = (g - 2) * (c - 1) + (c - 2)
         else:
             df = (g - 2) * (c - 1)
@@ -246,6 +258,14 @@ def prob_larger_ordinal_choice(prob):
     --------
     statsmodels.stats.nonparametric.rank_compare_2ordinal
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``prob`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Li, Chun, and Bryan E. Shepherd. 2012. “A New Residual for Ordinal
@@ -253,7 +273,7 @@ def prob_larger_ordinal_choice(prob):
     """
     # similar to `nonparametric rank_compare_2ordinal`
 
-    prob = np.asarray(prob)
+    prob = array_like(prob, "prob", dtype=np.floating, allow_complex=False)
     cdf = prob.cumsum(-1)
     # cdf of zero before the first choice
     cdf_ = np.concatenate((np.zeros((*cdf.shape[:-1], 1)), cdf), axis=-1)
@@ -291,6 +311,14 @@ def prob_larger_2ordinal(probs1, probs2):
         axis if either input has more than one dimension.
     prob2 : float or ndarray
         prob2 = 1 - prob1 = Pr(x1 < x2) + 0.5 * Pr(x1 = x2)
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``probs1`` and ``probs2`` with a nonzero imaginary part are deprecated
+       and give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+       0.18 is released.
     """
     #    count1 = np.asarray(count1)
     #    count2 = np.asarray(count2)
@@ -308,8 +336,8 @@ def prob_larger_2ordinal(probs1, probs2):
     #     elif freq2.ndim == 2:
     #         freq2_ = np.concatenate((np.zeros((len(freq2), 1)), freq2), axis=1)
 
-    freq1 = np.asarray(probs1)
-    freq2 = np.asarray(probs2)
+    freq1 = array_like(probs1, "probs1", dtype=np.floating, allow_complex=False)
+    freq2 = array_like(probs2, "probs2", dtype=np.floating, allow_complex=False)
     # add zero at beginning of choices for cdf computation
     freq1_ = np.concatenate((np.zeros((*freq1.shape[:-1], 1)), freq1), axis=-1)
     freq2_ = np.concatenate((np.zeros((*freq2.shape[:-1], 1)), freq2), axis=-1)
@@ -343,9 +371,20 @@ def cov_multinomial(probs):
     ndarray
         Covariance matrix of the multinomial distribution, with choices
         along the last two axes.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `probs` are converted to double. Unsigned integer
+       probabilities raised an OverflowError.
+
+       Complex ``probs`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
-    probs = np.asarray(probs)
+    probs = array_like(probs, "probs", dtype=np.floating, mindim=0, allow_complex=False)
     k = probs.shape[-1]
     di = np.diag_indices(k, 2)
     cov = probs[..., None] * probs[..., None, :]
@@ -370,7 +409,16 @@ def var_multinomial(probs):
     ndarray, Series or DataFrame
         Variance of the multinomial distribution for each choice, a Series
         or DataFrame if `probs` is one.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``probs`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
+    probs = _check_complex(probs, "probs")
     # the ufuncs convert a list and keep a pandas input as pandas
     var = np.multiply(probs, np.subtract(1, probs))
     return var

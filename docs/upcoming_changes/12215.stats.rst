@@ -1,0 +1,4 @@
+- ``corr_nearest`` and ``cov_nearest`` with ``method="nearest"`` stop
+  when the iterate no longer changes. For most matrices with 10 or more
+  columns they ran all iterations and issued an ``IterationLimitWarning``
+  although the result had converged. Results change by 1e-12 or less. :pr:`12215`

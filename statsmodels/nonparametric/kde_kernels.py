@@ -37,6 +37,8 @@ from numpy import inf
 import scipy.integrate
 from scipy.special import factorial
 
+from statsmodels.tools.validation import array_like, float_like
+
 __all__ = [
     "Biweight",
     "Cosine",
@@ -94,6 +96,11 @@ class CustomKernel:
     kernel scaled by `norm_const`. `__call__` and `density` use `shape` as
     given, so `shape` must integrate to one for `density` to be a density
     estimate. All kernels of ``KDEUnivariate`` are normalized.
+
+    .. versionchanged:: 0.16.0
+
+       The bandwidth `h` is stored as a float. With an int8 `h` the density
+       could be wrong.
     """
 
     # MC: Not sure how this will look in the end - or even still exist.
@@ -108,7 +115,7 @@ class CustomKernel:
             self._shape = shape
         else:
             raise TypeError("shape must be a callable object/function")
-        self._h = h
+        self.h = h
         self._L2Norm = None
         self._kernel_var = None
         self._normal_reference_constant = None
@@ -120,7 +127,8 @@ class CustomKernel:
 
     def seth(self, value):
         """Setter for kernel bandwidth, h"""
-        self._h = value
+        # small integer types overflow in the density
+        self._h = float_like(value, "h")
 
     h = property(geth, seth, doc="Kernel Bandwidth")
 
@@ -149,10 +157,16 @@ class CustomKernel:
         kernel with a finite domain, the estimate is zero - not nan - at any
         point that has no observation inside the kernel's support, since the
         kernel contributes zero there.
+
+        .. versionchanged:: 0.16.0
+
+           Complex ``xs`` and ``x`` with a nonzero imaginary part are deprecated and
+           give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+           0.18 is released.
         """
-        xs = np.asarray(xs, dtype=float)
+        xs = array_like(xs, "xs")
         n = len(xs)  # before domain filter?
-        x = np.atleast_1d(np.asarray(x, dtype=float))
+        x = array_like(x, "x")
         u = (xs[:, None] - x[None, :]) / self.h
         if self.domain is None:
             kernel_vals = self(u)

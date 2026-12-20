@@ -10,8 +10,9 @@ import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
+import pandas as pd
 import pytest
-from scipy import stats
+from scipy import optimize, stats
 
 from statsmodels.base import gmm
 from statsmodels.regression.gmm import IVGMM
@@ -78,6 +79,55 @@ def test_no_exog_with_instrument(sample):
         np.array([0.5, 3.0]), maxiter=0, optim_args={"gtol": 1e-10, "disp": 0}
     )
     assert_allclose(res.params, [sample.mean(), sample.var()], rtol=1e-7)
+
+
+def test_model_dimensions(sample):
+    # without instrument and k_moms the number of moments is unknown
+    mod = GMMMeanVar(sample, None, None)
+    assert np.isnan(mod.nmoms)
+    assert np.isnan(mod.k_params)
+    with pytest.raises(ValueError, match="instrument is not the same length"):
+        GMMMeanVar(sample, None, np.ones((sample.shape[0] - 1, 2)))
+
+
+def test_exog_names_more_than_params(sample):
+    # with fewer parameters than columns of exog, the parameters get the
+    # names of the last columns
+    exog = pd.DataFrame(np.ones((sample.shape[0], 3)), columns=["a", "b", "c"])
+    mod = GMMMeanVar(sample, exog, None, k_moms=2, k_params=2)
+    res = mod.fit(
+        np.array([0.5, 3.0]), maxiter=0, optim_args={"gtol": 1e-10, "disp": 0}
+    )
+    assert_allclose(res.params, [sample.mean(), sample.var()], rtol=1e-7)
+    assert_equal(res.model.exog_names, ["b", "c"])
+
+
+class GMMMean(gmm.GMM):
+    # the mean, a model with one parameter
+    def momcond(self, params):
+        return (self.endog - params[0])[:, None]
+
+
+@pytest.mark.parametrize("maxiter", [0, 2, "cue"])
+@pytest.mark.parametrize("optim_method", ["bfgs", "cg"])
+def test_fit_one_param_mean(sample, maxiter, optim_method):
+    # optimizers that use the numerical derivative of the objective failed
+    # with one parameter
+    mod = GMMMean(sample, None, None, k_moms=1, k_params=1)
+    res = mod.fit(
+        np.array([0.5]),
+        maxiter=maxiter,
+        optim_method=optim_method,
+        optim_args={"disp": 0},
+    )
+    assert_equal(res.params.shape, (1,))
+    # the objective is quadratic in the mean, the optimizers stop within
+    # about 1e-11 of the sample mean
+    assert_allclose(res.params, [sample.mean()], rtol=1e-7)
+    # the standard error of the mean, sqrt(var / nobs) with ddof=0, does not
+    # depend on the estimate because the moment condition is centered
+    assert_allclose(res.bse, [np.sqrt(sample.var() / sample.shape[0])], rtol=1e-10)
+    assert_equal(res.model.exog_names, ["p 0"])
 
 
 def test_gmm_basic():
@@ -233,6 +283,40 @@ def test_fit_optimizers_converge(optim_method):
         )
     # Nelder-Mead's default tolerances resolve params to about 5e-5
     assert_allclose(res.params, _params_2sls(y, x, z), rtol=1e-3)
+
+
+@pytest.mark.parametrize("maxiter", [0, "cue"])
+@pytest.mark.parametrize("k_instr", [1, 2], ids=["exact", "overidentified"])
+def test_fit_one_regressor_iv(k_instr, maxiter):
+    # one regressor and no constant: a model with one parameter
+    rng = np.random.default_rng(12)
+    nobs = 500
+    z = rng.standard_normal((nobs, 2))[:, :k_instr]
+    u = rng.standard_normal(nobs)
+    x = z.sum(1) + 0.5 * u + rng.standard_normal(nobs)
+    y = 2.0 * x + u
+    mod = IVGMM(y, x[:, None], z)
+    res = mod.fit(np.zeros(1), maxiter=maxiter, optim_args={"disp": 0})
+    assert_equal(res.params.shape, (1,))
+    if maxiter == 0:
+        # one step with the default weights inv(Z'Z / nobs) is 2SLS, z'y / z'x
+        # with one instrument; the optimizer stops within about 1e-9 of it
+        assert_allclose(res.params, _params_2sls(y, x[:, None], z), rtol=1e-7)
+    else:
+        # the minimum of the continuously updated objective by Brent's method.
+        # The optimizer stops within about 1e-7 of it; with two instruments
+        # it is 2e-4 away from 2SLS, the start of the CUE optimization.
+        cue = optimize.minimize_scalar(
+            lambda b: mod.gmmobjective_cu(np.array([b])), bracket=(1.5, 2.5), tol=1e-12
+        )
+        assert_allclose(res.params, [cue.x], rtol=1e-5)
+    # at the estimate, the covariance with optimal weights,
+    # 1 / (nobs g' inv(S) g), with g = z'x / nobs and S the covariance of z u
+    moms = z * (y - x * res.params[0])[:, None]
+    cov_moms = np.atleast_2d(np.cov(moms, rowvar=False, bias=True))
+    g = z.T @ x / nobs
+    bse = np.sqrt(1 / (nobs * g @ np.linalg.solve(cov_moms, g)))
+    assert_allclose(res.bse, [bse], rtol=1e-9)
 
 
 def test_fit_ncg_near_optimum():
@@ -480,6 +564,116 @@ def test_calc_weightmatrix_cov():
         moms, weights_method="cov", wargs={"ddof": "k_params"}
     )
     assert_allclose(w_kparams, np.dot(moms.T, moms) / (nobs - mod.k_params))
+
+    w_ddof = mod.calc_weightmatrix(moms, weights_method="cov", wargs={"ddof": 3})
+    assert_allclose(w_ddof, np.dot(moms.T, moms) / (nobs - 3), rtol=1e-13)
+
+
+def test_calc_cov_params_weights():
+    # In an exactly identified model the covariance does not depend on the
+    # weights: G^-1 Omega G^-1' / nobs. With use_weights, Omega is the
+    # inverse of the weights and the sandwich is inv(G' W G) / nobs.
+    mod, res = _linear_ivgmm_fit()
+    moms = mod.momcond(res.params)
+    gradmoms = mod.gradient_momcond(res.params)
+    nobs = moms.shape[0]
+    # the moment conditions are centered by default
+    omega = np.cov(moms, rowvar=False, bias=True)
+    ginv = np.linalg.inv(gradmoms)
+    weights = np.diag([1.0, 5.0])
+    cov = res.calc_cov_params(
+        moms, gradmoms, weights=weights, has_optimal_weights=False, wargs={}
+    )
+    assert_allclose(cov, ginv @ omega @ ginv.T / nobs, rtol=1e-10)
+    # get_bse with every option given
+    bse = res.get_bse(
+        weights=weights,
+        has_optimal_weights=False,
+        weights_method="cov",
+        wargs={"centered": False, "ddof": 10},
+    )
+    omega_uncentered = moms.T @ moms / (nobs - 10)
+    expected = np.sqrt(np.diag(ginv @ omega_uncentered @ ginv.T / nobs))
+    assert_allclose(bse, expected, rtol=1e-10)
+    # a weights_method other than the one of the fit
+    wargs = {"maxlag": 2}
+    bse = res.get_bse(weights_method="hac", wargs=wargs, has_optimal_weights=False)
+    omega_hac = mod.calc_weightmatrix(moms, weights_method="hac", wargs=wargs)
+    expected = np.sqrt(np.diag(ginv @ omega_hac @ ginv.T / nobs))
+    assert_allclose(bse, expected, rtol=1e-10)
+    cov_w = np.linalg.inv(gradmoms.T @ weights @ gradmoms) / nobs
+    for has_optimal_weights in [True, False]:
+        cov = res.calc_cov_params(
+            moms,
+            gradmoms,
+            weights=weights,
+            use_weights=True,
+            has_optimal_weights=has_optimal_weights,
+        )
+        assert_allclose(cov, cov_w, rtol=1e-10)
+
+
+@pytest.mark.parametrize("has_optimal_weights", [True, False])
+def test_calc_cov_params_exactly_identified_ols(has_optimal_weights):
+    # IV with the regressors as instruments is OLS. At the OLS estimates, with
+    # the analytic derivative of the moment conditions, -X'X / nobs, the
+    # covariance is the HC0 covariance of OLS for any weights.
+    mod, res = _linear_ivgmm_fit()
+    res_ols = OLS(mod.endog, mod.exog).fit(cov_type="HC0")
+    moms = mod.momcond(res_ols.params)
+    gradmoms = -mod.exog.T @ mod.exog / mod.exog.shape[0]
+    cov = res.calc_cov_params(
+        moms,
+        gradmoms,
+        weights=np.diag([1.0, 5.0]),
+        has_optimal_weights=has_optimal_weights,
+    )
+    assert_allclose(cov, res_ols.cov_params(), rtol=1e-10)
+
+
+class GMMMeanExp(gmm.GMM):
+    # the mean and its exponential, a parameter that is a function of
+    # another one: the second moment condition is constant, so the
+    # covariance of the moment conditions is singular
+    def momcond(self, params):
+        mu, theta = params
+        err = self.endog - mu
+        return np.column_stack((err, np.full_like(err, np.exp(mu) - theta)))
+
+
+def test_exactly_identified_singular_moment_cov(sample):
+    mod = GMMMeanExp(sample, None, None, k_moms=2, k_params=2)
+    res = mod.fit(
+        np.array([0.5, 1.0]), maxiter=1, optim_args={"gtol": 1e-10, "disp": 0}
+    )
+    assert_allclose(res.params, [sample.mean(), np.exp(sample.mean())], rtol=1e-7)
+    # the delta method at the estimate: the standard error of the mean,
+    # sqrt(var / nobs) with ddof=0, and exp(mu) times it
+    se_mean = np.sqrt(sample.var() / sample.shape[0])
+    expected = [se_mean, np.exp(res.params[0]) * se_mean]
+    # numerical derivative of exp(mu) with step 1e-4, error about 2e-9
+    assert_allclose(res.bse, expected, rtol=1e-7)
+    for has_optimal_weights in [True, False]:
+        bse = res.get_bse(has_optimal_weights=has_optimal_weights)
+        assert_allclose(bse, expected, rtol=1e-7)
+
+
+def test_get_bse_overidentified():
+    # the sandwich of one-step GMM with identity weights,
+    # inv(G'G) G' Omega G inv(G'G) / nobs, at the estimates of the fit
+    endog_sim, exog_sim, instrument_sim = _simulated_iv()
+    mod = IVGMM(endog_sim, exog_sim, instrument_sim)
+    res = mod.fit(maxiter=2, optim_args={"disp": 0})
+    moms = mod.momcond(res.params)
+    gradmoms = mod.gradient_momcond(res.params)
+    nobs = moms.shape[0]
+    omega = np.cov(moms, rowvar=False, bias=True)
+    bread = np.linalg.inv(gradmoms.T @ gradmoms)
+    cov = bread @ gradmoms.T @ omega @ gradmoms @ bread / nobs
+    bse = res.get_bse(
+        weights=np.eye(instrument_sim.shape[1]), has_optimal_weights=False, wargs={}
+    )
+    assert_allclose(bse, np.sqrt(np.diag(cov)), rtol=1e-10)
 
 
 @pytest.mark.parametrize(

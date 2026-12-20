@@ -100,8 +100,13 @@ def varfilter(x, a):
 
     TODO: initial conditions
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `x` are converted to double. The filter of small integer data
+       with integer coefficients, such as int8, overflowed.
+
     """
-    x = array_like(x, "x", dtype=None, mindim=0, maxdim=2)
+    x = array_like(x, "x", dtype=np.floating, mindim=0, maxdim=2)
     a = np.asarray(a)
     if x.ndim == 1:
         x = x[:, None]
@@ -488,8 +493,6 @@ class _Var:
         """
         self.nlags = nlags  # without current period
         nvars = self.nvars
-        # TODO: ar2s looks like a module variable, bug?
-        # lmat = lagmat(ar2s, nlags, trim='both', original='in')
         lmat = lagmat(self.y, nlags, trim="both", original="in")
         self.yred = lmat[:, :nvars]
         self.xred = lmat[:, nvars:]
@@ -839,7 +842,15 @@ class VarmaPoly:
         ndarray
             The reduced-form lag polynomial array, with the same shape as
             `apoly`.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Integer and boolean `apoly` are converted to double. The reduced form had the
+           integer dtype and was truncated.
         """
+        apoly = array_like(apoly, "apoly", dtype=np.floating, mindim=0)
         if apoly.ndim != 3:
             raise ValueError("apoly needs to be 3d")
         nlags, nvarsex, nvars = apoly.shape

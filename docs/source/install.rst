@@ -170,7 +170,7 @@ Optional Dependencies
 
 * `cvxopt <https://cvxopt.org/>`__ is required for regularized fitting of
   some models.
-* `Matplotlib <https://matplotlib.org/>`__ >= 3 is needed for plotting
+* `Matplotlib <https://matplotlib.org/>`__ >= 3.8.4 is needed for plotting
   functions and running many of the examples.
 * If installed, `X-12-ARIMA <https://www.census.gov/data/software/x13as.html>`__ or
   `X-13ARIMA-SEATS <https://www.census.gov/data/software/x13as.html>`__ can be used

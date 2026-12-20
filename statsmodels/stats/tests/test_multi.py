@@ -562,6 +562,32 @@ def test_fdr_bky():
     assert_allclose(res1[1], res_pv, atol=6e-5)
 
 
+@pytest.mark.parametrize("method", ["bky", "bh"])
+@pytest.mark.parametrize(
+    "maxiter, equivalent, n_reject",
+    [(True, -1, 9), (np.True_, -1, 9), (False, 1, 8), (np.False_, 1, 8)],
+)
+def test_fdr_twostage_bool_maxiter(method, maxiter, equivalent, n_reject):
+    # As documented, maxiter=True is full iteration and maxiter=False the
+    # two-stage method. They were used as the integers 1 (two-stage) and
+    # 0 (one stage). BKY example: 8 rejections in two stages, 9 iterated.
+    pvals = [
+        0.0001, 0.0004, 0.0019, 0.0095, 0.0201, 0.0278, 0.0298, 0.0344, 0.0459,
+        0.3240, 0.4262, 0.5719, 0.6528, 0.7590, 1.000]
+    res = fdrcorrection_twostage(pvals, alpha=0.05, method=method, maxiter=maxiter)
+    expected = fdrcorrection_twostage(
+        pvals, alpha=0.05, method=method, maxiter=equivalent
+    )
+    assert res[0].sum() == n_reject
+    assert_equal(res[0], expected[0])
+    assert_allclose(res[1], expected[1], rtol=1e-13)
+    assert res[2] == expected[2]
+    assert_allclose(res[3], expected[3], rtol=1e-13)
+    mt = multipletests(pvals, alpha=0.05, method=f"fdr_ts{method}", maxiter=maxiter)
+    assert_equal(mt[0], expected[0])
+    assert_allclose(mt[1], expected[1], rtol=1e-13)
+
+
 def test_fdr_twostage():
     # test for iteration in fdrcorrection_twostage, new maxiter
     # example from BKY

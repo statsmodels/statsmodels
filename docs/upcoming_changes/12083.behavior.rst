@@ -1,0 +1,6 @@
+- ``Logit.fit_constrained`` and ``Probit.fit_constrained`` printed "Maximum
+  number of iterations has been exceeded" also with ``disp=0``, and their
+  ``mle_retvals`` (and the summary) reported ``converged=False`` and 0
+  iterations even when the constrained fit converged. ``mle_retvals`` now
+  describes the constrained fit, as in ``Poisson.fit_constrained``. The
+  estimates are unchanged. :pr:`12083`

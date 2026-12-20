@@ -225,14 +225,22 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
 
     - 'cluster': clustered covariance estimator (CRV1)
 
-      ``groups`` : array_like of int, required
-        Integer-valued index of clusters or groups.
+      ``groups`` : array_like, required
+        Labels of the clusters. One column, or a 1-d array, for one-way
+        clustering. Two columns, or a list of two 1-d arrays, for two-way
+        clustering, in which case the degrees of freedom are based on the
+        smaller number of clusters.
 
       ``use_correction``: bool, optional
         If True the sandwich covariance is calculated with a small
         sample correction.
         If False the sandwich covariance is calculated without
         small sample correction.
+
+        .. versionchanged:: 0.16.0
+           With frequency weights, the number of observations in the
+           small sample correction is the sum of the weights. It was the
+           number of rows.
 
       ``df_correction``: bool, optional
         If True (default), then the degrees of freedom for the
@@ -326,7 +334,12 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         then the same small sample correction as in the case of
         `covtype='cluster'` is used.
       ``df_correction`` : bool, optional
-        The adjustment to df_resid, see cov_type 'cluster' above
+        The adjustment to df_resid, see cov_type 'cluster' above. The
+        degrees of freedom are the number of panel units minus one, as in
+        Stata's ``xtscc``, where the number of units is one plus the number
+        of times ``time`` decreases from one observation to the next, so the
+        data have to be stacked by unit with ``time`` increasing within each
+        unit.
 
     - 'hac-panel': heteroscedasticity and autocorrelation robust standard
       errors in panel data. The data needs to be sorted in this case, the
@@ -335,8 +348,8 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
       specified by group indicators or by increasing time periods. One of
       ``groups`` or ``time`` is required. # TODO: we need more options here
 
-      ``groups`` : array_like of int
-        indicator for groups
+      ``groups`` : array_like
+        Labels of the panel units
       ``time`` : array_like
         index of time periods
       ``maxlags`` : int, required
@@ -489,7 +502,7 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
             )
         elif groups.ndim == 2:
             if hasattr(groups, "values"):
-                groups = groups.values
+                groups = array_like(groups, "groups", dtype=None)
             if adjust_df:
                 # need to find number of groups
                 # duplicate work

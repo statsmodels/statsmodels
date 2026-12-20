@@ -19,6 +19,7 @@ import statsmodels.stats.sandwich_covariance as smcov
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.validation import array_like
 
 __all__ = ["GMM", "GMMResults"]
 
@@ -140,6 +141,16 @@ class GMM(Model):
     weights, also after one step (``maxiter=0``); see the
     `has_optimal_weights` option of `fit` and `GMMResults.calc_cov_params`
     for alternatives.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean instruments are converted to double. The cross
+       products of small integer instruments, such as int8 dummies,
+       overflowed, and those of boolean instruments were boolean.
+
+       Complex instruments with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     results_class = "GMMResults"
@@ -184,7 +195,13 @@ class GMM(Model):
         if self.instrument is not None:
             # pandas instruments would make the moment conditions pandas
             # objects, with results that depend on the container
-            self.instrument = np.asarray(self.instrument)
+            self.instrument = array_like(
+                self.instrument,
+                "instrument",
+                dtype=np.floating,
+                mindim=None,
+                allow_complex=False,
+            )
         self.epsilon_iter = 1e-6
 
     def _check_inputs(self, instrument, endog):
@@ -194,20 +211,14 @@ class GMM(Model):
                 raise ValueError("instrument is not the same length as endog")
         return instrument
 
-    def _fix_param_names(self, params, param_names=None):
+    def _fix_param_names(self, params):
         # TODO: this is a temporary fix, need
         xnames = self.data.xnames
         if xnames is None:
             # without exog, e.g. GMM(endog, None, None), use generic names
             xnames = []
 
-        if param_names is not None:
-            if len(params) == len(param_names):
-                self.data.xnames = param_names
-            else:
-                raise ValueError("param_names has the wrong length")
-
-        elif len(params) < len(xnames):
+        if len(params) < len(xnames):
             # cut in front for poisson multiplicative
             self.data.xnames = xnames[-len(params) :]
         elif len(params) > len(xnames):
@@ -309,7 +320,8 @@ class GMM(Model):
             If True (the default), then the calculation of the covariance
             matrix assumes that we have optimal GMM with :math:`W = S^{-1}`.
             If False, the sandwich covariance with the weight matrix of the
-            last step is used.
+            last step is used. Both are the same in an exactly identified
+            model, see `GMMResults.calc_cov_params`.
         optim_method : str, optional
             numerical optimizer, see `fitgmm`. The default is "bfgs".
         optim_args : dict, optional
@@ -400,7 +412,7 @@ class GMM(Model):
         }
 
         # check that we have the right number of xnames
-        self._fix_param_names(params, param_names=None)
+        self._fix_param_names(params)
         results = _results_class_dict[self.results_class](
             model=self,
             params=params,
@@ -915,7 +927,33 @@ class GMM(Model):
         return gradmoms
 
     def score(self, params, weights, epsilon=None, centered=True):
-        """Score"""
+        """
+        Numerical derivative of the GMM objective
+
+        Parameters
+        ----------
+        params : ndarray
+            parameter values at which the derivative is evaluated
+        weights : ndarray
+            The weight matrix of the objective, (k_moms, k_moms).
+        epsilon : float or array_like, optional
+            The step size of the finite differences, one for all parameters
+            or one for each parameter.
+        centered : bool, optional
+            Whether to use central (the default) or forward differences.
+
+        Returns
+        -------
+        ndarray
+            The derivative of `gmmobjective` at `params`, (k_params,).
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           With one parameter, the derivative has shape (1,). Before, it had
+           shape (1, 1), and `fit` failed with the optimizers that use it.
+        """
         deriv = approx_fprime(
             params,
             self.gmmobjective,
@@ -923,8 +961,9 @@ class GMM(Model):
             centered=centered,
             epsilon=epsilon,
         )
-
-        return deriv
+        # approx_fprime returns a (1, 1) array for one parameter; the
+        # optimizers need a 1-dim gradient
+        return deriv.ravel()
 
     def score_cu(
         self, params, weights_method="cov", wargs=(), epsilon=None, centered=True
@@ -948,7 +987,7 @@ class GMM(Model):
         Returns
         -------
         ndarray
-            The derivative of `gmmobjective_cu` at `params`.
+            The derivative of `gmmobjective_cu` at `params`, (k_params,).
 
         Notes
         -----
@@ -956,6 +995,12 @@ class GMM(Model):
 
            `weights_method` and `wargs` were added as the second and third
            parameters.
+
+        .. versionchanged:: 0.16.0
+
+           With one parameter, the derivative has shape (1,). Before, it had
+           shape (1, 1), and `fit` with ``maxiter="cue"`` failed with the
+           optimizers that use it.
         """
         deriv = approx_fprime(
             params,
@@ -964,8 +1009,9 @@ class GMM(Model):
             centered=centered,
             epsilon=epsilon,
         )
-
-        return deriv
+        # approx_fprime returns a (1, 1) array for one parameter; the
+        # optimizers need a 1-dim gradient
+        return deriv.ravel()
 
 
 # TODO: wrong superclass, I want tvalues, ... right now
@@ -1075,6 +1121,9 @@ class GMMResults(LikelihoodModelResults):
             ``G`` is `gradmoms` and ``S`` the covariance of the moment
             conditions. If False, the sandwich ``inv(G' W G) G' W S W G
             inv(G' W G) / nobs`` with the weight matrix ``W`` is used.
+            In an exactly identified model, with as many moment conditions
+            as parameters, both are ``inv(G) S inv(G)' / nobs``, which is
+            used whatever the value of `has_optimal_weights`.
         weights_method : str, optional
             The method for the covariance of the moment conditions, see
             `GMM.calc_weightmatrix`.
@@ -1093,6 +1142,16 @@ class GMMResults(LikelihoodModelResults):
            With ``use_weights=True``, the inverse of the weight matrix is the
            covariance of the moment conditions. Before, the weight matrix
            itself was used, which gave wrong standard errors.
+
+        .. versionchanged:: 0.16.0
+
+           An exactly identified model uses ``inv(G) S inv(G)' / nobs``,
+           which does not invert ``S``. Before, ``S`` was inverted, which
+           raised an error or gave NaN or wrong standard errors when ``S`` is
+           singular, for example in the ``ra`` and ``ipw_ra`` methods of
+           `statsmodels.treatment.treatment_effects.TreatmentEffect` when the
+           outcome model has at most one explanatory variable besides the
+           constant.
         """
 
         nobs = moms.shape[0]
@@ -1116,7 +1175,13 @@ class GMMResults(LikelihoodModelResults):
                 moms, weights_method=weights_method, wargs=wargs, params=self.params
             )
 
-        if has_optimal_weights:  # has_optimal_weights:
+        if gradmoms.shape[0] == gradmoms.shape[1]:
+            # exactly identified: the covariance does not depend on the
+            # weights, inv(G) S inv(G)', which does not need the inverse of
+            # S, so it also holds when S is singular
+            a = np.linalg.solve(gradmoms, omegahat)
+            cov = np.linalg.solve(gradmoms, a.T).T
+        elif has_optimal_weights:
             # TOD0 make has_optimal_weights depend on convergence or iter >2
             cov = np.linalg.inv(
                 np.dot(gradmoms.T, np.dot(np.linalg.inv(omegahat), gradmoms))

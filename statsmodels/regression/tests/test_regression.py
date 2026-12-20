@@ -9,6 +9,7 @@ from statsmodels.compat.scipy import SP_LT_116
 import contextlib
 from pathlib import Path
 import pickle
+from types import SimpleNamespace
 import warnings
 
 import numpy as np
@@ -42,6 +43,7 @@ from statsmodels.regression.linear_model import (
 from statsmodels.regression.quantile_regression import QuantReg
 from statsmodels.tools.numdiff import approx_hess
 from statsmodels.tools.sm_exceptions import (
+    InvalidTestWarning,
     MissingDataError,
     SingularMatrixWarning,
     ValueWarning,
@@ -1021,6 +1023,115 @@ def test_compare_lm_test_different_nobs_not_nested(nested_ols):
     shorter = OLS(restr.model.endog[:-1], restr.model.exog[:-1]).fit()
     with pytest.raises(ValueError, match="not nested"):
         full.compare_lm_test(shorter)
+
+
+@pytest.mark.parametrize("case", ["different outcome", "different sample", "blocks"])
+def test_compare_non_nested_models(case):
+    # Three treatments in two blocks. The block means happen to agree, so
+    # the block indicator is orthogonal to the full residuals but is not a
+    # linear combination of the treatment indicators.
+    treatment = np.tile(np.eye(3), (2, 1))
+    y = np.array([4.0, 8.0, 9.0, 6.0, 7.0, 8.0])
+    full = OLS(y, treatment).fit()
+    if case == "different outcome":
+        restricted = OLS(np.log(y), np.ones(len(y))).fit()
+    elif case == "different sample":
+        restricted = OLS(y[:-1], np.ones(len(y) - 1)).fit()
+    else:
+        restricted = OLS(y, add_constant(np.repeat([0.0, 1.0], 3))).fit()
+
+    for compare in (full.compare_f_test, full.compare_lr_test):
+        with pytest.warns(InvalidTestWarning, match="not nested"):
+            _, _, df_diff = compare(restricted)
+        assert df_diff == restricted.df_resid - full.df_resid
+    with pytest.raises(ValueError, match="not nested"):
+        full.compare_lm_test(restricted)
+    with pytest.raises(ValueError, match="not nested"):
+        full.compare_lr_test(restricted, large_sample=True)
+
+
+@pytest.mark.parametrize("method", ["pinv", "qr"])
+@pytest.mark.parametrize("scale", [1.0, 1e-6])
+def test_compare_nesting_matches_ols_rank(nested_ols, method, scale):
+    # The small independent component is below 1e-8 but well above the
+    # OLS rank cutoff. Changing units must not hide that extra direction.
+    y = nested_ols[0].model.endog
+    x = nested_ols[0].model.exog
+    design = x[:, :2]
+    z = scale * (x[:, 1] + 1e-10 * x[:, 2])
+    full = OLS(y, design).fit(method=method)
+    restricted = OLS(y, z).fit(method=method)
+
+    # Fit OLS on the same block-scaled design used for the nesting check.
+    combined = np.column_stack(
+        (design / np.linalg.norm(design), z / np.linalg.norm(z))
+    )
+    augmented = OLS(y, combined).fit(method=method)
+    assert augmented.model.rank == full.model.rank + 1
+
+    with pytest.warns(InvalidTestWarning, match="not nested"):
+        full.compare_f_test(restricted)
+    with pytest.raises(ValueError, match="not nested"):
+        full.compare_lm_test(restricted)
+
+
+def test_compare_nested_zero_rank(nested_ols):
+    full = nested_ols[0]
+    y = full.model.endog
+    with pytest.warns(SingularMatrixWarning, match="rank-deficient"):
+        restricted = OLS(y, np.zeros_like(y)).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _, _, df_diff = full.compare_f_test(restricted)
+    assert df_diff == full.model.rank
+
+
+@pytest.mark.parametrize("model_class", [OLS, WLS])
+def test_compare_nested_linear_combination(nested_ols, model_class):
+    y = nested_ols[0].model.endog
+    x = nested_ols[0].model.exog
+    kwds = {"weights": np.linspace(1, 2, len(y))} if model_class is WLS else {}
+    full = model_class(y, x, **kwds).fit()
+    # The restriction beta1 = beta2 yields a sum, not a column subset.
+    small = add_constant(1e-6 * (x[:, 1] + x[:, 2]))
+    restricted = model_class(y, small, **kwds).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fval, _, _ = full.compare_f_test(restricted)
+        lr, _, _ = full.compare_lr_test(restricted)
+        lm, _, _ = full.compare_lm_test(restricted)
+    expected = float(full.f_test([0, 1, -1]).fvalue)
+    assert_allclose(fval, expected, rtol=1e-10)
+    assert_allclose(lr, len(y) * np.log1p(expected / full.df_resid), rtol=1e-10)
+    assert_allclose(lm, len(y) * expected / (expected + full.df_resid), rtol=1e-10)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_compare_nested_redundant_column(nested_ols, dtype):
+    y = nested_ols[0].model.endog
+    x = nested_ols[0].model.exog.astype(dtype)
+    full = OLS(y, x).fit()
+    with pytest.warns(SingularMatrixWarning, match="rank-deficient"):
+        restricted = OLS(y, x[:, [0, 1, 1]]).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _, _, df_diff = full.compare_f_test(restricted)
+    assert df_diff == 1
+
+
+def test_compare_summary_only(nested_ols):
+    full, restricted = nested_ols
+    summary = SimpleNamespace(
+        ssr=restricted.ssr, llf=restricted.llf, df_resid=restricted.df_resid
+    )
+    stripped = OLS(restricted.model.endog, restricted.model.exog).fit()
+    _ = stripped.ssr, stripped.llf
+    stripped.remove_data()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for compare in (full.compare_f_test, full.compare_lr_test):
+            assert_allclose(compare(summary), compare(restricted), rtol=1e-12)
+            assert_allclose(compare(stripped), compare(restricted), rtol=1e-12)
 
 
 @pytest.mark.parametrize("k_restr", [2, 1])

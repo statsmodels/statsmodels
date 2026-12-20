@@ -75,6 +75,13 @@ class RecursiveLS(MLEModel):
     evaluated for the new periods, so ``exog`` must contain all columns of
     ``model.exog_names``, including ``Intercept`` for a model with a constant.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean data are converted to double, as in all state space
+       models. The uncentered total sum of squares, and the R-squared of a
+       model without a constant, overflowed for small integer data such as
+       int8.
+
     References
     ----------
     .. [*] Durbin, James, and Siem Jan Koopman. 2012.

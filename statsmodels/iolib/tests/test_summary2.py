@@ -736,7 +736,7 @@ def test_summary_params_model_without_param_names():
     df = pd.DataFrame(rng.standard_normal((60, 3)), columns=["a", "b", "c"])
     df.iloc[:6, 0] = np.nan
     imp = mice.MICEData(df, rng=7)
-    res = mice.MICE("a ~ b + c", OLS, imp).fit(2, 2)
+    res = mice.MICE("a ~ b + c", OLS, imp).fit(2, 2, use_t=False)
     tab = summary_params(res)
     assert list(tab.index) == ["Intercept", "b", "c"]
     expected = np.column_stack([res.params, res.bse, res.tvalues,

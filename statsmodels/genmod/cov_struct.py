@@ -362,6 +362,17 @@ class Exchangeable(CovStruct):
     """
     An exchangeable working dependence structure.
 
+    Parameters
+    ----------
+    bias_correction : bool, default False
+        If True, estimate the correlation by matrix-adjusted estimating
+        equations (MAEE), which multiply the residual cross-products of
+        each group by ``(I - H)^{-1}``, where ``H`` is the leverage matrix
+        of the group. This reduces the bias of the correlation when there
+        are few groups. Not available with GEE weights.
+
+        .. versionadded:: 0.16.0
+
     Notes
     -----
     With GEE weights, the squared Pearson residual of an observation with
@@ -375,15 +386,20 @@ class Exchangeable(CovStruct):
        weight of the i'th observation of the data for the i'th group.
     """
 
-    def __init__(self):
+    def __init__(self, bias_correction=False):
 
         super().__init__()
 
         # The correlation between any two values in the same cluster
         self.dep_params = 0.0
+        self.bias_correction = bool_like(bias_correction, "bias_correction")
 
     @Appender(CovStruct.update.__doc__)
     def update(self, params):
+
+        if self.bias_correction:
+            self._update_maee()
+            return
 
         endog = self.model.endog_li
 
@@ -422,6 +438,45 @@ class Exchangeable(CovStruct):
         scale /= fsum1 * (nobs - ddof) / float(nobs)
         residsq_sum /= scale
         self.dep_params = residsq_sum / (fsum2 * (n_pairs - ddof) / float(n_pairs))
+
+    def _update_maee(self):
+        """Leverage-adjusted (MAEE) update."""
+        model = self.model
+        if model.weights is not None:
+            raise NotImplementedError(
+                "bias_correction is not available with GEE weights"
+            )
+        varfunc = model.family.variance
+
+        # leverage H = D B^{-1} D' V^{-1} at the current dep_params
+        dmats, vinv_ds, bmat = [], [], 0
+        for i in range(model.num_group):
+            expval, lpr = model.cached_means[i]
+            dmat = model.mean_deriv(model.exog_li[i], lpr)
+            sdev = np.sqrt(varfunc(expval))
+            vinv_d = self.covariance_matrix_solve(expval, i, sdev, (dmat,))[0]
+            dmats.append(dmat)
+            vinv_ds.append(vinv_d)
+            bmat += dmat.T @ vinv_d
+        bmati = np.linalg.inv(bmat)
+
+        diag_sum, pair_sum, n_pairs = 0.0, 0.0, 0.0
+        for i in range(model.num_group):
+            expval, _ = model.cached_means[i]
+            sdev = np.sqrt(varfunc(expval))
+            resid = model.endog_li[i] - expval
+            hmat = dmats[i] @ bmati @ vinv_ds[i].T
+            aresid = np.linalg.solve(np.eye(len(resid)) - hmat, resid)
+            # adjusted products, (I - H)^{-1} e e', for Pearson residuals
+            amat = np.outer(aresid / sdev, resid / sdev)
+            diag_sum += np.trace(amat)
+            # amat is not symmetric: add both products of a pair, so that
+            # the estimate does not depend on the order within a group
+            pair_sum += 0.5 * (amat.sum() - np.trace(amat))
+            n_pairs += 0.5 * len(resid) * (len(resid) - 1)
+
+        scale = diag_sum / (model.nobs - model.ddof_scale)
+        self.dep_params = pair_sum / (scale * n_pairs)
 
     @Appender(CovStruct.covariance_matrix.__doc__)
     def covariance_matrix(self, expval, index):
@@ -943,7 +998,10 @@ class Autoregressive(CovStruct):
 
     The autocorrelation parameter is estimated using weighted
     nonlinear least squares, regressing each value within a cluster on
-    each preceding value in the same cluster.
+    each value that precedes it in time in the same cluster.  With
+    ``grid=False``, the observations of a cluster are ordered by their
+    `time` values (lexicographically for several columns), not by the
+    order of the rows.
 
     Parameters
     ----------
@@ -958,6 +1016,31 @@ class Autoregressive(CovStruct):
         pairs of observations. If None (the default), behaves as False
         and a ``FutureWarning`` is issued because the default will
         change to True in a future version.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       With ``grid=False``, the working correlation of two observations
+       is ``dep_params ** distance``, with the distance between their
+       `time` values, the distance that `dep_params` is estimated for.
+       Before, the distance was the difference of the positions of the
+       observations within their cluster, so that the estimates change
+       when the times are not equally spaced or not in the order of the
+       rows.
+
+       The search for `dep_params` is for the correlation of the two
+       closest observations, so that it does not depend on the unit of
+       time, and the estimate is zero if that correlation is below 1e-8.
+       Before, the estimate was zero if `dep_params` was below 1e-8, which
+       for times less than one unit apart can be a large correlation of
+       the closest observations, and the fit could alternate between the
+       two estimates.
+
+       With ``grid=False``, the estimator of `dep_params` pairs the
+       observations in the order of their times.  It used the order of
+       the rows, so that its estimate depended on the order of the rows
+       within a cluster and changes when the rows are not sorted by time.
 
     References
     ----------
@@ -992,6 +1075,47 @@ class Autoregressive(CovStruct):
 
         # The autocorrelation parameter
         self.dep_params = 0.0
+
+    @Appender(CovStruct.initialize.__doc__)
+    def initialize(self, model):
+
+        super().initialize(model)
+
+        if self.grid:
+            return
+
+        # The distances between the observations of each cluster.  If they
+        # are a positive multiple `spacing` of the differences of the
+        # positions (equally spaced times in order), the correlation matrix
+        # is that of the positions with dep_params ** spacing, which has a
+        # tridiagonal inverse.  rtol allows for rounding in the times; the
+        # zero diagonal is exact, so atol=0.
+        self._dist = []
+        self._spacing = []
+        self._order = []
+        designx = []
+        for time in model.time_li:
+            n = time.shape[0]
+            dist = np.zeros((n, n))
+            for j1 in range(n):
+                for j2 in range(j1):
+                    dist[j1, j2] = self.dist_func(time[j1, :], time[j2, :])
+            dist += dist.T
+            self._dist.append(dist)
+            # The estimator regresses each observation on those before it in
+            # time (the rows of time in lexicographic order), so that it does
+            # not depend on the order of the rows.  The distances of these
+            # pairs (j1, j2), j2 < j1 in that order.
+            order = np.lexsort(time.T[::-1])
+            self._order.append(order)
+            designx.append(dist[np.ix_(order, order)][np.tril_indices(n, -1)])
+            lag = np.abs(np.subtract.outer(np.arange(n), np.arange(n)))
+            spacing = dist[-1, 0] / (n - 1) if n > 1 else 1.0
+            if spacing > 0 and np.allclose(dist, spacing * lag, rtol=1e-12, atol=0):
+                self._spacing.append(spacing)
+            else:
+                self._spacing.append(None)
+        self.designx = np.concatenate(designx)
 
     @Appender(CovStruct.update.__doc__)
     def update(self, params):
@@ -1033,24 +1157,7 @@ class Autoregressive(CovStruct):
     def _update_nogrid(self, params):
 
         endog = self.model.endog_li
-        time = self.model.time_li
-
-        # Only need to compute this once
-        if self.designx is not None:
-            designx = self.designx
-        else:
-            designx = []
-            for i in range(self.model.num_group):
-
-                ngrp = len(endog[i])
-
-                # Loop over pairs of observations within a cluster
-                for j1 in range(ngrp):
-                    for j2 in range(j1):
-                        designx.append(self.dist_func(time[i][j1, :], time[i][j2, :]))
-
-            designx = np.array(designx)
-            self.designx = designx
+        designx = self.designx
 
         scale = self.model.estimate_scale()
         varfunc = self.model.family.variance
@@ -1068,6 +1175,7 @@ class Autoregressive(CovStruct):
             expval, _ = cached_means[i]
             stdev = np.sqrt(scale * varfunc(expval))
             resid = (endog[i] - expval) / stdev
+            resid = resid[self._order[i]]
 
             ngrp = len(resid)
             for j1 in range(ngrp):
@@ -1076,9 +1184,20 @@ class Autoregressive(CovStruct):
 
         residmat = np.array(residmat)
 
+        # Search for rho = dep_params ** dmin, the correlation of the closest
+        # pair, so that the search and its rules (a correlation below 1e-8
+        # is zero, the right bracket ends below 1 - 1e-6) do not depend on
+        # the unit of time, and zero means that no working correlation is
+        # above 1e-8.  For distances below one, a dep_params below 1e-8 can
+        # be a correlation near one of the closest pairs, and the fit could
+        # alternate between zero and such an estimate.  With the closest
+        # pairs one unit apart, as for integer times, nothing changes.
+        dmin = designx.min()
+        expo = designx / dmin
+
         # Need to minimize this
-        def fitfunc(a):
-            dif = residmat[:, 0] - (a**designx) * residmat[:, 1]
+        def fitfunc(rho):
+            dif = residmat[:, 0] - (rho**expo) * residmat[:, 1]
             return np.dot(dif**2, wts)
 
         # Left bracket point
@@ -1107,15 +1226,23 @@ class Autoregressive(CovStruct):
 
         from scipy.optimize import brent
 
-        self.dep_params = brent(fitfunc, brack=[b_lft, b_ctr, b_rgt])
+        rho = brent(fitfunc, brack=[b_lft, b_ctr, b_rgt])
+        # dep_params underflows to zero, the independence structure, for a
+        # decay of the correlation faster than about exp(-745) per unit of
+        # time.
+        self.dep_params = rho ** (1 / dmin)
 
     @Appender(CovStruct.covariance_matrix.__doc__)
     def covariance_matrix(self, endog_expval, index):
         ngrp = len(endog_expval)
         if self.dep_params == 0:
             return np.eye(ngrp, dtype=np.float64), True
-        idx = np.arange(ngrp)
-        cmat = self.dep_params ** np.abs(idx[:, None] - idx[None, :])
+        if self.grid:
+            idx = np.arange(ngrp)
+            dist = np.abs(idx[:, None] - idx[None, :])
+        else:
+            dist = self._dist[index]
+        cmat = self.dep_params**dist
         return cmat, True
 
     @Appender(CovStruct.covariance_matrix_solve.__doc__)
@@ -1124,6 +1251,11 @@ class Autoregressive(CovStruct):
 
         k = len(expval)
         r = self.dep_params
+        if not self.grid:
+            spacing = self._spacing[index]
+            if spacing is None:
+                return super().covariance_matrix_solve(expval, index, stdev, rhs)
+            r = r**spacing
         soln = []
 
         # RHS has 1 row
@@ -1251,8 +1383,23 @@ class GlobalOddsRatio(CategoricalCovStruct):
            Other values raise.  Before, any value other than "ordinal",
            including "Ordinal", was used as "nominal".
 
+        .. deprecated:: 0.16.0
+
+           "nominal" is deprecated and will raise a ValueError after
+           statsmodels 0.18 is released.  Use NominalIndependence for a
+           nominal response (see Notes).
+
     Notes
     -----
+    The global odds ratio is generally not a valid working dependence
+    structure for a nominal response.  A single odds ratio for every pair
+    of categories of two subjects in a cluster gives a working covariance
+    matrix that is often not positive semidefinite, and the fit then often
+    stops at the iteration limit or raises.  For a nominal response, use
+    NominalIndependence, the default of NominalGEE, with the robust
+    covariance of the estimates, the default of ``fit``, which is valid
+    under any dependence within the clusters.
+
     The following data structures are calculated in the class:
 
     'ibd' is a list whose i^th element ibd[i] is a sequence of integer
@@ -1300,6 +1447,16 @@ class GlobalOddsRatio(CategoricalCovStruct):
         self.endog_type = string_like(
             endog_type, "endog_type", options=("ordinal", "nominal")
         )
+        if self.endog_type == "nominal":
+            warnings.warn(
+                'GlobalOddsRatio("nominal") is deprecated and will raise a '
+                "ValueError after statsmodels 0.18 is released. The global odds "
+                "ratio is generally not a valid working covariance for nominal "
+                "data. Use NominalIndependence with the robust covariance (the "
+                "default cov_type) instead.",
+                FutureWarning,
+                stacklevel=2,
+            )
         self.dep_params = 0.0
 
     @Appender(CovStruct.initialize.__doc__)

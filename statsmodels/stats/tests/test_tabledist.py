@@ -14,6 +14,61 @@ from statsmodels.stats._lilliefors import get_lilliefors_table
 from statsmodels.stats.tabledist import TableDist
 
 
+def _small_table(**kwargs):
+    # upper tail probabilities, so the critical values decrease along rows
+    alpha = [0.01, 0.05, 0.1]
+    size = [10.0, 20.0, 30.0]
+    crit = [[0.30, 0.26, 0.24], [0.22, 0.19, 0.17], [0.18, 0.16, 0.14]]
+    return TableDist(alpha, size, crit, **kwargs)
+
+
+def _small_asymptotic(n):
+    return np.array([0.22, 0.19, 0.17]) * np.sqrt(20 / n)
+
+
+def test_crit_outside_of_table():
+    # The check for probabilities outside of alpha[0], ..., alpha[-1] used
+    # "or" instead of "and", so it never applied: crit raised an
+    # interpolation error and crit3 extrapolated, also in n.
+    lf = _small_table(asymptotic=_small_asymptotic)
+    for crit in (lf.crit, lf.crit3):
+        assert np.isnan(crit(0.005, 20))
+        assert np.isnan(crit(0.2, 20))
+        # the ends of the table are inside
+        assert_allclose(crit(0.01, 20), 0.22, rtol=1e-8)
+        assert_allclose(crit(0.1, 20), 0.17, rtol=1e-8)
+    # 0.075 is halfway between 0.05 and 0.1
+    res = lf.crit(np.array([0.005, 0.01, 0.075, 0.1, 0.2]), 20)
+    assert_allclose(res, [np.nan, 0.22, 0.18, 0.17, np.nan], rtol=1e-12)
+    # crit3 does not use the asymptotic distribution, but includes the
+    # smallest and largest size
+    assert_allclose(lf.crit(0.05, 80), 0.095, rtol=1e-12)
+    assert np.isnan(lf.crit3(0.05, 80))
+    assert np.isnan(lf.crit3(0.05, 5))
+    assert_allclose([lf.crit3(0.05, 10), lf.crit3(0.05, 30)], [0.26, 0.16],
+                    rtol=1e-8)
+
+
+def test_crit3_array():
+    # crit3 passed a scalar n and an array of probabilities to Rbf, which
+    # needs arguments with the same shape, so every array raised
+    lf = _small_table()
+    prob = np.array([[0.01, 0.05], [0.1, 0.075]])
+    res = lf.crit3(prob, 20)
+    assert res.shape == (2, 2)
+    # exact at the table points, the same as the scalar path in between
+    assert_allclose(res.ravel()[:3], [0.22, 0.19, 0.17], rtol=1e-8)
+    expected = [[lf.crit3(p, 20) for p in row] for row in prob]
+    assert_allclose(res, expected, rtol=1e-12)
+    res = lf.crit3([0.05], 20)
+    assert res.shape == (1,)
+    assert_allclose(res, [0.19], rtol=1e-8)
+    # nan outside of the table
+    assert_allclose(lf.crit3([0.005, 0.05, 0.2], 20), [np.nan, 0.19, np.nan],
+                    rtol=1e-8)
+    assert np.isnan(lf.crit3([0.01, 0.05], 40)).all()
+
+
 def test_tabledist():
     # for this test alpha is sf probability, i.e., right tail probability
     alpha = np.array([0.2, 0.15, 0.1, 0.05, 0.01, 0.001])[::-1]
@@ -230,6 +285,26 @@ def test_tabledist_prob_sequence(form):
     assert_allclose(res, [0.2, 0.2, 0.075, 0.03, 0.001, 0.001], rtol=1e-12)
 
 
+@pytest.mark.parametrize("shape", [(1,), (1, 1)])
+def test_tabledist_prob_one_element(shape):
+    # A one-element x gave an array inside of the tabulated range and a float
+    # outside. It now gives an array with the shape of x, and a scalar x a
+    # float. See test_tabledist_prob_array for the values in row n = 5.
+    lf = _dw_table()
+    for x, sf in [(0.331, 0.075), (0.1, 0.2), (0.5, 0.001)]:
+        res = lf.prob(np.full(shape, x), 5)
+        assert isinstance(res, np.ndarray)
+        assert res.shape == shape
+        assert_allclose(res, np.full(shape, sf), rtol=1e-12)
+        res = lf.prob(np.full(shape, x).tolist(), 5)
+        assert isinstance(res, np.ndarray)
+        assert res.shape == shape
+        for scalar in [x, np.float64(x), np.array(x)]:
+            res = lf.prob(scalar, 5)
+            assert isinstance(res, float)
+            assert_allclose(res, sf, rtol=1e-12)
+
+
 def test_tabledist_cdf_equals_one_minus_sf():
     sf = _dw_table("sf")
     cdf = _dw_table("cdf")
@@ -297,6 +372,35 @@ def test_tabledist_blend_asymptotic():
         lf.crit(0.05, 8)
 
 
+def test_tabledist_max_nobs_only():
+    # min_nobs defaults to max_nobs, so that the critical values switch from
+    # the table to the asymptotic ones above max_nobs. The default was
+    # max(size), so that max_nobs alone had no effect.
+    lf = _dw_table(asymptotic=_asymptotic, max_nobs=7)
+    assert (lf.min_nobs, lf.max_nobs) == (7, 7)
+    rows = {5: DW_CRIT[1], 6.5: (DW_CRIT[2] + DW_CRIT[3]) / 2, 7: DW_CRIT[3]}
+    for n, row in rows.items():
+        assert_allclose(lf.crit(DW_ALPHA, n), row, rtol=1e-13)
+    for n in [7.5, 8, 10, 40]:
+        cv = _asymptotic(n)
+        assert_allclose(lf.crit(DW_ALPHA, n), cv, rtol=1e-13)
+        assert_allclose([lf.prob(c, n) for c in cv], DW_ALPHA, rtol=1e-13)
+    # without an asymptotic distribution the table is used up to max_nobs
+    lf = _dw_table(max_nobs=7)
+    assert_allclose(lf.crit(DW_ALPHA, 7), DW_CRIT[3], rtol=1e-13)
+    with pytest.raises(ValueError, match="n is above min_nobs"):
+        lf.crit(0.05, 8)
+
+
+@pytest.mark.parametrize("min_nobs, max_nobs", [(8, 7), (10, 4)])
+def test_tabledist_min_nobs_above_max_nobs(min_nobs, max_nobs):
+    # This put the step from the table to the asymptotic critical values at
+    # min_nobs, ignoring max_nobs
+    match = rf"min_nobs \({min_nobs}\) > max_nobs \({max_nobs}\)"
+    with pytest.raises(ValueError, match=match):
+        _dw_table(asymptotic=_asymptotic, min_nobs=min_nobs, max_nobs=max_nobs)
+
+
 def test_tabledist_above_table_without_asymptotic():
     lf = _dw_table()
     with pytest.raises(ValueError, match=r"n is above max\(size\)"):
@@ -340,6 +444,20 @@ def test_lilliefors_table_monotone(dist):
     for prob in lf.alpha:
         crit = np.array([lf.crit(prob, n) for n in nobs])
         assert np.all(np.diff(crit) < 0)
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("tail", ["sf", "cdf"])
+def test_tabledist_critv_bounds_deprecated(tail):
+    # critv_bounds is no longer set in __init__, so that only its use warns
+    lf = _dw_table(tail)
+    match = r"critv_bounds is deprecated and will be removed in statsmodels 0\.18"
+    with pytest.warns(FutureWarning, match=match):
+        bounds = lf.critv_bounds
+    # columns 0 and 1, swapped for the sf table whose rows decrease
+    crit = DW_CRIT if tail == "sf" else DW_CRIT[:, ::-1]
+    expected = crit[:, [1, 0]] if tail == "sf" else crit[:, [0, 1]]
+    assert_allclose(bounds, expected, rtol=1e-15)
 
 
 def test_no_interp2d():

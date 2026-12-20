@@ -1,5 +1,7 @@
 from statsmodels.compat.python import lrange
 
+import warnings
+
 import numpy as np
 import pandas as pd
 from pandas import DataFrame, Index
@@ -8,6 +10,8 @@ from scipy import stats
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib import summary2
 from statsmodels.regression.linear_model import OLS
+from statsmodels.tools.validation import array_like, is_bool_like, string_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 def _get_covariance(model, robust):
@@ -36,7 +40,7 @@ def _fill_term_test(table, row, test, pr_test, f_test, df, scale):
     row : int
         The row label of the term in `table`, whose index is still the
         default RangeIndex.
-    test : {"F", "Chisq", "Cp", None}
+    test : {"F", "Chisq", None}
         Test statistic to provide. The statistic and p-value are only
         filled in for "F" and "Chisq".
     pr_test : str
@@ -58,6 +62,62 @@ def _fill_term_test(table, row, test, pr_test, f_test, df, scale):
         table.loc[row, pr_test] = stats.chi2.sf(fvalue * df, df)
     # back out the sum of squares from the F statistic
     table.loc[row, "sum_sq"] = fvalue * df * scale
+
+
+def _check_test(test, single):
+    """
+    Validate the test option of anova_lm
+
+    Returns "F", "Chisq", also for its alias "LRT", "Cp" or None. "Cp" is only
+    available for model comparisons, so it raises if single is True.
+    """
+    test = string_like(
+        test, "test", optional=True, options=("F", "Chisq", "LRT", "Cp"), lower=False
+    )
+    if test == "LRT":
+        return "Chisq"
+    if single and test == "Cp":
+        raise ValueError(
+            "test='Cp' is only available for model comparisons, not for the "
+            "table of a single model."
+        )
+    return test
+
+
+def _test_columns(test, pr_test):
+    """The names of the columns of the statistic and its p-value, if any"""
+    return [] if test is None else [test, pr_test]
+
+
+def _check_robust(robust, typ, stacklevel):
+    """
+    Validate the robust option of anova_lm for a table of type typ
+
+    Returns robust in lower case, or None. Type I tables, which include the
+    model comparisons, do not use a robust covariance. stacklevel is that of
+    the deprecation warning of robust=False, issued by the caller's caller.
+    """
+    type1 = typ in [1, "I"]
+    if type1 and is_bool_like(robust, strict=True) and not robust:
+        # Type I tables ignored robust, so robust=False gave the table
+        warnings.warn(
+            "robust=False is deprecated for Type I tables and model "
+            "comparisons, which do not use a robust covariance, and will raise "
+            "a TypeError after statsmodels 0.18 is released. Use robust=None, "
+            "the default, to keep the current table and silence this warning.",
+            FutureWarning,
+            stacklevel=stacklevel,
+        )
+        return None
+    robust = string_like(
+        robust, "robust", optional=True, options=("hc0", "hc1", "hc2", "hc3")
+    )
+    if type1 and robust is not None:
+        raise NotImplementedError(
+            "robust is not available for Type I tables and model comparisons, "
+            "only for Type II and III tables. Use robust=None."
+        )
+    return robust
 
 
 def _check_full_rank(model, typ):
@@ -111,8 +171,9 @@ def anova_single(model, **kwargs):
     **kwargs
         typ : {1, 2, 3, "I", "II", "III"}, optional
             Type of sum of squares to use.
-        test : {"F", "Chisq", "Cp", None}, optional
-            Test statistics to provide. Default is "F".
+        test : {"F", "Chisq", "LRT", None}, optional
+            Test statistics to provide. Default is "F". None leaves out the
+            columns of the statistic and its p-value.
         robust : {None, "hc0", "hc1", "hc2", "hc3"}, optional
             Use heteroscedasticity-corrected coefficient covariance matrix.
             If robust covariance is desired, it is recommended to use `hc3`.
@@ -137,11 +198,10 @@ def anova_single(model, **kwargs):
     difficult to interpret and may depend on the contrast coding used for
     categorical factors.
     """
-    test = kwargs.get("test", "F")
+    test = _check_test(kwargs.get("test", "F"), single=True)
     typ = kwargs.get("typ", 1)
-    robust = kwargs.get("robust", None)
-    if robust:
-        robust = robust.lower()
+    # anova_single is called by anova_lm
+    robust = _check_robust(kwargs.get("robust", None), typ, stacklevel=4)
 
     # The sums of squares of WLS and GLS models are those of the whitened
     # data, as is the residual sum of squares, ssr
@@ -155,9 +215,9 @@ def anova_single(model, **kwargs):
     n_rows = len(model_spec.terms) - mgr.has_intercept(model_spec) + 1
 
     pr_test = f"PR(>{test})"
-    names = ["df", "sum_sq", "mean_sq", test, pr_test]
+    names = ["df", "sum_sq", "mean_sq", *_test_columns(test, pr_test)]
 
-    table = DataFrame(np.zeros((n_rows, 5)), columns=names)
+    table = DataFrame(np.zeros((n_rows, len(names))), columns=names)
 
     if typ in [1, "I"]:
         return anova1_lm_single(
@@ -171,6 +231,92 @@ def anova_single(model, **kwargs):
         raise NotImplementedError("Type IV not yet implemented")
     else:  # pragma: no cover
         raise ValueError(f"Type {typ!s} not understood")
+
+
+def _anova1_rank_deficient(model, endog, exog, slices, has_intercept):
+    """
+    Sequential sums of squares and effective df for a singular OLS fit
+
+    Parameters
+    ----------
+    model : RegressionResults
+        The results of the OLS model, whose rank the decomposition must have.
+    endog : ndarray
+        The dependent variable, ``wendog`` of the model.
+    exog : ndarray
+        The rank-deficient design matrix, ``wexog`` of the model.
+    slices : list of slice
+        The columns of `exog` of each term, in the order of the terms.
+    has_intercept : bool
+        Whether the first term is the intercept.
+
+    Returns
+    -------
+    df : ndarray
+        The number of directions that each term adds to the span of the
+        preceding terms.
+    sum_sq : ndarray
+        The sum of squares of the projection of `endog` on these directions.
+
+    Notes
+    -----
+    Each block contributes the part of its column space orthogonal to all
+    preceding blocks. Nonzero columns are first divided by their largest
+    absolute value, so that rescaling an aliased column cannot change which
+    term receives its effect. Singular values of residualized blocks use a
+    common absolute tolerance, ``max(exog.shape) * eps * norm(scaled_exog, 2)``.
+    Reorthogonalization prevents roundoff in an aliased column from being
+    counted as a new direction. Squared effects, rather than differences of
+    residual sums of squares, avoid cancellation for small effects.
+
+    The rule can count a different number of directions than the rank of the
+    fit, which is computed from the columns as given, near singularity. A
+    ValueError is then raised, so that the sums of squares of one numerical
+    model are not combined with the residual degrees of freedom of another.
+    """
+    exog = np.asarray(exog, dtype=float)
+    eps = np.finfo(exog.dtype).eps
+    # The units of a covariate must not change which directions are counted
+    scales = np.max(np.abs(exog), axis=0)
+    exog = np.divide(exog, scales, out=np.zeros_like(exog), where=scales != 0)
+    tol = max(exog.shape) * eps * np.linalg.norm(exog, 2)
+    basis = np.empty((exog.shape[0], 0))
+    # Center before projecting out the intercept to avoid losing small effects
+    # when the response has a large mean. The intercept SS is not reported.
+    resid = np.array(endog, dtype=float, copy=True)
+    if has_intercept:
+        resid -= resid.mean()
+    df = np.zeros(len(slices))
+    sum_sq = np.zeros(len(slices))
+    for i, slice_ in enumerate(slices):
+        block = exog[:, slice_].copy()
+        for _ in range(2):
+            block -= basis @ (basis.T @ block)
+        u, singular_values, _ = np.linalg.svd(block, full_matrices=False)
+        rank = np.count_nonzero(singular_values > tol)
+        if rank:
+            new_basis = u[:, :rank]
+            for _ in range(2):
+                new_basis -= basis @ (basis.T @ new_basis)
+            new_basis, _ = np.linalg.qr(new_basis)
+            effects = new_basis.T @ resid
+            sum_sq[i] = effects @ effects
+            df[i] = rank
+            resid -= new_basis @ effects
+            basis = np.column_stack((basis, new_basis))
+
+    # Do not silently combine one numerical model's numerator with another
+    # model's residual degrees of freedom or residual variance. The residuals
+    # are not compared: those of the fit are only accurate to its condition
+    # number, which is large for a covariate such as a calendar year next to
+    # the intercept.
+    if df.sum() != model.model.rank:
+        raise ValueError(
+            "Type I ANOVA decomposition is inconsistent with the fitted "
+            "model's numerical rank. Rescale or remove nearly collinear "
+            "columns before fitting the model."
+        )
+    return df, sum_sq
 
 
 def anova1_lm_single(
@@ -196,7 +342,7 @@ def anova1_lm_single(
         Preallocated DataFrame to be filled in with the Anova results.
     n_rows : int
         Number of rows, including the residual row, in `table`.
-    test : {"F", "Chisq", "Cp", None}
+    test : {"F", "Chisq", None}
         Test statistic to provide.
     pr_test : str
         Name of the column holding the p-value for `test`, e.g., "PR(>F)".
@@ -219,22 +365,28 @@ def anova1_lm_single(
     terms that precede it in the model. Consequently, the results depend
     on the order of the terms when the design is unbalanced.
     """
-    _check_full_rank(model, "I")
-
     mgr = FormulaManager()
-    effects = getattr(model, "effects", None)
-    if effects is None:
-        q, r = np.linalg.qr(exog)
-        effects = np.dot(q.T, endog)
-
-    arr = np.zeros((len(model_spec.terms), len(model_spec.column_names)))
     slices = [
         mgr.get_slice(model_spec, name) for name in mgr.get_term_names(model_spec)
     ]
-    for i, slice_ in enumerate(slices):
-        arr[i, slice_] = 1
+    # Rank-deficient designs are only decomposed for OLS. The fit of a WLS,
+    # GLS or GLSAR model must have full rank, see _check_full_rank.
+    if isinstance(model.model, OLS) and model.model.rank < exog.shape[1]:
+        df, sum_sq = _anova1_rank_deficient(
+            model, endog, exog, slices, mgr.has_intercept(model_spec)
+        )
+    else:
+        _check_full_rank(model, "I")
+        effects = getattr(model, "effects", None)
+        if effects is None:
+            q, r = np.linalg.qr(exog)
+            effects = np.dot(q.T, endog)
 
-    sum_sq = np.dot(arr, effects**2)
+        arr = np.zeros((len(model_spec.terms), len(model_spec.column_names)))
+        for i, slice_ in enumerate(slices):
+            arr[i, slice_] = 1
+        df = arr.sum(1)
+        sum_sq = np.dot(arr, effects**2)
     # NOTE: assumes intercept is first column
     mgr = FormulaManager()
     idx = mgr.intercept_idx(model_spec)
@@ -244,17 +396,24 @@ def anova1_lm_single(
 
     index = term_names.tolist()
     table.index = Index([*index, "Residual"])
-    table.loc[index, ["df", "sum_sq"]] = np.c_[arr[~idx].sum(1), sum_sq]
+    table.loc[index, ["df", "sum_sq"]] = np.c_[df[~idx], sum_sq]
     # fill in residual
     table.loc["Residual", ["sum_sq", "df"]] = model.ssr, model.df_resid
-    if test == "F":
-        table[test] = (table["sum_sq"] / table["df"]) / (model.ssr / model.df_resid)
-        table[pr_test] = stats.f.sf(table["F"], table["df"], model.df_resid)
-        table.loc["Residual", [test, pr_test]] = np.nan, np.nan
-    elif test == "Chisq":
-        # sum of squares divided by the scale estimate of the model
-        table[test] = table["sum_sq"] / (model.ssr / model.df_resid)
-        table[pr_test] = stats.chi2.sf(table[test], table["df"])
+    if test is not None:
+        if model.df_resid > 0:
+            scale = model.ssr / model.df_resid
+            # A term without degrees of freedom has the sum of squares 0 and
+            # no statistic: 0 / 0 is NaN for the F statistic.
+            if test == "F":
+                table[test] = (table["sum_sq"] / table["df"]) / scale
+                table[pr_test] = stats.f.sf(table[test], table["df"], model.df_resid)
+            else:
+                # sum of squares divided by the scale estimate of the model
+                table[test] = (table["sum_sq"] / scale).where(table["df"] > 0)
+                table[pr_test] = stats.chi2.sf(table[test], table["df"])
+        else:
+            # without residual degrees of freedom there is no scale estimate
+            table[[test, pr_test]] = np.nan
         table.loc["Residual", [test, pr_test]] = np.nan, np.nan
     table["mean_sq"] = table["sum_sq"] / table["df"]
     return table
@@ -275,7 +434,7 @@ def anova2_lm_single(model, model_spec, n_rows, test, pr_test, robust):
         The model specification describing the terms of `model`.
     n_rows : int
         Number of rows, including the residual row, in the returned table.
-    test : {"F", "Chisq", "Cp", None}
+    test : {"F", "Chisq", None}
         Test statistic to provide.
     pr_test : str
         Name of the column holding the p-value for `test`, e.g., "PR(>F)".
@@ -306,9 +465,9 @@ def anova2_lm_single(model, model_spec, n_rows, test, pr_test, robust):
     terms_info = model_spec.terms[:]  # copy
     terms_info = mgr.remove_intercept(terms_info)
 
-    names = ["sum_sq", "df", test, pr_test]
+    names = ["sum_sq", "df", *_test_columns(test, pr_test)]
 
-    table = DataFrame(np.zeros((n_rows, 4)), columns=names)
+    table = DataFrame(np.zeros((n_rows, len(names))), columns=names)
     robust_cov = _get_covariance(model, robust)
     scale = model.ssr / model.df_resid
     col_order = []
@@ -358,12 +517,9 @@ def anova2_lm_single(model, model_spec, n_rows, test, pr_test, robust):
     table = table.iloc[np.argsort([*col_order, model.model.exog.shape[1] + 1])]
     # fill in residual
 
-    table.loc["Residual", ["sum_sq", "df", test, pr_test]] = (
-        model.ssr,
-        model.df_resid,
-        np.nan,
-        np.nan,
-    )
+    table.loc["Residual", ["sum_sq", "df"]] = model.ssr, model.df_resid
+    if test is not None:
+        table.loc["Residual", [test, pr_test]] = np.nan, np.nan
 
     return table
 
@@ -381,7 +537,7 @@ def anova3_lm_single(model, model_spec, n_rows, test, pr_test, robust):
     n_rows : int
         Number of rows of the terms other than the intercept, including the
         residual row. A row for the intercept is added if the model has one.
-    test : {"F", "Chisq", "Cp", None}
+    test : {"F", "Chisq", None}
         Test statistic to provide.
     pr_test : str
         Name of the column holding the p-value for `test`, e.g., "PR(>F)".
@@ -412,9 +568,9 @@ def anova3_lm_single(model, model_spec, n_rows, test, pr_test, robust):
     n_rows += mgr.has_intercept(model_spec)
     terms_info = model_spec.terms
 
-    names = ["sum_sq", "df", test, pr_test]
+    names = ["sum_sq", "df", *_test_columns(test, pr_test)]
 
-    table = DataFrame(np.zeros((n_rows, 4)), columns=names)
+    table = DataFrame(np.zeros((n_rows, len(names))), columns=names)
     cov = _get_covariance(model, robust)
     scale = model.ssr / model.df_resid
     index = []
@@ -438,12 +594,9 @@ def anova3_lm_single(model, model_spec, n_rows, test, pr_test, robust):
     # table = table.iloc[np.argsort(col_order + [model.model.exog.shape[1]+1])]
     # fill in residual
 
-    table.loc["Residual", ["sum_sq", "df", test, pr_test]] = (
-        model.ssr,
-        model.df_resid,
-        np.nan,
-        np.nan,
-    )
+    table.loc["Residual", ["sum_sq", "df"]] = model.ssr, model.df_resid
+    if test is not None:
+        table.loc["Residual", [test, pr_test]] = np.nan, np.nan
     return table
 
 
@@ -456,37 +609,65 @@ def anova_lm(*args, **kwargs):
     *args : fitted linear model results instance
         One or more fitted linear models
     scale : float or None, optional
-        Estimate of variance, If None, will be estimated from the largest
-        model. Default is None.
-    test : {"F", "Chisq", "Cp", None}, optional
+        Estimate of variance for the tests of model comparisons. If None, it
+        is estimated from the largest model. Default is None. Not used for
+        the table of a single model, whose tests use the scale of the model.
+
+        .. versionchanged:: 0.16.0
+
+           The p-values of all comparisons use the residual degrees of
+           freedom of the largest model. Each row used its own.
+    test : {"F", "Chisq", "LRT", "Cp", None}, optional
         Test statistics to provide. Default is "F". The "Chisq" statistic
         is the sum of squares divided by the scale, which is ``df`` times
         the F statistic, and its p-value is computed from the chi-square
-        distribution with ``df`` degrees of freedom. No statistic is
-        computed for "Cp" and None: the table still has a column for the
-        statistic and one for its p-value, and both hold 0.
+        distribution with ``df`` degrees of freedom. "LRT" is an alias of
+        "Chisq". "Cp" is only available for model comparisons: it adds the
+        column "Cp", Mallows' Cp of each model,
+        ``ssr + 2 * scale * (nobs - df_resid)``, where ``nobs`` is the number
+        of observations of the largest model, and no p-value. None leaves out
+        the columns of the statistic and its p-value.
 
         .. versionchanged:: 0.16.0
 
            ``test="Chisq"`` computes the chi-square statistic and its
            p-value. Before, both were 0. The sums of squares of Type II
            and III tables are computed for every ``test``. Before, they
-           were 0 unless ``test`` was "F".
+           were 0 unless ``test`` was "F". "LRT" is an alias of "Chisq".
+           ``test="Cp"`` computes Mallows' Cp of model comparisons and
+           raises ValueError for the table of a single model, and None
+           leaves out the columns of the statistic and its p-value. Before,
+           both gave a statistic and a p-value of 0, as did any other
+           value of ``test``, which now raises ValueError, or TypeError if it
+           is not a string.
     typ : {1, 2, 3, "I", "II", "III"}, optional
         The type of Anova test to perform. Default is I, more see notes.
     robust : {None, "hc0", "hc1", "hc2", "hc3"}, optional
         Use heteroscedasticity-corrected coefficient covariance matrix.
         If robust covariance is desired, it is recommended to use `hc3`.
+        Only Type II and III tables of a single model use it.
+
+        .. versionchanged:: 0.16.0
+
+           A robust covariance with a Type I table or with a model
+           comparison raises NotImplementedError; it was ignored. Strings
+           other than those listed raise ValueError and values that are not
+           strings raise TypeError. ``robust=False`` with a Type I table or
+           with a model comparison is deprecated: it gives a FutureWarning,
+           is treated as None and will raise a TypeError after statsmodels
+           0.18 is released.
 
     Returns
     -------
     anova : DataFrame
         When args is a single model, return is DataFrame with columns:
 
-        sum_sq : float64
-            Sum of squares for model terms.
         df : float64
             Degrees of freedom for model terms.
+        sum_sq : float64
+            Sum of squares for model terms.
+        mean_sq : float64
+            Sum of squares divided by the degrees of freedom.
         F : float64
             F statistic value for significance of adding model terms.
         PR(>F) : float64
@@ -500,36 +681,67 @@ def anova_lm(*args, **kwargs):
             Sum of squares of residuals in models.
         df_diff : float64
             Degrees of freedom difference from previous model in args
-        ss_dff : float64
+        ss_diff : float64
             Difference in ssr from previous model in args
         F : float64
             F statistic comparing to previous model in args
-        PR(>F): float64
+        Pr(>F) : float64
             P-value for significance comparing to previous model in args
+
+        The columns of the statistic and of its p-value are named after
+        `test`, with "Chisq" for "LRT", and are left out if `test` is None. A
+        model comparison with ``test="Cp"`` has the column Cp and no p-value.
 
     Raises
     ------
     ValueError
-        If a single model with a rank-deficient design matrix is passed, for
-        any type of Anova table. Remove redundant columns, empty cells and
-        unused factor levels before fitting the model.
+        If a single model with a rank-deficient design matrix is passed for
+        Type II or III, or for Type I with a model other than OLS. Also raised
+        if a singular OLS model's Type I decomposition disagrees with the
+        fitted model's numerical rank; rescale or remove nearly collinear
+        columns before fitting in this case.
+        If `test` is not one of the values listed, or if it is "Cp" for the
+        table of a single model.
+    TypeError
+        If `test` is not a string or None.
 
     Notes
     -----
     Model statistics are given in the order of args. Models must have been fit
     using the formula api.
 
-    The tables of a single model assume that the design matrix has full
-    column rank. This fails if a term duplicates or is a linear combination of
-    other terms, if a factor level or a cell of an interaction has no
-    observations, or if there are more columns than observations. A model
-    with a redundant term has the same fitted values as the model without it,
-    but the redundant term would be assigned an arbitrary sum of squares,
-    degrees of freedom and p-value, so the model is rejected. A factor ``B``
-    that is nested in a factor ``A`` can be used in the formula ``A/B`` if the
-    same labels of ``B`` are used within every level of ``A``. If each level
-    of ``A`` has its own labels of ``B``, the cells that combine a label of
-    ``B`` with the other levels of ``A`` are empty.
+    Type II and III tables require full column rank, as do the Type I tables
+    of WLS, GLS and GLSAR models. Type I tables for OLS allow redundant
+    columns, including empty interaction cells and unused factor levels.
+    Each term's degrees of freedom count the new directions added to the
+    span of the preceding terms. A wholly redundant term has zero degrees of
+    freedom and sum of squares, and undefined mean square, statistic and
+    p-value. This is a sequential test of model subspaces; it does not
+    identify coefficients of aliased terms. The statistic and p-value are
+    also undefined when there are no residual degrees of freedom.
+
+    For singular OLS designs, nonzero columns are divided by their largest
+    absolute value before the sequential decomposition. A new direction is
+    retained if its singular value exceeds ``max(nobs, ncols) * eps`` times
+    the largest singular value of the scaled full design. Near this
+    numerical cutoff, degrees of freedom can depend on the order and
+    conditioning of the terms. If they do not add up to the rank of the
+    fitted model, ValueError is raised.
+
+    In particular, a factor ``B`` nested within ``A`` can be specified as
+    ``A/B`` with labels of ``B`` unique to each level of ``A``, including
+    different numbers of nested levels. These are fixed-effects tests using
+    the residual mean square as the denominator. Random-effects nested
+    designs can require different error terms.
+
+    .. versionchanged:: 0.16.0
+
+       Type I tables of OLS models with a rank-deficient design matrix give
+       each term the number of directions it adds to the preceding terms as
+       its degrees of freedom. A redundant term has zero degrees of freedom
+       and sum of squares. Before, redundant terms were assigned arbitrary
+       sums of squares, degrees of freedom and p-values. With no residual
+       degrees of freedom, the statistic and p-value are NaN.
 
     **Type I**: Sequential sums of squares. Each term is tested after the
     terms that precede it in the model. Consequently, the results depend
@@ -588,13 +800,17 @@ def anova_lm(*args, **kwargs):
         raise ValueError(
             f"Multiple models only supported for type I. Got type {typ!s}"
         )
+    # model comparisons are Type I tables, which do not use robust
+    _check_robust(kwargs.get("robust", None), 1, stacklevel=3)
 
-    test = kwargs.get("test", "F")
+    test = _check_test(kwargs.get("test", "F"), single=False)
     scale = kwargs.get("scale", None)
     n_models = len(args)
     pr_test = f"Pr(>{test})"
-    names = ["df_resid", "ssr", "df_diff", "ss_diff", test, pr_test]
-    table = DataFrame(np.zeros((n_models, 6)), columns=names)
+    # Mallows' Cp has no p-value
+    test_columns = ["Cp"] if test == "Cp" else _test_columns(test, pr_test)
+    names = ["df_resid", "ssr", "df_diff", "ss_diff", *test_columns]
+    table = DataFrame(np.zeros((n_models, len(names))), columns=names)
 
     if not scale:  # assume biggest model is last
         scale = args[-1].scale
@@ -611,14 +827,23 @@ def anova_lm(*args, **kwargs):
     table["ss_diff"] = -table["ssr"].diff()
     if test == "F":
         table["F"] = table["ss_diff"] / table["df_diff"] / scale
-        table[pr_test] = stats.f.sf(table["F"], table["df_diff"], table["df_resid"])
+        # The denominator of every F statistic is the scale of the largest
+        # model, so its residual degrees of freedom are the denominator
+        # degrees of freedom of all rows
+        df_denom = table["df_resid"].iloc[-1]
+        table[pr_test] = stats.f.sf(table["F"], table["df_diff"], df_denom)
         # for earlier scipy - stats.f.sf(np.nan, 10, 2) -> 0 not nan
         table.loc[table["F"].isna(), pr_test] = np.nan
     elif test == "Chisq":
-        # as in R, the reduction of the residual sum of squares divided by
-        # the scale
+        # the reduction of the residual sum of squares divided by the scale,
+        # chi-square with df_diff degrees of freedom
         table[test] = table["ss_diff"] / scale
         table[pr_test] = stats.chi2.sf(table[test], table["df_diff"])
+    elif test == "Cp":
+        # Mallows' Cp, the residual sum of squares plus twice the scale
+        # times the number of parameters of each model
+        nobs = args[-1].nobs
+        table[test] = table["ssr"] + 2 * scale * (nobs - table["df_resid"])
 
     return table
 
@@ -721,6 +946,12 @@ class AnovaRM:
     Note that if the input data set was not balanced before performing the
     aggregation, the implied heteroscedasticity of the data is ignored.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Rutherford, Andrew. Anova and ANCOVA: a GLM approach. John Wiley & Sons, 2011.
@@ -729,6 +960,7 @@ class AnovaRM:
     def __init__(
         self, data, depvar, subject, within=None, between=None, aggregate_func=None
     ):
+        data = _check_complex(data, "data")
         self.data = data
         self.depvar = depvar
         self.within = within
@@ -816,7 +1048,7 @@ class AnovaRM:
         AnovaResults
             The results of the repeated measures Anova.
         """
-        y = self.data[self.depvar].values
+        y = array_like(self.data[self.depvar], "depvar", dtype=np.floating)
 
         # Construct OLS endog and exog from string using patsy
         within = [f"C({i}, Sum)" for i in self.within]

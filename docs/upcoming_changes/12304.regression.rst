@@ -1,0 +1,12 @@
+- ``get_prediction`` and the model ``predict`` methods with a new ``exog``
+  (``OLS``, ``WLS``, ``GLS``, ``GLSAR``, ``QuantReg``, ``QuantRegSmoothed``,
+  ``MixedLM``, ``ProcessMLE`` and ``IVGMM``), ``GLS`` with a ``sigma`` frame
+  and ``missing="drop"``, two-way cluster-robust standard errors and
+  ``compare_lm_test`` with cluster ``groups``, ``MixedLM`` with ``exog_re``,
+  ``MixedLM.get_distribution``, ``ProcessMLE`` with ``exog_scale``,
+  ``exog_smooth`` or ``exog_noise`` and ``ProcessMLE.covariance`` accept pandas
+  data with nullable dtypes (such as ``Float64``, ``Int64`` and pyarrow dtypes)
+  and treat missing values (``pd.NA``) like NaN; they raised ``TypeError`` or
+  returned object arrays before. ``compare_lm_test`` with cluster-robust
+  covariances also accepts float group labels now, which raised ``TypeError``.
+  :issue:`12267`, :pr:`12304`

@@ -11,6 +11,7 @@ from statsmodels.stats.regularized_covariance import (
     _calc_nodewise_weight,
 )
 from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation.validation import _to_float
 
 """
 Distributed estimation routines. Currently, we support several
@@ -402,7 +403,7 @@ class DistributedModel:
 
     Parameters
     ----------
-    partitions : scalar
+    partitions : int
         The number of partitions that the data will be split into.
     model_class : statsmodels model class, optional
         The model class which will be used for estimation. If None
@@ -428,7 +429,7 @@ class DistributedModel:
 
     Attributes
     ----------
-    partitions : scalar
+    partitions : int
         See Parameters.
     model_class : statsmodels model class
         See Parameters.
@@ -446,12 +447,6 @@ class DistributedModel:
         See Parameters.
     results_kwds : dict-like
         See Parameters.
-
-    Notes
-    -----
-
-    Examples
-    --------
     """
 
     def __init__(
@@ -530,9 +525,11 @@ class DistributedModel:
         data_generator : generator
             A generator that produces a sequence of tuples where the first
             element in the tuple corresponds to an endog array and the
-            element corresponds to an exog array.
+            second element corresponds to an exog array.
         fit_kwds : dict-like, optional
-            Keywords needed for the model fitting.
+            Keywords needed for the model fitting. The default estimation
+            method, _est_regularized_debiased, requires the penalty weight
+            ``alpha``.
         parallel_method : {"sequential", "joblib"}, optional
             Type of distributed estimation to be used, currently
             "sequential" and "joblib" are supported.
@@ -541,8 +538,13 @@ class DistributedModel:
             ex: dask.distributed
         init_kwds_generator : generator or None, optional
             Additional keyword generator that produces model init_kwds
-            that may vary based on data partition.  The current usecase
-            is for WLS and GLS
+            that may vary based on data partition, for example the
+            ``weights`` of WLS or the ``sigma`` of GLS. WLS and GLS do not
+            implement the ``score`` that the default estimation method,
+            _est_regularized_debiased, needs, so with them it raises
+            ``NotImplementedError``. Use a naive method instead, for example
+            ``estimation_method=_est_unregularized_naive`` (or
+            ``_est_regularized_naive``) with ``join_method=_join_naive``.
 
         Returns
         -------
@@ -555,7 +557,9 @@ class DistributedModel:
         ------
         NotImplementedError
             If the default debiased estimation method is used with a model
-            whose ``fit_regularized`` does not accept ``alpha``, e.g. GEE.
+            whose ``fit_regularized`` does not accept ``alpha``, e.g. GEE, or
+            when the first partition is fit, with a model that does not
+            implement ``score``, e.g. WLS and GLS.
         """
 
         if fit_kwds is None:
@@ -637,13 +641,14 @@ class DistributedModel:
         data_generator : generator
             A generator that produces a sequence of tuples where the first
             element in the tuple corresponds to an endog array and the
-            element corresponds to an exog array.
+            second element corresponds to an exog array.
         fit_kwds : dict-like
             Keywords needed for the model fitting.
         init_kwds_generator : generator or None, optional
             Additional keyword generator that produces model init_kwds
-            that may vary based on data partition.  The current usecase
-            is for WLS and GLS
+            that may vary based on data partition, for example the
+            ``weights`` of WLS or the ``sigma`` of GLS. WLS and GLS need a
+            naive estimation method, see `fit`.
 
         Returns
         -------
@@ -685,7 +690,7 @@ class DistributedModel:
         data_generator : generator
             A generator that produces a sequence of tuples where the first
             element in the tuple corresponds to an endog array and the
-            element corresponds to an exog array.
+            second element corresponds to an exog array.
         fit_kwds : dict-like
             Keywords needed for the model fitting.
         parallel_backend : None or joblib parallel_backend object
@@ -693,8 +698,9 @@ class DistributedModel:
             ex: dask.distributed
         init_kwds_generator : generator or None, optional
             Additional keyword generator that produces model init_kwds
-            that may vary based on data partition.  The current usecase
-            is for WLS and GLS
+            that may vary based on data partition, for example the
+            ``weights`` of WLS or the ``sigma`` of GLS. WLS and GLS need a
+            naive estimation method, see `fit`.
 
         Returns
         -------
@@ -781,4 +787,5 @@ class DistributedResults(LikelihoodModelResults):
             See self.model.predict.
         """
 
+        exog = _to_float(exog)
         return self.model.predict(self.params, exog, *args, **kwargs)

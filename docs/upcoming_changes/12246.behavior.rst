@@ -1,0 +1,11 @@
+- Complex counts, sample sizes, rates, proportions, effect sizes and settings
+  such as ``alpha`` whose imaginary part is exactly 0 are used as real values,
+  without a warning, by the proportion, binomial and Poisson tests, confidence
+  intervals and power functions in ``stats.proportion`` and ``stats.rates``,
+  the power functions and classes in ``stats.power``, the effect size
+  functions in ``stats.oneway`` and ``stats.meta_analysis``,
+  ``rank_compare_2ordinal``, ``cohensd2problarger``,
+  ``samplesize_rank_compare_onetail``, ``chisquare_power`` and
+  ``chisquare_effectsize``. Their results for such values were complex, or
+  they raised a ``TypeError`` (for example ``TTestIndPower.power``), and are
+  now those of the real values. :pr:`12246`

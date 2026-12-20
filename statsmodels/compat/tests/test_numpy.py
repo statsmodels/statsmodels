@@ -1,9 +1,14 @@
-from statsmodels.compat.numpy import inplace_reshape, np_matrix_rank
+from statsmodels.compat.numpy import NP_LT_22, inplace_reshape, np_matrix_rank
 
 import numpy as np
 import pytest
 
 from statsmodels.tsa.statespace.kalman_filter import KalmanFilter
+
+
+def test_version_flags():
+    version = tuple(int(part) for part in np.__version__.split(".")[:2])
+    assert NP_LT_22 is (version < (2, 2))
 
 
 def test_inplace_reshape_leaves_input_unchanged():

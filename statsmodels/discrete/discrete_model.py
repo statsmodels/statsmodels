@@ -28,6 +28,8 @@ __all__ = [
 ]
 
 
+import functools
+from math import comb
 import warnings
 
 import numpy as np
@@ -58,7 +60,7 @@ from statsmodels.tools.sm_exceptions import (
     PerfectSeparationWarning,
     SpecificationWarning,
 )
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation import array_like, bool_like, string_like
 
 try:
     import cvxopt  # noqa:F401
@@ -225,6 +227,61 @@ def _validate_l1_method(method):
     string_like(method, "method", options=("l1", "l1_cvxopt_cp"), lower=False)
 
 
+def _log_alpha_hessian(hessian):
+    """
+    Decorate the Hessian of a count model with dispersion parameter alpha
+
+    While ``fit`` optimizes over log(alpha), ``_transparams`` is set, the
+    last parameter is log(alpha) and the score is with respect to it. The
+    decorated method returns the Hessian with respect to alpha, at
+    ``alpha = exp(params[-1])``. The chain rule gives the Hessian with
+    respect to log(alpha) that matches the score: the row and the column of
+    alpha are multiplied by alpha, and the second derivative with respect to
+    log(alpha) is ``alpha**2 * d2l/dalpha2 + alpha * dl/dalpha``, where the
+    last term is the last element of the score.
+    """
+
+    @functools.wraps(hessian)
+    def wrapper(self, params):
+        hess = hessian(self, params)
+        if self._transparams:
+            alpha = np.exp(params[-1])
+            hess[-1, :-1] *= alpha
+            hess[:-1, -1] *= alpha
+            hess[-1, -1] = alpha**2 * hess[-1, -1] + self.score(params)[-1]
+        return hess
+
+    return wrapper
+
+
+def _log_alpha_start_params(start_params):
+    """
+    Copy start_params with the last element, alpha, replaced by log(alpha)
+
+    For the fits of NegativeBinomialP and ZeroInflatedNegativeBinomialP that
+    optimize over log(alpha). If alpha is 0, the Poisson limit, where
+    log(alpha) is not finite, the optimizer starts at alpha = 0.05.
+    """
+    start_params = np.array(start_params, dtype=float, copy=True)
+    if start_params[-1] < 0:
+        raise ValueError(
+            "alpha, the last element of start_params, must not be negative "
+            "when the fit optimizes over log(alpha)"
+        )
+    start_params[-1] = np.log(start_params[-1] if start_params[-1] > 0 else 0.05)
+    return start_params
+
+
+def _start_at_poisson_limit(start_params, maxiter):
+    """
+    Whether a fit with maxiter=0 starts at alpha = 0, the Poisson limit
+
+    The fits that optimize over log(alpha), which is not finite at alpha = 0,
+    then work with alpha, so that they give the results at start_params.
+    """
+    return maxiter == 0 and np.asarray(start_params, dtype=float)[-1] == 0
+
+
 # Private Model Classes
 
 
@@ -362,8 +419,15 @@ class DiscreteModel(base.LikelihoodModel):
         disp : bool, optional
             Set to True to print convergence messages.
         callback : callable, optional
-            Called after each iteration, as callback(xk), where xk is the
-            current parameter vector.
+            With ``method='l1'``, called as ``callback(xk)`` after each
+            iteration. ``xk`` contains the current model parameters before
+            trimming, without the auxiliary optimization variables. The
+            callback is not called for preliminary fits used to obtain
+            starting values.
+
+            .. versionchanged:: 0.16.0
+
+               The ``'l1'`` solver previously ignored the callback.
         alpha : float or array_like, optional
             Non-negative. The weight multiplying the l1 penalty term. If an
             array, it must be the same size as the parameters.
@@ -474,11 +538,6 @@ class DiscreteModel(base.LikelihoodModel):
                 "Cannot use l1_cvxopt_cp as cvxopt "
                 "was not found (install it, or use method='l1' instead)"
             )
-
-        if callback is None:
-            callback = self._check_perfect_pred
-        else:
-            pass  # make a function factory to have multiple call-backs
 
         mlefit = super().fit(
             start_params=start_params,
@@ -645,6 +704,7 @@ class BinaryModel(DiscreteModel):
 
         if exog is None:
             exog = self.exog
+        exog = array_like(exog, "exog", dtype=np.floating)
 
         linpred = np.dot(exog, params) + offset
 
@@ -1109,10 +1169,22 @@ class CountModel(DiscreteModel):
             **kwargs,
         )
         if exposure is not None:
-            self.exposure = np.asarray(self.exposure)
+            self.exposure = array_like(
+                self.exposure,
+                "exposure",
+                dtype=np.floating,
+                mindim=None,
+                allow_complex=False,
+            )
             self.exposure = np.log(self.exposure)
         if offset is not None:
-            self.offset = np.asarray(self.offset)
+            self.offset = array_like(
+                self.offset,
+                "offset",
+                dtype=np.floating,
+                mindim=None,
+                allow_complex=False,
+            )
         self._check_inputs(self.offset, self.exposure, self.endog)
         if offset is None:
             del self.offset
@@ -1144,7 +1216,15 @@ class CountModel(DiscreteModel):
 
         # convert extras if not None
         if exposure is not None:
-            exposure = np.log(np.asarray(exposure))
+            exposure = np.log(
+                array_like(
+                    exposure,
+                    "exposure",
+                    dtype=np.floating,
+                    mindim=None,
+                    allow_complex=False,
+                )
+            )
         if offset is not None:
             offset = np.asarray(offset)
 
@@ -1158,7 +1238,7 @@ class CountModel(DiscreteModel):
                 offset = getattr(self, "offset", 0)
         else:
             # user specified, one row if exog is 1-dim
-            exog = np.atleast_2d(np.asarray(exog))
+            exog = np.atleast_2d(array_like(exog, "exog", dtype=np.floating))
             if exposure is None:
                 exposure = 0
             if offset is None:
@@ -1290,6 +1370,144 @@ class CountModel(DiscreteModel):
             dmat = np.column_stack((dmat, dmat_extra))
         return dmat
 
+    def _log_alpha_to_alpha(self, mlefit, skip_hessian):
+        """
+        Convert the results of a fit over log(alpha) to alpha
+
+        The fit over log(alpha) skips the Hessian. Here, after
+        ``_transparams`` is switched off, the last parameter is replaced by
+        alpha, and unless ``skip_hessian`` is True, the covariance of the
+        parameters is computed as ``LikelihoodModel.fit`` does in a fit over
+        alpha: from the Hessian with respect to alpha at the estimate.
+        """
+        params = mlefit._results.params
+        params[-1] = np.exp(params[-1])
+        if not skip_hessian:
+            self._cov_params_from_hessian(mlefit._results)
+
+    def _cov_params_from_hessian(self, results):
+        """
+        Set normalized_cov_params of results from the Hessian at its params
+
+        As ``LikelihoodModel.fit`` does, the covariance is the inverse of the
+        negative Hessian if that is positive definite. Otherwise a
+        HessianInversionWarning is issued and the covariance is not changed.
+        """
+        hessian = -1 * self.hessian(results.params)
+        if np.all(np.isfinite(hessian)):
+            eigvals, eigvecs = np.linalg.eigh(hessian)
+            if np.min(eigvals) > 0:
+                hinv = eigvecs.dot(np.diag(1.0 / eigvals)).dot(eigvecs.T)
+                hinv = np.asfortranarray((hinv + hinv.T) / 2.0)
+                results.normalized_cov_params = hinv
+                return
+        warnings.warn(
+            "Inverting hessian failed, no bse or cov_params available",
+            HessianInversionWarning,
+            stacklevel=4,
+        )
+
+    def _poisson_model(self):
+        """
+        The model at alpha = 0, Poisson with the offset and exposure of the model
+        """
+        # TODO, Warning: this assumes exposure is logged
+        offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
+        if np.size(offset) == 1 and offset == 0:
+            offset = None
+        return Poisson(self.endog, self.exog, offset=offset)
+
+    def _fit_poisson(self, optim_kwds_prelim=None):
+        """
+        Fit the Poisson model with the offset and the exposure of the model
+
+        The negative binomial models use the estimate for their start values.
+        """
+        kwds_prelim = {"disp": 0, "skip_hessian": True, "warn_convergence": False}
+        if optim_kwds_prelim is not None:
+            kwds_prelim.update(optim_kwds_prelim)
+        mod_poi = self._poisson_model()
+        with warnings.catch_warnings():
+            # Preliminary fit used only to compute start_params; do not
+            # force warnings to be shown here, so that the caller's warning
+            # filters (e.g., filterwarnings("ignore")) are respected for
+            # this internal fit. See GH#9179.
+            warnings.simplefilter("ignore")
+            return mod_poi.fit(**kwds_prelim)
+
+    def _poisson_limit(self, start_params=None):
+        """
+        The limit at alpha = 0 if it is a candidate for the maximum
+
+        The model at alpha = 0, ``_poisson_model``, is fit with Newton's
+        method.
+
+        Parameters
+        ----------
+        start_params : ndarray, optional
+            Start values for the fit of the model at alpha = 0.
+
+        Returns
+        -------
+        ndarray or None
+            The estimate of the model at alpha = 0 with alpha = 0 appended if
+            that fit converged and the score with respect to alpha, the last
+            parameter, is not positive there, so that the log-likelihood does
+            not increase into alpha > 0, and None otherwise.
+        """
+        with warnings.catch_warnings():
+            # the fit is internal, its warnings are not of interest
+            warnings.simplefilter("ignore")
+            try:
+                res = self._poisson_model().fit(
+                    start_params=start_params,
+                    method="newton",
+                    maxiter=100,
+                    disp=0,
+                    warn_convergence=False,
+                )
+            except np.linalg.LinAlgError:
+                # singular Hessian, as with a singular exog
+                return None
+        if not res.mle_retvals["converged"]:
+            return None
+        limit = np.append(res.params, 0.0)
+        if self.score(limit)[-1] <= 0:
+            return limit
+        return None
+
+    def _select_poisson_limit(self, mlefit, limit, skip_hessian, caught):
+        """
+        Keep the estimate of the optimizer, or change it to the limit
+
+        If the log-likelihood at the estimate of the optimizer is nan or not
+        higher than at ``limit``, the results of mlefit are changed in place
+        to those of a fit that converged at ``limit``, and the warnings of the
+        optimizer, ``caught``, are dropped. ``mle_retvals`` then holds only
+        ``converged`` and ``warnflag``, the other entries describe the
+        optimization. Otherwise the warnings are issued.
+        """
+        results = mlefit._results
+        with np.errstate(all="ignore"):
+            llf = self.loglike(results.params)
+        if llf > self.loglike(limit):
+            registry = {}
+            for msg in caught:
+                warnings.warn_explicit(
+                    msg.message,
+                    msg.category,
+                    msg.filename,
+                    msg.lineno,
+                    registry=registry,
+                    source=msg.source,
+                )
+            return
+        results.params = limit
+        results.mle_retvals = {"converged": True, "warnflag": 0}
+        results.normalized_cov_params = None
+        if not skip_hessian:
+            self._cov_params_from_hessian(results)
+
     @Appender(DiscreteModel.fit.__doc__)
     def fit(
         self,
@@ -1374,6 +1592,18 @@ class Poisson(CountModel):
     exposure : array_like, optional
         Log(exposure) is added to the linear prediction with coefficient
         equal to 1.
+
+        .. versionchanged:: 0.16.0
+
+           Integer and boolean ``offset`` and ``exposure``, also the
+           ``exposure`` of ``predict``, are converted to double in all count
+           models, including the negative binomial, generalized Poisson,
+           zero-inflated and truncated models. The log of a small integer
+           exposure, such as int8, was computed in half precision.
+
+           Complex ``offset`` and ``exposure``, also the ``exposure`` of ``predict``,
+           with a nonzero imaginary part are deprecated and give a ``FutureWarning``.
+           They will raise a ``TypeError`` after statsmodels 0.18 is released.
         """ + base._missing_param_doc + _check_rank_doc,
     )
 
@@ -1608,6 +1838,15 @@ class Poisson(CountModel):
         Returns
         -------
         results : Results instance
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           ``mle_retvals["fcalls"]`` is the number of function calls of the
+           optimization of the transformed model, NaN if its optimizer does
+           not count them. Before, it was that of the fit that creates the
+           results instance, and ``mle_retvals["fcall"]`` was always NaN.
         """
 
         # constraints = (R, q)
@@ -1636,7 +1875,7 @@ class Poisson(CountModel):
         res = self.fit(
             maxiter=0, method="nm", disp=0, warn_convergence=False
         )  # we get a wrapper back
-        res.mle_retvals["fcall"] = res_constr.mle_retvals.get("fcall", np.nan)
+        res.mle_retvals["fcalls"] = res_constr.mle_retvals.get("fcalls", np.nan)
         res.mle_retvals["iterations"] = res_constr.mle_retvals.get("iterations", np.nan)
         res.mle_retvals["converged"] = res_constr.mle_retvals["converged"]
         res._results.params = params
@@ -2153,6 +2392,14 @@ class GeneralizedPoisson(CountModel):
             use_transparams=True imposes the no underdispersion (alpha > 0)
             constraint. In case use_transparams=True and method="newton" or
             "ncg" transformation is ignored.
+
+            .. versionchanged:: 0.16.0
+
+               With use_transparams=True, the optimizer uses the Hessian
+               with respect to log(alpha), consistent with the score. It
+               used the Hessian with respect to alpha, so that optimizers
+               that use the Hessian, such as method="minimize" with
+               min_method="trust-exact", could stop away from the maximum.
         """)
     @Appender(DiscreteModel.fit.__doc__)
     def fit(
@@ -2204,10 +2451,13 @@ class GeneralizedPoisson(CountModel):
             a_min = 0.05 if self._transparams else -0.1
             start_params = np.append(start_params, max(a_min, a))
 
+        skip_hessian = kwargs.get("skip_hessian", False)
         if self._transparams:
-            # the optimizer works with log(alpha)
+            # the optimizer works with log(alpha), the covariance is computed
+            # with respect to alpha after the fit
             start_params = np.array(start_params, dtype=float)
             start_params[-1] = np.log(start_params[-1])
+            kwargs["skip_hessian"] = True
 
         if callback is None:
             # work around perfect separation callback #3895
@@ -2227,7 +2477,7 @@ class GeneralizedPoisson(CountModel):
             mlefit.mle_settings["optim_kwds_prelim"] = optim_kwds_prelim
         if use_transparams and method not in ["newton", "ncg"]:
             self._transparams = False
-            mlefit._results.params[-1] = np.exp(mlefit._results.params[-1])
+            self._log_alpha_to_alpha(mlefit, skip_hessian)
 
         gpfit = GeneralizedPoissonResults(self, mlefit._results)
         result = GeneralizedPoissonResultsWrapper(gpfit)
@@ -2283,7 +2533,6 @@ class GeneralizedPoisson(CountModel):
                     maxiter=maxiter,
                     full_output=full_output,
                     disp=0,
-                    callback=callback,
                     alpha=alpha_p,
                     trim_mode=trim_mode,
                     auto_trim_tol=auto_trim_tol,
@@ -2402,6 +2651,7 @@ class GeneralizedPoisson(CountModel):
         )
         return dp
 
+    @_log_alpha_hessian
     def hessian(self, params):
         """
         Generalized Poisson model Hessian matrix of the log-likelihood.
@@ -3788,6 +4038,91 @@ class MNLogit(MultinomialModel):
 #
 
 
+def _nbinom_poisson_expansion(y, mu, alpha, Q, deriv=2):
+    """Evaluate NB likelihood derivatives close to the Poisson boundary.
+
+    Returns a mask and, for the selected observations, the log likelihood,
+    derivatives with respect to eta=log(mu) and alpha, and their three second
+    derivatives.  Q is zero for NB2, one for NB1, and 2-p for NB-P.
+    With deriv=0, only
+    the likelihood is evaluated and returned.
+
+    Expanding log(Gamma(r+y)/Gamma(r)) - y*log(r), r=mu**Q/alpha,
+    gives power sums S_k(y)=sum(j**k, j=0,...,y-1).  Combining that expansion
+    with log1p(mu/r) before differentiation avoids the cancelling inverse
+    powers of alpha in the usual digamma/trigamma formulas.  The Bernoulli
+    polynomial expression also covers noninteger responses.
+
+    The expansion parameter is bounded by 0.01 and ten terms are retained.
+    Scaling the power sums and means first avoids large intermediate powers.
+    The scale is purely algebraic; derivatives include the mu dependence of r.
+    """
+    scale = np.maximum(1, np.maximum(np.abs(y), np.abs(mu)))
+    a_scale = scale / mu**Q
+    a = alpha * a_scale
+    mask = (np.real(alpha) >= 0) & (np.abs(a) <= 0.01)
+    y, mu, scale, a_scale, a = (
+        value[mask] for value in (y, mu, scale, a_scale, a)
+    )
+    dtype = np.result_type(y, mu, alpha, float)
+    if not mask.any():
+        return mask, np.empty((6, 0), dtype=dtype)
+
+    # B_1=-1/2 is the convention for summing j=0,...,y-1.
+    bernoulli = (1, -0.5, 1 / 6, 0, -1 / 30, 0, 1 / 42,
+                 0, -1 / 30, 0, 5 / 66)
+    ratio_y, ratio_mu, inv_scale = y / scale, mu / scale, 1 / scale
+    powers_y = np.array([ratio_y**j for j in range(11)])
+    powers_scale = np.array([inv_scale**j for j in range(11)])
+    ll = np.zeros_like(mu, dtype=dtype)
+    d_eta = ll.copy()
+    d_alpha = ll.copy()
+    d_eta_eta = ll.copy()
+    d_eta_alpha = ll.copy()
+    d_alpha_alpha = ll.copy()
+    for k in range(10, 0, -1):
+        # S_k(y)/scale**k, using Faulhaber's formula.
+        coefficients = [comb(k + 1, j) * bernoulli[j] for j in range(k + 1)]
+        power_sum = np.einsum(
+            "j,ji,ji->i", coefficients, powers_y[k::-1], powers_scale[: k + 1]
+        )
+        power_sum *= y / (k + 1)
+        power_sum = np.where((y == 0) | (y == 1), 0, power_sum)
+        gamma_term = power_sum / k
+        mean_term = mu * ratio_mu**k / (k + 1)
+        count_term = -y * ratio_mu**k / k
+        sign = (-1) ** (k + 1)
+        c = sign * (gamma_term + mean_term + count_term)
+        ll = ll * a + c
+        if deriv == 0:
+            continue
+        e_gamma, e_mean, e_count = -Q * k, 1 + (1 - Q) * k, (1 - Q) * k
+        c_eta = sign * (
+            e_gamma * gamma_term + e_mean * mean_term + e_count * count_term
+        )
+        c_eta_eta = sign * (
+            e_gamma**2 * gamma_term + e_mean**2 * mean_term
+            + e_count**2 * count_term
+        )
+        # Simultaneous Horner evaluation of the polynomial and derivatives.
+        d_eta = d_eta * a + c_eta
+        d_eta_eta = d_eta_eta * a + c_eta_eta
+        d_alpha = d_alpha * a + k * c
+        d_eta_alpha = d_eta_alpha * a + k * c_eta
+        if k >= 2:
+            d_alpha_alpha = d_alpha_alpha * a + k * (k - 1) * c
+    gamma_ln = loggamma if np.iscomplexobj(y) else gammaln
+    ll = special.xlogy(y, mu) - mu - gamma_ln(y + 1) + a * ll
+    if deriv == 0:
+        return mask, np.array([ll])
+    d_eta = y - mu + a * d_eta
+    d_eta_eta = -mu + a * d_eta_eta
+    return mask, np.array([
+        ll, d_eta, a_scale * d_alpha, d_eta_eta,
+        a_scale * d_eta_alpha, a_scale**2 * d_alpha_alpha,
+    ])
+
+
 class NegativeBinomial(CountModel):
     __doc__ = """
     Negative Binomial Model
@@ -3801,6 +4136,41 @@ class NegativeBinomial(CountModel):
         A reference to the endogenous response variable
     exog : ndarray
         A reference to the exogenous design.
+
+    Notes
+    -----
+    For nb1 and nb2, ``fit`` optimizes over log(alpha), unless ``method``
+    is "newton" or "ncg". The optimizer then starts at alpha = 0.05 if the
+    alpha of ``start_params`` is 0.
+
+    With counts that are not overdispersed, the maximum of the
+    log-likelihood over alpha >= 0 is at alpha = 0, the Poisson model. For
+    nb1 and nb2, ``fit`` also fits the Poisson model with Newton's method.
+    If that fit converges and the score with respect to alpha is not
+    positive at its estimate with alpha = 0, ``fit`` returns that estimate,
+    with every ``method``, whenever the log-likelihood at the estimate of
+    the optimizer is nan or not higher. The covariance of the parameters is
+    then computed from the Hessian at alpha = 0, and ``mle_retvals`` holds
+    only ``converged``, True, and ``warnflag``, 0. With ``maxiter=0`` no
+    optimization runs, and ``fit`` returns the results at ``start_params``.
+    At alpha = 0, ``get_distribution`` and ``predict(which="prob")`` give
+    the Poisson distribution.
+
+    .. versionchanged:: 0.16.0
+
+       The optimizer uses the Hessian with respect to log(alpha),
+       consistent with the score. It used the Hessian with respect to
+       alpha, so that optimizers that use the Hessian, such as
+       ``method="minimize"`` with ``min_method="dogleg"``, could stop far
+       from the maximum.
+
+    .. versionchanged:: 0.16.0
+
+       ``fit`` returns the Poisson estimate with alpha = 0 when it is the
+       maximum. The fit stopped at a small alpha, below the maximum of the
+       log-likelihood, or with ``method="ncg"`` at a log-likelihood of nan.
+       At alpha = 0, ``get_distribution`` and ``predict(which="prob")``
+       returned nan.
 
     References
     ----------
@@ -3902,11 +4272,21 @@ class NegativeBinomial(CountModel):
             gamma_ln = gammaln
         endog = self.endog
         mu = self.predict(params)
+        mask, expansion = _nbinom_poisson_expansion(endog, mu, alpha, Q, deriv=0)
+        if mask.any():
+            llf = np.empty_like(mu, dtype=np.result_type(mu, alpha, float))
+            llf[mask] = expansion[0]
+            if mask.all():
+                return llf
+            endog, mu = endog[~mask], mu[~mask]
         size = 1 / alpha * mu**Q
         prob = size / (size + mu)
         coeff = gamma_ln(size + endog) - gamma_ln(endog + 1) - gamma_ln(size)
-        llf = coeff + size * np.log(prob) + endog * np.log(1 - prob)
-        return llf
+        value = coeff + size * np.log(prob) + endog * np.log(1 - prob)
+        if mask.any():
+            llf[~mask] = value
+            return llf
+        return value
 
     def _ll_nb2(self, params):
         if self._transparams:  # got lnalpha during fit
@@ -3985,8 +4365,18 @@ class NegativeBinomial(CountModel):
             alpha = params[-1]
         params = params[:-1]
         exog = self.exog
-        y = self.endog[:, None]
-        mu = self.predict(params)[:, None]
+        y = self.endog
+        mu = self.predict(params)
+        mask, expansion = _nbinom_poisson_expansion(y, mu, alpha, Q)
+        near_score = 0
+        if mask.any():
+            near_score = np.r_[exog[mask].T @ expansion[1], expansion[2].sum()]
+            if mask.all():
+                if self._transparams:
+                    near_score[-1] *= alpha
+                return near_score
+            exog, y, mu = exog[~mask], y[~mask], mu[~mask]
+        y, mu = y[:, None], mu[:, None]
         a1 = 1 / alpha * mu**Q
         prob = a1 / (a1 + mu)  # a1 aka "size" in _ll_nbin
         if Q == 1:  # nb1
@@ -4009,11 +4399,10 @@ class NegativeBinomial(CountModel):
                 dgpart + np.log(a1) - np.log(a1 + mu) - (y - mu) / (a1 + mu)
             ).sum() * da1
 
-        # multiply above by constant outside sum to reduce rounding error
+        score = np.r_[dparams.sum(0), dalpha] + near_score
         if self._transparams:
-            return np.r_[dparams.sum(0), dalpha * alpha]
-        else:
-            return np.r_[dparams.sum(0), dalpha]
+            score[-1] *= alpha
+        return score
 
     def _score_nb1(self, params):
         return self._score_nbin(params, Q=1)
@@ -4038,6 +4427,7 @@ class NegativeBinomial(CountModel):
         hess_arr[tri_idx] = hess_arr.T[tri_idx]
         return hess_arr
 
+    @_log_alpha_hessian
     def _hessian_nb1(self, params):
         """
         Hessian of NB1 model.
@@ -4049,8 +4439,21 @@ class NegativeBinomial(CountModel):
 
         params = params[:-1]
         exog = self.exog
-        y = self.endog[:, None]
-        mu = self.predict(params)[:, None]
+        y = self.endog
+        mu = self.predict(params)
+        mask, expansion = _nbinom_poisson_expansion(y, mu, alpha, 1)
+        near_hess = 0
+        if mask.any():
+            x_near = exog[mask]
+            dim = exog.shape[1]
+            near_hess = np.empty((dim + 1, dim + 1))
+            near_hess[:-1, :-1] = (x_near.T * expansion[3]) @ x_near
+            near_hess[-1, :-1] = near_hess[:-1, -1] = x_near.T @ expansion[4]
+            near_hess[-1, -1] = expansion[5].sum()
+            if mask.all():
+                return near_hess
+            exog, y, mu = exog[~mask], y[~mask], mu[~mask]
+        y, mu = y[:, None], mu[:, None]
 
         a1 = mu / alpha
         dgpart = digamma(y + a1) - digamma(a1)
@@ -4105,8 +4508,11 @@ class NegativeBinomial(CountModel):
         ) / (alpha**4 * (alpha2 + 2 * alpha + 1))
         hess_arr[-1, -1] = dada.sum()
 
+        if mask.any():
+            hess_arr += near_hess
         return hess_arr
 
+    @_log_alpha_hessian
     def _hessian_nb2(self, params):
         """
         Hessian of NB2 model.
@@ -4115,12 +4521,25 @@ class NegativeBinomial(CountModel):
             alpha = np.exp(params[-1])
         else:
             alpha = params[-1]
-        a1 = 1 / alpha
         params = params[:-1]
 
         exog = self.exog
-        y = self.endog[:, None]
-        mu = self.predict(params)[:, None]
+        y = self.endog
+        mu = self.predict(params)
+        mask, expansion = _nbinom_poisson_expansion(y, mu, alpha, 0)
+        near_hess = 0
+        if mask.any():
+            x_near = exog[mask]
+            dim = exog.shape[1]
+            near_hess = np.empty((dim + 1, dim + 1))
+            near_hess[:-1, :-1] = (x_near.T * expansion[3]) @ x_near
+            near_hess[-1, :-1] = near_hess[:-1, -1] = x_near.T @ expansion[4]
+            near_hess[-1, -1] = expansion[5].sum()
+            if mask.all():
+                return near_hess
+            exog, y, mu = exog[~mask], y[~mask], mu[~mask]
+        y, mu = y[:, None], mu[:, None]
+        a1 = 1 / alpha
         prob = a1 / (a1 + mu)
         dgpart = digamma(a1 + y) - digamma(a1)
 
@@ -4161,6 +4580,8 @@ class NegativeBinomial(CountModel):
         ).sum()
         hess_arr[-1, -1] = dada
 
+        if mask.any():
+            hess_arr += near_hess
         return hess_arr
 
     # TODO: replace this with analytic where is it used?
@@ -4226,7 +4647,9 @@ class NegativeBinomial(CountModel):
         mu = const * np.exp(offset + exposure)
         resid = self.endog - mu
         a = self._estimate_dispersion(mu, resid, df_resid=resid.shape[0] - 1)
-        params.append(a)
+        # the estimate is not positive if the counts are not overdispersed,
+        # and the fit over log(alpha) needs a positive start, as in fit
+        params.append(a if a > 0 else 0.05)
         return np.array(params)
 
     def _estimate_dispersion(self, mu, resid, df_resid):
@@ -4261,61 +4684,71 @@ class NegativeBinomial(CountModel):
         ]
         self._transparams = False  # always define attribute
 
+        params_poisson = None
         if start_params is None:
             # Use poisson fit as first guess.
-            # TODO, Warning: this assumes exposure is logged
-            offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
-            if np.size(offset) == 1 and offset == 0:
-                offset = None
-            kwds_prelim = {"disp": 0, "skip_hessian": True, "warn_convergence": False}
-            if optim_kwds_prelim is not None:
-                kwds_prelim.update(optim_kwds_prelim)
-            mod_poi = Poisson(self.endog, self.exog, offset=offset)
-            with warnings.catch_warnings():
-                # Preliminary fit used only to compute start_params; do not
-                # force warnings to be shown here, so that the caller's warning
-                # filters (e.g., filterwarnings("ignore")) are respected for
-                # this internal fit. See GH#9179.
-                warnings.simplefilter("ignore")
-                res_poi = mod_poi.fit(**kwds_prelim)
-            start_params = res_poi.params
+            res_poi = self._fit_poisson(optim_kwds_prelim)
+            start_params = params_poisson = res_poi.params
             if self.loglike_method.startswith("nb"):
                 a = self._estimate_dispersion(
                     res_poi.predict(), res_poi.resid, df_resid=res_poi.df_resid
                 )
                 start_params = np.append(start_params, max(0.05, a))
+        elif use_lnalpha and _start_at_poisson_limit(start_params, maxiter):
+            use_lnalpha = False
         elif use_lnalpha:
-            # transform user provided start_params dispersion, see #3918
-            start_params = np.array(start_params, copy=True)
-            start_params[-1] = np.log(start_params[-1])
+            # transform user provided start_params dispersion, see #3918,
+            # log(alpha) is not finite at alpha = 0, the Poisson limit, and
+            # the optimizer starts at alpha = 0.05 instead
+            start_params = np.array(start_params, dtype=float, copy=True)
+            alpha = start_params[-1]
+            start_params[-1] = np.log(alpha if alpha != 0 else 0.05)
+
+        limit = None
+        if self.loglike_method.startswith("nb") and maxiter != 0:
+            # the Poisson model is the limit at alpha = 0, maxiter=0 gives the
+            # results at start_params
+            limit = self._poisson_limit(params_poisson)
 
         if callback is None:
             # work around perfect separation callback #3895
             def callback(*x):
                 return x
 
-        try:
-            self._transparams = use_lnalpha
-            mlefit = super().fit(
-                start_params=start_params,
-                maxiter=maxiter,
-                method=method,
-                disp=disp,
-                full_output=full_output,
-                callback=callback,
-                **kwargs,
-            )
-        finally:
-            # params hold alpha outside of the optimization, also if it raised
-            self._transparams = False
+        skip_hessian = kwargs.get("skip_hessian", False)
+        if use_lnalpha:
+            # the covariance is computed with respect to alpha after the fit
+            kwargs["skip_hessian"] = True
+        # if the limit can be the maximum, the warnings of the optimizer are
+        # issued only if its estimate is kept
+        with warnings.catch_warnings(record=limit is not None) as caught:
+            if limit is not None:
+                warnings.simplefilter("always")
+            try:
+                self._transparams = use_lnalpha
+                mlefit = super().fit(
+                    start_params=start_params,
+                    maxiter=maxiter,
+                    method=method,
+                    disp=disp,
+                    full_output=full_output,
+                    callback=callback,
+                    **kwargs,
+                )
+            finally:
+                # params hold alpha outside of the optimization, also if it
+                # raised
+                self._transparams = False
+            # mlefit is a wrapped counts results
+            # change from lnalpha to alpha
+            if use_lnalpha:
+                self._log_alpha_to_alpha(mlefit, skip_hessian)
         if optim_kwds_prelim is not None:
             mlefit.mle_settings["optim_kwds_prelim"] = optim_kwds_prelim
         # TODO: Fix NBin _check_perfect_pred
         if self.loglike_method.startswith("nb"):
-            # mlefit is a wrapped counts results
-            # change from lnalpha to alpha
-            if method not in ["newton", "ncg"]:
-                mlefit._results.params[-1] = np.exp(mlefit._results.params[-1])
+            if limit is not None:
+                self._select_poisson_limit(mlefit, limit, skip_hessian, caught)
 
             nbinfit = NegativeBinomialResults(self, mlefit._results)
             result = NegativeBinomialResultsWrapper(nbinfit)
@@ -4378,7 +4811,6 @@ class NegativeBinomial(CountModel):
                     maxiter=maxiter,
                     full_output=full_output,
                     disp=0,
-                    callback=callback,
                     alpha=alpha_p,
                     trim_mode=trim_mode,
                     auto_trim_tol=auto_trim_tol,
@@ -4420,6 +4852,9 @@ class NegativeBinomial(CountModel):
             else:  # nb1
                 p = 1
 
+            if params[-1] == 0:
+                # the Poisson limit
+                return stats.poisson(mu)
             alpha = params[-1]
             q = 2 - p
             size = 1.0 / alpha * mu**q
@@ -4537,30 +4972,28 @@ class NegativeBinomialP(CountModel):
             The log likelihood for each observation of the model evaluated
             at `params`. See Notes
         """
-        if self._transparams:
-            alpha = np.exp(params[-1])
-        else:
-            alpha = params[-1]
 
-        params = params[:-1]
-        p = self.parameterization
+        alpha = np.exp(params[-1]) if self._transparams else params[-1]
         y = self.endog
-
-        mu = self.predict(params)
-        mu_p = mu ** (2 - p)
-        a1 = mu_p / alpha
+        mu = self.predict(params[:-1])
+        q = 2 - self.parameterization
+        mask, expansion = _nbinom_poisson_expansion(y, mu, alpha, q, deriv=0)
+        if mask.any():
+            llf = np.empty_like(mu, dtype=np.result_type(mu, alpha, float))
+            llf[mask] = expansion[0]
+            if mask.all():
+                return llf
+            y, mu = y[~mask], mu[~mask]
+        a1 = mu**q / alpha
         a2 = mu + a1
-
-        llf = (
-            gammaln(y + a1)
-            - gammaln(y + 1)
-            - gammaln(a1)
-            + a1 * np.log(a1)
-            + y * np.log(mu)
-            - (y + a1) * np.log(a2)
-        )
-
-        return llf
+        gamma_ln = loggamma if np.iscomplexobj(mu) or np.iscomplexobj(alpha) else gammaln
+        value = (gamma_ln(y + a1) - gammaln(y + 1) - gamma_ln(a1)
+                 + a1 * np.log(a1) + y * np.log(mu)
+                 - (y + a1) * np.log(a2))
+        if mask.any():
+            llf[~mask] = value
+            return llf
+        return value
 
     def score_obs(self, params):
         """
@@ -4577,31 +5010,12 @@ class NegativeBinomialP(CountModel):
             The score vector of the model, i.e., the first derivative of the
             log-likelihood function, evaluated at `params`
         """
+
+        dparams, dalpha = self.score_factor(params)
         if self._transparams:
-            alpha = np.exp(params[-1])
-        else:
-            alpha = params[-1]
-
-        params = params[:-1]
-        p = 2 - self.parameterization
-        y = self.endog
-
-        mu = self.predict(params)
-        mu_p = mu**p
-        a1 = mu_p / alpha
-        a2 = mu + a1
-        a3 = y + a1
-        a4 = p * a1 / mu
-
-        dgpart = digamma(a3) - digamma(a1)
-        dgterm = dgpart + np.log(a1 / a2) + 1 - a3 / a2
-        # TODO: better name/interpretation for dgterm?
-
-        dparams = a4 * dgterm - a3 / a2 + y / mu
-        dparams = (self.exog.T * mu * dparams).T
-        dalpha = -a1 / alpha * dgterm
-
-        return np.concatenate((dparams, np.atleast_2d(dalpha).T), axis=1)
+            # d alpha / d log(alpha), not the square of the summed score.
+            dalpha = dalpha * np.exp(params[-1])
+        return np.column_stack((self.exog * dparams[:, None], dalpha))
 
     def score(self, params):
         """
@@ -4618,12 +5032,8 @@ class NegativeBinomialP(CountModel):
             The score vector of the model, i.e., the first derivative of the
             log-likelihood function, evaluated at `params`
         """
-        score = np.sum(self.score_obs(params), axis=0)
-        if self._transparams:
-            score[-1] = score[-1] * np.exp(params[-1])
-            return score
-        else:
-            return score
+
+        return self.score_obs(params).sum(axis=0)
 
     def score_factor(self, params, endog=None):
         """
@@ -4643,33 +5053,34 @@ class NegativeBinomialP(CountModel):
             The score vector of the model, i.e., the first derivative of the
             log-likelihood function, evaluated at `params`
         """
+
         params = np.asarray(params)
-        if self._transparams:
-            alpha = np.exp(params[-1])
-        else:
-            alpha = params[-1]
-
-        params = params[:-1]
-        p = 2 - self.parameterization
-        y = self.endog if endog is None else endog
-
-        mu = self.predict(params)
-        mu_p = mu**p
-        a1 = mu_p / alpha
+        alpha = np.exp(params[-1]) if self._transparams else params[-1]
+        q = 2 - self.parameterization
+        y = self.endog if endog is None else np.asarray(endog)
+        mu = self.predict(params[:-1])
+        y = np.broadcast_to(y, mu.shape)
+        mask, expansion = _nbinom_poisson_expansion(y, mu, alpha, q)
+        if mask.all():
+            return tuple(expansion[1:3])
+        if mask.any():
+            factors = np.empty((2, len(y)), dtype=np.result_type(y, mu, alpha, float))
+            factors[:, mask] = expansion[1:3]
+            y, mu = y[~mask], mu[~mask]
+        a1 = mu**q / alpha
         a2 = mu + a1
         a3 = y + a1
-        a4 = p * a1 / mu
-
+        a4 = q * a1 / mu
         dgpart = digamma(a3) - digamma(a1)
-
-        dparams = (
-            (a4 * dgpart - a3 / a2) + y / mu + a4 * (1 - a3 / a2 + np.log(a1 / a2))
-        )
-        dparams = (mu * dparams).T
-        dalpha = -a1 / alpha * (dgpart + np.log(a1 / a2) + 1 - a3 / a2)
-
+        dgterm = dgpart + np.log(a1 / a2) + 1 - a3 / a2
+        dparams = mu * (a4 * dgterm - a3 / a2 + y / mu)
+        dalpha = -a1 / alpha * dgterm
+        if mask.any():
+            factors[:, ~mask] = dparams, dalpha
+            return tuple(factors)
         return dparams, dalpha
 
+    @_log_alpha_hessian
     def hessian(self, params):
         """
         Generalized Negative Binomial (NB-P) model Hessian matrix of the log-likelihood.
@@ -4693,82 +5104,15 @@ class NegativeBinomialP(CountModel):
            the results that are based on it, changed for these values of
            ``p``.
         """
-        if self._transparams:
-            alpha = np.exp(params[-1])
-        else:
-            alpha = params[-1]
-        params = params[:-1]
 
-        p = 2 - self.parameterization
-        y = self.endog
+        hfbb, hfba, hfaa = self.hessian_factor(params)
         exog = self.exog
-        mu = self.predict(params)
-
-        mu_p = mu**p
-        a1 = mu_p / alpha
-        a2 = mu + a1
-        a3 = y + a1
-        a4 = p * a1 / mu
-
-        prob = a1 / a2
-        lprob = np.log(prob)
-        dgpart = digamma(a3) - digamma(a1)
-        pgpart = polygamma(1, a3) - polygamma(1, a1)
-
         dim = exog.shape[1]
-        hess_arr = np.zeros((dim + 1, dim + 1))
-
-        coeff = mu**2 * (
-            (
-                (1 + a4) ** 2 * a3 / a2**2
-                - a3 / a2 * (p - 1) * a4 / mu
-                - y / mu**2
-                - 2 * a4 * (1 + a4) / a2
-                + p * a4 / mu * (lprob + dgpart + 2)
-                - a4 / mu * (lprob + dgpart + 1)
-                + a4**2 * pgpart
-            )
-            + (-(1 + a4) * a3 / a2 + y / mu + a4 * (lprob + dgpart + 1)) / mu
-        )
-
-        for i in range(dim):
-            hess_arr[i, :-1] = np.sum(
-                self.exog[:, :].T * self.exog[:, i] * coeff, axis=1
-            )
-
-        hess_arr[-1, :-1] = (
-            self.exog[:, :].T
-            * mu
-            * a1
-            * (
-                (1 + a4) * (1 - a3 / a2) / a2
-                - p * (lprob + dgpart + 2) / mu
-                + (p * a3 / mu + a4) / a2
-                - a4 * pgpart
-            )
-            / alpha
-        ).sum(axis=1)
-
-        da2 = (
-            a1
-            * (
-                2 * lprob
-                + 2 * dgpart
-                + 3
-                - 2 * a3 / a2
-                + a1 * pgpart
-                - 2 * prob
-                + prob * a3 / a2
-            )
-            / alpha**2
-        )
-
-        hess_arr[-1, -1] = da2.sum()
-
-        tri_idx = np.triu_indices(dim + 1, k=1)
-        hess_arr[tri_idx] = hess_arr.T[tri_idx]
-
-        return hess_arr
+        hess = np.empty((dim + 1, dim + 1))
+        hess[:-1, :-1] = (exog.T * hfbb) @ exog
+        hess[-1, :-1] = hess[:-1, -1] = hfba @ exog
+        hess[-1, -1] = hfaa.sum()
+        return hess
 
     def hessian_factor(self, params):
         """
@@ -4812,6 +5156,13 @@ class NegativeBinomialP(CountModel):
         y = self.endog
         mu = self.predict(params)
 
+        mask, expansion = _nbinom_poisson_expansion(y, mu, alpha, p)
+        if mask.all():
+            return tuple(expansion[3:])
+        if mask.any():
+            factors = np.empty((3, len(y)), dtype=np.result_type(mu, alpha, float))
+            factors[:, mask] = expansion[3:]
+            y, mu = y[~mask], mu[~mask]
         mu_p = mu**p
         a1 = mu_p / alpha
         a2 = mu + a1
@@ -4868,6 +5219,9 @@ class NegativeBinomialP(CountModel):
             / alpha**2
         )
 
+        if mask.any():
+            factors[:, ~mask] = hfbb, hfba, hfaa
+            return tuple(factors)
         return hfbb, hfba, hfaa
 
     @Appender(_get_start_params_null_docs)
@@ -4880,7 +5234,9 @@ class NegativeBinomialP(CountModel):
         mu = const * np.exp(offset + exposure)
         resid = self.endog - mu
         a = self._estimate_dispersion(mu, resid, df_resid=resid.shape[0] - 1)
-        params.append(a)
+        # the estimate is not positive if the counts are not overdispersed,
+        # and the fit over log(alpha) needs a positive start, as in fit
+        params.append(a if a > 0 else 0.05)
 
         return np.array(params)
 
@@ -4898,7 +5254,7 @@ class NegativeBinomialP(CountModel):
         full_output=1,
         disp=1,
         callback=None,
-        use_transparams=False,
+        use_transparams=None,
         cov_type="nonrobust",
         cov_kwds=None,
         use_t=None,
@@ -4911,10 +5267,28 @@ class NegativeBinomialP(CountModel):
         Parameters
         ----------
         %(fit_params)s
-        use_transparams : bool
-            If True, use an internal transformation to impose the
-            no-underdispersion constraint, alpha > 0. Default is False.
-            The transformation is ignored if ``method`` is "newton" or "ncg".
+        use_transparams : bool, optional
+            If True, optimize over log(alpha), which imposes the
+            no-underdispersion constraint, alpha > 0. If False, optimize over
+            alpha. The default optimizes over log(alpha) unless ``method`` is
+            "newton" or "ncg", which step in alpha, as ``NegativeBinomial``
+            does. True is ignored, with a warning, if ``method`` is "newton"
+            or "ncg". The alpha of ``start_params`` must not be negative when
+            the fit optimizes over log(alpha), and the optimizer starts at
+            alpha = 0.05 if it is 0.
+
+            .. versionchanged:: 0.16.0
+
+               With use_transparams=True, the optimizer uses the Hessian
+               with respect to log(alpha), consistent with the score. It
+               used the Hessian with respect to alpha, so that optimizers
+               that use the Hessian, such as method="minimize" with
+               min_method="trust-exact", could stop away from the maximum.
+
+               The default optimizes over log(alpha) unless ``method`` is
+               "newton" or "ncg". The default was False, and the fit over
+               alpha could step to a negative alpha, with a log-likelihood
+               of nan, when the data are not overdispersed.
         cov_type : str, optional
             Covariance estimator to use when computing parameter covariance.
             "HC1", "HC2" and "HC3" are not implemented and fall back to "HC0"
@@ -4926,62 +5300,96 @@ class NegativeBinomialP(CountModel):
         optim_kwds_prelim : dict, optional
             Additional keyword arguments for the preliminary Poisson fit used
             to construct starting values when ``start_params`` is None.
+
+        Notes
+        -----
+        With counts that are not overdispersed, the maximum of the
+        log-likelihood over alpha >= 0 is at alpha = 0, the Poisson model.
+        The Poisson model is also fit with Newton's method. If that fit
+        converges and the score with respect to alpha is not positive at its
+        estimate with alpha = 0, the fit returns that estimate, with every
+        ``method``, whenever the log-likelihood at the estimate of the
+        optimizer is nan or not higher. The covariance of the parameters is
+        then computed from the Hessian at alpha = 0, and ``mle_retvals``
+        holds only ``converged``, True, and ``warnflag``, 0. With
+        ``maxiter=0`` no optimization runs, and the fit returns the results
+        at ``start_params``. At alpha = 0, ``get_distribution`` and
+        ``predict(which="prob")`` give the Poisson distribution.
+
+        .. versionchanged:: 0.16.0
+
+           The fit returns the Poisson estimate with alpha = 0 when it is the
+           maximum. The fit stopped at a small alpha, below the maximum of
+           the log-likelihood, or at a negative alpha with a log-likelihood
+           of nan. At alpha = 0, ``get_distribution`` and
+           ``predict(which="prob")`` returned nan.
         """
-        if use_transparams and method not in ["newton", "ncg"]:
-            self._transparams = True
-        else:
-            if use_transparams:
-                warnings.warn(
-                    'Parameter "use_transparams" is ignored',
-                    RuntimeWarning,
-                    stacklevel=2,
-                )
-            self._transparams = False
+        use_transparams = bool_like(use_transparams, "use_transparams", optional=True)
+        if use_transparams is None:
+            use_transparams = method not in ["newton", "ncg"]
+        elif use_transparams and method in ["newton", "ncg"]:
+            warnings.warn(
+                'Parameter "use_transparams" is ignored',
+                RuntimeWarning,
+                stacklevel=2,
+            )
+        use_lnalpha = use_transparams and method not in ["newton", "ncg"]
+        self._transparams = False
+        params_poisson = None
         if start_params is None:
-            offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
-            if np.size(offset) == 1 and offset == 0:
-                offset = None
-            kwds_prelim = {"disp": 0, "skip_hessian": True, "warn_convergence": False}
-            if optim_kwds_prelim is not None:
-                kwds_prelim.update(optim_kwds_prelim)
-            mod_poi = Poisson(self.endog, self.exog, offset=offset)
-            with warnings.catch_warnings():
-                # Preliminary fit used only to compute start_params; do not
-                # force warnings to be shown here, so that the caller's warning
-                # filters (e.g., filterwarnings("ignore")) are respected for
-                # this internal fit. See GH#9179.
-                warnings.simplefilter("ignore")
-                res_poi = mod_poi.fit(**kwds_prelim)
-            start_params = res_poi.params
+            res_poi = self._fit_poisson(optim_kwds_prelim)
+            start_params = params_poisson = res_poi.params
             a = self._estimate_dispersion(
                 res_poi.predict(), res_poi.resid, df_resid=res_poi.df_resid
             )
             start_params = np.append(start_params, max(0.05, a))
 
-        if self._transparams:
-            # the optimizer works with log(alpha)
-            start_params = np.array(start_params, dtype=float)
-            start_params[-1] = np.log(start_params[-1])
+        skip_hessian = kwargs.get("skip_hessian", False)
+        if use_lnalpha and _start_at_poisson_limit(start_params, maxiter):
+            use_lnalpha = False
+        if use_lnalpha:
+            # the optimizer works with log(alpha), the covariance is computed
+            # with respect to alpha after the fit
+            start_params = _log_alpha_start_params(start_params)
+            kwargs["skip_hessian"] = True
+
+        limit = None
+        if maxiter != 0:
+            # the Poisson model is the limit at alpha = 0, maxiter=0 gives the
+            # results at start_params
+            limit = self._poisson_limit(params_poisson)
 
         if callback is None:
             # work around perfect separation callback #3895
             def callback(*x):
                 return x
 
-        mlefit = super().fit(
-            start_params=start_params,
-            maxiter=maxiter,
-            method=method,
-            disp=disp,
-            full_output=full_output,
-            callback=callback,
-            **kwargs,
-        )
+        # if the limit can be the maximum, the warnings of the optimizer are
+        # issued only if its estimate is kept
+        with warnings.catch_warnings(record=limit is not None) as caught:
+            if limit is not None:
+                warnings.simplefilter("always")
+            try:
+                self._transparams = use_lnalpha
+                mlefit = super().fit(
+                    start_params=start_params,
+                    maxiter=maxiter,
+                    method=method,
+                    disp=disp,
+                    full_output=full_output,
+                    callback=callback,
+                    **kwargs,
+                )
+            finally:
+                # params hold alpha outside of the optimization, also if it
+                # raised
+                self._transparams = False
+            if use_lnalpha:
+                self._log_alpha_to_alpha(mlefit, skip_hessian)
         if optim_kwds_prelim is not None:
             mlefit.mle_settings["optim_kwds_prelim"] = optim_kwds_prelim
-        if use_transparams and method not in ["newton", "ncg"]:
-            self._transparams = False
-            mlefit._results.params[-1] = np.exp(mlefit._results.params[-1])
+        if limit is not None:
+            self._select_poisson_limit(mlefit, limit, skip_hessian, caught)
 
         nbinfit = NegativeBinomialPResults(self, mlefit._results)
         result = NegativeBinomialPResultsWrapper(nbinfit)
@@ -5037,7 +5445,6 @@ class NegativeBinomialP(CountModel):
                     maxiter=maxiter,
                     full_output=full_output,
                     disp=0,
-                    callback=callback,
                     alpha=alpha_p,
                     trim_mode=trim_mode,
                     auto_trim_tol=auto_trim_tol,
@@ -5093,6 +5500,9 @@ class NegativeBinomialP(CountModel):
                 y_values = np.atleast_2d(np.arange(0, np.max(self.endog) + 1))
 
             mu = np.exp(linpred)
+            if params[-1] == 0:
+                # the Poisson limit
+                return stats.poisson.pmf(y_values, mu[:, None])
             size, prob = self.convert_params(params, mu)
             return nbinom.pmf(y_values, size[:, None], prob[:, None])
         else:
@@ -5162,6 +5572,9 @@ class NegativeBinomialP(CountModel):
     def get_distribution(self, params, exog=None, exposure=None, offset=None):
         """Get a frozen instance of distribution"""
         mu = self.predict(params, exog=exog, exposure=exposure, offset=offset)
+        if params[-1] == 0:
+            # the Poisson limit
+            return stats.poisson(mu)
         size, prob = self.convert_params(params, mu)
         # distr = nbinom(size[:, None], prob[:, None])
         distr = nbinom(size, prob)
@@ -5462,6 +5875,7 @@ class DiscreteResults(base.LikelihoodModelResults):
         k_constraints=None,
         observed=True,
         *,
+        demean: bool | None = None,
         return_object: bool | None = None,
     ):
 
@@ -5474,6 +5888,7 @@ class DiscreteResults(base.LikelihoodModelResults):
             cov_kwds=cov_kwds,
             k_constraints=k_constraints,
             observed=observed,
+            demean=demean,
             return_object=return_object,
         )
         return res
@@ -5923,17 +6338,20 @@ class NegativeBinomialResults(CountResults):
 
     @cache_readonly
     def lnalpha(self):
-        """Natural log of alpha"""
-        return np.log(self.params[-1])
+        """Natural log of alpha, -inf at alpha = 0"""
+        with np.errstate(divide="ignore"):
+            return np.log(self.params[-1])
 
     @cache_readonly
     def lnalpha_std_err(self):
         """
         Standard error of the natural log of alpha
 
-        This is the delta method standard error, ``bse[-1] / params[-1]``.
+        This is the delta method standard error, ``bse[-1] / params[-1]``,
+        inf at alpha = 0.
         """
-        return self.bse[-1] / self.params[-1]
+        with np.errstate(divide="ignore"):
+            return self.bse[-1] / self.params[-1]
 
 
 class NegativeBinomialPResults(NegativeBinomialResults):

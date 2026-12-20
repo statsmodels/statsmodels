@@ -97,6 +97,14 @@ def normal_ad(x, axis=0):
         The pvalue for hypothesis that the data comes from a normal
         distribution with unknown mean and variance.
 
+        .. versionchanged:: 0.16.0
+
+           The pvalue of a statistic above 13 (after the small sample
+           adjustment) is 0 also for an n-dimensional x, where it was
+           computed from a formula that exceeds 1 for statistics above
+           about 300. A nan statistic has a nan pvalue also for 1-d x, where
+           it was 0.
+
     See Also
     --------
     statsmodels.stats.diagnostic.anderson_statistic
@@ -120,8 +128,11 @@ def normal_ad(x, axis=0):
             pval = np.exp(0.9177 - 4.279 * ad2a - 1.38 * ad2a ** 2)
         elif ad2a <= 13:
             pval = np.exp(1.2937 - 5.709 * ad2a + 0.0186 * ad2a ** 2)
-        else:
+        elif ad2a > 13:
             pval = 0.0  # is < 4.9542108058458799e-31
+        else:
+            # nan statistic, for example from nan in x
+            pval = np.nan
 
     else:
         bounds = np.array([0.0, 0.200, 0.340, 0.600])
@@ -144,9 +155,13 @@ def normal_ad(x, axis=0):
         pvalli = [pval0, pval1, pval2, pval3, pval4]
 
         idx = np.searchsorted(bounds, ad2a, side="right")
+        # the last formula increases again above 153 and is only used up to
+        # 13, larger statistics have a pvalue below 4.95e-31 that is set to 0
+        idx[ad2a > 13] = 5
         pval = np.nan * np.ones_like(ad2a)
         for i in range(5):
             mask = (idx == i)
             pval[mask] = pvalli[i](ad2a[mask])
+        pval[idx == 5] = 0.0
 
     return ad2, pval

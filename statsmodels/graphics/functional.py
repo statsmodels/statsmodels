@@ -1,6 +1,7 @@
 """Module for functional boxplots"""
 
 from statsmodels.compat.pandas import deprecate_kwarg
+from statsmodels.compat.scipy import SEED_RNG
 
 from concurrent.futures import ProcessPoolExecutor
 import copy
@@ -199,7 +200,7 @@ def _min_max_band(args):
                 differential evolution to find the curves.
             rng : int, numpy.random.Generator, or numpy.random.RandomState, optional
                 Value to pass to scipy.optimize.differential_evolution as
-                its `seed` argument.
+                its `rng` argument (`seed` before SciPy 1.15).
 
     Returns
     -------
@@ -213,14 +214,14 @@ def _min_max_band(args):
             bounds=bounds,
             args=(idx, -1, band, pca, ks_gaussian),
             maxiter=7,
-            seed=rng,
+            **{SEED_RNG: rng},
         ).x
         min_ = differential_evolution(
             _curve_constrained,
             bounds=bounds,
             args=(idx, 1, band, pca, ks_gaussian),
             maxiter=7,
-            seed=rng,
+            **{SEED_RNG: rng},
         ).x
     else:
         max_ = brute(
@@ -318,8 +319,8 @@ def hdrboxplot(
         Use the brute force optimizer instead of the default differential
         evolution to find the curves. Default is False.
     rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
-        Value to pass to scipy.optimize.differential_evolution as its `seed`
-        argument. If `rng` is None, a new ``Generator`` is created using
+        Value to pass to scipy.optimize.differential_evolution as its `rng`
+        argument (`seed` before SciPy 1.15). If `rng` is None, a new ``Generator`` is created using
         fresh entropy from the operating system. If `rng` is an int or
         array of ints, a new ``Generator`` is created, seeded with `rng`.
         If `rng` is already a ``Generator`` or ``RandomState`` instance,
@@ -477,7 +478,7 @@ def hdrboxplot(
         else:
             labels = np.arange(len(data))
 
-    data = np.asarray(data)
+    data = array_like(data, "data", dtype=np.floating)
     if xdata is None:
         xdata = np.arange(data.shape[1])
 
@@ -533,7 +534,10 @@ def hdrboxplot(
     # Find mean, outliers curves
     if not use_brute:
         median = differential_evolution(
-            lambda x: -ks_gaussian.pdf(x), bounds=bounds, maxiter=5, seed=rng
+            lambda x: -ks_gaussian.pdf(x),
+            bounds=bounds,
+            maxiter=5,
+            **{SEED_RNG: rng},
         ).x
     else:
         median = brute(lambda x: -ks_gaussian.pdf(x), ranges=bounds, finish=fmin)
@@ -566,7 +570,8 @@ def hdrboxplot(
             evolution to find the curves. Default is False.
         rng : numpy.random.Generator or numpy.random.RandomState, optional
             Already-normalized generator, passed to
-            scipy.optimize.differential_evolution as its `seed` argument.
+            scipy.optimize.differential_evolution as its `rng` argument
+            (`seed` before SciPy 1.15).
             Defaults to the `rng` resolved by the enclosing `hdrboxplot`
             call.
 
@@ -817,7 +822,7 @@ def fboxplot(
 
         plot_opts["cmap_outliers"] = rainbow_r
 
-    data = np.asarray(data)
+    data = array_like(data, "data", dtype=np.floating)
     if xdata is None:
         xdata = np.arange(data.shape[1])
 
@@ -981,7 +986,7 @@ def rainbowplot(data, xdata=None, depth=None, method="MBD", ax=None, cmap=None):
 
         cmap = rainbow_r
 
-    data = np.asarray(data)
+    data = array_like(data, "data", dtype=np.floating)
     if xdata is None:
         xdata = np.arange(data.shape[1])
 

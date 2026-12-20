@@ -46,13 +46,15 @@ Estimates," The Journal of Human Resources, 1973.
 """
 
 from textwrap import dedent
+import warnings
 
 import numpy as np
+from scipy import stats
 
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.tools import add_constant
-from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation import array_like, float_like
 
 
 class OaxacaBlinder:
@@ -83,7 +85,13 @@ class OaxacaBlinder:
     hasconst : bool, optional
         Indicates whether the two exogenous variables include a user-supplied
         constant. If True, a constant is assumed. If False, a constant is added
-        at the start. If nothing is supplied, then True is assumed.
+        as the last column. If nothing is supplied, then True is assumed.
+
+        .. versionchanged:: 0.16.0
+
+            Other false values than False, such as 0 or numpy.False_, add a
+            constant. They were treated like True. None is still treated
+            like True.
     swap : bool, optional
         Imitates the STATA Oaxaca command by allowing users to choose to swap
         groups. Unlike STATA, this is assumed to be True instead of False.
@@ -146,7 +154,7 @@ class OaxacaBlinder:
     ):
         if str(type(exog)).find("pandas") != -1:
             bifurcate = exog.columns.get_loc(bifurcate)
-            endog, exog = np.array(endog), np.array(exog)
+            endog, exog = np.array(endog), array_like(exog, "exog")
         else:
             exog = array_like(exog, "exog", ndim=2)
 
@@ -193,7 +201,7 @@ class OaxacaBlinder:
         # _f_model and _s_model
         self.len_f, self.len_s = len(endog_f), len(endog_s)
 
-        if hasconst is False:
+        if hasconst is not None and not hasconst:
             exog_f = add_constant(exog_f, prepend=False)
             exog_s = add_constant(exog_s, prepend=False)
             self.exog = add_constant(self.exog, prepend=False)
@@ -219,7 +227,7 @@ class OaxacaBlinder:
         self.unexplained = None
         self.explained = None
 
-    def variance(self, decomp_type, n=5000, conf=0.99):
+    def variance(self, decomp_type, n=5000, conf=None):
         """
         A helper function to calculate the variance/std
 
@@ -239,10 +247,31 @@ class OaxacaBlinder:
             standard errors. This defaults to 5000, but is overridden by
             ``self.submitted_n`` when it is not None.
         conf : float, optional
-            The confidence level used when trimming the bootstrap
-            distribution before computing the standard deviation. This
-            defaults to 0.99, but is overridden by ``self.submitted_conf``
-            when it is not None.
+            Trims the bootstrap replications for a standard error that is
+            robust to outlying replications. The ``round(n * (1 - conf))``
+            smallest and as many largest replications are dropped, and the
+            standard deviation of the others is divided by
+            ``sqrt(1 - 2 * z * phi(z) / (2 * conf - 1))``, where ``z`` is
+            the ``conf`` quantile and ``phi`` the density of the standard
+            normal distribution. This is the standard deviation of a
+            standard normal distribution truncated at its ``1 - conf`` and
+            ``conf`` quantiles, so that the result estimates the standard
+            error when the replications are normally distributed. Must be
+            in (0.5, 1]. The default, None, and 1 use the standard
+            deviation of all replications. Overridden by
+            ``self.submitted_conf`` when it is not None.
+
+            .. versionchanged:: 0.16.0
+
+                The default is the standard deviation of all
+                replications. It was the standard deviation of the
+                replications without the 1% smallest and largest
+                (``conf=0.99``), which understates the bootstrap standard
+                error, by about 6.5% when the replications are normally
+                distributed. A ``conf`` drops the same number of
+                replications at each end, the bounds are rounded instead
+                of truncated, the standard deviation is rescaled, and
+                values outside (0.5, 1] raise ValueError.
 
         Returns
         -------
@@ -256,6 +285,9 @@ class OaxacaBlinder:
             n = self.submitted_n
         if self.submitted_conf is not None:
             conf = self.submitted_conf
+        conf = float_like(conf, "conf", optional=True)
+        if conf is not None and not 0.5 < conf <= 1:
+            raise ValueError(f"conf must be in (0.5, 1], got {conf}")
         if self.submitted_weight is not None:
             submitted_weight = [
                 self.submitted_weight,
@@ -293,7 +325,7 @@ class OaxacaBlinder:
 
             two_fold_type = self.two_fold_type
 
-            if self.hasconst is False:
+            if self.hasconst is not None and not self.hasconst:
                 exog_f = add_constant(exog_f, prepend=False)
                 exog_s = add_constant(exog_s, prepend=False)
                 exog = add_constant(exog, prepend=False)
@@ -337,7 +369,7 @@ class OaxacaBlinder:
                         + submitted_weight[1] * _s_model.params
                     )
 
-                elif two_fold_type == "nuemark":
+                elif two_fold_type == "neumark":
                     _t_model = OLS(endog, neumark).fit(
                         cov_type=self.cov_type, cov_kwds=self.cov_kwds
                     )
@@ -358,17 +390,26 @@ class OaxacaBlinder:
                 unexp_eff_list.append(unexplained)
                 exp_eff_list.append(explained)
 
-        high, low = int(n * conf), int(n * (1 - conf))
+        if conf is None or conf == 1:
+            low, high, scale = 0, n, 1.0
+        else:
+            # Drop as many replications at each end, and rescale by the
+            # standard deviation of the standard normal distribution
+            # truncated at its 1 - conf and conf quantiles
+            low = round(n * (1 - conf))
+            high = n - low
+            z = stats.norm.ppf(conf)
+            scale = np.sqrt(1 - 2 * z * stats.norm.pdf(z) / (2 * conf - 1))
         if decomp_type == 3:
             return [
-                np.std(np.sort(endow_eff_list)[low:high]),
-                np.std(np.sort(coef_eff_list)[low:high]),
-                np.std(np.sort(int_eff_list)[low:high]),
+                np.std(np.sort(endow_eff_list)[low:high]) / scale,
+                np.std(np.sort(coef_eff_list)[low:high]) / scale,
+                np.std(np.sort(int_eff_list)[low:high]) / scale,
             ]
         else:  # decomp_type == 2
             return [
-                np.std(np.sort(unexp_eff_list)[low:high]),
-                np.std(np.sort(exp_eff_list)[low:high]),
+                np.std(np.sort(unexp_eff_list)[low:high]) / scale,
+                np.std(np.sort(exp_eff_list)[low:high]) / scale,
             ]
 
     def three_fold(self, std=False, n=None, conf=None):
@@ -379,14 +420,26 @@ class OaxacaBlinder:
         ----------
         std : bool, optional
             If true, bootstrapped standard errors will be calculated.
+
+            .. versionchanged:: 0.16.0
+
+                Other true values than True, such as 1 or numpy.True_, are
+                no longer ignored.
         n : int, optional
             The number of iterations to use to calculate the bootstrapped
             standard errors. This defaults to 5000.
         conf : float, optional
-            This is the confidence required for the standard error
-            calculation. Defaults to .99, but could be anything less
-            than or equal to one. One is heavily discouraged, due to the
-            extreme outliers inflating the variance.
+            Trims the bootstrap replications for standard errors that are
+            robust to outlying replications, see ``OaxacaBlinder.variance``.
+            Must be in (0.5, 1]. The default, None, uses the standard
+            deviation of all replications.
+
+            .. versionchanged:: 0.16.0
+
+                The default is the standard deviation of all replications.
+                It was the trimmed standard deviation of ``conf=0.99``,
+                which understates the bootstrap standard error. The
+                trimmed standard deviation of a ``conf`` is rescaled.
 
         Returns
         -------
@@ -403,7 +456,7 @@ class OaxacaBlinder:
             self._f_model.params - self._s_model.params
         )
 
-        if std is True:
+        if std:
             std_val = self.variance(3)
 
         return OaxacaResults(
@@ -436,12 +489,16 @@ class OaxacaBlinder:
         ----------
         std : bool, optional
             If true, bootstrapped standard errors will be calculated.
+
+            .. versionchanged:: 0.16.0
+
+                Other true values than True, such as 1 or numpy.True_, are
+                no longer ignored.
         two_fold_type : str, optional
             This method allows for the specific calculation of the
             non-discriminatory model. There are five different types
-            available at this time: pooled, nuemark, cotton, reimers,
-            self_submitted. Pooled is assumed and if a non-viable
-            parameter is given, pooled will be run.
+            available at this time: pooled, neumark, cotton, reimers,
+            self_submitted. Pooled is the default.
 
             pooled - This type assumes that the pooled model's parameters
             (a normal regression) is the non-discriminatory model.
@@ -449,8 +506,9 @@ class OaxacaBlinder:
             the best idea. If you have economic justification for
             using others, then use others.
 
-            nuemark - This is similar to the pooled type, but the regression
-            is not done including the indicator variable.
+            neumark - This type is the decomposition of Neumark (1988). It
+            is similar to the pooled type, but the regression is not done
+            including the indicator variable.
 
             cotton - This type uses the adjustment in Cotton (1988), which
             accounts for the undervaluation of one group causing the
@@ -465,6 +523,18 @@ class OaxacaBlinder:
             own weights. Please be sure to put the weight of the larger mean
             group only. This should be submitted in the
             submitted_weights variable.
+
+            .. versionchanged:: 0.16.0
+
+                "neumark" selects the decomposition of Neumark (1988). It
+                ran the pooled decomposition.
+
+            .. deprecated:: 0.16.0
+
+                "nuemark" is a deprecated alias of "neumark" and will be
+                removed after statsmodels 0.18 is released. Other values
+                run the pooled decomposition and issue a FutureWarning.
+                They will raise a ValueError in statsmodels 0.18.0.
         submitted_weight : int or float, optional
             Required only for self_submitted. This is the submitted weight
             for the larger mean. If the weight for the larger mean is p,
@@ -474,16 +544,41 @@ class OaxacaBlinder:
             The number of iterations to use to calculate the bootstrapped
             standard errors. This defaults to 5000.
         conf : float, optional
-            This is the confidence required for the standard error
-            calculation. Defaults to .99, but could be anything less
-            than or equal to one. One is heavily discouraged, due to the
-            extreme outliers inflating the variance.
+            Trims the bootstrap replications for standard errors that are
+            robust to outlying replications, see ``OaxacaBlinder.variance``.
+            Must be in (0.5, 1]. The default, None, uses the standard
+            deviation of all replications.
+
+            .. versionchanged:: 0.16.0
+
+                The default is the standard deviation of all replications.
+                It was the trimmed standard deviation of ``conf=0.99``,
+                which understates the bootstrap standard error. The
+                trimmed standard deviation of a ``conf`` is rescaled.
 
         Returns
         -------
         OaxacaResults
             A results container for the two-fold decomposition.
         """
+        if two_fold_type == "nuemark":
+            warnings.warn(
+                'two_fold_type="nuemark" is deprecated and will be removed after '
+                'statsmodels 0.18 is released. Use "neumark", which selects the '
+                "same decomposition of Neumark (1988).",
+                FutureWarning,
+                stacklevel=2,
+            )
+            two_fold_type = "neumark"
+        known_types = ("pooled", "neumark", "cotton", "reimers", "self_submitted")
+        if two_fold_type not in known_types:
+            msg = (
+                f"two_fold_type={two_fold_type!r} is not one of "
+                f"{', '.join(known_types)} and runs the pooled "
+                "decomposition. It will raise a ValueError in statsmodels "
+                '0.18.0. Pass "pooled" for the pooled decomposition.'
+            )
+            warnings.warn(msg, FutureWarning, stacklevel=2)
         self.submitted_n = n
         self.submitted_conf = conf
         std_val = None
@@ -507,7 +602,7 @@ class OaxacaBlinder:
                 + submitted_weight[1] * self._s_model.params
             )
 
-        elif two_fold_type == "nuemark":
+        elif two_fold_type == "neumark":
             self._t_model = OLS(self.endog, self.neumark).fit(
                 cov_type=self.cov_type, cov_kwds=self.cov_kwds
             )
@@ -524,7 +619,7 @@ class OaxacaBlinder:
         ) + (self.exog_s_mean @ (self.t_params - self._s_model.params))
         self.explained = (self.exog_f_mean - self.exog_s_mean) @ self.t_params
 
-        if std is True:
+        if std:
             std_val = self.variance(2)
 
         return OaxacaResults(

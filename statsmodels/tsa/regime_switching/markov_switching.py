@@ -26,6 +26,7 @@ from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import EstimationWarning, MissingDataError
 from statsmodels.tools.tools import Bunch, _pinv_extended_scaled
 from statsmodels.tools.validation import array_like, is_int_like
+from statsmodels.tools.validation.validation import _to_float
 import statsmodels.tsa.base.tsa_model as tsbase
 from statsmodels.tsa.regime_switching._hamilton_filter import (
     chamilton_filter_log,
@@ -262,13 +263,29 @@ def cy_kim_smoother_log(
     smoothed_marginal_probabilities : ndarray
         Array containing Pr[S_t=s_t | Y_T] - the probability of being in each
         regime conditional on all information. Shaped (k_regimes, nobs).
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer probabilities are converted to double. They raised a ValueError.
     """
 
     # Dimensions
     k_regimes = filtered_joint_probabilities.shape[0]
     nobs = filtered_joint_probabilities.shape[-1]
     order = filtered_joint_probabilities.ndim - 2
-    dtype = filtered_joint_probabilities.dtype
+    # The compiled smoother takes one floating dtype for every array, double
+    # for integer input
+    prefix, dtype, _ = find_best_blas_type(
+        (regime_transition, predicted_joint_probabilities, filtered_joint_probabilities)
+    )
+    predicted_joint_probabilities = predicted_joint_probabilities.astype(
+        dtype, copy=False
+    )
+    filtered_joint_probabilities = filtered_joint_probabilities.astype(
+        dtype, copy=False
+    )
 
     # Storage
     smoothed_joint_probabilities = np.zeros(
@@ -283,9 +300,6 @@ def cy_kim_smoother_log(
     regime_transition = np.log(np.maximum(regime_transition, 1e-20))
 
     # Run Cython smoother iterations
-    prefix, dtype, _ = find_best_blas_type(
-        (regime_transition, predicted_joint_probabilities, filtered_joint_probabilities)
-    )
     func = prefix_kim_smoother_log_map[prefix]
     func(
         nobs,
@@ -548,7 +562,7 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
 
         # Exogenous data
         # TODO: check that the index of a pandas exog_tvtp matches endog
-        self.k_tvtp, self.exog_tvtp = prepare_exog(exog_tvtp)
+        self.k_tvtp, self.exog_tvtp = prepare_exog(_to_float(exog_tvtp))
 
         # Initialize the base model
         super().__init__(endog, exog, dates=dates, freq=freq, missing=missing)
@@ -765,7 +779,7 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             )
         else:
             regime_transition_matrix = self._regime_transition_matrix_tvtp(
-                params, exog_tvtp
+                params, _to_float(exog_tvtp)
             )
 
         return regime_transition_matrix
@@ -2308,21 +2322,62 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
 
         return res
 
+    def _finite_difference_epsilon(self, s):
+        # Steps of finite-difference derivatives at params,
+        # EPS**(1/s) * max(|params|, floor), relative to the parameters. Steps
+        # relative to a parameter that is zero, or close to zero, would be so
+        # small that rounding errors dominate, so they are floored, as in
+        # `MarkovSwitching.hessian`, by the smaller of 0.1 and the scale of the
+        # parameter in one observation, the inverse of the root mean square of
+        # its scores. These scores are finite differences with steps relative
+        # to the parameters (those of a parameter of 0.1 for a parameter that
+        # is zero). The floor only matters for parameters below 0.1.
+        params = self.params
+        centered = self._cov_approx_centered
+        eps = np.finfo(float).eps
+        floor = np.full(params.shape, 0.1)
+        small = np.abs(params) < 0.1
+        if np.any(small):
+
+            def loglikeobs(small_params):
+                full_params = params.copy()
+                full_params[small] = small_params
+                return self.model.loglikeobs(full_params)
+
+            small_params = params[small]
+            score_obs = approx_fprime(
+                small_params,
+                loglikeobs,
+                epsilon=eps ** (1 / (3 if centered else 2))
+                * np.where(small_params != 0, np.abs(small_params), 0.1),
+                centered=centered,
+            )
+            rms = np.sqrt(np.mean(score_obs**2, axis=0))
+            floor[small] = 1 / np.fmax(rms, 10)
+        return eps ** (1 / s) * np.maximum(np.abs(params), floor)
+
     def _hessian(self):
         # The Hessian of the loglikelihood at params, by the method that
         # cov_kwds selects
         if self._cov_approx_complex_step:
             return self.model.hessian(self.params, transformed=True)
-        approx_hess = approx_hess3 if self._cov_approx_centered else approx_hess1
-        return approx_hess(self.params, self.model.loglike)
+        if self._cov_approx_centered:
+            epsilon = self._finite_difference_epsilon(4)
+            return approx_hess3(self.params, self.model.loglike, epsilon=epsilon)
+        epsilon = self._finite_difference_epsilon(3)
+        return approx_hess1(self.params, self.model.loglike, epsilon=epsilon)
 
     def _score_obs(self):
         # The score of each observation at params, by the method that
         # cov_kwds selects
         if self._cov_approx_complex_step:
             return self.model.score_obs(self.params, transformed=True)
+        centered = self._cov_approx_centered
         return approx_fprime(
-            self.params, self.model.loglikeobs, centered=self._cov_approx_centered
+            self.params,
+            self.model.loglikeobs,
+            epsilon=self._finite_difference_epsilon(3 if centered else 2),
+            centered=centered,
         )
 
     @cache_readonly

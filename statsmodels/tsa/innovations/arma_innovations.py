@@ -5,6 +5,7 @@ from scipy.linalg.blas import find_best_blas_type
 
 from statsmodels.tools.numdiff import _get_epsilon, approx_fprime_cs
 from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _check_complex
 from statsmodels.tsa import arima_process
 from statsmodels.tsa.statespace.tools import prefix_dtype_map
 
@@ -260,7 +261,14 @@ def arma_score(endog, ar_params=None, ma_params=None, sigma2=1,
     -----
     This is a numerical approximation, calculated using first-order complex
     step differentiation on the `arma_loglike` method.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
+    endog = _check_complex(endog, "endog")
     _warn_unused_prefix(prefix, "arma_score")
     ar_params = np.atleast_1d([] if ar_params is None else ar_params)
     ma_params = np.atleast_1d([] if ma_params is None else ma_params)
@@ -314,7 +322,14 @@ def arma_scoreobs(endog, ar_params=None, ma_params=None, sigma2=1,
     -----
     This is a numerical approximation, calculated using first-order complex
     step differentiation on the `arma_loglikeobs` method.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
+    endog = _check_complex(endog, "endog")
     _warn_unused_prefix(prefix, "arma_scoreobs")
     ar_params = np.atleast_1d([] if ar_params is None else ar_params)
     ma_params = np.atleast_1d([] if ma_params is None else ma_params)

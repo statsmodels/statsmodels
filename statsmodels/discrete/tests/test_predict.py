@@ -205,8 +205,11 @@ class CheckExtras:
             k_constraints=1,
             r_matrix=r_matrix,
             cov_type="HC0",
+            demean=True,
         )
-        sc2_hc = score_test(resr, exog_extra=(exog_extra, None), cov_type="HC0")
+        sc2_hc = score_test(
+            resr, exog_extra=(exog_extra, None), cov_type="HC0", demean=True
+        )
         assert_allclose(sc2_hc[:2], sc1_hc[:2])
 
     def test_score_test_alpha(self):
@@ -239,7 +242,9 @@ class CheckExtras:
 
         # sc1_hc = score_test(res1, params_constrained=params_restr,
         #                   k_constraints=1, r_matrix=r_matrix, cov_type="HC0")
-        sc2_hc = score_test(resr, exog_extra=(None, exog_extra), cov_type="HC0")
+        sc2_hc = score_test(
+            resr, exog_extra=(None, exog_extra), cov_type="HC0", demean=True
+        )
         assert sc2_hc[1] > 0.01
 
     def test_influence(self):

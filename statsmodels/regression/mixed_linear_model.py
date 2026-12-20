@@ -174,6 +174,7 @@ from statsmodels.tools.sm_exceptions import (
     ValueWarning,
 )
 from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 _warn_cov_sing = "The random effects covariance matrix is singular."
 
@@ -744,6 +745,12 @@ class MixedLM(base.LikelihoodModel):
     the covariance structure are set (using the `free` argument to
     `fit`) that cannot be expressed in terms of the Cholesky factor L.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``exog_re`` or ``exog_vc`` with a nonzero imaginary part is deprecated
+       and gives a ``FutureWarning``. It will raise a ``TypeError`` after statsmodels
+       0.18 is released.
+
     Examples
     --------
     A basic mixed model with fixed effects for the columns of
@@ -824,7 +831,7 @@ class MixedLM(base.LikelihoodModel):
         if exog_vc is not None:
             # The design matrices are used as arrays, sparse arrays are kept
             mats = [
-                [x if sparse.issparse(x) else np.asarray(x, dtype=float) for x in mk]
+                [x if sparse.issparse(x) else array_like(x, "exog_vc") for x in mk]
                 for mk in exog_vc.mats
             ]
             exog_vc = VCSpec(exog_vc.names, exog_vc.colnames, mats)
@@ -844,6 +851,7 @@ class MixedLM(base.LikelihoodModel):
             and exog.ndim == 1
         ):
             exog = exog[:, None]
+        exog_re = _check_complex(exog_re, "exog_re")
         if exog_re is not None and not isinstance(exog_re, (pd.Series, pd.DataFrame)):
             # A list would be taken as the names of the random effects
             exog_re = np.asarray(exog_re)
@@ -902,7 +910,7 @@ class MixedLM(base.LikelihoodModel):
             # upstream
             # TODO: this is wrong and should be handled upstream wholly
             self.data.exog_re = exog_re
-            self.exog_re = np.asarray(exog_re, dtype=np.float64)
+            self.exog_re = array_like(exog_re, "exog_re")
             if self.exog_re.ndim == 1:
                 self.exog_re = self.exog_re[:, None]
             # Model dimensions
@@ -1359,7 +1367,7 @@ class MixedLM(base.LikelihoodModel):
         else:
             params = params[0 : self.k_fe]
 
-        return np.dot(exog, params)
+        return np.dot(_to_float(exog), params)
 
     def group_list(self, array):
         """
@@ -3277,7 +3285,7 @@ class _mixedlm_distribution:
     def __init__(self, model, params, scale, exog):
 
         self.model = model
-        self.exog = exog if exog is not None else model.exog
+        self.exog = _to_float(exog) if exog is not None else model.exog
 
         po = MixedLMParams.from_packed(params, model.k_fe, model.k_re, False, True)
 
@@ -4084,7 +4092,6 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             else:
                 params.vcomp[re_ix] = x
 
-            # TODO should use fit_kwargs
             rslt = model.fit(
                 start_params=params,
                 free=free,

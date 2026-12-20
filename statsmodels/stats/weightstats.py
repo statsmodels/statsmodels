@@ -33,7 +33,8 @@ import numpy as np
 from scipy import stats
 
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 # Undocumented short forms accepted for backwards compatibility by
 # _tstat_generic, _tconfint_generic, _zstat_generic, _zstat_generic2,
@@ -99,6 +100,14 @@ class DescrStatsW:
     ValueError
         If any weight is not finite or is negative, or if all weights are zero.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` or ``weights`` with a nonzero imaginary part is deprecated
+       and gives a ``FutureWarning``. It will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
+
     Examples
     --------
 
@@ -143,11 +152,11 @@ class DescrStatsW:
 
     def __init__(self, data, weights=None, ddof=0):
 
-        self.data = np.asarray(data)
+        self.data = array_like(data, "data", dtype=None, allow_complex=False)
         if weights is None:
             self.weights = np.ones(self.data.shape[0])
         else:
-            self.weights = np.asarray(weights).astype(float)
+            self.weights = array_like(weights, "weights")
             # TODO: why squeeze?
             if len(self.weights.shape) > 1 and len(self.weights) > 1:
                 self.weights = self.weights.squeeze()
@@ -348,21 +357,24 @@ class DescrStatsW:
            Integer data at exact cumulative-weight boundaries return
            floating-point midpoints instead of truncating fractional parts.
 
+           Complex ``probs`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
+
         References
         ----------
         SAS documentation for weighted quantiles:
 
         https://support.sas.com/documentation/cdl/en/procstat/63104/HTML/default/viewer.htm#procstat_univariate_sect028.htm
         """
+        probs = array_like(probs, "probs", dtype=np.floating, allow_complex=False)
 
         import pandas as pd
 
-        probs = np.asarray(probs)
         if np.any(probs < 0) or np.any(probs > 1):
             # the docstring requires [0, 1]; out-of-range values previously
             # silently extrapolated beyond the data range
             raise ValueError("probs must be in the range [0, 1]")
-        probs = np.atleast_1d(probs)
 
         if self.data.ndim == 1:
             rslt = self._quantile(self.data, probs)
@@ -452,7 +464,14 @@ class DescrStatsW:
         -----
         In a previous version, statsmodels 0.4, alpha was the confidence
         level, e.g., 0.95
+
+        .. versionchanged:: 0.16.0
+
+           Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
         """
+        alpha = _check_complex(alpha, "alpha")
         # TODO: add asymmetric
         dof = self.sum_weights - 1
         ci = _tconfint_generic(
@@ -491,7 +510,14 @@ class DescrStatsW:
         -----
         In a previous version, statsmodels 0.4, alpha was the confidence
         level, e.g., 0.95
+
+        .. versionchanged:: 0.16.0
+
+           Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
         """
+        alpha = _check_complex(alpha, "alpha")
 
         return _zconfint_generic(self.mean, self.std_mean, alpha, alternative)
 
@@ -525,8 +551,15 @@ class DescrStatsW:
         df : int or float
             degrees of freedom of the t-test
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``value`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
         """
-        # TODO: check direction with R, smaller=less, larger=greater
+        value = _check_complex(value, "value")
         alternative = _replace_alternative_alias(alternative)
         tstat = (self.mean - value) / self.std_mean
         dof = self.sum_weights - 1
@@ -573,7 +606,16 @@ class DescrStatsW:
             test statistic, pvalue and degrees of freedom for upper threshold
             test
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``low`` and ``upp`` with a nonzero imaginary part are deprecated and
+           give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+           0.18 is released.
         """
+        low = _check_complex(low, "low")
+        upp = _check_complex(upp, "upp")
         if np.any(np.asarray(low) >= np.asarray(upp)):
             # bounds may be vectorized per endpoint, so compare elementwise
             raise ValueError(
@@ -617,6 +659,12 @@ class DescrStatsW:
         `(sum_weights - 1)` instead of `sum_weights` in the denominator.
         See Examples below for the difference.
 
+        .. versionchanged:: 0.16.0
+
+           Complex ``value`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
+
         Examples
         --------
 
@@ -640,6 +688,7 @@ class DescrStatsW:
         >>> sm.stats.DescrStatsW(x1, np.array(w1)*21./20).ztest_mean(0.5)
         (2.5819888974716116, 0.0098232745075192366)
         """
+        value = _check_complex(value, "value")
         alternative = _replace_alternative_alias(alternative)
         tstat = (self.mean - value) / self.std_mean
         # TODO: use outsourced
@@ -683,7 +732,16 @@ class DescrStatsW:
         t2, pv2 : tuple
             test statistic and p-value for upper threshold test
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``low`` and ``upp`` with a nonzero imaginary part are deprecated and
+           give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+           0.18 is released.
         """
+        low = _check_complex(low, "low")
+        upp = _check_complex(upp, "upp")
         if np.any(np.asarray(low) >= np.asarray(upp)):
             # bounds may be vectorized per endpoint, so compare elementwise
             raise ValueError(
@@ -1092,7 +1150,16 @@ class CompareMeans:
         -------
         smry : SimpleTable
             Summary table of the hypothesis test results.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``alpha`` and ``value`` with a nonzero imaginary part are deprecated
+           and give a ``FutureWarning``. They will raise a ``TypeError`` after
+           statsmodels 0.18 is released.
         """
+        value = _check_complex(value, "value")
 
         d1 = self.d1
         d2 = self.d2
@@ -1225,7 +1292,13 @@ class CompareMeans:
         -----
         The result is independent of the user specified ddof.
 
+        .. versionchanged:: 0.16.0
+
+           Complex ``value`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
         """
+        value = _check_complex(value, "value")
         d1 = self.d1
         d2 = self.d2
 
@@ -1271,7 +1344,15 @@ class CompareMeans:
         pvalue : float
             pvalue of the z-test
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``value`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
         """
+        value = _check_complex(value, "value")
         d1 = self.d1
         d2 = self.d2
 
@@ -1322,7 +1403,14 @@ class CompareMeans:
         Notes
         -----
         The result is independent of the user specified ddof.
+
+        .. versionchanged:: 0.16.0
+
+           Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
         """
+        alpha = _check_complex(alpha, "alpha")
         d1 = self.d1
         d2 = self.d2
         diff = d1.mean - d2.mean
@@ -1374,7 +1462,14 @@ class CompareMeans:
         Notes
         -----
         The result is independent of the user specified ddof.
+
+        .. versionchanged:: 0.16.0
+
+           Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
         """
+        alpha = _check_complex(alpha, "alpha")
         d1 = self.d1
         d2 = self.d2
         diff = d1.mean - d2.mean
@@ -1412,7 +1507,17 @@ class CompareMeans:
             test statistic and pvalue for lower threshold test
         t2, pv2 : tuple of floats
             test statistic and pvalue for upper threshold test
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``low`` and ``upp`` with a nonzero imaginary part are deprecated and
+           give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+           0.18 is released.
         """
+        low = _check_complex(low, "low")
+        upp = _check_complex(upp, "upp")
         if np.any(np.asarray(low) >= np.asarray(upp)):
             # bounds may be vectorized per endpoint, so compare elementwise
             raise ValueError(
@@ -1444,7 +1549,17 @@ class CompareMeans:
             test statistic and pvalue for lower threshold test
         t2, pv2 : tuple of floats
             test statistic and pvalue for upper threshold test
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``low`` and ``upp`` with a nonzero imaginary part are deprecated and
+           give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+           0.18 is released.
         """
+        low = _check_complex(low, "low")
+        upp = _check_complex(upp, "upp")
         if np.any(np.asarray(low) >= np.asarray(upp)):
             # bounds may be vectorized per endpoint, so compare elementwise
             raise ValueError(
@@ -1521,6 +1636,14 @@ def ttest_ind(
         pvalue of the t-test
     df : int or float
         degrees of freedom used in the t-test
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``value`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
     if weights is None:
         weights = (None, None)
@@ -1551,6 +1674,15 @@ def ttost_ind(
     If the pvalue is smaller than a threshold, say 0.05, then we reject the
     hypothesis that the difference between the two samples is larger than
     the thresholds given by low and upp.
+
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean data are converted to double. With ``transform=np.log``
+       the logarithm of int8 and uint8 data was half precision.
+
+       Complex ``low`` and ``upp`` with a nonzero imaginary part are deprecated and give
+       a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     Parameters
     ----------
@@ -1595,6 +1727,8 @@ def ttost_ind(
 
     """
 
+    # np.log of int8 data is half precision; pandas objects keep their index
+    x1, x2 = _to_float(x1), _to_float(x2)
     if transform:
         if transform is np.log:
             # avoid hstack in special case
@@ -1631,6 +1765,16 @@ def ttost_paired(x1, x2, low, upp, transform=None, weights=None):
     hypothesis that the difference between the two samples is larger than
     the thresholds given by low and upp.
 
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean data are converted to double. The differences
+       ``x1 - x2`` of unsigned integer data, such as uint8 scores, wrapped around,
+       and the logarithm of int8 data was half precision.
+
+       Complex ``low`` and ``upp`` with a nonzero imaginary part are deprecated and give
+       a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Parameters
     ----------
     x1 : array_like
@@ -1657,6 +1801,8 @@ def ttost_paired(x1, x2, low, upp, transform=None, weights=None):
         test statistic, pvalue and degrees of freedom for upper threshold test
 
     """
+    low = _check_complex(low, "low")
+    upp = _check_complex(upp, "upp")
     if np.any(np.asarray(low) >= np.asarray(upp)):
         # bounds may be vectorized per endpoint, so compare elementwise
         raise ValueError(
@@ -1666,6 +1812,9 @@ def ttost_paired(x1, x2, low, upp, transform=None, weights=None):
         # lists and tuples cannot be subtracted, one array is enough and
         # pandas objects keep their index alignment in x1 - x2
         x1 = np.asarray(x1)
+    # x1 - x2 of uint8 data wraps around, and np.log of int8 data is half
+    # precision; pandas objects keep their index
+    x1, x2 = _to_float(x1), _to_float(x2)
     if transform:
         if transform is np.log:
             # avoid hstack in special case
@@ -1733,7 +1882,17 @@ def ztest(
     -----
     usevar can be pooled or unequal in two sample case
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``x1`` and ``x2`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
+       Complex ``value`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
+    value = _check_complex(value, "value")
     # TODO: this should delegate to CompareMeans like ttest_ind
     #       However that does not implement ddof
 
@@ -1747,13 +1906,13 @@ def ztest(
     # a list ddof cannot be subtracted from nobs
     ddof = np.asarray(ddof)
 
-    x1 = np.asarray(x1)
+    x1 = array_like(x1, "x1", dtype=np.floating, allow_complex=False)
     nobs1 = x1.shape[0]
     x1_mean = x1.mean(0)
     x1_var = x1.var(0)
 
     if x2 is not None:
-        x2 = np.asarray(x2)
+        x2 = array_like(x2, "x2", dtype=np.floating, allow_complex=False)
         nobs2 = x2.shape[0]
         x2_mean = x2.mean(0)
         x2_var = x2.var(0)
@@ -1831,7 +1990,19 @@ def zconfint(
 
     ``value`` shifts the confidence interval so it is centered at
     `x1_mean - x2_mean - value`
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``x1`` and ``x2`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
+       Complex ``value`` and ``alpha`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
     """
+    value = _check_complex(value, "value")
+    alpha = _check_complex(alpha, "alpha")
     # usevar is not used, always pooled
     # mostly duplicate code from ztest
 
@@ -1841,12 +2012,12 @@ def zconfint(
     # a list ddof cannot be subtracted from nobs
     ddof = np.asarray(ddof)
 
-    x1 = np.asarray(x1)
+    x1 = array_like(x1, "x1", dtype=np.floating, allow_complex=False)
     nobs1 = x1.shape[0]
     x1_mean = x1.mean(0)
     x1_var = x1.var(0)
     if x2 is not None:
-        x2 = np.asarray(x2)
+        x2 = array_like(x2, "x2", dtype=np.floating, allow_complex=False)
         nobs2 = x2.shape[0]
         x2_mean = x2.mean(0)
         x2_var = x2.var(0)
@@ -1900,7 +2071,18 @@ def ztost(x1, low, upp, x2=None, usevar="pooled", ddof=1.0):
     -----
     checked only for 1 sample case
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``x1`` and ``x2`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
+       Complex ``low`` and ``upp`` with a nonzero imaginary part are deprecated and give
+       a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
+    low = _check_complex(low, "low")
+    upp = _check_complex(upp, "upp")
     if np.any(np.asarray(low) >= np.asarray(upp)):
         # bounds may be vectorized per endpoint, so compare elementwise
         raise ValueError(

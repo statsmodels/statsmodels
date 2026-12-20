@@ -17,6 +17,7 @@ from numpy import array, cumsum, iterable, r_
 from pandas import DataFrame
 
 from statsmodels.graphics import utils
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 __all__ = ["mosaic"]
 
@@ -487,7 +488,8 @@ def _normalize_data(data, index):
         data = temp
         items = list(data.items())
     # make all the keys a tuple, even if simple numbers
-    data = {_tuplify(k): v for k, v in items}
+    # counts of a small integer dtype wrapped around in sums
+    data = {_tuplify(k): _to_float(v) for k, v in items}
     categories_levels = _categories_level(list(data.keys()))
     # fill the void in the counting dictionary
     indexes = product(*categories_levels)
@@ -803,6 +805,18 @@ def mosaic(data, index=None, ax=None, horizontal=True, gap=0.005,
         tuples of str, and whose values are the coordinates
         ``(x, y, width, height)`` of the tile that represents it.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean counts are converted to double. The margins of a table of
+       small integer counts, such as uint8, wrapped around, which gave wrong tiles and
+       colors, or raised for int8.
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     A Brief History of the Mosaic Display
@@ -879,6 +893,7 @@ def mosaic(data, index=None, ax=None, horizontal=True, gap=0.005,
 
     .. plot :: plots/graphics_mosaicplot_mosaic.py
     """
+    data = _check_complex(data, "data")
     if isinstance(data, DataFrame) and index is None:
         raise ValueError("You must pass an index if data is a DataFrame."
                          " See examples.")

@@ -6,7 +6,7 @@ from scipy import stats
 from scipy.spatial.distance import pdist
 
 from statsmodels.datasets import get_rdataset
-from statsmodels.datasets.tests.test_utils import IGNORED_EXCEPTIONS
+from statsmodels.datasets.tests.test_utils import IGNORED_EXCEPTIONS, USES_NETWORK
 import statsmodels.stats.dist_dependence_measures as ddm
 from statsmodels.tools.sm_exceptions import HypothesisTestWarning
 
@@ -156,6 +156,78 @@ class TestDistDependenceMeasures:
         assert_almost_equal(stats.dvar_y, self.dvar_y_exp, 4)
         assert_almost_equal(stats.S, self.S_exp, 4)
 
+    @pytest.mark.filterwarnings("error::RuntimeWarning")
+    @pytest.mark.parametrize("constant", ["x", "y", "both"])
+    def test_constant_input(self, constant):
+        # The distance variance of a constant is 0, and Szekely et al. (2007)
+        # define the distance correlation as 0 then, as R energy's dcor does.
+        # It was 0 / 0 (nan with a RuntimeWarning).
+        x = np.array(range(1, 21), dtype=float)
+        y = x + np.log(x)
+        if constant in ("x", "both"):
+            x = np.full(20, 3.5)
+        if constant in ("y", "both"):
+            y = np.full((20, 2), -1.0)
+
+        stats = ddm.distance_statistics(x, y)
+
+        np.testing.assert_equal(stats.distance_correlation, 0.0)
+        np.testing.assert_equal(ddm.distance_correlation(x, y), 0.0)
+        np.testing.assert_equal(stats.distance_covariance, 0.0)
+        np.testing.assert_equal(stats.test_statistic, 0.0)
+        # R energy values for the non-constant input, see
+        # test_statistics_for_1d_input
+        dvar_x = 0.0 if constant in ("x", "both") else 4.2294799
+        dvar_y = 0.0 if constant in ("y", "both") else 4.7199304
+        assert_almost_equal(stats.dvar_x, dvar_x, 6)
+        assert_almost_equal(stats.dvar_y, dvar_y, 6)
+
+    @pytest.mark.filterwarnings("error")
+    @pytest.mark.parametrize("constant", ["x", "y", "both"])
+    @pytest.mark.parametrize(
+        "method, nobs, chosen",
+        [("emp", 20, "emp"), ("asym", 20, "asym"), ("auto", 20, "emp"),
+         ("auto", 501, "asym")],
+    )
+    def test_constant_input_test(self, constant, method, nobs, chosen):
+        # A constant x or y is independent of the other, and the test gives
+        # the statistic 0 and the p-value 1 for both methods, as the distance
+        # correlation is 0. The asymptotic method gave 0 / 0 (nan with a
+        # RuntimeWarning), and the empirical one fell back to it with a
+        # HypothesisTestWarning.
+        rng = np.random.default_rng(1913)
+        x = rng.standard_normal(nobs)
+        y = np.column_stack([x**2, rng.standard_normal(nobs)])
+        if constant in ("x", "both"):
+            x = np.full(nobs, 3.5)
+        if constant in ("y", "both"):
+            y = np.full((nobs, 2), -1.0)
+        # Every permutation of the rows of y gives the statistic 0 of the
+        # data, so the exact permutation p-value #{T* >= T} / B is 1
+        for _ in range(3):
+            perm = rng.permutation(nobs)
+            perm_stat = ddm.distance_statistics(x, y[perm]).test_statistic
+            # 0 is exact: the doubly centered distances of a constant are 0
+            assert_allclose(perm_stat, 0.0, rtol=1e-15)
+
+        statistic, pval, chosen_method = ddm.distance_covariance_test(
+            x, y, method=method, rng=rng
+        )
+
+        assert chosen_method == chosen
+        assert_allclose(statistic, 0.0, rtol=1e-15)
+        assert_allclose(pval, 1.0, rtol=1e-15)
+
+    def test_missing_values_dcor_nan(self):
+        # Missing values still give nan, not the 0 of constant input
+        x = np.array(range(1, 21), dtype=float)
+        y = x + np.log(x)
+        x[3] = np.nan
+        stats = ddm.distance_statistics(x, y)
+        assert np.isnan(stats.distance_correlation)
+        assert np.isnan(stats.dvar_x)
+        assert_almost_equal(stats.dvar_y, 4.7199304, 6)
+
     def test_statistics_for_1d_input(self):
         x = np.array(range(1, 21), dtype=float)
         y = x + np.log(x)
@@ -197,6 +269,7 @@ class TestDistDependenceMeasures:
         assert_almost_equal(stats.dvar_y, 4.7199304, 4)
         assert_almost_equal(stats.S, 49.880200, 4)
 
+    @USES_NETWORK
     def test_results_on_the_iris_dataset(self):
         """
         R code example from the `energy` package documentation for
@@ -238,6 +311,7 @@ class TestDistDependenceMeasures:
         assert_almost_equal(test_statistic, 0.5254, 4)
         assert method == "emp"
 
+    @USES_NETWORK
     def test_results_on_the_quakes_dataset(self):
         """
         R code:

@@ -93,6 +93,22 @@ class TestChisquareBinning:
         assert res_df.df == 5
         assert_allclose(res_df.pvalue, stats.chi2.sf(res.statistic, 5), rtol=1e-12)
 
+    @pytest.mark.parametrize(
+        "ordered, df",
+        [(np.True_, 9), (1, 9), (np.False_, 8), (0, 8)],
+        ids=["numpy-true", "one", "numpy-false", "zero"],
+    )
+    def test_ordered_bool_like(self, ordered, df):
+        # numpy.True_ and 1 selected the multinomial df, (g - 2) * (c - 1),
+        # instead of the ordinal df, (g - 2) * (c - 1) + (c - 2)
+        counts, expected = multinomial_data()
+        res = dia.test_chisquare_binning(
+            counts, expected, sort_var=1 - expected[:, 0], bins=6, ordered=ordered
+        )
+        assert res.df == df
+        assert_allclose(res.statistic, 11.493736887638399, rtol=1e-12)
+        assert_allclose(res.pvalue, stats.chi2.sf(res.statistic, df), rtol=1e-12)
+
     def test_attributes(self):
         counts, expected = multinomial_data()
         sort_var = 1 - expected[:, 0]

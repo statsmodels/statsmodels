@@ -15,6 +15,7 @@ from scipy import stats
 from statsmodels.distributions.copula.copulas import Copula
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _to_float
 
 
 def _spearmans_rho_t(corr, df, n=400):
@@ -137,7 +138,7 @@ class EllipticalCopula(Copula):
             Copula pdf evaluated at points ``u``.
         """
         self._handle_args(args)
-        ppf = self.distr_uv.ppf(u)
+        ppf = self.distr_uv.ppf(_to_float(u))
         mv_pdf_ppf = self.distr_mv.pdf(ppf)
 
         return mv_pdf_ppf / np.prod(self.distr_uv.pdf(ppf), axis=-1)
@@ -175,7 +176,7 @@ class EllipticalCopula(Copula):
             Copula cdf evaluated at points ``u``.
         """
         self._handle_args(args)
-        ppf = self.distr_uv.ppf(u)
+        ppf = self.distr_uv.ppf(_to_float(u))
         rng = check_random_state(rng)
         try:
             # Modern SciPy supports this and is needed to avoid global random state
@@ -240,7 +241,7 @@ class EllipticalCopula(Copula):
             (k_dim == 2) this is a scalar; if k_dim > 2, then the full
             k_dim x k_dim matrix of pairwise correlations is returned.
         """
-        x = np.asarray(data)
+        x = array_like(data, "data", dtype=np.floating)
 
         if x.shape[1] == 2:
             tau = stats.kendalltau(x[:, 0], x[:, 1])[0]
@@ -377,6 +378,11 @@ class StudentTCopula(EllipticalCopula):
     The ``args`` keyword is provided for a consistent interface across
     copulas.
 
+    .. versionchanged:: 0.16.0
+
+       An integer `df` is converted to double. With an int8, uint8 or int16
+       `df` the results could be wrong.
+
     References
     ----------
     .. [1] Joe, Harry, 2014, Dependence modeling with copulas. CRC press.
@@ -385,6 +391,8 @@ class StudentTCopula(EllipticalCopula):
 
     def __init__(self, corr=None, df=None, k_dim=2):
         super().__init__(k_dim=k_dim)
+        # small integer types overflow in the t distributions
+        df = _to_float(df)
         if corr is None:
             corr = np.eye(k_dim)
         elif k_dim == 2 and np.size(corr) == 1:

@@ -869,6 +869,12 @@ def qqline(ax, line, x=None, y=None, dist=None, fmt="r-", **lineoptions):
     -----
     There is no return value. The line is plotted on the given `ax`.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` or ``y`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Examples
     --------
     Import the food expenditure dataset.  Plot annual food expenditure on x-axis
@@ -943,8 +949,8 @@ def qqline(ax, line, x=None, y=None, dist=None, fmt="r-", **lineoptions):
         return  # does this have any side effects?
     if x is None or y is None:
         raise ValueError("If line is not 45, x and y cannot be None.")
-    x = np.array(x)
-    y = np.array(y)
+    x = array_like(x, "x")
+    y = array_like(y, "y")
     if line == "r":
         # could use ax.lines[0].get_xdata(), get_ydata(),
         # but don't know axes are "clean"

@@ -60,22 +60,25 @@ def test_eval_measures():
     loc = np.where(x != 0)
     err[loc] /= x[loc]
     err[np.where(x == 0)] = np.nan
-    expected = np.sqrt(np.nanmean(err**2, 0) * 100)
+    expected = np.sqrt(np.nanmean(err**2, 0)) * 100
     assert_almost_equal(rmspe(x, y), expected)
     err[np.where(np.isnan(err))] = 0.0
-    expected = np.sqrt(np.nanmean(err**2, 0) * 100)
+    expected = np.sqrt(np.nanmean(err**2, 0)) * 100
     assert_almost_equal(rmspe(x, y, zeros=0), expected)
+
+    # a 10 % prediction error must produce 10.0
+    assert_almost_equal(rmspe(np.array([100.0, 100.0]), np.array([90.0, 110.0])), 10.0)
 
     # integer input must not truncate the percentage errors
     y_int, y_hat_int = np.array([2, 4]), np.array([1, 3])
-    expected = np.sqrt(np.mean(np.array([1 / 2, 1 / 4]) ** 2) * 100)
+    expected = np.sqrt(np.mean(np.array([1 / 2, 1 / 4]) ** 2)) * 100
     assert_almost_equal(rmspe(y_int, y_hat_int), expected)
     assert_almost_equal(rmspe(y_int, y_hat_int), rmspe(y_int * 1.0, y_hat_int))
     # a zero in integer y uses ``zeros``, nan could not be stored in an int array
     y_int = np.array([0, 4])
-    assert_almost_equal(rmspe(y_int, y_hat_int), np.sqrt((1 / 4) ** 2 * 100))
+    assert_almost_equal(rmspe(y_int, y_hat_int), np.sqrt((1 / 4) ** 2) * 100)
     assert_almost_equal(
-        rmspe(y_int, y_hat_int, zeros=0), np.sqrt(np.mean([0, (1 / 4) ** 2]) * 100)
+        rmspe(y_int, y_hat_int, zeros=0), np.sqrt(np.mean([0, (1 / 4) ** 2])) * 100
     )
 
     assert_equal(maxabs(x, y), np.array([14.0, 15.0, 16.0, 17.0, 18.0]))
@@ -310,3 +313,40 @@ def test_iqr_keeps_singleton_dimensions(axis, expected_shape):
     assert res.shape == expected_shape
     expected = iqr(x1[:, 0], x2[:, 0], axis=0 if axis == 0 else -1)
     assert_allclose(res, np.expand_dims(expected, 1 if axis == -1 else 0), rtol=1e-14)
+
+
+@pytest.mark.parametrize(
+    "dtype, x1, x2",
+    [
+        pytest.param(
+            np.int16, [1000, 2000, 3000], [1000, 1000, 1000], id="int16"
+        ),
+        pytest.param(np.uint8, [1, 2, 3], [3, 2, 1], id="uint8"),
+        pytest.param(
+            np.bool_, [True, False, True], [False, False, True], id="bool"
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "measure",
+    [bias, iqr, maxabs, meanabs, medianabs, medianbias, mse, rmse, rmspe, vare, stde],
+)
+def test_measures_narrow_integer_input(measure, dtype, x1, x2):
+    # The difference, or its square, used to be computed in the input dtype,
+    # so it wrapped around for narrow integer types, GH 11500
+    x1 = np.array(x1, dtype=dtype)
+    x2 = np.array(x2, dtype=dtype)
+    expected = measure(x1.astype(np.float64), x2.astype(np.float64))
+    res = measure(x1, x2)
+    assert_allclose(res, expected, rtol=1e-14)
+    assert np.asarray(res).dtype == np.float64
+
+
+@pytest.mark.filterwarnings("ignore:the matrix subclass")
+def test_rmspe_matrix_input():
+    # array_like converts a subclass to an ndarray, as np.asarray does, so the
+    # flat iterator of a 2-D matrix no longer raises, GH 11502
+    x1 = np.matrix([[1.0, 2.0], [3.0, 4.0]])
+    x2 = np.matrix([[1.5, 2.5], [3.5, 4.5]])
+    expected = rmspe(np.asarray(x1), np.asarray(x2))
+    assert_equal(rmspe(x1, x2), expected)

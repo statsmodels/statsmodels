@@ -10,6 +10,7 @@ import numpy as np
 from scipy.linalg import lapack
 
 from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _to_float
 
 from . import tools
 from .initialization import Initialization, _StationaryInitializationError
@@ -681,7 +682,7 @@ class Representation:
         This method does not allow replacing a time-varying system matrix with
         a time-invariant one (or vice-versa). If that is required, use `clone`.
         """
-        endog = np.atleast_1d(endog)
+        endog = array_like(endog, "endog", dtype=np.floating)
         if endog.ndim == 1:
             endog = endog[:, np.newaxis]
         nobs = len(endog)
@@ -942,9 +943,17 @@ class Representation:
            by the next run. The filter kept using the data, and its missing
            values, from the first run, or raised an error if there were more
            observations.
+
+        .. versionchanged:: 0.16.0
+
+           Integer and boolean `endog` is converted to double. With small integer
+           `endog` and system matrices, such as int8, the model was filtered in single
+           precision.
         """
         if not isinstance(endog, np.ndarray):
             raise ValueError("Invalid endogenous array; must be an ndarray.")
+        # small integer endog and system matrices would select single precision
+        endog = _to_float(endog)
 
         # Make sure we have a 2-dimensional array
         # Note: reshaping a 1-dim array into a 2-dim array by changing the

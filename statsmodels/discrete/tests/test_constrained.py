@@ -733,29 +733,36 @@ class TestLogitConstrained2HC(CheckGLMConstrainedMixin):
         return
 
 
-def junk():  # FIXME: make this into a test, or move/remove
-    # Singular Matrix in mod1a.fit()
+def test_poisson_constrained_interaction():
+    """Check a shared smoking effect in a Poisson model with person-years as exposure.
 
-    # same as Stata default
-    formula2 = "deaths ~ C(agecat) + C(smokes) : C(agecat)"
+    Age groups 3 and 4 share a smoking rate ratio. The constrained fit is
+    compared with an unconstrained fit of an equivalent design that has a
+    single smoking column for age groups 3 and 4. The shared coefficient
+    depends on the exposure, so the comparison fails if the exposure is
+    dropped or changed in either fit.
+    """
+    model = Poisson.from_formula(
+        "deaths ~ C(agecat) + smokes:C(agecat)", data=data, exposure=data["pyears"]
+    )
+    effect3 = "smokes:C(agecat)[3]"
+    effect4 = "smokes:C(agecat)[4]"
+    names = list(model.exog_names)
+    R = np.zeros((1, len(names)))
+    R[0, names.index(effect3)] = 1
+    R[0, names.index(effect4)] = -1
+    result = model.fit_constrained((R, np.zeros(1)), disp=False)
+    assert_allclose(result.params[effect3], result.params[effect4], rtol=1e-10)
 
-    mod = Poisson.from_formula(formula2, data=data, exposure=data["pyears"].values)
-
-    mod.fit()
-
-    constraints = "C(smokes)[T.1]:C(agecat)[3] = C(smokes)[T.1]:C(agec`at)[4]"
-
-    mgr = FormulaManager()
-    lc = mgr.get_linear_constraints(mod.exog_names).linear_constraint(constraints)
-    R, q = lc.coefs, lc.constants
-
-    mod.fit_constrained(R, q, fit_kwds={"method": "bfgs"})
-
-    # example without offset
-    formula1a = "deaths ~ logpyears + smokes + C(agecat)"
-    mod1a = Poisson.from_formula(formula1a, data=data)
-
-    mod1a.fit()
-    constr = "C(agecat)[T.4] = C(agecat)[T.5]"
-    lc_1a = mgr.get_linear_constraints(constr, mod1a.exog_names)
-    mod1a.fit_constrained(lc_1a.coefs, lc_1a.constants, fit_kwds={"method": "newton"})
+    agecat = data["agecat"]
+    smokes = data["smokes"].astype(float)
+    exog = pd.DataFrame({f"age{a}": (agecat == a).astype(float) for a in range(1, 6)})
+    for a in (1, 2, 5):
+        exog[f"smokes_age{a}"] = smokes * (agecat == a)
+    exog["smokes_age34"] = smokes * agecat.isin([3, 4])
+    result_pooled = Poisson(data["deaths"], exog, exposure=data["pyears"]).fit(
+        disp=False
+    )
+    assert_allclose(
+        result.params[effect3], result_pooled.params["smokes_age34"], rtol=1e-8
+    )

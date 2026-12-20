@@ -5,7 +5,6 @@ Author: Chad Fulton
 License: Simplified-BSD
 """
 
-from statsmodels.compat.pandas import MONTH_END
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import os
@@ -2010,14 +2009,14 @@ def test_pandas_univariate_rangeindex_repetitions():
 
 def test_pandas_univariate_dateindex():
     # Simulation will maintain have date index
-    ix = pd.date_range(start="2000", periods=2, freq=MONTH_END)
+    ix = pd.date_range(start="2000", periods=2, freq="ME")
     endog = pd.Series(np.zeros(2), index=ix)
     mod = sarimax.SARIMAX(endog)
     res = mod.filter([0.5, 1.0])
 
     # Default simulate anchors to the start of the sample
     actual = res.simulate(2, state_shocks=np.zeros(2), initial_state=np.zeros(1))
-    ix = pd.date_range(start="2000-01", periods=2, freq=MONTH_END)
+    ix = pd.date_range(start="2000-01", periods=2, freq="ME")
     desired = pd.Series([0, 0], index=ix)
     assert_allclose(actual, desired)
     assert_(actual.index.equals(desired.index))
@@ -2026,14 +2025,14 @@ def test_pandas_univariate_dateindex():
     actual = res.simulate(
         2, anchor=2, state_shocks=np.zeros(2), initial_state=np.zeros(1)
     )
-    ix = pd.date_range(start="2000-03", periods=2, freq=MONTH_END)
+    ix = pd.date_range(start="2000-03", periods=2, freq="ME")
     desired = pd.Series([0, 0], index=ix)
     assert_allclose(actual, desired)
 
 
 def test_pandas_univariate_dateindex_repetitions():
     # Simulation will maintain have date index
-    ix = pd.date_range(start="2000", periods=2, freq=MONTH_END)
+    ix = pd.date_range(start="2000", periods=2, freq="ME")
     endog = pd.Series(np.zeros(2), index=ix)
     mod = sarimax.SARIMAX(endog)
     res = mod.filter([0.5, 1.0])
@@ -2042,7 +2041,7 @@ def test_pandas_univariate_dateindex_repetitions():
     actual = res.simulate(
         2, state_shocks=np.zeros(2), initial_state=np.zeros(1), repetitions=2
     )
-    ix = pd.date_range(start="2000-01", periods=2, freq=MONTH_END)
+    ix = pd.date_range(start="2000-01", periods=2, freq="ME")
     columns = pd.MultiIndex.from_product([["y"], [0, 1]])
     desired = pd.DataFrame(np.zeros((2, 2)), index=ix, columns=columns)
     assert_allclose(actual, desired)
@@ -2052,7 +2051,7 @@ def test_pandas_univariate_dateindex_repetitions():
     actual = res.simulate(
         2, anchor=2, state_shocks=np.zeros(2), initial_state=np.zeros(1), repetitions=2
     )
-    ix = pd.date_range(start="2000-03", periods=2, freq=MONTH_END)
+    ix = pd.date_range(start="2000-03", periods=2, freq="ME")
     columns = pd.MultiIndex.from_product([["y"], [0, 1]])
     desired = pd.DataFrame(np.zeros((2, 2)), index=ix, columns=columns)
     assert_allclose(actual, desired)
@@ -2114,7 +2113,7 @@ def test_pandas_multivariate_rangeindex_repetitions():
 
 def test_pandas_multivariate_dateindex():
     # Simulate will also have RangeIndex
-    ix = pd.date_range(start="2000", periods=2, freq=MONTH_END)
+    ix = pd.date_range(start="2000", periods=2, freq="ME")
     endog = pd.DataFrame(np.zeros((2, 2)), index=ix)
     mod = varmax.VARMAX(endog, trend="n")
     res = mod.filter([0.5, 0.0, 0.0, 0.2, 1.0, 0.0, 1.0])
@@ -2128,7 +2127,7 @@ def test_pandas_multivariate_dateindex():
     actual = res.simulate(
         2, anchor=2, state_shocks=np.zeros((2, 2)), initial_state=np.zeros(2)
     )
-    ix = pd.date_range(start="2000-03", periods=2, freq=MONTH_END)
+    ix = pd.date_range(start="2000-03", periods=2, freq="ME")
     desired = pd.DataFrame(np.zeros((2, 2)), index=ix)
     assert_allclose(actual, desired)
     assert_(actual.index.equals(desired.index))
@@ -2136,7 +2135,7 @@ def test_pandas_multivariate_dateindex():
 
 def test_pandas_multivariate_dateindex_repetitions():
     # Simulate will also have RangeIndex
-    ix = pd.date_range(start="2000", periods=2, freq=MONTH_END)
+    ix = pd.date_range(start="2000", periods=2, freq="ME")
     endog = pd.DataFrame(np.zeros((2, 2)), columns=["y1", "y2"], index=ix)
     mod = varmax.VARMAX(endog, trend="n")
     res = mod.filter([0.5, 0.0, 0.0, 0.2, 1.0, 0.0, 1.0])
@@ -2158,7 +2157,7 @@ def test_pandas_multivariate_dateindex_repetitions():
         initial_state=np.zeros(2),
         repetitions=2,
     )
-    ix = pd.date_range(start="2000-03", periods=2, freq=MONTH_END)
+    ix = pd.date_range(start="2000-03", periods=2, freq="ME")
     columns = pd.MultiIndex.from_product([["y1", "y2"], [0, 1]])
     desired = pd.DataFrame(np.zeros((2, 4)), index=ix, columns=columns)
     assert_allclose(actual, desired)
@@ -2168,7 +2167,7 @@ def test_pandas_multivariate_dateindex_repetitions():
 
 def test_pandas_anchor():
     # Test that anchor with dates works
-    ix = pd.date_range(start="2000", periods=2, freq=MONTH_END)
+    ix = pd.date_range(start="2000", periods=2, freq="ME")
     endog = pd.Series(np.zeros(2), index=ix)
     mod = sarimax.SARIMAX(endog)
     res = mod.filter([0.5, 1.0])
@@ -2577,3 +2576,48 @@ def test_varmax_simulate_drawn_initial_state():
         rng=np.random.default_rng(7),
     )
     assert_allclose(sim, np.array([state, coefs @ state]), rtol=1e-10)
+
+
+def _simulate_random_state_results(model):
+    endog = np.random.default_rng(20261215).standard_normal((30, 2))
+    if model == "sarimax":
+        mod = sarimax.SARIMAX(endog[:, 0], order=(1, 0, 0))
+        params = [0.5, 1.0]
+    elif model == "structural":
+        mod = structural.UnobservedComponents(endog[:, 0], "llevel")
+        params = [0.5, 0.2]
+    elif model == "dynamic_factor":
+        mod = dynamic_factor.DynamicFactor(endog, k_factors=1, factor_order=1)
+        params = [0.6, 0.4, 1.0, 0.8, 0.3]
+    else:
+        mod = varmax.VARMAX(endog, order=(1, 0), trend="n")
+        params = [0.5, 0.1, -0.2, 0.3, 1.0, 0.2, 0.8]
+    return mod.smooth(params)
+
+
+@pytest.mark.parametrize("model", ["sarimax", "structural", "dynamic_factor", "varmax"])
+def test_simulate_deprecated_random_state(model):
+    # random_state is deprecated in favor of rng, but it must still work in the
+    # results' simulate as it does in the model's. It raised a TypeError
+    # because it was passed on to MLEModel.simulate together with rng
+    res = _simulate_random_state_results(model)
+    with pytest.warns(FutureWarning, match="random_state"):
+        sim = res.simulate(5, anchor="end", repetitions=2, random_state=12345)
+    desired = res.simulate(5, anchor="end", repetitions=2, rng=12345)
+    assert_allclose(sim, desired)
+
+
+def test_simulator_deprecated_random_state():
+    # SimulationSmoother.simulator had random_state in 0.14 and it was renamed
+    # to rng without keeping the old keyword
+    mod = sarimax.SARIMAX(np.zeros(10), order=(1, 0, 0))
+    mod.update([0.5, 1.0])
+
+    def generated_obs(**kwargs):
+        simulator = mod.ssm.simulator(5, **kwargs)
+        simulator.simulate()
+        return np.array(simulator.generated_obs)
+
+    with pytest.warns(FutureWarning, match="random_state"):
+        sim = generated_obs(random_state=12345)
+    assert_allclose(sim, generated_obs(rng=12345))

@@ -1,5 +1,7 @@
 import warnings
 
+from statsmodels.tools.validation.validation import _check_complex
+
 from ._analytic_rotation import target_rotation
 from ._gpa_rotation import (
     GPA,
@@ -93,6 +95,10 @@ def rotate_factors(A, method, *method_args, **algorithm_kwargs):
        The methods quartimax, biquartimax, varimax, equamax, parsimax,
        parsimony, quartimin and biquartimin use the algorithm given. Before,
        they ignored it and always used the gpa algorithm.
+
+       Complex ``A`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     Below,
 
@@ -259,6 +265,7 @@ def rotate_factors(A, method, *method_args, **algorithm_kwargs):
     >>> np.allclose(L, A.dot(np.linalg.inv(T.T)))
     True
     """
+    A = _check_complex(A, "A")
     if "algorithm" in algorithm_kwargs:
         algorithm = algorithm_kwargs["algorithm"]
         algorithm_kwargs.pop("algorithm")

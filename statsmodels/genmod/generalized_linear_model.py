@@ -54,7 +54,13 @@ from statsmodels.tools.sm_exceptions import (
     PerfectSeparationWarning,
     SpecificationWarning,
 )
-from statsmodels.tools.validation import float_like, is_float_like, string_like
+from statsmodels.tools.validation import (
+    array_like,
+    float_like,
+    is_float_like,
+    string_like,
+)
+from statsmodels.tools.validation.validation import _to_float
 
 # need import in module instead of lazily to copy `__doc__`
 from . import families
@@ -66,6 +72,14 @@ def _check_convergence(criterion, iteration, atol, rtol):
     return np.allclose(
         criterion[iteration], criterion[iteration + 1], atol=atol, rtol=rtol
     )
+
+
+def _one_column_as_1d(value, name):
+    # An offset or exposure with one column, such as df[["off"]], is used as
+    # the 1d array, as in GEE. Other values are returned unchanged.
+    if np.shape(value)[1:] == (1,):
+        return array_like(value, name, ndim=1)
+    return value
 
 
 class GLM(base.LikelihoodModel):
@@ -96,7 +110,8 @@ class GLM(base.LikelihoodModel):
            A ``Binomial`` instance is copied, so that each model keeps its
            own number of trials. Before, a ``Binomial`` instance used in a
            model with a two-column endog kept those trials, and a later
-           model with the same instance used them.
+           model with the same instance, or with the family of the fitted
+           model (``res.model.family``), used them.
     offset : array_like, optional
         An offset to be included in the model.  If provided, must be
         an array whose length is the number of rows in exog.
@@ -104,6 +119,12 @@ class GLM(base.LikelihoodModel):
         Log(exposure) will be added to the linear prediction in the model.
         Exposure is only valid if the log link is used. If provided, it must be
         an array with the same length as endog.
+
+        .. versionchanged:: 0.16.0
+
+           An ``offset`` or ``exposure`` with one column, such as
+           ``df[["log_pop"]]``, is used as a 1d array. Before, ``fit``
+           raised a ``ValueError``.
     freq_weights : array_like, optional
         1d array of frequency weights. The default is None. If None is selected
         or a blank value, then the algorithm will replace with an array of 1's
@@ -264,8 +285,15 @@ class GLM(base.LikelihoodModel):
 
     Both frequency and variance weights are verified for all basic results with
     nonrobust or heteroscedasticity robust ``cov_type``. Other robust
-    covariance types have not yet been verified, and at least the small sample
-    correction is currently not based on the correct total frequency count.
+    covariance types have not yet been verified. With frequency weights, the
+    small sample correction of ``cov_type="cluster"`` is based on the total
+    frequency count, the corrections of the other robust covariance types are
+    based on the number of rows.
+
+    .. versionchanged:: 0.16.0
+
+       The small sample correction of ``cov_type="cluster"`` is based on the
+       total frequency count. It was based on the number of rows.
 
     Currently, all residuals are not weighted by frequency, although they may
     incorporate ``n_trials`` for ``Binomial`` and ``var_weights``
@@ -295,6 +323,19 @@ class GLM(base.LikelihoodModel):
 
        The ``DomainWarning`` for ``endog`` outside of the support was added.
        Before, such data were fit without a warning.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean ``offset``, ``exposure``, ``freq_weights`` and
+       ``var_weights``, also the ``exposure`` of ``predict``, are converted
+       to double. The log of a small integer exposure, such as int8, was
+       computed in half precision, the products of the weights overflowed,
+       and unsigned ``var_weights`` wrapped around in the log-likelihood.
+
+       Complex ``offset``, ``exposure``, ``freq_weights`` and ``var_weights``, also the
+       ``exposure`` of ``predict``, with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
 
     WARNING: Log-likelihood and deviance are not valid in models where
     scale is equal to 1 (i.e., ``Binomial``, ``NegativeBinomial``, and
@@ -363,11 +404,13 @@ class GLM(base.LikelihoodModel):
 
         if exposure is not None:
             exposure_array, self._exposure_name = _as_array_with_name(
-                exposure, "exposure"
+                _one_column_as_1d(exposure, "exposure"), "exposure"
             )
             exposure = np.log(exposure_array)
         if offset is not None:  # this should probably be done upstream
-            offset, self._offset_name = _as_array_with_name(offset, "offset")
+            offset, self._offset_name = _as_array_with_name(
+                _one_column_as_1d(offset, "offset"), "offset"
+            )
 
         if freq_weights is not None:
             freq_weights, self._freq_weights_name = _as_array_with_name(
@@ -423,7 +466,7 @@ class GLM(base.LikelihoodModel):
         # register kwds for __init__, offset and exposure are added by super
         self._init_keys.append("family")
 
-        self._setup_binomial()
+        self._setup_binomial(kwargs.get("n_trials"))
         self._check_endog_domain()
         # internal usage for recreating a model
         if "n_trials" in kwargs:
@@ -1379,12 +1422,21 @@ class GLM(base.LikelihoodModel):
         `offset` values in the fit will be ignored.
 
         Exposure values must be strictly positive.
+
+        .. versionchanged:: 0.16.0
+
+           An ``offset`` or ``exposure`` with one column, such as
+           ``df[["log_pop"]]``, is used as a 1d array. Before, the
+           prediction was an array of shape (nobs, nobs), or a
+           ``DataFrame`` offset raised a ``ValueError``.
         """
         # Use fit offset if appropriate
         if offset is None and exog is None and self._has_offset:
             offset = self.offset
         elif offset is None:
             offset = 0.0
+        else:
+            offset = _to_float(_one_column_as_1d(offset, "offset"))
 
         if exposure is not None and not isinstance(
             self.family.link, families.links.Log
@@ -1398,7 +1450,13 @@ class GLM(base.LikelihoodModel):
         elif exposure is None:
             exposure = 0.0
         else:
-            exposure = np.asarray(exposure)
+            exposure = array_like(
+                _one_column_as_1d(exposure, "exposure"),
+                "exposure",
+                dtype=np.floating,
+                mindim=None,
+                allow_complex=False,
+            )
             if np.any(exposure <= 0):
                 raise ValueError(
                     "exposure must be positive, got non-positive values"
@@ -1410,6 +1468,8 @@ class GLM(base.LikelihoodModel):
         )
         if exog is None:
             exog = self.exog
+        else:
+            exog = array_like(exog, "exog", dtype=np.floating)
 
         linpred = np.dot(exog, params) + offset + exposure
 
@@ -1514,7 +1574,7 @@ class GLM(base.LikelihoodModel):
                 stacklevel=3,
             )
 
-    def _setup_binomial(self):
+    def _setup_binomial(self, n_trials=None):
         # this checks what kind of data is given for Binomial.
         # family will need a reference to endog if this is to be removed from
         # preprocessing
@@ -1523,6 +1583,10 @@ class GLM(base.LikelihoodModel):
             # initialize stores the number of trials in the family, so each
             # model gets its own copy of a family instance that is shared
             self.family = copy.copy(self.family)
+            # The family of another model, such as res.model.family, has the
+            # trials of that model. initialize sets them for a two-column
+            # endog, and a model rebuilt from a fitted one passes n_trials.
+            self.family.n = 1 if n_trials is None else n_trials
             tmp = self.family.initialize(self.endog, self.freq_weights)
             self.endog = tmp[0]
             self.n_trials = tmp[1]
@@ -2161,6 +2225,21 @@ class GLM(base.LikelihoodModel):
         Post-estimation results are based on the same data used to
         select variables, hence may be subject to overfitting biases.
 
+        The default start is zero, unless the mean there is outside of the
+        domain of the family: infinite for the default inverse power link of
+        ``Gamma``, 1 for the log link of ``Binomial`` or 0 for the identity
+        link of ``Poisson``. The fit then starts at the least squares fit to
+        ``exog`` of the link of ``family.starting_mu(endog)``, the mean at
+        which ``fit`` starts, less the offset and the log of the exposure.
+
+        .. versionchanged:: 0.16.0
+
+           Before, every fit started at zero, where the optimizers fail for
+           such a link. The ridge fit (with the default ``opt_method``) and
+           ``method="l1_slsqp"`` returned zeros with a
+           ``ConvergenceWarning``, and the elastic net returned nan, or zeros
+           without a warning for the log link of ``Binomial``.
+
         The elastic_net method uses the following keyword arguments.  The
         defaults given below apply to the coordinate descent algorithm that
         is used when L1_wt is not 0.  If L1_wt is 0, the ridge problem is
@@ -2236,6 +2315,8 @@ class GLM(base.LikelihoodModel):
         method = string_like(
             method, "method", options=("elastic_net", "l1_slsqp"), lower=False
         )
+        if start_params is None:
+            start_params = self._regularized_start_params()
 
         if method == "elastic_net" and kwargs.get("L1_wt", 1) == 0:
             return self._fit_ridge(alpha, start_params, opt_method)
@@ -2286,6 +2367,25 @@ class GLM(base.LikelihoodModel):
             )
 
         return result
+
+    def _regularized_start_params(self):
+        # Zero, unless the mean there is outside of the domain of the family,
+        # as for the inverse power link of Gamma (infinite) or the log link of
+        # Binomial (1), where the optimizers fail. Then the least squares fit
+        # of the link of the mean at which IRLS starts, less the offset.
+        start_params = np.zeros(self.exog.shape[1])
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            mu = self.predict(start_params)
+        inside = np.isfinite(mu)
+        if not isinstance(self.family, families.Gaussian):
+            inside &= mu > 0
+        if isinstance(self.family, families.Binomial):
+            inside &= mu < 1
+        if not np.all(inside):
+            lin_pred = self.family.link(self.family.starting_mu(self.endog))
+            lin_pred = lin_pred - self._offset_exposure
+            start_params = np.linalg.lstsq(self.exog, lin_pred, rcond=None)[0]
+        return start_params
 
     def _fit_ridge(self, alpha, start_params, method):
 
@@ -3098,6 +3198,7 @@ class GLMResults(base.LikelihoodModelResults):
         k_constraints=None,
         observed=True,
         *,
+        demean: bool | None = None,
         return_object: bool | None = None,
     ):
 
@@ -3120,20 +3221,22 @@ class GLMResults(base.LikelihoodModelResults):
         self.model.df_resid = self.df_resid
         if k_constraints is not None:
             self.model.df_resid += k_constraints
-        res = pinfer.score_test(
-            self,
-            exog_extra=exog_extra,
-            params_constrained=params_constrained,
-            hypothesis=hypothesis,
-            cov_type=cov_type,
-            cov_kwds=cov_kwds,
-            k_constraints=k_constraints,
-            scale=None,
-            observed=observed,
-            return_object=return_object,
-        )
-
-        self.model.df_resid = mod_df_resid
+        try:
+            res = pinfer.score_test(
+                self,
+                exog_extra=exog_extra,
+                params_constrained=params_constrained,
+                hypothesis=hypothesis,
+                cov_type=cov_type,
+                cov_kwds=cov_kwds,
+                k_constraints=k_constraints,
+                scale=None,
+                observed=observed,
+                demean=demean,
+                return_object=return_object,
+            )
+        finally:
+            self.model.df_resid = mod_df_resid
         return res
 
     def _hat_weights(self, observed, scale=None, warn=True):

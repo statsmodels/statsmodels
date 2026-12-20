@@ -221,7 +221,7 @@ def _compute_subset(
     fct = dispersion * n_obs_sub ** (-1.0 / (n_cvars + co))
     fct[ix_unord] = n_obs_sub ** (-2.0 / (n_cvars + do))
     fct[ix_ord] = n_obs_sub ** (-2.0 / (n_cvars + do))
-    sample_scale_sub = sub_model.bw / fct  # TODO: check if correct
+    sample_scale_sub = sub_model.bw / fct
     bw_sub = sub_model.bw
     return sample_scale_sub, bw_sub
 
@@ -424,7 +424,6 @@ class GenericKDE:
         s = self._compute_dispersion(data)
         order_func = np.median if self.return_median else np.mean
         m_scale = order_func(sample_scale, axis=0)
-        # TODO: Check if 1/5 is correct in line below!
         bw = m_scale * s * nobs ** (-1.0 / (n_cvars + co))
         bw[ix_ord] = m_scale[ix_ord] * nobs ** (-2.0 / (n_cvars + do))
         bw[ix_unord] = m_scale[ix_unord] * nobs ** (-2.0 / (n_cvars + do))
@@ -960,7 +959,8 @@ def _adjust_points(points, k_vars, name):
     Returns
     -------
     ndarray
-        The points, of shape (n_points, k_vars).
+        The points, of shape (n_points, k_vars). Integer and boolean points
+        are converted to double.
 
     Notes
     -----
@@ -968,7 +968,7 @@ def _adjust_points(points, k_vars, name):
     with ``k_vars`` rows is not transposed, so that the orientation of the
     points does not depend on their number.
     """
-    points = np.atleast_1d(np.asarray(points))
+    points = array_like(points, name, dtype=np.floating)
     if points.ndim > 2:
         points = np.squeeze(points)
     if points.ndim == 2 and points.shape[1] != k_vars:
@@ -997,7 +997,8 @@ def _adjust_data(data, k_vars, name):
     Returns
     -------
     ndarray
-        The data, of shape (nobs, k_vars).
+        The data, of shape (nobs, k_vars). Integer and boolean data are
+        converted to double.
 
     Raises
     ------
@@ -1013,7 +1014,7 @@ def _adjust_data(data, k_vars, name):
     observation.  The constructors that call this function are wrapped by
     ``deprecate_kwarg``, so that the warning points at their caller.
     """
-    arr = np.asarray(data)
+    arr = array_like(data, name, dtype=np.floating, allow_complex=False)
     if arr.ndim > 2:
         arr = np.squeeze(arr)
     if arr.ndim == 2 and arr.shape[1] != k_vars:

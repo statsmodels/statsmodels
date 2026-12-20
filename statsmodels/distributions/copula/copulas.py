@@ -136,8 +136,16 @@ class CopulaDistribution:
         ndarray
             CDF values evaluated at ``y``.
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``y`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
+
         """
-        y = np.asarray(y)
+        y = array_like(y, "y", dtype=np.floating, allow_complex=False)
         if cop_args is None:
             cop_args = self.cop_args
         if marg_args is None:
@@ -176,6 +184,14 @@ class CopulaDistribution:
         -------
         ndarray
             PDF values evaluated at ``y``.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``y`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
         """
         return np.exp(self.logpdf(y, cop_args=cop_args, marg_args=marg_args))
 
@@ -204,8 +220,16 @@ class CopulaDistribution:
         ndarray
             Log-pdf values evaluated at ``y``.
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``y`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
+
         """
-        y = np.asarray(y)
+        y = array_like(y, "y", dtype=np.floating, allow_complex=False)
         if cop_args is None:
             cop_args = self.cop_args
         if marg_args is None:
@@ -382,6 +406,7 @@ class Copula(ABC):
             Copula cdf evaluated at points ``u``.
         """
 
+    @deprecate_kwarg("random_state", "rng")
     def plot_scatter(self, sample=None, nobs=500, rng=None, ax=None):
         """Sample the copula and plot.
 
@@ -398,6 +423,11 @@ class Copula(ABC):
             of ints, a new ``Generator`` is created, seeded with `rng`. If
             `rng` is already a ``Generator`` or ``RandomState`` instance,
             that instance is used.
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            .. deprecated:: 0.15
+
+               random_state has been deprecated. In-line with SPEC-007, use
+               rng for passing a random number generator or seed.
         ax : AxesSubplot, optional
             If given, this subplot is used to plot in instead of a new figure
             being created.
@@ -498,6 +528,7 @@ class Copula(ABC):
 
         return fig
 
+    @deprecate_kwarg("random_state", "rng")
     def tau_simulated(self, nobs=1024, rng=None):
         """Kendall's tau based on simulated samples.
 
@@ -511,6 +542,11 @@ class Copula(ABC):
             of ints, a new ``Generator`` is created, seeded with `rng`. If
             `rng` is already a ``Generator`` or ``RandomState`` instance,
             that instance is used.
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            .. deprecated:: 0.15
+
+               random_state has been deprecated. In-line with SPEC-007, use
+               rng for passing a random number generator or seed.
 
         Returns
         -------
@@ -535,7 +571,7 @@ class Copula(ABC):
             pearson correlation in elliptical.
             If k_dim > 2, then average tau is used.
         """
-        x = np.asarray(data)
+        x = array_like(data, "data", dtype=np.floating)
 
         if x.shape[1] == 2:
             tau = stats.kendalltau(x[:, 0], x[:, 1])[0]

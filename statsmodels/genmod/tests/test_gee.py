@@ -37,8 +37,10 @@ import statsmodels.regression.linear_model as lm
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     DomainWarning,
+    IterationLimitWarning,
     SingularMatrixWarning,
     SpecificationWarning,
+    ValueWarning,
 )
 
 
@@ -237,8 +239,9 @@ class TestGEE:
     @pytest.mark.parametrize("k_exog", [2, 3])
     def test_margins_multinomial_three_categories(self, k_exog):
         # The marginal effects of a response with three categories have one
-        # column per category, which GEEMargins cannot represent. With two
-        # covariates they were wrong, with three they raised a ValueError.
+        # column per category. With two covariates they were wrong, with
+        # three they raised a ValueError. The derivative with respect to the
+        # expanded design is not available.
         rng = np.random.default_rng(3297)
         n = 120
         exog = np.column_stack((np.ones(n), rng.standard_normal((n, k_exog - 1))))
@@ -247,9 +250,8 @@ class TestGEE:
 
         model = gee.NominalGEE(endog, exog, groups)
         result = model.fit()
+        assert result.get_margeff().margeff.shape == (k_exog - 1, 3)
         msg = "only available for a binary response"
-        with pytest.raises(NotImplementedError, match=msg):
-            result.get_margeff()
         with pytest.raises(NotImplementedError, match=msg):
             model.mean_deriv_exog(model.exog, result.params.values)
 
@@ -841,6 +843,34 @@ class TestGEE:
         assert len(record) == 1
         assert Path(record[0].filename) == Path(__file__)
         # nor does the GLM that gives the starting values
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DomainWarning)
+            result = model.fit()
+        with pytest.warns(DomainWarning, match=msg):
+            result_glm = GLM(endog, exog, family=family).fit()
+        # GEE stops when the norm of the score is below ctol=1e-6
+        assert_allclose(result.params, result_glm.params, rtol=1e-5)
+
+    def test_endog_outside_support_warns_once(self):
+        # Costs with some zeros are outside of the support of the Gamma
+        # family. GLM.__init__ warns when the GEE is created, and the GLM that
+        # gives the starting values in fit does not warn again. With
+        # independence working dependence, the estimates are those of GLM.
+        from statsmodels.genmod.generalized_linear_model import GLM
+
+        rng = np.random.default_rng(2741)
+        n = 200
+        exog = np.column_stack((np.ones(n), rng.standard_normal(n)))
+        endog = rng.gamma(2.0, np.exp(exog @ [1.0, 0.3]) / 2.0)
+        endog[::10] = 0.0
+        groups = np.repeat(np.arange(50), 4)
+        family = families.Gamma(link=families.links.Log())
+
+        msg = "endog has 20 values outside of the support of the Gamma family"
+        with pytest.warns(DomainWarning, match=msg) as record:
+            model = gee.GEE(endog, exog, groups, family=family)
+        record = [w for w in record if issubclass(w.category, DomainWarning)]
+        assert len(record) == 1
         with warnings.catch_warnings():
             warnings.simplefilter("error", DomainWarning)
             result = model.fit()
@@ -2141,8 +2171,9 @@ class TestGEE:
         assert_allclose(rslt1.params, cf1, rtol=1e-5)
         assert_allclose(rslt1.standard_errors(), se1, rtol=1e-5)
 
-        # Test with global odds ratio dependence
-        va = cov_struct.GlobalOddsRatio("nominal")
+        # Test with global odds ratio dependence, deprecated for nominal data
+        with pytest.warns(FutureWarning, match=r'GlobalOddsRatio\("nominal"\)'):
+            va = cov_struct.GlobalOddsRatio("nominal")
         mod2 = gee.NominalGEE(endog, exog, groups, cov_struct=va)
         rslt2 = mod2.fit(start_params=rslt1.params)
 
@@ -3448,6 +3479,24 @@ def test_regularized_not_converged():
     assert_allclose(result.params, last, rtol=1e-10)
 
 
+@pytest.mark.parametrize("use_pandas", [False, True])
+def test_regularized_constraint_raises(use_pandas):
+    # fit_regularized worked on the design reduced by the constraint and
+    # returned its k - q coefficients (with pandas, the wrapper raised a
+    # ValueError on the length)
+    endog, exog, groups = _ddof_scale_data()
+    if use_pandas:
+        exog = pd.DataFrame(exog, columns=[f"x{i}" for i in range(exog.shape[1])])
+    lhs = np.zeros((1, exog.shape[1]))
+    lhs[0, 1:3] = [1.0, -1.0]
+    model = gee.GEE(endog, exog, groups, constraint=(lhs, np.zeros(1)))
+    with pytest.raises(NotImplementedError, match="does not support a model with"):
+        model.fit_regularized(0.01)
+    # fit is not affected
+    params = np.asarray(model.fit().params)
+    assert_allclose(params[1], params[2], rtol=1e-12)
+
+
 def test_regularized_poisson():
 
     rs = np.random.RandomState(8735)
@@ -4324,11 +4373,13 @@ def test_stationary_covsolve():
 def test_autoregressive_covariance_matrix_and_summary():
     rs = np.random.RandomState(20260821)
     c = cov_struct.Autoregressive(grid=False)
-    c.dep_params = 0.6
     d = 5
     index = np.arange(d, dtype=int)
+    # One cluster with the default time, the positions 0, ..., d - 1
+    gee.GEE(np.zeros(d), np.ones((d, 1)), np.zeros(d), cov_struct=c)
+    c.dep_params = 0.6
 
-    cmat, is_cor = c.covariance_matrix(np.zeros(d), index)
+    cmat, is_cor = c.covariance_matrix(np.zeros(d), 0)
     assert is_cor is True
     expected = 0.6 ** np.abs(np.subtract.outer(index, index))
     assert_allclose(cmat, expected)
@@ -4340,7 +4391,7 @@ def test_autoregressive_covariance_matrix_and_summary():
     z = rs.normal(size=d)
     scaled_cov = np.diag(sd) @ cmat @ np.diag(sd)
     z1 = np.linalg.solve(scaled_cov, z)
-    z2 = c.covariance_matrix_solve(np.zeros(d), index, sd, [z])
+    z2 = c.covariance_matrix_solve(np.zeros(d), 0, sd, [z])
     assert_allclose(z1, z2[0], rtol=1e-8)
 
     # dep_params == 0 special-cases to the identity
@@ -5016,6 +5067,269 @@ def test_margeff_dummy_count_multicategory_offset(margeff_independence, model_cl
                 res.get_margeff(**kwargs)
 
 
+def _nominal_margeff_data(n_per_group=1):
+    # A response with three categories. Regressors: constant, two
+    # continuous, a dummy and a count variable.
+    rng = np.random.default_rng(11929)
+    n = 400
+    exog = np.column_stack(
+        [
+            rng.uniform(0.5, 2, size=(n, 2)),
+            rng.integers(0, 2, size=n),
+            rng.integers(0, 5, size=n),
+        ]
+    )
+    exog = tools.add_constant(exog.astype(float))
+    coefs = np.array([[0.3, -0.5, 0.8, 0.6, -0.2], [-0.4, 0.7, -0.3, -0.5, 0.2]])
+    linpred = np.column_stack([exog @ coefs.T, np.zeros(n)])
+    prob = np.exp(linpred) / np.exp(linpred).sum(1, keepdims=True)
+    endog = (rng.uniform(size=(n, 1)) > prob.cumsum(1)).sum(1).astype(float)
+    groups = np.repeat(np.arange(n // n_per_group), n_per_group)
+    return endog, exog, groups
+
+
+@pytest.fixture(scope="module")
+def nominal_mnlogit():
+    # With one observation per group and NominalIndependence, NominalGEE is
+    # the MNLogit fit and its robust covariance is the cluster covariance of
+    # MNLogit without the small sample correction, see #11708. The
+    # reference category of NominalGEE is the largest, that of MNLogit the
+    # smallest: y + 1 mod 3 makes the largest category the smallest.
+    endog, exog, groups = _nominal_margeff_data()
+    res = gee.NominalGEE(endog, exog, groups).fit(ctol=1e-12)
+    res_mnl = discrete.MNLogit((endog + 1) % 3, exog).fit(
+        disp=0,
+        tol=1e-12,
+        cov_type="cluster",
+        cov_kwds={"groups": groups, "use_correction": False},
+    )
+    return res, res_mnl
+
+
+# the categories 0, 1, 2 of NominalGEE are the columns 1, 2, 0 of MNLogit
+_MNLOGIT_ORDER = [1, 2, 0]
+
+
+# the elasticities with respect to x are zero at x = 0
+@pytest.mark.parametrize(
+    "at, method",
+    [
+        (at, method)
+        for at in ["overall", "mean", "median", "zero"]
+        for method in ["dydx", "eyex", "dyex", "eydx"]
+        if not (at == "zero" and method in ("eyex", "dyex"))
+    ],
+)
+def test_margeff_nominal_mnlogit(nominal_mnlogit, at, method):
+    res, res_mnl = nominal_mnlogit
+    # the fits agree, so that the margins must agree
+    assert_allclose(res.params, res_mnl.params.ravel("F"), rtol=1e-8)
+    assert_allclose(res.cov_params(), res_mnl.cov_params(), rtol=1e-8)
+
+    marg = res.get_margeff(at=at, method=method)
+    marg_mnl = res_mnl.get_margeff(at=at, method=method)
+    assert marg.margeff.shape == (4, 3)
+    # rtol: both fits are solved to 1e-12
+    assert_allclose(marg.margeff, marg_mnl.margeff[:, _MNLOGIT_ORDER], rtol=1e-7)
+    assert_allclose(
+        marg.margeff_se, marg_mnl.margeff_se[:, _MNLOGIT_ORDER], rtol=1e-7
+    )
+    # the covariance is stacked by category, as for MNLogit; rtol as above
+    order = np.arange(12).reshape(3, 4)[_MNLOGIT_ORDER].ravel()
+    assert_allclose(marg.margeff_cov, marg_mnl.margeff_cov[order][:, order], rtol=1e-7)
+    # the probabilities sum to one, so the effects on them sum to zero
+    if method == "dydx":
+        # atol: the sum is zero up to rounding, the effects are about 0.1
+        assert_allclose(marg.margeff.sum(1), 0, atol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"dummy": True},
+        {"count": True},
+        {"dummy": True, "count": True, "method": "eydx"},
+        {"dummy": True, "count": True, "at": "mean"},
+    ],
+)
+def test_margeff_nominal_mnlogit_dummy_count(nominal_mnlogit, kwargs):
+    res, res_mnl = nominal_mnlogit
+    marg = res.get_margeff(**kwargs)
+    marg_mnl = res_mnl.get_margeff(**kwargs)
+    # rtol: both fits are solved to 1e-12
+    assert_allclose(marg.margeff, marg_mnl.margeff[:, _MNLOGIT_ORDER], rtol=1e-7)
+    assert_allclose(
+        marg.margeff_se, marg_mnl.margeff_se[:, _MNLOGIT_ORDER], rtol=1e-7
+    )
+
+    # The discrete changes of the probabilities, at the estimated parameters:
+    # the dummy from 0 to 1, and half the change of the count from x - 1 to
+    # x + 1. For eydx the changes are of the log probabilities.
+    exog = res.model.exog_orig
+    if kwargs.get("at") == "mean":
+        exog = exog.mean(0, keepdims=True)
+    transform = np.log if kwargs.get("method") == "eydx" else (lambda p: p)
+
+    def change(col, lo, hi):
+        exog_lo, exog_hi = exog.copy(), exog.copy()
+        exog_lo[:, col], exog_hi[:, col] = lo, hi
+        prob_lo = transform(res.model.predict(res.params, exog_lo))
+        prob_hi = transform(res.model.predict(res.params, exog_hi))
+        return (prob_hi - prob_lo).mean(0)
+
+    # the effects have no row for the constant, exog has it in column 0
+    if kwargs.get("dummy"):
+        assert_allclose(marg.margeff[2], change(3, 0, 1), rtol=1e-10)
+    if kwargs.get("count"):
+        count = exog[:, 4]
+        expected = change(4, count - 1, count + 1) / 2
+        assert_allclose(marg.margeff[3], expected, rtol=1e-10)
+
+
+def _nominal_avg_effects(model, params, exog, h=1e-5):
+    # the average derivative of the probabilities with respect to each
+    # non-constant regressor, by central differences of predict
+    effects = []
+    for k in range(1, exog.shape[1]):
+        up, down = exog.copy(), exog.copy()
+        up[:, k] += h
+        down[:, k] -= h
+        deriv = (model.predict(params, up) - model.predict(params, down)) / (2 * h)
+        effects.append(deriv.mean(0))
+    return np.array(effects)
+
+
+def test_margeff_nominal_clustered():
+    # Clustered data and a working dependence, which do not reduce to
+    # MNLogit. The effects are the average derivatives of the predicted
+    # probabilities, and their covariance is J V J' with J the derivative of
+    # the effects with respect to the parameters, both by numerical
+    # differences.
+    from statsmodels.tools.numdiff import approx_fprime
+
+    endog, exog, groups = _nominal_margeff_data(n_per_group=4)
+    # GlobalOddsRatio("nominal") is deprecated
+    with pytest.warns(FutureWarning, match=r'GlobalOddsRatio\("nominal"\)'):
+        gor = cov_struct.GlobalOddsRatio("nominal")
+    model = gee.NominalGEE(endog, exog, groups, cov_struct=gor)
+    res = model.fit()
+    params = np.asarray(res.params)
+    marg = res.get_margeff()
+
+    expected = _nominal_avg_effects(model, params, exog)
+    # rtol: central differences
+    assert_allclose(marg.margeff, expected, rtol=1e-7)
+
+    jac = approx_fprime(
+        params, lambda p: _nominal_avg_effects(model, p, exog).ravel("F"), centered=True
+    )
+    cov = jac @ np.asarray(res.cov_params()) @ jac.T
+    # rtol: nested numerical differences. atol: covariances close to zero
+    # have an absolute error of about 1e-9 from the differences, the
+    # largest element is about 2e-3.
+    assert_allclose(marg.margeff_cov, cov, rtol=1e-4, atol=1e-5 * np.abs(cov).max())
+    se = np.sqrt(np.diag(cov)).reshape(4, 3, order="F")
+    assert_allclose(marg.margeff_se, se, rtol=1e-4)
+
+
+def test_margeff_nominal_at_all():
+    endog, exog, groups = _nominal_margeff_data(n_per_group=4)
+    res = gee.NominalGEE(endog, exog, groups).fit()
+    marg = res.get_margeff(at="all")
+    assert marg.margeff.shape == (len(endog), 4, 3)
+    # the effect at each observation, P_j (b_j - sum_l P_l b_l) with the
+    # coefficients of the largest category zero
+    prob = res.model.predict(res.params)
+    coefs = np.vstack([np.reshape(np.asarray(res.params), (2, 5)), np.zeros(5)])
+    expected = prob[:, None, :] * (coefs.T[None] - (prob @ coefs)[:, :, None])
+    assert_allclose(marg.margeff, expected[:, 1:], rtol=1e-10)
+    assert_allclose(res.get_margeff().margeff, marg.margeff.mean(0), rtol=1e-10)
+    with pytest.raises(ValueError, match="Only margeff are available"):
+        marg.summary_frame()
+
+
+@pytest.mark.parametrize("use_t", [False, True])
+def test_margeff_nominal_summary(use_t):
+    endog, exog, groups = _nominal_margeff_data(n_per_group=4)
+    data = pd.DataFrame(exog[:, 1:], columns=["x1", "x2", "d", "c"])
+    data["y"] = endog
+    data["g"] = groups
+    res = gee.NominalGEE.from_formula("y ~ x1 + x2 + d + c", "g", data).fit(
+        use_t=use_t
+    )
+    marg = res.get_margeff()
+
+    frame = marg.summary_frame(alpha=0.1)
+    assert list(frame.index.get_level_values("endog")) == list(
+        np.repeat(["y=0.0", "y=1.0", "y=2.0"], 4)
+    )
+    assert list(frame.index.get_level_values("exog")) == ["x1", "x2", "d", "c"] * 3
+    stat = "t" if use_t else "z"
+    assert frame.columns[2] == stat
+    assert frame.columns[3] == f"Pr(>|{stat}|)"
+    # the columns of each category are those of its column of the results
+    ci_frame = marg.conf_int(0.1)
+    expected = np.column_stack(
+        [
+            a.ravel("F")
+            for a in [
+                marg.margeff,
+                marg.margeff_se,
+                marg.tvalues,
+                marg.pvalues,
+                ci_frame[:, 0],
+                ci_frame[:, 1],
+            ]
+        ]
+    )
+    assert_allclose(frame.to_numpy(), expected, rtol=1e-12)
+
+    dist = stats.t(res.df_resid_inference) if use_t else stats.norm
+    assert_allclose(marg.pvalues, 2 * dist.sf(np.abs(marg.tvalues)), rtol=1e-12)
+    ci = marg.conf_int()
+    assert ci.shape == (4, 2, 3)
+    q = dist.ppf(0.975)
+    assert_allclose(ci[:, 0], marg.margeff - q * marg.margeff_se, rtol=1e-12)
+    assert_allclose(ci[:, 1], marg.margeff + q * marg.margeff_se, rtol=1e-12)
+
+    # One table per category: a header with the name of the category in its
+    # first cell, then one row per variable. The effect is printed with 4
+    # decimals and the other columns with 3, so each is compared with the
+    # value rounded to half a unit of the last digit.
+    table = marg.summary(alpha=0.1).tables[1].data
+    names = ["x1", "x2", "d", "c"]
+    ynames = ["y=0.0", "y=1.0", "y=2.0"]
+    block = len(names) + 1
+    assert len(table) == len(ynames) * block
+    for eq, yname in enumerate(ynames):
+        header, *rows = table[eq * block : (eq + 1) * block]
+        assert [cell.strip() for cell in header] == [
+            yname,
+            "dy/dx",
+            "std err",
+            stat,
+            f"P>|{stat}|",
+            "[0.05",
+            "0.95]",
+        ]
+        assert [row[0].strip() for row in rows] == names
+        cells = np.asarray([row[1:] for row in rows], dtype=float)
+        assert_allclose(cells[:, 0], marg.margeff[:, eq], rtol=0, atol=5e-5)
+        assert_allclose(cells[:, 1], marg.margeff_se[:, eq], rtol=0, atol=5e-4)
+        assert_allclose(cells[:, 2], marg.tvalues[:, eq], rtol=0, atol=5e-4)
+        assert_allclose(cells[:, 3], marg.pvalues[:, eq], rtol=0, atol=5e-4)
+        assert_allclose(cells[:, 4:], marg.conf_int(0.1)[:, :, eq], rtol=0, atol=5e-4)
+
+
+def test_margeff_nominal_offset():
+    # The effects would depend on the offset, which MNLogit does not have
+    endog, exog, groups = _nominal_margeff_data(n_per_group=4)
+    offset = np.linspace(-0.2, 0.2, len(endog))
+    res = gee.NominalGEE(endog, exog, groups, offset=offset).fit()
+    with pytest.raises(NotImplementedError, match="Margins with offset"):
+        res.get_margeff()
+
+
 def test_margeff_at_all(margeff_independence):
     # the marginal effect at each observation, p (1 - p) b for the logit
     res, _ = margeff_independence["binomial"]
@@ -5459,3 +5773,564 @@ def test_nominal_model_spec_no_formula():
     assert model.model_spec is None
     res = model.fit()
     assert_allclose(res.predict(model.exog_orig), res.predict(), rtol=1e-12)
+
+
+def _ordinal_multgee_model(offset=False, **kwargs):
+    # clustered data with an ordinal response, see gee_ordinal_multgee.R.
+    # The offset of ordLORgee is added to logit P(y <= c), the offset of
+    # OrdinalGEE to logit P(y > c), so that they have opposite signs.
+    data = pd.read_csv(Path(__file__).parent / "results" / "gee_ordinal_multgee.csv")
+    if offset:
+        kwargs["offset"] = -data["off"]
+    return gee.OrdinalGEE(
+        data["y"], data[["x"]], data["id"], time=data["time"], **kwargs
+    )
+
+
+@pytest.mark.parametrize(
+    "fit", ["uniform", "uniform_offset", "time.exch", "time.exch_offset"]
+)
+def test_ordinal_predict_multgee(fit):
+    # The fitted probabilities of multgee::ordLORgee at its coefficients,
+    # with two working association structures, see gee_ordinal_multgee.R.
+    # ordLORgee models logit P(y <= c_j) = beta_j0 + x * beta, so that the
+    # parameters of OrdinalGEE are its coefficients with the opposite sign.
+    path = Path(__file__).parent / "results"
+    coef = pd.read_csv(path / "gee_ordinal_multgee_coef.csv", index_col="fit")
+    probs = pd.read_csv(path / "gee_ordinal_multgee_probs.csv")
+    probs = probs.loc[probs["fit"] == fit, ["p1", "p2", "p3", "p4"]]
+    model = _ordinal_multgee_model(offset=fit.endswith("_offset"))
+    # without exog, the offset of the model is used
+    pred = model.predict(-coef.loc[fit].to_numpy())
+    # rtol: R writes 16 significant digits
+    assert_allclose(pred[: len(probs)], probs, rtol=1e-12)
+
+
+def test_ordinal_predict():
+    model = _ordinal_multgee_model(offset=True)
+    res = model.fit()
+    exog = np.asarray(model.exog_orig)
+    offset = np.asarray(model.offset_orig)
+    probs = res.predict()
+    assert probs.shape == (len(exog), len(model.endog_values))
+    assert_allclose(probs.sum(1), 1, rtol=1e-12)
+    # the expanded fitted values are P(y > c) of the thresholds c, the sums
+    # of the probabilities of the larger categories
+    prob_larger = probs[:, ::-1].cumsum(1)[:, -2::-1]
+    assert_allclose(res.fittedvalues, prob_larger.ravel(), rtol=1e-12)
+    assert_allclose(res.predict(exog, offset=offset), probs, rtol=1e-12)
+    # a scalar offset is used for all observations
+    assert_allclose(res.predict(offset=0.0), res.predict(exog), rtol=1e-12)
+
+    # with exog, the offset of the model is not used
+    lin_pred = res.predict(exog, which="linear")
+    params = np.asarray(res.params)
+    assert_allclose(lin_pred, params[:3] + exog @ params[3:, None], rtol=1e-12)
+    assert_allclose(res.predict(which="linear"), lin_pred + offset[:, None], rtol=1e-12)
+
+    # the index of a DataFrame is kept
+    pred = res.predict(model.exog_orig.iloc[10:15])
+    assert isinstance(pred, pd.DataFrame)
+    pd.testing.assert_index_equal(pred.index, model.exog_orig.index[10:15])
+    assert_allclose(pred, res.predict(exog)[10:15], rtol=1e-12)
+
+
+@pytest.mark.parametrize("formula", [False, True])
+@pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
+def test_multicategory_predict_1d_exog(model_class, formula):
+    # With one covariate, a 1d exog of the results is a column, as for
+    # OrderedModel and GLM. It was taken for one row, because the expanded
+    # design has more than one column, and predict raised a ValueError.
+    data = pd.read_csv(Path(__file__).parent / "results" / "gee_ordinal_multgee.csv")
+    if formula:
+        res = model_class.from_formula("y ~ 0 + x", "id", data).fit()
+    else:
+        res = model_class(data["y"], data[["x"]], data["id"]).fit()
+    new = pd.Series([-1.5, 0.0, 2.0], index=[3, 1, 7], name="x")
+    expected = res.model.predict(res.params, new.to_numpy()[:, None])
+
+    pred = res.predict(new)
+    pd.testing.assert_index_equal(pred.index, new.index)
+    assert_allclose(pred, expected, rtol=1e-12)
+    if not formula:
+        assert_allclose(res.predict(new.to_numpy()), expected, rtol=1e-12)
+        assert_allclose(res.predict(new.to_list()), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "make_model",
+    [_ordinal_multgee_model, _nominal_multgee_model],
+    ids=["ordinal", "nominal"],
+)
+def test_multicategory_predict_scalar_offset(make_model):
+    # A scalar offset is added to the linear predictors of all observations
+    # and categories, as in GLM.predict. The scalar offset of the other tests
+    # is zero, which an offset that is ignored gives as well.
+    res = make_model().fit()
+    exog = np.asarray(res.model.exog_orig)
+    offset = np.full(len(exog), 0.3)
+    assert_allclose(
+        res.predict(exog, offset=0.3), res.predict(exog, offset=offset), rtol=1e-12
+    )
+    linear = res.predict(exog, which="linear")
+    assert_allclose(
+        res.predict(exog, offset=0.3, which="linear"), linear + 0.3, rtol=1e-12
+    )
+
+
+@pytest.mark.parametrize("offset", [False, True])
+def test_ordinal_predict_independence(offset):
+    # With OrdinalIndependence, OrdinalGEE is the cumulative logit model, so
+    # that its fit and predictions are those of OrderedModel
+    from statsmodels.miscmodels.ordinal_model import OrderedModel
+
+    model = _ordinal_multgee_model(
+        offset=offset, cov_struct=cov_struct.OrdinalIndependence()
+    )
+    res = model.fit()
+    omod = OrderedModel(
+        model.endog_orig, model.exog_orig, distr="logit", offset=model.offset_orig
+    )
+    ores = omod.fit(method="bfgs", gtol=1e-8, maxiter=1000, disp=0)
+    thresholds = omod.transform_threshold_params(ores.params)[1:-1]
+    new = pd.DataFrame({"x": [-1.5, 0.0, 2.0]}, index=[3, 1, 7])
+    new_offset = np.array([0.1, 0.0, -0.2])
+
+    # rtol: the two fits agree to the tolerance of BFGS
+    assert_allclose(res.params, np.r_[-thresholds, ores.params[:1]], rtol=1e-6)
+    assert_allclose(res.predict(), ores.predict(), rtol=1e-6)
+    pred = res.predict(new, offset=new_offset)
+    pd.testing.assert_index_equal(pred.index, new.index)
+    assert_allclose(pred, ores.predict(new, offset=new_offset), rtol=1e-6)
+
+
+@pytest.mark.parametrize("link", ["logit", "probit"])
+def test_ordinal_predict_ordered_model(link):
+    # OrderedModel models P(y <= c_j) = F(t_j - x'b) and OrdinalGEE models
+    # P(y > c_j) = F(a_j + x'b), so that t_j = -a_j for a symmetric F
+    from statsmodels.miscmodels.ordinal_model import OrderedModel
+
+    links = {"logit": families.links.Logit(), "probit": families.links.Probit()}
+    model = _ordinal_multgee_model(family=families.Binomial(link=links[link]))
+    params = np.array([0.7, -0.6, -1.7, 0.8])
+    omod = OrderedModel(model.endog_orig, model.exog_orig, distr=link)
+    thresholds = omod.transform_reverse_threshold_params(np.r_[-params[:3], np.inf])
+    expected = omod.predict(np.r_[params[3:], thresholds])
+    # rtol: OrderedModel computes the probability p of the largest category
+    # as 1 - F(t - x'b), with a relative rounding error of about eps / p,
+    # 1.2e-12 for the smallest p of about 1.9e-4 with the probit link
+    assert_allclose(model.predict(params), expected, rtol=1e-11)
+
+
+def test_ordinal_predict_negative():
+    # intercepts that are not decreasing give negative probabilities
+    model = _ordinal_multgee_model()
+    with pytest.warns(ValueWarning, match="negative"):
+        probs = model.predict([0.7, 0.9, -1.7, 0.8])
+    assert np.any(probs[:, 1] < 0)
+    assert_allclose(probs.sum(1), 1, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"which": "var_unscaled"}, "which"),
+        ({"offset": np.zeros(3)}, "offset"),
+        ({"exog": np.ones((2, 2))}, "exog"),
+        ({"exposure": np.ones(2)}, "exposure"),
+    ],
+)
+def test_ordinal_predict_raises(kwargs, match):
+    model = _ordinal_multgee_model()
+    kwargs = {"exog": np.ones((2, 1))} | kwargs
+    with pytest.raises(ValueError, match=match):
+        model.predict(np.zeros(4), **kwargs)
+    with pytest.raises(ValueError, match="params"):
+        model.predict(np.zeros(3))
+
+
+def test_ordinal_predict_missing_drop():
+    # predict without exog has one row per observation of the fit
+    rng = np.random.default_rng(20261214)
+    exog = rng.standard_normal((90, 2))
+    exog[5, 1] = np.nan
+    endog = rng.integers(0, 3, size=90)
+    groups = np.repeat(np.arange(30), 3)
+    offset = np.linspace(-0.5, 0.5, 90)
+    model = gee.OrdinalGEE(endog, exog, groups, offset=offset, missing="drop")
+    res = model.fit()
+    keep = np.arange(90) != 5
+    probs = res.predict()
+    assert probs.shape == (89, 3)
+    assert_allclose(probs, res.predict(exog[keep], offset=offset[keep]), rtol=1e-12)
+    prob_larger = probs[:, ::-1].cumsum(1)[:, -2::-1]
+    assert_allclose(res.fittedvalues, prob_larger.ravel(), rtol=1e-12)
+
+
+@pytest.mark.parametrize("regularized", [False, True])
+@pytest.mark.parametrize("ncat", [2, 3])
+def test_ordinal_get_prediction_expanded(ncat, regularized):
+    # mu and get_prediction are those of the expanded design, which predict
+    # does not return, also for fit_regularized, which returns GEEResults
+    rng = np.random.default_rng(20261215)
+    exog = rng.standard_normal((90, 2))
+    latent = exog @ [1.0, -0.5] + rng.logistic(size=90)
+    endog = np.digitize(latent, [-0.5, 0.5][: ncat - 1])
+    groups = np.repeat(np.arange(30), 3)
+    model = gee.OrdinalGEE(endog, exog, groups)
+    if regularized:
+        with warnings.catch_warnings():
+            # fit_regularized starts at params of zero, where the
+            # thresholds are equal and the working covariance of the
+            # indicators of an observation is singular
+            warnings.simplefilter("ignore", SingularMatrixWarning)
+            res = model.fit_regularized(0.01)
+    else:
+        res = model.fit()
+    lin_pred = model.exog @ res.params
+    mu = model.family.fitted(lin_pred)
+    assert_allclose(res.mu, mu, rtol=1e-12)
+    assert_allclose(res.resid_response, model.endog - mu, rtol=1e-12)
+    pred = res.get_prediction(which="linear")
+    se = np.sqrt(np.einsum("ij,jk,ik->i", model.exog, res.cov_params(), model.exog))
+    assert_allclose(pred.predicted, lin_pred, rtol=1e-12)
+    assert_allclose(pred.se, se, rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+@pytest.mark.parametrize("engine", ["patsy", "formulaic"])
+def test_ordinal_predict_formula(engine, monkeypatch):
+    # predict transforms a DataFrame with the formula of the model, also
+    # after the results are pickled
+    import pickle
+
+    from statsmodels.formula import options as formula_options
+
+    pytest.importorskip(engine)
+    monkeypatch.setattr(formula_options, "formula_engine", engine)
+    rng = np.random.default_rng(20261217)
+    n = 150
+    df = pd.DataFrame(
+        {
+            "x": rng.uniform(0.5, 3, n),
+            "w": rng.standard_normal(n),
+            "g": np.repeat(np.arange(50), 3),
+            "y": rng.integers(0, 3, n),
+        }
+    )
+    df.loc[7, "x"] = np.nan
+    new = pd.DataFrame({"x": [1.0, 2.0, 2.5], "w": [0.1, -0.3, 0.8]}, index=[4, 2, 9])
+
+    def log(x):
+        # a function of the calling namespace
+        return np.log(x)
+
+    # without an intercept, which the thresholds replace
+    res = gee.OrdinalGEE.from_formula("y ~ 0 + log(x) + w", "g", df).fit()
+    exog = np.column_stack([np.log(new["x"]), new["w"]])
+    expected = res.model.predict(res.params, exog)
+
+    pred = res.predict(new)
+    assert isinstance(pred, pd.DataFrame)
+    pd.testing.assert_index_equal(pred.index, new.index)
+    assert_allclose(pred, expected, rtol=1e-12)
+    assert_allclose(res.predict(df.drop(index=7)), res.predict(), rtol=1e-12)
+
+    res_pickled = pickle.loads(pickle.dumps(res))
+    assert_allclose(res_pickled.predict(new), expected, rtol=1e-12)
+    assert res.model.model_spec is not None
+    assert res_pickled.model.model_spec is not None
+    assert _ordinal_multgee_model().model_spec is None
+
+
+def _influence_data(family):
+    endog, exog, groups = _small_cluster_data()
+    if isinstance(family, families.Binomial):
+        endog = (endog > 1).astype(float)
+    elif isinstance(family, families.Poisson):
+        endog = np.round(np.exp(endog / 3))
+    weights = np.random.default_rng(7254).uniform(0.5, 2, len(endog))
+    return endog, exog, groups, weights
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_influence_gaussian_independence(weighted):
+    # exact refits without each group
+    endog, exog, groups, weights = _influence_data(families.Gaussian())
+    weights = weights if weighted else None
+    res = gee.GEE(endog, exog, groups, weights=weights).fit()
+    infl = res.get_influence()
+    d_params = []
+    for g in range(12):
+        ix = groups != g
+        w = weights[ix] if weighted else None
+        res_g = gee.GEE(endog[ix], exog[ix], groups[ix], weights=w).fit()
+        d_params.append(res.params - res_g.params)
+    assert_allclose(infl.d_params, d_params, rtol=1e-8)
+    assert_allclose(infl.params_one, res.params - infl.d_params, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "family", [families.Gaussian(), families.Binomial(), families.Poisson()]
+)
+@pytest.mark.parametrize("weighted", [False, True])
+def test_influence_one_step(family, weighted):
+    # one scoring step from params without each group, dependence held fixed
+    endog, exog, groups, weights = _influence_data(family)
+    weights = weights if weighted else None
+    res = gee.GEE(
+        endog,
+        exog,
+        groups,
+        family=family,
+        cov_struct=cov_struct.Exchangeable(),
+        weights=weights,
+    ).fit()
+    infl = res.get_influence()
+    dep_params = res.cov_struct.dep_params
+    d_params = []
+    for g in range(12):
+        ix = groups != g
+        cs = cov_struct.Exchangeable()
+        cs.dep_params = dep_params
+        mod_g = gee.GEE(
+            endog[ix],
+            exog[ix],
+            groups[ix],
+            family=family,
+            cov_struct=cs,
+            weights=weights[ix] if weighted else None,
+            update_dep=False,
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", IterationLimitWarning)
+            res_g = mod_g.fit(maxiter=1, start_params=res.params)
+        d_params.append(res.params - res_g.params)
+    # params of the full fit solve the score equations up to ctol
+    assert_allclose(infl.d_params, d_params, rtol=1e-6)
+    assert_allclose(infl.leverage.sum(), 3, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "kind, make_cov",
+    [
+        # the default dependence structures of the two models
+        ("ordinal", cov_struct.OrdinalIndependence),
+        ("nominal", cov_struct.NominalIndependence),
+        ("ordinal", lambda: cov_struct.GlobalOddsRatio("ordinal")),
+    ],
+    ids=["ordinal", "nominal", "ordinal-odds-ratio"],
+)
+def test_influence_multicategory(kind, make_cov):
+    # OrdinalGEE and NominalGEE: one scoring step from the params without each
+    # group, dependence held fixed, as in test_influence_one_step
+    path = Path(__file__).parent / "results"
+    data = pd.read_csv(path / f"gee_{kind}_multgee.csv")
+    if kind == "ordinal":
+        model_class, exog = gee.OrdinalGEE, data[["x"]]
+    else:
+        model_class, exog = gee.NominalGEE, tools.add_constant(data[["x"]])
+    groups = data["id"].to_numpy()
+
+    def make_model(keep, cs, update_dep):
+        return model_class(
+            data["y"][keep],
+            exog[keep],
+            groups[keep],
+            time=data["time"][keep],
+            cov_struct=cs,
+            update_dep=update_dep,
+        )
+
+    res = make_model(np.ones(len(data), bool), make_cov(), True).fit()
+    infl = res.get_influence()
+    dep_params = res.cov_struct.dep_params
+    d_params = []
+    for g in infl.group_labels[:20]:
+        cs = make_cov()
+        cs.dep_params = dep_params
+        mod_g = make_model(groups != g, cs, False)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", IterationLimitWarning)
+            res_g = mod_g.fit(maxiter=1, start_params=res.params)
+        d_params.append(res.params - res_g.params)
+    # rtol: params of the full fit solve the score equations up to ctol
+    assert_allclose(infl.d_params[:20], d_params, rtol=1e-5)
+    assert_allclose(infl.leverage.sum(), len(res.params), rtol=1e-10)
+
+
+def test_influence_bias_reduced():
+    # the Mancl-DeRouen covariance is the sum of outer products of d_params
+    endog, exog, groups, _ = _influence_data(families.Binomial())
+    mod = gee.GEE(
+        endog,
+        exog,
+        groups,
+        family=families.Binomial(),
+        cov_struct=cov_struct.Exchangeable(),
+    )
+    res = mod.fit(cov_type="bias_reduced")
+    infl = res.get_influence()
+    assert_allclose(infl.d_params.T @ infl.d_params, res.cov_robust_bc, rtol=1e-10)
+
+
+def test_influence_summary_frame():
+    endog, exog, groups, _ = _influence_data(families.Gaussian())
+    labels = np.repeat([f"g{g:02d}" for g in range(12)], 4)
+    df = pd.DataFrame(exog[:, 1:], columns=["x1", "x2"])
+    df["y"], df["g"] = endog, labels
+    res = gee.GEE.from_formula("y ~ x1 + x2", groups="g", data=df).fit()
+    infl = res.get_influence()
+    frame = infl.summary_frame()
+    assert_equal(list(frame.index), sorted(set(labels)))
+    assert_equal(
+        list(frame.columns),
+        ["dfb_Intercept", "dfb_x1", "dfb_x2", "cooks_d", "leverage"],
+    )
+    cov_naive = res.cov_naive
+    assert_allclose(
+        frame.iloc[:, :3], infl.d_params / np.sqrt(np.diag(cov_naive)), rtol=1e-12
+    )
+    cooks = [d @ np.linalg.inv(cov_naive) @ d / 3 for d in infl.d_params]
+    assert_allclose(frame["cooks_d"], cooks, rtol=1e-10)
+    assert_allclose(frame["leverage"], infl.leverage, rtol=1e-12)
+
+
+def test_influence_leverage_one():
+    # a group with its own dummy has a leverage eigenvalue of 1
+    endog, exog, groups, _ = _influence_data(families.Gaussian())
+    exog = np.column_stack((exog, groups == 0))
+    res = gee.GEE(endog, exog, groups).fit()
+    infl = res.get_influence()
+    assert np.isnan(infl.d_params[0]).all()
+    assert np.isnan(infl.cooks_distance[0])
+    assert np.isfinite(infl.d_params[1:]).all()
+
+
+def test_influence_constraint():
+    endog, exog, groups, _ = _influence_data(families.Gaussian())
+    lhs = np.array([[0.0, 1.0, 1.0]])
+    res = gee.GEE(endog, exog, groups, constraint=(lhs, np.zeros(1))).fit()
+    with pytest.raises(NotImplementedError, match="constrained"):
+        res.get_influence()
+
+
+def _maee_data(family):
+    rng = np.random.default_rng(3)
+    # np.repeat needs intp counts, which are 32 bit on Pyodide
+    sizes = rng.integers(4, 9, size=8).astype(np.intp)
+    groups = np.repeat(np.arange(8), sizes)
+    n = len(groups)
+    exog = np.column_stack([np.ones(n), rng.normal(size=n), rng.normal(size=n)])
+    u = rng.normal(size=8)[groups]
+    if family == "gaussian":
+        endog = exog @ [1, 0.5, -0.5] + u + rng.normal(size=n)
+    else:
+        lpr = exog @ [0, 0.5, -0.5] + u
+        endog = (rng.uniform(size=n) < 1 / (1 + np.exp(-lpr))).astype(float)
+    return endog, exog, groups
+
+
+@pytest.mark.parametrize(
+    "family, dep_params, params",
+    [
+        # fixed point of the MAEE equations computed separately with numpy
+        ("gaussian", 0.3618676571316427, [1.27795243, 0.66920076, -0.52463231]),
+        ("binomial", 0.2948860925990428, [0.29951264, 1.00744746, -0.66875185]),
+    ],
+)
+def test_exchangeable_bias_correction(family, dep_params, params):
+    endog, exog, groups = _maee_data(family)
+    fam = {"gaussian": families.Gaussian(), "binomial": families.Binomial()}[family]
+    model = gee.GEE(
+        endog,
+        exog,
+        groups=groups,
+        family=fam,
+        cov_struct=cov_struct.Exchangeable(bias_correction=True),
+    )
+    res = model.fit(maxiter=200, ctol=1e-12)
+    alpha = res.cov_struct.dep_params
+    assert_allclose(alpha, dep_params, rtol=1e-8)
+    assert_allclose(res.params, params, rtol=1e-6)
+
+    # MAEE moment equations hold, with (I - H)^{-1} = V (V - D B^{-1} D')^{-1}
+    lpr = exog @ res.params
+    mu = fam.link.inverse(lpr)
+    a = fam.variance(mu)
+    d = exog * fam.link.inverse_deriv(lpr)[:, None]
+    idx = [np.flatnonzero(groups == k) for k in np.unique(groups)]
+    vmats = []
+    for ix in idx:
+        r = alpha * np.ones((len(ix), len(ix)))
+        np.fill_diagonal(r, 1)
+        vmats.append(np.sqrt(np.outer(a[ix], a[ix])) * r)
+    bmat = sum(
+        d[ix].T @ np.linalg.solve(v, d[ix]) for ix, v in zip(idx, vmats, strict=True)
+    )
+    diag, pair, npairs = 0.0, 0.0, 0.0
+    for ix, v in zip(idx, vmats, strict=True):
+        omega = d[ix] @ np.linalg.solve(bmat, d[ix].T)
+        cmat = v @ np.linalg.inv(v - omega)
+        e = endog[ix] - mu[ix]
+        amat = np.outer(cmat @ e, e) / np.sqrt(np.outer(a[ix], a[ix]))
+        diag += np.trace(amat)
+        m = len(ix)
+        # amat is not symmetric: both products of a pair enter, so that the
+        # estimate does not depend on the order within the group
+        both = (amat[j, k] + amat[k, j] for j in range(m) for k in range(j + 1, m))
+        pair += sum(both) / 2
+        npairs += m * (m - 1) / 2
+    scale = diag / (len(endog) - exog.shape[1])
+    assert_allclose(alpha, pair / npairs / scale, rtol=1e-8)
+
+    # without the correction the estimate is unchanged
+    res0 = gee.GEE(
+        endog,
+        exog,
+        groups=groups,
+        family=fam,
+        cov_struct=cov_struct.Exchangeable(bias_correction=False),
+    ).fit()
+    res1 = gee.GEE(
+        endog, exog, groups=groups, family=fam, cov_struct=cov_struct.Exchangeable()
+    ).fit()
+    assert_allclose(res0.cov_struct.dep_params, res1.cov_struct.dep_params, rtol=0)
+
+
+@pytest.mark.parametrize("family", ["gaussian", "binomial"])
+def test_exchangeable_bias_correction_row_order(family):
+    # an exchangeable structure cannot depend on the order within a group
+    endog, exog, groups = _maee_data(family)
+    fam = {"gaussian": families.Gaussian(), "binomial": families.Binomial()}[family]
+    rng = np.random.default_rng(12)
+    order = np.concatenate(
+        [rng.permutation(np.flatnonzero(groups == k)) for k in np.unique(groups)]
+    )
+    assert (order != np.arange(len(order))).any()
+    res = []
+    for ix in (np.arange(len(order)), order):
+        model = gee.GEE(
+            endog[ix],
+            exog[ix],
+            groups=groups[ix],
+            family=fam,
+            cov_struct=cov_struct.Exchangeable(bias_correction=True),
+        )
+        res.append(model.fit(maxiter=200, ctol=1e-12))
+    alpha = [r.cov_struct.dep_params for r in res]
+    assert_allclose(alpha[1], alpha[0], rtol=1e-8)
+    assert_allclose(res[1].params, res[0].params, rtol=1e-6)
+
+
+def test_exchangeable_bias_correction_weights():
+    endog, exog, groups = _maee_data("gaussian")
+    model = gee.GEE(
+        endog,
+        exog,
+        groups=groups,
+        weights=np.ones(len(endog)),
+        cov_struct=cov_struct.Exchangeable(bias_correction=True),
+    )
+    with pytest.raises(NotImplementedError, match="weights"):
+        model.fit()

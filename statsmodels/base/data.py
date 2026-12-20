@@ -15,11 +15,7 @@ from pandas import DataFrame, MultiIndex, Series, isnull
 from statsmodels.tools._decorators import cache_readonly, cache_writable
 import statsmodels.tools.data as data_util
 from statsmodels.tools.sm_exceptions import MissingDataError
-
-
-def _asarray_2dcolumns(x):
-    if np.asarray(x).ndim > 1 and np.asarray(x).squeeze().ndim == 1:
-        return
+from statsmodels.tools.validation.validation import _to_float
 
 
 def _asarray_2d_null_rows(x):
@@ -423,10 +419,13 @@ class ModelData:
         # for consistent outputs if endog is (n,1)
         # We call __array__() to convert to an array if the object is array-like
         # but not yet an array. For actual ndarrays, this does nothing.
-        yarr = self._get_yarr(endog.__array__())
+        # nullable dtypes convert before __array__(), which raises on pd.NA
+        endog = _to_float(endog)
+        yarr = _to_float(self._get_yarr(endog.__array__()))
         xarr = None
         if exog is not None:
-            xarr = self._get_xarr(exog.__array__())
+            exog = _to_float(exog)
+            xarr = _to_float(self._get_xarr(exog.__array__()))
             if xarr.ndim == 1:
                 xarr = xarr[:, None]
             if xarr.ndim != 2:
@@ -612,9 +611,11 @@ class PandasData(ModelData):
     """
 
     def _convert_endog_exog(self, endog, exog=None):
-        # TODO: remove this when we handle dtype systematically
-        endog = np.asarray(endog)
-        exog = exog if exog is None else np.asarray(exog, dtype=float)
+        # A DataFrame with nullable columns is an object array, and one with NA
+        # cannot be converted to float: convert the columns, NA becomes NaN
+        endog = np.asarray(_to_float(endog))
+        if exog is not None:
+            exog = np.asarray(_to_float(exog), dtype=float)
         if endog.dtype == object:
             raise ValueError(
                 "Pandas data cast to numpy dtype of object. "

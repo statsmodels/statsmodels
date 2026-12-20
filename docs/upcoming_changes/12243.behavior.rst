@@ -1,0 +1,6 @@
+- The robust norms ``HuberT``, ``RamsayE``, ``AndrewWave``, ``TrimmedMean``,
+  ``Hampel``, ``TukeyBiweight``, ``TukeyQuartic`` and ``StudentT`` store their
+  tuning constants as float, and an integer array constant as a double array,
+  instead of the value as given. With a uint8 ``a`` in ``RamsayE`` the results
+  were wrong, and with an int8 ``df`` in ``StudentT`` too; an int16 ``df`` lost
+  precision and a uint8 ``df`` raised an ``OverflowError``. :pr:`12243`

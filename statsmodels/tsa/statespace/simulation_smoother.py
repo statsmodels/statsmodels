@@ -200,6 +200,7 @@ class SimulationSmoother(KalmanSmoother):
             out = out + (simulator,)
         return out
 
+    @deprecate_kwarg("random_state", "rng")
     def simulator(self, nsimulations, rng=None):
         """
         Retrieve a simulator for the statespace model
@@ -214,6 +215,11 @@ class SimulationSmoother(KalmanSmoother):
             array of ints, a new ``Generator`` is created, seeded with
             `rng`. If `rng` is already a ``Generator`` or ``RandomState``
             instance, that instance is used.
+
+            .. deprecated:: 0.15
+
+               random_state has been deprecated. In-line with SPEC-007, use
+               rng for passing a random number generator or seed.
 
         Returns
         -------

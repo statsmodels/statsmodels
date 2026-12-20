@@ -1,5 +1,6 @@
 __all__ = [
     "HurdleCountModel",
+    "TruncatedLFGeneralizedPoisson",
     "TruncatedLFNegativeBinomialP",
     "TruncatedLFPoisson",
 ]
@@ -8,6 +9,7 @@ from copy import deepcopy
 import warnings
 
 import numpy as np
+from scipy import optimize
 from scipy.linalg import block_diag
 
 import statsmodels.base.model as base
@@ -223,18 +225,23 @@ class TruncatedLFGeneric(CountModel):
         """
         return self.score_obs(params).sum(0)
 
+    def _get_start_params(self):
+        # estimates of the untruncated model for the truncated counts
+        offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
+        if np.size(offset) == 1 and offset == 0:
+            offset = None
+        model = self.model_main.__class__(self.endog, self.exog,
+                                          offset=offset)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", category=ConvergenceWarning)
+            start_params = model.fit(disp=0).params
+        return start_params
+
     def fit(self, start_params=None, method="bfgs", maxiter=35,
             full_output=1, disp=1, callback=None,
             cov_type="nonrobust", cov_kwds=None, use_t=None, **kwargs):
         if start_params is None:
-            offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
-            if np.size(offset) == 1 and offset == 0:
-                offset = None
-            model = self.model_main.__class__(self.endog, self.exog,
-                                              offset=offset)
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", category=ConvergenceWarning)
-                start_params = model.fit(disp=0).params
+            start_params = self._get_start_params()
 
         # Todo: check how we can to this in __init__
         k_params = self.df_model + 1 + self.k_extra
@@ -282,7 +289,7 @@ class TruncatedLFGeneric(CountModel):
                                               offset=offset)
             start_params = model.fit_regularized(
                 start_params=start_params, method=method, maxiter=maxiter,
-                full_output=full_output, disp=0, callback=callback,
+                full_output=full_output, disp=0,
                 alpha=alpha_p, trim_mode=trim_mode,
                 auto_trim_tol=auto_trim_tol,
                 size_trim_tol=size_trim_tol, qc_tol=qc_tol, **kwargs).params
@@ -659,6 +666,18 @@ class TruncatedLFGeneralizedPoisson(TruncatedLFGeneric):
         the support of the distribution. pmf(k) = 0 for k <= truncation.
         Observations with ``endog <= truncation`` are dropped from the
         data of the model.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       ``fit`` starts at the estimates of the truncated Poisson model and the
+       ``alpha`` that maximizes the log-likelihood given these estimates when
+       ``start_params`` is not given. It started at the estimates of the
+       untruncated generalized Poisson model with ``p=1`` fitted to the
+       truncated counts, so that the default fit could fail to converge or
+       stop at a negative ``alpha`` outside of the parameter space, for
+       example for counts that are not overdispersed.
     """.format(
            params=base._model_params_doc,
            extra_params="""offset : array_like, optional
@@ -699,6 +718,35 @@ class TruncatedLFGeneralizedPoisson(TruncatedLFGeneric):
         self.result_class_wrapper = TruncatedLFGenericResultsWrapper
         self.result_class_reg = L1TruncatedLFGenericResults
         self.result_class_reg_wrapper = L1TruncatedLFGenericResultsWrapper
+
+    def _get_start_params(self):
+        # The generic start values are the estimates of the untruncated model
+        # with p=1, whatever the model's p, fitted to the truncated counts.
+        # That fit underestimates alpha, and its negative estimate can be
+        # outside of the parameter space, where 1 + alpha * mu**(p - 1) and
+        # mu + alpha * mu**(p - 1) * y are positive. Start at the truncated
+        # Poisson estimates, and the alpha that maximizes the log-likelihood
+        # given these estimates.
+        model = TruncatedLFPoisson(
+            self.endog,
+            self.exog,
+            offset=getattr(self, "offset", None),
+            exposure=self._exposure_main(),
+            truncation=self.truncation,
+        )
+        start_params = model.fit(method="newton", disp=0).params
+        mu = self.model_main.predict(start_params)
+        pm1 = self.model_main.parameterization
+        # the parameter space is alpha > lower, the log-likelihood goes to
+        # -inf at lower; alpha = 10 is a variance of 121 times the mean for
+        # mu = 1
+        lower = -1 / max(np.max(mu**pm1), np.max(self.endog * mu ** (pm1 - 1)))
+        res = optimize.minimize_scalar(
+            lambda alpha: -self.loglike(np.append(start_params, alpha)),
+            bounds=(lower, 10),
+            method="bounded",
+        )
+        return np.append(start_params, res.x)
 
 
 class _RCensoredGeneric(CountModel):
@@ -875,7 +923,7 @@ class _RCensoredGeneric(CountModel):
                                               offset=offset)
             start_params = model.fit_regularized(
                 start_params=start_params, method=method, maxiter=maxiter,
-                full_output=full_output, disp=0, callback=callback,
+                full_output=full_output, disp=0,
                 alpha=alpha_p, trim_mode=trim_mode,
                 auto_trim_tol=auto_trim_tol,
                 size_trim_tol=size_trim_tol, qc_tol=qc_tol, **kwargs).params
@@ -1376,7 +1424,6 @@ class HurdleCountModel(CountModel):
             maxiter=maxiter,
             full_output=full_output,
             disp=False,
-            callback=callback,
             alpha=alpha1,
             trim_mode=trim_mode,
             auto_trim_tol=auto_trim_tol,
@@ -1391,7 +1438,6 @@ class HurdleCountModel(CountModel):
             maxiter=maxiter,
             full_output=full_output,
             disp=False,
-            callback=callback,
             alpha=alpha2,
             trim_mode=trim_mode,
             auto_trim_tol=auto_trim_tol,

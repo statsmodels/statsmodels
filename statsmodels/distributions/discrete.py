@@ -499,7 +499,14 @@ class DiscretizedCount(rv_discrete):
     add_scale : bool, optional
         If True (default), then the scale of the base distribution is added
         as parameter for the discrete distribution. The scale parameter is in
-        the last position.
+        the last position. It is called ``s``, or ``scale`` if the base
+        distribution has a shape parameter called ``s``, as ``lognorm``.
+
+        .. versionchanged:: 0.16.0
+
+           The scale parameter is called ``scale`` if the base distribution
+           has a shape parameter ``s``. Before, such a distribution raised
+           SyntaxError (duplicate argument ``s``).
     kwds : keyword arguments
         The extra keyword arguments are used delegated to the ``__init__`` of
         the super class.
@@ -544,9 +551,12 @@ class DiscretizedCount(rv_discrete):
         self._ctor_param = distr._ctor_param
         self.add_scale = add_scale
         if distr.shapes is not None:
-            self.k_shapes = len(distr.shapes.split(","))
+            shapes = [name.strip() for name in distr.shapes.split(",")]
+            self.k_shapes = len(shapes)
             if add_scale:
-                kwds.update({"shapes": distr.shapes + ", s"})
+                # lognorm and others have a shape parameter called s
+                scale = "scale" if "s" in shapes else "s"
+                kwds.update({"shapes": f"{distr.shapes}, {scale}"})
                 self.k_shapes += 1
             else:
                 kwds.update({"shapes": distr.shapes})
@@ -668,6 +678,18 @@ class DiscretizedModel(GenericLikelihoodModel):
     --------
     DiscretizedCount
 
+    Notes
+    -----
+    The parameters are the shape parameters of `distr` and have their names,
+    ``distr.shapes``.
+
+    .. versionchanged:: 0.16.0
+
+       The parameters are named after the shape parameters of `distr`, for
+       example ``a`` and ``s`` for a discretized gamma distribution. They
+       were called ``par0``, ``par1``, ..., also in string hypotheses of
+       ``t_test`` and ``wald_test``.
+
     Examples
     --------
     >>> import numpy as np
@@ -687,7 +709,10 @@ class DiscretizedModel(GenericLikelihoodModel):
         if exog is not None:
             raise ValueError("exog is not supported")
 
-        super().__init__(endog, exog, distr=distr)
+        names = None
+        if distr.shapes:
+            names = [name.strip() for name in distr.shapes.split(",")]
+        super().__init__(endog, exog, distr=distr, extra_params_names=names)
         self._init_keys.append("distr")
         self.df_resid = len(endog) - distr.k_shapes
         self.df_model = 0

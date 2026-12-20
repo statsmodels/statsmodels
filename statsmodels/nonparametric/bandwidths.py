@@ -6,6 +6,7 @@ from scipy.stats import norm, scoreatpercentile
 
 from statsmodels.nonparametric import kde_kernels as kernels
 from statsmodels.tools.validation import array_like, float_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 def _select_sigma(x, percentile=25):
@@ -35,6 +36,7 @@ def _select_sigma(x, percentile=25):
     ----------
     Silverman (1986) p.47
     """
+    x = _check_complex(x, "x")
     percentile, normalize = _normal_percentile_range(percentile)
     iqr = scoreatpercentile(x, 100 - percentile) - scoreatpercentile(x, percentile)
     IQR = iqr / normalize
@@ -147,6 +149,12 @@ def bw_scott(x, kernel=None):
 
     If the IQR is 0, A = std(x, ddof=1).
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
 
@@ -182,6 +190,12 @@ def bw_silverman(x, kernel=None):
        IQR = np.subtract.reduce(np.percentile(x, [75,25]))
 
     If the IQR is 0, A = std(x, ddof=1).
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------
@@ -230,6 +244,12 @@ def bw_normal_reference(x, kernel=None):
     When using a Gaussian kernel this is equivalent to the 'scott' bandwidth up
     to two decimal places. This is the accuracy to which the 'scott' constant is
     specified.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------
@@ -470,6 +490,12 @@ def select_bandwidth(x, bw, kernel, *, weights=None):
     the variance of a weighted kernel density estimate. Observations with
     weight zero have no effect: the bandwidth is the bandwidth of the
     observations with positive weights.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------

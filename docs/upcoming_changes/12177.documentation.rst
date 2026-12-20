@@ -1,0 +1,2 @@
+- ``RegularizedInvCovariance.approx_inv_cov`` documents that it returns None
+  before ``fit``. :pr:`12177`

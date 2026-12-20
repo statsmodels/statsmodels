@@ -3351,7 +3351,8 @@ def test_ridge_optimizer_failure_warns_jac(opt_method):
     # The warning of a failed ridge fit used the jac of the result of
     # scipy.optimize.minimize, which is None for newton-cg if it stops in its
     # first iteration and a list for trust-constr, and raised TypeError.
-    # Both fits fail at the default start (zeros), on every platform:
+    # Both fits fail at the start zero, on every platform (the default start
+    # of the Gamma model is elsewhere, so zero is given):
     # - newton-cg: the canonical link of the Gamma family gives an infinite
     #   mean at zero, so that the gradient is nan and the conjugate gradient
     #   loop of the first iteration does not stop (comparisons with nan are
@@ -3376,9 +3377,12 @@ def test_ridge_optimizer_failure_warns_jac(opt_method):
         endog = rng.poisson(np.exp(0.5 + exog[:, 1] / 1000))
         model = GLM(endog, exog, family=sm.families.Poisson())
         alpha = 1e-3
+    start = np.zeros(exog.shape[1])
     with np.errstate(all="ignore"):
         with pytest.warns(ConvergenceWarning, match="ridge optimization may") as rec:
-            res = model.fit_regularized(alpha=alpha, L1_wt=0, opt_method=opt_method)
+            res = model.fit_regularized(
+                alpha=alpha, L1_wt=0, start_params=start, opt_method=opt_method
+            )
     assert len(rec) == 1
     ngrad = float(re.search(r"\|grad\|=(\S+)", str(rec[0].message)).group(1))
 
@@ -3395,6 +3399,109 @@ def test_ridge_optimizer_failure_warns_jac(opt_method):
         # the message has 6 decimals, which for a norm of about 1e3 is a
         # relative rounding error of at most 5e-10
         assert_allclose(ngrad, np.linalg.norm(grad), rtol=1e-9)
+
+
+def _regularized_start_case(name, rng):
+    # data, family, offset, and for the link: the mean, the score term
+    # (y - mu) / (V(mu) g'(mu)) and the weight 1 / (V(mu) g'(mu)**2)
+    n = 300
+    exog = add_constant(rng.uniform(-1, 1, size=(n, 2)))
+    offset = None
+    if name == "gamma-inverse":
+        mu = 1 / (exog @ [0.5, 0.1, -0.1])
+        endog = rng.gamma(3.0, mu / 3.0)
+        family = sm.families.Gamma()
+        funcs = (lambda e: 1 / e, lambda y, m: m - y, lambda m: m**2)
+    elif name == "binomial-log":
+        mu = np.exp(exog @ [-1.0, 0.3, -0.2])
+        endog = (rng.uniform(size=n) < mu).astype(float)
+        family = sm.families.Binomial(sm.families.links.Log())
+        funcs = (np.exp, lambda y, m: (y - m) / (1 - m), lambda m: m / (1 - m))
+    else:
+        if name == "poisson-identity-offset":
+            # The mean at zero is the offset, outside of the domain for -5,
+            # inside for 1. A start that ignores the offset has a mean of
+            # about the true mean plus the average offset, -3.8, which is
+            # negative where the offset is -5.
+            offset = np.where(rng.uniform(size=n) < 0.8, -5.0, 1.0)
+            mu = exog @ [6.0, 0.5, 0.2] + offset
+        else:
+            mu = exog @ [3.0, 0.5, 0.2]
+        endog = rng.poisson(mu).astype(float)
+        family = sm.families.Poisson(sm.families.links.Identity())
+        funcs = (lambda e: e, lambda y, m: (y - m) / m, lambda m: 1 / m)
+    return exog, endog, offset, family, funcs
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["gamma-inverse", "binomial-log", "poisson-identity", "poisson-identity-offset"],
+)
+@pytest.mark.parametrize(
+    "kwds, rtol",
+    [
+        # BFGS stops at a gradient of 1e-5 and slsqp at its accuracy, about
+        # 1e-4 relative for the smallest coefficient here
+        pytest.param({"L1_wt": 0.0}, 1e-3, id="ridge"),
+        pytest.param({"L1_wt": 0.5}, 1e-7, id="elastic_net"),
+        pytest.param({"L1_wt": 1.0}, 1e-7, id="lasso"),
+        pytest.param({"method": "l1_slsqp"}, 1e-3, id="l1_slsqp"),
+    ],
+)
+def test_regularized_start_outside_domain(name, kwds, rtol):
+    # The mean at the default start zero is infinite for the inverse power
+    # link of Gamma, 1 for the log link of Binomial and 0 for the identity
+    # link of Poisson. Every fit failed there: zeros or nan.
+    rng = np.random.default_rng(5413)
+    exog, endog, offset, family, funcs = _regularized_start_case(name, rng)
+    inverse, score_term, weight = funcs
+    with pytest.warns(DomainWarning):
+        model = GLM(endog, exog, family=family, offset=offset)
+    alpha = 0.01
+    with warnings.catch_warnings():
+        # The coordinate descent repeats the DomainWarning of the link for
+        # each coefficient and sweep
+        warnings.simplefilter("ignore", DomainWarning)
+        res = model.fit_regularized(alpha=alpha, **kwds)
+
+    # Fisher scoring for the minimum of
+    # -llf / n + alpha * ((1 - w) * |params|**2 / 2 + w * |params|_1),
+    # with the signs of the unpenalized estimates, which none of the
+    # penalized estimates changes
+    l1_wt = kwds.get("L1_wt", 1.0)
+    start = model.fit().params
+    sign = np.sign(start)
+    params = start.copy()
+    n = exog.shape[0]
+    linpred_offset = 0.0 if offset is None else offset
+    for _ in range(50):
+        mu = inverse(exog @ params + linpred_offset)
+        grad = exog.T @ score_term(endog, mu) / n
+        grad -= alpha * ((1 - l1_wt) * params + l1_wt * sign)
+        hess = (exog.T * weight(mu)) @ exog / n + alpha * (1 - l1_wt) * np.eye(3)
+        params = params + np.linalg.solve(hess, grad)
+    assert_equal(np.sign(params), sign)
+    assert_allclose(res.params, params, rtol=rtol)
+
+
+@pytest.mark.parametrize(
+    "kwds",
+    [
+        pytest.param({"L1_wt": 0.0}, id="ridge"),
+        pytest.param({"L1_wt": 0.5}, id="elastic_net"),
+    ],
+)
+def test_regularized_start_zero_inside_domain(kwds):
+    # Where the mean at zero is in the domain of the family, here 0 for the
+    # identity link of Gaussian, the default start is zero
+    rng = np.random.default_rng(5414)
+    exog = add_constant(rng.uniform(-1, 1, size=(100, 2)))
+    endog = exog @ [3.0, 0.5, 0.2] + rng.standard_normal(100)
+    model = GLM(endog, exog)
+    res = model.fit_regularized(alpha=0.01, **kwds)
+    expected = model.fit_regularized(alpha=0.01, start_params=np.zeros(3), **kwds)
+    # the same computation
+    assert_allclose(res.params, expected.params, rtol=1e-14)
 
 
 class TestRegularized:
@@ -4841,6 +4948,56 @@ def test_glm_offset_exposure_length(kind):
     y = rng.poisson(2.0, size=30)
     with pytest.raises(ValueError, match=f"{kind} is not the same length as endog"):
         GLM(y, x, family=sm.families.Poisson(), **{kind: np.ones(29)})
+
+
+def _one_column(values, kind):
+    if kind == "ndarray":
+        return values[:, None]
+    return pd.DataFrame({"v": values})
+
+
+@pytest.mark.parametrize("name", ["offset", "exposure"])
+@pytest.mark.parametrize("kind", ["ndarray", "DataFrame"])
+def test_glm_offset_exposure_one_column(name, kind):
+    # An offset or exposure with one column, such as df[["off"]], is used as
+    # the 1d array
+    rng = np.random.default_rng(3907)
+    n = 100
+    x = add_constant(rng.standard_normal(n))
+    values = rng.uniform(0.5, 2.0, size=n)
+    y = rng.poisson(values * np.exp(x @ [0.2, 0.3]))
+    if name == "offset":
+        values = np.log(values)
+
+    family = sm.families.Poisson()
+    expected = GLM(y, x, family=family, **{name: values}).fit()
+    res = GLM(y, x, family=family, **{name: _one_column(values, kind)}).fit()
+    assert_equal(getattr(res.model, name).ndim, 1)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.bse, expected.bse, rtol=1e-12)
+    assert_allclose(res.fittedvalues, expected.fittedvalues, rtol=1e-12)
+
+
+@pytest.mark.parametrize("name", ["offset", "exposure"])
+@pytest.mark.parametrize("kind", ["ndarray", "DataFrame"])
+def test_glm_predict_offset_exposure_one_column(name, kind):
+    # predict used an offset or exposure with one column as an (n, 1) array,
+    # which broadcast the prediction to an (n, n) array
+    rng = np.random.default_rng(3908)
+    n = 100
+    x = add_constant(rng.standard_normal(n))
+    y = rng.poisson(np.exp(x @ [0.2, 0.3]))
+    res = GLM(y, x, family=sm.families.Poisson()).fit()
+
+    values = rng.uniform(0.5, 2.0, size=n)
+    log_values = values if name == "offset" else np.log(values)
+    kwds = {name: _one_column(values, kind)}
+    expected = np.exp(x @ res.params + log_values)
+    assert_allclose(res.predict(x, **kwds), expected, rtol=1e-12)
+    # without exog, the model's exog is used with the given values
+    assert_allclose(res.predict(**kwds), expected, rtol=1e-12)
+    pred = res.get_prediction(x, **kwds)
+    assert_allclose(pred.predicted_mean, expected, rtol=1e-12)
 
 
 def _offset_model_case(name, rng):

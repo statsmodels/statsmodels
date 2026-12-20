@@ -5,6 +5,7 @@ import numpy as np
 from scipy.interpolate import interp1d
 
 from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _to_float
 
 
 class StepFunction:
@@ -41,6 +42,10 @@ class StepFunction:
        ``y`` is used for both values of ``side``; the result depended on the
        sort algorithm before.
 
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released. ``y`` can still be complex.
+
     Examples
     --------
     >>> import numpy as np
@@ -71,7 +76,9 @@ class StepFunction:
             raise ValueError(msg)
         self.side = side
 
-        _x = array_like(x, "x", dtype=None, mindim=0, shape=(None,))
+        _x = array_like(
+            x, "x", dtype=None, mindim=0, shape=(None,), allow_complex=False
+        )
         _y = array_like(y, "y", dtype=None, mindim=0, shape=(None,))
 
         if _x.shape != _y.shape:
@@ -89,7 +96,7 @@ class StepFunction:
 
     def __call__(self, time):
 
-        tind = np.searchsorted(self.x, time, self.side) - 1
+        tind = np.searchsorted(self.x, _to_float(time), self.side) - 1
         tind = np.maximum(tind, 0)
         return self.y[tind]
 
@@ -109,6 +116,14 @@ class ECDF(StepFunction):
     Returns
     -------
     Empirical CDF as a step function.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     Examples
     --------
@@ -159,6 +174,14 @@ class ECDFDiscrete(StepFunction):
     -------
     Weighted ECDF as a step function.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` and ``freq_weights`` with a nonzero imaginary part are deprecated
+       and give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+       0.18 is released.
+
     Examples
     --------
     >>> import numpy as np
@@ -188,7 +211,9 @@ class ECDFDiscrete(StepFunction):
         else:
             x = np.asarray(x)
         assert len(freq_weights) == len(x)
-        w = np.asarray(freq_weights)
+        w = array_like(
+            freq_weights, "freq_weights", dtype=np.floating, allow_complex=False
+        )
         sw = np.sum(w)
         assert sw > 0
         ax = x.argsort()
@@ -224,8 +249,16 @@ def monotone_fn_inverter(fn, x, vectorized=True, **keywords):
     callable
         Linearly interpolated approximation to the inverse of `fn`,
         constructed with `scipy.interpolate.interp1d`.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer or boolean grid ``x`` is converted to double before `fn`
+       is evaluated. NumPy evaluates functions such as ``np.sqrt`` of int8
+       data in half precision, which moved the range of the inverse.
     """
-    x = np.asarray(x)
+    x = array_like(x, "x", dtype=np.floating)
     if vectorized:
         y = fn(x, **keywords)
     else:

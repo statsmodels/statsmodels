@@ -21,6 +21,7 @@ from statsmodels.stats.power import ncf_cdf, ncf_ppf
 from statsmodels.stats.robust_compare import TrimmedMean, scale_transform
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.validation import array_like, float_like, string_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 def effectsize_oneway(means, vars_, nobs, use_var="unequal", ddof_between=0):
@@ -86,6 +87,12 @@ def effectsize_oneway(means, vars_, nobs, use_var="unequal", ddof_between=0):
     We might add additional returns, if those are needed to support power
     and sample size applications.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``means``, ``vars_`` and ``nobs`` with a nonzero imaginary part are
+       deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
+
     Examples
     --------
     The following shows how to compute effect size and power for each of the
@@ -138,15 +145,15 @@ def effectsize_oneway(means, vars_, nobs, use_var="unequal", ddof_between=0):
     0.3765792117047725
 
     """
+    means = array_like(means, "means", dtype=np.floating, allow_complex=False)
+    vars_ = array_like(vars_, "vars_", dtype=np.floating, allow_complex=False)
+    nobs = array_like(nobs, "nobs", dtype=np.floating, allow_complex=False)
     # the code here is largely a copy of onway_generic with adjustments
     use_var = string_like(
         use_var, "use_var", options=("unequal", "equal", "bf"), lower=True
     )
-    means = np.asarray(means)
     n_groups = means.shape[0]
 
-    vars_ = np.asarray(vars_)
-    nobs = np.asarray(nobs)
     if np.any(vars_ < 0):
         raise ValueError("vars_ must be non-negative")
     if np.any(nobs <= 0):
@@ -243,15 +250,22 @@ def convert_effectsize_fsqu(f2=None, eta2=None):
     EffectSizeFsquResult
         A namedtuple with f2 and eta2 as attributes.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``f2`` and ``eta2`` with a nonzero imaginary part are deprecated and give
+       a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
     if f2 is not None:
-        f2 = np.asarray(f2, dtype=float)[()]
+        f2 = array_like(f2, "f2", mindim=0)[()]
         # f2 = 0 is eta2 = 1 / inf = 0
         with np.errstate(divide="ignore"):
             eta2 = 1 / (1 + 1 / f2)
 
     elif eta2 is not None:
-        eta2 = np.asarray(eta2, dtype=float)[()]
+        eta2 = array_like(eta2, "eta2", mindim=0)[()]
         # eta2 = 1 is f2 = inf
         with np.errstate(divide="ignore"):
             f2 = eta2 / (1 - eta2)
@@ -374,7 +388,16 @@ def wellek_to_f2(eps, n_groups):
     f2 : float or ndarray
         Effect size Cohen's f-squared.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``eps`` and ``n_groups`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
     """
+    eps = _check_complex(eps, "eps")
+    n_groups = _check_complex(n_groups, "n_groups")
     f2 = 1 / n_groups * eps**2
     return f2
 
@@ -398,7 +421,17 @@ def f2_to_wellek(f2, n_groups):
     -------
     eps : float or ndarray
         Wellek's effect size used in anova equivalence test
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``f2`` and ``n_groups`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
     """
+    f2 = _check_complex(f2, "f2")
+    n_groups = _check_complex(n_groups, "n_groups")
     eps = np.sqrt(n_groups * f2)
     return eps
 
@@ -425,7 +458,17 @@ def fstat_to_wellek(f_stat, n_groups, nobs_mean):
     eps : float or ndarray
         Wellek's effect size used in anova equivalence test
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``f_stat``, ``n_groups`` and ``nobs_mean`` with a nonzero imaginary part
+       are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
+       after statsmodels 0.18 is released.
     """
+    f_stat = _check_complex(f_stat, "f_stat")
+    n_groups = _check_complex(n_groups, "n_groups")
+    nobs_mean = _check_complex(nobs_mean, "nobs_mean")
     es = f_stat * (n_groups - 1) / nobs_mean
     return es
 
@@ -437,10 +480,27 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
     This does not yet handle non-negativity constraint on nc.
     Currently only two-sided alternative is supported.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``f_stat``, ``df`` and ``alpha`` with a nonzero imaginary part are
+       deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
+
     Parameters
     ----------
-    f_stat : float
-        F-statistic for which the noncentrality parameter is inverted.
+    f_stat : float or array_like
+        F-statistic for which the noncentrality parameter is inverted, or a
+        1-d array of k F-statistics. A 2-d array with one column of k
+        F-statistics is accepted as well.
+
+        .. versionchanged:: 0.16.0
+
+           An array of k F-statistics returns their k confidence intervals
+           in the rows of a (k, 2) array, also for k = 1, for which the
+           interval had shape (2,). Before, the limits of a 1-d array of two
+           F-statistics were the lower limit of the first and the upper
+           limit of the second, and other lengths raised. A 2-d array with
+           more than one column raises ValueError.
     df : tuple
         degrees of freedom ``df = (df1, df2)`` where
 
@@ -455,7 +515,8 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
     Returns
     -------
     ndarray
-        Lower and upper confidence limits for the noncentrality parameter.
+        Lower and upper confidence limits for the noncentrality parameter, of
+        shape (2,) for a float `f_stat` and (k, 2) for k F-statistics.
 
     See Also
     --------
@@ -474,6 +535,9 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
        Contrast Analysis.” Psychological Methods 9 (2): 164-82.
        https://doi.org/10.1037/1082-989X.9.2.164.
     """
+    f_stat = array_like(f_stat, "f_stat", mindim=0, maxdim=2)
+    df = _check_complex(df, "df")
+    alpha = _check_complex(alpha, "alpha")
 
     df1, df2 = df
     alternative = string_like(
@@ -487,7 +551,15 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
     alpha = float_like(alpha, "alpha")
     if not 0 < alpha < 1:
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    if f_stat.ndim == 2 and f_stat.shape[1] != 1:
+        raise ValueError(
+            "f_stat must be a float, a 1-d array or a 2-d array with one "
+            f"column, got shape {f_stat.shape}"
+        )
     alpha1s = alpha / 2
+    # the F-statistics in the rows and the two confidence levels in the
+    # columns, a float f_stat gives a 1-d interval
+    f_stat = f_stat.reshape(f_stat.shape[:1] + (1,))
     ci = ncfdtrinc(df1, df2, [1 - alpha1s, alpha1s], f_stat)
 
     return ci
@@ -534,11 +606,23 @@ def confint_effectsize_oneway(f_stat, df, alpha=0.05, nobs=None):
     This does not yet handle non-negativity constraint on nc.
     Currently only two-sided alternative is supported.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``f_stat``, ``df``, ``alpha`` and ``nobs`` with a nonzero imaginary part
+       are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
+       after statsmodels 0.18 is released.
+
     Parameters
     ----------
-    f_stat : float
+    f_stat : float or array_like
         F-statistic for which the effect size confidence interval is
-        computed.
+        computed, or a 1-d array of k F-statistics, as in
+        `confint_noncentrality`.
+
+        .. versionchanged:: 0.16.0
+
+           An array of k F-statistics returns their k confidence intervals
+           in the rows of (k, 2) arrays, as in `confint_noncentrality`.
     df : tuple
         degrees of freedom ``df = (df1, df2)`` where
 
@@ -554,7 +638,9 @@ def confint_effectsize_oneway(f_stat, df, alpha=0.05, nobs=None):
     Returns
     -------
     ConfintEffectSizeResult
-        Namedtuple with effect size and confidence attributes.
+        Namedtuple with effect size and confidence attributes. Each holds
+        the values at the lower and the upper confidence limit, of shape (2,)
+        for a float `f_stat` and (k, 2) for k F-statistics.
 
     See Also
     --------
@@ -572,6 +658,8 @@ def confint_effectsize_oneway(f_stat, df, alpha=0.05, nobs=None):
     >>> ci_nc = confint_noncentrality(f_stat, (df1, df2), alpha=0.1)
     >>> ci_es = smo._fstat2effectsize(ci_nc / df1, (df1, df2))
     """
+    df = _check_complex(df, "df")
+    nobs = _check_complex(nobs, "nobs")
 
     df1, df2 = df
     if nobs is None:
@@ -673,14 +761,21 @@ def anova_generic(
 
     Parameters
     ----------
-    means : ndarray
+    means : array_like
         Mean of samples to be compared
     variances : float or array_like
         Residual (within) variance of each sample or pooled.
         If ``variances`` is scalar, then it is interpreted as pooled variance
-        that is the same for all samples, ``use_var`` will be ignored.
-        Otherwise, the variances are used depending on the ``use_var`` keyword.
-    nobs : ndarray
+        that is the same for all samples. The test still depends on the
+        ``use_var`` keyword, for example the Welch correction is applied
+        with "unequal".
+
+        .. versionchanged:: 0.16.0
+
+           With ``use_var="bf"``, a scalar ``variances`` is the variance
+           of every sample. A NumPy scalar gave an infinite numerator
+           degrees of freedom, and a float or a list raised an error.
+    nobs : array_like
         Number of observations for each sample. Statistics are weighted
         corresponding to nobs. Only relative sizes are relevant, any
         proportional change to nobs does not change the effect size.
@@ -699,7 +794,27 @@ def anova_generic(
     AnovaResult
         This includes `statistic` and `pvalue`.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `variances` are converted to double. With small integer
+       `variances` and `nobs`, such as int8, their products overflowed.
+
+       Complex ``means`` or ``variances`` with a nonzero imaginary part is deprecated
+       and gives a ``FutureWarning``. It will raise a ``TypeError`` after statsmodels
+       0.18 is released.
+
+       Complex ``nobs`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     """
+    nobs = array_like(nobs, "nobs", dtype=np.floating, mindim=0, allow_complex=False)
+    means = array_like(means, "means", dtype=np.floating, mindim=0, allow_complex=False)
+    variances = array_like(
+        variances, "variances", dtype=np.floating, mindim=0, allow_complex=False
+    )
     use_var = string_like(
         use_var, "use_var", options=("unequal", "equal", "bf"), lower=True
     )
@@ -744,7 +859,8 @@ def anova_generic(
             tmp**2 / ((1.0 - nobs / nobs_t) ** 2 * variances**2 / (nobs - 1)).sum()
         )
         df_num = tmp**2 / (
-            (variances**2).sum()
+            # a scalar is the variance of each of the samples
+            np.broadcast_to(variances**2, means.shape).sum()
             + (nobs / nobs_t * variances).sum() ** 2
             - 2 * (nobs / nobs_t * variances**2).sum()
         )
@@ -781,14 +897,22 @@ def anova_oneway(
 
     Parameters
     ----------
-    data : tuple of array_like or DataFrame or Series
+    data : sequence of array_like, array_like, DataFrame or Series
         Data for k independent samples, with k >= 2.
-        The data can be provided as a tuple or list of arrays or in long
-        format with outcome observations in ``data`` and group membership in
-        ``groups``.
-    groups : ndarray or Series, optional
+        If ``groups`` is None, then each element of a tuple or list of arrays,
+        or each column of a DataFrame, is one sample.
+        If ``groups`` is given, then the data are in long format: ``data``
+        holds the outcome observations, as a 1-d array_like, Series or
+        one-column DataFrame, and ``groups`` the group membership.
+
+        .. versionchanged:: 0.16.0
+
+           Lists and one-column DataFrames in long format and DataFrames with
+           one sample per column are accepted.
+    groups : array_like or Series, optional
         If data is in long format, then groups is needed as indicator to which
-        group or sample and observations belongs.
+        group or sample and observations belongs. The samples are ordered by
+        the sorted unique values of ``groups``.
     use_var : {"unequal", "equal", "bf"}, optional
         `use_var` specified how to treat heteroscedasticity, unequal variance,
         across samples. Three approaches are available
@@ -849,6 +973,12 @@ def anova_oneway(
     The default might change to including fractional observations as in the
     original articles by Yuen.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     Brown, Morton B., and Alan B. Forsythe. 1974. “The Small Sample Behavior
@@ -860,15 +990,7 @@ def anova_oneway(
     Simulation and Computation 26 (3): 1139-1145.
     doi:10.1080/03610919708813431.
     """
-    if groups is not None:
-        uniques = np.unique(groups)
-        data = [data[groups == uni] for uni in uniques]
-    else:
-        # uniques = None  # not used yet, add to info?
-        pass
-    args = [np.asarray(x) for x in data]
-    if any(x.ndim != 1 for x in args):
-        raise ValueError("data arrays have to be one-dimensional")
+    args = _oneway_samples(data, groups)
 
     nobs = np.array([len(x) for x in args], float)
     # n_groups = len(args)  # not used
@@ -894,6 +1016,46 @@ def anova_oneway(
     )
 
     return res
+
+
+def _oneway_samples(data, groups):
+    """
+    Split the data of a oneway comparison into a list of 1-d samples
+
+    Parameters
+    ----------
+    data : sequence of array_like, array_like, DataFrame or Series
+        The samples in wide format if `groups` is None, one sample per
+        element of a sequence or per column of a DataFrame, otherwise the
+        outcome observations in long format.
+    groups : array_like or Series or None
+        Group membership of the observations in long format.
+
+    Returns
+    -------
+    list of ndarray
+        One 1-d array per sample, ordered by the sorted unique values of
+        `groups` in long format.
+    """
+    if groups is not None:
+        if isinstance(data, pd.DataFrame) and data.shape[1] == 1:
+            # keep the index, a Series of groups aligns with it as for a Series
+            data = data.iloc[:, 0]
+        if not isinstance(data, pd.Series):
+            data = array_like(data, "data", dtype=None, ndim=1)
+        if not isinstance(groups, pd.Series):
+            groups = array_like(groups, "groups", dtype=None, ndim=1)
+        data = [data[groups == uni] for uni in np.unique(groups)]
+    elif isinstance(data, pd.DataFrame):
+        # wide format, one sample per column
+        data = [data.iloc[:, i] for i in range(data.shape[1])]
+    args = [
+        array_like(x, "data", dtype=np.floating, mindim=0, allow_complex=False)
+        for x in data
+    ]
+    if any(x.ndim != 1 for x in args):
+        raise ValueError("data arrays have to be one-dimensional")
+    return args
 
 
 @dataclass(frozen=True, slots=True)
@@ -1246,6 +1408,13 @@ def equivalence_oneway_generic(
     This means that the equivalence margins are not fully comparable across
     methods for treating unequal variances.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``f_stat``, ``n_groups``, ``nobs``, ``equiv_margin``, ``df`` and
+       ``alpha`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     Wellek, Stefan. 2010. Testing Statistical Hypotheses of Equivalence and
@@ -1262,12 +1431,18 @@ def equivalence_oneway_generic(
     https://doi.org/10.1080/19466315.2019.1654915.
 
     """
+    f_stat = _check_complex(f_stat, "f_stat")
+    n_groups = _check_complex(n_groups, "n_groups")
+    nobs = _check_complex(nobs, "nobs")
+    equiv_margin = array_like(
+        equiv_margin, "equiv_margin", dtype=np.floating, mindim=0, allow_complex=False
+    )
+    df = _check_complex(df, "df")
+    alpha = _check_complex(alpha, "alpha")
     if not np.all(np.greater(equiv_margin, 0)):
         raise ValueError(
             f"equiv_margin must be positive, got {equiv_margin}"
         )
-    # a list cannot be multiplied by the number of observations
-    equiv_margin = np.asarray(equiv_margin)
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     nobs_t = nobs.sum()
@@ -1329,17 +1504,25 @@ def equivalence_oneway(
 
     Parameters
     ----------
-    data : tuple of array_like or DataFrame or Series
+    data : sequence of array_like, array_like, DataFrame or Series
         Data for k independent samples, with k >= 2.
-        The data can be provided as a tuple or list of arrays or in long
-        format with outcome observations in ``data`` and group membership in
-        ``groups``.
+        If ``groups`` is None, then each element of a tuple or list of arrays,
+        or each column of a DataFrame, is one sample.
+        If ``groups`` is given, then the data are in long format: ``data``
+        holds the outcome observations, as a 1-d array_like, Series or
+        one-column DataFrame, and ``groups`` the group membership.
+
+        .. versionchanged:: 0.16.0
+
+           Lists and one-column DataFrames in long format and DataFrames with
+           one sample per column are accepted.
     equiv_margin : float or array_like
         Equivalence margin in terms of effect size. Effect size can be chosen
         with `margin_type`. default is squared Cohen's f.
-    groups : ndarray or Series, optional
+    groups : array_like or Series, optional
         If data is in long format, then groups is needed as indicator to which
-        group or sample and observations belongs.
+        group or sample and observations belongs. The samples are ordered by
+        the sorted unique values of ``groups``.
     use_var : {"unequal", "equal", "bf"}, optional
         `use_var` specified how to treat heteroscedasticity, unequal variance,
         across samples. Three approaches are available
@@ -1484,7 +1667,22 @@ def power_equivalence_oneway(
     pow_alt : float
         Power of the equivalence test at given equivalence effect size under
         the alternative.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``f2_alt``, ``equiv_margin``, ``nobs_t``, ``n_groups``, ``df`` and
+       ``alpha`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
+    f2_alt = _check_complex(f2_alt, "f2_alt")
+    equiv_margin = _check_complex(equiv_margin, "equiv_margin")
+    nobs_t = _check_complex(nobs_t, "nobs_t")
+    n_groups = _check_complex(n_groups, "n_groups")
+    df = _check_complex(df, "df")
+    alpha = _check_complex(alpha, "alpha")
 
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -1571,8 +1769,11 @@ def simulate_power_equivalence_oneway(
     Parameters
     ----------
     means : array_like
-        Mean of samples to be compared. Currently only four groups are
-        supported.
+        Mean of samples to be compared, one for each of the k >= 2 groups.
+
+        .. versionchanged:: 0.16.0
+
+           Any number of groups is supported, before only four.
     nobs : ndarray
         Number of observations for the samples.
     equiv_margin : float
@@ -1622,9 +1823,11 @@ def simulate_power_equivalence_oneway(
     other_mc = []
     rng = check_random_state(rng)
     for _ in range(k_mc):
-        y0, y1, y2, y3 = (
-            m + std * rng.standard_normal(n) for (n, m, std) in zip(nobs, means, stds, strict=True)
-        )
+        # one sample per group, drawn in the order of the groups
+        samples = [
+            m + std * rng.standard_normal(n)
+            for (n, m, std) in zip(nobs, means, stds, strict=True)
+        ]
 
         res_i = []
         f_i = []
@@ -1634,7 +1837,7 @@ def simulate_power_equivalence_oneway(
             # for welch in options_welch:
             # res1 = sma.anova_generic(means, vars_, nobs, use_var=uv,
             #                          welch_correction=welch)
-            res0 = anova_oneway([y0, y1, y2, y3], use_var=uv, trim_frac=trim_frac)
+            res0 = anova_oneway(samples, use_var=uv, trim_frac=trim_frac)
             f_stat = res0.statistic
             res1 = equivalence_oneway_generic(
                 f_stat,
@@ -1698,6 +1901,7 @@ def test_scale_oneway(
     transform="abs",
     trim_frac_mean=0.1,
     trim_frac_anova=0.0,
+    groups=None,
 ):
     """
     Oneway Anova test for equal scale, variance or dispersion
@@ -1708,10 +1912,18 @@ def test_scale_oneway(
 
     Parameters
     ----------
-    data : tuple of array_like or DataFrame or Series
-        Data for k independent samples, with k >= 2. The data can be provided
-        as a tuple or list of arrays or in long format with outcome
-        observations in ``data`` and group membership in ``groups``.
+    data : sequence of array_like, array_like, DataFrame or Series
+        Data for k independent samples, with k >= 2.
+        If ``groups`` is None, then each element of a tuple or list of arrays,
+        or each column of a DataFrame, is one sample.
+        If ``groups`` is given, then the data are in long format: ``data``
+        holds the outcome observations, as a 1-d array_like, Series or
+        one-column DataFrame, and ``groups`` the group membership.
+
+        .. versionchanged:: 0.16.0
+
+           Long format with ``groups`` and DataFrames with one sample per
+           column are accepted.
     method : {"unequal", "equal", "bf"}, optional
         How to treat heteroscedasticity across samples. This is used as
         `use_var` option in `anova_oneway` and refers to the variance of the
@@ -1747,6 +1959,12 @@ def test_scale_oneway(
         are computed without trimming. If `trim_frac` is larger than zero,
         then the largest and smallest observations in each sample are trimmed.
         see ``trim_frac`` option in `anova_oneway`
+    groups : array_like or Series, optional
+        If data is in long format, then groups is needed as indicator to which
+        group or sample and observations belongs. The samples are ordered by
+        the sorted unique values of ``groups``.
+
+        .. versionadded:: 0.16.0
 
     Returns
     -------
@@ -1761,13 +1979,19 @@ def test_scale_oneway(
     --------
     anova_oneway
     scale_transform
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     xxd = [
-        scale_transform(
-            np.asarray(x), center=center, transform=transform, trim_frac=trim_frac_mean
-        )
-        for x in data
+        scale_transform(x, center=center, transform=transform, trim_frac=trim_frac_mean)
+        for x in _oneway_samples(data, groups)
     ]
 
     res0 = anova_oneway(
@@ -1852,6 +2076,7 @@ def equivalence_scale_oneway(
     transform="abs",
     trim_frac_mean=0.0,
     trim_frac_anova=0.0,
+    groups=None,
 ):
     """
     Oneway Anova test for equivalence of scale, variance or dispersion
@@ -1866,10 +2091,18 @@ def equivalence_scale_oneway(
 
     Parameters
     ----------
-    data : tuple of array_like or DataFrame or Series
-        Data for k independent samples, with k >= 2. The data can be provided
-        as a tuple or list of arrays or in long format with outcome
-        observations in ``data`` and group membership in ``groups``.
+    data : sequence of array_like, array_like, DataFrame or Series
+        Data for k independent samples, with k >= 2.
+        If ``groups`` is None, then each element of a tuple or list of arrays,
+        or each column of a DataFrame, is one sample.
+        If ``groups`` is given, then the data are in long format: ``data``
+        holds the outcome observations, as a 1-d array_like, Series or
+        one-column DataFrame, and ``groups`` the group membership.
+
+        .. versionchanged:: 0.16.0
+
+           Long format with ``groups`` and DataFrames with one sample per
+           column are accepted.
     equiv_margin : float
         Equivalence margin in terms of effect size. Effect size can be chosen
         with `margin_type`. default is squared Cohen's f.
@@ -1904,6 +2137,12 @@ def equivalence_scale_oneway(
         are computed without trimming. If `trim_frac` is larger than zero,
         then the largest and smallest observations in each sample are trimmed.
         see ``trim_frac`` option in `anova_oneway`
+    groups : array_like or Series, optional
+        If data is in long format, then groups is needed as indicator to which
+        group or sample and observations belongs. The samples are ordered by
+        the sorted unique values of ``groups``.
+
+        .. versionadded:: 0.16.0
 
     Returns
     -------
@@ -1916,12 +2155,18 @@ def equivalence_scale_oneway(
     anova_oneway
     scale_transform
     equivalence_oneway
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
     xxd = [
-        scale_transform(
-            np.asarray(x), center=center, transform=transform, trim_frac=trim_frac_mean
-        )
-        for x in data
+        scale_transform(x, center=center, transform=transform, trim_frac=trim_frac_mean)
+        for x in _oneway_samples(data, groups)
     ]
 
     res0 = equivalence_oneway(

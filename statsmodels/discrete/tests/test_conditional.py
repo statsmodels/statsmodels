@@ -1,7 +1,10 @@
+from itertools import combinations
+
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
+from scipy.special import gammaln, logsumexp
 
 from statsmodels.discrete.conditional_models import (
     ConditionalLogit,
@@ -179,6 +182,207 @@ def test_conditional_fit_use_t(model_class, use_t):
     assert_allclose(result.pvalues, 2 * norm.sf(np.abs(z_values)), rtol=1e-10)
 
 
+@pytest.mark.parametrize("method", ["loglike", "score"])
+@pytest.mark.parametrize("n_events", [1, 2, -1])
+@pytest.mark.parametrize("use_offset", [False, True])
+def test_logit_large_group(method, n_events, use_offset):
+    nobs = 1500
+    n_success = n_events if n_events > 0 else nobs - 1
+    exog = np.linspace(-1, 1, nobs)[:, None]
+    endog = np.zeros(nobs)
+    endog[:n_success] = 1
+    params = np.array([0.2])
+    offset = np.linspace(-0.3, 0.3, nobs) if use_offset else np.zeros(nobs)
+    model = ConditionalLogit(endog, exog, groups=np.zeros(nobs), offset=offset)
+
+    # The one-success, two-success and one-failure cases have closed forms.
+    # For two successes, sum_{i<j} w_i*w_j = ((sum w)**2 - sum w**2) / 2.
+    linear = exog @ params + offset
+    weights = np.exp(linear)
+    if n_success == 1:
+        denom = weights.sum()
+        mean_sum = weights @ exog / denom
+    elif n_success == 2:
+        denom = (weights.sum() ** 2 - (weights**2).sum()) / 2
+        mean_sum = (weights.sum() * (weights @ exog) - weights**2 @ exog) / denom
+    else:
+        inv_weights = 1 / weights
+        denom = np.exp(linear.sum()) * inv_weights.sum()
+        mean_sum = exog.sum(axis=0) - inv_weights @ exog / inv_weights.sum()
+    if method == "loglike":
+        expected = endog @ linear - np.log(denom)
+    else:
+        expected = endog @ exog - mean_sum
+    assert_allclose(getattr(model, method)(params), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("shift", [0.0, 300.0, -300.0])
+@pytest.mark.parametrize("beta", [0.0, 0.27])
+def test_logit_balanced_group_log_space(beta, shift):
+    # Compress the reference sum by the number of successes in the +1 block.
+    # Each count j represents C(1000, j)**2 equally weighted subsets.
+    block_size = 1000
+    exog = np.repeat([-1.0, 1.0], block_size)[:, None]
+    endog = np.zeros(2 * block_size)
+    endog[:400] = 1
+    endog[block_size : block_size + 600] = 1
+    offset = 0.125 * exog[:, 0] + shift
+    model = ConditionalLogit(endog, exog, groups=np.zeros(len(endog)), offset=offset)
+
+    counts = np.arange(block_size + 1)
+    log_comb = (
+        gammaln(block_size + 1)
+        - gammaln(counts + 1)
+        - gammaln(block_size - counts + 1)
+    )
+    subset_sum = 2 * counts - block_size
+    log_weights = 2 * log_comb + (beta + 0.125) * subset_sum
+    log_total = logsumexp(log_weights)
+    observed_sum = float((endog @ exog)[0])
+    expected = observed_sum * (beta + 0.125) - log_total
+    expected_score = observed_sum - np.exp(log_weights - log_total) @ subset_sum
+
+    assert_allclose(model.loglike(np.array([beta])), expected, rtol=1e-12)
+    assert_allclose(model.score(np.array([beta])), [expected_score], atol=1e-9)
+
+
+@pytest.mark.parametrize("offset", [0.0, 300.0, -1000.0])
+def test_logit_large_balanced_group(offset):
+    # PR10530 requests the balanced group whose raw normalizer overflows.
+    nobs = 2000
+    n1 = nobs // 2
+    exog = np.linspace(-1, 1, nobs)[:, None]
+    endog = np.r_[np.zeros(n1), np.ones(n1)]
+    model = ConditionalLogit(
+        endog, exog, groups=np.zeros(nobs), offset=np.full(nobs, offset)
+    )
+    expected_ll = -(gammaln(nobs + 1) - 2 * gammaln(n1 + 1))
+    expected_score = endog @ exog - n1 * exog.mean(axis=0)
+    assert_allclose(model.loglike([0.0]), expected_ll, rtol=1e-13)
+    assert_allclose(model.score([0.0]), expected_score, rtol=1e-12)
+
+
+def _logit_groups_data(seed, n_groups, size):
+    # groups with a random intercept and about half events
+    rng = np.random.default_rng(seed)
+    nobs = n_groups * size
+    groups = np.repeat(np.arange(n_groups), size)
+    exog = rng.standard_normal((nobs, 2))
+    linear = exog @ np.array([0.5, -0.3]) + rng.standard_normal(n_groups)[groups]
+    endog = (rng.uniform(size=nobs) < 1 / (1 + np.exp(-linear))).astype(float)
+    return endog, exog, groups
+
+
+def test_logit_exact_reference_groups_of_100():
+    # 20 groups of 100 observations with 13 to 95 events. Reference values
+    # from R 4.6.2, survival::clogit(y ~ x1 + x2 + strata(g), method="exact",
+    # control=coxph.control(iter.max=20, eps=1e-12)), which converges in 4
+    # iterations. It does not converge for groups of 1000.
+    endog, exog, groups = _logit_groups_data(1, 20, 100)
+    model = ConditionalLogit(endog, exog, groups=groups)
+    params = np.array([0.497559654548, -0.246766262858])
+    bse = np.array([0.053172854555, 0.050904212287])
+    llf = -1100.759262062838
+    assert_allclose(model.loglike(params), llf, rtol=1e-12)
+    # atol: the score is zero at the estimate, the reference params are
+    # rounded to 1e-12 and the Hessian is about 350
+    assert_allclose(model.score(params), [0, 0], atol=1e-8)
+    # the Hessian of the model is numerical
+    cov = np.linalg.inv(-model.hessian(params))
+    assert_allclose(np.sqrt(np.diag(cov)), bse, rtol=1e-6)
+
+    res = model.fit(disp=0)
+    # bfgs stops with a relative error of about 2e-5 in params
+    assert_allclose(res.params, params, rtol=2e-4)
+    assert_allclose(res.llf, llf, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "params, llf, score",
+    [
+        (
+            [0.5, -0.3],
+            -1060.440536373219,
+            [19.258979263277723, -12.57559733855023],
+        ),
+        (
+            [3.0, -2.0],
+            -1761.0210057009213,
+            [-283.66374273603105, 200.89033361409355],
+        ),
+    ],
+)
+def test_logit_groups_of_1000(params, llf, score):
+    # Two groups of 1000 observations with 422 and 173 events. The groups
+    # raised a RecursionError. The references are the normalizing sums over
+    # the subsets of each group, by the recursion over its observations, and
+    # their derivatives, computed with 60-digit decimal numbers.
+    endog, exog, groups = _logit_groups_data(2, 2, 1000)
+    model = ConditionalLogit(endog, exog, groups=groups)
+    assert_allclose(model.loglike(np.array(params)), llf, rtol=1e-12)
+    assert_allclose(model.score(np.array(params)), score, rtol=1e-10)
+
+
+@pytest.mark.parametrize("shift", [0.0, 300.0, -300.0])
+@pytest.mark.parametrize("endog", [[1, 0], [0, 1]])
+def test_logit_matched_pair(endog, shift):
+    exog = np.array([[2.0], [0.0]])
+    offset = np.array([0.25, -0.125]) + shift
+    model = ConditionalLogit(np.asarray(endog), exog, groups=np.zeros(2), offset=offset)
+    params = np.array([0.2])
+    # The likelihood of the observed outcome follows a two-choice softmax.
+    observed = int(np.argmax(endog))
+    linear = exog @ params + np.array([0.25, -0.125])
+    log_total = logsumexp(linear)
+    prob = np.exp(linear - log_total)
+    expected_score = exog[observed] - prob @ exog
+    assert_allclose(model.loglike(params), linear[observed] - log_total, atol=1e-14)
+    assert_allclose(model.score(params), expected_score, atol=1e-14)
+
+
+@pytest.mark.parametrize("offset", [[-1e16, 0, 1, 2], [-1e16, 1e16, 1e16, 1e16]])
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_logit_offset_outlier(offset, sign):
+    # The first row has negligible weight, so evaluate the other three rows.
+    exog = np.arange(4.0)[:, None]
+    endog = np.array([0, 0, 1, 0])
+    if sign == -1:
+        endog = 1 - endog
+    offset = np.array(offset)
+    params = np.array([0.2])
+    model = ConditionalLogit(
+        endog, exog, groups=np.zeros(4), offset=sign * offset
+    )
+    eta = (offset[1:] - offset[1:].max()) + exog[1:] @ params
+    log_total = logsumexp(eta)
+    expected_score = exog[2] - np.exp(eta - log_total) @ exog[1:]
+    assert_allclose(model.loglike(sign * params), eta[1] - log_total)
+    assert_allclose(model.score(sign * params), sign * expected_score)
+
+
+@pytest.mark.parametrize("n_success", [1, 2, 4, 5])
+@pytest.mark.parametrize("use_offset", [False, True])
+def test_logit_enumerated_likelihood(n_success, use_offset):
+    exog = np.column_stack((np.linspace(-1, 1, 6), [0, 1, -1, 0.5, 2, -0.5]))
+    endog = np.zeros(6)
+    endog[:n_success] = 1
+    params = np.array([0.2, -0.3])
+    offset = np.linspace(-0.4, 0.2, 6) if use_offset else np.zeros(6)
+    model = ConditionalLogit(endog, exog, groups=np.zeros(6), offset=offset)
+
+    # Enumerating every possible success subset is independent of the dynamic
+    # program. Its weighted covariate mean gives the score.
+    subsets = np.array(list(combinations(range(6), n_success)))
+    subset_exog = exog[subsets].sum(axis=1)
+    linear = exog @ params + offset
+    weights = np.exp(linear[subsets].sum(axis=1))
+    mean_exog = weights @ subset_exog / weights.sum()
+    expected_score = endog @ exog - mean_exog
+    expected_ll = endog @ linear - np.log(weights.sum())
+    assert_allclose(model.loglike(params), expected_ll, rtol=1e-13)
+    assert_allclose(model.score(params), expected_score, rtol=1e-13, atol=1e-14)
+
+
 def test_logit_1d():
 
     y = np.r_[0, 1, 0, 1, 0, 1, 0, 1, 1, 1]
@@ -188,13 +392,6 @@ def test_logit_1d():
     x = x[:, None]
 
     model = ConditionalLogit(y, x, groups=g)
-
-    # Check the gradient for the denominator of the partial likelihood
-    for x in -1, 0, 1, 2:
-        params = np.r_[x,]
-        _, grad = model._denom_grad(0, params)
-        ngrad = approx_fprime(params, lambda x: model._denom(0, x)).squeeze()
-        assert_allclose(grad, ngrad)
 
     # Check the gradient for the loglikelihood
     for x in -1, 0, 1, 2:
@@ -313,13 +510,6 @@ def test_logit_2d():
     x[:, 1] = x2
 
     model = ConditionalLogit(y, x, groups=g)
-
-    # Check the gradient for the denominator of the partial likelihood
-    for x in -1, 0, 1, 2:
-        params = np.r_[x, -1.5 * x]
-        _, grad = model._denom_grad(0, params)
-        ngrad = approx_fprime(params, lambda x: model._denom(0, x))
-        assert_allclose(grad, ngrad, rtol=1e-5)
 
     # Check the gradient for the loglikelihood
     for x in -1, 0, 1, 2:
@@ -537,6 +727,131 @@ def test_logit_matched_pairs(use_offset):
     assert_allclose(result.llf, result_diff.llf, rtol=1e-10)
 
 
+def _clogit_enumerated(endog, exog, groups, offset, params):
+    # The log-likelihood of a group is the linear predictor summed over its
+    # events minus the log of the sum over every subset of the group with as
+    # many members as events, here by enumeration. With one event, it is the
+    # case term minus the logsumexp over the group. A group without
+    # variation has a single subset and contributes zero.
+    ll, score = 0.0, np.zeros(exog.shape[1])
+    for label in np.unique(groups):
+        ix = np.flatnonzero(groups == label)
+        y, x = endog[ix], exog[ix]
+        linear = x @ params + offset[ix]
+        n_events = int(y.sum())
+        subsets = list(combinations(range(len(ix)), n_events))
+        subsets = np.array(subsets, dtype=np.intp).reshape(len(subsets), n_events)
+        log_weights = linear[subsets].sum(axis=1)
+        log_total = logsumexp(log_weights)
+        prob = np.exp(log_weights - log_total)
+        ll += y @ linear - log_total
+        score += y @ x - prob @ x[subsets].sum(axis=1)
+    return ll, score
+
+
+def _mixed_events_data(seed):
+    # (group size, number of events): groups with one event of sizes 2, 3
+    # and 5, several of each size, one of size 4, the only one of its size,
+    # groups with two or three events and with one non-event, and two groups
+    # without variation that are dropped. The rows of the groups are mixed.
+    sizes_events = (
+        [(2, 1)] * 6
+        + [(3, 1)] * 5
+        + [(5, 1)] * 4
+        + [(4, 1)]
+        + [(4, 2)] * 3
+        + [(6, 3)] * 2
+        + [(5, 4)] * 2
+        + [(3, 0), (4, 4)]
+    )
+    rng = np.random.default_rng(seed)
+    sizes = np.array([size for size, _ in sizes_events], dtype=np.intp)
+    groups = np.repeat(np.arange(len(sizes)), sizes)
+    endog = np.concatenate(
+        [rng.permutation(np.arange(size) < n1) for size, n1 in sizes_events]
+    ).astype(float)
+    exog = rng.standard_normal((len(groups), 2))
+    offset = rng.normal(scale=0.5, size=len(groups))
+    perm = rng.permutation(len(groups))
+    return endog[perm], exog[perm], groups[perm], offset[perm]
+
+
+@pytest.mark.parametrize("use_offset", [False, True], ids=["no-offset", "offset"])
+def test_logit_single_event_groups_mixed(use_offset):
+    # Groups with one event are evaluated together by group size, the others
+    # one at a time. The sum over all groups matches the enumeration.
+    endog, exog, groups, offset = _mixed_events_data(10740)
+    if not use_offset:
+        offset = np.zeros(len(endog))
+    kwds = {"offset": offset} if use_offset else {}
+    msg = "Dropped 2 groups and 7 observations"
+    with pytest.warns(ModelWarning, match=msg):
+        model = ConditionalLogit(endog, exog, groups=groups, **kwds)
+    assert model.nobs == len(endog) - 7
+
+    # With the last params, the linear predictor of a control exceeds that of
+    # its case by up to 820, so that the weights overflow unless scaled
+    all_params = [[0.0, 0.0], [0.4, -0.7], [3.0, -2.5], [300.0, -200.0]]
+    for params in map(np.array, all_params):
+        expected_ll, expected_score = _clogit_enumerated(
+            endog, exog, groups, offset, params
+        )
+        assert_allclose(model.loglike(params), expected_ll, rtol=1e-12)
+        assert_allclose(model.score(params), expected_score, rtol=1e-10)
+
+
+def test_logit_single_event_groups_large():
+    # 17 groups of 1000 with one event are evaluated in two stacks of 16 and
+    # 1 groups, and two groups of 9000, too large to be stacked, one at a
+    # time
+    rng = np.random.default_rng(1740)
+    sizes = np.array([1000] * 17 + [9000] * 2, dtype=np.intp)
+    groups = np.repeat(np.arange(len(sizes)), sizes)
+    exog = rng.standard_normal((len(groups), 3))
+    offset = rng.normal(scale=0.5, size=len(groups))
+    starts = np.r_[0, np.cumsum(sizes)[:-1]]
+    endog = np.zeros(len(groups))
+    endog[starts + rng.integers(0, 1000, size=len(sizes))] = 1
+    model = ConditionalLogit(endog, exog, groups=groups, offset=offset)
+
+    params = np.array([0.3, -0.2, 0.1])
+    expected_ll, expected_score = _clogit_enumerated(
+        endog, exog, groups, offset, params
+    )
+    assert_allclose(model.loglike(params), expected_ll, rtol=1e-12)
+    assert_allclose(model.score(params), expected_score, rtol=1e-10)
+
+
+@pytest.mark.parametrize("use_offset", [False, True], ids=["no-offset", "offset"])
+def test_logit_matched_sets_fit(use_offset):
+    # 400 matched sets of one case and four controls. The conditional
+    # likelihood is the partial likelihood of a Cox model stratified by set,
+    # with the cases failing first and the controls censored later.
+    from statsmodels.duration.hazard_regression import PHReg
+
+    rng = np.random.default_rng(14)
+    n_sets, size = 400, 5
+    groups = np.repeat(np.arange(n_sets), size)
+    exog = rng.standard_normal((n_sets * size, 2))
+    offset = rng.normal(scale=0.5, size=n_sets * size)
+    linear = exog @ [0.6, -0.4] + offset
+    gumbel = rng.gumbel(size=n_sets * size)
+    case = np.argmax((linear + gumbel).reshape(n_sets, size), axis=1)
+    endog = np.zeros(n_sets * size)
+    endog[np.arange(n_sets) * size + case] = 1
+    kwds = {"offset": offset} if use_offset else {}
+
+    result = ConditionalLogit(endog, exog, groups=groups, **kwds).fit(
+        method="newton", tol=1e-12
+    )
+    model_cox = PHReg(2 - endog, exog, status=endog, strata=groups, **kwds)
+    result_cox = model_cox.fit(method="newton", tol=1e-12)
+    assert_allclose(result.params, result_cox.params, rtol=1e-10)
+    assert_allclose(result.llf, result_cox.llf, rtol=1e-12)
+    # the covariance of the conditional logit comes from a numerical Hessian
+    assert_allclose(result.bse, result_cox.bse, rtol=1e-5)
+
+
 def test_formula():
 
     for j in 0, 1:
@@ -640,6 +955,12 @@ def test_pandas_results(model_class):
 
     assert_allclose(result.params, result_np.params, rtol=1e-10)
     assert_allclose(result.bse, result_np.bse, rtol=1e-8)
+    # A Series of params, as the results hold, is a valid argument of the model
+    params = result.params + 0.25
+    assert isinstance(params, pd.Series)
+    expected_ll = model.loglike(params.to_numpy())
+    assert_allclose(model.loglike(params), expected_ll, rtol=1e-12)
+    assert_allclose(model.score(params), model.score(params.to_numpy()), rtol=1e-12)
     for name in ["params", "bse", "tvalues", "pvalues"]:
         values = getattr(result, name)
         assert isinstance(values, pd.Series)

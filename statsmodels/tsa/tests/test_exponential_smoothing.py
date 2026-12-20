@@ -2,7 +2,6 @@
 Author: Samuel Scherrer
 """
 
-from statsmodels.compat.pandas import QUARTER_END
 from statsmodels.compat.platform import PLATFORM_32, PLATFORM_LINUX32
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
@@ -284,7 +283,7 @@ def austourists():
         61.09776802,
         66.05576122,
     ]
-    index = pd.date_range("1999-01-01", "2015-12-31", freq=QUARTER_END)
+    index = pd.date_range("1999-01-01", "2015-12-31", freq="QE")
     return pd.Series(data, index)
 
 
@@ -2418,7 +2417,7 @@ def test_dates_freq_missing(austourists):
     # freq is the frequency of an index without one
     index = pd.DatetimeIndex(austourists.index.tolist())
     assert index.freq is None
-    res = ETSModel(pd.Series(values, index=index), freq=QUARTER_END)
+    res = ETSModel(pd.Series(values, index=index), freq="QE")
     assert (
         res.smooth(params, param_index="integer")
         .forecast(4)
@@ -3780,3 +3779,31 @@ def test_cov_params_positive_definite_no_warning():
         warnings.simplefilter("error", HessianInversionWarning)
         res = model.smooth(params)
     assert COV_NOT_PSD not in res.summary().as_text()
+
+
+def test_simulate_deprecated_random_state():
+    # random_state was renamed to rng in 0.15 without keeping the old keyword,
+    # so it raised a TypeError instead of warning, also in get_prediction
+    endog = 10 + np.cumsum(np.random.default_rng(20261215).standard_normal(40))
+    res = ETSModel(endog, trend="add").smooth([0.5, 0.1, 10.0, 0.5])
+    with pytest.warns(FutureWarning, match="random_state"):
+        sim = res.simulate(5, repetitions=3, random_state=np.random.default_rng(7))
+    desired = res.simulate(5, repetitions=3, rng=np.random.default_rng(7))
+    assert_allclose(sim, desired)
+
+    with pytest.warns(FutureWarning, match="random_state"):
+        pred = res.get_prediction(
+            start=38,
+            end=42,
+            method="simulated",
+            simulate_repetitions=50,
+            random_state=np.random.default_rng(7),
+        )
+    desired = res.get_prediction(
+        start=38,
+        end=42,
+        method="simulated",
+        simulate_repetitions=50,
+        rng=np.random.default_rng(7),
+    )
+    assert_allclose(pred.summary_frame(), desired.summary_frame())

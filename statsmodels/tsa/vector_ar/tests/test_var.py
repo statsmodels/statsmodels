@@ -1,11 +1,7 @@
 """
 Test VAR Model
 """
-from statsmodels.compat.pandas import (
-    QUARTER_END,
-    _infer_freq_returns_offset,
-    assert_index_equal,
-)
+from statsmodels.compat.pandas import _infer_freq_returns_offset, assert_index_equal
 from statsmodels.compat.python import lrange
 
 from contextlib import nullcontext
@@ -758,7 +754,7 @@ class TestVARResultsLutkepohl:
         adj_data = np.diff(np.log(data), axis=0)
         # est = VAR(adj_data, p=2, dates=dates[1:], names=names)
 
-        cls.model = VAR(adj_data[:-16], dates=dates[1:-16], freq=f"B{QUARTER_END}-MAR")
+        cls.model = VAR(adj_data[:-16], dates=dates[1:-16], freq="BQE-MAR")
         cls.res = cls.model.fit(maxlags=cls.p)
         cls.irf = cls.res.irf(10)
         cls.lut = E1_Results()
@@ -3243,7 +3239,7 @@ def test_plot_acorr_endog(bivariate_var_result, close_figures):
 def _var_forms_data(form, y):
     index = None
     if form == "datetime":
-        index = pd.date_range("2000-01-01", periods=y.shape[0], freq=QUARTER_END)
+        index = pd.date_range("2000-01-01", periods=y.shape[0], freq="QE")
     elif form == "period":
         index = pd.period_range("2000Q1", periods=y.shape[0], freq="Q")
     elif form == "range":
@@ -3285,11 +3281,11 @@ def test_var_int_endog():
 
 def test_var_dates_and_freq(bivariate_var_data):
     y = bivariate_var_data
-    index = pd.date_range("2000-01-01", periods=y.shape[0], freq=QUARTER_END)
+    index = pd.date_range("2000-01-01", periods=y.shape[0], freq="QE")
     res = VAR(y, dates=index).fit(2)
     assert_index_equal(res.model._index, index)
     # dates without a frequency take it from freq
-    res = VAR(y, dates=list(index), freq=QUARTER_END).fit(2)
+    res = VAR(y, dates=list(index), freq="QE").fit(2)
     assert_index_equal(res.model._index, index)
     assert res.model._index.freq == index.freq
 

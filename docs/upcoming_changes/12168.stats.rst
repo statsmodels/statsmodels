@@ -1,0 +1,2 @@
+- ``linear_rainbow`` accepts a list or a Series of positions as ``order_by``,
+  as it does an ndarray; they were read as column names and raised. :pr:`12168`

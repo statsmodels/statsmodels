@@ -1050,7 +1050,7 @@ class _NormalUnnamedParams(GenericLikelihoodModel):
 
 class _NormalDeclaredExtraParams(_NormalUnnamedParams):
     # declares the parameters without names as extra parameters, with their
-    # degrees of freedom, as DiscretizedModel does
+    # degrees of freedom, as a subclass that sets k_extra does
     def __init__(self, endog):
         super().__init__(endog)
         self.k_extra = 2

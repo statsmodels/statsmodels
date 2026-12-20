@@ -5,8 +5,9 @@ import pytest
 from scipy import stats
 
 from statsmodels.datasets import statecrime
-from statsmodels.regression.linear_model import GLS, OLS
+from statsmodels.regression.linear_model import GLS, OLS, WLS
 from statsmodels.stats.outliers_influence import (
+    OLSInfluence,
     outlier_test,
     reset_ramsey,
     summary_table,
@@ -147,6 +148,56 @@ def test_outlier_test_requires_get_influence():
     res = GLS(R_ENDOG, R_EXOG, sigma=sigma).fit()
     with pytest.raises(AttributeError, match="does not have a get_influence"):
         outlier_test(res)
+
+
+# R 4.6.2, car 3.1.5, data as in test_reset_ramsey_lmtest
+#   w <- c(1, 2, 1, 3, 1, 2, 1, 2, 3, 1, 2, 0.5)
+#   fit <- lm(y ~ x1 + x2, weights = w)
+#   outlierTest(fit, cutoff = Inf, n.max = Inf)
+R_WLS_WEIGHTS = np.array([1, 2, 1, 3, 1, 2, 1, 2, 3, 1, 2, 0.5])
+R_WLS_OUTLIER_ORDER = np.array([10, 9, 8, 4, 1, 3, 7, 5, 2, 12, 11, 6]) - 1
+R_WLS_OUTLIER_RSTUDENT = np.array(
+    [
+        2.89765546253644857, -2.77114545308844029, 1.09878705666583221,
+        -0.79850286491693190, 0.69095999599300983, 0.64566340252903898,
+        -0.56161528441682684, 0.36488049176432297, -0.23737482027403992,
+        0.12049141190451575, 0.03565489829699894, 0.00570232860041049,
+    ]
+)  # fmt: skip
+R_WLS_OUTLIER_P = np.array(
+    [
+        0.0199633487668890, 0.0242537583473815, 0.3038257922688269,
+        0.4476327944854955, 0.5091394404313183, 0.5365727969442449,
+        0.5897606377831008, 0.7246581628390549, 0.8183320637235521,
+        0.9070650925542332, 0.9724311427236181, 0.9955898571140205,
+    ]
+)  # fmt: skip
+
+
+def test_outlier_test_wls():
+    # WLS results have get_influence, outlier_test raised AttributeError
+    res = WLS(R_ENDOG, R_EXOG, weights=R_WLS_WEIGHTS).fit()
+    assert isinstance(res.get_influence(), OLSInfluence)
+    table = outlier_test(res, order=True)
+    bonf = np.minimum(len(R_ENDOG) * R_WLS_OUTLIER_P, 1)
+    expected = np.column_stack([R_WLS_OUTLIER_RSTUDENT, R_WLS_OUTLIER_P, bonf])
+    assert_allclose(table, expected, rtol=1e-8)
+    table = outlier_test(res)
+    assert_allclose(table[R_WLS_OUTLIER_ORDER], expected, rtol=1e-8)
+
+    # the same as OLS on the whitened data
+    sqrt_w = np.sqrt(R_WLS_WEIGHTS)
+    res_ols = OLS(sqrt_w * R_ENDOG, sqrt_w[:, None] * R_EXOG).fit()
+    assert_allclose(table, outlier_test(res_ols), rtol=1e-10)
+
+    # pandas data, the row labels are the index of the result
+    index = [f"obs{i}" for i in range(len(R_ENDOG))]
+    endog = pd.Series(R_ENDOG, index=index)
+    exog = pd.DataFrame(R_EXOG, index=index, columns=["const", "x1", "x2"])
+    res = WLS(endog, exog, weights=R_WLS_WEIGHTS).fit()
+    table = outlier_test(res, order=True)
+    assert_equal(table.index.tolist(), [index[i] for i in R_WLS_OUTLIER_ORDER])
+    assert_allclose(table, expected, rtol=1e-8)
 
 
 @pytest.mark.parametrize("alpha", [0.05, 0.1])
