@@ -7,6 +7,8 @@ Author: Josef Perktold
 
 from statsmodels.compat.pandas import assert_series_equal
 
+from contextlib import nullcontext
+import copy
 from io import BytesIO
 import pickle
 
@@ -16,6 +18,8 @@ import pandas as pd
 import pytest
 
 import statsmodels.api as sm
+from statsmodels.genmod.generalized_linear_model import GLMResults
+from statsmodels.tools._decorators import cache_readonly
 
 # log used in TestPickleFormula5
 log = np.log
@@ -29,6 +33,21 @@ def check_pickle(obj):
     res = pickle.load(fh)
     fh.close()
     return res, plen
+
+
+def remove_data_none(results):
+    # remove_data as in statsmodels 0.14 and 0.15.0, which stored None in the
+    # cache for every cached attribute of the class and for _data_in_cache
+    results.remove_data()
+    for name, attr in vars(type(results)).items():
+        if isinstance(attr, cache_readonly):
+            results._cache[name] = None
+    for key in results._data_in_cache:
+        results._cache[key] = None
+
+
+def n_none(cache):
+    return sum(val is None for val in cache.values())
 
 
 class RemoveDataPickle:
@@ -109,6 +128,25 @@ class RemoveDataPickle:
             assert pred1.equals(pred3)
         else:
             np.testing.assert_equal(pred3, pred1)
+
+    @pytest.mark.thread_unsafe
+    def test_pickle_none_in_cache(self):
+        # Results pickled after remove_data by statsmodels 0.14 or 0.15.0 hold
+        # None in the cache for the removed values. Loading drops them, so an
+        # old pickle has the same cache and summary as a new one.
+        expected = self.estimate_model()._results
+        expected.summary()
+        expected.remove_data()
+        expected, _ = check_pickle(expected)
+
+        results = self.estimate_model()._results
+        results.summary()
+        remove_data_none(results)
+        assert n_none(results._cache) > 0
+        res, _ = check_pickle(results)
+        assert n_none(res._cache) == 0
+        assert sorted(res._cache) == sorted(expected._cache)
+        assert str(res.summary().tables[1]) == str(expected.summary().tables[1])
 
     @pytest.mark.thread_unsafe
     def test_remove_data_docstring(self):
@@ -209,10 +247,11 @@ class TestRemoveDataPickleNegativeBinomial(RemoveDataPickle):
         # fit for each test, because results will be changed by test
         data = sm.datasets.randhie.load()
         mod = sm.NegativeBinomial(data.endog, data.exog)
-        self.results = mod.fit(disp=0)
+        # default maxiter=35 does not converge
+        self.results = mod.fit(maxiter=100, disp=0)
         self.model_class = sm.NegativeBinomial
         self.model_args = (data.endog, data.exog)
-        self.fit_kwargs = dict(disp=0)
+        self.fit_kwargs = dict(maxiter=100, disp=0)
 
 
 class TestRemoveDataPickleLogit(RemoveDataPickle):
@@ -281,15 +320,49 @@ class TestRemoveDataPickleGLM(RemoveDataPickle):
             res.remove_data()
 
         for name in names:
-            assert res._cache[name] is None
+            # The cached value is deleted, not stored as None, so the next
+            # access computes it again, which fails without the data
+            assert name not in res._cache
+            with pytest.raises(TypeError):
+                getattr(res, name)
 
     def test_cached_values_evaluated(self):
-        # check that value-like attributes are evaluated before data
-        # is removed
+        # remove_data neither evaluates the value-like attributes nor stores
+        # None for them
         res = self.estimate_model()
         assert res._cache == {}
         res.remove_data()
-        assert "aic" in res._cache
+        assert res._cache == {}
+
+        # A value computed before remove_data is deleted from the cache and
+        # computed again from what is left (llf keeps its own copy)
+        res = self.estimate_model()
+        aic = res.aic
+        assert res._cache["aic"] is aic
+        res.remove_data()
+        assert "aic" not in res._cache
+        assert_allclose(res.aic, aic, rtol=1e-13)
+
+    def test_old_pickle_statistics(self):
+        # An old pickle read llf and aic as None, and summary raised TypeError
+        full = self.estimate_model()
+        results = self.estimate_model()._results
+        results.summary()
+        remove_data_none(results)
+        res, _ = check_pickle(results)
+        for name in ["llf", "aic", "bic", "bse", "pvalues"]:
+            assert_allclose(getattr(res, name), getattr(full, name), rtol=1e-13)
+        res.summary()
+
+    def test_copy_keeps_original_cache(self):
+        # copy.copy passes the original __dict__ to __setstate__, so the
+        # original keeps its cache
+        results = self.estimate_model()._results
+        remove_data_none(results)
+        cache = dict(results._cache)
+        res = copy.copy(results)
+        assert results._cache == cache
+        assert n_none(res._cache) == 0
 
 
 class TestRemoveDataPickleGLMConstrained(RemoveDataPickle):
@@ -405,6 +478,121 @@ class TestRemoveDataPicklePoissonRegularized(RemoveDataPickle):
         self.regularized = True
 
 
+def _remove_data_data():
+    rng = np.random.default_rng(3471)
+    nobs = 100
+    x = rng.standard_normal(nobs)
+    exog = sm.add_constant(x)
+    endog = 1 + 0.5 * x + rng.standard_normal(nobs)
+    counts = rng.poisson(np.exp(0.2 + 0.3 * x)).astype(float)
+    counts_nb = rng.negative_binomial(2, 2 / (2 + np.exp(0.2)), size=nobs)
+    lag = np.abs(np.subtract.outer(np.arange(nobs), np.arange(nobs)))
+    return endog, exog, counts, counts_nb.astype(float), 0.5**lag
+
+
+REMOVE_DATA_MODELS = {
+    "OLS": lambda y, x, c, cnb, sig: sm.OLS(y, x).fit(),
+    "WLS": lambda y, x, c, cnb, sig: sm.WLS(
+        y, x, weights=np.linspace(1, 2, len(y))
+    ).fit(),
+    "GLS": lambda y, x, c, cnb, sig: sm.GLS(y, x, sigma=sig).fit(),
+    "GLM": lambda y, x, c, cnb, sig: sm.GLM(c, x, family=sm.families.Poisson()).fit(),
+    "Logit": lambda y, x, c, cnb, sig: sm.Logit((y > 1).astype(float), x).fit(disp=0),
+    "Poisson": lambda y, x, c, cnb, sig: sm.Poisson(c, x).fit(disp=0),
+    # one exog column (the constant) and the extra parameter alpha
+    "NegativeBinomial": lambda y, x, c, cnb, sig: sm.NegativeBinomial(
+        cnb, np.ones(len(y))
+    ).fit(disp=0),
+}
+
+
+def _remove_data_exog(name, ndim):
+    if name == "NegativeBinomial":
+        # one exog column: a 1-d sequence holds one value per observation
+        exog_2d = np.array([[1.0], [1.0]])
+        return exog_2d, exog_2d[:, 0] if ndim == 1 else exog_2d
+    # a 1-d sequence is one observation
+    exog_2d = np.array([[1.0, 0.3]])
+    return exog_2d, list(exog_2d[0]) if ndim == 1 else exog_2d
+
+
+@pytest.mark.parametrize("ndim", [1, 2])
+@pytest.mark.parametrize("name", list(REMOVE_DATA_MODELS))
+def test_predict_after_remove_data(name, ndim):
+    # predict and get_prediction raised after remove_data for new exog given
+    # as a 1-d sequence, because the number of exog columns was read from the
+    # removed exog, and get_prediction of OLS, WLS and GLS raised for any exog
+    # because the scale was computed from the removed residuals
+    data = _remove_data_data()
+    exog_2d, exog_new = _remove_data_exog(name, ndim)
+    warn = name == "NegativeBinomial"
+
+    full = REMOVE_DATA_MODELS[name](*data)
+    expected = full.predict(exog_2d)
+    with pytest.warns(UserWarning, match="log-link") if warn else nullcontext():
+        pred_full = full.get_prediction(exog_2d)
+
+    res = REMOVE_DATA_MODELS[name](*data)
+    res.remove_data()
+    assert res.model.exog is None
+    assert_allclose(res.predict(exog_new), expected, rtol=1e-13)
+    with pytest.warns(UserWarning, match="log-link") if warn else nullcontext():
+        pred = res.get_prediction(exog_new)
+    assert_allclose(pred.predicted, pred_full.predicted, rtol=1e-13)
+    assert_allclose(pred.se, pred_full.se, rtol=1e-13)
+    assert pred.predicted.shape == (exog_2d.shape[0],)
+
+
+def _pickled_before_k_exog_cols(results):
+    # results as pickled by statsmodels 0.15 and earlier, whose model did not
+    # store the number of exog columns
+    del results.model._k_exog_cols
+    return check_pickle(results)[0]
+
+
+@pytest.mark.parametrize("name", list(REMOVE_DATA_MODELS))
+def test_predict_old_pickle_1d_exog(name):
+    # Results pickled by an earlier version keep their exog, from which the
+    # number of columns is read as before
+    data = _remove_data_data()
+    exog_2d, exog_new = _remove_data_exog(name, 1)
+    warn = name == "NegativeBinomial"
+
+    full = REMOVE_DATA_MODELS[name](*data)
+    expected = full.predict(exog_2d)
+    with pytest.warns(UserWarning, match="log-link") if warn else nullcontext():
+        pred_full = full.get_prediction(exog_2d)
+
+    res = _pickled_before_k_exog_cols(REMOVE_DATA_MODELS[name](*data))
+    assert not hasattr(res.model, "_k_exog_cols")
+    assert_allclose(res.predict(exog_new), expected, rtol=1e-13)
+    with pytest.warns(UserWarning, match="log-link") if warn else nullcontext():
+        pred = res.get_prediction(exog_new)
+    assert_allclose(pred.predicted, pred_full.predicted, rtol=1e-13)
+    assert_allclose(pred.se, pred_full.se, rtol=1e-13)
+
+
+@pytest.mark.parametrize("state", ["remove_data", "old_pickle"])
+def test_predict_one_column_series(state):
+    # With one exog column, a Series holds one value per observation and the
+    # prediction keeps its index, after remove_data and for results pickled
+    # by an earlier version
+    rng = np.random.default_rng(5521)
+    x = pd.Series(rng.standard_normal(50), name="x")
+    y = pd.Series(2 * x + rng.standard_normal(50), name="y")
+    res = sm.OLS(y, x).fit()
+    exog_new = pd.Series([0.5, -1.0, 2.0], index=["a", "b", "c"], name="x")
+    expected = exog_new.to_numpy() * res.params.iloc[0]
+
+    if state == "remove_data":
+        res.remove_data()
+    else:
+        res = _pickled_before_k_exog_cols(res)
+    pred = res.predict(exog_new)
+    assert_allclose(pred.to_numpy(), expected, rtol=1e-13)
+    assert list(pred.index) == ["a", "b", "c"]
+
+
 def test_pickle_fit_constrained_formula():
     # GH#9018
     rs = np.random.RandomState(987689)
@@ -421,3 +609,59 @@ def test_pickle_fit_constrained_formula():
     expected = exog @ results.params.to_numpy()
     assert_allclose(results.predict(df.iloc[:5]).to_numpy(), expected)
     assert_allclose(res.predict(df.iloc[:5]).to_numpy(), expected)
+
+
+# The attributes that GLMResults marks as data with cached_data
+GLM_DATA = ["resid_response", "resid_pearson", "resid_deviance", "mu"]
+
+
+def glm_data():
+    rs = np.random.RandomState(34234)
+    exog = sm.add_constant(rs.standard_normal((200, 2)))
+    endog = exog.sum(1) + rs.standard_normal(200)
+    return endog, exog
+
+
+def test_remove_data_base_class_data():
+    # GEEResults inherits the data attributes of GLMResults. remove_data
+    # deletes them and keeps the statistics that the base classes cache
+    endog, exog = glm_data()
+    groups = np.repeat(np.arange(40), 5)
+    res = sm.GEE(endog, exog, groups).fit()._results
+    for name in GLM_DATA:
+        getattr(res, name)
+    tvalues = res.tvalues
+    pvalues = res.pvalues
+    res.remove_data()
+    assert not set(GLM_DATA) & set(res._cache)
+    assert res._cache["tvalues"] is tvalues
+    assert res._cache["pvalues"] is pvalues
+    res2, _ = check_pickle(res)
+    assert not set(GLM_DATA) & set(res2._cache)
+    assert_allclose(res2.pvalues, pvalues, rtol=1e-13)
+
+
+class _OverrideResults(GLMResults):
+    # resid_pearson is no longer marked as data
+    @cache_readonly
+    def resid_pearson(self):
+        return self._endog - self.mu
+
+
+class _InheritResults(_OverrideResults):
+    pass
+
+
+def test_remove_data_overridden_base_class_data():
+    # The class nearest in the method resolution order decides whether an
+    # attribute is data: resid_pearson of _OverrideResults is kept, and
+    # resid_response, which it inherits from GLMResults, is deleted
+    endog, exog = glm_data()
+    res = sm.GLM(endog, exog).fit()._results
+    res.__class__ = _InheritResults
+    resid_pearson = res.resid_pearson
+    assert res.resid_response.shape == endog.shape
+    assert "resid_response" in res._cache
+    res.remove_data()
+    assert res._cache["resid_pearson"] is resid_pearson
+    assert "resid_response" not in res._cache

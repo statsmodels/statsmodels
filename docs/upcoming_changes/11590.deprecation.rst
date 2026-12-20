@@ -1,0 +1,5 @@
+- An ``algorithm`` other than ``"gpa"`` or ``"gpa_der_free"`` for a named
+  method of :func:`~statsmodels.multivariate.factor_rotation.rotate_factors`,
+  such as ``"analytic"`` with ``"varimax"``, is deprecated. It still uses
+  ``"gpa"``, now with a ``FutureWarning``, and will raise a ``ValueError``
+  after statsmodels 0.18 is released. :pr:`11590`

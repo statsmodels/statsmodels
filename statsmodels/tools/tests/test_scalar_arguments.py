@@ -7,6 +7,8 @@ a TypeError that names the argument, and a value that is not in the valid range
 is a ValueError. NaN is not in any range, which the comparison of the form
 ``x <= 0`` does not catch.
 """
+from contextlib import nullcontext
+
 import numpy as np
 import pytest
 
@@ -29,6 +31,7 @@ from statsmodels.stats.proportion import (
     proportions_ztest,
 )
 from statsmodels.stats.stattools import robust_kurtosis
+from statsmodels.tools.testing import warns_or_none
 from statsmodels.tsa.filters.bk_filter import bkfilter
 from statsmodels.tsa.filters.cf_filter import cffilter
 from statsmodels.tsa.filters.hp_filter import hpfilter
@@ -58,8 +61,8 @@ FLOAT_CASES = [
     ("multipletests", lambda v: multipletests(PVALS, alpha=v), 0.1, RANGE),
     ("fdrcorrection", lambda v: fdrcorrection(PVALS, alpha=v), 0.1, [NAN, 0.0, -0.1, 1.5]),
     ("fdrcorrection_twostage", lambda v: fdrcorrection_twostage(PVALS, alpha=v), 0.1, RANGE),
-    ("confint_mvmean_fromstats alpha", lambda v: confint_mvmean_fromstats(np.array([1.0, 2.0]), np.eye(2), 50, np.eye(2), alpha=v), 0.1, RANGE),
-    ("confint_mvmean_fromstats nobs", lambda v: confint_mvmean_fromstats(np.array([1.0, 2.0]), np.eye(2), v, np.eye(2)), 50, POSITIVE),
+    ("confint_mvmean_fromstats alpha", lambda v: confint_mvmean_fromstats(np.array([1.0, 2.0]), np.eye(2), 50, np.eye(2), alpha=v, ddof=1), 0.1, RANGE),
+    ("confint_mvmean_fromstats nobs", lambda v: confint_mvmean_fromstats(np.array([1.0, 2.0]), np.eye(2), v, np.eye(2), ddof=1), 50, POSITIVE),
     ("confint_noncentrality", lambda v: confint_noncentrality(3.0, (2, 30), alpha=v), 0.1, RANGE),
     ("confint_effectsize_oneway alpha", lambda v: confint_effectsize_oneway(3.0, (2, 30), alpha=v), 0.1, RANGE),
     ("confint_effectsize_oneway nobs", lambda v: confint_effectsize_oneway(3.0, (2, 30), nobs=v), 33, POSITIVE),
@@ -113,9 +116,18 @@ def _bad_types(name, good):
 
 @pytest.mark.parametrize("name, func, good", [c[:3] for c in FLOAT_CASES], ids=FLOAT_IDS)
 def test_float_argument_is_a_scalar(name, func, good):
-    func(good)
-    func(np.float32(good))
-    func(np.float64(good))
+    def call(value):
+        if name.startswith("confint_effectsize_oneway"):
+            # the lower confidence limit of f2 is zero, which divides by zero
+            ctx = warns_or_none(RuntimeWarning, match="divide by zero encountered")
+        else:
+            ctx = nullcontext()
+        with ctx:
+            func(value)
+
+    call(good)
+    call(np.float32(good))
+    call(np.float64(good))
     for bad in _bad_types(name, good):
         with pytest.raises(TypeError):
             func(bad)

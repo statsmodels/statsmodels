@@ -24,4 +24,4 @@ def rainbow(n):
     R = np.ones((1, n, 3))
     R[0, :, 0] = np.linspace(0, 1, n, endpoint=False)
     # Note: could iterate and use colorsys.hsv_to_rgb
-    return colors.hsv_to_rgb(R).squeeze()
+    return colors.hsv_to_rgb(R).reshape(n, 3)

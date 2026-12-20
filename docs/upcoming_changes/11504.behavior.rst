@@ -1,0 +1,3 @@
+- ``mosaic`` with ``statistic=True`` colors a tile without observations green
+  and no longer emits a ``RuntimeWarning``. A table with a single category, or
+  with empty categories, was drawn with a NaN color and a warning. :pr:`11504`

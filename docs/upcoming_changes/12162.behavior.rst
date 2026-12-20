@@ -1,0 +1,8 @@
+- ``Autoregressive(grid=False)`` uses the distances of the times in the
+  working correlation, ``dep_params ** dist_func(t_j, t_k)``, as documented,
+  and its dependence estimate no longer depends on the unit of time. It used
+  the positions of the rows in the cluster, so that irregular times or rows
+  not sorted by time gave the correlations of the wrong pairs, and
+  independent data with times less than one unit apart could stop at the
+  iteration limit. Integer times in the order of the rows give the same
+  results as before. :pr:`12162`

@@ -1,0 +1,5 @@
+- ``fit(retall=True)`` of
+  :class:`~statsmodels.base.model.GenericLikelihoodModel` and the models
+  based on it returns the solution of each iteration in
+  ``mle_retvals["allvecs"]``. ``retall`` was ignored. Estimates do not
+  change. :pr:`11618`

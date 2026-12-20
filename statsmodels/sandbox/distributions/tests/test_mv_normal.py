@@ -17,7 +17,13 @@ from statsmodels.sandbox.distributions.mv_normal import (
     expect_mc,
 )
 
-MEAN3 = np.array([-1, 0.0, 2.0])
+pytestmark = pytest.mark.filterwarnings(
+    r"ignore:statsmodels\.sandbox\.distributions\."
+    r"(extras|multivariate|mv_normal)\.\w+ is "
+    "(deprecated|not used by statsmodels):FutureWarning"
+)
+
+MEAN3 =np.array([-1, 0.0, 2.0])
 COV3 = np.array([[1.0, 0.5, 0.75], [0.5, 1.5, 0.6], [0.75, 0.6, 2.0]])
 
 
@@ -65,7 +71,7 @@ class TestMVNormal:
         assert_array_almost_equal(reconstructed, COV3)
 
     def test_rvs_moments_match_by_monte_carlo(self):
-        rvs = self.mvn.rvs(size=200000)
+        rvs = self.mvn.rvs(size=200000, rng=0)
         assert_allclose(rvs.mean(0), MEAN3, atol=0.02)
         assert_allclose(np.cov(rvs, rowvar=False), COV3, atol=0.05)
 
@@ -227,7 +233,9 @@ class TestMVT:
         assert np.all(np.isnan(mvt1.cov))
 
     def test_rvs_covariance_matches_by_monte_carlo(self):
-        rvs = self.mvt.rvs(size=200000)
+        # seeded: with 5 degrees of freedom the sample covariance of the
+        # draws has heavy tails, and an unseeded draw can miss atol=0.1
+        rvs = self.mvt.rvs(size=200000, rng=0)
         assert_allclose(np.cov(rvs, rowvar=False), self.mvt.cov, atol=0.1)
 
     def test_affine_transformed(self):

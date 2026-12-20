@@ -1,0 +1,3 @@
+- ``DiscretizedCount.rvs`` no longer warns "the 'random_state' keyword is
+  deprecated, use 'rng' instead" with a FutureWarning on every call.
+  :pr:`12003`

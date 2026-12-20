@@ -1,0 +1,16 @@
+- Contingency tables (``Table``, ``SquareTable``, ``Table2x2``,
+  ``cochrans_q``), correlation and covariance tools (``corr_clipped``,
+  ``cov_nearest``, ``kernel_covariance``, ``transform_corr_normal``,
+  ``corr_rank``, ``corr_normal_scores``, ``corr_quadrant``, ``cov2corr``,
+  ``corr2cov``, ``se_cov``), distance dependence (``distance_covariance``,
+  ``distance_correlation``, ``distance_variance``, ``distance_statistics``,
+  ``distance_covariance_test``), goodness of fit (``chisquare``,
+  ``chisquare_effectsize``, ``powerdiscrepancy``), inter-rater agreement
+  (``aggregate_raters``, ``fleiss_kappa``), multivariate tests
+  (``confint_mvmean_fromstats``, ``test_cov_spherical``, ``test_cov_diagonal``,
+  ``test_cov_blockdiagonal``, ``test_cov_oneway``), ``het_goldfeldquandt``,
+  ``NullDistribution`` and ``AnovaRM.fit`` accept pandas data with nullable
+  dtypes (such as ``Float64``, ``Int64`` and pyarrow dtypes) and treat missing
+  values (``pd.NA``) like NaN; they raised an exception (mostly ``TypeError``)
+  or returned object arrays before.
+  :issue:`12267`, :pr:`12306`

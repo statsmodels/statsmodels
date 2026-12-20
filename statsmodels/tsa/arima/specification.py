@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 from statsmodels.tsa.arima.tools import standardize_lag_order, validate_basic
 from statsmodels.tsa.base.tsa_model import TimeSeriesModel
 from statsmodels.tsa.statespace.tools import (
@@ -19,6 +19,17 @@ from statsmodels.tsa.statespace.tools import (
     prepare_trend_spec,
     unconstrain_stationary_univariate as unconstrain,
 )
+
+
+class _SpecificationData(TimeSeriesModel):
+    """
+    The data of a specification
+
+    The model that uses the specification, such as the state space SARIMAX,
+    decides whether complex data are supported.
+    """
+
+    _allow_complex_data = True
 
 
 class SARIMAXSpecification:
@@ -413,7 +424,7 @@ class SARIMAXSpecification:
         if (validate_specification and validate_exog and exog is not None and
                 len(self.trend_poly) > 0 and self.trend_poly[0] == 1):
             # Figure out if we have any constant columns
-            x = np.asanyarray(exog)
+            x = array_like(exog, "exog", dtype=np.floating)
             ptp0 = np.ptp(x, axis=0)
             col_is_const = ptp0 == 0
             nz_const = col_is_const & (x[0] != 0)
@@ -455,9 +466,9 @@ class SARIMAXSpecification:
         if endog is None:
             endog = [] if exog is None else np.zeros(len(exog)) * np.nan
 
-        # Add trend data into exog
+        # Add trend data into exog, unless there are no observations
         nobs = len(endog) if exog is None else len(exog)
-        if self.trend_order is not None:
+        if self.trend_order is not None and nobs > 0:
             # Add in the data
             trend_data = self.construct_trend_data(nobs, trend_offset)
             if exog is None:
@@ -472,8 +483,8 @@ class SARIMAXSpecification:
         # Create an underlying time series model, to handle endog / exog,
         # especially validating shapes, retrieving names, and potentially
         # providing us with a time series index
-        self._model = TimeSeriesModel(endog, exog=exog, dates=dates, freq=freq,
-                                      missing=missing)
+        self._model = _SpecificationData(endog, exog=exog, dates=dates,
+                                         freq=freq, missing=missing)
         self.endog = None if faux_endog else self._model.endog
         self.exog = self._model.exog
 
@@ -606,7 +617,6 @@ class SARIMAXSpecification:
                       "hannan_rissanen", "innovations_mle", "statespace"}
 
         # Properties
-        has_ar = self.max_ar_order != 0
         has_ma = self.max_ma_order != 0
         has_seasonal = self.seasonal_periods != 0
 
@@ -619,8 +629,9 @@ class SARIMAXSpecification:
                 (self.enforce_invertibility and self.max_ma_order > 0)):
             estimators.intersection_update(["innovations_mle", "statespace"])
 
-        # Innovations: no AR, non-consecutive MA, seasonal
-        if has_ar or not self.is_ma_consecutive or has_seasonal:
+        # Innovations: non-consecutive AR or MA, seasonal
+        if (not self.is_ar_consecutive or not self.is_ma_consecutive
+                or has_seasonal):
             estimators.discard("innovations")
         # Yule-Walker/Burg: no MA, non-consecutive AR, seasonal
         if has_ma or not self.is_ar_consecutive or has_seasonal:
@@ -676,10 +687,7 @@ class SARIMAXSpecification:
         >>> spec.validate_estimator('burg')
         ValueError: Burg estimator does not support moving average components.
 
-        >>> spec.validate_estimator('innovations')
-        ValueError: Innovations estimator does not support autoregressive
-                    components.
-
+        >>> spec.validate_estimator('innovations')      # returns None
         >>> spec.validate_estimator('hannan_rissanen')  # returns None
         >>> spec.validate_estimator('innovations_mle')  # returns None
         >>> spec.validate_estimator('statespace')       # returns None
@@ -701,7 +709,6 @@ class SARIMAXSpecification:
             ),
             lower=False,
         )
-        has_ar = self.max_ar_order != 0
         has_ma = self.max_ma_order != 0
         has_missing = self._has_missing
 
@@ -751,9 +758,9 @@ class SARIMAXSpecification:
             if not self.is_ma_consecutive:
                 raise ValueError("Innovations estimator does not support"
                                  " non-consecutive moving average lags.")
-            if has_ar:
+            if not self.is_ar_consecutive:
                 raise ValueError("Innovations estimator does not support"
-                                 " autoregressive components.")
+                                 " non-consecutive autoregressive lags.")
         elif estimator == "hannan_rissanen":
             if has_seasonal_ar_or_ma:
                 raise ValueError("Hannan-Rissanen estimator does not support"

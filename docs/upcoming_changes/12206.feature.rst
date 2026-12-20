@@ -1,0 +1,7 @@
+- ``MICE.fit``, ``MICE.combine`` and ``MI.fit`` have a keyword-only option
+  ``use_t``. With ``use_t=True`` the p-values and confidence intervals use
+  the t distribution with the Barnard-Rubin degrees of freedom of each
+  parameter, based on the residual degrees of freedom of the analysis
+  model, and the fraction of missing information includes the
+  degrees-of-freedom term. The results have a new attribute ``lambda_``,
+  the proportion of the variance due to the missing data. :pr:`12206`

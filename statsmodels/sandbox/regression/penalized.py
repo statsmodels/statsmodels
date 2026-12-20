@@ -35,6 +35,8 @@ problem with definition of df_model, it has 1 subtracted for constant
 
 from statsmodels.compat.python import lrange
 
+import warnings
+
 import numpy as np
 
 from statsmodels.regression.feasible_gls import atleast_2dcols
@@ -42,8 +44,32 @@ from statsmodels.regression.linear_model import GLS, OLS, RegressionResults
 from statsmodels.tools._decorators import cache_readonly
 
 
+def _warn_deprecated(name, replacement=None):
+    prefix = f"statsmodels.sandbox.regression.penalized.{name}"
+    if replacement is None:
+        msg = (
+            f"{prefix} is not used by statsmodels and is deprecated. It will "
+            "be removed in statsmodels 0.18.0."
+        )
+    else:
+        msg = (
+            f"{prefix} is deprecated and will be removed in statsmodels "
+            f"0.18.0. Use {replacement} instead."
+        )
+    warnings.warn(msg, FutureWarning, stacklevel=3)
+
+
 class TheilGLS(GLS):
     r"""GLS with stochastic restrictions
+
+    .. deprecated:: 0.16.0
+
+       ``TheilGLS`` is not used by statsmodels and is deprecated. It will be
+       removed in statsmodels 0.18.0. It is known to compute
+       the hat matrix from the sandwich covariance instead of the inverse of
+       the penalized cross-product matrix, so that ``df_model``,
+       ``df_resid``, the scale, the default ``bse``, ``share_data``, ``gcv``,
+       ``cv``, ``aicc`` and ``select_pen_weight`` are wrong.
 
     TheilGLS estimates the following linear model
 
@@ -126,6 +152,7 @@ class TheilGLS(GLS):
     def __init__(
         self, endog, exog, r_matrix=None, q_matrix=None, sigma_prior=None, sigma=None
     ):
+        _warn_deprecated(type(self).__name__)
         super().__init__(endog, exog, sigma=sigma)
 
         if r_matrix is not None:
@@ -313,9 +340,22 @@ class TheilGLS(GLS):
 
 
 class TheilRegressionResults(RegressionResults):
+    """
+    Results of TheilGLS
 
-    def __init__(self, *args, **kwds):
-        super().__init__(*args, **kwds)
+    .. deprecated:: 0.16.0
+
+       ``TheilRegressionResults`` is not used by statsmodels and is
+       deprecated. It will be removed in statsmodels 0.18.0.
+       It is known to compute ``hatmatrix_diag`` from the sandwich
+       covariance, see ``TheilGLS``.
+    """
+
+    def __init__(self, model, *args, **kwds):
+        if not isinstance(model, TheilGLS):
+            # TheilGLS warned when it was created
+            _warn_deprecated(type(self).__name__)
+        super().__init__(model, *args, **kwds)
 
         # overwrite df_model and df_resid
         self.df_model = self.hatmatrix_trace() - 1  # assume constant
@@ -419,7 +459,16 @@ class TheilRegressionResults(RegressionResults):
 
 
 def coef_restriction_meandiff(n_coeffs, n_vars=None, position=0):
+    """
+    Restriction matrix of the deviations of coefficients from their mean
 
+    .. deprecated:: 0.16.0
+
+       ``coef_restriction_meandiff`` is deprecated and will be removed in
+       statsmodels 0.18.0. Use ``np.eye(n_coeffs) - 1.0 / n_coeffs``
+       instead.
+    """
+    _warn_deprecated("coef_restriction_meandiff", "np.eye(n_coeffs) - 1.0 / n_coeffs")
     reduced = np.eye(n_coeffs) - 1.0 / n_coeffs
     if n_vars is None:
         return reduced
@@ -430,7 +479,20 @@ def coef_restriction_meandiff(n_coeffs, n_vars=None, position=0):
 
 
 def coef_restriction_diffbase(n_coeffs, n_vars=None, position=0, base_idx=0):
+    """
+    Restriction matrix of the differences of a base coefficient and the others
 
+    .. deprecated:: 0.16.0
+
+       ``coef_restriction_diffbase`` is deprecated and will be removed in
+       statsmodels 0.18.0. Use
+       ``np.delete(np.eye(n_coeffs)[base_idx] - np.eye(n_coeffs), base_idx,
+       axis=0)`` instead.
+    """
+    _warn_deprecated(
+        "coef_restriction_diffbase",
+        "np.delete(np.eye(n_coeffs)[base_idx] - np.eye(n_coeffs), base_idx, axis=0)",
+    )
     reduced = -np.eye(n_coeffs)  # make all rows, drop one row later
     reduced[:, base_idx] = 1
 
@@ -446,11 +508,38 @@ def coef_restriction_diffbase(n_coeffs, n_vars=None, position=0, base_idx=0):
         return full
 
 
-def next_odd(d):
+def _next_odd(d):
     return d + (1 - d % 2)
 
 
+def next_odd(d):
+    """
+    The smallest odd integer that is at least d
+
+    .. deprecated:: 0.16.0
+
+       ``next_odd`` is not used by statsmodels and is deprecated. It will be
+       removed in statsmodels 0.18.0.
+    """
+    _warn_deprecated("next_odd")
+    return _next_odd(d)
+
+
 def coef_restriction_diffseq(n_coeffs, degree=1, n_vars=None, position=0, base_idx=0):
+    """
+    Restriction matrix of the differences of consecutive coefficients
+
+    .. deprecated:: 0.16.0
+
+       ``coef_restriction_diffseq`` is deprecated and will be removed in
+       statsmodels 0.18.0. Use
+       ``np.diff(np.eye(n_coeffs), n=degree, axis=0)`` instead. It is known
+       to fail for ``degree`` larger than 1, because it uses
+       ``scipy.misc.central_diff_weights``, which SciPy removed.
+    """
+    _warn_deprecated(
+        "coef_restriction_diffseq", "np.diff(np.eye(n_coeffs), n=degree, axis=0)"
+    )
     # check boundaries, returns "valid" ?
 
     if degree == 1:
@@ -459,7 +548,7 @@ def coef_restriction_diffseq(n_coeffs, degree=1, n_vars=None, position=0, base_i
     elif degree > 1:
         from scipy import misc
 
-        n_points = next_odd(degree + 1)  # next odd integer after degree+1
+        n_points = _next_odd(degree + 1)  # next odd integer after degree+1
         diff_coeffs = misc.central_diff_weights(n_points, ndiv=degree)
 
     dff = np.concatenate((diff_coeffs, np.zeros(n_coeffs - len(diff_coeffs))))
@@ -474,10 +563,3 @@ def coef_restriction_diffseq(n_coeffs, degree=1, n_vars=None, position=0, base_i
         full = np.zeros((n_coeffs - 1, n_vars))
         full[:, position : position + n_coeffs] = reduced
         return full
-
-
-#
-#    R = np.c_[np.zeros((n_groups, k_vars-1)), np.eye(n_groups)]
-#    r = np.zeros(n_groups)
-#    R = np.c_[np.zeros((n_groups-1, k_vars)),
-#              np.eye(n_groups-1)-1./n_groups * np.ones((n_groups-1, n_groups-1))]

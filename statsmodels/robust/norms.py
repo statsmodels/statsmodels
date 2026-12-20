@@ -1,28 +1,155 @@
+import warnings
+
 import numpy as np
+
+from statsmodels.tools.validation import array_like, float_like, int_like
 
 from . import _tables
 
 
-def _cabs(x):
+def _check_positive(value, name, scalar=False):
     """
-    Absolute value function that changes complex sign based on real sign
+    Check that a tuning constant is a positive real number
 
-    This could be useful for complex step derivatives of functions that
-    need abs. Not yet used.
+    Array valued tuning constants are allowed unless `scalar` is True, and
+    every element has to be positive. ``nan`` is rejected, ``inf`` is
+    allowed.
 
     Parameters
     ----------
-    x : ndarray
-        Input array, real or complex.
+    value : float or array_like
+        The tuning constant to check.
+    name : str
+        Name of the constant, used in the error messages.
+    scalar : bool, optional
+        If True, then only a scalar is accepted.
 
     Returns
     -------
-    ndarray
-        The absolute value of `x`, with the sign of the real part of `x`
-        applied for complex input.
+    float or ndarray
+        The constant as a float, or as an array. An integer array is
+        converted to double, a floating point array is returned unchanged.
+
+    Raises
+    ------
+    TypeError
+        If `value` is not a real number, or not an array of real numbers
+        (for example None, a string, a bool or a complex number), or if an
+        array is given and `scalar` is True.
+    ValueError
+        If `value` is not positive, or is nan, or is an empty array. The
+        message names the offending elements of an array.
     """
-    sign = (x.real >= 0) * 2 - 1
-    return sign * x
+    if scalar or not (isinstance(value, np.ndarray) or np.ndim(value) > 0):
+        out = float_like(value, name, strict=True)
+        if not out > 0:
+            raise ValueError(f"{name} must be positive, got {value}")
+        return out
+
+    arr = array_like(value, name, dtype=None)
+    if arr.dtype.kind not in "iuf":
+        raise TypeError(
+            f"{name} must be array_like of real numbers, got dtype {arr.dtype}"
+        )
+    if arr.size == 0:
+        raise ValueError(f"{name} must not be empty")
+    bad = ~(arr > 0)
+    if bad.any():
+        idx = np.argwhere(bad)
+        shown = ", ".join(
+            f"{name}[{', '.join(str(i) for i in ix)}]={arr[tuple(ix)]}"
+            for ix in idx[:5]
+        )
+        more = ", ..." if len(idx) > 5 else ""
+        raise ValueError(
+            f"{name} must be positive, got non-positive or nan elements: "
+            f"{shown}{more}"
+        )
+    # small integer types overflow or wrap around in the norms
+    return arr if arr.dtype.kind == "f" else arr.astype(np.double)
+
+
+def _check_positive_even_int(value, name):
+    """
+    Check that a constant is a positive, even integer
+
+    Parameters
+    ----------
+    value : int
+        The constant to check. It is not converted or modified.
+    name : str
+        Name of the constant, used in the error messages.
+
+    Raises
+    ------
+    TypeError
+        If `value` is not integer valued, for example None, a string, a bool
+        or a non-integer float.
+    ValueError
+        If `value` is not positive or is odd.
+    """
+    k = int_like(value, name)
+    if k <= 0 or k % 2 != 0:
+        raise ValueError(f"{name} must be a positive even integer, got {value}")
+
+
+def _check_unit_interval(value, name):
+    """
+    Check that a scalar is strictly between zero and one
+
+    Parameters
+    ----------
+    value : float
+        The constant to check. It is not converted or modified.
+    name : str
+        Name of the constant, used in the error messages.
+
+    Raises
+    ------
+    TypeError
+        If `value` is not a real scalar, for example None, a string, a bool
+        or a complex number.
+    ValueError
+        If `value` is not in the open interval (0, 1), or is nan.
+    """
+    if not 0 < float_like(value, name, strict=True) < 1:
+        raise ValueError(f"{name} must be between 0 and 1, got {value}")
+
+
+def _check_hampel(a, b, c):
+    """
+    Check the tuning constants of `Hampel`
+
+    The constants have to be scalars with ``0 < a <= b <= c``. Ties are
+    allowed. ``inf`` is allowed.
+
+    Parameters
+    ----------
+    a, b, c : float
+        The tuning constants of :class:`Hampel`.
+
+    Returns
+    -------
+    tuple of float
+        The constants `a`, `b` and `c` as float.
+
+    Raises
+    ------
+    TypeError
+        If a constant is not a real scalar, for example None, a string, a
+        bool, a complex number or an array.
+    ValueError
+        If the constants are not ordered or not positive, or one is nan.
+    """
+    a_ = float_like(a, "a", strict=True)
+    b_ = float_like(b, "b", strict=True)
+    c_ = float_like(c, "c", strict=True)
+    if not 0 < a_ <= b_ <= c_:
+        raise ValueError(
+            f"tuning constants must satisfy 0 < a <= b <= c, "
+            f"got a={a}, b={b}, c={c}"
+        )
+    return a_, b_, c_
 
 
 class RobustNorm:
@@ -168,6 +295,14 @@ class LeastSquares(RobustNorm):
     redescending = "not"
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float
+            ``np.inf``, the rho function is unbounded.
+        """
         return np.inf
 
     def rho(self, z):
@@ -270,20 +405,43 @@ class HuberT(RobustNorm):
 
     Parameters
     ----------
-    t : float, optional
-        The tuning constant for Huber's t function. The default value is
-        1.345.
+    t : float or array_like, optional
+        The tuning constant for Huber's t function. It has to be positive.
+        An array is used element-wise, broadcast with the argument of the
+        methods. The default value is 1.345.
+
+    Raises
+    ------
+    TypeError
+        If `t` is not a real number or an array of real numbers.
+    ValueError
+        If `t` or any element of `t` is not positive, or is nan.
 
     See Also
     --------
     statsmodels.robust.norms.RobustNorm
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The tuning constant is validated. Zero, negative and nan values raise
+       a ``ValueError`` instead of creating a degenerate norm.
+
+       The tuning constant is stored as a float, and an integer array as a
+       double array, so that a NumPy integer constant gives the results of the
+       same float constant.
+
+    The tuning constant is validated when the norm is created and in
+    ``_set_tuning_param``. Plain attribute assignment after construction,
+    ``norm.t = value``, is not validated.
     """
 
     continuous = 1
     redescending = "not"
 
     def __init__(self, t=1.345):
-        self.t = t
+        self.t = _check_positive(t, "t")
 
     def _set_tuning_param(self, c, inplace=False):
         """
@@ -308,12 +466,20 @@ class HuberT(RobustNorm):
         This needs to wipe cached attributes that depend on the parameter.
         """
         if inplace:
-            self.t = c
+            self.t = _check_positive(c, "t")
             return self
         else:
             return self.__class__(t=c)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float
+            ``np.inf``, the rho function is unbounded.
+        """
         return np.inf
 
     def _subset(self, z):
@@ -440,7 +606,13 @@ class HuberT(RobustNorm):
         Notes
         -----
         Used when computing the robust covariance matrix in robust linear models.
+
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         return np.less_equal(np.abs(z), self.t).astype(float)
 
 
@@ -451,19 +623,41 @@ class RamsayE(RobustNorm):
     Parameters
     ----------
     a : float, optional
-        The tuning constant for Ramsay's Ea function.  The default value is
-        0.3.
+        The tuning constant for Ramsay's Ea function. It has to be positive.
+        The default value is 0.3.
+
+    Raises
+    ------
+    TypeError
+        If `a` is not a real number.
+    ValueError
+        If `a` is not positive, or is nan.
 
     See Also
     --------
     statsmodels.robust.norms.RobustNorm
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The tuning constant is validated. Zero, negative and nan values raise
+       a ``ValueError`` instead of creating a degenerate norm.
+
+       The tuning constant is stored as a float, and an integer array as a
+       double array, so that a NumPy integer constant gives the results of the
+       same float constant. With a uint8 `a`, the results were wrong.
+
+    The tuning constant is validated when the norm is created and in
+    ``_set_tuning_param``. Plain attribute assignment after construction,
+    ``norm.a = value``, is not validated.
     """
 
     continuous = 2
     redescending = "soft"
 
     def __init__(self, a=.3):
-        self.a = a
+        self.a = _check_positive(a, "a")
 
     def _set_tuning_param(self, c, inplace=False):
         """
@@ -489,12 +683,20 @@ class RamsayE(RobustNorm):
         """
         # todo : change default to inplace=False, when tools are fixed
         if inplace:
-            self.a = c
+            self.a = _check_positive(c, "a")
             return self
         else:
             return self.__class__(a=c)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float
+            ``np.inf``, the rho function is unbounded.
+        """
         return np.inf
 
     def rho(self, z):
@@ -583,7 +785,13 @@ class RamsayE(RobustNorm):
         Notes
         -----
         Used to estimate the robust covariance matrix.
+
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         a = self.a
         x = np.exp(-a * np.abs(z))
         dx = -a * x * np.sign(z)
@@ -598,20 +806,43 @@ class AndrewWave(RobustNorm):
 
     Parameters
     ----------
-    a : float, optional
-        The tuning constant for Andrew's Wave function.  The default value is
-        1.339.
+    a : float or array_like, optional
+        The tuning constant for Andrew's Wave function. It has to be
+        positive. An array is used element-wise, broadcast with the argument
+        of the methods. The default value is 1.339.
+
+    Raises
+    ------
+    TypeError
+        If `a` is not a real number or an array of real numbers.
+    ValueError
+        If `a` or any element of `a` is not positive, or is nan.
 
     See Also
     --------
     statsmodels.robust.norms.RobustNorm
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The tuning constant is validated. Zero, negative and nan values raise
+       a ``ValueError`` instead of creating a degenerate norm.
+
+       The tuning constant is stored as a float, and an integer array as a
+       double array, so that a NumPy integer constant gives the results of the
+       same float constant.
+
+    The tuning constant is validated when the norm is created and in
+    ``_set_tuning_param``. Plain attribute assignment after construction,
+    ``norm.a = value``, is not validated.
     """
 
     continuous = 1
     redescending = "hard"
 
     def __init__(self, a=1.339):
-        self.a = a
+        self.a = _check_positive(a, "a")
 
     def _set_tuning_param(self, c, inplace=False):
         """
@@ -636,12 +867,21 @@ class AndrewWave(RobustNorm):
         This needs to wipe cached attributes that depend on the parameter.
         """
         if inplace:
-            self.a = c
+            self.a = _check_positive(c, "a")
             return self
         else:
             return self.__class__(a=c)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float or ndarray
+            ``2 * a**2``, the value of rho for ``|z| > a * pi``. An array if
+            the tuning constant `a` is an array.
+        """
         return 2 * self.a**2
 
     def _subset(self, z):
@@ -773,8 +1013,13 @@ class AndrewWave(RobustNorm):
         Notes
         -----
         Used to estimate the robust covariance matrix.
-        """
 
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
+        """
+        z = array_like(z, "z", dtype=None, mindim=0)
         test = self._subset(z)
         return test * np.cos(z / self.a)
 
@@ -786,19 +1031,41 @@ class TrimmedMean(RobustNorm):
     Parameters
     ----------
     c : float, optional
-        The tuning constant for the trimmed mean function.  The default
-        value is 2.0.
+        The tuning constant for the trimmed mean function. It has to be
+        positive. The default value is 2.0.
+
+    Raises
+    ------
+    TypeError
+        If `c` is not a real number.
+    ValueError
+        If `c` is not positive, or is nan.
 
     See Also
     --------
     statsmodels.robust.norms.RobustNorm
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The tuning constant is validated. Zero, negative and nan values raise
+       a ``ValueError`` instead of creating a degenerate norm.
+
+       The tuning constant is stored as a float, and an integer array as a
+       double array, so that a NumPy integer constant gives the results of the
+       same float constant.
+
+    The tuning constant is validated when the norm is created and in
+    ``_set_tuning_param``. Plain attribute assignment after construction,
+    ``norm.c = value``, is not validated.
     """
 
     continuous = 0
     redescending = "hard"
 
     def __init__(self, c=2.):
-        self.c = c
+        self.c = _check_positive(c, "c")
 
     def _set_tuning_param(self, c, inplace=False):
         """
@@ -823,12 +1090,21 @@ class TrimmedMean(RobustNorm):
         This needs to wipe cached attributes that depend on the parameter.
         """
         if inplace:
-            self.c = c
+            self.c = _check_positive(c, "c")
             return self
         else:
             return self.__class__(c=c)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float
+            The value of rho at the tuning constant `c`, which rho keeps for
+            ``|z| > c``.
+        """
         return self.rho(self.c)
 
     def _subset(self, z):
@@ -917,7 +1193,7 @@ class TrimmedMean(RobustNorm):
         Returns
         -------
         weights : ndarray
-            The value of the weighting function.
+            The value of the weighting function, as a boolean array.
 
             .. math::
 
@@ -942,7 +1218,8 @@ class TrimmedMean(RobustNorm):
         Returns
         -------
         ndarray
-            The value of the derivative of the psi function.
+            The value of the derivative of the psi function, as a boolean
+            array. The jumps of psi at -c and c are not included.
 
         Notes
         -----
@@ -959,21 +1236,44 @@ class Hampel(RobustNorm):
     Parameters
     ----------
     a, b, c : float, optional
-        The tuning constants for Hampel's function.  The default values are
-        a, b, c = 2, 4, 8.
+        The tuning constants for Hampel's function. They have to be scalars
+        that satisfy ``0 < a <= b <= c``, equal values are allowed. The
+        default values are a, b, c = 2, 4, 8.
+
+    Raises
+    ------
+    TypeError
+        If `a`, `b` or `c` is not a real scalar. Arrays are not accepted.
+    ValueError
+        If the constants do not satisfy ``0 < a <= b <= c``, or if one of
+        them is nan.
 
     See Also
     --------
     statsmodels.robust.norms.RobustNorm
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The tuning constants are validated. Constants that are not positive
+       or not ordered, and nan values, raise a ``ValueError`` instead of
+       creating a degenerate norm. Array valued constants raise a
+       ``TypeError``, they never worked in the methods of the norm.
+
+       The tuning constants are stored as float, so that NumPy integer
+       constants give the results of the same float constants.
+
+    The tuning constants are validated when the norm is created and in
+    ``_set_tuning_param``. Plain attribute assignment after construction,
+    for example ``norm.c = value``, is not validated.
     """
 
     continuous = 1
     redescending = "hard"
 
     def __init__(self, a=2., b=4., c=8.):
-        self.a = a
-        self.b = b
-        self.c = c
+        self.a, self.b, self.c = _check_hampel(a, b, c)
 
     def _set_tuning_param(self, c, inplace=False):
         """
@@ -1000,6 +1300,8 @@ class Hampel(RobustNorm):
         --------
         This needs to wipe cached attributes that depend on the parameter.
         """
+        # check c first, so that the error refers to the value that was passed
+        c = _check_positive(c, "c", scalar=True)
         a = c / 4
         b = c / 2
         if inplace:
@@ -1011,6 +1313,15 @@ class Hampel(RobustNorm):
             return self.__class__(a=a, b=b, c=c)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float
+            The value of rho at the tuning constant `c`, which rho keeps for
+            ``|z| > c``.
+        """
         return self.rho(self.c)
 
     def _subset(self, z):
@@ -1209,20 +1520,41 @@ class TukeyBiweight(RobustNorm):
 
     Parameters
     ----------
-    c : float, optional
-        The tuning constant for Tukey's Biweight.  The default value is
-        c = 4.685.
+    c : float or array_like, optional
+        The tuning constant for Tukey's Biweight. It has to be positive. An
+        array is used element-wise, broadcast with the argument of the
+        methods. The default value is c = 4.685.
+
+    Raises
+    ------
+    TypeError
+        If `c` is not a real number or an array of real numbers.
+    ValueError
+        If `c` or any element of `c` is not positive, or is nan.
 
     Notes
     -----
     Tukey's biweight is sometimes called bisquare.
+
+    .. versionchanged:: 0.16.0
+
+       The tuning constant is validated. Zero, negative and nan values raise
+       a ``ValueError`` instead of creating a degenerate norm.
+
+       The tuning constant is stored as a float, and an integer array as a
+       double array, so that a NumPy integer constant gives the results of the
+       same float constant.
+
+    The tuning constant is validated when the norm is created and in
+    ``_set_tuning_param``. Plain attribute assignment after construction,
+    ``norm.c = value``, is not validated.
     """
 
     continuous = 2
     redescending = "hard"
 
     def __init__(self, c=4.685):
-        self.c = c
+        self.c = _check_positive(c, "c")
 
     def __repr__(self):
         return f"{self.__class__.__name__}(c={self.c})"
@@ -1236,11 +1568,12 @@ class TukeyBiweight(RobustNorm):
 
         Parameters
         ----------
-        bp : float in [0.05, 0.10, 0.15, ..., 0.5], optional
+        bp : {0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5}, optional
             Required breakdown point
             Either bp or eff has to be specified, but not both.
-        eff : float or None, optional
-            Required asymptotic efficiency.
+        eff : {0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 0.97, 0.98, 0.99}, optional
+            Required asymptotic relative efficiency at the normal
+            distribution.
             Either bp or eff has to be specified, but not both.
 
         Returns
@@ -1249,6 +1582,13 @@ class TukeyBiweight(RobustNorm):
             The output depends on whether using bp or eff. If using bp, returns
             (tuning parameter, efficiency, scale bias) where c is the tuning.
             If using eff, (tuning parameter, breakdown point).
+
+        Raises
+        ------
+        ValueError
+            If neither or both of `bp` and `eff` are given.
+        KeyError
+            If the value of `bp` or `eff` is not in the table.
         """
         if ((bp is None and eff is None) or
                 (bp is not None and eff is not None)):
@@ -1256,7 +1596,7 @@ class TukeyBiweight(RobustNorm):
 
         if bp is not None:
             return _tables.tukeybiweight_bp[bp]
-        elif eff is not None:
+        else:
             return _tables.tukeybiweight_eff[eff]
 
     def _set_tuning_param(self, c, inplace=False):
@@ -1283,12 +1623,21 @@ class TukeyBiweight(RobustNorm):
         """
         # todo : change default to inplace=False, when tools are fixed
         if inplace:
-            self.c = c
+            self.c = _check_positive(c, "c")
             return self
         else:
             return self.__class__(c=c)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float or ndarray
+            The value of rho at the tuning constant `c`, which rho keeps for
+            ``|z| > c``. An array if the tuning constant `c` is an array.
+        """
         return self.rho(self.c)
 
     def _subset(self, z):
@@ -1329,7 +1678,15 @@ class TukeyBiweight(RobustNorm):
                               \frac{c^2}{6}\left(1 - \left(1 - (\frac{z}{c})^2\right)^3\right) & \text{if } \lvert z \rvert \le c \\
                               \frac{c^2}{6} & \text{if } \lvert z \rvert > c
                           \end{cases}
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         subset = self._subset(z)
         factor = self.c**2 / 6.
         return -(1 - (z / self.c)**2)**3 * subset * factor + factor
@@ -1406,7 +1763,13 @@ class TukeyBiweight(RobustNorm):
         Notes
         -----
         Used to estimate the robust covariance matrix.
+
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         subset = self._subset(z)
         return subset * ((1 - (z/self.c)**2)**2
                          - (4*z**2/self.c**2) * (1-(z/self.c)**2))
@@ -1419,16 +1782,42 @@ class TukeyQuartic(RobustNorm):
     Parameters
     ----------
     c : float, optional
-        The tuning constant for Tukey's Biweight.  The default value is
-        c = 3.61752.
+        The tuning constant for Tukey's Biweight. It has to be positive. The
+        default value is c = 3.61752.
     k : int, optional
         The power used in the inner term in place of the power 2 used by
-        Tukey's biweight.  The default value is 4.
+        Tukey's biweight. It has to be a positive, even integer, because
+        psi is an odd function only for even powers. The default value is 4.
+
+    Raises
+    ------
+    TypeError
+        If `c` is not a real number, or `k` is not an integer.
+    ValueError
+        If `c` is not positive or is nan, or if `k` is not positive and
+        even.
 
     Notes
     -----
     This is a variation of Tukey's biweight (bisquare) function where
     the weight function has power 4 instead of power 2 in the inner term.
+
+    The default value of `c` is only valid for ``k = 4``, it needs to be
+    changed for other powers.
+
+    .. versionchanged:: 0.16.0
+
+       The tuning constant `c` and the power `k` are validated. Invalid
+       values raise a ``TypeError`` or ``ValueError`` instead of creating a
+       degenerate norm.
+
+       The tuning constant `c` is stored as a float, and an integer array as a
+       double array, so that a NumPy integer `c` gives the results of the same
+       float constant.
+
+    The constants are validated when the norm is created and in
+    ``_set_tuning_param``. Plain attribute assignment after construction,
+    for example ``norm.c = value``, is not validated.
     """
 
     continuous = 2
@@ -1436,7 +1825,8 @@ class TukeyQuartic(RobustNorm):
 
     def __init__(self, c=3.61752, k=4):
         # TODO: c needs to be changed if k != 4
-        # also, I think implementation assumes k is even integer
+        c = _check_positive(c, "c")
+        _check_positive_even_int(k, "k")
         self.c = c
         self.k = k
 
@@ -1463,12 +1853,21 @@ class TukeyQuartic(RobustNorm):
         This needs to wipe cached attributes that depend on the parameter.
         """
         if inplace:
-            self.c = c
+            self.c = _check_positive(c, "c")
             return self
         else:
             return self.__class__(c=c, k=self.k)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float
+            The value of rho at the tuning constant `c`, which rho keeps for
+            ``|z| > c``.
+        """
         return self.rho(self.c)
 
     def _subset(self, z):
@@ -1511,7 +1910,15 @@ class TukeyQuartic(RobustNorm):
                           \end{cases}
 
             where :math:`x = z / c`.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         c = self.c
         k = self.k
         subset = self._subset(z)
@@ -1595,7 +2002,13 @@ class TukeyQuartic(RobustNorm):
         Notes
         -----
         Used to estimate the robust covariance matrix.
+
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         c = self.c
         k = self.k
         subset = self._subset(z)
@@ -1622,19 +2035,86 @@ class StudentT(RobustNorm):
     Parameters
     ----------
     c : float, optional
-        The tuning constant for the StudentT norm.  The default value is
-        2.3849.
+        The tuning constant for the StudentT norm. It has to be positive. If
+        it is not given, then 2.3849 is used.
+
+        .. deprecated:: 0.16.0
+
+           The default of `c` changes after statsmodels 0.18 is released,
+           from 2.3849 for every `df` to ``2.3849 / sqrt(df)``, the constant
+           for 95% efficiency, which is 1.19245 for the default ``df=4``. For
+           ``df=1`` the default stays 2.3849. Until then a ``FutureWarning``
+           is raised if `c` is not given and `df` is not 1. Pass
+           ``c=2.3849`` to keep the current norm, or
+           ``c=2.3849 / np.sqrt(df)`` to use the future default now.
     df : float, optional
         The degrees of freedom of the t distribution used to derive the
-        norm.  The default value is 4.
+        norm. It has to be positive. The default value is 4.
+
+    Raises
+    ------
+    TypeError
+        If `c` or `df` is not a real number.
+    ValueError
+        If `c` or `df` is not positive, or is nan.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The constants `c` and `df` are validated. Zero, negative and nan
+       values raise a ``ValueError`` instead of creating a degenerate norm.
+
+       The constants `c` and `df` are stored as float, and an integer array `c`
+       as a double array. With an int8 `df` the results were wrong, with an
+       int16 `df` they lost precision, and a uint8 `df` raised an
+       ``OverflowError``.
+
+    The constants are validated when the norm is created and in
+    ``_set_tuning_param``. Plain attribute assignment after construction,
+    for example ``norm.c = value``, is not validated.
+
+    The rho, psi and weights functions depend on `c` and `df` only through
+    ``c**2 * df``. 2.3849 is the constant for which an M-estimator of
+    location or regression has an asymptotic relative efficiency of 95% at
+    the normal distribution with ``df=1`` (the Cauchy norm). Hence
+    ``c=2.3849 / sqrt(df)`` gives 95% efficiency for every `df`, for
+    example ``c=1.19245`` for ``df=4``, and all these norms are the same.
+    The current default, ``c=2.3849`` with ``df=4``, gives an efficiency
+    of 99.3%.
+
+    The tuning constant for another efficiency, given `df`, is returned by
+    ``statsmodels.robust.tools.tuning_m_cov_eff`` with ``k_vars=1``, which
+    does not use the `c` of the norm passed to it. For example,
+    ``tuning_m_cov_eff(StudentT(c=1.0, df=4), 1, efficiency=0.95)``
+    returns 1.1925.
     """
 
     continuous = 2
     redescending = "soft"
 
-    def __init__(self, c=2.3849, df=4):
+    def __init__(self, c=None, df=4):
+        if c is not None:
+            c = _check_positive(c, "c")
+        # the warning below shows df as given
+        df_ = _check_positive(df, "df", scalar=True)
+        if c is None:
+            c = 2.3849
+            # the default changes to 2.3849 / sqrt(df), the same for df=1
+            if df != 1:
+                warnings.warn(
+                    f"StudentT(df={df}) without c uses c=2.3849. After "
+                    "statsmodels 0.18 is released, the default is "
+                    "c = 2.3849 / sqrt(df), the constant for 95% efficiency at "
+                    f"the normal distribution, {2.3849 / np.sqrt(df):.6g} for "
+                    f"df={df}. Pass c=2.3849 to keep the current norm, or "
+                    "c=2.3849 / np.sqrt(df) for the future default, to silence "
+                    "this warning.",
+                    FutureWarning,
+                    stacklevel=2,
+                )
         self.c = c
-        self.df = df
+        self.df = df_
 
     def _set_tuning_param(self, c, inplace=False):
         """
@@ -1658,6 +2138,8 @@ class StudentT(RobustNorm):
         --------
         This needs to wipe cached attributes that depend on the parameter.
         """
+        # checked here, None would give the default of the constructor
+        c = _check_positive(c, "c")
         if inplace:
             self.c = c
             return self
@@ -1665,6 +2147,14 @@ class StudentT(RobustNorm):
             return self.__class__(c=c, df=self.df)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float
+            ``np.inf``, the rho function is unbounded.
+        """
         return np.inf
 
     def rho(self, z):
@@ -1776,12 +2266,26 @@ class MQuantileNorm(RobustNorm):
     Parameters
     ----------
     q : float
-        M-quantile, must be between 0 and 1
-    base_norm : RobustNorm instance
+        M-quantile, must be between 0 and 1, excluding the end points.
+    base_norm : RobustNorm
         Basic norm that is transformed into an asymmetric M-quantile norm
+
+    Raises
+    ------
+    TypeError
+        If `q` is not a real number.
+    ValueError
+        If `q` is not in the open interval (0, 1), or is nan.
 
     Notes
     -----
+    .. versionchanged:: 0.16.0
+
+       The M-quantile `q` is validated.
+
+    The constant `q` is validated when the norm is created. Plain attribute
+    assignment after construction, ``norm.q = value``, is not validated.
+
     This is mainly for base norms that are not redescending, like HuberT or
     LeastSquares. (See Jones for the relationship of M-quantiles to quantiles
     in the case of non-redescending Norms.) See [BianchiEtAl2015]_,
@@ -1812,6 +2316,7 @@ class MQuantileNorm(RobustNorm):
     continuous = 1
 
     def __init__(self, q, base_norm):
+        _check_unit_interval(q, "q")
         self.q = q
         self.base_norm = base_norm
 
@@ -1935,15 +2440,18 @@ def estimate_location(a, scale, norm=None, axis=0, initial=None,
     ----------
     a : array_like
         Array over which the location parameter is to be estimated
-    scale : ndarray
-        Scale parameter to be used in M-estimator
+    scale : float or array_like
+        Scale parameter to be used in M-estimator. It is either a scalar, or
+        has the shape of `a` reduced over `axis`, with or without that axis
+        kept as a singleton dimension.
     norm : RobustNorm, optional
         Robust norm used in the M-estimator.  The default is HuberT().
-    axis : int, optional
+    axis : int or None, optional
         Axis along which to estimate the location parameter.  The default is 0.
-    initial : ndarray, optional
-        Initial condition for the location parameter.  Default is None, which
-        uses the median of a.
+        If None, the location of all elements of `a` is estimated.
+    initial : float or array_like, optional
+        Initial condition for the location parameter, in a shape that
+        `scale` may have.  Default is None, which uses the median of a.
     maxiter : int, optional
         Maximum number of iterations.  The default is 30.
     tol : float, optional
@@ -1951,25 +2459,61 @@ def estimate_location(a, scale, norm=None, axis=0, initial=None,
 
     Returns
     -------
-    mu : ndarray
-        Estimate of location
+    mu : float or ndarray
+        Estimate of location. A scalar if `a` is 1-d or `axis` is None,
+        otherwise an array with the shape of `a` reduced over `axis`.
+
+    Raises
+    ------
+    ValueError
+        If the estimate has not converged after `maxiter` iterations.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       An `axis` other than the first works. It used to raise an error, or,
+       if the shapes happened to broadcast, return a wrong estimate.
+
+       Complex ``a`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
+    If the weights of all observations of a location are zero, which can
+    happen with a redescending norm when no observation is within the
+    rejection point of the current location, the iterations stop and the
+    current locations are returned.
     """
+    a = array_like(a, "a", dtype=np.floating, mindim=0, allow_complex=False)
     if norm is None:
         norm = HuberT()
 
+    def _keepdims(value):
+        # A value of the reduced shape only broadcasts against ``a`` along
+        # the trailing axes, so put the reduced axis back.
+        value = np.asarray(value)
+        if axis is not None and a.ndim > 1 and value.ndim == a.ndim - 1:
+            value = np.expand_dims(value, axis)
+        return value
+
+    def _reduced(value):
+        if value.ndim == a.ndim:
+            value = np.squeeze(value, axis=axis)
+        return value[()]
+
+    scale = _keepdims(scale)
     if initial is None:
-        mu = np.median(a, axis)
+        mu = np.median(a, axis=axis, keepdims=True)
     else:
-        mu = initial
+        mu = _keepdims(initial)
 
     for _ in range(maxiter):
         W = norm.weights((a-mu)/scale)
-        denom = np.sum(W, axis)
+        denom = np.sum(W, axis=axis, keepdims=True)
         if np.any(denom <= 0):
-            return mu
-        nmu = np.sum(W * a, axis) / denom
+            return _reduced(mu)
+        nmu = np.sum(W * a, axis=axis, keepdims=True) / denom
         if np.all(np.less(np.abs(mu - nmu), scale * tol)):
-            return nmu
+            return _reduced(nmu)
         else:
             mu = nmu
     raise ValueError(f"location estimator failed to converge in {maxiter:d} iterations")

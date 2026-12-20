@@ -29,7 +29,7 @@ including the Australian Capital Territory."""
 NOTE = """::
 
     Number of observations: 840 Observations On 4 Modes for 210 Individuals.
-    Number of variables: 8
+    Number of variables: 9
     Variable name definitions::
 
         individual = 1 to 210

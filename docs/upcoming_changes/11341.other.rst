@@ -1,0 +1,3 @@
+- ``statsmodels.tools.tools.matrix_rank`` checks ``method``:
+  ``"QR"`` uses the QR method (it silently used the SVD), and an
+  unknown method raises a ``ValueError``. :pr:`11341`

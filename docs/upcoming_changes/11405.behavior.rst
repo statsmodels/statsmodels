@@ -1,0 +1,5 @@
+- :func:`~statsmodels.graphics.functional.hdrboxplot` starts at most the
+  smaller of the number of physical CPU cores and 8 worker processes, never
+  more than the number of curve points, instead of one per logical CPU, and
+  raises ``concurrent.futures.process.BrokenProcessPool`` when a worker dies
+  instead of waiting forever. :pr:`11405`

@@ -1,0 +1,3 @@
+- ``OrdinalGEEResults.plot_distribution`` works for a model with a formula
+  term whose name starts with ``I(``, such as ``I(x ** 2)``. It took such a
+  term for a threshold and raised a ``ValueError``. :pr:`11713`

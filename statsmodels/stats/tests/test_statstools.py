@@ -1,11 +1,14 @@
 # TODO: Test robust skewness
 # TODO: Test robust kurtosis
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
 import pytest
+from scipy import stats
 
-from statsmodels.stats._adnorm import normal_ad
+from statsmodels.stats._adnorm import anderson_statistic, normal_ad
 from statsmodels.stats.stattools import (
     _medcouple_1d,
     durbin_watson,
@@ -117,6 +120,37 @@ def test_omni_normtest():
     assert_almost_equal(kt, st_pv_R[:, 2], 12)
 
 
+@pytest.mark.parametrize(
+    "shape, axis",
+    [
+        ((7,), 0),
+        ((7, 3), 0),
+        ((3, 7), 1),
+        ((3, 7), -1),
+        ((2, 7, 3), 1),
+        ((7, 3, 2), -3),
+    ],
+)
+def test_omni_normtest_too_few_observations_shape(shape, axis):
+    # The test needs 8 observations along axis. With fewer, 2-d data gave a
+    # scalar nan instead of one nan for each series.
+    data = np.random.default_rng(20261129).standard_normal(shape)
+    with pytest.warns(ValueWarning, match="less than 8 observations; 7 samples"):
+        stat, pval = omni_normtest(data, axis=axis)
+    # the shape is that of the result for data with enough observations, 21
+    # so that the kurtosis test of SciPy < 1.16 does not warn
+    valid = omni_normtest(np.concatenate([data] * 3, axis=axis), axis=axis)
+    expected = np.shape(valid.statistic)
+    assert np.shape(stat) == expected
+    assert np.shape(pval) == expected
+    assert np.isnan(stat).all()
+    assert np.isnan(pval).all()
+    if not expected:
+        # 1-d data gives floats, not 0-d arrays
+        assert isinstance(stat, float)
+        assert isinstance(pval, float)
+
+
 def test_omni_normtest_axis():
     # test axis of omni_normtest
     rs = np.random.RandomState(3281321)
@@ -126,6 +160,14 @@ def test_omni_normtest_axis():
     nt3 = omni_normtest(x.T, axis=1)
     assert_almost_equal(nt2, nt1, decimal=13)
     assert_almost_equal(nt3, nt1, decimal=13)
+
+
+def test_omni_normtest_too_few_observations():
+    # the kurtosis test of scipy needs at least 8 observations
+    with pytest.warns(ValueWarning, match="less than 8 observations; 7 samples"):
+        stat, pval = omni_normtest(x[:7])
+    assert np.isnan(stat)
+    assert np.isnan(pval)
 
 
 def test_jarque_bera():
@@ -145,6 +187,61 @@ def test_jarque_bera():
     st_pv_R = np.array([2.6489315748495761, 0.2659449923067881])
     jb = jarque_bera(np.exp(-(x**2)))[:2]
     assert_almost_equal(jb, st_pv_R, 14)
+
+
+@pytest.mark.parametrize("resids", [[], [1.0], np.array([[2.0]])])
+def test_jarque_bera_too_few_elements(resids):
+    with pytest.raises(ValueError, match="at least 2 elements"):
+        jarque_bera(resids)
+
+
+def test_anderson_statistic_distributions():
+    # R, DescTools 0.99.60:
+    # > m <- mean(x); s <- sqrt(mean((x - m)^2))
+    # > AndersonDarlingTest(x, null = "pnorm", mean = m, sd = s)$statistic
+    # > AndersonDarlingTest(abs(x), null = "pexp", rate = 1)$statistic
+    # > AndersonDarlingTest(abs(x), null = "pexp", rate = 2)$statistic
+    # a fitted callable distribution uses the maximum likelihood estimates
+    # of its fit method, here the standard deviation with divisor n
+    a2 = anderson_statistic(x, dist=stats.norm)
+    assert_allclose(a2, 0.57222886526900396, rtol=1e-12)
+    a2 = anderson_statistic(np.abs(x), dist=stats.expon, fit=False, params=(0, 1))
+    assert_allclose(a2, 1.1773934089600928, rtol=1e-12)
+    a2 = anderson_statistic(np.abs(x), dist=stats.expon, fit=False, params=(0, 0.5))
+    assert_allclose(a2, 1.1830721312227972, rtol=1e-12)
+    # columns of a 2-d array with given parameters
+    a2 = anderson_statistic(
+        np.column_stack([np.abs(x), np.abs(x)]),
+        dist=stats.expon,
+        fit=False,
+        params=(0, 0.5),
+    )
+    assert_allclose(a2, [1.1830721312227972] * 2, rtol=1e-12)
+
+
+def test_anderson_statistic_invalid_dist():
+    with pytest.raises(ValueError, match="dist must be 'norm' or a Callable"):
+        anderson_statistic(x, dist="t")
+    with pytest.raises(ValueError, match="if fit is false, then dist must be"):
+        anderson_statistic(x, dist="norm", fit=False)
+
+
+def test_normal_ad_small_statistic():
+    # Normal quantiles give a statistic below 0.2, where the p-value is
+    # 1 - exp(-13.436 + 101.14 z - 223.73 z ** 2) with the adjusted statistic
+    # z = A2 (1 + 0.75 / n + 2.25 / n ** 2) (D'Agostino and Stephens, 1986).
+    # > x <- round(qnorm(((1:20) - 0.5) / 20), 4)
+    # > a <- AndersonDarlingTest(x, null = "pnorm", mean = mean(x), sd = sd(x))
+    # > z <- a$statistic * (1 + 0.75 / 20 + 2.25 / 400)
+    # > 1 - exp(-13.436 + 101.14 * z - 223.73 * z^2)
+    q = np.round(stats.norm.ppf((np.arange(1, 21) - 0.5) / 20), 4)
+    ad2, pval = normal_ad(q)
+    # rtol: the statistic is a small difference of sums of logs
+    assert_allclose(ad2, 0.044267067888775102, rtol=1e-11)
+    assert_allclose(pval, 0.99990319333864275, rtol=1e-12)
+    # the same branch for the columns of a 2-d array
+    ad2_2d, pval_2d = normal_ad(np.column_stack([q, q]))
+    assert_allclose(pval_2d, [pval, pval], rtol=1e-12)
 
 
 def test_shapiro():
@@ -169,6 +266,21 @@ def test_shapiro():
     st_pv_R = np.array([0.818361863493919373, 0.001644620895206969])
     sh = shapiro(np.exp(-(x**2)))
     assert_almost_equal(sh, st_pv_R, 5)
+
+
+@pytest.mark.parametrize("container", [list, tuple])
+def test_adnorm_sequence(container):
+    # a list or tuple failed with an AttributeError when the number of
+    # observations was read from x.shape; R values from test_adnorm
+    ad = normal_ad(container(x))
+    assert_allclose(ad, [0.5867235358882148, 0.1115380760041617], rtol=1e-11)
+    data = np.column_stack((x, x**2))
+    ad = normal_ad(container(map(container, data)))
+    st_pv_R = [
+        [0.5867235358882148, 2.976266267594575],
+        [0.1115380760041617, 8.753003709960645e-08],
+    ]
+    assert_allclose(ad, st_pv_R, rtol=1e-10)
 
 
 def test_adnorm():
@@ -196,6 +308,55 @@ def test_adnorm():
 
     ad = normal_ad(np.column_stack((x, x**2, np.log(x**2), np.exp(-(x**2)))).T, axis=1)
     assert_almost_equal(ad, np.column_stack(st_pv), 11)
+
+
+@pytest.mark.parametrize("nobs", [1170, 1180])
+def test_adnorm_pvalue_large_statistic(nobs):
+    # Above 13, the adjusted statistic z = A2 (1 + 0.75 / n + 2.25 / n ** 2)
+    # has a pvalue below 4.95e-31 that is reported as 0. Below it the pvalue is
+    # exp(1.2937 - 5.709 z + 0.0186 z ** 2) (D'Agostino and Stephens, 1986).
+    # The columns of a 2-d array used that formula above 13 as well.
+    # Equally spaced data on (0, 1): z is 12.98 for 1170 and 13.09 for 1180
+    # observations.
+    u = (np.arange(nobs) + 0.5) / nobs
+    ad2, pval = normal_ad(u)
+    z = ad2 * (1 + 0.75 / nobs + 2.25 / nobs**2)
+    if z <= 13:
+        expected = np.exp(1.2937 - 5.709 * z + 0.0186 * z**2)
+        assert 1e-31 < expected < 1e-30
+    else:
+        expected = 0.0
+    assert_allclose(pval, expected, rtol=1e-12)
+    ad2_2d, pval_2d = normal_ad(np.column_stack((u, u)))
+    # rtol: the sums over the columns of the 2-d array differ at 1e-13, and
+    # the pvalue changes by a factor of about 5 z per unit of relative change
+    assert_allclose(ad2_2d, [ad2, ad2], rtol=1e-12)
+    assert_allclose(pval_2d, [expected, expected], rtol=1e-9)
+
+
+def test_adnorm_pvalue_huge_statistic_and_nan():
+    # Two well separated clusters give a statistic above 1000, where the
+    # formula for the columns of a 2-d array overflowed to inf.
+    rs = np.random.default_rng(3283219)
+    data = np.r_[rs.standard_normal(3000), 1000 + rs.standard_normal(3000)]
+    ad2, pval = normal_ad(data)
+    assert ad2 > 1000
+    assert_equal(pval, 0.0)
+    ad2_2d, pval_2d = normal_ad(np.column_stack((data, data)))
+    assert_allclose(ad2_2d, [ad2, ad2], rtol=1e-12)
+    assert_equal(pval_2d, [0.0, 0.0])
+
+    # nan data has no pvalue, the 1-d path returned 0 for it
+    x_nan = x.copy()
+    x_nan[3] = np.nan
+    ad2, pval = normal_ad(x_nan)
+    assert np.isnan(ad2)
+    assert np.isnan(pval)
+    # R value of test_adnorm for the second column
+    ad2_2d, pval_2d = normal_ad(np.column_stack((x_nan, x)))
+    assert np.isnan(ad2_2d[0])
+    assert np.isnan(pval_2d[0])
+    assert_allclose(pval_2d[1], 0.1115380760041617, rtol=1e-11)
 
 
 def test_durbin_watson_pandas():
@@ -349,6 +510,29 @@ class TestStattools:
         x = np.array([1, 2, np.nan, 4, 5])
         assert np.isnan(medcouple(x, use_fast=True))
 
+    @pytest.mark.parametrize("n_inf", [1, 20])
+    @pytest.mark.parametrize("sign", ["inf", "-inf", "both"])
+    def test_medcouple_inf(self, n_inf, sign):
+        # With an infinite value, the fast algorithm divided the data by an
+        # infinite scale and returned 0.0, or raised an IndexError when most
+        # values were infinite. The O(N**2) algorithm returns nan.
+        y = np.random.default_rng(20261129).standard_normal(30)
+        z = y.copy()
+        values = {"inf": [np.inf], "-inf": [-np.inf], "both": [np.inf, -np.inf]}
+        z[:n_inf] = np.resize(values[sign], n_inf)
+        with warnings.catch_warnings():
+            # the O(N**2) algorithm computes inf / inf
+            warnings.simplefilter("ignore", RuntimeWarning)
+            assert np.isnan(medcouple(z, use_fast=False))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert np.isnan(medcouple(z, use_fast=True))
+            # each column on its own, the one without infinite values is
+            # unchanged
+            mc = medcouple(np.column_stack([y, z]), use_fast=True)
+        assert np.isnan(mc[1])
+        assert_allclose(mc[0], medcouple(y, use_fast=False), rtol=1e-10)
+
     def test_medcouple_short_input(self):
         x = np.array([1, 2])
         with pytest.warns(ValueWarning, match="medcouple is undefined"):
@@ -487,9 +671,45 @@ def test_omni_normtest_axis_validation():
     with pytest.raises(ValueError, match="out of bounds"):
         omni_normtest(data, axis=99)
     # negative indexing stays valid, and the 1-d default path is unchanged
-    omni_normtest(data, axis=-1)
+    # the last axis of data.T has 40 observations, enough for omni_normtest
+    omni_normtest(data.T, axis=-1)
     res = omni_normtest(rs.standard_normal(40))
     assert np.ndim(res[0]) == 0
+
+
+@pytest.mark.parametrize(
+    "shape, axis",
+    [
+        ((5, 5), -1),
+        ((6, 40), -1),
+        ((40, 6), -2),
+        ((6, 40), 1),
+        ((3, 4, 40), -1),
+        ((3, 40, 4), -2),
+        ((40, 3, 4), -3),
+    ],
+)
+def test_robust_skewness_negative_axis(shape, axis):
+    # a negative axis put the reduced axis back in the wrong place for the
+    # mean and median, so sk3 and sk4 were wrong for square input and other
+    # shapes raised
+    rng = np.random.default_rng(20261208)
+    y = rng.standard_exponential(shape)
+    sk = robust_skewness(y, axis=axis)
+
+    slices = np.moveaxis(y, axis, -1).reshape(-1, shape[axis])
+    out_shape = np.delete(np.array(shape), axis)
+    expected = np.array([robust_skewness(s) for s in slices])
+    for i in range(4):
+        assert_allclose(sk[i], expected[:, i].reshape(out_shape), rtol=1e-12)
+
+    mean = slices.mean(1)
+    median = np.median(slices, 1)
+    mad = np.abs(slices - median[:, None]).mean(1)
+    sk3 = (mean - median) / mad
+    sk4 = (mean - median) / slices.std(1)
+    assert_allclose(sk[2], sk3.reshape(out_shape), rtol=1e-12)
+    assert_allclose(sk[3], sk4.reshape(out_shape), rtol=1e-12)
 
 
 def test_robust_kurtosis_invalid_percentile_bands_raises():

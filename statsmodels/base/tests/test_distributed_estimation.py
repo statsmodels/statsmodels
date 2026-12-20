@@ -13,9 +13,12 @@ from statsmodels.base.distributed_estimation import (
     _join_debiased,
     _join_naive,
 )
+from statsmodels.genmod.cov_struct import Exchangeable
 from statsmodels.genmod.families import Binomial
+from statsmodels.genmod.generalized_estimating_equations import GEE
 from statsmodels.genmod.generalized_linear_model import GLM
-from statsmodels.regression.linear_model import OLS
+from statsmodels.regression.linear_model import OLS, WLS
+from statsmodels.robust.robust_linear_model import RLM
 
 
 def _data_gen(endog, exog, partitions):
@@ -173,7 +176,7 @@ def test_est_unregularized_naive():
     y = rs.randint(0, 2, size=50)
     beta = rs.normal(size=3)
     mod = OLS(y, X)
-    res = _est_unregularized_naive(mod, 0, 2, fit_kwds={"alpha": 0.5})
+    res = _est_unregularized_naive(mod, 0, 2, fit_kwds={})
 
     assert_equal(res.shape, beta.shape)
 
@@ -317,6 +320,7 @@ def test_fit_joblib_single_partition_matches_sequential():
     # tested) sequential path, since both partition schemes combine the
     # same per-partition estimates with the same join_method and so must
     # agree exactly for a single partition.
+    pytest.importorskip("joblib")
     rs = np.random.RandomState(435265)
     X = rs.normal(size=(50, 3))
     y = rs.randint(0, 2, size=50)
@@ -330,6 +334,124 @@ def test_fit_joblib_single_partition_matches_sequential():
     )
 
     assert_allclose(fit_par.params, fit_seq.params)
+
+
+@pytest.fixture
+def ols_data():
+    rng = np.random.default_rng(73519)
+    exog = rng.normal(size=(120, 4))
+    endog = exog @ np.array([1.0, 0.0, -0.5, 0.0]) + rng.normal(size=120)
+    weights = rng.uniform(0.5, 2.0, size=120)
+    return endog, exog, weights
+
+
+@pytest.mark.parametrize(
+    "estimation_method",
+    [_est_regularized_naive, _est_unregularized_naive, _est_regularized_debiased],
+)
+def test_fit_sequential_fit_kwds_none(ols_data, estimation_method):
+    endog, exog, _ = ols_data
+    mod = DistributedModel(2, model_class=OLS, estimation_method=estimation_method)
+    with pytest.raises(ValueError, match="requires that fit_kwds not be None"):
+        mod.fit_sequential(_data_gen(endog, exog, 2), None)
+
+
+def test_fit_debiased_default_l1_wt(ols_data):
+    # Without L1_wt the debiased method uses the lasso, L1_wt=1. With
+    # alpha=0 and a single partition, the estimate is the OLS estimate.
+    endog, exog, _ = ols_data
+    mod = DistributedModel(1, model_class=OLS)
+    fit = mod.fit(_data_gen(endog, exog, 1), fit_kwds={"alpha": 0.0})
+    assert_allclose(fit.params, OLS(endog, exog).fit().params, rtol=1e-8)
+    mod = DistributedModel(2, model_class=OLS)
+    fit_l1 = mod.fit(_data_gen(endog, exog, 2), fit_kwds={"alpha": 0.1})
+    fit_l1_wt = mod.fit(
+        _data_gen(endog, exog, 2), fit_kwds={"alpha": 0.1, "L1_wt": 1.0}
+    )
+    assert_allclose(fit_l1.params, fit_l1_wt.params, rtol=1e-12)
+
+
+def test_fit_estimation_and_results_kwds(ols_data):
+    # estimation_kwds are passed to the estimation method and results_kwds
+    # to the results class
+
+    class LabeledResults(DistributedResults):
+        def __init__(self, model, params, label):
+            super().__init__(model, params)
+            self.label = label
+
+    endog, exog, _ = ols_data
+    kwds = {"score_kwds": {"scale": 1.0}, "hess_kwds": {"scale": 1.0}}
+    fit_kwds = {"alpha": 0.1}
+    mod = DistributedModel(
+        2,
+        model_class=OLS,
+        estimation_kwds=kwds,
+        results_class=LabeledResults,
+        results_kwds={"label": "ols"},
+    )
+    fit = mod.fit(_data_gen(endog, exog, 2), fit_kwds=fit_kwds)
+    assert isinstance(fit, LabeledResults)
+    assert fit.label == "ols"
+    results_l = [
+        _est_regularized_debiased(OLS(y, x), pnum, 2, fit_kwds=fit_kwds, **kwds)
+        for pnum, (y, x) in enumerate(_data_gen(endog, exog, 2))
+    ]
+    assert_allclose(fit.params, _join_debiased(results_l), rtol=1e-12)
+    # the scale changes the debiased estimate
+    fit_default = DistributedModel(2, model_class=OLS).fit(
+        _data_gen(endog, exog, 2), fit_kwds=fit_kwds
+    )
+    assert not np.allclose(fit.params, fit_default.params, rtol=1e-6)
+
+
+@pytest.mark.joblib
+@pytest.mark.parametrize("backend", [False, True])
+@pytest.mark.parametrize("weighted", [False, True])
+def test_fit_joblib_backend_init_kwds(ols_data, backend, weighted):
+    # joblib with a backend and with partition-specific init_kwds gives the
+    # same estimates as the sequential fit. WLS has no score for the
+    # debiased method.
+    joblib = pytest.importorskip("joblib")
+    endog, exog, weights = ols_data
+    model_class = WLS if weighted else OLS
+    mod = DistributedModel(
+        3,
+        model_class=model_class,
+        estimation_method=_est_regularized_naive,
+        join_method=_join_naive,
+    )
+    fit_kwds = {"alpha": 0.05}
+
+    def init_kwds_gen():
+        for part in np.array_split(weights, 3):
+            yield {"weights": part}
+
+    def data_gen():
+        for idx in np.array_split(np.arange(len(endog)), 3):
+            yield endog[idx], exog[idx]
+
+    init_kwds = init_kwds_gen() if weighted else None
+    fit_seq = mod.fit(data_gen(), fit_kwds=fit_kwds, init_kwds_generator=init_kwds)
+    init_kwds = init_kwds_gen() if weighted else None
+    fit_par = mod.fit(
+        data_gen(),
+        fit_kwds=fit_kwds,
+        parallel_method="joblib",
+        parallel_backend=joblib.parallel_backend("sequential") if backend else None,
+        init_kwds_generator=init_kwds,
+    )
+    assert_allclose(fit_par.params, fit_seq.params, rtol=1e-12)
+    if weighted:
+        # the weights are used
+        mod_ols = DistributedModel(
+            3,
+            model_class=OLS,
+            estimation_method=_est_regularized_naive,
+            join_method=_join_naive,
+        )
+        fit_ols = mod_ols.fit(data_gen(), fit_kwds=fit_kwds)
+        assert not np.allclose(fit_seq.params, fit_ols.params, rtol=1e-6)
 
 
 def test_distributed_results_predict():
@@ -356,6 +478,7 @@ def test_distributed_results_predict():
 @pytest.mark.slow
 @pytest.mark.thread_unsafe(reason="Uses joblib")
 def test_fit_joblib():
+    pytest.importorskip("joblib")
 
     # tests that the results of all the intermediate steps
     # remains correct for joblib fit, does this for OLS and GLM
@@ -424,7 +547,7 @@ def test_single_partition():
     fitOLSnv = nv_mod.fit(_data_gen(y, X, m), fit_kwds={"alpha": 0})
 
     ols_mod = OLS(y, X)
-    fitOLS = ols_mod.fit(alpha=0)
+    fitOLS = ols_mod.fit()
 
     assert_allclose(fitOLSdb.params, fitOLS.params)
     assert_allclose(fitOLSnv.params, fitOLS.params)
@@ -482,13 +605,14 @@ def test_non_zero_params():
 
     db_mod = DistributedModel(m, join_kwds={"threshold": 0.13})
     fitOLSdb = db_mod.fit(_data_gen(y, X, m), fit_kwds={"alpha": 0.1})
-    ols_mod = OLS(y, X)
-    fitOLS = ols_mod.fit_regularized(alpha=0.1)
 
+    # The thresholded estimates have the zeros of beta. The lasso fit of
+    # OLS(y, X).fit_regularized(alpha=0.1) is not the reference: at its
+    # minimum the coefficient of the zero of beta at index 6 is -0.002.
     nz_params_db = 1 * (fitOLSdb.params != 0)
-    nz_params_ols = 1 * (fitOLS.params != 0)
+    nz_beta = 1 * (beta != 0)
 
-    assert_allclose(nz_params_db, nz_params_ols)
+    assert_allclose(nz_params_db, nz_beta)
 
 
 def test_repeat_partition():
@@ -571,3 +695,120 @@ def test_debiased_v_average():
     glmn = np.linalg.norm(fitGLMn.params - beta)
 
     assert_(glmdb < glmn)
+
+
+def _gee_data(n_groups=100, m=4, partitions=2):
+    rs = np.random.RandomState(8734)
+    groups = np.repeat(np.arange(n_groups), m)
+    n = n_groups * m
+    X = np.column_stack((np.ones(n), rs.normal(size=(n, 2))))
+    y = X.dot([0.5, 1.0, -0.5]) + np.repeat(rs.normal(size=n_groups), m)
+    y += rs.normal(size=n)
+    blocks = np.array_split(np.arange(n_groups), partitions)
+    masks = [np.isin(groups, b) for b in blocks]
+    return y, X, groups, masks
+
+
+def test_gee_unregularized_naive():
+    # GH 10778
+    y, X, groups, masks = _gee_data()
+
+    mod = DistributedModel(
+        len(masks),
+        model_class=GEE,
+        init_kwds={"cov_struct": Exchangeable()},
+        estimation_method=_est_unregularized_naive,
+        join_method=_join_naive,
+    )
+    fit = mod.fit(
+        ((y[k], X[k]) for k in masks),
+        init_kwds_generator=({"groups": groups[k]} for k in masks),
+    )
+
+    params_l = [
+        GEE(y[k], X[k], groups=groups[k], cov_struct=Exchangeable()).fit().params
+        for k in masks
+    ]
+    assert_allclose(fit.params, np.mean(params_l, axis=0), rtol=1e-10)
+    assert_allclose(fit.predict(X[:5]), X[:5].dot(fit.params), rtol=1e-10)
+
+
+def test_gee_debiased_raises_before_fitting():
+    # GH 10778
+    y, X, groups, masks = _gee_data()
+    consumed = []
+
+    def data_gen():
+        for k in masks:
+            consumed.append(k)
+            yield y[k], X[k]
+
+    mod = DistributedModel(
+        len(masks), model_class=GEE, init_kwds={"cov_struct": Exchangeable()}
+    )
+    with pytest.raises(NotImplementedError, match="GEE"):
+        mod.fit(
+            data_gen(),
+            fit_kwds={"alpha": 0.1},
+            init_kwds_generator=({"groups": groups[k]} for k in masks),
+        )
+    assert_equal(len(consumed), 0)
+
+
+class _OLSKeywordFit(OLS):
+    # alpha reaches fit_regularized only through **kwargs
+    def fit_regularized(self, **kwargs):
+        return super().fit_regularized(**kwargs)
+
+
+class _OLSNoAlpha(OLS):
+    # neither an alpha parameter nor **kwargs
+    def fit_regularized(self, method="elastic_net"):
+        return super().fit_regularized(method=method)
+
+
+@pytest.mark.parametrize(
+    "model_class, raises",
+    [
+        (OLS, False),
+        (_OLSKeywordFit, False),
+        (_OLSNoAlpha, True),
+        (GEE, True),
+        (RLM, True),  # no fit_regularized at all
+    ],
+)
+def test_check_estimation_method_signature(model_class, raises):
+    # GH 10778
+    mod = DistributedModel(2, model_class=model_class)
+    if raises:
+        with pytest.raises(NotImplementedError, match=model_class.__name__):
+            mod._check_estimation_method()
+    else:
+        mod._check_estimation_method()
+
+
+def test_fit_regularized_with_keywords_only():
+    # GH 10778, the signature check accepts fit_regularized(**kwargs)
+    rs = np.random.RandomState(435265)
+    X = rs.normal(size=(50, 3))
+    y = rs.randint(0, 2, size=50)
+
+    fits = [
+        DistributedModel(2, model_class=model_class).fit(
+            _data_gen(y, X, 2), fit_kwds={"alpha": 0.5}
+        )
+        for model_class in (OLS, _OLSKeywordFit)
+    ]
+    assert_allclose(fits[1].params, fits[0].params, rtol=1e-12)
+    assert_allclose(
+        fits[1].params, np.array([-0.157416, -0.029643, -0.471653]), atol=1e-6, rtol=0
+    )
+
+
+@pytest.mark.parametrize("init_groups, expected", [(None, [0]), (np.array([3]), [3])])
+def test_dummy_model_groups(init_groups, expected):
+    # GH 10778, groups is required by GEE: the placeholder model uses the
+    # groups of init_kwds if there are any and one group otherwise
+    init_kwds = {} if init_groups is None else {"groups": init_groups}
+    mod = DistributedModel(2, model_class=GEE, init_kwds=init_kwds)
+    assert_equal(mod._dummy_model().groups, expected)

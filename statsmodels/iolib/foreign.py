@@ -5,9 +5,12 @@ See Also
 --------
 numpy.lib.io
 """
+import warnings
+
 import numpy as np
 
 from statsmodels.iolib.openfile import get_file_obj
+from statsmodels.tools.validation import array_like, string_like
 
 
 def savetxt(fname, X, names=None, fmt="%.18e", delimiter=" "):
@@ -20,19 +23,56 @@ def savetxt(fname, X, names=None, fmt="%.18e", delimiter=" "):
     Parameters
     ----------
     fname : str, path object or file-like object
+        A file-like object must be opened in text mode and is not closed.
         If the filename ends in ``.gz``, the file is automatically saved in
         compressed gzip format.  `loadtxt` understands gzipped files
         transparently.
+
+        .. versionchanged:: 0.16.0
+
+           A name that ends in ``.gz`` is compressed. Previously, the file
+           was not compressed.
     X : array_like
-        Data to be saved to a text file.
+        Data to be saved to a text file. It must have at most 2 dimensions.
+        A scalar is one value, and a 1-dimensional array that is not
+        structured is written as a single column.
     names : sequence of str, optional
-        If given names will be the column header in the text file.
+        If given names will be the column header in the text file. The
+        default is the field names of a structured array and no header
+        otherwise. Each name must be a str. The number of names should be
+        the number of columns.
+
+        .. versionchanged:: 0.16.0
+
+           A number of names that is not the number of columns warns. It
+           will raise a ValueError after statsmodels 0.18 is released.
     fmt : str or sequence of str, optional
         A single format (%10.5f), a sequence of formats, or a
         multi-format string, e.g., 'Iteration %d -- %10.5f', in which
         case `delimiter` is ignored.
     delimiter : str, optional
         Character separating columns.
+
+        .. versionchanged:: 0.16.0
+
+           A delimiter that is not a str warns if it is not used, which is
+           the case for a multi-format `fmt` and no names. It will raise a
+           TypeError after statsmodels 0.18 is released.
+
+    Raises
+    ------
+    TypeError
+        If `fmt`, `names` or `delimiter` has the wrong type.
+    ValueError
+        If `X` has more than 2 dimensions, or if `fmt` has the wrong number
+        of formats.
+
+        .. versionchanged:: 0.16.0
+
+           A ValueError is raised for the wrong number of formats.
+           Previously, an AttributeError was raised. The arguments are
+           checked before the file is opened, so that an invalid argument
+           does not truncate an existing file.
 
     See Also
     --------
@@ -98,40 +138,75 @@ def savetxt(fname, X, names=None, fmt="%.18e", delimiter=" "):
     >>> savetxt('test.out', x, fmt='%1.4e')   # use exponential notation
     """
 
-    with get_file_obj(fname, "w") as fh:
-        X = np.asarray(X)
+    X = array_like(X, "X", dtype=None, maxdim=2)
+    if np.iterable(fmt) and not isinstance(fmt, str):
+        fmt = [string_like(f, "fmt", lower=False) for f in fmt]
+    else:
+        fmt = string_like(fmt, "fmt", lower=False)
+    if names is not None:
+        if not np.iterable(names):
+            raise TypeError("names must be a sequence of str")
+        names = [string_like(name, "names", lower=False) for name in names]
 
-        # Handle 1-dimensional arrays
-        if X.ndim == 1:
-            # Common case -- 1d array of numbers
-            if X.dtype.names is None:
-                X = np.atleast_2d(X).T
-                ncol = 1
+    # Handle 1-dimensional arrays
+    if X.ndim == 1:
+        # Common case -- 1d array of numbers
+        if X.dtype.names is None:
+            X = np.atleast_2d(X).T
+            ncol = 1
 
-            # Complex dtype -- each field indicates a separate column
-            else:
-                ncol = len(X.dtype.descr)
+        # Complex dtype -- each field indicates a separate column
         else:
-            ncol = X.shape[1]
+            ncol = len(X.dtype.descr)
+    else:
+        ncol = X.shape[1]
 
-        # `fmt` can be a string with multiple insertion points or a list of formats.
-        # e.g., '%10.5f\t%10d' or ('%10.5f', '$10d')
-        if isinstance(fmt, (list, tuple)):
-            if len(fmt) != ncol:
-                raise AttributeError(f"fmt has wrong shape.  {fmt!s}")
-            format = delimiter.join(fmt)
-        elif isinstance(fmt, str):
-            if fmt.count("%") == 1:
-                fmt = [fmt, ]*ncol
-                format = delimiter.join(fmt)
-            elif fmt.count("%") != ncol:
-                raise AttributeError(f"fmt has wrong number of % formats.  {fmt}")
-            else:
-                format = fmt
+    if names is not None and len(names) != ncol:
+        warnings.warn(
+            f"names has {len(names)} elements but X has {ncol} columns. "
+            "A header with a different number of names than columns is "
+            "deprecated and will raise a ValueError after statsmodels 0.18 "
+            "is released.",
+            FutureWarning,
+            stacklevel=2,
+        )
 
-        # handle names
-        if names is None and X.dtype.names:
-            names = X.dtype.names
+    # `fmt` can be a string with multiple insertion points or a list of formats.
+    # e.g., '%10.5f\t%10d' or ('%10.5f', '$10d')
+    if not isinstance(fmt, str):
+        if len(fmt) != ncol:
+            raise ValueError(f"fmt has wrong shape.  {fmt!s}")
+    elif fmt.count("%") != 1 and fmt.count("%") != ncol:
+        raise ValueError(f"fmt has wrong number of % formats.  {fmt}")
+
+    # handle names
+    if names is None and X.dtype.names:
+        names = list(X.dtype.names)
+
+    # The delimiter joins a list of formats and the names. A multi-format
+    # string and no names do not use it.
+    delimiter_used = (
+        names is not None or not isinstance(fmt, str) or fmt.count("%") == 1
+    )
+    try:
+        delimiter = string_like(delimiter, "delimiter", lower=False)
+    except TypeError:
+        if delimiter_used:
+            raise
+        warnings.warn(
+            "delimiter must be a str. A delimiter that is not a str and is "
+            "not used is deprecated and will raise a TypeError after "
+            "statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=2,
+        )
+
+    if isinstance(fmt, str):
+        format = delimiter.join([fmt] * ncol) if fmt.count("%") == 1 else fmt
+    else:
+        format = delimiter.join(fmt)
+
+    with get_file_obj(fname, "w") as fh:
         if names is not None:
             fh.write(delimiter.join(names) + "\n")
 

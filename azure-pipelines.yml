@@ -1,7 +1,11 @@
 # https://docs.microsoft.com/en-us/azure/devops/pipelines/process/templates?view=azure-devops#passing-parameters
 
 trigger:
-- main
+  # Pushes to main that arrive while a run of main is in progress are
+  # built together in one run when it finishes, not one run per merge.
+  batch: true
+  branches:
+    include: [main]
 schedules:
 - cron: "0 6 * * 1"   # Each Monday at 06:00 UTC
   displayName: Weekly scheduled run

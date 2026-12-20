@@ -1,0 +1,11 @@
+- Complex ``alpha``, ``value``, ``low``, ``upp`` and ``probs`` with a nonzero
+  imaginary part are deprecated in ``ttest_ind``, ``ttost_ind``,
+  ``ttost_paired``, ``ztest``, ``zconfint`` and ``ztost``, in the methods
+  ``quantile``, ``tconfint_mean``, ``zconfint_mean``, ``ttest_mean``,
+  ``ttost_mean``, ``ztest_mean`` and ``ztost_mean`` of ``DescrStatsW``, and in
+  the methods ``summary``, ``ttest_ind``, ``ztest_ind``, ``tconfint_diff``,
+  ``zconfint_diff``, ``ttost_ind`` and ``ztost_ind`` of ``CompareMeans``. Most
+  of them returned complex results or raised a ``TypeError`` from scipy, and
+  ``DescrStatsW.quantile`` returned a real quantile that changed with the
+  imaginary part of ``probs``. They give a ``FutureWarning`` and will raise a
+  ``TypeError`` after statsmodels 0.18 is released. :pr:`12247`

@@ -1,0 +1,4 @@
+- :class:`~statsmodels.regression.mixed_linear_model.MixedLM` accepts
+  ``groups`` as a single column, ``from_formula`` without ``groups`` raises
+  ``TypeError``, and the deprecated dict ``exog_vc`` warning names 0.17.0.
+  :pr:`11568`
