@@ -15,7 +15,7 @@ from statsmodels.tools.sm_exceptions import (
     EstimationWarning,
     SpecificationWarning,
 )
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation import array_like, int_like, string_like
 
 from .factor_rotation import promax, rotate_factors
 
@@ -773,9 +773,14 @@ class FactorResults:
 
         Notes
         -----
-        Warning: 'varimax', 'quartimax' and 'oblimin' are verified against R or
-        Stata. Some rotation methods such as promax do not produce the same
-        results as the R or Stata default functions.
+        The rows of the loadings are not normalized before the rotation (no
+        Kaiser normalization), so the rotated loadings differ from those of
+        a rotation with row normalization.  equamax is the orthogonal
+        Crawford-Ferguson rotation with ``kappa = k / (2 p)`` for ``p``
+        variables and ``k`` factors, which is varimax when ``k = 2``.
+        oblimin is the oblique quartimin rotation.  promax raises the
+        varimax loadings to the power 4, keeping their signs, to form its
+        target, and its loadings are the pattern matrix.
 
         .. versionchanged:: 0.16.0
 
@@ -1187,8 +1192,6 @@ class FactorResults:
            eigenvalues of the correlation matrix are plotted instead of
            raising an AttributeError, and ncomp is checked.
         """
-        from statsmodels.tools.validation import int_like
-
         if self.fa_method.lower() == "pa":
             eigenvals = self.eigenvals
         else:  # ML, which has no eigenvalues: those of the correlation matrix
