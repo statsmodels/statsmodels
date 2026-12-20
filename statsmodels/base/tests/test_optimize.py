@@ -404,8 +404,7 @@ def test_lbfgs_disp_false_no_output(capsys):
 class _ShiftedLeastSquares(GenericLikelihoodModel):
     # The Gaussian loglikelihood of endog - shift, up to a constant. The shift
     # is a required argument of the loglikelihood, the score and the Hessian,
-    # so that a solver that calls one of them without fargs raises. The fits
-    # skip the Hessian after the optimization, which is computed without fargs.
+    # so that a solver that calls one of them without fargs raises.
     def loglike(self, params, shift):
         resid = self.endog - shift - self.exog @ params
         return -0.5 * (resid @ resid)
@@ -444,6 +443,65 @@ def test_fit_fargs(method):
     )
     assert res.mle_retvals["converged"]
     assert_allclose(res.params, desired, rtol=1e-6)
+
+
+class _KnownVarianceRegression(GenericLikelihoodModel):
+    # Gaussian regression with a known error variance, passed in fargs. The
+    # default of sigma2 lets a call without fargs return a value, for the
+    # wrong variance.
+    def loglike(self, params, sigma2=1.0):
+        resid = self.endog - self.exog @ params
+        nobs = self.endog.shape[0]
+        return -0.5 * (resid @ resid) / sigma2 - 0.5 * nobs * np.log(
+            2 * np.pi * sigma2
+        )
+
+    def score(self, params, sigma2=1.0):
+        return self.exog.T @ (self.endog - self.exog @ params) / sigma2
+
+    def hessian(self, params, sigma2=1.0):
+        return -self.exog.T @ self.exog / sigma2
+
+
+@pytest.mark.parametrize("method", ["nm", "bfgs", "newton"])
+def test_fit_fargs_hessian(method):
+    # The Hessian after the optimization was computed without fargs, here at
+    # sigma2 = 1, so that the standard errors were too small by a factor of
+    # 2. Newton's own Hessian used fargs.
+    rng = np.random.default_rng(12345)
+    exog = np.column_stack((np.ones(50), rng.standard_normal(50)))
+    endog = exog @ [1.0, 0.5] + 2 * rng.standard_normal(50)
+    sigma2 = 4.0
+    options = {"nm": {"xtol": 1e-8, "ftol": 1e-10}}
+    res = _KnownVarianceRegression(endog, exog).fit(
+        method=method, fargs=(sigma2,), disp=0, **options.get(method, {})
+    )
+    assert res.mle_retvals["converged"]
+    # The covariance of the estimator with known variance, sigma2 (X'X)^-1.
+    # The Hessian does not depend on the parameters, so this holds wherever
+    # the optimizer stops.
+    desired = sigma2 * np.linalg.inv(exog.T @ exog)
+    assert_allclose(res.cov_params(), desired, rtol=1e-10)
+    assert_allclose(res.bse, np.sqrt(np.diag(desired)), rtol=1e-10)
+
+
+def test_fit_fargs_hessian_required(shifted_poisson):
+    # A required argument of the Hessian raised a TypeError after the
+    # optimization
+    from statsmodels.tools.numdiff import approx_hess
+
+    model, poisson = shifted_poisson
+    shift = np.array([0.25, -0.5])
+    res = model.fit(start_params=shift, method="bfgs", fargs=(shift,), disp=0)
+    assert res.mle_retvals["converged"]
+    # The covariance is the inverse of the negative Hessian of Poisson at
+    # params - shift
+    desired = np.linalg.inv(-poisson.hessian(res.params - shift))
+    assert_allclose(res.cov_params(), desired, rtol=1e-12)
+    # and agrees with the numerical Hessian of the loglikelihood with fargs,
+    # to the precision of the finite differences
+    numerical = approx_hess(res.params, model.loglike, args=(shift,))
+    assert_allclose(res.cov_params(), np.linalg.inv(-numerical), rtol=1e-5)
 
 
 def _basinhopping_steps(**options):

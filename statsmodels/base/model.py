@@ -484,7 +484,15 @@ class LikelihoodModel(Model):
             Set to True to print convergence messages.
         fargs : tuple, optional
             Extra arguments passed to the likelihood function, i.e.,
-            loglike(x,*args)
+            loglike(x,*args), and to its score and Hessian, also to the
+            Hessian computed after the optimization.
+
+            .. versionchanged:: 0.16.0
+
+               The Hessian computed after the optimization is evaluated with
+               `fargs`. Before, it was evaluated without them, so that the
+               covariance of the parameters was wrong when the Hessian
+               depends on them, or the fit raised when they are required.
         callback : callable callback(xk), optional
             Called after each iteration, as callback(xk), where xk is the
             current parameter vector.
@@ -720,7 +728,7 @@ class LikelihoodModel(Model):
         elif method == "newton" and full_output:
             Hinv = np.linalg.inv(retvals["Hessian"]) / nobs
         elif not skip_hessian:
-            H = -1 * self.hessian(xopt)
+            H = -1 * self.hessian(xopt, *fargs)
             invertible = False
             if np.all(np.isfinite(H)):
                 eigvals, eigvecs = np.linalg.eigh(H)
