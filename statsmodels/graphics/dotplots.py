@@ -145,7 +145,7 @@ def dot_plot(points, intervals=None, lines=None, sections=None,
     def asarray_or_none(x):
         return None if x is None else np.asarray(x)
 
-    intervals = asarray_or_none(intervals)
+    intervals = array_like(intervals, "intervals", dtype=np.floating, optional=True)
     points = _check_complex(points, "points")
     intervals = _check_complex(intervals, "intervals")
     lines = asarray_or_none(lines)

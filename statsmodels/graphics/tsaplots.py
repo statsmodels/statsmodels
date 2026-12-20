@@ -9,7 +9,7 @@ import pandas as pd
 
 from statsmodels.graphics import utils
 from statsmodels.tools.validation import array_like, bool_like, is_int_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 from statsmodels.tsa.stattools import acf, ccf, pacf, pccf
 
 if TYPE_CHECKING:
@@ -1015,7 +1015,7 @@ def month_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
         from statsmodels.tools.data import _check_period_index
 
         _check_period_index(x, freq="M")
-        x = _check_complex(x, "x")
+        x = _check_complex(_to_float(x), "x")
     else:
         x = pd.Series(
             array_like(x, "x", ndim=1), index=pd.PeriodIndex(dates, freq="M")
@@ -1107,7 +1107,7 @@ def quarter_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
         from statsmodels.tools.data import _check_period_index
 
         _check_period_index(x, freq="Q")
-        x = _check_complex(x, "x")
+        x = _check_complex(_to_float(x), "x")
     else:
         x = pd.Series(
             array_like(x, "x", ndim=1), index=pd.PeriodIndex(dates, freq="Q")

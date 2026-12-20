@@ -1376,7 +1376,9 @@ def ceres_resids(results, focus_exog, frac=0.66, cond_means=None):
        released.
     """
 
-    cond_means = _check_complex(cond_means, "cond_means")
+    cond_means = array_like(
+        cond_means, "cond_means", dtype=np.floating, optional=True, allow_complex=False
+    )
     model = results.model
 
     if not isinstance(model, (GLM, GEE, OLS)):

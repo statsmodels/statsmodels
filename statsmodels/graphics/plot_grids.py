@@ -15,7 +15,7 @@ TODO: update script to use sharex, sharey, and visible=False
 import numpy as np
 from scipy import stats
 
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation import array_like
 
 from . import utils
 
@@ -126,11 +126,11 @@ def scatter_ellipse(data, level=0.9, varnames=None, ell_kwds=None,
 
     .. plot:: plots/graphics_plot_grids_scatter_ellipse.py
     """
-    data = _check_complex(data, "data")
     fig = utils.create_mpl_fig(fig)
     import matplotlib.ticker as mticker
 
-    data = np.asanyarray(data)  # needs mean and cov
+    # needs mean and cov
+    data = array_like(data, "data", dtype=np.floating, allow_complex=False)
     nvars = data.shape[1]
     if varnames is None:
         # assuming single digit, nvars<=10  else use 'var%2d'
