@@ -779,8 +779,8 @@ class FactorResults:
         Crawford-Ferguson rotation with ``kappa = k / (2 p)`` for ``p``
         variables and ``k`` factors, which is varimax when ``k = 2``.
         oblimin is the oblique quartimin rotation.  promax raises the
-        varimax loadings to the power 4 to form its target, and its loadings
-        are the pattern matrix.
+        varimax loadings to the power 4, keeping their signs, to form its
+        target, and its loadings are the pattern matrix.
 
         .. versionchanged:: 0.16.0
 
