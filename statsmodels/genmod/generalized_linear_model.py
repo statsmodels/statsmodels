@@ -60,6 +60,7 @@ from statsmodels.tools.validation import (
     is_float_like,
     string_like,
 )
+from statsmodels.tools.validation.validation import _to_float
 
 # need import in module instead of lazily to copy `__doc__`
 from . import families
@@ -1435,7 +1436,7 @@ class GLM(base.LikelihoodModel):
         elif offset is None:
             offset = 0.0
         else:
-            offset = _one_column_as_1d(offset, "offset")
+            offset = _to_float(_one_column_as_1d(offset, "offset"))
 
         if exposure is not None and not isinstance(
             self.family.link, families.links.Log
@@ -1467,6 +1468,8 @@ class GLM(base.LikelihoodModel):
         )
         if exog is None:
             exog = self.exog
+        else:
+            exog = array_like(exog, "exog", dtype=np.floating)
 
         linpred = np.dot(exog, params) + offset + exposure
 
