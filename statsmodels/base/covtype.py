@@ -207,22 +207,44 @@ def _hac_groupsum_n_groups(time, groups):
     Raises
     ------
     ValueError
-        If `groups` is None and two consecutive observations have the same
-        time period, so that the data are not stacked in this way.
+        If `groups` is None, two consecutive observations have the same time
+        period and `time` never decreases, so that the data are stacked by
+        period and the count above is one unit.
+
+    Warns
+    -----
+    FutureWarning
+        If `groups` is None, two consecutive observations have the same time
+        period and `time` also decreases. The count above is then right for
+        data stacked by unit with several observations in a period, but not
+        for data in another order.
     """
     if groups is not None:
         return len(np.unique(groups))
     time = np.asarray(time)
+    n_decreases = int(np.count_nonzero(time[1:] < time[:-1]))
     if np.any(time[1:] == time[:-1]):
-        raise ValueError(
+        if n_decreases == 0:
+            raise ValueError(
+                "time has the same value in two consecutive observations and "
+                "never decreases, so the data are stacked by period, not by "
+                "panel unit with time increasing within each unit, and the "
+                "number of units for the degrees of freedom cannot be found "
+                "from time. Pass the unit of each observation in groups, sort "
+                "the data by unit and time, or set df_correction=False."
+            )
+        warnings.warn(
             "time has the same value in two consecutive observations, so the "
-            "data are not stacked by panel unit with time increasing within "
-            "each unit, and the number of units for the degrees of freedom "
-            "cannot be found from time. Pass the unit of each observation in "
-            "groups, sort the data by unit and time, or set "
-            "df_correction=False."
+            "number of panel units for the degrees of freedom, one plus the "
+            "number of times time decreases from one observation to the "
+            "next, is only right if the data are stacked by unit. Pass the "
+            "unit of each observation in groups, or set df_correction=False. "
+            "Without groups, this will raise a ValueError after statsmodels "
+            "0.18 is released.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
-    return int(np.count_nonzero(time[1:] < time[:-1])) + 1
+    return n_decreases + 1
 
 
 def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
@@ -422,16 +444,21 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         it is given. Otherwise, the number of units is one plus the number of
         times ``time`` decreases from one observation to the next, so the
         data have to be stacked by unit with ``time`` increasing within each
-        unit, and two consecutive observations with the same ``time`` raise a
-        ``ValueError``.
+        unit. Without ``groups``, two consecutive observations with the same
+        ``time`` raise a ``ValueError`` if ``time`` never decreases (data
+        stacked by period), and issue a ``FutureWarning`` otherwise.
 
         .. versionchanged:: 0.16.0
 
            Without ``groups``, two consecutive observations with the same
-           ``time`` raise a ``ValueError``. Data stacked by period were
-           counted as one unit, so that the degrees of freedom were 0 and the
-           F test, and with ``use_t=True`` the p-values and confidence
-           intervals, were nan.
+           ``time`` raise a ``ValueError`` if ``time`` never decreases. Such
+           data, stacked by period, were counted as one unit, so that the
+           degrees of freedom were 0 and the F test, and with ``use_t=True``
+           the p-values and confidence intervals, were nan. If ``time`` also
+           decreases, the number of units is counted as before, with a
+           ``FutureWarning``: this count is right only for data stacked by
+           unit, and such data without ``groups`` will raise a
+           ``ValueError`` after statsmodels 0.18 is released.
 
     - 'hac-panel': heteroscedasticity and autocorrelation robust standard
       errors in panel data. The data needs to be sorted in this case, the

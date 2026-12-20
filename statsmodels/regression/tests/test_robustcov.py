@@ -1105,7 +1105,7 @@ def test_hac_groupsum_no_df_correction(ols_panel):
     )
 
 
-def _grunfeld_by(order):
+def _grunfeld_by(order, years=1):
     from statsmodels.datasets import grunfeld
 
     # the 200 rows of the Stata example: 10 firms with 20 years each
@@ -1115,9 +1115,9 @@ def _grunfeld_by(order):
     elif order == "shuffled":
         data = data.iloc[np.random.default_rng(12345).permutation(200)]
     exog = add_constant(data[["value", "capital"]], prepend=False)
-    # integer periods, from 0
+    # integer periods of `years` years each, from 0
     time = (data["year"] - data["year"].min()).to_numpy().astype(np.intp)
-    return data, exog, time
+    return data, exog, time // years
 
 
 def _fit_grunfeld(model, data, exog, cov_kwds):
@@ -1156,17 +1156,61 @@ def test_hac_groupsum_groups_any_order(model, order):
 
 @pytest.mark.parametrize("model", ["OLS", "GLM"])
 def test_hac_groupsum_repeated_time_raises(model):
-    # Stacked by year, consecutive rows have the same time, so the number of
-    # firms cannot be found from time. It was 1, with 0 degrees of freedom.
+    # Stacked by year, consecutive rows have the same time and time never
+    # decreases, so the number of firms cannot be found from time. It was 1,
+    # with 0 degrees of freedom.
     data, exog, time = _grunfeld_by("year")
     cov_kwds = {"time": time, "maxlags": 4, "use_correction": False}
-    with pytest.raises(ValueError, match="Pass the unit of each observation"):
+    with pytest.raises(ValueError, match="never decreases, so the data are"):
         _fit_grunfeld(model, data, exog, cov_kwds)
     # without the degrees of freedom correction the order does not matter
     cov_kwds["df_correction"] = False
     res = _fit_grunfeld(model, data, exog, cov_kwds)
     assert not hasattr(res, "df_resid_inference")
     assert_allclose(res.bse, res2.results_nw_groupsum4.params_table[:, 1], rtol=1e-6)
+
+
+@pytest.mark.parametrize("model", ["OLS", "GLM"])
+@pytest.mark.parametrize(
+    "order, years, df, warns",
+    [
+        # stacked by firm: the 10 firms
+        ("firm", 1, 9, False),
+        # stacked by firm, with two years in each period: the 10 firms
+        ("firm", 2, 9, True),
+        # shuffled, with the same year in 12 pairs of consecutive rows: one
+        # plus the 94 times the year decreases, not the 10 firms
+        ("shuffled", 1, 94, True),
+    ],
+)
+def test_hac_groupsum_units_from_time(model, order, years, df, warns):
+    # Without groups, the firms are counted as one plus the number of times
+    # time decreases from one row to the next, as before. If consecutive rows
+    # also have the same time, this count is right only when the rows are
+    # stacked by firm, and a FutureWarning asks for groups.
+    data, exog, time = _grunfeld_by(order, years)
+    cov_kwds = {"time": time, "maxlags": 4, "use_correction": False}
+    with warnings.catch_warnings():
+        # any other FutureWarning fails the test
+        warnings.simplefilter("error", FutureWarning)
+        if warns:
+            match = "Pass the unit of each observation in groups"
+            with pytest.warns(FutureWarning, match=match) as record:
+                res = _fit_grunfeld(model, data, exog, cov_kwds)
+            assert record.pop(FutureWarning).filename == __file__
+        else:
+            res = _fit_grunfeld(model, data, exog, cov_kwds)
+        # neither groups nor df_correction=False warns
+        kwds_groups = {**cov_kwds, "groups": data["firm"]}
+        expected = _fit_grunfeld(model, data, exog, kwds_groups)
+        kwds_no_df = {**cov_kwds, "df_correction": False}
+        res_no_df = _fit_grunfeld(model, data, exog, kwds_no_df)
+    assert res.df_resid_inference == df
+    assert expected.df_resid_inference == 9
+    assert not hasattr(res_no_df, "df_resid_inference")
+    # the units only set the degrees of freedom
+    assert_allclose(res.bse, expected.bse, rtol=1e-13)
+    assert_allclose(res_no_df.bse, expected.bse, rtol=1e-13)
 
 
 @pytest.mark.parametrize("shape", ["1-d", "column"])

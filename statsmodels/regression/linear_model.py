@@ -3941,16 +3941,22 @@ class RegressionResults(base.LikelihoodModelResults):
             if it is given. Otherwise, the number of units is one plus the
             number of times ``time`` decreases from one observation to the
             next, so the data have to be stacked by unit with ``time``
-            increasing within each unit, and two consecutive observations with
-            the same ``time`` raise a ``ValueError``.
+            increasing within each unit. Without ``groups``, two consecutive
+            observations with the same ``time`` raise a ``ValueError`` if
+            ``time`` never decreases (data stacked by period), and issue a
+            ``FutureWarning`` otherwise.
 
             .. versionchanged:: 0.16.0
 
                Without ``groups``, two consecutive observations with the same
-               ``time`` raise a ``ValueError``. Data stacked by period were
-               counted as one unit, so that the degrees of freedom were 0 and
-               the F test, and with ``use_t=True`` the p-values and confidence
-               intervals, were nan.
+               ``time`` raise a ``ValueError`` if ``time`` never decreases.
+               Such data, stacked by period, were counted as one unit, so that
+               the degrees of freedom were 0 and the F test, and with
+               ``use_t=True`` the p-values and confidence intervals, were nan.
+               If ``time`` also decreases, the number of units is counted as
+               before, with a ``FutureWarning``: this count is right only for
+               data stacked by unit, and such data without ``groups`` will
+               raise a ``ValueError`` after statsmodels 0.18 is released.
 
         - 'hac-panel': heteroscedasticity and autocorrelation robust standard
           errors in panel data. The data needs to be sorted in this case, the
