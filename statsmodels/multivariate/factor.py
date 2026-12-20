@@ -773,9 +773,14 @@ class FactorResults:
 
         Notes
         -----
-        Warning: 'varimax', 'quartimax' and 'oblimin' are verified against R or
-        Stata. Some rotation methods such as promax do not produce the same
-        results as the R or Stata default functions.
+        The rows of the loadings are not normalized before the rotation (no
+        Kaiser normalization), so the rotated loadings differ from those of
+        a rotation with row normalization.  equamax is the orthogonal
+        Crawford-Ferguson rotation with ``kappa = k / (2 p)`` for ``p``
+        variables and ``k`` factors, which is varimax when ``k = 2``.
+        oblimin is the oblique quartimin rotation.  promax raises the
+        varimax loadings to the power 4 to form its target, and its loadings
+        are the pattern matrix.
 
         .. versionchanged:: 0.16.0
 
