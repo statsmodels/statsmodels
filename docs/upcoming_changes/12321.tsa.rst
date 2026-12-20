@@ -1,0 +1,7 @@
+- ``AutoRegResults.append`` accepts a 1-D ``exog`` array for a model with one
+  exogenous variable, as ``AutoReg`` and ``forecast`` do. It raised a
+  ``ValueError``. :pr:`12321`
+- ``ARDL`` and ``UECM`` with ``fixed`` and ``missing="drop"`` drop the rows
+  with missing values in ``endog`` or ``exog`` from ``fixed`` as well. They
+  raised a ``ValueError`` that said that ``fixed`` must hold finite values.
+  :pr:`12321`
