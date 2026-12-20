@@ -553,6 +553,8 @@ class emplikeAFT:
         """
         if exog is None:
             exog = self.exog
+        else:
+            exog = array_like(exog, "exog", dtype=np.floating, mindim=None)
         return np.dot(exog, params)
 
 
