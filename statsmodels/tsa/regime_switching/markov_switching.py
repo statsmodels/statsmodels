@@ -26,6 +26,7 @@ from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import EstimationWarning, MissingDataError
 from statsmodels.tools.tools import Bunch, _pinv_extended_scaled
 from statsmodels.tools.validation import array_like, is_int_like
+from statsmodels.tools.validation.validation import _to_float
 import statsmodels.tsa.base.tsa_model as tsbase
 from statsmodels.tsa.regime_switching._hamilton_filter import (
     chamilton_filter_log,
@@ -561,7 +562,7 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
 
         # Exogenous data
         # TODO: check that the index of a pandas exog_tvtp matches endog
-        self.k_tvtp, self.exog_tvtp = prepare_exog(exog_tvtp)
+        self.k_tvtp, self.exog_tvtp = prepare_exog(_to_float(exog_tvtp))
 
         # Initialize the base model
         super().__init__(endog, exog, dates=dates, freq=freq, missing=missing)
@@ -778,7 +779,7 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             )
         else:
             regime_transition_matrix = self._regime_transition_matrix_tvtp(
-                params, exog_tvtp
+                params, _to_float(exog_tvtp)
             )
 
         return regime_transition_matrix
