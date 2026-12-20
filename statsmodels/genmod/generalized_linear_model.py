@@ -2666,9 +2666,11 @@ class GLMResults(base.LikelihoodModelResults):
     def resid_pearson(self):
         """
         Pearson residuals.  The Pearson residuals are defined as
-        (`endog` - `mu`)/sqrt(VAR(`mu`)) where VAR is the distribution
-        specific variance function.  See sm.families.family and
-        sm.families.varfuncs for more information.
+        sqrt(`n_trials` * `var_weights`) * (`endog` - `mu`)/sqrt(VAR(`mu`))
+        where VAR is the distribution specific variance function, `n_trials`
+        is the number of trials for the Binomial family and 1 for other
+        families, and `var_weights` are the variance weights.  See
+        sm.families.family and sm.families.varfuncs for more information.
         """
         return (
             np.sqrt(self._n_trials)
