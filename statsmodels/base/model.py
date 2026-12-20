@@ -19,6 +19,7 @@ from statsmodels.formula._manager import FormulaManager
 from statsmodels.stats.contrast import (
     ContrastResults,
     WaldTestResults,
+    _get_formula_param_offset,
     t_test_pairwise,
 )
 from statsmodels.tools._decorators import (
@@ -2307,6 +2308,13 @@ class LikelihoodModelResults(Results):
            tests if the coefficients of exog were not the first parameters,
            and models without exog raised.
 
+        .. versionchanged:: 0.16.0
+
+           With a formula, zero-inflated and hurdle models test the
+           coefficients of the term's columns. Before, the positions of the
+           columns were taken as positions in the parameters, which start
+           with those of the inflation or zero model.
+
         Parameters
         ----------
         skip_single : bool, optional
@@ -2371,8 +2379,10 @@ class LikelihoodModelResults(Results):
         constraints = []
         combined = defaultdict(list)
         if model_spec is not None:
+            offset = _get_formula_param_offset(result, model_spec)
             for term in model_spec.terms:
                 cols = mgr.get_slice(model_spec, term)
+                cols = slice(cols.start + offset, cols.stop + offset)
                 name = mgr.get_term_name(term)
                 constraint_matrix = identity[cols]
 
