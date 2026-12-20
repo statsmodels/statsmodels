@@ -515,6 +515,13 @@ def plot_partregress(
     multiple regression. The individual points can be used to assess the
     influence of points on the estimated coefficient.
 
+    .. versionchanged:: 0.16.0
+
+       When the variables are formulas evaluated on a DataFrame, only the
+       rows without missing values in any of them are used; previously each
+       formula dropped only its own incomplete rows, which misaligned the
+       points and changed the slope.
+
     Examples
     --------
     Load the Statewide Crime data set and plot partial regression of the rate
@@ -545,18 +552,29 @@ def plot_partregress(
     title_kwargs = {} if title_kwargs is None else title_kwargs
     fig, ax = utils.create_mpl_ax(ax)
 
+    mgr = FormulaManager()
+    if isinstance(exog_others, list) and all(isinstance(e, str) for e in exog_others):
+        exog_others = "+".join(exog_others)
+    formulas = [f for f in (endog, exog_i, exog_others) if isinstance(f, str)]
+    if len(formulas) > 1 and isinstance(data, pd.DataFrame):
+        # Each formula drops the rows with missing values in its own
+        # variables. Use only the rows that all formulas keep, so that the
+        # points are the observations of one regression.
+        rows = pd.RangeIndex(data.shape[0])
+        by_position = data.set_axis(rows)
+        for formula in formulas:
+            kept = mgr.get_matrices(formula, by_position, eval_env=eval_env).index
+            rows = rows.intersection(kept)
+        data = data.iloc[rows]
+
     # strings, use patsy to transform to data
     if isinstance(endog, str):
         endog = FormulaManager().get_matrices(
             endog + "-1", data, eval_env=eval_env, pandas=False
         )
 
-    mgr = FormulaManager()
     if isinstance(exog_others, str):
         RHS = mgr.get_matrices(exog_others, data, eval_env=eval_env, pandas=False)
-    elif isinstance(exog_others, list) and all(isinstance(e, str) for e in exog_others):
-        RHS = "+".join(exog_others)
-        RHS = mgr.get_matrices(RHS, data, eval_env=eval_env, pandas=False)
     else:
         RHS = exog_others
     RHS_isemtpy = False
