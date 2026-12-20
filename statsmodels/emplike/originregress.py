@@ -170,6 +170,12 @@ class OriginResults(RegressionResults):
     require an estimate of the covariance matrix will not function.  Instead
     use el_test and conf_int_el to conduct inference.
 
+    The results' model is the OLS model of endog on exog with a column of
+    ones prepended. The `exog` passed to `predict` needs this column too,
+    unlike the `exog` given to ELOriginRegress: use
+    ``fitted.predict(sm.add_constant(exog, prepend=True, has_constant="add"))``,
+    or ELOriginRegress.predict, which takes `exog` without the column.
+
     Examples
     --------
     >>> import numpy as np
