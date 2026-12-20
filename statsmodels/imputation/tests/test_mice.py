@@ -1081,17 +1081,25 @@ class TestMICE:
             assert_allclose(f.pvalue, expected[f"pvalue_{dfcom}"], rtol=1e-9)
 
     @pytest.mark.parametrize("complete_df", [True, False])
-    def test_MICE_f_test_few_imputations(self, complete_df):
-        # With k (m - 1) <= 4, the degrees of freedom are those of Li,
-        # Raghunathan and Rubin (1991) for few imputations, also with
-        # df_resid
-        expected = results_barnard_rubin.d1_m3
-        datasets = results_barnard_rubin.imputed_datasets()[:3]
+    @pytest.mark.parametrize("m", [2, 3])
+    def test_MICE_f_test_few_imputations(self, m, complete_df):
+        # With k (m - 1) <= 4, where the formula of Reiter (2007) is not
+        # defined (mice::D1 gives the degrees of freedom NaN for m = 2 and 4
+        # for m = 3), the degrees of freedom are those of Li, Raghunathan and
+        # Rubin (1991) for few imputations, as mitml::testModels without
+        # df.com, but at most the complete-data df_resid 57: 377.63 is capped
+        # at 57 for m = 2, and 41.61 is kept for m = 3.  Without df_resid,
+        # there is no cap.
+        expected = results_barnard_rubin.d1_few[m]
+        dfcom = "57" if complete_df else "inf"
+        datasets = results_barnard_rubin.imputed_datasets()[:m]
         r = _pooled_ols(datasets, use_t=True, complete_df=complete_df)
-        f = r.f_test("x1 = 0, x2 = 0")
-        assert_allclose(f.fvalue, expected["F"], rtol=1e-10)
-        assert_allclose(f.df_denom, expected["df"], rtol=1e-10)
-        assert_allclose(f.pvalue, expected["pvalue"], rtol=1e-9)
+        for f in (r.f_test("x1 = 0, x2 = 0"), r.wald_test("x1 = 0, x2 = 0")):
+            assert f.distribution == "F"
+            assert_allclose(f.fvalue, expected["F"], rtol=1e-10)
+            assert f.df_num == 2
+            assert_allclose(f.df_denom, expected[f"df_{dfcom}"], rtol=1e-10)
+            assert_allclose(f.pvalue, expected[f"pvalue_{dfcom}"], rtol=1e-9)
 
     def test_MICE_tests_normal(self):
         # With use_t=False, t_test and wald_test use the pooled covariance

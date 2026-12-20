@@ -1415,8 +1415,11 @@ class _MIInferenceMixin:
         stat = rbq @ ubar_inv @ rbq / (k * (1 + riv))
         t = k * (m - 1)
         if t <= 4:
-            # Li, Raghunathan and Rubin (1991) for few imputations
+            # Li, Raghunathan and Rubin (1991) for few imputations, where the
+            # formula of Reiter (2007) is not defined.  They can be larger
+            # than the degrees of freedom with complete data, which cap them.
             df = t * (1 + 1 / k) * (1 + 1 / riv) ** 2 / 2
+            df = min(df, self._df_com)
         elif np.isinf(self._df_com):
             df = 4 + (t - 4) * (1 + (1 - 2 / t) / riv) ** 2
         else:
@@ -1646,7 +1649,10 @@ class _MIInferenceMixin:
         matrix of their estimates.  The denominator degrees of freedom are
         those of Reiter (2007), which use the degrees of freedom of the
         analysis model with complete data, or those of Li, Raghunathan and
-        Rubin (1991) if these are infinite or if :math:`k (m - 1) \le 4`.
+        Rubin (1991) if these are infinite.  Reiter's formula needs
+        :math:`k (m - 1) > 4`.  With fewer imputations, the degrees of
+        freedom are those of Li, Raghunathan and Rubin (1991) for few
+        imputations, but at most the degrees of freedom with complete data.
 
         .. versionchanged:: 0.16.0
 

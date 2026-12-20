@@ -42,12 +42,23 @@ and Intercept = 0.5, x1 = 0.5, x2 + 0.5 = 0 as all parameters of
 lm(I(y - 0.5 - 0.5 * x1 + 0.5 * x2) ~ x1 + x2) against a model without
 parameters (the key is written "x2 + 0.5 = 0" because formulaic cannot parse
 "x2 = -0.5").  mitml::testConstraints gives the same values to 1e-8 (it
-differentiates the constraints numerically).  ``d1_m3`` is x1 = 0, x2 = 0
-with the first three data sets, where k (m - 1) = 4: the large-sample value
-of testModels, which uses the rule of Li, Raghunathan and Rubin (1991) for
-k (m - 1) <= 4.  (D1 with dfcom = 57 gives the denominator degrees of
-freedom 4 there, the limit of the formula of Reiter (2007), which needs
-k (m - 1) > 4.)
+differentiates the constraints numerically).
+
+``d1_few`` is x1 = 0, x2 = 0 with the first m = 2 and m = 3 data sets, where
+k (m - 1) = 2 and 4.  The formula of Reiter (2007) needs k (m - 1) > 4, and
+mice::D1 with dfcom = 57 gives the denominator degrees of freedom NaN for
+m = 2 and 4, the limit of the formula, for m = 3.  The expected values are
+instead those of the rule of Li, Raghunathan and Rubin (1991) for
+k (m - 1) <= 4, which testModels uses without df.com, capped at the
+complete-data degrees of freedom 57 when dfcom = 57: 377.63 becomes 57 for
+m = 2, and 41.61 is kept for m = 3.  The F statistic is that of D1 and
+testModels, and the p-values are computed with the capped degrees of
+freedom (mice 3.19.0, mitml 0.4.5, R 4.6.2):
+
+    D1(as.mira(fits[1:m]), as.mira(fits0[1:m]))  # df2 NaN (m = 2), 4 (m = 3)
+    tm <- mitml::testModels(fits[1:m], fits0[1:m], method = "D1", df.com = NULL)
+    df2 <- tm$test[1, "df2"]  # 377.63 (m = 2), 41.61 (m = 3); dfcom = Inf
+    pf(tm$test[1, "F.value"], 2, min(df2, 57), lower.tail = FALSE)  # dfcom = 57
 """
 
 from pathlib import Path
@@ -160,9 +171,22 @@ d1 = {
     },
 }
 
-# x1 = 0, x2 = 0 with the first three data sets (k (m - 1) = 4)
-d1_m3 = {
-    "F": 6.0208902899572143,
-    "df": 41.611053752659757,
-    "pvalue": 0.0050513056264243862,
+# x1 = 0, x2 = 0 with the first m data sets (k (m - 1) = 2 and 4), with
+# dfcom = 57 and dfcom = Inf.  With dfcom = 57, the degrees of freedom of Li,
+# Raghunathan and Rubin (1991) capped at 57, not those of mice::D1 (NaN and 4).
+d1_few = {
+    2: {
+        "F": 8.9397256096182112,
+        "df_57": 57.0,
+        "pvalue_57": 0.00041985350216913536,
+        "df_inf": 377.62661706331386,
+        "pvalue_inf": 0.00016092968563459465,
+    },
+    3: {
+        "F": 6.0208902899572143,
+        "df_57": 41.611053752659757,
+        "pvalue_57": 0.0050513056264243862,
+        "df_inf": 41.611053752659757,
+        "pvalue_inf": 0.0050513056264243862,
+    },
 }
