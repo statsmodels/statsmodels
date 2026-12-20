@@ -404,7 +404,7 @@ def _margeff_cov_params_dummy(model, cov_margins, params, exog, dummy_ind, metho
         details.
     J : int
         The number of response categories of the model. This is 1 except
-        for multinomial models.
+        for multinomial and ordinal models.
 
     Returns
     -------
@@ -421,7 +421,8 @@ def _margeff_cov_params_dummy(model, cov_margins, params, exog, dummy_ind, metho
         dfdb1 = model._derivative_predict(params, exog1, method)
         dfdb = (dfdb1 - dfdb0).mean(0)
         if J > 1:
-            K = dfdb.shape[1] // (J - 1)
+            # the effects are stacked by choice, K per choice
+            K = cov_margins.shape[0] // J
             cov_margins[i::K, :] = dfdb
         else:
             # dfdb could be too short if there are extra params, k_extra > 0
@@ -462,7 +463,7 @@ def _margeff_cov_params_count(model, cov_margins, params, exog, count_ind, metho
         details.
     J : int
         The number of response categories of the model. This is 1 except
-        for multinomial models.
+        for multinomial and ordinal models.
 
     Returns
     -------
@@ -478,7 +479,8 @@ def _margeff_cov_params_count(model, cov_margins, params, exog, count_ind, metho
         dfdb1 = model._derivative_predict(params, exog0, method)
         dfdb = (dfdb1 - dfdb0).mean(0) / 2
         if J > 1:
-            K = dfdb.shape[1] // (J - 1)
+            # the effects are stacked by choice, K per choice
+            K = cov_margins.shape[0] // J
             cov_margins[i::K, :] = dfdb
         else:
             # dfdb could be too short if there are extra params, k_extra > 0
@@ -532,7 +534,7 @@ def margeff_cov_params(
         Method to use for the marginal effect. See `get_margeff` for details.
     J : int
         The number of response categories of the model. This is 1 except
-        for multinomial models.
+        for multinomial and ordinal models.
 
     Returns
     -------
@@ -635,6 +637,14 @@ def margeff():
         stacklevel=2,
     )
     raise NotImplementedError
+
+
+def _k_choices(model):
+    # The number of columns of the marginal effects: J of a multinomial
+    # model, k_levels of an ordinal model, and 1 for other models.
+    if hasattr(model, "J"):
+        return int(model.J)
+    return int(getattr(model, "k_levels", 1))
 
 
 def _check_at_is_all(method):
@@ -748,7 +758,8 @@ class DiscreteMargins:
     ----------
     margeff : ndarray
         The marginal effects of the variables that are not constant. The shape
-        is (k_effects,), or (k_effects, k_choices) for multinomial models. If
+        is (k_effects,), or (k_effects, k_choices) for multinomial models and
+        OrderedModel, with one column per choice or level of endog. If
         `at` is "all", then the shape has the number of observations as
         additional first dimension.
     margeff_se : ndarray
@@ -756,7 +767,8 @@ class DiscreteMargins:
         `margeff`. It is not available if `at` is "all".
     margeff_cov : ndarray
         The covariance matrix of the marginal effects, which is stacked by
-        choice for multinomial models. It is not available if `at` is "all".
+        choice for multinomial models and OrderedModel. It is not available
+        if `at` is "all".
     """
 
     def __init__(self, results, args, kwargs=None):
@@ -882,7 +894,7 @@ class DiscreteMargins:
         conf_int : ndarray
             An array with lower, upper confidence intervals for the marginal
             effects. The array has shape (k_effects, 2), or (k_effects, 2,
-            k_choices) for multinomial models.
+            k_choices) for multinomial models and OrderedModel.
         """
         _check_at_is_all(self.margeff_options)
         me_se = self.margeff_se
@@ -938,7 +950,7 @@ class DiscreteMargins:
         if getattr(model, "k_extra", 0) > 0:
             exog_names = exog_names[: -model.k_extra]
 
-        J = int(getattr(model, "J", 1))
+        J = _k_choices(model)
         if J > 1:
             yname, yname_list = results._get_endog_name(
                 model.endog_names, None, all=True
@@ -1120,14 +1132,15 @@ class DiscreteMargins:
         # get base marginal effects, handled by sub-classes
         effects = model._derivative_exog(params, exog, method, dummy_idx, count_idx)
 
-        J = getattr(model, "J", 1)
+        J = _k_choices(model)
+        # the number of effects of each choice, without the constant
+        K = int(effects_idx.sum())
         effects_idx = np.tile(effects_idx, J)  # adjust for multi-equation.
 
         effects = _effects_at(effects, at)
 
         if at == "all":
             if J > 1:
-                K = model.K - np.any(~effects_idx)  # subtract constant
                 self.margeff = effects[:, effects_idx].reshape(-1, K, J, order="F")
             else:
                 self.margeff = effects[:, effects_idx]
@@ -1148,7 +1161,6 @@ class DiscreteMargins:
 
             # reshape for multi-equation
             if J > 1:
-                K = model.K - np.any(~effects_idx)  # subtract constant
                 self.margeff = effects[effects_idx].reshape(K, J, order="F")
                 self.margeff_se = margeff_se[effects_idx].reshape(K, J, order="F")
                 self.margeff_cov = margeff_cov[effects_idx][:, effects_idx]
