@@ -207,9 +207,9 @@ def normality_summary(results):
     """
     Format a normality test result as a text table
 
-    .. deprecated:: 0.15.1
+    .. deprecated:: 0.16.0
         ``normality_summary`` has no callers in statsmodels. It will be
-        removed after statsmodels 0.17 is released. Use the ``summary``
+        removed after statsmodels 0.18 is released. Use the ``summary``
         method of the result of ``VARResults.test_normality`` instead.
 
     Parameters
@@ -226,7 +226,7 @@ def normality_summary(results):
     warnings.warn(
         "statsmodels.tsa.vector_ar.output.normality_summary is deprecated and "
         "is not exported from any public statsmodels API; it has no callers "
-        "in statsmodels. It will be removed after statsmodels 0.17 is "
+        "in statsmodels. It will be removed after statsmodels 0.18 is "
         "released. If you rely on this function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,
@@ -241,9 +241,9 @@ def hypothesis_test_table(results, title, null_hyp):
     """
     Format a hypothesis test result as a text table
 
-    .. deprecated:: 0.15.1
+    .. deprecated:: 0.16.0
         ``hypothesis_test_table`` has no callers in statsmodels. It will be
-        removed after statsmodels 0.17 is released.
+        removed after statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -263,7 +263,7 @@ def hypothesis_test_table(results, title, null_hyp):
     warnings.warn(
         "statsmodels.tsa.vector_ar.output.hypothesis_test_table is deprecated "
         "and is not exported from any public statsmodels API; it has no "
-        "callers in statsmodels. It will be removed after statsmodels 0.17 "
+        "callers in statsmodels. It will be removed after statsmodels 0.18 "
         "is released. If you rely on this function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,
@@ -346,23 +346,18 @@ def pprint_matrix(values, rlabels, clabels, col_space=None):
     return buf.getvalue()
 
 
-def _pfixed(s, space, nanRep=None, float_format=None):
+def _pfixed(s, space):
     """
     Format a single value right-justified to a fixed width
 
     Parameters
     ----------
     s : object
-        The value to format. If a float, `float_format` (or a default
-        format) is applied before justifying; otherwise it is converted
-        with ``str`` and truncated to `space` characters.
+        The value to format. If a float, it is formatted with six decimals
+        before justifying; otherwise it is converted with ``str`` and
+        truncated to `space` characters.
     space : int
         The fixed field width to justify to.
-    nanRep : optional
-        Currently unused.
-    float_format : callable, optional
-        Callable used to format `s` when it is a float. If None, uses
-        a default format.
 
     Returns
     -------
@@ -370,11 +365,6 @@ def _pfixed(s, space, nanRep=None, float_format=None):
         The right-justified, fixed-width string.
     """
     if isinstance(s, float):
-        if float_format:
-            formatted = float_format(s)
-        else:
-            formatted = f"{s:#8.6F}"
-
-        return formatted.rjust(space)
+        return f"{s:#8.6F}".rjust(space)
     else:
         return (f"{s}")[:space].rjust(space)

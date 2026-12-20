@@ -1,0 +1,3 @@
+- ``grouputils.GroupSorted.lag_indices`` returns the indices of
+  every group that is longer than the lag; it dropped or kept the
+  wrong groups. :pr:`11369`

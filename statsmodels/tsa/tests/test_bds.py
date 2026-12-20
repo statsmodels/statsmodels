@@ -226,7 +226,7 @@ def test_distance_indicators_2d_deprecated(form):
     near2 = np.eye(4, dtype=bool)
     near2[2, 3] = near2[3, 2] = True
     column = "a column with shape \\(nobs, 1\\) will give the \\(nobs, nobs\\)"
-    other = "It will raise a ValueError after statsmodels 0.17"
+    other = "It will raise a ValueError after statsmodels 0.18"
     value, expected, future = {
         "column": (x[:, None], near[:, :, None], column),
         "dataframe": (pd.DataFrame({"x": x}), near[:, :, None], column),

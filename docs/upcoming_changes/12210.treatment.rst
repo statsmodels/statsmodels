@@ -1,0 +1,7 @@
+- ``TreatmentEffect.ra`` and ``TreatmentEffect.ipw_ra`` raised a
+  ``LinAlgError`` or returned NaN or wrong standard errors when the outcome
+  model has at most one explanatory variable besides the constant. The
+  covariance of an exactly identified GMM model
+  (``GMMResults.calc_cov_params``) no longer inverts the covariance of the
+  moment conditions, which is singular in these models; the standard errors
+  of other exactly identified GMM models change only at the rounding level. :pr:`12210`

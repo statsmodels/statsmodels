@@ -1,0 +1,9 @@
+- The attribute docs of ``GEEResults`` described ``fittedvalues`` as the
+  linear predictor; it is the fitted mean. ``cov_params_default`` is one of
+  six covariances, and the bias-reduced and other small-sample covariances are
+  None unless ``cov_type`` selects them. The Notes of ``GLM.score_test`` and
+  ``GLM.fit_regularized`` describe the rank tolerance of ``exog_extra`` and
+  the elastic net recipes without comparison with other software; the
+  tolerances and recipes are unchanged. The GLM page lists the ``Sqrt`` link
+  and no longer says that the lowercase link classes are deprecated; they were
+  removed. :pr:`11797`

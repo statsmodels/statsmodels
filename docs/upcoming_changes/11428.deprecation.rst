@@ -1,0 +1,5 @@
+- A ``mode`` or ``encoding`` of ``get_file_obj`` that is not a
+  string, given with a file object or an object with an ``open``
+  method, is deprecated. It is used as before and gives a
+  ``FutureWarning``, and will raise a ``TypeError`` after
+  statsmodels 0.18 is released. :pr:`11428`

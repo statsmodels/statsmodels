@@ -50,7 +50,7 @@ class TsaDescriptive:
         warnings.warn(
             "TsaDescriptive is deprecated. Although documented, it has had "
             "no test coverage and no internal callers, and its behavior is "
-            "not guaranteed. It will be removed after statsmodels 0.16 is "
+            "not guaranteed. It will be removed after statsmodels 0.17 is "
             "released. If you rely on this class, please open an issue at "
             "https://github.com/statsmodels/statsmodels/issues.",
             FutureWarning,
@@ -179,7 +179,7 @@ class TsaDescriptive:
 
         Notes
         -----
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
            Since statsmodels 0.12 this method, and `plot4`, raised
            AttributeError, because it called
            ``statsmodels.tsa.stattools.periodogram``, which was removed. It
@@ -217,7 +217,7 @@ class TsaDescriptive:
 
         Notes
         -----
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
            Since statsmodels 0.12 this method raised AttributeError, from
            `periodogram`. It now draws all four plots.
         """

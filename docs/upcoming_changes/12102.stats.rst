@@ -1,0 +1,2 @@
+- ``DescStatMV.mv_test_mean`` accepts a list or tuple ``mu_array``, which
+  raised an ``AttributeError``. :pr:`12102`

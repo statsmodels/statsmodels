@@ -44,9 +44,9 @@ class VARMAX(MLEModel):
         The observed time-series process :math:`y`, shaped nobs x k_endog.
     exog : array_like, optional
         Array of exogenous regressors, shaped nobs x k.
-    order : iterable
+    order : sequence of int, optional
         The (p,q) order of the model for the number of AR and MA parameters to
-        use.
+        use. Default is (1, 0).
     trend : {'n', 'c', 't', 'ct'} or iterable, optional
         Parameter controlling the deterministic trend polynomial :math:`A(t)`.
         Can be specified as a string where 'c' indicates a constant (i.e., a
@@ -80,7 +80,7 @@ class VARMAX(MLEModel):
 
     Attributes
     ----------
-    order : iterable
+    order : sequence of int
         The (p,q) order of the model for the number of AR and MA parameters to
         use.
     trend : {'n', 'c', 't', 'ct'} or iterable
@@ -91,20 +91,19 @@ class VARMAX(MLEModel):
         iterable defining the non-zero polynomial exponents to include, in
         increasing order. For example, `[1,1,0,1]` denotes
         :math:`a + bt + ct^3`.
-    error_cov_type : {'diagonal', 'unstructured'}, optional
+    error_cov_type : {'diagonal', 'unstructured'}
         The structure of the covariance matrix of the error term, where
         "unstructured" puts no restrictions on the matrix and "diagonal"
-        requires it to be a diagonal matrix (uncorrelated errors). Default is
-        "unstructured".
-    measurement_error : bool, optional
+        requires it to be a diagonal matrix (uncorrelated errors).
+    measurement_error : bool
         Whether or not to assume the endogenous observations `endog` were
-        measured with error. Default is False.
-    enforce_stationarity : bool, optional
+        measured with error.
+    enforce_stationarity : bool
         Whether or not to transform the AR parameters to enforce stationarity
-        in the autoregressive component of the model. Default is True.
-    enforce_invertibility : bool, optional
+        in the autoregressive component of the model.
+    enforce_invertibility : bool
         Whether or not to transform the MA parameters to enforce invertibility
-        in the moving average component of the model. Default is True.
+        in the moving average component of the model.
 
     Notes
     -----
@@ -313,7 +312,7 @@ class VARMAX(MLEModel):
         self._final_exog = None
 
         # Update _init_keys attached by super
-        self._init_keys += ["order", "trend", "error_cov_type",
+        self._init_keys += ["order", "trend", "trend_offset", "error_cov_type",
                             "measurement_error", "enforce_stationarity",
                             "enforce_invertibility"] + list(kwargs.keys())
 
@@ -335,6 +334,14 @@ class VARMAX(MLEModel):
         Returns
         -------
         VARMAX
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Cloning preserves `trend_offset` unless overridden. Previously it
+           defaulted to 1, which could change predictions after appending or
+           applying results with a non-default trend offset.
         """
         return self._clone_from_init_kwds(endog, exog=exog, **kwargs)
 
@@ -550,13 +557,16 @@ class VARMAX(MLEModel):
 
         Returns
         -------
-        constrained : array_like
+        constrained : ndarray
             Array of constrained parameters which may be used in likelihood
             evaluation.
 
         Notes
         -----
-        Constrains the factor transition to be stationary and variances to be
+        Constrains the autoregressive coefficients to be stationary if
+        `enforce_stationarity` is True, the moving average coefficients to be
+        invertible if `enforce_invertibility` is True, and the variances
+        (with diagonal error covariance and measurement error) to be
         positive.
         """
         unconstrained = np.array(unconstrained, ndmin=1)
@@ -633,7 +643,7 @@ class VARMAX(MLEModel):
 
         Returns
         -------
-        unconstrained : array_like
+        unconstrained : ndarray
             Array of unconstrained parameters used by the optimizer.
         """
         constrained = np.array(constrained, ndmin=1)
@@ -879,17 +889,32 @@ class VARMAXResults(MLEResults):
     ----------
     model : VARMAX instance
         The fitted model instance
+    params : ndarray
+        Fitted parameters
+    filter_results : FilterResults or SmootherResults
+        The underlying state space model and Kalman filter (and smoother)
+        output
+    cov_type : str, optional
+        The method for calculating the covariance matrix of parameter
+        estimates. See `MLEModel.fit` for a description of available options.
+    cov_kwds : dict, optional
+        A dictionary of arguments affecting covariance matrix computation.
+    **kwargs
+        Additional keyword arguments used to initialize the results object.
 
     Attributes
     ----------
-    specification : dictionary
+    specification : Bunch
         Dictionary including all attributes from the VARMAX model instance.
-    coefficient_matrices_var : ndarray
+    coefficient_matrices_var : ndarray or None
         Array containing autoregressive lag polynomial coefficient matrices,
-        ordered from lowest degree to highest.
-    coefficient_matrices_vma : ndarray
+        ordered from lowest degree to highest, shaped
+        (k_ar, k_endog, k_endog). None if the model has no autoregressive
+        component.
+    coefficient_matrices_vma : ndarray or None
         Array containing moving average lag polynomial coefficients,
-        ordered from lowest degree to highest.
+        ordered from lowest degree to highest, shaped (k_ma, k_endog, k_endog).
+        None if the model has no moving average component.
 
     See Also
     --------
@@ -953,6 +978,18 @@ class VARMAXResults(MLEResults):
         Returns
         -------
         results : VARMAXResults
+
+        Notes
+        -----
+        The new model is initialized with the predicted state of the first new
+        period, so it uses the predicted timing convention.
+
+        .. versionchanged:: 0.16.0
+
+           With the filtered timing convention (``timing_init_filtered``),
+           the new results were one period late: the new model treated the
+           predicted state of the first new period as the filtered state of
+           the period before.
         """
         # If we have exog, then the last element of predicted_state and
         # predicted_state_cov are nan (since they depend on the exog associated
@@ -969,6 +1006,9 @@ class VARMAXResults(MLEResults):
         kwargs.setdefault("trend_offset", self.nobs + self.model.trend_offset)
         mod = self.model.clone(endog, exog=exog, **kwargs)
 
+        # The initial state is the predicted state of the first new period,
+        # so the new model uses the predicted timing convention
+        mod.ssm.timing_init_filtered = False
         mod.ssm.initialization = Initialization(
             mod.k_states, "known", constant=initial_state,
             stationary_cov=initial_state_cov)
@@ -1042,6 +1082,9 @@ class VARMAXResults(MLEResults):
             tmp_trend_offset = self.model.trend_offset + self.nobs - 1
             tmp_mod = self.model.clone(tmp_endog, exog=tmp_exog,
                                        trend_offset=tmp_trend_offset)
+            # The initial state is the predicted state of the last period, so
+            # the temporary model uses the predicted timing convention
+            tmp_mod.ssm.timing_init_filtered = False
             constant = self.filter_results.predicted_state[:, -2]
             stationary_cov = self.filter_results.predicted_state_cov[:, :, -2]
             tmp_mod.ssm.initialize_known(constant=constant,
@@ -1061,7 +1104,7 @@ class VARMAXResults(MLEResults):
     @Appender(MLEResults.get_prediction.__doc__)
     def get_prediction(self, start=None, end=None, dynamic=False,
                        information_set="predicted", index=None, exog=None,
-                       **kwargs):
+                       extend_kwargs=None, **kwargs):
         if start is None:
             start = 0
 
@@ -1072,13 +1115,8 @@ class VARMAXResults(MLEResults):
         # Normalize `exog`
         exog = self.model._validate_out_of_sample_exog(exog, out_of_sample)
 
-        # Handle trend offset for extended model
-        extend_kwargs = {}
-        if self.model.k_trend > 0:
-            extend_kwargs["trend_offset"] = (
-                self.model.trend_offset + self.nobs)
-
-        # Get the prediction
+        # Get the prediction (the trend offset of the extended model defaults
+        # to the period after the sample, unless `extend_kwargs` sets it)
         with (
             self._set_final_exog(exog),
             self._set_final_predicted_state(exog, out_of_sample),
@@ -1100,6 +1138,9 @@ class VARMAXResults(MLEResults):
             iloc = self.nobs
         else:
             iloc, _, _ = self.model._get_index_loc(anchor)
+            # A key that covers several dates gives a slice of locations
+            if isinstance(iloc, slice):
+                iloc = iloc.start
 
         if iloc < 0:
             iloc = self.nobs + iloc
@@ -1199,7 +1240,7 @@ class VARMAXResults(MLEResults):
                         param_name = f"{param_name} (fixed)"
                     param_names.append(param_name)
 
-                return summary_params(res, yname=None, xname=param_names,
+                return summary_params(res, xname=param_names,
                                       alpha=alpha, use_t=False, title=title)
 
             # Add parameter tables for each endogenous variable
@@ -1240,10 +1281,11 @@ class VARMAXResults(MLEResults):
                         offset + np.arange(i * k_exog, (i + 1) * k_exog))
                     offset += k_endog * k_exog
 
-                # 5. Measurement error variance terms
+                # 5. Measurement error variance terms (the last k_endog
+                # parameters, in the order of the equations)
                 if self.model.measurement_error:
                     masks.append(
-                        np.array(self.model.k_params - i - 1, ndmin=1))
+                        np.array(self.model.k_params - k_endog + i, ndmin=1))
 
                 # Create the table
                 mask = np.concatenate(masks)

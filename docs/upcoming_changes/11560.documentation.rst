@@ -1,0 +1,9 @@
+- Correct docstrings in ``statsmodels.robust.norms`` and
+  ``statsmodels.robust.tools``: ``max_rho`` of every norm, the tabulated
+  breakdown points and efficiencies of ``TukeyBiweight.get_tuning`` and the
+  errors it raises, the boolean arrays returned by ``weights`` and
+  ``psi_deriv`` of :class:`~statsmodels.robust.norms.TrimmedMean`, the
+  input, result and errors of
+  :func:`~statsmodels.robust.norms.estimate_location`, the ``breakdown``
+  argument of ``tuning_s_estimator_mean``, and the efficiency of the shape
+  that ``eff_mvshape`` returns. :pr:`11560`

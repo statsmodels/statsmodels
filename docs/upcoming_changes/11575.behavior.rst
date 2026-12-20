@@ -1,0 +1,7 @@
+- :class:`~statsmodels.robust.scale.HuberScale` has a repr with its tuning
+  constant, ``HuberScale(d=2.5)``. For a fit with
+  ``scale_est=HuberScale()``, the "Scale Est." row of ``summary`` and
+  ``summary2`` of
+  :class:`~statsmodels.robust.robust_linear_model.RLMResults` showed the
+  default repr with a memory address, and ``summary`` widened its top table
+  to fit it. :pr:`11575`

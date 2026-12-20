@@ -1,0 +1,2 @@
+- Correct the examples and parameter types of ``AFTResults.test_beta``.
+  :pr:`12101`

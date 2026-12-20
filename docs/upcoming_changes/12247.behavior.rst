@@ -1,0 +1,7 @@
+- Complex ``alpha``, ``value``, ``low``, ``upp`` and ``probs`` whose
+  imaginary part is exactly 0 are used as real values, without a warning, by
+  the functions of ``stats.weightstats`` and the methods of ``DescrStatsW``
+  and ``CompareMeans``. For such values the z and t tests, the z TOST tests
+  and ``zconfint`` with a complex ``value`` returned complex results, and the
+  confidence intervals with a complex ``alpha`` and the t TOST tests raised a
+  ``TypeError``. They now give the results of the real values. :pr:`12247`

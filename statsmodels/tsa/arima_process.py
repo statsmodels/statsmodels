@@ -17,7 +17,6 @@ Judge, ... (1985): The Theory and Practice of Econometrics
 Author: josefpktd
 License: BSD
 """
-from statsmodels.compat.numpy import ComplexWarning
 
 import functools
 import inspect
@@ -29,7 +28,12 @@ from scipy import linalg, optimize, signal
 
 from statsmodels.tools.docstring import Docstring, Parameter
 from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.validation import array_like, int_like, string_like
+from statsmodels.tools.validation import (
+    array_like,
+    int_like,
+    is_int_like,
+    string_like,
+)
 
 __all__ = [
     "arma2ar",
@@ -112,7 +116,7 @@ def _require_1d(*names):
                 warnings.warn(
                     f"{name} must be 1-D. Passing an array with {len(shape)} "
                     "dimensions is deprecated and will raise a ValueError after "
-                    "statsmodels 0.17 is released.",
+                    "statsmodels 0.18 is released.",
                     FutureWarning,
                     stacklevel=2,
                 )
@@ -212,19 +216,19 @@ def arma_acovf(ar, ma, nobs=10, sigma2=1, dtype=None):
         The coefficients for autoregressive lag polynomial, including zero lag.
         Must be 1-D.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.17 is released. Other 2-D input
+           ValueError after statsmodels 0.18 is released. Other 2-D input
            raises a ValueError.
     ma : array_like
         The coefficients for moving-average lag polynomial, including zero lag.
         Must be 1-D.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.17 is released. Other 2-D input
+           ValueError after statsmodels 0.18 is released. Other 2-D input
            raises a ValueError.
     nobs : int, optional
         The number of terms (lags plus zero lag) to include in returned acovf.
@@ -312,19 +316,19 @@ def arma_acf(ar, ma, lags=10):
         Coefficients for autoregressive lag polynomial, including zero lag.
         Must be 1-D.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.17 is released. Other 2-D input
+           ValueError after statsmodels 0.18 is released. Other 2-D input
            raises a ValueError.
     ma : array_like
         Coefficients for moving-average lag polynomial, including zero lag.
         Must be 1-D.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.17 is released. Other 2-D input
+           ValueError after statsmodels 0.18 is released. Other 2-D input
            raises a ValueError.
     lags : int, optional
         The number of terms (lags plus zero lag) to include in returned acf.
@@ -355,25 +359,25 @@ def arma_pacf(ar, ma, lags=10):
         The coefficients for autoregressive lag polynomial, including zero lag.
         Must be 1-D.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.17 is released. Other 2-D input
+           ValueError after statsmodels 0.18 is released. Other 2-D input
            raises a ValueError.
     ma : array_like
         The coefficients for moving-average lag polynomial, including zero lag.
         Must be 1-D.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.17 is released. Other 2-D input
+           ValueError after statsmodels 0.18 is released. Other 2-D input
            raises a ValueError.
     lags : int, optional
         The number of terms (lags plus zero lag) to include in returned pacf.
         Must be a positive integer.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            ``lags=0`` raises a ``ValueError``. It used to raise an
            ``IndexError``. An integral float such as 7.0 is accepted.
@@ -400,7 +404,7 @@ def arma_pacf(ar, ma, lags=10):
 
 
 # The values of normalization in arma_periodogram. Omitting it gives
-# "sqrt(2pi)" with a FutureWarning; the default will be "2pi" after 0.17.
+# "sqrt(2pi)" with a FutureWarning; the default will be "2pi" after 0.18.
 _PERIODOGRAM_NORMALIZATIONS = ("sqrt(2pi)", "2pi")
 
 
@@ -417,7 +421,7 @@ def _periodogram_normalization(normalization, func, stacklevel):
         warnings.warn(
             f"The spectral density returned by {func} is divided by "
             "sqrt(2 * pi), not by 2 * pi as in the usual definition. The "
-            "default will change to 2 * pi after statsmodels 0.17 is "
+            "default will change to 2 * pi after statsmodels 0.18 is "
             'released. Set normalization="2pi" to switch now, or '
             'normalization="sqrt(2pi)" to keep the current result and '
             "silence this warning.",
@@ -439,20 +443,20 @@ def arma_periodogram(ar, ma, worN=None, whole=0, *, normalization=None):
         The autoregressive lag-polynomial with leading 1 and lhs sign.
         Must be 1-D.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            2-D input that returned a result, such as a column with shape
            (n, 1), is deprecated and will raise a ValueError after
-           statsmodels 0.17 is released. Other 2-D input raises a
+           statsmodels 0.18 is released. Other 2-D input raises a
            ValueError.
     ma : array_like
         The moving average lag-polynomial with leading 1. Must be 1-D.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            2-D input that returned a result, such as a column with shape
            (n, 1), is deprecated and will raise a ValueError after
-           statsmodels 0.17 is released. Other 2-D input raises a
+           statsmodels 0.18 is released. Other 2-D input raises a
            ValueError.
     worN : int or array_like, optional
         An option for scipy.signal.freqz (read "w or N").
@@ -461,10 +465,12 @@ def arma_periodogram(ar, ma, worN=None, whole=0, *, normalization=None):
         Otherwise, compute the response at frequencies given in worN.
         An integer must be positive.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            ``worN=0`` raises a ``ValueError``. It used to return empty
-           arrays. A negative integer raises the same ``ValueError``.
+           arrays. A negative integer raises the same ``ValueError``, as
+           does a 0-d integer array that holds 0 or a negative integer. A
+           float, such as 2.0, is a frequency.
     whole : bool, optional
         An option for scipy.signal.freqz.
         Normally, frequencies are computed from 0 to pi (upper-half of
@@ -476,11 +482,11 @@ def arma_periodogram(ar, ma, worN=None, whole=0, *, normalization=None):
         of earlier versions. If not given, "sqrt(2pi)" is used and a
         ``FutureWarning`` is issued.
 
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
-           The default will change to "2pi" after statsmodels 0.17 is
+           The default will change to "2pi" after statsmodels 0.18 is
            released. Set ``normalization="2pi"`` to switch now, or
            ``normalization="sqrt(2pi)"`` to keep the current result and
            silence the warning.
@@ -506,9 +512,11 @@ def arma_periodogram(ar, ma, worN=None, whole=0, *, normalization=None):
     somewhere.
     """
     # An integer is the number of frequencies, as in signal.freqz. A float is
-    # a frequency.
-    if isinstance(worN, (int, np.integer)) and worN < 1:
-        raise ValueError(f"worN must be a positive integer, got {worN}")
+    # a frequency (strict).
+    if is_int_like(worN, strict=True):
+        worN = int(worN)
+        if worN < 1:
+            raise ValueError(f"worN must be a positive integer, got {worN}")
     w, h = signal.freqz(ma, ar, worN=worN, whole=whole)
     # The caller is 3 frames up, as _require_1d wraps this function
     normalization = _periodogram_normalization(
@@ -544,7 +552,7 @@ def arma_impulse_response(ar, ma, leads=100):
         The number of observations to calculate.
         Must be a positive integer.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            ``leads=0`` raises a ``ValueError``. It used to raise an
            ``IndexError``. An integral float such as 7.0 is accepted.
@@ -610,7 +618,7 @@ def arma2ma(ar, ma, lags=100):
         The number of coefficients to calculate.
         Must be a positive integer.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            ``lags=0`` raises a ``ValueError``. It used to raise an
            ``IndexError``. An integral float such as 7.0 is accepted.
@@ -643,7 +651,7 @@ def arma2ar(ar, ma, lags=100):
         The number of coefficients to calculate.
         Must be a positive integer.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            ``lags=0`` raises a ``ValueError``. It used to raise an
            ``IndexError``. An integral float such as 7.0 is accepted.
@@ -706,7 +714,7 @@ def ar2arma(ar_des, p, q, n=20, mse="ar", start=None):
     Extension is possible if we want to match autocovariance instead
     of impulse response function.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        ``ar_des`` can be a tuple. It used to raise a TypeError.
     """
@@ -746,10 +754,10 @@ def lpol2index(ar):
     ar : array_like
         coefficients of lag polynomial. Must be 1-D.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            2-D input is deprecated and will raise a ValueError after
-           statsmodels 0.17 is released. It returns the rows with a
+           statsmodels 0.18 is released. It returns the rows with a
            non-zero element and their index.
 
     Returns
@@ -760,7 +768,7 @@ def lpol2index(ar):
         index (lags) of lag polynomial with non-zero elements
     """
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", ComplexWarning)
+        warnings.simplefilter("ignore", np.exceptions.ComplexWarning)
         ar = array_like(ar, "ar")
     index = np.nonzero(ar)[0]
     coeffs = ar[index]
@@ -777,19 +785,19 @@ def index2lpol(coeffs, index):
     coeffs : array_like
         non-zero coefficients of lag polynomial. Must be 1-D.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            2-D input that returned a result, such as a row with shape
            (1, n), is deprecated and will raise a ValueError after
-           statsmodels 0.17 is released. Other 2-D input raises a
+           statsmodels 0.18 is released. Other 2-D input raises a
            ValueError.
     index : array_like of int
         index (lags) of lag polynomial with non-zero elements. Must be 1-D.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.17 is released. Other 2-D input
+           ValueError after statsmodels 0.18 is released. Other 2-D input
            raises a ValueError.
 
     Returns
@@ -799,7 +807,7 @@ def index2lpol(coeffs, index):
 
     Notes
     -----
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        ``index`` can be a tuple. It used to raise an IndexError.
     """
@@ -895,18 +903,18 @@ def deconvolve(num, den, n=None):
     num : array_like
         signal or lag polynomial. Must be 1-D.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.17 is released. Other 2-D input
+           ValueError after statsmodels 0.18 is released. Other 2-D input
            raises a ValueError.
     den : array_like
         coefficients of lag polynomial (linear filter). Must be 1-D.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.17 is released. Other 2-D input
+           ValueError after statsmodels 0.18 is released. Other 2-D input
            raises a ValueError.
     n : int, optional
         number of terms of quotient
@@ -917,7 +925,7 @@ def deconvolve(num, den, n=None):
         quotient or filtered series. An empty array if ``den`` is longer than
         ``num`` and ``n`` is not given.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The empty quotient is an ndarray with the dtype of the quotient
            of the other cases, float64 or complex128. It used to be an
@@ -926,7 +934,7 @@ def deconvolve(num, den, n=None):
         remainder. A copy of ``num`` if ``den`` is longer than ``num`` and
         ``n`` is not given.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The copy of ``num`` has the dtype of the remainder of the other
            cases, float64 or complex128. It used to be ``num`` with its own
@@ -995,8 +1003,10 @@ def _arma_lags_method_doc(func, name, description, changes=(), keep=()):
         description of the parameter states the default value, that the
         value must be positive, and the behavior changes.
     """
-    if func.__doc__ is None:
-        return None
+    if func.__doc__ is None or not func.__doc__.strip():
+        # No docstring (python -OO) or a blank one (Nuitka), which Docstring
+        # does not parse
+        return func.__doc__
     ds = Docstring(func.__doc__)
     desc = textwrap.wrap(
         f"{description} If not given, the ``nobs`` attribute of the process "
@@ -1013,7 +1023,7 @@ def _arma_lags_method_doc(func, name, description, changes=(), keep=()):
         initial_indent="    ",
         subsequent_indent="    ",
     )
-    desc += ["", ".. versionchanged:: 0.15.1", "", *note]
+    desc += ["", ".. versionchanged:: 0.16.0", "", *note]
     params = [Parameter(name, "int, optional", desc)]
     params += [param for param in ds._ds["Parameters"] if param.name in keep]
     ds.replace_block("Parameters", params)
@@ -1035,7 +1045,7 @@ _generate_sample_doc.insert_parameters(
             "generates dependent data. If not given, the ``nobs`` attribute",
             "of the process is used.",
             "",
-            ".. versionchanged:: 0.15.1",
+            ".. versionchanged:: 0.16.0",
             "",
             "    The default is the ``nobs`` attribute of the process. It used",
             "    to be 100, whatever the value of ``nobs``.",
@@ -1044,6 +1054,21 @@ _generate_sample_doc.insert_parameters(
 )
 _generate_sample_doc.replace_block("Notes", [])
 _generate_sample_doc.replace_block("Examples", [])
+
+
+def _poly_from_roots(roots):
+    """
+    Coefficients 1 to p of the polynomial with constant 1 and the given roots
+
+    Complex roots in conjugate pairs give a polynomial with real coefficients,
+    so the imaginary parts that rounding leaves are dropped.
+    """
+    poly = np.polynomial.polynomial.Polynomial.fromroots(roots)
+    coefs = poly.coef[1:] / poly.coef[0]
+    roots = np.asarray(roots)
+    if np.array_equal(np.sort_complex(roots), np.sort_complex(np.conj(roots))):
+        coefs = coefs.real
+    return coefs
 
 
 class ArmaProcess:
@@ -1125,7 +1150,7 @@ class ArmaProcess:
         if ma is None:
             ma = np.array([1.0])
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", ComplexWarning)
+            warnings.simplefilter("ignore", np.exceptions.ComplexWarning)
             self.ar = array_like(ar, "ar")
             self.ma = array_like(ma, "ma")
         self.arcoefs = -self.ar[1:]
@@ -1172,14 +1197,12 @@ class ArmaProcess:
         True
         """
         if arroots is not None and len(arroots):
-            arpoly = np.polynomial.polynomial.Polynomial.fromroots(arroots)
-            arcoefs = arpoly.coef[1:] / arpoly.coef[0]
+            arcoefs = _poly_from_roots(arroots)
         else:
             arcoefs = []
 
         if maroots is not None and len(maroots):
-            mapoly = np.polynomial.polynomial.Polynomial.fromroots(maroots)
-            macoefs = mapoly.coef[1:] / mapoly.coef[0]
+            macoefs = _poly_from_roots(maroots)
         else:
             macoefs = []
 
@@ -1242,7 +1265,7 @@ class ArmaProcess:
         nobs : int, optional
             If None, nobs is taken from the results.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                ``nobs=0`` is used as given, as in the constructor. It used
                to select the nobs of the results, as omitting the value

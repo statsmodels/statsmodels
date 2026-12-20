@@ -1,0 +1,3 @@
+- The ``regularized`` argument of ``GEEResults``, which has never had an
+  effect, is deprecated. Passing it gives a ``FutureWarning``, and the
+  argument will be removed after statsmodels 0.18 is released. :pr:`11715`

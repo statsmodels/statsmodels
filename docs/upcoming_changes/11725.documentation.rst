@@ -1,0 +1,6 @@
+- Correct the docstrings of ``BinomialBayesMixedGLM``,
+  ``PoissonBayesMixedGLM`` and their results: the defaults of ``vcp_p`` and
+  ``fe_p``, that ``exog_vc`` may be a sparse array, that the labels in
+  ``ident`` index the variance parameters, that ``from_formula`` creates a
+  model without fitting it, and the parameters and return values of ``fit``,
+  ``fit_vb``, ``logposterior`` and ``logposterior_grad``. :pr:`11725`

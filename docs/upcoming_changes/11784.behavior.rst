@@ -1,0 +1,7 @@
+- ``fit_regularized`` with the elastic net method (``OLS``, ``GLM``, ``PHReg``
+  and the other models that use it) accepts a list or a tuple as
+  ``start_params``, which raised an error, and integer starting values no
+  longer truncate the estimates to integers. With ``refit=True``, the refit
+  results of ``OLS`` and ``GLM`` are wrapped like the results of ``fit``, so
+  that ``params``, ``bse`` and the other attributes keep the names of pandas
+  data; they were ndarrays. :pr:`11784`

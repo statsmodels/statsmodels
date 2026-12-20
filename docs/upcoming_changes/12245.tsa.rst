@@ -1,0 +1,4 @@
+- ``tsa.arima.estimators.gls`` uses complex ``endog`` and ``exog`` whose
+  imaginary part is 0 as real data. Before, the complex arithmetic of its ARMA
+  steps could leave small imaginary parts, depending on the BLAS, so that it
+  warned about complex data with a nonzero imaginary part. :pr:`12245`

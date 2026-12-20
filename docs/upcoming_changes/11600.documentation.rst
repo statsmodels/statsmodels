@@ -1,0 +1,8 @@
+- Correct the docstrings of ``statsmodels.miscmodels``: the parameters of
+  :class:`~statsmodels.miscmodels.count.PoissonGMLE` and
+  :class:`~statsmodels.miscmodels.tmodel.TLinearModel`, including ``fix_df``
+  and the order of the parameters, the ``offset`` of ``PoissonOffsetGMLE``
+  and the inflation parameter ``zi`` of ``PoissonZiGMLE``, and for
+  :class:`~statsmodels.miscmodels.ordinal_model.OrderedModel` that ``exog``
+  can be None and ``offset`` is 1-d, the defaults and return type of
+  ``fit``, and the layout of ``pred_table`` of the results. :pr:`11600`

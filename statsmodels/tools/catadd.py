@@ -1,11 +1,18 @@
 """Utilities for adding independent columns to design matrices"""
 
+import warnings
+
 import numpy as np
 
 
 def add_indep(x, varnames, dtype=None):
     """
     Construct an array with independent columns
+
+    .. deprecated:: 0.16.0
+
+       ``add_indep`` is not used by statsmodels and will be removed after
+       statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -27,15 +34,28 @@ def add_indep(x, varnames, dtype=None):
 
     Notes
     -----
-    `x` is either iterable (list, tuple) or instance of ndarray or a
-    subclass of it.  If `x` is an ndarray, then each column is assumed to
-    represent a variable with observations in rows.
+    `x` is either a list or tuple of candidate columns, or it is converted
+    to a 2-dimensional array, for example from a DataFrame, in which each
+    column is assumed to represent a variable with observations in rows.
 
+    .. versionchanged:: 0.16.0
+
+       A DataFrame and other array_like input that is not a list or tuple
+       is converted to an array. A DataFrame was iterated, which gives its
+       column labels instead of its columns, so the result was wrong for
+       integer labels and other labels raised a KeyError.
     """
+    warnings.warn(
+        "add_indep is deprecated and will be removed after statsmodels 0.18 "
+        "is released.",
+        FutureWarning,
+        stacklevel=2,
+    )
     # TODO: this needs tests for subclasses
 
-    if isinstance(x, np.ndarray) and x.ndim == 2:
-        x = x.T
+    if not isinstance(x, (list, tuple)):
+        # the candidate variables are the columns of the array
+        x = np.asarray(x).T
 
     nvars_orig = len(x)
     nobs = len(x[0])

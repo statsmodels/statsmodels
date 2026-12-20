@@ -29,8 +29,6 @@ values for the variable will always be positive.  The user also has
 the option to specify which model is used to produce imputed values
 for each variable.
 
-.. code
-
 
 Classes
 -------
@@ -42,6 +40,8 @@ Classes
 
    MICE
    MICEData
+   MICEResults
+   PatsyFormula
 
 .. currentmodule:: statsmodels.imputation.bayes_mi
 
@@ -50,6 +50,7 @@ Classes
 
    MI
    BayesGaussMI
+   MIResults
 
 
 Implementation Details

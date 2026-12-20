@@ -1,12 +1,6 @@
 """tests for some time series analysis functions"""
 
-from statsmodels.compat.pandas import (
-    PD_LT_2_2_0,
-    QUARTER_END,
-    YEAR_END,
-    assert_frame_equal,
-    assert_series_equal,
-)
+from statsmodels.compat.pandas import assert_frame_equal, assert_series_equal
 
 import warnings
 
@@ -610,11 +604,10 @@ class TestLagmat:
         assert array.shape == expected_shape
 
 
-ANNUAL = "A" if PD_LT_2_2_0 else YEAR_END
 freqs = [
-    YEAR_END,
-    f"{ANNUAL}-MAR",
-    QUARTER_END,
+    "YE",
+    "YE-MAR",
+    "QE",
     "QS",
     "QS-APR",
     "W",
@@ -638,10 +631,10 @@ def test_freq_to_period(freq_expected):
     assert_equal(tools.freq_to_period(to_offset(freq)), expected)
 
 
-BUSINESS_MONTH_END = "BM" if PD_LT_2_2_0 else "BME"
-BUSINESS_QUARTER_END = "BQ" if PD_LT_2_2_0 else "BQE"
-BUSINESS_YEAR_END = "BA" if PD_LT_2_2_0 else "BYE"
-CUSTOM_BUSINESS_MONTH_END = "CBM" if PD_LT_2_2_0 else "CBME"
+BUSINESS_MONTH_END = "BME"
+BUSINESS_QUARTER_END = "BQE"
+BUSINESS_YEAR_END = "BYE"
+CUSTOM_BUSINESS_MONTH_END = "CBME"
 
 business_freqs = [
     BUSINESS_MONTH_END,
@@ -783,6 +776,39 @@ class TestDetrend:
     def test_detrend_dim_too_large(self):
         with pytest.raises(NotImplementedError):
             tools.detrend(np.ones((3, 3, 3)))
+
+    @staticmethod
+    def _polyfit_resid(data, order):
+        # Residuals of a polynomial trend fitted to each column by polyfit
+        t = np.arange(data.shape[0], dtype=float)
+        coefs = np.polynomial.polynomial.polyfit(t, data, order)
+        return data - np.polynomial.polynomial.polyval(t, coefs).T
+
+    @pytest.mark.parametrize("order", [0, 1, 2])
+    @pytest.mark.parametrize("axis", [0, 1, -1, -2])
+    def test_detrend_axis(self, axis, order):
+        # axis=-1 used to detrend along axis 0
+        data = np.random.default_rng(7024).standard_normal((12, 5))
+        data += np.arange(12.0)[:, None] ** 2 / 10
+        if axis % 2 == 0:
+            expected = self._polyfit_resid(data, order)
+        else:
+            expected = self._polyfit_resid(data.T, order).T
+        res = tools.detrend(data, order=order, axis=axis)
+        # the residuals are O(1), atol guards elements near zero
+        assert_allclose(res, expected, rtol=1e-8, atol=1e-10)
+
+    @pytest.mark.parametrize(
+        "shape, axis", [((12, 5), 2), ((12, 5), -3), ((12,), 1), ((12,), -2)]
+    )
+    def test_detrend_axis_out_of_range_warns(self, shape, axis):
+        # an axis out of range used to be used as axis 0 silently
+        data = np.random.default_rng(7025).standard_normal(shape)
+        expected = self._polyfit_resid(data.reshape(12, -1), 1).reshape(shape)
+        with pytest.warns(FutureWarning, match="out of bounds"):
+            res = tools.detrend(data, order=1, axis=axis)
+        # the residuals are O(1), atol guards elements near zero
+        assert_allclose(res, expected, rtol=1e-8, atol=1e-10)
 
 
 def _vec_ref(a):
@@ -945,8 +971,11 @@ def test_detrend_input_forms(form):
 
 
 def test_lagmat_negative_maxlag():
-    with pytest.raises(ValueError, match="maxlag"):
-        tools.lagmat(np.arange(10.0), -1)
+    # The message said that maxlag must be greater than 0, but 0 is allowed
+    x = np.arange(10.0)
+    with pytest.raises(ValueError, match=r"`maxlag` must be non-negative\. Got -1\."):
+        tools.lagmat(x, -1)
+    np.testing.assert_allclose(tools.lagmat(x, 0, original="in"), x[:, None])
 
 
 @pytest.mark.parametrize("form", SERIES_FORMS)
@@ -1118,6 +1147,18 @@ class TestAddTrend:
         ):
             add_trend_to = pd.DataFrame([self.t, self.c]).T
             tools.add_trend(x=add_trend_to, trend="ct", has_constant="raise")
+
+    # pandas 2.2 and 2.3 warn when an empty frame is concatenated
+    @pytest.mark.filterwarnings("error:The behavior of array concatenation")
+    @pytest.mark.parametrize("prepend", [True, False])
+    @pytest.mark.parametrize("name", [None, "x"])
+    def test_skip_only_constant_pandas(self, name, prepend):
+        s = pd.Series(self.c, name=name)
+        res = tools.add_trend(s, trend="c", prepend=prepend, has_constant="skip")
+        assert_frame_equal(res, s.to_frame(0 if name is None else name))
+        df = pd.DataFrame({"a": self.c, "b": self.t})
+        res = tools.add_trend(df, trend="c", prepend=prepend, has_constant="skip")
+        assert_frame_equal(res, df)
 
     def test_dataframe_duplicate(self):
         df = pd.DataFrame(self.arr_2d, columns=["const", "trend"])
@@ -1335,3 +1376,34 @@ def test_unintegrate_round_trip(d):
     # unintegrate recurses once per difference, but warns only once
     assert sum(issubclass(w.category, FutureWarning) for w in record) == 1
     assert_allclose(undiffed, x, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "to_col", [int, np.int64, np.int32, np.array], ids=["int", "int64", "int32", "0d"]
+)
+@pytest.mark.parametrize("use_pandas", [False, True])
+def test_add_lag_int_like_col(to_col, use_pandas):
+    # A NumPy integer or a 0-d integer array is a column index, as an int
+    # is. A 0-d array raised a TypeError or was looked up as a label.
+    x = np.random.default_rng(20261126).standard_normal((10, 3))
+    data = pd.DataFrame(x, columns=["a", "b", "c"]) if use_pandas else x
+    lagged = tools.add_lag(data, to_col(1), 2)
+    # The columns a, b, b.L1, b.L2 and c, trimmed by two observations
+    expected = np.column_stack([x[2:, :2], x[1:-1, 1], x[:-2, 1], x[2:, 2]])
+    assert_allclose(lagged, expected, rtol=1e-15)
+
+
+@pytest.mark.parametrize(
+    "col", [True, np.True_, 1.0], ids=["True", "np.True_", "float"]
+)
+@pytest.mark.parametrize("use_pandas", [False, True])
+def test_add_lag_bool_float_col(col, use_pandas):
+    # A bool or a float is not a column index (col is strict), so it is a
+    # label. True raised a ValueError after adding an axis.
+    x = np.random.default_rng(20261126).standard_normal((10, 3))
+    if use_pandas:
+        with pytest.raises(KeyError):
+            tools.add_lag(pd.DataFrame(x, columns=["a", "b", "c"]), col, 2)
+    else:
+        with pytest.raises(TypeError, match="col can only be a label"):
+            tools.add_lag(x, col, 2)

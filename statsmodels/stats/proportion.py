@@ -12,6 +12,7 @@ from statsmodels.compat.python import lzip
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import ClassVar, NamedTuple
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -20,7 +21,14 @@ from scipy import optimize, stats
 from statsmodels.stats.base import AllPairsResults, LimitedIterationMixin
 from statsmodels.stats.weightstats import _zstat_generic2
 from statsmodels.tools.sm_exceptions import HypothesisTestWarning
-from statsmodels.tools.validation import array_like, float_like, string_like
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    float_like,
+    is_int_like,
+    string_like,
+)
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 FLOAT_INFO = np.finfo(float)
 
@@ -111,11 +119,108 @@ def _bisection_search_conservative(
     return best_pt, best
 
 
+# The two-sided p-value of scipy.stats.binomtest adds the probabilities of the
+# outcomes that are at most this factor times the probability of the count.
+_BINOMTEST_RELERR = 1 + 1e-7
+
+
+def _binom_test_lower_outer(count: int, nobs: int, alpha: float, limit: float):
+    """
+    Smallest proportion below limit that the two-sided binomtest accepts
+
+    Used by proportion_confint to continue the search for a limit of the
+    "binom_test" interval outwards. The p-value of nobs - count at 1 - p is
+    the p-value of count at p, so that this also gives the upper limit.
+
+    Parameters
+    ----------
+    count : int
+        Number of successes, at least 1.
+    nobs : int
+        Number of trials.
+    alpha : float
+        Significance level.
+    limit : float
+        A lower limit found by root finding, a proportion where the p-value
+        crosses alpha.
+
+    Returns
+    -------
+    float or None
+        The smallest proportion with a p-value above alpha, if it is below
+        `limit`, otherwise None.
+
+    Notes
+    -----
+    The two-sided p-value adds the probabilities of the outcomes that are not
+    more likely than `count`. Below count / nobs, the outcome i < count is one
+    of them from the proportion p_i on, where its probability is
+    _BINOMTEST_RELERR times that of count. Between p_(i-1) and p_i, the p-value
+    is P(K <= i - 1) + P(K >= count), which first decreases and then increases
+    (the probability of the outcomes from i to count - 1 is unimodal in the
+    proportion), and it jumps up by P(K = i) at p_i. The p-value is not
+    monotone, and the set of accepted proportions can have gaps. The first
+    accepted proportion is either a p_i, or the root of the p-value in the
+    interval before the first p_i whose p-value is above alpha.
+    """
+    i = np.arange(count)
+    log_ratio = stats.binom.logpmf(i, nobs, 0.5) - stats.binom.logpmf(count, nobs, 0.5)
+    log_odds = (log_ratio - np.log(_BINOMTEST_RELERR)) / (count - i)
+    p_jump = 1 / (1 + np.exp(-log_odds))
+    # The root finding error of limit is far below this relative margin.
+    below = p_jump < limit * (1 - 1e-10)
+    i, p_jump = i[below], p_jump[below]
+    pval_jump = stats.binom.cdf(i, nobs, p_jump) + stats.binom.sf(
+        count - 1, nobs, p_jump
+    )
+    accepted = np.flatnonzero(pval_jump > alpha)
+    if accepted.size == 0:
+        return None
+    j = accepted[0]
+
+    def func(p):
+        # the p-value between p_(j-1) and p_j
+        return (
+            stats.binom.cdf(i[j] - 1, nobs, p)
+            + stats.binom.sf(count - 1, nobs, p)
+            - alpha
+        )
+
+    if func(p_jump[j]) <= 0:
+        return p_jump[j]
+    p_low = p_jump[j - 1] if j > 0 else 0.0
+    return optimize.brentq(
+        func, p_low, p_jump[j], xtol=FLOAT_INFO.tiny, rtol=4 * FLOAT_INFO.eps
+    )
+
+
+def _binom_test_rejected_above(func: Callable[[float], float], limit: float):
+    """
+    Step up from an upper limit to the first proportion that binomtest rejects
+
+    The limits of the "binom_test" interval are proportions where the test
+    rejects, func(limit) <= 0. At a limit from `_binom_test_lower_outer`,
+    rounding can leave the p-value of binomtest above alpha.
+    """
+    step = 4 * FLOAT_INFO.eps * (1 - limit)
+    val = limit
+    while func(val) > 0:
+        val = min(limit + step, 1.0)
+        step *= 2
+    return val
+
+
 def proportion_confint(
     count, nobs, alpha: float = 0.05, method="normal", alternative: str = "two-sided"
 ):
     """
     Confidence interval for a binomial proportion
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     Parameters
     ----------
@@ -144,10 +249,19 @@ def proportion_confint(
 
     Returns
     -------
-    ci_low, ci_upp : {float, ndarray, Series, DataFrame}
+    ci_low, ci_upp : float, ndarray, Series or DataFrame
         larger and smaller confidence level with coverage (approximately) 1-alpha.
         When a pandas object is returned, then the index is taken from `count`.
-        When side is not "two-sided", lower or upper bound is set to 0 or 1 respectively.
+        For DataFrames, columns are also taken from `count` when the output has
+        the same number of columns. When side is not "two-sided", lower or upper
+        bound is set to 0 or 1 respectively, with the same type and shape as the
+        other bound.
+
+        .. versionchanged:: 0.16.0
+           DataFrame columns are preserved when the output has the same number of
+           columns as `count`. For array or pandas input, the bound that is set
+           to 0 or 1 is an array or pandas object like the other bound. Before,
+           it was the scalar 0 or 1.
 
     Notes
     -----
@@ -166,7 +280,15 @@ def proportion_confint(
     otherwise produce bounds slightly outside of it.
 
     Method "binom_test" directly inverts the binomial test in scipy.stats,
-    which has discrete steps.
+    which has discrete steps. The two-sided p-value is not monotone in the
+    proportion, so that the set of proportions that the test does not reject
+    can have gaps. The interval is the smallest interval that contains all of
+    them, as in the R package exactci.
+
+    .. versionchanged:: 0.16.0
+
+       Before, a limit could be the inner edge of such a gap, so that the
+       interval left out proportions that the test does not reject.
 
     TODO: binom_test intervals raise an exception in small samples if one
        interval bound is close to zero or one.
@@ -179,6 +301,7 @@ def proportion_confint(
        "Interval Estimation for a Binomial Proportion", Statistical
        Science 16 (2): 101-133. doi:10.1214/ss/1009213286.
     """
+    alpha = _check_complex(alpha, "alpha")
     is_scalar = np.isscalar(count) and np.isscalar(nobs)
     is_pandas = isinstance(count, (pd.Series, pd.DataFrame))
     count_a = array_like(count, "count", optional=False, mindim=None)
@@ -193,8 +316,7 @@ def proportion_confint(
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
     def _check(x: np.ndarray, name: str) -> np.ndarray:
-        if np.issubdtype(x.dtype, np.integer):
-            return x
+        # x is float, array_like converts count and nobs to float64
         y = x.astype(np.int64, casting="unsafe")
         if np.any(y != x):
             raise ValueError(
@@ -205,7 +327,7 @@ def proportion_confint(
 
     if method == "binom_test":
         count_a = _check(np.asarray(count_a), "count")
-        nobs_a = _check(np.asarray(nobs_a), "count")
+        nobs_a = _check(np.asarray(nobs_a), "nobs")
 
     q_ = count_a / nobs_a
 
@@ -267,8 +389,16 @@ def proportion_confint(
                     new_ub = val + (upper_bnd - val) / 2**power
                     while func(new_ub) > 0 and power >= 0:
                         power -= 1
-                        new_ub = val - (upper_bnd - val) / 2**power
+                        new_ub = val + (upper_bnd - val) / 2**power
                     val, _ = _bisection_search_conservative(func, _q, new_ub)
+                # The set of accepted proportions can have gaps above
+                # c_work / n, on the side away from 0 (a scan of all
+                # nobs <= 120 found none below it). If proportions above val
+                # are accepted, continue outwards to the last of them. The
+                # p-value of n - c_work at 1 - p is the p-value of c_work at p.
+                outer = _binom_test_lower_outer(n - c_work, n, alpha, 1 - val)
+                if outer is not None:
+                    val = _binom_test_rejected_above(func, 1 - outer)
                 ci_upp.flat[index] = val
             if reverse:
                 temp = ci_upp.flat[index]
@@ -311,14 +441,20 @@ def proportion_confint(
     if method in ["normal", "agresti_coull", "wilson"]:
         ci_low = np.clip(ci_low, 0, 1)
         ci_upp = np.clip(ci_upp, 0, 1)
+    if alternative == "larger":
+        ci_low = np.zeros(np.shape(ci_upp))
+    elif alternative == "smaller":
+        ci_upp = np.ones(np.shape(ci_low))
     if is_pandas:
         container = pd.Series if isinstance(count, pd.Series) else pd.DataFrame
-        ci_low = container(ci_low, index=count.index)
-        ci_upp = container(ci_upp, index=count.index)
-    if alternative == "larger":
-        ci_low = 0
-    elif alternative == "smaller":
-        ci_upp = 1
+        kwargs = {"index": count.index}
+        if (
+            isinstance(count, pd.DataFrame)
+            and np.shape(ci_low)[1] == count.shape[1]
+        ):
+            kwargs["columns"] = count.columns
+        ci_low = container(ci_low, **kwargs)
+        ci_upp = container(ci_upp, **kwargs)
     if is_scalar:
         return float(ci_low), float(ci_upp)
     return ci_low, ci_upp
@@ -331,7 +467,13 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
     Parameters
     ----------
     counts : array_like of int, 1-D
-        Number of observations in each category.
+        Number of observations in each category. A 2-D array with one
+        column, shape (k, 1), is used as the 1-D array of its k values.
+
+        .. versionchanged:: 0.16.0
+
+           A (k, 1) array gives a (k, 2) array of confidence intervals.
+           Before, the result had the shape (1, k, 2).
     alpha : float in (0, 1), optional
         Significance level, defaults to 0.05.
     method : {'goodman', 'sison-glaz'}, optional
@@ -368,6 +510,12 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
     equal to 5. There is no condition on the number of categories for this
     method.
 
+    .. versionchanged:: 0.16.0
+
+       With ``method="goodman"`` the bounds are accurate for a very small
+       ``alpha``. Before, they lost digits below ``alpha=1e-8`` and were all
+       nan if ``alpha`` was below about 5.6e-17 times the number of categories.
+
     The `sison-glaz` method [3]_ approximates the multinomial probabilities,
     and evaluates that with a maximum-likelihood estimator. The first
     approximation is an Edgeworth expansion that converges when the number of
@@ -384,6 +532,16 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
 
     Aside from the original sources ([1]_, [2]_, and [3]_), the implementation
     uses the formulas (though not the code) presented in [4]_ and [5]_.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``counts`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
+       Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------
@@ -409,10 +567,14 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
            small counts in a large number of cells," Journal of Statistical
            Software, Vol. 5, No. 6, 2000, pp. 1-24.
     """
+    alpha = _check_complex(alpha, "alpha")
     alpha = float_like(alpha, "alpha")
     if not 0 < alpha < 1:
         raise ValueError("alpha must be in (0, 1), bounds excluded")
-    counts = np.array(counts, dtype=float)
+    counts = array_like(counts, "counts")
+    if counts.ndim == 2 and counts.shape[1] == 1:
+        # one column, for example a one-column DataFrame
+        counts = counts[:, 0]
     if (counts < 0).any():
         raise ValueError("counts must be >= 0")
 
@@ -420,7 +582,11 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
     k = len(counts)
     proportions = counts / n
     if method == "goodman":
-        chi2 = stats.chi2.ppf(1 - alpha / k, 1)
+        # The survival function is used instead of ``ppf(1 - alpha / k, 1)``
+        # because ``1 - alpha / k`` rounds to exactly 1.0 for a very small
+        # alpha, and ``chi2.ppf(1.0, 1)`` is inf, which turns every bound into
+        # nan. ``isf`` stays finite for the same alpha.
+        chi2 = stats.chi2.isf(alpha / k, 1)
         delta = chi2**2 + (4 * n * proportions * chi2 * (1 - proportions))
         region = (
             (2 * n * proportions + chi2 + np.array([-np.sqrt(delta), np.sqrt(delta)]))
@@ -620,33 +786,37 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
 
 def samplesize_confint_proportion(proportion, half_length, alpha=0.05, method="normal"):
     """
-    Find sample size to get desired confidence interval length
+    Find sample size for a desired margin of error of a proportion
 
     Parameters
     ----------
     proportion : float or array_like in [0, 1]
-        Proportion or quantile. All values have to be in the closed interval
-        [0, 1].
+        Planning value of the proportion. All values have to be in the closed
+        interval [0, 1].
     half_length : float or array_like, positive
-        Desired half length of the confidence interval. All values have to
-        be positive.
+        Desired margin of error, that is, the distance between the estimated
+        and the planning proportion that is to be achieved with probability
+        ``1 - alpha`` if the planning value is the true proportion. All
+        values have to be positive.
     alpha : float or array_like in (0, 1), optional
-        Significance level, default 0.05. Coverage of the two-sided interval
-        is (approximately) ``1 - alpha``. All values have to be in the open
-        interval (0, 1).
+        Significance level, default 0.05. If the true proportion equals
+        ``proportion``, the estimate is within ``half_length`` of
+        ``proportion`` with probability approximately ``1 - alpha``. All
+        values have to be in the open interval (0, 1).
     method : {"normal"}, optional
-        Method to use for the confidence interval. Currently only the normal
-        approximation is available.
+        Method to use for the sample size calculation. Currently only the
+        normal approximation is available.
 
     Returns
     -------
     n : float, ndarray, Series or DataFrame
-        Sample size to get the desired half length of the confidence
-        interval. The sample size is not rounded to an integer, and it is 0
-        if ``proportion`` is 0 or 1. The result is a float if all arguments
-        are scalars, and an ndarray if the arguments are array_like. It is a
-        pandas Series or DataFrame if ``proportion`` or ``half_length`` is
-        one, in which case the result has the index of that argument.
+        Sample size at which the normal-approximation margin of error at
+        ``proportion`` equals ``half_length``. The sample size is not rounded
+        to an integer, and it is 0 if ``proportion`` is 0 or 1. The result is
+        a float if all arguments are scalars, and an ndarray if the arguments
+        are array_like. It is a pandas Series or DataFrame if ``proportion``
+        or ``half_length`` is one, in which case the result has the index of
+        that argument.
 
     Raises
     ------
@@ -662,20 +832,49 @@ def samplesize_confint_proportion(proportion, half_length, alpha=0.05, method="n
 
     Notes
     -----
-    This is mainly to store the formula. For the normal approximation the
-    sample size is ``proportion * (1 - proportion) / (half_length / z) ** 2``,
+    For the normal approximation, the sample size solves the margin-of-error
+    equation
+
+    ``n = proportion * (1 - proportion) / (half_length / z) ** 2``,
+
     where ``z`` is the ``1 - alpha / 2`` quantile of the standard normal
-    distribution.
+    distribution. If the true proportion equals ``proportion``, then
+    ``Pr(|p_hat - proportion| <= half_length)`` is approximately
+    ``1 - alpha``.
+
+    This is a statement about the sampling error of the estimate ``p_hat``
+    at the planning value. It does not describe the confidence interval that
+    the study will produce. The realized half-width
+    ``z * sqrt(p_hat * (1 - p_hat) / n)`` is random and is at most
+    ``half_length`` only when
+    ``abs(p_hat - 0.5) >= abs(proportion - 0.5)``, which happens with
+    probability about one half when ``proportion != 0.5``; see [2]_. No
+    property of the realized confidence interval is guaranteed.
+
+    The normal approximation also under-covers when the true proportion is
+    close to 0 or 1. The usual safeguards that
+    ``n * min(proportion, 1 - proportion) >= 5`` or ``10`` do not ensure
+    adequate coverage; see [1]_. Only the normal approximation is available.
 
     A possible application is the number of replications in bootstrap
     samples.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        Values of ``alpha``, ``half_length`` and ``proportion`` that are out of
        range or nan raise a ``ValueError``. Previously the function returned
        ``inf``, ``nan`` or a meaningless, possibly negative, sample size.
        Lists are accepted for the three arguments.
+
+    References
+    ----------
+    .. [1] Brown, Lawrence D.; Cai, T. Tony; DasGupta, Anirban (2001).
+       "Interval Estimation for a Binomial Proportion", Statistical Science
+       16 (2): 101-133. doi:10.1214/ss/1009213286.
+
+    .. [2] Kupper, Lawrence L.; Hafner, Kerry B. (1989). "How Appropriate Are
+       Popular Sample Size Formulas?" The American Statistician 43 (2):
+       101-105.
     """
     # array_like converts lists and raises a TypeError for None
     proportion_a = array_like(proportion, "proportion", mindim=None)
@@ -718,8 +917,9 @@ def proportion_effectsize(prop1, prop2, method="normal"):
 
     Returns
     -------
-    es : float or ndarray
-        effect size for (transformed) prop1 - prop2
+    es : float, ndarray or Series
+        effect size for (transformed) prop1 - prop2. A Series if prop1 or
+        prop2 is a Series.
 
     Notes
     -----
@@ -732,6 +932,15 @@ def proportion_effectsize(prop1, prop2, method="normal"):
 
     I think other conversions to normality can be used, but I need to check.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `prop1` and `prop2` are converted to double. The effect size
+       of int8, uint8 and boolean proportions was computed in half precision.
+
+       Complex ``prop1`` and ``prop2`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -740,6 +949,8 @@ def proportion_effectsize(prop1, prop2, method="normal"):
     >>> sm.stats.proportion_effectsize([0.3, 0.4, 0.5], 0.4)
     array([-0.21015893,  0.        ,  0.20135792])
     """
+    prop1 = _check_complex(prop1, "prop1")
+    prop2 = _check_complex(prop2, "prop2")
     if method != "normal":
         raise ValueError('only "normal" is implemented')
     if np.any(np.asarray(prop1) < 0) or np.any(np.asarray(prop1) > 1):
@@ -747,8 +958,22 @@ def proportion_effectsize(prop1, prop2, method="normal"):
     if np.any(np.asarray(prop2) < 0) or np.any(np.asarray(prop2) > 1):
         raise ValueError("prop2 must be in the range [0, 1]")
 
+    prop1, prop2 = (
+        _to_float(np.asarray(p) if isinstance(p, (list, tuple)) else p)
+        for p in (prop1, prop2)
+    )
     es = 2 * (np.arcsin(np.sqrt(prop1)) - np.arcsin(np.sqrt(prop2)))
     return es
+
+
+def _sequence_to_array(x):
+    """
+    Convert a list or tuple to an ndarray
+
+    Other values, including pandas objects and scalars, are returned
+    unchanged, so that the type of the results does not change for them.
+    """
+    return np.asarray(x) if isinstance(x, (list, tuple)) else x
 
 
 def std_prop(prop, nobs):
@@ -759,16 +984,29 @@ def std_prop(prop, nobs):
 
     Parameters
     ----------
-    prop : array_like
+    prop : float or array_like
         proportion
-    nobs : int, array_like
+    nobs : int or array_like
         number of observations
 
     Returns
     -------
-    std : array_like
-        standard error for a proportion of nobs independent observations
+    std : float, ndarray, Series or DataFrame
+        standard error for a proportion of nobs independent observations. A
+        pandas object if prop or nobs is one.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``prop`` and ``nobs`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
     """
+    prop = _check_complex(prop, "prop")
+    nobs = _check_complex(nobs, "nobs")
+    prop = _sequence_to_array(prop)
+    nobs = _sequence_to_array(nobs)
     return np.sqrt(prop * (1.0 - prop) / nobs)
 
 
@@ -827,7 +1065,7 @@ def _power_ztost(
     z_upp = (k_upp - mean_alt + continuity[1] * 0.5 / nobs) / std_alt
     if dist == "norm":
         power = stats.norm.cdf(z_upp) - stats.norm.cdf(z_low)
-    elif dist == "binom":
+    else:  # "binom", power_ztost_prop checks dist
         power = stats.binom.cdf(k_upp, nobs, mean_alt) - stats.binom.cdf(
             k_low - 1, nobs, mean_alt
         )
@@ -853,7 +1091,17 @@ def binom_tost(count, nobs, low, upp):
         p-value of equivalence test
     pval_low, pval_upp : float or ndarray
         p-values of lower and upper one-sided tests
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``count``, ``nobs``, ``low`` and ``upp`` with a nonzero imaginary part
+       are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
+       after statsmodels 0.18 is released.
     """
+    low = _check_complex(low, "low")
+    upp = _check_complex(upp, "upp")
     if np.any(np.asarray(low) >= np.asarray(upp)):
         raise ValueError(
             f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
@@ -888,9 +1136,23 @@ def binom_tost_reject_interval(low, upp, nobs, alpha=0.05):
 
     Returns
     -------
-    x_low, x_upp : float
-        lower and upper bound of rejection region
+    x_low, x_upp : float or ndarray
+        lower and upper bound of rejection region. x_low has the shape that
+        low, nobs and alpha broadcast to, and x_upp the shape of upp, nobs
+        and alpha.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``low``, ``upp``, ``nobs`` and ``alpha`` with a nonzero imaginary part
+       are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
+       after statsmodels 0.18 is released.
     """
+    low = _check_complex(low, "low")
+    upp = _check_complex(upp, "upp")
+    nobs = _check_complex(nobs, "nobs")
+    alpha = _check_complex(alpha, "alpha")
     if not np.all(np.less(low, upp)):
         raise ValueError(
             f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
@@ -957,18 +1219,25 @@ def binom_test_reject_interval(value, nobs, alpha=0.05, alternative="two-sided")
     ``'smaller'`` and ``0`` for ``'larger'``, broadcast to the shape of the
     result.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
         ``value``, ``nobs`` and ``alpha`` can be array_like. Invalid
         arguments raise a ``ValueError``.
+
+        Complex ``value``, ``nobs`` and ``alpha`` with a nonzero imaginary part are
+        deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+        statsmodels 0.18 is released.
     """
+    value = _check_complex(value, "value")
+    nobs = _check_complex(nobs, "nobs")
+    alpha = _check_complex(alpha, "alpha")
     alternative = string_like(
         alternative,
         "alternative",
         options=("two-sided", "larger", "smaller"),
         lower=False,
         deprecated={"2s": "two-sided"},
-        removed_after="0.16",
+        removed_after="0.17",
     )
     if not np.all(np.greater_equal(value, 0) & np.less_equal(value, 1)):
         raise ValueError(f"value must be in the range [0, 1], got {value}")
@@ -1031,18 +1300,30 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
 
     Notes
     -----
-    This uses scipy.stats.binom_test for the two-sided alternative.
+    This uses scipy.stats.binomtest for the two-sided alternative. Whether
+    it accepts arrays depends on the version of SciPy. Scalar ``count`` and
+    ``nobs`` that are floats with an integral value, such as ``30.0``, are
+    passed to it as integers.
 
     The one-sided alternatives broadcast over `count`, `nobs` and `prop`,
     which is used by `binom_tost` and `test_poisson_2indep`.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``count``, ``nobs`` and ``prop`` with a nonzero imaginary part are
+       deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
     """
+    count = _check_complex(count, "count")
+    nobs = _check_complex(nobs, "nobs")
+    prop = _check_complex(prop, "prop")
     alternative = string_like(
         alternative,
         "alternative",
         options=("two-sided", "larger", "smaller"),
         lower=False,
         deprecated={"2s": "two-sided", "l": "larger", "s": "smaller"},
-        removed_after="0.16",
+        removed_after="0.17",
     )
 
     if not np.all(np.greater_equal(prop, 0) & np.less_equal(prop, 1)):
@@ -1055,9 +1336,15 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
         raise ValueError("count must not exceed nobs")
 
     if alternative == "two-sided":
+        # binomtest in SciPy 1.15 and older accepts only integers for k and n,
+        # not a float with an integral value such as 30.0
+        if is_int_like(count):
+            count = int(count)
+        if is_int_like(nobs):
+            nobs = int(nobs)
         pval = stats.binomtest(count, n=nobs, p=prop).pvalue
     elif alternative == "larger":
-        pval = stats.binom.sf(count - 1, nobs, prop)
+        pval = stats.binom.sf(np.subtract(count, 1), nobs, prop)
     elif alternative == "smaller":
         pval = stats.binom.cdf(count, nobs, prop)
     return pval
@@ -1102,11 +1389,17 @@ def power_binom_tost(low, upp, nobs, p_alt=None, alpha=0.05):
     empty, for example if the equivalence region is narrow relative to the
     sample size. In this case the power is zero.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
         The power is zero if the rejection region is empty. Previously a
         negative value was returned.
+
+       Complex ``low``, ``upp``, ``nobs``, ``p_alt`` and ``alpha`` with a nonzero
+       imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
     """
+    nobs = _check_complex(nobs, "nobs")
+    p_alt = _check_complex(p_alt, "p_alt")
     if p_alt is None:
         p_alt = 0.5 * (np.asarray(low) + np.asarray(upp))
     elif not np.all(np.greater_equal(p_alt, 0) & np.less_equal(p_alt, 1)):
@@ -1120,6 +1413,50 @@ def power_binom_tost(low, upp, nobs, p_alt=None, alpha=0.05):
     return np.maximum(power, 0)
 
 
+class _ZtostCritLimits(tuple):
+    """
+    Tuple of length one with the critical limits of power_ztost_prop
+
+    power_ztost_prop returns it if ``nested_limits`` is not given. Using the
+    limits warns, because the default of ``nested_limits`` changes to False
+    after statsmodels 0.18 is released, and the second return value is then
+    the tuple of the limits itself. Indexing, iteration, unpacking, ``len``,
+    ``bool`` and ``np.asarray`` warn; equality, ``repr``, copying and
+    pickling do not.
+    """
+
+    __slots__ = ()
+
+    @staticmethod
+    def _warn():
+        warnings.warn(
+            "The second return value of power_ztost_prop is a tuple of length "
+            "one that contains the tuple (k_low, k_upp, z_low, z_upp). The "
+            "default of nested_limits changes to False after statsmodels 0.18 "
+            "is released, and the second return value is then the tuple "
+            "(k_low, k_upp, z_low, z_upp) itself. Pass nested_limits=False to "
+            "get it now, or nested_limits=True to keep the tuple of length one "
+            "and silence this warning.",
+            FutureWarning,
+            # the caller of the special method
+            stacklevel=3,
+        )
+
+    def __getitem__(self, index):
+        self._warn()
+        return super().__getitem__(index)
+
+    def __iter__(self):
+        # also used for unpacking and np.asarray
+        self._warn()
+        return super().__iter__()
+
+    def __len__(self):
+        # also used for bool
+        self._warn()
+        return super().__len__()
+
+
 def power_ztost_prop(
     low,
     upp,
@@ -1131,6 +1468,8 @@ def power_ztost_prop(
     discrete=True,
     continuity=0,
     critval_continuity=0,
+    *,
+    nested_limits=None,
 ):
     """
     Power of proportions equivalence test based on normal distribution
@@ -1145,7 +1484,7 @@ def power_ztost_prop(
         proportion under the alternative
     alpha : float or array_like in (0,1), optional
         significance level of the test
-    dist : str in ['norm', 'binom'], optional
+    dist : {"norm", "binom"}, optional
         This defines the distribution to evaluate the power of the test. The
         critical values of the TOST test are always based on the normal
         approximation, but the distribution for the power can be either the
@@ -1162,21 +1501,40 @@ def power_ztost_prop(
         If discrete is false, then the TOST critical values are used as
         floating point numbers, and the power is calculated based on the
         rejection region that is not discretized.
-    continuity : bool or float, optional
+    continuity : bool, float or tuple of two floats, optional
         adjust the rejection region for the normal power probability. This has
-        an effect only if ``dist='norm'``
+        an effect only if ``dist='norm'``. A tuple gives the adjustment of the
+        lower and of the upper limit of the rejection region.
     critval_continuity : bool or float, optional
         If this is non-zero, then the critical values of the tost rejection
         region are adjusted before converting to integers. This affects both
         distributions, ``dist='norm'`` and ``dist='binom'``.
+    nested_limits : bool, optional
+        The form of the second return value. If True, it is a tuple of length
+        one that contains the tuple of the critical limits ``(k_low, k_upp,
+        z_low, z_upp)``. If False, it is the tuple of the critical limits
+        itself. If not given, the tuple of length one is returned, and a
+        ``FutureWarning`` is issued when it is used: indexed, iterated,
+        unpacked, converted with ``np.asarray``, or its length or truth value
+        taken. Using only the power does not warn.
+
+        .. versionadded:: 0.16.0
+
+        .. deprecated:: 0.16.0
+
+           The default changes to False after statsmodels 0.18 is released.
+           Pass ``nested_limits=False`` to get the tuple of the limits now,
+           or ``nested_limits=True`` to keep the tuple of length one and
+           silence the warning.
 
     Returns
     -------
-    power : float
+    power : float or ndarray
         statistical power of the equivalence test.
-    (k_low, k_upp, z_low, z_upp) : tuple of floats
-        critical limits in intermediate steps
-        temporary return, will be changed
+    limits : tuple
+        The critical limits in intermediate steps, ``(k_low, k_upp, z_low,
+        z_upp)``, floats or ndarrays, if ``nested_limits=False``. Otherwise a
+        tuple of length one that contains this tuple.
 
     Notes
     -----
@@ -1197,11 +1555,23 @@ def power_ztost_prop(
     The ``dist='binom'`` results match PASS,
     The ``dist='norm'`` results look reasonable, but no benchmark is available.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``low``, ``upp``, ``nobs``, ``p_alt``, ``alpha`` and ``variance_prop``
+       with a nonzero imaginary part are deprecated and give a ``FutureWarning``. They
+       will raise a ``TypeError`` after statsmodels 0.18 is released.
+
     References
     ----------
     SAS Manual: Chapter 68: The Power Procedure, Computational Resources
     PASS Chapter 110: Equivalence Tests for One Proportion.
     """
+    low = _check_complex(low, "low")
+    upp = _check_complex(upp, "upp")
+    nobs = _check_complex(nobs, "nobs")
+    p_alt = _check_complex(p_alt, "p_alt")
+    alpha = _check_complex(alpha, "alpha")
+    variance_prop = _check_complex(variance_prop, "variance_prop")
     if not np.all(np.less(low, upp)):
         raise ValueError(
             f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
@@ -1214,6 +1584,10 @@ def power_ztost_prop(
         np.any(np.asarray(p_alt) < 0) or np.any(np.asarray(p_alt) > 1)
     ):
         raise ValueError("p_alt must be in the range [0, 1]")
+    dist = string_like(dist, "dist", options=("norm", "binom"), lower=False)
+    nested_limits = bool_like(
+        nested_limits, "nested_limits", optional=True, strict=True
+    )
 
     mean_low = low
     var_low = std_prop(low, nobs) ** 2
@@ -1223,7 +1597,7 @@ def power_ztost_prop(
     var_alt = std_prop(p_alt, nobs) ** 2
     if variance_prop is not None:
         var_low = var_upp = std_prop(variance_prop, nobs) ** 2
-    power = _power_ztost(
+    power, limits = _power_ztost(
         mean_low,
         var_low,
         mean_upp,
@@ -1237,7 +1611,12 @@ def power_ztost_prop(
         continuity=continuity,
         critval_continuity=critval_continuity,
     )
-    return np.maximum(power[0], 0), power[1:]
+    power = np.maximum(power, 0)
+    if nested_limits is None:
+        return power, _ZtostCritLimits((limits,))
+    if nested_limits:
+        return power, (limits,)
+    return power, limits
 
 
 def _table_proportion(count, nobs):
@@ -1261,15 +1640,11 @@ def _table_proportion(count, nobs):
     Notes
     -----
     recent scipy has more elaborate contingency table functions
+
+    count and nobs are validated by the caller, proportions_chisquare.
     """
     count = np.asarray(count)
     nobs = np.asarray(nobs)
-    if np.any(count < 0):
-        raise ValueError("count must be non-negative")
-    if np.any(nobs <= 0):
-        raise ValueError("nobs must be positive")
-    if np.any(count > nobs):
-        raise ValueError("count must not exceed nobs")
     dt = np.promote_types(count.dtype, np.float64)
     count = np.asarray(count, dtype=dt)
     table = np.column_stack((count, nobs - count))
@@ -1345,13 +1720,19 @@ def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var
     produces the same p-value as ``proportions_chisquare``, since the
     chisquare is the distribution of the square of a standard normal
     distribution.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``count``, ``nobs`` and ``value`` with a nonzero imaginary part are
+       deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
     """
+    count = array_like(count, "count", dtype=np.floating, allow_complex=False, mindim=0)
+    nobs = array_like(nobs, "nobs", dtype=np.floating, allow_complex=False, mindim=0)
+    value = _check_complex(value, "value")
     # TODO: verify that this really holds
     # TODO: add continuity correction or other improvements for small samples
     # TODO: change options similar to propotion_ztost ?
-
-    count = np.asarray(count)
-    nobs = np.asarray(nobs)
 
     if nobs.size == 1:
         nobs = nobs * np.ones_like(count)
@@ -1421,7 +1802,7 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
         the number of successes in nobs trials. If this is array_like, then
         the assumption is that this represents the number of successes for
         each independent sample
-    nobs : int
+    nobs : int or array_like
         the number of trials or observations, with the same length as
         count.
     low, upp : float
@@ -1444,7 +1825,15 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
     Notes
     -----
     checked only for 1 sample case
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``count``, ``nobs``, ``low`` and ``upp`` with a nonzero imaginary part
+       are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
+       after statsmodels 0.18 is released.
     """
+    low = _check_complex(low, "low")
+    upp = _check_complex(upp, "upp")
     if np.any(np.asarray(low) >= np.asarray(upp)):
         raise ValueError(
             f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
@@ -1458,6 +1847,11 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
         prop_var_low = prop_var_upp = 0.5 * (low + upp)
     elif np.isreal(prop_var):
         prop_var_low = prop_var_upp = prop_var
+    else:
+        raise ValueError(
+            "prop_var must be 'sample', 'null', 'limits' or a float in (0, 1), "
+            f"got {prop_var!r}"
+        )
 
     tt1 = proportions_ztest(
         count, nobs, alternative="larger", prop_var=prop_var_low, value=low
@@ -1482,7 +1876,7 @@ def proportions_chisquare(count, nobs, value=None):
         the number of successes in nobs trials. If this is array_like, then
         the assumption is that this represents the number of successes for
         each independent sample
-    nobs : int
+    nobs : int or array_like
         the number of trials or observations, with the same length as
         count.
     value : float or array_like, optional
@@ -1517,9 +1911,16 @@ def proportions_chisquare(count, nobs, value=None):
     all proportions are jointly tested against this value. If value is not
     given and count and nobs are not scalar, then the null hypothesis is
     that all samples have the same proportion.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``count``, ``nobs`` and ``value`` with a nonzero imaginary part are
+       deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
     """
-    count = np.asarray(count)
-    nobs = np.atleast_1d(nobs)
+    count = array_like(count, "count", dtype=np.floating, allow_complex=False)
+    nobs = array_like(nobs, "nobs", dtype=np.floating, allow_complex=False)
+    value = _check_complex(value, "value")
     if not np.all(np.isfinite(count)):
         raise ValueError("count must be finite")
     if not np.all(np.isfinite(nobs)):
@@ -1565,10 +1966,11 @@ def proportions_chisquare_allpairs(count, nobs, multitest_method="hs"):
 
     Parameters
     ----------
-    count : {int, array_like}
-        the number of successes in nobs trials.
-    nobs : int
-        the number of trials or observations.
+    count : array_like
+        the number of successes in nobs trials, one count per sample.
+    nobs : int or array_like
+        the number of trials or observations, either the same for all
+        samples or one per sample.
     multitest_method : str, optional
         This chooses the method for the multiple testing p-value correction,
         that is used as default in the results.
@@ -1585,7 +1987,15 @@ def proportions_chisquare_allpairs(count, nobs, multitest_method="hs"):
     Notes
     -----
     Yates continuity correction is not available.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``count`` and ``nobs`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
     """
+    count = np.asarray(count)
+    nobs = np.broadcast_to(np.asarray(nobs), count.shape)
     # all_pairs = lmap(list, lzip(*np.triu_indices(4, 1)))
     all_pairs = lzip(*np.triu_indices(len(count), 1))
     pvals = [
@@ -1608,10 +2018,11 @@ def proportions_chisquare_pairscontrol(
 
     Parameters
     ----------
-    count : {int, array_like}
-        the number of successes in nobs trials.
-    nobs : int
-        the number of trials or observations.
+    count : array_like
+        the number of successes in nobs trials, one count per sample.
+    nobs : int or array_like
+        the number of trials or observations, either the same for all
+        samples or one per sample.
     value : None or float, optional
         Value of the proportion under the null hypothesis. Not yet
         implemented.
@@ -1636,6 +2047,12 @@ def proportions_chisquare_pairscontrol(
     Yates continuity correction is not available.
 
     ``value`` and ``alternative`` options are not yet implemented.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``count`` and ``nobs`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
     """
     _ = string_like(
         alternative,
@@ -1643,10 +2060,12 @@ def proportions_chisquare_pairscontrol(
         options=("two-sided",),
         lower=False,
         deprecated={"2s": "two-sided"},
-        removed_after="0.16",
+        removed_after="0.17",
     )
     if value is not None:
         raise NotImplementedError
+    count = np.asarray(count)
+    nobs = np.broadcast_to(np.asarray(nobs), count.shape)
     # all_pairs = lmap(list, lzip(*np.triu_indices(4, 1)))
     all_pairs = [(0, k) for k in range(1, len(count))]
     pvals = [
@@ -1675,6 +2094,17 @@ def confint_proportions_2indep(
 
     This assumes that we have two independent binomial samples.
 
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean counts and sample sizes are converted to double. The
+       score intervals of int8 and uint8 counts were wrong or raised, and depending on
+       ``compare`` also those of int16 and uint64 counts, such as the sum of a uint8
+       indicator.
+
+       Complex ``count1``, ``nobs1``, ``count2``, ``nobs2`` and ``alpha`` with a nonzero
+       imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     Parameters
     ----------
     count1, nobs1 : float
@@ -1702,6 +2132,13 @@ def confint_proportions_2indep(
          - 'logit-adjusted' (default)
          - 'score'
 
+        .. versionchanged:: 0.16.0
+
+           The 'score' interval of the ratio has the lower limit 0 if
+           ``count1`` is 0 and the upper limit inf if ``count2`` is 0. The
+           lower limit was 0 only up to rounding, possibly negative, and
+           both limits were nan if both counts are 0.
+
     compare : str in ['diff', 'ratio', 'odds-ratio'], optional
         If compare is diff, then the confidence interval is for diff = p1 - p2.
         If compare is ratio, then the confidence interval is for the risk ratio
@@ -1721,6 +2158,20 @@ def confint_proportions_2indep(
     low, upp : float
         Lower and upper confidence limits for the chosen comparison
         (`compare`) of the two proportions.
+
+    Raises
+    ------
+    ValueError
+        If compare is "odds-ratio", and method is "logit" and a count is 0
+        or equal to its nobs, or method is "logit-smoothed" and both counts
+        are 0 or both are equal to their nobs. The log odds ratio or its
+        variance is not finite in these cases.
+
+        .. versionchanged:: 0.16.0
+
+           Before, these cases raised a ZeroDivisionError for Python
+           integers, and returned limits of nan, 0 or inf with
+           RuntimeWarnings for NumPy numbers.
 
     See Also
     --------
@@ -1753,6 +2204,11 @@ def confint_proportions_2indep(
        in Statistics - Theory and Methods 40 (7): 1271-82.
        https://doi.org/10.1080/03610920903576580.
     """
+    count1 = _check_complex(count1, "count1")
+    nobs1 = _check_complex(nobs1, "nobs1")
+    count2 = _check_complex(count2, "count2")
+    nobs2 = _check_complex(nobs2, "nobs2")
+    alpha = _check_complex(alpha, "alpha")
     if np.any(np.asarray(count1) < 0) or np.any(np.asarray(count2) < 0):
         raise ValueError("count1 and count2 must be non-negative")
     if np.any(np.asarray(nobs1) <= 0) or np.any(np.asarray(nobs2) <= 0):
@@ -1760,6 +2216,11 @@ def confint_proportions_2indep(
     alpha = float_like(alpha, "alpha")
     if not 0 < alpha < 1:
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    # NumPy integer counts, such as the sum of a uint8 indicator, overflow or
+    # wrap around in the products and negations of the score methods
+    count1, nobs1, count2, nobs2 = (
+        _to_float(x) for x in (count1, nobs1, count2, nobs2)
+    )
 
     method_default = {
         "diff": "newcomb",
@@ -1770,6 +2231,8 @@ def confint_proportions_2indep(
     if compare.lower() == "or":
         compare = "odds-ratio"
     if method is None:
+        if compare not in method_default:
+            raise ValueError("compare not recognized")
         method = method_default[compare]
 
     method = method.lower()
@@ -1850,9 +2313,27 @@ def confint_proportions_2indep(
     elif compare == "odds-ratio":
         # odds_ratio = p1 / (1 - p1) / p2 * (1 - p2)
         if method in ["logit", "logit-adjusted", "logit-smoothed"]:
+            c1, n1, c2, n2 = map(np.asarray, (count1, nobs1, count2, nobs2))
+            if method == "logit" and np.any(
+                (c1 == 0) | (c1 == n1) | (c2 == 0) | (c2 == n2)
+            ):
+                raise ValueError(
+                    'method "logit" needs counts strictly between 0 and nobs. The '
+                    "log odds ratio or its variance is not finite if a count is 0 "
+                    'or equal to nobs. Use method "logit-adjusted" instead.'
+                )
+            if method == "logit-smoothed" and np.any(
+                ((c1 == 0) & (c2 == 0)) | ((c1 == n1) & (c2 == n2))
+            ):
+                raise ValueError(
+                    'method "logit-smoothed" needs counts that are not both 0 and '
+                    "not both equal to nobs. The smoothing adds nothing to the "
+                    "empty cells then, and the log odds ratio is not finite. Use "
+                    'method "logit-adjusted" instead.'
+                )
             if method == "logit-smoothed":
                 adjusted = _shrink_prob(
-                    count1, nobs1, count2, nobs2, shrink_factor=2, return_corr=False
+                    count1, nobs1, count2, nobs2, shrink_factor=2
                 )[0]
                 count1_, nobs1_, count2_, nobs2_ = adjusted
 
@@ -1875,15 +2356,28 @@ def confint_proportions_2indep(
             upp = np.exp(np.log(odds_ratio_) + d_log)
 
         elif method == "score":
-            low, upp = _score_confint_inversion(
-                count1,
-                nobs1,
-                count2,
-                nobs2,
-                compare=compare,
-                alpha=alpha,
-                correction=correction,
-            )
+            if count1 in (0, nobs1) or count2 in (0, nobs2):
+                # The estimate is 0, inf or not defined, and a limit is 0 or
+                # inf. The logit interval gives no starting values.
+                low, upp = _score_confint_inversion_ratio(
+                    count1,
+                    nobs1,
+                    count2,
+                    nobs2,
+                    alpha=alpha,
+                    correction=correction,
+                    compare="odds-ratio",
+                )
+            else:
+                low, upp = _score_confint_inversion(
+                    count1,
+                    nobs1,
+                    count2,
+                    nobs2,
+                    compare=compare,
+                    alpha=alpha,
+                    correction=correction,
+                )
 
         else:
             raise ValueError("method not recognized")
@@ -1963,6 +2457,12 @@ def confint_proportions_paired(table, method="newcomb", alpha=0.05):
     (``moverpairci`` with Wilson base and the phi correction) and
     ``PropCIs`` (``diffpropci.Wald.mp``).
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Newcombe, Robert G. 1998. "Improved Confidence Intervals for the
@@ -1983,16 +2483,12 @@ def confint_proportions_paired(table, method="newcomb", alpha=0.05):
     >>> confint_proportions_paired(table, method="wald")
     (-0.0566130751996..., 0.2187752373618...)
     """
+    alpha = _check_complex(alpha, "alpha")
     method = string_like(method, "method", options=("newcomb", "newcombe", "wald"))
     alpha = float_like(alpha, "alpha")
     if not 0 < alpha < 1:
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-    table = np.asarray(table, dtype=np.float64)
-    if table.shape != (2, 2):
-        raise ValueError(
-            "confint_proportions_paired requires a 2x2 contingency table, but "
-            f"the input has shape {table.shape}."
-        )
+    table = array_like(table, "table", shape=(2, 2))
     if not np.all(np.isfinite(table)):
         raise ValueError("table counts must be finite")
     if np.any(table < 0):
@@ -2039,7 +2535,7 @@ def confint_proportions_paired(table, method="newcomb", alpha=0.05):
     return float(low), float(upp)
 
 
-def _shrink_prob(count1, nobs1, count2, nobs2, shrink_factor=2, return_corr=True):
+def _shrink_prob(count1, nobs1, count2, nobs2, shrink_factor=2):
     """
     Shrink observed counts towards independence
 
@@ -2055,19 +2551,14 @@ def _shrink_prob(count1, nobs1, count2, nobs2, shrink_factor=2, return_corr=True
     shrink_factor : float, optional
         This corresponds to the number of observations that are added in total
         proportional to the probabilities under independence.
-    return_corr : bool, optional
-        If true, then only the correction term is returned
-        If false, then the corrected counts, i.e., original counts plus
-        correction term, are returned.
 
     Returns
     -------
     count1_corr, nobs1_corr, count2_corr, nobs2_corr : float
-        correction or corrected counts
+        corrected counts, i.e., original counts plus correction term
     prob_indep : ndarray
         TODO/Warning : this will change most likely
-        probabilities under independence, only returned if return_corr is
-        false.
+        probabilities under independence
     """
     vectorized = any(np.size(i) > 1 for i in [count1, nobs1, count2, nobs2])
     if vectorized:
@@ -2077,15 +2568,12 @@ def _shrink_prob(count1, nobs1, count2, nobs2, shrink_factor=2, return_corr=True
     nobs = nobs1 + nobs2
     prob_indep = (nobs_col * nobs_row[:, None]) / nobs**2
     corr = shrink_factor * prob_indep
-    if return_corr:
-        return (corr[0, 0], corr[0].sum(), corr[1, 0], corr[1].sum())
-    else:
-        return (
-            count1 + corr[0, 0],
-            nobs1 + corr[0].sum(),
-            count2 + corr[1, 0],
-            nobs2 + corr[1].sum(),
-        ), prob_indep
+    return (
+        count1 + corr[0, 0],
+        nobs1 + corr[0].sum(),
+        count2 + corr[1, 0],
+        nobs2 + corr[1].sum(),
+    ), prob_indep
 
 
 @dataclass(frozen=True, slots=True)
@@ -2149,6 +2637,15 @@ def score_test_proportions_2indep(
     This uses the constrained estimate of the proportions to compute
     the variance under the Null hypothesis.
 
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean counts and sample sizes are converted to double. The
+       products of int8 and boolean counts overflowed and gave a wrong statistic.
+
+       Complex ``count1``, ``nobs1``, ``count2``, ``nobs2`` and ``value`` with a nonzero
+       imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     Parameters
     ----------
     count1, nobs1 : int
@@ -2159,12 +2656,13 @@ def score_test_proportions_2indep(
         diff, ratio or odds-ratio under the null hypothesis. If value is None,
         then equality of proportions under the Null is assumed,
         i.e., value=0 for 'diff' or value=1 for either rate or odds-ratio.
-    compare : str in ['diff', 'ratio', 'odds-ratio'], optional
+    compare : {"diff", "ratio", "odds-ratio", "or"}, optional
         If compare is diff, then the confidence interval is for diff = p1 - p2.
         If compare is ratio, then the confidence interval is for the risk ratio
         defined by ratio = p1 / p2.
         If compare is odds-ratio, then the confidence interval is for the
-        odds-ratio defined by or = p1 / (1 - p1) / (p2 / (1 - p2)
+        odds-ratio defined by or = p1 / (1 - p1) / (p2 / (1 - p2). "or" is
+        an alias of "odds-ratio".
     alternative : {'two-sided', 'smaller', 'larger'}, optional
         alternative hypothesis, which can be two-sided or either one of the
         one-sided tests.
@@ -2188,12 +2686,24 @@ def score_test_proportions_2indep(
     Status: experimental, the type or extra information in the return might
     change.
     """
+    count1 = _check_complex(count1, "count1")
+    nobs1 = _check_complex(nobs1, "nobs1")
+    count2 = _check_complex(count2, "count2")
+    nobs2 = _check_complex(nobs2, "nobs2")
+    value = _check_complex(value, "value")
+    compare = string_like(
+        compare, "compare", options=("diff", "ratio", "or", "odds-ratio"), lower=False
+    )
 
     value_default = 0 if compare == "diff" else 1
     if value is None:
         # TODO: odds ratio does not work if value=1
         value = value_default
 
+    # NumPy integer counts overflow in the products below
+    count1, nobs1, count2, nobs2 = (
+        _to_float(x) for x in (count1, nobs1, count2, nobs2)
+    )
     nobs = nobs1 + nobs2
     count = count1 + count2
     p1 = count1 / nobs1
@@ -2253,7 +2763,7 @@ def score_test_proportions_2indep(
         # diff_stat = (p1 / p0 - ratio)   # NCSS/PASS
         diff_stat = p1 - ratio * p0  # Miettinen Nurminen
 
-    elif compare in ["or", "odds-ratio"]:
+    else:  # "or" or "odds-ratio"
         # odds ratio
         oratio = value
 
@@ -2398,6 +2908,18 @@ def test_proportions_2indep(
 
     where odds-ratio or = prop1 / (1 - prop1) / (prop2 / (1 - prop2))
 
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean counts and sample sizes are converted to double. The
+       score methods gave wrong results for int8 and boolean counts, and the
+       ``"logit-smoothed"`` method also for uint8 and int16 counts. NumPy half
+       precision counts and sample sizes are also converted, which changes the
+       results of some methods slightly.
+
+       Complex ``count1``, ``nobs1``, ``count2``, ``nobs2`` and ``value`` with a nonzero
+       imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     Parameters
     ----------
     count1 : int
@@ -2486,6 +3008,7 @@ def test_proportions_2indep(
     - 'ratio': 'log-adjusted',
     - 'odds-ratio': 'logit-adjusted'
     """
+    value = _check_complex(value, "value")
     method_default = {
         "diff": "agresti-caffo",
         "ratio": "log-adjusted",
@@ -2495,6 +3018,8 @@ def test_proportions_2indep(
     if compare.lower() == "or":
         compare = "odds-ratio"
     if method is None:
+        if compare not in method_default:
+            raise ValueError(f'compare "{compare}" not recognized')
         method = method_default[compare]
 
     method = method.lower()
@@ -2505,18 +3030,24 @@ def test_proportions_2indep(
         # TODO: odds ratio does not work if value=1 for score test
         value = 0 if compare == "diff" else 1
 
+    # integer counts overflow in the products of the score and smoothed methods
     count1, nobs1, count2, nobs2 = (
-        np.asarray(count1),
-        np.asarray(nobs1),
-        np.asarray(count2),
-        np.asarray(nobs2),
+        array_like(x, name, dtype=np.floating, allow_complex=False, mindim=0)
+        for x, name in (
+            (count1, "count1"),
+            (nobs1, "nobs1"),
+            (count2, "count2"),
+            (nobs2, "nobs2"),
+        )
     )
 
     p1 = count1 / nobs1
     p2 = count2 / nobs2
     diff = p1 - p2
-    ratio = p1 / p2
-    odds_ratio = p1 / (1 - p1) / p2 * (1 - p2)
+    # The estimates are inf (or nan) if a count is 0 or equal to nobs
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = p1 / p2
+        odds_ratio = p1 / (1 - p1) / p2 * (1 - p2)
     res = None
 
     if compare == "diff":
@@ -2595,7 +3126,7 @@ def test_proportions_2indep(
         if method in ["logit", "logit-adjusted", "logit-smoothed"]:
             if method == "logit-smoothed":
                 adjusted = _shrink_prob(
-                    count1, nobs1, count2, nobs2, shrink_factor=2, return_corr=False
+                    count1, nobs1, count2, nobs2, shrink_factor=2
                 )[0]
                 count1_, nobs1_, count2_, nobs2_ = adjusted
 
@@ -2815,7 +3346,15 @@ def tost_proportions_2indep(
 
     The TOST equivalence test delegates to `test_proportions_2indep` and has
     the same method and comparison options.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``count1``, ``nobs1``, ``count2``, ``nobs2``, ``low`` and ``upp`` with a
+       nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
     """
+    low = _check_complex(low, "low")
+    upp = _check_complex(upp, "upp")
 
     tt1 = test_proportions_2indep(
         count1,
@@ -2937,6 +3476,15 @@ def power_proportions_2indep(
     This assumes that the variance is based on the pooled proportion
     under the null and the non-pooled variance under the alternative
 
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean sample sizes are converted to double. The square roots
+       of int8 and uint8 sample sizes were half precision, which changed the power.
+
+       Complex ``diff``, ``prop2``, ``nobs1``, ``ratio``, ``alpha`` and ``value`` with a
+       nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
+
     Parameters
     ----------
     diff : float or array_like
@@ -2964,12 +3512,18 @@ def power_proportions_2indep(
 
     Returns
     -------
-    PowerProportionsResult or float
+    PowerProportionsResult, float or ndarray
         If return_results is True (default), then a
         :class:`PowerProportionsResult` namedtuple is returned.
         If return_results is False, then only the power is returned as a
-        float.
+        float, or as an ndarray if an argument is array_like.
     """
+    diff = _check_complex(diff, "diff")
+    prop2 = _check_complex(prop2, "prop2")
+    nobs1 = _check_complex(nobs1, "nobs1")
+    ratio = _check_complex(ratio, "ratio")
+    alpha = _check_complex(alpha, "alpha")
+    value = _check_complex(value, "value")
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_power_het
 
@@ -2981,6 +3535,7 @@ def power_proportions_2indep(
             f"diff must keep prop1 = prop2 + diff inside [0, 1], got "
             f"prop2={prop2}, diff={diff}"
         )
+    diff, prop2, nobs1, alpha = map(_sequence_to_array, (diff, prop2, nobs1, alpha))
 
     p_pooled, std_null, std_alt = _std_2prop_power(
         diff, prop2, ratio=ratio, alpha=alpha, value=value
@@ -3047,9 +3602,21 @@ def samplesize_proportions_2indep_onetail(
 
     Returns
     -------
-    nobs1 : float
-        Number of observations in sample 1.
+    nobs1 : float, ndarray or Series
+        Number of observations in sample 1. An ndarray if an argument is
+        array_like, a Series if diff or prop2 is a Series.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``diff``, ``prop2``, ``power``, ``ratio``, ``alpha`` and ``value`` with a
+       nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
     """
+    prop2 = _check_complex(prop2, "prop2")
+    ratio = _check_complex(ratio, "ratio")
+    value = _check_complex(value, "value")
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_sample_size_one_tail
 
@@ -3059,7 +3626,7 @@ def samplesize_proportions_2indep_onetail(
         options=("two-sided", "larger", "smaller"),
         lower=False,
         deprecated={"2s": "two-sided"},
-        removed_after="0.16",
+        removed_after="0.17",
     )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -3073,6 +3640,7 @@ def samplesize_proportions_2indep_onetail(
             f"diff must keep prop1 = prop2 + diff inside [0, 1], got "
             f"prop2={prop2}, diff={diff}"
         )
+    diff, prop2, power, alpha = map(_sequence_to_array, (diff, prop2, power, alpha))
 
     if alternative == "two-sided":
         alpha = alpha / 2
@@ -3117,12 +3685,17 @@ def _score_confint_inversion(
     Returns
     -------
     low : float
-        Lower confidence bound.
+        Lower confidence bound. For `diff`, it is -1 if the estimate is -1.
     upp : float
-        Upper confidence bound.
+        Upper confidence bound. For `diff`, it is 1 if the estimate is 1.
     """
 
     def func(v):
+        if compare == "diff" and v == param:
+            # The p-value is 1 at the estimate. The score test divides 0 by 0
+            # there if both counts are 0, both are equal to nobs, or the
+            # estimate is -1 or 1.
+            return 1 - alpha
         r = test_proportions_2indep(
             count1,
             nobs1,
@@ -3136,17 +3709,21 @@ def _score_confint_inversion(
         )
         return r.pvalue - alpha
 
-    rt0 = test_proportions_2indep(
-        count1,
-        nobs1,
-        count2,
-        nobs2,
-        value=0,
-        compare=compare,
-        method="score",
-        correction=correction,
-        alternative="two-sided",
-    )
+    # only the estimates are used. The default null value, equal proportions,
+    # avoids the degenerate ratio of 0, which divides 0 by 0. The statistic is
+    # still 0 / 0 if both counts are 0 or both are equal to nobs.
+    with np.errstate(invalid="ignore"):
+        rt0 = test_proportions_2indep(
+            count1,
+            nobs1,
+            count2,
+            nobs2,
+            value=None,
+            compare=compare,
+            method="score",
+            correction=correction,
+            alternative="two-sided",
+        )
 
     # use default method to get starting values
     # this will not work if score confint becomes default
@@ -3190,25 +3767,38 @@ def _score_confint_inversion(
                 x = x + 0.5 * (limit - x)
             return x
 
-        ub = _expand(ub, 0.99999)
-        lb = _expand(lb, -0.99999)
+        if param < 1:
+            ub = _expand(ub, 0.99999)
+        if param > -1:
+            lb = _expand(lb, -0.99999)
 
-    # root finding for confint bounds
-    upp = optimize.brentq(func, param, ub)
-    low = optimize.brentq(func, lb, param)
+    # root finding for confint bounds. If the estimate of the difference is -1
+    # or 1, then it is also a limit, the p-value is 1 there.
+    if compare == "diff" and param == 1:
+        upp = 1.0
+    else:
+        upp = optimize.brentq(func, param, ub)
+    if compare == "diff" and param == -1:
+        low = -1.0
+    else:
+        low = optimize.brentq(func, lb, param)
     return low, upp
 
 
 def _score_confint_inversion_ratio(
-    count1, nobs1, count2, nobs2, alpha=0.05, correction=True
+    count1, nobs1, count2, nobs2, alpha=0.05, correction=True, compare="ratio"
 ):
     """
-    Compute score confidence interval of the risk ratio by inverting the test
+    Compute score confidence interval of the risk or odds ratio by inversion
 
-    This is used if a count is equal to nobs. Then the closed form of
-    Koopman/Nam in `_confint_riskratio_koopman` does not apply, because the
-    constrained estimate is on the boundary of the parameter space for
-    part of the range of the ratio.
+    For the risk ratio, this is used if a count is equal to nobs. Then the
+    closed form of Koopman/Nam in `_confint_riskratio_koopman` does not apply,
+    because the constrained estimate is on the boundary of the parameter space
+    for part of the range of the ratio.
+
+    For the odds ratio, this is used if a count is 0 or equal to nobs. Then
+    the estimate is 0, inf or not defined, and `_score_confint_inversion` has
+    no starting values.
 
     Parameters
     ----------
@@ -3222,15 +3812,20 @@ def _score_confint_inversion_ratio(
     correction : bool, optional
         If correction is True (default), then the Miettinen and Nurminen
         small sample correction to the variance nobs / (nobs - 1) is used.
+    compare : {"ratio", "odds-ratio"}, optional
+        The risk ratio p1 / p2 or the odds ratio p1 / (1 - p1) / (p2 / (1 - p2)).
+        For the odds ratio, a count must be 0 or equal to nobs.
 
     Returns
     -------
     low : float
-        Lower confidence bound, it is 0 if count1 is 0.
+        Lower confidence bound, it is 0 if count1 is 0, and for the odds ratio
+        also if count2 is equal to nobs2.
     upp : float
-        Upper confidence bound, it is inf if count2 is 0.
+        Upper confidence bound, it is inf if count2 is 0, and for the odds
+        ratio also if count1 is equal to nobs1.
     """
-    if count1 == nobs1 and count2 == nobs2:
+    if compare == "ratio" and count1 == nobs1 and count2 == nobs2:
         # The estimate is ratio=1, where the score test is 0 / 0. For ratio > 1
         # the constrained estimate is p1 = 1, p2 = 1 / ratio, and for ratio < 1
         # it is p1 = ratio, p2 = 1. The squared score statistic is then
@@ -3242,6 +3837,18 @@ def _score_confint_inversion_ratio(
             c_z2 *= nobs / (nobs - 1)
         return nobs1 / (nobs1 + c_z2), 1 + c_z2 / nobs2
 
+    # The p-value stays above alpha towards a ratio of 0 if the estimate is 0,
+    # and towards a ratio of inf if it is inf. Then the limit is 0 or inf.
+    if compare == "ratio":
+        low_zero, upp_inf = count1 == 0, count2 == 0
+    else:
+        # the odds ratio is 0 if p1 = 0 or p2 = 1, and inf if p1 = 1 or p2 = 0
+        low_zero = count1 == 0 or count2 == nobs2
+        upp_inf = count2 == 0 or count1 == nobs1
+    if low_zero and upp_inf:
+        # The ratio is not defined, the p-value is 1 for all values
+        return 0.0, np.inf
+
     def func(log_ratio):
         res = score_test_proportions_2indep(
             count1,
@@ -3249,7 +3856,7 @@ def _score_confint_inversion_ratio(
             count2,
             nobs2,
             value=np.exp(log_ratio),
-            compare="ratio",
+            compare=compare,
             correction=correction,
         )
         return res.pvalue - alpha
@@ -3268,24 +3875,31 @@ def _score_confint_inversion_ratio(
         bracket = sorted((log_inside, log_outside))
         return np.exp(optimize.brentq(func, *bracket))
 
-    if count1 > 0 and count2 > 0:
-        # The p-value is 1 at the estimate
+    if not (low_zero or upp_inf):
+        # The p-value is 1 at the estimate (only the risk ratio gets here)
         log_inside = np.log(count1 / nobs1 * nobs2 / count2)
     else:
-        # The estimate is 0 or inf. Start at the log-adjusted estimate and move
-        # to the side where the p-value goes to 1.
-        log_inside = np.log(
-            (count1 + 0.5) / (nobs1 + 0.5) * (nobs2 + 0.5) / (count2 + 0.5)
-        )
+        # The estimate is 0 or inf. Start at the estimate with 0.5 added to
+        # the counts (log-adjusted or logit-adjusted) and move to the side
+        # where the p-value goes to 1.
+        if compare == "ratio":
+            log_inside = np.log(
+                (count1 + 0.5) / (nobs1 + 0.5) * (nobs2 + 0.5) / (count2 + 0.5)
+            )
+        else:
+            log_inside = np.log(
+                (count1 + 0.5)
+                / (nobs1 - count1 + 0.5)
+                * (nobs2 - count2 + 0.5)
+                / (count2 + 0.5)
+            )
         for step in 2.0 ** np.arange(9):
             if func(log_inside) > 0:
                 break
-            log_inside += step if count2 == 0 else -step
+            log_inside += step if upp_inf else -step
 
-    # The p-value stays above alpha towards a ratio of 0 if count1 is 0, and
-    # towards a ratio of inf if count2 is 0. Then the limit is 0 or inf.
-    low = 0.0 if count1 == 0 else limit(log_inside, -1)
-    upp = np.inf if count2 == 0 else limit(log_inside, 1)
+    low = 0.0 if low_zero else limit(log_inside, -1)
+    upp = np.inf if upp_inf else limit(log_inside, 1)
     return low, upp
 
 
@@ -3337,12 +3951,22 @@ def _confint_riskratio_koopman(
     p_roots = p_roots_[:2][::-1]
 
     # equ 5
-    ci = (1 - (n1 - x1) * (1 - p_roots) / (x0 + n1 - n * p_roots)) / p_roots
+    # If count2 is 0, a root is 0 and the upper limit is inf. If both counts
+    # are 0, both roots are 0 and the limits are 0 / 0.
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ci = (1 - (n1 - x1) * (1 - p_roots) / (x0 + n1 - n * p_roots)) / p_roots
+    # The lower limit is 0 if count1 is 0, and the upper limit is inf if count2
+    # is 0. The roots give the lower limit only up to rounding, and neither
+    # limit if both counts are 0.
+    if x1 == 0:
+        ci[0] = 0
+    if x0 == 0:
+        ci[1] = np.inf
 
     return KoopmanConfintResult(confint=ci, p_roots=p_roots_)
 
 
-class PairedNamConfintResult(NamedTuple):
+class _PairedNamConfintResult(NamedTuple):
     """
     Result of :func:`_confint_riskratio_paired_nam`.
 
@@ -3361,6 +3985,37 @@ class PairedNamConfintResult(NamedTuple):
     confint: list
     p: tuple
     p_roots: np.ndarray
+
+
+class PairedNamConfintResult(_PairedNamConfintResult):
+    """
+    Result of the private function ``_confint_riskratio_paired_nam``.
+
+    .. deprecated:: 0.16.0
+
+       ``PairedNamConfintResult`` is deprecated and will be removed in
+       statsmodels 0.18.0. No public function returns it.
+
+    Parameters
+    ----------
+    confint : list
+        Lower and upper confidence limits for the marginal risk ratio.
+    p : tuple
+        The two marginal proportions, ``(p1, p0)``.
+    p_roots : ndarray
+        All roots of the quartic equation used to compute `confint`,
+        sorted in ascending order.
+    """
+
+    __slots__ = ()
+
+    def __init__(self, *args, **kwargs):
+        warnings.warn(
+            "PairedNamConfintResult is deprecated and will be removed in "
+            "statsmodels 0.18.0. No public function returns it.",
+            FutureWarning,
+            stacklevel=2,
+        )
 
 
 def _confint_riskratio_paired_nam(table, alpha=0.05):
@@ -3414,4 +4069,4 @@ def _confint_riskratio_paired_nam(table, alpha=0.05):
     # p_roots = np.sort(np.roots([1, a1 / a0, a2 / a0, a3 / a0, a4 / a0]))
 
     ci = [p_roots.min(), p_roots.max()]
-    return PairedNamConfintResult(confint=ci, p=(p1, p0), p_roots=p_roots)
+    return _PairedNamConfintResult(confint=ci, p=(p1, p0), p_roots=p_roots)

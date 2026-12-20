@@ -1,0 +1,7 @@
+- Correct the docstrings of the GEE results classes, ``OrdinalGEE``,
+  ``NominalGEE`` and ``GEEMargins``: the ``fit`` methods of ``OrdinalGEE`` and
+  ``NominalGEE`` do not list ``ddof_scale``, ``scaling_factor`` and ``scale``,
+  which they do not accept, the count effect of ``get_margeff`` is half the
+  change from x - 1 to x + 1, the examples of ``plot_distribution`` call the
+  right method, and missing Parameters, Returns and Raises sections are added.
+  :pr:`11707`

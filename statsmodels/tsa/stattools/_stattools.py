@@ -249,6 +249,64 @@ def _adf_autolag(x, maxlag, regression, method):
     return crit[bestlag], int(bestlag)
 
 
+def _adf_max_maxlag(nobs, regression):
+    """
+    The largest number of lagged differences of the ADF regression
+
+    Parameters
+    ----------
+    nobs : int
+        The number of observations of the series.
+    regression : {"c", "ct", "ctt", "n"}
+        Constant and trend order included in the regression.
+
+    Returns
+    -------
+    int
+        The largest maxlag, ``min(nobs // 2 - ntrend - 1,
+        (nobs - ntrend - 3) // 2)``, where ntrend is the number of trend
+        terms. It is negative if the sample is too short for any lag.
+    """
+    ntrend = len(regression) if regression != "n" else 0
+    # The regression with maxlag lags has nobs - 1 - maxlag rows and
+    # 1 + ntrend + maxlag columns. The second bound keeps at least one
+    # residual degree of freedom; it is only binding when ntrend is 0 and
+    # nobs is even, where nobs // 2 - 1 lags would give an exact fit.
+    return min(nobs // 2 - ntrend - 1, (nobs - ntrend - 3) // 2)
+
+
+def _adf_default_maxlag(nobs, regression):
+    """
+    The default maxlag of adfuller
+
+    Parameters
+    ----------
+    nobs : int
+        The number of observations of the series.
+    regression : {"c", "ct", "ctt", "n"}
+        Constant and trend order included in the regression.
+
+    Returns
+    -------
+    int
+        ``ceil(12 * (nobs / 100) ** (1 / 4))`` (Schwert, 1989), or the
+        largest maxlag of the regression if that is smaller.
+
+    Raises
+    ------
+    ValueError
+        If the sample is too short for the regression.
+    """
+    # from Greene referencing Schwert 1989
+    maxlag = int(np.ceil(12.0 * np.power(nobs / 100.0, 1 / 4.0)))
+    maxlag = min(_adf_max_maxlag(nobs, regression), maxlag)
+    if maxlag < 0:
+        raise ValueError(
+            "sample size is too short to use selected regression component"
+        )
+    return maxlag
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class ADFullerResult(LimitedIterationMixin[float]):
     """
@@ -366,7 +424,7 @@ def adfuller(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return an ``ADFullerResult``.
             Set ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
@@ -451,20 +509,9 @@ def adfuller(
 
     nobs = x.shape[0]
 
-    ntrend = len(regression) if regression != "n" else 0
-    # The regression with maxlag lags has nobs - 1 - maxlag rows and
-    # 1 + ntrend + maxlag columns. The second bound keeps at least one
-    # residual degree of freedom; it is only binding when ntrend is 0 and
-    # nobs is even, where nobs // 2 - 1 lags would give an exact fit.
-    max_maxlag = min(nobs // 2 - ntrend - 1, (nobs - ntrend - 3) // 2)
+    max_maxlag = _adf_max_maxlag(nobs, regression)
     if maxlag is None:
-        # from Greene referencing Schwert 1989
-        maxlag = int(np.ceil(12.0 * np.power(nobs / 100.0, 1 / 4.0)))
-        maxlag = min(max_maxlag, maxlag)
-        if maxlag < 0:
-            raise ValueError(
-                "sample size is too short to use selected regression component"
-            )
+        maxlag = _adf_default_maxlag(nobs, regression)
     elif maxlag > max_maxlag:
         raise ValueError(
             f"maxlag must be less than or equal to {max_maxlag} when nobs is "
@@ -560,7 +607,7 @@ def adfuller(
     if result_object is None:
         warnings.warn(
             "adfuller currently returns a plain tuple whose length depends "
-            "on the store and autolag arguments. In release 0.16 or after "
+            "on the store and autolag arguments. In release 0.17 or after "
             "July 2027, whichever is later, the default behavior will "
             "switch to always returning an ADFullerResult. Set "
             "result_object=True to switch now, or result_object=False "
@@ -886,7 +933,7 @@ def q_stat(x, nobs):
         Array of autocorrelation coefficients.  Can be obtained from acf.
         The array is 1-D; a column with shape (nlags, 1) is also accepted.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A column with shape (nlags, 1) now gives the same result as the
            1-D array, and input with more than one column raises
@@ -988,7 +1035,7 @@ def acf(
         When missing is "drop" or "conservative", nobs is the number of
         non-missing observations.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The default counts only the non-missing observations when
            missing is "drop" or "conservative". It used to count the NaNs
@@ -1046,7 +1093,7 @@ def acf(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return an ``AcfResult``. Set
             ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
@@ -1098,7 +1145,7 @@ def acf(
     If adjusted is true, the denominator for the autocovariance is adjusted
     for the loss of data.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        Returns 1.0 for lag 0 and NaN for lags 1 and higher when `x` is
        constant.
@@ -1186,7 +1233,7 @@ def acf(
     ):
         warnings.warn(
             "acf currently returns a plain tuple whose length depends on "
-            "the qstat and alpha arguments. In release 0.16 or after "
+            "the qstat and alpha arguments. In release 0.17 or after "
             "July 2027, whichever is later, the default behavior will "
             "switch to always returning an AcfResult. Set "
             "result_object=True to switch now, or result_object=False "
@@ -1356,7 +1403,7 @@ def pacf_burg(
         Observations of time series for which pacf is calculated. The
         series is 1-D; a column with shape (nobs, 1) is also accepted.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A column with shape (nobs, 1) now gives the same result as the
            1-D series, and input with more than one column raises
@@ -1646,7 +1693,7 @@ def pacf(
     x : array_like
         Observations of time series for which pacf is calculated.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            With method="burg", a column with shape (nobs, 1) now gives the
            same result as the 1-D series, as with the other methods.
@@ -1725,7 +1772,7 @@ def pacf(
     Yule-Walker (adjusted) and Levinson-Durbin (adjusted) performed
     consistently worse than the other options.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        Returns 1.0 for lag 0 and NaN for lags 1 and higher when `x` is
        constant.
@@ -1817,7 +1864,7 @@ def ccovf(x, y, adjusted=True, demean=True, fft=True):
         The time series data to use in the calculation. Each series is 1-D;
         a column with shape (nobs, 1) is also accepted.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A column with shape (nobs, 1) now gives the same result as the
            1-D series, and input with more than one column raises
@@ -1903,7 +1950,7 @@ def ccf(
         The time series data to use in the calculation. Each series is 1-D;
         a column with shape (nobs, 1) is also accepted.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A column with shape (nobs, 1) now gives the same result as the
            1-D series, and input with more than one column raises
@@ -1967,7 +2014,7 @@ def ccf(
     -----
     If adjusted is True, the denominator for the cross-correlation is adjusted.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        Returns NaN when either series is constant.
 
@@ -2199,7 +2246,7 @@ def pccf(
         The time series data to use in the calculation. Each series is 1-D;
         a column with shape (nobs, 1) is also accepted.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A column with shape (nobs, 1) now gives the same result as the
            1-D series, and input with more than one column raises
@@ -2302,7 +2349,7 @@ def pccf(
     and a matrix as singular when its smallest singular value is at most
     ``100 * nobs * eps`` times its largest.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        These decisions no longer depend on the scales of x and y
        (rescaling one series could make every lag NaN). Series that are
@@ -2443,7 +2490,7 @@ def levinson_durbin(s, nlags=10, isacov=False):
         then this is interpreted as autocovariance starting with lag 0. The
         array is 1-D; a column with shape (n, 1) is also accepted.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            With isacov=True, a column with shape (n, 1) now gives the same
            result as the 1-D array, as it did with isacov=False. Input with
@@ -2692,6 +2739,12 @@ def breakvar_heteroskedasticity_test(
     See section 5.4 of [1]_ for the above formula and discussion, as well
     as additional details.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``resid`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Harvey, Andrew C. 1990. *Forecasting, Structural Time Series*
@@ -2710,9 +2763,9 @@ def breakvar_heteroskedasticity_test(
             "2": "two-sided",
             "2-sided": "two-sided",
         },
-        removed_after="0.16",
+        removed_after="0.17",
     )
-    squared_resid = np.asarray(resid, dtype=float) ** 2
+    squared_resid = array_like(resid, "resid") ** 2
     if squared_resid.ndim == 1:
         squared_resid = squared_resid.reshape(-1, 1)
     nobs = len(resid)
@@ -2803,7 +2856,7 @@ def grangercausalitytests(x, maxlag, addconst=True):
     Four tests for Granger non-causality of 2 time series
 
     All four tests give similar results. `params_ftest` and `ssr_ftest` are
-    equivalent based on F test which is identical to lmtest:grangertest in R.
+    equivalent based on F test.
 
     Parameters
     ----------
@@ -2812,7 +2865,7 @@ def grangercausalitytests(x, maxlag, addconst=True):
         the second column Granger causes the time series in the first column.
         Missing values are not supported.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            x with a number of columns other than two raises a ValueError
            that says so.
@@ -2820,7 +2873,7 @@ def grangercausalitytests(x, maxlag, addconst=True):
         If an integer, computes the test for all lags up to maxlag. If a
         sequence, computes the tests only for the lags in maxlag.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A sequence with one element, such as ``np.array([3])`` or a
            Series, gives only that lag, as a list does. It used to give
@@ -3083,10 +3136,10 @@ def coint(
         named tuple, so it also unpacks as the tuple
         ``coint_t, pvalue, critical_values``.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
             ``return_results`` has no effect and will be removed after
-            statsmodels 0.17 is released. Passing any value other than
+            statsmodels 0.18 is released. Passing any value other than
             None issues a ``FutureWarning``.
 
     Returns
@@ -3105,7 +3158,7 @@ def coint(
             number of observations. For trend "n" they are not available
             and are NaN.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                With trend "n", critical_values is an ndarray, as it is for
                the other trends. It was a list.
@@ -3150,7 +3203,7 @@ def coint(
     if return_results is not None:
         warnings.warn(
             "return_results has no effect and will be removed after "
-            "statsmodels 0.17 is released. coint always returns a "
+            "statsmodels 0.18 is released. coint always returns a "
             "CointResult. Remove the return_results argument to silence "
             "this warning.",
             FutureWarning,
@@ -3223,11 +3276,11 @@ class DieboldMarianoResult(LimitedIterationMixin[float]):
         The alternative hypothesis, one of "two-sided", "larger" or
         "smaller".
 
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
     kernel : str
         The kernel of the HAC estimator, "bartlett" or "uniform".
 
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
 
     Notes
     -----
@@ -3344,7 +3397,7 @@ def diebold_mariano_test(
         Array of forecasted values from the second model. The array is 1-D;
         a column with shape (nobs, 1) is also accepted.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A column with shape (nobs, 1), such as a one-column DataFrame,
            in y, forecast_a or forecast_b now gives the same result as the
@@ -3378,7 +3431,7 @@ def diebold_mariano_test(
         instead of the standard normal. The adjustment factor depends only
         on ``nobs`` and ``horizon``. Harvey et al. (1997) derive it for the
         uniform kernel with ``lags=horizon - 1``; with other kernels or lags
-        it is applied unchanged, as in ``dm.test`` in R. See the Notes.
+        it is applied unchanged. See the Notes.
     horizon : int, optional
         The forecast horizon used to (1) form the default number of HAC
         lags and (2) compute the Harvey et al. (1997) adjustment when
@@ -3392,7 +3445,7 @@ def diebold_mariano_test(
         ``forecast_a``, and "smaller" is :math:`E[d_t] < 0`, i.e.
         ``forecast_a`` is more accurate. Default is "two-sided".
 
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
     kernel : {"bartlett", "uniform"}, optional
         The kernel of the HAC estimator of the long-run variance of the
         loss differential. "bartlett" (the default) is the Newey-West
@@ -3400,7 +3453,7 @@ def diebold_mariano_test(
         equally, which with ``lags=horizon - 1`` is the estimator of
         Diebold and Mariano (1995) and Harvey et al. (1997). See the Notes.
 
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
 
     Returns
     -------
@@ -3466,15 +3519,6 @@ def diebold_mariano_test(
     Bartlett kernel and ``horizon - 1`` with the uniform kernel. Under the
     null, ``statistic`` is asymptotically standard normal.
 
-    With ``kernel="uniform"``, ``lags=horizon - 1`` and ``harvey_adj=True``,
-    the statistic and the p-values are those of ``dm.test`` in the R
-    package forecast with ``varestimator="acf"``, its default. With
-    ``kernel="bartlett"`` and ``lags=horizon - 1`` they are those of
-    ``varestimator="bartlett"``. ``alternative="larger"`` corresponds to
-    ``alternative="greater"`` in R. If the estimate of the variance with
-    the uniform kernel is not positive, ``dm.test`` warns and computes the
-    test with ``h=1`` instead, while a ``ValueError`` is raised here.
-
     The loss differential is constant up to rounding error if its range,
     ``np.ptp(d)``, is at most ``sqrt(eps) * np.max(np.abs(d))``, where
     ``eps`` is the machine epsilon of float64. This relative threshold is a
@@ -3525,7 +3569,7 @@ def diebold_mariano_test(
     callable, for example an asymmetric loss or a loss appropriate for
     strictly positive series such as QLIKE (see Examples).
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        A ``ValueError`` is raised if the loss differential is constant up
        to rounding error, if ``horizon`` or ``lags`` is too large for the
@@ -3671,7 +3715,7 @@ class ClarkWestResult(LimitedIterationMixin[float]):
     """
     Result of :func:`clark_west_test`.
 
-    .. versionadded:: 0.15.1
+    .. versionadded:: 0.16.0
 
     Parameters
     ----------
@@ -3724,7 +3768,7 @@ def clark_west_test(
     """
     Clark-West test of equal predictive accuracy of nested models.
 
-    .. versionadded:: 0.15.1
+    .. versionadded:: 0.16.0
 
     Parameters
     ----------
@@ -4003,7 +4047,7 @@ def kpss(
         The data series to test. A column with shape (nobs, 1) is also
         accepted.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A column with shape (nobs, 1) now gives the same result as the
            1-D series with regression="c", as it did with "ct".
@@ -4029,7 +4073,7 @@ def kpss(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return a ``KPSSResult``. Set
             ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
@@ -4195,7 +4239,7 @@ def kpss(
         warnings.warn(
             "kpss currently returns a plain tuple whose length and layout "
             "depends on the store argument (and which silently drops "
-            "`lags` when store=True). In release 0.16 or after July 2027, "
+            "`lags` when store=True). In release 0.17 or after July 2027, "
             "whichever is later, the default behavior will switch to "
             "always returning a KPSSResult. Set "
             "result_object=True to switch now, or result_object=False "
@@ -4331,7 +4375,7 @@ def range_unit_root_test(x, store=False, *, result_object: bool | None = None):
         The data series to test. A column with shape (nobs, 1) is also
         accepted.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A column with shape (nobs, 1) now gives the same result as the
            1-D series.
@@ -4346,7 +4390,7 @@ def range_unit_root_test(x, store=False, *, result_object: bool | None = None):
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return a
             ``RURResult``. Set ``result_object=True`` to opt
             in now, or ``result_object=False`` to silence the warning and
@@ -4388,7 +4432,7 @@ def range_unit_root_test(x, store=False, *, result_object: bool | None = None):
     first case the actual p-value is smaller than the reported 0.01 and in
     the second it is larger than the reported 0.95.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        The null hypothesis is documented correctly: the null is that `x` has
        a unit root, and it is rejected for small values of the statistic. The
@@ -4495,7 +4539,7 @@ look-up table. The actual p-value is {direction} than the p-value returned.
     if result_object is None:
         warnings.warn(
             "range_unit_root_test currently returns a plain tuple whose "
-            "length depends on the store argument. In release 0.16 or "
+            "length depends on the store argument. In release 0.17 or "
             "after July 2027, whichever is later, the default behavior "
             "will switch to always returning a RURResult. "
             "Set result_object=True to switch now, or "
@@ -4993,11 +5037,18 @@ class ZivotAndrewsUnitRoot:
             The percentage of series at begin/end to exclude from break-period
             calculation in range [0, 0.333] (default=0.15).
         maxlag : int, optional
-            The maximum lag which is included in test. If None, the lag
-            search uses the default of ``adfuller`` with ``regression="ct"``,
-            ceil(12 * (nobs / 100) ** (1 / 4)) (Schwert, 1989), and
-            int(12 * (nobs / 100) ** (1 / 4)) lags are used when autolag is
-            None. Use 0 for a test without lagged differences.
+            The maximum lag which is included in test. If None, the default
+            of ``adfuller`` with ``regression="ct"`` is used,
+            ceil(12 * (nobs / 100) ** (1 / 4)) (Schwert, 1989), or
+            nobs // 2 - 3 if that is smaller. It is the largest lag of the
+            lag search, or the number of lags if autolag is None. Use 0 for
+            a test without lagged differences.
+
+            .. versionchanged:: 0.16.0
+
+               With autolag=None, the default is the same as with a lag
+               search. It was int(12 * (nobs / 100) ** (1 / 4)), which is
+               one lag fewer for most nobs, and was not capped.
         regression : {"c","t","ct"}, optional
             Constant and trend order to include in regression.
 
@@ -5026,8 +5077,14 @@ class ZivotAndrewsUnitRoot:
         baselag : int
             The number of lags used for period regressions.
         bpidx : int
-            The index of x corresponding to endogenously calculated break period
-            with values in the range [0..nobs-1].
+            The index of x of the last observation before the endogenously
+            calculated break, for all three models.
+
+            .. versionchanged:: 0.16.0
+
+               With ``regression="t"``, ``bpidx`` is the last observation
+               before the break, as with "c" and "ct". It used to be the
+               observation after it, one larger. The statistic is unchanged.
 
         Notes
         -----
@@ -5042,6 +5099,29 @@ class ZivotAndrewsUnitRoot:
         significant run time reduction but also slightly more pessimistic test
         statistics than the original Zivot-Andrews method, although no attempt
         has been made to characterize the size/power trade-off.
+
+        A candidate break is skipped if its dummies are collinear with the
+        constant and the trend over the rows of the regression, which start
+        at observation ``baselag + 1``, since it then has no test statistic.
+        A level shift needs at least one row before the break and one after
+        it, and a trend shift two rows before it (and, next to a level
+        shift, two after it). So the last observation before the break, the
+        returned ``bpidx``, is at least ``baselag + 1`` ("c") or
+        ``baselag + 2`` ("t" and "ct"), and at most ``nobs - 2`` ("c" and
+        "t") or ``nobs - 3`` ("ct"). A ValueError is raised if no candidate
+        break is left. Within these bounds, ``bpidx`` is between ``trimcnt``
+        and ``nobs - trimcnt - 1`` for all three models, where
+        ``trimcnt = int(trim * nobs)``.
+
+        .. versionchanged:: 0.16.0
+
+           These break periods are skipped. They used to give a NaN or
+           meaningless statistic, or raise, when the number of lags was not
+           smaller than the number of trimmed observations, or with
+           ``trim=0``. With ``regression="t"``, the trimmed candidate breaks
+           are the same as for "c" and "ct"; they used to be one observation
+           earlier, so the statistic and break can differ when the minimum
+           is at the edge of the trimmed range.
 
         References
         ----------
@@ -5082,10 +5162,40 @@ class ZivotAndrewsUnitRoot:
         elif maxlag is not None:
             baselags = maxlag
         else:
-            baselags = int(12.0 * np.power(nobs / 100.0, 1 / 4.0))
+            # the largest lag of the lag search above
+            baselags = _adf_default_maxlag(nobs, "ct")
         trimcnt = int(nobs * trim)
         start_period = trimcnt
         end_period = nobs - trimcnt
+        # The regressions start at period baselags + 1. For a break period
+        # whose dummies are zero, constant or a linear trend over those rows,
+        # the dummies are collinear with the constant and the trend, so the
+        # period has no t-statistic and is skipped. The level shift needs a
+        # zero and a nonzero row, the trend shift two zero rows and, next to
+        # the level shift ("ct"), two nonzero rows. The shifts of period p
+        # start at observation p for "c" and "ct" but at p - 1 for "t" (see
+        # _update_regression_exog), so the first valid period of "t" is one
+        # larger than that of "ct" although both need two zero rows.
+        if regression == "c":
+            first_valid, last_valid = baselags + 2, nobs - 1
+        elif regression == "t":
+            first_valid, last_valid = baselags + 4, nobs
+        else:
+            first_valid, last_valid = baselags + 3, nobs - 2
+        # The break of period p is after observation p - 1 for "c" and "ct"
+        # but after p - 2 for "t", so the trimmed periods of "t" are shifted
+        # by one to give all three models the same candidate breaks
+        shift = int(regression == "t")
+        periods = np.arange(
+            max(start_period + 1 + shift, first_valid),
+            min(end_period + shift, last_valid) + 1,
+        )
+        if periods.shape[0] == 0:
+            raise ValueError(
+                f"No break period is left: with {baselags} lags and trim={trim}, "
+                "the break dummies of every candidate period are collinear with "
+                "the constant and the trend. Use fewer lags or a smaller trim."
+            )
         if regression == "ct":
             basecols = 5
         else:
@@ -5098,8 +5208,7 @@ class ZivotAndrewsUnitRoot:
         endog, exog = self._format_regression_data(
             x, nobs, c_const, t_const, basecols, baselags
         )
-        stats = np.full(end_period + 1, np.inf)
-        periods = np.arange(start_period + 1, end_period + 1)
+        stats = np.full(end_period + 2, np.inf)
         tvalues = self._break_tvalues(
             endog[baselags:],
             exog,
@@ -5115,7 +5224,7 @@ class ZivotAndrewsUnitRoot:
             stats[periods] = tvalues
         else:
             # iterate through the time periods
-            for bp in range(start_period + 1, end_period + 1):
+            for bp in periods:
                 # update intercept dummy / trend / trend dummy
                 exog = self._update_regression_exog(
                     exog,
@@ -5128,7 +5237,7 @@ class ZivotAndrewsUnitRoot:
                     baselags,
                 )
                 # check exog rank on first iteration
-                if bp == start_period + 1:
+                if bp == periods[0]:
                     o = OLS(endog[baselags:], exog, hasconst=1).fit()
                     if o.df_model < exog.shape[1] - 1:
                         raise ValueError(
@@ -5139,9 +5248,11 @@ class ZivotAndrewsUnitRoot:
                     stats[bp] = o.tvalues[basecols - 1]
                 else:
                     stats[bp] = self._quick_ols(endog[baselags:], exog)[basecols - 1]
-        # return best seen
+        # return best seen. bpidx is the last observation before the break,
+        # where the dummies are still zero: p - 1 for "c" and "ct", but
+        # p - 2 for "t", whose trend shift starts at p - 1.
         zastat = np.min(stats)
-        bpidx = np.argmin(stats) - 1
+        bpidx = np.argmin(stats) - (2 if regression == "t" else 1)
         crit = self._za_crit(zastat, regression)
         pval = crit[0]
         cvdict = crit[1]

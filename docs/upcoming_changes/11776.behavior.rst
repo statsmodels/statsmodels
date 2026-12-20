@@ -1,0 +1,6 @@
+- ``GaussianMultivariateKernel``, the default kernel of ``kernel_covariance``,
+  is the product of the univariate Gaussian kernels. It summed them, which gave
+  wrong weights, and so wrong estimates, with more than one location column.
+  :pr:`11776`
+- ``FactoredPSDMatrix`` uses a 1-d ``root`` as a single column. It gave wrong
+  results for a 1-d root. :pr:`11776`

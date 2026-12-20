@@ -12,6 +12,7 @@ from scipy.signal import lfilter
 from statsmodels.regression.linear_model import OLS, yule_walker
 from statsmodels.tools.sm_exceptions import EstimationWarning
 from statsmodels.tools.tools import Bunch
+from statsmodels.tools.validation.validation import _check_complex
 from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
 from statsmodels.tsa.arima.params import SARIMAXParams
 from statsmodels.tsa.arima.specification import SARIMAXSpecification
@@ -30,9 +31,9 @@ def hannan_rissanen(endog, ar_order=0, ma_order=0,
     ----------
     endog : array_like
         Input time series array, assumed to be stationary.
-    ar_order : int or list of int
+    ar_order : int or sequence of int, optional
         Autoregressive order
-    ma_order : int or list of int
+    ma_order : int or sequence of int, optional
         Moving average order
     seasonal_order : tuple, optional
         The (P,D,Q,s) order of the seasonal component of the model for the
@@ -51,7 +52,7 @@ def hannan_rissanen(endog, ar_order=0, ma_order=0,
         the estimated coefficients from the previous step imply a stationary
         and invertible process and False otherwise.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The bias correction step filters the second-step residuals with
            the inverse of the MA polynomial, as in [1]_, which changes the
@@ -129,6 +130,12 @@ def hannan_rissanen(endog, ar_order=0, ma_order=0,
     non-stationary / non-invertible parameters in the second stage will throw
     an exception.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Brockwell, Peter J., and Richard A. Davis. 2016.
@@ -137,6 +144,7 @@ def hannan_rissanen(endog, ar_order=0, ma_order=0,
        "Automatic Modeling Methods for Univariate Series."
        A Course in Time Series Analysis, 171-201.
     """
+    endog = _check_complex(endog, "endog")
     spec = SARIMAXSpecification(endog, ar_order=ar_order, ma_order=ma_order, seasonal_order=seasonal_order)
 
     if spec.max_seasonal_ar_order > 0 or spec.max_seasonal_ma_order > 0:
@@ -302,8 +310,8 @@ def hannan_rissanen(endog, ar_order=0, ma_order=0,
 
         # Step 3.2: bias correction
         if unbiased is True:
-            if mod is None:
-                raise ValueError("Must have free parameters to use unbiased")
+            # There are no fixed parameters (step 3.1), so mod is the OLS
+            # model of step 2.2
             Z = np.zeros_like(endog)
 
             ar_coef = p.ar_poly.coef
@@ -482,7 +490,7 @@ def _package_fixed_and_free_params_info(fixed_params, spec_ar_lags,
         lag = int(key.split(".")[-1].lstrip("L"))
         if key.startswith("ar"):
             fixed_ar_lags_and_params.append((lag, val))
-        elif key.startswith("ma"):
+        else:  # ma, since sigma2 cannot be fixed
             fixed_ma_lags_and_params.append((lag, val))
 
     fixed_ar_lags_and_params.sort()

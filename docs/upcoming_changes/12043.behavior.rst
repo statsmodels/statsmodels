@@ -1,0 +1,3 @@
+- The ``china_smoking`` dataset spells the city of Nanjing correctly in its
+  index; it was "Nanjng". Selecting that row by the old label raises a
+  ``KeyError``. :pr:`12043`

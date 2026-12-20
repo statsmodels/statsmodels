@@ -1,7 +1,7 @@
 """
 Tests for the deprecated statsmodels.tsa.descriptivestats.TsaDescriptive
 
-TsaDescriptive will be removed after statsmodels 0.16. Until then, each
+TsaDescriptive will be removed after statsmodels 0.17. Until then, each
 method is checked against the public function it wraps and, where one
 exists, against a direct computation.
 """

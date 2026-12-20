@@ -1,5 +1,6 @@
 __all__ = [
     "HurdleCountModel",
+    "TruncatedLFGeneralizedPoisson",
     "TruncatedLFNegativeBinomialP",
     "TruncatedLFPoisson",
 ]
@@ -8,6 +9,7 @@ from copy import deepcopy
 import warnings
 
 import numpy as np
+from scipy import optimize
 from scipy.linalg import block_diag
 
 import statsmodels.base.model as base
@@ -58,7 +60,9 @@ class TruncatedLFGeneric(CountModel):
         A reference to the exogenous design.
     truncation : int
         Truncation parameter that specifies the truncation point out of
-        the support of the distribution. pmf(k) = 0 for k <= truncation
+        the support of the distribution. pmf(k) = 0 for k <= truncation.
+        Observations with ``endog <= truncation`` are dropped from the
+        data of the model.
     """.format(
            params=base._model_params_doc,
            extra_params="""offset : array_like, optional
@@ -93,6 +97,19 @@ class TruncatedLFGeneric(CountModel):
         # We cannot set the correct df_resid here, not enough information
         self._init_keys.extend(["truncation"])
         self._null_drop_keys = []
+
+    def _exposure_main(self):
+        """
+        Exposure in the original scale for creating the underlying model.
+
+        ``CountModel.__init__`` stores the log of exposure, but the count
+        models used for the untruncated distribution take exposure on the
+        original scale and log it again.
+        """
+        exposure = getattr(self, "exposure", None)
+        if exposure is not None:
+            exposure = np.exp(exposure)
+        return exposure
 
     def loglike(self, params):
         """
@@ -180,7 +197,7 @@ class TruncatedLFGeneric(CountModel):
                 np.ones_like(self.endog) * i,
                 self.exog,
                 offset=getattr(self, "offset", None),
-                exposure=getattr(self, "exposure", None),
+                exposure=self._exposure_main(),
                 **kwds,
                 )
             pmf_i = np.exp(model.loglikeobs(params))
@@ -208,18 +225,23 @@ class TruncatedLFGeneric(CountModel):
         """
         return self.score_obs(params).sum(0)
 
+    def _get_start_params(self):
+        # estimates of the untruncated model for the truncated counts
+        offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
+        if np.size(offset) == 1 and offset == 0:
+            offset = None
+        model = self.model_main.__class__(self.endog, self.exog,
+                                          offset=offset)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", category=ConvergenceWarning)
+            start_params = model.fit(disp=0).params
+        return start_params
+
     def fit(self, start_params=None, method="bfgs", maxiter=35,
             full_output=1, disp=1, callback=None,
             cov_type="nonrobust", cov_kwds=None, use_t=None, **kwargs):
         if start_params is None:
-            offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
-            if np.size(offset) == 1 and offset == 0:
-                offset = None
-            model = self.model_main.__class__(self.endog, self.exog,
-                                              offset=offset)
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", category=ConvergenceWarning)
-                start_params = model.fit(disp=0).params
+            start_params = self._get_start_params()
 
         # Todo: check how we can to this in __init__
         k_params = self.df_model + 1 + self.k_extra
@@ -254,8 +276,9 @@ class TruncatedLFGeneric(CountModel):
             qc_tol=0.03, **kwargs):
 
         if np.size(alpha) == 1 and alpha != 0:
-            k_params = self.exog.shape[1]
-            alpha = alpha * np.ones(k_params)
+            # do not penalize the extra parameter if alpha is a scalar
+            alpha = alpha * np.concatenate(
+                [np.ones(self.exog.shape[1]), np.zeros(self.k_extra)])
 
         alpha_p = alpha
         if start_params is None:
@@ -266,7 +289,7 @@ class TruncatedLFGeneric(CountModel):
                                               offset=offset)
             start_params = model.fit_regularized(
                 start_params=start_params, method=method, maxiter=maxiter,
-                full_output=full_output, disp=0, callback=callback,
+                full_output=full_output, disp=0,
                 alpha=alpha_p, trim_mode=trim_mode,
                 auto_trim_tol=auto_trim_tol,
                 size_trim_tol=size_trim_tol, qc_tol=qc_tol, **kwargs).params
@@ -276,11 +299,7 @@ class TruncatedLFGeneric(CountModel):
                 alpha=alpha, trim_mode=trim_mode, auto_trim_tol=auto_trim_tol,
                 size_trim_tol=size_trim_tol, qc_tol=qc_tol, **kwargs)
 
-        if method in ["l1", "l1_cvxopt_cp"]:
-            discretefit = self.result_class_reg(self, cntfit)
-        else:
-            raise TypeError(
-                    f"argument method == {method}, which is not handled")
+        discretefit = self.result_class_reg(self, cntfit)
 
         return self.result_class_reg_wrapper(discretefit)
 
@@ -347,7 +366,7 @@ class TruncatedLFGeneric(CountModel):
 
         y_values : array_like, optional
             Values of the random variable endog at which pmf is evaluated.
-            Only used if ``which="prob"``
+            Only used if ``which`` is "prob" or "prob-base".
 
         Returns
         -------
@@ -397,7 +416,19 @@ class TruncatedLFGeneric(CountModel):
             else:
                 counts = np.atleast_2d(np.arange(0, np.max(self.endog)+1))
             mu = np.exp(linpred)[:, None]
-            if self.k_extra == 0:
+            if self.model_dist is None:
+                # no distribution available, truncate the base distribution
+                trunc_counts = np.arange(self.truncation + 1)
+                probs_base = self.model_main.predict(
+                    params, exog=exog, exposure=np.exp(exposure),
+                    offset=offset, which="prob", y_values=counts.ravel())
+                prob_tregion = self.model_main.predict(
+                    params, exog=exog, exposure=np.exp(exposure),
+                    offset=offset, which="prob", y_values=trunc_counts
+                    ).sum(1)
+                probs = np.where(counts > self.truncation, probs_base, 0)
+                probs = probs / (1 - prob_tregion)[:, None]
+            elif self.k_extra == 0:
                 # poisson, no extra params
                 probs = self.model_dist.pmf(counts, mu, self.trunc)
             elif self.k_extra == 1:
@@ -456,7 +487,9 @@ class TruncatedLFPoisson(TruncatedLFGeneric):
         A reference to the exogenous design.
     truncation : int
         Truncation parameter that specifies the truncation point out of
-        the support of the distribution. pmf(k) = 0 for k <= truncation
+        the support of the distribution. pmf(k) = 0 for k <= truncation.
+        Observations with ``endog <= truncation`` are dropped from the
+        data of the model.
     """.format(
            params=base._model_params_doc,
            extra_params="""offset : array_like, optional
@@ -480,7 +513,7 @@ class TruncatedLFPoisson(TruncatedLFGeneric):
             **kwargs
             )
         self.model_main = Poisson(self.endog, self.exog,
-                                  exposure=getattr(self, "exposure", None),
+                                  exposure=self._exposure_main(),
                                   offset=getattr(self, "offset", None),
                                   )
         self.model_dist = truncatedpoisson
@@ -534,7 +567,9 @@ class TruncatedLFNegativeBinomialP(TruncatedLFGeneric):
         A reference to the exogenous design.
     truncation : int
         Truncation parameter that specifies the truncation point out of
-        the support of the distribution. pmf(k) = 0 for k <= truncation
+        the support of the distribution. pmf(k) = 0 for k <= truncation.
+        Observations with ``endog <= truncation`` are dropped from the
+        data of the model.
     """.format(
            params=base._model_params_doc,
            extra_params="""offset : array_like, optional
@@ -563,7 +598,7 @@ class TruncatedLFNegativeBinomialP(TruncatedLFGeneric):
         self.model_main = NegativeBinomialP(
             self.endog,
             self.exog,
-            exposure=getattr(self, "exposure", None),
+            exposure=self._exposure_main(),
             offset=getattr(self, "offset", None),
             p=p
             )
@@ -601,8 +636,8 @@ class TruncatedLFNegativeBinomialP(TruncatedLFGeneric):
         # when mean of base model is mu
         alpha = params[-1]
         p = self.model_main.parameterization
-        prob_zero = (1 + alpha * mu**(p-1))**(- 1 / alpha)
-        w = 1 - prob_zero  # prob of no truncation, 1 - P(y=0)
+        # prob of no truncation, 1 - P(y=0)
+        w = self.model_main._prob_nonzero(mu, params)
         m = mu / w
         vm = mu * (1 + alpha * mu**(p-1))  # variance of NBP
         # uncentered 2nd moment is vm + mu**2
@@ -628,7 +663,21 @@ class TruncatedLFGeneralizedPoisson(TruncatedLFGeneric):
         A reference to the exogenous design.
     truncation : int
         Truncation parameter that specifies the truncation point out of
-        the support of the distribution. pmf(k) = 0 for k <= truncation
+        the support of the distribution. pmf(k) = 0 for k <= truncation.
+        Observations with ``endog <= truncation`` are dropped from the
+        data of the model.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       ``fit`` starts at the estimates of the truncated Poisson model and the
+       ``alpha`` that maximizes the log-likelihood given these estimates when
+       ``start_params`` is not given. It started at the estimates of the
+       untruncated generalized Poisson model with ``p=1`` fitted to the
+       truncated counts, so that the default fit could fail to converge or
+       stop at a negative ``alpha`` outside of the parameter space, for
+       example for counts that are not overdispersed.
     """.format(
            params=base._model_params_doc,
            extra_params="""offset : array_like, optional
@@ -657,7 +706,7 @@ class TruncatedLFGeneralizedPoisson(TruncatedLFGeneric):
         self.model_main = GeneralizedPoisson(
             self.endog,
             self.exog,
-            exposure=getattr(self, "exposure", None),
+            exposure=self._exposure_main(),
             offset=getattr(self, "offset", None),
             p=p
             )
@@ -669,6 +718,35 @@ class TruncatedLFGeneralizedPoisson(TruncatedLFGeneric):
         self.result_class_wrapper = TruncatedLFGenericResultsWrapper
         self.result_class_reg = L1TruncatedLFGenericResults
         self.result_class_reg_wrapper = L1TruncatedLFGenericResultsWrapper
+
+    def _get_start_params(self):
+        # The generic start values are the estimates of the untruncated model
+        # with p=1, whatever the model's p, fitted to the truncated counts.
+        # That fit underestimates alpha, and its negative estimate can be
+        # outside of the parameter space, where 1 + alpha * mu**(p - 1) and
+        # mu + alpha * mu**(p - 1) * y are positive. Start at the truncated
+        # Poisson estimates, and the alpha that maximizes the log-likelihood
+        # given these estimates.
+        model = TruncatedLFPoisson(
+            self.endog,
+            self.exog,
+            offset=getattr(self, "offset", None),
+            exposure=self._exposure_main(),
+            truncation=self.truncation,
+        )
+        start_params = model.fit(method="newton", disp=0).params
+        mu = self.model_main.predict(start_params)
+        pm1 = self.model_main.parameterization
+        # the parameter space is alpha > lower, the log-likelihood goes to
+        # -inf at lower; alpha = 10 is a variance of 121 times the mean for
+        # mu = 1
+        lower = -1 / max(np.max(mu**pm1), np.max(self.endog * mu ** (pm1 - 1)))
+        res = optimize.minimize_scalar(
+            lambda alpha: -self.loglike(np.append(start_params, alpha)),
+            bounds=(lower, 10),
+            method="bounded",
+        )
+        return np.append(start_params, res.x)
 
 
 class _RCensoredGeneric(CountModel):
@@ -845,7 +923,7 @@ class _RCensoredGeneric(CountModel):
                                               offset=offset)
             start_params = model.fit_regularized(
                 start_params=start_params, method=method, maxiter=maxiter,
-                full_output=full_output, disp=0, callback=callback,
+                full_output=full_output, disp=0,
                 alpha=alpha_p, trim_mode=trim_mode,
                 auto_trim_tol=auto_trim_tol,
                 size_trim_tol=size_trim_tol, qc_tol=qc_tol, **kwargs).params
@@ -855,11 +933,7 @@ class _RCensoredGeneric(CountModel):
                 alpha=alpha, trim_mode=trim_mode, auto_trim_tol=auto_trim_tol,
                 size_trim_tol=size_trim_tol, qc_tol=qc_tol, **kwargs)
 
-        if method in ["l1", "l1_cvxopt_cp"]:
-            discretefit = self.result_class_reg(self, cntfit)
-        else:
-            raise TypeError(
-                    f"argument method == {method}, which is not handled")
+        discretefit = self.result_class_reg(self, cntfit)
 
         return self.result_class_reg_wrapper(discretefit)
 
@@ -881,127 +955,6 @@ class _RCensoredGeneric(CountModel):
             evaluated at `params`
         """
         return approx_hess(params, self.loglike)
-
-
-class _RCensoredPoisson(_RCensoredGeneric):
-    __doc__ = """
-    Censored Poisson model for count data
-
-    {params}
-    {extra_params}
-
-    Attributes
-    ----------
-    endog : ndarray
-        A reference to the endogenous response variable
-    exog : ndarray
-        A reference to the exogenous design.
-    """.format(
-           params=base._model_params_doc,
-           extra_params="""offset : array_like, optional
-        Offset is added to the linear prediction with coefficient equal to 1.
-    exposure : array_like, optional
-        Log(exposure) is added to the linear prediction with coefficient
-        equal to 1.
-
-    """ + base._missing_param_doc,
-       )
-
-    def __init__(self, endog, exog, offset=None,
-                 exposure=None, missing="none", **kwargs):
-        super().__init__(endog, exog, offset=offset,
-                         exposure=exposure,
-                         missing=missing, **kwargs)
-        self.model_main = Poisson(np.zeros_like(self.endog), self.exog)
-        self.model_dist = None
-        self.result_class = TruncatedLFGenericResults
-        self.result_class_wrapper = TruncatedLFGenericResultsWrapper
-        self.result_class_reg = L1TruncatedLFGenericResults
-        self.result_class_reg_wrapper = L1TruncatedLFGenericResultsWrapper
-
-
-class _RCensoredGeneralizedPoisson(_RCensoredGeneric):
-    __doc__ = """
-    Censored Generalized Poisson model for count data
-
-    {params}
-    {extra_params}
-
-    Attributes
-    ----------
-    endog : ndarray
-        A reference to the endogenous response variable
-    exog : ndarray
-        A reference to the exogenous design.
-    """.format(
-           params=base._model_params_doc,
-           extra_params="""offset : array_like, optional
-        Offset is added to the linear prediction with coefficient equal to 1.
-    exposure : array_like, optional
-        Log(exposure) is added to the linear prediction with coefficient
-        equal to 1.
-
-    """ + base._missing_param_doc,
-       )
-
-    def __init__(self, endog, exog, offset=None, p=2,
-                 exposure=None, missing="none", **kwargs):
-        super().__init__(
-            endog, exog, offset=offset, exposure=exposure,
-            missing=missing, **kwargs)
-
-        self.model_main = GeneralizedPoisson(
-            np.zeros_like(self.endog), self.exog)
-        self.model_dist = None
-        self.result_class = TruncatedLFGenericResults
-        self.result_class_wrapper = TruncatedLFGenericResultsWrapper
-        self.result_class_reg = L1TruncatedLFGenericResults
-        self.result_class_reg_wrapper = L1TruncatedLFGenericResultsWrapper
-
-
-class _RCensoredNegativeBinomialP(_RCensoredGeneric):
-    __doc__ = """
-    Censored Negative Binomial model for count data
-
-    {params}
-    {extra_params}
-
-    Attributes
-    ----------
-    endog : ndarray
-        A reference to the endogenous response variable
-    exog : ndarray
-        A reference to the exogenous design.
-    """.format(
-           params=base._model_params_doc,
-           extra_params="""offset : array_like, optional
-        Offset is added to the linear prediction with coefficient equal to 1.
-    exposure : array_like, optional
-        Log(exposure) is added to the linear prediction with coefficient
-        equal to 1.
-
-    """ + base._missing_param_doc,
-       )
-
-    def __init__(self, endog, exog, offset=None, p=2,
-                 exposure=None, missing="none", **kwargs):
-        super().__init__(
-            endog,
-            exog,
-            offset=offset,
-            exposure=exposure,
-            missing=missing,
-            **kwargs
-            )
-        self.model_main = NegativeBinomialP(np.zeros_like(self.endog),
-                                            self.exog,
-                                            p=p
-                                            )
-        self.model_dist = None
-        self.result_class = TruncatedLFGenericResults
-        self.result_class_wrapper = TruncatedLFGenericResultsWrapper
-        self.result_class_reg = L1TruncatedLFGenericResults
-        self.result_class_reg_wrapper = L1TruncatedLFGenericResultsWrapper
 
 
 class _RCensored(_RCensoredGeneric):
@@ -1030,7 +983,7 @@ class _RCensored(_RCensoredGeneric):
 
     def __init__(self, endog, exog, model=Poisson,
                  distribution=truncatedpoisson, offset=None,
-                 exposure=None, missing="none", **kwargs):
+                 exposure=None, missing="none", model_kwds=None, **kwargs):
         super().__init__(
             endog,
             exog,
@@ -1039,7 +992,8 @@ class _RCensored(_RCensoredGeneric):
             missing=missing,
             **kwargs
             )
-        self.model_main = model(np.zeros_like(self.endog), self.exog)
+        model_kwds = {} if model_kwds is None else model_kwds
+        self.model_main = model(np.zeros_like(self.endog), self.exog, **model_kwds)
         self.model_dist = distribution
         # fix k_extra and exog_names
         self.k_extra = k_extra = self.model_main.k_extra
@@ -1084,13 +1038,21 @@ class HurdleCountModel(CountModel):
     the predicted mean, then convergence might fail, hessian might not be
     invertible or parameter estimates will have large standard errors.
 
+    .. versionchanged:: 0.16.0
+
+       If ``exog`` is a pandas object, the parameters of the results are
+       named by the columns of ``exog``, with the prefix ``zm_`` for the
+       parameters of the zero model. Before, they were named ``x1``, ``x2``,
+       ... and ``zm_x1``, ``zm_x2``, ... instead of the column names.
+
     References
     ----------
     not yet
     """.format(
            params=base._model_params_doc,
-           extra_params="""offset : array_like, optional
-        Offset is added to the linear prediction with coefficient equal to 1.
+           extra_params="""offset : None
+        Offset is not yet implemented, a value other than None raises a
+        NotImplementedError.
     dist : {'poisson', 'negbin'}, optional
         Log-likelihood type of count model family. Default is 'poisson'.
     zerodist : {'poisson', 'negbin'}, optional
@@ -1102,9 +1064,9 @@ class HurdleCountModel(CountModel):
     pzero : int, optional
         Dispersion power parameter for the NegativeBinomialP zero hurdle
         model. Used when zerodist='negbin'. Default is 2.
-    exposure : array_like, optional
-        Log(exposure) is added to the linear prediction with coefficient
-        equal to 1.
+    exposure : None
+        Exposure is not yet implemented, a value other than None raises a
+        NotImplementedError.
 
     """ + base._missing_param_doc,
        )
@@ -1139,6 +1101,16 @@ class HurdleCountModel(CountModel):
         self.result_class_reg = L1HurdleCountResults
         self.result_class_reg_wrapper = L1HurdleCountResultsWrapper
 
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if "k_exog" not in state:
+            # Models pickled by statsmodels 0.14 lack k_exog. The zero model
+            # keeps the full exog when remove_data has removed this model's.
+            exog = state.get("exog")
+            if exog is None:
+                exog = self.model1.exog
+            self.k_exog = exog.shape[1]
+
     def _initialize(self, dist, zerodist, p, pzero):
         if (dist not in ["poisson", "negbin"] or
                 zerodist not in ["poisson", "negbin"]):
@@ -1149,15 +1121,23 @@ class HurdleCountModel(CountModel):
             self.model1 = _RCensored(self.endog, self.exog, model=Poisson)
         elif zerodist == "negbin":
             self.model1 = _RCensored(self.endog, self.exog,
-                                     model=NegativeBinomialP)
+                                     model=NegativeBinomialP,
+                                     model_kwds={"p": pzero})
             self.k_extra1 += 1
 
         if dist == "poisson":
             self.model2 = TruncatedLFPoisson(self.endog, self.exog)
-        elif dist == "negbin":
+        else:
+            # negbin, other values of dist are rejected above
             self.model2 = TruncatedLFNegativeBinomialP(self.endog, self.exog,
                                                        p=p)
             self.k_extra2 += 1
+
+        # The component models are created from the ndarray self.exog and
+        # name the columns x1, x2, ..., which would be the names of the
+        # parameters of this model. Use the names of the columns of exog.
+        for model in (self.model1, self.model2):
+            model.exog_names[:self.k_exog] = self.exog_names[:self.k_exog]
 
     @property
     def _k_zero(self):
@@ -1444,7 +1424,6 @@ class HurdleCountModel(CountModel):
             maxiter=maxiter,
             full_output=full_output,
             disp=False,
-            callback=callback,
             alpha=alpha1,
             trim_mode=trim_mode,
             auto_trim_tol=auto_trim_tol,
@@ -1459,7 +1438,6 @@ class HurdleCountModel(CountModel):
             maxiter=maxiter,
             full_output=full_output,
             disp=False,
-            callback=callback,
             alpha=alpha2,
             trim_mode=trim_mode,
             auto_trim_tol=auto_trim_tol,
@@ -1632,19 +1610,11 @@ class HurdleCountModel(CountModel):
         then the number of zeros is deflated.
         """
         which = which.lower()  # make it case insensitive
-        no_exog = True if exog is None else False
         exog, offset, exposure = self._get_predict_arrays(
             exog=exog,
             offset=offset,
             exposure=exposure
             )
-
-        exog_zero = None  # not yet
-        if exog_zero is None:
-            if no_exog:
-                exog_zero = self.exog
-            else:
-                exog_zero = exog
 
         k_zeros = int((len(params) - self.k_extra1 - self.k_extra2) / 2
                       ) + self.k_extra1
@@ -1689,7 +1659,12 @@ class HurdleCountModel(CountModel):
                 params_main, exog, np.exp(exposure), offset, which="prob",
                 y_values=y_values)
             probs_main *= prob_main[:, None]
-            probs_main[:, 0] = prob_zero
+            if y_values is None:
+                counts = np.arange(0, np.max(self.endog) + 1)
+            else:
+                counts = np.ravel(y_values)
+            # the probability of zero is not from the truncated model
+            probs_main[:, counts == 0] = prob_zero[:, None]
             return probs_main
         else:
             raise ValueError(f"which = {which} is not available")

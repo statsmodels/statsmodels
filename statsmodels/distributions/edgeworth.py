@@ -6,6 +6,8 @@ from scipy import special
 from scipy.special import factorial
 from scipy.stats import rv_continuous
 
+from statsmodels.tools.validation import array_like
+
 # TODO:
 # * actually solve (31) of Blinnikov & Moessner
 # * numerical stability: multiply factorials in logspace?
@@ -57,6 +59,14 @@ def _faa_di_bruno_partitions(n):
 def cumulant_from_moments(momt, n):
     """Compute n-th cumulant given moments.
 
+    .. deprecated:: 0.16.0
+
+       ``cumulant_from_moments`` is not used by statsmodels and will be
+       removed after statsmodels 0.18 is released. Use
+       `statsmodels.stats.moment_helpers.mnc2cum` for raw moments or
+       `statsmodels.stats.moment_helpers.mc2cum` for central moments, which
+       also give cumulants of order higher than 4.
+
     Parameters
     ----------
     momt : sequence of float
@@ -64,13 +74,22 @@ def cumulant_from_moments(momt, n):
         These can be raw moments around zero, or central moments
         (in which case, `momt[0]` == 0).
     n : int
-        which cumulant to calculate (must be >= 1)
+        Which cumulant to calculate, from 1 to 4. A cumulant of higher order
+        raises a NotImplementedError.
 
     Returns
     -------
     kappa : float
-        n-th cumulant.
+        n-th cumulant. If `momt` are central moments, the first cumulant is
+        zero.
     """
+    warnings.warn(
+        "cumulant_from_moments is deprecated and will be removed after "
+        "statsmodels 0.18 is released. Use "
+        "statsmodels.stats.moment_helpers.mnc2cum or mc2cum instead.",
+        FutureWarning,
+        stacklevel=2,
+    )
     if n < 1:
         raise ValueError(f"Expected a positive integer. Got {n} instead.")
     if len(momt) < n:
@@ -112,14 +131,31 @@ class ExpandedNormal(rv_continuous):
     ----------
     cum : array_like
         `cum[j]` contains `(j+1)`-th cumulant: cum[0] is the mean,
-        cum[1] is the variance and so on.
+        cum[1] is the variance and so on. These are the cumulants of the
+        variable itself, not standardized ones such as the skewness and
+        kurtosis. At least two and at most six cumulants are needed: with
+        more, the expansion is not yet implemented and a NotImplementedError
+        is raised.
+    name : str, optional
+        The name of the distribution. Default is "Edgeworth expanded normal".
+    **kwds
+        Other keyword arguments of `scipy.stats.rv_continuous`, for example
+        ``a`` and ``b`` for the support. ``momtype`` is always set to 0.
 
     Notes
     -----
+    With k cumulants, the density is the normal density times a sum of Hermite
+    polynomials, which contains all terms of the Edgeworth series [1]_, [2]_,
+    [3]_ up to order n**(-(k - 2) / 2). The expansion is for the density of a continuous
+    variable: for a discrete one, such as the Poisson distribution, it
+    approximates the probability mass function by a density.
+
     This is actually an asymptotic rather than convergent series, hence
     higher orders of the expansion may or may not improve the result.
     In a strongly non-Gaussian case, it is possible that the density
-    becomes negative, especially far out in the tails.
+    becomes negative, especially far out in the tails. A RuntimeWarning is
+    issued if the density has zeros within four standard deviations of the
+    mean.
 
     Examples
     --------
@@ -148,17 +184,18 @@ class ExpandedNormal(rv_continuous):
 
     References
     ----------
-    .. [*] E.A. Cornish and R.A. Fisher, Moments and cumulants in the
+    .. [1] E.A. Cornish and R.A. Fisher, Moments and cumulants in the
          specification of distributions, Revue de l'Institut Internat.
          de Statistique. 5: 307 (1938), reprinted in
          R.A. Fisher, Contributions to Mathematical Statistics. Wiley, 1950.
-    .. [*] https://en.wikipedia.org/wiki/Edgeworth_series
-    .. [*] S. Blinnikov and R. Moessner, Expansions for nearly Gaussian
+    .. [2] https://en.wikipedia.org/wiki/Edgeworth_series
+    .. [3] S. Blinnikov and R. Moessner, Expansions for nearly Gaussian
         distributions, Astron. Astrophys. Suppl. Ser. 130, 193 (1998)
     """
 
     def __init__(self, cum, name="Edgeworth expanded normal", **kwds):
-        if len(cum) < 2:
+        cum = array_like(cum, "cum", ndim=1)
+        if cum.shape[0] < 2:
             raise ValueError("At least two cumulants are needed.")
         self._coef, self._mu, self._sigma = self._compute_coefs_pdf(cum)
         self._herm_pdf = HermiteE(self._coef)

@@ -18,13 +18,18 @@ of lung cancer and smoking in 8 Chinese cities.
 
 NOTE = """::
 
-    Number of Observations - 8
-    Number of Variables - 3
+    Number of Observations - 8 (one 2x2 table for each city)
+    Number of Variables - 5
     Variable name definitions::
 
-        city_name - name of the city
-        smoking - yes or no, according to a person's smoking behavior
-        lung_cancer - yes or no, according to a person's lung cancer status
+        Location               - name of the city (the index of data)
+        smoking_yes_cancer_yes - number of smokers with lung cancer
+        smoking_yes_cancer_no  - number of smokers without lung cancer
+        smoking_no_cancer_yes  - number of nonsmokers with lung cancer
+        smoking_no_cancer_no   - number of nonsmokers without lung cancer
+
+    The people with lung cancer are the cases and the people without lung
+    cancer are the controls of the eight case-control studies.
 """
 
 

@@ -12,6 +12,7 @@ import numpy as np
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, SpecificationWarning
 from statsmodels.tools.tools import Bunch, add_constant
+from statsmodels.tools.validation.validation import _check_complex
 from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
 from statsmodels.tsa.arima.estimators.burg import burg
 from statsmodels.tsa.arima.estimators.hannan_rissanen import hannan_rissanen
@@ -81,8 +82,8 @@ def gls(
         * 'yule_walker' - only non-seasonal consecutive
           autoregressive (AR) models
         * 'burg' - only non-seasonal, consecutive autoregressive (AR) models
-        * 'innovations' - only non-seasonal, consecutive moving
-          average (MA) models.
+        * 'innovations' - only non-seasonal ARMA models with consecutive
+          autoregressive (AR) and moving average (MA) lags.
         The default is 'innovations_mle'.
     arma_estimator_kwargs : dict, optional
         Arguments to pass to the ARMA estimator.
@@ -138,11 +139,25 @@ def gls(
     ARIMA(p, 1, q) model. After a second difference the column is zero and
     cannot be estimated.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` and ``exog`` whose imaginary part is 0 are used as real data.
+       Previously the complex arithmetic of the ARMA steps could leave small imaginary
+       parts, so that the result depended on the BLAS. Complex data with a nonzero
+       imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     References
     ----------
     .. [1] Brockwell, Peter J., and Richard A. Davis. 2016.
        Introduction to Time Series and Forecasting. Springer.
     """
+    # Complex data whose imaginary part is 0 are real data. Convert them here,
+    # since the ARMA steps below can leave imaginary parts of rounding size in
+    # complex arithmetic, which depend on the BLAS
+    endog = _check_complex(endog, "endog")
+    exog = _check_complex(exog, "exog")
+
     # Handle n_iter
     if n_iter is not None:
         max_iter = n_iter
@@ -231,13 +246,6 @@ def gls(
     converged = False if n_iter is None else None
     i = 0
 
-    if arma_estimator in ["hannan_rissanen", "yule_walker", "burg", "innovations"]:
-        if spec.max_seasonal_ar_order > 0 or spec.max_seasonal_ma_order > 0:
-            raise ValueError(
-                f"The selected ARMA estimator '{arma_estimator}' does not support "
-                f"seasonal AR or MA structures."
-            )
-
     def _check_arma_estimator_kwargs(kwargs, method):
         if kwargs:
             raise ValueError(f"arma_estimator_kwargs not supported for method {method}")
@@ -257,8 +265,13 @@ def gls(
             _arma_result = burg(resid, ar_order=spec.ar_order, demean=False)
             p_arma, res_arma = _arma_result.parameters, _arma_result.other_results
         elif arma_estimator == "innovations":
-            _check_arma_estimator_kwargs(arma_estimator_kwargs, "innovations")
-            _arma_result = innovations(resid, ma_order=spec.ma_order, demean=False)
+            _arma_result = innovations(
+                resid,
+                ar_order=spec.ar_order,
+                ma_order=spec.ma_order,
+                demean=False,
+                **arma_estimator_kwargs,
+            )
             out, res_arma = _arma_result.parameters, _arma_result.other_results
             p_arma = out[-1]
         elif arma_estimator == "hannan_rissanen":

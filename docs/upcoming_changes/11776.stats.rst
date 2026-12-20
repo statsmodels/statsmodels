@@ -1,0 +1,15 @@
+- ``cov_hc0``, ``cov_hc1``, ``cov_hc2`` and ``cov_hc3`` accept the results of
+  models fitted with pandas data; they raised ValueError. :pr:`11776`
+- Lists are accepted where the covariance tools document array_like: the
+  bandwidths of ``kernel_covariance``, ``diag`` and ``root`` of
+  ``FactoredPSDMatrix`` and ``corr`` of ``transform_corr_normal``. They raised
+  AttributeError or TypeError. :pr:`11776`
+- ``corr_thresholded`` accepts integer and bool data; it raised a casting
+  error. :pr:`11776`
+- ``transform_corr_normal(corr, "spearman", return_var=True)`` returns the
+  variance for a correlation matrix and for values of both signs; it raised
+  ValueError. :pr:`11776`
+- ``RegularizedInvCovariance.fit`` accepts an array ``alpha``, one penalty
+  weight per column, as documented; it raised ValueError. :pr:`11776`
+- ``cov_cluster`` accepts a group of shape (nobs, 1) with ``"cluster-crv3"``
+  and ``"cluster-jk"``; it raised IndexError. :pr:`11776`

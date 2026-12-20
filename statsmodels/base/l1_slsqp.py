@@ -40,8 +40,9 @@ def fit_l1_slsqp(
     kwargs : dict
         All the usual parameters from LikelihoodModel.fit, plus:
 
-        alpha : non-negative scalar or array_like (same size as parameters)
-            The weight multiplying the l1 penalty term.
+        alpha_rescaled : non-negative scalar or array_like (same size as parameters)
+            The weight multiplying the l1 penalty term, divided by the
+            number of observations as the objective `f` is.
         trim_mode : 'auto', 'size', or 'off'
             If not 'off', trim (set to zero) parameters that would have
             been zero if the solver reached the theoretical minimum.
@@ -58,9 +59,10 @@ def fit_l1_slsqp(
             Print warning and do not allow auto trim when (ii) in "Theory"
             (above) is violated by this much.
         qc_verbose : bool
-            If true, print out a full QC report upon failure.
-        acc : float (default 1e-6)
-            Requested accuracy as used by slsqp.
+            If true, the warning issued upon failure of the QC check
+            includes a full QC report.
+        acc : float, optional
+            Requested accuracy as used by slsqp. Default is 1e-10.
     disp : bool, optional
         Set to True to print convergence messages.
     maxiter : int, optional
@@ -69,7 +71,8 @@ def fit_l1_slsqp(
         Called after each iteration, as callback(xk), where xk is the
         current parameter vector.
     retall : bool, optional
-        Set to True to return list of solutions at each iteration.
+        Set to True to print the iterations of slsqp, also if `disp` is
+        False. The solutions at each iteration are not returned.
     full_output : bool, optional
         Set to True to also return auxiliary output from the solver.
     hess : callable, optional
@@ -115,11 +118,17 @@ def fit_l1_slsqp(
     def fprime_ieqcons_wrap(x_full):
         return _fprime_ieqcons(x_full, k_params)
 
+    callback = _no_callback if callback is None else callback
+
+    def _callback(x_full):
+        # The second half holds auxiliary variables, not model parameters.
+        callback(x_full[:k_params])
+
     # Call the solver
     results = fmin_slsqp(
         func, x0, f_ieqcons=f_ieqcons_wrap, fprime=fprime_wrap, acc=acc,
         iter=maxiter, disp=disp_slsqp, full_output=full_output,
-        fprime_ieqcons=fprime_ieqcons_wrap)
+        fprime_ieqcons=fprime_ieqcons_wrap, callback=_callback)
     params = np.asarray(results[0][:k_params])
 
     # Post-process
@@ -157,6 +166,10 @@ def fit_l1_slsqp(
         return params, retvals
     else:
         return params
+
+
+def _no_callback(xk):
+    """The callback used when none is given"""
 
 
 def _get_disp_slsqp(disp, retall):

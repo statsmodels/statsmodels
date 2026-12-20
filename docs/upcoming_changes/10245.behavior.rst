@@ -1,0 +1,3 @@
+- ``Grouping`` no longer changes the names of a pandas ``Index`` or
+  ``MultiIndex`` that is passed together with ``names``; it renamed the index
+  of the caller in place. :pr:`10245`

@@ -9,7 +9,6 @@ License: BSD-3
 
 from statsmodels.compat.python import lzip
 
-from collections import defaultdict
 import warnings
 
 import numpy as np
@@ -18,13 +17,14 @@ from statsmodels.graphics._regressionplots_doc import _plot_influence_doc
 from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.stats.multitest import multipletests
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._lstsq import default_rcond
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
     SingularMatrixWarning,
     SpecificationWarning,
 )
 from statsmodels.tools.tools import maybe_unwrap_results
-from statsmodels.tools.validation import int_like
+from statsmodels.tools.validation import array_like, int_like
 
 # outliers test convenience wrapper
 
@@ -35,10 +35,17 @@ def outlier_test(
     """
     Outlier Tests for RegressionResults instances
 
+    .. versionchanged:: 0.16.0
+
+       WLS results are supported. They raised an AttributeError because
+       they had no ``get_influence`` method.
+
     Parameters
     ----------
     model_results : RegressionResults
-        Linear model results
+        Linear model results, for example of OLS or WLS. The results instance
+        must have a ``get_influence`` method that returns an ``OLSInfluence``
+        instance, as OLS and WLS results do. GLS results do not have it.
     method : str, optional
         - `bonferroni` : one-step correction
         - `sidak` : one-step correction
@@ -135,6 +142,13 @@ def reset_ramsey(res, degree=5):
         excluded, so that degree tests powers 2, ..., degree of the fitted
         values.
 
+    Returns
+    -------
+    ContrastResults
+        The results of the F-test that the coefficients of the powers of the
+        fitted values are zero, with attributes ``fvalue``, ``pvalue``,
+        ``df_num`` and ``df_denom``.
+
     Notes
     -----
     The test fits an auxiliary OLS regression where the design matrix, exog,
@@ -206,6 +220,12 @@ def variance_inflation_factor(exog, exog_idx, *, standardize=True):
     -----
     This function does not save the auxiliary regression.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``exog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     See Also
     --------
     statsmodels.stats.multicollinearity.vif
@@ -216,7 +236,7 @@ def variance_inflation_factor(exog, exog_idx, *, standardize=True):
     ----------
     https://en.wikipedia.org/wiki/Variance_inflation_factor
     """
-    exog = np.asarray(exog, dtype=float)
+    exog = array_like(exog, "exog")
     k_vars = exog.shape[1]
 
     exog_idx = int_like(exog_idx, "exog_idx")
@@ -272,7 +292,14 @@ class _BaseInfluenceMixin:
     ):
 
         if external is None:
-            external = hasattr(self, "_cache") and "res_looo" in self._cache
+            # Use the externally studentized residuals if the leave one
+            # observation out results that they need are already computed.
+            # MLEInfluence and GLMInfluence do not have them.
+            external = (
+                hasattr(self, "_cache")
+                and "_res_looo" in self._cache
+                and hasattr(self, "resid_studentized_external")
+            )
         from statsmodels.graphics.regressionplots import _influence_plot
 
         if self.hat_matrix_diag is not None:
@@ -363,7 +390,7 @@ class _BaseInfluenceMixin:
         ax : matplotlib axis instance, optional
             The plot will be added to the `ax` if provided, otherwise a new
             figure is created.
-        idx : {None, int}, optional
+        idx : int, optional
             Some attributes require an additional index to select the y-var.
             In dfbetas this refers to the column index.
         **kwds
@@ -383,9 +410,6 @@ class _BaseInfluenceMixin:
         elif criterion.startswith(("hat", "lever")):
             y = self.hat_matrix_diag
             ylabel = "Leverage (diagonal of hat matrix)"
-        elif criterion.startswith("cook"):
-            y = self.cooks_distance[0]
-            ylabel = "Cook's distance"
         elif criterion.startswith("resid_stu"):
             y = self.resid_studentized
             ylabel = "Internally Studentized Residuals"
@@ -419,9 +443,9 @@ class MLEInfluence(_BaseInfluenceMixin):
         ``results.model.endog``.
     exog : ndarray, optional
         Exogenous (design) variable to use instead of ``results.model.exog``.
-    hat_matrix_diag : ndarray, optional
-        Diagonal of the generalized leverage to use instead of the value
-        computed internally.
+    hat_matrix_diag : array_like, optional
+        Diagonal of the generalized leverage, one value for each observation,
+        to use instead of the value computed internally.
     cov_params : ndarray, optional
         Covariance matrix of the parameter estimates to use instead of
         ``results.cov_params()``.
@@ -434,7 +458,9 @@ class MLEInfluence(_BaseInfluenceMixin):
         This is the generalized leverage (``hii``) computed as the local
         derivative of fittedvalues (predicted mean) with respect to the
         observed response for each observation.
-        Not available for ZeroInflated models because of nondifferentiability.
+        Not available for ZeroInflated models because of nondifferentiability,
+        and for models that do not implement the derivative of the score
+        with respect to the response, for example NegativeBinomial.
     d_params : ndarray
         Change in parameters computed with one Newton step using the
         full Hessian corrected by division by (1 - hii).
@@ -524,7 +550,9 @@ class MLEInfluence(_BaseInfluenceMixin):
         self.hessian = self.results.model.hessian(self.results.params)
         self.score_obs = self.results.model.score_obs(self.results.params)
         if hat_matrix_diag is not None:
-            self._hat_matrix_diag = hat_matrix_diag
+            self._hat_matrix_diag = array_like(
+                hat_matrix_diag, "hat_matrix_diag", ndim=1
+            )
 
     @cache_readonly
     def hat_matrix_diag(self):
@@ -536,8 +564,9 @@ class MLEInfluence(_BaseInfluenceMixin):
         if hasattr(self, "_hat_matrix_diag"):
             return self._hat_matrix_diag
 
+        deriv = getattr(self.results.model, "_deriv_score_obs_dendog", None)
         try:
-            dsdy = self.results.model._deriv_score_obs_dendog(self.results.params)
+            dsdy = None if deriv is None else deriv(self.results.params)
         except NotImplementedError:
             dsdy = None
 
@@ -564,7 +593,11 @@ class MLEInfluence(_BaseInfluenceMixin):
             exog = np.column_stack(get_exogs())
         else:
             exog = self.exog
-        return (exog * np.linalg.pinv(exog).T).sum(1)
+        # The exog of zero-inflated models can share a column, e.g. a
+        # constant in both parts. pinv's default cutoff of 1e-15 does not
+        # scale with nobs and can keep the zero singular value.
+        rcond = default_rcond(*exog.shape)
+        return (exog * np.linalg.pinv(exog, rcond=rcond).T).sum(1)
 
     @cache_readonly
     def d_params(self):
@@ -685,16 +718,19 @@ class MLEInfluence(_BaseInfluenceMixin):
             returned for each observation.
             If joint is false, then standardized score_obs are returned. The
             returned array is two-dimensional
-        index : ndarray, optional
-            Optional index to select a subset of score_obs columns.
-            By default, all columns of score_obs will be used.
+        index : array_like of int, optional
+            Optional positions of the columns of score_obs, the parameters,
+            to select a subset. By default, all columns of score_obs will be
+            used.
         studentize : bool, optional
             If studentize is true, the scaled residuals are also
             studentized using the generalized leverage.
 
         Returns
         -------
-        array : 1-D or 2-D residuals
+        ndarray
+            The residuals, 1-D if `joint` is True and 2-D with one column
+            for each selected parameter otherwise.
 
         Notes
         -----
@@ -712,6 +748,7 @@ class MLEInfluence(_BaseInfluenceMixin):
         score_obs = self.results.model.score_obs(self.results.params)
         hess = self.results.model.hessian(self.results.params)
         if index is not None:
+            index = array_like(index, "index", dtype=None, ndim=1)
             score_obs = score_obs[:, index]
             hess = hess[index[:, None], index]
 
@@ -827,7 +864,7 @@ class OLSInfluence(_BaseInfluenceMixin):
     """
     Class to calculate outlier and influence measures for OLS and WLS results
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        The weights of WLS results are used. Previously the weights were
        ignored, so that the hat matrix diagonal, the studentized residuals,
@@ -893,9 +930,6 @@ class OLSInfluence(_BaseInfluenceMixin):
     with a non-trivial ``sigma`` or GLSAR, are not whitened and the measures
     are incorrect, without an error or warning. GLS without ``sigma`` is the
     same as OLS.
-
-    The leave-one-variable-out (LOVO) auxiliary regression are currently not
-    used.
     """
 
     def __init__(self, results):
@@ -1009,9 +1043,10 @@ class OLSInfluence(_BaseInfluenceMixin):
 
         Parameters
         ----------
-        sigma : float, optional
-            estimate of the standard deviation of the residuals. If None, then
-            the estimate from the regression results is used.
+        sigma : float or ndarray, optional
+            estimate of the standard deviation of the residuals, either one
+            value or one value for each observation. If None, then the
+            estimate from the regression results is used.
 
         Returns
         -------
@@ -1204,87 +1239,6 @@ class OLSInfluence(_BaseInfluenceMixin):
         """
         return np.sqrt(self.resid_var)
 
-    def _ols_xnoti(self, drop_idx, endog_idx="endog", store=True):
-        """
-        regression results from LOVO auxiliary regression with cache
-
-        The result instances are stored, which could use a large amount of
-        memory if the datasets are large. There are too many combinations to
-        store them all, except for small problems.
-
-        Parameters
-        ----------
-        drop_idx : int
-            index of exog that is dropped from the regression
-        endog_idx : 'endog' or int, optional
-            If 'endog', then the endogenous variable of the result instance
-            is regressed on the exogenous variables, excluding the one at
-            drop_idx. If endog_idx is an integer, then the exog with that
-            index is regressed with OLS on all other exogenous variables.
-            (The latter is the auxiliary regression for the variance inflation
-            factor.)
-        store : bool, optional
-            If True, the result instance is cached for reuse.
-
-        Notes
-        -----
-        This needs more thought, memory versus speed.
-        Not yet used in any other parts, not sufficiently tested.
-        """
-        if endog_idx == "endog":
-            stored = self.aux_regression_endog
-            if drop_idx in stored:
-                return stored[drop_idx]
-            x_i = self.results.model.endog
-
-        else:
-            # nested dictionary, one per endog_idx
-            stored = self.aux_regression_exog.setdefault(endog_idx, {})
-            if drop_idx in stored:
-                return stored[drop_idx]
-
-            x_i = self.exog[:, endog_idx]
-
-        k_vars = self.exog.shape[1]
-        mask = np.arange(k_vars) != drop_idx
-        x_noti = self.exog[:, mask]
-        res = OLS(x_i, x_noti).fit()
-        if store:
-            stored[drop_idx] = res
-
-        return res
-
-    def _get_drop_vari(self, attributes):
-        """
-        Regress endog on exog without one of the variables
-
-        This uses a k_vars loop, only attributes of the OLS instance are
-        stored.
-
-        Parameters
-        ----------
-        attributes : list[str]
-           These are the names of the attributes of the auxiliary OLS results
-           instance that are stored and returned.
-
-        Notes
-        -----
-        Not yet used.
-        """
-        from statsmodels.sandbox.tools.cross_val import LeaveOneOut
-
-        endog = self.results.model.endog
-        exog = self.exog
-
-        cv_iter = LeaveOneOut(self.k_vars)
-        res_loo = defaultdict(list)
-        for inidx, _ in cv_iter:
-            for att in attributes:
-                res_i = self.model_class(endog, exog[:, inidx]).fit()
-                res_loo[att].append(getattr(res_i, att))
-
-        return res_loo
-
     @cache_readonly
     def _res_looo(self):
         """
@@ -1471,10 +1425,25 @@ def summary_table(res, alpha=0.05):
     """
     Generate summary table of outlier and influence similar to SAS
 
+    .. versionchanged:: 0.16.0
+
+       The weights of WLS results are used. The standard error of the
+       predicted mean and its confidence interval did not include the
+       weights, and the standard error of the residual was that of the
+       whitened residual, while the residual is not whitened. The standard
+       error of the predicted mean now uses ``cov_params()``, as the
+       prediction interval did, so it is also robust if the results use a
+       robust covariance type. The confidence interval of the predicted mean
+       and the prediction interval are those of ``res.get_prediction()``:
+       they use the t distribution if ``res.use_t`` is True and the normal
+       distribution otherwise. Before, they always used the t distribution
+       with ``df_resid`` degrees of freedom, also for results with a robust
+       covariance type, whose ``use_t`` is False by default.
+
     Parameters
     ----------
     res : RegressionResults
-       Results from an OLS regression.
+       Results from an OLS or WLS regression.
     alpha : float, optional
        significance level for confidence interval
 
@@ -1484,36 +1453,25 @@ def summary_table(res, alpha=0.05):
        table with results that can be printed
     data : ndarray
        calculated measures and statistics for the table
-    ss2 : list[str]
+    ss2 : list of str
        column_names for table (Note: rows of table are observations)
     """
 
-    from scipy import stats
-
-    from statsmodels.sandbox.regression.predstd import wls_prediction_std
-
     infl = OLSInfluence(res)
 
-    # standard error for predicted mean
-    # Note: using hat_matrix only works for fitted values
-    predict_mean_se = np.sqrt(infl.hat_matrix_diag * res.mse_resid)
+    # standard error for predicted mean, sqrt of the diagonal of X cov X', and
+    # the intervals of get_prediction, which use the t distribution if
+    # res.use_t and the normal distribution otherwise
+    pred = res.get_prediction()
+    predict_mean_se = pred.se_mean
+    predict_mean_ci = pred.conf_int(alpha=alpha)
+    predict_ci = pred.conf_int(obs=True, alpha=alpha)
 
-    tppf = stats.t.isf(alpha / 2.0, res.df_resid)
-    predict_mean_ci = np.column_stack(
-        [
-            res.fittedvalues - tppf * predict_mean_se,
-            res.fittedvalues + tppf * predict_mean_se,
-        ]
+    # standard deviation of the residual res.resid, mse (1 - h) / w for WLS
+    # with the diagonal h of the hat matrix of the whitened exog
+    resid_se = np.sqrt(
+        res.mse_resid * (1 - infl.hat_matrix_diag) / res.model.weights
     )
-
-    # standard error for predicted observation
-    tmp = wls_prediction_std(res, alpha=alpha)
-    predict_se, predict_ci_low, predict_ci_upp = tmp
-
-    predict_ci = np.column_stack((predict_ci_low, predict_ci_upp))
-
-    # standard deviation of residual
-    resid_se = np.sqrt(res.mse_resid * (1 - infl.hat_matrix_diag))
 
     table_sm = np.column_stack(
         [
@@ -1534,15 +1492,16 @@ def summary_table(res, alpha=0.05):
 
     # colnames, data = lzip(*table_raw) # unzip
     data = table_sm
+    level = f"{100 * (1 - alpha):g}%"
     ss2 = [
         "Obs",
         "Dep Var\nPopulation",
         "Predicted\nValue",
         "Std Error\nMean Predict",
-        "Mean ci\n95% low",
-        "Mean ci\n95% upp",
-        "Predict ci\n95% low",
-        "Predict ci\n95% upp",
+        f"Mean ci\n{level} low",
+        f"Mean ci\n{level} upp",
+        f"Predict ci\n{level} low",
+        f"Predict ci\n{level} upp",
         "Residual",
         "Std Error\nResidual",
         "Student\nResidual",
@@ -1588,9 +1547,9 @@ class GLMInfluence(MLEInfluence):
         ``results.model.endog``.
     exog : ndarray, optional
         Exogenous (design) variable to use instead of ``results.model.exog``.
-    hat_matrix_diag : ndarray, optional
-        Diagonal of the generalized leverage to use instead of the value
-        computed internally.
+    hat_matrix_diag : array_like, optional
+        Diagonal of the generalized leverage, one value for each observation,
+        to use instead of the value computed internally.
     cov_params : ndarray, optional
         Covariance matrix of the parameter estimates to use instead of
         ``results.cov_params()``.
@@ -1617,9 +1576,6 @@ class GLMInfluence(MLEInfluence):
     are used, although they should be supported by the code.
 
     Some GLM specific measures like d_deviance are still missing.
-
-    Computing an explicit leave-one-observation-out (LOOO) loop is included
-    but no influence measures are currently computed from it.
     """
 
     @cache_readonly
@@ -1719,101 +1675,114 @@ class GLMInfluence(MLEInfluence):
         # this will be relevant for WLS comparing fitted endog versus wendog
         return self.d_linpred / self._get_prediction.linpred.se
 
-    @property
-    def _fittedvalues_one(self):
-        """experimental code"""
-        warnings.warn("this ignores offset and exposure", UserWarning, stacklevel=2)
-        # TODO: we need to handle offset, exposure and weights
-        # use original model exog not transformed influence exog
-        exog = self.results.model.exog
-        fitted = np.array(
-            [
-                self.results.model.predict(pi, exog[i])
-                for i, pi in enumerate(self.params_one)
-            ]
-        )
-        return fitted.squeeze()
 
-    @property
-    def _diff_fittedvalues_one(self):
-        """experimental code"""
-        # in discrete we cannot reuse results.fittedvalues
-        return self.results.predict() - self._fittedvalues_one
+class GEEInfluence:
+    """
+    Cluster deletion diagnostics for GEE.
+
+    The influence of each group, or cluster, on the parameter estimates,
+    using the one-step approximation of Preisser and Qaqish (1996) to the
+    change in the parameters when the group is deleted.
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    results : GEEResults
+        The results of a fitted GEE model.
+
+    Attributes
+    ----------
+    results : GEEResults
+        The results instance.
+    k_params : int
+        The number of parameters.
+    group_labels : ndarray
+        The label of each group, in the order of the rows of the
+        diagnostics.
+
+    See Also
+    --------
+    statsmodels.genmod.generalized_estimating_equations.GEEResults.get_influence
+        Create an instance from GEE results.
+
+    Notes
+    -----
+    The leverage matrix of group ``i`` is
+    ``H_i = D_i B^{-1} D_i' V_i^{-1} W_i`` with
+    ``B = sum_j D_j' V_j^{-1} W_j D_j``, and the one-step change from
+    deleting it is ``B^{-1} D_i' V_i^{-1} W_i (I - H_i)^{-1} r_i``. The
+    dependence parameters and scale are held fixed, so the change is exact
+    for a linear model with independence.
+
+    A group whose ``H_i`` has an eigenvalue of 1 (above ``1 - 1e-8``), such
+    as one with its own dummy variable, gets NaN.
+
+    ``dfbetas`` and ``cooks_distance`` use the naive covariance, as
+    Preisser and Qaqish (1996) recommend.
+
+    References
+    ----------
+    .. [1] Preisser, J. S. and Qaqish, B. F. (1996). Deletion diagnostics
+       for generalised estimating equations. Biometrika, 83, 551-562.
+    """
+
+    def __init__(self, results):
+        self.results = results = maybe_unwrap_results(results)
+        if results.model.constraint is not None:
+            raise NotImplementedError(
+                "Influence diagnostics are not available for constrained models"
+            )
+        self.k_params = len(results.params)
+        self.group_labels = results.model.group_labels
 
     @cache_readonly
-    def _res_looo(self):
+    def _cluster_influence(self):
+        params = np.asarray(self.results.params)
+        return self.results.model._cluster_influence(params)
+
+    @cache_readonly
+    def leverage(self):
+        """Leverage of each group, the trace of ``H_i``."""
+        return self._cluster_influence[0]
+
+    @cache_readonly
+    def d_params(self):
+        """``params`` minus the one-step estimate without each group."""
+        return self._cluster_influence[1]
+
+    @cache_readonly
+    def params_one(self):
+        """One-step parameter estimates without each group."""
+        return np.asarray(self.results.params) - self.d_params
+
+    @cache_readonly
+    def dfbetas(self):
+        """``d_params`` divided by the naive standard errors."""
+        return self.d_params / np.sqrt(np.diag(self.results.cov_naive))
+
+    @cache_readonly
+    def cooks_distance(self):
+        """Cook's distance of each group, using the naive covariance."""
+        d = self.d_params
+        return (d * np.linalg.solve(self.results.cov_naive, d.T).T).sum(1) / (
+            self.k_params
+        )
+
+    def summary_frame(self):
         """
-        collect required results from the LOOO loop
+        Create a DataFrame with the influence of each group
 
-        all results will be attached.
-        currently only 'params', 'mse_resid', 'det_cov_params' are stored
-
-        Reestimates the model with endog and exog dropping one observation
-        at a time
-
-        This uses a nobs loop, only attributes of the results instance are
-        stored.
-
-        Warning: This will need refactoring and API changes to be able to
-        add options.
+        Returns
+        -------
+        DataFrame
+            The ``dfbetas`` in columns ``dfb_<name>``, ``cooks_d`` and
+            ``leverage``, indexed by the group labels.
         """
-        from statsmodels.sandbox.tools.cross_val import LeaveOneOut
+        from pandas import DataFrame
 
-        def get_det_cov_params(res):
-            return np.linalg.det(res.cov_params())
-
-        endog = self.results.model.endog
-        exog = self.results.model.exog
-
-        init_kwds = self.results.model._get_init_kwds()
-        # We need to drop obs also from extra arrays
-        freq_weights = init_kwds.pop("freq_weights")
-        var_weights = init_kwds.pop("var_weights")
-        offset = offset_ = init_kwds.pop("offset")
-        exposure = exposure_ = init_kwds.pop("exposure")
-        n_trials = init_kwds.pop("n_trials", None)
-        # family Binomial creates `n` i.e., `n_trials`
-        # we need to reset it
-        # TODO: figure out how to do this properly
-        if hasattr(init_kwds["family"], "initialize"):
-            # assume we have Binomial
-            is_binomial = True
-        else:
-            is_binomial = False
-
-        params = np.zeros(exog.shape, dtype=float)
-        scale = np.zeros(endog.shape, dtype=float)
-        det_cov_params = np.zeros(endog.shape, dtype=float)
-
-        cv_iter = LeaveOneOut(self.nobs)
-        for inidx, outidx in cv_iter:
-            if offset is not None:
-                offset_ = offset[inidx]
-            if exposure is not None:
-                exposure_ = exposure[inidx]
-            if n_trials is not None:
-                init_kwds["n_trials"] = n_trials[inidx]
-
-            mod_i = self.model_class(
-                endog[inidx],
-                exog[inidx],
-                offset=offset_,
-                exposure=exposure_,
-                freq_weights=freq_weights[inidx],
-                var_weights=var_weights[inidx],
-                **init_kwds,
-            )
-            if is_binomial:
-                mod_i.family.n = init_kwds["n_trials"]
-            res_i = mod_i.fit(start_params=self.results.params, method="newton")
-            params[outidx] = res_i.params.copy()
-            scale[outidx] = res_i.scale
-            det_cov_params[outidx] = get_det_cov_params(res_i)
-
-        return {
-            "params": params,
-            "scale": scale,
-            "mse_resid": scale,
-            # alias for now
-            "det_cov_params": det_cov_params,
-        }
+        names = ["dfb_" + name for name in self.results.model.exog_names]
+        frame = DataFrame(self.dfbetas, columns=names, index=self.group_labels)
+        frame["cooks_d"] = self.cooks_distance
+        frame["leverage"] = self.leverage
+        return frame

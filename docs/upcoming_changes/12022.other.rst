@@ -1,0 +1,5 @@
+- ``TransfFrank.evaluate``, the Frank generator, works for a negative
+  ``theta``. It returned nan, and so did the cdf, pdf and logpdf of
+  ``ArchimedeanCopula(TransfFrank())`` and the trivariate pdf of
+  ``FrankCopula`` with a negative parameter. Results for positive ``theta`` are
+  unchanged. :pr:`12022`

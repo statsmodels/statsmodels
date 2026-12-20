@@ -1,0 +1,5 @@
+- ``combine_effects`` with ``method_re="pm"`` or ``"iterated"`` returned a
+  between-study variance of 0 when the iteration started above the solution of
+  the estimating equation or stopped just below it, for example with a small
+  ``atol``. It now returns the solution. A negative ``tau2_start`` raises a
+  ``ValueError``. :issue:`12144`, :pr:`12145`

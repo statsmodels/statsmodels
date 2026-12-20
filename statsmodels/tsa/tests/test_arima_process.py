@@ -1,6 +1,7 @@
-from statsmodels.compat.pandas import QUARTER_END
-
+import ast
 import datetime as dt
+import importlib.util
+import inspect
 import re
 import warnings
 
@@ -15,11 +16,11 @@ from numpy.testing import (
 import pandas as pd
 import pytest
 
-from statsmodels.sandbox.tsa.fftarma import ArmaFft
 from statsmodels.tools.docstring import NumpyDocString
 from statsmodels.tsa.arima.model import ARIMA
 from statsmodels.tsa.arima_process import (
     ArmaProcess,
+    _arma_lags_method_doc,
     ar2arma,
     arma2ar,
     arma2ma,
@@ -244,12 +245,15 @@ def test_spectrum(ar, ma):
     nfreq = 20
     w = np.linspace(0, np.pi, nfreq, endpoint=False)
 
-    arma = ArmaFft(ar, ma, 20)
-    spdr, wr = arma.spdroots(w)
-    spdp, wp = arma.spdpoly(w, 200)
-    spdd, wd = arma.spddirect(nfreq * 2)
-    assert_equal(w, wr)
-    assert_equal(w, wp)
+    wr, spdr = arma_periodogram(ar, ma, worN=w, normalization="2pi")
+    # MA representation truncated at 200 lags, evaluated at exp(1j * w)
+    hw = np.polynomial.Polynomial(arma2ma(ar, ma, 200))(np.exp(1j * w))
+    spdp = np.real_if_close(hw * hw.conj() * 0.5 / np.pi)
+    # FFT of the lag polynomials, zero-padded to 2 * nfreq points
+    hw = np.fft.fft(ma, nfreq * 2) / np.fft.fft(ar, nfreq * 2)
+    spdd = np.abs(hw) ** 2 * 0.5 / np.pi
+    wd = np.fft.fftfreq(nfreq * 2) * 2 * np.pi
+    assert_allclose(wr, w, rtol=1e-14)
     assert_almost_equal(w, wd[:nfreq], decimal=14)
     assert_almost_equal(
         spdr,
@@ -267,11 +271,12 @@ def test_spectrum(ar, ma):
 
 @pytest.mark.parametrize("ar", arlist)
 @pytest.mark.parametrize("ma", malist)
-def test_armafft(ar, ma):
-    # test other methods
-    arma = ArmaFft(ar, ma, 20)
-    ac1 = arma.invpowerspd(1024)[:10]
-    ac2 = arma.acovf(10)[:10]
+def test_acovf_inverse_fft(ar, ma):
+    # the autocovariances are the inverse FFT of the spectral density
+    hw = np.fft.fft(ma, 1024) / np.fft.fft(ar, 1024)
+    ac1 = np.fft.ifft(hw * hw.conj()).real[:10]
+    ac2 = arma_acovf(ar, ma, 10)
+    # atol: the autocovariances of a pure MA process are 0 beyond its order
     assert_allclose(ac1, ac2, atol=1e-15, err_msg=f"acovf not equal for {ar}, {ma}")
 
 
@@ -649,7 +654,7 @@ def test_from_estimation(d, seasonal):
     ar = [0.8] if not seasonal else [0.8, 0, 0, 0.2, -0.16]
     ma = [0.4] if not seasonal else [0.4, 0, 0, 0.2, -0.08]
     ap = ArmaProcess.from_coeffs(ar, ma, 500)
-    idx = pd.date_range(dt.datetime(1900, 1, 1), periods=500, freq=QUARTER_END)
+    idx = pd.date_range(dt.datetime(1900, 1, 1), periods=500, freq="QE")
     rs = np.random.RandomState(12345111)
     data = ap.generate_sample(500, distrvs=rs.standard_normal)
     if d == 1:
@@ -993,7 +998,7 @@ def test_arma_periodogram_normalization_default_deprecated(method):
     match = (
         f"^The spectral density returned by {name} is divided by "
         r"sqrt\(2 \* pi\), not by 2 \* pi as in the usual definition\. The "
-        r"default will change to 2 \* pi after statsmodels 0\.17 is released\."
+        r"default will change to 2 \* pi after statsmodels 0\.18 is released\."
     )
     with pytest.warns(FutureWarning, match=match) as record:
         w, sd = periodogram()
@@ -1036,6 +1041,40 @@ def test_arma_process_periodogram_docstring():
     method = parameters(ArmaProcess.periodogram)
     assert list(method) == ["nobs", "normalization"]
     assert method["normalization"] == parameters(arma_periodogram)["normalization"]
+
+
+@pytest.mark.parametrize("doc", [None, "", " \n    "])
+def test_arma_lags_method_doc_blank(doc):
+    # A blank docstring (Nuitka) raised TypeError, because Docstring does not
+    # parse it. It is returned unchanged, as None is
+    def func():
+        pass
+
+    func.__doc__ = doc
+    assert _arma_lags_method_doc(func, "lags", "The number of lags.") is doc
+
+
+def test_module_with_blank_docstrings(tmp_path):
+    # Nuitka can replace every docstring with "". The class body of
+    # ArmaProcess builds the docstrings of its methods from those of the
+    # functions, so importing the module raised TypeError
+    from statsmodels.tsa import arima_process
+
+    tree = ast.parse(inspect.getsource(arima_process))
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef)):
+            continue
+        if ast.get_docstring(node, clean=False) is not None:
+            node.body[0].value = ast.Constant("")
+    path = tmp_path / "blank_arima_process.py"
+    path.write_text(ast.unparse(tree), encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("blank_arima_process", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert not module.arma_acf.__doc__
+    process = module.ArmaProcess([1, -0.5], [1])
+    assert not process.acf.__doc__.strip()
+    assert_allclose(process.acf(3), [1, 0.5, 0.25])
 
 
 def test_arma_periodogram_unit_root():
@@ -1160,7 +1199,7 @@ def _warns_2d(arg):
     # The message for input with more than one dimension that returned before
     return (
         f"^{arg} must be 1-D. Passing an array with 2 dimensions is deprecated "
-        "and will raise a ValueError after statsmodels 0.17 is released.$"
+        "and will raise a ValueError after statsmodels 0.18 is released.$"
     )
 
 
@@ -1379,6 +1418,28 @@ def test_from_roots_empty_2d_deprecated():
     assert_allclose(process.ma, [1.0], rtol=1e-15)
 
 
+def test_from_roots_conjugate_pairs_real():
+    # Complex roots in conjugate pairs give a polynomial with real coefficients
+    ar = np.array([1.0, -0.5, 0.25])
+    ma = np.array([1.0, 0.4, 0.3])
+    expected = ArmaProcess(ar, ma)
+    assert np.iscomplexobj(expected.arroots)
+    assert np.iscomplexobj(expected.maroots)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        process = ArmaProcess.from_roots(expected.maroots, expected.arroots)
+    assert not np.iscomplexobj(process.ar)
+    assert_allclose(process.ar, ar, rtol=1e-12)
+    assert_allclose(process.ma, ma, rtol=1e-12)
+
+
+def test_from_roots_complex_polynomial_deprecated():
+    # A complex root without its conjugate gives complex coefficients, which
+    # are deprecated like other complex data
+    with pytest.warns(FutureWarning, match="^ar is complex"):
+        ArmaProcess.from_roots(arroots=[2.0 + 1.0j])
+
+
 @pytest.mark.parametrize("form", COEFFICIENT_FORMS)
 def test_lpol2index_deconvolve_input_forms(form):
     coeffs, index = lpol2index(_coefficient_form([1.0, 0.0, -0.5, 0.0, 0.2], form))
@@ -1493,3 +1554,38 @@ def test_ar2arma_2d_raises(shape):
     ar_des = _as_2d(np.r_[1.0, -0.8, np.zeros(38)], shape)
     with pytest.raises(ValueError, match=_raises_2d("ar_des", np.shape(ar_des))):
         ar2arma(ar_des, p=2, q=1, n=40)
+
+
+@pytest.mark.parametrize(
+    "worN",
+    [np.array(0), np.array(-1), np.int64(0)],
+    ids=["0d-array-0", "0d-array-neg", "int64-0"],
+)
+def test_arma_periodogram_worN_int_like_not_positive(worN):
+    # A 0-d integer array is a number of frequencies, as scipy.signal.freqz
+    # takes it, so 0 or a negative value raises. np.array(0) gave empty
+    # arrays.
+    with pytest.raises(ValueError, match="worN must be a positive integer"):
+        arma_periodogram([1.0, -0.5], [1.0, 0.4], worN=worN, normalization="2pi")
+
+
+@pytest.mark.parametrize(
+    "worN, freq",
+    [
+        (np.array(4), np.linspace(0, np.pi, 4, endpoint=False)),
+        (np.int32(4), np.linspace(0, np.pi, 4, endpoint=False)),
+        (2.0, np.array([2.0])),
+        (0.0, np.array([0.0])),
+    ],
+    ids=["0d-array", "int32", "float", "float-zero"],
+)
+def test_arma_periodogram_worN_int_like(worN, freq):
+    # An integer is a number of frequencies. A float is a frequency (worN is
+    # strict), also an integral float such as 2.0 or 0.0.
+    ar, ma = [1.0, -0.5], [1.0, 0.4]
+    w, sd = arma_periodogram(ar, ma, worN=worN, normalization="2pi")
+    assert_allclose(w, freq, rtol=1e-15)
+    z = np.exp(-1j * freq)
+    poly = np.polynomial.polynomial.polyval
+    expected = np.abs(poly(z, ma)) ** 2 / np.abs(poly(z, ar)) ** 2 / (2 * np.pi)
+    assert_allclose(sd, expected, rtol=1e-12)

@@ -22,13 +22,36 @@ Aswan for the years 1871 to 1970. The data are copied from the paper of Cobb
 
 **Step 1**: Create a directory `datasets/nile/`
 
-**Step 2**: Add `datasets/nile/nile.csv` and  a new file `datasets/__init__.py` which contains ::
+**Step 2**: Add `datasets/nile/nile.csv` and a new file `datasets/nile/__init__.py`
+which imports the metadata and the loaders from `data.py` and lists them in
+`__all__` ::
 
-    from data import *
+    __all__ = [
+        "COPYRIGHT",
+        "DESCRLONG",
+        "DESCRSHORT",
+        "NOTE",
+        "SOURCE",
+        "TITLE",
+        "load",
+        "load_pandas",
+    ]
+    from .data import (
+        COPYRIGHT,
+        DESCRLONG,
+        DESCRSHORT,
+        NOTE,
+        SOURCE,
+        TITLE,
+        load,
+        load_pandas,
+    )
 
 **Step 3**: If `nile.csv` is a transformed/cleaned version of the original data, create a `nile/src` directory and include the original raw data there. In the `nile` case, this step is not necessary.
 
-**Step 4**: Copy `datasets/template_data.py` to `nile/data.py`. Edit `nile/data.py` by filling-in strings for COPYRIGHT, TITLE, SOURCE, DESCRSHORT, DESCLONG, and NOTE. ::
+**Step 4**: Copy `datasets/template_data.py` to `nile/data.py`. Edit `nile/data.py` by filling-in strings for COPYRIGHT, TITLE, SOURCE, DESCRSHORT, DESCRLONG, and NOTE.
+The number of observations and variables and the variable names in NOTE must
+match the data that the loader returns. ::
 
     COPYRIGHT   = """This is public domain."""
     TITLE       = """Nile River Data"""
@@ -37,31 +60,44 @@ Aswan for the years 1871 to 1970. The data are copied from the paper of Cobb
         Problem. Biometrika. 65.2, 243-251,
     """
 
-    DESCRSHORT  = """Annual Nile River Volume at Aswan, 1871-1970""
+    DESCRSHORT  = """Annual Nile River Volume at Aswan, 1871-1970"""
 
     DESCRLONG   = """Annual Nile River Volume at Aswan, 1871-1970. The units of
-    measurement are 1e9 m^{3}, and there is an apparent changepoint near 1898."""
+    measurement are 1e8 m^{3}, and there is an apparent changepoint near 1898."""
 
-    NOTE        = """
-    Number of observations: 100
-    Number of variables: 2
-    Variable name definitions:
-        year - Year of observation
-        volume - Nile River volume at Aswan
+    NOTE        = """::
 
-    The data were originally used in Cobb (1987, See SOURCE). The author
-    acknowledges that the data were originally compiled from various sources by
-    Dr. Barbara Bell, Center for Astrophysics, Cambridge, Massachusetts. The data
-    set is also used as an example in many textbooks and software packages.
+        Number of observations: 100
+        Number of variables: 2
+        Variable name definitions:
+            year - Year of observation
+            volume - Nile River volume at Aswan
+
+        The data were originally used in Cobb (1978, See SOURCE). The author
+        acknowledges that the data were originally compiled from various sources by
+        Dr. Barbara Bell, Center for Astrophysics, Cambridge, Massachusetts. The data
+        set is also used as an example in many textbooks and software packages.
     """
 
-**Step 5:** Edit the docstring of the `load` function in `data.py` to specify
-which dataset will be loaded. Also edit the path and the indices for the
-`endog` and `exog` attributes. In the `nile` case, there is no `exog`, so
-everything referencing `exog` is not used. The `year` variable is also not
-used.
+**Step 5:** Edit the loaders in `data.py`. Change the CSV file name in
+`_get_data`. `load_pandas` builds the `Dataset`: when the data have `endog`
+and `exog` variables, pass their column positions to `du.process_pandas`
+(``endog_idx`` and ``exog_idx``), which sets ``data``, ``names``, ``endog``,
+``exog``, ``endog_name`` and ``exog_name``. `load` returns ``load_pandas()``.
+In the `nile` case, there is no `exog`, so `load_pandas` creates the
+`Dataset` directly with ``data``, ``names``, ``endog`` and ``endog_name``.
+Edit the docstrings of `load` and `load_pandas` to name the dataset and to
+list the attributes of the `Dataset` they return.
 
-**Step 6:** Edit the `datasets/__init__.py` to import the directory.
+**Step 6:** Edit `datasets/__init__.py` to import the new dataset and to add
+its name to `__all__`. The tests in `datasets/tests/test_data.py` then load
+it, and `tools/dataset_rst.py` generates its page in the documentation.
+
+**Step 7:** Add the dataset to the tests in
+`datasets/tests/test_dataset_values.py`: its layout (number of observations
+and variables, names and index) and a check of its values against an
+independent source, such as the raw data in `nile/src` or a published copy
+of the data.
 
 That's it! The result can be found `here
 <https://github.com/statsmodels/statsmodels/tree/main/statsmodels/datasets/nile>`_

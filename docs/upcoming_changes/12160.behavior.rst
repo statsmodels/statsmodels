@@ -1,0 +1,5 @@
+- A ``GLM`` given the ``Binomial`` family of a fitted model with a
+  two-column ``endog``, such as ``res.model.family``, uses the number of
+  trials of its own data. It used the trials of the first data, which gave
+  wrong estimates, scale, standard errors and log-likelihood without a
+  warning. :pr:`12160`

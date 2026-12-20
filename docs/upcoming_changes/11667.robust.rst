@@ -1,0 +1,9 @@
+- ``cov_tyler`` in ``statsmodels.robust.covariance`` raises a
+  ``ValueError`` for a row of zeros in ``data``, an observation at the
+  assumed center, whose Tyler weight is infinite. The estimate was nan, or
+  the iterations raised "array must not contain infs or NaNs". :pr:`11667`
+- ``cov_tyler`` with ``maxiter=0`` and ``normalize="weights"`` returns the
+  normalized starting matrix, as with the other normalizations, instead of
+  raising an ``UnboundLocalError``. ``cov_tyler`` no longer modifies a
+  given ``start_cov``, which ``maxiter=0`` with ``normalize="trace"`` or
+  ``"det"`` divided in place. :pr:`11667`

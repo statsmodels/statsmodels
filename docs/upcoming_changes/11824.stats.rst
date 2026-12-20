@@ -1,0 +1,6 @@
+- ``multinomial_proportions_confint`` with ``method="goodman"`` lost digits for
+  a very small ``alpha`` (a relative error of 2e-9 at ``alpha=1e-8`` and of
+  0.8% at ``alpha=1e-15``) and returned nan for every bound if ``alpha`` was
+  below about 5.6e-17 times the number of categories (1.7e-16 for three
+  categories). Results for an ``alpha`` of 0.001 or more change by less than
+  1e-13. :issue:`11772`, :pr:`11824`

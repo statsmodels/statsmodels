@@ -1,0 +1,6 @@
+- ``SurvfuncRight`` and ``CumIncidenceRight`` with ``exog`` (the kernel
+  estimators) left tied observations out of the numbers at risk, so with tied
+  times the estimates depended on the order of the tied rows and the
+  cumulative incidence could exceed one. The numbers at risk and of failures
+  are now computed at each unique time. Results without ties are unchanged.
+  :pr:`12096`

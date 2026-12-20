@@ -17,7 +17,7 @@ http://www.itl.nist.gov/div898/strd/lls/data/Longley.shtml
         the American Statistical Association.  62.319, 819-41.
 """
 
-DESCRSHORT = """"""
+DESCRSHORT = """US macroeconomic data for 1947 - 1962"""
 
 DESCRLONG = """The Longley dataset contains various US macroeconomic
 variables that are known to be highly collinear.  It has been used to appraise
@@ -27,7 +27,7 @@ NOTE = """::
 
     Number of Observations - 16
 
-    Number of Variables - 6
+    Number of Variables - 7
 
     Variable name definitions::
 

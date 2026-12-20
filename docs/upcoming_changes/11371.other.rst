@@ -1,0 +1,3 @@
+- ``GroupSorted`` accepts string labels, and
+  ``Grouping.check_index`` and ``Grouping.transform_array`` accept
+  lists, as documented. :pr:`11371`
