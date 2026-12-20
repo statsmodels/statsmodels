@@ -700,6 +700,12 @@ def combine_effects(
         Additional keyword arguments passed to the function that estimates
         the random effects variance if ``method_re`` is "iterated" or "pm".
 
+        .. versionchanged:: 0.16.0
+
+            The iteration no longer returns 0 when it starts above the
+            solution of the estimating equation, and a negative
+            ``tau2_start`` raises ``ValueError``.
+
     Returns
     -------
     results : CombineResults
@@ -889,6 +895,8 @@ def _fit_tau_iterative(eff, var_eff, tau2_start=0, atol=1e-5, maxiter=50):
     converged : bool
         True if iteration has converged.
     """
+    if tau2_start < 0:
+        raise ValueError(f"tau2_start must be non-negative, got {tau2_start}")
     tau2 = tau2_start
     k = eff.shape[0]
     converged = False
@@ -899,16 +907,24 @@ def _fit_tau_iterative(eff, var_eff, tau2_start=0, atol=1e-5, maxiter=50):
         q_w = w.dot(resid_sq)
         # estimating equation
         ee = q_w - (k - 1)
-        if ee < 0:
-            tau2 = 0
-            converged = 0
-            break
         if np.allclose(ee, 0, atol=atol):
+            if tau2 > 0 and ee < 0:
+                w0 = 1 / var_eff
+                m0 = w0.dot(eff) / w0.sum(0)
+                if w0.dot((eff - m0) ** 2) <= k - 1:
+                    tau2 = 0.0
+            converged = True
+            break
+        if ee < 0 and tau2 == 0:
             converged = True
             break
         # update tau2
-        delta = ee / (w**2).dot(resid_sq)
-        tau2 += delta
+        denom = (w**2).dot(resid_sq)
+        if denom == 0:
+            tau2 = 0.0
+            continue
+        delta = ee / denom
+        tau2 = max(0.0, tau2 + delta)
 
     return tau2, converged
 
