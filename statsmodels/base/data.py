@@ -611,10 +611,11 @@ class PandasData(ModelData):
     """
 
     def _convert_endog_exog(self, endog, exog=None):
-        # TODO: remove this when we handle dtype systematically
-        # A DataFrame with nullable integer columns is an object array
+        # A DataFrame with nullable columns is an object array, and one with NA
+        # cannot be converted to float: convert the columns, NA becomes NaN
         endog = np.asarray(_to_float(endog))
-        exog = exog if exog is None else np.asarray(exog, dtype=float)
+        if exog is not None:
+            exog = np.asarray(_to_float(exog), dtype=float)
         if endog.dtype == object:
             raise ValueError(
                 "Pandas data cast to numpy dtype of object. "

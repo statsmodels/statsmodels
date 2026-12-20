@@ -16,6 +16,7 @@ from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.regression.mixed_linear_model import MixedLM
 from statsmodels.regression.quantile_regression import QuantReg
 from statsmodels.robust.robust_linear_model import RLM
+from statsmodels.tools.sm_exceptions import MissingDataError
 from statsmodels.tsa.ar_model import AutoReg
 from statsmodels.tsa.arima.model import ARIMA
 
@@ -422,3 +423,23 @@ def test_survfunc_right_float64_exog():
     control = SurvfuncRight(time, status, exog=exog.to_numpy())
     case = SurvfuncRight(time, status, exog=exog.astype("Float64"))
     assert_allclose(case.surv_prob, control.surv_prob, **TOL)
+
+
+@pytest.mark.parametrize("missing", ["none", "raise", "drop"])
+def test_model_exog_frame_with_na(nullable_dtype, missing):
+    # NA in a nullable exog frame is handled like NaN in float64, issue #12267
+    rng = np.random.default_rng(12267)
+    exog = pd.DataFrame(
+        rng.integers(0, 10, size=(50, 2)).astype(float), columns=["a", "b"]
+    )
+    endog = pd.Series(rng.integers(0, 10, size=50).astype(float))
+    exog.iloc[[3, 17], 0] = np.nan
+    if missing == "drop":
+        expected = OLS(endog, exog, missing=missing).fit().params
+        res = OLS(endog, exog.astype(nullable_dtype), missing=missing).fit()
+        assert_allclose(res.params, expected, rtol=1e-12)
+    else:
+        with pytest.raises(MissingDataError):
+            OLS(endog, exog, missing=missing)
+        with pytest.raises(MissingDataError):
+            OLS(endog, exog.astype(nullable_dtype), missing=missing)
