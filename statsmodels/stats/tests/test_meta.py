@@ -1109,3 +1109,25 @@ def test_fit_tau_iterative_negative_tau2_start_raises():
         _fit_tau_iterative(eff, var, tau2_start=-0.1)
     with pytest.raises(ValueError, match="tau2_start must be non-negative"):
         combine_effects(eff, var, method_re="pm", tau2_start=-0.1)
+
+
+def test_fit_tau_iterative_loose_atol_positive_start():
+    # With homogeneous effects and a loose atol, ee < 0 at a positive start
+    # satisfies np.allclose(ee, 0, atol=atol), but Q(0) <= k - 1 so tau2 = 0.
+    eff_hom = np.array([1.0, 1.0, 1.0])
+    var_hom = np.array([10.0, 10.0, 10.0])
+    tau2_hom, converged_hom = _fit_tau_iterative(
+        eff_hom, var_hom, tau2_start=5.0, atol=2.0
+    )
+    assert tau2_hom == 0.0
+    assert converged_hom is True
+
+    # With a positive root (tau2 = 0.9), starting slightly above it with ee < 0
+    # within atol should keep the positive estimate rather than truncating.
+    eff_het = np.array([0.0, 1.0, 2.0])
+    var_het = np.array([0.1, 0.1, 0.1])
+    tau2_het, converged_het = _fit_tau_iterative(
+        eff_het, var_het, tau2_start=0.9 + 1e-4, atol=1e-2
+    )
+    assert converged_het is True
+    assert_allclose(tau2_het, 0.9 + 1e-4, rtol=1e-12, atol=0)
