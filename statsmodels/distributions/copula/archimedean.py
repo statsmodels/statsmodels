@@ -14,6 +14,8 @@ import numpy as np
 from scipy import integrate, optimize, stats
 
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _to_float
 
 from . import transforms
 from .copulas import Copula
@@ -27,7 +29,9 @@ def _debye(alpha):
         return np.squeeze(t / (np.exp(t) - 1))
 
     _alpha = np.squeeze(alpha)
-    debye_value = integrate.quad(integrand, EPSILON, _alpha)[0] / _alpha
+    # The integral from 50 to infinity is less than 1e-20.
+    upper = min(_alpha, 50)
+    debye_value = integrate.quad(integrand, EPSILON, upper)[0] / _alpha
     return debye_value
 
 
@@ -53,7 +57,7 @@ def _debyem1_expansion(x):
 def tau_frank(theta):
     """Kendall's tau for Frank Copula
 
-    This uses Taylor series expansion for theta <= 1.
+    This uses a Taylor series for abs(theta) <= 1.
 
     Parameters
     ----------
@@ -64,15 +68,27 @@ def tau_frank(theta):
     -------
     tau : float
         Kendall's tau for given theta.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `theta` is converted to double. An int8 or uint8 `theta` between -1
+       and 1 raised an OverflowError, larger int8 and uint8 values were computed in
+       half precision, and larger int16 values in single precision.
     """
 
-    if theta <= 1:
-        tau = _tau_frank_expansion(theta)
-    else:
-        debye_value = _debye(theta)
-        tau = 1 + 4 * (debye_value - 1) / theta
+    # an integer theta overflows in the expansion, and np.fabs of an int8
+    # is a float16
+    theta = _to_float(theta)
+    if -1 <= theta <= 1:
+        return _tau_frank_expansion(theta)
 
-    return tau
+    # D_1(-x) = D_1(x) + x/2, so Kendall's tau is odd in theta.
+    magnitude = np.fabs(theta)
+    debye_value = _debye(magnitude)
+    tau = 1 + 4 * (debye_value - 1) / magnitude
+    return np.copysign(tau, theta)
 
 
 def _tau_frank_expansion(x):
@@ -105,6 +121,13 @@ class ArchimedeanCopula(Copula):
         Dimension, number of components in the multivariate random variable.
         Currently only bivariate copulas are verified. Support for more than
         2 dimension is incomplete.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer parameters in `args` are converted to double. With small integer
+       types, such as int8, uint8 or int16, the results could be wrong.
     """
 
     def __init__(self, transform, args=(), k_dim=2):
@@ -124,11 +147,11 @@ class ArchimedeanCopula(Copula):
         if len(args) == 0 or args == (None,):
             # second condition because we converted None to tuple
             args = self.args
-
-        return args
+        # small integer types overflow or wrap around in the generators
+        return tuple(_to_float(arg) for arg in args)
 
     def _handle_u(self, u):
-        u = np.asarray(u)
+        u = array_like(u, "u", dtype=np.floating)
         if u.shape[-1] != self.k_dim:
             import warnings
 
@@ -293,6 +316,14 @@ class ClaytonCopula(ArchimedeanCopula):
         Dimension, number of components in the multivariate random
         variable.
 
+    Notes
+    -----
+    The method ``rvs`` requires ``theta > 0``.
+
+    .. versionchanged:: 0.16.0
+
+       An integer `theta`, and integer parameters in `args`, are converted to
+       double. With an int8, uint8 or int16 `theta` the results could be wrong.
     """
 
     def __init__(self, theta=None, k_dim=2):
@@ -324,7 +355,7 @@ class ClaytonCopula(ArchimedeanCopula):
             of ints, a new ``Generator`` is created, seeded with `rng`. If
             `rng` is already a ``Generator`` or ``RandomState`` instance,
             that instance is used.
-        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             .. deprecated:: 0.15
 
                random_state has been deprecated. In-line with SPEC-007, use
@@ -364,6 +395,13 @@ class ClaytonCopula(ArchimedeanCopula):
         -------
         ndarray
             Copula pdf evaluated at points ``u``.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+           The bivariate pdf is zero where the cdf is zero, which is the
+           case for negative ``theta``. Previously it returned incorrect
+           values or nan there.
         """
         u = self._handle_u(u)
         (th,) = self._handle_args(args)
@@ -371,7 +409,10 @@ class ClaytonCopula(ArchimedeanCopula):
             a = (th + 1) * np.prod(u, axis=-1) ** -(th + 1)
             b = np.sum(u**-th, axis=-1) - 1
             c = -(2 * th + 1) / th
-            return a * b**c
+            # for theta < 0 the support is the region where b > 0
+            inside = b > 0
+            pdf = np.where(inside, a * np.where(inside, b, 1.0) ** c, 0.0)
+            return pdf[()]
         else:
             return super().pdf(u, args)
 
@@ -392,9 +433,29 @@ class ClaytonCopula(ArchimedeanCopula):
         -------
         ndarray
             Copula log-pdf evaluated at points ``u``.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+           The bivariate log-pdf is ``-inf`` where the pdf is zero, which is
+           the case for negative ``theta``. Previously it returned
+           incorrect values or nan there.
         """
-        # we skip Archimedean logpdf, that uses numdiff
-        return super().logpdf(u, args=args)
+        u = self._handle_u(u)
+        (th,) = self._handle_args(args)
+        if u.shape[-1] == 2:
+            b = np.sum(u**-th, axis=-1) - 1
+            # for theta < 0 the support is the region where b > 0
+            inside = b > 0
+            logb = np.log(np.where(inside, b, 1.0))
+            logpdf = (
+                np.log(th + 1)
+                - (th + 1) * np.sum(np.log(u), axis=-1)
+                - (2 + 1 / th) * logb
+            )
+            return np.where(inside, logpdf, -np.inf)[()]
+        else:
+            return super().logpdf(u, args=args)
 
     def cdf(self, u, args=()):
         """Evaluate cdf of the Clayton copula.
@@ -413,11 +474,19 @@ class ClaytonCopula(ArchimedeanCopula):
         -------
         ndarray
             Copula cdf evaluated at points ``u``.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+           The cdf is zero where ``sum(u**(-theta)) - d + 1`` is negative,
+           which is possible for negative ``theta``. Previously it returned
+           incorrect values or nan there.
         """
         u = self._handle_u(u)
         (th,) = self._handle_args(args)
         d = u.shape[-1]  # self.k_dim
-        return (np.sum(u ** (-th), axis=-1) - d + 1) ** (-1.0 / th)
+        base = np.sum(u ** (-th), axis=-1) - d + 1
+        return np.maximum(base, 0.0) ** (-1.0 / th)
 
     def tau(self, theta=None):
         """Kendall's tau as a function of the copula parameter theta.
@@ -464,7 +533,7 @@ class FrankCopula(ArchimedeanCopula):
     .. math::
 
         C_\theta(\mathbf{u}) = -\frac{1}{\theta} \log \left[ 1-
-        \frac{ \prod_j (1-\exp(- \theta u_j)) }{ (1 - \exp(-\theta)-1)^{d -
+        \frac{ \prod_j (1-\exp(- \theta u_j)) }{ (1 - \exp(-\theta))^{d -
         1} } \right]
 
     with :math:`\theta\in \mathbb{R}\backslash\{0\}, \mathbf{u} \in [0, 1]^d`.
@@ -478,6 +547,14 @@ class FrankCopula(ArchimedeanCopula):
         Dimension, number of components in the multivariate random
         variable.
 
+    Notes
+    -----
+    The method ``rvs`` requires ``theta > 0``.
+
+    .. versionchanged:: 0.16.0
+
+       An integer `theta`, and integer parameters in `args`, are converted to
+       double. With an int8, uint8 or int16 `theta` the results could be wrong.
     """
 
     def __init__(self, theta=None, k_dim=2):
@@ -509,7 +586,7 @@ class FrankCopula(ArchimedeanCopula):
             of ints, a new ``Generator`` is created, seeded with `rng`. If
             `rng` is already a ``Generator`` or ``RandomState`` instance,
             that instance is used.
-        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             .. deprecated:: 0.15
 
                random_state has been deprecated. In-line with SPEC-007, use
@@ -664,7 +741,8 @@ class FrankCopula(ArchimedeanCopula):
             conditional ppf (quantile) is computed.
         u1 : array_like
             Values of the first component on which the second component is
-            conditioned.
+            conditioned. The last dimension must have length 1, i.e. ``u1``
+            is a column.
         args : tuple, optional
             Copula parameters. If empty, then the copula parameters will be
             taken from the ``args`` attribute created when initializing the
@@ -676,6 +754,7 @@ class FrankCopula(ArchimedeanCopula):
             Conditional ppf of the second component given the first,
             evaluated at ``q``.
         """
+        q = array_like(q, "q", mindim=0)
         u1 = np.asarray(u1)
         (th,) = self._handle_args(args)
         if u1.shape[-1] == 1:
@@ -692,6 +771,10 @@ class FrankCopula(ArchimedeanCopula):
         """Kendall's tau as a function of the copula parameter theta.
 
         Joe (2014), p. 166.
+
+        .. versionchanged:: 0.16.0
+           Corrected the evaluation for negative parameters below -1 and
+           avoided overflow for large-magnitude parameters.
 
         Parameters
         ----------
@@ -756,10 +839,18 @@ class GumbelCopula(ArchimedeanCopula):
     theta : float, optional
         Parameter of the copula, must be > 1. If not provided, then the
         copula parameter must be provided as ``args`` when calling methods.
+        The Gumbel copula with ``theta = 1`` is the independence copula,
+        use :class:`IndependenceCopula` for it.
     k_dim : int, optional
         Dimension, number of components in the multivariate random
         variable.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `theta`, and integer parameters in `args`, are converted to
+       double. With a uint8 `theta` the results could be wrong.
     """
 
     def __init__(self, theta=None, k_dim=2):
@@ -791,7 +882,7 @@ class GumbelCopula(ArchimedeanCopula):
             of ints, a new ``Generator`` is created, seeded with `rng`. If
             `rng` is already a ``Generator`` or ``RandomState`` instance,
             that instance is used.
-        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             .. deprecated:: 0.15
 
                random_state has been deprecated. In-line with SPEC-007, use

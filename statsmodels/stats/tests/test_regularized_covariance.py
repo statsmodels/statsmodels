@@ -1,5 +1,6 @@
 import numpy as np
-from numpy.testing import assert_, assert_equal
+from numpy.testing import assert_, assert_allclose, assert_equal
+import pytest
 
 from statsmodels.stats.regularized_covariance import (
     RegularizedInvCovariance,
@@ -39,6 +40,65 @@ def test_calc_approx_inv_cov():
         that_l.append(that)
     theta_hat = _calc_approx_inv_cov(np.array(ghat_l), np.array(that_l))
     assert_equal(theta_hat.shape, (3, 3))
+
+
+def test_fit_alpha_array():
+    # An array alpha has one penalty weight per column. It raised a
+    # ValueError because the nodewise weight became an array.
+    rng = np.random.default_rng(435266)
+    n, p = 200, 4
+    X = rng.standard_normal((n, p))
+    X[:, 1] += 0.5 * X[:, 0]
+    regcov = RegularizedInvCovariance(exog=X)
+
+    # Without penalty, nodewise regression gives the inverse of X'X / n. The
+    # tolerance is that of the coordinate descent in fit_regularized.
+    regcov.fit(alpha=np.zeros(p))
+    assert_allclose(regcov.approx_inv_cov(), np.linalg.inv(X.T @ X / n), rtol=1e-6)
+
+    # the same weight for all columns is the scalar alpha, also as a list
+    regcov.fit(alpha=0.1)
+    expected = regcov.approx_inv_cov()
+    for alpha in (np.full(p, 0.1), [0.1] * p):
+        regcov.fit(alpha=alpha)
+        assert_allclose(regcov.approx_inv_cov(), expected, rtol=1e-12)
+
+    # A large weight sets the coefficients of the last column to zero in the
+    # regressions of the other columns, which are then unpenalized
+    # regressions on the first three columns only. The regression of the
+    # last column is unpenalized.
+    regcov.fit(alpha=np.array([0.0, 0.0, 0.0, 1e3]))
+    theta = regcov.approx_inv_cov()
+    X3 = X[:, :3]
+    assert_allclose(theta[:3, :3], np.linalg.inv(X3.T @ X3 / n), rtol=1e-6)
+    assert_equal(theta[:3, 3], 0)
+    assert_allclose(theta[3], np.linalg.inv(X.T @ X / n)[3], rtol=1e-6)
+
+    # Distinct weights. Row j holds -gamma_j / tau_j**2 and 1 / tau_j**2,
+    # where gamma_j minimizes ||x_j - X_-j g||**2 / (2 n) + sum_k a_k |g_k|,
+    # so that X_-j' r / n = a_k sign(gamma_jk) where gamma_jk is not zero
+    # and |X_-j' r / n| <= a_k where it is zero (KKT conditions), and
+    # tau_j**2 = ||r||**2 / n + sum_k a_k |gamma_jk|, with r the residual.
+    alpha = np.array([0.02, 0.05, 0.1, 0.2])
+    regcov.fit(alpha=alpha)
+    theta = regcov.approx_inv_cov()
+    for j in range(p):
+        ind = [k for k in range(p) if k != j]
+        gamma = -theta[j, ind] / theta[j, j]
+        resid = X[:, j] - X[:, ind] @ gamma
+        tau2 = resid @ resid / n + np.sum(alpha[ind] * np.abs(gamma))
+        assert_allclose(1 / theta[j, j], tau2, rtol=1e-12)
+        grad = X[:, ind].T @ resid / n
+        nonzero = gamma != 0
+        assert nonzero.any()
+        # tolerance of the coordinate descent
+        assert_allclose(
+            grad[nonzero], (alpha[ind] * np.sign(gamma))[nonzero], rtol=1e-5
+        )
+        assert np.all(np.abs(grad[~nonzero]) <= alpha[ind][~nonzero])
+
+    with pytest.raises(ValueError, match="alpha"):
+        regcov.fit(alpha=np.zeros(p + 1))
 
 
 def test_fit():

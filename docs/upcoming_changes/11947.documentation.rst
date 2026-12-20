@@ -1,0 +1,6 @@
+- Correct the docstrings of the count models in
+  ``statsmodels.discrete.discrete_model``: ``CountModel.predict`` lists only
+  the ``which`` values it supports, ``PoissonResults.resid_pearson`` gives the
+  formula it computes, ``NegativeBinomialResults.lnalpha_std_err`` is the
+  standard error of the log of alpha, and typos in ``get_diagnostic``.
+  :pr:`11947`

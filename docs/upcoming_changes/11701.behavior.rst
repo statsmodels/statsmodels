@@ -1,0 +1,8 @@
+- A :class:`~statsmodels.genmod.generalized_estimating_equations.GEE` with an
+  ``offset``, no ``exposure`` and a linear ``constraint`` whose right-hand
+  side is not zero no longer adds the part of the linear predictor that the
+  constraint fixes to the ``offset`` array passed in, which a later model with
+  the same array used, and its fitted values, residuals and predictions no
+  longer count that part twice. These results change; the parameters do not.
+  With pandas copy-on-write, a constrained model with a Series offset and no
+  exposure raised a ``ValueError`` that the array is read-only. :pr:`11701`

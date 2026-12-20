@@ -1,0 +1,5 @@
+- ``Poisson.fit_constrained`` reports in ``mle_retvals["fcalls"]`` the
+  number of function calls of the constrained fit, NaN if its optimizer
+  does not count them. Before, it reported the count of the internal fit
+  with no iterations that creates the results, and
+  ``mle_retvals["fcall"]`` was always NaN; that key is no longer added. :pr:`12208`

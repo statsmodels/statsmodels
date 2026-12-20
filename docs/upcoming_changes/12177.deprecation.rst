@@ -1,0 +1,14 @@
+- The default ``minabs`` of ``corr_thresholded`` will be 1 / sqrt(n) in
+  statsmodels 0.18.0, as documented; it is 1 / n. A FutureWarning is issued if
+  ``minabs`` is not given. :pr:`12177`
+- ``MultivariateKernel.set_default_bw`` warns with a FutureWarning when the
+  bandwidth of a DataFrame or Series differs from that of the same data as an
+  ndarray; pandas input will use the standard deviation with ddof=0 in
+  statsmodels 0.18.0. :pr:`12177`
+- ``cov_nw_panel`` and ``cov_nw_groupsum`` warn with a FutureWarning for a
+  ``use_correction`` other than False, "hac", "cluster", "c" and "clu", such as
+  True or "HAC", which gave no correction; it will raise ValueError in
+  statsmodels 0.18.0. :pr:`12177`
+- ``cov_crosssection_0``, which does not compute the cluster robust covariance,
+  is deprecated and will be removed in statsmodels 0.18.0; use ``cov_cluster``.
+  :issue:`4090`, :pr:`12177`

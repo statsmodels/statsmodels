@@ -1,0 +1,4 @@
+- ``TransfClayton.inverse`` and the ``evaluate``, ``deriv`` and ``deriv2``
+  methods of the Pickands dependence functions ``AsymLogistic``,
+  ``AsymNegLogistic``, ``AsymMixed``, ``HR`` and ``TEV`` accept a list or tuple
+  for ``phi`` or ``t``, as documented. They raised a TypeError. :pr:`12023`

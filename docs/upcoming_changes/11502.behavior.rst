@@ -1,0 +1,20 @@
+- :func:`~statsmodels.tools.eval_measures.mse`,
+  :func:`~statsmodels.tools.eval_measures.rmse`,
+  :func:`~statsmodels.tools.eval_measures.rmspe`,
+  :func:`~statsmodels.tools.eval_measures.maxabs`,
+  :func:`~statsmodels.tools.eval_measures.meanabs`,
+  :func:`~statsmodels.tools.eval_measures.medianabs`,
+  :func:`~statsmodels.tools.eval_measures.bias`,
+  :func:`~statsmodels.tools.eval_measures.medianbias`,
+  :func:`~statsmodels.tools.eval_measures.vare`,
+  :func:`~statsmodels.tools.eval_measures.stde` and
+  :func:`~statsmodels.tools.eval_measures.iqr` computed the difference of
+  integer or boolean inputs in the input dtype, so narrow integer types such as
+  int16 and uint8 wrapped around and gave wrong results. The inputs are now
+  converted to a float64 ndarray, so results for integer and boolean inputs
+  change, ``maxabs`` and ``iqr`` return a float dtype for integer input, and
+  boolean input is accepted. ``mse``, ``rmse``, ``maxabs``, ``meanabs``,
+  ``medianabs``, ``bias``, ``medianbias``, ``vare`` and ``stde`` now convert a
+  masked array or a ``numpy.matrix`` to a plain ndarray, so the mask of a
+  masked array is ignored. Integer values above 2**53 lose the exact
+  difference in float64. :issue:`11500`, :pr:`11502`

@@ -1,0 +1,8 @@
+- ``get_margeff`` of ``OrdinalGEE`` results for a response with more than two
+  categories is deprecated and will raise ``NotImplementedError`` after
+  statsmodels 0.18 is released. Its marginal effects have rows for the
+  threshold indicators, and the effect of a covariate is the derivative of
+  ``P(y > c)`` averaged over the thresholds ``c``, not its effect on the
+  probability of a category. It gives the same result as before with a
+  ``FutureWarning``. The marginal effects of a binary response do not change.
+  :pr:`11794`

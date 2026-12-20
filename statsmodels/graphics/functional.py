@@ -1,11 +1,17 @@
 """Module for functional boxplots"""
 
 from statsmodels.compat.pandas import deprecate_kwarg
+from statsmodels.compat.scipy import SEED_RNG
 
+from concurrent.futures import ProcessPoolExecutor
+import copy
 import itertools
-from multiprocessing import Pool
+import os
+from pathlib import Path
+import warnings
 
 import numpy as np
+import pandas as pd
 from scipy.optimize import brute, differential_evolution, fmin
 from scipy.special import comb
 from scipy.stats import rankdata
@@ -14,7 +20,7 @@ from statsmodels.graphics.utils import _import_mpl
 from statsmodels.multivariate.pca import PCA
 from statsmodels.nonparametric.kernel_density import KDEMultivariate
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation import array_like, int_like, string_like
 
 from . import utils
 
@@ -105,6 +111,68 @@ def _curve_constrained(x, idx, sign, band, pca, ks_gaussian):
     return value
 
 
+_HDR_MAX_DEFAULT_JOBS = 8
+_CPUINFO = Path("/proc/cpuinfo")
+
+
+def _usable_cpu_count():
+    """Number of logical CPUs this process may run on (at least 1)."""
+    if hasattr(os, "process_cpu_count"):  # Python 3.13+
+        count = os.process_cpu_count()
+    elif hasattr(os, "sched_getaffinity"):
+        count = len(os.sched_getaffinity(0))
+    else:
+        count = os.cpu_count()
+    return max(count or 1, 1)
+
+
+def _physical_cpu_count():
+    """
+    Number of physical CPU cores, or None when it cannot be determined.
+
+    Uses psutil when it is installed, else the (physical id, core id) pairs
+    in /proc/cpuinfo on Linux.
+    """
+    try:
+        import psutil
+    except ImportError:
+        pass
+    else:
+        count = psutil.cpu_count(logical=False)
+        if count:
+            return count
+    try:
+        lines = _CPUINFO.read_text(encoding="ascii", errors="replace").splitlines()
+    except OSError:
+        return None
+    cores = set()
+    physical_id = core_id = None
+    for line in lines + [""]:
+        key, _, value = line.partition(":")
+        key = key.strip()
+        if key == "physical id":
+            physical_id = value.strip()
+        elif key == "core id":
+            core_id = value.strip()
+        elif not key:  # a blank line ends one processor's block
+            if core_id is not None:
+                cores.add((physical_id, core_id))
+            physical_id = core_id = None
+    return len(cores) or None
+
+
+def _default_hdr_jobs():
+    """
+    Default number of hdrboxplot worker processes.
+
+    The smaller of the number of physical CPU cores and 8, and never more
+    than the number of CPUs this process may use.
+    """
+    usable = _usable_cpu_count()
+    physical = _physical_cpu_count() or usable
+    return max(min(physical, usable, _HDR_MAX_DEFAULT_JOBS), 1)
+
+
 def _min_max_band(args):
     """
     Min and max values at `idx`
@@ -132,7 +200,7 @@ def _min_max_band(args):
                 differential evolution to find the curves.
             rng : int, numpy.random.Generator, or numpy.random.RandomState, optional
                 Value to pass to scipy.optimize.differential_evolution as
-                its `seed` argument.
+                its `rng` argument (`seed` before SciPy 1.15).
 
     Returns
     -------
@@ -146,14 +214,14 @@ def _min_max_band(args):
             bounds=bounds,
             args=(idx, -1, band, pca, ks_gaussian),
             maxiter=7,
-            seed=rng,
+            **{SEED_RNG: rng},
         ).x
         min_ = differential_evolution(
             _curve_constrained,
             bounds=bounds,
             args=(idx, 1, band, pca, ks_gaussian),
             maxiter=7,
-            seed=rng,
+            **{SEED_RNG: rng},
         ).x
     else:
         max_ = brute(
@@ -192,23 +260,29 @@ def hdrboxplot(
     rng=None,
     *,
     kernel_rng=None,
+    n_jobs=None,
 ):
     """
     High Density Region boxplot
 
     Parameters
     ----------
-    data : sequence of ndarrays or 2-D ndarray
-        The vectors of functions to create a functional boxplot from.  If a
-        sequence of 1-D arrays, these should all be the same size.
+    data : array_like
+        The vectors of functions to create a functional boxplot from, a 2-D
+        array, a DataFrame, or a sequence of 1-D arrays, which should all be
+        the same size.
         The first axis is the function index, the second axis the one along
         which the function is defined.  So ``data[0, :]`` is the first
         functional curve.
     ncomp : int, optional
         Number of components to use.  If None, returns as many as the
         smaller of the number of rows or columns in data.
-    alpha : list of floats between 0 and 1, optional
-        Extra quantile values to compute. Default is None
+    alpha : sequence of float, optional
+        Extra quantile levels to compute, each between 0 and 1. The sequence
+        is not modified. Default is None.
+
+        .. versionchanged:: 0.16.0
+           A list is no longer modified and any sequence of float is accepted.
     threshold : float between 0 and 1, optional
         Percentile threshold value for outliers detection. High value means
         a lower sensitivity to outliers. Default is `0.95`.
@@ -220,22 +294,33 @@ def hdrboxplot(
             - cv_ml: cross validation maximum likelihood
             - cv_ls: cross validation least squares
 
+        .. deprecated:: 0.16.0
+
+            The normal reference bandwidth of a principal component score
+            uses the minimum of its standard deviation and its interquartile
+            range / 1.349 instead of its standard deviation after
+            statsmodels 0.18 is released, as in
+            :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariate`,
+            and a FutureWarning is issued until then if the bandwidths
+            change.  Pass `bw` explicitly to keep the current bandwidths.
+
     xdata : array_like, optional
-        The independent variable for the data. If not given, it is assumed to
-        be an array of integers 0..N-1 with N the length of the vectors in
-        `data`.
+        The independent variable for the data, a 1-D array with one value for
+        each point of the curves. If not given, it is assumed to be an array
+        of integers 0..N-1 with N the length of the vectors in `data`.
     labels : sequence of scalar or str, optional
         The labels or identifiers of the curves in `data`. If not given,
-        outliers are labeled in the plot with array indices.
+        outliers are labeled in the plot with the index of `data` if it is a
+        DataFrame, and with their positions otherwise.
     ax : AxesSubplot, optional
         If given, this subplot is used to plot in instead of a new figure being
         created.
     use_brute : bool, optional
         Use the brute force optimizer instead of the default differential
         evolution to find the curves. Default is False.
-    rng : int, numpy.random.Generator, or numpy.random.RandomState, optional
-        Value to pass to scipy.optimize.differential_evolution as its `seed`
-        argument. If `rng` is None, a new ``Generator`` is created using
+    rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        Value to pass to scipy.optimize.differential_evolution as its `rng`
+        argument (`seed` before SciPy 1.15). If `rng` is None, a new ``Generator`` is created using
         fresh entropy from the operating system. If `rng` is an int or
         array of ints, a new ``Generator`` is created, seeded with `rng`.
         If `rng` is already a ``Generator`` or ``RandomState`` instance,
@@ -247,17 +332,18 @@ def hdrboxplot(
            rng for passing a random number generator or seed.
     kernel_rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
         A random number generator or seed to use for the kernel density
-        estimate. If `rng` is None, the legacy global (singleton)
+        estimate. If `kernel_rng` is None, the legacy global (singleton)
         ``RandomState`` provided by ``numpy.random`` is used; this
         behavior is deprecated and will change to creating a new
         ``Generator`` using fresh entropy from the operating system in a
-        future release. If `rng` is an int or array of ints, a new
-        ``Generator`` is created, seeded with `rng`. If `rng` is already a
-        ``Generator`` or ``RandomState`` instance, that instance is used.
+        future release. If `kernel_rng` is an int or array of ints, a new
+        ``Generator`` is created, seeded with `kernel_rng`. If `kernel_rng`
+        is already a ``Generator`` or ``RandomState`` instance, that instance
+        is used.
 
         .. deprecated:: 0.15.0
 
-            In release 0.17.0 or after January 2028, whichever comes sooner,
+            In release 0.18.0 or after January 2028, whichever comes sooner,
             using None will initialize a new numpy.random.default_rng using
             system entropy.
     kernel_seed : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
@@ -265,6 +351,16 @@ def hdrboxplot(
 
            kernel_seed has been deprecated. In-line with SPEC-007, use
            kernel_rng for passing a random number generator or seed.
+    n_jobs : int, optional
+        Number of worker processes used to find the quantile band curves.
+        If None (default), the smaller of the number of physical CPU cores
+        and 8, and never more than the number of CPUs available to the
+        process. If 1, the curves are computed in the calling process and
+        no worker processes are started. The results do not depend on
+        `n_jobs`. If a worker process dies, ``hdrboxplot`` raises
+        ``concurrent.futures.process.BrokenProcessPool``.
+
+        .. versionadded:: 0.16.0
 
     Returns
     -------
@@ -364,18 +460,25 @@ def hdrboxplot(
 
     .. plot:: plots/graphics_functional_hdrboxplot.py
     """
+    n_jobs = int_like(n_jobs, "n_jobs", optional=True, strict=True)
+    if n_jobs is None:
+        n_jobs = _default_hdr_jobs()
+    elif n_jobs < 1:
+        raise ValueError(f"n_jobs must be a positive integer or None, got {n_jobs}.")
+
     fig, ax = utils.create_mpl_ax(ax)
 
     rng = check_random_state(rng)
 
     if labels is None:
-        # For use with pandas, get the labels
-        if hasattr(data, "index"):
+        # For use with pandas, get the labels. A list has an ``index`` method,
+        # which is not the index of a DataFrame.
+        if isinstance(data, pd.DataFrame):
             labels = data.index
         else:
             labels = np.arange(len(data))
 
-    data = np.asarray(data)
+    data = array_like(data, "data", dtype=np.floating)
     if xdata is None:
         xdata = np.arange(data.shape[1])
 
@@ -385,9 +488,29 @@ def hdrboxplot(
     data_r = pca.factors
 
     # Create gaussian kernel
-    ks_gaussian = KDEMultivariate(
-        data_r, bw=bw, var_type="c" * data_r.shape[1], rng=kernel_rng
-    )
+    with warnings.catch_warnings():
+        # hdrboxplot warns itself below, so that the warning points at its
+        # caller
+        warnings.filterwarnings(
+            "ignore",
+            message="The normal reference bandwidths of this model",
+            category=FutureWarning,
+        )
+        ks_gaussian = KDEMultivariate(
+            data_r, bw=bw, var_type="c" * data_r.shape[1], rng=kernel_rng
+        )
+    if ks_gaussian._normal_reference_changes():
+        # hdrboxplot is wrapped by two deprecate_kwarg decorators
+        warnings.warn(
+            "The normal reference bandwidths of hdrboxplot will change after "
+            "statsmodels 0.18 is released. The bandwidth of a principal "
+            "component score will use the minimum of its standard deviation "
+            "and its interquartile range / 1.349 instead of its standard "
+            "deviation. Pass bw explicitly to silence this warning, "
+            f"bw={ks_gaussian.bw.tolist()} to keep the current bandwidths.",
+            FutureWarning,
+            stacklevel=4,
+        )
 
     # Boundaries of the n-variate space
     bounds = np.array([data_r.min(axis=0), data_r.max(axis=0)]).T
@@ -396,6 +519,7 @@ def hdrboxplot(
     if alpha is None:
         alpha = [threshold, 0.9, 0.5]
     else:
+        alpha = list(alpha)
         alpha.extend([threshold, 0.9, 0.5])
         alpha = list(set(alpha))
     alpha.sort(reverse=True)
@@ -410,7 +534,10 @@ def hdrboxplot(
     # Find mean, outliers curves
     if not use_brute:
         median = differential_evolution(
-            lambda x: -ks_gaussian.pdf(x), bounds=bounds, maxiter=5, seed=rng
+            lambda x: -ks_gaussian.pdf(x),
+            bounds=bounds,
+            maxiter=5,
+            **{SEED_RNG: rng},
         ).x
     else:
         median = brute(lambda x: -ks_gaussian.pdf(x), ranges=bounds, finish=fmin)
@@ -443,7 +570,8 @@ def hdrboxplot(
             evolution to find the curves. Default is False.
         rng : numpy.random.Generator or numpy.random.RandomState, optional
             Already-normalized generator, passed to
-            scipy.optimize.differential_evolution as its `seed` argument.
+            scipy.optimize.differential_evolution as its `rng` argument
+            (`seed` before SciPy 1.15).
             Defaults to the `rng` resolved by the enclosing `hdrboxplot`
             call.
 
@@ -459,14 +587,28 @@ def hdrboxplot(
             max_pdf = 1e6
         band = [min_pdf, max_pdf]
 
-        pool = Pool()
-        data = zip(
-            range(dim),
-            itertools.repeat((band, pca, bounds, ks_gaussian, use_brute, rng)),
-        )
-        band_quantiles = pool.map(_min_max_band, data)
-        pool.terminate()
-        pool.close()
+        shared = (band, pca, bounds, ks_gaussian, use_brute, rng)
+        if n_jobs == 1:
+            # Each task gets its own copy of the shared arguments, as each
+            # task in a pool does, so the results do not depend on n_jobs.
+            band_quantiles = [
+                _min_max_band((idx, copy.deepcopy(shared))) for idx in range(dim)
+            ]
+        else:
+            # chunksize=1: tasks in one chunk would share one unpickled copy
+            # of rng, which would make the results depend on n_jobs.
+            # ProcessPoolExecutor rather than multiprocessing.Pool: if a
+            # worker dies (killed, or failing to import in a fresh
+            # interpreter), the executor raises BrokenProcessPool, while
+            # Pool replaces the worker, loses its task and waits forever.
+            with ProcessPoolExecutor(max_workers=min(n_jobs, dim)) as executor:
+                band_quantiles = list(
+                    executor.map(
+                        _min_max_band,
+                        zip(range(dim), itertools.repeat(shared)),
+                        chunksize=1,
+                    )
+                )
 
         band_quantiles = list(zip(*band_quantiles, strict=True))
 
@@ -521,10 +663,7 @@ def hdrboxplot(
 
     if len(outliers) != 0:
         for ii, outlier in enumerate(outliers):
-            if labels_outlier is None:
-                label = "Outliers"
-            else:
-                label = str(labels_outlier[ii])
+            label = str(labels_outlier[ii])
             ax.plot(xdata, outlier, ls="--", alpha=0.7, label=label)
 
     handles, labels = ax.get_legend_handles_labels()
@@ -571,24 +710,25 @@ def fboxplot(
 
     Parameters
     ----------
-    data : sequence of ndarrays or 2-D ndarray
-        The vectors of functions to create a functional boxplot from.  If a
-        sequence of 1-D arrays, these should all be the same size.
+    data : array_like
+        The vectors of functions to create a functional boxplot from, a 2-D
+        array, a DataFrame, or a sequence of 1-D arrays, which should all be
+        the same size.
         The first axis is the function index, the second axis the one along
         which the function is defined.  So ``data[0, :]`` is the first
         functional curve.
     xdata : array_like, optional
-        The independent variable for the data.  If not given, it is assumed to
-        be an array of integers 0..N-1 with N the length of the vectors in
-        `data`.
+        The independent variable for the data, a 1-D array with one value for
+        each point of the curves.  If not given, it is assumed to be an array
+        of integers 0..N-1 with N the length of the vectors in `data`.
     labels : sequence of scalar or str, optional
         The labels or identifiers of the curves in `data`.  If given, outliers
         are labeled in the plot.
     depth : ndarray, optional
         A 1-D array of band depths for `data`, or equivalent order statistic.
         If not given, it will be calculated through `banddepth`.
-    method : {'MBD', 'BD2'}, optional
-        The method to use to calculate the band depth.  Default is 'MBD'.
+    method : {"MBD", "BD2"}, optional
+        The method to use to calculate the band depth.  Default is "MBD".
     wfactor : float, optional
         Factor by which the central 50% region is multiplied to find the outer
         region (analog of "whiskers" of a classical boxplot).
@@ -599,7 +739,7 @@ def fboxplot(
         A dictionary with plotting options.  Any of the following can be
         provided, if not present in `plot_opts` the defaults will be used::
 
-          - 'cmap_outliers', a Matplotlib LinearSegmentedColormap instance.
+          - 'cmap_outliers', a Matplotlib Colormap instance.
           - 'c_inner', valid MPL color. Color of the central 50% region
           - 'c_outer', valid MPL color. Color of the non-outlying region
           - 'c_median', valid MPL color. Color of the median.
@@ -682,7 +822,7 @@ def fboxplot(
 
         plot_opts["cmap_outliers"] = rainbow_r
 
-    data = np.asarray(data)
+    data = array_like(data, "data", dtype=np.floating)
     if xdata is None:
         xdata = np.arange(data.shape[1])
 
@@ -717,7 +857,8 @@ def fboxplot(
         else:
             ix_nonout.append(ii)
 
-    ix_outliers = np.asarray(ix_outliers)
+    # an integer array also when it is empty, so that it can index the data
+    ix_outliers = np.asarray(ix_outliers, dtype=np.intp)
 
     # Plot envelope of all non-outlying data
     lower_nonout = data[ix_nonout, :].min(axis=0)
@@ -744,12 +885,14 @@ def fboxplot(
 
     # Plot outliers
     cmap = plot_opts.get("cmap_outliers")
+    # A single outlier gets the first color of the colormap
+    n_color_steps = max(len(ix_outliers) - 1, 1)
     for ii, ix in enumerate(ix_outliers):
         label = str(labels[ix]) if labels is not None else None
         ax.plot(
             xdata,
             data[ix, :],
-            color=cmap(float(ii) / (len(ix_outliers) - 1)),
+            color=cmap(float(ii) / n_color_steps),
             label=label,
             lw=plot_opts.get("lw_outliers", 1),
         )
@@ -773,25 +916,26 @@ def rainbowplot(data, xdata=None, depth=None, method="MBD", ax=None, cmap=None):
 
     Parameters
     ----------
-    data : sequence of ndarrays or 2-D ndarray
-        The vectors of functions to create a functional boxplot from.  If a
-        sequence of 1-D arrays, these should all be the same size.
+    data : array_like
+        The vectors of functions to create a functional boxplot from, a 2-D
+        array, a DataFrame, or a sequence of 1-D arrays, which should all be
+        the same size.
         The first axis is the function index, the second axis the one along
         which the function is defined.  So ``data[0, :]`` is the first
         functional curve.
     xdata : array_like, optional
-        The independent variable for the data.  If not given, it is assumed to
-        be an array of integers 0..N-1 with N the length of the vectors in
-        `data`.
+        The independent variable for the data, a 1-D array with one value for
+        each point of the curves.  If not given, it is assumed to be an array
+        of integers 0..N-1 with N the length of the vectors in `data`.
     depth : ndarray, optional
         A 1-D array of band depths for `data`, or equivalent order statistic.
         If not given, it will be calculated through `banddepth`.
-    method : {'MBD', 'BD2'}, optional
-        The method to use to calculate the band depth.  Default is 'MBD'.
+    method : {"MBD", "BD2"}, optional
+        The method to use to calculate the band depth.  Default is "MBD".
     ax : AxesSubplot, optional
         If given, this subplot is used to plot in instead of a new figure being
         created.
-    cmap : Matplotlib LinearSegmentedColormap instance, optional
+    cmap : Matplotlib Colormap instance, optional
         The colormap used to color curves with.  Default is a rainbow colormap,
         with red used for the most central and purple for the least central
         curves.
@@ -842,7 +986,7 @@ def rainbowplot(data, xdata=None, depth=None, method="MBD", ax=None, cmap=None):
 
         cmap = rainbow_r
 
-    data = np.asarray(data)
+    data = array_like(data, "data", dtype=np.floating)
     if xdata is None:
         xdata = np.arange(data.shape[1])
 
@@ -883,13 +1027,15 @@ def banddepth(data, method="MBD"):
     Parameters
     ----------
     data : array_like
-        The vectors of functions to create a functional boxplot from.
+        The vectors of functions to compute the band depth of, a 2-D array
+        (or a DataFrame).
         The first axis is the function index, the second axis the one along
         which the function is defined.  So ``data[0, :]`` is the first
         functional curve.
-    method : {'MBD', 'BD2'}, optional
-        Whether to use the original band depth (with J=2) of [1]_ or the
-        modified band depth.  See Notes for details.
+    method : {"MBD", "BD2"}, optional
+        Whether to use the modified band depth ("MBD", the default) or the
+        original band depth (with J=2) of [1]_ ("BD2").  See Notes for
+        details.
 
     Returns
     -------
@@ -908,7 +1054,16 @@ def banddepth(data, method="MBD"):
     of ties.
 
     The method 'MBD' is similar to 'BD2', but checks the fraction of the curve
-    falling within the bands.  It therefore generates very few ties.
+    falling within the bands.  It therefore generates very few ties.  As in
+    'BD2', a value equal to a value of a bounding curve counts as inside the
+    band, so tied values do not make the depth depend on the order of the
+    curves.
+
+    .. versionchanged:: 0.16.0
+
+       For 'MBD', tied values used to be assigned arbitrary ranks, so the
+       depths of data with tied values can differ from those of earlier
+       versions.
 
     The method 'MBD' uses the rank-based implementation proposed in [3]_. The
     ranks at each point are not sufficient for 'BD2', since the same two curves

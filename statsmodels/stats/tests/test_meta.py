@@ -12,6 +12,7 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
+from scipy import stats
 
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.regression.linear_model import WLS
@@ -366,6 +367,16 @@ class TestEffSmdMeta:
         assert_allclose(eff, yi_m, rtol=1e-13)
         assert_allclose(var_eff, vi_m, rtol=1e-13)
 
+    @pytest.mark.parametrize("convert", [list, tuple])
+    def test_smd_sequences(self, convert):
+        # lists and tuples are array_like, they raised TypeError (list ** 2);
+        # the values are those of the arrays, checked against R in test_smd
+        eff_arr, var_arr = effectsize_smd(*self.dta)
+        eff, var_eff = effectsize_smd(*(convert(row.tolist()) for row in self.dta))
+        assert isinstance(eff, np.ndarray)
+        assert_allclose(eff, eff_arr, rtol=1e-14)
+        assert_allclose(var_eff, var_arr, rtol=1e-14)
+
 
 class TestMetaK1:
 
@@ -450,6 +461,23 @@ class TestMetaK1:
         assert_allclose(pv, res.QEp, atol=1e-10)
         assert_allclose(q, res.QE, atol=1e-10)
         assert_allclose(df, 9 - 1, atol=1e-10)
+
+    def test_pm_maxiter(self):
+        # With maxiter=1 the Paule-Mandel iteration stops after its first
+        # Newton step from tau2 = 0 (DerSimonian and Kacker 2007, appendix 8):
+        # tau2 = (Q - (k - 1)) / sum(w**2 * (y - m)**2) with the fixed effects
+        # weights w = 1 / v and mean m.
+        eff, var_eff = self.eff, self.var_eff
+        w = 1 / var_eff
+        resid_sq = (eff - w @ eff / w.sum()) ** 2
+        tau2_step = (w @ resid_sq - (len(eff) - 1)) / (w**2 @ resid_sq)
+
+        res = combine_effects(eff, var_eff, method_re="pm", maxiter=1)
+        assert_allclose(res.tau2, tau2_step, rtol=1e-13)
+        w_re = 1 / (var_eff + tau2_step)
+        assert_allclose(res.mean_effect_re, w_re @ eff / w_re.sum(), rtol=1e-13)
+        # one step is not yet the converged estimate of metafor
+        assert abs(res.tau2 - results_meta.exk1_metafor.tau2) > 0.1
 
     def test_dl(self):
         res = results_meta.exk1_dl
@@ -638,9 +666,30 @@ def test_conf_int_samples():
 
     # a user-provided ci_func is used directly
     sentinel = (np.zeros(k), np.ones(k))
-    ci_custom = res.conf_int_samples(alpha=0.2, ci_func=lambda alpha, **kw: sentinel)
+    ci_custom = res.conf_int_samples(
+        alpha=0.05, use_t=False, ci_func=lambda alpha, **kw: sentinel
+    )
     assert ci_custom is sentinel
     assert res.ci_sample_distr == "ci_func"
+
+
+def test_conf_int_samples_changed_nobs():
+    effects = np.array([2.5, 3.5])
+    res = combine_effects(effects, np.ones(2), use_t=True)
+    alpha = 0.05
+    res.conf_int_samples(alpha=alpha, use_t=True, nobs=100)
+
+    ci = res.conf_int_samples(alpha=alpha, use_t=True, nobs=np.array([3, 3]))
+    # Closed-form upper quantile of Student's t with 2 degrees of freedom.
+    # SciPy 1.14 (minimum supported and used by Pyodide) differs from this
+    # closed form by ~1e-11, so keep the tolerance version-robust.
+    p = 1 - alpha
+    critical_value = np.sqrt(2) * p / np.sqrt(1 - p**2)
+    expected = (effects - critical_value, effects + critical_value)
+    assert_allclose(ci, expected, rtol=1e-9, atol=0)
+
+    summary, _ = res.summary_array(alpha=alpha)
+    assert_allclose(summary[:2, 2:4], np.column_stack(expected), rtol=1e-9, atol=0)
 
 
 def test_combine_effects_invalid_inputs_raises():
@@ -731,6 +780,41 @@ def test_combine_effects_dl_metafor(method_re, case):
     assert_allclose(res.h2, res_dl.H2, rtol=1e-12)
 
 
+def test_summary_frame_row_names_and_default_use_t():
+    # use_t=None in summary_frame is the use_t of combine_effects (False),
+    # row_names label the studies; R metafor 5.2.1 values of ex_het6 for the
+    # random and fixed effects rows, see test_combine_effects_dl_metafor.
+    eff = np.array([0.1, 0.5, 0.9, 0.3, 1.2, -0.2])
+    var = np.array([0.02, 0.05, 0.03, 0.04, 0.06, 0.02])
+    names = ["Avon", "Bath", "Cork", "Derby", "Ely", "Fife"]
+    res = combine_effects(eff, var, method_re="dl", row_names=names)
+
+    frame = res.summary_frame()
+    assert list(frame.index) == [
+        *names,
+        "fixed effect",
+        "random effect",
+        "fixed effect wls",
+        "random effect wls",
+    ]
+    assert list(frame.columns) == ["eff", "sd_eff", "ci_low", "ci_upp", "w_fe", "w_re"]
+    crit = stats.norm.isf(0.025)
+    assert_allclose(frame.loc[names, "ci_low"], eff - crit * np.sqrt(var), rtol=1e-13)
+    assert_allclose(frame.loc[names, "ci_upp"], eff + crit * np.sqrt(var), rtol=1e-13)
+    res_dl, res_fe = results_meta.ex_het6_dl, results_meta.ex_het6_fe
+    assert_allclose(
+        frame.loc["random effect", ["eff", "sd_eff", "ci_low", "ci_upp"]],
+        [res_dl.b, res_dl.se, res_dl.ci_lb, res_dl.ci_ub],
+        rtol=1e-12,
+    )
+    assert_allclose(
+        frame.loc["fixed effect", ["eff", "sd_eff", "ci_low", "ci_upp"]],
+        [res_fe.b, res_fe.se, res_fe.ci_lb, res_fe.ci_ub],
+        rtol=1e-12,
+    )
+    assert_allclose(frame.loc[names, "w_fe"].sum(), 1, rtol=1e-13)
+
+
 @pytest.mark.parametrize("method_re", ["dl", "chi2", "pm", "iterated"])
 def test_combine_effects_h2_i2_floor(method_re):
     # GH#10520: h2 = q / (k - 1) is below 1 and i2 = 1 - 1 / h2 is negative if
@@ -812,6 +896,43 @@ def test_combine_effects_list_input(convert):
         combine_effects(convert(eff), convert([0.04, -0.09, 0.05, 0.06]))
 
 
+@pytest.mark.parametrize("column", ["ndarray", "list", "DataFrame"])
+def test_combine_effects_one_column(column):
+    # A single column is a 1-d sample. An (n, 1) array gave arrays as results,
+    # one-column DataFrames with different names wrong values, and
+    # summary_frame raised. R metafor values of ex_het6, see
+    # test_combine_effects_dl_metafor.
+    eff = np.array([0.1, 0.5, 0.9, 0.3, 1.2, -0.2])
+    var = np.array([0.02, 0.05, 0.03, 0.04, 0.06, 0.02])
+    if column == "ndarray":
+        effect, variance = eff[:, None], var[:, None]
+    elif column == "list":
+        effect, variance = eff[:, None].tolist(), var[:, None].tolist()
+    else:
+        effect, variance = pd.DataFrame({"eff": eff}), pd.DataFrame({"var": var})
+    res = combine_effects(effect, variance, method_re="dl")
+    res_dl, res_fe = results_meta.ex_het6_dl, results_meta.ex_het6_fe
+
+    assert np.ndim(res.mean_effect_re) == 0
+    assert_allclose(res.tau2, res_dl.tau2, rtol=1e-12)
+    assert_allclose(res.mean_effect_re, res_dl.b, rtol=1e-13)
+    assert_allclose(res.sd_eff_w_re, res_dl.se, rtol=1e-12)
+    assert_allclose(res.mean_effect_fe, res_fe.b, rtol=1e-13)
+    assert_allclose(res.q, res_dl.QE, rtol=1e-12)
+    frame = res.summary_frame()
+    assert frame.shape == (10, 6)
+    assert_allclose(frame.loc["random effect", "eff"], res_dl.b, rtol=1e-13)
+    assert isinstance(res.eff, pd.Series) is (column == "DataFrame")
+
+
+def test_combine_effects_one_sample_raises():
+    # one sample gave nan with RuntimeWarnings: k - 1 = 0 degrees of freedom
+    with pytest.raises(ValueError, match="at least two samples, got 1"):
+        combine_effects(np.array([0.1]), np.array([0.02]))
+    with pytest.raises(ValueError, match="at least two samples, got 1"):
+        combine_effects(pd.DataFrame({"eff": [0.1]}), pd.DataFrame({"var": [0.02]}))
+
+
 def test_combine_effects_series_input():
     # pandas input is used as it is
     eff = np.array([0.1, 0.5, 0.9, 0.3, 1.2, -0.2])
@@ -825,6 +946,33 @@ def test_combine_effects_series_input():
     assert_allclose(res.tau2, res_arr.tau2, rtol=1e-14)
     assert_allclose(res.mean_effect_re, res_arr.mean_effect_re, rtol=1e-14)
     assert_allclose(res.sd_eff_w_re, res_arr.sd_eff_w_re, rtol=1e-14)
+
+
+@pytest.mark.parametrize("use_t", [0, np.False_])
+def test_combine_effects_use_t_false_values(use_t):
+    # Only use_t=False gave normal intervals, 0 or numpy.False_ gave t
+    # intervals. R metafor values of ex_het6, see test_combine_effects_dl_metafor.
+    from scipy import stats as sp_stats
+
+    eff = np.array([0.1, 0.5, 0.9, 0.3, 1.2, -0.2])
+    var = np.array([0.02, 0.05, 0.03, 0.04, 0.06, 0.02])
+    res_dl, res_fe = results_meta.ex_het6_dl, results_meta.ex_het6_fe
+
+    res = combine_effects(eff, var, method_re="dl", use_t=use_t)
+    ci = res.conf_int()
+    assert_allclose(ci[1], [res_dl.ci_lb, res_dl.ci_ub], rtol=1e-12)
+    assert_allclose(ci[0], [res_fe.ci_lb, res_fe.ci_ub], rtol=1e-12)
+    ci_low, ci_upp = res.conf_int_samples()
+    crit = sp_stats.norm.isf(0.025)
+    assert_allclose(ci_upp, eff + crit * np.sqrt(var), rtol=1e-13)
+    assert res.ci_sample_distr == "normal"
+    # nobs is only used for t intervals
+    ci_low, ci_upp = res.conf_int_samples(alpha=0.1, nobs=10)
+    assert_allclose(ci_upp, eff + sp_stats.norm.isf(0.05) * np.sqrt(var), rtol=1e-13)
+    assert res.ci_sample_distr == "normal"
+
+    res_t = combine_effects(eff, var, method_re="dl", use_t=True)
+    assert_allclose(res_t.conf_int(use_t=use_t)[1], ci[1], rtol=1e-13)
 
 
 def test_effectsize_2proportions_invalid_counts_raises():
@@ -844,3 +992,169 @@ def test_effectsize_2proportions_invalid_counts_raises():
     assert np.isfinite(eff).all()
     eff, var_eff = effectsize_2proportions(20, 20, 30, 30)
     assert np.isfinite(eff).all()
+
+
+@pytest.mark.parametrize("offset", [0.0, 2.0**40])
+def test_combine_effects_cochran_q_with_large_common_offset(offset):
+    # With unit variances, eff = offset + (-2, 0, 2) gives Q = 8
+    # and DerSimonian-Laird tau^2 = (8 - 2) / (3 - 1) = 3.
+    eff = np.array([-2.0, 0.0, 2.0]) + offset
+    res = combine_effects(eff, np.ones(3), method_re="dl")
+    assert_allclose(res.q, 8.0, rtol=1e-12, atol=0)
+    assert_allclose(res.tau2, 3.0, rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("offset", [0.0, 2.0**52, -(2.0**52)])
+@pytest.mark.parametrize(
+    ("variance", "expected_q"), [([1.0, 1.0], 0.5), ([1.0, 3.0], 0.25)]
+)
+def test_combine_effects_cochran_q_resolves_sub_ulp_weighted_mean(
+    offset, variance, expected_q
+):
+    # With two effects, Q = (eff[1] - eff[0])**2 / (var[0] + var[1]).
+    # The mean at a large common offset may not itself be representable.
+    eff = np.array([offset, offset + 1])
+    res = combine_effects(eff, np.array(variance), method_re="dl")
+    assert_allclose(res.q, expected_q, rtol=1e-15, atol=0)
+    assert_equal(res.tau2, 0)
+
+
+def test_combine_effects_cochran_q_low_weight_outlier():
+    # The first effect is far from the others but has negligible weight.
+    # Q was rounded from the pairwise identity sum(w_i w_j (x_i-x_j)^2)
+    # over i < j, divided by sum(w), using the exact binary64 input values.
+    effect = np.array([1e4, 0.3, 1.1, 2.7, 1.9])
+    variance = np.array([1e12, 1, 2, 1, 3])
+    res = combine_effects(effect, variance, method_re="dl")
+    assert_allclose(res.q, 3.0118646763551213, rtol=1e-14, atol=0)
+
+
+def test_combine_effects_cochran_q_codata():
+    # CODATA 2022 (p. 54): three measurements of the inverse fine-structure
+    # constant, with the reported standard uncertainties squared.
+    # https://physics.nist.gov/cuu/pdf/JPCRD2022CODATA.pdf#page=54
+    # References are from exact rational arithmetic on the binary64 inputs,
+    # using Q = sum_{i < j} w_i w_j (eff_i - eff_j)^2 / sum_i w_i.
+    effect = np.array([137.035999046, 137.035999206, 137.035999166])
+    variance = np.array([729e-18, 121e-18, 225e-18])
+    res = combine_effects(effect, variance, method_re="dl")
+    assert_allclose(res.q, 31.0199400789365, rtol=1e-12, atol=0)
+    assert_allclose(res.tau2, 3.77203880675326e-15, rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("tau2_start", [0.0, 0.5, 0.9, 1.0, 2.0, 10.0, 1e200])
+def test_combine_effects_pm_tau2_start_closed_form(tau2_start):
+    # GH#12144: With equal variances 0.1 and effects [0, 1, 2], the weighted
+    # mean is 1 for every tau2 >= 0 and Q(tau2) = 2 / (0.1 + tau2).
+    # Solving Q(tau2) = k - 1 = 2 gives exact tau2 = 0.9 and
+    # sd_eff_w_re = sqrt((0.1 + 0.9) / 3) = 1 / sqrt(3).
+    effect = np.array([0.0, 1.0, 2.0])
+    variance = np.array([0.1, 0.1, 0.1])
+
+    tau2, converged = _fit_tau_iterative(
+        effect, variance, tau2_start=tau2_start, atol=1e-10
+    )
+    assert converged is True
+    assert_allclose(tau2, 0.9, rtol=1e-9, atol=0)
+
+    res = combine_effects(
+        effect, variance, method_re="pm", tau2_start=tau2_start, atol=1e-10
+    )
+    assert_allclose(res.tau2, 0.9, rtol=1e-9, atol=0)
+    assert_allclose(res.mean_effect_re, 1.0, rtol=1e-13, atol=0)
+    assert_allclose(res.sd_eff_w_re, np.sqrt(1.0 / 3.0), rtol=1e-9, atol=0)
+
+
+def test_combine_effects_pm_tau2_start_warm_start():
+    # GH#12144: Warm-starting a leave-one-out Paule-Mandel fit from the
+    # full-sample tau2 (which exceeds the leave-one-out root) should match
+    # both the cold-start estimate and an independent root-finder solution.
+    from scipy.optimize import brentq
+
+    effect = np.array([0.10, 0.25, 0.30, 0.45, 0.60, 1.20])
+    variance = np.array([0.04, 0.03, 0.05, 0.04, 0.03, 0.05])
+
+    full = combine_effects(effect, variance, method_re="pm", atol=1e-12)
+    eff_loo = effect[1:]
+    var_loo = variance[1:]
+
+    def pm_ee(t2):
+        w = 1.0 / (var_loo + t2)
+        m = w.dot(eff_loo) / w.sum()
+        return w.dot((eff_loo - m) ** 2) - (len(eff_loo) - 1)
+
+    tau2_ref = brentq(pm_ee, 0.0, 10.0, xtol=1e-14, rtol=1e-14)
+    assert full.tau2 > tau2_ref
+
+    cold = combine_effects(eff_loo, var_loo, method_re="pm", atol=1e-12)
+    warm = combine_effects(
+        eff_loo, var_loo, method_re="pm", tau2_start=full.tau2, atol=1e-12
+    )
+    assert_allclose(cold.tau2, tau2_ref, rtol=1e-10, atol=0)
+    assert_allclose(warm.tau2, tau2_ref, rtol=1e-10, atol=0)
+    assert_allclose(warm.mean_effect_re, cold.mean_effect_re, rtol=1e-12)
+    assert_allclose(warm.sd_eff_w_re, cold.sd_eff_w_re, rtol=1e-10)
+
+
+@pytest.mark.parametrize("tau2_start", [0.0, 0.5, 1.0, 10.0])
+def test_combine_effects_pm_tau2_start_truncated_zero(tau2_start):
+    # Homogeneous studies (Q(0) < k - 1) must still truncate at tau2 = 0
+    # regardless of tau2_start.
+    eff = np.array([0.30, 0.32, 0.28, 0.31])
+    var = np.array([0.04, 0.09, 0.05, 0.06])
+    tau2, converged = _fit_tau_iterative(eff, var, tau2_start=tau2_start)
+    assert tau2 == 0
+    assert converged is True
+
+    res = combine_effects(eff, var, method_re="pm", tau2_start=tau2_start)
+    assert res.tau2 == 0
+    assert_allclose(res.mean_effect_re, res.mean_effect_fe, rtol=1e-13)
+
+    # Without clamping tau2 + delta at 0, starting at 1.0 steps into negative
+    # tau2 and produces nan on this data.
+    eff_clamp = np.array([-0.02, 0.26, 0.51])
+    var_clamp = np.array([0.26, 0.34, 0.18])
+    res_clamp = combine_effects(
+        eff_clamp, var_clamp, method_re="pm", tau2_start=tau2_start
+    )
+    assert res_clamp.tau2 == 0.0
+    assert_allclose(res_clamp.mean_effect_re, res_clamp.mean_effect_fe, rtol=1e-13)
+
+    # Identical effects (Q(tau2) == 0 and derivative == 0) must not divide
+    # by zero when tau2_start > 0.
+    eff0 = np.full(3, 0.5)
+    var0 = np.array([0.25, 0.5, 1.0])
+    tau2_0, converged_0 = _fit_tau_iterative(eff0, var0, tau2_start=tau2_start)
+    assert tau2_0 == 0
+    assert converged_0 is True
+
+
+def test_fit_tau_iterative_negative_tau2_start_raises():
+    eff = np.array([0.0, 1.0, 2.0])
+    var = np.array([0.1, 0.1, 0.1])
+    with pytest.raises(ValueError, match="tau2_start must be non-negative"):
+        _fit_tau_iterative(eff, var, tau2_start=-0.1)
+    with pytest.raises(ValueError, match="tau2_start must be non-negative"):
+        combine_effects(eff, var, method_re="pm", tau2_start=-0.1)
+
+
+def test_fit_tau_iterative_loose_atol_positive_start():
+    # With homogeneous effects and a loose atol, ee < 0 at a positive start
+    # satisfies np.allclose(ee, 0, atol=atol), but Q(0) <= k - 1 so tau2 = 0.
+    eff_hom = np.array([1.0, 1.0, 1.0])
+    var_hom = np.array([10.0, 10.0, 10.0])
+    tau2_hom, converged_hom = _fit_tau_iterative(
+        eff_hom, var_hom, tau2_start=5.0, atol=2.0
+    )
+    assert tau2_hom == 0.0
+    assert converged_hom is True
+
+    # With a positive root (tau2 = 0.9), starting slightly above it with ee < 0
+    # within atol should keep the positive estimate rather than truncating.
+    eff_het = np.array([0.0, 1.0, 2.0])
+    var_het = np.array([0.1, 0.1, 0.1])
+    tau2_het, converged_het = _fit_tau_iterative(
+        eff_het, var_het, tau2_start=0.9 + 1e-4, atol=1e-2
+    )
+    assert converged_het is True
+    assert_allclose(tau2_het, 0.9 + 1e-4, rtol=1e-12, atol=0)

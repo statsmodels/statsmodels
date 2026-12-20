@@ -5,8 +5,11 @@ Author: Chad Fulton
 License: BSD-3
 """
 import numpy as np
+import pandas as pd
 
+from statsmodels.base.data import _make_exog_names
 import statsmodels.base.wrapper as wrap
+from statsmodels.tools.validation.validation import _to_float
 from statsmodels.tsa.regime_switching import markov_switching
 
 
@@ -23,18 +26,27 @@ class MarkovRegression(markov_switching.MarkovSwitching):
     trend : {'n', 'c', 't', 'ct'}, optional
         Whether or not to include a trend. To include an intercept, time trend,
         or both, set `trend='c'`, `trend='t'`, or `trend='ct'`. For no trend,
-        set `trend='n'`. Default is an intercept.
+        set `trend='n'`. Default is an intercept. The time trend is
+        1, 2, ..., nobs.
     exog : array_like, optional
-        Array of exogenous regressors, shaped nobs x k.
+        Array of exogenous regressors, shaped (nobs, k), or (nobs,) for a
+        single regressor.
     order : int, optional
         The order of the model describes the dependence of the likelihood on
-        previous regimes. This depends on the model in question and should be
-        set appropriately by subclasses.
+        previous regimes. It is used by subclasses such as
+        `MarkovAutoregression`. The likelihood of a Markov switching
+        regression depends only on the current regime, so `order` should be
+        left at its default of 0.
     exog_tvtp : array_like, optional
         Array of exogenous or lagged variables to use in calculating
         time-varying transition probabilities (TVTP). TVTP is only used if this
         variable is provided. If an intercept is desired, a column of ones must
         be explicitly included in this array.
+
+        .. versionchanged:: 0.16.0
+
+           Raises ``MissingDataError`` if ``exog_tvtp`` contains NaN or inf.
+           The ``missing`` option does not apply to ``exog_tvtp``.
     switching_trend : bool or sequence of bool, optional
         If a boolean, sets whether or not all trend coefficients are
         switching across regimes. If a sequence, should be of length equal
@@ -77,9 +89,22 @@ class MarkovRegression(markov_switching.MarkovSwitching):
     i.e., the model is a dynamic linear regression where the coefficients and
     the variance of the error term may be switching across regimes.
 
+    .. versionchanged:: 0.16.0
+
+       With a trend, the coefficients of a pandas `exog` are named after its
+       columns, and the time trend is named "trend" (the columns of an
+       ndarray `exog` are "x1", "x2", ... after it). Before, a pandas
+       `exog` lost its column names, and the time trend was named like an
+       exog column, such as "x1".
+
     The `trend` is accommodated by prepending columns to the `exog` array. Thus
     if `trend='c'`, the passed `exog` array should not already have a column of
     ones.
+
+    .. versionchanged:: 0.16.0
+
+       `trend` is case-insensitive. Before, an uppercase `trend` such as
+       `'C'` was accepted, but no trend was added to the model.
 
     See the notebook `Markov switching dynamic regression
     <../examples/notebooks/generated/markov_regression.html>`__ for an
@@ -106,24 +131,33 @@ class MarkovRegression(markov_switching.MarkovSwitching):
         self.switching_variance = switching_variance
 
         # Exogenous data
-        self.k_exog, exog = markov_switching.prepare_exog(exog)
+        self.k_exog, exog = markov_switching.prepare_exog(_to_float(exog))
 
         # Trend
         nobs = len(endog)
         self.k_trend = 0
         self._k_exog = self.k_exog
         trend_exog = None
-        if trend == "c":
+        if self.trend == "c":
             trend_exog = np.ones((nobs, 1))
             self.k_trend = 1
-        elif trend == "t":
+        elif self.trend == "t":
             trend_exog = (np.arange(nobs) + 1)[:, np.newaxis]
             self.k_trend = 1
-        elif trend == "ct":
+        elif self.trend == "ct":
             trend_exog = np.c_[np.ones((nobs, 1)),
                                (np.arange(nobs) + 1)[:, np.newaxis]]
             self.k_trend = 2
+        exog_names = None
         if trend_exog is not None:
+            # Name the trend columns as other TSA models do, and keep the names
+            # of the exog columns, which np.c_ drops
+            trend_names = {"c": ["const"], "t": ["trend"], "ct": ["const", "trend"]}
+            exog_names = trend_names[self.trend]
+            if isinstance(exog, pd.DataFrame):
+                exog_names += list(exog.columns)
+            elif exog is not None:
+                exog_names += _make_exog_names(exog)
             exog = trend_exog if exog is None else np.c_[trend_exog, exog]
             self._k_exog += self.k_trend
 
@@ -131,14 +165,17 @@ class MarkovRegression(markov_switching.MarkovSwitching):
         super().__init__(
             endog, k_regimes, order=order, exog_tvtp=exog_tvtp, exog=exog,
             dates=dates, freq=freq, missing=missing)
+        if exog_names is not None:
+            self.data.xnames = exog_names
 
         # Switching options
-        if self.switching_trend is True or self.switching_trend is False:
-            self.switching_trend = [self.switching_trend] * self.k_trend
+        # A scalar (bool, numpy bool or 0/1) applies to every coefficient
+        if np.ndim(self.switching_trend) == 0:
+            self.switching_trend = [bool(self.switching_trend)] * self.k_trend
         elif len(self.switching_trend) != self.k_trend:
             raise ValueError("Invalid iterable passed to `switching_trend`.")
-        if self.switching_exog is True or self.switching_exog is False:
-            self.switching_exog = [self.switching_exog] * self.k_exog
+        if np.ndim(self.switching_exog) == 0:
+            self.switching_exog = [bool(self.switching_exog)] * self.k_exog
         elif len(self.switching_exog) != self.k_exog:
             raise ValueError("Invalid iterable passed to `switching_exog`.")
 
@@ -162,8 +199,9 @@ class MarkovRegression(markov_switching.MarkovSwitching):
         Returns
         -------
         predict : ndarray
-            Array of predictions conditional on current, and possibly past,
-            regimes
+            Array of predictions conditional on the current regime, shaped
+            (k_regimes, 1, nobs). The second axis has length one because the
+            prediction does not depend on the previous regime.
         """
         params = np.array(params, ndmin=1)
 
@@ -235,6 +273,29 @@ class MarkovRegression(markov_switching.MarkovSwitching):
 
         return result, params1
 
+    def _check_em_variance(self, variance):
+        """
+        Raise if the EM step estimated a variance that is not positive
+
+        A variance of zero is on the boundary of the parameter space, where
+        the likelihood is unbounded; it occurs when the smoothed probabilities
+        of a regime are concentrated on observations that its coefficients
+        fit exactly. A variance of NaN occurs when a regime has zero
+        probability in every period. Either makes the next EM iteration fail.
+        """
+        names = np.asarray(self.param_names)[self.parameters["variance"]]
+        for name, value in zip(names, np.atleast_1d(variance), strict=True):
+            if not value > 0:
+                raise ValueError(
+                    f"The EM step estimated {name} = {value}. A variance of "
+                    "zero is on the boundary of the parameter space, where "
+                    "the likelihood is unbounded: a regime fits the "
+                    "observations that it is assigned to exactly. A variance "
+                    "of NaN means that a regime has zero probability in every "
+                    "period. Use fewer regimes, switching_variance=False, "
+                    "other start parameters or more observations."
+                )
+
     def _em_exog(self, result, endog, exog, switching, tmp=None):
         """EM step for regression coefficients"""
         k_exog = exog.shape[1]
@@ -261,7 +322,7 @@ class MarkovRegression(markov_switching.MarkovSwitching):
 
         return coeffs
 
-    def _em_variance(self, result, endog, exog, betas, tmp=None):
+    def _em_variance(self, result, endog, exog, betas, tmp):
         """EM step for variances"""
         k_exog = 0 if exog is None else exog.shape[1]
 
@@ -278,8 +339,6 @@ class MarkovRegression(markov_switching.MarkovSwitching):
                     np.sum(result.smoothed_marginal_probabilities[i]))
         else:
             variance = 0
-            if tmp is None:
-                tmp = np.sqrt(result.smoothed_marginal_probabilities)
             for i in range(self.k_regimes):
                 tmp_endog = tmp[i] * endog
                 if k_exog > 0:
@@ -289,6 +348,7 @@ class MarkovRegression(markov_switching.MarkovSwitching):
                     resid = tmp_endog
                 variance += np.sum(resid**2)
             variance /= self.nobs
+        self._check_em_variance(variance)
         return variance
 
     @property
@@ -331,7 +391,15 @@ class MarkovRegression(markov_switching.MarkovSwitching):
 
     @property
     def param_names(self):
-        """(list of str) List of human readable parameter names (for parameters actually included in the model)"""
+        """
+        List of human-readable parameter names for parameters included in the model
+
+        .. versionchanged:: 0.16.0
+
+           A coefficient that does not switch has no regime suffix, even when
+           other coefficients switch. Before, it had the suffix of the last
+           regime, such as `x2[1]`.
+        """
         # Inherited parameters
         param_names = np.array(
             markov_switching.MarkovSwitching.param_names.fget(self),
@@ -341,7 +409,9 @@ class MarkovRegression(markov_switching.MarkovSwitching):
         if np.any(self.switching_coeffs):
             for i in range(self.k_regimes):
                 param_names[self.parameters[i, "exog"]] = [
-                    f"{exog_name}[{i:d}]" for exog_name in self.exog_names]
+                    f"{exog_name}[{i:d}]" if switching else exog_name
+                    for exog_name, switching in zip(
+                        self.exog_names, self.switching_coeffs, strict=True)]
         else:
             param_names[self.parameters["exog"]] = self.exog_names
 
@@ -371,6 +441,7 @@ class MarkovRegression(markov_switching.MarkovSwitching):
             Array of constrained parameters which may be used in likelihood
             evaluation.
         """
+        unconstrained = np.asarray(unconstrained)
         # Inherited parameters
         constrained = super().transform_params(
             unconstrained)
@@ -401,6 +472,7 @@ class MarkovRegression(markov_switching.MarkovSwitching):
         unconstrained : ndarray
             Array of unconstrained parameters used by the optimizer.
         """
+        constrained = np.asarray(constrained)
         # Inherited parameters
         unconstrained = super().untransform_params(
             constrained)
@@ -426,11 +498,13 @@ class MarkovRegressionResults(markov_switching.MarkovSwitchingResults):
         The fitted model instance
     params : ndarray
         Fitted parameters
-    filter_results : HamiltonFilterResults or KimSmootherResults instance
+    results : HamiltonFilterResults or KimSmootherResults instance
         The underlying filter and, optionally, smoother output
     cov_type : str, optional
         The type of covariance matrix estimator to use. Can be one of 'approx',
-        'opg', 'robust', or 'none'.
+        'opg', 'robust', or 'none'. Default is 'opg'.
+    cov_kwds : dict, optional
+        Keywords for alternative covariance estimators.
 
     Attributes
     ----------
@@ -438,7 +512,7 @@ class MarkovRegressionResults(markov_switching.MarkovSwitchingResults):
         A reference to the model that was fit.
     filter_results : HamiltonFilterResults or KimSmootherResults instance
         The underlying filter and, optionally, smoother output
-    nobs : float
+    nobs : int
         The number of observations used to fit the model.
     params : ndarray
         The parameters of the model.

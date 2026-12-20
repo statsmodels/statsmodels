@@ -1,0 +1,9 @@
+- The ``cv_ls`` bandwidth search of
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelReg` and
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelCensoredReg`
+  gives the largest float as the criterion of a bandwidth at which an
+  observation has no leave-one-out neighbour, and doubles the continuous
+  bandwidths of the starting value until the criterion is defined. Such
+  bandwidths gave nan with the local constant estimator and a wrong value with
+  the local linear one, so that with bounded kernels such as tricube the
+  search could end at its starting value. :pr:`11870`

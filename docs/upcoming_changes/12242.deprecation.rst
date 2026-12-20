@@ -1,0 +1,17 @@
+- Complex data with a nonzero imaginary part are also deprecated in functions
+  and classes that returned complex results without a warning: the ARIMA
+  estimators ``burg``, ``durbin_levinson``, ``hannan_rissanen``,
+  ``innovations``, ``innovations_mle``, ``statespace`` and ``yule_walker``;
+  ``group_sums``, ``het_goldfeldquandt``, ``test_chisquare_binning``,
+  ``distance_statistics``, ``test_cov_spherical``, ``test_cov_diagonal``,
+  ``test_cov_blockdiagonal``, ``test_cov_oneway``, ``anova_generic``, the
+  oneway tests, ``AnovaRM``, ``DescrStatsW``, ``Description`` and
+  ``DescStatUV``; ``cov_ogk``, ``CovDetMCD``, ``CovDetS`` and ``CovDetMM``;
+  ``get_knots_bsplines`` and the univariate GAM smoothers, ``cdf``, ``pdf`` and
+  ``logpdf`` of ``CopulaDistribution``,
+  ``PoissonDiagnostic.test_poisson_zeroinflation``, ``ProcessMLE``,
+  ``SurvfuncRight``, ``exog`` of the ``predict`` method of results and ``data``
+  of ``from_formula``; and ``plot_corr``, ``mosaic``, ``scatter_ellipse``,
+  ``ceres_resids``, ``add_ellipse``, ``violinplot`` and ``beanplot``. They give
+  a ``FutureWarning`` and will raise a ``TypeError`` after statsmodels 0.18 is
+  released. :pr:`12242`

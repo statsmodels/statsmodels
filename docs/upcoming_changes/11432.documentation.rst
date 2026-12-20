@@ -1,0 +1,3 @@
+- The docstring of ``csv2st`` in ``statsmodels.iolib.table``
+  says that ``csvfile`` can be any path-like object, and the
+  example of ``SimpleTable`` can be run. :pr:`11432`

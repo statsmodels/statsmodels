@@ -1,0 +1,4 @@
+- ``combine_effects`` uses a single column of effects or variances, an (n, 1)
+  array or a one-column DataFrame, as a 1-d sample. It gave arrays where the
+  results are scalars, wrong values for DataFrames with different column names,
+  and ``summary_frame`` raised. :pr:`11767`

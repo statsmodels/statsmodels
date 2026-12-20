@@ -1,0 +1,2 @@
+- Added an example of using ``Poisson.fit_constrained`` to share a rate ratio
+  across age groups with different exposure times. :pr:`12134`

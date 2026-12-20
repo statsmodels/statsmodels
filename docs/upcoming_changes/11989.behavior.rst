@@ -1,0 +1,5 @@
+- ``fit(use_transparams=True)`` of ``GeneralizedPoisson`` and
+  ``NegativeBinomialP`` with a gradient method, such as the default ``bfgs``,
+  uses the score of the log of alpha and log transformed start values. It used
+  a wrong gradient and returned wrong, unconverged estimates without a
+  warning. :pr:`11989`

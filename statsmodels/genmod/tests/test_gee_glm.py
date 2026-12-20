@@ -25,6 +25,20 @@ class CheckGEEGLM:
         assert_allclose(res1.resid_anscombe, res2.resid_anscombe, rtol=1e-6, atol=1e-10)
         assert_allclose(res1.resid_working, res2.resid_working, rtol=1e-6, atol=1e-10)
 
+    def test_naive_conf_int(self):
+        # Under independence the naive covariance is the GLM covariance,
+        # with the same scale estimate. rtol: the two fits agree to the
+        # convergence tolerance of the GEE fit.
+        res1 = self.result1
+        res2 = self.result2
+        assert_allclose(res1.standard_errors("naive"), res2.bse.values, rtol=1e-6)
+        for alpha in [0.05, 0.2]:
+            assert_allclose(
+                res1.conf_int(alpha=alpha, cov_type="naive"),
+                res2.conf_int(alpha=alpha),
+                rtol=1e-6,
+            )
+
 
 # def test_compare_logit(self):
 class TestCompareLogit(CheckGEEGLM):

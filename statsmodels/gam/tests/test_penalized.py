@@ -7,11 +7,13 @@ Author: Josef Perktold
 from statsmodels.compat.scipy import BASINHOPPING_RNG
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
+from scipy import optimize
 
 from statsmodels.base._penalized import PenalizedMixin
 import statsmodels.base._penalties as smpen
@@ -25,7 +27,6 @@ from statsmodels.gam.generalized_additive_model import (
 from statsmodels.gam.smooth_basis import BSplines, CyclicCubicSplines
 from statsmodels.genmod.families import family
 from statsmodels.genmod.generalized_linear_model import GLM
-from statsmodels.sandbox.regression.penalized import TheilGLS
 from statsmodels.tools.linalg import matrix_sqrt, transf_constraints
 
 from .results import results_mpg_bs, results_mpg_bs_poisson, results_pls
@@ -100,39 +101,6 @@ class CheckGAMMixin:
     @pytest.mark.smoke
     def test_null_smoke(self):
         assert isinstance(self.res1.llnull, float)
-
-
-class TestTheilPLS5(CheckGAMMixin):
-
-    cov_type = "data-prior"
-
-    @classmethod
-    def setup_class(cls):
-        exog, penalty_matrix, restriction = cls._init()
-        endog = data_mcycle["accel"]
-        modp = TheilGLS(endog, exog, r_matrix=restriction)
-        # scaling of penweith in R mgcv
-        s_scale_r = 0.02630734
-        # Theil penweight uses preliminary sigma2_e to scale penweight
-        sigma_e = 1405.7950179165323
-        cls.pw = pw = 1 / sigma_e / s_scale_r
-        cls.res1 = modp.fit(pen_weight=pw, cov_type=cls.cov_type)
-        cls.res2 = results_pls.pls5
-
-        cls.rtol_fitted = 1e-7
-        cls.covp_corrfact = 0.99786932844203202
-
-    def test_cov_robust(self):
-        res1 = self.res1
-        res2 = self.res2
-        pw = res1.penalization_factor
-        res1 = res1.model.fit(pen_weight=pw, cov_type="sandwich")
-        assert_allclose(
-            np.asarray(res1.cov_params()), res2.Ve * self.covp_corrfact, rtol=1e-4
-        )
-
-    def test_null_smoke(self):
-        pytest.skip("llnull not available")
 
 
 class TestGLMPenalizedPLS5(CheckGAMMixin):
@@ -633,6 +601,50 @@ class TestGAMMPGBS(CheckGAMMixin):
         predicted = res1.predict(self.exog[2:4], res1.model.smoother.x[2:4])
         assert_allclose(predicted, res1.fittedvalues[2:4], rtol=1e-13)
         assert_allclose(predicted, res2.fitted_values[2:4], rtol=self.rtol_fitted)
+
+    def test_predict_single_smooth_row(self):
+        exog = self.exog[2:3]
+        smooth = self.bs.x[2]
+        expected = self.res2.fitted_values[2:3]
+        predicted = self.res1a.predict(exog=exog, exog_smooth=smooth)
+        pred = self.res1a.get_prediction(exog=exog, exog_smooth=smooth)
+        assert predicted.shape == pred.predicted_mean.shape == (1,)
+        assert_allclose(predicted, expected, rtol=self.rtol_fitted)
+        assert_allclose(pred.predicted_mean, expected, rtol=self.rtol_fitted)
+        expected_se = self.res1a.get_prediction().se_mean[2:3]
+        assert_allclose(pred.se_mean, expected_se, rtol=1e-12)
+
+    @pytest.mark.parametrize("smooth", [[2500.0], [2500.0, 100.0, 5.0]])
+    def test_predict_wrong_smooth_width(self, smooth):
+        msg = rf"one value per smooth variable \(2\).*got {len(smooth)}"
+        with pytest.raises(ValueError, match=msg):
+            self.res1a.predict(exog=self.exog[2:3], exog_smooth=smooth)
+
+    @pytest.mark.thread_unsafe(reason="Replaces basinhopping in scipy.optimize")
+    def test_select_penweight_rng_keywords(self, monkeypatch):
+        # seed and rng are translated to the keyword of the installed SciPy,
+        # and the default is the global random state
+        calls = []
+
+        def record(fun, start_params, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(x=np.asarray(start_params))
+
+        monkeypatch.setattr(optimize, "basinhopping", record)
+        mod = self.setup_model().model
+
+        def select(**options):
+            mod.select_penweight(**options)
+            assert {"seed", "rng"} & set(calls[-1]) == {BASINHOPPING_RNG}
+            return calls[-1][BASINHOPPING_RNG]
+
+        assert select() is np.random.mtrand._rand
+        assert isinstance(select(seed=48932091), np.random.RandomState)
+        assert isinstance(select(rng=48932091), np.random.Generator)
+        state = np.random.RandomState(48932091)
+        assert select(rng=state) is state
+        with pytest.raises(ValueError, match="seed and rng cannot both be given"):
+            mod.select_penweight(seed=1, rng=1)
 
     @pytest.mark.slow
     def test_crossval(self):

@@ -1,0 +1,7 @@
+- ``CumIncidenceRight`` with ``exog`` and ``dimred=True`` uses the risk
+  scores of the events of any cause and of the censoring for the kernel
+  weights of every cause, as documented. Before, it used the scores of the
+  events of the first cause and of censoring or any other cause, so the
+  estimates of the other causes were not corrected for censoring that
+  depends on them. Results with two or more causes change; with one cause
+  they are unchanged. :pr:`12278`

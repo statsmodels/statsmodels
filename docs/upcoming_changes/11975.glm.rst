@@ -1,0 +1,5 @@
+- ``summary2`` of ``MNLogit`` results labels the table of each equation with
+  its category, "y=<category>", as ``summary`` does, and the statistic and
+  p-value columns with z or t according to ``use_t``. The tables were labeled
+  with the position of the equation, starting with the reference category, and
+  always with t. :pr:`11975`

@@ -1,0 +1,8 @@
+- Where the local linear design of
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelReg` is singular,
+  for example with fewer observations of positive weight than coefficients,
+  the estimate uses a pseudo-inverse that depends on the scale of the data.
+  After statsmodels 0.18 is released it will add a small ridge that pulls the
+  estimate towards the local constant estimate. Points where the result will
+  change give a ``FutureWarning``, as do selected bandwidths at which it can
+  change. :pr:`11921`

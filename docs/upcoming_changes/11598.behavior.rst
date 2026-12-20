@@ -1,0 +1,7 @@
+- The F approximations of Wilks' lambda in ``stats`` of
+  :meth:`~statsmodels.multivariate.cancorr.CanCorr.corr_test` used the
+  number of endog variables where the number of exog variables belongs, so
+  the denominator degrees of freedom, F values and p-values of every row
+  were wrong when endog and exog have different numbers of variables. The
+  first row now agrees with the Wilks' lambda row of ``stats_mv``, which was
+  correct. :pr:`11598`

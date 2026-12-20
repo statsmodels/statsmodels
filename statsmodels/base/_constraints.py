@@ -23,10 +23,12 @@ class LinearConstraints:
         R matrix, 2-dim with number of columns equal to the number of
         parameters. Each row defines one constraint.
     constraint_values : ndarray
-        1-dim array of constant values.
+        Values of the constraints, 1-dim or 2-dim with one column. The
+        constraints attached to the results of ``fit_constrained`` have one
+        column.
     variable_names : list of str
         Parameter names, used only for display.
-    kwds : keyword arguments
+    **kwds
         Keywords are attached to the instance.
     """
 
@@ -64,7 +66,7 @@ class LinearConstraints:
             ss = []
             for v, name in zip(r, self.variable_names, strict=True):
                 if v != 0 and ss == []:
-                    ss += prod_string(v, name)
+                    ss += ("-" if v < 0 else "") + prod_string(v, name)
                 elif v > 0:
                     ss += " + " + prod_string(v, name)
                 elif v < 0:
@@ -76,23 +78,22 @@ class LinearConstraints:
 
     @classmethod
     def from_formula_parser(cls, lc):
-        """Class method to create instance from patsy instance
+        """Create an instance from a parsed linear constraint
 
         Parameters
         ----------
-        lc : instance
-            Instance of patsy LinearConstraint, or other instances that have
-            attributes ``lc.coefs, lc.constants, lc.variable_names``.
+        lc : LinearConstraintValues
+            The parsed constraints, as returned by
+            ``FormulaManager.get_linear_constraints``, with the attributes
+            ``constraint_matrix``, ``constraint_values`` and
+            ``variable_names``.
 
         Returns
         -------
         LinearConstraints
             Instance of this class.
         """
-        try:
-            return cls(lc.constraint_matrix, lc.constraint_values, lc.variable_names)
-        except AttributeError:
-            return cls(lc.coefs, lc.constants, lc.variable_names)
+        return cls(lc.constraint_matrix, lc.constraint_values, lc.variable_names)
 
 
 class TransformRestriction:
@@ -105,8 +106,9 @@ class TransformRestriction:
     ----------
     R : array_like
         Linear restriction matrix.
-    q : array_like or None, optional
-        Values of the linear restrictions.
+    q : array_like, optional
+        Values of the linear restrictions. The default is zero for each
+        restriction.
 
     Notes
     -----
@@ -208,45 +210,6 @@ class TransformRestriction:
         return params.dot(self.transf_mat)
 
 
-def transform_params_constraint(params, Sinv, R, q):
-    """Find the parameters that satisfy linear constraint from unconstrained
-
-    The linear constraint R params = q is imposed.
-
-    Parameters
-    ----------
-    params : array_like
-        Unconstrained parameters.
-    Sinv : ndarray, 2d, symmetric
-        Covariance matrix of the parameter estimate.
-    R : ndarray, 2d
-        Constraint matrix.
-    q : ndarray, 1d
-        Values of the constraint.
-
-    Returns
-    -------
-    params_constraint : ndarray
-        Parameters of the same length as params satisfying the constraint.
-
-    Notes
-    -----
-    This is the exact formula for OLS and other linear models. It will be
-    a local approximation for nonlinear models.
-
-    TODO: Is Sinv always the covariance matrix?
-    In the linear case it can be (X'X)^{-1} or sigmahat^2 (X'X)^{-1}.
-
-    My guess is that this is the point in the subspace that satisfies
-    the constraint that has minimum Mahalanobis distance. Proof ?
-    """
-
-    rsr = R.dot(Sinv).dot(R.T)
-
-    reduction = Sinv.dot(R.T).dot(np.linalg.solve(rsr, R.dot(params) - q))
-    return params - reduction
-
-
 def fit_constrained(model, constraint_matrix, constraint_values,
                     start_params=None, fit_kwds=None):
     # note: self is model instance
@@ -268,7 +231,7 @@ def fit_constrained(model, constraint_matrix, constraint_values,
         in exog.
     constraint_values : array_like
         This is `q` in the linear equality constraint `R params = q`.
-    start_params : array_like or None, optional
+    start_params : array_like, optional
         Starting values for the optimization. `start_params` needs to be
         given in the original parameter space and are internally
         transformed.
@@ -358,7 +321,7 @@ def fit_constrained_wrap(model, constraints, start_params=None, **fit_kwds):
         Constraints as accepted by
         ``FormulaManager.get_linear_constraints``, e.g., a string, a
         sequence of strings, or a tuple (R, q).
-    start_params : array_like or None, optional
+    start_params : array_like, optional
         Starting values for the optimization, in the original parameter
         space.
     **fit_kwds : keyword arguments
@@ -393,8 +356,17 @@ def fit_constrained_wrap(model, constraints, start_params=None, **fit_kwds):
                                               start_params=start_params,
                                               fit_kwds=fit_kwds)
     # create dummy results Instance, TODO: wire up properly
-    res = self.fit(start_params=params, maxiter=0,
+    res = self.fit(start_params=params, maxiter=0, disp=0,
                    warn_convergence=False)  # we get a wrapper back
+    # report the optimization of the constrained model, not of the dummy fit
+    # (GLM fit by IRLS has no mle_retvals)
+    status = ("converged", "iterations", "warnflag", "fcalls", "gcalls", "hcalls")
+    if hasattr(res, "mle_retvals") and hasattr(res_constr, "mle_retvals"):
+        for key in status:
+            if key in res_constr.mle_retvals:
+                res.mle_retvals[key] = res_constr.mle_retvals[key]
+            else:
+                res.mle_retvals.pop(key, None)
     res._results.params = params
     res._results.cov_params_default = cov
     cov_type = fit_kwds.get("cov_type", "nonrobust")

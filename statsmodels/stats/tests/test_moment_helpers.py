@@ -5,6 +5,7 @@ Author: Josef Perktold
 """
 import numpy as np
 from numpy.testing import assert_, assert_allclose, assert_almost_equal, assert_equal
+import pandas as pd
 import pytest
 from scipy import stats as scipy_stats
 
@@ -36,19 +37,6 @@ def test_cov2corr():
     assert_(isinstance(corr_mat, np.ndarray))
     assert_equal(corr_mat, corr)
 
-    cov_ma = np.ma.array(cov_a)
-    corr_ma = cov2corr(cov_ma)
-    assert_equal(corr_mat, corr)
-
-    assert_(isinstance(corr_ma, np.ma.core.MaskedArray))
-
-    cov_ma2 = np.ma.array(cov_a, mask=[[False, True, False],
-                                       [True, False, False],
-                                       [False, False, False]])
-
-    corr_ma2 = cov2corr(cov_ma2)
-    assert_(np.ma.allclose(corr_ma, corr, atol=1e-15))
-    assert_equal(corr_ma2.mask, cov_ma2.mask)
 
 
 ms = [([0.0, 1, 0, 3], [0.0, 1.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]),
@@ -131,6 +119,20 @@ def test_mnc2mvsk_exponential():
     assert_allclose(res, expected, atol=1e-13)
 
 
+def test_mnc2mc_exponential():
+    # Exponential(scale=1): non-central moments k!, central moments
+    # 1, 2 and 9 for k = 2, 3, 4
+    mnc = [1.0, 2.0, 6.0, 24.0]
+    assert_allclose(mnc2mc(mnc), [1.0, 1.0, 2.0, 9.0], rtol=1e-13)
+    # wmean=False returns the first central moment, zero, instead of the mean
+    assert_allclose(mnc2mc(mnc, wmean=False), [0.0, 1.0, 2.0, 9.0], rtol=1e-13)
+    # a Series is converted like a list
+    res = mnc2mc(pd.Series(mnc))
+    assert isinstance(res, list)
+    assert_allclose(res, [1.0, 1.0, 2.0, 9.0], rtol=1e-13)
+    assert_allclose(mc2mnc(pd.Series([1.0, 1.0, 2.0, 9.0])), mnc, rtol=1e-13)
+
+
 def test_mnc2mvsk_standard_normal():
     # standard normal non-central moments are 0, 1, 0, 3
     mnc = [0.0, 1.0, 0.0, 3.0]
@@ -174,3 +176,19 @@ def test_cov2corr_corr2cov_negative_scales_raise():
     assert_allclose(res.std, [2.0, 3.0])
     cov = moment_helpers.corr2cov(corr, np.array([1.0, 2.0]))
     assert_allclose(cov, [[1.0, 1.0], [1.0, 4.0]])
+
+
+@pytest.mark.parametrize(
+    "func",
+    [
+        cov2corr,
+        lambda corr: moment_helpers.corr2cov(corr, np.array([1.0, 2, 3])),
+        moment_helpers.se_cov,
+    ],
+)
+def test_masked_array_is_converted(func):
+    # the mask is ignored and the result is an ndarray, as for plain data
+    cov = np.array([[4.0, 2, 1], [2, 3, 1], [1, 1, 2]])
+    result = func(np.ma.array(cov, mask=np.eye(3, k=1, dtype=bool)))
+    assert type(result) is np.ndarray
+    assert_allclose(result, func(cov), rtol=1e-15)

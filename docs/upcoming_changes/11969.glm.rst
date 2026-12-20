@@ -1,0 +1,2 @@
+- ``fit_regularized(refit=True)`` of ``ConditionalLogit`` and
+  ``ConditionalPoisson`` works. It raised an ``AttributeError``. :pr:`11969`

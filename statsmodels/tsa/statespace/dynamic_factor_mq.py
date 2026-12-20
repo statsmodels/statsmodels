@@ -4,9 +4,8 @@ Dynamic factor model
 Author: Chad Fulton
 License: BSD-3
 """
-from statsmodels.compat.pandas import MONTH_END, QUARTER_END
-
 from collections import OrderedDict
+from copy import deepcopy
 from warnings import warn
 
 import numpy as np
@@ -24,9 +23,10 @@ from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, EstimationWarning
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import int_like, string_like
+from statsmodels.tools.validation import int_like, is_int_like, string_like
 from statsmodels.tsa.statespace import initialization, mlemodel
 from statsmodels.tsa.statespace._quarterly_ar1 import QuarterlyAR1
+from statsmodels.tsa.statespace.kalman_filter import FILTER_UNIVARIATE
 from statsmodels.tsa.statespace.kalman_smoother import (
     SMOOTHER_STATE,
     SMOOTHER_STATE_AUTOCOV,
@@ -172,6 +172,8 @@ class DynamicFactorMQStates(dict):
         If a dictionary, this defines the order of the factor blocks in the
         state vector. Otherwise, factors are ordered so that factors that load
         on more variables come first (and then alphabetically, to break ties).
+        The orders must be non-negative, and an order of 0 requires quarterly
+        variables (`k_endog_Q` > 0).
     factor_multiplicities : int or dict
         This argument provides a convenient way to specify multiple factors
         that load identically on variables. For example, one may want two
@@ -331,12 +333,12 @@ class DynamicFactorMQStates(dict):
         self.idiosyncratic_ar1 = idiosyncratic_ar1
 
         # Validate factor-related inputs
-        factors_is_int = np.issubdtype(type(factors), np.integer)
+        factors_is_int = is_int_like(factors)
         factors_is_list = isinstance(factors, (list, tuple))
-        orders_is_int = np.issubdtype(type(factor_orders), np.integer)
+        orders_is_int = is_int_like(factor_orders)
         if factor_multiplicities is None:
             factor_multiplicities = 1
-        mult_is_int = np.issubdtype(type(factor_multiplicities), np.integer)
+        mult_is_int = is_int_like(factor_multiplicities)
 
         if not (factors_is_int or factors_is_list or
                 isinstance(factors, dict)):
@@ -363,16 +365,18 @@ class DynamicFactorMQStates(dict):
             if factors_is_list:
                 factor_names = list(factors)
             else:
-                factor_names = [f"{i}" for i in range(factors)]
+                factor_names = [f"{i}" for i in range(int(factors))]
             factors = dict.fromkeys(endog_names, factor_names[:])
         _factor_names = []
         for val in factors.values():
             _factor_names.extend(val)
         factor_names = set(_factor_names)
         if orders_is_int:
-            factor_orders = dict.fromkeys(factor_names, factor_orders)
+            factor_orders = dict.fromkeys(factor_names, int(factor_orders))
         if mult_is_int:
-            factor_multiplicities = dict.fromkeys(factor_names, factor_multiplicities)
+            factor_multiplicities = dict.fromkeys(
+                factor_names, int(factor_multiplicities)
+            )
 
         # Apply the factor multiplicities
         factors, factor_orders = self._apply_factor_multiplicities(
@@ -454,6 +458,21 @@ class DynamicFactorMQStates(dict):
                              " block of factors in `factor_orders`."
                              f" Duplicate entries for {duplicate_names}")
         self.factor_names = factor_names.tolist()
+
+        # Validate the orders. A block of order 0 has states only for the
+        # lags of its factors that the quarterly variables load on.
+        orders = self.factor_block_orders
+        negative = {block: int(order) for block, order in orders.items()
+                    if order < 0}
+        if negative:
+            raise ValueError("The order of each factor block must be"
+                             f" non-negative. Got {negative}.")
+        zero = [block for block, order in orders.items() if order == 0]
+        if zero and self.k_endog_Q == 0:
+            raise ValueError("A factor block of order 0 requires quarterly"
+                             " variables: with only monthly variables, the"
+                             " order of each factor block must be at least 1."
+                             f" Got order 0 for the block(s) {zero}.")
         self.max_factor_order = np.max(self.factor_block_orders)
 
         # Re-order the columns of the endog factor mapping to reflect the
@@ -728,12 +747,12 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         the columns with quarterly variables should come afterwards. See the
         "Notes" section for details on how to set up a model with
         monthly/quarterly mixed frequency data.
-    factors : int, list of str, or dict, optional
-        Integer giving the number of (global) factors, a list with the names of
-        (global) factors, or a dictionary with:
+    factors : int, list or tuple of str, or dict, optional
+        Integer giving the number of (global) factors, a list (or tuple) with
+        the names of (global) factors, or a dictionary with:
 
         - keys : names of endogenous variables
-        - values : lists of factor names.
+        - values : lists (or tuples) of factor names.
 
         If this is an integer, then the factor names will be 0, 1, .... The
         default is a single factor that loads on all variables. Note that there
@@ -748,6 +767,14 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         If a dictionary, this defines the order of the factor blocks in the
         state vector. Otherwise, factors are ordered so that factors that load
         on more variables come first (and then alphabetically, to break ties).
+        The orders must be non-negative, and an order of 0 (factors without
+        autoregression) requires quarterly variables.
+
+        .. versionchanged:: 0.16.0
+
+           A negative order, or an order of 0 with only monthly variables,
+           raises a ValueError. Such models could not be used, and raised
+           other errors when they were created or used.
     factor_multiplicities : int or dict, optional
         This argument provides a convenient way to specify multiple factors
         that load identically on variables. For example, one may want two
@@ -765,6 +792,12 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         - values : integer describing the factor multiplicity for the factors
           in the given block
 
+        .. versionchanged:: 0.16.0
+
+           A float with an integral value, such as 2.0, or a 0-d integer
+           array is an integer, as an int is, for `factors`, `factor_orders`
+           and `factor_multiplicities`. They raised a ValueError.
+
     idiosyncratic_ar1 : bool, optional
         Whether or not to model the idiosyncratic component for each series as
         an AR(1) process. If False, the idiosyncratic component is instead
@@ -775,9 +808,18 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         "Notes" for details about how this option works with postestimation
         output. If a tuple (usually only used internally), then the tuple must
         have length 2, with each element containing a Pandas series with index
-        equal to the names of the endogenous variables. The first element
+        equal to the names of the endogenous variables, or an array_like with
+        one value for each endogenous variable. The first element
         should contain the mean values and the second element should contain
         the standard deviations. Default is True.
+
+        .. versionchanged:: 0.16.0
+
+           With an ndarray, the data are standardized with the mean and the
+           standard deviation (with ddof=1) of the observed values of each
+           variable, as with pandas data. The standard deviation used ddof=0,
+           and every standardized value of a variable with a missing value
+           was missing.
     endog_quarterly : pandas.Series or pandas.DataFrame, optional
         Observed quarterly variables. If provided, must be a Pandas Series or
         DataFrame with a DatetimeIndex or PeriodIndex at the quarterly
@@ -788,15 +830,31 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         distribution for :math:`\alpha_0` rather than :math:`\alpha_1`. See
         the "Notes" section for more details. This option is rarely used except
         for testing. Default is False.
+
+        .. versionchanged:: 0.16.0
+
+           The data are standardized with the statistics of the data, without
+           the prepended period, and a DatetimeIndex with a frequency or an
+           index without dates can be used. With an ndarray and
+           ``standardize=True``, every value of the standardized data was NaN
+           (and the loglikelihood 0), and indexes other than a PeriodIndex
+           raised an error.
     obs_cov_diag : bool, optional
-        If True and if `idiosyncratic_ar1 is True`, then this option puts small
-        positive values in the observation disturbance covariance matrix. This
+        If True, then this option puts small positive values (1e-4) on the
+        diagonal of the observation disturbance covariance matrix. If
+        `idiosyncratic_ar1=False`, the values for the monthly variables are
+        then replaced by their idiosyncratic variances, so that only those for
+        the quarterly variables are affected. This
         is not required for estimation and is rarely used except for testing.
         (It is sometimes used to prevent numerical errors, for example those
         associated with a positive semi-definite forecast error covariance
         matrix at the first time step when using EM initialization, but state
         space models in Statsmodels switch to the univariate approach in those
         cases, and so do not need to use this trick). Default is False.
+    **kwargs
+        Keyword arguments passed to `MLEModel` and the state space
+        representation, for example `initialization` (by default each block
+        of states is initialized with its stationary distribution).
 
     Notes
     -----
@@ -920,7 +978,8 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         x_{i, t} = (y_{i, t} - \bar y_i) / s_i
 
     where :math:`\bar y_i` is the sample mean and :math:`s_i` is the sample
-    standard deviation.
+    standard deviation (with ddof=1) of the observed values of variable
+    :math:`i`.
 
     By default, if standardization is applied prior to estimation, results such
     as in-sample predictions, out-of-sample forecasts, and the computation of
@@ -928,7 +987,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     output has the reverse transformation applied before it is returned to the
     user).
 
-    Standardization can be disabled by passing `standardization=False` to the
+    Standardization can be disabled by passing `standardize=False` to the
     model constructor.
 
     **Identification of factors and loadings**
@@ -953,7 +1012,9 @@ class DynamicFactorMQ(mlemodel.MLEModel):
       initializing the model with :math:`\alpha_1 \sim N(a_1, P_1)`. Other
       implementations sometimes initialize instead with
       :math:`\alpha_0 \sim N(a_0, P_0)`. We can accommodate this by prepending
-      a row of NaNs to the observed dataset.
+      a row of NaNs to the observed dataset. With a date index, the prepended
+      row is labelled with the period before the first date (a DatetimeIndex
+      must have a frequency); otherwise the dataset gets an integer index.
     - `obs_cov_diag`: the state space form in [1]_ incorporates non-zero (but
       very small) diagonal elements for the observation disturbance covariance
       matrix.
@@ -1132,7 +1193,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
 
     *Monthly / Quarterly mixed frequency*
 
-    To specify a monthly / quarterly mixed frequency model see the (Notes
+    To specify a monthly / quarterly mixed frequency model (see the Notes
     section for more details about these models):
 
     >>> mod = sm.tsa.DynamicFactorMQ(endog, endog_quarterly=endog_Q)
@@ -1166,11 +1227,12 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     certain factors, it is possible to pass a dictionary to the `factors`
     argument.
 
-    >>> factors = {'infl': ['global']
-    ...            'tbilrate': ['global']
-    ...            'realgdp': ['global', 'real']
+    >>> factors = {'infl': ['global'],
+    ...            'tbilrate': ['global'],
+    ...            'realgdp': ['global', 'real'],
     ...            'realcons': ['global', 'real']}
-    >>> mod = sm.tsa.DynamicFactorMQ(endog, endog_quarterly=endog_Q)
+    >>> mod = sm.tsa.DynamicFactorMQ(endog, endog_quarterly=endog_Q,
+    ...                              factors=factors)
     >>> print(mod.summary())
                         Model Specification: Dynamic Factor Model
     ==========================================================================
@@ -1305,6 +1367,8 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                 endog = endog.to_frame()
         elif np.ndim(endog) < 2:
             endog = np.atleast_2d(endog).T
+        else:
+            endog = np.asarray(endog)
 
         if k_endog_monthly is None:
             k_endog_monthly = endog.shape[1]
@@ -1338,15 +1402,6 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         self.idiosyncratic_ar1 = idiosyncratic_ar1
         self.init_t0 = init_t0
         self.obs_cov_diag = obs_cov_diag
-
-        if self.init_t0:
-            # TODO: test each of these options
-            if endog_is_pandas:
-                ix = pd.period_range(endog.index[0] - 1, endog.index[-1],
-                                     freq=endog.index.freq)
-                endog = endog.reindex(ix)
-            else:
-                endog = np.c_[[np.nan] * endog.shape[1], endog.T].T
 
         # Standardize endog, if requested
         # Note: endog_mean and endog_std will always each be 1-dimensional with
@@ -1382,8 +1437,14 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                 endog_std = pd.Series(endog_std, index=endog_names)
 
         elif standardize in [1, True]:
-            endog_mean = endog.mean(axis=0)
-            endog_std = endog.std(axis=0)
+            # The mean and the standard deviation (ddof=1) of the observed
+            # values of each variable, computed by pandas for an ndarray too
+            stats = pd.DataFrame(endog)
+            endog_mean = stats.mean(axis=0)
+            endog_std = stats.std(axis=0)
+            if not endog_is_pandas:
+                endog_mean = endog_mean.to_numpy()
+                endog_std = endog_std.to_numpy()
         elif standardize in [0, False]:
             endog_mean = np.zeros(endog.shape[1])
             endog_std = np.ones(endog.shape[1])
@@ -1401,6 +1462,27 @@ class DynamicFactorMQ(mlemodel.MLEModel):
 
         if self.standardize:
             endog = (endog - self._endog_mean) / self._endog_std
+
+        # Prepend a period in which every value is missing (after the
+        # standardization, which uses the statistics of the data)
+        if self.init_t0:
+            if endog_is_pandas:
+                index = endog.index
+                if isinstance(index, pd.PeriodIndex):
+                    ix = pd.period_range(index[0] - 1, index[-1], freq=index.freq)
+                elif isinstance(index, pd.DatetimeIndex):
+                    if index.freq is None:
+                        raise ValueError("`init_t0=True` requires a date index"
+                                         " with a frequency.")
+                    ix = pd.date_range(index[0] - index.freq, index[-1],
+                                       freq=index.freq)
+                else:
+                    # Without dates, the data get an integer index
+                    ix = pd.RangeIndex(len(index) + 1)
+                    endog = endog.set_axis(ix[1:], axis=0)
+                endog = endog.reindex(ix)
+            else:
+                endog = np.c_[[np.nan] * endog.shape[1], endog.T].T
 
         # Observation / states slices
         o = self._o = {
@@ -1506,18 +1588,22 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             Monthly dataset. If a quarterly dataset is given, then this must
             be a Pandas object with a PeriodIndex or DatetimeIndex at a monthly
             frequency.
-        endog_quarterly : array_like or None
+        endog_quarterly : pandas.Series, pandas.DataFrame or None
             Quarterly dataset. If not None, then this must be a Pandas object
             with a PeriodIndex or DatetimeIndex at a quarterly frequency.
 
         Returns
         -------
-        endog : array_like
+        endog : DataFrame, Series or ndarray
             If both endog_monthly and endog_quarterly were given, this is a
             Pandas DataFrame with a PeriodIndex at the monthly frequency, with
             all of the columns from `endog_monthly` ordered first and the
-            columns from `endog_quarterly` ordered afterwards. Otherwise it is
-            simply the input `endog_monthly` dataset.
+            columns from `endog_quarterly` ordered afterwards. Each quarterly
+            value is placed in the last month of its quarter, and a column name
+            that occurs more than once gets the suffixes 1, 2, ... in the order
+            of the columns. Otherwise it is a copy of the input
+            `endog_monthly` dataset, as an ndarray if it is not a Pandas
+            object.
         k_endog_monthly : int
             The number of monthly variables (which are ordered first) in the
             returned `endog` dataset.
@@ -1573,8 +1659,8 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             # Combine the datasets
             quarterly_resamp = endog_quarterly.copy()
             quarterly_resamp.index = quarterly_resamp.index.to_timestamp()
-            quarterly_resamp = quarterly_resamp.resample(QUARTER_END).first()
-            quarterly_resamp = quarterly_resamp.resample(MONTH_END).first()
+            quarterly_resamp = quarterly_resamp.resample("QE").first()
+            quarterly_resamp = quarterly_resamp.resample("ME").first()
             quarterly_resamp.index = quarterly_resamp.index.to_period()
 
             endog = pd.concat([endog_monthly, quarterly_resamp], axis=1)
@@ -1590,9 +1676,11 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                     mask = columns == name
                     columns[mask] = [f"{name}{i + 1}" for i in range(count)]
                 endog.columns = columns
-        else:
+        elif _is_using_pandas(endog_monthly, None):
             endog = endog_monthly.copy()
-        shape = endog_monthly.shape
+        else:
+            endog = np.array(endog_monthly)
+        shape = np.shape(endog_monthly)
         k_endog_monthly = shape[1] if len(shape) == 2 else 1
 
         return endog, k_endog_monthly
@@ -1618,13 +1706,14 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         retain_standardization : bool, optional
             Whether or not to use the mean and standard deviation from the
             original model to standardize the new data. Default is False.
-        kwargs
+        **kwargs
             Keyword arguments to pass to the new model class to change the
             model specification.
 
         Returns
         -------
-        model : DynamicFactorMQ instance
+        DynamicFactorMQ
+            The new model instance.
         """
         if retain_standardization and self.standardize:
             kwargs["standardize"] = (self._endog_mean, self._endog_std)
@@ -1695,7 +1784,14 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         truncate_endog_names : int, optional
             The number of characters to show for names of observed variables.
             Default is 24 if there is more than one observed variable, or
-            an unlimited number of there is only one.
+            an unlimited number if there is only one.
+
+        Returns
+        -------
+        Summary
+            The tables of the model specification: the dimensions, the
+            loadings of the observed variables on the factors and the orders
+            of the factor blocks.
         """
         # Get endog names
         endog_names = self._get_endog_names(truncate=truncate_endog_names,
@@ -1769,10 +1865,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         # - Factor blocks summary table --------------------------------------
         data = self.factor_block_orders.reset_index()
         data["block"] = data["block"].map(", ".join)
-        try:
-            data[["order"]] = data[["order"]].map(str)
-        except AttributeError:
-            data[["order"]] = data[["order"]].applymap(str)
+        data[["order"]] = data[["order"]].map(str)
 
         params_data = data.values
         params_header = data.columns.map(str).tolist()
@@ -2014,12 +2107,21 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             Array of unconstrained parameters used by the optimizer, to be
             transformed.
 
+            .. versionchanged:: 0.16.0
+
+               Integer values are converted to float. The transformed values
+               of an integer array were truncated to integers.
+
         Returns
         -------
-        constrained : array_like
+        constrained : ndarray
             Array of constrained parameters which may be used in likelihood
             evaluation.
         """
+        # Integer input would truncate the transformed values
+        unconstrained = np.asarray(unconstrained)
+        if not np.issubdtype(unconstrained.dtype, np.inexact):
+            unconstrained = unconstrained.astype(float)
         constrained = unconstrained.copy()
 
         # Stationary factor VAR
@@ -2064,11 +2166,20 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             Array of constrained parameters used in likelihood evaluation, to
             be transformed.
 
+            .. versionchanged:: 0.16.0
+
+               Integer values are converted to float. The transformed values
+               of an integer array were truncated to integers.
+
         Returns
         -------
-        unconstrained : array_like
+        unconstrained : ndarray
             Array of unconstrained parameters used by the optimizer.
         """
+        # Integer input would truncate the transformed values
+        constrained = np.asarray(constrained)
+        if not np.issubdtype(constrained.dtype, np.inexact):
+            constrained = constrained.astype(float)
         unconstrained = constrained.copy()
 
         # Stationary factor VAR
@@ -2108,10 +2219,11 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         ----------
         params : array_like
             Array of new parameters.
-        transformed : bool, optional
-            Whether or not `params` is already transformed. If set to False,
-            `transform_params` is called. Default is True.
-
+        **kwargs
+            Keyword arguments passed to `MLEModel.update`: `transformed`
+            (whether or not `params` is already transformed; if False,
+            `transform_params` is called; default True), `includes_fixed`
+            and `complex_step`.
         """
         params = super().update(params, **kwargs)
 
@@ -2204,6 +2316,11 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             Constraint matrix, shaped `(k_constraints, k_factors * 5)`.
         q : ndarray
             Constraint values, shaped `(k_constraints,)`.
+
+        Raises
+        ------
+        ValueError
+            If `i` is the index of a monthly variable (`i < k_endog_monthly`).
 
         Notes
         -----
@@ -2361,7 +2478,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             Whether or not to also update the Kalman filter initialization
             using the EM algorithm, if the EM algorithm is used for fitting.
             Default is True.
-        mstep_method : {None, 'missing', 'nonmissing'}, optional
+        mstep_method : {'missing', 'nonmissing'}, optional
             The EM algorithm maximization step, if the EM algorithm is used
             for fitting. If there are no NaN values in the dataset, this can
             be set to "nonmissing" (which is slightly faster) or "missing",
@@ -2371,8 +2488,10 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             Set to True to have all available output in the Results object's
             mle_retvals attribute. The output is dependent on the solver.
             See LikelihoodModelResults notes section for more information.
-        disp : bool, optional
-            Set to True to print convergence messages.
+        disp : int or bool, optional
+            Set to True to print convergence messages. With the EM algorithm,
+            an integer prints the progress every `disp` iterations (see
+            `fit_em`).
         callback : callable callback(xk), optional
             Called after each iteration, as callback(xk), where xk is the
             current parameter vector.
@@ -2423,16 +2542,28 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             may be caused by numerical issues. If set to zero, then any
             decrease will trigger the `llf_decrease_action`. Default is 1e-4.
         **kwargs
-            Additional keyword arguments to pass to the optimizer.
+            Additional keyword arguments to pass to the optimizer. Not allowed
+            with the EM algorithm.
 
         Returns
         -------
-        MLEResults
+        DynamicFactorMQResults or ndarray
+            The results, or the array of estimated parameters if
+            `return_params=True`.
 
         See Also
         --------
         statsmodels.base.model.LikelihoodModel.fit
         statsmodels.tsa.statespace.mlemodel.MLEResults
+
+        Notes
+        -----
+        With the EM algorithm (``method="em"``, the default), `fit` calls
+        `fit_em`; `includes_fixed`, `callback`, `optim_score`,
+        `optim_complex_step`, `optim_hessian` and `flags` are then not used.
+        `tolerance`, `em_initialization`, `mstep_method`,
+        `llf_decrease_action` and `llf_decrease_tolerance` are used only with
+        the EM algorithm.
         """
         if method == "em":
             return self.fit_em(
@@ -2471,6 +2602,13 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         transformed : bool, optional
             Whether or not `start_params` is already transformed. Default is
             True.
+
+            .. versionchanged:: 0.16.0
+
+               With ``transformed=False``, the start parameters are
+               transformed once. When the EM iterations restarted (see
+               `em_initialization`), they restarted from the transformed
+               start parameters transformed a second time.
         cov_type : str, optional
             The `cov_type` keyword governs the method for calculating the
             covariance matrix of parameter estimates. Can be one of:
@@ -2517,8 +2655,31 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             printed).
         em_initialization : bool, optional
             Whether or not to also update the Kalman filter initialization
-            using the EM algorithm. Default is True.
-        mstep_method : {None, 'missing', 'nonmissing'}, optional
+            using the EM algorithm. Default is True. If False, the model's
+            initialization is used; if an EM iteration then gives
+            non-stationary parameters for states with a stationary
+            initialization, these states are switched to a diffuse
+            initialization (with an `EstimationWarning`) and the EM
+            iterations restart. The switched initialization is used for
+            this fit only; the model keeps its initialization.
+
+            .. versionchanged:: 0.16.0
+
+               Every block of factors is checked, also with a global
+               initialization. In models without idiosyncratic AR(1) terms
+               and quarterly variables, only the first block of factors was
+               checked, and only with a global initialization, so a
+               non-stationary block could keep its stationary initialization
+               (with a loglikelihood of 0). In other models, a global
+               initialization raised an error. A block of factors, and the
+               block of quarterly idiosyncratic AR(1) terms, is
+               non-stationary if an eigenvalue of its transition matrix has
+               a modulus of one or more; a negative or complex eigenvalue
+               with a modulus above one was not detected. After a restart,
+               the model's initialization was replaced by the default
+               initialization, and an initialization set by block was
+               changed in place (the switched states were diffuse).
+        mstep_method : {'missing', 'nonmissing'}, optional
             The EM algorithm maximization step. If there are no NaN values
             in the dataset, this can be set to "nonmissing" (which is slightly
             faster) or "missing", otherwise it must be "missing". Default is
@@ -2526,7 +2687,8 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         full_output : bool, optional
             Set to True to have all available output from EM iterations in
             the Results object's mle_retvals attribute, including whether the
-            iterations converged.
+            iterations converged. If False, the `mle_retvals` and
+            `mle_settings` attributes of the results are None.
         return_params : bool, optional
             Whether or not to return only the array of maximizing parameters.
             Default is False.
@@ -2547,12 +2709,39 @@ class DynamicFactorMQ(mlemodel.MLEModel):
 
         Returns
         -------
-        DynamicFactorMQResults
+        DynamicFactorMQResults or ndarray
+            The results, or the array of estimated parameters if
+            `return_params=True`.
+
+        Raises
+        ------
+        NotImplementedError
+            If some parameters are held fixed with `fix_params`.
+        ValueError
+            If `low_memory=True`, or if `mstep_method="nonmissing"` and the
+            data have missing values.
 
         See Also
         --------
         statsmodels.tsa.statespace.mlemodel.MLEModel.fit
         statsmodels.tsa.statespace.mlemodel.MLEResults
+
+        Notes
+        -----
+        The expectation steps and the results use the univariate Kalman
+        filter, which handles a singular forecast error covariance matrix
+        exactly. With the EM initialization, the matrix of the first period
+        is singular in many models, for example with idiosyncratic AR(1)
+        terms and no measurement error (the defaults) when every variable is
+        observed in the first period.
+
+        .. versionchanged:: 0.16.0
+
+           The univariate Kalman filter is used. With the conventional
+           filter, the estimates and the loglikelihood of such models depended
+           on rounding: start parameters that differ in the last digits could
+           give fits that stop after a different number of iterations, at
+           different estimates.
         """
         if self._has_fixed_params:
             raise NotImplementedError("Cannot fit using the EM algorithm while"
@@ -2576,7 +2765,16 @@ class DynamicFactorMQ(mlemodel.MLEModel):
 
         disp = int(disp)
 
-        # Perform expectation-maximization
+        # Perform expectation-maximization. The expectation steps and the
+        # results use the univariate filter: with the EM initialization, the
+        # initial state covariance matrix is the smoothed one of the first
+        # period of the previous iteration, which is singular in many models
+        # (e.g. with idiosyncratic AR(1) terms and no measurement error, when
+        # the first period is fully observed), and so is the forecast error
+        # covariance matrix of the first period. The univariate filter
+        # handles that exactly, while the conventional filter switches to it
+        # only where the Cholesky factorization fails, which depends on
+        # rounding
         s = self._s
         llf = []
         params = [start_params]
@@ -2597,38 +2795,40 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                 self.update(out[1])
                 switch_init = []
                 T = self["transition"]
-                init = self.ssm.initialization
+                # States are switched in a copy, so that the model's
+                # initialization (which can be the user's object) is kept
+                init = deepcopy(self.ssm.initialization)
                 iloc = np.arange(self.k_states)
 
-                # We may only have global initialization if we have no
-                # quarterly variables and idiosyncratic_ar1=False
-                if self.k_endog_Q == 0 and not self.idiosyncratic_ar1:
-                    block = s.factor_blocks[0]
-                    if init.initialization_type == "stationary":
+                # A global initialization applies to every block of states. A
+                # global stationary initialization is the stationary
+                # initialization of each block (the transition and state
+                # covariance matrices are block diagonal), so the blocks are
+                # used instead, and a single block can be switched to diffuse.
+                # (With a single block of factors and no other states, the
+                # initialization of the blocks is again global.)
+                if init.initialization_type == "stationary":
+                    init = self._default_initialization()
+                global_type = init.initialization_type
+
+                # Factor blocks
+                for block in s.factor_blocks:
+                    b = tuple(iloc[block["factors"]])
+                    init_type = global_type or init.blocks[b].initialization_type
+                    if init_type == "stationary":
                         Tb = T[block["factors"], block["factors"]]
-                        if not np.all(np.linalg.eigvals(Tb) < (1 - 1e-10)):
+                        if not np.all(np.abs(np.linalg.eigvals(Tb)) < (1 - 1e-10)):
                             init.set(block["factors"], "diffuse")
                             switch_init.append(
                                 "factor block:"
                                 f" {tuple(block.factor_names)}")
-                else:
-                    # Factor blocks
-                    for block in s.factor_blocks:
-                        b = tuple(iloc[block["factors"]])
-                        init_type = init.blocks[b].initialization_type
-                        if init_type == "stationary":
-                            Tb = T[block["factors"], block["factors"]]
-                            if not np.all(np.linalg.eigvals(Tb) < (1 - 1e-10)):
-                                init.set(block["factors"], "diffuse")
-                                switch_init.append(
-                                    "factor block:"
-                                    f" {tuple(block.factor_names)}")
 
                 if self.idiosyncratic_ar1:
                     endog_names = self._get_endog_names(as_string=True)
                     # Monthly variables
                     for j in range(s["idio_ar_M"].start, s["idio_ar_M"].stop):
-                        init_type = init.blocks[(j,)].initialization_type
+                        init_type = (
+                            global_type or init.blocks[(j,)].initialization_type)
                         if init_type == "stationary":
                             if not np.abs(T[j, j]) < (1 - 1e-10):
                                 init.set(j, "diffuse")
@@ -2640,10 +2840,11 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                     # Quarterly variables
                     if self.k_endog_Q > 0:
                         b = tuple(iloc[s["idio_ar_Q"]])
-                        init_type = init.blocks[b].initialization_type
+                        init_type = (
+                            global_type or init.blocks[b].initialization_type)
                         if init_type == "stationary":
                             Tb = T[s["idio_ar_Q"], s["idio_ar_Q"]]
-                            if not np.all(np.linalg.eigvals(Tb) < (1 - 1e-10)):
+                            if not np.all(np.abs(np.linalg.eigvals(Tb)) < (1 - 1e-10)):
                                 init.set(s["idio_ar_Q"], "diffuse")
                                 switch_init.append(
                                     "idiosyncratic AR(1) for the"
@@ -2656,8 +2857,12 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                          " switched to diffuse for the following: "
                          f" {switch_init}, and fitting was restarted.",
                          EstimationWarning, stacklevel=2)
+                    # The model's initialization is restored after the restart
+                    base_init = self.ssm.initialization
+                    self.ssm.initialization = init
+                    # The parameters in `params` are transformed
                     results = self.fit_em(
-                        start_params=params[-1], transformed=transformed,
+                        start_params=params[-1], transformed=True,
                         cov_type=cov_type, cov_kwds=cov_kwds,
                         maxiter=maxiter, tolerance=tolerance,
                         em_initialization=em_initialization,
@@ -2666,7 +2871,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                         low_memory=low_memory,
                         llf_decrease_action=llf_decrease_action,
                         llf_decrease_tolerance=llf_decrease_tolerance)
-                    self.ssm.initialize(self._default_initialization())
+                    self.ssm.initialization = base_init
                     return results
 
             # Check for decrease in the log-likelihood
@@ -2754,8 +2959,10 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             # Note that because we are using params[-1], we are actually using
             # the results from one additional iteration compared to the
             # iteration at which we declared convergence.
-            result = self.smooth(params[-1], transformed=True,
-                                 cov_type=cov_type, cov_kwds=cov_kwds)
+            result = self.smooth(
+                params[-1], transformed=True, cov_type=cov_type,
+                cov_kwds=cov_kwds,
+                filter_method=self.ssm.filter_method | FILTER_UNIVARIATE)
             if em_initialization:
                 self.ssm.initialization = base_init
 
@@ -2794,10 +3001,12 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         if init is not None:
             base_init = self.ssm.initialization
             self.ssm.initialization = init
-        # Perform smoothing, only saving what is required
+        # Perform smoothing, only saving what is required, with the univariate
+        # filter (see fit_em)
         res = self.ssm.smooth(
             SMOOTHER_STATE | SMOOTHER_STATE_COV | SMOOTHER_STATE_AUTOCOV,
-            update_filter=False)
+            update_filter=False,
+            filter_method=self.ssm.filter_method | FILTER_UNIVARIATE)
         res.llf_obs = np.array(
             self.ssm._kalman_filter.loglikelihood, copy=True)
         # Reset initialization
@@ -2847,12 +3056,17 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             nobs = Eaa.shape[0] - 1
 
             # want: x = B A^{-1}, so solve: x A = B or solve: A' x' = B'
-            try:
-                f_A = cho_solve(cho_factor(A), B.T).T
-            except LinAlgError:
-                # Fall back to general solver if there are problems with
-                # positive-definiteness
-                f_A = np.linalg.solve(A, B.T).T
+            if A.size == 0:
+                # A block of order 0 has no autoregressive coefficients (SciPy
+                # 1.8 cannot solve with an empty matrix)
+                f_A = np.zeros(B.shape)
+            else:
+                try:
+                    f_A = cho_solve(cho_factor(A), B.T).T
+                except LinAlgError:
+                    # Fall back to general solver if there are problems with
+                    # positive-definiteness
+                    f_A = np.linalg.solve(A, B.T).T
 
             f_Q = (C - f_A @ B.T) / nobs
             factor_ar += f_A.ravel().tolist()
@@ -3079,24 +3293,30 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         complex_step : bool, optional
             Whether or not to compute the smoothed output using complex step
             differentiation. Default is False.
-        return_ssm : bool, optional
-            Whether or not to return only the state space output or a full
-            results object. Default is to return a full results object.
         cov_type : str, optional
             See `MLEResults.fit` for a description of covariance matrix types
-            for results object. Default is None.
+            for results object. Default is 'none'.
         cov_kwds : dict, optional
             See `MLEResults.get_robustcov_results` for a description of required
             keywords for alternative covariance estimators
+        return_ssm : bool, optional
+            Whether or not to return only the state space output or a full
+            results object. Default is to return a full results object.
         results_class : type, optional
             A results class to use for results object. Default is
-            `MLEResults`.
+            `DynamicFactorMQResults`.
         results_wrapper_class : type, optional
             A results wrapper class to use for the results object. Default is
             `MLEResultsWrapper`.
         **kwargs
             Additional keyword arguments to pass to the Kalman filter. See
             `KalmanFilter.filter` for more details.
+
+        Returns
+        -------
+        DynamicFactorMQResults or SmootherResults
+            The results object, or the state space output if
+            `return_ssm=True`.
         """
         return super().smooth(
             params, transformed=transformed, includes_fixed=includes_fixed,
@@ -3126,18 +3346,18 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         complex_step : bool, optional
             Whether or not to compute the filtered output using complex step
             differentiation. Default is False.
-        return_ssm : bool, optional
-            Whether or not to return only the state space output or a full
-            results object. Default is to return a full results object.
         cov_type : str, optional
             See `MLEResults.fit` for a description of covariance matrix types
             for results object. Default is 'none'.
         cov_kwds : dict, optional
             See `MLEResults.get_robustcov_results` for a description of required
             keywords for alternative covariance estimators
+        return_ssm : bool, optional
+            Whether or not to return only the state space output or a full
+            results object. Default is to return a full results object.
         results_class : type, optional
             A results class to use for results object. Default is
-            `MLEResults`.
+            `DynamicFactorMQResults`.
         results_wrapper_class : type, optional
             A results wrapper class to use for the results object. Default is
             `MLEResultsWrapper`.
@@ -3146,15 +3366,27 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             memory usage. If used, some features of the results object will
             not be available (including in-sample prediction), although
             out-of-sample forecasting is possible. Default is False.
+
+            .. versionchanged:: 0.16.0
+
+               The option is used. It was ignored, so the results always
+               kept the full output of the Kalman filter.
         **kwargs
             Additional keyword arguments to pass to the Kalman filter. See
             `KalmanFilter.filter` for more details.
+
+        Returns
+        -------
+        DynamicFactorMQResults or SmootherResults
+            The results object, or the state space output if
+            `return_ssm=True`.
         """
         return super().filter(
             params, transformed=transformed, includes_fixed=includes_fixed,
             complex_step=complex_step, cov_type=cov_type, cov_kwds=cov_kwds,
             return_ssm=return_ssm, results_class=results_class,
-            results_wrapper_class=results_wrapper_class, **kwargs)
+            results_wrapper_class=results_wrapper_class,
+            low_memory=low_memory, **kwargs)
 
     def simulate(self, params, nsimulations, measurement_shocks=None,
                  state_shocks=None, initial_state=None, anchor=None,
@@ -3230,6 +3462,9 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             If the model specification standardized the data, whether or not
             to return simulations in the original scale of the data (i.e.
             before it was standardized by the model). Default is True.
+        **kwargs
+            Additional keyword arguments passed to `MLEModel.simulate`, for
+            example `rng`, or new values of time-varying state space matrices.
 
         Returns
         -------
@@ -3355,7 +3590,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
 
         Returns
         -------
-        impulse_responses : ndarray
+        impulse_responses : ndarray, Series or DataFrame
             Responses for each endogenous variable due to the impulse
             given by the `impulse` argument. For a time-invariant model, the
             impulse responses are given for `steps + 1` elements (this gives
@@ -3363,7 +3598,8 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             important cases of VAR and SARIMAX models), while for time-varying
             models the impulse responses are only given for `steps` elements
             (to avoid having to unexpectedly provide updated time-varying
-            matrices).
+            matrices). A Pandas Series (one endogenous variable) or DataFrame
+            if the model was given Pandas data.
 
         """
         # Get usual simulations (in the possibly-standardized scale)
@@ -3398,6 +3634,27 @@ class DynamicFactorMQ(mlemodel.MLEModel):
 class DynamicFactorMQResults(mlemodel.MLEResults):
     """
     Results from fitting a dynamic factor model
+
+    Parameters
+    ----------
+    model : DynamicFactorMQ instance
+        The fitted model instance
+    params : ndarray
+        Fitted parameters
+    filter_results : FilterResults or SmootherResults
+        The underlying state space model and Kalman filter (and smoother)
+        output
+    cov_type : str, optional
+        The method for calculating the covariance matrix of parameter
+        estimates. See `MLEModel.fit` for a description of available options.
+    **kwargs
+        Additional keyword arguments used to initialize the results object,
+        for example `cov_kwds`.
+
+    See Also
+    --------
+    statsmodels.tsa.statespace.kalman_filter.FilterResults
+    statsmodels.tsa.statespace.mlemodel.MLEResults
     """
     def __init__(self, model, params, filter_results, cov_type=None, **kwargs):
         super().__init__(
@@ -3413,16 +3670,17 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
         out : Bunch
             A bunch with the following attributes:
 
-            - `filtered`: a time series array with the filtered estimate of
-              the component
-            - `filtered_cov`: a time series array with the filtered estimate
-              of the variance/covariance of the component
-            - `smoothed`: a time series array with the smoothed estimate of
-              the component
-            - `smoothed_cov`: a time series array with the smoothed estimate
-              of the variance/covariance of the component
-            - `offset`: an integer giving the offset in the state vector
-              where this component begins
+            - `filtered`: a DataFrame with the filtered estimates of the
+              factors, with the factor names as the columns
+            - `filtered_cov`: a DataFrame with the filtered estimates of the
+              covariance matrix of the factors, with a (factor, period)
+              MultiIndex as the rows and the factor names as the columns
+            - `smoothed`: a DataFrame with the smoothed estimates of the
+              factors, or None if the results do not include smoothed output
+              (for example results from `filter`)
+            - `smoothed_cov`: a DataFrame with the smoothed estimates of the
+              covariance matrix of the factors, or None if the results do not
+              include smoothed output
         """
         out = None
         if self.model.k_factors > 0:
@@ -3447,13 +3705,13 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
         Parameters
         ----------
         method : {'individual', 'joint', 'cumulative'}, optional
-            The type of R-squared values to generate. "individual" plots
-            the R-squared of each variable on each factor; "joint" plots the
+            The type of R-squared values to generate. "individual" gives
+            the R-squared of each variable on each factor; "joint" gives the
             R-squared of each variable on each factor that it loads on;
-            "cumulative" plots the successive R-squared values as each
+            "cumulative" gives the successive R-squared values as each
             additional factor is added to the regression, for each variable.
             Default is 'individual'.
-        which : {None, 'filtered', 'smoothed'}, optional
+        which : {'filtered', 'smoothed'}, optional
             Whether to compute R-squared values based on filtered or smoothed
             estimates of the factors. Default is 'smoothed' if smoothed results
             are available and 'filtered' otherwise.
@@ -3462,11 +3720,12 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
         -------
         rsquared : DataFrame or Series
             The R-squared values from regressions of observed variables on
-            one or more of the factors. If method='individual' or
-            method='cumulative', this will be a Pandas DataFrame with observed
-            variables as the index and factors as the columns . If
-            method='joint', will be a Pandas Series with observed variables as
-            the index.
+            one or more of the factors (and a constant). If
+            method='individual' or method='cumulative', this will be a Pandas
+            DataFrame with observed variables as the index and factors as the
+            columns, with NaN for the factors that a variable does not load
+            on. If method='joint', will be a Pandas Series with observed
+            variables as the index.
 
         See Also
         --------
@@ -3542,11 +3801,12 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
 
         Returns
         -------
-        coefficients_of_determination : ndarray
-            A `k_endog` x `k_factors` array, where
-            `coefficients_of_determination[i, j]` represents the :math:`R^2`
-            value from a regression of factor `j` and a constant on endogenous
-            variable `i`.
+        coefficients_of_determination : DataFrame
+            A `k_endog` x `k_factors` DataFrame, with the observed variables as
+            the index and the factors as the columns, where the entry in row
+            `i` and column `j` is the :math:`R^2` value from a regression of
+            endogenous variable `i` on factor `j` (smoothed if available) and
+            a constant, or NaN if variable `i` does not load on factor `j`.
 
         See Also
         --------
@@ -3570,7 +3830,7 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
             "cumulative" plots the successive R-squared values as each
             additional factor is added to the regression, for each variable.
             Default is 'individual'.
-        which : {None, 'filtered', 'smoothed'}, optional
+        which : {'filtered', 'smoothed'}, optional
             Whether to compute R-squared values based on filtered or smoothed
             estimates of the factors. Default is 'smoothed' if smoothed results
             are available and 'filtered' otherwise.
@@ -3585,6 +3845,13 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
         figsize : tuple, optional
             If a figure is created, this argument allows specifying a size.
             The tuple is (width, height).
+
+        Returns
+        -------
+        Figure
+            The figure, with one bar chart for each factor ("individual" and
+            "cumulative") or a single bar chart ("joint"). Only the last chart
+            labels the endogenous variables.
 
         See Also
         --------
@@ -3612,7 +3879,7 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
 
         if method in ["individual", "cumulative"]:
             plot_idx = 1
-            for factor_name, coeffs in rsquared.T.iterrows():
+            for factor_name, coeffs in rsquared.items():
                 # Create the new axis
                 ax = fig.add_subplot(self.model.k_factors, 1, plot_idx)
                 ax.set_ylim((0, 1))
@@ -3705,9 +3972,10 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
 
         Returns
         -------
-        forecast : ndarray
-            Array of out of in-sample predictions and / or out-of-sample
-            forecasts. An (npredict x k_endog) array.
+        PredictionResults
+            In-sample predictions and / or out-of-sample forecasts, with
+            their variances and confidence intervals (in the original scale
+            of the data if `original_scale=True`).
         """
         # Get usual predictions (in the possibly-standardized scale)
         res = super().get_prediction(start=start, end=end, dynamic=dynamic,
@@ -3760,7 +4028,10 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
             This argument cannot be used in combination with `start`, `end`, or
             `periods`. If none of `impact_date`, `start`, `end` and `periods`
             is given, the impacts are computed for the last observation of the
-            previous dataset.
+            previous dataset, that is, for observation `nobs - 1` of the
+            results that use the earlier data (`comparison`, if it is the
+            previous data, and otherwise the results on which this method is
+            called).
         impacted_variable : str, list, array, or slice, optional
             Observation variable label or slice of labels specifying that only
             specific impacted variables should be shown in the News output. The
@@ -3778,6 +4049,8 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
         periods : int, optional
             The number of periods of impacts from news and revisions to
             compute. If given, one of `start` or `end` must also be given.
+            If any of `start`, `end` and `periods` is given, exactly two of
+            them must be given: giving all three raises a `ValueError`.
         exog : array_like, optional
             Array of exogenous regressors for the out-of-sample period, if
             applicable.
@@ -3798,9 +4071,19 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
             constructing the impacts of revisions and news. For example, if
             `state_index=[0, 1]` is passed, then only the impacts to the
             observed variables arising from the impacts to the first two
-            states will be returned. If the string "common" is passed and the
-            model includes idiosyncratic AR(1) components, news will only be
-            computed based on the common states. Default is to use all states.
+            states will be returned. If the string "common" is passed, news
+            will only be computed based on the common states, that is, the
+            factors and their lags, without the idiosyncratic states. Default
+            is to use all states.
+
+            .. versionchanged:: 0.16.0
+
+               "common" selects the factor states of every model. It
+               selected the first ``k_states - k_endog`` states, which are
+               the factor states only in models of monthly data with
+               idiosyncratic AR(1) terms. In other models, they included
+               idiosyncratic states or left out factor states, or news
+               raised an IndexError.
         return_raw : bool, optional
             Whether or not to return only the specific output or a full
             results object. Default is to return a full results object.
@@ -3820,6 +4103,13 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
             Keyword arguments to pass to the base `news` method, and/or to
             construct `comparison` if it is not already a results object.
 
+        Returns
+        -------
+        NewsResults
+            Impacts of data revisions and news on estimates. If
+            `return_raw=True`, the raw output of the computation is returned
+            instead (not converted to the original scale).
+
         References
         ----------
         .. [1] Bańbura, Marta, and Michele Modugno.
@@ -3835,9 +4125,9 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
                In Handbook of economic forecasting, vol. 2, pp. 195-237.
                Elsevier, 2013.
         """
-        if state_index == "common":
-            state_index = (
-                np.arange(self.model.k_states - self.model.k_endog))
+        if isinstance(state_index, str) and state_index == "common":
+            # The factors and their lags come first in the state vector
+            state_index = np.arange(self.model._s.k_states_factors)
 
         news_results = super().news(
             comparison, impact_date=impact_date,
@@ -3939,8 +4229,17 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
             signal. Default is to use all states.
         original_scale : bool, optional
             If the model specification standardized the data, whether or not
-            to return simulations in the original scale of the data (i.e.
+            to return contributions in the original scale of the data (i.e.
             before it was standardized by the model). Default is True.
+
+            .. versionchanged:: 0.16.0
+
+               The contributions in the original scale are those of the model
+               of the data in the original scale. The contributions of the
+               observations were those of the standardized data, and those of
+               the observation intercept used the means without dividing them
+               by the standard deviations, so for data with nonzero means the
+               contributions did not add up to the smoothed state or signal.
 
         Returns
         -------
@@ -3995,14 +4294,25 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
         Denote the smoothed state at time :math:`t` by :math:`\alpha_t`. Then
         the smoothed signal is :math:`Z_t \alpha_t`, where :math:`Z_t` is the
         design matrix operative at time :math:`t`.
+
+        If the model standardized the data with the means :math:`\mu` and the
+        standard deviations :math:`\sigma` and `original_scale` is True, the
+        smoothed signal in the original scale is
+        :math:`\mu + \sigma Z_t \alpha_t`, and the contributions add up to
+        :math:`\sigma Z_t \alpha_t`: with the mean of each variable, they add
+        up to the smoothed signal (the prediction from `get_prediction` with
+        ``information_set="smoothed"`` and ``signal_only=True``).
         """
-        # De-meaning the data is like putting the mean into the observation
-        # intercept. To compute the decomposition correctly in the original
-        # scale, we need to account for this, so we fill in the observation
-        # intercept temporarily
+        # The model of the data in the original scale, y = mean + std * y_s,
+        # has the observation intercept mean, and its weights of y are those
+        # of the standardized data y_s divided by std. So the contribution of
+        # its intercept is that of the intercept mean / std in the model of
+        # y_s, which we fill in temporarily, and the contribution of y is
+        # that of y_s + mean / std
         if self.model.standardize and original_scale:
             cache_obs_intercept = self.model["obs_intercept"]
-            self.model["obs_intercept"] = self.model._endog_mean
+            self.model["obs_intercept"] = (
+                self.model._endog_mean / self.model._endog_std)
 
         # Compute the contributions
         (data_contributions, obs_intercept_contributions,
@@ -4013,6 +4323,8 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
         # Replace the original observation intercept
         if self.model.standardize and original_scale:
             self.model["obs_intercept"] = cache_obs_intercept
+            data_contributions = (
+                data_contributions - obs_intercept_contributions.to_numpy())
 
         # Reverse the effect of dividing by the standard deviation
         if (decomposition_of == "smoothed_signal"
@@ -4071,7 +4383,7 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
 
         Returns
         -------
-        results
+        DynamicFactorMQResults
             Updated Results object, that includes results from both the
             original dataset and the new dataset.
 
@@ -4143,7 +4455,7 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
 
         Returns
         -------
-        results
+        DynamicFactorMQResults
             Updated Results object, that includes results only for the new
             dataset.
 
@@ -4224,7 +4536,7 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
 
         Returns
         -------
-        results
+        DynamicFactorMQResults
             Updated Results object, that includes results only for the new
             dataset.
 
@@ -4315,7 +4627,9 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
         extra_top_right = []
         mle_retvals = getattr(self, "mle_retvals", None)
         mle_settings = getattr(self, "mle_settings", None)
-        if mle_settings is not None and mle_settings.method == "em":
+        # The settings of an EM fit are a Bunch with method "em", those of
+        # other optimizers a dict without "method"
+        if mle_settings is not None and mle_settings.get("method") == "em":
             extra_top_right += [("EM Iterations", [f"{mle_retvals.iter}"])]
 
         # Get the basic summary tables
@@ -4337,10 +4651,7 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
                 lambda: self.filter_results.design[:, mod._s["factors_L1"], 0]
             )
             data = pd.DataFrame(design, index=endog_names, columns=mod.factor_names)
-            try:
-                data = data.map(lambda s: f"{s:.2f}")
-            except AttributeError:
-                data = data.applymap(lambda s: f"{s:.2f}")
+            data = data.map(lambda s: f"{s:.2f}")
 
             # Idiosyncratic terms
             # data['   '] = '   '
@@ -4353,12 +4664,8 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
             # Ensure object dtype for string assignment
             cols_to_cast = data.columns[-k_idio:]
             data[cols_to_cast] = data[cols_to_cast].astype(object)
-            try:
-                data.iloc[:, -k_idio:] = data.iloc[:, -k_idio:].map(
-                    lambda s: f"{s:.2f}")
-            except AttributeError:
-                data.iloc[:, -k_idio:] = data.iloc[:, -k_idio:].applymap(
-                    lambda s: f"{s:.2f}")
+            data.iloc[:, -k_idio:] = data.iloc[:, -k_idio:].map(
+                lambda s: f"{s:.2f}")
 
             data.index.name = "Factor loadings:"
 
@@ -4408,10 +4715,7 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
                     columns=lag_names
                 )
                 data.index.name = ""
-                try:
-                    data = data.map(lambda s: f"{s:.2f}")
-                except AttributeError:
-                    data = data.applymap(lambda s: f"{s:.2f}")
+                data = data.map(lambda s: f"{s:.2f}")
 
                 if block.k_factors == 1:
                     data["   error variance"] = Q[ix1, ix1]
@@ -4421,14 +4725,9 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
                         data[block.factor_names[j]] = Q[ix1:ix2, ix1 + j]
                 cols_to_cast = data.columns[-block.k_factors:]
                 data[cols_to_cast] = data[cols_to_cast].astype(object)
-                try:
-                    formatted_vals = data.iloc[:, -block.k_factors:].map(
-                        lambda s: f"{s:.2f}"
-                    )
-                except AttributeError:
-                    formatted_vals = data.iloc[:, -block.k_factors:].applymap(
-                        lambda s: f"{s:.2f}"
-                    )
+                formatted_vals = data.iloc[:, -block.k_factors:].map(
+                    lambda s: f"{s:.2f}"
+                )
                 data.iloc[:, -block.k_factors:] = formatted_vals
 
                 data = data.reset_index()

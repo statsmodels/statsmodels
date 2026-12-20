@@ -1,0 +1,3 @@
+- Correct the docstrings of ``BayesGaussMI``, ``MI`` and ``MIResults``: the
+  prior mean, what ``model_args_fn`` must return, the combining rule and the
+  fraction of missing information are described. :pr:`12122`

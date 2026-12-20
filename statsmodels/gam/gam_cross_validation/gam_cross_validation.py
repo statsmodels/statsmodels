@@ -5,17 +5,16 @@ Author: Luca Puggini
 
 """
 
-from statsmodels.compat.python import with_metaclass
-
 from abc import ABCMeta, abstractmethod
 import itertools
+import warnings
 
 import numpy as np
 
 from statsmodels.gam.smooth_basis import GenericSmoothers, UnivariateGenericSmoother
 
 
-class BaseCV(with_metaclass(ABCMeta)):
+class BaseCV(metaclass=ABCMeta):
     """
     Base class for cross validation over a given model
 
@@ -265,11 +264,17 @@ class MultivariateGAMCV(BaseCV):
         return self.cost(endog_test, endog_est)
 
 
-class BasePenaltiesPathCV(with_metaclass(ABCMeta)):
+class BasePenaltiesPathCV(metaclass=ABCMeta):  # noqa: B024
     """
     Base class for cross validation over a grid of parameters
 
     The best parameter is saved in ``alpha_cv``.
+
+    .. deprecated:: 0.16.0
+
+       ``BasePenaltiesPathCV`` is not used in statsmodels. It will be
+       removed after statsmodels 0.18 is released. Use
+       ``MultivariateGAMCVPath`` instead.
 
     Parameters
     ----------
@@ -287,13 +292,16 @@ class BasePenaltiesPathCV(with_metaclass(ABCMeta)):
     cv_std : ndarray or None
         standard deviation of the cross-validation error for each value in
         ``alphas``
-
-    Notes
-    -----
-    This class is currently not used.
     """
 
     def __init__(self, alphas):
+        warnings.warn(
+            "BasePenaltiesPathCV is not used in statsmodels. It is deprecated "
+            "and will be removed after statsmodels 0.18 is released. Use "
+            "MultivariateGAMCVPath instead.",
+            FutureWarning,
+            stacklevel=2,
+        )
         self.alphas = alphas
         self.alpha_cv = None
         self.cv_error = None

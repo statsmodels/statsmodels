@@ -1,0 +1,5 @@
+- ``get_file_obj``, and so ``savetxt``, ``save_pickle`` and
+  ``load_pickle``, raises a ``ValueError`` for an argument that is
+  neither a path nor an object with the ``read`` or ``write`` method
+  the mode needs. It raised a bare ``AssertionError``, or accepted
+  the object when Python ran with ``-O``. :pr:`11428`
