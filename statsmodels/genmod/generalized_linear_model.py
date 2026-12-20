@@ -285,15 +285,31 @@ class GLM(base.LikelihoodModel):
 
     Both frequency and variance weights are verified for all basic results with
     nonrobust or heteroscedasticity robust ``cov_type``. Other robust
-    covariance types have not yet been verified. With frequency weights, the
-    small sample correction of ``cov_type="cluster"`` is based on the total
-    frequency count, the corrections of the other robust covariance types are
-    based on the number of rows.
+    covariance types have not yet been verified with variance weights, and
+    issue a ``SpecificationWarning``. With frequency weights, the robust
+    covariance types and their small sample corrections, which are based on
+    the total frequency count, are those of the data with each row repeated
+    by its weight, the copies in the cluster and the period of the row. The
+    HAC covariances take the rows of a time series as consecutive periods,
+    and a copy of a row cannot be a later period. Therefore
+    ``cov_type="HAC"`` with lags requires the same weight in all rows, and
+    ``cov_type="hac-panel"`` the same weight in all rows of a panel unit,
+    which then stands for as many identical units: the results are those of
+    the data with each unit repeated by its weight as new units. Other
+    frequency weights raise a ``ValueError`` there.
+    ``cov_type="hac-groupsum"``, which sums the scores within periods,
+    accepts any frequency weights.
 
     .. versionchanged:: 0.16.0
 
-       The small sample correction of ``cov_type="cluster"`` is based on the
-       total frequency count. It was based on the number of rows.
+       The small sample corrections of the robust covariance types are based
+       on the total frequency count. They were based on the number of rows,
+       except for ``cov_type="cluster"``. With frequency weights,
+       ``cov_type="hac-groupsum"`` gives the standard errors of the data with
+       repeated rows (they were too small), "HAC" with lags and "hac-panel"
+       raise a ``ValueError`` for weights that the time series cannot
+       repeat, and the robust covariance types no longer issue a
+       ``SpecificationWarning``.
 
     Currently, all residuals are not weighted by frequency, although they may
     incorporate ``n_trials`` for ``Binomial`` and ``var_weights``
@@ -2620,16 +2636,6 @@ class GLMResults(base.LikelihoodModelResults):
 
         # temporary warning
         ct = (cov_type == "nonrobust") or (cov_type.upper().startswith("HC"))
-        if self.model._has_freq_weights and not ct:
-
-            from statsmodels.tools.sm_exceptions import SpecificationWarning
-
-            warnings.warn(
-                "cov_type not fully supported with freq_weights",
-                SpecificationWarning,
-                stacklevel=2,
-            )
-
         if self.model._has_var_weights and not ct:
 
             from statsmodels.tools.sm_exceptions import SpecificationWarning
