@@ -1616,7 +1616,9 @@ def _check_term_tests_use_formula_params(res):
     levels = ["C(g)[T.b]", "C(g)[T.c]"]
     assert_allclose(wt.loc["C(g)", "chi2"], chi2(levels), rtol=1e-8)
     assert_allclose(wt.loc["x", "chi2"], chi2(["x"]), rtol=1e-8)
-    assert_allclose(wt.loc["Intercept", "chi2"], chi2(["Intercept"]), rtol=1e-8)
+    # patsy names the intercept term "Intercept", formulaic names it "1"
+    icept = "Intercept" if "Intercept" in wt.index else "1"
+    assert_allclose(wt.loc[icept, "chi2"], chi2(["Intercept"]), rtol=1e-8)
     by_name = res.wald_test("C(g)[T.b] = 0, C(g)[T.c] = 0", scalar=True)
     assert_allclose(wt.loc["C(g)", "chi2"], by_name.statistic, rtol=1e-8)
 
