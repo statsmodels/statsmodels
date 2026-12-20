@@ -1209,9 +1209,11 @@ class GLMGam(PenalizedMixin, GLM):
             name of results attribute to be minimized.
             Default is 'aic', other options are 'gcv', 'cv' or 'bic'.
         start_params : array_like, optional
-            starting parameters for alpha in the penalization weight
-            minimization. The parameters are internally exponentiated and
-            the minimization is with respect to ``exp(alpha)``
+            starting values of alpha. The minimization is with respect to
+            ``log(alpha)``. If not given, the search runs twice, first from
+            alpha equal to 1 for every smooth and then from the scale alpha
+            (see Notes), and the alpha of the search with the smaller
+            criterion is returned.
         start_model_params : array_like, optional
             starting parameter for the ``model._fit_pirls``.
         method : {"basinhopping", "nm", "minimize"}, optional
@@ -1236,15 +1238,17 @@ class GLMGam(PenalizedMixin, GLM):
             Note that this can be only a local (near) optimum. For
             "basinhopping", it is the alpha with the smallest criterion of all
             fits in `history`, which can differ from the optimizer's result
-            ``fit_res.x``, see Notes.
+            ``fit_res.x``, see Notes. Each alpha is at most ``exp(20)`` times
+            the scale alpha.
         fit_res : tuple or OptimizeResult
-            results returned by the scipy optimization routine, a tuple for
-            "nm" and an OptimizeResult otherwise. The
-            parameters in the optimization problem are `log(alpha)`
+            results returned by the scipy optimization routine, of the search
+            whose result has the smaller criterion if two searches run, a
+            tuple for "nm" and an OptimizeResult otherwise. The parameters in
+            the optimization problem are `log(alpha)`
         history : dict
             history of calls to pirls and contains alpha, the fit
             criterion and the parameters to which pirls converged to for the
-            given alpha.
+            given alpha, for all searches in the order of the fits.
 
         Notes
         -----
@@ -1261,11 +1265,31 @@ class GLMGam(PenalizedMixin, GLM):
         ``fit_res``, so the alpha with the smallest criterion of all fits is
         returned instead.
 
+        The scale alpha of a smooth is the alpha at which alpha times its
+        penalty matrix has the same mean diagonal as ``X'WX``, both on the
+        columns of the smooth with a nonzero penalty, with the weights W at the
+        starting values of the iterations. A smooth whose penalty matrix is
+        zero has a scale alpha of 1. The criterion
+        can be flat around alpha equal to 1, far from its minimum, when the
+        penalty and the data have very different scales, and a search that
+        starts on a flat part does not leave it. The search from the scale
+        alpha starts closer to the transition from an unpenalized to a fully
+        penalized smooth, but it can also start on a flat part, so both
+        searches run when `start_params` is not given.
+
+        Each alpha is limited to ``exp(20)`` times the scale alpha. There the
+        penalty is much larger than ``X'WX`` and the smooth is fully
+        penalized, and much larger alpha make the penalized fit lose
+        precision, which can give a wrong criterion.
+
         .. versionchanged:: 0.16.0
 
            With "basinhopping", the alpha with the smallest criterion of all
            fits is returned. Before, the optimizer's result was returned even
-           if an earlier fit had a smaller criterion.
+           if an earlier fit had a smaller criterion. Without `start_params`,
+           a second search starts from the scale alpha, and each alpha is
+           limited to ``exp(20)`` times the scale alpha. Before, the only
+           search started from alpha equal to 1, and alpha was not limited.
 
         Status: experimental, It is possible that defaults change if there
         is a better way to find a global optimum. API (e.g., type of return)
@@ -1279,10 +1303,25 @@ class GLMGam(PenalizedMixin, GLM):
         # TODO: use .copy() method when available for all types
         alpha_keep = copy.copy(self.alpha)
 
+        # scale alpha: alpha times the penalty matrix of a smooth has the same
+        # mean diagonal as X'WX, on its columns with a nonzero penalty, at the
+        # starting mu of pirls
+        mu = self.family.starting_mu(self.endog)
+        weights = self.iweights * self.family.weights(mu)
+        xwx_diag = np.einsum("ij,i,ij->j", self.exog, weights, self.exog)
+        log_alpha_scale = np.zeros(self.k_smooths)
+        for i, smoother in enumerate(self.smoother.smoothers):
+            s_diag = np.diag(smoother.cov_der2)
+            penalized = s_diag > 0
+            if penalized.any():
+                xwx_i = xwx_diag[self.penal.mask[i]][penalized]
+                log_alpha_scale[i] = np.log(xwx_i.mean() / s_diag[penalized].mean())
+        log_alpha_max = log_alpha_scale + 20
+
         if start_params is None:
-            start_params = np.zeros(self.k_smooths)
+            starts = [np.zeros(self.k_smooths), log_alpha_scale]
         else:
-            start_params = np.log(1e-20 + start_params)
+            starts = [np.log(1e-20 + start_params)]
 
         history = {}
         history["alpha"] = []
@@ -1290,7 +1329,7 @@ class GLMGam(PenalizedMixin, GLM):
         history["criterion"] = []
 
         def fun(p):
-            a = np.exp(p)
+            a = np.exp(np.minimum(p, log_alpha_max))
             res_ = self._fit_pirls(start_params=history["params"][-1], alpha=a)
             history["alpha"].append(a)
             history["params"].append(np.asarray(res_.params))
@@ -1301,8 +1340,6 @@ class GLMGam(PenalizedMixin, GLM):
         if method == "nm":
             kwds = dict(full_output=True, maxiter=1000, maxfun=2000)
             kwds.update(fit_kwds)
-            fit_res = optimize.fmin(fun, start_params, **kwds)
-            opt = fit_res[0]
         elif method == "basinhopping":
             kwds = dict(
                 minimizer_kwargs={
@@ -1315,22 +1352,34 @@ class GLMGam(PenalizedMixin, GLM):
             kwds[BASINHOPPING_RNG] = _basinhopping_rng(
                 kwds.pop("seed", None), kwds.pop("rng", None)
             )
-            fit_res = optimize.basinhopping(fun, start_params, **kwds)
-            opt = fit_res.x
-            # basinhopping drops local minimizations that do not report
-            # success, which can have the smallest criterion
-            i_best = np.argmin(history["criterion"])
-            if history["criterion"][i_best] < fit_res.fun:
-                opt = np.log(history["alpha"][i_best])
         elif method == "minimize":
-            fit_res = optimize.minimize(fun, start_params, **fit_kwds)
-            opt = fit_res.x
+            kwds = fit_kwds
         else:
             raise ValueError("method not recognized")
 
+        searches = []
+        for start in starts:
+            if method == "nm":
+                fit_res = optimize.fmin(fun, start, **kwds)
+                searches.append((fit_res[1], fit_res[0], fit_res))
+            elif method == "basinhopping":
+                fit_res = optimize.basinhopping(fun, start, **kwds)
+                searches.append((fit_res.fun, fit_res.x, fit_res))
+            else:
+                fit_res = optimize.minimize(fun, start, **kwds)
+                searches.append((fit_res.fun, fit_res.x, fit_res))
+        # the first search with the smallest criterion
+        value, opt, fit_res = min(searches, key=lambda search: search[0])
+        if method == "basinhopping":
+            # basinhopping drops local minimizations that do not report
+            # success, which can have the smallest criterion
+            i_best = np.argmin(history["criterion"])
+            if history["criterion"][i_best] < value:
+                opt = np.log(history["alpha"][i_best])
+
         del history["params"][0]  # remove the model start_params
 
-        alpha = np.exp(opt)
+        alpha = np.exp(np.minimum(opt, log_alpha_max))
 
         # reset attributes that have or might have changed
         if has_scale:
