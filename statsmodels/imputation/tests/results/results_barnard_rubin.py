@@ -16,6 +16,38 @@ mice::pool (mice 3.19.0, R 4.6.2):
 
 The large-sample degrees of freedom and fractions of missing information
 are also those of mitools::MIcombine (mitools 2.7) without df.complete.
+
+The t tests of single restrictions c'b = q (``contrasts``) are Rubin's rules
+for the estimates of c'b in the five fits:
+
+    Q <- sapply(fits, function(f) sum(cvec * coef(f)))
+    U <- sapply(fits, function(f) t(cvec) %*% vcov(f) %*% cvec)
+    p <- pool.scalar(Q, U, n = 60, k = 3)  # n = Inf for the large-sample df
+    tval <- (p$qbar - q) / sqrt(p$t)
+    2 * pt(-abs(tval), p$df)
+    p$qbar + c(-1, 1) * qt(0.975, p$df) * sqrt(p$t)
+
+The F tests of joint restrictions (``d1``) are mice::D1 (mitml 0.4.5), with
+the large-sample degrees of freedom from mitml::testModels without df.com:
+
+    fits0 <- lapply(datasets, function(d) lm(y ~ 1, data = d))
+    D1(as.mira(fits), as.mira(fits0))  # x1 = 0, x2 = 0; dfcom = 57
+    mitml::testModels(fits, fits0, method = "D1", df.com = NULL)
+
+D1 tests that the parameters of the first model that are not in the second
+are zero.  The other restrictions were written in that form:
+Intercept = 1, x1 - x2 = 1 as the intercept and x1 of
+lm(I(y - 1 - x1) ~ x1 + I(x1 + x2)) against lm(I(y - 1 - x1) ~ 0 + I(x1 + x2)),
+and Intercept = 0.5, x1 = 0.5, x2 + 0.5 = 0 as all parameters of
+lm(I(y - 0.5 - 0.5 * x1 + 0.5 * x2) ~ x1 + x2) against a model without
+parameters (the key is written "x2 + 0.5 = 0" because formulaic cannot parse
+"x2 = -0.5").  mitml::testConstraints gives the same values to 1e-8 (it
+differentiates the constraints numerically).  ``d1_m3`` is x1 = 0, x2 = 0
+with the first three data sets, where k (m - 1) = 4: the large-sample value
+of testModels, which uses the rule of Li, Raghunathan and Rubin (1991) for
+k (m - 1) <= 4.  (D1 with dfcom = 57 gives the denominator degrees of
+freedom 4 there, the limit of the formula of Reiter (2007), which needs
+k (m - 1) > 4.)
 """
 
 from pathlib import Path
@@ -72,4 +104,65 @@ dfcom_inf = {
         [0.227356994110663, 0.846566389427361],
         [-0.742217235034308, -0.277379869599757],
     ],
+}
+
+# t tests of single restrictions, with dfcom = 57 and dfcom = Inf
+contrasts = {
+    "x1 + x2 = 0": {
+        "effect": 0.027163139451979512,
+        "sd": 0.162008826016769,
+        "tvalue": 0.16766456568957511,
+        "df_57": 43.869350041584234,
+        "pvalue_57": 0.86761771830574719,
+        "conf_int_57": [-0.29937166208208138, 0.3536979409860404],
+        "df_inf": 386.14704135066614,
+        "pvalue_inf": 0.86693494692603945,
+        "conf_int_inf": [-0.29136669011447491, 0.34569296901843394],
+    },
+    "Intercept - x1 = 1": {
+        "effect": 0.50086750911620126,
+        "sd": 0.27315146837909093,
+        "tvalue": -1.8273102972709705,
+        "df_57": 21.0774913725636,
+        "pvalue_57": 0.081847514722262218,
+        "conf_int_57": [-0.06705492875224095, 1.0687899469846434],
+        "df_inf": 46.057608833603602,
+        "pvalue_inf": 0.074136426727312313,
+        "conf_int_inf": [-0.048939321489393284, 1.0506743397217959],
+    },
+}
+
+# F tests of joint restrictions by D1, with dfcom = 57 and dfcom = Inf
+d1 = {
+    "x1 = 0, x2 = 0": {
+        "F": 7.818513212257221,
+        "df_num": 2,
+        "df_57": 30.495230780118096,
+        "pvalue_57": 0.0018150717070266563,
+        "df_inf": 82.566372055896792,
+        "pvalue_inf": 0.00077698666347851564,
+    },
+    "Intercept = 1, x1 - x2 = 1": {
+        "F": 0.058198855049495304,
+        "df_num": 2,
+        "df_57": 28.415655769117709,
+        "pvalue_57": 0.94357447643341974,
+        "df_inf": 71.203548729415701,
+        "pvalue_inf": 0.94350714864226071,
+    },
+    "Intercept = 0.5, x1 = 0.5, x2 + 0.5 = 0": {
+        "F": 4.8847369293946299,
+        "df_num": 3,
+        "df_57": 43.654473733246988,
+        "pvalue_57": 0.0051482449293455187,
+        "df_inf": 260.74203818265414,
+        "pvalue_inf": 0.0025425270785644871,
+    },
+}
+
+# x1 = 0, x2 = 0 with the first three data sets (k (m - 1) = 4)
+d1_m3 = {
+    "F": 6.0208902899572143,
+    "df": 41.611053752659757,
+    "pvalue": 0.0050513056264243862,
 }

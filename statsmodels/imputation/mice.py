@@ -123,6 +123,7 @@ from statsmodels.base.model import LikelihoodModelResults
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.graphics import utils as gutils
 from statsmodels.regression.linear_model import OLS
+from statsmodels.stats.contrast import ContrastResults
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import ValueWarning
 from statsmodels.tools.tools import maybe_unwrap_results
@@ -1367,6 +1368,338 @@ def _barnard_rubin(lam, m, df_com):
     return df, fmi
 
 
+def _restriction_inverse(cov, k):
+    # Inverse of the covariance of k restrictions, and their number, reduced
+    # to the rank of the covariance if it is singular (as in wald_test)
+    rank = int(np.linalg.matrix_rank(cov))
+    if rank < k:
+        warnings.warn(
+            "covariance of constraints does not have full rank. The number "
+            f"of constraints is {k:d}, but rank is {rank:d}",
+            ValueWarning,
+            stacklevel=3,
+        )
+        k = rank
+    return np.linalg.pinv(cov), k
+
+
+class _MIInferenceMixin:
+    # t_test, f_test and wald_test of the pooled results of the fits to m
+    # imputed data sets.  The results hold the estimates of the fits,
+    # _mi_params (m, k_params), their covariance matrices, _mi_cov
+    # (m, k_params, k_params), the degrees of freedom of the analysis model
+    # with complete data, _df_com, and the parameter names, _mi_names().
+
+    def _mi_constraints(self, r_matrix):
+        lc = FormulaManager().get_linear_constraints(r_matrix, self._mi_names())
+        return lc.constraint_matrix, lc.constraint_values.ravel()
+
+    def _mi_rubin(self, r_matrix):
+        # Rubin's rules for each restriction on its own: the variance of the
+        # pooled estimate and the Barnard-Rubin degrees of freedom
+        m = self._mi_params.shape[0]
+        total = np.diag(self.cov_params(r_matrix=r_matrix))
+        between = np.var(self._mi_params @ r_matrix.T, axis=0, ddof=1)
+        lam = (1 + 1 / m) * between / total
+        df, _ = _barnard_rubin(lam, m, self._df_com)
+        return total, df
+
+    def _mi_d1(self, r_matrix, rbq):
+        # The D1 statistic of Li, Raghunathan and Rubin (1991) and its
+        # denominator degrees of freedom
+        m = self._mi_params.shape[0]
+        ubar = np.mean(r_matrix @ self._mi_cov @ r_matrix.T, axis=0)
+        between = np.cov(self._mi_params @ r_matrix.T, rowvar=False)
+        ubar_inv, k = _restriction_inverse(ubar, r_matrix.shape[0])
+        riv = (1 + 1 / m) * np.trace(between @ ubar_inv) / k
+        stat = rbq @ ubar_inv @ rbq / (k * (1 + riv))
+        t = k * (m - 1)
+        if t <= 4:
+            # Li, Raghunathan and Rubin (1991) for few imputations
+            df = t * (1 + 1 / k) * (1 + 1 / riv) ** 2 / 2
+        elif np.isinf(self._df_com):
+            df = 4 + (t - 4) * (1 + (1 - 2 / t) / riv) ** 2
+        else:
+            # Reiter (2007), which tends to the above as df_com grows
+            a = riv * t / (t - 2)
+            df_star = (self._df_com + 1) / (self._df_com + 3) * self._df_com
+            c1 = df_star - 2 * (1 + a)
+            c2 = df_star - 4 * (1 + a)
+            z = 1 / c2 + (
+                a**2 * c1 / ((1 + a) ** 2 * c2)
+                + 8 * a**2 * c1 / ((1 + a) * c2**2)
+                + 4 * a**2 / ((1 + a) * c2)
+                + 4 * a**2 / (c2 * c1)
+                + 16 * a**2 * c1 / c2**3
+                + 8 * a**2 / c2**2
+            ) / (t - 4)
+            df = 4 + 1 / z
+        return stat, k, df
+
+    def t_test(self, r_matrix, cov_p=None, use_t=None):
+        r"""
+        Compute a t-test for each linear hypothesis of the form Rb = q
+
+        Parameters
+        ----------
+        r_matrix : array_like, str, or tuple
+            One of:
+
+            - array : If an array is given, a p x k 2d array or length k 1d
+              array specifying the linear restrictions. It is assumed
+              that the linear combination is equal to zero.
+            - str : The full hypotheses to test can be given as a string.
+              For example, ``"x1 = 0, x2 = 0"``.
+            - tuple : A tuple of arrays in the form (R, q). If q is given,
+              can be either a scalar or a length p row vector.
+
+        cov_p : array_like, optional
+            An alternative estimate for the parameter covariance matrix.
+            If None is given, the pooled covariance matrix is used.  Only
+            used with the normal distribution.
+        use_t : bool, optional
+            If True, the p-values use the t distribution with the
+            Barnard-Rubin degrees of freedom of each hypothesis.  If False,
+            they use the normal distribution.  The default is the `use_t`
+            of the results.
+
+        Returns
+        -------
+        ContrastResults
+            The results for the test are attributes of this results instance.
+            The available results have the same elements as the parameter table
+            in `summary()`.
+
+        See Also
+        --------
+        f_test : Perform an F test of a joint hypothesis.
+        wald_test : Perform a Wald test of a joint hypothesis.
+
+        Notes
+        -----
+        The estimate of each restriction is the restriction of the pooled
+        parameter estimates, and its variance is the restriction of the
+        pooled covariance matrix :math:`T = W + (1 + 1/m) B`, which is the
+        variance that Rubin's rules give for the estimates of the
+        restriction in the fits to the :math:`m` imputed data sets.  With
+        the t distribution, each restriction has the Barnard-Rubin degrees
+        of freedom of these estimates, see the Notes of the results class.
+        For a restriction that selects one parameter, they are its
+        ``df_resid_inference``.
+
+        .. versionchanged:: 0.16.0
+
+           t_test pools the fits to the imputed data sets.  Before, it
+           raised an exception.
+        """
+        use_t = bool_like(use_t, "use_t", strict=True, optional=True)
+        if use_t is None:
+            use_t = self.use_t
+        r_matrix, q_matrix = self._mi_constraints(r_matrix)
+        effect = r_matrix @ np.asarray(self.params)
+        if use_t:
+            if cov_p is not None:
+                raise ValueError(
+                    "cov_p cannot be used with the t distribution, whose degrees "
+                    "of freedom use the fits to the imputed data sets"
+                )
+            var, df = self._mi_rubin(r_matrix)
+        else:
+            var = np.diag(self.cov_params(r_matrix=r_matrix, cov_p=cov_p))
+        sd = np.sqrt(var)
+        if r_matrix.shape[0] == 1:
+            # (1, 1) arrays for a single restriction, as in the other models
+            sd = sd[:, None]
+        tvalue = (effect - q_matrix) / sd
+        if use_t:
+            return ContrastResults(effect=effect, t=tvalue, sd=sd, df_denom=df)
+        return ContrastResults(
+            effect=effect, statistic=tvalue, sd=sd, distribution="norm"
+        )
+
+    def f_test(self, r_matrix, cov_p=None, invcov=None):
+        """
+        Compute the F-test for a joint linear hypothesis
+
+        This is `wald_test` with the F distribution.
+
+        Parameters
+        ----------
+        r_matrix : array_like, str, or tuple
+            One of:
+
+            - array : An r x k array where r is the number of restrictions to
+              test and k is the number of regressors. It is assumed
+              that the linear combination is equal to zero.
+            - str : The full hypotheses to test can be given as a string.
+              For example, ``"x1 = 0, x2 = 0"``.
+            - tuple : A tuple of arrays in the form (R, q), ``q`` can be
+              either a scalar or a length k row vector.
+
+        cov_p : array_like, optional
+            Not supported: the F test uses the covariance matrices of the
+            fits to the imputed data sets, and a ValueError is raised if
+            `cov_p` is given.
+        invcov : array_like, optional
+            Not supported: the F test uses the covariance matrices of the
+            fits to the imputed data sets, and a ValueError is raised if
+            `invcov` is given.
+
+        Returns
+        -------
+        ContrastResults
+            The results for the test are attributes of this results instance.
+
+        See Also
+        --------
+        t_test : Perform a single hypothesis test.
+        wald_test : Perform a Wald-test using a quadratic form.
+
+        Notes
+        -----
+        The F test does not depend on the `use_t` of the results.  See
+        `wald_test` for the statistic and its degrees of freedom.
+
+        .. versionchanged:: 0.16.0
+
+           f_test pools the fits to the imputed data sets.  Before, it
+           raised an exception.
+        """
+        return self.wald_test(
+            r_matrix, cov_p=cov_p, invcov=invcov, use_f=True, scalar=True
+        )
+
+    def wald_test(
+        self,
+        r_matrix,
+        cov_p=None,
+        invcov=None,
+        use_f=None,
+        df_constraints=None,
+        scalar=True,
+    ):
+        r"""
+        Compute a Wald-test for a joint linear hypothesis
+
+        Parameters
+        ----------
+        r_matrix : array_like, str, or tuple
+            One of:
+
+            - array : An r x k array where r is the number of restrictions to
+              test and k is the number of regressors. It is assumed that the
+              linear combination is equal to zero.
+            - str : The full hypotheses to test can be given as a string.
+              For example, ``"x1 = 0, x2 = 0"``.
+            - tuple : A tuple of arrays in the form (R, q), ``q`` can be
+              either a scalar or a length p row vector.
+
+        cov_p : array_like, optional
+            An alternative estimate for the parameter covariance matrix.
+            If None is given, the pooled covariance matrix is used.  Only
+            used with the chi-square distribution.
+        invcov : array_like, optional
+            A q x q array to specify an inverse covariance matrix based on a
+            restrictions matrix.  Only used with the chi-square distribution.
+        use_f : bool, optional
+            If True, the test uses the F distribution, see Notes.  If False,
+            it uses the chi-square distribution.  The default is the
+            `use_t` of the results.
+        df_constraints : int, optional
+            The number of constraints. If not provided the number of
+            constraints is determined from r_matrix.  Only used with the
+            chi-square distribution.
+        scalar : bool, optional
+            Flag indicating whether the Wald test statistic should be
+            returned as a scalar float (the default) or as an array.
+
+        Returns
+        -------
+        ContrastResults
+            The results for the test are attributes of this results instance.
+
+        See Also
+        --------
+        f_test : Perform an F test of a joint hypothesis.
+        t_test : Perform a single hypothesis test.
+
+        Notes
+        -----
+        With the chi-square distribution, the test is the Wald test of the
+        pooled parameter estimates with the pooled covariance matrix.
+
+        With the F distribution, a single restriction is tested with the
+        t test of `t_test`: the statistic is the square of its t statistic,
+        with its Barnard-Rubin degrees of freedom.  Two or more restrictions
+        :math:`R b = q` are tested with the D1 statistic of Li, Raghunathan
+        and Rubin (1991),
+
+        .. math::
+
+           D_1 = \frac{(R \bar{b} - q)' \bar{U}^{-1} (R \bar{b} - q)}
+           {k (1 + r)}, \quad r = \left(1 + \frac{1}{m}\right)
+           \frac{\mathrm{tr}(B \bar{U}^{-1})}{k},
+
+        where :math:`k` is the number of restrictions, :math:`\bar{U}` the
+        average covariance matrix of the restrictions in the fits to the
+        :math:`m` imputed data sets and :math:`B` the sample covariance
+        matrix of their estimates.  The denominator degrees of freedom are
+        those of Reiter (2007), which use the degrees of freedom of the
+        analysis model with complete data, or those of Li, Raghunathan and
+        Rubin (1991) if these are infinite or if :math:`k (m - 1) \le 4`.
+
+        .. versionchanged:: 0.16.0
+
+           wald_test pools the fits to the imputed data sets.  Before, it
+           raised an exception, except for the chi-square test of
+           `MIResults`.
+
+        References
+        ----------
+        .. [*] Li, K. H., Raghunathan, T. E. and Rubin, D. B. (1991).
+           Large-sample significance levels from multiply imputed data
+           using moment-based statistics and an F reference distribution.
+           Journal of the American Statistical Association, 86(416),
+           1065-1073.
+        .. [*] Reiter, J. P. (2007). Small-sample degrees of freedom for
+           multi-component significance tests with multiple imputation for
+           missing data. Biometrika, 94(2), 502-508.
+        """
+        use_f = bool_like(use_f, "use_f", strict=True, optional=True)
+        scalar = bool_like(scalar, "scalar", strict=True)
+        if use_f is None:
+            use_f = self.use_t
+        r_matrix, q_matrix = self._mi_constraints(r_matrix)
+        rbq = r_matrix @ np.asarray(self.params) - q_matrix
+        k = r_matrix.shape[0]
+        if use_f:
+            if cov_p is not None or invcov is not None or df_constraints is not None:
+                raise ValueError(
+                    "cov_p, invcov and df_constraints cannot be used with the F "
+                    "distribution, which uses the fits to the imputed data sets"
+                )
+            if k == 1:
+                var, df = self._mi_rubin(r_matrix)
+                stat, df = rbq**2 / var, df[0]
+            else:
+                stat, k, df = self._mi_d1(r_matrix, rbq)
+        else:
+            if invcov is None:
+                cov = self.cov_params(r_matrix=r_matrix, cov_p=cov_p)
+                invcov, k = _restriction_inverse(cov, k)
+            if df_constraints is not None:
+                k = df_constraints
+            stat = rbq @ invcov @ rbq
+        stat = np.reshape(stat, (1, 1))
+        if scalar:
+            stat = float(stat.squeeze())
+        if use_f:
+            return ContrastResults(F=stat, df_denom=df, df_num=k)
+        return ContrastResults(
+            chi2=stat, df_denom=k, statistic=stat, distribution="chi2", dist_args=(k,)
+        )
+
+
 class MICE:
 
     __doc__ = f"""\
@@ -1563,12 +1896,14 @@ class MICE:
         # Extract a few things from the models that were fit to
         # imputed data sets.
         params_list = []
+        cov_list = []
         cov_within = 0.0
         scale_list = []
         for results in self.results_list:
             results_uw = maybe_unwrap_results(results)
             params_list.append(results_uw.params)
-            cov_within += results_uw.cov_params()
+            cov_list.append(results_uw.cov_params())
+            cov_within += cov_list[-1]
             scale_list.append(results.scale)
         params_list = np.asarray(params_list)
         scale_list = np.asarray(scale_list)
@@ -1595,8 +1930,12 @@ class MICE:
         results.scale = scale
         results.frac_miss_info = fmi
         results.lambda_ = fmi
+        # The fits, for t_test, f_test and wald_test
+        df_com = getattr(self.results_list[-1], "df_resid", np.inf)
+        results._mi_params = params_list
+        results._mi_cov = np.asarray(cov_list)
+        results._df_com = df_com
         if use_t:
-            df_com = getattr(self.results_list[-1], "df_resid", np.inf)
             df, results.frac_miss_info = _barnard_rubin(
                 fmi, len(self.results_list), df_com
             )
@@ -1610,7 +1949,7 @@ class MICE:
         return results
 
 
-class MICEResults(LikelihoodModelResults):
+class MICEResults(_MIInferenceMixin, LikelihoodModelResults):
     r"""
     Results of a MICE analysis
 
@@ -1709,6 +2048,11 @@ class MICEResults(LikelihoodModelResults):
     Rubin (1987).  The fraction of missing information is then
     :math:`\lambda + 2 (1 - \lambda) / (\nu + 3)` (Rubin, 1987).
 
+    By default, `t_test` and `wald_test` follow `use_t`: with the t and F
+    distributions, they use degrees of freedom for multiple imputation, and
+    with the normal and chi-square distributions, the pooled covariance
+    matrix.  `f_test` always uses the F distribution.
+
     References
     ----------
     .. [*] Barnard, J. and Rubin, D. B. (1999). Small-sample degrees of
@@ -1720,6 +2064,9 @@ class MICEResults(LikelihoodModelResults):
     def __init__(self, model, params, normalized_cov_params):
 
         super().__init__(model, params, normalized_cov_params)
+
+    def _mi_names(self):
+        return self.exog_names
 
     def summary(self, title=None, alpha=0.05):
         """
