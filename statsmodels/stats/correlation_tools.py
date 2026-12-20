@@ -24,7 +24,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tools.tools import Bunch
 from statsmodels.tools.validation import array_like, bool_like, string_like
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools.validation.validation import _check_complex
 
 
 def clip_evals(x, value=0):  # threshold=0, value=0):
@@ -95,8 +95,7 @@ def corr_nearest(corr, threshold=1e-15, n_fact=100):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
     """
-    corr = np.asarray(_to_float(corr))
-    corr = _check_complex(corr, "corr")
+    corr = array_like(corr, "corr", dtype=np.floating, allow_complex=False)
     k_vars = corr.shape[0]
     if k_vars != corr.shape[1]:
         raise ValueError("matrix is not square")

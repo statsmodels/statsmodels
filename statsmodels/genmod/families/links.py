@@ -233,8 +233,7 @@ class Logit(Link):
         -----
         g^(-1)(z) = exp(z)/(1+exp(z))
         """
-        z = _to_float(z)
-        z = np.asarray(z)
+        z = array_like(z, "z", dtype=np.floating, mindim=0)
         t = np.exp(-z)
         return 1.0 / (1.0 + t)
 

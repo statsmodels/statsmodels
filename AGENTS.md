@@ -279,7 +279,9 @@ in review. Check before submitting:
     everything else unchanged. A parameter that can only be a scalar uses
     `float_like` instead.
   - `_check_complex(x, "x")` from the same module for the complex check of
-    a value that `array_like` does not convert.
+    a value that `array_like` does not convert. Do not pass the result of
+    `_to_float` or `_check_complex` to `np.asarray`: that is one
+    `array_like` call.
 - For the degenerate input that a change touches (empty, constant, NaN,
   rank-deficient design), raise a clear error or return NaN by a documented
   rule, and test it. Do not return a plausible number silently. Silence a

@@ -239,7 +239,7 @@ def pinv_extended(x, rcond=1e-15):
     -----
     Code adapted from numpy.
     """
-    x = np.asarray(_to_float(x))
+    x = array_like(x, "x", dtype=np.floating)
     x = x.conjugate()
     u, s, vt = np.linalg.svd(x, False)
     s_orig = np.copy(s)
@@ -414,8 +414,7 @@ def fullrank(x, r=None):
        released.
 
     """
-    x = np.asarray(_to_float(x))
-    x = _check_complex(x, "x")
+    x = array_like(x, "x", dtype=np.floating, allow_complex=False)
     if r is None:
         r = np.linalg.matrix_rank(x)
 

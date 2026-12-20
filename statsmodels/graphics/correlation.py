@@ -11,7 +11,7 @@ import warnings
 
 import numpy as np
 
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools.validation import array_like
 
 from . import utils
 
@@ -75,8 +75,7 @@ def plot_corr(dcorr, xnames=None, ynames=None, title=None, normcolor=False,
 
     .. plot:: plots/graphics_correlation_plot_corr.py
     """
-    dcorr = np.asarray(_to_float(dcorr))
-    dcorr = _check_complex(dcorr, "dcorr")
+    dcorr = array_like(dcorr, "dcorr", dtype=np.floating, allow_complex=False)
     if ax is None:
         create_colorbar = True
     else:
