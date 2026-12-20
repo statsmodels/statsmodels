@@ -2687,6 +2687,45 @@ def test_append_unnamed_series():
     assert_allclose(forecast, desired.forecast(2), rtol=1e-12)
 
 
+@pytest.mark.parametrize("form", ["DataFrame", "Float64", "Series"])
+@pytest.mark.parametrize(
+    "method, simple_differencing",
+    [("append", False), ("append", True), ("extend", True)],
+)
+def test_append_pandas_exog_ndarray_model(method, simple_differencing, form):
+    # A pandas exog for a model of ndarrays raised AttributeError in append,
+    # and in extend with simple differencing, which appends to the last
+    # observations. It gives the results of the same values as an ndarray
+    rng = np.random.default_rng(20261220)
+    endog = rng.standard_normal(40)
+    exog = rng.standard_normal((40, 1))
+    order = (1, int(simple_differencing), 0)
+    mod = sarimax.SARIMAX(
+        endog[:30],
+        exog=exog[:30],
+        order=order,
+        simple_differencing=simple_differencing,
+    )
+    res = mod.smooth([0.3, 0.5, 1.0])
+    new_exog = pd.DataFrame(exog[30:], columns=["x"])
+    if form == "Float64":
+        new_exog = new_exog.astype("Float64")
+    elif form == "Series":
+        new_exog = new_exog["x"]
+
+    actual = getattr(res, method)(endog[30:], exog=new_exog)
+    desired = getattr(res, method)(endog[30:], exog=exog[30:])
+    assert_allclose(actual.model.exog, desired.model.exog, rtol=1e-15)
+    assert_allclose(actual.llf, desired.llf, rtol=1e-12)
+    assert_allclose(actual.smoothed_state, desired.smoothed_state, rtol=1e-12)
+    exog_future = rng.standard_normal((2, 1))
+    assert_allclose(
+        actual.forecast(2, exog=exog_future),
+        desired.forecast(2, exog=exog_future),
+        rtol=1e-12,
+    )
+
+
 def _centered_jacobian(func, x):
     # Centered finite differences of a vector-valued function, with the step
     # that balances the truncation and the rounding errors
