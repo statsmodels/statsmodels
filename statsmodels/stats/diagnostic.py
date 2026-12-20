@@ -53,7 +53,6 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex
 from statsmodels.tsa.tsatools import lagmat
 
 __all__ = [
@@ -1839,11 +1838,9 @@ def het_goldfeldquandt(
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
     """
-    y = _check_complex(y, "y")
-    x = _check_complex(x, "x")
     result_object = bool_like(result_object, "result_object", optional=True)
-    x = np.asarray(x)
-    y = np.asarray(y)  # **2
+    x = array_like(x, "x", dtype=np.floating, mindim=0, allow_complex=False)
+    y = array_like(y, "y", dtype=np.floating, allow_complex=False)  # **2
     if x.ndim != 2:
         # a 1-d x failed when its shape was unpacked
         raise ValueError(

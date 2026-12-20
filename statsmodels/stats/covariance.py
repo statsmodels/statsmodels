@@ -12,7 +12,7 @@ from scipy import integrate, stats
 
 from statsmodels.stats.correlation_tools import corr_clipped
 from statsmodels.tools.validation import array_like, bool_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation.validation import _to_float
 
 pi2 = np.pi**2
 pi2i = 1. / pi2
@@ -128,6 +128,7 @@ def transform_corr_normal(
     """
     result_object = bool_like(result_object, "result_object", optional=True)
     method = method.lower()
+    corr = _to_float(corr)
     rho = array_like(corr, "corr", dtype=np.floating, mindim=0)
 
     var = None  # initialize
@@ -251,8 +252,7 @@ def corr_rank(data):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
     """
-    data = _check_complex(data, "data")
-    x = np.asarray(data)
+    x = array_like(data, "data", dtype=np.floating, allow_complex=False)
     axisout = 0
     ar = np.apply_along_axis(stats.rankdata, axisout, x)
     # corrcoef returns a scalar for a single variable
@@ -287,7 +287,7 @@ def corr_normal_scores(data):
     # I think that's not true the croux et al articles mention different
     # results
     # needs verification for the p-value calculation
-    x = np.asarray(data)
+    x = array_like(data, "data", dtype=np.floating)
     nobs = x.shape[0]
     axisout = 0
     ar = np.apply_along_axis(stats.rankdata, axisout, x)
@@ -337,7 +337,7 @@ def corr_quadrant(data, transform=np.sign, normalize=False):
 
     # try also with tanh transform, a starting corr for DetXXX
     # tanh produces a cov not a corr
-    x = np.asarray(_check_complex(data, "data"))
+    x = array_like(data, "data", dtype=np.floating, allow_complex=False)
     nobs = x.shape[0]
     med = np.median(x, 0)
     x_dm = transform(x - med)
