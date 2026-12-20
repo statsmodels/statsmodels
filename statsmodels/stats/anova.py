@@ -10,7 +10,7 @@ from scipy import stats
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib import summary2
 from statsmodels.regression.linear_model import OLS
-from statsmodels.tools.validation import is_bool_like, string_like
+from statsmodels.tools.validation import array_like, is_bool_like, string_like
 from statsmodels.tools.validation.validation import _check_complex
 
 
@@ -1048,7 +1048,7 @@ class AnovaRM:
         AnovaResults
             The results of the repeated measures Anova.
         """
-        y = self.data[self.depvar].values
+        y = array_like(self.data[self.depvar], "depvar", dtype=np.floating)
 
         # Construct OLS endog and exog from string using patsy
         within = [f"C({i}, Sum)" for i in self.within]

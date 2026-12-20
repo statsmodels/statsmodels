@@ -24,7 +24,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tools.tools import Bunch
 from statsmodels.tools.validation import array_like, bool_like, string_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 
 def clip_evals(x, value=0):  # threshold=0, value=0):
@@ -183,7 +183,7 @@ def corr_clipped(corr, threshold=1e-15):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
     """
-    corr = _check_complex(corr, "corr")
+    corr = _to_float(_check_complex(corr, "corr"))
     x_new, clipped = clip_evals(corr, value=threshold)
     if not clipped:
         return corr
@@ -316,7 +316,7 @@ def cov_nearest(
 
     method = string_like(method, "method", options=("clipped", "nearest"))
     result_object = bool_like(result_object, "result_object", optional=True)
-    cov = np.asarray(cov)
+    cov = array_like(cov, "cov", dtype=np.floating)
     if min_diag is not None:
         diag = np.diag(cov)
         if np.any(diag < min_diag):
@@ -1371,8 +1371,8 @@ def kernel_covariance(exog, loc, groups, kernel=None, bw=None):
         https://arxiv.org/pdf/1507.08017.pdf
     """
 
-    exog = np.asarray(exog)
-    loc = np.asarray(loc)
+    exog = array_like(exog, "exog", dtype=np.floating)
+    loc = array_like(loc, "loc", dtype=np.floating)
     groups = np.asarray(groups)
 
     if loc.ndim == 1:

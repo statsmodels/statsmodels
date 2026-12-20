@@ -15,7 +15,6 @@ from scipy import stats
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.stats.moment_helpers import cov2corr
 from statsmodels.tools.validation import array_like, bool_like, float_like, int_like
-from statsmodels.tools.validation.validation import _check_complex
 
 
 # shortcut function
@@ -368,7 +367,7 @@ def confint_mvmean_fromstats(
     if ddof not in (None, 0, 1):
         raise ValueError(f"ddof must be 0, 1 or None, got {ddof}")
     mean = np.asarray(mean)
-    cov = np.asarray(cov)
+    cov = array_like(cov, "cov", dtype=np.floating)
     k_vars = len(mean)
     if lin_transf is None:
         lin_transf = np.eye(k_vars)
@@ -590,13 +589,12 @@ def test_cov_spherical(cov, nobs):
     StataCorp, L. P. Stata Multivariate Statistics: Reference Manual.
     Stata Press Publication.
     """
-    cov = _check_complex(cov, "cov")
     if not np.all(np.greater(nobs, 0)):
         raise ValueError(f"nobs must be positive, got {nobs}")
 
     # unchanged Stata formula, but denom is cov cancels, AFAICS
     # Bartlett 1954 correction factor in IIIc
-    cov = np.asarray(cov)
+    cov = array_like(cov, "cov", dtype=np.floating, allow_complex=False)
     k = cov.shape[0]
 
     statistic = nobs - 1 - (2 * k**2 + k + 2) / (6 * k)
@@ -653,10 +651,9 @@ def test_cov_diagonal(cov, nobs):
     StataCorp, L. P. Stata Multivariate Statistics: Reference Manual.
     Stata Press Publication.
     """
-    cov = _check_complex(cov, "cov")
     if not np.all(np.greater(nobs, 0)):
         raise ValueError(f"nobs must be positive, got {nobs}")
-    cov = np.asarray(cov)
+    cov = array_like(cov, "cov", dtype=np.floating, allow_complex=False)
     k = cov.shape[0]
     R = cov2corr(cov)
 
@@ -753,10 +750,9 @@ def test_cov_blockdiagonal(cov, nobs, block_len):
     StataCorp, L. P. Stata Multivariate Statistics: Reference Manual.
     Stata Press Publication.
     """
-    cov = _check_complex(cov, "cov")
     if not np.all(np.greater(nobs, 0)):
         raise ValueError(f"nobs must be positive, got {nobs}")
-    cov = np.asarray(cov)
+    cov = array_like(cov, "cov", dtype=np.floating, allow_complex=False)
     cov_blocks = _get_blocks(cov, block_len)[0]
     k = cov.shape[0]
     k_blocks = [c.shape[0] for c in cov_blocks]
@@ -919,14 +915,16 @@ def test_cov_oneway(cov_list, nobs_list):
     Stata Press Publication.
     """
     # integer sample sizes overflow in the sums and squares below
-    cov_list = [_check_complex(cov, "cov_list") for cov in cov_list]
     nobs_list = array_like(nobs_list, "nobs_list", dtype=np.floating, ndim=1)
     if np.any(nobs_list <= 0):
         raise ValueError(
             f"nobs must be positive in all samples, got {nobs_list}"
         )
     # Note stata uses nobs in cov, this uses nobs - 1
-    cov_list = [np.asarray(cov) for cov in cov_list]
+    cov_list = [
+        array_like(cov, "cov_list", dtype=np.floating, allow_complex=False)
+        for cov in cov_list
+    ]
     m = len(cov_list)
     if m < 2:
         raise ValueError(f"test_cov_oneway needs at least two samples, got {m}")

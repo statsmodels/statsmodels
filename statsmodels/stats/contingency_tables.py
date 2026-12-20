@@ -163,7 +163,7 @@ class Table:
 
         table = _check_complex(table, "table")
         self.table_orig = table
-        self.table = np.asarray(table, dtype=np.float64)
+        self.table = array_like(table, "table")
 
         _check_cell_counts(self.table)
 
@@ -2012,8 +2012,7 @@ def cochrans_q(x, return_object=None):
             stacklevel=2,
         )
 
-    x = _check_complex(x, "x")
-    x = np.asarray(x, dtype=np.float64)
+    x = array_like(x, "x")
     gruni = np.unique(x)
     N, k = x.shape
     if k < 2:

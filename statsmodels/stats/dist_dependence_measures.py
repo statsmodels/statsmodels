@@ -24,7 +24,7 @@ from scipy.stats import norm
 
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import HypothesisTestWarning
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 from statsmodels.tools.validation.validation import _check_complex
 
 
@@ -229,8 +229,8 @@ def _validate_and_tranform_x_and_y(x, y):
         If `x` and `y` have a different number of observations.
 
     """
-    x = np.asanyarray(x)
-    y = np.asanyarray(y)
+    x = array_like(x, "x", dtype=np.floating)
+    y = array_like(y, "y", dtype=np.floating)
 
     if x.shape[0] != y.shape[0]:
         raise ValueError("x and y must have the same number of observations (rows).")

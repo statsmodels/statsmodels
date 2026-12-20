@@ -1035,7 +1035,7 @@ class NullDistribution:
         estimate_scale=True,
         estimate_null_proportion=False,
     ):
-        zscores = _check_complex(zscores, "zscores")
+        zscores = array_like(zscores, "zscores", dtype=np.floating, allow_complex=False)
 
         # Extract the null z-scores
         ii = np.flatnonzero((zscores >= null_lb) & (zscores <= null_ub))
