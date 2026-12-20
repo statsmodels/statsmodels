@@ -1,0 +1,6 @@
+- ``confint_poisson_2indep`` with ``method="score"`` returns the limits at
+  which the score test has p-value ``alpha``. With ``compare="diff"`` a limit
+  could be a value that the test rejects with p-value 0 when the exposures
+  differ a lot, for example (-0.728, 0.111) instead of (-0.728, -0.054) for
+  counts 2 and 2 with exposures 2000 and 10. With ``compare="ratio"`` limits
+  of the order of 1e-6 were off by up to 0.2%. :pr:`12342`
