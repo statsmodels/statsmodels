@@ -34,7 +34,6 @@ from statsmodels.tools.validation import (
     int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex
 from statsmodels.tsa._bds import bds
 from statsmodels.tsa._innovations import innovations_algo, innovations_filter
 from statsmodels.tsa._lagselect import nested_lag_ols
@@ -2766,8 +2765,7 @@ def breakvar_heteroskedasticity_test(
         },
         removed_after="0.17",
     )
-    resid = _check_complex(resid, "resid")
-    squared_resid = np.asarray(resid, dtype=float) ** 2
+    squared_resid = array_like(resid, "resid") ** 2
     if squared_resid.ndim == 1:
         squared_resid = squared_resid.reshape(-1, 1)
     nobs = len(resid)

@@ -9,6 +9,7 @@ import pandas as pd
 
 from statsmodels.base.data import _make_exog_names
 import statsmodels.base.wrapper as wrap
+from statsmodels.tools.validation.validation import _to_float
 from statsmodels.tsa.regime_switching import markov_switching
 
 
@@ -130,7 +131,7 @@ class MarkovRegression(markov_switching.MarkovSwitching):
         self.switching_variance = switching_variance
 
         # Exogenous data
-        self.k_exog, exog = markov_switching.prepare_exog(exog)
+        self.k_exog, exog = markov_switching.prepare_exog(_to_float(exog))
 
         # Trend
         nobs = len(endog)

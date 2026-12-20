@@ -799,11 +799,11 @@ class AutoReg(tsa_model.TimeSeriesModel):
         params = array_like(params, "params")
         assert isinstance(params, np.ndarray)
         if isinstance(exog, pd.DataFrame):
-            _exog = exog
+            _exog = _to_float(exog)
         else:
             _exog = array_like(exog, "exog", ndim=2, optional=True)
         if isinstance(exog_oos, pd.DataFrame):
-            _exog_oos = exog_oos
+            _exog_oos = _to_float(exog_oos)
         else:
             _exog_oos = array_like(exog_oos, "exog_oos", ndim=2, optional=True)
         start = 0 if start is None else start
@@ -2175,7 +2175,12 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         if isinstance(existing.data.orig_exog, (pd.Series, pd.DataFrame)):
             exog = _check(existing.data.orig_exog, exog, "exog")
         elif exog is not None:
-            exog = _check(existing.exog, np.asarray(exog), "endog", use_pandas=False)
+            exog = _check(
+                existing.exog,
+                array_like(exog, "exog", dtype=np.floating),
+                "endog",
+                use_pandas=False,
+            )
         return self.apply(endog, exog, refit=refit, fit_kwargs=fit_kwargs)
 
 

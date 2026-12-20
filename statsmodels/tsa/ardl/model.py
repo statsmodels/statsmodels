@@ -902,9 +902,7 @@ class ARDL(AutoReg):
         if fixed is not None:
             fixed = check_exog(fixed, "fixed", self._fixed, True)
         if fixed_oos is not None:
-            fixed_oos = check_exog(
-                np.asarray(fixed_oos), "fixed_oos", self._fixed, False
-            )
+            fixed_oos = check_exog(fixed_oos, "fixed_oos", self._fixed, False)
         # The maximum number of 1-step predictions that can be made,
         # which depends on the model and lags
         if self._fixed.shape[1] or not self._causal:
