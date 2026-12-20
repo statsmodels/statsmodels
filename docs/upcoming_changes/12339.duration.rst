@@ -1,0 +1,6 @@
+- ``CumIncidenceRight`` and ``SurvfuncRight`` raise a ``ValueError`` that says
+  that missing values are not supported when ``exog`` holds NaN, ``pd.NA`` or
+  infinite values. ``CumIncidenceRight`` with ``dimred=False`` returned
+  cumulative incidences that were NaN at some times, or 0 at every time with
+  ``kernel="product"``; these results now raise. With ``dimred=True`` it
+  raised an unclear ``ValueError``, and ``SurvfuncRight`` an ``IndexError``. :pr:`12339`
