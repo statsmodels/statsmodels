@@ -935,7 +935,10 @@ class TestLM:
             "frame": pd.DataFrame({"g1": g1, "g2": g2}),
         }[form]
         res_full = self.res1_full.get_robustcov_results("cluster", groups=groups)
-        LMstat_OLS = res_full.compare_lm_test(self.res1_restricted, demean=demean)
+        # S has a negative eigenvalue here; fix_psd=False keeps S as it is
+        LMstat_OLS = res_full.compare_lm_test(
+            self.res1_restricted, demean=demean, fix_psd=False
+        )
         assert_allclose(LMstat_OLS[0], LMstat, rtol=1e-10)
         assert_allclose(LMstat_OLS[1], chi2.sf(LMstat, 2), rtol=1e-10)
         assert LMstat_OLS[2] == 2
@@ -1002,6 +1005,140 @@ def test_compare_lm_test_hac(nested_ols):
     assert_allclose(lm, expected, rtol=1e-10)
     assert_allclose(pval, chi2.sf(expected, 1), rtol=1e-10)
     assert df_diff == 1
+
+
+@pytest.fixture(scope="module")
+def two_way_cluster_ols():
+    # 8 x 5 crossed clusters. With demeaned scores, the two-way cluster
+    # covariance S(g) + S(t) - S(g and t) has a negative eigenvalue and the
+    # LM statistic is negative; without demeaning it is positive definite.
+    rng = np.random.default_rng(0)
+    nobs = 40
+    x = np.column_stack([rng.integers(0, 10, (nobs, 2)).astype(float), np.ones(nobs)])
+    y = rng.integers(0, 10, nobs).astype(float)
+    groups = np.column_stack([np.repeat(np.arange(8), 5), np.arange(nobs) % 5])
+    full = OLS(y, x).fit(cov_type="cluster", cov_kwds={"groups": groups})
+    restricted = OLS(y, x[:, [2, 0]]).fit()
+    return full, restricted, groups
+
+
+def _cluster_score_cov(full, restricted, groups, demean):
+    # mean score and cluster covariance of the scores from their group sums,
+    # written out; two-way: S(g) + S(t) - S(g and t) (Cameron, Gelbach and
+    # Miller, 2011)
+    scores = full.model.wexog * restricted.wresid[:, None]
+    s = scores.mean(0)
+    if demean:
+        scores = scores - s
+
+    def one_way(codes):
+        sums = np.array([scores[codes == c].sum(0) for c in np.unique(codes)])
+        return sums.T @ sums
+
+    if groups.ndim == 1:
+        return s, one_way(groups)
+    both = 5 * groups[:, 0] + groups[:, 1]
+    return s, one_way(groups[:, 0]) + one_way(groups[:, 1]) - one_way(both)
+
+
+@pytest.mark.thread_unsafe(reason="Issues and checks warnings")
+def test_compare_lm_test_two_way_not_psd_default_warns(two_way_cluster_ols):
+    # the statistic was negative with p-value 1.0 and no warning. The
+    # default keeps the value and warns that it will change.
+    full, restricted, groups = two_way_cluster_ols
+    s, s_mat = _cluster_score_cov(full, restricted, groups, demean=True)
+    assert np.linalg.eigvalsh(s_mat).min() < 0
+    nobs = full.nobs
+    expected = nobs * s @ np.linalg.solve(s_mat / nobs, s)
+    assert expected < 0
+    with pytest.warns(FutureWarning, match="default of fix_psd will change"):
+        lm, pval, df_diff = full.compare_lm_test(restricted)
+    assert_allclose(lm, expected, rtol=1e-10)
+    assert_allclose(pval, chi2.sf(expected, 1), rtol=1e-10)
+    assert df_diff == 1
+
+
+@pytest.mark.thread_unsafe(reason="Issues and checks warnings")
+@pytest.mark.parametrize("fix_psd", [False, True])
+def test_compare_lm_test_two_way_not_psd_fix_psd(two_way_cluster_ols, fix_psd):
+    # fix_psd=False keeps S, fix_psd=True sets its negative eigenvalues to
+    # zero and uses the pseudo-inverse (Cameron, Gelbach and Miller, 2011)
+    full, restricted, groups = two_way_cluster_ols
+    s, s_mat = _cluster_score_cov(full, restricted, groups, demean=True)
+    nobs = full.nobs
+    if fix_psd:
+        eigval, eigvec = np.linalg.eigh(s_mat)
+        s_mat = (eigvec * np.clip(eigval, 0, None)) @ eigvec.T
+        s_inv = np.linalg.pinv(s_mat / nobs)
+    else:
+        s_inv = np.linalg.inv(s_mat / nobs)
+    expected = nobs * s @ s_inv @ s
+    assert (expected >= 0) == fix_psd
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        lm, pval, df_diff = full.compare_lm_test(restricted, fix_psd=fix_psd)
+    assert_allclose(lm, expected, rtol=1e-10)
+    assert_allclose(pval, chi2.sf(expected, 1), rtol=1e-10)
+    assert df_diff == 1
+
+
+@pytest.mark.thread_unsafe(reason="Issues and checks warnings")
+@pytest.mark.parametrize("fix_psd", [None, False, True])
+@pytest.mark.parametrize("two_way", [True, False])
+def test_compare_lm_test_cluster_psd_fix_psd(two_way_cluster_ols, fix_psd, two_way):
+    # fix_psd changes nothing and does not warn when the two-way covariance
+    # is positive definite (scores not demeaned) or with one-way clustering
+    full, restricted, groups = two_way_cluster_ols
+    demean = not two_way
+    if not two_way:
+        groups = groups[:, 0]
+        full = full.model.fit(cov_type="cluster", cov_kwds={"groups": groups})
+    s, s_mat = _cluster_score_cov(full, restricted, groups, demean=demean)
+    assert np.linalg.eigvalsh(s_mat).min() > 0
+    nobs = full.nobs
+    expected = nobs * s @ np.linalg.solve(s_mat / nobs, s)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        default = full.compare_lm_test(restricted, demean=demean)
+        lm = full.compare_lm_test(restricted, demean=demean, fix_psd=fix_psd)
+    assert_allclose(default[0], expected, rtol=1e-10)
+    assert_allclose(default[1], chi2.sf(expected, 1), rtol=1e-10)
+    assert_equal(lm, default)
+
+
+@pytest.mark.thread_unsafe(reason="Issues and checks warnings")
+@pytest.mark.parametrize("fix_psd", [None, False, True])
+def test_compare_lr_test_large_sample_two_way_fix_psd(two_way_cluster_ols, fix_psd):
+    # the large-sample LR test is compare_lm_test with use_lr=True, whose
+    # two-way covariance has a negative eigenvalue here: fix_psd is passed on
+    full, restricted, _ = two_way_cluster_ols
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        expected = full.compare_lm_test(
+            restricted, use_lr=True, fix_psd=bool(fix_psd)
+        )
+    if fix_psd is None:
+        with pytest.warns(FutureWarning, match="default of fix_psd will change"):
+            lr = full.compare_lr_test(restricted, large_sample=True)
+    else:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            lr = full.compare_lr_test(restricted, large_sample=True, fix_psd=fix_psd)
+    assert_equal(tuple(lr), expected)
+    assert (lr.statistic >= 0) == bool(fix_psd)
+
+
+@pytest.mark.thread_unsafe(reason="Issues and checks warnings")
+@pytest.mark.parametrize("fix_psd", [None, False, True])
+def test_compare_lr_test_small_sample_ignores_fix_psd(two_way_cluster_ols, fix_psd):
+    # the exact LR test does not use the covariance of the scores
+    full, restricted, _ = two_way_cluster_ols
+    with pytest.warns(InvalidTestWarning, match="robust covariance"):
+        expected = full.compare_lr_test(restricted)
+    with pytest.warns(InvalidTestWarning, match="robust covariance") as record:
+        lr = full.compare_lr_test(restricted, fix_psd=fix_psd)
+    assert all(issubclass(w.category, InvalidTestWarning) for w in record)
+    assert_equal(tuple(lr), tuple(expected))
 
 
 @pytest.mark.parametrize(
