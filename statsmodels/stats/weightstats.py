@@ -33,7 +33,7 @@ import numpy as np
 from scipy import stats
 
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 # Undocumented short forms accepted for backwards compatibility by
@@ -152,13 +152,11 @@ class DescrStatsW:
 
     def __init__(self, data, weights=None, ddof=0):
 
-        data = _check_complex(data, "data")
-        self.data = np.asarray(data)
+        self.data = array_like(data, "data", dtype=None, allow_complex=False)
         if weights is None:
             self.weights = np.ones(self.data.shape[0])
         else:
-            weights = _check_complex(weights, "weights")
-            self.weights = np.asarray(weights).astype(float)
+            self.weights = array_like(weights, "weights")
             # TODO: why squeeze?
             if len(self.weights.shape) > 1 and len(self.weights) > 1:
                 self.weights = self.weights.squeeze()
@@ -369,16 +367,14 @@ class DescrStatsW:
 
         https://support.sas.com/documentation/cdl/en/procstat/63104/HTML/default/viewer.htm#procstat_univariate_sect028.htm
         """
-        probs = _check_complex(probs, "probs")
+        probs = array_like(probs, "probs", dtype=np.floating, allow_complex=False)
 
         import pandas as pd
 
-        probs = np.asarray(probs)
         if np.any(probs < 0) or np.any(probs > 1):
             # the docstring requires [0, 1]; out-of-range values previously
             # silently extrapolated beyond the data range
             raise ValueError("probs must be in the range [0, 1]")
-        probs = np.atleast_1d(probs)
 
         if self.data.ndim == 1:
             rslt = self._quantile(self.data, probs)
@@ -1910,13 +1906,13 @@ def ztest(
     # a list ddof cannot be subtracted from nobs
     ddof = np.asarray(ddof)
 
-    x1 = np.asarray(_check_complex(x1, "x1"))
+    x1 = array_like(x1, "x1", dtype=np.floating, allow_complex=False)
     nobs1 = x1.shape[0]
     x1_mean = x1.mean(0)
     x1_var = x1.var(0)
 
     if x2 is not None:
-        x2 = np.asarray(_check_complex(x2, "x2"))
+        x2 = array_like(x2, "x2", dtype=np.floating, allow_complex=False)
         nobs2 = x2.shape[0]
         x2_mean = x2.mean(0)
         x2_var = x2.var(0)
@@ -2016,12 +2012,12 @@ def zconfint(
     # a list ddof cannot be subtracted from nobs
     ddof = np.asarray(ddof)
 
-    x1 = np.asarray(_check_complex(x1, "x1"))
+    x1 = array_like(x1, "x1", dtype=np.floating, allow_complex=False)
     nobs1 = x1.shape[0]
     x1_mean = x1.mean(0)
     x1_var = x1.var(0)
     if x2 is not None:
-        x2 = np.asarray(_check_complex(x2, "x2"))
+        x2 = array_like(x2, "x2", dtype=np.floating, allow_complex=False)
         nobs2 = x2.shape[0]
         x2_mean = x2.mean(0)
         x2_var = x2.var(0)

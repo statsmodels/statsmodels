@@ -11,7 +11,6 @@ from scipy import stats
 
 from statsmodels.tools.sm_exceptions import ValueWarning
 from statsmodels.tools.validation import array_like, float_like, int_like
-from statsmodels.tools.validation.validation import _check_complex
 
 
 def durbin_watson(resids, axis=0):
@@ -96,7 +95,7 @@ def omni_normtest(resids, axis=0):
     """
     # TODO: change to exception in summary branch and catch in summary()
     #   behavior changed between scipy 0.9 and 0.10
-    resids = np.asarray(resids)
+    resids = array_like(resids, "resids", dtype=np.floating, mindim=0)
     axis = int_like(axis, "axis", optional=False)
     if axis >= resids.ndim or axis < -resids.ndim:
         # an out-of-range axis used to leak a bare IndexError from the
@@ -163,8 +162,7 @@ def jarque_bera(resids, axis=0):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
     """
-    resids = _check_complex(resids, "resids")
-    resids = np.atleast_1d(np.asarray(resids, dtype=float))
+    resids = array_like(resids, "resids")
     if resids.size < 2:
         raise ValueError("resids must contain at least 2 elements")
     # Calculate residual skewness and kurtosis
@@ -950,8 +948,7 @@ def medcouple(y, axis=0, use_fast=True):
        distributions" Computational Statistics & Data Analysis, vol. 52, pp.
        5186-5201, August 2008.
     """
-    y = _check_complex(y, "y")
-    y = np.asarray(y, dtype=np.double)  # GH 4243
+    y = array_like(y, "y")  # GH 4243
     if axis is None:
         return _medcouple_1d(y.ravel(), use_fast=use_fast)
 

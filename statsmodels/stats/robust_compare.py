@@ -8,8 +8,12 @@ Author: Josef Perktold
 
 import numpy as np
 
-from statsmodels.tools.validation import float_like, is_float_like, string_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation import (
+    array_like,
+    float_like,
+    is_float_like,
+    string_like,
+)
 
 # the trimboth and trim_mean are taken from scipy.stats.stats
 # and enhanced by axis
@@ -57,7 +61,7 @@ def trimboth(a, proportiontocut, axis=0):
     >>> b.shape
     (16,)
     """
-    a = np.asarray(a)
+    a = array_like(a, "a", dtype=None)
     if axis is None:
         a = a.ravel()
         axis = 0
@@ -111,7 +115,7 @@ def trim_mean(a, proportiontocut, axis=0):
     trim_mean : ndarray
         Mean of trimmed array.
     """
-    a = _check_complex(a, "a")
+    a = array_like(a, "a", dtype=np.floating, allow_complex=False)
     newa = trimboth(np.sort(a, axis), proportiontocut, axis=axis)
     return np.mean(newa, axis=axis)
 
@@ -149,7 +153,7 @@ class TrimmedMean:
     """
 
     def __init__(self, data, fraction, is_sorted=False, axis=0):
-        self.data = np.asarray(_check_complex(data, "data"))
+        self.data = array_like(data, "data", dtype=np.floating, allow_complex=False)
         # TODO: add pandas handling, maybe not if this stays internal
 
         self.axis = axis
@@ -335,8 +339,8 @@ def scale_transform(data, center="median", transform="abs", trim_frac=0.2, axis=
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
     """
-    data = _check_complex(data, "data")
-    x = np.asarray(data)  # x is shorthand from earlier code
+    # x is shorthand from earlier code
+    x = array_like(data, "data", dtype=np.floating, allow_complex=False)
 
     if isinstance(transform, str):
         transform = string_like(
