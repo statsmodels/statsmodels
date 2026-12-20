@@ -22,27 +22,6 @@ from statsmodels.tools.validation.validation import _check_complex, _to_float
 norm = stats.norm
 
 
-def _asarray_sequence(*args):
-    """
-    Convert lists and tuples to arrays
-
-    Scalars, arrays and pandas objects are returned as they are, so that the
-    results of the arithmetic have the types of the arguments. Python
-    arithmetic with lists and tuples fails or repeats the sequence.
-
-    Parameters
-    ----------
-    *args
-        The arguments to convert.
-
-    Returns
-    -------
-    tuple
-        The arguments, lists and tuples converted with ``np.asarray``.
-    """
-    return tuple(np.asarray(x) if isinstance(x, (list, tuple)) else x for x in args)
-
-
 method_names_poisson_1samp = {
     "test": [
         "wald",
@@ -618,9 +597,16 @@ def tolerance_int_poisson(
        Poisson and Binomial Variables.” Journal of Quality Technology 13 (2):
        100-110. https://doi.org/10.1080/00224065.1981.11980998.
     """
-    prob = _check_complex(prob, "prob")
     exposure_new = _check_complex(exposure_new, "exposure_new")
-    count, exposure, prob, alpha = _asarray_sequence(count, exposure, prob, alpha)
+    count, exposure, prob, alpha = (
+        array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)[()]
+        for x, name in (
+            (count, "count"),
+            (exposure, "exposure"),
+            (prob, "prob"),
+            (alpha, "alpha"),
+        )
+    )
     if np.any(np.asarray(count) < 0):
         raise ValueError("count must be non-negative")
     if np.any(np.asarray(exposure) <= 0):
@@ -721,9 +707,16 @@ def confint_quantile_poisson(
     Hahn, Gerald J, and William Q Meeker. 2010. Statistical Intervals: A Guide
     for Practitioners.
     """
-    prob = _check_complex(prob, "prob")
     exposure_new = _check_complex(exposure_new, "exposure_new")
-    count, exposure, prob, alpha = _asarray_sequence(count, exposure, prob, alpha)
+    count, exposure, prob, alpha = (
+        array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)[()]
+        for x, name in (
+            (count, "count"),
+            (exposure, "exposure"),
+            (prob, "prob"),
+            (alpha, "alpha"),
+        )
+    )
     if np.any(np.asarray(count) < 0):
         raise ValueError("count must be non-negative")
     if np.any(np.asarray(exposure) <= 0):
@@ -1780,9 +1773,10 @@ def tost_poisson_2indep(
     test_poisson_2indep
     confint_poisson_2indep
     """
-    low = _check_complex(low, "low")
-    upp = _check_complex(upp, "upp")
-    low, upp = _asarray_sequence(low, upp)
+    low, upp = (
+        array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)[()]
+        for x, name in ((low, "low"), (upp, "upp"))
+    )
     if not np.all(np.less_equal(low, upp)):
         raise ValueError(
             f"the equivalence interval must satisfy low <= upp, got low={low}, upp={upp}"
@@ -1949,9 +1943,10 @@ def nonequivalence_poisson_2indep(
        Econometrics 7 (2): 21. https://doi.org/10.3390/econometrics7020021.
 
     """
-    low = _check_complex(low, "low")
-    upp = _check_complex(upp, "upp")
-    low, upp = _asarray_sequence(low, upp)
+    low, upp = (
+        array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)[()]
+        for x, name in ((low, "low"), (upp, "upp"))
+    )
     if not np.all(np.less_equal(low, upp)):
         raise ValueError(
             f"the equivalence interval must satisfy low <= upp, got low={low}, upp={upp}"
@@ -2542,9 +2537,10 @@ def power_poisson_ratio_2indep(
     nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False)
     exposure = _check_complex(exposure, "exposure")
     value = _check_complex(value, "value")
-    alpha = _check_complex(alpha, "alpha")
-    dispersion = _check_complex(dispersion, "dispersion")
-    alpha, dispersion = _asarray_sequence(alpha, dispersion)
+    alpha, dispersion = (
+        array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)[()]
+        for x, name in ((alpha, "alpha"), (dispersion, "dispersion"))
+    )
     if np.any(nobs1 <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
@@ -2882,12 +2878,16 @@ def power_equivalence_poisson_2indep(
     rate2 = array_like(rate2, "rate2", dtype=np.floating, mindim=0, allow_complex=False)
     # np.sqrt of int8 and uint8 sample sizes is half precision
     nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False)
-    low = _check_complex(low, "low")
-    upp = _check_complex(upp, "upp")
     exposure = _check_complex(exposure, "exposure")
-    alpha = _check_complex(alpha, "alpha")
-    dispersion = _check_complex(dispersion, "dispersion")
-    low, upp, alpha, dispersion = _asarray_sequence(low, upp, alpha, dispersion)
+    low, upp, alpha, dispersion = (
+        array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)[()]
+        for x, name in (
+            (low, "low"),
+            (upp, "upp"),
+            (alpha, "alpha"),
+            (dispersion, "dispersion"),
+        )
+    )
     if np.any(nobs1 <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
@@ -3180,9 +3180,10 @@ def power_poisson_diff_2indep(
     rate1 = array_like(rate1, "rate1", dtype=np.floating, mindim=0, allow_complex=False)
     rate2 = array_like(rate2, "rate2", dtype=np.floating, mindim=0, allow_complex=False)
     nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False)
-    alpha = _check_complex(alpha, "alpha")
+    alpha = array_like(
+        alpha, "alpha", dtype=np.floating, mindim=0, allow_complex=False
+    )[()]
     value = _check_complex(value, "value")
-    (alpha,) = _asarray_sequence(alpha)
     if np.any(nobs1 <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
@@ -3446,9 +3447,10 @@ def power_negbin_ratio_2indep(
     nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False)
     exposure = _check_complex(exposure, "exposure")
     value = _check_complex(value, "value")
-    alpha = _check_complex(alpha, "alpha")
-    dispersion = _check_complex(dispersion, "dispersion")
-    alpha, dispersion = _asarray_sequence(alpha, dispersion)
+    alpha, dispersion = (
+        array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)[()]
+        for x, name in ((alpha, "alpha"), (dispersion, "dispersion"))
+    )
     if np.any(nobs1 <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
@@ -3651,12 +3653,16 @@ def power_equivalence_neginb_2indep(
     rate2 = array_like(rate2, "rate2", dtype=np.floating, mindim=0, allow_complex=False)
     # np.sqrt of int8 and uint8 sample sizes is half precision
     nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False)
-    low = _check_complex(low, "low")
-    upp = _check_complex(upp, "upp")
     exposure = _check_complex(exposure, "exposure")
-    alpha = _check_complex(alpha, "alpha")
-    dispersion = _check_complex(dispersion, "dispersion")
-    low, upp, alpha, dispersion = _asarray_sequence(low, upp, alpha, dispersion)
+    low, upp, alpha, dispersion = (
+        array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)[()]
+        for x, name in (
+            (low, "low"),
+            (upp, "upp"),
+            (alpha, "alpha"),
+            (dispersion, "dispersion"),
+        )
+    )
     if np.any(nobs1 <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
