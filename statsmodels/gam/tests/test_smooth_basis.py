@@ -178,6 +178,26 @@ def test_get_knots_bsplines_all_knots():
     assert res is all_knots
 
 
+# 20 values with two missing, and the knots of splines::bs(x, df = 6,
+# intercept = TRUE) of R 4.6.2, which leaves out the missing values: the
+# boundary knots are the range of the 18 valid values, and the interior knots
+# their quantiles 1/3 and 2/3
+X_MISSING = [6.05, 5.56, 9.23, np.nan, 4.75, 7.07, 6.89, 4.55, 8.78, 6.05]
+X_MISSING += [5.22, np.nan, 0.08, 5.91, 0.87, 6.07, 1.44, 8.51, 0.75, 8.41]
+R_BS_KNOTS = [0.08] * 4 + [5.0633333333333326, 6.3433333333333319] + [9.23] * 4
+
+
+@pytest.mark.parametrize("spacing", ["quantile", "equal"])
+def test_get_knots_bsplines_missing(spacing):
+    # missing values are left out. The bounds and the knots were NaN.
+    x = np.array(X_MISSING)
+    knots = get_knots_bsplines(x, df=6, degree=3, spacing=spacing)
+    expected = get_knots_bsplines(x[~np.isnan(x)], df=6, degree=3, spacing=spacing)
+    assert_allclose(knots, expected, rtol=1e-15)
+    if spacing == "quantile":
+        assert_allclose(knots, R_BS_KNOTS, rtol=1e-14)
+
+
 @pytest.mark.parametrize(
     "kwds, match",
     [
@@ -366,6 +386,35 @@ def test_bsplines_all_knots():
     bs = BSplines(x, df=7, degree=3, knot_kwds=[{"all_knots": all_knots}])
     design = BSpline.design_matrix(x, all_knots, 3).toarray()
     assert_allclose(bs.basis, design[:, 1:], rtol=1e-12, atol=1e-15)
+
+
+def test_bsplines_missing():
+    # NaN is a missing value, as in R's splines::bs. The knots of a variable
+    # are those of its valid values, and its basis is NaN only in the rows
+    # where it is NaN. The knots were NaN, and with them the whole basis.
+    rng = np.random.default_rng(12267)
+    x = rng.uniform(0, 10, size=(60, 2))
+    x[[4, 9], 0] = np.nan
+    x[17, 1] = np.nan
+    bs = BSplines(x, df=[6, 5], degree=[3, 2])
+    for j, (df, degree) in enumerate([(6, 3), (5, 2)]):
+        valid = ~np.isnan(x[:, j])
+        expected = BSplines(x[valid, j], df=df, degree=degree)
+        basis = bs.basis[:, bs.mask[j]]
+        assert_equal(np.isnan(basis).any(axis=1), ~valid)
+        assert np.isnan(basis[~valid]).all()
+        assert_allclose(basis[valid], expected.basis, rtol=1e-13)
+        assert_allclose(bs.smoothers[j].knots, expected.smoothers[0].knots, rtol=1e-15)
+        assert_allclose(
+            bs.penalty_matrices[j], expected.penalty_matrices[0], rtol=1e-13
+        )
+    # the first row of splines::bs(x, df = 6, intercept = TRUE) of R 4.6.2,
+    # and its NaN rows; atol for the basis functions that are 0 at x[0]
+    bs = BSplines(np.array(X_MISSING), df=6, degree=3, include_intercept=True)
+    row = [0, 0.00050264715859433065, 0.29060314251560154, 0.66567031699247081]
+    row += [0.043223893333333416, 0]
+    assert_allclose(bs.basis[0], row, rtol=1e-12, atol=1e-15)
+    assert_equal(np.isnan(bs.basis).all(axis=1), np.isnan(X_MISSING))
 
 
 @pytest.mark.parametrize("kind", ["frame", "series", "array"])
