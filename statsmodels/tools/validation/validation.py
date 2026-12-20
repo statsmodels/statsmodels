@@ -153,15 +153,30 @@ def _integer_to_double(arr):
     """
     if isinstance(arr, pd.DataFrame):
         columns = [
-            i for i, dtype in enumerate(arr.dtypes) if dtype.kind in ("b", "i", "u")
+            i
+            for i, dtype in enumerate(arr.dtypes)
+            if dtype.kind in ("b", "i", "u")
+            # a nullable float column has kind "f" but is not a numpy dtype
+            or (dtype.kind == "f" and not isinstance(dtype, np.dtype))
         ]
         if columns:
             # by position, which also works with duplicate column labels
             arr = arr.copy()
             for i in columns:
-                arr.isetitem(i, arr.iloc[:, i].astype(np.double))
+                if isinstance(arr.dtypes.iloc[i], np.dtype):
+                    arr.isetitem(i, arr.iloc[:, i].astype(np.double))
+                else:
+                    # a nullable column, integer, boolean or float: to_numpy turns NA into nan
+                    arr.isetitem(
+                        i,
+                        arr.iloc[:, i].to_numpy(dtype=np.double, na_value=np.nan),
+                    )
         return arr
-    if getattr(getattr(arr, "dtype", None), "kind", None) in ("b", "i", "u"):
+    kind = getattr(getattr(arr, "dtype", None), "kind", None)
+    if kind in ("b", "i", "u"):
+        return arr.astype(np.double)
+    if kind == "f" and not isinstance(arr.dtype, np.dtype):
+        # a nullable float Series keeps its type, with NA as nan
         return arr.astype(np.double)
     return arr
 
@@ -331,6 +346,13 @@ def array_like(
         obj = _check_complex(obj, name)
     if dtype is np.floating:
         dtype = _floating_dtype(obj)
+    if isinstance(obj, (pd.DataFrame, pd.Series)) and not all(
+        isinstance(dtype, np.dtype)
+        for dtype in (obj.dtypes if isinstance(obj, pd.DataFrame) else [obj.dtype])
+    ):
+        # a pandas object with a nullable dtype, which np.require cannot read
+        # as is, converts to plain dtypes first
+        obj = _integer_to_double(obj)
     # "E" makes np.require return a base-class ndarray, as np.asarray does
     reqs = ["E", "W"] if writeable else ["E"]
     if order == "C" or contiguous:

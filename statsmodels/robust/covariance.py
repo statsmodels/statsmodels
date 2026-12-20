@@ -1930,7 +1930,7 @@ class CovM:
             msg = f"method {method} option not recognize or implemented"
             raise ValueError(msg)
 
-        self.data = np.asarray(_check_complex(data, "data"))
+        self.data = np.asarray(_integer_to_double(_check_complex(data, "data")))
         self.k_vars = k_vars = self.data.shape[1]
 
         # Todo: check interface for scale bias
@@ -2287,7 +2287,7 @@ class CovDetMCD:
     def __init__(self, data):
         # no options yet, methods were written as functions
         data = _check_complex(data, "data")
-        self.data = np.asarray(data)
+        self.data = np.asarray(_integer_to_double(data))
 
     def _cstep(self, x, mean, cov, h, maxiter=2, tol=1e-8):
         """
@@ -2661,7 +2661,7 @@ class CovDetS:
     def __init__(self, data, norm=None, breakdown_point=0.5):
         # no options yet, methods were written as functions
         data = _check_complex(data, "data")
-        self.data = np.asarray(data)
+        self.data = np.asarray(_integer_to_double(data))
         self.nobs, k_vars = self.data.shape
         self.k_vars = k_vars
 
@@ -2939,7 +2939,7 @@ class CovDetMM:
 
     def __init__(self, data, norm=None, breakdown_point=0.5, efficiency=0.95):
         data = _check_complex(data, "data")
-        self.data = np.asarray(data)
+        self.data = np.asarray(_integer_to_double(data))
         self.nobs, k_vars = self.data.shape
         self.k_vars = k_vars
         self.breakdown_point = breakdown_point
