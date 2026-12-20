@@ -527,15 +527,16 @@ def _hac_n_series(results, groupidx, needed_for=None):
     needed_for : str, optional
         What needs the frequency weights to be the same within each series,
         for the message of the error. If None, weights that differ within a
-        series do not raise.
+        series do not raise, and None is returned for them.
 
     Returns
     -------
-    int or float
+    int, float or None
         The number of series, ``len(groupidx)``. For a model fitted with
         frequency weights that are the same in all rows of each series, the
         sum of the weights of the series, the number of series in the data
-        with each series repeated by its weight.
+        with each series repeated by its weight. None if the frequency
+        weights differ within a series and `needed_for` is None.
 
     Raises
     ------
@@ -551,8 +552,8 @@ def _hac_n_series(results, groupidx, needed_for=None):
     for lo, up in groupidx:
         if np.any(freq_weights[lo:up] != freq_weights[lo]):
             if needed_for is None:
-                # the number of series is not defined, but not used either
-                return len(groupidx)
+                # the number of series is not defined
+                return None
             raise ValueError(
                 f"freq_weights differ within the time series in rows {lo} to "
                 f"{up - 1}, so {needed_for} is not defined. The HAC "

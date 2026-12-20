@@ -1360,18 +1360,33 @@ def test_hac_freq_weights_equal_repeated_series(use_correction):
     assert_allclose(res.cov_params(), res_rep.cov_params(), rtol=1e-9)
 
 
+@pytest.mark.parametrize("df_correction", [False, True])
 @pytest.mark.parametrize("use_correction", [False, "hac"])
-def test_hac_panel_freq_weights_no_lags_repeated_rows(use_correction):
-    # #2827: without lags, the cluster correction and the df correction,
-    # hac-panel uses neither the order of the rows of a unit nor the number
-    # of units. It is the White covariance, so frequency weights that differ
-    # within a unit give the results of the data with repeated rows. The
-    # "hac" correction counted rows.
+def test_hac_panel_freq_weights_no_lags_repeated_rows(use_correction, df_correction):
+    # #2827: without lags and without the cluster correction, hac-panel does
+    # not use the order of the rows of a unit. It is the White covariance, so
+    # frequency weights that differ within a unit give the results of the
+    # data with repeated rows. The "hac" correction counted rows.
+    # The number of units of df_correction is not defined for such weights.
+    # The distinct units are counted, as before, with a FutureWarning; they
+    # are the units of the data with the rows repeated within their units.
     endog, exog, groups, _, fweights = _panel_freq_weights(False)
-    cov_kwds = {"maxlags": 0, "use_correction": use_correction, "df_correction": False}
-    res = GLM(
-        endog, exog, family=sm.families.Poisson(), freq_weights=fweights
-    ).fit(cov_type="hac-panel", cov_kwds={"groups": groups, **cov_kwds})
+    cov_kwds = {
+        "maxlags": 0,
+        "use_correction": use_correction,
+        "df_correction": df_correction,
+    }
+    mod = GLM(endog, exog, family=sm.families.Poisson(), freq_weights=fweights)
+    if df_correction:
+        msg = "freq_weights differ within a panel unit"
+        with pytest.warns(FutureWarning, match=msg) as record:
+            res = mod.fit(cov_type="hac-panel", cov_kwds={"groups": groups, **cov_kwds})
+        # attributed to the caller, not to statsmodels
+        assert record[0].filename == __file__
+    else:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)
+            res = mod.fit(cov_type="hac-panel", cov_kwds={"groups": groups, **cov_kwds})
     res_rep = GLM(
         np.repeat(endog, fweights),
         np.repeat(exog, fweights, axis=0),
@@ -1391,6 +1406,9 @@ def test_hac_panel_freq_weights_no_lags_repeated_rows(use_correction):
         endog, exog, family=sm.families.Poisson(), freq_weights=fweights
     ).fit(cov_type="HC0")
     assert_allclose(res.cov_params(), res_hc0.cov_params() * factor, rtol=1e-12)
+    if df_correction:
+        # the 8 distinct units
+        assert res.df_resid_inference == res_rep.df_resid_inference == 7
 
 
 @pytest.mark.parametrize(
@@ -1412,6 +1430,12 @@ def test_hac_panel_freq_weights_no_lags_repeated_rows(use_correction):
         ),
         (
             "hac-panel",
+            {"maxlags": 2, "groups": "groups"},
+            False,
+            "the 'hac-panel' covariance with lags",
+        ),
+        (
+            "hac-panel",
             {
                 "maxlags": 0,
                 "time": "time",
@@ -1423,9 +1447,9 @@ def test_hac_panel_freq_weights_no_lags_repeated_rows(use_correction):
         ),
         (
             "hac-panel",
-            {"maxlags": 0, "groups": "groups", "use_correction": False},
+            {"maxlags": 0, "groups": "groups", "use_correction": "cluster"},
             False,
-            "the number of units of df_correction",
+            "the number of units of the 'cluster' correction",
         ),
     ],
 )
@@ -1435,7 +1459,8 @@ def test_hac_freq_weights_differ_in_series_raises(
     # #2827: HAC and hac-panel take the rows of a time series, the whole data
     # or a unit, as consecutive periods, so frequency weights that differ
     # within a series have no data with repeated rows where the lags or the
-    # number of series are used. df_correction is on by default.
+    # number of series are used. df_correction is on by default; with it
+    # alone, the distinct units are counted with a FutureWarning (above).
     endog, exog, groups, time, fweights = _panel_freq_weights(unit_weights)
     data = {"groups": groups, "time": time}
     cov_kwds = {

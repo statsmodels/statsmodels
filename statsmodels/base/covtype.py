@@ -488,18 +488,29 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
       results, also the number of units of ``use_correction='cluster'`` and
       of ``df_correction``, are the ones of the data with each unit repeated
       by its weight as new units. Weights that differ within a unit raise a
-      ``ValueError`` where the lags or the number of units are used:
-      ``maxlags`` other than 0, ``use_correction='cluster'`` or
-      ``df_correction``. Otherwise the covariance is the White covariance of
-      the data with each row repeated by its weight.
+      ``ValueError`` with ``maxlags`` other than 0 or with
+      ``use_correction='cluster'``. Otherwise the covariance is the White
+      covariance of the data with each row repeated by its weight, and
+      ``df_correction`` counts the distinct units.
 
       .. versionchanged:: 0.16.0
 
          With frequency weights, the small sample corrections and the
          degrees of freedom count the sum of the weights and the units
-         repeated by their weights instead of the rows and the units, and
-         weights that differ within a unit raise a ``ValueError`` where the
-         lags or the number of units are used.
+         repeated by their weights instead of the rows and the units. With
+         weights that are the same in all rows of each unit,
+         ``df_resid_inference`` is the sum of the weights of the units minus
+         one instead of the number of units minus one. Weights that differ
+         within a unit raise a ``ValueError`` with lags or with the cluster
+         correction.
+
+      .. deprecated:: 0.16.0
+
+         Frequency weights that differ within a unit with ``df_correction``,
+         which then counts the distinct units, issue a ``FutureWarning``.
+         They will raise a ``ValueError`` after statsmodels 0.18 is released.
+         Give every row of a unit the same weight, use 'hac-groupsum', or
+         pass ``df_correction=False``.
 
     **Reminder**: ``use_correction`` in "hac-groupsum" and "hac-panel" is
     not bool, needs to be in {False, 'hac', 'cluster'}.
@@ -687,11 +698,8 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         else:
             raise ValueError("either time or groups needs to be given")
         groupidx = lzip([0] + tt, tt + [nobs_])
-        # with frequency weights, each unit repeated by its weight; the
-        # number is not defined, and raises, if the weights differ within a
-        # unit and df_correction uses it
-        needed_for = "the number of units of df_correction" if adjust_df else None
-        self.n_groups = n_groups = sw._hac_n_series(self, groupidx, needed_for)
+        # raises for frequency weights that differ within a unit with lags or
+        # the cluster correction
         res.cov_params_default = sw.cov_nw_panel(
             self,
             maxlags,
@@ -699,6 +707,26 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
             weights_func=weights_func,
             use_correction=use_correction,
         )
+        # with frequency weights, each unit repeated by its weight
+        n_groups = sw._hac_n_series(self, groupidx)
+        if n_groups is None:
+            # The weights differ within a unit, so the number of units is not
+            # defined. Without lags and without the cluster correction, the
+            # distinct units are counted, deprecated for df_correction.
+            n_groups = len(groupidx)
+            if adjust_df:
+                warnings.warn(
+                    "freq_weights differ within a panel unit, so the number of "
+                    "units of df_correction is not defined: a frequency weight "
+                    "of a unit stands for identical copies of the whole unit. "
+                    "The distinct units are counted. This is deprecated and "
+                    "will raise a ValueError after statsmodels 0.18 is "
+                    "released. Give every row of a unit the same weight, use "
+                    "cov_type='hac-groupsum', or pass df_correction=False.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+        self.n_groups = n_groups
         res.cov_kwds["description"] = descriptions["HAC-Panel"]
     elif cov_type.lower() == "hac-groupsum":
         # Driscoll-Kraay standard errors
