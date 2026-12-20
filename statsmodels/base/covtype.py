@@ -561,7 +561,7 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
     elif cov_type.lower() == "hac-groupsum":
         # Driscoll-Kraay standard errors
 
-        res.cov_kwds["time"] = time = kwds["time"]
+        res.cov_kwds["time"] = time = np.asarray(kwds["time"])
         # TODO: nlags is currently required
         # nlags = kwds.get('nlags', True)
         # res.cov_kwds['nlags'] = nlags
