@@ -1,0 +1,3 @@
+- ``NegativeBinomial`` has ``score_factor``, ``hessian_factor`` and
+  ``parameterization`` (2 for "nb2", 1 for "nb1"), as ``NegativeBinomialP``
+  has. :pr:`12323`
