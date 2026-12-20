@@ -383,6 +383,23 @@ def test_rotate_three_factors(method):
     _assert_rotation_r(res, method)
 
 
+# An exact two-factor structure.  The second column of its unrotated
+# loadings has a positive sum and a negative largest loading, and every
+# rotation of the unrotated loadings gives a column with a negative sum.
+LOAD_SIGNS = np.array(
+    [
+        [0.4, -0.2],
+        [0.4, 0.1],
+        [0.4, 0.3],
+        [0.6, 0.7],
+        [-0.3, 0.3],
+        [0.5, 0.1],
+        [0.6, -0.3],
+        [-0.1, 0.4],
+    ]
+)
+
+
 @pytest.mark.parametrize(
     "method, oblique",
     [
@@ -402,16 +419,23 @@ def test_rotate_signs(method, oblique):
     # column has a nonnegative sum, and the columns of the rotation matrix
     # change sign with them: the loadings are A T for an orthogonal rotation
     # and A inv(T)' for an oblique one
-    res = Factor(corr=_exact_corr(LOAD3), n_factor=3).fit(maxiter=5000, tol=1e-12)
-    unrotated = res.loadings_no_rot
-    assert_array_less(0, unrotated.sum(0))
+    res = Factor(corr=_exact_corr(LOAD_SIGNS), n_factor=2).fit(
+        maxiter=5000, tol=1e-12
+    )
+    # The unrotated loadings are LOAD_SIGNS V, with the eigenvectors V of
+    # LOAD_SIGNS' LOAD_SIGNS, and each column is signed by its sum
+    vecs = np.linalg.eigh(LOAD_SIGNS.T @ LOAD_SIGNS)[1][:, ::-1]
+    unrotated = LOAD_SIGNS @ vecs
+    unrotated *= np.where(unrotated.sum(0) < 0, -1, 1)
+    assert_allclose(res.loadings_no_rot, unrotated, rtol=1e-8)
+    unrotated = res.loadings_no_rot.copy()
     res.rotate(method)
     assert_array_less(0, res.loadings.sum(0))
     rot = res.rotation_matrix
     expected = unrotated @ (np.linalg.inv(rot).T if oblique else rot)
     assert_allclose(res.loadings, expected, rtol=1e-10)
     # The factors have unit variance
-    assert_allclose(np.diag(res._corr_factors()), np.ones(3), rtol=1e-10)
+    assert_allclose(np.diag(res._corr_factors()), np.ones(2), rtol=1e-10)
     assert_equal(res.loadings_no_rot, unrotated)
 
 
