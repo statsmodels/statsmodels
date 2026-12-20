@@ -15,7 +15,7 @@ from statsmodels.tools.sm_exceptions import (
     EstimationWarning,
     SpecificationWarning,
 )
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation import array_like, int_like, string_like
 
 from .factor_rotation import promax, rotate_factors
 
@@ -1187,8 +1187,6 @@ class FactorResults:
            eigenvalues of the correlation matrix are plotted instead of
            raising an AttributeError, and ncomp is checked.
         """
-        from statsmodels.tools.validation import int_like
-
         if self.fa_method.lower() == "pa":
             eigenvals = self.eigenvals
         else:  # ML, which has no eigenvalues: those of the correlation matrix
