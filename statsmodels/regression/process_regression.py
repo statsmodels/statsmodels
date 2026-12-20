@@ -32,8 +32,8 @@ from statsmodels.tools.sm_exceptions import (
     MissingDataError,
     ValueWarning,
 )
-from statsmodels.tools.validation import bool_like, int_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation import array_like, bool_like, int_like
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 
 class ProcessCovariance:
@@ -433,10 +433,14 @@ class ProcessMLE(base.LikelihoodModel):
         # The model keeps these as given; they are indexed by position below,
         # so pandas objects are converted
         self.time = np.asarray(self.time)
-        self.exog_scale = np.asarray(self.exog_scale)
-        self.exog_smooth = np.asarray(self.exog_smooth)
+        self.exog_scale = array_like(self.exog_scale, "exog_scale", dtype=np.floating)
+        self.exog_smooth = array_like(
+            self.exog_smooth, "exog_smooth", dtype=np.floating
+        )
         if self._has_noise:
-            self.exog_noise = np.asarray(self.exog_noise)
+            self.exog_noise = array_like(
+                self.exog_noise, "exog_noise", dtype=np.floating
+            )
 
         # Create parameter names
         xnames = []
@@ -1059,8 +1063,8 @@ class ProcessMLE(base.LikelihoodModel):
             # exp(), so it silently returned wrong (and sometimes
             # NaN-producing, via a negative "ds" in GaussianCovariance.
             # get_cov) results for any non-formula-constructed model.
-            sca = np.exp(np.dot(scale_data, scale_params))
-            smo = np.exp(np.dot(smooth_data, smooth_params))
+            sca = np.exp(np.dot(_to_float(scale_data), scale_params))
+            smo = np.exp(np.dot(_to_float(smooth_data), smooth_params))
         else:
             mgr = FormulaManager()
             sc = mgr.get_matrices(self.data.scale_model_spec, scale_data, pandas=False)
@@ -1104,7 +1108,7 @@ class ProcessMLE(base.LikelihoodModel):
         if len(params) > exog.shape[1]:
             params = params[0 : exog.shape[1]]
 
-        return np.dot(exog, params)
+        return np.dot(_to_float(exog), params)
 
 
 class ProcessMLEResults(base.GenericLikelihoodModelResults):

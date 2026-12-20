@@ -174,7 +174,7 @@ from statsmodels.tools.sm_exceptions import (
     ValueWarning,
 )
 from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 _warn_cov_sing = "The random effects covariance matrix is singular."
 
@@ -910,7 +910,7 @@ class MixedLM(base.LikelihoodModel):
             # upstream
             # TODO: this is wrong and should be handled upstream wholly
             self.data.exog_re = exog_re
-            self.exog_re = np.asarray(exog_re, dtype=np.float64)
+            self.exog_re = array_like(exog_re, "exog_re")
             if self.exog_re.ndim == 1:
                 self.exog_re = self.exog_re[:, None]
             # Model dimensions
@@ -1367,7 +1367,7 @@ class MixedLM(base.LikelihoodModel):
         else:
             params = params[0 : self.k_fe]
 
-        return np.dot(exog, params)
+        return np.dot(_to_float(exog), params)
 
     def group_list(self, array):
         """
@@ -3285,7 +3285,7 @@ class _mixedlm_distribution:
     def __init__(self, model, params, scale, exog):
 
         self.model = model
-        self.exog = exog if exog is not None else model.exog
+        self.exog = _to_float(exog) if exog is not None else model.exog
 
         po = MixedLMParams.from_packed(params, model.k_fe, model.k_re, False, True)
 
