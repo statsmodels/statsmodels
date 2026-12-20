@@ -1,11 +1,10 @@
 import warnings
 
 import numpy as np
-from numpy import asarray, diag, diag_indices, dot, ones, r_, zeros
+from numpy import diag, diag_indices, dot, ones, r_, zeros
 from numpy.linalg import solve
 
-from statsmodels.tools.validation import int_like, string_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation import array_like, int_like, string_like
 
 # def denton(indicator, benchmark, freq="aq", **kwargs):
 #    """
@@ -187,12 +186,10 @@ def dentonm(indicator, benchmark, freq="aq", **kwargs):
         )
 
     # check arrays and make 2d
-    indicator = _check_complex(indicator, "indicator")
-    benchmark = _check_complex(benchmark, "benchmark")
-    indicator = asarray(indicator)
+    indicator = array_like(indicator, "indicator")
     if indicator.ndim == 1:
         indicator = indicator[:, None]
-    benchmark = asarray(benchmark)
+    benchmark = array_like(benchmark, "benchmark", mindim=0)
     if benchmark.ndim == 1:
         benchmark = benchmark[:, None]
     if benchmark.ndim != 2 or benchmark.shape[1] != 1:

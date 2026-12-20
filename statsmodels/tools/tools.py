@@ -9,7 +9,7 @@ import scipy.linalg
 
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.validation import array_like, int_like, string_like
-from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 
 def asstr2(s):
@@ -239,7 +239,7 @@ def pinv_extended(x, rcond=1e-15):
     -----
     Code adapted from numpy.
     """
-    x = np.asarray(_integer_to_double(x))
+    x = array_like(x, "x", dtype=np.floating)
     x = x.conjugate()
     u, s, vt = np.linalg.svd(x, False)
     s_orig = np.copy(s)
@@ -414,8 +414,7 @@ def fullrank(x, r=None):
        released.
 
     """
-    x = np.asarray(_integer_to_double(x))
-    x = _check_complex(x, "x")
+    x = array_like(x, "x", dtype=np.floating, allow_complex=False)
     if r is None:
         r = np.linalg.matrix_rank(x)
 
@@ -495,7 +494,7 @@ def nan_dot(A, B):
     """
     # A floating A makes the product floating, so that it does not overflow
     # and can hold the nan of nan * nonzero
-    A = _integer_to_double(A)
+    A = _to_float(A)
     # Find out who should be nan due to nan * nonzero
     should_be_nan_1 = np.dot(np.isnan(A), (B != 0))
     should_be_nan_2 = np.dot((A != 0), np.isnan(B))

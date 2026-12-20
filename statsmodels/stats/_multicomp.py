@@ -74,8 +74,7 @@ from statsmodels.graphics import utils
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.stats._dunnett_t3 import _dunnett_t3
 from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import float_like, string_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation import array_like, float_like, string_like
 
 
 class _GroupsStats:
@@ -579,8 +578,7 @@ class MultiComparison:
             raise ValueError(
                 f"data has {len(data):d} elements and groups has {len(groups):d}"
             )
-        data = _check_complex(data, "data")
-        self.data = np.asarray(data)
+        self.data = array_like(data, "data", dtype=np.floating, allow_complex=False)
         self.groups = groups = np.asarray(groups)
 
         # Allow for user-provided sorting of groups

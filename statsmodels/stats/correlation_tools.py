@@ -24,7 +24,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tools.tools import Bunch
 from statsmodels.tools.validation import array_like, bool_like, string_like
-from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
+from statsmodels.tools.validation.validation import _check_complex
 
 
 def clip_evals(x, value=0):  # threshold=0, value=0):
@@ -95,8 +95,7 @@ def corr_nearest(corr, threshold=1e-15, n_fact=100):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
     """
-    corr = np.asarray(_integer_to_double(corr))
-    corr = _check_complex(corr, "corr")
+    corr = array_like(corr, "corr", dtype=np.floating, allow_complex=False)
     k_vars = corr.shape[0]
     if k_vars != corr.shape[1]:
         raise ValueError("matrix is not square")
@@ -1096,7 +1095,7 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
     >>> cmat = corr_thresholded(x, 0.3)
     """
 
-    data = _check_complex(data, "data")
+    data = array_like(data, "data", dtype=np.floating, allow_complex=False).copy()
     nrow, ncol = data.shape
 
     if minabs is None:
@@ -1111,11 +1110,7 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
         )
         minabs = 1.0 / float(ncol)
 
-    # Row-standardize the data, integer data in floating point
-    if data.dtype.kind in "biu":
-        data = data.astype(np.float64)
-    else:
-        data = data.copy()
+    # Row-standardize the data
     data -= data.mean(1)[:, None]
     sd = data.std(1, ddof=1)
     ii = np.flatnonzero(sd > 1e-5)

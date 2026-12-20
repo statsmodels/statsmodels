@@ -12,7 +12,7 @@ from typing import NamedTuple
 import numpy as np
 
 from statsmodels.stats._knockoff import RegressionFDR
-from statsmodels.tools.validation.validation import _integer_to_double
+from statsmodels.tools.validation.validation import _to_float
 
 __all__ = [
     "LocalFDRCorrectionResult",
@@ -453,7 +453,7 @@ def fdrcorrection(pvals, alpha=0.05, method="indep", is_sorted=False):
     multipletests
 
     """
-    pvals = np.asarray(_check_complex(pvals, "pvals"))
+    pvals = array_like(pvals, "pvals", dtype=np.floating, mindim=0, allow_complex=False)
     if pvals.ndim != 1:
         raise ValueError("pvals must be 1-dimensional, that is of shape (n,)")
     # alpha == 1 is allowed here: fdrcorrection_twostage legitimately calls
@@ -917,7 +917,7 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
     if nbins < 2:
         raise ValueError(f"nbins must be a positive integer >= 2, got {nbins}")
 
-    zscores = _integer_to_double(
+    zscores = _to_float(
         np.asarray(zscores) if isinstance(zscores, (list, tuple)) else zscores
     )
     # Bins for Poisson modeling of the marginal Z-score density

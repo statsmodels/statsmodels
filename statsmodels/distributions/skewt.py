@@ -5,7 +5,7 @@ Skew t distribution of Azzalini and Capitanio
 import numpy as np
 from scipy import special, stats
 
-from statsmodels.tools.validation.validation import _integer_to_double
+from statsmodels.tools.validation.validation import _to_float
 
 __all__ = ["ACSkewT_gen", "acskewt"]
 
@@ -105,7 +105,7 @@ class ACSkewT_gen(stats.rv_continuous):
         # standard normal, and E|U|**k = 2**(k / 2) * gamma((k + 1) / 2) /
         # sqrt(pi), which is also E[U**k] for even k.
         # small integer types are computed in half precision
-        alpha = _integer_to_double(alpha)
+        alpha = _to_float(alpha)
         delta = alpha / np.sqrt(1 + alpha**2)
         mom_x = 0.0
         for j in range(n + 1):
@@ -143,7 +143,7 @@ class ACSkewT_gen(stats.rv_continuous):
     def _pdf(self, x, df, alpha):
         # 2 * t_df(x) * T_{df + 1}(alpha * x * sqrt((1 + df) / (x**2 + df)))
         # small integer types are computed in half precision
-        df = _integer_to_double(df)
+        df = _to_float(df)
         return (
             2.0
             * stats.t._pdf(x, df)

@@ -134,17 +134,18 @@ def _check_complex(obj, name):
     return obj
 
 
-def _integer_to_double(arr):
+def _to_float(arr):
     """
-    Convert boolean and integer data to double
+    Convert integer, boolean and nullable data to float64
 
     Models compute in floating point. Products of integer data, such as the
     sum of squares of an int8 endog, overflow silently in the integer dtype.
-    Arrays, NumPy scalars and pandas objects, also with a nullable integer or
-    boolean dtype, are converted and keep their type. The integer and boolean
+    Arrays, NumPy scalars and pandas objects with an integer or boolean dtype
+    or a pandas nullable dtype (``Int64``, ``Float64``, ``boolean``, pyarrow
+    dtypes) are converted and keep their type, with ``pd.NA`` as nan. Such
     columns of a DataFrame are converted and its other columns are kept.
-    Floating point data, other dtypes and values without a dtype, such as
-    Python scalars, are returned unchanged.
+    NumPy floating point data, other dtypes and values without a dtype, such
+    as Python scalars, are returned unchanged.
 
     Use it where the type of the input must be kept, for example a pandas
     object whose index is used later or a scalar that is returned as a
@@ -352,7 +353,7 @@ def array_like(
     ):
         # a pandas object with a nullable dtype, which np.require cannot read
         # as is, converts to plain dtypes first
-        obj = _integer_to_double(obj)
+        obj = _to_float(obj)
     # "E" makes np.require return a base-class ndarray, as np.asarray does
     reqs = ["E", "W"] if writeable else ["E"]
     if order == "C" or contiguous:

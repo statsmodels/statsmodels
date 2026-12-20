@@ -271,8 +271,8 @@ def test_array_like_float64_frame_with_na():
     assert arr.flags.writeable
 
 
-def test_integer_to_double_float64_columns():
-    from statsmodels.tools.validation.validation import _integer_to_double
+def test_to_float_float64_columns():
+    from statsmodels.tools.validation.validation import _to_float
 
     frame = pd.DataFrame(
         {
@@ -280,13 +280,13 @@ def test_integer_to_double_float64_columns():
             "b": pd.array([1, 2], dtype="Int64"),
         }
     )
-    fixed = _integer_to_double(frame)
+    fixed = _to_float(frame)
     assert isinstance(fixed.dtypes.iloc[0], np.dtype)
     assert fixed.dtypes.iloc[0] == np.float64
     assert fixed.dtypes.iloc[1] == np.float64
     assert np.isnan(fixed["a"].iloc[1])
     untouched = pd.DataFrame({"a": [1.0, 2.0]})
-    assert _integer_to_double(untouched) is untouched
+    assert _to_float(untouched) is untouched
 
 
 def test_pinv_fullrank_float64_frame():

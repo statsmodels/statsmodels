@@ -8,7 +8,7 @@ import numpy as np
 import scipy.stats
 
 from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _integer_to_double
+from statsmodels.tools.validation.validation import _to_float
 
 FLOAT_EPS = np.finfo(float).eps
 
@@ -233,8 +233,7 @@ class Logit(Link):
         -----
         g^(-1)(z) = exp(z)/(1+exp(z))
         """
-        z = _integer_to_double(z)
-        z = np.asarray(z)
+        z = array_like(z, "z", dtype=np.floating, mindim=0)
         t = np.exp(-z)
         return 1.0 / (1.0 + t)
 
@@ -273,7 +272,7 @@ class Logit(Link):
         g^(-1)'(z) : ndarray
             The value of the derivative of the inverse of the logit function
         """
-        z = _integer_to_double(z)
+        z = _to_float(z)
         t = np.exp(z)
         return t / (1 + t) ** 2
 
@@ -340,7 +339,7 @@ class Power(Link):
         -----
         g(p) = p**power
         """
-        p = _integer_to_double(p)
+        p = _to_float(p)
         if self.power == 1:
             return p
         else:
@@ -539,7 +538,7 @@ class Log(Link):
 
     def _clean(self, x):
         # np.clip of an integer Series keeps a small integer dtype
-        return np.clip(_integer_to_double(x), FLOAT_EPS, np.inf)
+        return np.clip(_to_float(x), FLOAT_EPS, np.inf)
 
     def __call__(self, p, **extra):
         """
@@ -589,7 +588,7 @@ class Log(Link):
         -----
         g^{-1}(z) = exp(z)
         """
-        z = _integer_to_double(z)
+        z = _to_float(z)
         return np.exp(z)
 
     def deriv(self, p):
@@ -649,7 +648,7 @@ class Log(Link):
             The value of the derivative of the inverse of the log function,
             the exponential function
         """
-        z = _integer_to_double(z)
+        z = _to_float(z)
         return np.exp(z)
 
 
@@ -721,7 +720,7 @@ class LogC(Link):
         -----
         g^{-1}(z) = 1 - exp(z)
         """
-        z = _integer_to_double(z)
+        z = _to_float(z)
         return 1 - np.exp(z)
 
     def deriv(self, p):
@@ -782,7 +781,7 @@ class LogC(Link):
             The value of the derivative of the inverse of the log-complement
             function.
         """
-        z = _integer_to_double(z)
+        z = _to_float(z)
         return -np.exp(z)
 
     def inverse_deriv2(self, z):
@@ -800,7 +799,7 @@ class LogC(Link):
             The value of the second derivative of the inverse of the
             log-complement function.
         """
-        z = _integer_to_double(z)
+        z = _to_float(z)
         return -np.exp(z)
 
 
@@ -1177,7 +1176,7 @@ class CLogLog(Logit):
         -----
         g^(-1)(`z`) = 1-exp(-exp(`z`))
         """
-        z = _integer_to_double(z)
+        z = _to_float(z)
         return -np.expm1(-np.exp(z))
 
     def deriv(self, p):
@@ -1235,7 +1234,7 @@ class CLogLog(Logit):
         g^(-1)'(z) : ndarray
             The derivative of the inverse of the CLogLog link function
         """
-        z = _integer_to_double(z)
+        z = _to_float(z)
         return np.exp(z - np.exp(z))
 
 
@@ -1534,6 +1533,6 @@ class NegativeBinomial(Link):
             The value of the derivative of the inverse of the negative
             binomial link
         """
-        z = _integer_to_double(z)
+        z = _to_float(z)
         t = np.exp(z)
         return t / (self.alpha * (1 - t) ** 2)

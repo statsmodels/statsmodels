@@ -1,7 +1,7 @@
 import numpy as np
 
 from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
+from statsmodels.tools.validation.validation import _check_complex
 
 from . import utils
 
@@ -140,7 +140,7 @@ def dot_plot(points, intervals=None, lines=None, sections=None,
     from matplotlib import transforms
 
     # Convert to numpy arrays if that is not what we are given.
-    points = _integer_to_double(np.asarray(points))
+    points = array_like(points, "points", dtype=np.floating)
 
     def asarray_or_none(x):
         return None if x is None else np.asarray(x)

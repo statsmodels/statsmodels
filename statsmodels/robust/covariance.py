@@ -43,7 +43,7 @@ from statsmodels.tools.validation import (
     int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 from .scale import mad
 
@@ -447,7 +447,7 @@ def cov_gk1(x, y, scale_func=mad):
        Integer and boolean `x` and `y` are converted to double. Their sum and difference
        wrapped around for small integer data, such as int8.
     """
-    x, y = _integer_to_double(x), _integer_to_double(y)
+    x, y = _to_float(x), _to_float(y)
     s1 = scale_func(x + y)
     s2 = scale_func(x - y)
     return (s1**2 - s2**2) / 4
@@ -611,7 +611,6 @@ def cov_ogk(
        and Dispersion for High-Dimensional Datasets.” Technometrics 44, no. 4
        (November 1, 2002): 307-17. https://doi.org/10.1198/004017002188618509.
     """
-    data = _check_complex(data, "data")
     if reweight is False:
         # treat false the same as None
         reweight = None
@@ -619,7 +618,7 @@ def cov_ogk(
         beta = reweight  # alias, need more reweighting options
     else:
         beta = 0.9
-    x = array_like(data, "data", dtype=None, shape=(None, None))
+    x = array_like(data, "data", dtype=None, shape=(None, None), allow_complex=False)
     nobs, k_vars = x.shape
     z = x
     transf0 = np.eye(k_vars)
@@ -1277,7 +1276,7 @@ def cov_weighted(
     """
 
     data = _check_complex(data, "data")
-    data, weights = _integer_to_double(data), _integer_to_double(weights)
+    data, weights = _to_float(data), _to_float(weights)
     wsum = weights.sum()
     if weights_cov is None:
         weights_cov = weights
@@ -1930,7 +1929,7 @@ class CovM:
             msg = f"method {method} option not recognize or implemented"
             raise ValueError(msg)
 
-        self.data = np.asarray(_integer_to_double(_check_complex(data, "data")))
+        self.data = array_like(data, "data", dtype=np.floating, allow_complex=False)
         self.k_vars = k_vars = self.data.shape[1]
 
         # Todo: check interface for scale bias
@@ -2286,8 +2285,7 @@ class CovDetMCD:
 
     def __init__(self, data):
         # no options yet, methods were written as functions
-        data = _check_complex(data, "data")
-        self.data = np.asarray(_integer_to_double(data))
+        self.data = array_like(data, "data", dtype=np.floating, allow_complex=False)
 
     def _cstep(self, x, mean, cov, h, maxiter=2, tol=1e-8):
         """
@@ -2660,8 +2658,7 @@ class CovDetS:
 
     def __init__(self, data, norm=None, breakdown_point=0.5):
         # no options yet, methods were written as functions
-        data = _check_complex(data, "data")
-        self.data = np.asarray(_integer_to_double(data))
+        self.data = array_like(data, "data", dtype=np.floating, allow_complex=False)
         self.nobs, k_vars = self.data.shape
         self.k_vars = k_vars
 
@@ -2938,8 +2935,7 @@ class CovDetMM:
     """
 
     def __init__(self, data, norm=None, breakdown_point=0.5, efficiency=0.95):
-        data = _check_complex(data, "data")
-        self.data = np.asarray(_integer_to_double(data))
+        self.data = array_like(data, "data", dtype=np.floating, allow_complex=False)
         self.nobs, k_vars = self.data.shape
         self.k_vars = k_vars
         self.breakdown_point = breakdown_point

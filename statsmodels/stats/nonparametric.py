@@ -728,12 +728,9 @@ def rank_compare_2ordinal(count1, count2, ddof=1, use_t=True):
     function `rank_compare_2indep`.
 
     """
-    count1 = _check_complex(count1, "count1")
-    count2 = _check_complex(count2, "count2")
-
     # a column of counts is squeezed, the dtype is kept for nobs
-    count1 = array_like(count1, "count1", dtype=None, ndim=1)
-    count2 = array_like(count2, "count2", dtype=None, ndim=1)
+    count1 = array_like(count1, "count1", dtype=None, ndim=1, allow_complex=False)
+    count2 = array_like(count2, "count2", dtype=None, ndim=1, allow_complex=False)
     nobs1, nobs2 = count1.sum(), count2.sum()
     freq1 = count1 / nobs1
     freq2 = count2 / nobs2
@@ -897,8 +894,7 @@ def jonckheere_terpstra(samples, alternative="larger"):
 
     arrays = []
     for idx, sample in enumerate(samples):
-        sample = _check_complex(sample, "samples")
-        sample_arr = np.asarray(sample, dtype=float)
+        sample_arr = array_like(sample, "samples", mindim=0)
         if sample_arr.ndim != 1:
             raise ValueError(
                 f"sample at position {idx} must be one-dimensional, got "
@@ -1328,13 +1324,11 @@ def samplesize_rank_compare_onetail(
     .. [2] Thall, P. F., and Vail, S. C. "Some covariance models for longitudinal
         count data with overdispersion". Biometrics, pp. 657-671, 1990.
     """
-    synthetic_sample = _check_complex(synthetic_sample, "synthetic_sample")
-    reference_sample = _check_complex(reference_sample, "reference_sample")
+    synthetic_sample = array_like(synthetic_sample, "synthetic_sample")
+    reference_sample = array_like(reference_sample, "reference_sample")
     alpha = _check_complex(alpha, "alpha")
     power = _check_complex(power, "power")
     nobs_ratio = _check_complex(nobs_ratio, "nobs_ratio")
-    synthetic_sample = np.asarray(synthetic_sample)
-    reference_sample = np.asarray(reference_sample)
 
     if not (len(synthetic_sample) > 0 and len(reference_sample) > 0):
         raise ValueError(

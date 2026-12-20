@@ -148,12 +148,9 @@ def add_ellipse(x, y, ax=None, alpha=0.95, **ellipse_kwargs):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
     """
-    x = _check_complex(x, "x")
-    y = _check_complex(y, "y")
+    x = array_like(x, "x", dtype=np.floating, allow_complex=False)
+    y = array_like(y, "y", dtype=np.floating, allow_complex=False)
     fig, ax = utils.create_mpl_ax(ax)
-
-    x = np.asarray(x)
-    y = np.asarray(y)
 
     if x.size != y.size:
         raise ValueError("x and y must be the same size")

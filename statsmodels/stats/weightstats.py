@@ -34,7 +34,7 @@ from scipy import stats
 
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.validation import string_like
-from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 # Undocumented short forms accepted for backwards compatibility by
 # _tstat_generic, _tconfint_generic, _zstat_generic, _zstat_generic2,
@@ -1732,7 +1732,7 @@ def ttost_ind(
     """
 
     # np.log of int8 data is half precision; pandas objects keep their index
-    x1, x2 = _integer_to_double(x1), _integer_to_double(x2)
+    x1, x2 = _to_float(x1), _to_float(x2)
     if transform:
         if transform is np.log:
             # avoid hstack in special case
@@ -1818,7 +1818,7 @@ def ttost_paired(x1, x2, low, upp, transform=None, weights=None):
         x1 = np.asarray(x1)
     # x1 - x2 of uint8 data wraps around, and np.log of int8 data is half
     # precision; pandas objects keep their index
-    x1, x2 = _integer_to_double(x1), _integer_to_double(x2)
+    x1, x2 = _to_float(x1), _to_float(x2)
     if transform:
         if transform is np.log:
             # avoid hstack in special case

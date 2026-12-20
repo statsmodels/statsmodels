@@ -222,8 +222,7 @@ def sign_test(samp, mu0=0):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
     """
-    samp = _check_complex(samp, "samp")
-    samp = np.asarray(samp)
+    samp = array_like(samp, "samp", dtype=np.floating, allow_complex=False)
     if samp.ndim == 2 and samp.shape[1] == 1:
         samp = samp[:, 0]
     elif samp.ndim > 1:

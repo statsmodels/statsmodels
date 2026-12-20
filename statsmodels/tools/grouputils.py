@@ -36,7 +36,7 @@ import pandas as pd
 from pandas import Index, MultiIndex
 
 import statsmodels.tools.data as data_util
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation import array_like
 
 
 def combine_indices(groups, prefix="", sep=".", return_labels=False):
@@ -165,8 +165,7 @@ def group_sums(x, group, use_bincount=True):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
     """
-    x = _check_complex(x, "x")
-    x = np.asarray(x)
+    x = array_like(x, "x", dtype=np.floating, allow_complex=False)
     group = np.asarray(group).squeeze()
     if x.ndim == 1:
         x = x[:, None]

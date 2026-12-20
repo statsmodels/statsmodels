@@ -40,7 +40,7 @@ from scipy import optimize, special, stats
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.tools.rootfinding import brentq_expanding
 from statsmodels.tools.validation import array_like, float_like, string_like
-from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 # Undocumented short form accepted for backwards compatibility by
 # ttest_power, normal_power and normal_power_het. Deprecated in favor of
@@ -76,8 +76,7 @@ def _asarray_sequence(*args):
         integer and boolean values converted to double.
     """
     return tuple(
-        _integer_to_double(np.asarray(x) if isinstance(x, (list, tuple)) else x)
-        for x in args
+        _to_float(np.asarray(x) if isinstance(x, (list, tuple)) else x) for x in args
     )
 
 
@@ -178,7 +177,7 @@ def nct_sf(x, df, nc):
        give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
        is released.
     """
-    x, nc = _integer_to_double(x), _integer_to_double(nc)
+    x, nc = _to_float(x), _to_float(nc)
     return nct_cdf(np.negative(x), df, np.negative(nc))
 
 

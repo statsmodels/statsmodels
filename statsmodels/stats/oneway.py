@@ -145,18 +145,15 @@ def effectsize_oneway(means, vars_, nobs, use_var="unequal", ddof_between=0):
     0.3765792117047725
 
     """
-    means = _check_complex(means, "means")
-    vars_ = _check_complex(vars_, "vars_")
-    nobs = _check_complex(nobs, "nobs")
+    means = array_like(means, "means", dtype=np.floating, allow_complex=False)
+    vars_ = array_like(vars_, "vars_", dtype=np.floating, allow_complex=False)
+    nobs = array_like(nobs, "nobs", dtype=np.floating, allow_complex=False)
     # the code here is largely a copy of onway_generic with adjustments
     use_var = string_like(
         use_var, "use_var", options=("unequal", "equal", "bf"), lower=True
     )
-    means = np.asarray(means)
     n_groups = means.shape[0]
 
-    vars_ = np.asarray(vars_)
-    nobs = np.asarray(nobs)
     if np.any(vars_ < 0):
         raise ValueError("vars_ must be non-negative")
     if np.any(nobs <= 0):
@@ -261,16 +258,14 @@ def convert_effectsize_fsqu(f2=None, eta2=None):
        a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
        released.
     """
-    f2 = _check_complex(f2, "f2")
-    eta2 = _check_complex(eta2, "eta2")
     if f2 is not None:
-        f2 = np.asarray(f2, dtype=float)[()]
+        f2 = array_like(f2, "f2", mindim=0)[()]
         # f2 = 0 is eta2 = 1 / inf = 0
         with np.errstate(divide="ignore"):
             eta2 = 1 / (1 + 1 / f2)
 
     elif eta2 is not None:
-        eta2 = np.asarray(eta2, dtype=float)[()]
+        eta2 = array_like(eta2, "eta2", mindim=0)[()]
         # eta2 = 1 is f2 = inf
         with np.errstate(divide="ignore"):
             f2 = eta2 / (1 - eta2)
@@ -815,16 +810,15 @@ def anova_generic(
        released.
 
     """
-    nobs = _check_complex(nobs, "nobs")
-    means = _check_complex(means, "means")
-    variances = _check_complex(variances, "variances")
+    nobs = array_like(nobs, "nobs", dtype=np.floating, mindim=0, allow_complex=False)
+    means = array_like(means, "means", dtype=np.floating, mindim=0, allow_complex=False)
+    variances = array_like(
+        variances, "variances", dtype=np.floating, mindim=0, allow_complex=False
+    )
     use_var = string_like(
         use_var, "use_var", options=("unequal", "equal", "bf"), lower=True
     )
     options = {"use_var": use_var, "welch_correction": welch_correction}
-    means = np.asarray(means)
-    variances = array_like(variances, "variances", dtype=np.floating, mindim=0)
-    nobs = np.asarray(nobs)
     if means.ndim != 1:
         raise ValueError("data (means, ...) has to be one-dimensional")
     nobs_t = nobs.sum()
@@ -1055,7 +1049,10 @@ def _oneway_samples(data, groups):
     elif isinstance(data, pd.DataFrame):
         # wide format, one sample per column
         data = [data.iloc[:, i] for i in range(data.shape[1])]
-    args = [np.asarray(_check_complex(x, "data")) for x in data]
+    args = [
+        array_like(x, "data", dtype=np.floating, mindim=0, allow_complex=False)
+        for x in data
+    ]
     if any(x.ndim != 1 for x in args):
         raise ValueError("data arrays have to be one-dimensional")
     return args
@@ -1437,15 +1434,15 @@ def equivalence_oneway_generic(
     f_stat = _check_complex(f_stat, "f_stat")
     n_groups = _check_complex(n_groups, "n_groups")
     nobs = _check_complex(nobs, "nobs")
-    equiv_margin = _check_complex(equiv_margin, "equiv_margin")
+    equiv_margin = array_like(
+        equiv_margin, "equiv_margin", dtype=np.floating, mindim=0, allow_complex=False
+    )
     df = _check_complex(df, "df")
     alpha = _check_complex(alpha, "alpha")
     if not np.all(np.greater(equiv_margin, 0)):
         raise ValueError(
             f"equiv_margin must be positive, got {equiv_margin}"
         )
-    # a list cannot be multiplied by the number of observations
-    equiv_margin = np.asarray(equiv_margin)
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     nobs_t = nobs.sum()

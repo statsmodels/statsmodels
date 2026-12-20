@@ -24,8 +24,8 @@ from statsmodels.tools.validation import (
 )
 from statsmodels.tools.validation.validation import (
     _check_complex,
-    _integer_to_double,
     _right_squeeze,
+    _to_float,
 )
 
 
@@ -520,26 +520,26 @@ def test_check_complex_unchanged(x):
 
 
 @pytest.mark.parametrize("dtype", [np.bool_, np.int8, np.uint8, np.intp])
-def test_integer_to_double(dtype):
+def test_to_float(dtype):
     x = np.array([[1, 0], [0, 1]], dtype=dtype)
-    out = _integer_to_double(x)
+    out = _to_float(x)
     assert out.dtype == np.float64
     np.testing.assert_allclose(out, np.eye(2), rtol=1e-15)
     # a NumPy scalar stays a scalar
-    out = _integer_to_double(x[0, 0])
+    out = _to_float(x[0, 0])
     assert type(out) is np.float64
 
 
-def test_integer_to_double_pandas():
+def test_to_float_pandas():
     index = pd.date_range("2000-01-01", periods=2, name="date")
     s = pd.Series([1, 2], index=index, name="y", dtype=np.int8)
-    out = _integer_to_double(s)
+    out = _to_float(s)
     assert isinstance(out, pd.Series)
     assert out.dtype == np.float64
     assert out.name == "y"
     pd.testing.assert_index_equal(out.index, index)
     # a missing value of a nullable integer becomes NaN
-    out = _integer_to_double(pd.Series([1, None], dtype="Int8"))
+    out = _to_float(pd.Series([1, None], dtype="Int8"))
     assert out.dtype == np.float64
     assert np.isnan(out.iloc[1])
     # duplicate labels, and only the integer and boolean columns are converted
@@ -548,7 +548,7 @@ def test_integer_to_double_pandas():
         columns=["a", "b", "b", "c", "d"],
     ).astype({"a": np.uint8, "d": "boolean"})
     frame.isetitem(2, frame.iloc[:, 2].astype(np.float32))
-    out = _integer_to_double(frame)
+    out = _to_float(frame)
     converted = list(out.dtypes.iloc[[0, 1, 2, 4]])
     assert converted == [np.float64, np.float64, np.float32, np.float64]
     assert out.dtypes.iloc[3] == frame.dtypes.iloc[3]
@@ -581,9 +581,9 @@ def test_integer_to_double_pandas():
         "DataFrame",
     ],
 )
-def test_integer_to_double_unchanged(x):
+def test_to_float_unchanged(x):
     # only integer and boolean dtypes are converted, other input is returned
-    assert _integer_to_double(x) is x
+    assert _to_float(x) is x
 
 
 class CustomDict(dict):

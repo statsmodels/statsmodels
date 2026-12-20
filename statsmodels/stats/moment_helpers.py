@@ -19,7 +19,7 @@ import numpy as np
 from scipy.special import comb
 
 from statsmodels.tools.validation import bool_like
-from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 
 def _convert_to_multidim(x):
@@ -417,7 +417,7 @@ def cov2corr(cov, return_std=False, *, result_object: bool | None = None):
        released.
     """
     result_object = bool_like(result_object, "result_object", optional=True)
-    cov = _integer_to_double(np.asanyarray(_check_complex(cov, "cov")))
+    cov = _to_float(np.asanyarray(_check_complex(cov, "cov")))
     if np.any(np.diag(cov) < 0):
         raise ValueError(
             "diagonal of cov must be non-negative (variances), got "

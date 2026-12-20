@@ -16,7 +16,7 @@ from scipy import stats
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.tools.sm_exceptions import InvalidTestWarning
 from statsmodels.tools.validation import float_like, string_like
-from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 
 @dataclass(frozen=True, slots=True)
@@ -464,7 +464,7 @@ def effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2):
     # var_diff_uneq = sd1**2 / nobs1 + sd2**2 / nobs2
     # NumPy integer sample sizes overflow in nobs1 + nobs2 and 4 * nobs - 9
     mean1, sd1, nobs1, mean2, sd2, nobs2 = (
-        _integer_to_double(np.asarray(v) if isinstance(v, (list, tuple)) else v)
+        _to_float(np.asarray(v) if isinstance(v, (list, tuple)) else v)
         for v in (mean1, sd1, nobs1, mean2, sd2, nobs2)
     )
     var_diff = (sd1**2 * (nobs1 - 1) + sd2**2 * (nobs2 - 1)) / (nobs1 + nobs2 - 2)
@@ -789,7 +789,7 @@ def combine_effects(
     effect = _check_complex(effect, "effect")
     variance = _check_complex(variance, "variance")
     effect, variance = (
-        _integer_to_double(np.asarray(v) if isinstance(v, (list, tuple)) else v)
+        _to_float(np.asarray(v) if isinstance(v, (list, tuple)) else v)
         for v in (effect, variance)
     )
     # a single column is a 1-d sample, a Series for a one-column DataFrame

@@ -271,7 +271,7 @@ in review. Check before submitting:
     input gives a deprecation `FutureWarning`. Keep complex input only
     where it is valid, such as parameters during complex step
     differentiation.
-  - `_integer_to_double(x)` from `statsmodels.tools.validation.validation`
+  - `_to_float(x)` from `statsmodels.tools.validation.validation`
     where the type of the input must be kept: a pandas object whose index
     is used later, or a value that may be an array or a scalar and is
     returned the same way. It converts only integer and boolean dtypes,
@@ -279,7 +279,9 @@ in review. Check before submitting:
     everything else unchanged. A parameter that can only be a scalar uses
     `float_like` instead.
   - `_check_complex(x, "x")` from the same module for the complex check of
-    a value that `array_like` does not convert.
+    a value that `array_like` does not convert. Do not pass the result of
+    `_to_float` or `_check_complex` to `np.asarray` or `array_like`: that
+    is one `array_like` call, with `allow_complex=False`.
 - For the degenerate input that a change touches (empty, constant, NaN,
   rank-deficient design), raise a clear error or return NaN by a documented
   rule, and test it. Do not return a plausible number silently. Silence a

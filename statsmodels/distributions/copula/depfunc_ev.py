@@ -17,7 +17,7 @@ from statsmodels.tools.numdiff import (
     approx_hess,
 )
 from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _integer_to_double
+from statsmodels.tools.validation.validation import _to_float
 
 
 class PickandDependence:
@@ -128,7 +128,7 @@ class AsymLogistic(PickandDependence):
         return d1
 
     def deriv2(self, t, a1, a2, theta):
-        theta = _integer_to_double(theta)
+        theta = _to_float(theta)
         t = array_like(t, "t", dtype=None, mindim=0)
         b = theta
         d2 = ((1 - b) * (a1 * t)**(1/b) * (a2 * (1 - t))**(1/b) *
@@ -178,7 +178,7 @@ class AsymNegLogistic(PickandDependence):
         ndarray or float
             Value(s) of the Pickands dependence function at `t`.
         """
-        theta = _integer_to_double(theta)
+        theta = _to_float(theta)
         t = array_like(t, "t", dtype=None, mindim=0)
 
         a1, a2 = a2, a1
@@ -187,7 +187,7 @@ class AsymNegLogistic(PickandDependence):
         return transf
 
     def deriv(self, t, a1, a2, theta):
-        theta = _integer_to_double(theta)
+        theta = _to_float(theta)
         t = array_like(t, "t", dtype=None, mindim=0)
         a1, a2 = a2, a1
         m1 = -1 / theta
@@ -201,7 +201,7 @@ class AsymNegLogistic(PickandDependence):
         return d1
 
     def deriv2(self, t, a1, a2, theta):
-        theta = _integer_to_double(theta)
+        theta = _to_float(theta)
         t = array_like(t, "t", dtype=None, mindim=0)
         b = theta
         a1, a2 = a2, a1
@@ -265,7 +265,7 @@ class AsymMixed(PickandDependence):
         return transf
 
     def deriv(self, t, theta, k):
-        theta = _integer_to_double(theta)
+        theta = _to_float(theta)
         t = array_like(t, "t", dtype=None, mindim=0)
         d_dt = - (theta + k) + 2 * theta * t + 3 * k * t**2
         return d_dt

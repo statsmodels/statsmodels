@@ -831,12 +831,7 @@ class MixedLM(base.LikelihoodModel):
         if exog_vc is not None:
             # The design matrices are used as arrays, sparse arrays are kept
             mats = [
-                [
-                    x
-                    if sparse.issparse(x)
-                    else np.asarray(_check_complex(x, "exog_vc"), dtype=float)
-                    for x in mk
-                ]
+                [x if sparse.issparse(x) else array_like(x, "exog_vc") for x in mk]
                 for mk in exog_vc.mats
             ]
             exog_vc = VCSpec(exog_vc.names, exog_vc.colnames, mats)

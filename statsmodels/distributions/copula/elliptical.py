@@ -15,7 +15,7 @@ from scipy import stats
 from statsmodels.distributions.copula.copulas import Copula
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _integer_to_double
+from statsmodels.tools.validation.validation import _to_float
 
 
 def _spearmans_rho_t(corr, df, n=400):
@@ -392,7 +392,7 @@ class StudentTCopula(EllipticalCopula):
     def __init__(self, corr=None, df=None, k_dim=2):
         super().__init__(k_dim=k_dim)
         # small integer types overflow in the t distributions
-        df = _integer_to_double(df)
+        df = _to_float(df)
         if corr is None:
             corr = np.eye(k_dim)
         elif k_dim == 2 and np.size(corr) == 1:
