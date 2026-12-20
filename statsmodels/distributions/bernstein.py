@@ -22,7 +22,7 @@ from statsmodels.distributions.tools import (
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.validation import array_like, int_like, is_int_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation.validation import _to_float
 
 
 class BernsteinDistribution:
@@ -60,7 +60,9 @@ class BernsteinDistribution:
     """
 
     def __init__(self, cdf_grid):
-        self.cdf_grid = cdf_grid = np.asarray(_check_complex(cdf_grid, "cdf_grid"))
+        self.cdf_grid = cdf_grid = array_like(
+            cdf_grid, "cdf_grid", dtype=np.floating, allow_complex=False
+        )
         self.k_dim = cdf_grid.ndim
         self.k_grid = cdf_grid.shape
         self.k_grid_product = np.prod([i - 1 for i in self.k_grid])
@@ -184,7 +186,7 @@ class BernsteinDistribution:
         currently the bernstein polynomials will be evaluated in a fully
         vectorized computation.
         """
-        x = np.asarray(x)
+        x = array_like(x, "x", dtype=np.floating)
         if x.ndim == 1 and self.k_dim == 1:
             x = x[:, None]
         cdf_ = _eval_bernstein_dd(x, self.cdf_grid)
@@ -221,7 +223,7 @@ class BernsteinDistribution:
         currently the bernstein polynomials will be evaluated in a fully
         vectorized computation.
         """
-        x = np.asarray(x)
+        x = array_like(x, "x", dtype=np.floating)
         if x.ndim == 1 and self.k_dim == 1:
             x = x[:, None]
         # TODO: check usage of k_grid_product. Should this go into eval?
@@ -356,7 +358,7 @@ class BernsteinDistributionBV(BernsteinDistribution):
         ndarray
             Cdf values evaluated at `x`.
         """
-        cdf_ = _eval_bernstein_2d(x, self.cdf_grid)
+        cdf_ = _eval_bernstein_2d(_to_float(x), self.cdf_grid)
         return cdf_
 
     def pdf(self, x):
@@ -376,7 +378,7 @@ class BernsteinDistributionBV(BernsteinDistribution):
             Pdf values evaluated at `x`.
         """
         # TODO: check usage of k_grid_product. Should this go into eval?
-        pdf_ = self.k_grid_product * _eval_bernstein_2d(x, self.prob_grid)
+        pdf_ = self.k_grid_product * _eval_bernstein_2d(_to_float(x), self.prob_grid)
         return pdf_
 
 

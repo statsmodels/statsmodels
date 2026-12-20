@@ -21,7 +21,6 @@ from scipy import stats
 from statsmodels.graphics import utils
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _check_complex
 
 
 class CopulaDistribution:
@@ -146,8 +145,7 @@ class CopulaDistribution:
            released.
 
         """
-        y = _check_complex(y, "y")
-        y = np.asarray(y)
+        y = array_like(y, "y", dtype=np.floating, allow_complex=False)
         if cop_args is None:
             cop_args = self.cop_args
         if marg_args is None:
@@ -231,8 +229,7 @@ class CopulaDistribution:
            released.
 
         """
-        y = _check_complex(y, "y")
-        y = np.asarray(y)
+        y = array_like(y, "y", dtype=np.floating, allow_complex=False)
         if cop_args is None:
             cop_args = self.cop_args
         if marg_args is None:
@@ -574,7 +571,7 @@ class Copula(ABC):
             pearson correlation in elliptical.
             If k_dim > 2, then average tau is used.
         """
-        x = np.asarray(data)
+        x = array_like(data, "data", dtype=np.floating)
 
         if x.shape[1] == 2:
             tau = stats.kendalltau(x[:, 0], x[:, 1])[0]

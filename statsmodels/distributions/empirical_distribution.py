@@ -5,7 +5,7 @@ import numpy as np
 from scipy.interpolate import interp1d
 
 from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation.validation import _to_float
 
 
 class StepFunction:
@@ -96,7 +96,7 @@ class StepFunction:
 
     def __call__(self, time):
 
-        tind = np.searchsorted(self.x, time, self.side) - 1
+        tind = np.searchsorted(self.x, _to_float(time), self.side) - 1
         tind = np.maximum(tind, 0)
         return self.y[tind]
 
@@ -210,9 +210,10 @@ class ECDFDiscrete(StepFunction):
             x, freq_weights = np.unique(x, return_counts=True)
         else:
             x = np.asarray(x)
-            freq_weights = _check_complex(freq_weights, "freq_weights")
         assert len(freq_weights) == len(x)
-        w = np.asarray(freq_weights)
+        w = array_like(
+            freq_weights, "freq_weights", dtype=np.floating, allow_complex=False
+        )
         sw = np.sum(w)
         assert sw > 0
         ax = x.argsort()
