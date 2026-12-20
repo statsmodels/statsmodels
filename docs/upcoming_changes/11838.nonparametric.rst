@@ -1,0 +1,10 @@
+- The Hurvich, Simonoff and Tsai criterion that selects the bandwidth with
+  ``bw="aic"`` in
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelReg` uses the hat
+  matrix and the fitted values of the estimator and the kernels of the model.
+  It used the trace of the local constant hat matrix also for
+  ``reg_type="ll"``, and fitted values with the default kernels, so that the
+  local linear criterion was another function and the selected bandwidths
+  change. The criterion of the local constant estimator with the default
+  kernels does not change. The criterion no longer warns that ``rng`` was not
+  given when the model was created with ``rng``. :pr:`11838`

@@ -7,7 +7,7 @@ import itertools
 import warnings
 
 import numpy as np
-from scipy.special import logsumexp
+from scipy.special import expit, logsumexp
 
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
@@ -19,7 +19,7 @@ from statsmodels.formula.formulatools import advance_eval_env
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import ModelWarning
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 
 def _check_cov_type(kwargs):
@@ -39,19 +39,37 @@ def _check_cov_type(kwargs):
 
 class _ConditionalModel(base.LikelihoodModel):
 
+    _drop_reason = "having no within-group variance"
+
+    def _drop_group(self, y):
+        # A group in which endog is constant does not contribute to the
+        # conditional likelihood
+        return np.std(y) == 0
+
     def __init__(self, endog, exog, missing="none", **kwargs):
 
         if "groups" not in kwargs:
             raise ValueError("'groups' is a required argument")
-        groups = kwargs["groups"]
+        groups = array_like(kwargs["groups"], "groups", ndim=1, dtype=None)
+        kwargs["groups"] = groups
+        if kwargs.get("offset") is None:
+            # An offset that is None is the same as no offset
+            kwargs.pop("offset", None)
+        else:
+            kwargs["offset"] = array_like(kwargs["offset"], "offset", ndim=1)
 
-        if groups.size != endog.size:
-            msg = "'endog' and 'groups' should have the same dimensions"
-            raise ValueError(msg)
+        # With a formula, the rows with missing values are dropped later
+        if kwargs.get("missing_idx") is None:
+            if groups.size != np.size(endog):
+                msg = "'endog' and 'groups' should have the same dimensions"
+                raise ValueError(msg)
 
-        if exog.shape[0] != endog.size:
-            msg = "The leading dimension of 'exog' should equal the length of 'endog'"
-            raise ValueError(msg)
+            if np.shape(exog)[0] != np.size(endog):
+                msg = (
+                    "The leading dimension of 'exog' should equal the length of "
+                    "'endog'"
+                )
+                raise ValueError(msg)
 
         super().__init__(endog, exog, missing=missing, **kwargs)
 
@@ -59,7 +77,9 @@ class _ConditionalModel(base.LikelihoodModel):
             msg = "Conditional models should not have an intercept in the design matrix"
             raise ValueError(msg)
 
-        exog = self.exog
+        # The data, without the rows that have missing values if they were
+        # dropped
+        endog, exog, groups = self.endog, self.exog, self.groups
         self.k_params = exog.shape[1]
 
         # Get the row indices for each group
@@ -69,9 +89,9 @@ class _ConditionalModel(base.LikelihoodModel):
                 row_ix[g] = []
             row_ix[g].append(i)
 
-        # Split the data into groups and remove groups with no variation
-        endog, exog = np.asarray(endog), np.asarray(exog)
-        offset = kwargs.get("offset")
+        # Split the data into groups and remove the groups that do not
+        # contribute to the conditional likelihood
+        offset = getattr(self, "offset", None)
         self._endog_grp = []
         self._exog_grp = []
         self._groupsize = []
@@ -84,7 +104,7 @@ class _ConditionalModel(base.LikelihoodModel):
         drops = [0, 0]
         for _, ix in row_ix.items():
             y = endog[ix].flat
-            if np.std(y) == 0:
+            if self._drop_group(y):
                 drops[0] += 1
                 drops[1] += len(y)
                 continue
@@ -99,7 +119,7 @@ class _ConditionalModel(base.LikelihoodModel):
         if drops[0] > 0:
             msg = (
                 f"Dropped {drops[0]} groups and {drops[1]} observations for "
-                f"having no within-group variance"
+                f"{self._drop_reason}"
             )
             warnings.warn(msg, ModelWarning, stacklevel=2)
 
@@ -111,6 +131,10 @@ class _ConditionalModel(base.LikelihoodModel):
 
         # Number of groups
         self._n_groups = len(self._endog_grp)
+
+        # Used by the elastic net when it refits a model
+        self.df_model = self.k_params
+        self.df_resid = self.nobs - self.df_model
 
         # These are the sufficient statistics
         self._xy = []
@@ -137,6 +161,7 @@ class _ConditionalModel(base.LikelihoodModel):
 
         from statsmodels.tools.numdiff import approx_fprime
 
+        params = array_like(params, "params", ndim=1)
         hess = approx_fprime(params, self.score)
         hess = np.atleast_2d(hess)
         return hess
@@ -190,13 +215,19 @@ class _ConditionalModel(base.LikelihoodModel):
             Additional keyword arguments used by the solver, see
             `LikelihoodModel.fit`. This includes ``warn_convergence``.
             Robust covariance estimators are not available, so ``cov_type``
-            must be "nonrobust" if it is passed.
+            must be "nonrobust" if it is passed. The results always use
+            the normal distribution, so ``use_t`` is ignored.
 
             .. versionchanged:: 0.16.0
 
                ``fargs``, ``callback``, ``retall`` and the additional
                keyword arguments are forwarded to the solver. They were
                previously ignored.
+
+            .. deprecated:: 0.16.0
+
+               ``use_t=True`` is ignored. After statsmodels 0.18 is
+               released, it will raise a NotImplementedError.
 
         Returns
         -------
@@ -205,6 +236,15 @@ class _ConditionalModel(base.LikelihoodModel):
         """
 
         _check_cov_type(kwargs)
+        if kwargs.get("use_t"):
+            warnings.warn(
+                "use_t=True is ignored by conditional models, the p-values and "
+                "confidence intervals use the normal distribution. After "
+                "statsmodels 0.18 is released, use_t=True will raise a "
+                "NotImplementedError.",
+                FutureWarning,
+                stacklevel=2,
+            )
         rslt = super().fit(
             start_params=start_params,
             method=method,
@@ -227,13 +267,6 @@ class _ConditionalModel(base.LikelihoodModel):
         crslt.mle_retvals = rslt.mle_retvals
         crslt.mle_settings = rslt.mle_settings
         crslt.method = method
-        crslt.nobs = self.nobs
-        crslt.n_groups = self._n_groups
-        crslt._group_stats = [
-            f"{min(self._groupsize):d}",
-            f"{max(self._groupsize):d}",
-            f"{np.mean(self._groupsize):.1f}",
-        ]
         rslt = ConditionalResultsWrapper(crslt)
         return rslt
 
@@ -241,7 +274,7 @@ class _ConditionalModel(base.LikelihoodModel):
         self, method="elastic_net", alpha=0.0, start_params=None, refit=False, **kwargs
     ):
         """
-        Return a regularized fit to a linear regression model.
+        Return a regularized fit to the conditional model.
 
         Parameters
         ----------
@@ -259,12 +292,22 @@ class _ConditionalModel(base.LikelihoodModel):
             have non-zero coefficients in the regularized fit.  The
             refitted model is not regularized.
         **kwargs
-            Additional keyword argument that are used when fitting the model.
+            Additional keyword arguments for the elastic net fit, see
+            `statsmodels.base.elastic_net.fit_elasticnet`. The defaults
+            of these are ``maxiter=50``, ``L1_wt=1`` (the lasso),
+            ``cnvrg_tol=1e-10`` and ``zero_tol=1e-10``.
 
         Returns
         -------
-        Results
-            A results instance.
+        RegularizedResultsWrapper or ConditionalResultsWrapper
+            The results of the regularized fit. If `refit` is True, the
+            results of the refitted model, as returned by `fit`.
+
+        Notes
+        -----
+        The penalized objective function uses the number of observations
+        of the groups that contribute to the conditional likelihood,
+        ``nobs``, see `statsmodels.base.elastic_net.fit_elasticnet`.
         """
 
         from statsmodels.base.elastic_net import fit_elasticnet
@@ -286,12 +329,60 @@ class _ConditionalModel(base.LikelihoodModel):
     # Override to allow groups to be passed as a variable name.
     @classmethod
     def from_formula(cls, formula, data, subset=None, drop_cols=None, *args, **kwargs):
+        """
+        Create a conditional model from a formula and dataframe.
+
+        Parameters
+        ----------
+        formula : str
+            The formula specifying the model. It must not include an
+            intercept, for example "y ~ 0 + x1 + x2".
+        data : DataFrame
+            The data for the model.
+        subset : array_like, optional
+            An array-like object of booleans, integers, or index values
+            that indicate the subset of `data` to use in the model.
+
+            .. versionchanged:: 0.16.0
+
+               `subset` is used. It was ignored before. The column named
+               by `groups` is taken from the same rows as the variables of
+               the formula. An array given for `groups` has one value per
+               selected row.
+        drop_cols : array_like, optional
+            Columns to drop from the design matrix. Cannot be used to drop
+            terms involving categoricals.
+
+            .. versionchanged:: 0.16.0
+
+               The columns are dropped. `drop_cols` was ignored before.
+        *args
+            Additional positional arguments that are passed to the model.
+        groups : str or array_like
+            The codes that define the groups. If a str, this is the name
+            of the column of `data` that contains the codes. This is a
+            required keyword argument.
+        **kwargs
+            These are passed to the model, with one exception:
+            ``eval_env``, the namespace in which variables of the formula
+            that are not in `data` are looked up, see
+            `statsmodels.base.model.Model.from_formula`.
+
+        Returns
+        -------
+        ConditionalLogit, ConditionalPoisson or ConditionalMNLogit
+            The model instance, of the class this method is called on.
+        """
 
         try:
             groups = kwargs["groups"]
             del kwargs["groups"]
         except KeyError as err:
             raise ValueError("'groups' is a required argument") from err
+
+        if subset is not None:
+            # Take the column of groups from the rows of the formula
+            data = data.loc[subset]
 
         if isinstance(groups, str):
             groups = data[groups]
@@ -303,7 +394,9 @@ class _ConditionalModel(base.LikelihoodModel):
                 stacklevel=2,
             )
         advance_eval_env(kwargs)
-        model = super().from_formula(formula, data, *args, groups=groups, **kwargs)
+        model = super().from_formula(
+            formula, data, None, drop_cols, *args, groups=groups, **kwargs
+        )
 
         return model
 
@@ -326,9 +419,23 @@ class ConditionalLogit(_ConditionalModel):
         in this array.
     groups : array_like
         Codes defining the groups. This is a required keyword parameter.
+    offset : array_like, optional
+        A keyword parameter. The offset is added to the linear predictor,
+        one value per observation.
     missing : {'none', 'drop', 'raise'}, optional
         If 'none', no nan checking is done. If 'drop', any observations
         with nans are dropped. If 'raise', an error is raised.
+
+    Notes
+    -----
+    The conditional likelihood of a group sums over all subsets of its
+    observations with the observed number of events. The sum is computed in
+    logs by a recursion over the observations of the group, so that groups
+    of any size can be used.
+
+    .. versionchanged:: 0.16.0
+
+       Groups of about 1000 or more observations raised a RecursionError.
     """
 
     def __init__(self, endog, exog, missing="none", **kwargs):
@@ -341,6 +448,53 @@ class ConditionalLogit(_ConditionalModel):
 
         self.K = self.exog.shape[1]
         # i.e., self.k_params, for compatibility with MNLogit
+
+        offsets = getattr(self, "_offset_grp", None)
+        self._pair_contrasts = [None] * self._n_groups
+        for grp, size in enumerate(self._groupsize):
+            if size == 2:
+                success = int(self._endog_grp[grp][0] == 0)
+                failure = 1 - success
+                x = self._exog_grp[grp]
+                offset_diff = 0.0
+                if offsets is not None:
+                    ofs = offsets[grp]
+                    offset_diff = ofs[success] - ofs[failure]
+                self._pair_contrasts[grp] = x[success] - x[failure], offset_diff
+
+        # The likelihood of a group with one event is a softmax over its
+        # observations. Batch these very common small groups by group size.
+        single_groups = collections.defaultdict(list)
+        self._unbatched_groups = []
+        for g, size in enumerate(self._groupsize):
+            if self._n1[g] == 1:
+                single_groups[size].append(g)
+            else:
+                self._unbatched_groups.append(g)
+
+        self._single_batches = []
+        for size, groups in single_groups.items():
+            # Bound each design/offset batch to about 512 KiB for float64.
+            batch_size = 65536 // (size * (self.K + 1))
+            if len(groups) == 1 or batch_size < 2:
+                self._unbatched_groups.extend(groups)
+                continue
+            for start in range(0, len(groups), batch_size):
+                indices = groups[start : start + batch_size]
+                design, offsets_batch = [], []
+                for g in indices:
+                    reference = np.argmax(np.asarray(self._endog_grp[g]))
+                    exog = self._exog_grp[g]
+                    design.append(exog - exog[reference])
+                    if offsets is not None:
+                        offset = offsets[g]
+                        offsets_batch.append(offset - offset[reference])
+                    else:
+                        offsets_batch.append(np.zeros(size))
+                self._single_batches.append(
+                    (np.asarray(design), np.asarray(offsets_batch))
+                )
+        self._unbatched_groups.sort()
 
     def loglike(self, params):
         """
@@ -358,8 +512,12 @@ class ConditionalLogit(_ConditionalModel):
             groups.
         """
 
+        params = array_like(params, "params", ndim=1)
         ll = 0
-        for g in range(len(self._endog_grp)):
+        for design, offset in self._single_batches:
+            linear = design @ params + offset
+            ll -= logsumexp(linear, axis=1).sum()
+        for g in self._unbatched_groups:
             ll += self.loglike_grp(g, params)
 
         return ll
@@ -379,100 +537,103 @@ class ConditionalLogit(_ConditionalModel):
             The score vector at `params`, summed over all groups.
         """
 
+        params = array_like(params, "params", ndim=1)
         score = 0
-        for g in range(self._n_groups):
+        for design, offset in self._single_batches:
+            linear = design @ params + offset
+            shifted = linear - np.max(linear, axis=1, keepdims=True)
+            weights = np.exp(shifted)
+            weights /= weights.sum(axis=1, keepdims=True)
+            score -= np.einsum("ij,ijk->k", weights, design)
+        for g in self._unbatched_groups:
             score += self.score_grp(g, params)
 
         return score
 
-    def _denom(self, grp, params, ofs=None):
+    def _group_log_weights(self, grp, params):
+        x = self._exog_grp[grp]
+        n_selected = int(self._n1[grp])
+        sign = 1
+        if n_selected > len(x) - n_selected:
+            # Selecting failures with negated weights gives the same likelihood.
+            sign = -1
+            n_selected = len(x) - n_selected
 
-        if ofs is None:
-            ofs = 0
+        eta = sign * (x @ params)
+        offsets = getattr(self, "_offset_grp", None)
+        if offsets is not None:
+            ofs = sign * offsets[grp]
+            offset_center = self._log_weight_center(ofs, n_selected)
+            eta = eta + (ofs - offset_center)
 
-        exb = np.exp(np.dot(self._exog_grp[grp], params) + ofs)
+        eta = eta - self._log_weight_center(eta, n_selected)
+        selected = np.asarray(self._endog_grp[grp]) == (sign == 1)
+        return x, eta, n_selected, selected, sign
 
-        # In the recursions, f may be called multiple times with the
-        # same arguments, so we memoize the results.
-        memo = {}
+    @staticmethod
+    def _log_weight_center(values, n_selected):
+        # The largest value controls the singleton normalizer. With more than
+        # one selection, keep ordinary weights near zero even with an outlier.
+        if n_selected == 1:
+            return values.max()
+        return np.clip(0, values.min(), values.max())
 
-        def f(t, k):
-            if t < k:
-                return 0
-            if k == 0:
-                return 1
+    def _log_normalizer(self, eta, n_selected, x=None):
+        if n_selected == 1:
+            # eta is shifted to a maximum of 0, the weights do not overflow.
+            # scipy's logsumexp is slow for the many small groups of matched
+            # data.
+            weights = np.exp(eta)
+            total = weights.sum()
+            mean = None if x is None else weights @ x / total
+            return np.log(total), mean
 
-            try:
-                return memo[(t, k)]
-            except KeyError:
-                pass
+        log_mass = np.full(n_selected + 1, -np.inf, dtype=eta.dtype)
+        log_mass[0] = 0
+        if x is not None:
+            mean = np.zeros((n_selected + 1, self.k_params), dtype=eta.dtype)
 
-            v = f(t - 1, k) + f(t - 1, k - 1) * exb[t - 1]
-            memo[(t, k)] = v
+        nobs = len(eta)
+        for t, log_weight in enumerate(eta, 1):
+            # Retain reachable counts that can still reach the final subset size.
+            lower = max(1, n_selected - nobs + t)
+            upper = min(t, n_selected)
+            count = slice(lower, upper + 1)
+            previous = slice(lower - 1, upper)
+            skip = log_mass[count]
+            take = log_mass[previous] + log_weight
+            total = np.logaddexp(skip, take)
+            if x is not None:
+                # Propagate the conditional mean of the covariate sum.
+                mean[count] = (
+                    np.exp(skip - total)[:, None] * mean[count]
+                    + np.exp(take - total)[:, None] * (mean[previous] + x[t - 1])
+                )
+            log_mass[count] = total
 
-            return v
-
-        return f(self._groupsize[grp], self._n1[grp])
-
-    def _denom_grad(self, grp, params, ofs=None):
-
-        if ofs is None:
-            ofs = 0
-
-        ex = self._exog_grp[grp]
-        exb = np.exp(np.dot(ex, params) + ofs)
-
-        # s may be called multiple times in the recursions with the
-        # same arguments, so memoize the results.
-        memo = {}
-
-        def s(t, k):
-
-            if t < k:
-                return 0, np.zeros(self.k_params)
-            if k == 0:
-                return 1, 0
-
-            try:
-                return memo[(t, k)]
-            except KeyError:
-                pass
-
-            h = exb[t - 1]
-            a, b = s(t - 1, k)
-            c, e = s(t - 1, k - 1)
-            d = c * h * ex[t - 1, :]
-
-            u, v = a + c * h, b + d + e * h
-            memo[(t, k)] = (u, v)
-
-            return u, v
-
-        return s(self._groupsize[grp], self._n1[grp])
+        return log_mass[n_selected], None if x is None else mean[n_selected]
 
     def loglike_grp(self, grp, params):
+        pair = self._pair_contrasts[grp]
+        if pair is not None:
+            contrast, offset_diff = pair
+            delta = contrast @ params + offset_diff
+            return -np.logaddexp(0, -delta)
 
-        ofs = None
-        if hasattr(self, "offset"):
-            ofs = self._offset_grp[grp]
-
-        llg = np.dot(self._xy[grp], params)
-
-        if ofs is not None:
-            llg += self._endofs[grp]
-
-        llg -= np.log(self._denom(grp, params, ofs))
-
-        return llg
+        _, eta, n_selected, selected, _ = self._group_log_weights(grp, params)
+        log_z, _ = self._log_normalizer(eta, n_selected)
+        return eta[selected].sum() - log_z
 
     def score_grp(self, grp, params):
+        pair = self._pair_contrasts[grp]
+        if pair is not None:
+            contrast, offset_diff = pair
+            delta = contrast @ params + offset_diff
+            return expit(-delta) * contrast
 
-        ofs = 0
-        if hasattr(self, "offset"):
-            ofs = self._offset_grp[grp]
-
-        d, h = self._denom_grad(grp, params, ofs)
-        return self._xy[grp] - h / d
+        x, eta, n_selected, selected, sign = self._group_log_weights(grp, params)
+        _, mean = self._log_normalizer(eta, n_selected, x=x)
+        return sign * (x[selected].sum(axis=0) - mean)
 
 
 class ConditionalPoisson(_ConditionalModel):
@@ -492,10 +653,31 @@ class ConditionalPoisson(_ConditionalModel):
         The covariates
     groups : array_like
         Codes defining the groups. This is a required keyword parameter.
+    offset : array_like, optional
+        A keyword parameter. The offset is added to the linear predictor,
+        one value per observation.
     missing : {'none', 'drop', 'raise'}, optional
         If 'none', no nan checking is done. If 'drop', any observations
         with nans are dropped. If 'raise', an error is raised.
+
+    Notes
+    -----
+    Groups in which every count is zero do not contribute to the conditional
+    likelihood and are dropped.
+
+    .. versionchanged:: 0.16.0
+
+       Groups in which every count is the same positive number are used.
+       They contribute to the conditional likelihood, but were dropped
+       before, which gave wrong estimates.
     """
+
+    _drop_reason = "having only zero counts"
+
+    def _drop_group(self, y):
+        # A group with a constant positive count contributes to the
+        # conditional likelihood, only a group without counts does not
+        return np.sum(y) == 0
 
     def loglike(self, params):
         """
@@ -569,11 +751,48 @@ class ConditionalPoisson(_ConditionalModel):
 
 
 class ConditionalResults(base.LikelihoodModelResults):
+    """
+    Results of a conditional logit or conditional Poisson model.
+
+    Parameters
+    ----------
+    model : ConditionalLogit or ConditionalPoisson
+        The model instance used to estimate the parameters.
+    params : ndarray
+        The estimated parameters.
+    normalized_cov_params : ndarray or None
+        The covariance matrix of the estimated parameters, None if it was
+        not computed.
+    scale : float
+        The scale of the covariance matrix, 1 for conditional models.
+
+    Attributes
+    ----------
+    nobs : int
+        The number of observations in the groups that contribute to the
+        conditional likelihood.
+    n_groups : int
+        The number of groups that contribute to the conditional likelihood.
+    method : str
+        The name of the optimizer.
+    mle_retvals : dict
+        The values returned by the optimizer.
+    mle_settings : dict
+        The settings of the optimizer.
+    """
+
     def __init__(self, model, params, normalized_cov_params, scale):
 
         super().__init__(
             model, params, normalized_cov_params=normalized_cov_params, scale=scale
         )
+        self.nobs = model.nobs
+        self.n_groups = model._n_groups
+        self._group_stats = [
+            f"{min(model._groupsize):d}",
+            f"{max(model._groupsize):d}",
+            f"{np.mean(model._groupsize):.1f}",
+        ]
 
     def summary(self, yname=None, xname=None, title=None, alpha=0.05):
         """
@@ -622,7 +841,8 @@ class ConditionalResults(base.LikelihoodModelResults):
         ]
 
         if title is None:
-            title = "Conditional Logit Model Regression Results"
+            kind = "Poisson" if isinstance(self.model, ConditionalPoisson) else "Logit"
+            title = f"Conditional {kind} Model Regression Results"
 
         # create summary tables
         from statsmodels.iolib.summary import Summary
@@ -717,7 +937,7 @@ class ConditionalMNLogit(_ConditionalModel):
         start_params : array_like, optional
             Initial guess of the solution for the loglikelihood
             maximization.  If None, random values are drawn using
-            `generator`.
+            `rng`.
         method : str, optional
             The `method` determines which solver from `scipy.optimize`
             is used, see `LikelihoodModel.fit` for more information.

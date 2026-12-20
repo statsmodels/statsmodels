@@ -1,0 +1,4 @@
+- Freezing the skew t distribution, for example ``ACSkewT_gen()(5, 3)``,
+  raised "TypeError: ACSkewT_gen.__init__() got an unexpected keyword argument
+  'momtype'". ``ACSkewT_gen`` takes the keywords of
+  ``scipy.stats.rv_continuous``. :pr:`11894`

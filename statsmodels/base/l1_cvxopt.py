@@ -184,8 +184,10 @@ def _objective_func(f, x, k_params, alpha, *args):
     """The regularized objective function"""
     from cvxopt import matrix
 
-    x_arr = np.asarray(x)
-    params = x_arr[:k_params].ravel()
+    # cvxopt passes x as a column, so u must be raveled to multiply alpha
+    # elementwise instead of broadcasting to a k by k array
+    x_arr = np.asarray(x).ravel()
+    params = x_arr[:k_params]
     u = x_arr[k_params:]
     # Call the numpy version
     objective_func_arr = f(params, *args) + (alpha * u).sum()

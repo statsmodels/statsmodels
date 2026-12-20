@@ -1,0 +1,13 @@
+- Correct the docstrings of :class:`~statsmodels.multivariate.pca.PCA`,
+  :func:`~statsmodels.multivariate.pca.pca` and
+  :class:`~statsmodels.multivariate.cancorr.CanCorr`: the shapes of
+  ``loadings``, ``eigenvecs``, ``coeff`` and ``eigenvals``, and that
+  ``rsquare`` and ``ic`` have ``ncomp + 1`` rows, the first for no
+  components; ``ic`` uses the log of the residual sum of squares and omits
+  the rows from the first non-positive one on; the weights are rescaled to
+  a root mean square of 1; ``tol`` is in (0, 1); ``unweight`` of
+  ``project`` only applies when ``transform`` is False. For ``CanCorr``,
+  the data are demeaned, ``tolerance`` is a threshold on the singular
+  values that raises when crossed, and the values of ``missing`` and the
+  shapes of ``cancorr``, ``x_cancoef`` and ``y_cancoef`` are given.
+  :pr:`11597`

@@ -9,6 +9,7 @@ import scipy.linalg
 
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.validation import array_like, int_like, string_like
+from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
 
 
 def asstr2(s):
@@ -244,7 +245,8 @@ def pinv_extended(x, rcond=1e-15):
     s_orig = np.copy(s)
     m = u.shape[0]
     n = vt.shape[1]
-    cutoff = rcond * np.maximum.reduce(s)
+    # initial: no singular values for a matrix without rows or columns
+    cutoff = rcond * np.maximum.reduce(s, initial=0.0)
     for i in range(min(n, m)):
         if s[i] > cutoff:
             s[i] = 1.0 / s[i]
@@ -301,7 +303,16 @@ def recipr(x):
     ndarray
         The array with 0-filled reciprocals.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     """
+    x = _check_complex(x, "x")
     x = np.asarray(x)
     out = np.zeros_like(x, dtype=np.float64)
     nans = np.isnan(x.flat)
@@ -326,7 +337,16 @@ def recipr0(x):
     ndarray
         The array with 0-filled reciprocals.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     """
+    x = _check_complex(x, "x")
     x = np.asarray(x)
     out = np.zeros_like(x, dtype=np.float64)
     nans = np.isnan(x.flat)
@@ -387,7 +407,14 @@ def fullrank(x, r=None):
     If the rank of x is known it can be specified as r -- no check
     is made to ensure that this really is the rank of x.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     """
+    x = _check_complex(x, "x")
     if r is None:
         r = np.linalg.matrix_rank(x)
 
@@ -459,7 +486,15 @@ def nan_dot(A, B):
     .. versionchanged:: 0.16.0
 
        Two 1d arrays are accepted. They raised a TypeError.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `A` and `B` are converted to double. Two integer arrays
+       raised a ValueError, and two boolean arrays gave a boolean result.
     """
+    # A floating A makes the product floating, so that it does not overflow
+    # and can hold the nan of nan * nonzero
+    A = _integer_to_double(A)
     # Find out who should be nan due to nan * nonzero
     should_be_nan_1 = np.dot(np.isnan(A), (B != 0))
     should_be_nan_2 = np.dot((A != 0), np.isnan(B))

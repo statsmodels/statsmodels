@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from statsmodels.compat.pandas import PD_LT_3
-from statsmodels.compat.patsy import ensure_patsy_compat
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
@@ -14,11 +13,10 @@ import pandas as pd
 
 from statsmodels.tools.data import _to_pandas
 from statsmodels.tools.validation import is_int_like, string_like
+from statsmodels.tools.validation.validation import _check_complex
 
 HAVE_PATSY = False
 HAVE_FORMULAIC = False
-
-ensure_patsy_compat()
 
 try:
     import patsy
@@ -536,6 +534,7 @@ class FormulaManager:
         data = _to_pandas(data)
         _check_data(data)
         data = _maybe_convert_data(data)
+        data = _check_complex(data, "data")
         if is_int_like(eval_env, strict=True):
             eval_env = int(eval_env) + 1
         if self._using_patsy:

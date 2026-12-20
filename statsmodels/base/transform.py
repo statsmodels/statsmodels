@@ -2,7 +2,8 @@ import numpy as np
 from scipy.optimize import minimize_scalar
 
 from statsmodels.robust import mad
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 class BoxCox:
@@ -40,6 +41,19 @@ class BoxCox:
         lmbda : float
             The lmbda parameter used to transform the series.
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Integer and boolean `x` is converted to double. The log of int8 and uint8
+           data was half precision, so the transformation and the lambda of
+           ``method="loglik"`` changed slightly. Half precision `x` is computed in
+           double precision, and an object array of numbers is converted to double.
+
+           Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
+
         References
         ----------
         Guerrero, Victor M. 1993. "Time-series analysis supported by power
@@ -52,7 +66,7 @@ class BoxCox:
         Box, G. E. P., and D. R. Cox. 1964. "An Analysis of Transformations".
         *Journal of the Royal Statistical Society*. 26 (2): 211-252.
         """
-        x = np.asarray(x)
+        x = array_like(x, "x", dtype=np.floating, mindim=0, allow_complex=False)
 
         if np.any(x <= 0):
             raise ValueError("Non-positive x.")
@@ -91,9 +105,17 @@ class BoxCox:
         -------
         y : ndarray
             The untransformed series.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
         """
         method = string_like(method, "method", options=("naive",))
-        x = np.asarray(x)
+        x = np.asarray(_check_complex(x, "x"))
 
         if method == "naive":
             if np.isclose(lmbda, 0.0):

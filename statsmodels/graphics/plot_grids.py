@@ -15,12 +15,14 @@ TODO: update script to use sharex, sharey, and visible=False
 import numpy as np
 from scipy import stats
 
+from statsmodels.tools.validation.validation import _check_complex
+
 from . import utils
 
 __all__ = ["scatter_ellipse"]
 
 
-def _make_ellipse(mean, cov, ax, level=0.95, color=None):
+def _make_ellipse(mean, cov, ax, level=0.95, color=None, **kwargs):
     """
     Support function for scatter_ellipse
 
@@ -38,6 +40,10 @@ def _make_ellipse(mean, cov, ax, level=0.95, color=None):
     color : str, optional
         The color used for the edge of the ellipse.  If None, the default
         matplotlib color is used.
+    **kwargs
+        Additional keyword arguments passed to the ellipse patch.  They
+        override the defaults (no fill, line width 1.5, alpha 0.5) and the
+        edge color given by `color`.
     """
     from matplotlib.patches import Ellipse
 
@@ -46,12 +52,10 @@ def _make_ellipse(mean, cov, ax, level=0.95, color=None):
     angle = np.arctan(u[1]/u[0])
     angle = 180 * angle / np.pi  # convert to degrees
     v = 2 * np.sqrt(v * stats.chi2.ppf(level, 2))  # get size corresponding to level
-    ell = Ellipse(mean[:2], v[0], v[1], angle=180 + angle, facecolor="none",
-                  edgecolor=color,
-                  # ls='dashed',  # for debugging
-                  lw=1.5)
+    patch_kwds = dict(facecolor="none", edgecolor=color, linewidth=1.5, alpha=0.5)
+    patch_kwds.update(kwargs)
+    ell = Ellipse(mean[:2], v[0], v[1], angle=180 + angle, **patch_kwds)
     ell.set_clip_box(ax.bbox)
-    ell.set_alpha(0.5)
     ax.add_artist(ell)
 
 
@@ -65,14 +69,20 @@ def scatter_ellipse(data, level=0.9, varnames=None, ell_kwds=None,
     ----------
     data : array_like
         Input data.
-    level : float or list of float, optional
+    level : float or sequence of float, optional
         The confidence level(s) of the ellipses to draw.  Default is 0.9.
-    varnames : list[str], optional
-        Variable names.  Used for y-axis labels, and if `add_titles` is True
-        also for titles.  If not given, integers 1..data.shape[1] are used.
+    varnames : sequence of str, optional
+        Variable names.  Used for axis labels, and if `add_titles` is True
+        also for titles.  If not given, "var0", "var1", ... are used.
     ell_kwds : dict, optional
         Additional keyword arguments passed to the ellipse patches drawn on
-        each subplot.
+        each subplot.  The default is ``dict(color="k")``, which sets the
+        edge color.
+
+        .. versionchanged:: 0.16.0
+
+           Any property of a matplotlib ``Ellipse``, for example ``ls`` or
+           ``linewidth``, can be given. Only ``color`` was accepted.
     plot_kwds : dict, optional
         Additional keyword arguments passed to the scatter points plotted on
         each subplot.
@@ -80,10 +90,11 @@ def scatter_ellipse(data, level=0.9, varnames=None, ell_kwds=None,
         Whether or not to add titles to each subplot.  Default is False.
         Titles are constructed from `varnames`.
     keep_ticks : bool, optional
-        If False (default), remove all axis ticks.
+        If False (default), the panels have axis ticks only on the x axis of
+        the bottom row and the y axis of the left column.
     fig : Figure, optional
-        If given, this figure is simply returned.  Otherwise a new figure is
-        created.
+        If given, the panels are added to this figure, which is also
+        returned.  Otherwise a new figure is created.
 
     Returns
     -------
@@ -94,6 +105,12 @@ def scatter_ellipse(data, level=0.9, varnames=None, ell_kwds=None,
     -----
     Looks reasonable with 5 or 6 variables, becomes too crowded with 8 and
     too sparse with 1.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     Examples
     --------
@@ -109,6 +126,7 @@ def scatter_ellipse(data, level=0.9, varnames=None, ell_kwds=None,
 
     .. plot:: plots/graphics_plot_grids_scatter_ellipse.py
     """
+    data = _check_complex(data, "data")
     fig = utils.create_mpl_fig(fig)
     import matplotlib.ticker as mticker
 

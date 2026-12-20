@@ -12,6 +12,7 @@ from typing import NamedTuple
 import numpy as np
 
 from statsmodels.stats._knockoff import RegressionFDR
+from statsmodels.tools.validation.validation import _integer_to_double
 
 __all__ = [
     "LocalFDRCorrectionResult",
@@ -31,6 +32,7 @@ from statsmodels.tools.validation import (
     int_like,
     string_like,
 )
+from statsmodels.tools.validation.validation import _check_complex
 
 # ==============================================
 #
@@ -241,7 +243,9 @@ def multipletests(
 
     elif method.lower() in ["s", "sidak"]:
         reject = pvals <= alphacSidak
-        pvals_corrected = -np.expm1(ntests * np.log1p(-pvals))
+        # log1p(-1) = -inf for a p-value of 1, whose corrected p-value is 1
+        with np.errstate(divide="ignore"):
+            pvals_corrected = -np.expm1(ntests * np.log1p(-pvals))
 
     elif method.lower() in ["hs", "holm-sidak"]:
         alphacSidak_all = -np.expm1(np.log1p(-alphaf) / np.arange(ntests, 0, -1))
@@ -260,8 +264,11 @@ def multipletests(
 
         # It's eqivalent to 1 - np.power((1. - pvals),
         #                           np.arange(ntests, 0, -1))
-        # but prevents the issue of the floating point precision
-        pvals_corrected_raw = -np.expm1(np.arange(ntests, 0, -1) * np.log1p(-pvals))
+        # but prevents the issue of the floating point precision.
+        # log1p(-1) = -inf for a p-value of 1, whose corrected p-value is 1
+        with np.errstate(divide="ignore"):
+            log_complement = np.log1p(-pvals)
+        pvals_corrected_raw = -np.expm1(np.arange(ntests, 0, -1) * log_complement)
         pvals_corrected = np.maximum.accumulate(pvals_corrected_raw)
         del pvals_corrected_raw
 
@@ -435,13 +442,20 @@ def fdrcorrection(pvals, alpha=0.05, method="indep", is_sorted=False):
     are also available in the function ``multipletests``, as ``method="fdr_bh"`` and
     ``method="fdr_by"``, respectively.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``pvals`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     See Also
     --------
     multipletests
 
     """
-    pvals = np.asarray(pvals)
-    assert pvals.ndim == 1, "pvals must be 1-dimensional, that is of shape (n,)"
+    pvals = np.asarray(_check_complex(pvals, "pvals"))
+    if pvals.ndim != 1:
+        raise ValueError("pvals must be 1-dimensional, that is of shape (n,)")
     # alpha == 1 is allowed here: fdrcorrection_twostage legitimately calls
     # this with a capped stage-2 alpha of 1 (reject every p-value <= 1)
     alpha = float_like(alpha, "alpha")
@@ -520,6 +534,10 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
     ----------
     pvals : array_like, 1d
         List of p-values of the individual tests.
+
+        .. versionchanged:: 0.16.0
+
+           P-values of 0 are allowed, see Notes. They raised a ValueError.
     null_proportion : float, optional
         Estimate of :math:`\pi_0`, the proportion of true null hypotheses.
         Defaults to the conservative choice ``1.0``, i.e. all hypotheses
@@ -563,6 +581,11 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
 
     Tied p-values are treated as repeated observations at a single support
     point of the empirical distribution function.
+
+    P-values of exactly 0 are an atom of the empirical distribution
+    function. Their tail and local false discovery rates are 0, and the
+    LCM starts at the proportion of p-values that are 0 and is fitted to
+    the positive p-values, as ``grenander`` in the R package fdrtool does.
 
     This method assumes that the p-values are independent, are uniformly
     distributed under the null, and have non-increasing densities under
@@ -612,6 +635,12 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
     # Grenander fit is computed on the distinct values weighted by their
     # multiplicities (ties otherwise produce zero-width, zero-weight gaps)
     uniq_pvals, counts = np.unique(pvals_sorted, return_counts=True)
+    # p-values of exactly 0 are an atom of the empirical cdf, with local and
+    # tail fdr 0. The majorant starts at their mass, F(0), and is fitted to
+    # the positive p-values (a gap of width 0 has no density)
+    n_zero = counts[0] if uniq_pvals.size and uniq_pvals[0] == 0 else 0
+    if n_zero:
+        uniq_pvals, counts = uniq_pvals[1:], counts[1:]
 
     # compute left-hand slopes of least concave majorant of empirical cdf
     gaps = np.diff(uniq_pvals, prepend=0)
@@ -621,9 +650,9 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
     y = np.require(counts / (nobs * gaps), dtype=float, requirements=requirements)
     weights = np.require(gaps, dtype=float, requirements=requirements)
 
-    # Special case when y is empty, which can happen if pvals is empty.
-    # In that case, we should avoid calling isotonic_regression and
-    # just set slopes_uniq to an empty array.
+    # Special case when y is empty, which can happen if pvals is empty or
+    # all p-values are 0. In that case, we should avoid calling
+    # isotonic_regression and just set slopes_uniq to an empty array.
     if y.size:
         slope_reg = isotonic_regression(y, weights=weights, increasing=False)
         slopes_uniq = slope_reg.x
@@ -635,8 +664,10 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
     keep[:-1] = ~np.isclose(slopes_uniq[:-1], slopes_uniq[1:])
     knots_ = np.hstack([0, uniq_pvals[keep]])
     heights_ = np.hstack([0, np.cumsum(counts)[keep] / nobs])
+    if n_zero:
+        heights_ += n_zero / nobs
     lcm_cdf = np.interp(pvals_sorted, knots_, heights_)
-    slopes = np.repeat(slopes_uniq, counts)
+    slopes = np.hstack([np.full(n_zero, np.inf), np.repeat(slopes_uniq, counts)])
 
     # return fitted values in original order
     if not is_sorted:
@@ -681,6 +712,15 @@ def fdrcorrection_twostage(
         deprecated ``iter`` keyword.
         maxiter=False is two-stage fdr (maxiter=1)
         maxiter=True is full iteration (maxiter=-1 or maxiter=len(pvals))
+
+        .. versionchanged:: 0.16.0
+
+           Boolean maxiter is used as documented. True and False were
+           used as maxiter=1 and maxiter=0.
+
+       Complex ``pvals`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     iter : None, optional
         Removed keyword that is kept only for backwards compatibility.
         Passing anything other than the default ``None`` raises a
@@ -736,7 +776,11 @@ def fdrcorrection_twostage(
             "iter keyword is not longer allowed, use maxiter keyword instead."
         )
 
-    if maxiter in [-1, None]:
+    if isinstance(maxiter, (bool, np.bool_)):
+        # as documented: True iterates until convergence and False is the
+        # two-stage method, not maxiter=1 and maxiter=0
+        maxiter = len(pvals) if maxiter else 1
+    elif maxiter in [-1, None]:
         maxiter = len(pvals)
     # otherwise we use maxiter unchanged
 
@@ -834,6 +878,12 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
     fdr : ndarray
         A vector of FDR values
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer `zscores` are converted to double. They raised a UFuncTypeError.
+
     References
     ----------
     .. [*] B Efron (2008).  Microarrays, Empirical Bayes, and the Two-Groups
@@ -867,6 +917,9 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
     if nbins < 2:
         raise ValueError(f"nbins must be a positive integer >= 2, got {nbins}")
 
+    zscores = _integer_to_double(
+        np.asarray(zscores) if isinstance(zscores, (list, tuple)) else zscores
+    )
     # Bins for Poisson modeling of the marginal Z-score density
     minz = min(zscores)
     maxz = max(zscores)
@@ -965,6 +1018,12 @@ class NullDistribution:
     See also:
 
     http://nipy.org/nipy/labs/enn.html#nipy.algorithms.statistics.empirical_pvalue.NormalEmpiricalNull.fdr
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``zscores`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     def __init__(
@@ -976,6 +1035,7 @@ class NullDistribution:
         estimate_scale=True,
         estimate_null_proportion=False,
     ):
+        zscores = _check_complex(zscores, "zscores")
 
         # Extract the null z-scores
         ii = np.flatnonzero((zscores >= null_lb) & (zscores <= null_ub))
@@ -1063,13 +1123,13 @@ class NullDistribution:
 
         Parameters
         ----------
-        zscores : scalar or ndarray
+        zscores : float or array_like
             The point or points at which the density is to be
             evaluated.
 
         Returns
         -------
-        scalar or ndarray
+        float or ndarray
             The empirical null Z-score density evaluated at the given
             points.
         """

@@ -1,0 +1,3 @@
+- ``BernsteinDistribution.cdf`` and ``pdf`` of a single point, a 1-dim ``x``
+  with one element for each random variable, return an array with one element.
+  They returned an array that repeated the value k_dim times. :pr:`12008`

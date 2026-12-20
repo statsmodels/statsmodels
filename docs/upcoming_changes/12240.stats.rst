@@ -1,0 +1,4 @@
+- ``tau_frank``, and so ``FrankCopula.tau``, converts an integer ``theta`` to
+  double. An int8 or uint8 ``theta`` between -1 and 1 raised an
+  ``OverflowError``, larger int8 and uint8 values were computed in half
+  precision, and larger int16 values in single precision. :pr:`12240`

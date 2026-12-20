@@ -20,6 +20,8 @@ from scipy import stats
 
 from statsmodels.graphics import utils
 from statsmodels.graphics.utils import _import_mpl
+from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 class CopulaDistribution:
@@ -61,7 +63,7 @@ class CopulaDistribution:
             Default is 1.
         cop_args : tuple, optional
             Copula parameters. If None, then the copula parameters will be
-            taken from the ``cop_args`` attribute created when initiializing
+            taken from the ``cop_args`` attribute created when initializing
             the instance.
         marg_args : list of tuples, optional
             Parameters for the marginal distributions. It can be None if none
@@ -75,7 +77,7 @@ class CopulaDistribution:
             of ints, a new ``Generator`` is created, seeded with `rng`. If
             `rng` is already a ``Generator`` or ``RandomState`` instance,
             that instance is used.
-        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             .. deprecated:: 0.15
 
                random_state has been deprecated. In-line with SPEC-007, use
@@ -121,7 +123,7 @@ class CopulaDistribution:
             need to be in columns
         cop_args : tuple, optional
             Copula parameters. If None, then the copula parameters will be
-            taken from the ``cop_args`` attribute created when initiializing
+            taken from the ``cop_args`` attribute created when initializing
             the instance.
         marg_args : list of tuples, optional
             Parameters for the marginal distributions. It can be None if none
@@ -135,7 +137,16 @@ class CopulaDistribution:
         ndarray
             CDF values evaluated at ``y``.
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``y`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
+
         """
+        y = _check_complex(y, "y")
         y = np.asarray(y)
         if cop_args is None:
             cop_args = self.cop_args
@@ -162,7 +173,7 @@ class CopulaDistribution:
             need to be in columns
         cop_args : tuple, optional
             Copula parameters. If None, then the copula parameters will be
-            taken from the ``cop_args`` attribute created when initiializing
+            taken from the ``cop_args`` attribute created when initializing
             the instance.
         marg_args : list of tuples, optional
             Parameters for the marginal distributions. It can be None if none
@@ -175,6 +186,14 @@ class CopulaDistribution:
         -------
         ndarray
             PDF values evaluated at ``y``.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``y`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
         """
         return np.exp(self.logpdf(y, cop_args=cop_args, marg_args=marg_args))
 
@@ -189,7 +208,7 @@ class CopulaDistribution:
             need to be in columns
         cop_args : tuple, optional
             Copula parameters. If None, then the copula parameters will be
-            taken from the ``cop_args`` attribute created when initiializing
+            taken from the ``cop_args`` attribute created when initializing
             the instance.
         marg_args : list of tuples, optional
             Parameters for the marginal distributions. It can be None if none
@@ -203,7 +222,16 @@ class CopulaDistribution:
         ndarray
             Log-pdf values evaluated at ``y``.
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``y`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
+
         """
+        y = _check_complex(y, "y")
         y = np.asarray(y)
         if cop_args is None:
             cop_args = self.cop_args
@@ -226,6 +254,12 @@ class CopulaDistribution:
 
 class Copula(ABC):
     r"""A generic Copula class meant for subclassing.
+
+    Parameters
+    ----------
+    k_dim : int, optional
+        Dimension, number of components in the multivariate random
+        variable.
 
     Notes
     -----
@@ -295,7 +329,7 @@ class Copula(ABC):
             of ints, a new ``Generator`` is created, seeded with `rng`. If
             `rng` is already a ``Generator`` or ``RandomState`` instance,
             that instance is used.
-        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             .. deprecated:: 0.15
 
                random_state has been deprecated. In-line with SPEC-007, use
@@ -329,7 +363,7 @@ class Copula(ABC):
 
         Returns
         -------
-        pdf : ndarray, (nobs, k_dim)
+        pdf : ndarray, (nobs,)
             Copula pdf evaluated at points ``u``.
         """
 
@@ -349,7 +383,7 @@ class Copula(ABC):
 
         Returns
         -------
-        logpdf : ndarray, (nobs, k_dim)
+        logpdf : ndarray, (nobs,)
             Copula log-pdf evaluated at points ``u``.
         """
         return np.log(self.pdf(u, *args))
@@ -371,10 +405,11 @@ class Copula(ABC):
 
         Returns
         -------
-        cdf : ndarray, (nobs, k_dim)
+        cdf : ndarray, (nobs,)
             Copula cdf evaluated at points ``u``.
         """
 
+    @deprecate_kwarg("random_state", "rng")
     def plot_scatter(self, sample=None, nobs=500, rng=None, ax=None):
         """Sample the copula and plot.
 
@@ -391,6 +426,11 @@ class Copula(ABC):
             of ints, a new ``Generator`` is created, seeded with `rng`. If
             `rng` is already a ``Generator`` or ``RandomState`` instance,
             that instance is used.
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            .. deprecated:: 0.15
+
+               random_state has been deprecated. In-line with SPEC-007, use
+               rng for passing a random number generator or seed.
         ax : AxesSubplot, optional
             If given, this subplot is used to plot in instead of a new figure
             being created.
@@ -412,6 +452,13 @@ class Copula(ABC):
 
         if sample is None:
             sample = self.rvs(nobs=nobs, rng=rng)
+        else:
+            sample = array_like(sample, "sample", ndim=2)
+            if sample.shape[1] < 2:
+                raise ValueError(
+                    "sample must have at least two columns, but has shape "
+                    f"{sample.shape}"
+                )
 
         fig, ax = utils.create_mpl_ax(ax)
         ax.scatter(sample[:, 0], sample[:, 1])
@@ -484,6 +531,7 @@ class Copula(ABC):
 
         return fig
 
+    @deprecate_kwarg("random_state", "rng")
     def tau_simulated(self, nobs=1024, rng=None):
         """Kendall's tau based on simulated samples.
 
@@ -497,6 +545,11 @@ class Copula(ABC):
             of ints, a new ``Generator`` is created, seeded with `rng`. If
             `rng` is already a ``Generator`` or ``RandomState`` instance,
             that instance is used.
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            .. deprecated:: 0.15
+
+               random_state has been deprecated. In-line with SPEC-007, use
+               rng for passing a random number generator or seed.
 
         Returns
         -------

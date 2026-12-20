@@ -1,0 +1,7 @@
+- ``cov_tyler`` in ``statsmodels.robust.covariance`` with
+  ``normalize="weights"`` returned the weights-based estimate of scatter
+  times an extra factor that depends on the units of the data and on the
+  starting matrix: the result for ``10 * x`` was ``10**4`` instead of
+  ``10**2`` times that for ``x``. The estimate is now scale equivariant and
+  does not depend on the starting matrix, so its results change.
+  :pr:`11661`

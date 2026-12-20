@@ -1,0 +1,3 @@
+- The kernel classes of ``KDEUnivariate``, which ``KDEUnivariate.fit`` selects
+  with ``kernel``, leave the sandbox for the new public module
+  :mod:`statsmodels.nonparametric.kde_kernels`. :pr:`11914`

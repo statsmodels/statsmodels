@@ -23,6 +23,7 @@ from scipy.linalg import toeplitz
 from statsmodels.datasets import macrodata
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import GLS
+from statsmodels.tools.sm_exceptions import HessianInversionWarning
 from statsmodels.tsa.arima.estimators.burg import burg
 from statsmodels.tsa.arima.estimators.hannan_rissanen import hannan_rissanen
 from statsmodels.tsa.arima.estimators.innovations import innovations, innovations_mle
@@ -846,7 +847,13 @@ def test_arima_low_memory_non_statespace_method():
     y, _ = _contract_arima_data()
     mod = ARIMA(y, order=(2, 0, 0), trend="n")
     conserve_memory = mod.ssm.conserve_memory
-    res = mod.fit(method="yule_walker", low_memory=True)
+    # With low memory the covariance matrix is cov_type="approx", which is not
+    # positive semidefinite at the Yule-Walker estimates (not a maximum of the
+    # loglikelihood)
+    with pytest.warns(
+        HessianInversionWarning, match="Covariance matrix is not positive"
+    ):
+        res = mod.fit(method="yule_walker", low_memory=True)
     assert mod.ssm.conserve_memory == conserve_memory
     assert res.filter_results.conserve_memory != conserve_memory
     assert res.smoothed_state is None
@@ -942,6 +949,24 @@ def test_arima_endog_integer():
     res = ARIMA(y_int, order=(2, 0, 0), trend="n").fit(method="yule_walker")
     assert_allclose(res.params, _yule_walker_by_hand(y_int.astype(float), 2), rtol=1e-10)
 
+
+
+@pytest.mark.parametrize(
+    "dtype",
+    [np.bool_, np.int8, np.uint8, np.intp, np.float32],
+    ids=lambda dt: np.dtype(dt).name,
+)
+def test_arima_endog_small_integer(dtype):
+    # The start parameters are estimated from the differenced data, and the
+    # differences of uint8 data wrapped around
+    rng = np.random.default_rng(1218)
+    high = 1 if dtype is np.bool_ else 100
+    y = rng.integers(0, high, 100, endpoint=True)
+    mod = ARIMA(y.astype(dtype), order=(1, 1, 0), trend="t")
+    expected = ARIMA(y.astype(float), order=(1, 1, 0), trend="t")
+    assert_allclose(mod.start_params, expected.start_params, rtol=1e-10)
+    params = expected.start_params
+    assert_allclose(mod.loglike(params), expected.loglike(params), rtol=1e-10)
 
 @pytest.mark.parametrize("form", ["list", "dataframe", "1d"])
 def test_arima_exog_input_forms(form):

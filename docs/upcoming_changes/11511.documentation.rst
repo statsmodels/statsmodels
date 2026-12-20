@@ -1,0 +1,6 @@
+- The docstrings of ``violinplot``, ``beanplot``, ``dot_plot`` and
+  ``interaction_plot`` are corrected: ``violin_fc`` defaults to ``'#66c2a5'``
+  and ``jitter_fc`` to ``'none'``, ``data`` and ``labels`` of ``violinplot``
+  and ``beanplot`` are sequences, the left and right names of ``dot_plot`` are
+  drawn in the bottom and top margins when ``horizontal=False``, and ``ylabel``
+  of ``interaction_plot`` is the name of the response. :pr:`11511`

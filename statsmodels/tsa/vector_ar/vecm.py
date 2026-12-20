@@ -4,13 +4,16 @@ import warnings
 import numpy as np
 from numpy import hstack, vstack
 from numpy.linalg import inv, svd
+import pandas as pd
 import scipy
 import scipy.stats
 
 from statsmodels.iolib.summary import Summary
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.sm_exceptions import HypothesisTestWarning
+from statsmodels.tools._lstsq import default_rcond
+from statsmodels.tools.sm_exceptions import HypothesisTestWarning, MissingDataError
+from statsmodels.tools.tools import pinv_extended
 from statsmodels.tools.validation import int_like, is_int_like, string_like
 import statsmodels.tsa.base.tsa_model as tsbase
 from statsmodels.tsa.coint_tables import c_sja, c_sjt
@@ -279,25 +282,6 @@ def _deterministic_to_exog(
     return np.column_stack(exogs) if exogs else None
 
 
-def _mat_sqrt(_2darray):
-    """
-    Calculates the square root of a matrix
-
-    Parameters
-    ----------
-    _2darray : ndarray
-        A 2-dimensional ndarray representing a square matrix.
-
-    Returns
-    -------
-    result : ndarray
-        Square root of the matrix given as function argument.
-    """
-    u_, s_, v_ = svd(_2darray, full_matrices=False)
-    s_ = np.sqrt(s_)
-    return u_.dot(s_[:, None] * v_)
-
-
 def _endog_matrices(
     endog,
     exog,
@@ -415,6 +399,50 @@ def _endog_matrices(
     return y_1_T, delta_y_1_T, y_lag1, delta_x
 
 
+def _full_rank_svd(matrix):
+    """
+    SVD of a matrix of full column rank with its columns scaled
+
+    Parameters
+    ----------
+    matrix : ndarray
+        A 2-dimensional array with at least as many rows as columns.
+
+    Returns
+    -------
+    u : ndarray
+        The left singular vectors, an orthonormal basis of the column space.
+    s : ndarray
+        The singular values of the scaled matrix, in decreasing order.
+    vh : ndarray
+        The right singular vectors of the scaled matrix.
+    scale : ndarray
+        The largest absolute value of each column.
+        ``matrix = (u * s) @ vh * scale``.
+
+    Raises
+    ------
+    LinAlgError
+        If a column is zero, if there are more columns than rows, or if the
+        scaled matrix does not have full column rank by the rule of
+        ``default_rcond``.
+
+    Notes
+    -----
+    Scaling the columns before the rank check makes the decision independent
+    of the units of the variables.
+    """
+    scale = np.max(np.abs(matrix), axis=0, initial=0)
+    if np.any(scale == 0):
+        raise np.linalg.LinAlgError("Singular matrix")
+    u, s, vh = svd(matrix / scale, full_matrices=False)
+    if s.size < matrix.shape[1] or (
+        s.size and s[-1] <= default_rcond(*matrix.shape) * s[0]
+    ):
+        raise np.linalg.LinAlgError("Singular matrix")
+    return u, s, vh, scale
+
+
 def _r_matrices(delta_y_1_T, y_lag1, delta_x):
     """
     Returns two ndarrays needed for parameter estimation as well as the
@@ -445,11 +473,13 @@ def _r_matrices(delta_y_1_T, y_lag1, delta_x):
     .. [1] Lütkepohl, H. 2005. *New Introduction to Multiple Time Series Analysis*. Springer.
     """
 
-    delta_x_t = delta_x.T
-    xx_inv = inv(delta_x.dot(delta_x_t))
+    # Project onto an orthonormal basis, rather than inverting the Gram
+    # matrix of the short-run regressors. This also handles zero regressors
+    # without constructing an nobs-by-nobs projection matrix.
+    q, _, _, _ = _full_rank_svd(delta_x.T)
 
     def _residualize(mat):
-        return mat - mat.dot(delta_x_t).dot(xx_inv).dot(delta_x)
+        return mat - (mat @ q) @ q.T
 
     r0 = _residualize(delta_y_1_T)  # p. 292
     r1 = _residualize(y_lag1)
@@ -458,8 +488,7 @@ def _r_matrices(delta_y_1_T, y_lag1, delta_x):
 
 def _sij(delta_x, delta_y_1_T, y_lag1):
     """
-    Returns matrices and eigenvalues and -vectors used for parameter
-    estimation and the calculation of a models loglikelihood.
+    Returns the factors of the cointegration relations of the ML estimator
 
     Parameters
     ----------
@@ -473,12 +502,21 @@ def _sij(delta_x, delta_y_1_T, y_lag1):
 
     Returns
     -------
-    result : tuple of ndarray
-        A tuple of five ndarrays as well as eigenvalues and -vectors of a
-        certain (matrix) product of some of the returned ndarrays.
-        (See pp. 294-295 in [1]_ for more information on
-        :math:`S_0, S_1, \\lambda_i, \\v_i` for
-        :math:`i \\in \\{1, \\dots, K\\}`.)
+    s11_ : ndarray
+        A whitening factor W of :math:`S_{11}`, with ``W.T @ S_11 @ W = I``.
+    v : ndarray
+        The eigenvectors :math:`v_i` of p. 295 in [1]_ in the whitened
+        coordinates, ordered by decreasing eigenvalues :math:`\\lambda_i`.
+        The first r columns of ``s11_ @ v`` span the cointegration relations
+        of a model of cointegration rank r.
+
+    Notes
+    -----
+    The eigenvalues are the squared canonical correlations of the residuals
+    :math:`R_0` and :math:`R_1` of p. 292 in [1]_, and the eigenvectors the
+    right singular vectors of the product of orthonormal bases of the two
+    residual spaces. Forming and inverting the moment matrices
+    :math:`S_{ij}` would square the condition numbers of the residuals.
 
     References
     ----------
@@ -486,23 +524,16 @@ def _sij(delta_x, delta_y_1_T, y_lag1):
     """
     nobs = y_lag1.shape[1]
     r0, r1 = _r_matrices(delta_y_1_T, y_lag1, delta_x)
-    s00 = np.dot(r0, r0.T) / nobs
-    s01 = np.dot(r0, r1.T) / nobs
-    s10 = s01.T
-    s11 = np.dot(r1, r1.T) / nobs
-    s11_ = inv(_mat_sqrt(s11))
-    # p. 295:
-    s01_s11_ = np.dot(s01, s11_)
-    eig = np.linalg.eig(s01_s11_.T @ inv(s00) @ s01_s11_)
-    # NumPy 2.5 and later return complex arrays even for real eigenvalues. The
-    # eigenvectors are made real where they are used (beta in VECM.fit).
-    lambd = np.real_if_close(eig[0])
-    v = eig[1]
-    # reorder eig_vals to make them decreasing (and order eig_vecs accordingly)
-    lambd_order = np.argsort(lambd)[::-1]
-    lambd = lambd[lambd_order]
-    v = v[:, lambd_order]
-    return s00, s01, s10, s11, s11_, lambd, v
+    # GH 9081, the canonical correlations of the residual spaces
+    u0, _, _, _ = _full_rank_svd(r0.T)
+    u1, singular_values, vh1, scale1 = _full_rank_svd(r1.T)
+    _, _, vh = svd(u0.T @ u1, full_matrices=False)
+
+    # A whitening factor: s11_.T @ s11 @ s11_ = I. It need not be the
+    # symmetric inverse square root. Keeping the factors separate avoids
+    # forming that ill-conditioned matrix before computing beta.
+    s11_ = (vh1.T / singular_values) / scale1[:, None] * np.sqrt(nobs)
+    return s11_, vh.T
 
 
 class CointRankResults:
@@ -728,12 +759,14 @@ def coint_johansen(endog, det_order, k_ar_diff):
             stacklevel=2,
         )
 
-    from statsmodels.regression.linear_model import OLS
-
     def detrend(y, order):
         if order == -1:
             return y
-        return OLS(y, np.vander(np.linspace(-1, 1, len(y)), order + 1)).fit().resid
+        # the OLS residuals of each column, computed as OLS does, which
+        # deprecates endog with more than one column
+        x = np.vander(np.linspace(-1, 1, len(y)), order + 1)
+        pinv_x, _ = pinv_extended(x, rcond=default_rcond(*x.shape))
+        return y - np.dot(x, np.dot(pinv_x, y))
 
     nobs, neqs = endog.shape
 
@@ -932,6 +965,37 @@ class JohansenTestResult:
         return self._meth
 
 
+def _handle_missing_rows(endog, exog, exog_coint, missing):
+    """
+    Handle the missing values of endog, exog and exog_coint together.
+
+    The missing data handling of the base class drops the rows and the
+    columns of a 2-d extra array, so the rows of exog_coint are handled
+    here, before the base class handles endog and exog.
+    """
+    nobs = len(endog)
+    if len(exog_coint) != nobs:
+        raise ValueError("exog_coint must have as many rows as endog")
+    arrays = (endog, exog, exog_coint)
+    nan_rows = np.zeros(nobs, dtype=bool)
+    for arr in arrays:
+        if arr is not None:
+            nan_rows |= pd.isna(np.asarray(arr)).reshape(nobs, -1).any(axis=1)
+    if not nan_rows.any():
+        return arrays
+    if missing == "raise":
+        raise MissingDataError("NaNs were encountered in the data")
+    keep = ~nan_rows
+    return tuple(
+        None
+        if arr is None
+        else arr.iloc[keep]
+        if isinstance(arr, (pd.Series, pd.DataFrame))
+        else np.asarray(arr)[keep]
+        for arr in arrays
+    )
+
+
 class VECM(tsbase.TimeSeriesModel):
     """
     Class representing a Vector Error Correction Model (VECM).
@@ -963,6 +1027,13 @@ class VECM(tsbase.TimeSeriesModel):
         information.
     missing : str, optional
         See :class:`statsmodels.base.model.Model` for more information.
+
+        .. versionchanged:: 0.16.0
+
+           The missing values of `exog_coint` are handled with those of
+           `endog` and `exog`. Before, ``missing="drop"`` did not drop the
+           rows of `exog_coint`, so that the rows of `endog` before a
+           dropped row were used with the next row of `exog_coint`.
     k_ar_diff : int, optional
         Number of lagged differences in the model. Equals :math:`k_{ar} - 1` in
         the formula above.
@@ -1067,6 +1138,11 @@ class VECM(tsbase.TimeSeriesModel):
         seasons=0,
         first_season=0,
     ):
+        if exog_coint is not None and missing in ("drop", "raise"):
+            endog, exog, exog_coint = _handle_missing_rows(
+                endog, exog, exog_coint, missing
+            )
+
         super().__init__(endog, exog, dates, freq, missing=missing)
         if exog_coint is not None and not exog_coint.shape[0] == len(endog):
             raise ValueError("exog_coint must have as many rows as endog")
@@ -1108,6 +1184,17 @@ class VECM(tsbase.TimeSeriesModel):
 
         The estimation procedure is described on pp. 269-304 in [1]_.
 
+        .. versionchanged:: 0.16.0
+
+           The estimates are computed from singular value decompositions of
+           the data, with each variable divided by its largest absolute
+           value, instead of from inverted moment matrices. Changing the
+           units of a variable only rescales the estimates, and nearly
+           collinear variables are handled accurately. Before, both could
+           give inaccurate estimates, fitted values and log-likelihoods.
+           Collinear short-run regressors, deterministic terms or exogenous
+           variables, or more of them than observations, raise LinAlgError.
+
         Parameters
         ----------
         method : {"ml"}, optional
@@ -1136,28 +1223,30 @@ class VECM(tsbase.TimeSeriesModel):
         )
         T = y_1_T.shape[1]
 
-        s00, s01, s10, s11, s11_, _, v = _sij(delta_x, delta_y_1_T, y_lag1)
+        s11_, v = _sij(delta_x, delta_y_1_T, y_lag1)
 
-        beta_tilde = (v[:, : self.coint_rank].T.dot(s11_)).T
-        beta_tilde = np.real_if_close(beta_tilde)
-        # normalize beta tilde such that eye(r) forms the first r rows of it:
-        beta_tilde = np.dot(beta_tilde, inv(beta_tilde[: self.coint_rank]))
-        alpha_tilde = s01.dot(beta_tilde).dot(
-            inv(beta_tilde.T.dot(s11).dot(beta_tilde))
-        )
-        gamma_tilde = (
-            (delta_y_1_T - alpha_tilde.dot(beta_tilde.T).dot(y_lag1))
-            .dot(delta_x.T)
-            .dot(inv(np.dot(delta_x, delta_x.T)))
-        )
-        temp = (
-            delta_y_1_T
-            - alpha_tilde.dot(beta_tilde.T).dot(y_lag1)
-            - gamma_tilde.dot(delta_x)
-        )
+        # A coint_rank larger than neqs is the model of rank neqs
+        rank = min(self.coint_rank, self.neqs)
+        beta_tilde = s11_ @ v[:, :rank]
+        # Normalize beta tilde such that eye(r) forms its first r rows.
+        beta_tilde = np.linalg.solve(beta_tilde[:rank].T, beta_tilde.T).T
+
+        # Conditional on beta, the adjustment and short-run coefficients
+        # are a single least-squares problem. Do not reintroduce covariance
+        # normal equations after obtaining beta from the stable SVD.
+        regressors = np.vstack((beta_tilde.T @ y_lag1, delta_x)).T
+        u, singular_values, vh, scale = _full_rank_svd(regressors)
+        projected = u.T @ delta_y_1_T.T
+        parameters = ((vh.T / singular_values) @ projected) / scale[:, None]
+        alpha_tilde = parameters[:rank].T
+        gamma_tilde = parameters[rank:].T
+        # Obtain fitted observations from the orthogonal projection. Large
+        # coefficients can cancel when multiplied by collinear regressors,
+        # even after those coefficients have been estimated accurately.
+        temp = delta_y_1_T - (u @ projected).T
         sigma_u_tilde = temp.dot(temp.T) / T
 
-        return VECMResults(
+        result = VECMResults(
             self.y,
             self.exog,
             self.exog_coint,
@@ -1177,6 +1266,10 @@ class VECM(tsbase.TimeSeriesModel):
             dates=self.data.dates,
             first_season=self.first_season,
         )
+        # Keep the fitted values and residuals of the projection, which are
+        # more accurate than those recomputed from the estimates
+        result._cache = {"fittedvalues": (y_1_T - temp).T, "resid": temp.T}
+        return result
 
     @property
     def _lagged_param_names(self):
@@ -1608,13 +1701,13 @@ class VECMResults:
         """Compute the VECM's loglikelihood"""
         K = self.neqs
         T = self.nobs
-        r = self.coint_rank
-        s00, _, _, _, _, lambd, _ = _sij(self._delta_x, self._delta_y_1_T, self._y_lag1)
-        return (
-            -K * T * np.log(2 * np.pi) / 2
-            - T * (np.log(np.linalg.det(s00)) + sum(np.log(1 - lambd)[:r])) / 2
-            - K * T / 2
-        )
+        # The determinant of the fitted innovation covariance is the product
+        # of the squared residual singular values divided by T**K. Evaluate
+        # it in log space, without forming an ill-conditioned covariance or
+        # subtracting canonical roots close to one.
+        singular_values = svd(self.resid, compute_uv=False)
+        logdet = 2 * np.log(singular_values).sum() - K * np.log(T)
+        return -T * (K * (np.log(2 * np.pi) + 1) + logdet) / 2
 
     @cache_readonly
     def _cov_sigma(self):

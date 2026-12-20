@@ -1,0 +1,4 @@
+- The new module :mod:`statsmodels.distributions.skewt` has
+  :class:`~statsmodels.distributions.skewt.ACSkewT_gen`, the skew t
+  distribution of Azzalini and Capitanio, which leaves the sandbox, and its
+  instance ``acskewt``. :pr:`11897`

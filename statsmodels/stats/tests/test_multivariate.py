@@ -3,6 +3,8 @@ Created on Sun Nov  5 14:48:19 2017
 
 Author: Josef Perktold
 """
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
@@ -13,6 +15,38 @@ from statsmodels.stats import weightstats
 import statsmodels.stats.multivariate as smmv  # pytest cannot import test_xxx
 from statsmodels.stats.multivariate import confint_mvmean_fromstats
 from statsmodels.tools.testing import Holder
+
+
+@pytest.mark.parametrize("shape", ["1d", "column"])
+def test_mvmean_one_variable(shape):
+    # With one variable Hotelling's T^2 is the square of the t statistic and
+    # the F test is the two-sided t test; the confidence interval is the t
+    # interval. A 1-d array raised ValueError in confint_mvmean; #11303 and
+    # #11411 fixed test_mvmean and test_mvmean_2indep.
+    from scipy import stats
+
+    rs = np.random.default_rng(5150)
+    x = rs.normal(0.3, 1.0, size=25)
+    y = rs.normal(0.0, 1.0, size=30)
+    xx, yy = (x, y) if shape == "1d" else (x[:, None], y[:, None])
+
+    res = smmv.test_mvmean(xx, 0.1)
+    tt = stats.ttest_1samp(x, 0.1)
+    assert_allclose(res.t2, tt.statistic**2, rtol=1e-12)
+    assert_allclose(res.statistic, tt.statistic**2, rtol=1e-12)
+    assert_allclose(res.pvalue, tt.pvalue, rtol=1e-10)
+    assert_equal(res.df, (1, 24))
+
+    res = smmv.test_mvmean_2indep(xx, yy)
+    tt = stats.ttest_ind(x, y)
+    assert_allclose(res.t2, tt.statistic**2, rtol=1e-12)
+    assert_allclose(res.pvalue, tt.pvalue, rtol=1e-10)
+    assert_equal(res.df, (1, 53))
+
+    low, upp, values = smmv.confint_mvmean(xx, alpha=0.1)
+    ci = weightstats.DescrStatsW(x).tconfint_mean(alpha=0.1)
+    assert_allclose(np.concatenate([low, upp]), ci, rtol=1e-12)
+    assert_allclose(values, [x.mean()], rtol=1e-13)
 
 
 def test_mv_mean():
@@ -55,6 +89,10 @@ def test_mv_mean():
     assert_allclose(res.t2, res_stata.T2, rtol=1e-10)
     assert_equal(res.df, [res_stata.df_m, res_stata.df_r])
 
+    statistic, pvalue = smmv.test_mvmean(x[:, 1:3], [21, 21], return_results=False)
+    assert_allclose(statistic, res_stata.F, rtol=1e-10)
+    assert_allclose(pvalue, res_stata.p_F, rtol=1e-10)
+
     # diff of paired sample
     mask = x[:, -1] == 1
     x1 = x[mask, 1:3]
@@ -91,16 +129,20 @@ def test_mv_mean():
     ci0 = dw.tconfint_mean(alpha=0.05)
 
     nobs = len(x[:, 1:])
+    # DescrStatsW has ddof=0
     ci1 = confint_mvmean_fromstats(dw.mean, np.diag(dw.var), nobs,
-                                   lin_transf=np.eye(4), alpha=0.05)
+                                   lin_transf=np.eye(4), alpha=0.05, ddof=0)
     ci2 = confint_mvmean_fromstats(dw.mean, dw.cov, nobs,
-                                   lin_transf=np.eye(4), alpha=0.05)
+                                   lin_transf=np.eye(4), alpha=0.05, ddof=0)
 
     assert_allclose(ci1[:2], ci0, rtol=1e-13)
     assert_allclose(ci2[:2], ci0, rtol=1e-13)
 
     # test from data
     res = smmv.confint_mvmean(x, lin_transf=np.eye(4), alpha=0.05)
+    assert_allclose(res, ci2, rtol=1e-13)
+    # the default lin_transf=None is the identity, the means themselves
+    res = smmv.confint_mvmean(x, alpha=0.05)
     assert_allclose(res, ci2, rtol=1e-13)
 
 
@@ -145,14 +187,17 @@ def test_confint_mvmean_fromstats_default_identity(k_vars, simult, alpha):
         [[4.0, 1.5, -0.5], [1.5, 9.0, 2.25], [-0.5, 2.25, 2.25]]
     )[:k_vars, :k_vars]
     nobs = 12
+    # the current default convention of cov, without the FutureWarning
+    ddof = 1 if simult else 0
     omitted = confint_mvmean_fromstats(
-        mean, cov, nobs, alpha=alpha, simult=simult
+        mean, cov, nobs, alpha=alpha, simult=simult, ddof=ddof
     )
     explicit_none = confint_mvmean_fromstats(
-        mean, cov, nobs, lin_transf=None, alpha=alpha, simult=simult
+        mean, cov, nobs, lin_transf=None, alpha=alpha, simult=simult, ddof=ddof
     )
     explicit_eye = confint_mvmean_fromstats(
-        mean, cov, nobs, lin_transf=np.eye(k_vars), alpha=alpha, simult=simult
+        mean, cov, nobs, lin_transf=np.eye(k_vars), alpha=alpha, simult=simult,
+        ddof=ddof,
     )
     if not simult:
         expected = _confint_mvmean_oracle(mean, cov, nobs, np.eye(k_vars), alpha)
@@ -174,8 +219,10 @@ def test_confint_mvmean_fromstats_nonunit_contrast(simult, alpha):
     )
     contrast = np.array([[1.0, 2.0, -1.0], [-0.5, 0.0, 1.5]])
     nobs = 12
+    # the current default convention of cov, without the FutureWarning
+    ddof = 1 if simult else 0
     actual = confint_mvmean_fromstats(
-        mean, cov, nobs, lin_transf=contrast, alpha=alpha, simult=simult
+        mean, cov, nobs, lin_transf=contrast, alpha=alpha, simult=simult, ddof=ddof
     )
     if not simult:
         expected = _confint_mvmean_oracle(mean, cov, nobs, contrast, alpha)
@@ -200,6 +247,7 @@ def test_confint_mvmean_fromstats_explicit_identity_unchanged():
         [[4.0, 1.5, -0.5], [1.5, 9.0, 2.25], [-0.5, 2.25, 2.25]],
         12,
         lin_transf=np.eye(3),
+        ddof=0,
     )
     # SciPy inverse-CDF rounding varies by about 1e-11 across supported versions.
     assert_allclose(actual, expected, rtol=1e-12, atol=1e-10)
@@ -213,9 +261,12 @@ def test_confint_mvmean_default_matches_fromstats(simult):
     ) + np.array([1.5, -2.0, 0.75])
     nobs = len(data)
     actual = smmv.confint_mvmean(data, simult=simult)
+    # confint_mvmean_fromstats takes the covariance with denominator nobs for
+    # the pointwise and nobs - 1 for the simultaneous interval
+    ddof = 1 if simult else 0
     expected = confint_mvmean_fromstats(
-        data.mean(0), np.cov(data, rowvar=False, ddof=0), nobs,
-        lin_transf=np.eye(3), simult=simult,
+        data.mean(0), np.cov(data, rowvar=False, ddof=ddof), nobs,
+        lin_transf=np.eye(3), simult=simult, ddof=ddof,
     )
     assert_allclose(actual, expected, rtol=1e-13)
 
@@ -410,6 +461,9 @@ def test_mvmean_2indep():
     assert_allclose(res.t2, res_stata.T2, rtol=1e-10)
     assert_equal(res.df, [res_stata.df_m, res_stata.df_r])
 
+    with pytest.raises(ValueError, match="same number of columns"):
+        smmv.test_mvmean_2indep(x, y[:, :3])
+
 
 def test_confint_simult():
     # example from book for simultaneous confint
@@ -456,6 +510,12 @@ def test_confint_simult():
     upps = np.asarray(upps).squeeze()
     assert_allclose(res_constr2[0], lows, rtol=1e-13)
     assert_allclose(res_constr2[1], upps, rtol=1e-13)
+
+
+@pytest.mark.parametrize("nobs", [0, -3.5])
+def test_confint_mvmean_nonpositive_nobs_raises(nobs):
+    with pytest.raises(ValueError, match="nobs must be positive"):
+        confint_mvmean_fromstats(np.zeros(2), np.eye(2), nobs, lin_transf=np.eye(2))
 
 
 class TestCovStructure:
@@ -505,6 +565,23 @@ class TestCovStructure:
         assert_allclose(stat, chi2, rtol=1e-7)
         assert_allclose(pv, p_chi2, rtol=1e-6)
 
+        # the last block can be left out, it is the remainder
+        stat, pv = smmv.test_cov_blockdiagonal(cov, nobs, [2])
+        assert_allclose(stat, chi2, rtol=1e-7)
+        assert_allclose(pv, p_chi2, rtol=1e-6)
+
+    @pytest.mark.parametrize(
+        "block_len, match",
+        [
+            ([2, 2], "sum of block_len larger than shape"),
+            # a negative length gives overlapping blocks
+            ([3, -1], "blocks do not have matching shape"),
+        ],
+    )
+    def test_blockdiagonal_invalid_block_len(self, block_len, match):
+        with pytest.raises(ValueError, match=match):
+            smmv.test_cov_blockdiagonal(self.cov, self.nobs, block_len)
+
     def test_covmat(self):
         cov, nobs = self.cov, self.nobs
         # from Stata 14
@@ -520,6 +597,32 @@ class TestCovStructure:
         stat_2, pv_2 = smmv.test_cov(cov.tolist(), nobs, cov_null.tolist())
         assert_allclose(stat, stat_2, rtol=1e-7)
         assert_allclose(pv, pv_2, rtol=1e-6)
+
+
+def test_degenerate_input_raises():
+    # One block in test_cov_blockdiagonal and one sample in test_cov_oneway
+    # raised ZeroDivisionError. test_mvmean needs more observations than
+    # variables (the F distribution has nobs - k_vars denominator degrees of
+    # freedom), which #11411 checks.
+    rs = np.random.default_rng(6271)
+    for nobs in (2, 3):
+        with pytest.raises(ValueError, match="number of observations must be"):
+            smmv.test_mvmean(rs.normal(size=(nobs, 3)))
+    # with one more observation, T^2 = n xbar' S^-1 xbar has F(3, 1)
+    x = rs.normal(size=(4, 3))
+    res = smmv.test_mvmean(x)
+    xbar = x.mean(0)
+    t2 = 4 * xbar @ np.linalg.solve(np.cov(x, rowvar=False), xbar)
+    assert_allclose(res.t2, t2, rtol=1e-10)
+    assert_equal(res.df, (3, 1))
+
+    cov = np.array([[2.0, 0.5, 0.1], [0.5, 1.0, 0.3], [0.1, 0.3, 1.5]])
+    # [0, 3] is an empty block and one of all variables
+    for block_len in ([3], [0, 3]):
+        with pytest.raises(ValueError, match="at least two blocks, got one block"):
+            smmv.test_cov_blockdiagonal(cov, 50, block_len)
+    with pytest.raises(ValueError, match="at least two samples, got 1"):
+        smmv.test_cov_oneway([cov], [50])
 
 
 def test_cov_oneway():
@@ -563,6 +666,90 @@ def test_cov_oneway():
     assert_equal(res.df_chi2, df)
 
 
+# Box's F approximation for c2 < c1**2, F = a2 M / (a1 (b - M)) with
+# b = a2 / (1 - c1 + 2 / a2), Rencher and Christensen (2012), computed in R
+# 4.5.2 from the covariance matrices and the sample sizes:
+# boxm <- function(Ss, ns) {
+#   p <- ncol(Ss[[1]]); k <- length(Ss); N <- sum(ns)
+#   Sp <- Reduce(`+`, Map(function(S, n) (n - 1) * S, Ss, ns)) / (N - k)
+#   M <- (N - k) * log(det(Sp)) -
+#     sum(mapply(function(S, n) (n - 1) * log(det(S)), Ss, ns))
+#   c1 <- (sum(1/(ns - 1)) - 1/(N - k)) * (2*p^2 + 3*p - 1) / (6*(p + 1)*(k - 1))
+#   c2 <- (sum(1/(ns - 1)^2) - 1/(N - k)^2) * (p - 1)*(p + 2) / (6*(k - 1))
+#   a1 <- (k - 1)*p*(p + 1)/2
+#   stopifnot(c2 < c1^2)
+#   a2 <- (a1 + 2)/(c1^2 - c2); b <- a2/(1 - c1 + 2/a2); Fb <- a2*M/(a1*(b - M))
+#   c(F = Fb, df2 = a2, p = pf(Fb, a1, a2, lower.tail = FALSE))
+# }
+# S1 <- matrix(c(2, 0.6, 0.6, 1), 2); S2 <- matrix(c(1.2, -0.3, -0.3, 1.5), 2)
+# boxm(list(S1, S2), c(20, 20)); boxm(list(S1, S2), c(20, 22))
+# boxm(list(matrix(0.3), matrix(0.25), matrix(3.1)), c(8, 8, 8))
+# boxm(list(matrix(1), matrix(10)), c(5, 5))
+# The last case separates the sign of M clearly: b + M instead of b - M gives
+# the p-value 0.0514348419222806. The p-values are compared with rtol=1e-8,
+# since stats.f.sf is less accurate for a denominator df of 4e5 in older SciPy.
+@pytest.mark.parametrize(
+    "cov_list, nobs, statistic, df_denom, pvalue",
+    [
+        (
+            [[[2, 0.6], [0.6, 1]], [[1.2, -0.3], [-0.3, 1.5]]],
+            [20, 20],
+            1.98568960651292,
+            259920.000000014,
+            0.113720517966170,
+        ),
+        (
+            [[[2, 0.6], [0.6, 1]], [[1.2, -0.3], [-0.3, 1.5]]],
+            [20, 22],
+            2.08925356145195,
+            420219.241638119,
+            0.0992871514342143,
+        ),
+        (
+            [[[0.3]], [[0.25]], [[3.1]]],
+            [8, 8, 8],
+            6.81714400500355,
+            992.25,
+            0.00114685456736568,
+        ),
+        (
+            [[[1.0]], [[10.0]]],
+            [5, 5],
+            4.00202458155484,
+            192.0,
+            0.0468545812771873,
+        ),
+    ],
+)
+def test_cov_oneway_f_c2_smaller_c1sq(cov_list, nobs, statistic, df_denom, pvalue):
+    res = smmv.test_cov_oneway(cov_list, nobs)
+    assert_allclose(res.statistic_f, statistic, rtol=1e-10)
+    assert_allclose(res.df_f[1], df_denom, rtol=1e-10)
+    assert_allclose(res.pvalue_f, pvalue, rtol=1e-8)
+    assert_allclose(res.statistic, statistic, rtol=1e-10)
+    assert_allclose(res.pvalue, pvalue, rtol=1e-8)
+
+
+def test_cov_oneway_f_m_at_least_b():
+    # Box's M exceeds b = 18 (M = 19.34 in R), where a2 M / (a1 (b - M))
+    # is negative; the F statistic is infinite and the p-value 0
+    res = smmv.test_cov_oneway([[[1.0]], [[1e9]]], [2, 2])
+    assert_allclose(res.statistic_base, 19.3369714778265, rtol=1e-10)
+    assert res.statistic_f == np.inf
+    assert res.pvalue_f == 0
+    assert res.statistic == np.inf
+    assert res.pvalue == 0
+
+
+@pytest.mark.parametrize("nobs", [1, 0, -2])
+def test_cov_nobs_too_small_raises(nobs):
+    # test_cov needs nobs - 1 > 0: nobs=0 gave nan with warnings, a negative
+    # nobs a finite statistic and p-value, and nobs=1 ZeroDivisionError
+    cov = np.array([[2.0, 0.5], [0.5, 1.0]])
+    with pytest.raises(ValueError, match="nobs must be larger than 1"):
+        smmv.test_cov(cov, nobs, np.eye(2))
+
+
 @pytest.mark.parametrize("nobs", [0, -2])
 def test_cov_tests_nonpositive_nobs_raise(nobs):
     # non-positive sample sizes used to fall through to p-values of 1.0
@@ -583,6 +770,110 @@ def test_cov_tests_positive_nobs_still_work():
     assert np.isfinite(smmv.test_cov_oneway([cov, cov], nobs_list=[50, 50])[1])
 
 
+@pytest.mark.parametrize(
+    "lin_transf", [None, [0, 1, -1], [[1, 0, 0], [0.5, 0.5, -1]]], ids=str
+)
+def test_confint_mvmean_simult_from_data(lin_transf):
+    # Johnson and Wichern, Result 5.3: the simultaneous T^2 interval of a'mu is
+    # a'xbar +- sqrt(p (n - 1) / (n - p) F(p, n - p)) sqrt(a'Sa / n) with the
+    # sample covariance S (denominator n - 1). It was too narrow by the factor
+    # sqrt((n - 1) / n) because S had the denominator n.
+    from scipy import stats
+
+    rs = np.random.default_rng(4471)
+    nobs, k_vars = 20, 3
+    x = rs.normal(size=(nobs, k_vars)) @ np.array(
+        [[1.0, 0.3, 0.0], [0.0, 1.0, 0.4], [0.0, 0.0, 1.0]]
+    )
+    a = np.eye(k_vars) if lin_transf is None else np.atleast_2d(lin_transf)
+    s_cov = np.cov(x, rowvar=False, ddof=1)
+    f_crit = stats.f.isf(0.1, k_vars, nobs - k_vars)
+    half = np.sqrt(k_vars * (nobs - 1) / (nobs - k_vars) * f_crit)
+    half = half * np.sqrt(np.diag(a @ s_cov @ a.T) / nobs)
+    center = a @ x.mean(0)
+
+    low, upp, values = smmv.confint_mvmean(
+        x, lin_transf=lin_transf, alpha=0.1, simult=True
+    )
+    assert_allclose(values, center, rtol=1e-13)
+    assert_allclose(low, center - half, rtol=1e-12)
+    assert_allclose(upp, center + half, rtol=1e-12)
+
+    # the pointwise interval is the t interval, unchanged
+    low, upp, _ = smmv.confint_mvmean(x, lin_transf=lin_transf, alpha=0.1)
+    half_t = stats.t.isf(0.05, nobs - 1) * np.sqrt(np.diag(a @ s_cov @ a.T) / nobs)
+    assert_allclose(low, center - half_t, rtol=1e-12)
+    assert_allclose(upp, center + half_t, rtol=1e-12)
+
+
+@pytest.mark.parametrize("simult", [0, np.False_])
+def test_confint_mvmean_simult_false_values(simult):
+    # Only simult=False gave the pointwise interval, 0 or numpy.False_ gave
+    # the simultaneous one. The pointwise interval of each mean is the t
+    # interval; None still gives the simultaneous interval.
+    rs = np.random.default_rng(4472)
+    x = rs.normal(size=(15, 2))
+    low, upp, _ = smmv.confint_mvmean(x, alpha=0.1, simult=simult)
+    ci = weightstats.DescrStatsW(x).tconfint_mean(alpha=0.1)
+    assert_allclose(low, ci[0], rtol=1e-12)
+    assert_allclose(upp, ci[1], rtol=1e-12)
+
+    mean, cov = x.mean(0), np.cov(x, rowvar=False, ddof=0)
+    ci_stats = confint_mvmean_fromstats(
+        mean, cov, 15, np.eye(2), 0.1, simult=simult, ddof=0
+    )
+    assert_allclose(ci_stats[:2], ci, rtol=1e-12)
+    ci_none = smmv.confint_mvmean(x, alpha=0.1, simult=None)
+    ci_simult = smmv.confint_mvmean(x, alpha=0.1, simult=True)
+    assert_allclose(ci_none, ci_simult, rtol=1e-13)
+
+
+@pytest.mark.parametrize("lin_transf", [np.eye(3), [0, 1, -1]], ids=["eye", "diff"])
+def test_confint_mvmean_fromstats_ddof(lin_transf):
+    # The pointwise interval of a'mu is the t interval
+    # a'xbar +- t(n - 1) sqrt(a'Sa / n), Johnson and Wichern (5-21), and the
+    # simultaneous one a'xbar +- sqrt(p (n - 1) / (n - p) F(p, n - p) a'Sa / n),
+    # Result 5.3, both with the sample covariance S (denominator n - 1). ddof
+    # gives the denominator of cov. The pointwise interval takes ddof=0 by
+    # default and warns that the default becomes 1 in statsmodels 0.18.0.
+    from scipy import stats
+
+    rs = np.random.default_rng(4473)
+    nobs, k_vars = 12, 3
+    x = rs.normal(size=(nobs, k_vars)) @ [[1.0, 0.5, 0.0], [0, 1, 0.3], [0, 0, 1]]
+    mean = x.mean(0)
+    s_cov = np.cov(x, rowvar=False, ddof=1)
+    s_cov0 = np.cov(x, rowvar=False, ddof=0)
+    a = np.atleast_2d(lin_transf)
+    center = a @ mean
+    se = np.sqrt(np.diag(a @ s_cov @ a.T) / nobs)
+    half_t = stats.t.isf(0.05, nobs - 1) * se
+    f_crit = stats.f.isf(0.1, k_vars, nobs - k_vars)
+    half_f = np.sqrt(k_vars * (nobs - 1) / (nobs - k_vars) * f_crit) * se
+
+    def check(ci, half):
+        assert_allclose(ci[2], center, rtol=1e-13)
+        assert_allclose(ci[0], center - half, rtol=1e-12)
+        assert_allclose(ci[1], center + half, rtol=1e-12)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        for cov, ddof in [(s_cov, 1), (s_cov0, 0)]:
+            ci = confint_mvmean_fromstats(mean, cov, nobs, a, 0.1, ddof=ddof)
+            check(ci, half_t)
+            ci = confint_mvmean_fromstats(mean, cov, nobs, a, 0.1, True, ddof=ddof)
+            check(ci, half_f)
+        check(confint_mvmean_fromstats(mean, s_cov, nobs, a, 0.1, True), half_f)
+        check(smmv.confint_mvmean(x, a, 0.1), half_t)
+
+    with pytest.warns(FutureWarning, match="In statsmodels 0.18.0 it will take"):
+        ci = confint_mvmean_fromstats(mean, s_cov0, nobs, a, 0.1)
+    check(ci, half_t)
+
+    with pytest.raises(ValueError, match="ddof must be 0, 1 or None"):
+        confint_mvmean_fromstats(mean, s_cov, nobs, a, 0.1, ddof=2)
+
+
 def test_confint_mvmean_alpha_out_of_range_raises():
     # gh-style regression test: alpha outside (0, 1) previously produced
     # inverted or NaN confidence limits without an error
@@ -596,7 +887,7 @@ def test_confint_mvmean_alpha_out_of_range_raises():
 
     # sanity check: valid alpha still works, low <= upp
     low, upp, values = confint_mvmean_fromstats(
-        mean, cov, 30, lin_transf=np.eye(2, dtype=float), alpha=0.05
+        mean, cov, 30, lin_transf=np.eye(2, dtype=float), alpha=0.05, ddof=1
     )
     assert np.all(low <= values)
     assert np.all(values <= upp)

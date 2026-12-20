@@ -112,6 +112,7 @@ Time Series Plots
    seasonal_diagnostic_plot
    month_plot
    quarter_plot
+   plot_predict
 
 Other Plots
 -----------

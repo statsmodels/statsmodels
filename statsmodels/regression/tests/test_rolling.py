@@ -4,6 +4,8 @@ from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 from io import BytesIO
 from itertools import product
+import subprocess
+import sys
 import warnings
 
 import numpy as np
@@ -12,6 +14,7 @@ import pandas as pd
 import pytest
 
 from statsmodels import tools
+from statsmodels.regression import rolling
 from statsmodels.regression.linear_model import WLS
 from statsmodels.regression.rolling import RollingOLS, RollingWLS
 from statsmodels.tools.sm_exceptions import MissingDataError
@@ -200,6 +203,53 @@ def test_conf_int_layout(pandas):
     assert_allclose(upper, expected[:, 1], rtol=1e-10)
 
 
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0", "HCCM"])
+@pytest.mark.parametrize("use_t", [True, False])
+def test_pandas_return_types(cov_type, use_t):
+    # pvalues, centered_tss, uncentered_tss and fvalue are pandas for pandas
+    # input, as params, bse and tvalues are, with the values of WLS on the
+    # window. They were ndarrays (fvalue only for HC0 and HCCM).
+    y, x, _ = gen_data(250, 3, True, pandas=True)
+    res = RollingOLS(y, x, window=100).fit(cov_type=cov_type, use_t=use_t)
+    res_np = RollingOLS(np.asarray(y), np.asarray(x), window=100).fit(
+        cov_type=cov_type, use_t=use_t
+    )
+    wls_cov_type = "HC0" if cov_type == "HCCM" else cov_type
+    i = 150
+    wls = WLS(get_sub(y, i + 1, 100), get_sub(x, i + 1, 100)).fit(
+        cov_type=wls_cov_type, use_t=use_t
+    )
+    pvalues = res.pvalues
+    assert isinstance(pvalues, pd.DataFrame)
+    pd.testing.assert_index_equal(pvalues.index, y.index)
+    pd.testing.assert_index_equal(pvalues.columns, x.columns)
+    assert isinstance(res_np.pvalues, np.ndarray)
+    assert_allclose(pvalues, res_np.pvalues, rtol=1e-12)
+    assert_allclose(pvalues.iloc[i], wls.pvalues, rtol=1e-8)
+    for attr in ("centered_tss", "uncentered_tss", "fvalue"):
+        value = getattr(res, attr)
+        assert isinstance(value, pd.Series), attr
+        pd.testing.assert_index_equal(value.index, y.index)
+        assert isinstance(getattr(res_np, attr), np.ndarray), attr
+        assert_allclose(value, getattr(res_np, attr), rtol=1e-12)
+        assert_allclose(value.iloc[i], getattr(wls, attr), rtol=1e-8)
+    assert np.all(np.isnan(res.fvalue.iloc[:99]))
+    assert isinstance(res.f_pvalue, pd.Series)
+    assert_allclose(res.f_pvalue.iloc[i], wls.f_pvalue, rtol=1e-8)
+
+
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0"])
+def test_pandas_fvalue_constant_only(cov_type):
+    # A model with only a constant has no slope to test: fvalue is nan in
+    # every window, and a Series for pandas input
+    y, x, _ = gen_data(50, 0, True, pandas=True)
+    res = RollingOLS(y, x, window=20).fit(cov_type=cov_type)
+    fvalue = res.fvalue
+    assert isinstance(fvalue, pd.Series)
+    pd.testing.assert_index_equal(fvalue.index, y.index)
+    assert np.all(np.isnan(fvalue))
+
+
 def test_raise(data):
     y, x, w = data
 
@@ -271,6 +321,29 @@ def test_error():
         RollingWLS(y, x, min_nobs=1)
     with pytest.raises(ValueError, match="min_nobs must be larger"):
         RollingWLS(y, x, window=60, min_nobs=100)
+
+
+@pytest.mark.parametrize(
+    "line, expected",
+    [("        indented", "    indented"), ("unindented", "unindented"), ("", "")],
+)
+def test_strip4_deprecated(line, expected):
+    with pytest.warns(FutureWarning, match="strip4 is deprecated") as record:
+        assert rolling.strip4(line) == expected
+    assert record[0].filename == __file__
+
+
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="subprocess is not available")
+def test_import_does_not_warn_strip4():
+    # The docstrings of the models are built with the private helper
+    code = (
+        "import warnings\n"
+        "warnings.filterwarnings('error', message='strip4')\n"
+        "import statsmodels.regression.rolling as rolling\n"
+        "lines = rolling.common_params.splitlines()\n"
+        "assert lines[2].startswith('endog : array_like'), lines[2]\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 def test_save_load(data):
@@ -543,6 +616,112 @@ def test_expanding(basic_data):
     assert np.all(np.isnan(params[:49]))
     first = np.where(np.cumsum(np.all(np.isfinite(xa), axis=1)) >= 50)[0][0]
     assert np.all(np.isfinite(params[first:]))
+
+
+@pytest.mark.parametrize("model", [RollingOLS, RollingWLS])
+@pytest.mark.parametrize(
+    "value, expected, deprecated",
+    [
+        (True, True, False),
+        (np.True_, True, False),
+        (1, True, False),
+        (np.False_, False, False),
+        (0, False, False),
+        ("yes", True, True),
+        # Converted as before: a non-empty string is True
+        ("False", True, True),
+        (0.0, False, True),
+        (np.array([1.0]), True, True),
+        # A Series with one value is squeezed: bool() of a Series raises
+        (pd.Series([1.0]), True, True),
+    ],
+)
+def test_expanding_bool_like(model, value, expected, deprecated):
+    # Values other than bools warn and are converted as before; they will
+    # raise in 0.17.0. The warning points at the caller.
+    y, x, _ = gen_data(60, 1, True)
+    if deprecated:
+        with pytest.warns(FutureWarning, match="expanding of type") as record:
+            mod = model(y, x, 30, min_nobs=10, expanding=value)
+        assert len(record) == 1
+        assert record[0].filename == __file__
+    else:
+        mod = model(y, x, 30, min_nobs=10, expanding=value)
+    params = mod.fit().params
+    reference = RollingOLS(y, x, 30, min_nobs=10, expanding=expected).fit().params
+    assert_array_equal(np.isnan(params), np.isnan(reference))
+    # Expanding windows estimate from observation min_nobs on
+    assert np.isfinite(params[9, 0]) == expected
+    assert_allclose(params, reference, rtol=1e-12)
+
+
+def test_expanding_not_bool_like():
+    y, x, _ = gen_data(60, 1, True)
+    with pytest.raises(TypeError, match="expanding must be a bool"):
+        RollingOLS(y, x, 30, expanding=np.array([1.0, 0.0]))
+
+
+@pytest.mark.parametrize(
+    "use_t, expected, deprecated",
+    [
+        (None, True, False),
+        (True, True, False),
+        (np.False_, False, False),
+        (0, False, False),
+        ("x", True, True),
+        (0.0, False, True),
+    ],
+)
+def test_fit_use_t_bool_like(use_t, expected, deprecated):
+    # None selects the t distribution for the nonrobust covariance
+    y, x, _ = gen_data(60, 1, True)
+    mod = RollingOLS(y, x, 30)
+    if deprecated:
+        with pytest.warns(FutureWarning, match="use_t of type") as record:
+            res = mod.fit(use_t=use_t)
+        assert record[0].filename == __file__
+    else:
+        res = mod.fit(use_t=use_t)
+    assert res.use_t is expected
+    i = 40
+    wls = WLS(get_sub(y, i + 1, 30), get_sub(x, i + 1, 30)).fit(use_t=expected)
+    assert_allclose(res.pvalues[i], wls.pvalues, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "params_only, expected, deprecated",
+    [
+        (False, False, False),
+        (np.True_, True, False),
+        (1, True, False),
+        ("x", True, True),
+        ("False", True, True),
+        (0.0, False, True),
+    ],
+)
+def test_fit_params_only_bool_like(params_only, expected, deprecated):
+    # params_only skips everything but the parameters, so bse is nan
+    y, x, _ = gen_data(60, 1, True)
+    mod = RollingOLS(y, x, 30)
+    if deprecated:
+        with pytest.warns(FutureWarning, match="params_only of type") as record:
+            res = mod.fit(params_only=params_only)
+        assert record[0].filename == __file__
+    else:
+        res = mod.fit(params_only=params_only)
+    reference = mod.fit()
+    assert_allclose(res.params, reference.params, rtol=1e-12)
+    assert np.all(np.isnan(res.bse[29:])) == expected
+    assert np.all(np.isfinite(res.bse[29:])) == (not expected)
+
+
+def test_fit_bool_not_bool_like():
+    y, x, _ = gen_data(60, 1, True)
+    mod = RollingOLS(y, x, 30)
+    with pytest.raises(TypeError, match="use_t must be a bool or None"):
+        mod.fit(use_t=np.array([1.0, 0.0]))
+    with pytest.raises(TypeError, match="params_only must be a bool"):
+        mod.fit(params_only=np.array([1.0, 0.0]))
 
 
 def test_expanding_window_larger_than_nobs():

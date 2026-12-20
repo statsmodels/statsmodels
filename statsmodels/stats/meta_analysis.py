@@ -16,6 +16,7 @@ from scipy import stats
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.tools.sm_exceptions import InvalidTestWarning
 from statsmodels.tools.validation import float_like, string_like
+from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,9 +103,8 @@ class CombineResults:
             Number of observations used for degrees of freedom computation.
             Only used if use_t is true.
         ci_func : None or callable, optional
-            User provided function to compute confidence intervals.
-            This is not used yet and will allow using non-standard confidence
-            intervals.
+            User-provided function to compute confidence intervals. It receives
+            ``alpha`` and, when available, ``use_t`` as keyword arguments.
 
         Returns
         -------
@@ -116,22 +116,33 @@ class CombineResults:
         -----
         CombineResults currently only has information from the combine_effects
         function, which does not provide details about individual samples.
+
+        The intervals are cached for each ``alpha`` and ``use_t``. A call that
+        supplies ``nobs`` or ``ci_func`` replaces the cached intervals, so that
+        later calls without them, and ``summary_array``, ``summary_frame`` and
+        ``plot_forest``, return the intervals of the most recent call.
+
+        .. versionchanged:: 0.16.0
+
+           Calls that supply ``nobs`` or ``ci_func`` recompute the intervals
+           even if intervals for the same ``alpha`` and ``use_t`` are cached.
+           With ``use_t=None``, the cache uses the result's ``use_t`` setting.
         """
         # this is a bit messy, we don't have enough information about
         # computing conf_int already in results for other than normal
         # TODO: maybe there is a better
-        if (alpha, use_t) in self.cache_ci:
-            return self.cache_ci[(alpha, use_t)]
-
         if use_t is None:
             use_t = self.use_t
+
+        if nobs is None and ci_func is None and (alpha, use_t) in self.cache_ci:
+            return self.cache_ci[(alpha, use_t)]
 
         if ci_func is not None:
             kwds = {"use_t": use_t} if use_t is not None else {}
             ci_eff = ci_func(alpha=alpha, **kwds)
             self.ci_sample_distr = "ci_func"
         else:
-            if use_t is False:
+            if use_t is not None and not use_t:
                 crit = stats.norm.isf(alpha / 2)
                 self.ci_sample_distr = "normal"
             elif nobs is not None:
@@ -198,7 +209,7 @@ class CombineResults:
         if use_t is None:
             use_t = self.use_t
 
-        if use_t is False:
+        if use_t is not None and not use_t:
             crit = stats.norm.isf(alpha / 2)
         else:
             crit = stats.t.isf(alpha / 2, self.df_resid)
@@ -393,8 +404,18 @@ def effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2):
     This does not have options yet.
     It uses standardized mean difference with bias correction as effect size.
 
-    This currently does not use np.asarray, all computations are possible in
-    pandas.
+    Lists and tuples are converted to arrays, arrays and pandas objects are used
+    as they are and the results have the same type.
+
+    .. versionchanged:: 0.16.0
+
+       NumPy integer and boolean sample sizes are converted to double. The bias
+       correction of int8 and uint8 sample sizes overflowed, which gave wrong effect
+       sizes or nan.
+
+       Complex ``mean1``, ``sd1``, ``nobs1``, ``mean2``, ``sd2`` and ``nobs2`` with a
+       nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -429,12 +450,23 @@ def effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2):
         Chapman & Hall/CRC Biostatistics Series.
         Boca Raton: CRC Press/Taylor & Francis Group.
     """
+    mean1 = _check_complex(mean1, "mean1")
+    sd1 = _check_complex(sd1, "sd1")
+    nobs1 = _check_complex(nobs1, "nobs1")
+    mean2 = _check_complex(mean2, "mean2")
+    sd2 = _check_complex(sd2, "sd2")
+    nobs2 = _check_complex(nobs2, "nobs2")
     # TODO: not used yet, design and options ?
     # k = len(mean1)
     # if row_names is None:
     #    row_names = list(range(k))
     # crit = stats.norm.isf(alpha / 2)
     # var_diff_uneq = sd1**2 / nobs1 + sd2**2 / nobs2
+    # NumPy integer sample sizes overflow in nobs1 + nobs2 and 4 * nobs - 9
+    mean1, sd1, nobs1, mean2, sd2, nobs2 = (
+        _integer_to_double(np.asarray(v) if isinstance(v, (list, tuple)) else v)
+        for v in (mean1, sd1, nobs1, mean2, sd2, nobs2)
+    )
     var_diff = (sd1**2 * (nobs1 - 1) + sd2**2 * (nobs2 - 1)) / (nobs1 + nobs2 - 2)
     sd_diff = np.sqrt(var_diff)
     nobs = nobs1 + nobs2
@@ -504,6 +536,12 @@ def effectsize_2proportions(
     Lists and tuples are converted to arrays, arrays and pandas objects are used
     as they are and the results have the same type.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``count1``, ``nobs1``, ``count2`` and ``nobs2`` with a nonzero imaginary
+       part are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
+       after statsmodels 0.18 is released.
+
     See Also
     --------
     statsmodels.stats.contingency_tables
@@ -519,6 +557,10 @@ def effectsize_2proportions(
         Treatment Effect in Meta-Analysis with Zero Cells. Statistics in
         Medicine 28 (5): 721-38.
     """
+    count1 = _check_complex(count1, "count1")
+    nobs1 = _check_complex(nobs1, "nobs1")
+    count2 = _check_complex(count2, "count2")
+    nobs2 = _check_complex(nobs2, "nobs2")
 
     statistic = string_like(
         statistic,
@@ -617,12 +659,19 @@ def combine_effects(
     Combining effect sizes for effect sizes using meta-analysis
 
     Lists and tuples are converted to arrays, arrays and pandas objects are
-    used as they are.
+    used as they are. A single column, an (n, 1) array or a one-column
+    DataFrame, is used as a 1-d array or a Series.
 
     Parameters
     ----------
     effect : array_like
-        Mean of effect size measure for all samples.
+        Mean of effect size measure for all samples, at least two.
+
+        .. versionchanged:: 0.16.0
+
+            A single sample raises ValueError, and a single column is
+            used as 1-d. A single sample gave nan with warnings, a column
+            gave results that were arrays or wrong.
     variance : array_like
         Variance of mean or effect size measure for all samples.
     method_re : {"iterated", "pm", "chi2", "dl"}, optional
@@ -639,6 +688,12 @@ def combine_effects(
         based on the normal distribution. If use_t is True, then the results
         instance stores this choice as its `use_t` attribute and it is used
         when computing confidence intervals with the t-distribution.
+
+        .. versionchanged:: 0.16.0
+
+            Other false values than False, such as 0 or numpy.False_, here
+            and in the methods of the results give normal confidence
+            intervals. They gave t intervals.
     alpha : float in (0, 1), optional
         Significance level, default is 0.05, for the confidence intervals.
     **kwds
@@ -686,6 +741,10 @@ def combine_effects(
         Previously a negative ``tau2`` was used, which could produce a random
         effects mean outside the range of the effects.
 
+        Complex ``effect`` and ``variance`` with a nonzero imaginary part are deprecated
+        and give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+        0.18 is released.
+
     The attributes ``h2`` and ``i2`` of the results are ``q / (k - 1)`` and
     ``1 - 1 / h2``, where ``q`` is the test statistic of the homogeneity test
     and ``k`` is the number of studies. They are floored at their lower bounds,
@@ -704,6 +763,11 @@ def combine_effects(
         computed more accurately when effect estimates share a large common
         offset.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `effect` and `variance` are converted to double. The standard
+       errors of int8 and uint8 variances were computed in half precision.
+
     References
     ----------
     Borenstein, Michael. 2009. Introduction to Meta-Analysis.
@@ -716,10 +780,22 @@ def combine_effects(
 
     # lists and tuples are converted so that the computations below work, arrays
     # and pandas objects are used as they are
+    effect = _check_complex(effect, "effect")
+    variance = _check_complex(variance, "variance")
     effect, variance = (
-        np.asarray(v) if isinstance(v, (list, tuple)) else v for v in (effect, variance)
+        _integer_to_double(np.asarray(v) if isinstance(v, (list, tuple)) else v)
+        for v in (effect, variance)
+    )
+    # a single column is a 1-d sample, a Series for a one-column DataFrame
+    effect, variance = (
+        (v.iloc[:, 0] if isinstance(v, pd.DataFrame) else v[:, 0])
+        if np.ndim(v) == 2 and v.shape[1] == 1
+        else v
+        for v in (effect, variance)
     )
     k = len(effect)
+    if k < 2:
+        raise ValueError(f"combine_effects needs at least two samples, got {k}")
     if row_names is None:
         row_names = list(range(k))
     alpha = float_like(alpha, "alpha")

@@ -22,6 +22,7 @@ from statsmodels.discrete.discrete_model import (
     Poisson,
     Probit,
     _discrete_results_docs,
+    _log_alpha_start_params,
     _validate_l1_method,
 )
 from statsmodels.distributions import zigenpoisson, zinegbin, zipoisson
@@ -30,6 +31,7 @@ from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.numdiff import approx_fprime, approx_hess
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.validation import array_like
 
 _doc_zi_params = """
     exog_infl : array_like or None, optional
@@ -62,6 +64,9 @@ class GenericZeroInflated(CountModel):
         A reference to the zero-inflated exogenous design.
     """
 
+    # fit optimizes over log(alpha), the last parameter, if True
+    _fit_log_alpha = False
+
     def __init__(
         self,
         endog,
@@ -78,26 +83,25 @@ class GenericZeroInflated(CountModel):
         )
 
         if exog_infl is None:
-            self.k_inflate = 1
             self._no_exog_infl = True
-            self.exog_infl = np.ones((endog.size, self.k_inflate), dtype=np.float64)
+            self.exog_infl = np.ones((self.exog.shape[0], 1), dtype=np.float64)
         else:
-            self.exog_infl = exog_infl
-            self.k_inflate = exog_infl.shape[1]
             self._no_exog_infl = False
-        if len(exog.shape) == 1:
-            self.k_exog = 1
-        else:
-            self.k_exog = exog.shape[1]
+            self.exog_infl = exog_infl
+        self.k_exog = self.exog.shape[1]
         self.infl = inflation
         if inflation == "logit":
-            self.model_infl = Logit(np.zeros(self.exog_infl.shape[0]), self.exog_infl)
+            self.model_infl = Logit(np.zeros(len(self.exog_infl)), self.exog_infl)
             self._hessian_inflate = self._hessian_logit
         elif inflation == "probit":
-            self.model_infl = Probit(np.zeros(self.exog_infl.shape[0]), self.exog_infl)
+            self.model_infl = Probit(np.zeros(len(self.exog_infl)), self.exog_infl)
             self._hessian_inflate = self._hessian_probit
         else:
             raise ValueError(f"inflation == {inflation}, which is not handled")
+
+        # exog_infl is array_like, the model has converted it to a 2-dim array
+        self.exog_infl = self.model_infl.exog
+        self.k_inflate = self.exog_infl.shape[1]
 
         self.inflation = inflation
         self.k_extra = self.k_inflate
@@ -207,15 +211,32 @@ class GenericZeroInflated(CountModel):
             def callback(*x):
                 return x
 
-        mlefit = super().fit(
-            start_params=start_params,
-            maxiter=maxiter,
-            disp=disp,
-            method=method,
-            full_output=full_output,
-            callback=callback,
-            **kwargs
-        )
+        # newton and ncg step in alpha, the other methods in log(alpha)
+        use_lnalpha = self._fit_log_alpha and method not in ["newton", "ncg"]
+        skip_hessian = kwargs.get("skip_hessian", False)
+        if use_lnalpha:
+            # the covariance is computed with respect to alpha after the fit
+            start_params = _log_alpha_start_params(start_params)
+            kwargs["skip_hessian"] = True
+            self.model_main._transparams = True
+
+        try:
+            mlefit = super().fit(
+                start_params=start_params,
+                maxiter=maxiter,
+                disp=disp,
+                method=method,
+                full_output=full_output,
+                callback=callback,
+                **kwargs
+            )
+        finally:
+            if use_lnalpha:
+                # params hold alpha outside of the optimization, also if it
+                # raised
+                self.model_main._transparams = False
+        if use_lnalpha:
+            self._log_alpha_to_alpha(mlefit, skip_hessian)
 
         zipfit = self.result_class(self, mlefit._results)
         result = self.result_class_wrapper(zipfit)
@@ -265,7 +286,6 @@ class GenericZeroInflated(CountModel):
                 maxiter=maxiter,
                 full_output=full_output,
                 disp=0,
-                callback=callback,
                 alpha=alpha_p,
                 trim_mode=trim_mode,
                 auto_trim_tol=auto_trim_tol,
@@ -341,7 +361,8 @@ class GenericZeroInflated(CountModel):
                 / np.exp(llf[zero_idx])
             ).T
             dldw[nonzero_idx, :] = -(self.exog_infl[nonzero_idx].T * w[nonzero_idx]).T
-        elif self.inflation == "probit":
+        else:
+            # probit, other values of inflation are rejected in __init__
             return approx_fprime(params, self.loglikeobs)
         return np.hstack((dldw, dldp))
 
@@ -538,7 +559,15 @@ class GenericZeroInflated(CountModel):
             else:
                 exposure = 0
         else:
-            exposure = np.log(exposure)
+            exposure = np.log(
+                array_like(
+                    exposure,
+                    "exposure",
+                    dtype=np.floating,
+                    mindim=None,
+                    allow_complex=False,
+                )
+            )
 
         if offset is None:
             if no_exog:
@@ -1032,6 +1061,18 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
         A reference to the exogenous design.
     exog_infl : ndarray
         A reference to the zero-inflated exogenous design.
+
+    Notes
+    -----
+    ``fit`` optimizes over log(alpha), unless ``method`` is "newton" or
+    "ncg", which step in alpha. The alpha of ``start_params`` must then be
+    positive.
+
+    .. versionchanged:: 0.16.0
+
+       ``fit`` optimized over alpha with every method, and could step to a
+       negative alpha, with a log-likelihood of nan, when the counts of the
+       main model are not overdispersed.
     """.format(
         params=base._model_params_doc,
         extra_params=_doc_zi_params
@@ -1041,6 +1082,8 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
     """
         + base._missing_param_doc,
     )
+
+    _fit_log_alpha = True
 
     def __init__(
         self,
@@ -1075,6 +1118,39 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
         self.result_class_wrapper = ZeroInflatedNegativeBinomialResultsWrapper
         self.result_class_reg = L1ZeroInflatedNegativeBinomialResults
         self.result_class_reg_wrapper = L1ZeroInflatedNegativeBinomialResultsWrapper
+
+    def _hessian_main(self, params):
+        """Observed main-parameter curvature of the NB-P mixture.
+
+        A zero observation has posterior count-component probability tau.
+        Its curvature is tau*H + tau*(1-tau)*s*s.T. Nonzero observations
+        belong to the count component with probability one.
+        """
+        params_main = params[self.k_inflate:]
+        score = self.model_main.score_obs(params_main)
+        hfbb, hfba, hfaa = self.model_main.hessian_factor(params_main)
+        if self.model_main._transparams:
+            # during the fit over log(alpha), score is with respect to
+            # log(alpha) and the factors with respect to alpha
+            alpha = np.exp(params[-1])
+            hfba = alpha * hfba
+            hfaa = alpha**2 * hfaa + score[:, -1]
+        w = self.model_infl.predict(params[:self.k_inflate])
+        w = np.clip(w, np.finfo(float).eps, 1 - np.finfo(float).eps)
+        tau = np.ones_like(self.endog, dtype=float)
+        zero = self.endog == 0
+        pmf_main = np.exp(self.model_main.loglikeobs(params_main)[zero])
+        numerator = (1 - w[zero]) * pmf_main
+        tau[zero] = numerator / (w[zero] + numerator)
+
+        exog = self.exog
+        dim = exog.shape[1]
+        hess = np.empty((dim + 1, dim + 1))
+        hess[:-1, :-1] = (exog.T * (tau * hfbb)) @ exog
+        hess[-1, :-1] = hess[:-1, -1] = (tau * hfba) @ exog
+        hess[-1, -1] = (tau * hfaa).sum()
+        hess += (score.T * (tau * (1 - tau))) @ score
+        return hess
 
     def _get_init_kwds(self):
         kwds = super()._get_init_kwds()
@@ -1130,11 +1206,22 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
         return var_
 
     def _get_start_params(self):
+        # Start from the zero-inflated Poisson fit, which accounts for the
+        # inflation in the mean and in the inflation coefficients, and set
+        # alpha by moments given that fit: E(y**2) = w * (mu + mu**2 +
+        # alpha * mu**p), with w the probability of the main model. A fit of
+        # the NB model to all of the data takes the excess zeros as
+        # overdispersion and starts alpha far too large.
+        kwds = self._get_init_kwds()
+        del kwds["p"]
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=ConvergenceWarning)
-            start_params = self.model_main.fit(disp=0, method="nm").params
-        start_params = np.append(np.zeros(self.k_inflate), start_params)
-        return start_params
+            res = ZeroInflatedPoisson(self.endog, self.exog, **kwds).fit(disp=0)
+        mu = res.predict(which="mean-main")
+        w = res.predict(which="prob-main")
+        p = self.model_main.parameterization
+        alpha = np.sum(self.endog**2 - w * (mu + mu**2)) / np.sum(w * mu**p)
+        return np.append(res.params, max(alpha, 0.001))
 
     @Appender(ZeroInflatedPoisson.get_distribution.__doc__)
     def get_distribution(self, params, exog=None, exog_infl=None,

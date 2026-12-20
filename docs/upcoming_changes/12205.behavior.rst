@@ -1,0 +1,7 @@
+- ``impute_ros`` now returns the imputed observations in the order of the
+  input, and with ``as_array=False`` with the index of the input, also when
+  it uses regression on order statistics. Before, that path returned them
+  sorted, censored observations first, with a new index, so assigning the
+  result to a column of the data put imputed values on the wrong rows.
+  Censored observations larger than the largest uncensored observation,
+  which that path left out, are now NaN, with a warning. :pr:`12205`

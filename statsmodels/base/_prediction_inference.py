@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from statsmodels.base.model import _exog_is_one_column
 from statsmodels.tools.validation import float_like, string_like
 
 
@@ -61,8 +62,8 @@ class PredictionResultsBase:
         ----------
         value : array_like, optional
             Value under the null hypothesis.
-        alternative : str, optional
-            'two-sided', 'larger', 'smaller'.
+        alternative : {"two-sided", "larger", "smaller"}, optional
+            The alternative hypothesis. The default is "two-sided".
 
         Returns
         -------
@@ -139,9 +140,9 @@ class PredictionResultsBase:
 
         Returns
         -------
-        ci : ndarray, (k_constraints, 2)
-            The array has the lower and the upper limit of the confidence
-            interval in the columns.
+        ci : ndarray
+            Array of shape (n, 2) with the lower and the upper limit of the
+            confidence interval of each of the n predictions in the columns.
         """
 
         ci = self._conf_int_generic(
@@ -179,6 +180,36 @@ class PredictionResultsBase:
 
 
 class PredictionResultsMonotonic(PredictionResultsBase):
+    """
+    Prediction results of a monotonic transformation of a linear predictor
+
+    The confidence intervals can be computed by transforming the endpoints
+    of the confidence interval of the linear predictor, or by the delta
+    method.
+
+    Parameters
+    ----------
+    predicted : ndarray
+        The predicted values.
+    var_pred : ndarray
+        The variance of the predicted values, based on the delta method.
+    linpred : ndarray, optional
+        The linear predictor.
+    linpred_se : ndarray, optional
+        The standard error of the linear predictor.
+    func : callable, optional
+        The monotonic function that maps the linear predictor to the
+        predicted values, for example the inverse of a link function.
+    deriv : callable, optional
+        The derivative of `func`.
+    df : int, optional
+        The degrees of freedom of the t distribution.
+    dist : {"norm", "t"}, optional
+        The distribution of the test statistics and confidence intervals. The
+        default is the normal distribution.
+    row_labels : list of str, optional
+        Labels of the predictions.
+    """
 
     def __init__(
         self,
@@ -262,9 +293,9 @@ class PredictionResultsMonotonic(PredictionResultsBase):
 
         Returns
         -------
-        ci : ndarray, (k_constraints, 2)
-            The array has the lower and the upper limit of the confidence
-            interval in the columns.
+        ci : ndarray
+            Array of shape (n, 2) with the lower and the upper limit of the
+            confidence interval of each of the n predictions in the columns.
         """
         method = string_like(
             method, "method", options=("endpoint", "delta"), lower=False
@@ -383,9 +414,9 @@ class PredictionResultsMean(PredictionResultsBase):
 
         Returns
         -------
-        ci : ndarray, (k_constraints, 2)
-            The array has the lower and the upper limit of the confidence
-            interval in the columns.
+        ci : ndarray
+            Array of shape (n, 2) with the lower and the upper limit of the
+            confidence interval of each of the n predictions in the columns.
         """
         method = string_like(
             method, "method", options=("endpoint", "delta"), lower=False
@@ -483,9 +514,7 @@ def _get_exog_predict(self, exog=None, transform=True, row_labels=None):
                 row_labels = None
 
         exog = np.asarray(exog)
-        if exog.ndim == 1 and (
-            self.model.exog.ndim == 1 or self.model.exog.shape[1] == 1
-        ):
+        if exog.ndim == 1 and _exog_is_one_column(self.model):
             exog = exog[:, None]
         exog = np.atleast_2d(exog)  # needed in count model shape[1]
     else:
@@ -628,9 +657,15 @@ def get_prediction_linear(
         Some models can take additional keyword arguments, such as offset or
         additional exog in multi-part models.
         See the predict method of the model for the details.
-    index : slice or array-index, optional
+    index : array_like of int, optional
         Is used to select rows and columns of cov_params, if the prediction
-        function only depends on a subset of parameters.
+        function only depends on a subset of parameters. If None, the first
+        ``exog.shape[1]`` parameters are selected when there are more
+        parameters than columns of exog, and all parameters otherwise.
+
+        .. versionchanged:: 0.16.0
+
+           `index` is used. Before, it was replaced by the default.
 
     Returns
     -------
@@ -654,11 +689,9 @@ def get_prediction_linear(
         pred_kwds = {}
 
     k1 = exog.shape[1]
-    if len(self.params) > k1:
+    if index is None and len(self.params) > k1:
         # TODO: we allow endpoint transformation only for the first link
         index = np.arange(k1)
-    else:
-        index = None
     # get linear prediction and standard errors
     covb = self.cov_params(column=index)
     var_pred = (exog * np.dot(covb, exog.T).T).sum(1)
@@ -876,7 +909,7 @@ def get_prediction(
     pred_kwds=None,
 ):
     """
-    Compute prediction results when endpoint transformation is valid.
+    Compute prediction results for the statistic given by `which`.
 
     Parameters
     ----------
@@ -954,7 +987,16 @@ def get_prediction(
 
     elif (which == "mean") and (use_endpoint is True) and (average is False):
         # endpoint transformation
-        k1 = self.model.exog.shape[1]
+        if exog is None:
+            k1 = self.model.exog.shape[1]
+        else:
+            # the columns of exog, which do not need the exog of the model
+            # that remove_data deletes
+            exog, row_labels = _get_exog_predict(
+                self, exog=exog, transform=transform, row_labels=row_labels
+            )
+            transform = False
+            k1 = exog.shape[1]
         if len(self.params) > k1:
             # TODO: we allow endpoint transformation only for the first link
             index = np.arange(k1)
@@ -1018,25 +1060,35 @@ def params_transform_univariate(
     cov_params : ndarray
         Covariance matrix of the parameter estimates.
     link : instance of link function, optional
-        The link function used to transform the parameters. If neither
-        link nor transform are provided, the log link is used.
+        The link function whose inverse transforms the parameters, for
+        example ``links.Log()`` for ``exp(params)``. If neither `link` nor
+        `transform` is provided, the log link is used.
     transform : instance of link function, optional
         Alias for `link`. Not used if `link` is provided.
+
+        .. versionchanged:: 0.16.0
+
+           `transform` is used if `link` is None. Before, it was ignored,
+           and `transform` without `link` raised AttributeError.
     row_labels : list of str, optional
         If row_labels are provided, then they will replace the generated
-        labels.
+        labels. If None and `params` has an index, such as a pandas Series,
+        then its index is used.
 
     Returns
     -------
     PredictionResultsMean
-        The transformed prediction results instance that can be used to
-        calculate confidence intervals for the transformed parameters.
+        The transformed parameters ``link.inverse(params)``, their standard
+        errors by the delta method, and confidence intervals that transform
+        the endpoints of the confidence intervals of `params` based on the
+        normal distribution.
     """
 
     from statsmodels.genmod.families import links
 
-    if link is None and transform is None:
-        link = links.Log()
+    if link is None:
+        # transform is an alias of link
+        link = links.Log() if transform is None else transform
 
     if row_labels is None and hasattr(params, "index"):
         row_labels = params.index

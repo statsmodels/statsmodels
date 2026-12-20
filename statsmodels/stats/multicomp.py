@@ -4,9 +4,9 @@ Created on Fri Mar 30 18:27:25 2012
 Author: Josef Perktold
 """
 
-from statsmodels.sandbox.stats.multicomp import MultiComparison, tukeyhsd
+from statsmodels.stats._multicomp import MultiComparison, TukeyHSDResults, tukeyhsd
 
-__all__ = ["MultiComparison", "tukeyhsd"]
+__all__ = ["MultiComparison", "TukeyHSDResults", "tukeyhsd"]
 
 
 def pairwise_tukeyhsd(endog, groups, alpha=0.05, use_var="equal"):
@@ -41,7 +41,7 @@ def pairwise_tukeyhsd(endog, groups, alpha=0.05, use_var="equal"):
         Class for pairwise comparisons of multiple groups.
     tukeyhsd
         Compute simultaneous Tukey HSD comparisons from summary data.
-    statsmodels.sandbox.stats.multicomp.TukeyHSDResults
+    TukeyHSDResults
         Results from a Tukey HSD comparison.
 
     Notes

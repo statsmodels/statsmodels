@@ -23,7 +23,8 @@ from typing import NamedTuple
 import numpy as np
 from scipy import special, stats
 
-from statsmodels.tools.validation import int_like, string_like
+from statsmodels.tools.validation import array_like, int_like, string_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 # copied from regression/stats.utils
@@ -431,8 +432,15 @@ def gof_binning_discrete(rvs, distfn, arg, nsupp=20):
       optimal number of bins ? (check easyfit),
       recommendation in literature at least 5 expected observations in each bin
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``rvs`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     """
 
+    rvs = _check_complex(rvs, "rvs")
     nsupp = int_like(nsupp, "nsupp")
     if nsupp < 1:
         raise ValueError(f"nsupp must be an integer >= 1, got {nsupp}")
@@ -535,10 +543,17 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
     Parameters
     ----------
     f_obs : array_like
-        Observed frequencies.
+        Observed frequencies. If 2-d, each column holds the frequencies of
+        one sample over the bins in the rows, and the test is computed for
+        each column.
     f_exp : array_like, optional
         Expected frequencies. If None, then the observed frequencies are
         assumed to follow a uniform distribution over the bins.
+
+        .. versionchanged:: 0.16.0
+
+           The uniform distribution is also used for 2-d ``f_obs``, which
+           raised a ValueError before.
     value : float, optional
         Value of the effect size under the null hypothesis.
     ddof : int, optional
@@ -551,9 +566,10 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
 
     Returns
     -------
-    chisq : float
-        The chisquare test statistic.
-    pvalue : float
+    chisq : float or ndarray
+        The chisquare test statistic, an array with one value for each
+        column of a 2-d ``f_obs``.
+    pvalue : float or ndarray
         The p-value based on the chisquare distribution if ``value`` is
         zero, or on the noncentral chisquare distribution otherwise.
 
@@ -585,9 +601,8 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
     n_bins = len(f_obs)
     nobs = f_obs.sum(0)
     if f_exp is None:
-        # uniform distribution
-        f_exp = np.empty(n_bins, float)
-        f_exp.fill(nobs / float(n_bins))
+        # uniform distribution, for each column if f_obs is 2-d
+        f_exp = np.broadcast_to(nobs / float(n_bins), f_obs.shape)
 
     f_exp = np.asarray(f_exp, float)
 
@@ -630,12 +645,21 @@ def chisquare_power(effect_size, nobs, n_bins, alpha=0.05, ddof=0):
 
     Returns
     -------
-    power : float
+    power : float or ndarray
         power of the test at given significance level at effect size
 
     Notes
     -----
     This function also works vectorized if all arguments broadcast.
+
+    .. versionchanged:: 0.16.0
+
+       effect_size, nobs and n_bins can be lists or tuples. They used to
+       raise a TypeError.
+
+       Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     This can also be used to calculate the power for power divergence test.
     However, for the range of more extreme values of the power divergence
@@ -652,6 +676,10 @@ def chisquare_power(effect_size, nobs, n_bins, alpha=0.05, ddof=0):
     statsmodels.stats.GofChisquarePower
 
     """
+    alpha = _check_complex(alpha, "alpha")
+    effect_size = array_like(effect_size, "effect_size", mindim=0)
+    nobs = array_like(nobs, "nobs", mindim=0)
+    n_bins = array_like(n_bins, "n_bins", mindim=0)
     if not np.all(np.greater(nobs, 0)):
         raise ValueError("nobs must be positive")
     if not np.all(np.greater_equal(n_bins, 1)):
@@ -708,7 +736,13 @@ def chisquare_effectsize(probs0, probs1, correction=None, cohen=True, axis=0):
        raise an error, or, if the shapes happened to broadcast, return a
        wrong effect size. Each array was normalized over its own `axis`
        before broadcasting.
+
+       Complex ``probs0`` and ``probs1`` with a nonzero imaginary part are deprecated
+       and give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+       0.18 is released.
     """
+    probs0 = _check_complex(probs0, "probs0")
+    probs1 = _check_complex(probs1, "probs1")
     probs0 = np.asarray(probs0, float)
     probs1 = np.asarray(probs1, float)
 

@@ -4,8 +4,6 @@ Test AR Model
 
 from __future__ import annotations
 
-from statsmodels.compat.pandas import MONTH_END
-
 import datetime as dt
 from itertools import product
 from typing import NamedTuple
@@ -54,7 +52,7 @@ SUNSPOTS_DATA = sunspots.load()
 
 def gen_ar_data(nobs):
     rs = np.random.RandomState(982739)
-    idx = pd.date_range(dt.datetime(1900, 1, 1), freq=MONTH_END, periods=nobs)
+    idx = pd.date_range(dt.datetime(1900, 1, 1), freq="ME", periods=nobs)
     return pd.Series(rs.standard_normal(nobs), index=idx), rs
 
 
@@ -304,7 +302,7 @@ def gen_data(nobs, nexog, pandas, seed=92874765):
     endog = rs.standard_normal(nobs)
     exog = rs.standard_normal((nobs, nexog)) if nexog else None
     if pandas:
-        index = pd.date_range(dt.datetime(1999, 12, 31), periods=nobs, freq=MONTH_END)
+        index = pd.date_range(dt.datetime(1999, 12, 31), periods=nobs, freq="ME")
         endog = pd.Series(endog, name="endog", index=index)
         if nexog:
             cols = [f"exog.{i}" for i in range(exog.shape[1])]
@@ -745,7 +743,7 @@ def test_ar_order_select():
     y = arma_generate_sample([1, -0.75, 0.3], [1], 100, distrvs=rs.standard_normal)
     ts = Series(
         y,
-        index=date_range(start=dt.datetime(1990, 1, 1), periods=100, freq=MONTH_END),
+        index=date_range(start=dt.datetime(1990, 1, 1), periods=100, freq="ME"),
     )
     res = ar_select_order(ts, maxlag=12, ic="aic")
     assert tuple(res.ar_lags) == (1, 2)
@@ -832,7 +830,7 @@ def test_equiv_dynamic():
     res = mod.fit()
     pred0 = res.predict(500, 800, dynamic=0)
     pred1 = res.predict(500, 800, dynamic=True)
-    idx = pd.date_range(dt.datetime(2000, 1, 30), periods=1001, freq=MONTH_END)
+    idx = pd.date_range(dt.datetime(2000, 1, 30), periods=1001, freq="ME")
     y = pd.Series(y, index=idx)
     mod = AutoReg(y, 1)
     res = mod.fit()
@@ -881,7 +879,7 @@ def test_predict_seasonal():
         y[i] = 10 + 0.9 * y[i - 1] + e[i] + effects[i % 12]
     ys = pd.Series(
         y,
-        index=pd.date_range(dt.datetime(1950, 1, 1), periods=1001, freq=MONTH_END),
+        index=pd.date_range(dt.datetime(1950, 1, 1), periods=1001, freq="ME"),
     )
 
     mod = AutoReg(ys, 1, seasonal=True)
@@ -896,14 +894,14 @@ def test_predict_seasonal():
     for i in range(1, 201):
         direct[i] = direct[i - 1] * ar + c + seasons[(900 + i) % 12]
     direct = pd.Series(
-        direct, index=pd.date_range(ys.index[900], periods=201, freq=MONTH_END)
+        direct, index=pd.date_range(ys.index[900], periods=201, freq="ME")
     )
     assert_series_equal(pred, direct)
 
     pred = res.predict(900, dynamic=False)
     direct = y[899:-1] * ar + c + seasons[np.arange(900, 1001) % 12]
     direct = pd.Series(
-        direct, index=pd.date_range(ys.index[900], periods=101, freq=MONTH_END)
+        direct, index=pd.date_range(ys.index[900], periods=101, freq="ME")
     )
     assert_series_equal(pred, direct)
 
@@ -918,7 +916,7 @@ def test_predict_exog():
         y[i] = 10 + 0.9 * y[i - 1] - 0.5 * y[i - 3] + e[i] + x[i].sum()
     ys = pd.Series(
         y,
-        index=pd.date_range(dt.datetime(1950, 1, 1), periods=1001, freq=MONTH_END),
+        index=pd.date_range(dt.datetime(1950, 1, 1), periods=1001, freq="ME"),
     )
     xdf = pd.DataFrame(x, columns=["x0", "x1"], index=ys.index)
     mod = AutoReg(ys, [1, 3], trend="c", exog=xdf)
@@ -933,7 +931,7 @@ def test_predict_exog():
     phi_2 = ar.iloc[1]
     direct = c + phi_1 * y[899:-1] + phi_2 * y[897:-3]
     direct += ex[0] * x[900:, 0] + ex[1] * x[900:, 1]
-    idx = pd.date_range(ys.index[900], periods=101, freq=MONTH_END)
+    idx = pd.date_range(ys.index[900], periods=101, freq="ME")
     direct = pd.Series(direct, index=idx)
     assert_series_equal(pred, direct)
     exog_oos = rs.standard_normal((100, 2))
@@ -953,7 +951,7 @@ def test_predict_exog():
             direct[i] += exog_oos[i - 101] @ ex
 
     direct = pd.Series(
-        direct, index=pd.date_range(ys.index[900], periods=201, freq=MONTH_END)
+        direct, index=pd.date_range(ys.index[900], periods=201, freq="ME")
     )
     assert_series_equal(pred, direct)
 
@@ -966,7 +964,7 @@ def test_predict_irregular_ar():
     for i in range(3, 1001):
         y[i] = 10 + 0.9 * y[i - 1] - 0.5 * y[i - 3] + e[i]
     ys = pd.Series(
-        y, index=pd.date_range(dt.datetime(1950, 1, 1), periods=1001, freq=MONTH_END)
+        y, index=pd.date_range(dt.datetime(1950, 1, 1), periods=1001, freq="ME")
     )
     mod = AutoReg(ys, [1, 3], trend="ct")
     res = mod.fit()
@@ -982,13 +980,13 @@ def test_predict_irregular_ar():
     for i in range(3, 201):
         direct[i] = c + t * (901 + i) + ar[0] * direct[i - 1] + ar[1] * direct[i - 3]
     direct = pd.Series(
-        direct, index=pd.date_range(ys.index[900], periods=201, freq=MONTH_END)
+        direct, index=pd.date_range(ys.index[900], periods=201, freq="ME")
     )
     assert_series_equal(pred, direct)
 
     pred = res.predict(900)
     direct = c + t * np.arange(901, 901 + 101) + ar[0] * y[899:-1] + ar[1] * y[897:-3]
-    idx = pd.date_range(ys.index[900], periods=101, freq=MONTH_END)
+    idx = pd.date_range(ys.index[900], periods=101, freq="ME")
     direct = pd.Series(direct, index=idx)
     assert_series_equal(pred, direct)
 
@@ -1003,12 +1001,12 @@ def test_forecast_start_end_equiv(dynamic):
     for i in range(1, 1001):
         y[i] = 10 + 0.9 * y[i - 1] + e[i] + effects[i % 12]
     ys = pd.Series(
-        y, index=pd.date_range(dt.datetime(1950, 1, 1), periods=1001, freq=MONTH_END)
+        y, index=pd.date_range(dt.datetime(1950, 1, 1), periods=1001, freq="ME")
     )
     mod = AutoReg(ys, 1, seasonal=True)
     res = mod.fit()
     pred_int = res.predict(1000, 1020, dynamic=dynamic)
-    dates = pd.date_range(dt.datetime(1950, 1, 1), periods=1021, freq=MONTH_END)
+    dates = pd.date_range(dt.datetime(1950, 1, 1), periods=1021, freq="ME")
     pred_dates = res.predict(dates[1000], dates[1020], dynamic=dynamic)
     assert_series_equal(pred_int, pred_dates)
 
@@ -1084,7 +1082,7 @@ def test_autoreg_plot_err(close_figures):
 
 
 def test_autoreg_resids():
-    idx = pd.date_range(dt.datetime(1900, 1, 1), periods=250, freq=MONTH_END)
+    idx = pd.date_range(dt.datetime(1900, 1, 1), periods=250, freq="ME")
     rs = np.random.RandomState(982733)
     idx_dates = sorted(rs.choice(idx, size=100, replace=False))
     e = rs.standard_normal(250)
@@ -1263,6 +1261,59 @@ def test_dynamic_prediction_variance(model, start, end, dynamic, first_recursive
     assert_allclose(pred.var_pred_mean, expected)
 
 
+@pytest.mark.parametrize("model", [AutoReg, ARDL])
+@pytest.mark.parametrize(
+    "lags",
+    [2, [1, 3], [2]],
+    ids=["lags-2", "lags-1-3", "lag-2-only"],
+)
+@pytest.mark.parametrize(
+    "start,end,dynamic,first_recursive",
+    [
+        (10, 20, True, 10),
+        (10, 20, 3, 13),
+        (0, 12, True, 4),  # predictions start after hold_back
+        (30, 45, True, 30),  # recursive steps cross into the out-of-sample period
+        (45, 50, True, 40),  # the window starts after the first recursive step
+        (10, 45, False, 40),
+    ],
+)
+def test_dynamic_prediction_variance_ar_polynomial(
+    model, lags, start, end, dynamic, first_recursive
+):
+    nobs, hold_back = 40, 4
+    rng = np.random.default_rng(20261128)
+    y = arma_generate_sample(
+        [1, -0.5, -0.2, 0.3], [1], nobs, distrvs=rng.standard_normal
+    )
+    index = pd.date_range("2000-01-01", periods=nobs, freq="MS")
+    res = model(pd.Series(y, index=index), lags, hold_back=hold_back).fit()
+    pred = res.get_prediction(start, end, dynamic=dynamic)
+
+    ar_lags = [1, 2] if lags == 2 else lags
+    phi = dict(zip(ar_lags, res.params.iloc[1 : 1 + len(ar_lags)], strict=True))
+    # The test is only informative if every AR coefficient is clearly non-zero.
+    assert min(abs(value) for value in phi.values()) > 0.1
+
+    # The psi-weights of the AR polynomial: psi_0 = 1 and
+    # psi_j = sum_i phi_i psi_{j-i}. Variances accumulate from the first
+    # recursive prediction.
+    n_steps = end - first_recursive + 1
+    psi = [1.0]
+    for j in range(1, max(n_steps, 1)):
+        psi.append(sum(value * psi[j - lag] for lag, value in phi.items() if j >= lag))
+    cumulative = res.sigma2 * np.cumsum(np.square(psi))
+    expected = []
+    for t in range(start, end + 1):
+        if t < hold_back:
+            expected.append(np.nan)
+        elif t < first_recursive:
+            expected.append(res.sigma2)
+        else:
+            expected.append(cumulative[t - first_recursive])
+    assert_allclose(pred.var_pred_mean, expected)
+
+
 def test_invalid_dynamic(ar2):
     mod = AutoReg(ar2, 2, trend="c")
     res = mod.fit()
@@ -1392,7 +1443,7 @@ def append_data():
     x_oos = rs.standard_normal((10, 3))
     y_oos = rs.standard_normal(10)
     index = pd.date_range(
-        "2020-1-1", periods=y.shape[0] + y_oos.shape[0], freq=MONTH_END
+        "2020-1-1", periods=y.shape[0] + y_oos.shape[0], freq="ME"
     )
     y = pd.Series(y, index=index[: y.shape[0]], name="y")
     x = pd.DataFrame(

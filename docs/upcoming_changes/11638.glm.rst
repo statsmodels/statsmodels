@@ -1,0 +1,5 @@
+- :class:`~statsmodels.miscmodels.count.PoissonOffsetGMLE` and
+  :class:`~statsmodels.miscmodels.count.PoissonZiGMLE` drop the rows with
+  missing values from ``offset`` too. ``from_formula`` with an offset and
+  data with missing values, and ``missing="drop"`` with an offset, raised a
+  broadcasting ``ValueError``. :pr:`11638`

@@ -1,0 +1,4 @@
+- The results of ``fit_constrained`` of ``Logit`` and ``Probit`` with a robust
+  ``cov_type`` report that ``cov_type``, its ``cov_kwds`` and its "Covariance
+  Type" in the summary. The standard errors were robust, but the results said
+  "nonrobust". :pr:`11977`

@@ -14,11 +14,16 @@ import numpy as np
 import numpy.linalg as npl
 from numpy.linalg import slogdet
 
+from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.numdiff import approx_hess
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    HessianInversionWarning,
+)
 from statsmodels.tools.validation import dict_like, string_like
 import statsmodels.tsa.base.tsa_model as tsbase
+import statsmodels.tsa.tsatools as tsa
 from statsmodels.tsa.vector_ar import util
 from statsmodels.tsa.vector_ar.hypothesis_test_results import ErrorBand
 from statsmodels.tsa.vector_ar.irf import IRAnalysis
@@ -947,6 +952,12 @@ class SVARResults(SVARProcess, VARResults):
     bse : ndarray
     coefs : ndarray (p x K x K)
         Estimated A_i matrices, A_i = coefs[i-1]
+    cov_ab : ndarray
+        The asymptotic covariance of the estimated free entries of A and B,
+        in the order of the parameters of `SVAR.loglike`. NaN if the model
+        is not identified at the estimates.
+
+        .. versionadded:: 0.16.0
     dates : pandas.Index or None
         The date index of `endog`, None if it has none.
     detomega : float
@@ -1055,6 +1066,100 @@ class SVARResults(SVARProcess, VARResults):
         self.k_trend = k_trend
         self.k_exog = k_trend  # now (0.9) required by VARProcess
 
+    @cache_readonly
+    def _jac_p(self):
+        # The derivative of vec(P), P = inv(A) @ B, with respect to the free
+        # entries of A and B in the order of SVAR.loglike (each matrix in
+        # row-major order): dP = -inv(A) dA P + inv(A) dB
+        neqs = self.neqs
+        inv_a = npl.inv(self.A)
+        p = inv_a @ self.B
+        jac = []
+        for mask, dvec in (
+            (self.A_mask, -np.kron(p.T, inv_a)),
+            (self.B_mask, np.kron(np.eye(neqs), inv_a)),
+        ):
+            rows, cols = np.nonzero(mask)
+            # vec stacks the columns
+            jac.append(dvec[:, cols * neqs + rows])
+        return np.hstack(jac)
+
+    @cache_readonly
+    def cov_ab(self):
+        r"""
+        Asymptotic covariance of the estimated free entries of A and B
+
+        A square ndarray with a row and a column for each entry of A and B
+        marked "E", in the order of the parameters of `SVAR.loglike`: those
+        of A and then those of B, each in row-major order (``A[A_mask]``
+        and ``B[B_mask]``).
+
+        .. versionadded:: 0.16.0
+
+        Notes
+        -----
+        The inverse of the information matrix of the Gaussian
+        log-likelihood of the structural parameters :math:`\gamma`, the free
+        entries of A and B, concentrated with respect to the VAR
+        coefficients (`SVAR.loglike`), at the estimates. With
+        :math:`P = A^{-1} B`, the covariance of the reduced-form errors
+        implied by the estimates :math:`\Sigma = P P'` and
+        :math:`D = \partial vec(\Sigma) / \partial \gamma'`, the information
+        matrix is
+
+        .. math::
+
+           \frac{T}{2} D' (\Sigma^{-1} \otimes \Sigma^{-1}) D,
+
+        where T is `nobs`. For a just-identified model :math:`\Sigma` is
+        `sigma_u`, and the information matrix is the negative Hessian of the
+        log-likelihood at the estimates. For an over-identified model it is
+        the expected information at the estimates.
+
+        It assumes Gaussian errors and a model that is identified at the
+        estimates (the order and rank conditions that `SVAR.fit` checks at
+        the starting values unless ``override`` is True). If the model is not
+        identified at the estimates, that is if :math:`D` has a rank (as
+        :func:`numpy.linalg.matrix_rank` decides it, the rule of
+        `SVAR.check_rank`) below the number of free entries, the information
+        matrix is singular and the covariance does not exist: `cov_ab` is
+        NaN, with a ``HessianInversionWarning``. This can happen only for
+        results of ``fit`` with ``override=True``.
+
+        The information matrix of the VAR coefficients and the structural
+        parameters is block diagonal, so the estimates of A and B are
+        asymptotically independent of those of the VAR coefficients. The
+        structural impulse response analysis uses both covariances
+        (``irf().cov(svar=True)``).
+
+        References
+        ----------
+        Lütkepohl, H. (2005) New Introduction to Multiple Time Series
+        Analysis. Springer. Chapter 9.
+        """
+        neqs = self.neqs
+        jac = self._jac_p
+        p = npl.inv(self.A) @ self.B
+        # derivative of vec(P P') with respect to the free entries
+        commutation = tsa.commutation_matrix(neqs, neqs)
+        d_sigma = (np.eye(neqs**2) + commutation) @ np.kron(p, np.eye(neqs)) @ jac
+        n_free = d_sigma.shape[1]
+        if np.linalg.matrix_rank(d_sigma) < n_free:
+            warnings.warn(
+                "The SVAR is not identified at the estimates (the rank "
+                "condition fails there), so the information matrix of the "
+                "estimates of A and B is singular and their covariance cov_ab "
+                "does not exist. It is NaN.",
+                HessianInversionWarning,
+                stacklevel=3,
+            )
+            return np.full((n_free, n_free), np.nan)
+        inv_sigma = npl.inv(p @ p.T)
+        information = (
+            self.nobs / 2 * d_sigma.T @ np.kron(inv_sigma, inv_sigma) @ d_sigma
+        )
+        return npl.inv(information)
+
     def irf(self, periods=10, var_order=None):
         """
         Analyze structural impulse responses to shocks in system
@@ -1113,6 +1218,62 @@ class SVARResults(SVARProcess, VARResults):
            The decomposition is available. It raised a TypeError.
         """
         return _SVARFEVD(self, periods)
+
+    def _sirf_resim(self, repl, steps, rng, burn):
+        """
+        Simulated structural impulse responses, for the Sims-Zha error bands
+
+        Each replication simulates a sample of the size of the data from the
+        estimated VAR with normal errors, after `burn` initial values, fits
+        the SVAR with the same restrictions, lag order and trend to it,
+        starting from the estimated A and B, and computes its structural
+        responses Phi_h A^{-1} B (see `svar_ma_rep`), as `sirf_errband_mc`
+        does. Returns an array of shape (repl, steps + 1, neqs, neqs).
+        """
+        rng = check_random_state(rng, deprecated=True)
+        start_A = self.A[self.A_mask]
+        start_B = self.B[self.B_mask]
+        ma_coll = np.zeros((repl, steps + 1, self.neqs, self.neqs))
+        n_not_converged = 0
+        for i in range(repl):
+            sim = util.varsim(
+                self.coefs,
+                self.intercept,
+                self.sigma_u,
+                rng=rng,
+                steps=self.nobs + burn,
+            )
+            smod = SVAR(
+                sim[burn:],
+                svar_type=self.model.svar_type,
+                A=self.model.A_original,
+                B=self.model.B_original,
+            )
+            # one warning below reports all the fits that did not converge
+            with warnings.catch_warnings():
+                warnings.filterwarnings(
+                    "ignore",
+                    message="Maximum Likelihood optimization failed",
+                    category=ConvergenceWarning,
+                )
+                sres = smod.fit(
+                    maxlags=self.k_ar,
+                    trend=self.trend,
+                    A_guess=start_A,
+                    B_guess=start_B,
+                )
+            n_not_converged += not smod.mle_retvals["converged"]
+            ma_coll[i] = sres.svar_ma_rep(maxn=steps)
+
+        if n_not_converged:
+            warnings.warn(
+                "Maximum Likelihood optimization failed to converge in "
+                f"{n_not_converged} of {repl} Monte Carlo replications. The "
+                "error bands include these replications.",
+                ConvergenceWarning,
+                stacklevel=4,
+            )
+        return ma_coll
 
     @deprecate_kwarg("seed", "rng")
     def sirf_errband_mc(

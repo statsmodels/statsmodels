@@ -1,0 +1,8 @@
+- The ``"equamax"`` rotation of
+  :func:`~statsmodels.multivariate.factor_rotation.rotate_factors`, and so
+  ``FactorResults.rotate("equamax")``, minimized the orthomax criterion with
+  ``gamma = 1/p``, ``p`` the number of variables, which lies between
+  quartimax and varimax. It now minimizes the equamax criterion, orthomax
+  with ``gamma = k/2`` for ``k`` factors (the Crawford-Ferguson criterion
+  with ``kappa = k/(2p)``), so the equamax loadings change. With two factors
+  equamax is varimax. :pr:`11588`

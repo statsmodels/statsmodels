@@ -25,6 +25,7 @@ from scipy.stats import norm
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import HypothesisTestWarning
 from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 class DistDependStat(NamedTuple):
@@ -37,7 +38,8 @@ class DistDependStat(NamedTuple):
         The "basic" test statistic (i.e., the one used when the `emp`
         method is chosen when calling ``distance_covariance_test()``).
     distance_correlation : float
-        The distance correlation between `x` and `y`.
+        The distance correlation between `x` and `y`, 0 if `x` or `y` is
+        constant.
     distance_covariance : float
         The distance covariance of `x` and `y`.
     dvar_x : float
@@ -125,6 +127,19 @@ def distance_covariance_test(x, y, B=None, method="auto", rng=None):
     from independence, including nonlinear or nonmonotone dependence
     structure.
 
+    If `x` or `y` is constant, its distance variance is 0 and `x` and `y`
+    are independent. Both methods then return a test statistic of 0 and a
+    p-value of 1, without a warning. This agrees with the distance
+    correlation of 0 of constant input (see :func:`distance_correlation`),
+    and 1 is the exact permutation p-value, since every permutation of the
+    rows of `y` gives the same statistic.
+
+    .. versionchanged:: 0.16.0
+
+       Constant `x` or `y` gives a test statistic of 0 and a p-value of 1.
+       The asymptotic method returned nan for both, and the empirical
+       method warned and fell back to the asymptotic p-value, nan.
+
     References
     ----------
     .. [1] Szekely, G.J., Rizzo, M.L., and Bakirov, N.K. (2007)
@@ -157,11 +172,18 @@ def distance_covariance_test(x, y, B=None, method="auto", rng=None):
 
     if (method == "auto" and n <= 500) or method == "emp":
         chosen_method = "emp"
-        rng = check_random_state(rng)
-        test_statistic, pval = _empirical_pvalue(x, y, B, n, stats, rng)
-
     else:  # method == "asym", or method == "auto" and n > 500
         chosen_method = "asym"
+
+    if stats.dvar_x == 0 or stats.dvar_y == 0:
+        # A constant x or y is independent of the other. Every permutation of
+        # y gives the statistic 0, so the exact permutation p-value is 1.
+        return np.float64(0.0), np.float64(1.0), chosen_method
+
+    if chosen_method == "emp":
+        rng = check_random_state(rng)
+        test_statistic, pval = _empirical_pvalue(x, y, B, n, stats, rng)
+    else:
         test_statistic, pval = _asymptotic_pvalue(stats)
 
     # In case we got an extreme p-value (0 or 1) when using the empirical
@@ -369,6 +391,14 @@ def distance_statistics(x, y, x_dist=None, y_dist=None):
         A named tuple of distance dependence statistics. See
         :class:`DistDependStat` for the full list of fields.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` or ``y`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Szekely, G.J., Rizzo, M.L., and Bakirov, N.K. (2007)
@@ -388,12 +418,20 @@ def distance_statistics(x, y, x_dist=None, y_dist=None):
     S=0.10892061635588891)
 
     """
+    x = _check_complex(x, "x")
+    y = _check_complex(y, "y")
     x, y = _validate_and_tranform_x_and_y(x, y)
 
     n = x.shape[0]
 
-    a = x_dist if x_dist is not None else squareform(pdist(x, "euclidean"))
-    b = y_dist if y_dist is not None else squareform(pdist(y, "euclidean"))
+    if x_dist is not None:
+        a = np.asarray(x_dist)
+    else:
+        a = squareform(pdist(x, "euclidean"))
+    if y_dist is not None:
+        b = np.asarray(y_dist)
+    else:
+        b = squareform(pdist(y, "euclidean"))
 
     a_row_means = a.mean(axis=0, keepdims=True)
     b_row_means = b.mean(axis=0, keepdims=True)
@@ -409,7 +447,12 @@ def distance_statistics(x, y, x_dist=None, y_dist=None):
     dcov = np.sqrt(np.multiply(A, B).mean())
     dvar_x = np.sqrt(np.multiply(A, A).mean())
     dvar_y = np.sqrt(np.multiply(B, B).mean())
-    dcor = dcov / np.sqrt(dvar_x * dvar_y)
+    if dvar_x == 0 or dvar_y == 0:
+        # The distance variance of a constant is 0, and the distance
+        # correlation is then defined as 0 [1]_.
+        dcor = np.float64(0.0)
+    else:
+        dcor = dcov / np.sqrt(dvar_x * dvar_y)
 
     test_statistic = n * dcov**2
 
@@ -531,7 +574,13 @@ def distance_correlation(x, y):
     Returns
     -------
     float
-        The empirical distance correlation between `x` and `y`.
+        The empirical distance correlation between `x` and `y`. It is 0 if
+        `x` or `y` is constant, so that its distance variance is 0, as
+        defined in [1]_.
+
+        .. versionchanged:: 0.16.0
+
+           Constant `x` or `y` gives 0 instead of nan.
 
     References
     ----------

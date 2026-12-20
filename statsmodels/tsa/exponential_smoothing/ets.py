@@ -140,6 +140,8 @@ References
    Australia. OTexts.com/fpp3. Accessed on April 19th 2020.
 """
 
+from statsmodels.compat.pandas import deprecate_kwarg
+
 from collections import OrderedDict
 import contextlib
 import datetime as dt
@@ -159,6 +161,7 @@ from statsmodels.iolib.tableformatting import fmt_params
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import HessianInversionWarning
 from statsmodels.tools.tools import Bunch, _pinv_extended_scaled
 from statsmodels.tools.validation import (
     array_like,
@@ -174,6 +177,10 @@ import statsmodels.tsa.exponential_smoothing._ets_smooth as smooth
 from statsmodels.tsa.exponential_smoothing.initialization import (
     _initialization_heuristic,
     _initialization_simple,
+)
+from statsmodels.tsa.statespace.tools import (
+    _COV_NOT_PSD_MESSAGE,
+    _cov_params_not_psd,
 )
 from statsmodels.tsa.tsatools import freq_to_period
 
@@ -776,14 +783,14 @@ class ETSModel(base.StateSpaceMLEModel):
         exog : None
             ETS models have no exogenous variables.
         """
-        endog = np.require(data.orig_endog, requirements="WC")
+        endog = np.require(data.orig_endog, requirements=["W", "C"])
         if endog.ndim == 2 and endog.shape[1] == 1:
             # a single column: an (nobs, 1) array or a one-column DataFrame
-            endog = np.require(endog[:, 0], requirements="WC")
+            endog = np.require(endog[:, 0], requirements=["W", "C"])
         if endog.ndim != 1:
             raise ValueError("endog must be 1-dimensional")
         if endog.dtype != np.double:
-            endog = np.require(endog, requirements="WC", dtype=float)
+            endog = np.require(endog, requirements=["W", "C"], dtype=float)
         return endog, None
 
     @property
@@ -1789,13 +1796,20 @@ class ETSResults(base.StateSpaceMLEResults):
             self.cov_kwds["description"] = descriptions["approx"].format(
                 approx_type=approx_type_str
             )
+            if _cov_params_not_psd(self):
+                warnings.warn(
+                    _COV_NOT_PSD_MESSAGE,
+                    HessianInversionWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
         except np.linalg.LinAlgError:
-            self._rank = 0
+            # As for cov_type="none": no note on the rank in the summary
+            self._rank = np.nan
             k_params = len(self.params)
             self.cov_params_default = np.zeros((k_params, k_params)) * np.nan
-            self.cov_kwds["cov_type"] = (
-                "Covariance matrix could not be calculated: singular."
-                " information matrix."
+            self.cov_kwds["description"] = (
+                "Covariance matrix could not be calculated: the information"
+                " matrix is not finite or is singular."
             )
 
     def _cov_params_approx(self, approx_complex_step=True, approx_centered=False):
@@ -1980,6 +1994,7 @@ class ETSResults(base.StateSpaceMLEResults):
         else:
             raise NotImplementedError
 
+    @deprecate_kwarg("random_state", "rng")
     def simulate(
         self,
         nsimulations,
@@ -2046,6 +2061,11 @@ class ETSResults(base.StateSpaceMLEResults):
             creating a ``Generator`` in a future release. If `rng` is
             already a ``Generator`` or ``RandomState`` instance, that
             instance is used. Only used if `random_errors` is ``None``.
+
+            .. deprecated:: 0.15
+
+               random_state has been deprecated. In-line with SPEC-007, use
+               rng for passing a random number generator or seed.
 
         Returns
         -------

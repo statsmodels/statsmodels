@@ -1,0 +1,5 @@
+- :class:`~statsmodels.regression.dimred.SlicedAverageVarianceEstimation`
+  with ``bc=np.True_`` or ``bc=1`` uses the bias-corrected method, and
+  other values that are not bool-like warn. ``QuantReg`` standard errors
+  with ``bandwidth="bofinger"`` change for quantiles other than 0.5.
+  :pr:`11449`

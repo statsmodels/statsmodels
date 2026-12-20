@@ -1,0 +1,11 @@
+- Correct the docstrings of :class:`~statsmodels.multivariate.factor.Factor`,
+  :class:`~statsmodels.multivariate.factor.FactorResults` and the plots in
+  ``statsmodels.multivariate.plots``: ``maxiter`` and ``tol`` of
+  ``Factor.fit`` are only used by the principal axis method and ``tol`` has
+  to be in (0, 0.01], ``start`` has to hold ndarrays and ``opt`` holds the
+  options of ``scipy.optimize.minimize``; the scaling of ``Factor.loglike``
+  and the derivative and shape returned by ``Factor.score``;
+  ``loadings_no_rot`` is also available after maximum likelihood
+  estimation, and ``rotation_method``, ``rotation_matrix`` and
+  ``mle_retvals`` are documented; ``eigenvals`` and ``loadings`` of
+  ``plot_scree`` and ``plot_loadings`` have to be ndarrays. :pr:`11583`

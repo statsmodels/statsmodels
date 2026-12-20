@@ -37,6 +37,27 @@ class DetSStartResult(NamedTuple):
     method: int
 
 
+class _ResidMScale:
+    # The M-scale s of the residuals of a linear model with k parameters,
+    # sum(rho(resid / s)) / (nobs - k) = scale_bias. RLM uses a scale
+    # estimator that takes (model, resid) as it is, for the reported scale
+    # and in the weights, so that the IRLS solves the S-estimating equations.
+
+    def __init__(self, mscale):
+        self.mscale = mscale
+
+    def __repr__(self):
+        return repr(self.mscale)
+
+    def __call__(self, model, resid):
+        return rscale._scale_iter(
+            resid,
+            meef_scale=self.mscale.chi_func,
+            scale_bias=self.mscale.scale_bias,
+            ddof=model.exog.shape[1],
+        )
+
+
 class RLMDetS(Model):
     """
     S-estimator for linear model with deterministic starts.
@@ -49,10 +70,13 @@ class RLMDetS(Model):
         Independent, exogenous regressor variables.
     norm : statsmodels.robust.norms.RobustNorm, optional
         Redescending robust norm used for S-estimation.
-        Default is TukeyBiweight.
-    breakdown_point : float in (0, 0.5), optional
-        Breakdown point of the S-estimator.
-    col_indices : array_like[int], optional
+        Default is TukeyBiweight. The norm is retuned to the breakdown
+        point with its ``get_tuning`` method, which currently only
+        TukeyBiweight has.
+    breakdown_point : float, optional
+        Breakdown point of the S-estimator, one of 0.05, 0.1, ..., 0.5.
+        Default is 0.5.
+    col_indices : sequence of int, optional
         Index of columns of exog to use in the mahalanobis distance
         computation for the starting sets of the S-estimator.
         If None (default), all exog columns except the first (constant)
@@ -68,6 +92,18 @@ class RLMDetS(Model):
     This estimator combines the method of Fast-S regression (Saliban-Barrera
     et al 2006) using starting sets similar to the deterministic estimation of
     multivariate location and scatter DetS and DetMM of Hubert et al (2012).
+
+    The S-estimate minimizes the M-scale of the residuals, the solution
+    ``s`` of ``sum(rho(resid / s)) / (nobs - k_params) = scale_bias``, where
+    ``rho`` is the norm tuned to the breakdown point. The weights of the
+    iterations use this scale, and the results report it as ``scale``.
+
+    .. versionchanged:: 0.16.0
+       The weights of the iterations use the M-scale. They used the M-scale
+       times ``sqrt(nobs / df_resid)``, so that the estimate did not
+       minimize the M-scale and was not an S-estimate. The M-scale divides
+       by ``nobs - k_params``, it divided by ``nobs``. The parameters and
+       the scale change.
 
     References
     ----------
@@ -102,6 +138,7 @@ class RLMDetS(Model):
         scale_bias = tune[2]
         norm = norm._set_tuning_param(c, inplace=False)
         self.mscale = rscale.MScale(norm, scale_bias)
+        self._scale_est = _ResidMScale(self.mscale)
 
         self.norm = norm
         self.breakdown_point = breakdown_point
@@ -138,7 +175,7 @@ class RLMDetS(Model):
     def _fit_one(self, start_params, maxiter=100):
         mod = RLM(self.endog, self.exog, M=self.norm)
         res = mod.fit(start_params=start_params,
-                      scale_est=self.mscale,
+                      scale_est=self._scale_est,
                       maxiter=maxiter)
         return res
 
@@ -158,7 +195,7 @@ class RLMDetS(Model):
             Maximum number of iterations used when fitting each starting
             value while searching for the best starting value. Default
             is 5.
-        start_params_extra : list[ndarray] or None, optional
+        start_params_extra : list of array_like, optional
             Additional starting parameter arrays to consider together
             with the starting sets generated internally. Default is
             None, which means no extra starting values are used.
@@ -206,12 +243,16 @@ class RLMDetSMM(RLMDetS):
         Independent, exogenous regressor variables.
     norm : statsmodels.robust.norms.RobustNorm, optional
         Redescending robust norm used for S- and MM-estimation.
-        Default is TukeyBiweight.
-    efficiency : float in (0, 1), optional
-        Asymptotic efficiency of the MM-estimator (used in second stage).
-    breakdown_point : float in (0, 0.5), optional
-        Breakdown point of the preliminary S-estimator.
-    col_indices : array_like[int], optional
+        Default is TukeyBiweight. The norm is retuned to the breakdown
+        point and to the efficiency with its ``get_tuning`` method, which
+        currently only TukeyBiweight has.
+    efficiency : float, optional
+        Asymptotic efficiency of the MM-estimator (used in second stage),
+        one of 0.65, 0.7, ..., 0.95, 0.97, 0.98 and 0.99. Default is 0.95.
+    breakdown_point : float, optional
+        Breakdown point of the preliminary S-estimator, one of 0.05,
+        0.1, ..., 0.5. Default is 0.5.
+    col_indices : sequence of int, optional
         Index of columns of exog to use in the mahalanobis distance computation
         for the starting sets of the S-estimator.
         If None (default), all exog columns except the first (constant)
@@ -221,6 +262,13 @@ class RLMDetSMM(RLMDetS):
         If true, then the endog variable is combined with the exog variables
         to compute the mahalanobis distances for the starting sets of the
         S-estimator.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       The S-estimates of the first stage, and the M-scale of the second
+       stage if `scale_binding` is false, are those of :class:`RLMDetS`,
+       which changed. The parameters and the scale change.
     """
     def __init__(self, endog, exog, norm=None, efficiency=0.95,
                  breakdown_point=0.5, col_indices=None, include_endog=False):
@@ -247,7 +295,7 @@ class RLMDetSMM(RLMDetS):
 
         Parameters
         ----------
-        h : int or None, optional
+        h : int, optional
             The size of the initial sets for the S-estimator. If None
             (default), ``max(nobs // 2 + 1, k_params + 1)`` is used, the
             same rule as :meth:`CovDetS.fit`'s ``h_start`` default.
@@ -274,12 +322,12 @@ class RLMDetSMM(RLMDetS):
         -----
         maxiter and other optimization parameters are still missing (todo).
 
-        If scale_binding is false, then the estimator is a standard
+        If scale_binding is true, then the estimator is a standard
         MM-estimator with fixed scale in the second stage M-estimation.
-        If scale_binding is true, then the estimator will try to find an
+        If scale_binding is false, then the estimator will try to find an
         estimate with lower M-scale using the same scale-norm rho as in the
-        first stage S-estimator. If the estimated scale, is not smaller than
-        then the scale estimated in the first stage S-estimator, then the
+        first stage S-estimator. If the estimated scale is not smaller than
+        the scale estimated in the first stage S-estimator, then the
         fixed scale MM-estimator is returned.
         """
         norm_m = self.norm_mean
@@ -306,7 +354,7 @@ class RLMDetSMM(RLMDetS):
             mod_sm = RLM(self.endog, self.exog, M=norm_m)
             res_sm = mod_sm.fit(
                 start_params=start_params,
-                scale_est=self.mscale
+                scale_est=self._scale_est
                 )
 
         if not scale_binding and res_sm.scale < res_mm.scale:

@@ -1,0 +1,7 @@
+- ``NegativeBinomialP.fit`` and ``ZeroInflatedNegativeBinomialP.fit`` optimize
+  over log(alpha) by default, as ``NegativeBinomial.fit`` does, unless
+  ``method`` is "newton" or "ncg". The default of ``use_transparams`` of
+  ``NegativeBinomialP.fit`` is None instead of False. Estimates can differ
+  within the optimizer tolerance, the alpha of ``start_params`` must be
+  positive for these fits, and ``mle_settings["start_params"]`` and the
+  parameters passed to ``callback`` hold log(alpha). :pr:`12256`

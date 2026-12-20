@@ -1,0 +1,5 @@
+- ``test_scale_oneway`` and ``equivalence_scale_oneway`` have a ``groups``
+  parameter for data in long format, and accept a DataFrame with one sample per
+  column. :pr:`12170`
+- ``simulate_power_equivalence_oneway`` works for any number of groups; it
+  raised for other than four. :pr:`12170`

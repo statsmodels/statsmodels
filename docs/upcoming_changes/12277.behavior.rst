@@ -1,0 +1,6 @@
+- ``get_knots_bsplines``, and ``BSplines`` and ``UnivariateBSplines`` through
+  ``knot_kwds``, use ``lower_bound`` and ``upper_bound`` with
+  ``spacing="equal"``: the interior knots are equally spaced between the
+  bounds. Before, the bounds were ignored and the knots spanned the range
+  of the data, so results with bounds change. Interior ``knots`` with
+  ``spacing="equal"`` raise ValueError instead of UnboundLocalError. :pr:`12277`

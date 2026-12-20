@@ -5,10 +5,13 @@ Author: Josef Perktold
 License: BSD-3
 """
 
+from statsmodels.compat.scipy import RANDOM_STATE_RNG
+
 from typing import NamedTuple
 import warnings
 
 import numpy as np
+import pandas as pd
 from scipy import sparse
 from scipy.optimize import fminbound
 from scipy.sparse.linalg import svds
@@ -20,7 +23,8 @@ from statsmodels.tools.sm_exceptions import (
     iteration_limit_doc,
 )
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import bool_like, string_like
+from statsmodels.tools.validation import array_like, bool_like, string_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 def clip_evals(x, value=0):  # threshold=0, value=0):
@@ -72,7 +76,26 @@ def corr_nearest(corr, threshold=1e-15, n_fact=100):
     semi-definite or positive definite, so that smallest eigenvalue is above
     threshold. In this case, the returned array is not the original, but
     is equal to it within numerical precision.
+
+    Otherwise the iterations stop when the largest absolute change of the
+    iterate, which has a unit diagonal, is below 1e-12. Its eigenvalues are
+    then clipped at the ``threshold`` and it is rescaled to a unit diagonal,
+    as in ``corr_clipped``, which changes it by about 1e-12. An
+    ``IterationLimitWarning`` is issued, and the last iterate is returned,
+    if the maximum number of iterations is reached first.
+
+    .. versionchanged:: 0.16.0
+
+       The iterations stopped only when no eigenvalue was clipped, which
+       rounding prevents for most matrices with 10 or more columns. All
+       iterations ran and an ``IterationLimitWarning`` was issued although
+       the iterations had converged. Results change by 1e-12 or less.
+
+       Complex ``corr`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
+    corr = _check_complex(corr, "corr")
     k_vars = corr.shape[0]
     if k_vars != corr.shape[1]:
         raise ValueError("matrix is not square")
@@ -80,6 +103,10 @@ def corr_nearest(corr, threshold=1e-15, n_fact=100):
     diff = np.zeros(corr.shape)
     x_new = corr.copy()
     diag_idx = np.arange(k_vars)
+    # Rounding leaves eigenvalues slightly below the threshold after the
+    # diagonal is reset, so that the iterations also stop when the iterate
+    # no longer changes
+    tol = 1e-12
 
     for _ in range(int(len(corr) * n_fact)):
         x_adj = x_new - diff
@@ -88,8 +115,14 @@ def corr_nearest(corr, threshold=1e-15, n_fact=100):
             x_new = x_psd
             break
         diff = x_psd - x_adj
+        x_old = x_new
         x_new = x_psd.copy()
         x_new[diag_idx, diag_idx] = 1
+        if np.max(np.abs(x_new - x_old)) < tol:
+            # raise the smallest eigenvalues to the threshold, keeping a unit
+            # diagonal
+            x_new = corr_clipped(x_new, threshold=threshold)
+            break
     else:
         warnings.warn(iteration_limit_doc, IterationLimitWarning, stacklevel=2)
 
@@ -143,7 +176,14 @@ def corr_clipped(corr, threshold=1e-15):
 
     ``cov_clipped`` is 40 or more times faster than ``cov_nearest`` in simple
     example, but has a slightly larger approximation error.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``corr`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
+    corr = _check_complex(corr, "corr")
     x_new, clipped = clip_evals(corr, value=threshold)
     if not clipped:
         return corr
@@ -264,6 +304,12 @@ def cov_nearest(
     range of -1e-16.
 
     Assumes input covariance matrix is symmetric.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``cov`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     from statsmodels.stats.moment_helpers import corr2cov, cov2corr
@@ -375,7 +421,8 @@ def _nmono_linesearch(
         gtd = (g * d).sum()
 
         if obval <= obj_max + gam * alpha * gtd:
-            return alpha, x + alpha * d, obval, g
+            x_new = x + alpha * d
+            return alpha, x_new, obval, grad(x_new)
 
         a1 = -0.5 * alpha**2 * gtd / (obval - last_obval - alpha * gtd)
 
@@ -571,19 +618,35 @@ class FactoredPSDMatrix:
     diag : 1d array_like
         See above
     root : 2d array_like
-        See above
+        See above. A 1d `root` is used as a single column.
+
+        .. versionchanged:: 0.16.0
+
+           A 1d `root` gave wrong results instead of being used as a
+           single column.
+
+       Complex ``diag`` and ``root`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
 
     Notes
     -----
     The matrix is represented internally in the form Diag^{1/2}(I +
     factor * scales * factor')Diag^{1/2}, where `Diag` and `scales`
     are diagonal matrices, and `factor` is an orthogonal matrix.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `diag` and `root` are converted to double. int8 and uint8
+       values raised a TypeError, and products of other small integer roots overflowed.
     """
 
     def __init__(self, diag, root):
-        self.diag = diag
-        self.root = root
-        root = root / np.sqrt(diag)[:, None]
+        self.diag = array_like(diag, "diag", dtype=np.floating, allow_complex=False)
+        self.root = array_like(
+            root, "root", dtype=np.floating, ndim=2, allow_complex=False
+        )
+        root = self.root / np.sqrt(self.diag)[:, None]
         u, s, vt = np.linalg.svd(root, 0)
         self.factor = u
         self.scales = s**2
@@ -607,9 +670,9 @@ class FactoredPSDMatrix:
 
         Returns
         -------
-        ndarray
+        ndarray or DataFrame
             C^{-1/2} * rhs, where C is the covariance matrix represented
-            by this class instance.
+            by this class instance. A DataFrame if `rhs` is a DataFrame.
 
         Notes
         -----
@@ -646,9 +709,9 @@ class FactoredPSDMatrix:
 
         Returns
         -------
-        ndarray
+        ndarray or DataFrame
             C^{-1} * rhs, where C is the covariance matrix represented
-            by this class instance.
+            by this class instance. A DataFrame if `rhs` is a DataFrame.
 
         Notes
         -----
@@ -724,6 +787,27 @@ def corr_nearest_factor(
     most equal to 1.  The approximation is made in terms of the
     Frobenius norm.
 
+    The diagonal of the returned FactoredPSDMatrix, 1 minus the sum of
+    squares of each row of X, is at least machine epsilon. It would be zero
+    for rows with a sum of squares of 1, e.g. for a target with
+    correlations of +1 or -1, and the FactoredPSDMatrix is not defined for
+    a zero diagonal.
+
+    .. versionchanged:: 0.16.0
+
+       A zero diagonal produced infinite or nan values or raised a
+       ``LinAlgError``.
+
+       The optimizer used the gradient of the previous iterate, and the
+       starting values scaled every row of X to unit norm. Fits could be
+       far from the target while ``Converged`` was True, for example for a
+       target with an exact one-factor structure, or stop at ``maxiter``.
+       Results change; exact factor structures are now recovered.
+
+       Complex ``corr`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     This routine is useful when one has an approximate correlation
     matrix that is not positive semidefinite, and there is need to
     estimate the inverse, square root, or inverse square root of the
@@ -767,15 +851,17 @@ def corr_nearest_factor(
     >>> rslt = corr_nearest_factor(corr, 3)
     """
 
+    corr = _check_complex(corr, "corr")
     p, _ = corr.shape
 
     # Starting values (following the PCA method in BHR).
     rng = check_random_state(rng)
-    u, s, vt = svds(corr, rank, random_state=rng)
+    u, s, vt = svds(corr, rank, **{RANDOM_STATE_RNG: rng})
     X = u * np.sqrt(s)
-    nm = np.sqrt((X**2).sum(1))
-    ii = np.flatnonzero(nm > 1e-5)
-    X[ii, :] /= nm[ii][:, None]
+    # Only rows with a sum of squares above 1 are scaled to unit norm. From
+    # rows that are all scaled to unit norm, a rank 1 fit can stop at the
+    # stationary point X = 0.
+    _project_correlation_factors(X)
 
     # Zero the diagonal
     corr1 = corr.copy()
@@ -835,6 +921,8 @@ def corr_nearest_factor(
     )
     root = rslt.params
     diag = 1 - (root**2).sum(1)
+    # rows of root with unit norm give a zero diagonal, within rounding
+    diag = np.maximum(diag, np.finfo(np.float64).eps)
     soln = FactoredPSDMatrix(diag, root)
     rslt.corr = soln
     del rslt.params
@@ -886,6 +974,12 @@ def cov_nearest_factor_homog(cov, rank, *, rng=None):
     The one-dimensional search for the optimal value of k is not
     convex, so a local minimum could be obtained.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``cov`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Examples
     --------
     Hard thresholding a covariance matrix may result in a matrix that
@@ -901,9 +995,10 @@ def cov_nearest_factor_homog(cov, rank, *, rng=None):
     >>> rslt = cov_nearest_factor_homog(cov, 3)
     """
 
+    cov = _check_complex(cov, "cov")
     m, n = cov.shape
     rng = check_random_state(rng)
-    Q, Lambda, _ = svds(cov, rank, random_state=rng)
+    Q, Lambda, _ = svds(cov, rank, **{RANDOM_STATE_RNG: rng})
 
     if sparse.issparse(cov):
         QSQ = np.dot(Q.T, cov.dot(Q))
@@ -942,7 +1037,15 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
     minabs : non-negative real, optional
         The threshold value; correlation coefficients smaller in
         magnitude than minabs are set to zero.  If None, defaults
-        to 1 / sqrt(n), see Notes for more information.
+        to 1 / n, where n is the number of columns of `data` (the
+        observations), see Notes for more information.
+
+        .. versionchanged:: 0.16.0
+
+           The default of 1 / n is a mistake for 1 / sqrt(n), the default
+           that the documentation described. It will change to
+           1 / sqrt(n) in statsmodels 0.18.0. Until then a FutureWarning
+           is issued if `minabs` is not given.
     max_elt : scalar, optional
         The maximum number of data values that can be processed in one
         pass; used to control memory use for very tall data matrices.
@@ -959,10 +1062,11 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
 
     If the data are jointly Gaussian, the marginal sampling
     distributions of the elements of the sample correlation matrix are
-    approximately Gaussian with standard deviation 1 / sqrt(n).  The
-    default value of ``minabs`` is thus equal to 1 standard error, which
-    will set to zero approximately 68% of the estimated correlation
-    coefficients for which the population value is zero.
+    approximately Gaussian with standard deviation 1 / sqrt(n).  A
+    ``minabs`` of 1 / sqrt(n), the default from statsmodels 0.18.0, is
+    thus equal to 1 standard error, which will set to zero approximately
+    68% of the estimated correlation coefficients for which the population
+    value is zero.
 
     No intermediate matrix with more than ``max_elt`` values will be
     constructed.  However memory use could still be high if a large
@@ -970,6 +1074,12 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
 
     The thresholded matrix is returned in COO format, which can easily
     be converted to other sparse formats.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     Examples
     --------
@@ -985,13 +1095,26 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
     >>> cmat = corr_thresholded(x, 0.3)
     """
 
+    data = _check_complex(data, "data")
     nrow, ncol = data.shape
 
     if minabs is None:
+        warnings.warn(
+            "The default value of minabs will change from 1 / n to "
+            "1 / sqrt(n) in statsmodels 0.18.0, where n = data.shape[1] is "
+            "the number of observations. Pass minabs=1 / np.sqrt(n) to use "
+            "the future default, or minabs=1 / n to keep the current one, "
+            "and silence this warning.",
+            FutureWarning,
+            stacklevel=2,
+        )
         minabs = 1.0 / float(ncol)
 
-    # Row-standardize the data
-    data = data.copy()
+    # Row-standardize the data, integer data in floating point
+    if data.dtype.kind in "biu":
+        data = data.astype(np.float64)
+    else:
+        data = data.copy()
     data -= data.mean(1)[:, None]
     sd = data.std(1, ddof=1)
     ii = np.flatnonzero(sd > 1e-5)
@@ -1040,6 +1163,25 @@ class MultivariateKernel:
         self.bw2 = None
 
     def call(self, x, loc):
+        """
+        Kernel weights of `x` relative to each row of `loc`
+
+        Subclasses implement this method; the base class raises
+        ``NotImplementedError``.
+
+        Parameters
+        ----------
+        x : float or ndarray
+            A point in the domain, a scalar or a 1d array with one value
+            per column of `loc`.
+        loc : ndarray
+            A 2d array whose rows are points in the domain.
+
+        Returns
+        -------
+        ndarray
+            The kernel weight for each row of `loc`.
+        """
         raise NotImplementedError
 
     def set_bandwidth(self, bw):
@@ -1050,9 +1192,16 @@ class MultivariateKernel:
         ----------
         bw : array_like
             A vector of non-negative bandwidth values.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Integer and boolean `bw` are converted to double. The squares of small
+           integer bandwidths, such as int8, overflowed.
         """
 
-        self.bw = bw
+        self.bw = array_like(bw, "bw", dtype=np.floating)
         self._setup()
 
     def _setup(self):
@@ -1070,16 +1219,48 @@ class MultivariateKernel:
         loc : array_like
             Values from the domain to which the kernel will
             be applied.
+
+            .. deprecated:: 0.16.0
+
+               The standard deviation of a DataFrame or Series uses
+               ``ddof=1``, as pandas does, but that of an ndarray or a list
+               ``ddof=0``. In statsmodels 0.18.0 pandas input will use
+               ``ddof=0`` too. A FutureWarning is issued if this changes the
+               bandwidth; pass ``np.asarray(loc)`` to get the future
+               bandwidth now.
         bwm : scalar, optional
             A non-negative scalar that is used to multiply
             the default bandwidth.
-        """
 
-        sd = loc.std(0)
-        q25, q75 = np.percentile(loc, [25, 75], axis=0)
+        Notes
+        -----
+        The default bandwidth of each column of `loc` is
+        ``0.9 * min(sd, iqr / 1.349) / nobs**0.2``, where ``sd`` is the
+        standard deviation and ``iqr`` the interquartile range of the
+        column.
+        """
+        loc_arr = array_like(loc, "loc")
+        sd = loc_arr.std(0)
+        q25, q75 = np.percentile(loc_arr, [25, 75], axis=0)
         iqr = (q75 - q25) / 1.349
         bw = np.where(iqr < sd, iqr, sd)
-        bw *= 0.9 / loc.shape[0] ** 0.2
+        if isinstance(loc, (pd.Series, pd.DataFrame)):
+            # pandas computes the standard deviation with ddof=1
+            sd_pandas = np.asarray(loc.std(axis=0))
+            bw_pandas = np.where(iqr < sd_pandas, iqr, sd_pandas)
+            if not np.array_equal(bw, bw_pandas, equal_nan=True):
+                warnings.warn(
+                    "set_default_bw uses the standard deviation with ddof=1 "
+                    "for a DataFrame or Series loc but with ddof=0 for an "
+                    "ndarray. In statsmodels 0.18.0 pandas input will use "
+                    "ddof=0 too, which changes the bandwidth here. Pass "
+                    "np.asarray(loc) to use the future bandwidth now and "
+                    "silence this warning.",
+                    FutureWarning,
+                    stacklevel=2,
+                )
+                bw = bw_pandas
+        bw *= 0.9 / loc_arr.shape[0] ** 0.2
 
         if bwm is not None:
             bw *= bwm
@@ -1094,7 +1275,44 @@ class GaussianMultivariateKernel(MultivariateKernel):
     """The Gaussian (squared exponential) multivariate kernel"""
 
     def call(self, x, loc):
-        return np.exp(-((x - loc) ** 2) / (2 * self.bw2)).sum(1) / self.bwk
+        """
+        Gaussian kernel weights of `x` relative to each row of `loc`
+
+        Parameters
+        ----------
+        x : float or ndarray
+            A point in the domain, a scalar or a 1d array with one value
+            per column of `loc`.
+        loc : ndarray
+            A 2d array whose rows are points in the domain.
+
+        Returns
+        -------
+        ndarray
+            The kernel weight for each row of `loc`.
+
+        Notes
+        -----
+        The weight is the product of the univariate Gaussian kernels,
+        ``exp(-sum_j (x_j - loc_ij)**2 / (2 * bw_j**2)) / prod_j bw_j``.
+
+        .. versionchanged:: 0.16.0
+
+           The univariate kernels were summed instead of multiplied, which
+           gave wrong weights if `loc` has more than one column.
+
+           Complex ``x`` and ``loc`` with a nonzero imaginary part are deprecated and
+           give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+           0.18 is released.
+
+        .. versionchanged:: 0.16.0
+
+           Integer and boolean `loc` are converted to double. The squared distances of
+           small integer points and locations, such as int8, overflowed.
+        """
+        x = _check_complex(x, "x")
+        loc = array_like(loc, "loc", dtype=np.floating, mindim=0, allow_complex=False)
+        return np.exp(-(((x - loc) ** 2) / (2 * self.bw2)).sum(1)) / self.bwk
 
 
 def kernel_covariance(exog, loc, groups, kernel=None, bw=None):
@@ -1109,6 +1327,12 @@ def kernel_covariance(exog, loc, groups, kernel=None, bw=None):
     The data used for estimation can be observed at arbitrary values of the
     position vector, and there can be multiple independent observations
     from the process.
+
+    .. versionchanged:: 0.16.0
+
+       The default kernel, `GaussianMultivariateKernel`, summed the
+       univariate kernels instead of multiplying them, which gave wrong
+       estimates if `loc` has more than one column.
 
     Parameters
     ----------
@@ -1136,6 +1360,13 @@ def kernel_covariance(exog, loc, groups, kernel=None, bw=None):
     callable
         A real-valued function C(x, y) that returns an estimate of the
         covariance between values of the process located at x and y.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `loc` and `bw` are converted to double. The kernel weights of
+       small integer locations and bandwidths, such as int8, overflowed.
 
     References
     ----------
