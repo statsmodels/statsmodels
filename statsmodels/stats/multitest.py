@@ -453,7 +453,7 @@ def fdrcorrection(pvals, alpha=0.05, method="indep", is_sorted=False):
     multipletests
 
     """
-    pvals = np.asarray(_check_complex(pvals, "pvals"))
+    pvals = array_like(pvals, "pvals", dtype=np.floating, mindim=0, allow_complex=False)
     if pvals.ndim != 1:
         raise ValueError("pvals must be 1-dimensional, that is of shape (n,)")
     # alpha == 1 is allowed here: fdrcorrection_twostage legitimately calls

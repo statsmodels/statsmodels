@@ -411,12 +411,11 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
        https://doi.org/10.1080/03610920802255856.
 
     """
-    count = _check_complex(count, "count")
-    exposure = _check_complex(exposure, "exposure")
-    alpha = _check_complex(alpha, "alpha")
-    count = array_like(count, "count", dtype=np.floating, mindim=0)
-    exposure = array_like(exposure, "exposure", dtype=np.floating, mindim=0)
-    alpha = array_like(alpha, "alpha", dtype=None, mindim=0)
+    count = array_like(count, "count", dtype=np.floating, mindim=0, allow_complex=False)
+    exposure = array_like(
+        exposure, "exposure", dtype=np.floating, mindim=0, allow_complex=False
+    )
+    alpha = array_like(alpha, "alpha", dtype=None, mindim=0, allow_complex=False)
     count = count.item() if count.ndim == 0 else count
     exposure = exposure.item() if exposure.ndim == 0 else exposure
     alpha = alpha.item() if alpha.ndim == 0 else alpha
@@ -1525,10 +1524,16 @@ def etest_poisson_2indep(
     for the Difference of Two Poisson Means.” Computational Statistics & Data
     Analysis 51 (6): 3085-99. https://doi.org/10.1016/j.csda.2006.02.004.
     """
-    count1 = _check_complex(count1, "count1")
-    exposure1 = _check_complex(exposure1, "exposure1")
-    count2 = _check_complex(count2, "count2")
-    exposure2 = _check_complex(exposure2, "exposure2")
+    # NumPy integer counts overflow in the products below
+    y1, n1, y2, n2 = (
+        array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        for x, name in (
+            (count1, "count1"),
+            (exposure1, "exposure1"),
+            (count2, "count2"),
+            (exposure2, "exposure2"),
+        )
+    )
     value = _check_complex(value, "value")
     alternative = string_like(
         alternative,
@@ -1542,16 +1547,6 @@ def etest_poisson_2indep(
             "s": "smaller",
         },
         removed_after="0.17",
-    )
-    # NumPy integer counts overflow in the products below
-    y1, n1, y2, n2 = (
-        array_like(x, name, dtype=np.floating, mindim=0)
-        for x, name in (
-            (count1, "count1"),
-            (exposure1, "exposure1"),
-            (count2, "count2"),
-            (exposure2, "exposure2"),
-        )
     )
     _check_counts_exposures_2indep(y1, n1, y2, n2)
     d = n2 / n1
@@ -2542,15 +2537,15 @@ def power_poisson_ratio_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
-    rate1 = _check_complex(rate1, "rate1")
-    rate2 = _check_complex(rate2, "rate2")
-    nobs1 = _check_complex(nobs1, "nobs1")
+    rate1 = array_like(rate1, "rate1", dtype=np.floating, mindim=0, allow_complex=False)
+    rate2 = array_like(rate2, "rate2", dtype=np.floating, mindim=0, allow_complex=False)
+    nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False)
     exposure = _check_complex(exposure, "exposure")
     value = _check_complex(value, "value")
     alpha = _check_complex(alpha, "alpha")
     dispersion = _check_complex(dispersion, "dispersion")
     alpha, dispersion = _asarray_sequence(alpha, dispersion)
-    if np.any(np.asarray(nobs1) <= 0):
+    if np.any(nobs1 <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -2563,8 +2558,6 @@ def power_poisson_ratio_2indep(
     _check_rates(rate1, rate2)
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_power_het
-
-    rate1, rate2, nobs1 = np.asarray(rate1), np.asarray(rate2), np.asarray(nobs1)
 
     nobs2 = nobs_ratio * nobs1
     v1 = dispersion / exposure * (1 / rate1 + 1 / (nobs_ratio * rate2))
@@ -2885,16 +2878,17 @@ def power_equivalence_poisson_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
-    rate1 = _check_complex(rate1, "rate1")
-    rate2 = _check_complex(rate2, "rate2")
-    nobs1 = _check_complex(nobs1, "nobs1")
+    rate1 = array_like(rate1, "rate1", dtype=np.floating, mindim=0, allow_complex=False)
+    rate2 = array_like(rate2, "rate2", dtype=np.floating, mindim=0, allow_complex=False)
+    # np.sqrt of int8 and uint8 sample sizes is half precision
+    nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False)
     low = _check_complex(low, "low")
     upp = _check_complex(upp, "upp")
     exposure = _check_complex(exposure, "exposure")
     alpha = _check_complex(alpha, "alpha")
     dispersion = _check_complex(dispersion, "dispersion")
     low, upp, alpha, dispersion = _asarray_sequence(low, upp, alpha, dispersion)
-    if np.any(np.asarray(nobs1) <= 0):
+    if np.any(nobs1 <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -2908,9 +2902,6 @@ def power_equivalence_poisson_2indep(
         )
     nobs_ratio = _check_nobs_ratio(nobs_ratio)
     _check_rates(rate1, rate2)
-    # np.sqrt of int8 and uint8 sample sizes is half precision
-    rate1, rate2 = np.asarray(rate1), np.asarray(rate2)
-    nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0)
 
     nobs2 = nobs_ratio * nobs1
     v1 = dispersion / exposure * (1 / rate1 + 1 / (nobs_ratio * rate2))
@@ -3186,13 +3177,13 @@ def power_poisson_diff_2indep(
     .. [2] PASS manual chapter 436
 
     """
-    rate1 = _check_complex(rate1, "rate1")
-    rate2 = _check_complex(rate2, "rate2")
-    nobs1 = _check_complex(nobs1, "nobs1")
+    rate1 = array_like(rate1, "rate1", dtype=np.floating, mindim=0, allow_complex=False)
+    rate2 = array_like(rate2, "rate2", dtype=np.floating, mindim=0, allow_complex=False)
+    nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False)
     alpha = _check_complex(alpha, "alpha")
     value = _check_complex(value, "value")
     (alpha,) = _asarray_sequence(alpha)
-    if np.any(np.asarray(nobs1) <= 0):
+    if np.any(nobs1 <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -3201,7 +3192,6 @@ def power_poisson_diff_2indep(
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_power_het
 
-    rate1, rate2, nobs1 = np.asarray(rate1), np.asarray(rate2), np.asarray(nobs1)
     # _std_2poisson_power treats any value other than "alt" as "score"
     method_var = string_like(
         method_var, "method_var", options=("score", "alt"), lower=False
@@ -3451,15 +3441,15 @@ def power_negbin_ratio_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
-    rate1 = _check_complex(rate1, "rate1")
-    rate2 = _check_complex(rate2, "rate2")
-    nobs1 = _check_complex(nobs1, "nobs1")
+    rate1 = array_like(rate1, "rate1", dtype=np.floating, mindim=0, allow_complex=False)
+    rate2 = array_like(rate2, "rate2", dtype=np.floating, mindim=0, allow_complex=False)
+    nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False)
     exposure = _check_complex(exposure, "exposure")
     value = _check_complex(value, "value")
     alpha = _check_complex(alpha, "alpha")
     dispersion = _check_complex(dispersion, "dispersion")
     alpha, dispersion = _asarray_sequence(alpha, dispersion)
-    if np.any(np.asarray(nobs1) <= 0):
+    if np.any(nobs1 <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -3472,8 +3462,6 @@ def power_negbin_ratio_2indep(
     _check_rates(rate1, rate2)
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_power_het
-
-    rate1, rate2, nobs1 = np.asarray(rate1), np.asarray(rate2), np.asarray(nobs1)
 
     nobs2 = nobs_ratio * nobs1
     v1 = (1 / rate1 + 1 / (nobs_ratio * rate2)) / exposure + (
@@ -3659,16 +3647,17 @@ def power_equivalence_neginb_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
-    rate1 = _check_complex(rate1, "rate1")
-    rate2 = _check_complex(rate2, "rate2")
-    nobs1 = _check_complex(nobs1, "nobs1")
+    rate1 = array_like(rate1, "rate1", dtype=np.floating, mindim=0, allow_complex=False)
+    rate2 = array_like(rate2, "rate2", dtype=np.floating, mindim=0, allow_complex=False)
+    # np.sqrt of int8 and uint8 sample sizes is half precision
+    nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False)
     low = _check_complex(low, "low")
     upp = _check_complex(upp, "upp")
     exposure = _check_complex(exposure, "exposure")
     alpha = _check_complex(alpha, "alpha")
     dispersion = _check_complex(dispersion, "dispersion")
     low, upp, alpha, dispersion = _asarray_sequence(low, upp, alpha, dispersion)
-    if np.any(np.asarray(nobs1) <= 0):
+    if np.any(nobs1 <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -3682,9 +3671,6 @@ def power_equivalence_neginb_2indep(
         )
     nobs_ratio = _check_nobs_ratio(nobs_ratio)
     _check_rates(rate1, rate2)
-    # np.sqrt of int8 and uint8 sample sizes is half precision
-    rate1, rate2 = np.asarray(rate1), np.asarray(rate2)
-    nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0)
 
     nobs2 = nobs_ratio * nobs1
 

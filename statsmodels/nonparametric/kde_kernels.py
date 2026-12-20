@@ -37,8 +37,7 @@ from numpy import inf
 import scipy.integrate
 from scipy.special import factorial
 
-from statsmodels.tools.validation import float_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation import array_like, float_like
 
 __all__ = [
     "Biweight",
@@ -165,9 +164,9 @@ class CustomKernel:
            give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
            0.18 is released.
         """
-        xs = np.asarray(_check_complex(xs, "xs"), dtype=float)
+        xs = array_like(xs, "xs")
         n = len(xs)  # before domain filter?
-        x = np.atleast_1d(np.asarray(_check_complex(x, "x"), dtype=float))
+        x = array_like(x, "x")
         u = (xs[:, None] - x[None, :]) / self.h
         if self.domain is None:
             kernel_vals = self(u)

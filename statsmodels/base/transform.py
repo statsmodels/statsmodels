@@ -3,7 +3,6 @@ from scipy.optimize import minimize_scalar
 
 from statsmodels.robust import mad
 from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.validation import _check_complex
 
 
 class BoxCox:
@@ -115,7 +114,7 @@ class BoxCox:
            released.
         """
         method = string_like(method, "method", options=("naive",))
-        x = np.asarray(_check_complex(x, "x"))
+        x = array_like(x, "x", dtype=np.floating, mindim=0, allow_complex=False)
 
         if method == "naive":
             if np.isclose(lmbda, 0.0):

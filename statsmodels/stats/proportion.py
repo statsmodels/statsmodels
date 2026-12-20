@@ -571,8 +571,7 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
     alpha = float_like(alpha, "alpha")
     if not 0 < alpha < 1:
         raise ValueError("alpha must be in (0, 1), bounds excluded")
-    counts = _check_complex(counts, "counts")
-    counts = np.array(counts, dtype=float)
+    counts = array_like(counts, "counts")
     if counts.ndim == 2 and counts.shape[1] == 1:
         # one column, for example a one-column DataFrame
         counts = counts[:, 0]
@@ -1728,15 +1727,12 @@ def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var
        deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
        statsmodels 0.18 is released.
     """
-    count = _check_complex(count, "count")
-    nobs = _check_complex(nobs, "nobs")
+    count = array_like(count, "count", dtype=np.floating, allow_complex=False, mindim=0)
+    nobs = array_like(nobs, "nobs", dtype=np.floating, allow_complex=False, mindim=0)
     value = _check_complex(value, "value")
     # TODO: verify that this really holds
     # TODO: add continuity correction or other improvements for small samples
     # TODO: change options similar to propotion_ztost ?
-
-    count = np.asarray(count)
-    nobs = np.asarray(nobs)
 
     if nobs.size == 1:
         nobs = nobs * np.ones_like(count)
@@ -1922,11 +1918,9 @@ def proportions_chisquare(count, nobs, value=None):
        deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
        statsmodels 0.18 is released.
     """
-    count = _check_complex(count, "count")
-    nobs = _check_complex(nobs, "nobs")
+    count = array_like(count, "count", dtype=np.floating, allow_complex=False)
+    nobs = array_like(nobs, "nobs", dtype=np.floating, allow_complex=False)
     value = _check_complex(value, "value")
-    count = np.asarray(count)
-    nobs = np.atleast_1d(nobs)
     if not np.all(np.isfinite(count)):
         raise ValueError("count must be finite")
     if not np.all(np.isfinite(nobs)):
@@ -3014,10 +3008,6 @@ def test_proportions_2indep(
     - 'ratio': 'log-adjusted',
     - 'odds-ratio': 'logit-adjusted'
     """
-    count1 = _check_complex(count1, "count1")
-    nobs1 = _check_complex(nobs1, "nobs1")
-    count2 = _check_complex(count2, "count2")
-    nobs2 = _check_complex(nobs2, "nobs2")
     value = _check_complex(value, "value")
     method_default = {
         "diff": "agresti-caffo",
@@ -3042,7 +3032,7 @@ def test_proportions_2indep(
 
     # integer counts overflow in the products of the score and smoothed methods
     count1, nobs1, count2, nobs2 = (
-        array_like(x, name, dtype=np.floating, mindim=0)
+        array_like(x, name, dtype=np.floating, allow_complex=False, mindim=0)
         for x, name in (
             (count1, "count1"),
             (nobs1, "nobs1"),

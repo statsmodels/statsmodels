@@ -43,8 +43,7 @@ from functools import cache, partial
 import numpy as np
 from scipy import stats
 
-from statsmodels.tools.validation import string_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation import array_like, string_like
 
 from .tabledist import TableDist
 
@@ -296,7 +295,7 @@ def kstest_fit(x, dist="norm", pvalmethod="table"):
     """
     dist = string_like(dist, "dist", options=("norm", "exp"))
     pvalmethod = string_like(pvalmethod, "pvalmethod", options=("approx", "table"))
-    x = np.asarray(_check_complex(x, "x"))
+    x = array_like(x, "x", dtype=np.floating, mindim=0, allow_complex=False)
     if x.ndim == 2 and x.shape[1] == 1:
         x = x[:, 0]
     elif x.ndim != 1:

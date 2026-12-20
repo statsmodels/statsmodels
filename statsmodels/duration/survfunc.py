@@ -373,9 +373,8 @@ class CumIncidenceRight:
     ):
 
         kernel = string_like(kernel, "kernel", options=("sum", "product"))
-        time = _check_complex(time, "time")
+        time = self.time = array_like(time, "time", dtype=None, allow_complex=False)
         _checkargs(time, status, None, freq_weights, None)
-        time = self.time = np.asarray(time)
         status = self.status = np.asarray(status)
         if freq_weights is not None:
             freq_weights = self.freq_weights = np.asarray(freq_weights)

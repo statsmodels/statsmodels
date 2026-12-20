@@ -158,10 +158,8 @@ def test_chisquare_binning(
        0.18 is released.
     """
 
-    counts = _check_complex(counts, "counts")
-    expected = _check_complex(expected, "expected")
-    observed = np.asarray(counts)
-    expected = np.asarray(expected)
+    observed = array_like(counts, "counts", dtype=np.floating, allow_complex=False)
+    expected = array_like(expected, "expected", dtype=np.floating, allow_complex=False)
     nobs = observed.shape[0]
     # a scalar is the number of bins, an array the indices that split the
     # observations as in np.array_split
@@ -275,7 +273,7 @@ def prob_larger_ordinal_choice(prob):
     """
     # similar to `nonparametric rank_compare_2ordinal`
 
-    prob = np.asarray(_check_complex(prob, "prob"))
+    prob = array_like(prob, "prob", dtype=np.floating, allow_complex=False)
     cdf = prob.cumsum(-1)
     # cdf of zero before the first choice
     cdf_ = np.concatenate((np.zeros((*cdf.shape[:-1], 1)), cdf), axis=-1)
@@ -338,8 +336,8 @@ def prob_larger_2ordinal(probs1, probs2):
     #     elif freq2.ndim == 2:
     #         freq2_ = np.concatenate((np.zeros((len(freq2), 1)), freq2), axis=1)
 
-    freq1 = np.asarray(_check_complex(probs1, "probs1"))
-    freq2 = np.asarray(_check_complex(probs2, "probs2"))
+    freq1 = array_like(probs1, "probs1", dtype=np.floating, allow_complex=False)
+    freq2 = array_like(probs2, "probs2", dtype=np.floating, allow_complex=False)
     # add zero at beginning of choices for cdf computation
     freq1_ = np.concatenate((np.zeros((*freq1.shape[:-1], 1)), freq1), axis=-1)
     freq2_ = np.concatenate((np.zeros((*freq2.shape[:-1], 1)), freq2), axis=-1)

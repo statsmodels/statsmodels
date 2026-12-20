@@ -352,8 +352,10 @@ class Contrast:
     contrast_matrix = property(_get_matrix)
 
     def __init__(self, term, design):
-        self.term = np.asarray(_check_complex(term, "term"))
-        self.design = np.asarray(_check_complex(design, "design"))
+        self.term = array_like(term, "term", dtype=np.floating, allow_complex=False)
+        self.design = array_like(
+            design, "design", dtype=np.floating, allow_complex=False
+        )
         # Populated by `compute_matrix`; declared here so they exist (as
         # None) even before `compute_matrix`/`contrast_matrix` has been
         # accessed.

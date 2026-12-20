@@ -611,7 +611,6 @@ def cov_ogk(
        and Dispersion for High-Dimensional Datasets.” Technometrics 44, no. 4
        (November 1, 2002): 307-17. https://doi.org/10.1198/004017002188618509.
     """
-    data = _check_complex(data, "data")
     if reweight is False:
         # treat false the same as None
         reweight = None
@@ -619,7 +618,7 @@ def cov_ogk(
         beta = reweight  # alias, need more reweighting options
     else:
         beta = 0.9
-    x = array_like(data, "data", dtype=None, shape=(None, None))
+    x = array_like(data, "data", dtype=None, shape=(None, None), allow_complex=False)
     nobs, k_vars = x.shape
     z = x
     transf0 = np.eye(k_vars)

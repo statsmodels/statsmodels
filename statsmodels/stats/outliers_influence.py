@@ -25,7 +25,6 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tools.tools import maybe_unwrap_results
 from statsmodels.tools.validation import array_like, int_like
-from statsmodels.tools.validation.validation import _check_complex
 
 # outliers test convenience wrapper
 
@@ -237,8 +236,7 @@ def variance_inflation_factor(exog, exog_idx, *, standardize=True):
     ----------
     https://en.wikipedia.org/wiki/Variance_inflation_factor
     """
-    exog = _check_complex(exog, "exog")
-    exog = np.asarray(exog, dtype=float)
+    exog = array_like(exog, "exog")
     k_vars = exog.shape[1]
 
     exog_idx = int_like(exog_idx, "exog_idx")

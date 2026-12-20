@@ -11,7 +11,6 @@ from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.tools import add_constant
 from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.validation import _check_complex
 
 from . import utils
 
@@ -950,10 +949,8 @@ def qqline(ax, line, x=None, y=None, dist=None, fmt="r-", **lineoptions):
         return  # does this have any side effects?
     if x is None or y is None:
         raise ValueError("If line is not 45, x and y cannot be None.")
-    x = np.array(x)
-    y = np.array(y)
-    x = _check_complex(x, "x")
-    y = _check_complex(y, "y")
+    x = array_like(x, "x")
+    y = array_like(y, "y")
     if line == "r":
         # could use ax.lines[0].get_xdata(), get_ydata(),
         # but don't know axes are "clean"
