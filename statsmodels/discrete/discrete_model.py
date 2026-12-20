@@ -33,7 +33,7 @@ from math import comb
 import warnings
 
 import numpy as np
-from pandas import Categorical, DataFrame, Index, MultiIndex, Series, get_dummies
+from pandas import Categorical, DataFrame, Index, MultiIndex, Series, get_dummies, isna
 from scipy import special, stats
 from scipy.special import digamma, gammaln, loggamma, polygamma
 from scipy.stats import nbinom
@@ -137,13 +137,21 @@ _check_rank_doc = """
     """
 
 
+def _get_dummies(endog):
+    dummies = get_dummies(endog, drop_first=False, dtype=float)
+    # get_dummies codes a missing value as a row of zeros, nan in the row
+    # lets the missing option of the model drop it or raise
+    dummies.loc[np.asarray(isna(endog))] = np.nan
+    return dummies
+
+
 # helper for MNLogit (will be generally useful later)
 def _numpy_to_dummies(endog):
     if endog.ndim == 2 and endog.dtype.kind not in ["S", "O"]:
         endog_dummies = endog
         ynames = range(endog.shape[1])
     else:
-        dummies = get_dummies(endog, drop_first=False)
+        dummies = _get_dummies(endog)
         ynames = {i: dummies.columns[i] for i in range(dummies.shape[1])}
         endog_dummies = np.asarray(dummies, dtype=float)
 
@@ -156,7 +164,7 @@ def _pandas_to_dummies(endog):
     if endog.ndim == 2:
         if endog.shape[1] == 1:
             yname = endog.columns[0]
-            endog_dummies = get_dummies(endog.iloc[:, 0])
+            endog_dummies = _get_dummies(endog.iloc[:, 0])
         else:  # assume already dummies
             yname = "y"
             endog_dummies = endog
@@ -164,7 +172,7 @@ def _pandas_to_dummies(endog):
         yname = endog.name
         if yname is None:
             yname = "y"
-        endog_dummies = get_dummies(endog)
+        endog_dummies = _get_dummies(endog)
     ynames = endog_dummies.columns.tolist()
 
     return endog_dummies, ynames, yname
@@ -3639,6 +3647,14 @@ class MNLogit(MultinomialModel):
     single categorical variable, for example, a str, bool or ``C(y)``. It is
     treated like the corresponding `endog`, so that the categories label the
     equations. A response with more than one variable raises a ``ValueError``.
+
+    .. versionchanged:: 0.16.0
+
+       A missing value of the response (NaN, None or ``pd.NA``) is a
+       missing value for ``missing``, so that "drop" drops the observation
+       and "raise" raises a ``MissingDataError``. It was coded as an
+       observation in none of the categories, which changed the estimates.
+       With the default "none", the log-likelihood is now nan.
 
     .. deprecated:: 0.16.0
 

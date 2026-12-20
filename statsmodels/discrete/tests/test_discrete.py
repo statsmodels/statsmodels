@@ -55,6 +55,7 @@ from statsmodels.genmod.tests.results import results_poisson_large_exog as large
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
+    MissingDataError,
     PerfectSeparationError,
     PerfectSeparationWarning,
     SpecificationWarning,
@@ -2734,8 +2735,7 @@ def test_mnlogit_predict_in_sample_input_types(pandas_endog, pandas_exog):
 @pytest.mark.parametrize("which", ["mean", "linear", "var"])
 @pytest.mark.parametrize("pandas_exog", [False, True])
 def test_mnlogit_predict_in_sample_pandas_missing(which, pandas_exog):
-    # The NaN are only in exog. A NaN in a categorical endog is not dropped
-    # by MNLogit (not changed by GH 4541), so it is not tested here.
+    # The NaN are only in exog, test_mnlogit_missing_endog has NaN in endog.
     endog = _mnlogit_names_endog("categorical")
     exog = _mnlogit_predict_data(endog)
     index = pd.Index(np.arange(len(endog))[::-1] // 2, name="obs")
@@ -2772,6 +2772,63 @@ def test_mnlogit_in_sample_pandas_missing_diagnostics(pandas_exog):
         assert isinstance(actual, np.ndarray)
         assert_allclose(actual, getattr(expected._results, name))
     assert_array_equal(res.pred_table(), expected.pred_table())
+
+
+def _mnlogit_missing_endog_data():
+    rng = np.random.default_rng(12267)
+    nobs = 80
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal(nobs)])
+    endog = rng.integers(0, 3, nobs).astype(float)
+    endog[[3, 8]] = np.nan
+    return endog, exog
+
+
+def _check_mnlogit_missing_endog(endog, exog, codes):
+    # the model with missing="drop" is the model of the complete cases
+    keep = ~np.isnan(codes)
+    expected = MNLogit(codes[keep], exog[keep])
+    params = np.array([[0.2, -0.1], [-0.3, 0.4]])
+    model = MNLogit(endog, exog, missing="drop")
+    assert_equal(model.endog, expected.endog)
+    assert_equal(model.wendog, expected.wendog)
+    assert_equal(model.exog, expected.exog)
+    assert_allclose(model.loglike(params), expected.loglike(params), rtol=1e-13)
+    assert_allclose(model.score(params), expected.score(params), rtol=1e-13)
+    with pytest.raises(MissingDataError):
+        MNLogit(endog, exog, missing="raise")
+    return model
+
+
+@pytest.mark.parametrize(
+    "kind", ["ndarray", "Series", "DataFrame", "object", "category"]
+)
+def test_mnlogit_missing_endog(kind):
+    # get_dummies coded a missing endog as a row of zeros, which the missing
+    # option did not find, so that the fit used the observation
+    codes, exog = _mnlogit_missing_endog_data()
+    keep = ~np.isnan(codes)
+    index = pd.RangeIndex(7, 7 + 3 * len(codes), 3)
+    endog = codes
+    if kind == "Series":
+        endog = pd.Series(codes, index=index)
+    elif kind == "DataFrame":
+        endog = pd.DataFrame({"y": codes}, index=index)
+    elif kind == "object":
+        # the labels sort like the codes
+        labels = np.array(["a", "b", "c"])[np.nan_to_num(codes).astype(np.intp)]
+        endog = pd.Series(np.where(keep, labels, None), index=index)
+    elif kind == "category":
+        endog = pd.Series(codes, index=index).astype("category")
+    model = _check_mnlogit_missing_endog(endog, exog, codes)
+    if kind != "ndarray":
+        res = model.fit(method="newton", disp=0)
+        assert_index_equal(res.predict().index, index[keep])
+
+
+def test_mnlogit_missing_endog_nullable(nullable_dtype):
+    codes, exog = _mnlogit_missing_endog_data()
+    endog = pd.Series(codes).astype(nullable_dtype)
+    _check_mnlogit_missing_endog(endog, exog, codes)
 
 
 def test_mnlogit_predict_in_sample_formula_missing():
