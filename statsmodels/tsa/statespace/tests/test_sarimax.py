@@ -3710,3 +3710,16 @@ def test_sarimax_tz_aware_no_dst_warning(tz, freq, seasonal_order):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         sarimax.SARIMAX(y, order=(1, 0, 0), seasonal_order=seasonal_order)
+
+
+def test_sarimax_tz_aware_subdaily_offset_change_warns():
+    # Cover the endpoint UTC-offset check in _has_dst_transitions when
+    # Jan 1 and Jul 1 share the same offset (Europe/Moscow shifted from
+    # UTC+4 to UTC+3 on 2014-10-26).
+    rng = np.random.default_rng(20261218)
+    index = pd.date_range("2014-10-20", periods=300, freq="h", tz="Europe/Moscow")
+    assert index[0].utcoffset() != index[-1].utcoffset()
+    y = pd.Series(rng.standard_normal(len(index)), index=index)
+    with pytest.warns(ValueWarning, match="daylight saving time") as w:
+        sarimax.SARIMAX(y, order=(1, 0, 0), seasonal_order=(1, 0, 0, 24))
+    assert_equal(Path(w[0].filename).name, Path(__file__).name)
