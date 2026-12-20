@@ -151,6 +151,80 @@ def _drop_missing_rows_cov_kwds(model, kwds):
     return kwds
 
 
+def _hac_groupsum_groups(kwds, nobs):
+    """
+    Return the optional panel units of cov_type "hac-groupsum"
+
+    Parameters
+    ----------
+    kwds : dict
+        The keywords of the covariance type, with the rows that the model
+        dropped already removed.
+    nobs : int
+        The number of observations used by the model.
+
+    Returns
+    -------
+    ndarray or None
+        The ``groups`` keyword as a 1-d array, or None if it is not given.
+
+    Raises
+    ------
+    ValueError
+        If ``groups`` does not have one value for each observation.
+    """
+    groups = kwds.get("groups")
+    if groups is None:
+        return None
+    groups = array_like(groups, "groups", dtype=None, ndim=1)
+    if groups.shape[0] != nobs:
+        raise ValueError(
+            f"groups must have one value for each of the {nobs} observations, "
+            f"got {groups.shape[0]} values."
+        )
+    return groups
+
+
+def _hac_groupsum_n_groups(time, groups):
+    """
+    Return the number of panel units of cov_type "hac-groupsum"
+
+    Parameters
+    ----------
+    time : array_like
+        The time period of each observation.
+    groups : ndarray or None
+        The panel unit of each observation, or None.
+
+    Returns
+    -------
+    int
+        The number of distinct values of `groups` if it is given. Otherwise,
+        one plus the number of times `time` decreases from one observation to
+        the next, which is the number of units if the data are stacked by unit
+        with `time` increasing within each unit.
+
+    Raises
+    ------
+    ValueError
+        If `groups` is None and two consecutive observations have the same
+        time period, so that the data are not stacked in this way.
+    """
+    if groups is not None:
+        return len(np.unique(groups))
+    time = np.asarray(time)
+    if np.any(time[1:] == time[:-1]):
+        raise ValueError(
+            "time has the same value in two consecutive observations, so the "
+            "data are not stacked by panel unit with time increasing within "
+            "each unit, and the number of units for the degrees of freedom "
+            "cannot be found from time. Pass the unit of each observation in "
+            "groups, sort the data by unit and time, or set "
+            "df_correction=False."
+        )
+    return int(np.count_nonzero(time[1:] < time[:-1])) + 1
+
+
 def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
     """Create new results instance with robust covariance as default
 
@@ -323,6 +397,13 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
 
       ``time`` : array_like, required
         index of time periods
+      ``groups`` : array_like, optional
+        The panel unit of each observation. It is only used for the degrees
+        of freedom of ``df_correction``, and the observations can be in any
+        order.
+
+        .. versionadded:: 0.16.0
+
       ``maxlags`` : int, required
         number of lags to use
       ``kernel`` : callable or str, optional
@@ -332,14 +413,25 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         If False the sandwich covariance is calculated without small
         sample correction. If `use_correction = 'cluster'` (default),
         then the same small sample correction as in the case of
-        `covtype='cluster'` is used.
+        `covtype='cluster'` is used, with the time periods, the distinct
+        values of ``time``, as the clusters, not the panel units.
       ``df_correction`` : bool, optional
         The adjustment to df_resid, see cov_type 'cluster' above. The
         degrees of freedom are the number of panel units minus one, as in
-        Stata's ``xtscc``, where the number of units is one plus the number
-        of times ``time`` decreases from one observation to the next, so the
+        Stata's ``xtscc``. The units are the distinct values of ``groups`` if
+        it is given. Otherwise, the number of units is one plus the number of
+        times ``time`` decreases from one observation to the next, so the
         data have to be stacked by unit with ``time`` increasing within each
-        unit.
+        unit, and two consecutive observations with the same ``time`` raise a
+        ``ValueError``.
+
+        .. versionchanged:: 0.16.0
+
+           Without ``groups``, two consecutive observations with the same
+           ``time`` raise a ``ValueError``. Data stacked by period were
+           counted as one unit, so that the degrees of freedom were 0 and the
+           F test, and with ``use_t=True`` the p-values and confidence
+           intervals, were nan.
 
     - 'hac-panel': heteroscedasticity and autocorrelation robust standard
       errors in panel data. The data needs to be sorted in this case, the
@@ -572,11 +664,11 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         res.cov_kwds["use_correction"] = use_correction
         weights_func = kwds.get("weights_func", sw.weights_bartlett)
         res.cov_kwds["weights_func"] = weights_func
+        groups = _hac_groupsum_groups(kwds, self.model.endog.shape[0])
+        res.cov_kwds["groups"] = groups
         if adjust_df:
-            # need to find number of groups
-
-            tt = np.nonzero(time[1:] < time[:-1])[0] + 1
-            self.n_groups = n_groups = len(tt) + 1
+            # the number of panel units for the degrees of freedom
+            self.n_groups = n_groups = _hac_groupsum_n_groups(time, groups)
         res.cov_params_default = sw.cov_nw_groupsum(
             self,
             maxlags,
