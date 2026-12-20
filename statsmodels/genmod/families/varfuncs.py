@@ -5,7 +5,7 @@ statsmodels.genmod.families.family
 import numpy as np
 
 from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _integer_to_double
+from statsmodels.tools.validation.validation import _to_float
 
 FLOAT_EPS = np.finfo(float).eps
 
@@ -122,7 +122,7 @@ class Power:
         variance : ndarray
             numpy.fabs(mu)**self.power
         """
-        mu = _integer_to_double(mu)
+        mu = _to_float(mu)
         return np.power(np.fabs(mu), self.power)
 
     def deriv(self, mu):

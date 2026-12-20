@@ -12,7 +12,7 @@ from typing import NamedTuple
 import numpy as np
 
 from statsmodels.stats._knockoff import RegressionFDR
-from statsmodels.tools.validation.validation import _integer_to_double
+from statsmodels.tools.validation.validation import _to_float
 
 __all__ = [
     "LocalFDRCorrectionResult",
@@ -917,7 +917,7 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
     if nbins < 2:
         raise ValueError(f"nbins must be a positive integer >= 2, got {nbins}")
 
-    zscores = _integer_to_double(
+    zscores = _to_float(
         np.asarray(zscores) if isinstance(zscores, (list, tuple)) else zscores
     )
     # Bins for Poisson modeling of the marginal Z-score density

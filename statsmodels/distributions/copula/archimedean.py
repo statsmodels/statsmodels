@@ -15,7 +15,7 @@ from scipy import integrate, optimize, stats
 
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _integer_to_double
+from statsmodels.tools.validation.validation import _to_float
 
 from . import transforms
 from .copulas import Copula
@@ -80,7 +80,7 @@ def tau_frank(theta):
 
     # an integer theta overflows in the expansion, and np.fabs of an int8
     # is a float16
-    theta = _integer_to_double(theta)
+    theta = _to_float(theta)
     if -1 <= theta <= 1:
         return _tau_frank_expansion(theta)
 
@@ -148,7 +148,7 @@ class ArchimedeanCopula(Copula):
             # second condition because we converted None to tuple
             args = self.args
         # small integer types overflow or wrap around in the generators
-        return tuple(_integer_to_double(arg) for arg in args)
+        return tuple(_to_float(arg) for arg in args)
 
     def _handle_u(self, u):
         u = np.asarray(u)

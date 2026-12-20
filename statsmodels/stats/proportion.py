@@ -28,7 +28,7 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 FLOAT_INFO = np.finfo(float)
 
@@ -960,7 +960,7 @@ def proportion_effectsize(prop1, prop2, method="normal"):
         raise ValueError("prop2 must be in the range [0, 1]")
 
     prop1, prop2 = (
-        _integer_to_double(np.asarray(p) if isinstance(p, (list, tuple)) else p)
+        _to_float(np.asarray(p) if isinstance(p, (list, tuple)) else p)
         for p in (prop1, prop2)
     )
     es = 2 * (np.arcsin(np.sqrt(prop1)) - np.arcsin(np.sqrt(prop2)))
@@ -2225,7 +2225,7 @@ def confint_proportions_2indep(
     # NumPy integer counts, such as the sum of a uint8 indicator, overflow or
     # wrap around in the products and negations of the score methods
     count1, nobs1, count2, nobs2 = (
-        _integer_to_double(x) for x in (count1, nobs1, count2, nobs2)
+        _to_float(x) for x in (count1, nobs1, count2, nobs2)
     )
 
     method_default = {
@@ -2708,7 +2708,7 @@ def score_test_proportions_2indep(
 
     # NumPy integer counts overflow in the products below
     count1, nobs1, count2, nobs2 = (
-        _integer_to_double(x) for x in (count1, nobs1, count2, nobs2)
+        _to_float(x) for x in (count1, nobs1, count2, nobs2)
     )
     nobs = nobs1 + nobs2
     count = count1 + count2

@@ -21,7 +21,7 @@ from statsmodels.multivariate.pca import PCA
 from statsmodels.nonparametric.kernel_density import KDEMultivariate
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.validation import array_like, int_like, string_like
-from statsmodels.tools.validation.validation import _integer_to_double
+from statsmodels.tools.validation.validation import _to_float
 
 from . import utils
 
@@ -823,7 +823,7 @@ def fboxplot(
 
         plot_opts["cmap_outliers"] = rainbow_r
 
-    data = np.asarray(_integer_to_double(data))
+    data = np.asarray(_to_float(data))
     if xdata is None:
         xdata = np.arange(data.shape[1])
 

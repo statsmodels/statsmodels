@@ -28,7 +28,7 @@ from statsmodels.base.optimizer import _fit_newton
 from statsmodels.graphics import utils
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tools.validation import array_like, bool_like, is_int_like
-from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 
 class EmpLikeTestResult(NamedTuple):
@@ -1474,7 +1474,7 @@ class DescStatMV(_OptFuncts):
 
     def __init__(self, endog):
         endog = _check_complex(endog, "endog")
-        endog = np.asarray(_integer_to_double(endog))
+        endog = np.asarray(_to_float(endog))
         self.endog = endog
         self.nobs = endog.shape[0]
 

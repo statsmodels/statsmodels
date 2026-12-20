@@ -271,7 +271,7 @@ in review. Check before submitting:
     input gives a deprecation `FutureWarning`. Keep complex input only
     where it is valid, such as parameters during complex step
     differentiation.
-  - `_integer_to_double(x)` from `statsmodels.tools.validation.validation`
+  - `_to_float(x)` from `statsmodels.tools.validation.validation`
     where the type of the input must be kept: a pandas object whose index
     is used later, or a value that may be an array or a scalar and is
     returned the same way. It converts only integer and boolean dtypes,

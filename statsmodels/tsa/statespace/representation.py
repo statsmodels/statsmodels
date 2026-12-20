@@ -10,7 +10,7 @@ import numpy as np
 from scipy.linalg import lapack
 
 from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _integer_to_double
+from statsmodels.tools.validation.validation import _to_float
 
 from . import tools
 from .initialization import Initialization, _StationaryInitializationError
@@ -953,7 +953,7 @@ class Representation:
         if not isinstance(endog, np.ndarray):
             raise ValueError("Invalid endogenous array; must be an ndarray.")
         # small integer endog and system matrices would select single precision
-        endog = _integer_to_double(endog)
+        endog = _to_float(endog)
 
         # Make sure we have a 2-dimensional array
         # Note: reshaping a 1-dim array into a 2-dim array by changing the

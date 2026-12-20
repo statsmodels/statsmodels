@@ -15,7 +15,7 @@ from pandas import DataFrame, MultiIndex, Series, isnull
 from statsmodels.tools._decorators import cache_readonly, cache_writable
 import statsmodels.tools.data as data_util
 from statsmodels.tools.sm_exceptions import MissingDataError
-from statsmodels.tools.validation.validation import _integer_to_double
+from statsmodels.tools.validation.validation import _to_float
 
 
 def _asarray_2d_null_rows(x):
@@ -420,12 +420,12 @@ class ModelData:
         # We call __array__() to convert to an array if the object is array-like
         # but not yet an array. For actual ndarrays, this does nothing.
         # nullable dtypes convert before __array__(), which raises on pd.NA
-        endog = _integer_to_double(endog)
-        yarr = _integer_to_double(self._get_yarr(endog.__array__()))
+        endog = _to_float(endog)
+        yarr = _to_float(self._get_yarr(endog.__array__()))
         xarr = None
         if exog is not None:
-            exog = _integer_to_double(exog)
-            xarr = _integer_to_double(self._get_xarr(exog.__array__()))
+            exog = _to_float(exog)
+            xarr = _to_float(self._get_xarr(exog.__array__()))
             if xarr.ndim == 1:
                 xarr = xarr[:, None]
             if xarr.ndim != 2:
@@ -613,7 +613,7 @@ class PandasData(ModelData):
     def _convert_endog_exog(self, endog, exog=None):
         # TODO: remove this when we handle dtype systematically
         # A DataFrame with nullable integer columns is an object array
-        endog = np.asarray(_integer_to_double(endog))
+        endog = np.asarray(_to_float(endog))
         exog = exog if exog is None else np.asarray(exog, dtype=float)
         if endog.dtype == object:
             raise ValueError(

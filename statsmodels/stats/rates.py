@@ -16,7 +16,7 @@ from statsmodels.stats._inference_tools import _mover_confint
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.stats.weightstats import _zstat_generic2
 from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 # shorthand
 norm = stats.norm
@@ -193,7 +193,7 @@ def test_poisson(
         for x in (count, nobs, value)
     )
     # the square roots of NumPy integer counts are half or single precision
-    count, nobs = _integer_to_double(count), _integer_to_double(nobs)
+    count, nobs = _to_float(count), _to_float(nobs)
     # a negative count or exposure or a zero exposure used to flow through
     # the arithmetic silently (nan statistics, nonsense rates) or crash with
     # a bare ZeroDivisionError
@@ -1222,7 +1222,7 @@ def test_poisson_2indep(
     # NumPy integer counts and exposures, such as the sum of a uint8 column,
     # overflow or wrap around in the products and differences below
     count1, exposure1, count2, exposure2 = (
-        _integer_to_double(x) for x in (count1, exposure1, count2, exposure2)
+        _to_float(x) for x in (count1, exposure1, count2, exposure2)
     )
 
     # shortcut names
@@ -2154,7 +2154,7 @@ def confint_poisson_2indep(
     # NumPy integer counts and exposures, such as the sum of a uint8 column,
     # overflow or wrap around in the products and differences below
     count1, exposure1, count2, exposure2 = (
-        _integer_to_double(x) for x in (count1, exposure1, count2, exposure2)
+        _to_float(x) for x in (count1, exposure1, count2, exposure2)
     )
 
     # shortcut names

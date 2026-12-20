@@ -28,7 +28,7 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 from statsmodels.tsa.arima_process import arma2ma
 from statsmodels.tsa.base import tsa_model
 from statsmodels.tsa.base.prediction import PredictionResults
@@ -99,7 +99,7 @@ def sumofsq(x: np.ndarray, axis: int = 0) -> float | np.ndarray:
        released.
     """
     x = _check_complex(x, "x")
-    x = _integer_to_double(np.asarray(x) if isinstance(x, (list, tuple)) else x)
+    x = _to_float(np.asarray(x) if isinstance(x, (list, tuple)) else x)
     return np.sum(x**2, axis=axis)
 
 

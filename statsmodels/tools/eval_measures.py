@@ -11,7 +11,7 @@ License: BSD-3
 import numpy as np
 
 from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _integer_to_double
+from statsmodels.tools.validation.validation import _to_float
 
 
 def _nan_reduction_result(arr, axis):
@@ -580,7 +580,7 @@ def bic(llf, nobs, df_modelwc):
     https://en.wikipedia.org/wiki/Bayesian_information_criterion
 
     """
-    nobs = _integer_to_double(nobs)
+    nobs = _to_float(nobs)
     return -2.0 * llf + np.log(nobs) * df_modelwc
 
 
@@ -614,7 +614,7 @@ def hqic(llf, nobs, df_modelwc):
     Wikipedia does not say much
 
     """
-    nobs = _integer_to_double(nobs)
+    nobs = _to_float(nobs)
     return -2.0 * llf + 2 * np.log(np.log(nobs)) * df_modelwc
 
 
@@ -677,7 +677,7 @@ def aic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     """
     if not islog:
-        sigma2 = np.log(_integer_to_double(sigma2))
+        sigma2 = np.log(_to_float(sigma2))
     return sigma2 + aic(0, nobs, df_modelwc) / nobs
 
 
@@ -720,7 +720,7 @@ def aicc_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     """
     if not islog:
-        sigma2 = np.log(_integer_to_double(sigma2))
+        sigma2 = np.log(_to_float(sigma2))
     return sigma2 + aicc(0, nobs, df_modelwc) / nobs
 
 
@@ -764,7 +764,7 @@ def bic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     """
     if not islog:
-        sigma2 = np.log(_integer_to_double(sigma2))
+        sigma2 = np.log(_to_float(sigma2))
     return sigma2 + bic(0, nobs, df_modelwc) / nobs
 
 
@@ -808,7 +808,7 @@ def hqic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     """
     if not islog:
-        sigma2 = np.log(_integer_to_double(sigma2))
+        sigma2 = np.log(_to_float(sigma2))
     return sigma2 + hqic(0, nobs, df_modelwc) / nobs
 
 

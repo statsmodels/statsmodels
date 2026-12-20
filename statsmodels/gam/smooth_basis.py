@@ -25,7 +25,7 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex, _integer_to_double
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 # Obtain b splines from patsy
 
@@ -343,7 +343,7 @@ def get_knots_bsplines(x=None, df=None, knots=None, degree=3,
             "knots."
         )
 
-    x = _integer_to_double(x)
+    x = _to_float(x)
     lower_bound = float_like(lower_bound, "lower_bound", optional=True)
     upper_bound = float_like(upper_bound, "upper_bound", optional=True)
     if lower_bound is None:
@@ -596,7 +596,7 @@ class UnivariateGamSmoother(metaclass=ABCMeta):
     """
     def __init__(self, x, constraints=None, variable_name="x"):
         x = _check_complex(x, "x")
-        self.x = x = _integer_to_double(x)
+        self.x = x = _to_float(x)
         self.constraints = constraints
         self.variable_name = variable_name
         self.nobs, self.k_variables = len(x), 1
@@ -891,7 +891,7 @@ class UnivariateCubicSplines(UnivariateGamSmoother):
         x : ndarray
             Rescaled `x`.
         """
-        x = _integer_to_double(x)
+        x = _to_float(x)
         tm = self.transform_data_method
         if tm is None:
             return x
