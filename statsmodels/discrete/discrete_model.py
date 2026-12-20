@@ -259,16 +259,27 @@ def _log_alpha_start_params(start_params):
     Copy start_params with the last element, alpha, replaced by log(alpha)
 
     For the fits of NegativeBinomialP and ZeroInflatedNegativeBinomialP that
-    optimize over log(alpha).
+    optimize over log(alpha). If alpha is 0, the Poisson limit, where
+    log(alpha) is not finite, the optimizer starts at alpha = 0.05.
     """
     start_params = np.array(start_params, dtype=float, copy=True)
-    if start_params[-1] <= 0:
+    if start_params[-1] < 0:
         raise ValueError(
-            "alpha, the last element of start_params, must be positive when "
-            "the fit optimizes over log(alpha)"
+            "alpha, the last element of start_params, must not be negative "
+            "when the fit optimizes over log(alpha)"
         )
-    start_params[-1] = np.log(start_params[-1])
+    start_params[-1] = np.log(start_params[-1] if start_params[-1] > 0 else 0.05)
     return start_params
+
+
+def _start_at_poisson_limit(start_params, maxiter):
+    """
+    Whether a fit with maxiter=0 starts at alpha = 0, the Poisson limit
+
+    The fits that optimize over log(alpha), which is not finite at alpha = 0,
+    then work with alpha, so that they give the results at start_params.
+    """
+    return maxiter == 0 and np.asarray(start_params, dtype=float)[-1] == 0
 
 
 # Private Model Classes
@@ -1370,21 +1381,131 @@ class CountModel(DiscreteModel):
         """
         params = mlefit._results.params
         params[-1] = np.exp(params[-1])
-        if skip_hessian:
-            return
-        hessian = -1 * self.hessian(params)
+        if not skip_hessian:
+            self._cov_params_from_hessian(mlefit._results)
+
+    def _cov_params_from_hessian(self, results):
+        """
+        Set normalized_cov_params of results from the Hessian at its params
+
+        As ``LikelihoodModel.fit`` does, the covariance is the inverse of the
+        negative Hessian if that is positive definite. Otherwise a
+        HessianInversionWarning is issued and the covariance is not changed.
+        """
+        hessian = -1 * self.hessian(results.params)
         if np.all(np.isfinite(hessian)):
             eigvals, eigvecs = np.linalg.eigh(hessian)
             if np.min(eigvals) > 0:
                 hinv = eigvecs.dot(np.diag(1.0 / eigvals)).dot(eigvecs.T)
                 hinv = np.asfortranarray((hinv + hinv.T) / 2.0)
-                mlefit._results.normalized_cov_params = hinv
+                results.normalized_cov_params = hinv
                 return
         warnings.warn(
             "Inverting hessian failed, no bse or cov_params available",
             HessianInversionWarning,
-            stacklevel=3,
+            stacklevel=4,
         )
+
+    def _poisson_model(self):
+        """
+        The model at alpha = 0, Poisson with the offset and exposure of the model
+        """
+        # TODO, Warning: this assumes exposure is logged
+        offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
+        if np.size(offset) == 1 and offset == 0:
+            offset = None
+        return Poisson(self.endog, self.exog, offset=offset)
+
+    def _fit_poisson(self, optim_kwds_prelim=None):
+        """
+        Fit the Poisson model with the offset and the exposure of the model
+
+        The negative binomial models use the estimate for their start values.
+        """
+        kwds_prelim = {"disp": 0, "skip_hessian": True, "warn_convergence": False}
+        if optim_kwds_prelim is not None:
+            kwds_prelim.update(optim_kwds_prelim)
+        mod_poi = self._poisson_model()
+        with warnings.catch_warnings():
+            # Preliminary fit used only to compute start_params; do not
+            # force warnings to be shown here, so that the caller's warning
+            # filters (e.g., filterwarnings("ignore")) are respected for
+            # this internal fit. See GH#9179.
+            warnings.simplefilter("ignore")
+            return mod_poi.fit(**kwds_prelim)
+
+    def _poisson_limit(self, start_params=None):
+        """
+        The limit at alpha = 0 if it is a candidate for the maximum
+
+        The model at alpha = 0, ``_poisson_model``, is fit with Newton's
+        method.
+
+        Parameters
+        ----------
+        start_params : ndarray, optional
+            Start values for the fit of the model at alpha = 0.
+
+        Returns
+        -------
+        ndarray or None
+            The estimate of the model at alpha = 0 with alpha = 0 appended if
+            that fit converged and the score with respect to alpha, the last
+            parameter, is not positive there, so that the log-likelihood does
+            not increase into alpha > 0, and None otherwise.
+        """
+        with warnings.catch_warnings():
+            # the fit is internal, its warnings are not of interest
+            warnings.simplefilter("ignore")
+            try:
+                res = self._poisson_model().fit(
+                    start_params=start_params,
+                    method="newton",
+                    maxiter=100,
+                    disp=0,
+                    warn_convergence=False,
+                )
+            except np.linalg.LinAlgError:
+                # singular Hessian, as with a singular exog
+                return None
+        if not res.mle_retvals["converged"]:
+            return None
+        limit = np.append(res.params, 0.0)
+        if self.score(limit)[-1] <= 0:
+            return limit
+        return None
+
+    def _select_poisson_limit(self, mlefit, limit, skip_hessian, caught):
+        """
+        Keep the estimate of the optimizer, or change it to the limit
+
+        If the log-likelihood at the estimate of the optimizer is nan or not
+        higher than at ``limit``, the results of mlefit are changed in place
+        to those of a fit that converged at ``limit``, and the warnings of the
+        optimizer, ``caught``, are dropped. ``mle_retvals`` then holds only
+        ``converged`` and ``warnflag``, the other entries describe the
+        optimization. Otherwise the warnings are issued.
+        """
+        results = mlefit._results
+        with np.errstate(all="ignore"):
+            llf = self.loglike(results.params)
+        if llf > self.loglike(limit):
+            registry = {}
+            for msg in caught:
+                warnings.warn_explicit(
+                    msg.message,
+                    msg.category,
+                    msg.filename,
+                    msg.lineno,
+                    registry=registry,
+                    source=msg.source,
+                )
+            return
+        results.params = limit
+        results.mle_retvals = {"converged": True, "warnflag": 0}
+        results.normalized_cov_params = None
+        if not skip_hessian:
+            self._cov_params_from_hessian(results)
 
     @Appender(DiscreteModel.fit.__doc__)
     def fit(
@@ -4018,7 +4139,21 @@ class NegativeBinomial(CountModel):
     Notes
     -----
     For nb1 and nb2, ``fit`` optimizes over log(alpha), unless ``method``
-    is "newton" or "ncg".
+    is "newton" or "ncg". The optimizer then starts at alpha = 0.05 if the
+    alpha of ``start_params`` is 0.
+
+    With counts that are not overdispersed, the maximum of the
+    log-likelihood over alpha >= 0 is at alpha = 0, the Poisson model. For
+    nb1 and nb2, ``fit`` also fits the Poisson model with Newton's method.
+    If that fit converges and the score with respect to alpha is not
+    positive at its estimate with alpha = 0, ``fit`` returns that estimate,
+    with every ``method``, whenever the log-likelihood at the estimate of
+    the optimizer is nan or not higher. The covariance of the parameters is
+    then computed from the Hessian at alpha = 0, and ``mle_retvals`` holds
+    only ``converged``, True, and ``warnflag``, 0. With ``maxiter=0`` no
+    optimization runs, and ``fit`` returns the results at ``start_params``.
+    At alpha = 0, ``get_distribution`` and ``predict(which="prob")`` give
+    the Poisson distribution.
 
     .. versionchanged:: 0.16.0
 
@@ -4027,6 +4162,14 @@ class NegativeBinomial(CountModel):
        alpha, so that optimizers that use the Hessian, such as
        ``method="minimize"`` with ``min_method="dogleg"``, could stop far
        from the maximum.
+
+    .. versionchanged:: 0.16.0
+
+       ``fit`` returns the Poisson estimate with alpha = 0 when it is the
+       maximum. The fit stopped at a small alpha, below the maximum of the
+       log-likelihood, or with ``method="ncg"`` at a log-likelihood of nan.
+       At alpha = 0, ``get_distribution`` and ``predict(which="prob")``
+       returned nan.
 
     References
     ----------
@@ -4503,7 +4646,9 @@ class NegativeBinomial(CountModel):
         mu = const * np.exp(offset + exposure)
         resid = self.endog - mu
         a = self._estimate_dispersion(mu, resid, df_resid=resid.shape[0] - 1)
-        params.append(a)
+        # the estimate is not positive if the counts are not overdispersed,
+        # and the fit over log(alpha) needs a positive start, as in fit
+        params.append(a if a > 0 else 0.05)
         return np.array(params)
 
     def _estimate_dispersion(self, mu, resid, df_resid):
@@ -4538,33 +4683,31 @@ class NegativeBinomial(CountModel):
         ]
         self._transparams = False  # always define attribute
 
+        params_poisson = None
         if start_params is None:
             # Use poisson fit as first guess.
-            # TODO, Warning: this assumes exposure is logged
-            offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
-            if np.size(offset) == 1 and offset == 0:
-                offset = None
-            kwds_prelim = {"disp": 0, "skip_hessian": True, "warn_convergence": False}
-            if optim_kwds_prelim is not None:
-                kwds_prelim.update(optim_kwds_prelim)
-            mod_poi = Poisson(self.endog, self.exog, offset=offset)
-            with warnings.catch_warnings():
-                # Preliminary fit used only to compute start_params; do not
-                # force warnings to be shown here, so that the caller's warning
-                # filters (e.g., filterwarnings("ignore")) are respected for
-                # this internal fit. See GH#9179.
-                warnings.simplefilter("ignore")
-                res_poi = mod_poi.fit(**kwds_prelim)
-            start_params = res_poi.params
+            res_poi = self._fit_poisson(optim_kwds_prelim)
+            start_params = params_poisson = res_poi.params
             if self.loglike_method.startswith("nb"):
                 a = self._estimate_dispersion(
                     res_poi.predict(), res_poi.resid, df_resid=res_poi.df_resid
                 )
                 start_params = np.append(start_params, max(0.05, a))
+        elif use_lnalpha and _start_at_poisson_limit(start_params, maxiter):
+            use_lnalpha = False
         elif use_lnalpha:
-            # transform user provided start_params dispersion, see #3918
-            start_params = np.array(start_params, copy=True)
-            start_params[-1] = np.log(start_params[-1])
+            # transform user provided start_params dispersion, see #3918,
+            # log(alpha) is not finite at alpha = 0, the Poisson limit, and
+            # the optimizer starts at alpha = 0.05 instead
+            start_params = np.array(start_params, dtype=float, copy=True)
+            alpha = start_params[-1]
+            start_params[-1] = np.log(alpha if alpha != 0 else 0.05)
+
+        limit = None
+        if self.loglike_method.startswith("nb") and maxiter != 0:
+            # the Poisson model is the limit at alpha = 0, maxiter=0 gives the
+            # results at start_params
+            limit = self._poisson_limit(params_poisson)
 
         if callback is None:
             # work around perfect separation callback #3895
@@ -4575,28 +4718,36 @@ class NegativeBinomial(CountModel):
         if use_lnalpha:
             # the covariance is computed with respect to alpha after the fit
             kwargs["skip_hessian"] = True
-        try:
-            self._transparams = use_lnalpha
-            mlefit = super().fit(
-                start_params=start_params,
-                maxiter=maxiter,
-                method=method,
-                disp=disp,
-                full_output=full_output,
-                callback=callback,
-                **kwargs,
-            )
-        finally:
-            # params hold alpha outside of the optimization, also if it raised
-            self._transparams = False
+        # if the limit can be the maximum, the warnings of the optimizer are
+        # issued only if its estimate is kept
+        with warnings.catch_warnings(record=limit is not None) as caught:
+            if limit is not None:
+                warnings.simplefilter("always")
+            try:
+                self._transparams = use_lnalpha
+                mlefit = super().fit(
+                    start_params=start_params,
+                    maxiter=maxiter,
+                    method=method,
+                    disp=disp,
+                    full_output=full_output,
+                    callback=callback,
+                    **kwargs,
+                )
+            finally:
+                # params hold alpha outside of the optimization, also if it
+                # raised
+                self._transparams = False
+            # mlefit is a wrapped counts results
+            # change from lnalpha to alpha
+            if use_lnalpha:
+                self._log_alpha_to_alpha(mlefit, skip_hessian)
         if optim_kwds_prelim is not None:
             mlefit.mle_settings["optim_kwds_prelim"] = optim_kwds_prelim
         # TODO: Fix NBin _check_perfect_pred
         if self.loglike_method.startswith("nb"):
-            # mlefit is a wrapped counts results
-            # change from lnalpha to alpha
-            if method not in ["newton", "ncg"]:
-                self._log_alpha_to_alpha(mlefit, skip_hessian)
+            if limit is not None:
+                self._select_poisson_limit(mlefit, limit, skip_hessian, caught)
 
             nbinfit = NegativeBinomialResults(self, mlefit._results)
             result = NegativeBinomialResultsWrapper(nbinfit)
@@ -4700,6 +4851,9 @@ class NegativeBinomial(CountModel):
             else:  # nb1
                 p = 1
 
+            if params[-1] == 0:
+                # the Poisson limit
+                return stats.poisson(mu)
             alpha = params[-1]
             q = 2 - p
             size = 1.0 / alpha * mu**q
@@ -5079,7 +5233,9 @@ class NegativeBinomialP(CountModel):
         mu = const * np.exp(offset + exposure)
         resid = self.endog - mu
         a = self._estimate_dispersion(mu, resid, df_resid=resid.shape[0] - 1)
-        params.append(a)
+        # the estimate is not positive if the counts are not overdispersed,
+        # and the fit over log(alpha) needs a positive start, as in fit
+        params.append(a if a > 0 else 0.05)
 
         return np.array(params)
 
@@ -5116,8 +5272,9 @@ class NegativeBinomialP(CountModel):
             alpha. The default optimizes over log(alpha) unless ``method`` is
             "newton" or "ncg", which step in alpha, as ``NegativeBinomial``
             does. True is ignored, with a warning, if ``method`` is "newton"
-            or "ncg". The alpha of ``start_params`` must be positive when the
-            fit optimizes over log(alpha).
+            or "ncg". The alpha of ``start_params`` must not be negative when
+            the fit optimizes over log(alpha), and the optimizer starts at
+            alpha = 0.05 if it is 0.
 
             .. versionchanged:: 0.16.0
 
@@ -5142,6 +5299,29 @@ class NegativeBinomialP(CountModel):
         optim_kwds_prelim : dict, optional
             Additional keyword arguments for the preliminary Poisson fit used
             to construct starting values when ``start_params`` is None.
+
+        Notes
+        -----
+        With counts that are not overdispersed, the maximum of the
+        log-likelihood over alpha >= 0 is at alpha = 0, the Poisson model.
+        The Poisson model is also fit with Newton's method. If that fit
+        converges and the score with respect to alpha is not positive at its
+        estimate with alpha = 0, the fit returns that estimate, with every
+        ``method``, whenever the log-likelihood at the estimate of the
+        optimizer is nan or not higher. The covariance of the parameters is
+        then computed from the Hessian at alpha = 0, and ``mle_retvals``
+        holds only ``converged``, True, and ``warnflag``, 0. With
+        ``maxiter=0`` no optimization runs, and the fit returns the results
+        at ``start_params``. At alpha = 0, ``get_distribution`` and
+        ``predict(which="prob")`` give the Poisson distribution.
+
+        .. versionchanged:: 0.16.0
+
+           The fit returns the Poisson estimate with alpha = 0 when it is the
+           maximum. The fit stopped at a small alpha, below the maximum of
+           the log-likelihood, or at a negative alpha with a log-likelihood
+           of nan. At alpha = 0, ``get_distribution`` and
+           ``predict(which="prob")`` returned nan.
         """
         use_transparams = bool_like(use_transparams, "use_transparams", optional=True)
         if use_transparams is None:
@@ -5154,57 +5334,61 @@ class NegativeBinomialP(CountModel):
             )
         use_lnalpha = use_transparams and method not in ["newton", "ncg"]
         self._transparams = False
+        params_poisson = None
         if start_params is None:
-            offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
-            if np.size(offset) == 1 and offset == 0:
-                offset = None
-            kwds_prelim = {"disp": 0, "skip_hessian": True, "warn_convergence": False}
-            if optim_kwds_prelim is not None:
-                kwds_prelim.update(optim_kwds_prelim)
-            mod_poi = Poisson(self.endog, self.exog, offset=offset)
-            with warnings.catch_warnings():
-                # Preliminary fit used only to compute start_params; do not
-                # force warnings to be shown here, so that the caller's warning
-                # filters (e.g., filterwarnings("ignore")) are respected for
-                # this internal fit. See GH#9179.
-                warnings.simplefilter("ignore")
-                res_poi = mod_poi.fit(**kwds_prelim)
-            start_params = res_poi.params
+            res_poi = self._fit_poisson(optim_kwds_prelim)
+            start_params = params_poisson = res_poi.params
             a = self._estimate_dispersion(
                 res_poi.predict(), res_poi.resid, df_resid=res_poi.df_resid
             )
             start_params = np.append(start_params, max(0.05, a))
 
         skip_hessian = kwargs.get("skip_hessian", False)
+        if use_lnalpha and _start_at_poisson_limit(start_params, maxiter):
+            use_lnalpha = False
         if use_lnalpha:
             # the optimizer works with log(alpha), the covariance is computed
             # with respect to alpha after the fit
             start_params = _log_alpha_start_params(start_params)
             kwargs["skip_hessian"] = True
 
+        limit = None
+        if maxiter != 0:
+            # the Poisson model is the limit at alpha = 0, maxiter=0 gives the
+            # results at start_params
+            limit = self._poisson_limit(params_poisson)
+
         if callback is None:
             # work around perfect separation callback #3895
             def callback(*x):
                 return x
 
-        try:
-            self._transparams = use_lnalpha
-            mlefit = super().fit(
-                start_params=start_params,
-                maxiter=maxiter,
-                method=method,
-                disp=disp,
-                full_output=full_output,
-                callback=callback,
-                **kwargs,
-            )
-        finally:
-            # params hold alpha outside of the optimization, also if it raised
-            self._transparams = False
+        # if the limit can be the maximum, the warnings of the optimizer are
+        # issued only if its estimate is kept
+        with warnings.catch_warnings(record=limit is not None) as caught:
+            if limit is not None:
+                warnings.simplefilter("always")
+            try:
+                self._transparams = use_lnalpha
+                mlefit = super().fit(
+                    start_params=start_params,
+                    maxiter=maxiter,
+                    method=method,
+                    disp=disp,
+                    full_output=full_output,
+                    callback=callback,
+                    **kwargs,
+                )
+            finally:
+                # params hold alpha outside of the optimization, also if it
+                # raised
+                self._transparams = False
+            if use_lnalpha:
+                self._log_alpha_to_alpha(mlefit, skip_hessian)
         if optim_kwds_prelim is not None:
             mlefit.mle_settings["optim_kwds_prelim"] = optim_kwds_prelim
-        if use_lnalpha:
-            self._log_alpha_to_alpha(mlefit, skip_hessian)
+        if limit is not None:
+            self._select_poisson_limit(mlefit, limit, skip_hessian, caught)
 
         nbinfit = NegativeBinomialPResults(self, mlefit._results)
         result = NegativeBinomialPResultsWrapper(nbinfit)
@@ -5315,6 +5499,9 @@ class NegativeBinomialP(CountModel):
                 y_values = np.atleast_2d(np.arange(0, np.max(self.endog) + 1))
 
             mu = np.exp(linpred)
+            if params[-1] == 0:
+                # the Poisson limit
+                return stats.poisson.pmf(y_values, mu[:, None])
             size, prob = self.convert_params(params, mu)
             return nbinom.pmf(y_values, size[:, None], prob[:, None])
         else:
@@ -5384,6 +5571,9 @@ class NegativeBinomialP(CountModel):
     def get_distribution(self, params, exog=None, exposure=None, offset=None):
         """Get a frozen instance of distribution"""
         mu = self.predict(params, exog=exog, exposure=exposure, offset=offset)
+        if params[-1] == 0:
+            # the Poisson limit
+            return stats.poisson(mu)
         size, prob = self.convert_params(params, mu)
         # distr = nbinom(size[:, None], prob[:, None])
         distr = nbinom(size, prob)
@@ -6147,17 +6337,20 @@ class NegativeBinomialResults(CountResults):
 
     @cache_readonly
     def lnalpha(self):
-        """Natural log of alpha"""
-        return np.log(self.params[-1])
+        """Natural log of alpha, -inf at alpha = 0"""
+        with np.errstate(divide="ignore"):
+            return np.log(self.params[-1])
 
     @cache_readonly
     def lnalpha_std_err(self):
         """
         Standard error of the natural log of alpha
 
-        This is the delta method standard error, ``bse[-1] / params[-1]``.
+        This is the delta method standard error, ``bse[-1] / params[-1]``,
+        inf at alpha = 0.
         """
-        return self.bse[-1] / self.params[-1]
+        with np.errstate(divide="ignore"):
+            return self.bse[-1] / self.params[-1]
 
 
 class NegativeBinomialPResults(NegativeBinomialResults):

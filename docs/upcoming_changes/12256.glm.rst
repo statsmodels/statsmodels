@@ -4,4 +4,5 @@
   the terms of the usual formulas cancel. The fits of ``NegativeBinomialP``
   and ``ZeroInflatedNegativeBinomialP`` to counts that are not overdispersed
   stepped to a negative alpha and returned a log-likelihood of nan; they now
-  converge to a small positive alpha. :issue:`3863`, :pr:`12256`
+  return the Poisson (zero-inflated Poisson) estimate with alpha = 0.
+  :issue:`3863`, :pr:`12256`, :pr:`12293`
