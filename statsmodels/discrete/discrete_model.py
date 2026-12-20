@@ -693,6 +693,7 @@ class BinaryModel(DiscreteModel):
 
         if exog is None:
             exog = self.exog
+        exog = array_like(exog, "exog", dtype=np.floating)
 
         linpred = np.dot(exog, params) + offset
 
@@ -1226,7 +1227,7 @@ class CountModel(DiscreteModel):
                 offset = getattr(self, "offset", 0)
         else:
             # user specified, one row if exog is 1-dim
-            exog = np.atleast_2d(np.asarray(exog))
+            exog = np.atleast_2d(array_like(exog, "exog", dtype=np.floating))
             if exposure is None:
                 exposure = 0
             if offset is None:

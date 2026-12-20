@@ -542,6 +542,7 @@ class GenericZeroInflated(CountModel):
         if exog is None:
             no_exog = True
             exog = self.exog
+        exog = array_like(exog, "exog", dtype=np.floating)
 
         if exog_infl is None:
             if no_exog:
@@ -549,7 +550,7 @@ class GenericZeroInflated(CountModel):
             elif self._no_exog_infl:
                 exog_infl = np.ones((len(exog), 1))
         else:
-            exog_infl = np.asarray(exog_infl)
+            exog_infl = array_like(exog_infl, "exog_infl", dtype=np.floating)
             if exog_infl.ndim == 1 and self.k_inflate == 1:
                 exog_infl = exog_infl[:, None]
 
@@ -574,6 +575,10 @@ class GenericZeroInflated(CountModel):
                 offset = getattr(self, "offset", 0)
             else:
                 offset = 0
+        else:
+            offset = array_like(
+                offset, "offset", dtype=np.floating, mindim=None, allow_complex=False
+            )
 
         params_infl = params[:self.k_inflate]
         params_main = params[self.k_inflate:]
