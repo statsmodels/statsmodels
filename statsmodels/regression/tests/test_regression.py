@@ -3674,6 +3674,40 @@ def test_glshet_weights_and_link(use_link):
     )
 
 
+@pytest.mark.thread_unsafe(reason="Issues and checks warnings")
+@pytest.mark.parametrize("use_link", [False, True])
+@pytest.mark.parametrize("pandas_data", ["endog", "all"])
+def test_glshet_iterative_fit_pandas(use_link, pandas_data):
+    # with a pandas endog the updated weights were a Series, and whitening
+    # them raised "Multi-dimensional indexing ... is no longer supported"
+    from statsmodels.genmod.families import links
+    from statsmodels.regression.feasible_gls import GLSHet
+
+    rng = np.random.default_rng(0)
+    nobs = 100
+    z = rng.uniform(1, 3, nobs)
+    exog = add_constant(rng.standard_normal(nobs))
+    exog_var = add_constant(z)
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(nobs) * z
+    link = links.Log() if use_link else None
+    with pytest.warns(FutureWarning, match="GLSHet is deprecated"):
+        expected = GLSHet(endog, exog, exog_var=exog_var, link=link)
+    expected = expected.iterative_fit(maxiter=3)
+
+    index = pd.RangeIndex(10, 10 + nobs)
+    endog = pd.Series(endog, index=index, name="y")
+    if pandas_data == "all":
+        exog = pd.DataFrame(exog, index=index, columns=["const", "x"])
+        exog_var = pd.DataFrame(exog_var, index=index, columns=["const", "z"])
+    with pytest.warns(FutureWarning, match="GLSHet is deprecated"):
+        mod = GLSHet(endog, exog, exog_var=exog_var, link=link)
+    res = mod.iterative_fit(maxiter=3)
+    assert isinstance(res.model.weights, np.ndarray)
+    assert_allclose(res.model.weights, expected.model.weights, rtol=1e-10)
+    assert_allclose(np.asarray(res.params), expected.params, rtol=1e-10)
+    assert_allclose(np.asarray(res.bse), expected.bse, rtol=1e-10)
+
+
 @pytest.mark.parametrize("use_sigma", [False, True])
 def test_glshet2_fit(use_sigma):
     # GLSHet2.fit written out: GLS with sigma, OLS of the squared GLS
