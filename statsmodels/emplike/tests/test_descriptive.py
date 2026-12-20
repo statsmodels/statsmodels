@@ -424,6 +424,83 @@ def test_warns_without_convergence(monkeypatch, attr):
     assert stopped.llr > converged.llr
 
 
+# For each test of the skewness or the kurtosis: its arguments, the degrees of
+# freedom and the positions of the tested moments in weighted_moments
+SKEW_KURT_TESTS = {
+    "test_skew": ((0.0,), 1, [2]),
+    "test_kurt": ((1.0,), 1, [3]),
+    "test_joint_skew_kurt": ((0.0, 0.0), 2, [2, 3]),
+}
+
+
+@pytest.mark.parametrize("nobs, seed", [(20, 19), (40, 12345), (100, 0)])
+@pytest.mark.parametrize("attr", list(SKEW_KURT_TESTS))
+def test_skew_kurt_location_scale(attr, nobs, seed):
+    # The skewness and the kurtosis do not depend on the location and the
+    # scale of the data, and neither does the statistic. The search over the
+    # nuisance variance stepped to a negative variance for data with a
+    # variance of about 1 or less, so that the statistic was nan, and for
+    # nobs=20 the test of the kurtosis stopped at 8.15 instead of 3.82 for
+    # some scales.
+    args, df, moments = SKEW_KURT_TESTS[attr]
+    x = np.random.default_rng(seed).standard_normal(nobs)
+    results = []
+    for scale, shift in [(1, 0), (0.1, 0), (10, 0), (100, -50)]:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            res = getattr(DescStat(scale * x + shift), attr)(*args, return_weights=True)
+        results.append(res)
+    res = results[0]
+    assert np.isfinite(res.llr)
+    for other in results[1:]:
+        # the searches are the same up to rounding, which can change where
+        # they stop within their tolerance
+        assert_allclose(other.llr, res.llr, rtol=1e-6)
+    assert_allclose(res.pvalue, stats.chi2.sf(res.llr, df), rtol=1e-12)
+    # the weights sum to 1 and have the hypothesized moments, where the
+    # kurtosis is the excess kurtosis; atol since a hypothesized skewness is 0
+    assert_allclose(res.weights.sum(), 1, rtol=1e-8)
+    assert_allclose(
+        np.array(weighted_moments(x, res.weights))[moments], args, atol=1e-8
+    )
+
+
+@pytest.mark.parametrize(
+    "attr, args, expected",
+    [
+        ("test_skew", (0.0,), 0.8108562501435426),
+        ("test_kurt", (0.0,), 3.2817531391356773),
+        ("test_joint_skew_kurt", (0.0, 0.0), 5.051230884846228),
+    ],
+)
+def test_skew_kurt_unchanged(attr, args, expected):
+    # The statistics before the change for 10 times the data, where the
+    # search was finite. Both searches stop within their tolerance of the
+    # minimum.
+    x = np.random.default_rng(12345).standard_normal(40)
+    for data in (x, 10 * x):
+        res = getattr(DescStat(data), attr)(*args, result_object=True)
+        assert_allclose(res.llr, expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize("attr, moment", [("ci_skew", 2), ("ci_kurt", 3)])
+def test_ci_skew_kurt_unit_variance(attr, moment):
+    # ci_skew raised a ValueError for data with a variance of about 1, since
+    # the statistic was nan
+    x = np.random.default_rng(12345).standard_normal(40)
+    desc = DescStat(x)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ci = getattr(desc, attr)()
+    assert_allclose(ci, getattr(DescStat(10 * x), attr)(), rtol=1e-8)
+    test = "test_skew" if attr == "ci_skew" else "test_kurt"
+    for limit in ci:
+        res = getattr(desc, test)(limit, return_weights=True)
+        assert_allclose(res.llr, stats.chi2.ppf(0.95, 1), rtol=1e-6)
+        # the limit is the moment of the reweighted data
+        assert_allclose(weighted_moments(x, res.weights)[moment], limit, rtol=1e-6)
+
+
 @pytest.mark.thread_unsafe(reason="Uses matplotlib and monkeypatches Axes.contour")
 @pytest.mark.matplotlib
 def test_uv_plot_contour(close_figures, monkeypatch):

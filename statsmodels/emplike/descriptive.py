@@ -1118,6 +1118,37 @@ class DescStatUV(_OptFuncts):
         ax.contour(mu_vect, var_vect, z, levels=levs)
         return fig
 
+    def _powell_mean_var(self, opt):
+        """
+        Minimize a function of the nuisance mean and variance with Powell
+
+        Parameters
+        ----------
+        opt : callable
+            The function to minimize, of an array with the nuisance mean and
+            variance.
+
+        Returns
+        -------
+        tuple
+            The full output of ``optimize.fmin_powell``.
+
+        Notes
+        -----
+        The search is over ``(a, b)``, with the mean ``mean + std * a`` and
+        the variance ``var * exp(b)``, from the sample mean and variance at
+        ``(0, 0)``.  The variance stays positive, and the steps of the search
+        do not depend on the location and the scale of the data.
+        """
+        mean = self.endog.mean()
+        var = self.endog.var()
+        std = np.sqrt(var)
+
+        def objective(params):
+            return opt(np.array([mean + std * params[0], var * np.exp(params[1])]))
+
+        return optimize.fmin_powell(objective, np.zeros(2), full_output=1, disp=0)
+
     def test_skew(self, skew0, return_weights=False, *, result_object=None):
         """
         Returns  -2 x log-likelihood and p-value for the hypothesized
@@ -1171,11 +1202,7 @@ class DescStatUV(_OptFuncts):
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         self.skew0 = skew0
-        start_nuisance = np.array([self.endog.mean(), self.endog.var()])
-
-        res = optimize.fmin_powell(
-            self._opt_skew, start_nuisance, full_output=1, disp=0
-        )
+        res = self._powell_mean_var(self._opt_skew)
         # the minimum and the warning flag, the last of the output
         llr = res[1]
         _warn_not_converged(res[-1], "Powell", "the mean and the variance")
@@ -1239,11 +1266,7 @@ class DescStatUV(_OptFuncts):
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         self.kurt0 = kurt0
-        start_nuisance = np.array([self.endog.mean(), self.endog.var()])
-
-        res = optimize.fmin_powell(
-            self._opt_kurt, start_nuisance, full_output=1, disp=0
-        )
+        res = self._powell_mean_var(self._opt_kurt)
         # the minimum and the warning flag, the last of the output
         llr = res[1]
         _warn_not_converged(res[-1], "Powell", "the mean and the variance")
@@ -1312,11 +1335,7 @@ class DescStatUV(_OptFuncts):
         result_object = bool_like(result_object, "result_object", optional=True)
         self.skew0 = skew0
         self.kurt0 = kurt0
-        start_nuisance = np.array([self.endog.mean(), self.endog.var()])
-
-        res = optimize.fmin_powell(
-            self._opt_skew_kurt, start_nuisance, full_output=1, disp=0
-        )
+        res = self._powell_mean_var(self._opt_skew_kurt)
         # the minimum and the warning flag, the last of the output
         llr = res[1]
         _warn_not_converged(res[-1], "Powell", "the mean and the variance")
