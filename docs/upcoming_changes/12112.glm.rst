@@ -1,0 +1,2 @@
+- ``CubicSplines`` with ``constraints="no-const"`` raised a ``ValueError``. It
+  now drops the constant from the basis, as documented. :pr:`12112`

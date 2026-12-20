@@ -1,0 +1,6 @@
+- The docstrings of the functions of ``statsmodels.graphics.tsaplots`` are
+  corrected: an int ``lags`` gives the lags ``0, ..., lags`` and the default is
+  the lags up to ``min(ceil(10 * log10(nobs)), nobs // 2)``, ``zero`` of
+  ``plot_accf_grid`` only affects the main diagonal, ``method`` of
+  ``plot_pacf`` lists all aliases, and ``quarter_plot`` needs quarterly data.
+  :pr:`11524`

@@ -28,20 +28,114 @@ Known issues:
 * check taking parts out of the loop, e.g., factorial(endog) could be
   precalculated
 """
+import warnings
+
 import numpy as np
 from scipy import stats
 from scipy.special import factorial
 
-from statsmodels.base.model import GenericLikelihoodModel
-from statsmodels.tools.validation import array_like
+from statsmodels.base.model import (
+    GenericLikelihoodModel,
+    GenericLikelihoodModelResults,
+)
+from statsmodels.tools.validation import array_like, bool_like
 
 
 def maxabs(arr1, arr2):
+    """
+    Maximum absolute difference
+
+    .. deprecated:: 0.16.0
+
+       maxabs is deprecated and will be removed after statsmodels 0.18 is
+       released. Use :func:`statsmodels.tools.eval_measures.maxabs`.
+
+    Parameters
+    ----------
+    arr1, arr2 : ndarray
+        The arrays to compare.
+
+    Returns
+    -------
+    float
+        The maximum of ``abs(arr1 - arr2)``.
+    """
+    warnings.warn(
+        "maxabs is deprecated and will be removed after statsmodels 0.18 is "
+        "released. Use statsmodels.tools.eval_measures.maxabs instead.",
+        FutureWarning,
+        stacklevel=2,
+    )
     return np.max(np.abs(arr1 - arr2))
 
 
 def maxabsrel(arr1, arr2):
+    """
+    Maximum absolute relative difference
+
+    .. deprecated:: 0.16.0
+
+       maxabsrel is deprecated and will be removed after statsmodels 0.18
+       is released. Use ``np.max(np.abs(arr2 / arr1 - 1))``.
+
+    Parameters
+    ----------
+    arr1, arr2 : ndarray
+        The arrays to compare, relative to `arr1`.
+
+    Returns
+    -------
+    float
+        The maximum of ``abs(arr2 / arr1 - 1)``.
+    """
+    warnings.warn(
+        "maxabsrel is deprecated and will be removed after statsmodels 0.18 "
+        "is released. Use np.max(np.abs(arr2 / arr1 - 1)) instead.",
+        FutureWarning,
+        stacklevel=2,
+    )
     return np.max(np.abs(arr2 / arr1 - 1))
+
+
+class PoissonGMLEResults(GenericLikelihoodModelResults):
+    """
+    Results class for PoissonGMLE
+
+    Parameters
+    ----------
+    model : PoissonGMLE
+        The estimated model.
+    mlefit : LikelihoodModelResults
+        The results of the maximum likelihood estimation.
+    """
+
+    def predict_distribution(self, exog=None, transform=True):
+        """
+        Predictive distribution at the estimated parameters
+
+        Parameters
+        ----------
+        exog : array_like, optional
+            Explanatory variables used to construct the predicted mean. If
+            None, the exog of the model is used.
+        transform : bool, optional
+            If the model was created with a formula, pass `exog` through the
+            formula. Default is True. Then `exog` holds the variables of the
+            formula in their original form, for example in a DataFrame.
+
+        Returns
+        -------
+        rv_frozen
+            A frozen `scipy.stats.poisson` distribution with `mu` set to the
+            predicted mean ``exp(exog @ params)``.
+
+        Notes
+        -----
+        .. versionadded:: 0.16.0
+        """
+        transform = bool_like(transform, "transform")
+        exog, _ = self._transform_predict_exog(exog, transform=transform)
+        return self.model.predict_distribution(exog, params=self.params)
 
 
 class PoissonGMLE(GenericLikelihoodModel):
@@ -55,12 +149,33 @@ class PoissonGMLE(GenericLikelihoodModel):
     methods and results are generic. Gradients and Hessian
     and all resulting statistics are based on numerical
     differentiation.
+
+    Parameters
+    ----------
+    endog : array_like
+        1-d endogenous response variable. The dependent variable.
+    exog : array_like, optional
+        A nobs x k array where `nobs` is the number of observations and
+        `k` is the number of regressors. An intercept is not included by
+        default.
+    loglike, score, hessian : callable, optional
+        Inherited from `GenericLikelihoodModel`, not needed for this model.
+    missing : str, optional
+        Available options are 'none', 'drop', and 'raise'. If 'none', no
+        nan checking is done. If 'drop', any observations with nans are
+        dropped. If 'raise', an error is raised. Default is 'none'.
+    extra_params_names : list of str, optional
+        Inherited from `GenericLikelihoodModel`, not needed for this model.
+    **kwds
+        Extra keyword arguments passed to `GenericLikelihoodModel`.
     """
+
+    results_class = PoissonGMLEResults
 
     # copied from discretemod.Poisson
     def nloglikeobs(self, params):
         """
-        Loglikelihood of Poisson model
+        Negative loglikelihood of Poisson model for each observation
 
         Parameters
         ----------
@@ -81,31 +196,66 @@ class PoissonGMLE(GenericLikelihoodModel):
         endog = self.endog
         return np.exp(XB) - endog*XB + np.log(factorial(endog))
 
-    def predict_distribution(self, exog):
+    def predict_distribution(self, exog=None, params=None):
         """
-        Return frozen scipy.stats distribution with mu at estimated prediction
+        Return frozen scipy.stats distribution with mu at the prediction
 
         Parameters
         ----------
-        exog : array_like
-            Explanatory variables used to construct the predicted mean.
+        exog : array_like, optional
+            Explanatory variables used to construct the predicted mean. If
+            None, the exog of the model is used.
+        params : array_like, optional
+            The parameters of the model.
+
+            .. deprecated:: 0.16.0
+
+               Without `params`, the parameters of a results instance
+               attached to the model as ``result`` are used, which ``fit``
+               does not do. `params` will be required after statsmodels 0.18
+               is released.
 
         Returns
         -------
         rv_frozen
-            A frozen `scipy.stats.poisson` distribution with `mu` set to
-            the predicted mean at `exog`.
+            A frozen `scipy.stats.poisson` distribution with `mu` set to the
+            predicted mean ``exp(exog @ params)``.
+
+        See Also
+        --------
+        PoissonGMLEResults.predict_distribution
+            The predictive distribution at the estimated parameters.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           `params` was added and `exog` is optional.
         """
-        if not hasattr(self, "result"):
-            # TODO: why would this be ValueError instead of AttributeError?
-            # TODO: Why even make this a Model attribute in the first place?
-            #  It belongs on the Results class
-            raise ValueError
+        if params is None:
+            if not hasattr(self, "result"):
+                raise ValueError(
+                    "params is required. The predict_distribution method of "
+                    "the results instance returned by fit uses the estimated "
+                    "parameters."
+                )
+            warnings.warn(
+                "Using the parameters of the results instance attached to the "
+                "model as result is deprecated, and params will be required "
+                "after statsmodels 0.18 is released. Pass params, or use the "
+                "predict_distribution method of the results instance returned "
+                "by fit.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            params = self.result.params
+        params = array_like(params, "params", ndim=1)
+        if exog is None:
+            exog = self.exog
         else:
-            result = self.result
-            params = result.params
-            mu = np.exp(np.dot(exog, params))
-            return stats.poisson(mu, loc=0)
+            exog = array_like(exog, "exog", maxdim=2)
+        mu = np.exp(np.dot(exog, params))
+        return stats.poisson(mu, loc=0)
 
 
 class PoissonOffsetGMLE(GenericLikelihoodModel):
@@ -127,8 +277,9 @@ class PoissonOffsetGMLE(GenericLikelihoodModel):
     exog : array_like, optional
         A nobs x k array where `nobs` is the number of observations and
         `k` is the number of regressors.
-    offset : ndarray, optional
-        Offset added to the linear predictor before computing the mean.
+    offset : array_like, optional
+        Offset added to the linear predictor before computing the mean,
+        1-d or a single column with one value for each observation.
     missing : str, optional
         Available options are 'none', 'drop', and 'raise'. If 'none', no
         nan checking is done. If 'drop', any observations with nans are
@@ -143,10 +294,12 @@ class PoissonOffsetGMLE(GenericLikelihoodModel):
         if offset is not None:
             if offset.ndim == 1:
                 offset = offset[:, None]  # need column
-            self.offset = offset.ravel()
-        else:
-            self.offset = 0.
+            # passed to the data handling so that rows with missing values
+            # are also dropped from the offset
+            kwds["offset"] = offset.ravel()
         super().__init__(endog, exog, missing=missing, **kwds)
+        if offset is None:
+            self.offset = 0.
 
 # this was added temporarily for bug-hunting, but should not be needed
 #    def loglike(self, params):
@@ -155,7 +308,7 @@ class PoissonOffsetGMLE(GenericLikelihoodModel):
     # original copied from discretemod.Poisson
     def nloglikeobs(self, params):
         """
-        Loglikelihood of Poisson model
+        Negative loglikelihood of Poisson model for each observation
 
         Parameters
         ----------
@@ -170,7 +323,9 @@ class PoissonOffsetGMLE(GenericLikelihoodModel):
 
         Notes
         -----
-        .. math:: \\ln L=\\sum_{i=1}^{n}\\left[-\\lambda_{i}+y_{i}x_{i}^{\\prime}\\beta-\\ln y_{i}!\\right]
+        .. math:: \\ln L=\\sum_{i=1}^{n}\\left[-\\lambda_{i}+y_{i}\\ln\\lambda_{i}-\\ln y_{i}!\\right]
+
+        where :math:`\\lambda_{i}=\\exp(offset_{i}+x_{i}^{\\prime}\\beta)`.
         """
 
         XB = self.offset + np.dot(self.exog, params)
@@ -209,25 +364,34 @@ class PoissonZiGMLE(GenericLikelihoodModel):
         dropped. If 'raise', an error is raised. Default is 'none'.
     **kwds
         Extra keyword arguments passed to the model.
+
+    Notes
+    -----
+    The parameters are the coefficients of `exog` followed by the
+    inflation parameter ``zi``. An observation is an excess zero with
+    probability :math:`1 / (1 + \\exp(zi))`, and otherwise Poisson
+    distributed with mean :math:`\\exp(offset + x^{\\prime}\\beta)`.
     """
 
     def __init__(self, endog, exog=None, offset=None, missing="none", **kwds):
+        offset = array_like(offset, "offset", optional=True, ndim=1)
+        if offset is not None:
+            # passed to the data handling so that rows with missing values
+            # are also dropped from the offset
+            kwds["offset"] = offset
         # let them be none in case user wants to use inheritance
         self.k_extra = 1
+        # TODO: it's not standard pattern to use default exog
+        if exog is None:
+            # constant only, created before the data handling so that names,
+            # degrees of freedom and missing value handling include it
+            exog = np.ones((len(endog), 1))
         super().__init__(
             endog, exog, missing=missing, extra_params_names=["zi"], **kwds
         )
-        offset = array_like(offset, "offset", optional=True, ndim=1)
-        if offset is not None:
-            if offset.ndim == 1:
-                offset = offset[:, None]  # need column
-            self.offset = offset.ravel()  # which way?
-        else:
+        if offset is None:
             self.offset = 0.
 
-        # TODO: it's not standard pattern to use default exog
-        if exog is None:
-            self.exog = np.ones((self.nobs, 1))
         self.nparams = self.exog.shape[1]
         # what's the shape in regression for exog if only constant
         self.start_params = np.hstack((np.ones(self.nparams), 0))
@@ -241,12 +405,13 @@ class PoissonZiGMLE(GenericLikelihoodModel):
     # original copied from discretemod.Poisson
     def nloglikeobs(self, params):
         """
-        Loglikelihood of Poisson model
+        Negative loglikelihood of zero-inflated Poisson model
 
         Parameters
         ----------
         params : array_like
-            The parameters of the model.
+            The parameters of the model, the coefficients of `exog` followed
+            by the inflation parameter ``zi``.
 
         Returns
         -------
@@ -256,7 +421,14 @@ class PoissonZiGMLE(GenericLikelihoodModel):
 
         Notes
         -----
-        .. math:: \\ln L=\\sum_{i=1}^{n}\\left[-\\lambda_{i}+y_{i}x_{i}^{\\prime}\\beta-\\ln y_{i}!\\right]
+        .. math:: \\ln L_{i}=\\ln\\left[w+(1-w)\\exp(-\\lambda_{i})\\right]
+
+        if :math:`y_{i}=0`, and otherwise
+
+        .. math:: \\ln L_{i}=\\ln(1-w)-\\lambda_{i}+y_{i}\\ln\\lambda_{i}-\\ln y_{i}!
+
+        where :math:`w=1/(1+\\exp(zi))` and
+        :math:`\\lambda_{i}=\\exp(offset_{i}+x_{i}^{\\prime}\\beta)`.
         """
         beta = params[:-1]
         gamm = 1 / (1 + np.exp(params[-1]))  # check this

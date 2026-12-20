@@ -1,0 +1,5 @@
+- The ``scale="X2"`` estimate of a ``GLM`` with a ``Binomial`` family and a
+  two-column (successes, failures) endog is Pearson's chi-square of the counts
+  divided by the residual degrees of freedom. It left out the number of
+  trials, so that the scale and the standard errors were too small. The scale
+  and the standard errors of such fits change. :pr:`11809`

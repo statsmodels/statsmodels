@@ -1,0 +1,5 @@
+- The pdf and logpdf of ``ExtremeValueCopula`` with the ``TEV`` dependence
+  function work. ``PickandDependence.deriv``, the numerical fallback for
+  dependence functions without a closed form derivative, called the function
+  without its parameters and raised a TypeError for every dependence function
+  with parameters. :pr:`12019`

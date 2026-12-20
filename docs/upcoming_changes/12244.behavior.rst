@@ -1,0 +1,9 @@
+- The functions and classes that now deprecate complex data with a nonzero
+  imaginary part, such as ``fdrcorrection``, ``cov2corr``, ``ztest``,
+  ``trim_mean`` and ``ECDF``, use complex data whose imaginary part is
+  exactly 0 as real data, as float32 for complex64 and float64 for
+  complex128, without a warning. Their results for such data were complex
+  and are now those of the real data. ``lilliefors`` and most asymmetric
+  kernels of ``pdf_kernel_asym`` and ``cdf_kernel_asym`` raised a
+  ``TypeError`` for such data and now give the results of the real data.
+  :pr:`12244`

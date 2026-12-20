@@ -7,6 +7,10 @@ License: Simplified-BSD
 from statsmodels.compat.numpy import inplace_reshape
 
 import numpy as np
+from scipy.linalg import lapack
+
+from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _to_float
 
 from . import tools
 from .initialization import Initialization, _StationaryInitializationError
@@ -18,6 +22,66 @@ _NOT_STATIONARY_MESSAGE = (
     " not exist. Use a different initialization, such as"
     " 'approximate_diffuse', for non-stationary models."
 )
+
+_EXPLOSIVE_MESSAGE = (
+    "The transition matrix of the states with stationary initialization has"
+    " an eigenvalue of modulus {modulus:.6g}, outside the unit circle, so the"
+    " states are explosive and their stationary distribution, from which the"
+    " initial state would be drawn, does not exist. Use stationary"
+    " parameters, which fit keeps in models created with"
+    " enforce_stationarity=True, or a diffuse initialization, such as"
+    " 'approximate_diffuse', for non-stationary models."
+)
+
+
+def _explosive_stationary_modulus(initialization, initial_state_cov, transition):
+    # For an explosive transition matrix, the discrete Lyapunov equation of the
+    # stationary initial state covariance has a solution, but it is not a
+    # covariance matrix if the shocks reach the explosive states. Returns the
+    # largest modulus of the eigenvalues of the transition matrix of the first
+    # block of states with stationary initialization whose solution has a
+    # negative eigenvalue and whose transition matrix is explosive, or None.
+    cov = np.asarray(initial_state_cov)
+    eps = np.finfo(float).eps
+    for index in initialization._stationary_blocks():
+        if len(index) == cov.shape[0]:
+            block_cov = np.real(cov)
+        else:
+            block_cov = np.real(cov[np.ix_(index, index)])
+        if not np.all(np.isfinite(block_cov)):
+            # Parameters that are not finite give a NaN loglikelihood anyway
+            continue
+        # A positive definite solution, the usual case, is a covariance
+        # matrix. Its Cholesky factorization tells this apart cheaply, which
+        # matters since MLEModel.loglike checks every evaluation.
+        if lapack.dpotrf(block_cov, lower=1, clean=0)[1] == 0:
+            continue
+        # A negative eigenvalue that is small compared with the largest one
+        # is a rounding error, with the tolerance of the unit root check
+        cov_eigvals = np.linalg.eigvalsh(block_cov)
+        if np.min(cov_eigvals) >= -np.sqrt(eps) * np.max(np.abs(cov_eigvals)):
+            continue
+        # The product of the largest eigenvalue of the transition matrix and
+        # its conjugate must exceed 1 by more than the tolerance of the unit
+        # root check, which covers moduli closer to 1 if a variance is negative
+        block = np.real(np.asarray(transition)[np.ix_(index, index)])
+        modulus = np.max(np.abs(np.linalg.eigvals(block)))
+        if modulus**2 > 1 + eps**0.25:
+            return modulus
+    return None
+
+
+def _check_explosive_stationary(initialization, initial_state_cov, transition):
+    # A simulation cannot draw the initial state from the stationary
+    # initialization of an explosive transition matrix, which is not a
+    # distribution
+    modulus = _explosive_stationary_modulus(
+        initialization, initial_state_cov, transition
+    )
+    if modulus is not None:
+        raise _StationaryInitializationError(
+            _EXPLOSIVE_MESSAGE.format(modulus=modulus)
+        )
 
 
 class OptionWrapper:
@@ -97,13 +161,16 @@ class Representation:
     Parameters
     ----------
     k_endog : ndarray or int
-        The observed time-series process :math:`y` if array like or the
-        number of variables in the process if an integer.
+        The observed time-series process :math:`y` if an ndarray, or the
+        number of variables in the process if an integer. An ndarray is read
+        as shaped (`nobs`, `k_endog`) if C-ordered and (`k_endog`, `nobs`) if
+        Fortran-ordered (see `bind`); a 1-dimensional array is a single
+        observation of `len(k_endog)` variables.
     k_states : int
         The dimension of the unobserved state process.
     k_posdef : int, optional
         The dimension of a guaranteed positive definite covariance matrix
-        describing the shocks in the measurement equation. Must be less than
+        describing the shocks in the transition equation. Must be less than
         or equal to `k_states`. Default is `k_states`.
     initial_variance : float, optional
         Initial variance used when approximate diffuse initialization is
@@ -113,10 +180,10 @@ class Representation:
         of {'diffuse', 'approximate_diffuse', 'stationary', 'known'}.
     initial_state : array_like, optional
         If `initialization='known'` is used, the mean of the initial state's
-        distribution.
+        distribution. May also be given as `constant`.
     initial_state_cov : array_like, optional
         If `initialization='known'` is used, the covariance matrix of the
-        initial state's distribution.
+        initial state's distribution. May also be given as `stationary_cov`.
     nobs : int, optional
         If an endogenous vector is not given (i.e., `k_endog` is an integer),
         the number of observations can optionally be specified. If not
@@ -143,6 +210,9 @@ class Representation:
     state_cov : array_like, optional
         The covariance matrix for the state equation :math:`Q`. Default is set
         to zeros.
+    statespace_classes : dict, optional
+        Dictionary mapping BLAS prefixes to Cython statespace classes. Default
+        is the classes defined in `statsmodels.tsa.statespace.tools`.
     **kwargs
         Additional keyword arguments. Not used directly. It is present to
         improve compatibility with subclasses, so that they can use `**kwargs`
@@ -161,7 +231,7 @@ class Representation:
     k_posdef : int
         The dimension of a guaranteed positive
         definite covariance matrix describing
-        the shocks in the measurement equation.
+        the shocks in the transition equation.
     shapes : dict of str to tuple
         A dictionary recording the initial shapes
         of each of the representation matrices as
@@ -396,6 +466,28 @@ class Representation:
         # Caches
         self._time_invariant = None
 
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        # A compiled statespace object that was not initialized is restored
+        # without its arrays for the initial state, so it cannot be
+        # initialized any more. Drop it; it is re-created on first use.
+        uninitialized = [
+            prefix
+            for prefix, statespace in self._statespaces.items()
+            if not statespace.initialized
+        ]
+        for prefix in uninitialized:
+            del self._statespaces[prefix]
+        # A compiled statespace object copies its matrices when it is pickled
+        # or deep-copied, so afterwards it no longer shares memory with the
+        # arrays in `_representations`, and new parameters written to those
+        # arrays would not reach it. Restore the shared memory.
+        for prefix, statespace in self._statespaces.items():
+            for name in self.shapes:
+                self._representations[prefix][name] = np.asarray(
+                    getattr(statespace, name)
+                )
+
     def __getitem__(self, key):
         _type = type(key)
         # If only a string is given then we must be getting an entire matrix
@@ -530,7 +622,14 @@ class Representation:
         Parameters
         ----------
         endog : array_like
-            An observed time-series process :math:`y`.
+            An observed time-series process :math:`y`. An ndarray is bound as
+            given (see `bind`); other input (such as a list or a pandas
+            object) is read as shaped (`nobs`, `k_endog`), or (`nobs`,) for a
+            single series.
+
+            .. versionchanged:: 0.16.0
+
+               Input other than an ndarray is accepted. It raised ValueError.
         **kwargs
             Keyword arguments to pass to the new state space representation
             model constructor. Those that are not specified are copied from
@@ -545,6 +644,8 @@ class Representation:
         If some system matrices are time-varying, then new time-varying
         matrices *must* be provided.
         """
+        if not isinstance(endog, np.ndarray):
+            endog = np.ascontiguousarray(endog)
         kwargs = self._clone_kwargs(endog, **kwargs)
         mod = self.__class__(**kwargs)
         mod.bind(endog)
@@ -559,13 +660,14 @@ class Representation:
         endog : array_like
             An observed time-series process :math:`y`.
         start : int, optional
-            The first period of a time-varying state space model to include in
-            the new model. Has no effect if the state space model is
-            time-invariant. Default is the initial period.
+            The first period of the current sample to include in the new
+            model, for the observed data and for any time-varying system
+            matrices. Default is the initial period. A negative value counts
+            from the end of the sample.
         end : int, optional
-            The last period of a time-varying state space model to include in
-            the new model. Has no effect if the state space model is
-            time-invariant. Default is the final period.
+            The end of the current sample to include in the new model,
+            excluded as in a slice. Default is the end of the sample. A
+            negative value counts from the end of the sample.
         **kwargs
             Keyword arguments to pass to the new state space representation
             model constructor. Those that are not specified are copied from
@@ -580,7 +682,7 @@ class Representation:
         This method does not allow replacing a time-varying system matrix with
         a time-invariant one (or vice-versa). If that is required, use `clone`.
         """
-        endog = np.atleast_1d(endog)
+        endog = array_like(endog, "endog", dtype=np.floating)
         if endog.ndim == 1:
             endog = endog[:, np.newaxis]
         nobs = len(endog)
@@ -701,8 +803,18 @@ class Representation:
         Parameters
         ----------
         new_endog : array_like
-            New observation data to compare against the currently bound
+            New observation data, shaped (`nobs`, `k_endog`), or (`nobs`,)
+            for a single series, to compare against the currently bound
             endogenous data.
+
+            .. versionchanged:: 0.16.0
+
+               A 1-dimensional `new_endog` of a model with a single series
+               is compared observation by observation. Each of its values
+               was compared with every observation, so that nearly all of
+               them were reported as revisions. A list is accepted (it
+               raised if longer than the data), and a number of columns
+               other than `k_endog` raises ValueError.
         tolerance : float, optional
             Tolerance used when comparing values to determine whether a
             change represents a revision. Default is 1e-10.
@@ -719,6 +831,9 @@ class Representation:
             was previously missing).
         """
         # TODO: move this function to tools?
+        new_endog = array_like(
+            new_endog, "new_endog", dtype=None, ndim=2, shape=(None, self.k_endog)
+        )
         endog = self.endog.T
         if len(new_endog) < len(endog):
             raise ValueError(
@@ -821,9 +936,24 @@ class Representation:
 
         Although this class (Representation) has stringent `bind` requirements,
         it is assumed that it will rarely be used directly.
+
+        .. versionchanged:: 0.16.0
+
+           New data bound to a model that has already been filtered is used
+           by the next run. The filter kept using the data, and its missing
+           values, from the first run, or raised an error if there were more
+           observations.
+
+        .. versionchanged:: 0.16.0
+
+           Integer and boolean `endog` is converted to double. With small integer
+           `endog` and system matrices, such as int8, the model was filtered in single
+           precision.
         """
         if not isinstance(endog, np.ndarray):
             raise ValueError("Invalid endogenous array; must be an ndarray.")
+        # small integer endog and system matrices would select single precision
+        endog = _to_float(endog)
 
         # Make sure we have a 2-dimensional array
         # Note: reshaping a 1-dim array into a 2-dim array by changing the
@@ -868,10 +998,6 @@ class Representation:
                 "Invalid endogenous array; must be ordered in contiguous memory."
             )
 
-        # We may still have a non-fortran contiguous array, so double-check
-        if not endog.flags["F_CONTIGUOUS"]:
-            endog = np.asfortranarray(endog)
-
         # Set a flag for complex data
         self._complex_endog = np.iscomplexobj(endog)
 
@@ -879,9 +1005,19 @@ class Representation:
         self.endog = endog
         self.nobs = self.endog.shape[1]
 
+        # A compiled statespace object holds a copy of the data and the
+        # pattern of missing values in it from when it was created: if the
+        # data changed, drop it (and the copies of the system matrices it
+        # shares), so that the next run creates it from the new data
+        for prefix in list(getattr(self, "_representations", {})):
+            if not np.array_equal(
+                self._representations[prefix]["obs"], endog, equal_nan=True
+            ):
+                del self._representations[prefix]
+                self._statespaces.pop(prefix, None)
+
         # Reset shapes
-        if hasattr(self, "shapes"):
-            self.shapes["obs"] = self.endog.shape
+        self.shapes["obs"] = self.endog.shape
 
     def initialize(
         self,
@@ -977,8 +1113,12 @@ class Representation:
         stationary_cov : array_like
             Known covariance matrix of the initial state vector.
         """
-        constant = np.asarray(constant, order="F")
-        stationary_cov = np.asarray(stationary_cov, order="F")
+        constant = array_like(
+            constant, "constant", dtype=None, mindim=0, shape=(None,), order="F"
+        )
+        stationary_cov = array_like(
+            stationary_cov, "stationary_cov", dtype=None, shape=(None, None), order="F"
+        )
 
         if not constant.shape == (self.k_states,):
             raise ValueError(
@@ -1086,14 +1226,38 @@ class Representation:
         ``numpy.linalg.LinAlgError`` that says that the transition matrix is
         not stationary to numerical precision, and ``MLEModel.loglike``
         returns ``-inf``. Use ``initialize_approximate_diffuse`` or
-        ``initialize_diffuse`` for such models. Explosive transition matrices
-        that are not close to a unit root are not detected.
+        ``initialize_diffuse`` for such models.
 
-        .. versionchanged:: 0.15.1
+        If the transition matrix is explosive, with an eigenvalue outside the
+        unit circle, for example if an AR(1) coefficient is 1.2, the equation
+        has a solution, but it is not a covariance matrix if it has a negative
+        eigenvalue. The Kalman filter starts from this solution all the same.
+        The loglikelihood of a period in which the variance of the forecast
+        error of an observation is not positive is NaN, so that the
+        loglikelihood of the filter output is NaN; if all variances are
+        positive, it is finite. ``MLEModel.loglike`` returns ``-inf``, as at a
+        unit root, so that a fit does not end at such parameters. A
+        simulation that draws the initial state from the initialization or
+        from the predicted state distribution computed from it (``simulate``
+        without ``initial_state``, or with
+        ``pretransformed_initial_state=False``) and the simulation smoother
+        raise a ``numpy.linalg.LinAlgError``. A simulation from a given initial
+        state (``initial_state`` with ``pretransformed_initial_state=True``,
+        the default) does not use the initial state covariance and runs.
+
+        .. versionchanged:: 0.16.0
 
            A transition matrix with a unit root raises or gives ``-inf``
            instead of being filtered with an initial state covariance that
            has negative variances.
+
+           For an explosive transition matrix, the loglikelihood of the filter
+           output is NaN where a forecast error variance is not positive, and
+           ``MLEModel.loglike`` returns ``-inf``. The filter skipped such
+           observations, as those with a zero variance, which could give a
+           loglikelihood of exactly 0. Simulations that use the initial state
+           covariance raise instead of returning NaN or values drawn with a
+           matrix that is not a covariance matrix.
         """
         self.initialize("stationary")
 
@@ -1101,9 +1265,8 @@ class Representation:
         """Initialize the statespace model as diffuse"""
         self.initialize("diffuse")
 
-    def _initialize_representation(self, prefix=None):
-        if prefix is None:
-            prefix = self.prefix
+    def _initialize_representation(self):
+        prefix = self.prefix
         dtype = tools.prefix_dtype_map[prefix]
 
         # If the dtype-specific representation matrices do not exist, create
@@ -1170,10 +1333,13 @@ class Representation:
 
         return prefix, dtype, create
 
-    def _initialize_state(self, prefix=None, complex_step=False):
+    def _initialize_state(self, prefix=None, complex_step=False, check_stationary=True):
         # TODO once the transition to using the Initialization objects is
         # complete, this should be moved entirely to the _{{prefix}}Statespace
         # object.
+        # check_stationary=False skips the check of the stationary initial
+        # state covariance, for a caller that does not use it (a simulation
+        # from a given initial state).
         if prefix is None:
             prefix = self.prefix
 
@@ -1191,7 +1357,7 @@ class Representation:
                 raise _StationaryInitializationError(
                     f"{exc} {_NOT_STATIONARY_MESSAGE}"
                 ) from exc
-            if self.initialization._uses_stationary():
+            if check_stationary and self.initialization._uses_stationary():
                 self._check_stationary_initialization(prefix)
         else:
             raise RuntimeError("Statespace model not initialized.")
@@ -1223,6 +1389,18 @@ class Representation:
                     f" variances. {_NOT_STATIONARY_MESSAGE}"
                 )
 
+    def _check_explosive_stationary_initialization(self):
+        # Raises for the stationary initialization of an explosive transition
+        # matrix, whose Lyapunov solution is not a covariance matrix, after
+        # the state has been initialized. MLEModel.loglike turns this into
+        # -inf, as at a unit root; filtering does not raise.
+        prefix = self.prefix
+        _check_explosive_stationary(
+            self.initialization,
+            self._statespaces[prefix].initial_state_cov,
+            self._representations[prefix]["transition"][..., 0],
+        )
+
 
 class FrozenRepresentation:
     """
@@ -1246,7 +1424,7 @@ class FrozenRepresentation:
     k_posdef : int
         The dimension of a guaranteed positive definite
         covariance matrix describing the shocks in the
-        measurement equation.
+        transition equation.
     dtype : dtype
         Datatype of representation matrices
     prefix : str
@@ -1287,11 +1465,16 @@ class FrozenRepresentation:
         The state vector used to initialize the Kalman filter.
     initial_state_cov : ndarray
         The state covariance matrix used to initialize the Kalman filter.
-    initial_diffuse_state_cov : ndarray
+    initial_diffuse_state_cov : ndarray or None
         The diffuse part of the state covariance matrix used to initialize
-        the Kalman filter.
+        the Kalman filter. None if the model has no initialization.
     initial_variance : float
-        Initial variance used for approximate diffuse initialization.
+        The `initial_variance` of the model: the variance used by an
+        approximate diffuse initialization unless another one is given.
+
+        .. versionchanged:: 0.16.0
+
+           It was always None.
     model : Representation
         The Statespace representation model from which this snapshot was
         taken.
@@ -1320,6 +1503,7 @@ class FrozenRepresentation:
         "initialization",
         "initial_state",
         "initial_state_cov",
+        "initial_diffuse_state_cov",
         "initial_variance",
     ]
     _attributes = _model_attributes
@@ -1378,9 +1562,14 @@ class FrozenRepresentation:
 
         # Save the state space initialization
         self.initialization = model.initialization
+        self.initial_variance = model.initial_variance
 
         if model.initialization is not None:
-            model._initialize_state()
+            # Keep the initial state used by the last run of the filter: the
+            # smoother uses it, and it may have been computed for complex-step
+            # differentiation, which a new initialization would undo
+            if not model._statespaces[self.prefix].initialized:
+                model._initialize_state()
             self.initial_state = np.array(
                 model._statespaces[self.prefix].initial_state, copy=True
             )

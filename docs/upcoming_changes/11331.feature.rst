@@ -1,0 +1,3 @@
+- ``MixedLMResults.t_test`` accepts named fixed-effect restrictions as a
+  comma-separated string or a list of strings, including nonzero null
+  values. :issue:`2900`, :pr:`11331`

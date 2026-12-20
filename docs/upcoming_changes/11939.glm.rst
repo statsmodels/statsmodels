@@ -1,0 +1,5 @@
+- The IRLS fit of ``GLM`` with the canonical link could end with negative
+  fitted means, for example for the ``Gamma`` family with its inverse power
+  link, often with ``converged`` ``True``. A step that gives a negative
+  mean of a family with a positive mean is now halved, as in ``glm.fit`` of
+  R. :issue:`1932`, :pr:`11939`

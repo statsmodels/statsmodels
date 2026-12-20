@@ -1,0 +1,3 @@
+- Non-integer values in an array of ``lags`` of ``acorr_ljungbox`` or of
+  ``power`` of ``linear_reset`` warn with a FutureWarning and will raise
+  ValueError in statsmodels 0.18.0. They are truncated, as before. :pr:`12168`

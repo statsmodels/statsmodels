@@ -7,6 +7,7 @@ License: BSD-3
 import numpy as np
 
 from statsmodels.tools.tools import Bunch, add_constant
+from statsmodels.tools.validation.validation import _check_complex
 from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
 from statsmodels.tsa.arima.params import SARIMAXParams
 from statsmodels.tsa.arima.specification import SARIMAXSpecification
@@ -74,6 +75,12 @@ def statespace(endog, exog=None, order=(0, 0, 0),
     -----
     The primary reference is [1]_.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` or ``exog`` with a nonzero imaginary part is deprecated and
+       gives a ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18
+       is released.
+
     References
     ----------
     .. [1] Durbin, James, and Siem Jan Koopman. 2012.
@@ -82,6 +89,8 @@ def statespace(endog, exog=None, order=(0, 0, 0),
     """
     # Handle including the constant (need to do it now so that the constant
     # parameter can be included in the specification as part of `exog`.)
+    endog = _check_complex(endog, "endog")
+    exog = _check_complex(exog, "exog")
     if include_constant:
         exog = np.ones_like(endog) if exog is None else add_constant(exog)
 

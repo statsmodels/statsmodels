@@ -1,0 +1,5 @@
+- ``QuantReg`` scales the kernel bandwidth by the standard deviation of the
+  residuals instead of that of ``endog``, as R's quantreg does. Standard
+  errors, ``bandwidth`` and ``sparsity`` change when the residual standard
+  deviation is the smaller term, and fits with the default
+  ``bandwidth_scale`` warn. :pr:`11738`

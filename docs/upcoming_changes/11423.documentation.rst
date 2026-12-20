@@ -1,0 +1,3 @@
+- The examples of ``bkfilter``, ``cffilter``, ``hamilton_filter`` and
+  ``hpfilter`` set the index with ``set_axis`` instead of passing an array to
+  ``DataFrame.set_index``, which pandas 3.2 deprecates. :pr:`11423`

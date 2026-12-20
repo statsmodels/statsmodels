@@ -1,0 +1,2 @@
+- ``TukeyHSDResults.halfwidths`` of a comparison of two groups has the shape
+  (2,), so results computed from it change shape. :pr:`11890`

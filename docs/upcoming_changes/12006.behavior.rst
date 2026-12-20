@@ -1,0 +1,5 @@
+- ``BernsteinDistribution.rvs`` draws from the distribution with the cdf and
+  pdf of the class. The shape parameters of the beta distributions that are
+  mixed over the grid cells were off by one cell, so the draws were slightly
+  more concentrated towards 0 than the distribution; the draws for a given seed
+  change. :pr:`12006`

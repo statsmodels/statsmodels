@@ -1,0 +1,14 @@
+- With ``EstimatorSettings(efficient=True, randomize=False)``, the data is
+  split into ``nobs // n_sub`` blocks of consecutive observations, the
+  remaining observations are spread over the blocks, and the scale factor of
+  each block uses its number of observations. The last block of
+  ``nobs % n_sub`` observations and the random sub-samples with
+  ``nobs < n_sub`` had a wrong scale factor, and the estimation raised
+  ``ValueError`` if the last block had no more observations than variables,
+  for example with ``nobs=1001`` and the default ``n_sub=50``. This applies to
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariate`,
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariateConditional`,
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelReg` and
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelCensoredReg`. The
+  bandwidths do not change if ``n_sub`` divides ``nobs``, and change otherwise
+  and if ``nobs < n_sub``. :pr:`11848`

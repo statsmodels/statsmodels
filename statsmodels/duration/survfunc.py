@@ -3,7 +3,8 @@ import pandas as pd
 from scipy.stats.distributions import chi2, norm
 
 from statsmodels.graphics import utils
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 def _calc_survfunc_right(time, status, weights=None, entry=None, compress=True,
@@ -92,9 +93,11 @@ def _calc_survfunc_right(time, status, weights=None, entry=None, compress=True,
         n = n[ii]
         utime = utime[ii]
 
-    # The survival function probabilities.
+    # The survival function probabilities.  Everyone at risk fails when n
+    # equals d. With fractional weights and entry times n is a difference of
+    # cumulative sums and equals d only up to rounding.
     sp = 1 - d / n.astype(np.float64)
-    ii = sp < 1e-16
+    ii = (sp < 1e-16) | np.isclose(n, d, rtol=1e-12, atol=0)
     sp[ii] = 1e-16
     sp = np.log(sp)
     sp = np.cumsum(sp)
@@ -104,23 +107,18 @@ def _calc_survfunc_right(time, status, weights=None, entry=None, compress=True,
     if not retall:
         return sp, utime, rtime, n, d
 
-    # Standard errors
-    if weights is None:
-        # Greenwood's formula
-        denom = n * (n - d)
-        denom = np.clip(denom, 1e-12, np.inf)
-        se = d / denom.astype(np.float64)
-        se[(n == d) | (n == 0)] = np.nan
-        se = np.cumsum(se)
-        se = np.sqrt(se)
-        locs = np.isfinite(se) | (sp != 0)
-        se[locs] *= sp[locs]
-        se[~locs] = np.nan
-    else:
-        # Tsiatis' (1981) formula
-        se = d / (n * n).astype(np.float64)
-        se = np.cumsum(se)
-        se = np.sqrt(se)
+    # Standard errors, Greenwood's formula.  With frequency weights n and d
+    # are weighted counts, so integer weights give the standard errors of
+    # the data with each row repeated by its weight.
+    denom = n * (n - d)
+    denom = np.clip(denom, 1e-12, np.inf)
+    se = d / denom.astype(np.float64)
+    se[ii | (n == 0)] = np.nan
+    se = np.cumsum(se)
+    se = np.sqrt(se)
+    locs = np.isfinite(se) | (sp != 0)
+    se[locs] *= sp[locs]
+    se[~locs] = np.nan
 
     return sp, se, utime, rtime, n, d
 
@@ -181,12 +179,16 @@ def _calc_incidence_right(time, status, weights=None):
         return ip, None, utime
     se = []
     da = sum(d)
+    # The Greenwood terms of the all-cause survival function.  If everyone at
+    # risk fails, which can only happen at the last time, the term is
+    # infinite, but it is multiplied by the square of the change of the
+    # incidence after that time, which is zero.
+    rg = np.divide(da, n * (n - da), out=np.zeros(len(n)), where=n > da)
     for k in range(ngrp):
 
-        ra = da / (n * (n - da))
-        v = ip[k]**2 * np.cumsum(ra)
-        v -= 2 * ip[k] * np.cumsum(ip[k] * ra)
-        v += np.cumsum(ip[k]**2 * ra)
+        v = ip[k]**2 * np.cumsum(rg)
+        v -= 2 * ip[k] * np.cumsum(ip[k] * rg)
+        v += np.cumsum(ip[k]**2 * rg)
 
         ra = (n - d[k]) * d[k] / n
         v += np.cumsum(sp0**2 * ra)
@@ -242,19 +244,53 @@ class CumIncidenceRight:
     title : str, optional
         Optional title used for plots and summary output.
     freq_weights : array_like, optional
-        Optional frequency weights
+        Optional frequency weights.  With `exog`, they are only used to
+        average the local estimates, see Notes.
+
+        .. versionchanged:: 0.16.0
+
+           With `exog`, each weight is used for its own observation. Before,
+           the weights were used in the order of the observations sorted by
+           time, which changed the estimate unless `time` was sorted.
+
+       Complex ``time`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     exog : array_like, optional
         Optional, if present used to account for violation of
         independent censoring.
+
+        .. versionchanged:: 0.16.0
+
+           With tied times, the local estimates use the weighted numbers at
+           risk and of failures at each time. Before, the number at risk at
+           a tied time only included the last of the tied observations, so
+           that the estimates were too large and could exceed 1.
     bw_factor : float, optional
         Band-width multiplier for kernel-based estimation.  Only
-        used if exog is provided.
+        used if exog is provided.  See Notes for the bandwidth of each
+        kernel.
     dimred : bool, optional
         If True, proportional hazards regression models are used to
         reduce exog to two columns by predicting overall events and
-        censoring in two separate models.  If False, exog is used
+        censoring in two separate models.  The kernel weights of every
+        cause use these two columns.  If False, exog is used
         directly for calculating kernel weights without dimension
         reduction.
+
+        .. versionchanged:: 0.16.0
+
+           The two models are fit to the events of any cause and to the
+           censoring. Before, they were fit to the events of the first cause
+           and to the censoring or the events of any other cause, so that
+           with two or more causes the estimates change. With one cause, the
+           estimates are unchanged.
+    kernel : {"sum", "product"}, optional
+        The kernel for kernel-based estimation, the sum (the default) or
+        the product of a Gaussian kernel in each predictor.  Only used if
+        exog is provided.  See Notes.
+
+        .. versionadded:: 0.16.0
 
     Attributes
     ----------
@@ -263,9 +299,15 @@ class CumIncidenceRight:
     cinc : list of ndarray
         cinc[k-1] contains the estimated cumulative incidence rates
         for outcome k=1,2,...
-    cinc_se : list of ndarray or None
-        The standard errors for the values in `cinc`.  Not available when
-        exog and/or frequency weights are provided.
+    cinc_se : list of ndarray, ndarray or None
+        The standard errors for the values in `cinc`.  Not available with
+        frequency weights, when it is None, or with exog, when it is an
+        array of NaN with a row for each cause.
+
+        .. versionchanged:: 0.16.0
+
+           If everyone at risk fails at the last time, the standard errors
+           at that time are finite. Before, they were NaN.
 
     Notes
     -----
@@ -276,6 +318,28 @@ class CumIncidenceRight:
     (2004) for estimation of the marginal survival function.  The
     approach removes bias resulting from dependent censoring when the
     censoring becomes independent conditioned on the columns of exog.
+
+    The local estimates weight each observation by a kernel of the
+    differences ``d1, ..., dp`` between its predictors and the predictors
+    of the point.  The predictors are two standardized risk scores if
+    dimred is True, and the p columns of exog otherwise.
+    ``kernel="sum"`` uses ``exp(-d1**2 / h**2) + ... + exp(-dp**2 / h**2)``,
+    the sum of a Gaussian kernel in each predictor, with bandwidth
+    ``h = bw_factor * n**(-1/3)``, where n is the number of observations.
+    ``kernel="product"`` divides the columns of exog by their standard
+    deviations if dimred is False, and uses
+    ``exp(-(d1**2 + ... + dp**2) / h**2)``, the product of the Gaussian
+    kernels, with bandwidth ``h = bw_factor * n**(-1/(4 + p))``.
+    See `SurvfuncRight` for the connection to Zeng (2004) and the
+    trade-off between the two kernels.  The smaller bandwidths of Zeng
+    (2004), multiples of ``n**(-1/3)``, are the undersmoothing needed for
+    root-n inference on the averaged estimate, and with exog these
+    estimates report no standard errors (`cinc_se` is NaN).
+
+    With exog, the frequency weights are only used to average the local
+    estimates.  They do not change the kernel weights, the bandwidth or the
+    proportional hazards regressions, so integer weights do not give the
+    same estimate as repeating each row.
 
     References
     ----------
@@ -303,11 +367,14 @@ class CumIncidenceRight:
             freq_weights=None,
             exog=None,
             bw_factor=1.,
-            dimred=True
+            dimred=True,
+            *,
+            kernel="sum",
     ):
 
+        kernel = string_like(kernel, "kernel", options=("sum", "product"))
+        time = self.time = array_like(time, "time", dtype=None, allow_complex=False)
         _checkargs(time, status, None, freq_weights, None)
-        time = self.time = np.asarray(time)
         status = self.status = np.asarray(status)
         if freq_weights is not None:
             freq_weights = self.freq_weights = np.asarray(freq_weights)
@@ -315,15 +382,9 @@ class CumIncidenceRight:
 
         if exog is not None:
             from ._kernel_estimates import _kernel_cumincidence
-            exog = self.exog = np.asarray(exog)
-            nobs = exog.shape[0]
-            kw = nobs**(-1/3.0) * bw_factor
-
-            def kfunc(x):
-                return np.exp(-x ** 2 / kw ** 2).sum(1)
-
-            x = _kernel_cumincidence(time, status, exog, kfunc, freq_weights,
-                                     dimred)
+            exog = self.exog = array_like(exog, "exog", dtype=np.floating)
+            x = _kernel_cumincidence(time, status, exog, freq_weights, dimred,
+                                     kernel, bw_factor)
             self.times = x[0]
             self.cinc = x[1]
             self.cinc_se = np.full_like(x[1], np.nan)
@@ -360,13 +421,33 @@ class SurvfuncRight:
     title : str, optional
         Optional title used for plots and summary output.
     freq_weights : array_like, optional
-        Optional frequency weights
+        Optional frequency weights.  With `exog`, they are only used to
+        average the local estimates, see Notes.
+
+        .. versionchanged:: 0.16.0
+
+           With `exog`, each weight is used for its own observation. Before,
+           the weights were used in the order of the observations sorted by
+           time, which changed the estimate unless `time` was sorted.
     exog : array_like, optional
         Optional, if present used to account for violation of
         independent censoring.
+
+        .. versionchanged:: 0.16.0
+
+           With tied times, the local estimates use the weighted numbers at
+           risk and of failures at each time. Before, each of the tied
+           observations had its own number at risk, so that the estimates
+           depended on the order of the tied observations.
     bw_factor : float, optional
         Band-width multiplier for kernel-based estimation.  Only used
-        if exog is provided.
+        if exog is provided.  See Notes for the bandwidth of each kernel.
+    kernel : {"sum", "product"}, optional
+        The kernel for kernel-based estimation, the sum (the default) or
+        the product of a Gaussian kernel in each of the two risk scores.
+        Only used if exog is provided.  See Notes.
+
+        .. versionadded:: 0.16.0
 
     Attributes
     ----------
@@ -374,8 +455,20 @@ class SurvfuncRight:
         The estimated value of the survivor function at each time
         point in `surv_times`.
     surv_prob_se : ndarray
-        The standard errors for the values in `surv_prob`.  Not available
-        if exog is provided.
+        The standard errors for the values in `surv_prob`, from Greenwood's
+        formula.  Not available if exog is provided.
+
+        .. versionchanged:: 0.16.0
+
+           With ``freq_weights``, Greenwood's formula is used with the
+           weighted counts, as without weights.  Previously Tsiatis'
+           standard error of the cumulative hazard, which is on the log
+           scale, was returned.
+
+           At a time when everyone at risk fails the standard error is NaN
+           and the survival probability 0, also if rounding makes the
+           weighted counts of the risk set and of the events differ
+           (fractional weights with ``entry``).
     surv_times : ndarray
         The points where the survival function changes.
     n_risk : ndarray
@@ -393,7 +486,56 @@ class SurvfuncRight:
     averaged.  This procedure gives an estimate of the marginal
     survival function that accounts for dependent censoring as long as
     the censoring becomes independent when conditioning on the
-    covariates in exog.  See Zeng et al. (2004) for details.
+    covariates in exog.  See Zeng (2004) for details.
+
+    The local estimate around a point is a Kaplan-Meier estimate in which
+    each observation has a kernel weight.  Two proportional hazards
+    regressions on exog, one for the events and one for the censoring,
+    reduce exog to two risk scores (their linear predictors).  The kernel
+    weight of an observation depends on the differences ``d1`` and ``d2``
+    between its scores and the scores of the point:
+
+    * ``kernel="sum"`` uses ``exp(-d1**2 / h**2) + exp(-d2**2 / h**2)``, the
+      sum of a Gaussian kernel in each score, with bandwidth
+      ``h = bw_factor * n**(-1/3)``, where n is the number of observations.
+    * ``kernel="product"`` divides the two scores by their standard
+      deviations, and uses ``exp(-(d1**2 + d2**2) / h**2)``, the product of
+      the two Gaussian kernels, with bandwidth ``h = bw_factor * n**(-1/6)``.
+      This is the rate ``n**(-1/(4 + d))`` for ``d = 2`` predictors, which
+      balances the bias and the variance of the local estimates.
+
+    Zeng (2004) uses the product kernel, on scores that are not
+    standardized, with bandwidths that are multiples of ``n**(-1/3)``;
+    ``bw_factor = n**(-1/6)`` gives that rate with ``kernel="product"``.
+    That smaller bandwidth is the undersmoothing needed for root-n
+    inference on the averaged estimate, and with exog these estimates
+    report no standard errors (`surv_prob_se` is NaN).
+    The sum kernel gives an observation that is close to the point in one
+    score only about half of the largest weight, so its local estimates
+    are not local in both scores at once.  In simulations with dependent
+    censoring, the product kernel had a smaller bias over most of the
+    curve, but more variance late in the curve, where few observations
+    remain at risk, and the rate ``n**(-1/3)`` gave a larger error there
+    than ``n**(-1/6)``.  The sum kernel averages over more neighbours,
+    which gives it less variance, but in the middle of the curve its bias
+    shrank only slowly as n grew.
+
+    With exog, the frequency weights are only used to average the local
+    estimates.  They do not change the kernel weights, the bandwidth or the
+    proportional hazards regressions, so integer weights do not give the
+    same estimate as repeating each row.
+
+    .. versionchanged:: 0.16.0
+
+       The arguments are converted to arrays before they are checked. Before,
+       a list `exog` raised an ``AttributeError``, and with lists `time` and
+       `entry`, an entry time on or after the event time was not detected.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``time``, ``status``, ``entry`` or ``freq_weights`` with a nonzero
+       imaginary part is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
 
     References
     ----------
@@ -404,31 +546,35 @@ class SurvfuncRight:
     """
 
     def __init__(self, time, status, entry=None, title=None,
-                 freq_weights=None, exog=None, bw_factor=1.):
+                 freq_weights=None, exog=None, bw_factor=1., *,
+                 kernel="sum"):
 
+        kernel = string_like(kernel, "kernel", options=("sum", "product"))
+        # Convert before the checks, which need arrays
+        time = self.time = array_like(time, "time", dtype=None, allow_complex=False)
+        status = self.status = array_like(
+            status, "status", dtype=None, allow_complex=False
+        )
+        freq_weights = self.freq_weights = array_like(
+            freq_weights, "freq_weights", dtype=None, optional=True, allow_complex=False
+        )
+        entry = array_like(
+            entry, "entry", dtype=None, optional=True, allow_complex=False
+        )
+        exog = array_like(exog, "exog", dtype=None, optional=True)
         _checkargs(time, status, entry, freq_weights, exog)
-        time = self.time = np.asarray(time)
-        status = self.status = np.asarray(status)
-        self.freq_weights = None
-        if freq_weights is not None:
-            freq_weights = self.freq_weights = np.asarray(freq_weights)
 
         if entry is not None:
-            entry = self.entry = np.asarray(entry)
+            self.entry = entry
 
         self.title = "" if not title else title
         if exog is not None:
             if entry is not None:
                 raise ValueError("exog and entry cannot both be present")
             from ._kernel_estimates import _kernel_survfunc
-            exog = self.exog = np.asarray(exog)
-            nobs = exog.shape[0]
-            kw = nobs**(-1/3.0) * bw_factor
-
-            def kfunc(x):
-                return np.exp(-x ** 2 / kw ** 2).sum(1)
-
-            x = _kernel_survfunc(time, status, exog, kfunc, freq_weights)
+            self.exog = exog
+            x = _kernel_survfunc(time, status, exog, freq_weights, kernel,
+                                 bw_factor)
             self.surv_prob = x[0]
             self.surv_times = x[1]
             self.surv_prob_se = np.full(x[1].shape, np.nan)
@@ -509,15 +655,15 @@ class SurvfuncRight:
         treated as equal to 1 - `p`.  If the estimated survival function
         equals 1 - `p` at an event time, for example 1/2 at the sixth of
         12 distinct uncensored event times for ``p=0.5``, that time is not
-        the quantile and the next event time is returned.  R
-        (``survival::quantile.survfit``) returns the midpoint of the two
-        event times in this case.  For the uncensored times 1, ..., 12
-        and ``p=0.5`` the median is 7 here and 6.5 in R.  The result is
+        the quantile and the next event time is returned, not the midpoint
+        of the two event times that some definitions use.  For the
+        uncensored times 1, ..., 12 and ``p=0.5`` the median is 7, and the
+        midpoint would be 6.5.  The result is
         nan if the survival function never gets below 1 - `p`, for example
         if all observations after the last time at which the curve is above
         1 - `p` are censored.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Survival probabilities that equal 1 - `p` up to rounding error
            are treated as equal.  Previously the result could depend on the
@@ -567,8 +713,11 @@ class SurvfuncRight:
         Notes
         -----
         The confidence interval is obtained by inverting Z-tests.  The
-        limits of the confidence interval will always be observed
+        finite limits of the confidence interval are always observed
         event times.
+        If the confidence interval extends beyond the last event time,
+        the upper limit is inf, and if no event time is in the confidence
+        interval, both limits are NaN.
 
         References
         ----------
@@ -690,18 +839,18 @@ class SurvfuncRight:
         The band follows Hall and Wellner (1980) and Klein and
         Moeschberger (2003), eqs. 4.4.4-4.4.5, with the total sample size
         ``n`` (the sum of ``freq_weights`` if given), the Greenwood
-        variance and the critical value 1.3581.  It agrees with the
-        Hall-Wellner helper functions of the R package ``km.ci`` at
-        ``k = 1.3581``.  ``km.ci(..., method="loghall")`` uses a critical
-        value that depends on the range of times covered by the band
-        (1.3364 for the ``bmt`` ALL group), so its limits differ slightly.
+        variance and the critical value 1.3581, the limit of the critical
+        value for a band over the whole range of times.  Implementations
+        that use a critical value that depends on the range of times
+        covered by the band (1.3364 for the ``bmt`` ALL group) give
+        slightly different limits.
 
         With left truncation (``entry`` is given), ``n`` is still the
         number of records (the sum of ``freq_weights`` if given), which
         includes subjects that enter after the early event times, and not
         the number at risk at any time.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The band uses the total sample size ``n`` instead of the number
            at risk at each time, and the Greenwood variance also when
@@ -714,8 +863,7 @@ class SurvfuncRight:
             raise ValueError("alpha must be set to 0.05")
 
         transform = string_like(transform, "transform", options=("log", "arcsin"))
-        # Greenwood sum.  surv_prob_se uses Tsiatis' formula when
-        # freq_weights are given, so it is not used here.
+        # Greenwood sum, (surv_prob_se / surv_prob)**2.
         n_risk = np.asarray(self.n_risk, dtype=np.float64)
         n_events = np.asarray(self.n_events, dtype=np.float64)
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -752,7 +900,7 @@ class SurvfuncRight:
 def survdiff(time, status, group, weight_type=None, strata=None,
              entry=None, **kwargs):
     """
-    Test for the equality of two survival distributions
+    Test for the equality of survival distributions
 
     Parameters
     ----------
@@ -763,7 +911,7 @@ def survdiff(time, status, group, weight_type=None, strata=None,
         event occurred, status=0 indicates that the observation was
         censored.
     group : array_like
-        Indicators of the two groups
+        The group labels. There can be two or more groups.
     weight_type : str, optional
         The following weight types are implemented:
 
@@ -775,23 +923,48 @@ def survdiff(time, status, group, weight_type=None, strata=None,
         - gb : Gehan-Breslow, weights by the number at risk
         - tw : Tarone-Ware, weights by the square root of the number at risk
 
+        .. versionchanged:: 0.16.0
+
+           With `entry`, S of the Fleming-Harrington weights is the pooled
+           survival function with delayed entry. Before, the weights, the
+           statistic and the p-value were NaN.
     strata : array_like, optional
         Optional stratum indicators for a stratified test
     entry : array_like, optional
         Entry times to handle left truncation. The subject is not in
         the risk set on or before the entry time.
 
+        .. versionchanged:: 0.16.0
+
+           With `strata`, each stratum uses the entry times of its own
+           subjects. Before, `strata` and `entry` together raised an
+           ``IndexError``.
+    **kwargs
+        Only `fh_p`, the exponent of the Fleming-Harrington weights, which
+        is required if `weight_type` is "fh".
+
     Returns
     -------
     chisq : float
-        The chi-square (1 degree of freedom) distributed test
-        statistic value
+        The test statistic, chi-square distributed with the number of
+        groups minus 1 degrees of freedom.
     pvalue : float
         The p-value for the chi^2 test
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``entry`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     time = np.asarray(time)
-    status = np.asarray(status)
+    status = array_like(status, "status", dtype=np.floating)
+    entry = array_like(
+        entry, "entry", dtype=np.floating, optional=True, allow_complex=False
+    )
     group = np.asarray(group)
 
     gr = np.unique(group)
@@ -800,14 +973,15 @@ def survdiff(time, status, group, weight_type=None, strata=None,
         obs, var = _survdiff(time, status, group, weight_type, gr,
                              entry, **kwargs)
     else:
-        strata = np.asarray(strata)
+        strata = array_like(strata, "strata", dtype=None)
         stu = np.unique(strata)
         obs, var = 0., 0.
         for st in stu:
             # could be more efficient?
             ii = (strata == st)
+            entry1 = None if entry is None else entry[ii]
             obs1, var1 = _survdiff(time[ii], status[ii], group[ii],
-                                   weight_type, gr, entry, **kwargs)
+                                   weight_type, gr, entry1, **kwargs)
             obs += obs1
             var += var1
 
@@ -880,11 +1054,13 @@ def _survdiff(time, status, group, weight_type, gr, entry=None,
                 raise ValueError(msg)
             fh_p = kwargs["fh_p"]
             # Calculate the survivor function directly to avoid the
-            # overhead of creating a SurvfuncRight object
-            sp = 1 - obs / nrisk_tot.astype(np.float64)
-            sp = np.log(sp)
-            sp = np.cumsum(sp)
-            sp = np.exp(sp)
+            # overhead of creating a SurvfuncRight object. With entry
+            # times nobody is at risk at the first entry time, where
+            # there are no events.
+            haz = np.divide(
+                obs, nrisk_tot, out=np.zeros(ml), where=nrisk_tot > 0
+            )
+            sp = np.cumprod(1 - haz)
             weights = sp**fh_p
             weights = np.roll(weights, 1)
             weights[0] = 1
@@ -943,6 +1119,19 @@ def plot_survfunc(survfuncs, ax=None):
     Figure
         A figure instance on which the plot was drawn.
 
+    Notes
+    -----
+    For each survivor function, a step function and the censoring times are
+    drawn. The step function is labeled with the title of the survivor
+    function, or "Group k" for the k-th survivor function if it has no
+    title, and the censoring times are labeled with the same label and
+    " points".
+
+    .. versionchanged:: 0.16.0
+
+       Survivor functions without a title are labeled "Group k". Before, the
+       label was empty, so that the step function was not in the legend.
+
     Examples
     --------
     Add a legend:
@@ -957,7 +1146,7 @@ def plot_survfunc(survfuncs, ax=None):
     >>> ax = fig.get_axes()[0]
     >>> ax.set_position([0.1, 0.1, 0.64, 0.8])
     >>> ha, lb = ax.get_legend_handles_labels()
-    >>> leg = fig.legend((ha[0], ha[1]), (lb[0], lb[1]), loc='center right')
+    >>> leg = fig.legend((ha[0], ha[2]), (lb[0], lb[2]), loc='center right')
 
     Change the line colors:
 
@@ -966,7 +1155,7 @@ def plot_survfunc(survfuncs, ax=None):
     >>> ax.set_position([0.1, 0.1, 0.64, 0.8])
     >>> ha, lb = ax.get_legend_handles_labels()
     >>> ha[0].set_color('purple')
-    >>> ha[1].set_color('orange')
+    >>> ha[2].set_color('orange')
     """
 
     fig, ax = utils.create_mpl_ax(ax)
@@ -992,7 +1181,8 @@ def plot_survfunc(survfuncs, ax=None):
             surv_times = np.concatenate((surv_times, [mxt]))
             surv_prob = np.concatenate((surv_prob, [surv_prob[-1]]))
 
-        label = getattr(sf, "title", f"Group {gx + 1:d}")
+        # SurvfuncRight sets title to "" if it is not given
+        label = sf.title or f"Group {gx + 1:d}"
 
         li, = ax.step(surv_times, surv_prob, "-", label=label, lw=2,
                       where="post")

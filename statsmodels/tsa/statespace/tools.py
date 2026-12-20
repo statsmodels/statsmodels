@@ -5,13 +5,16 @@ Author: Chad Fulton
 License: Simplified-BSD
 """
 
+import warnings
+
 import numpy as np
 import pandas as pd
+from pandas.api.types import is_bool_dtype, is_integer_dtype
 from scipy.linalg import solve_sylvester
 from scipy.linalg.blas import find_best_blas_type
 
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.docstring_helpers import Appender
+from statsmodels.tools.validation import array_like, is_int_like
 
 from . import (
     _cfa_simulation_smoother,
@@ -122,6 +125,11 @@ def set_mode(compatibility=None):
     """
     Set the compatibility mode
 
+    .. deprecated:: 0.16.0
+        ``set_mode`` has had no effect since compatibility mode was removed
+        in statsmodels 0.10, and nothing in statsmodels calls it. It will be
+        removed after statsmodels 0.18 is released.
+
     Parameters
     ----------
     compatibility : bool, optional
@@ -134,6 +142,16 @@ def set_mode(compatibility=None):
     NotImplementedError
         If `compatibility` is truthy.
     """
+    warnings.warn(
+        "statsmodels.tsa.statespace.tools.set_mode is deprecated and is not "
+        "exported from any public statsmodels API; it has had no effect "
+        "since compatibility mode was removed in statsmodels 0.10. It will "
+        "be removed after statsmodels 0.18 is released. If you rely on this "
+        "function, please open an issue at "
+        "https://github.com/statsmodels/statsmodels/issues.",
+        FutureWarning,
+        stacklevel=2,
+    )
     if compatibility:
         raise NotImplementedError("Compatibility mode is only available in"
                                   " statsmodels <= 0.9")
@@ -154,7 +172,14 @@ def companion_matrix(polynomial):
         polynomial, where the polynomial coefficients are initialized to zeros.
         If a matrix polynomial is passed, :math:`C_0` may be set to the scalar
         value 1 to indicate an identity matrix (doing so will improve the speed
-        of the companion matrix creation).
+        of the companion matrix creation). A three-dimensional array holds the
+        coefficient matrices along its first axis.
+
+        .. versionchanged:: 0.16.0
+
+           A float with an integral value, such as 3.0, or a 0-d integer
+           array is a size, as an int is. They raised a TypeError. A bool
+           raises a TypeError: True was the size 1.
 
     Returns
     -------
@@ -190,7 +215,7 @@ def companion_matrix(polynomial):
     If the coefficients provided are matrices :math:`(C_0, C_1, \dots, C_p)`,
     each of shape :math:`(m, m)`, then the companion matrix is an
     :math:`nm \times nm` matrix formed with the elements in the first column
-    defined as :math:`\phi_i = -C_0^{-1} C_i', i \in 1, \dots, p`.
+    defined as :math:`\phi_i = -(C_0^{-1} C_i)', i \in 1, \dots, p`.
 
     It is important to understand the expected signs of the coefficients. A
     typical AR(p) model is written as:
@@ -208,9 +233,16 @@ def companion_matrix(polynomial):
     The coefficients from this form are defined to be :math:`c_i = - a_i`, and
     it is the :math:`c_i` coefficients that this function expects to be
     provided.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean coefficients are converted to double. The matrix
+       had the integer dtype, so the coefficients divided by a leading
+       coefficient other than 1 were truncated, and the negated coefficients
+       of unsigned integer polynomials wrapped around.
     """
     identity_matrix = False
-    if isinstance(polynomial, (int, np.integer)):
+    if is_int_like(polynomial):
         # GH 5570, allow numpy integer types, but coerce to python int
         n = int(polynomial)
         m = 1
@@ -233,19 +265,36 @@ def companion_matrix(polynomial):
 
             # Check if we just have a scalar polynomial
             if m == 1:
-                polynomial = np.asanyarray(polynomial)
+                polynomial = array_like(
+                    polynomial, "polynomial", dtype=np.floating, mindim=None
+                )
+            else:
+                # the coefficient matrices are negated, so integer matrices
+                # are converted to floating point
+                polynomial = [
+                    array_like(c, "polynomial", dtype=np.floating, mindim=None)
+                    for c in polynomial
+                ]
             # Check if 1 was passed as the first argument (indicating an
             # identity matrix)
-            elif polynomial[0] == 1:
+            if m != 1 and np.ndim(polynomial[0]) == 0 and polynomial[0] == 1:
                 # Replace C_0 with the identity matrix on a copy: mutating the
                 # caller's list (or crashing on a tuple) is a side effect the
                 # caller does not expect.
                 polynomial = list(polynomial)
                 polynomial[0] = np.eye(m)
                 identity_matrix = True
+        elif np.ndim(polynomial) == 3:
+            # Coefficient matrices stacked along the first axis
+            polynomial = array_like(polynomial, "polynomial", dtype=np.floating, ndim=3)
+            m = polynomial.shape[1]
+            if m == 1:
+                polynomial = polynomial[:, 0, 0]
         else:
             m = 1
-            polynomial = np.asanyarray(polynomial)
+            polynomial = array_like(
+                polynomial, "polynomial", dtype=np.floating, mindim=None
+            )
 
     matrix = np.zeros((n * m, n * m), dtype=np.asanyarray(polynomial).dtype)
     idx = np.diag_indices((n - 1) * m)
@@ -262,6 +311,10 @@ def companion_matrix(polynomial):
             for i in range(n):
                 matrix[i * m:(i + 1) * m, :m] = -np.dot(inv, polynomial[i+1]).T
     return matrix
+
+
+def _is_integer_or_bool(dtype):
+    return is_integer_dtype(dtype) or is_bool_dtype(dtype)
 
 
 def diff(series, k_diff=1, k_seasonal_diff=None, seasonal_periods=1):
@@ -293,11 +346,38 @@ def diff(series, k_diff=1, k_seasonal_diff=None, seasonal_periods=1):
 
     Returns
     -------
-    differenced : ndarray
-        The differenced array.
+    differenced : ndarray, Series, or DataFrame
+        The differenced array. Will be a Series or DataFrame if `series` is a
+        pandas object.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean data, also in a Series or DataFrame, are converted
+       to double. The differences of small integer data overflowed, those of
+       unsigned integers wrapped around, and those of nullable integers kept
+       their integer dtype.
     """
     pandas = _is_using_pandas(series, None)
-    differenced = np.asanyarray(series) if not pandas else series
+    if pandas:
+        # Series.diff wraps around for unsigned integers and keeps the dtype
+        # of nullable integers, so integer and boolean data are differenced
+        # as double
+        if series.ndim == 1:
+            differenced = series.astype(
+                np.float64 if _is_integer_or_bool(series.dtype) else series.dtype
+            )
+        else:
+            differenced = series.astype(
+                {
+                    col: np.float64
+                    for col, dt in series.dtypes.items()
+                    if _is_integer_or_bool(dt)
+                }
+            )
+    else:
+        differenced = array_like(series, "series", dtype=np.floating)
 
     # Seasonal differencing
     if k_seasonal_diff is not None:
@@ -329,7 +409,9 @@ def concat(series, axis=0, allow_mix=False):
     series : sequence of array_like
         A sequence of series to be concatenated
     axis : int, optional
-        The axis along which to concatenate. Default is 0 (rows).
+        The axis along which to concatenate. Default is 0 (rows). A negative
+        value counts from the last axis of the series with the most
+        dimensions.
     allow_mix : bool, optional
         Whether or not to allow a mix of pandas and non-pandas objects. Default
         is False. If true, the returned object is an ndarray, and additional
@@ -337,9 +419,15 @@ def concat(series, axis=0, allow_mix=False):
 
     Returns
     -------
-    concatenated : array or DataFrame
-        The concatenated array. Will be a DataFrame if series are pandas
-        objects.
+    concatenated : ndarray, Series, or DataFrame
+        The concatenated array. Will be a Series or DataFrame if the series are
+        pandas objects.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       A negative `axis` works with pandas objects. It used to raise an
+       error.
     """
     is_pandas = np.r_[[_is_using_pandas(s, None) for s in series]]
     ndim = np.r_[[np.ndim(s) for s in series]]
@@ -348,6 +436,11 @@ def concat(series, axis=0, allow_mix=False):
     if max_ndim > 2:
         raise ValueError("`tools.concat` does not support arrays with 3 or"
                          " more dimensions.")
+
+    # pandas does not accept a negative axis, and the checks of the columns
+    # and the index below compare axis with 0 and 1
+    if is_int_like(axis, strict=True) and -max(max_ndim, 1) <= axis < 0:
+        axis += max(max_ndim, 1)
 
     # Make sure the iterable is mutable
     if isinstance(series, tuple):
@@ -381,6 +474,9 @@ def concat(series, axis=0, allow_mix=False):
                     s.columns = base_columns[:1]
                 s_columns = s.columns
             else:
+                # The same for two series to concatenate along the rows
+                if axis == 0 and s.name is None:
+                    s = series[i] = s.rename(base_columns[0])
                 s_columns = pd.Index([s.name])
 
             if axis == 0 and not base_columns.equals(s_columns):
@@ -414,7 +510,14 @@ def is_invertible(polynomial, threshold=1 - 1e-10):
         polynomial (in which case the coefficients are coefficient matrices),
         a tuple or list of matrices should be passed.
     threshold : float, optional
-        Allowed threshold for `is_invertible` to return True. Default is 1.
+        Allowed threshold for `is_invertible` to return True. Default is
+        1 - 1e-10.
+
+    Returns
+    -------
+    bool
+        Whether all eigenvalues of the companion matrix of the polynomial
+        are smaller than `threshold` in absolute value.
 
     See Also
     --------
@@ -460,6 +563,13 @@ def is_invertible(polynomial, threshold=1 - 1e-10):
     Finally, a companion matrix can be formed using the coefficients of the
     polynomial. Then the eigenvalues of that matrix give the roots of the
     polynomial. This last method is the one actually used.
+
+    .. versionchanged:: 0.16.0
+
+       Integer coefficients give the result of the same coefficients as
+       floating point numbers. Their companion matrix was truncated, or
+       wrapped around for unsigned integers, which could report a polynomial
+       with a unit root as invertible and an invertible one as not.
     """
     # First method:
     # np.all(np.abs(np.roots(np.r_[1, params])) < 1)
@@ -476,7 +586,7 @@ def solve_discrete_lyapunov(a, q, complex_step=False):
 
     Parameters
     ----------
-    a : array_like
+    a : ndarray
         The matrix on the left-hand side, usually the transition matrix.
     q : array_like
         The matrix on the right-hand side, usually the selected state
@@ -499,7 +609,13 @@ def solve_discrete_lyapunov(a, q, complex_step=False):
     which allows passing through the complex numbers in the matrix a
     (usually the transition matrix) in order to allow complex step
     differentiation.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `a` are converted to double. For unsigned integer `a`, the
+       difference with the identity matrix wrapped around and the solution was wrong.
     """
+    a = array_like(a, "a", dtype=np.floating)
     eye = np.eye(a.shape[0], dtype=a.dtype)
     if not complex_step:
         aH = a.conj().transpose()
@@ -533,6 +649,13 @@ def constrain_stationary_univariate(unconstrained):
         Constrained parameters of, e.g., an autoregressive or moving average
         component, used in likelihood evaluation.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `unconstrained` are converted to double. The constrained
+       parameters had the integer dtype and were truncated, for example to 0.
+
     References
     ----------
     .. [*] Monahan, John F. 1984.
@@ -541,6 +664,7 @@ def constrain_stationary_univariate(unconstrained):
        Biometrika 71 (2) (August 1): 403-404.
     """
 
+    unconstrained = array_like(unconstrained, "unconstrained", dtype=np.floating)
     n = unconstrained.shape[0]
     y = np.zeros((n, n), dtype=unconstrained.dtype)
     r = unconstrained/((1 + unconstrained**2)**0.5)
@@ -848,6 +972,11 @@ def constrain_stationary_multivariate_python(unconstrained, error_variance,
         `transform_variance` is True (otherwise this is the same as the
         input `error_variance`).
 
+        .. versionchanged:: 0.16.0
+
+           If `transform_variance` is False, the input `error_variance` is
+           returned. Before, an internal scaled variance was returned.
+
     Notes
     -----
     In the notation of [1]_, the arguments `(variance, unconstrained)` are
@@ -869,6 +998,12 @@ def constrain_stationary_multivariate_python(unconstrained, error_variance,
     While this function can be used even in the univariate case, it is much
     slower, so in that case `constrain_stationary_univariate` is preferred.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `error_variance` is converted to double. With an unsigned
+       integer `error_variance`, the transformed variance was computed in single
+       precision.
+
     References
     ----------
     .. [1] Ansley, Craig F., and Robert Kohn. 1986.
@@ -881,6 +1016,9 @@ def constrain_stationary_multivariate_python(unconstrained, error_variance,
        American Statistical Association
     """
 
+    error_variance = array_like(
+        error_variance, "error_variance", dtype=np.floating, mindim=0
+    )
     use_list = type(unconstrained) is list
     if not use_list:
         k_endog, order = unconstrained.shape
@@ -904,6 +1042,9 @@ def constrain_stationary_multivariate_python(unconstrained, error_variance,
     # coefficient matrices
     constrained, var = _compute_coefficients_from_multivariate_pacf_python(
         sv_constrained, error_variance, transform_variance, order, k_endog)
+    # Without the transformation, the internal variance is only a scaling
+    if not transform_variance:
+        var = np.array(error_variance)
 
     if not use_list:
         constrained = np.concatenate(constrained, axis=1).reshape(
@@ -912,11 +1053,94 @@ def constrain_stationary_multivariate_python(unconstrained, error_variance,
     return constrained, var
 
 
-@Appender(constrain_stationary_multivariate_python.__doc__)
 def constrain_stationary_multivariate(unconstrained, variance,
                                       transform_variance=False,
                                       prefix=None):
+    r"""
+    Transform unconstrained parameters used by the optimizer to constrained
+    parameters used in likelihood evaluation for a vector autoregression.
 
+    Parameters
+    ----------
+    unconstrained : ndarray or list of ndarray
+        Arbitrary matrices to be transformed to stationary coefficient matrices
+        of the VAR. If a list, should be a list of length `order`, where each
+        element is an array sized `k_endog` x `k_endog`. If an array, should be
+        the matrices horizontally concatenated and sized
+        `k_endog` x `k_endog * order`.
+    variance : ndarray
+        The variance / covariance matrix of the error term. Should be sized
+        `k_endog` x `k_endog`. This is used as input in the algorithm even if
+        is not transformed by it (when `transform_variance` is False). The
+        error term variance is required input when transformation is used
+        either to force an autoregressive component to be stationary or to
+        force a moving average component to be invertible.
+    transform_variance : bool, optional
+        Whether or not to transform the error variance term. This option is
+        not typically used, and the default is False.
+    prefix : {'s', 'd', 'c', 'z'}, optional
+        The appropriate BLAS prefix to use for the passed datatypes. Only
+        use if absolutely sure that the prefix is correct or an error will
+        result.
+
+    Returns
+    -------
+    constrained : ndarray or list of ndarray
+        Transformed coefficient matrices leading to a stationary VAR
+        representation. Will match the type of the passed `unconstrained`
+        variable (so if a list was passed, a list will be returned).
+    variance : ndarray
+        The variance / covariance matrix of the error term, transformed if
+        `transform_variance` is True (otherwise this is the same as the
+        input `variance`).
+
+        .. versionchanged:: 0.16.0
+
+           If `transform_variance` is False, the input `variance` is
+           returned. Before, an internal scaled variance was returned.
+
+    See Also
+    --------
+    constrain_stationary_multivariate_python
+        The same transformation, computed in Python.
+
+    Notes
+    -----
+    In the notation of [1]_, the arguments `(variance, unconstrained)` are
+    written as :math:`(\Sigma, A_1, \dots, A_p)`, where :math:`p` is the order
+    of the vector autoregression, and is here determined by the length of
+    the `unconstrained` argument.
+
+    There are two steps in the constraining algorithm.
+
+    First, :math:`(A_1, \dots, A_p)` are transformed into
+    :math:`(P_1, \dots, P_p)` via Lemma 2.2 of [1]_.
+
+    Second, :math:`(\Sigma, P_1, \dots, P_p)` are transformed into
+    :math:`(\Sigma, \phi_1, \dots, \phi_p)` via Lemmas 2.1 and 2.3 of [1]_.
+
+    If `transform_variance=True`, then only Lemma 2.1 is applied in the second
+    step.
+
+    While this function can be used even in the univariate case, it is much
+    slower, so in that case `constrain_stationary_univariate` is preferred.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `unconstrained` and `variance` are converted to double. Small
+       integer input, such as int8, was transformed in single precision.
+
+    References
+    ----------
+    .. [1] Ansley, Craig F., and Robert Kohn. 1986.
+       "A Note on Reparameterizing a Vector Autoregressive Moving Average Model
+       to Enforce Stationarity."
+       Journal of Statistical Computation and Simulation 24 (2): 99-106.
+    .. [*] Ansley, Craig F, and Paul Newbold. 1979.
+       "Multivariate Partial Autocorrelations."
+       In Proceedings of the Business and Economic Statistics Section, 349-53.
+       American Statistical Association
+    """
     use_list = type(unconstrained) is list
     if use_list:
         unconstrained = np.concatenate(unconstrained, axis=1)
@@ -926,9 +1150,12 @@ def constrain_stationary_multivariate(unconstrained, variance,
 
     if order < 1:
         raise ValueError("Must have order at least 1")
-    if k_endog < 1:
-        raise ValueError("Must have at least 1 endogenous variable")
 
+    # small integer input would select single precision
+    unconstrained, variance = (
+        array_like(value, name, dtype=np.floating, mindim=0)
+        for value, name in ((unconstrained, "unconstrained"), (variance, "variance"))
+    )
     if prefix is None:
         prefix, dtype, _ = find_best_blas_type(
             [unconstrained, variance])
@@ -946,8 +1173,12 @@ def constrain_stationary_multivariate(unconstrained, variance,
     # Step 2: convert matrices from our "partial autocorrelation matrix"
     # space (matrices with singular values less than one) to the space of
     # stationary coefficient matrices
+    input_variance = variance
     constrained, variance = prefix_pacf_map[prefix](
         sv_constrained, variance, transform_variance, order, k_endog)
+    # Without the transformation, the internal variance is only a scaling
+    if not transform_variance:
+        variance = input_variance
 
     constrained = np.array(constrained, dtype=dtype)
     variance = np.array(variance, dtype=dtype)
@@ -961,7 +1192,7 @@ def constrain_stationary_multivariate(unconstrained, variance,
     return constrained, variance
 
 
-def _unconstrain_sv_less_than_one(constrained, order=None, k_endog=None):
+def _unconstrain_sv_less_than_one(constrained, order, k_endog):
     """
     Transform matrices with singular values less than one to arbitrary
     matrices.
@@ -971,9 +1202,9 @@ def _unconstrain_sv_less_than_one(constrained, order=None, k_endog=None):
     constrained : list
         The partial autocorrelation matrices. Should be a list of length
         `order`, where each element is an array sized `k_endog` x `k_endog`.
-    order : int, optional
+    order : int
         The order of the autoregression.
-    k_endog : int, optional
+    k_endog : int
         The dimension of the data vector.
 
     Returns
@@ -994,11 +1225,6 @@ def _unconstrain_sv_less_than_one(constrained, order=None, k_endog=None):
     from scipy import linalg
 
     unconstrained = []  # A_s,  s = 1, ..., p
-    if order is None:
-        order = len(constrained)
-    if k_endog is None:
-        k_endog = constrained[0].shape[0]
-
     eye = np.eye(k_endog)
     for i in range(order):
         P = constrained[i]
@@ -1066,29 +1292,22 @@ def _compute_multivariate_sample_acovf(endog, maxlag):
 
 
 def _compute_multivariate_acovf_from_coefficients(
-        coefficients, error_variance, maxlag=None,
-        forward_autocovariances=False):
+        coefficients, error_variance, maxlag=None):
     r"""
     Compute multivariate autocovariances from vector autoregression coefficient
     matrices
 
     Parameters
     ----------
-    coefficients : ndarray or list of ndarray
-        The coefficients matrices. If a list, should be a list of length
-        `order`, where each element is an array sized `k_endog` x `k_endog`. If
-        an array, should be the coefficient matrices horizontally concatenated
-        and sized `k_endog` x `k_endog * order`.
+    coefficients : list of ndarray
+        The coefficients matrices. A list of length `order`, where each
+        element is an array sized `k_endog` x `k_endog`.
     error_variance : ndarray
         The variance / covariance matrix of the error term. Should be sized
         `k_endog` x `k_endog`.
     maxlag : int, optional
         The maximum autocovariance to compute. Default is `order`-1. Can be
         zero, in which case it returns the variance.
-    forward_autocovariances : bool, optional
-        Whether or not to compute forward autocovariances
-        :math:`E(y_t y_{t+j}')`. Default is False, so that backward
-        autocovariances :math:`E(y_t y_{t-j}')` are returned.
 
     Returns
     -------
@@ -1104,12 +1323,7 @@ def _compute_multivariate_acovf_from_coefficients(
 
         \Gamma(j) = E(y_t y_{t-j}')
 
-    for j = 1, ..., `maxlag`, unless `forward_autocovariances` is specified,
-    in which case it computes:
-
-    .. math::
-
-        E(y_t y_{t+j}') = \Gamma(j)'
+    for j = 1, ..., `maxlag`.
 
     Coefficients are assumed to be provided from the VAR model:
 
@@ -1121,19 +1335,9 @@ def _compute_multivariate_acovf_from_coefficients(
     """
     from scipy import linalg
 
-    # Convert coefficients to a list of matrices, for use in
-    # `companion_matrix`; get dimensions
-    if type(coefficients) is list:
-        order = len(coefficients)
-        k_endog = coefficients[0].shape[0]
-    else:
-        k_endog, order = coefficients.shape
-        order //= k_endog
-
-        coefficients = [
-            coefficients[:k_endog, i*k_endog:(i+1)*k_endog]
-            for i in range(order)
-        ]
+    # Get dimensions
+    order = len(coefficients)
+    k_endog = coefficients[0].shape[0]
 
     if maxlag is None:
         maxlag = order-1
@@ -1166,10 +1370,6 @@ def _compute_multivariate_acovf_from_coefficients(
             stacked_cov[:k_endog, -k_endog:]
         ]
 
-    if forward_autocovariances:
-        for i in range(len(autocovariances)):
-            autocovariances[i] = autocovariances[i].T
-
     return autocovariances
 
 
@@ -1197,8 +1397,7 @@ def _compute_multivariate_sample_pacf(endog, maxlag):
         sample_autocovariances)
 
 
-def _compute_multivariate_pacf_from_autocovariances(autocovariances,
-                                                    order=None, k_endog=None):
+def _compute_multivariate_pacf_from_autocovariances(autocovariances):
     """
     Compute multivariate partial autocorrelations from autocovariances
 
@@ -1207,10 +1406,6 @@ def _compute_multivariate_pacf_from_autocovariances(autocovariances,
     autocovariances : list
         Autocorrelations matrices. Should be a list of length `order` + 1,
         where each element is an array sized `k_endog` x `k_endog`.
-    order : int, optional
-        The order of the autoregression.
-    k_endog : int, optional
-        The dimension of the data vector.
 
     Returns
     -------
@@ -1233,10 +1428,7 @@ def _compute_multivariate_pacf_from_autocovariances(autocovariances,
     """
     from scipy import linalg
 
-    if order is None:
-        order = len(autocovariances)-1
-    if k_endog is None:
-        k_endog = autocovariances[0].shape[0]
+    order = len(autocovariances)-1
 
     # Now apply the Ansley and Kohn (1986) algorithm, except that instead of
     # calculating phi_{s+1, s+1} = L_s P_{s+1} {L_s^*}^{-1} (which requires
@@ -1357,26 +1549,19 @@ def _compute_multivariate_pacf_from_autocovariances(autocovariances,
     return partial_autocorrelations
 
 
-def _compute_multivariate_pacf_from_coefficients(constrained, error_variance,
-                                                 order=None, k_endog=None):
+def _compute_multivariate_pacf_from_coefficients(constrained, error_variance):
     r"""
     Transform matrices corresponding to a stationary (or invertible) process
     to matrices with singular values less than one.
 
     Parameters
     ----------
-    constrained : ndarray or list of ndarray
-        The coefficients matrices. If a list, should be a list of length
-        `order`, where each element is an array sized `k_endog` x `k_endog`. If
-        an array, should be the coefficient matrices horizontally concatenated
-        and sized `k_endog` x `k_endog * order`.
+    constrained : list of ndarray
+        The coefficients matrices. A list of length `order`, where each
+        element is an array sized `k_endog` x `k_endog`.
     error_variance : ndarray
         The variance / covariance matrix of the error term. Should be sized
         `k_endog` x `k_endog`.
-    order : int, optional
-        The order of the autoregression.
-    k_endog : int, optional
-        The dimension of the data vector.
 
     Returns
     -------
@@ -1399,13 +1584,7 @@ def _compute_multivariate_pacf_from_coefficients(constrained, error_variance,
     .. math::
         y_t = A_1 y_{t-1} + \dots + A_p y_{t-p} + \varepsilon_t
     """
-
-    if type(constrained) is list:
-        order = len(constrained)
-        k_endog = constrained[0].shape[0]
-    else:
-        k_endog, order = constrained.shape
-        order //= k_endog
+    order = len(constrained)
 
     # Get autocovariances for the process; these are defined to be
     # E z_t z_{t-j}'
@@ -1435,8 +1614,8 @@ def unconstrain_stationary_multivariate(constrained, error_variance):
         `k_endog` x `k_endog * order`.
     error_variance : ndarray
         The variance / covariance matrix of the error term. Should be sized
-        `k_endog` x `k_endog`. This is used as input in the algorithm even if
-        is not transformed by it (when `transform_variance` is False).
+        `k_endog` x `k_endog`. This is used as input in the algorithm even
+        though it is not transformed by it.
 
     Returns
     -------
@@ -1477,7 +1656,7 @@ def unconstrain_stationary_multivariate(constrained, error_variance):
     # coefficient matrices to our "partial autocorrelation matrix" space
     # (matrices with singular values less than one)
     partial_autocorrelations = _compute_multivariate_pacf_from_coefficients(
-        constrained, error_variance, order, k_endog)
+        constrained, error_variance)
 
     # Step 2: convert from arbitrary matrices to those with singular values
     # less than one.
@@ -1505,9 +1684,9 @@ def validate_matrix_shape(name, shape, nrows, ncols, nobs):
         The expected number of rows.
     ncols : int
         The expected number of columns.
-    nobs : int
+    nobs : int or None
         The number of observations (used to validate the last dimension of a
-        time-varying matrix)
+        time-varying matrix). If None, a time-varying matrix is not allowed.
 
     Raises
     ------
@@ -1554,9 +1733,9 @@ def validate_vector_shape(name, shape, nrows, nobs):
         the vector is time-varying) 2.
     nrows : int
         The expected number of rows (elements of the vector).
-    nobs : int
+    nobs : int or None
         The number of observations (used to validate the last dimension of a
-        time-varying vector)
+        time-varying vector). If None, a time-varying vector is not allowed.
 
     Raises
     ------
@@ -1584,6 +1763,14 @@ def validate_vector_shape(name, shape, nrows, nobs):
     if ndim == 2 and shape[1] not in [1, nobs]:
         raise ValueError(f"Invalid dimensions for time-varying {name}"
                          f" vector. Requires shape (*,{nobs:d}), got {shape!s}")
+
+
+def _mask_as_intc(mask):
+    # The Cython code takes an F-contiguous int mask and uses its values
+    # arithmetically. Go through bool first so that any nonzero value,
+    # including NaN, is 1.
+    return np.require(np.asarray(mask, dtype=bool), dtype=np.intc,
+                      requirements="F")
 
 
 def reorder_missing_matrix(matrix, missing, reorder_rows=False,
@@ -1627,7 +1814,7 @@ def reorder_missing_matrix(matrix, missing, reorder_rows=False,
     if not inplace:
         matrix = np.array(matrix, dtype=prefix_dtype_map[prefix], order="F")
 
-    missing = np.require(missing, dtype=np.intc, requirements="F")
+    missing = _mask_as_intc(missing)
     reorder(matrix, missing, reorder_rows, reorder_cols, is_diagonal)
 
     return matrix
@@ -1662,7 +1849,7 @@ def reorder_missing_vector(vector, missing, inplace=False, prefix=None):
     if not inplace:
         vector = np.array(vector, dtype=prefix_dtype_map[prefix], order="F")
 
-    missing = np.require(missing, dtype=np.intc, requirements="F")
+    missing = _mask_as_intc(missing)
     reorder(vector, missing)
 
     return vector
@@ -1683,7 +1870,7 @@ def copy_missing_matrix(A, B, missing, missing_rows=False, missing_cols=False,
         The matrix to copy to. Must have shape (n, m, nobs).
     missing : array_like of bool
         The vector of missing indices. Must have shape (k, nobs) where `k = n`
-        if `reorder_rows is True` and `k = m` if `reorder_cols is True`.
+        if `missing_rows is True` and `k = m` if `missing_cols is True`.
     missing_rows : bool, optional
         Whether or not the rows of the matrix are a missing dimension. Default
         is False.
@@ -1711,15 +1898,9 @@ def copy_missing_matrix(A, B, missing, missing_rows=False, missing_cols=False,
     if not inplace:
         B = np.array(B, dtype=prefix_dtype_map[prefix], order="F")
 
-    # We may have been given an F-contiguous memoryview; in that case, we do
-    # not want to alter it or convert it to a numpy array
-    try:
-        if not A.is_f_contig():
-            raise ValueError
-    except (AttributeError, ValueError):
-        A = np.require(A, dtype=prefix_dtype_map[prefix], requirements="F")
+    A = np.require(A, dtype=prefix_dtype_map[prefix], requirements="F")
 
-    missing = np.require(missing, dtype=np.intc, requirements="F")
+    missing = _mask_as_intc(missing)
     copy(A, B, missing, missing_rows, missing_cols, is_diagonal)
 
     return B
@@ -1727,7 +1908,7 @@ def copy_missing_matrix(A, B, missing, missing_rows=False, missing_cols=False,
 
 def copy_missing_vector(a, b, missing, inplace=False, prefix=None):
     """
-    Reorder the elements of a time-varying vector where all non-missing
+    Copy the elements of a time-varying vector where all non-missing
     values are in the first elements of the vector.
 
     Parameters
@@ -1756,15 +1937,9 @@ def copy_missing_vector(a, b, missing, inplace=False, prefix=None):
     if not inplace:
         b = np.array(b, dtype=prefix_dtype_map[prefix], order="F")
 
-    # We may have been given an F-contiguous memoryview; in that case, we do
-    # not want to alter it or convert it to a numpy array
-    try:
-        if not a.is_f_contig():
-            raise ValueError
-    except (AttributeError, ValueError):
-        a = np.require(a, dtype=prefix_dtype_map[prefix], requirements="F")
+    a = np.require(a, dtype=prefix_dtype_map[prefix], requirements="F")
 
-    missing = np.require(missing, dtype=np.intc, requirements="F")
+    missing = _mask_as_intc(missing)
     copy(a, b, missing)
 
     return b
@@ -1773,8 +1948,7 @@ def copy_missing_vector(a, b, missing, inplace=False, prefix=None):
 def copy_index_matrix(A, B, index, index_rows=False, index_cols=False,
                       is_diagonal=False, inplace=False, prefix=None):
     """
-    Copy the rows or columns of a time-varying matrix where all non-index
-    values are in the upper left corner of the matrix.
+    Copy the indexed rows or columns of a time-varying matrix.
 
     Parameters
     ----------
@@ -1785,7 +1959,7 @@ def copy_index_matrix(A, B, index, index_rows=False, index_cols=False,
         The matrix to copy to. Must have shape (n, m, nobs).
     index : array_like of bool
         The vector of index indices. Must have shape (k, nobs) where `k = n`
-        if `reorder_rows is True` and `k = m` if `reorder_cols is True`.
+        if `index_rows is True` and `k = m` if `index_cols is True`.
     index_rows : bool, optional
         Whether or not the rows of the matrix are a index dimension. Default
         is False.
@@ -1813,15 +1987,9 @@ def copy_index_matrix(A, B, index, index_rows=False, index_cols=False,
     if not inplace:
         B = np.array(B, dtype=prefix_dtype_map[prefix], order="F")
 
-    # We may have been given an F-contiguous memoryview; in that case, we do
-    # not want to alter it or convert it to a numpy array
-    try:
-        if not A.is_f_contig():
-            raise ValueError
-    except (AttributeError, ValueError):
-        A = np.require(A, dtype=prefix_dtype_map[prefix], requirements="F")
+    A = np.require(A, dtype=prefix_dtype_map[prefix], requirements="F")
 
-    index = np.require(index, dtype=np.intc, requirements="F")
+    index = _mask_as_intc(index)
     copy(A, B, index, index_rows, index_cols, is_diagonal)
 
     return B
@@ -1829,8 +1997,7 @@ def copy_index_matrix(A, B, index, index_rows=False, index_cols=False,
 
 def copy_index_vector(a, b, index, inplace=False, prefix=None):
     """
-    Reorder the elements of a time-varying vector where all non-index
-    values are in the first elements of the vector.
+    Copy the indexed elements of a time-varying vector.
 
     Parameters
     ----------
@@ -1858,15 +2025,9 @@ def copy_index_vector(a, b, index, inplace=False, prefix=None):
     if not inplace:
         b = np.array(b, dtype=prefix_dtype_map[prefix], order="F")
 
-    # We may have been given an F-contiguous memoryview; in that case, we do
-    # not want to alter it or convert it to a numpy array
-    try:
-        if not a.is_f_contig():
-            raise ValueError
-    except (AttributeError, ValueError):
-        a = np.require(a, dtype=prefix_dtype_map[prefix], requirements="F")
+    a = np.require(a, dtype=prefix_dtype_map[prefix], requirements="F")
 
-    index = np.require(index, dtype=np.intc, requirements="F")
+    index = _mask_as_intc(index)
     copy(a, b, index)
 
     return b
@@ -1985,7 +2146,7 @@ def prepare_trend_data(polynomial_trend, k_trend, nobs, offset=1):
 
     Parameters
     ----------
-    polynomial_trend : array_like
+    polynomial_trend : ndarray
         Array containing the coefficients of the polynomial, where non-zero
         entries indicate that the associated degree term should be included
         in the trend data, in order of increasing degree. See
@@ -2004,6 +2165,7 @@ def prepare_trend_data(polynomial_trend, k_trend, nobs, offset=1):
         Array shaped `(nobs, k_trend)` containing the trend regressors
         associated with `polynomial_trend`.
     """
+    polynomial_trend = np.asarray(polynomial_trend)
     # Cache the arrays for calculating the intercept from the trend
     # components
     time_trend = np.arange(offset, nobs + offset)
@@ -2026,6 +2188,51 @@ def _safe_cond(a):
             return np.nan
         else:
             return np.inf
+
+
+_COV_NOT_PSD_MESSAGE = (
+    "Covariance matrix is not positive semidefinite: the variances of some "
+    "parameters, or of linear combinations of them, are negative, so "
+    "standard errors and tests are not valid. The estimate may be on a bound "
+    "of the parameter space or not be a maximum of the likelihood."
+)
+
+
+def _cov_params_not_psd(results):
+    """
+    Check whether the covariance of the free parameters is not semidefinite
+
+    Parameters
+    ----------
+    results : MLEResults or StateSpaceMLEResults
+        Results with the attributes ``cov_params_default``, ``fixed_params``
+        and ``_free_params_index``.
+
+    Returns
+    -------
+    bool
+        True if the covariance matrix of the free parameters has a negative
+        eigenvalue, False otherwise or if it is not finite.
+
+    Notes
+    -----
+    The matrix is scaled to a unit diagonal with the square roots of the
+    absolute values of the variances (a zero variance is not scaled), so
+    that the check does not depend on the units of the parameters, and an
+    eigenvalue of the scaled matrix below ``-sqrt(eps)`` counts as negative.
+    The zero eigenvalues of a singular, positive semidefinite matrix do not.
+    """
+    cov_params = np.asarray(results.cov_params_default)
+    if len(results.fixed_params) > 0:
+        mask = np.ix_(results._free_params_index, results._free_params_index)
+        cov_params = cov_params[mask]
+    # Not every LAPACK returns NaN eigenvalues for a matrix with NaN
+    if not np.all(np.isfinite(cov_params)):
+        return False
+    scale = np.sqrt(np.abs(np.diag(cov_params)))
+    scale[scale == 0] = 1
+    eigvals = np.linalg.eigvalsh(cov_params / np.outer(scale, scale))
+    return bool(np.any(eigvals < -np.sqrt(np.finfo(float).eps)))
 
 
 def _compute_smoothed_state_weights(ssm, compute_t=None, compute_j=None,
@@ -2171,8 +2378,9 @@ def compute_smoothed_state_weights(results, compute_t=None, compute_j=None,
         Whether or not to re-perform filtering and smoothing prior to
         constructing the weights. Default is to resmooth if the smoothed_state
         vector is different between the given results object and the
-        underlying smoother. Caution is adviced when changing this setting.
-        See the Notes section below for more details.
+        underlying smoother, or if the model has not been smoothed (for
+        example for the results of `filter`). Caution is adviced when
+        changing this setting. See the Notes section below for more details.
 
     Returns
     -------
@@ -2242,6 +2450,13 @@ def compute_smoothed_state_weights(results, compute_t=None, compute_j=None,
     performance boost if they are sure that the attributes have not changed;
     see the `resmooth` argument.
 
+    .. versionchanged:: 0.16.0
+
+       The weights of copied (pickled or deep-copied) results are right
+       without ``resmooth=True``. The copied Kalman smoother held the smoothed
+       state autocovariance in place of the matrices :math:`L_t`, so the
+       weights were wrong unless the model was smoothed again.
+
     References
     ----------
     .. [1] Durbin, James, and Siem Jan Koopman. 2012.
@@ -2253,10 +2468,12 @@ def compute_smoothed_state_weights(results, compute_t=None, compute_j=None,
     # Always update the parameters to be consistent with `res`
     mod.update(results.params)
     # By default, resmooth if it appears the results have changed; check is
-    # based on the smoothed state vector
+    # based on the smoothed state vector (or if the model was never smoothed,
+    # e.g. for the results of `filter`)
     if resmooth is None:
-        resmooth = np.any(results.smoothed_state !=
-                          mod.ssm._kalman_smoother.smoothed_state)
+        smoother = mod.ssm._kalman_smoother
+        resmooth = smoother is None or np.any(
+            results.smoothed_state != smoother.smoothed_state)
     # Resmooth if necessary, otherwise at least update the Cython model
     if resmooth:
         mod.ssm.smooth(conserve_memory=0, update_representation=False,
@@ -2361,42 +2578,32 @@ def get_impact_dates(previous_model, updated_model, impact_date=None,
     return start, end, prediction_index
 
 
-def _atleast_1d(*arys):
+def _atleast_1d(ary):
     """
     Version of `np.atleast_1d`, copied from
     https://github.com/numpy/numpy/blob/master/numpy/core/shape_base.py,
     with the following modifications:
 
-    1. It allows for `None` arguments, and passes them directly through
+    1. It allows for a `None` argument, and passes it directly through
+    2. It takes one input
 
     Parameters
     ----------
-    *arys : array_like or None
-        One or more input arrays (or None) to be converted to arrays with
-        at least one dimension.
+    ary : array_like or None
+        The input array (or None) to be converted to an array with at least
+        one dimension.
 
     Returns
     -------
-    ret : ndarray or None or list
-        An array (or None, if the corresponding input was None) with
-        `a.ndim >= 1`. A list of arrays (or None values) is returned if
-        more than one input was given.
+    ret : ndarray or None
+        An array (or None, if the input was None) with `a.ndim >= 1`.
     """
-    res = []
-    for ary in arys:
-        if ary is None:
-            result = None
-        else:
-            arr = np.asanyarray(ary)
-            if arr.ndim == 0:
-                result = arr.reshape(1)
-            else:
-                result = arr
-        res.append(result)
-    if len(res) == 1:
-        return res[0]
-    else:
-        return res
+    if ary is None:
+        return None
+    arr = np.asanyarray(ary)
+    if arr.ndim == 0:
+        return arr.reshape(1)
+    return arr
 
 
 def _atleast_2d(*arys):
@@ -2416,10 +2623,9 @@ def _atleast_2d(*arys):
 
     Returns
     -------
-    ret : ndarray or None or list
-        An array (or None, if the corresponding input was None) with
-        `a.ndim >= 2`. A list of arrays (or None values) is returned if
-        more than one input was given.
+    ret : list of ndarray or None
+        A list with an array (or None, if the corresponding input was None)
+        with `a.ndim >= 2` for each input.
     """
     res = []
     for ary in arys:
@@ -2434,7 +2640,4 @@ def _atleast_2d(*arys):
             else:
                 result = arr
         res.append(result)
-    if len(res) == 1:
-        return res[0]
-    else:
-        return res
+    return res

@@ -6,8 +6,6 @@ Aug 15 2020: add brunnermunzel, rank_compare_2indep
 Author: Josef Perktold
 """
 
-from statsmodels.compat.python import lzip
-from statsmodels.compat.scipy import SP_LT_110
 
 from pathlib import Path
 
@@ -22,12 +20,6 @@ import pandas as pd
 import pytest
 from scipy import stats
 
-from statsmodels.sandbox.stats.runs import (
-    Runs,
-    mcnemar as sbmcnemar,
-    runstest_1samp,
-    runstest_2samp,
-)
 from statsmodels.stats.contingency_tables import (
     SquareTable,
     cochrans_q,
@@ -41,6 +33,7 @@ from statsmodels.stats.nonparametric import (
     prob_larger_continuous,
     rank_compare_2indep,
     rank_compare_2ordinal,
+    rankdata_2samp,
     samplesize_rank_compare_onetail,
 )
 from statsmodels.tools.testing import Holder
@@ -108,30 +101,6 @@ def test_mcnemar_chisquare():
     assert_allclose([res.statistic, res.pvalue], res2, rtol=1e-6)
     res = mcnemar(f_obs3, exact=False, correction=False)
     assert_allclose([res.statistic, res.pvalue], res3, rtol=1e-6)
-
-
-def test_mcnemar_vectorized():
-    rs = np.random.RandomState(2328979)
-    ttk = rs.randint(5, 15, size=(2, 2, 3))
-    with pytest.warns(FutureWarning):
-        res = sbmcnemar(ttk, exact=False)
-    with pytest.warns(FutureWarning):
-        res1 = lzip(*[sbmcnemar(ttk[:, :, i], exact=False) for i in range(3)])
-    assert_allclose(res, res1, rtol=1e-13)
-
-    with pytest.warns(FutureWarning):
-        res = sbmcnemar(ttk, exact=False, correction=False)
-    with pytest.warns(FutureWarning):
-        res1 = lzip(
-            *[sbmcnemar(ttk[:, :, i], exact=False, correction=False) for i in range(3)]
-        )
-    assert_allclose(res, res1, rtol=1e-13)
-
-    with pytest.warns(FutureWarning):
-        res = sbmcnemar(ttk, exact=True)
-    with pytest.warns(FutureWarning):
-        res1 = lzip(*[sbmcnemar(ttk[:, :, i], exact=True) for i in range(3)])
-    assert_allclose(res, res1, rtol=1e-13)
 
 
 def test_symmetry_bowker():
@@ -211,10 +180,11 @@ def test_cochransq():
     # equivalence of mcnemar and cochranq for 2 samples
     a, b = x[:, :2].T
     res = cochrans_q(x[:, :2])
-    with pytest.warns(FutureWarning):
-        assert_almost_equal(
-            sbmcnemar(a, b, exact=False, correction=False), [res.statistic, res.pvalue]
-        )
+    table = np.array([[np.sum((a == i) & (b == j)) for j in (0, 1)] for i in (0, 1)])
+    res_mcnemar = mcnemar(table, exact=False, correction=False)
+    assert_almost_equal(
+        [res_mcnemar.statistic, res_mcnemar.pvalue], [res.statistic, res.pvalue]
+    )
 
 
 def test_cochransq2():
@@ -260,75 +230,6 @@ def test_cochransq3():
 
     res = cochrans_q(data)
     assert_allclose([res.statistic, res.pvalue], [8.4706, 0.0145], atol=5e-5)
-
-
-def test_runstest():
-    # comparison numbers from R, tseries, runs.test
-    # currently only 2-sided used
-    x = np.array([1, 1, 1, 0, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1])
-
-    z_twosided = 1.386750
-    pvalue_twosided = 0.1655179
-
-    # print Runs(x).runs_test(correction=False)
-    assert_almost_equal(
-        np.array(Runs(x).runs_test(correction=False)),
-        [z_twosided, pvalue_twosided],
-        decimal=6,
-    )
-
-    # compare with runstest_1samp which should have same indicator
-    assert_almost_equal(
-        runstest_1samp(x, correction=False), [z_twosided, pvalue_twosided], decimal=6
-    )
-    rs = np.random.RandomState(89038274)
-    x2 = x - 0.5 + rs.uniform(-0.1, 0.1, size=len(x))
-    assert_almost_equal(
-        runstest_1samp(x2, cutoff=0, correction=False),
-        [z_twosided, pvalue_twosided],
-        decimal=6,
-    )
-
-    assert_almost_equal(
-        runstest_1samp(x2, cutoff="mean", correction=False),
-        [z_twosided, pvalue_twosided],
-        decimal=6,
-    )
-    assert_almost_equal(
-        runstest_1samp(x2, cutoff=x2.mean(), correction=False),
-        [z_twosided, pvalue_twosided],
-        decimal=6,
-    )
-
-    # check median
-    assert_almost_equal(
-        runstest_1samp(x2, cutoff="median", correction=False),
-        runstest_1samp(x2, cutoff=np.median(x2), correction=False),
-        decimal=6,
-    )
-
-
-def test_runstest_2sample():
-    # regression test, checked with MonteCarlo and looks reasonable
-
-    x = [31.8, 32.8, 39.2, 36, 30, 34.5, 37.4]
-    y = [35.5, 27.6, 21.3, 24.8, 36.7, 30]
-    y[-1] += 1e-6  # avoid tie that creates warning
-
-    res = runstest_2samp(x, y)
-    res1 = (0.022428065200812752, 0.98210649318649212)
-    assert_allclose(res, res1, rtol=1e-6)
-
-    # check as stacked array
-    res2 = runstest_2samp(x, y)
-    assert_allclose(res2, res, rtol=1e-6)
-
-    xy = np.concatenate((x, y))
-    res_1s = runstest_1samp(xy)
-    assert_allclose(res_1s, res1, rtol=1e-6)
-    # check cutoff
-    res2_1s = runstest_1samp(xy, xy.mean())
-    assert_allclose(res2_1s, res_1s, rtol=1e-6)
 
 
 def test_brunnermunzel_one_sided():
@@ -485,6 +386,31 @@ def test_rank_compare_2indep1():
     assert_allclose(ci_tr, 1 - np.array(res2_t.ci)[::-1], rtol=0.005)
 
 
+@pytest.mark.parametrize("column", ["count1", "count2", "both"])
+def test_rank_compare_ord_column_counts(column):
+    # counts in a single column, shape (k, 1), raised ValueError in
+    # np.concatenate, they are the same as 1-d counts
+    levels = [-2, -1, 0, 1, 2]
+    new = [24, 37, 21, 19, 6]
+    active = [11, 51, 22, 21, 7]
+    count1 = np.array(new)[:, None] if column in ("count1", "both") else new
+    count2 = np.array(active)[:, None] if column in ("count2", "both") else active
+    res = rank_compare_2ordinal(count1, count2)
+    # the full version with the counts expanded to observations
+    res2 = rank_compare_2indep(np.repeat(levels, new), np.repeat(levels, active))
+    assert_allclose(res.prob1, res2.prob1, rtol=1e-13)
+    assert_allclose(res.var_prob, res2.var_prob, rtol=1e-13)
+    assert_allclose(res.df, res2.df, rtol=1e-13)
+    # integer counts give integer numbers of observations, as for 1-d counts
+    assert (res.nobs_1, res.nobs_2) == (107, 112)
+    assert np.issubdtype(np.asarray(res.nobs_1).dtype, np.integer)
+    assert np.issubdtype(np.asarray(res.nobs_2).dtype, np.integer)
+
+    # a row of counts is not squeezed
+    with pytest.raises(ValueError, match="count1 is required to have ndim 1"):
+        rank_compare_2ordinal(np.array(new)[None, :], active)
+
+
 def test_rank_compare_ord():
     # compare ordinal count version with full version
     # Example from Munzel and Hauschke 2003
@@ -503,6 +429,27 @@ def test_rank_compare_ord():
         s1 = str(res1.summary())
         s2 = str(res2.summary())
         assert s1 == s2
+
+
+@pytest.mark.parametrize("use_t", [np.False_, 0])
+def test_rank_compare_use_t_false_like(use_t):
+    # conf_int checked `use_t is False`: with a false value that is not the
+    # bool False, rank_compare_2indep raised TypeError (df is None) and
+    # rank_compare_2ordinal used the t distribution for the interval while
+    # test_prob_superior used the normal distribution
+    levels = [-2, -1, 0, 1, 2]
+    new = [24, 37, 21, 19, 6]
+    active = [11, 51, 22, 21, 7]
+    res_ord = rank_compare_2ordinal(new, active, use_t=use_t)
+    # normal interval prob1 +- z * sqrt(var_prob)
+    z = stats.norm.ppf(0.975)
+    ci = res_ord.prob1 + np.array([-1, 1]) * z * np.sqrt(res_ord.var_prob)
+    assert_allclose(res_ord.conf_int(), ci, rtol=1e-13)
+
+    res = rank_compare_2indep(np.repeat(levels, new), np.repeat(levels, active),
+                              use_t=use_t)
+    assert_allclose(res.conf_int(), ci, rtol=1e-13)
+    assert str(res.summary()) == str(res_ord.summary())
 
 
 def test_rank_compare_vectorized():
@@ -529,6 +476,57 @@ def test_rank_compare_vectorized():
         tost_i = res_i.tost_prob_superior(0.4, 0.6)
         assert_allclose(tost.statistic[i], tost_i.statistic, rtol=1e-14)
         assert_allclose(tost.pvalue[i], tost_i.pvalue, rtol=1e-14)
+
+
+def test_rank_compare_empty_sample_raises():
+    with pytest.raises(ValueError, match="one sample has zero length"):
+        rank_compare_2indep([], [1.0, 2.0])
+    with pytest.raises(ValueError, match="one sample has zero length"):
+        rankdata_2samp([1.0, 2.0], [])
+
+
+def test_rankdata_2samp():
+    x1 = [3.0, 1.0, 3.0]
+    x2 = [2.0, 3.0]
+    rank1, rank2, ranki1, ranki2 = rankdata_2samp(x1, x2)
+    # pooled sample 3, 1, 3, 2, 3: the three tied values share ranks 3 to 5
+    assert_allclose(rank1, [4.0, 1.0, 4.0], rtol=1e-15)
+    assert_allclose(rank2, [2.0, 4.0], rtol=1e-15)
+    assert_allclose(ranki1, [2.5, 1.0, 2.5], rtol=1e-15)
+    assert_allclose(ranki2, [1.0, 2.0], rtol=1e-15)
+
+
+def test_rank_compare_confint_options():
+    # Munzel and Hauschke 2003 example of test_rank_compare_2indep1, samples in
+    # the order that matches lawstat
+    # > brunner.munzel.test(xn, xa)
+    ci_r = np.array([0.4700629827705593, 0.6183882855872511])
+    levels = [-2, -1, 0, 1, 2]
+    new = [24, 37, 21, 19, 6]
+    active = [11, 51, 22, 21, 7]
+    res = rank_compare_2indep(np.repeat(levels, active), np.repeat(levels, new))
+    assert_allclose(res.conf_int(), ci_r, rtol=1e-11)
+    # value shifts the interval
+    assert_allclose(res.conf_int(value=0.5), ci_r - 0.5, rtol=1e-10)
+    # the default transformation is Somers' d, 2 * prob - 1
+    assert_allclose(res.confint_lintransf(), 2 * ci_r - 1, rtol=1e-10)
+    # one-sided interval, an increasing transformation keeps the upper bound
+    low, upp = res.conf_int(alternative="larger")
+    low_d, upp_d = res.confint_lintransf(alternative="larger")
+    assert_allclose(low_d, 2 * low - 1, rtol=1e-13)
+    assert upp_d == np.inf
+
+    # effectsize_normal is the inverse of cohensd2problarger
+    assert_allclose(res.effectsize_normal(cohensd2problarger(0.8)), 0.8, rtol=1e-13)
+    assert_allclose(
+        res.effectsize_normal(prob=[0.5, 0.75]),
+        [0, stats.norm.ppf(0.75) * np.sqrt(2)],
+        rtol=1e-13,
+        atol=1e-15,  # the effect size is zero at prob=0.5
+    )
+
+    smry = str(res.summary(xname=["drug"]))
+    assert "prob(x1>x2) drug" in smry
 
 
 def _jt_statistic_bruteforce(samples):
@@ -570,7 +568,7 @@ def test_jonckheere_terpstra_larger_matches_kendalltau():
         method="asymptotic",
         alternative="greater",
     )
-    expected_statistic = expected.correlation if SP_LT_110 else expected.statistic
+    expected_statistic = expected.statistic
     assert_allclose(res.statistic, expected_stat, rtol=1e-13)
     assert_allclose(res.tau, expected_statistic, rtol=1e-13)
     assert_allclose(res.pvalue, expected.pvalue, rtol=1e-13)
@@ -593,9 +591,7 @@ def test_jonckheere_terpstra_smaller_and_two_sided():
         method="asymptotic",
         alternative="less",
     )
-    expected_small_statistic = (
-        expected_small.correlation if SP_LT_110 else expected_small.statistic
-    )
+    expected_small_statistic = expected_small.statistic
     assert_allclose(res_small.statistic, _jt_statistic_bruteforce(samples))
     assert_allclose(res_small.tau, expected_small_statistic, rtol=1e-13)
     assert_allclose(res_small.pvalue, expected_small.pvalue, rtol=1e-13)
@@ -676,7 +672,7 @@ def test_jonckheere_terpstra_many_unequal_groups():
     assert res.n_groups == len(samples)
     assert res.nobs == sum(sizes)
     assert_allclose(res.statistic, expected_stat, rtol=1e-13)
-    expected_statistic = expected.correlation if SP_LT_110 else expected.statistic
+    expected_statistic = expected.statistic
     assert_allclose(res.tau, expected_statistic, rtol=1e-13)
     assert_allclose(res.pvalue, expected.pvalue, rtol=1e-13)
 

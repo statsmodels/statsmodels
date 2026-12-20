@@ -1,0 +1,12 @@
+- ``GLM.predict`` and ``GLMResults.predict`` accept pandas data with nullable
+  dtypes (such as ``Float64``, ``Int64`` and pyarrow dtypes) and treat missing
+  values (``pd.NA``) like NaN; ``GLM.predict`` raised ``TypeError`` for such an
+  ``exog`` frame, and a nullable ``offset`` made the linear prediction a
+  ``Float64`` Series.
+  :issue:`12267`, :pr:`12305`
+- ``OrdinalGEE``, ``NominalGEE`` and the ``predict`` method of ``GEE`` accept
+  pandas data with nullable dtypes (such as ``Float64``, ``Int64`` and pyarrow
+  dtypes) and treat missing values (``pd.NA``) like NaN; they raised
+  ``TypeError`` before (``OrdinalGEE`` and ``NominalGEE`` for an ``exog`` frame
+  with missing values).
+  :issue:`12267`, :pr:`12305`

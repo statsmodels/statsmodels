@@ -4,6 +4,8 @@ Tests for Markov Regression models
 Author: Chad Fulton
 License: BSD-3
 """
+from statsmodels.compat.python import PYTHON_IMPL_WASM
+
 from pathlib import Path
 import warnings
 
@@ -11,7 +13,9 @@ import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
+from scipy.special import logsumexp
 
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tsa.regime_switching import markov_regression, markov_switching
 
 current_path = Path(__file__).resolve().parent
@@ -1785,12 +1789,19 @@ class MarkovRegression:
             res = self.model.fit(disp=False, **kwargs)
         assert_allclose(res.llf, self.true["llf_fit"], atol=self.atol, rtol=self.rtol)
 
+    # The llf_fit_em values are regression values, not external references:
+    # the log-likelihood that the EM algorithm of statsmodels reaches with its
+    # default settings. They were recomputed in 0.16.0, when the M-step of the
+    # transition probabilities was fixed.
     @pytest.mark.smoke
     def test_fit_em(self, **kwargs):
         # Test EM fitting (smoke test)
-        res_em = self.model._fit_em(**kwargs)
+        params_em = self.model._fit_em(**kwargs)
         assert_allclose(
-            res_em.llf, self.true["llf_fit_em"], atol=self.atol, rtol=self.rtol
+            self.model.loglike(params_em),
+            self.true["llf_fit_em"],
+            atol=self.atol,
+            rtol=self.rtol,
         )
 
 
@@ -2726,7 +2737,7 @@ class TestFedFundsConst(MarkovRegression):
             "params": np.r_[0.9820939, 0.0503587, 3.70877, 9.556793, 2.107562**2],
             "llf": -508.63592,
             "llf_fit": -508.63592,
-            "llf_fit_em": -508.65852,
+            "llf_fit_em": -508.65687,
             "bse_oim": np.r_[0.0104002, 0.0268434, 0.1767083, 0.2999889, np.nan],
             "smoothed0": results["const_sm1"],
             "smoothed1": results["const_sm2"],
@@ -3029,9 +3040,29 @@ class TestFedFundsConstShort(MarkovRegression):
             "params": np.r_[0.9820939, 0.0503587, 3.70877, 9.556793, 2.107562**2],
             "llf": -29.909297,
             "llf_fit": -7.8553370,
-            "llf_fit_em": -7.8554974,
+            "llf_fit_em": -7.8534865,
         }
         super().setup_class(true, fedfunds[-10:], k_regimes=2)
+
+    def test_fit(self, **kwargs):
+        # The start parameters that 5 EM iterations gave before the M-step of
+        # the transition probabilities was fixed in 0.16.0, so that the test
+        # keeps checking the same optimum. From those of the fixed EM, the
+        # optimizer reaches a degenerate maximum (llf 5.127) of this short
+        # series, where one regime holds only the first observation and the
+        # variance goes to zero.
+        kwargs.setdefault(
+            "start_params",
+            np.r_[
+                0.46031481590897694,
+                0.4608638922318685,
+                0.3072522679243685,
+                0.4402689398151199,
+                0.2773330925215867,
+            ],
+        )
+        kwargs.setdefault("em_iter", 0)
+        super().test_fit(**kwargs)
 
     def test_filter_output(self, **kwargs):
         res = self.result
@@ -3184,7 +3215,7 @@ class TestFedFundsConstL1(MarkovRegression):
             ],
             "llf": -264.71069,
             "llf_fit": -264.71069,
-            "llf_fit_em": -264.71153,
+            "llf_fit_em": -264.71084,
             "bse_oim": np.r_[
                 0.1202616, 0.0495924, 0.2886657, 0.1183838, 0.0337234, 0.0185031, np.nan
             ],
@@ -3221,7 +3252,7 @@ class TestFedFundsConstL1Exog(MarkovRegression):
             ],
             "llf": -229.25614,
             "llf_fit": -229.25614,
-            "llf_fit_em": -229.25624,
+            "llf_fit_em": -229.25628,
             "bse_oim": np.r_[
                 0.0929915,
                 0.0641179,
@@ -3307,7 +3338,7 @@ class TestFedFundsConstL1Exog3(MarkovRegression):
             ],
             "llf": -189.89493,
             "llf_fit": -182.27188,
-            "llf_fit_em": -226.88581,
+            "llf_fit_em": -226.87619,
         }
         super().setup_class(
             true,
@@ -3339,7 +3370,7 @@ class TestAreturnsConstL1Variance(MarkovRegression):
             ],
             "llf": -745.7977,
             "llf_fit": -745.7977,
-            "llf_fit_em": -745.83654,
+            "llf_fit_em": -745.82796,
             "bse_oim": np.r_[
                 0.0634387,
                 0.0662574,
@@ -3366,6 +3397,43 @@ class TestAreturnsConstL1Variance(MarkovRegression):
         bse = self.result.cov_params_approx.diagonal() ** 0.5
         assert_allclose(bse[:-2], self.true["bse_oim"][:-2], atol=1e-7)
 
+    @staticmethod
+    def model_fractions(scale):
+        # The returns times scale (1e-2 for fractions instead of percent): the
+        # constants scale with the data and the variances with its square, the
+        # other parameters do not
+        endog = scale * np.asarray(areturns)
+        mod = markov_regression.MarkovRegression(
+            endog[1:], k_regimes=2, exog=endog[:-1], switching_variance=True
+        )
+        return mod, np.r_[1, 1, scale, scale, 1, 1, scale**2, scale**2]
+
+    @pytest.mark.parametrize("scale", [1e-2, 1e-3])
+    def test_bse_fractions(self, scale):
+        # The variances, below 1e-4, are far below the 0.1 that the steps of
+        # the Hessian were once at least relative to
+        mod, d = self.model_fractions(scale)
+        res = mod.smooth(self.true["params"] * d)
+        bse = res.cov_params_approx.diagonal() ** 0.5 / d
+        assert_allclose(bse[:-2], self.true["bse_oim"][:-2], atol=1e-7)
+
+    @pytest.mark.parametrize("transformed", [True, False])
+    def test_hessian_fractions(self, transformed):
+        mod, d = self.model_fractions(1e-3)
+        params = self.true["params"]
+        if not transformed:
+            # The unconstrained variances are standard deviations
+            params = self.model.untransform_params(params)
+            d[-2:] = 1e-3
+        hessian = self.model.hessian(params, transformed=transformed)
+        actual = mod.hessian(params * d, transformed=transformed) * np.outer(d, d)
+        # Relative to the diagonal, so that near-zero elements are compared on
+        # the scale of their row and column
+        sd = np.sqrt(np.abs(np.diag(hessian)))
+        assert_allclose(
+            actual / np.outer(sd, sd), hessian / np.outer(sd, sd), rtol=1e-8, atol=1e-8
+        )
+
 
 class TestMumpspcNoconstL1Variance(MarkovRegression):
     # Results from Stata, see http://www.stata.com/manuals14/tsmswitch.pdf
@@ -3377,7 +3445,7 @@ class TestMumpspcNoconstL1Variance(MarkovRegression):
             ],
             "llf": 131.7225,
             "llf_fit": 131.7225,
-            "llf_fit_em": 131.7175,
+            "llf_fit_em": 131.72149,
         }
         super().setup_class(
             true,
@@ -3654,12 +3722,9 @@ def test_exog_tvtp():
 
     params = np.r_[0.98209618, 0.05036498, 3.70877542, 9.55676298, 4.44181911]
     params_tvtp = params.copy()
-    params_tvtp[0] = np.squeeze(
-        mod2._untransform_logistic(np.r_[0.0], np.r_[1 - params[0]])
-    )
-    params_tvtp[1] = np.squeeze(
-        mod2._untransform_logistic(np.r_[0.0], np.r_[1 - params[1]])
-    )
+    # With a constant exog_tvtp, the coefficients are the logits of the
+    # transition probabilities
+    params_tvtp[:2] = np.log(params[:2] / (1 - params[:2]))
 
     res1 = mod1.smooth(params)
     res2 = mod2.smooth(params_tvtp)
@@ -3709,6 +3774,45 @@ def test_results_fittedvalues_resid_joint_likelihoods_cov_params_robust():
     assert_allclose(cov_robust, expected, rtol=1e-8)
 
 
+@pytest.mark.parametrize("cov_type", ["approx", "opg", "robust"])
+def test_cov_params_large_units(cov_type):
+    # Rescaling the data by c rescales the constants by c, the variance by
+    # c**2 and the covariance matrix accordingly. For data in large units
+    # there is far less information about the variance than about the
+    # other parameters, and cutting off small singular values relative to the
+    # largest dropped its direction, so that the covariance matrix was wrong
+    # and singular.
+    params = np.array([0.98, 0.02, 3.7, 9.6, 4.4])
+    scale = 1e4
+    d = np.array([1, 1, scale, scale, scale**2])
+    endog = np.asarray(fedfunds)
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2)
+    desired = mod.smooth(params, cov_type=cov_type).cov_params()
+    mod = markov_regression.MarkovRegression(scale * endog, k_regimes=2)
+    res = mod.smooth(params * d, cov_type=cov_type)
+    # The numerical errors scale with the largest element
+    atol = 1e-8 * np.abs(desired).max()
+    assert_allclose(res.cov_params() / np.outer(d, d), desired, rtol=1e-8, atol=atol)
+    assert "singular" not in str(res.summary())
+
+
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="needs the LinAlgError of a NaN matrix, which Pyodide does not raise")
+def test_cov_params_not_calculated_summary():
+    # With a NaN constant the Hessian is not finite and the covariance matrix
+    # cannot be calculated. The summary says so, and does not report a
+    # singular covariance matrix with condition number NaN.
+    endog = np.random.default_rng(0).standard_normal(30) + 10
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2)
+    res = mod.smooth([0.9, 0.1, np.nan, 11.0, 1.0])
+    assert np.all(np.isnan(res.cov_params_default))
+    assert res.cov_kwds["description"].startswith(
+        "Covariance matrix could not be calculated"
+    )
+    text = res.summary().as_text()
+    assert "Covariance matrix could not be calculated" in text
+    assert "singular or near-singular" not in text
+
+
 def test_hessian_respects_transformed():
     # GH#10148: hessian previously ignored transformed, unlike score().
     rng = np.random.default_rng(0)
@@ -3727,3 +3831,752 @@ def test_hessian_respects_transformed():
     # transform_params is not the identity for this model, so the two
     # Hessians must differ if the flag is forwarded to loglike.
     assert np.max(np.abs(hess_transformed - hess_untransformed)) > 1e-8
+
+
+# Tests at fixed parameters against references written out independently of
+# the model code: the Hamilton (1989) filter, least squares and closed forms.
+
+# transition[i, j] = Pr[S_t = i | S_{t-1} = j]; the parameters are
+# p[0->0] = transition[0, 0] and p[1->0] = transition[0, 1]
+TRANSITION = np.array([[0.9, 0.2], [0.1, 0.8]])
+
+
+def two_regime_data(nobs=60, seed=20261122):
+    rng = np.random.default_rng(seed)
+    regime = (np.arange(nobs) // 12) % 2
+    exog = rng.standard_normal((nobs, 2))
+    endog = (
+        np.where(regime == 0, 0.5, 2.0)
+        + exog @ np.array([0.4, -0.3])
+        + rng.standard_normal(nobs)
+    )
+    return endog, exog
+
+
+def ergodic_probabilities(transition):
+    # Solve transition @ pi = pi subject to sum(pi) = 1
+    k_regimes = transition.shape[0]
+    lhs = np.vstack([np.eye(k_regimes) - transition, np.ones((1, k_regimes))])
+    rhs = np.r_[np.zeros(k_regimes), 1.0]
+    return np.linalg.lstsq(lhs, rhs, rcond=None)[0]
+
+
+def hamilton_loglikeobs(endog, means, variances, transition):
+    """
+    Hamilton (1989) filter written out for y_t | S_t = i ~ N(means[i, t],
+    variances[i]), started from the ergodic probabilities of the first
+    transition matrix. `transition` is (k, k) or, if time-varying, (k, k, nobs).
+    """
+    if transition.ndim == 2:
+        transition = np.repeat(transition[:, :, None], len(endog), axis=2)
+    prob = ergodic_probabilities(transition[..., 0])
+    llf_obs = np.empty(len(endog))
+    for t, value in enumerate(endog):
+        log_density = -0.5 * (value - means[:, t]) ** 2 / variances - 0.5 * np.log(
+            2 * np.pi * variances
+        )
+        log_joint = np.log(transition[..., t] @ prob) + log_density
+        llf_obs[t] = logsumexp(log_joint)
+        prob = np.exp(log_joint - llf_obs[t])
+    return llf_obs
+
+
+def stack_params(transition, coeffs, switching, variances, switching_variance):
+    """
+    Parameters in the documented order: transition probabilities, then each
+    coefficient (one value per regime if it switches), then the variance(s).
+    """
+    params = [transition[0, 0], transition[0, 1]]
+    for j, switches in enumerate(switching):
+        params.extend(coeffs[:, j] if switches else coeffs[:1, j])
+    params.extend(variances if switching_variance else variances[:1])
+    return np.array(params)
+
+
+def em_update(mod, params):
+    # One EM iteration and no optimizer iteration, so fit returns the EM update
+    return mod.fit(
+        start_params=params,
+        em_iter=1,
+        maxiter=0,
+        return_params=True,
+        warn_convergence=False,
+    )
+
+
+def wls(endog, exog, weights):
+    # Weighted least squares through the normal equations
+    weighted = exog * weights[:, None]
+    return np.linalg.solve(weighted.T @ exog, weighted.T @ endog)
+
+
+@pytest.mark.parametrize(
+    "trend, switching_trend",
+    [
+        ("n", True),
+        ("c", True),
+        ("c", False),
+        ("t", True),
+        ("t", False),
+        ("ct", True),
+        ("ct", False),
+        ("ct", [True, False]),
+        ("ct", (False, True)),
+        ("ct", np.array([False, True])),
+    ],
+)
+@pytest.mark.parametrize("switching_variance", [False, True])
+def test_trend_against_hamilton_filter(trend, switching_trend, switching_variance):
+    endog, _ = two_regime_data()
+    nobs = endog.shape[0]
+    mod = markov_regression.MarkovRegression(
+        endog,
+        k_regimes=2,
+        trend=trend,
+        switching_trend=switching_trend,
+        switching_variance=switching_variance,
+    )
+
+    # The trend columns: a constant and the time trend t = 1, ..., nobs
+    columns = {"c": np.ones(nobs), "t": np.arange(1.0, nobs + 1)}
+    values = {"c": [0.5, 2.0], "t": [0.03, 0.05]}  # regime 0, regime 1
+    design = np.array([columns[name] for name in trend if name in columns])
+    coeffs = np.array([values[name] for name in trend if name in values])
+    design = design.reshape(-1, nobs)
+    coeffs = coeffs.reshape(-1, 2).T
+    k_trend = coeffs.shape[1]
+    if isinstance(switching_trend, bool):
+        switching = np.array([switching_trend] * k_trend, dtype=bool)
+    else:
+        switching = np.asarray(switching_trend, dtype=bool)
+    # A non-switching coefficient takes the same value in both regimes
+    coeffs[1, ~switching] = coeffs[0, ~switching]
+    variances = np.array([0.7, 1.5]) if switching_variance else np.array([1.1, 1.1])
+    params = stack_params(
+        TRANSITION, coeffs, switching, variances, switching_variance
+    )
+    means = coeffs @ design
+
+    predicted = mod.predict_conditional(params)
+    assert predicted.shape == (2, 1, nobs)
+    assert_allclose(predicted[:, 0, :], means, rtol=1e-12)
+    desired = hamilton_loglikeobs(endog, means, variances, TRANSITION)
+    assert_allclose(mod.loglikeobs(params), desired, rtol=1e-10)
+    assert_allclose(mod.loglike(params), desired.sum(), rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "switching_exog", [True, False, [True, False], (False, True)]
+)
+def test_exog_against_hamilton_filter(switching_exog):
+    endog, exog = two_regime_data()
+    nobs = endog.shape[0]
+    mod = markov_regression.MarkovRegression(
+        endog, k_regimes=2, exog=exog, switching_exog=switching_exog
+    )
+    if isinstance(switching_exog, bool):
+        switching_exog = [switching_exog] * 2
+    switching = np.r_[True, switching_exog]
+    coeffs = np.array([[0.5, 0.4, -0.3], [2.0, 0.1, -0.6]])
+    coeffs[1, ~switching] = coeffs[0, ~switching]
+    variances = np.array([1.1, 1.1])
+    params = stack_params(TRANSITION, coeffs, switching, variances, False)
+    means = coeffs @ np.column_stack([np.ones(nobs), exog]).T
+
+    desired = hamilton_loglikeobs(endog, means, variances, TRANSITION)
+    assert_allclose(mod.loglikeobs(params), desired, rtol=1e-10)
+
+
+def test_exog_tvtp_against_hamilton_filter():
+    endog, exog = two_regime_data()
+    nobs = endog.shape[0]
+    exog_tvtp = np.column_stack([np.ones(nobs), exog[:, 0]])
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2, exog_tvtp=exog_tvtp)
+    # Pr[S_t = 0 | S_{t-1} = j] = logistic(exog_tvtp[t] @ gamma[j])
+    gamma = np.array([[2.0, 0.5], [-1.0, 0.8]])
+    params = np.r_[gamma[0, 0], gamma[1, 0], gamma[0, 1], gamma[1, 1], 0.5, 2.0, 1.1]
+    stay = 1 / (1 + np.exp(-(exog_tvtp @ gamma.T)))
+    transition = np.array([stay.T, 1 - stay.T])
+    means = np.array([np.full(nobs, 0.5), np.full(nobs, 2.0)])
+
+    desired = hamilton_loglikeobs(endog, means, np.array([1.1, 1.1]), transition)
+    assert_allclose(mod.loglikeobs(params), desired, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "trend, k_exog, kwargs, name",
+    [
+        ("ct", 0, {"switching_trend": [True]}, "switching_trend"),
+        ("n", 0, {"switching_trend": [True]}, "switching_trend"),
+        ("c", 2, {"switching_exog": [True]}, "switching_exog"),
+        ("c", 0, {"switching_exog": (False,)}, "switching_exog"),
+    ],
+)
+def test_invalid_switching_length(trend, k_exog, kwargs, name):
+    endog, exog = two_regime_data()
+    exog = exog[:, :k_exog] if k_exog else None
+    with pytest.raises(ValueError, match=f"Invalid iterable passed to `{name}`"):
+        markov_regression.MarkovRegression(
+            endog, k_regimes=2, trend=trend, exog=exog, **kwargs
+        )
+
+
+@pytest.mark.parametrize("switching_variance", [False, True])
+def test_em_update_without_regressors(switching_variance):
+    # trend="n" and no exog: the EM update of the variance has a closed form
+    endog, _ = two_regime_data()
+    mod = markov_regression.MarkovRegression(
+        endog, k_regimes=2, trend="n", switching_variance=switching_variance
+    )
+    variances = [0.5, 4.0] if switching_variance else [2.0]
+    params = np.r_[0.9, 0.2, variances]
+
+    actual = em_update(mod, params)
+    weights = mod.smooth(params).smoothed_marginal_probabilities
+    if switching_variance:
+        # sigma2_i = sum_t w_it y_t^2 / sum_t w_it
+        desired = (weights * endog[:, None] ** 2).sum(0) / weights.sum(0)
+    else:
+        # The regime weights sum to one in each period
+        desired = [np.mean(endog**2)]
+    assert_allclose(actual[2:], desired, rtol=1e-10)
+
+
+def test_em_update_no_switching_coefficients():
+    # With no switching coefficients and one variance, the M-step is OLS
+    endog, exog = two_regime_data()
+    nobs = endog.shape[0]
+    mod = markov_regression.MarkovRegression(
+        endog, k_regimes=2, exog=exog, switching_trend=False, switching_exog=False
+    )
+    params = np.r_[0.9, 0.2, 1.0, 0.3, -0.2, 1.5]
+
+    actual = em_update(mod, params)
+    design = np.column_stack([np.ones(nobs), exog])
+    beta = np.linalg.lstsq(design, endog, rcond=None)[0]
+    resid = endog - design @ beta
+    assert_allclose(actual[2:5], beta, rtol=1e-10)
+    assert_allclose(actual[5], resid @ resid / nobs, rtol=1e-10)
+
+
+def test_em_update_mixed_switching():
+    # Switching constant and non-switching exog. The EM update first fits
+    # the non-switching coefficients by OLS on their own regressors, then the
+    # switching ones by weighted least squares on what is left. (This is the
+    # exact M-step only if the two sets of regressors are orthogonal.)
+    endog, exog = two_regime_data()
+    nobs = endog.shape[0]
+    mod = markov_regression.MarkovRegression(
+        endog, k_regimes=2, exog=exog, switching_exog=False
+    )
+    params = np.r_[0.9, 0.2, 0.5, 2.0, 0.3, -0.2, 1.2]
+
+    actual = em_update(mod, params)
+    weights = mod.smooth(params).smoothed_marginal_probabilities.T
+    beta = np.linalg.lstsq(exog, endog, rcond=None)[0]
+    remainder = endog - exog @ beta
+    const = np.array([np.sum(w * remainder) / np.sum(w) for w in weights])
+    sigma2 = sum(
+        np.sum(w * (remainder - c) ** 2) for w, c in zip(weights, const, strict=True)
+    )
+    assert_allclose(actual[2:4], const, rtol=1e-10)
+    assert_allclose(actual[4:6], beta, rtol=1e-10)
+    assert_allclose(actual[6], sigma2 / nobs, rtol=1e-10)
+
+
+def test_em_update_switching_variance():
+    # All coefficients and the variance switch: the M-step is weighted least
+    # squares in each regime
+    endog, exog = two_regime_data()
+    nobs = endog.shape[0]
+    mod = markov_regression.MarkovRegression(
+        endog, k_regimes=2, exog=exog[:, 0], switching_variance=True
+    )
+    params = np.r_[0.9, 0.2, 0.5, 2.0, 0.3, 0.1, 0.8, 1.5]
+
+    actual = em_update(mod, params)
+    weights = mod.smooth(params).smoothed_marginal_probabilities.T
+    design = np.column_stack([np.ones(nobs), exog[:, 0]])
+    for i, w in enumerate(weights):
+        beta = wls(endog, design, w)
+        resid = endog - design @ beta
+        assert_allclose(actual[[2 + i, 4 + i]], beta, rtol=1e-10)
+        assert_allclose(actual[6 + i], np.sum(w * resid**2) / np.sum(w), rtol=1e-10)
+
+
+@pytest.mark.parametrize("trend", ["n", "c"])
+def test_em_zero_variance_raises(trend):
+    # Regime 0 has mean zero and a tiny variance, and observation 3 is
+    # exactly zero, so the smoothed probabilities of regime 0 are concentrated
+    # on it (the density of the other observations underflows to zero). The
+    # M-step (weighted least squares) then fits observation 3 exactly and
+    # estimates a variance of zero, where the likelihood is unbounded. The
+    # next EM iteration raised LinAlgError("SVD did not converge").
+    endog, _ = two_regime_data(nobs=12)
+    endog[3] = 0.0
+    mod = markov_regression.MarkovRegression(
+        endog, k_regimes=2, trend=trend, switching_variance=True
+    )
+    # p[0->0], p[1->0], (const[0], const[1]), sigma2[0], sigma2[1]
+    const = [0.0, 2.0] if trend == "c" else []
+    params = np.r_[0.5, 0.5, const, 1e-30, 1.0]
+    probs = mod.smooth(params).smoothed_marginal_probabilities[:, 0]
+    # atol: the probabilities of the other observations are exactly zero, and
+    # that of observation 3 is one up to the density of regime 1 there
+    assert_allclose(probs, np.eye(12)[3], rtol=0, atol=1e-12)
+
+    with pytest.raises(ValueError, match=r"estimated sigma2\[0\] = 0\.0\. A"):
+        em_update(mod, params)
+
+
+def test_em_nan_variance_raises():
+    # Regime 1 has a tiny variance and no observation is near its mean, so
+    # its smoothed probabilities are zero in every period and the M-steps of
+    # its transition probabilities and its variance divide zero by zero
+    endog, _ = two_regime_data(nobs=12)
+    mod = markov_regression.MarkovRegression(
+        endog, k_regimes=2, trend="n", switching_variance=True
+    )
+    params = np.r_[0.5, 0.5, 1.0, 1e-30]
+    probs = mod.smooth(params).smoothed_marginal_probabilities[:, 1]
+    # atol: exactly zero, since the density of regime 1 underflows
+    assert_allclose(probs, np.zeros(12), rtol=0, atol=1e-300)
+
+    # The divisions of zero by zero do not warn on every platform (not on
+    # Pyodide)
+    with np.errstate(invalid="ignore"):
+        with pytest.raises(ValueError, match=r"estimated sigma2\[1\] = nan\. A"):
+            em_update(mod, params)
+
+
+def test_fit_em_zero_variance():
+    # With few observations, the EM iterations of fit concentrate the
+    # smoothed probabilities of regime 0 on one observation, so that its
+    # variance goes to zero. The last EM iteration gives a variance of zero,
+    # so the fit returned NaN for the log-likelihood (with the EM steps
+    # before #11066 an earlier EM iteration raised LinAlgError("SVD did not
+    # converge")). For other data, whether the EM iterations reach a variance
+    # of exactly zero depends on the platform's rounding;
+    # test_em_zero_variance_raises checks the EM step at fixed parameters.
+    endog = [
+        -4.902361486979078,
+        -3.9713169719899586,
+        -2.9560041328580198,
+        1.3644360971163567,
+        -3.657782712278048,
+        -6.208283587598249,
+        -4.3575525559514166,
+        -1.775886687465325,
+    ]
+    mod = markov_regression.MarkovRegression(
+        endog, k_regimes=2, switching_variance=True
+    )
+    with pytest.raises(ValueError, match=r"estimated sigma2\[0\] = 0\.0\. A"):
+        mod.fit(disp=False)
+
+
+@pytest.mark.parametrize("switching_variance", [False, True])
+def test_start_params_without_regressors(switching_variance):
+    endog, _ = two_regime_data()
+    mod = markov_regression.MarkovRegression(
+        endog, k_regimes=3, trend="n", switching_variance=switching_variance
+    )
+    variance = np.mean((endog - endog.mean()) ** 2)
+    if switching_variance:
+        variances = np.linspace(variance / 10, variance, 3)
+    else:
+        variances = [variance]
+    # Equal transition probabilities 1 / k_regimes
+    desired = np.r_[np.full(6, 1 / 3), variances]
+    assert_allclose(mod.start_params, desired, rtol=1e-12)
+
+
+@pytest.mark.parametrize("switching", [True, False])
+def test_start_params_regression(switching):
+    endog, exog = two_regime_data()
+    nobs = endog.shape[0]
+    mod = markov_regression.MarkovRegression(
+        endog,
+        k_regimes=2,
+        exog=exog,
+        switching_trend=switching,
+        switching_exog=switching,
+    )
+    design = np.column_stack([np.ones(nobs), exog])
+    beta = np.linalg.lstsq(design, endog, rcond=None)[0]
+    resid = endog - design @ beta
+    variance = np.mean((resid - resid.mean()) ** 2)
+    if switching:
+        # Regime i interpolates between zero and OLS: beta * i / k_regimes
+        coeffs = np.column_stack([0 * beta, beta / 2]).ravel()
+    else:
+        coeffs = beta
+    assert_allclose(mod.start_params, np.r_[0.5, 0.5, coeffs, variance], rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "trend, use_exog, switching, switching_variance, desired",
+    [
+        ("n", False, True, False, ["sigma2"]),
+        ("n", False, True, True, ["sigma2[0]", "sigma2[1]"]),
+        (
+            "c",
+            True,
+            True,
+            False,
+            ["const[0]", "const[1]", "x1[0]", "x1[1]", "x2[0]", "x2[1]", "sigma2"],
+        ),
+        ("c", True, False, False, ["const", "x1", "x2", "sigma2"]),
+        ("c", True, False, True, ["const", "x1", "x2", "sigma2[0]", "sigma2[1]"]),
+        ("n", "pandas", False, False, ["xa", "xb", "sigma2"]),
+        ("n", "pandas", True, False, ["xa[0]", "xa[1]", "xb[0]", "xb[1]", "sigma2"]),
+    ],
+)
+def test_param_names(trend, use_exog, switching, switching_variance, desired):
+    endog, exog = two_regime_data()
+    if use_exog == "pandas":
+        exog = pd.DataFrame(exog, columns=["xa", "xb"])
+    elif not use_exog:
+        exog = None
+    mod = markov_regression.MarkovRegression(
+        endog,
+        k_regimes=2,
+        trend=trend,
+        exog=exog,
+        switching_trend=switching,
+        switching_exog=switching,
+        switching_variance=switching_variance,
+    )
+    assert mod.param_names == ["p[0->0]", "p[1->0]"] + desired
+
+
+def test_transform_params_round_trip():
+    endog, exog = two_regime_data()
+    mod = markov_regression.MarkovRegression(
+        endog, k_regimes=2, exog=exog[:, 0], switching_variance=True
+    )
+    unconstrained = np.r_[1.5, -0.4, 0.5, 2.0, 0.3, -0.1, 0.8, -1.2]
+    constrained = mod.transform_params(unconstrained)
+    # Transition probabilities through the logistic function, coefficients
+    # unchanged, variances squared
+    desired = np.r_[
+        1 / (1 + np.exp(-unconstrained[:2])),
+        unconstrained[2:6],
+        unconstrained[6:] ** 2,
+    ]
+    assert isinstance(constrained, np.ndarray)
+    assert_allclose(constrained, desired, rtol=1e-12)
+    # The variances are recovered up to sign
+    desired_unconstrained = np.r_[unconstrained[:6], np.abs(unconstrained[6:])]
+    assert_allclose(
+        mod.untransform_params(constrained), desired_unconstrained, rtol=1e-10
+    )
+
+
+ENDOG_FORMS = [
+    "list",
+    "tuple",
+    "column",
+    "int",
+    "series_dates",
+    "series_periods",
+    "series_range",
+    "dataframe",
+    "dates_argument",
+]
+
+
+def endog_in_form(values, form):
+    """Return `values` in the given input form, its index and model kwargs"""
+    nobs = values.shape[0]
+    index = {
+        "series_dates": pd.date_range("2000-01-01", periods=nobs, freq="MS"),
+        "dates_argument": pd.date_range("2000-01-01", periods=nobs, freq="MS"),
+        "series_periods": pd.period_range("2000-01", periods=nobs, freq="M"),
+        "series_range": pd.RangeIndex(nobs),
+        "dataframe": pd.date_range("2000-01-01", periods=nobs, freq="QS"),
+    }.get(form)
+    kwargs = {}
+    if form == "list":
+        endog = values.tolist()
+    elif form == "tuple":
+        endog = tuple(values.tolist())
+    elif form == "column":
+        endog = values[:, None]
+    elif form == "int":
+        endog = values.astype(np.int64)
+    elif form == "dataframe":
+        endog = pd.DataFrame({"y": values}, index=index)
+    elif form == "dates_argument":
+        endog = values
+        kwargs["dates"] = index
+    else:
+        endog = pd.Series(values, index=index, name="y")
+    return endog, index, kwargs
+
+
+@pytest.mark.parametrize("form", ENDOG_FORMS)
+def test_endog_forms(form):
+    rng = np.random.default_rng(5)
+    # Integer values, so that the int64 form holds exactly the same data
+    values = rng.integers(-3, 5, size=40).astype(float)
+    endog, index, kwargs = endog_in_form(values, form)
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2, **kwargs)
+    ref = markov_regression.MarkovRegression(values, k_regimes=2)
+    params = np.r_[0.9, 0.2, -0.5, 1.5, 2.0]
+    res = mod.smooth(params)
+    res_ref = ref.smooth(params)
+
+    assert_allclose(res.llf, res_ref.llf, rtol=1e-12)
+    smoothed = res.smoothed_marginal_probabilities
+    assert_allclose(
+        np.asarray(smoothed), res_ref.smoothed_marginal_probabilities, rtol=1e-10
+    )
+    predicted = res.predict()
+    assert_allclose(np.asarray(predicted), res_ref.predict(), rtol=1e-12)
+    if isinstance(endog, (pd.Series, pd.DataFrame)):
+        assert isinstance(predicted, pd.Series)
+        assert predicted.index.equals(index)
+        assert isinstance(smoothed, pd.DataFrame)
+        assert smoothed.index.equals(index)
+    else:
+        assert isinstance(predicted, np.ndarray)
+        assert isinstance(smoothed, np.ndarray)
+    if form == "dates_argument":
+        # The dates are used to locate the prediction period
+        assert_allclose(
+            res.predict(start=index[5]), res_ref.predict()[5:], rtol=1e-12
+        )
+
+
+@pytest.mark.parametrize("form", ["list", "ndarray", "column", "series", "dataframe"])
+def test_exog_forms(form):
+    endog, exog = two_regime_data()
+    nobs = endog.shape[0]
+    index = pd.date_range("2000-01-01", periods=nobs, freq="MS")
+    values = exog[:, 0]
+    name = "x1"
+    if form == "list":
+        exog = values.tolist()
+    elif form == "ndarray":
+        exog = values
+    elif form == "column":
+        exog = values[:, None]
+    else:
+        endog = pd.Series(endog, index=index)
+        name = "xa"
+        exog = pd.Series(values, index=index, name=name)
+        if form == "dataframe":
+            exog = exog.to_frame()
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2, trend="n", exog=exog)
+    params = np.r_[0.9, 0.2, 0.3, 1.2, 1.1]
+    means = np.array([0.3 * values, 1.2 * values])
+
+    desired = hamilton_loglikeobs(
+        np.asarray(endog), means, np.array([1.1, 1.1]), TRANSITION
+    )
+    assert_allclose(mod.loglikeobs(params), desired, rtol=1e-10)
+    assert mod.param_names[2:4] == [f"{name}[0]", f"{name}[1]"]
+
+
+@pytest.mark.parametrize("form", ["list", "ndarray", "dataframe"])
+def test_exog_tvtp_forms(form):
+    endog, exog = two_regime_data()
+    nobs = endog.shape[0]
+    exog_tvtp = np.column_stack([np.ones(nobs), exog[:, 0]])
+    ref = markov_regression.MarkovRegression(endog, k_regimes=2, exog_tvtp=exog_tvtp)
+    if form == "list":
+        exog_tvtp = exog_tvtp.tolist()
+    elif form == "dataframe":
+        index = pd.date_range("2000-01-01", periods=nobs, freq="MS")
+        endog = pd.Series(endog, index=index)
+        exog_tvtp = pd.DataFrame(exog_tvtp, index=index, columns=["c", "z"])
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2, exog_tvtp=exog_tvtp)
+    params = np.r_[2.0, -1.0, 0.5, 0.8, 0.5, 2.0, 1.1]
+
+    assert_allclose(mod.loglikeobs(params), ref.loglikeobs(params), rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "k_regimes, params",
+    [
+        (2, np.r_[0.9, 0.2, 0.5, 2.0, 1.0]),
+        (3, np.r_[0.8, 0.1, 0.1, 0.1, 0.8, 0.1, 0.0, 1.0, 2.0, 1.0]),
+    ],
+)
+def test_em_transition_m_step(k_regimes, params):
+    # The M-step of the EM algorithm for the transition probabilities
+    # (Hamilton, 1990) is
+    #   p[i->j] = sum_t Pr[S_t = j, S_{t-1} = i | T] / sum_t Pr[S_{t-1} = i | T],
+    # here computed from the smoothed joint probabilities at the start params.
+    # It used to divide by sum_t Pr[S_t = i | T], which differs by
+    # Pr[S_{T-1} = i | T] - Pr[S_{-1} = i | T], so the test uses a short
+    # series that ends in another regime than it starts.
+    endog, _ = two_regime_data(nobs=18)
+    mod = markov_regression.MarkovRegression(endog, k_regimes=k_regimes)
+    joint = mod.smooth(params).smoothed_joint_probabilities
+    numerator = joint.sum(axis=-1)
+    denominator = joint.sum(axis=(0, -1))
+
+    # One EM iteration, and no optimization after it
+    with pytest.warns(ConvergenceWarning):
+        params_em = mod.fit(
+            start_params=params, em_iter=1, maxiter=0, return_params=True, disp=False
+        )
+
+    for i in range(k_regimes):
+        for j in range(k_regimes - 1):
+            idx = mod.param_names.index(f"p[{i}->{j}]")
+            assert_allclose(params_em[idx], numerator[j, i] / denominator[i], rtol=1e-10)
+
+
+def transition_model(k_regimes):
+    endog, _ = two_regime_data()
+    mod = markov_regression.MarkovRegression(endog, k_regimes=k_regimes)
+    k_trans = k_regimes * (k_regimes - 1)
+    return mod, k_trans
+
+
+@pytest.mark.parametrize("k_regimes", [2, 3, 4])
+@pytest.mark.parametrize("tiny", [False, True], ids=["ordinary", "tiny"])
+def test_untransform_params_round_trip_transition(k_regimes, tiny):
+    mod, k_trans = transition_model(k_regimes)
+    rng = np.random.default_rng(20261124)
+    unconstrained = np.r_[
+        rng.standard_normal(k_trans), rng.standard_normal(k_regimes), 1.5
+    ]
+    if tiny:
+        # Probabilities of about 1e-22 and 1e-304 out of the first two regimes
+        unconstrained[0] = -50.0
+        unconstrained[1] = -700.0
+    constrained = mod.transform_params(unconstrained)
+    if tiny:
+        assert constrained[0] < 1e-21
+        assert constrained[1] < 1e-300
+    assert_allclose(mod.untransform_params(constrained), unconstrained, rtol=1e-12)
+    # and back to the probabilities
+    assert_allclose(
+        mod.transform_params(mod.untransform_params(constrained)),
+        constrained,
+        rtol=1e-12,
+    )
+
+
+@pytest.mark.parametrize("k_regimes", [2, 3])
+def test_untransform_params_zero_transition(k_regimes):
+    mod, k_trans = transition_model(k_regimes)
+    # Zero probabilities are replaced by the smallest positive normal float
+    log_tiny = np.log(2.2250738585072014e-308)
+    if k_regimes == 2:
+        # p[0->0] = 0, and p[1->0] = 1 so that p[1->1] = 0
+        probs = np.r_[0.0, 1.0]
+        desired = probs
+        # log(p[i->0]) - log(p[i->1])
+        desired_unconstrained = np.r_[log_tiny, -log_tiny]
+    else:
+        # Out of regime 0: p[0->0] = 0; out of regime 1: p[1->2] = 0;
+        # out of regime 2: the sum exceeds one by 1e-9 (rounding is accepted)
+        probs = np.r_[0.0, 0.3, 0.5, 0.4, 0.7, 0.5 + 1e-9]
+        desired = probs.copy()
+        desired[[2, 5]] /= 1 + 1e-9
+        # log(p[i->j]) - log(p[i->2]), in the order p[0->0], p[1->0], p[2->0],
+        # p[0->1], p[1->1], p[2->1]
+        desired_unconstrained = np.r_[
+            log_tiny - np.log(0.6),
+            np.log(0.3) - log_tiny,
+            np.log(0.5) - log_tiny,
+            np.log(0.4) - np.log(0.6),
+            np.log(0.7) - log_tiny,
+            np.log(0.5 + 1e-9) - log_tiny,
+        ]
+    constrained = np.r_[probs, np.arange(k_regimes, dtype=float), 1.0]
+    unconstrained = mod.untransform_params(constrained)
+    assert_allclose(unconstrained[:k_trans], desired_unconstrained, rtol=1e-12)
+    # A zero probability comes back as about 2.2e-308 (the smallest positive
+    # normal float), hence the atol. Unconstrained values near 708 are
+    # accurate to about 1e-13, hence the rtol.
+    assert_allclose(
+        mod.transform_params(unconstrained)[:k_trans], desired, rtol=1e-11, atol=1e-300
+    )
+
+
+@pytest.mark.parametrize("k_regimes", [2, 3])
+@pytest.mark.parametrize("case", ["negative", "nan", "sum"])
+def test_untransform_params_invalid_transition(k_regimes, case):
+    mod, k_trans = transition_model(k_regimes)
+    constrained = mod.start_params
+    if case == "negative":
+        constrained[0] = -1e-3
+    elif case == "nan":
+        constrained[0] = np.nan
+    elif k_regimes == 2:
+        constrained[0] = 1 + 1e-7
+    else:
+        constrained[[0, 3]] = [0.5, 0.5 + 1e-7]
+    with pytest.raises(ValueError, match="non-negative and sum to at most one"):
+        mod.untransform_params(constrained)
+
+
+def three_regime_data(seed):
+    rng = np.random.default_rng(seed)
+    # Column j holds the probabilities of moving out of regime j
+    transition = np.array([[0.95, 0.05, 0.05], [0.05, 0.9, 0.05], [0.0, 0.05, 0.9]])
+    states = [0]
+    for _ in range(1, 100):
+        states.append(rng.choice(3, p=transition[:, states[-1]]))
+    return np.array([0.0, 4.0, 8.0])[np.array(states)] + rng.standard_normal(100)
+
+
+@pytest.mark.parametrize("excess", [0.0, 8e-13], ids=["exactly-one", "near-one"])
+def test_fit_zero_transition_start_params(excess):
+    # Start parameters with p[0->2] zero: p[0->0] + p[0->1] is exactly one,
+    # or one up to 8e-13 (20 EM iterations give such parameters for some
+    # data, depending on the platform). untransform_params raised "Could not
+    # untransform parameters." for them.
+    mod = markov_regression.MarkovRegression(three_regime_data(6), k_regimes=3)
+    params = mod.start_params.copy()
+    params[0] = 0.6
+    params[3] = 0.4 - excess
+    # No EM steps and no optimization, so fit returns the start parameters,
+    # through untransform_params and transform_params
+    with pytest.warns(ConvergenceWarning):
+        res = mod.fit(
+            start_params=params, em_iter=0, maxiter=0, return_params=True, disp=False
+        )
+    # The unconstrained values of p[0->0] and p[0->1] are near 708 when
+    # p[0->2] is zero, accurate to about 1e-13
+    assert_allclose(res, params, rtol=1e-11)
+
+
+def _correlation_rank(cov):
+    # The rank of the matrix scaled to a unit diagonal does not depend on the
+    # units of the parameters, unlike that of the covariance matrix. Away
+    # from the maximum, the "approx" matrix can have negative variances.
+    sd = np.sqrt(np.abs(np.diag(cov)))
+    return np.linalg.matrix_rank(cov / np.outer(sd, sd))
+
+
+@pytest.mark.parametrize(
+    "nobs, cov_type, expected_rank",
+    [(4, "robust", 4), (4, "opg", 4), (4, "approx", 5), (None, "robust", 5)],
+)
+def test_summary_singular_warning_follows_cov_type(nobs, cov_type, expected_rank):
+    # With 4 observations and 5 parameters, the OPG matrix is a sum of 4
+    # outer products and has rank 4, and so has the robust matrix,
+    # inv(H inv(OPG) H). The Hessian has full rank. With all observations,
+    # every matrix has full rank.
+    endog = fedfunds[:nobs]
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2)
+    params = np.r_[0.9820939, 0.0503587, 3.70877, 9.556793, 2.107562**2]
+    res = mod.smooth(params, cov_type=cov_type)
+    rank = _correlation_rank(res.cov_params())
+    # Also computed for the OPG and approx results, which keep the rank of
+    # their own matrix
+    rank_robust = _correlation_rank(res.cov_params_robust)
+
+    summary = res.summary().as_text()
+
+    assert rank == expected_rank
+    assert rank_robust == (4 if nobs == 4 else 5)
+    singular = "Covariance matrix is singular or near-singular" in summary
+    assert singular is bool(rank < len(params))

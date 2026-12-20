@@ -1,0 +1,3 @@
+- ``survdiff`` with ``weight_type="fh"`` returned NaN when ``entry`` times
+  were given, and warned about a division by zero when everyone at risk fails
+  at the last time. :pr:`12100`

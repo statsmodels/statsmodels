@@ -1,0 +1,2 @@
+- Correct the parameter and return types of ``GLMGam``, ``LogitGam``,
+  ``GLMGam.select_penweight`` and ``select_penweight_kfold``. :pr:`12110`

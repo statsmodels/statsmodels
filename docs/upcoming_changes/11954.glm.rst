@@ -1,0 +1,2 @@
+- ``plot_probs`` of the count model diagnostics accepts a tuple of two labels,
+  as documented. It raised a ``ValueError``. :pr:`11954`

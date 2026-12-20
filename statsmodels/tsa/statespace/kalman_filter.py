@@ -12,10 +12,17 @@ from warnings import warn
 
 import numpy as np
 
+from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.tools.validation import is_bool_like, is_int_like
 
 from . import tools
-from .representation import FrozenRepresentation, OptionWrapper, Representation
+from .representation import (
+    FrozenRepresentation,
+    OptionWrapper,
+    Representation,
+    _explosive_stationary_modulus,
+)
 from .tools import reorder_missing_matrix, reorder_missing_vector
 
 # Define constants
@@ -61,6 +68,53 @@ TIMING_INIT_PREDICTED = 0
 TIMING_INIT_FILTERED = 1
 
 
+def _explosive_with_skipped(kfilter, initialization):
+    # Whether the filter skipped an observation and the states with stationary
+    # initialization are explosive. The (univariate) filter skips an
+    # observation whose forecast error variance is not positive, as one with a
+    # zero variance, and counts it after the exact diffuse periods. Only the
+    # count is checked first, since this runs after every filter: an
+    # observation that is skipped only in the exact diffuse periods is not
+    # detected.
+    if not kfilter.nobs_kendog_univariate_singular:
+        return False
+    model = kfilter.model
+    modulus = _explosive_stationary_modulus(
+        initialization, model.initial_state_cov, np.asarray(model.transition)[..., 0]
+    )
+    return modulus is not None
+
+
+def _nonpositive_variance_periods(kfilter, initialization):
+    # The periods in which the forecast error variance of an observation is
+    # not positive, if the states with stationary initialization are explosive
+    # (see Representation.initialize_stationary), and None otherwise. The
+    # loglikelihood of these periods is NaN: a negative variance comes from an
+    # initial state covariance that is not a covariance matrix, and skipping
+    # the observation, which is right for a zero variance, gave a meaningless
+    # loglikelihood, often exactly 0.
+    if kfilter.conserve_memory & MEMORY_NO_FORECAST_COV:
+        # KalmanFilter._filter stores the forecast error covariances if they
+        # are needed here
+        return None
+    if not _explosive_with_skipped(kfilter, initialization):
+        return None
+    model = kfilter.model
+    # The univariate filter stores a negative variance as 0
+    variances = np.diagonal(np.asarray(kfilter.forecast_error_cov)).real
+    # The observed elements of each period come first; with more observed
+    # elements than states, the collapsed filter stores one for each state
+    nobserved = model.k_endog - np.asarray(model.nmissing)
+    observed = np.arange(variances.shape[1]) < nobserved[:, None]
+    nonpositive = observed & (variances <= 0)
+    # In the diffuse periods, the loglikelihood of an observation with a
+    # positive diffuse forecast error variance does not use the other variance
+    d = kfilter.nobs_diffuse
+    diffuse = np.diagonal(np.asarray(kfilter.forecast_error_diffuse_cov)).real
+    nonpositive[:d] &= diffuse[:d] <= kfilter.tolerance_diffuse
+    return np.any(nonpositive, axis=1)
+
+
 class KalmanFilter(Representation):
     r"""
     State space representation of a time series process, with Kalman filter
@@ -68,8 +122,9 @@ class KalmanFilter(Representation):
     Parameters
     ----------
     k_endog : ndarray or int
-        The observed time-series process :math:`y` if array like or the
-        number of variables in the process if an integer.
+        The observed time-series process :math:`y` if an ndarray, or the
+        number of variables in the process if an integer. See
+        `Representation` for the accepted shapes.
     k_states : int
         The dimension of the unobserved state process.
     k_posdef : int, optional
@@ -162,7 +217,10 @@ class KalmanFilter(Representation):
     filter_univariate = OptionWrapper("filter_method", FILTER_UNIVARIATE)
     """(bool) Flag for univariate filtering of multivariate observation vector"""
     filter_collapsed = OptionWrapper("filter_method", FILTER_COLLAPSED)
-    """(bool) Flag for Kalman filtering with collapsed observation vector"""
+    """(bool) Flag for Kalman filtering with collapsed observation vector
+
+    It requires a design matrix of full column rank, see `set_filter_method`.
+    """
     filter_extended = OptionWrapper("filter_method", FILTER_EXTENDED)
     """(bool) Flag for extended Kalman filtering. Not implemented"""
     filter_unscented = OptionWrapper("filter_method", FILTER_UNSCENTED)
@@ -474,13 +532,22 @@ class KalmanFilter(Representation):
             method if both are specified.
         FILTER_COLLAPSED
             Collapsed approach to Kalman filtering. Will be used *in addition*
-            to conventional or univariate filtering.
+            to conventional or univariate filtering. It requires more
+            observed series than states and a design matrix of full column
+            rank: in each period with more observed series than states, the
+            rows of the design matrix that belong to the observed series
+            must form a matrix of full column rank, otherwise filtering
+            raises a ``LinAlgError`` that says so. For example, the design
+            matrix of a dynamic factor model with lagged factors in the state
+            vector has zero columns.
+
+            .. versionchanged:: 0.16.0
+
+               The error for a design matrix that is not of full column rank
+               names this requirement.
         FILTER_CONCENTRATED
             Use the concentrated log-likelihood function. Will be used
             *in addition* to the other options.
-
-        Note that only the first method is available if using a Scipy version
-        older than 0.16.
 
         If the bitmask is set directly via the `filter_method` argument, then
         the full method must be provided.
@@ -495,9 +562,20 @@ class KalmanFilter(Representation):
 
         The default filtering method is FILTER_CONVENTIONAL.
 
+        Univariate filtering first diagonalizes a non-diagonal observation
+        covariance matrix with an LDL decomposition. A positive semi-definite
+        matrix gives a warning, and a matrix that is not positive
+        semi-definite raises a ``LinAlgError``.
+
+        .. versionchanged:: 0.16.0
+
+           An observation covariance matrix that is not positive
+           semi-definite raises a ``LinAlgError`` with univariate filtering.
+           It could give a meaningless loglikelihood without an error.
+
         Examples
         --------
-        >>> mod = sm.tsa.statespace.SARIMAX(range(10))
+        >>> mod = sm.tsa.statespace.SARIMAX(np.arange(10.0))
         >>> mod.ssm.filter_method
         1
         >>> mod.ssm.filter_conventional
@@ -589,9 +667,9 @@ class KalmanFilter(Representation):
 
         Examples
         --------
-        >>> mod = sm.tsa.statespace.SARIMAX(range(10))
+        >>> mod = sm.tsa.statespace.SARIMAX(np.arange(10.0))
         >>> mod.ssm.inversion_method
-        1
+        9
         >>> mod.ssm.solve_cholesky
         True
         >>> mod.ssm.invert_univariate
@@ -655,7 +733,7 @@ class KalmanFilter(Representation):
 
         Examples
         --------
-        >>> mod = sm.tsa.statespace.SARIMAX(range(10))
+        >>> mod = sm.tsa.statespace.SARIMAX(np.arange(10.0))
         >>> mod.ssm.stability_method
         1
         >>> mod.ssm.stability_force_symmetry
@@ -749,18 +827,18 @@ class KalmanFilter(Representation):
 
         Examples
         --------
-        >>> mod = sm.tsa.statespace.SARIMAX(range(10))
+        >>> mod = sm.tsa.statespace.SARIMAX(np.arange(10.0))
         >>> mod.ssm.conserve_memory
         0
         >>> mod.ssm.memory_no_predicted
         False
         >>> mod.ssm.memory_no_predicted = True
         >>> mod.ssm.conserve_memory
-        2
+        12
         >>> mod.ssm.set_conserve_memory(memory_no_filtered=True,
         ...                             memory_no_forecast=True)
         >>> mod.ssm.conserve_memory
-        7
+        63
         """
         if conserve_memory is not None:
             self.conserve_memory = conserve_memory
@@ -779,12 +857,29 @@ class KalmanFilter(Representation):
 
         Parameters
         ----------
-        alternate_timing : int, optional
-            Whether or not to use the alternate timing convention. Default is
-            unspecified.
+        alternate_timing : bool, optional
+            Whether or not to use the alternate timing convention. If not
+            given, the timing is not changed.
         **kwargs
-            Keyword arguments may be used to influence the memory conservation
-            method by setting individual boolean flags. See notes for details.
+            The boolean flags `timing_init_predicted` and
+            `timing_init_filtered` may be used to set the timing convention.
+
+        Notes
+        -----
+        With either convention, the time-varying matrices of the transition
+        equation of period :math:`t` (:math:`T_t, c_t, R_t, Q_t`) describe the
+        transition from period :math:`t` to period :math:`t+1`. With the
+        alternate timing, the initialization describes the filtered state
+        before the first period, and the state of the first period is
+        predicted from it with the matrices of the first period.
+
+        .. versionchanged:: 0.16.0
+
+           With the alternate timing and time-varying matrices, the state of
+           period :math:`t \geq 1` was predicted with the matrices of period
+           :math:`t` instead of period :math:`t-1`, inconsistent with the
+           smoother, prediction and the models that set time-varying
+           matrices (for example VARMAX with exog or a time trend).
         """
         if alternate_timing is not None:
             self.filter_timing = int(alternate_timing)
@@ -840,17 +935,45 @@ class KalmanFilter(Representation):
         # Initialize the filter
         prefix, dtype, create_filter, create_statespace = (
             self._initialize_filter(
-                filter_method, inversion_method, stability_method,
-                conserve_memory, filter_timing, tolerance, loglikelihood_burn
+                filter_method=filter_method,
+                inversion_method=inversion_method,
+                stability_method=stability_method,
+                conserve_memory=conserve_memory,
+                filter_timing=filter_timing,
+                tolerance=tolerance,
+                loglikelihood_burn=loglikelihood_burn,
             )
         )
         kfilter = self._kalman_filters[prefix]
+
+        # Complex-step derivatives are the imaginary parts, so they are exact
+        # only if every step of the filter is analytic. The collapse of the
+        # observation vector uses Hermitian (conjugating) LAPACK routines, so
+        # filter without it, which gives the same loglikelihood. The steady
+        # state is detected from the real parts only, which would stop the
+        # recursions for the derivatives of the covariance matrices before
+        # these converge, so do not use it
+        if complex_step:
+            kfilter.set_filter_method(
+                kfilter.filter_method & ~FILTER_COLLAPSED, False)
+            kfilter.tolerance = 0
 
         # Initialize the state
         self._initialize_state(prefix=prefix, complex_step=complex_step)
 
         # Run the filter
         kfilter()
+
+        # For the stationary initialization of an explosive transition matrix
+        # the loglikelihood needs the forecast error variances (see
+        # _nonpositive_variance_periods), so filter again storing them
+        if kfilter.conserve_memory & MEMORY_NO_FORECAST_COV and (
+            _explosive_with_skipped(kfilter, self.initialization)
+        ):
+            kfilter = self._filter(
+                filter_method, inversion_method, stability_method,
+                kfilter.conserve_memory & ~MEMORY_NO_FORECAST_COV,
+                filter_timing, tolerance, loglikelihood_burn, complex_step)
 
         return kfilter
 
@@ -863,34 +986,62 @@ class KalmanFilter(Representation):
         Parameters
         ----------
         filter_method : int, optional
-            Determines which Kalman filter to use. Default is conventional.
+            Determines which Kalman filter to use. Default is the
+            `filter_method` of the model (conventional unless changed).
         inversion_method : int, optional
-            Determines which inversion technique to use. Default is by Cholesky
-            decomposition.
+            Determines which inversion technique to use. Default is the
+            `inversion_method` of the model (by Cholesky decomposition unless
+            changed).
         stability_method : int, optional
             Determines which numerical stability techniques to use. Default is
-            to enforce symmetry of the predicted state covariance matrix.
+            the `stability_method` of the model (to enforce symmetry of the
+            predicted state covariance matrix unless changed).
         conserve_memory : int, optional
-            Determines what output from the filter to store. Default is to
-            store everything.
+            Determines what output from the filter to store. Default is the
+            `conserve_memory` of the model, without the output required for
+            smoothing.
         filter_timing : int, optional
-            Determines the timing convention of the filter. Default is that
-            from Durbin and Koopman (2012), in which the filter is initialized
-            with predicted values.
+            Determines the timing convention of the filter. Default is the
+            `filter_timing` of the model (that from Durbin and Koopman (2012),
+            in which the filter is initialized with predicted values, unless
+            changed).
         tolerance : float, optional
             The tolerance at which the Kalman filter determines convergence to
-            steady-state. Default is 1e-19.
+            steady-state. Default is the `tolerance` of the model.
         loglikelihood_burn : int, optional
             The number of initial periods during which the loglikelihood is not
-            recorded. Default is 0.
+            recorded. Default is the `loglikelihood_burn` of the model.
         complex_step : bool, optional
             Whether or not to compute the filter using complex-step
             differentiation. Default is False.
+
+        Returns
+        -------
+        FilterResults
+            The filter output, an instance of the `results_class` of the
+            model.
 
         Notes
         -----
         This function by default does not compute variables required for
         smoothing.
+
+        .. versionchanged:: 0.16.0
+
+           `filter_timing` and `tolerance` are used as given (also when
+           passed to `loglike`, `loglikeobs` and `smooth`). Before, they were
+           swapped, so that `filter_timing=1` ran with the model's timing and
+           a tolerance of 1, and a given `tolerance` was used as the timing.
+
+           The boolean options of the results (for example
+           `filter_concentrated` or `invert_lu`) are those used by the
+           filter, also for options given here or to `smooth`, and `loglike`
+           and `loglikeobs` concentrate the scale out if their
+           `filter_method` includes FILTER_CONCENTRATED. Before, they were
+           those of the model, so that, for example, FILTER_CONCENTRATED
+           given here gave a loglikelihood without the scale terms, and
+           ``inversion_method=INVERT_LU`` standardized forecast errors of
+           zero.
         """
         # Handle memory conservation
         if conserve_memory is None:
@@ -898,18 +1049,21 @@ class KalmanFilter(Representation):
         conserve_memory_cache = self.conserve_memory
         self.set_conserve_memory(conserve_memory)
 
-        # Run the filter
-        kfilter = self._filter(
-            filter_method, inversion_method, stability_method, conserve_memory,
-            filter_timing, tolerance, loglikelihood_burn, complex_step)
+        try:
+            # Run the filter
+            kfilter = self._filter(
+                filter_method, inversion_method, stability_method,
+                conserve_memory, filter_timing, tolerance, loglikelihood_burn,
+                complex_step)
 
-        # Create the results object
-        results = self.results_class(self)
-        results.update_representation(self)
-        results.update_filter(kfilter)
-
-        # Resent memory conservation
-        self.set_conserve_memory(conserve_memory_cache)
+            # Create the results object
+            results = self.results_class(self)
+            results.update_representation(self)
+            results.update_filter(kfilter)
+        finally:
+            # Reset memory conservation, also if the filter raised, so that
+            # the model can still be smoothed
+            self.set_conserve_memory(conserve_memory_cache)
 
         return results
 
@@ -940,7 +1094,7 @@ class KalmanFilter(Representation):
 
         # Need to modify the computed log-likelihood to incorporate the
         # MLE scale.
-        if self.filter_method & FILTER_CONCENTRATED:
+        if kfilter.filter_method & FILTER_CONCENTRATED:
             # Exact diffuse periods can also contain finite innovations. Keep
             # their individual scale terms, and, when burn ends inside the
             # diffuse period, the diffuse forecast covariances needed to count
@@ -988,6 +1142,13 @@ class KalmanFilter(Representation):
                     np.sum(kfilter.scale[loglikelihood_burn:]) / scale)
             else:
                 loglike -= 0.5 * nobs_k_endog * (1 + np.log(scale))
+
+        # NaN if a forecast error variance after the burn-in is not positive,
+        # for the stationary initialization of an explosive transition matrix
+        # (multiplying keeps both parts of a complex step NaN)
+        nonpositive = _nonpositive_variance_periods(kfilter, self.initialization)
+        if nonpositive is not None and np.any(nonpositive[loglikelihood_burn:]):
+            loglike = loglike * np.nan
         return loglike
 
     def loglikeobs(self, **kwargs):
@@ -1014,7 +1175,10 @@ class KalmanFilter(Representation):
         if self.memory_no_likelihood:
             raise RuntimeError("Cannot compute loglikelihood if"
                                " MEMORY_NO_LIKELIHOOD option is selected.")
-        if not self.filter_method & FILTER_CONCENTRATED:
+        filter_method = kwargs.get("filter_method")
+        if filter_method is None:
+            filter_method = self.filter_method
+        if not filter_method & FILTER_CONCENTRATED:
             kwargs.setdefault("conserve_memory",
                               MEMORY_CONSERVE ^ MEMORY_NO_LIKELIHOOD)
         else:
@@ -1035,7 +1199,7 @@ class KalmanFilter(Representation):
         # Also note that we need to adjust the nobs and k_endog in both the
         # denominator of the scale computation and in the llf_obs adjustment
         # to take into account missing values.
-        if self.filter_method & FILTER_CONCENTRATED:
+        if kfilter.filter_method & FILTER_CONCENTRATED:
             d = max(loglikelihood_burn, kfilter.nobs_diffuse)
             nmissing = np.array(self._statespace.nmissing)
             nobs_k_endog = np.sum(self.k_endog - nmissing[d:])
@@ -1060,6 +1224,13 @@ class KalmanFilter(Representation):
             llf_obs += -0.5 * (
                 (self.k_endog - nmissing - nsingular) * np.log(scale) +
                 scale_obs / scale)
+
+        # NaN in the periods with a forecast error variance that is not
+        # positive, for the stationary initialization of an explosive
+        # transition matrix
+        nonpositive = _nonpositive_variance_periods(kfilter, self.initialization)
+        if nonpositive is not None:
+            llf_obs[nonpositive] *= np.nan
 
         # Set any burned observations to have zero likelihood
         llf_obs[:loglikelihood_burn] = 0
@@ -1099,11 +1270,16 @@ class KalmanFilter(Representation):
         initial_state : array_like, optional
             If specified, this is the state vector at time zero, which should
             be shaped (`k_states` x 1), where `k_states` is the same as in the
-            state space model. If unspecified, but the model has been
-            initialized, then that initialization is used. If unspecified and
-            the model has not been initialized, then a vector of zeros is used.
-            Note that this is not included in the returned `simulated_states`
-            array.
+            state space model. If unspecified, it is drawn from the
+            distribution of the initial state given by the initialization of
+            the model. The initial state is the state of the first simulated
+            period: the first row of the returned `simulated_states` array.
+            The model must be initialized (otherwise RuntimeError is raised),
+            also if `initial_state` is specified. If it is specified and
+            `pretransformed_initial_state` is True, the initial state
+            covariance of the initialization is not used, and the simulation
+            runs also where the stationary initialization does not exist, for
+            example at a unit root.
         pretransformed_measurement_shocks : bool, optional
             If `measurement_shocks` is provided, this flag indicates whether it
             should be directly used as the shocks. If False, then it is assumed
@@ -1135,7 +1311,7 @@ class KalmanFilter(Representation):
             array of ints, a new ``Generator`` is created, seeded with
             `rng`. If `rng` is already a ``Generator`` or ``RandomState``
             instance, that instance is used.
-        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             .. deprecated:: 0.15
 
                random_state has been deprecated. In-line with SPEC-007, use
@@ -1151,6 +1327,12 @@ class KalmanFilter(Representation):
             If `return_simulator=True`, then an instance of a simulator is
             returned, which can be reused for additional simulations of the
             same size.
+
+        Notes
+        -----
+        Simulation needs a simulation smoother: it is available for a
+        `SimulationSmoother` (the class used by `MLEModel`), and a
+        `KalmanFilter` or `KalmanSmoother` raises NotImplementedError.
         """
         time_invariant = self.time_invariant
         # Check for valid number of simulations
@@ -1178,7 +1360,7 @@ class KalmanFilter(Representation):
                                   " the simulation smoother.")
 
     def impulse_responses(self, steps=10, impulse=0, orthogonalized=False,
-                          cumulative=False, direct=False):
+                          cumulative=False, direct=None):
         r"""
         Impulse response function
 
@@ -1186,32 +1368,54 @@ class KalmanFilter(Representation):
         ----------
         steps : int, optional
             The number of steps for which impulse responses are calculated.
-            Default is 10. Note that the initial impulse is not counted as a
-            step, so if `steps=1`, the output will have 2 entries.
+            Default is 10. Note that if the design, transition and selection
+            matrices are time-invariant, the initial impulse is not counted as
+            a step, so if `steps=1`, the output will have 2 entries.
         impulse : int or array_like, optional
             If an integer, the state innovation to pulse; must be between 0
             and `k_posdef-1` where `k_posdef` is the same as in the state
             space model. Alternatively, a custom impulse vector may be
-            provided; must be a column vector with shape `(k_posdef, 1)`.
-            Default is 0.
+            provided, shaped `(k_posdef,)` or `(k_posdef, 1)`. Default is 0.
+
+            .. versionchanged:: 0.16.0
+
+               NumPy integers and 0-d integer arrays are accepted as the
+               index of the state innovation. They raised ValueError. A
+               custom impulse vector of shape `(1, 1)` works when `k_posdef`
+               is 1. It raised a ValueError.
+
         orthogonalized : bool, optional
             Whether or not to perform impulse using orthogonalized innovations.
-            Note that this will also affect custum `impulse` vectors. Default
+            Note that this will also affect custom `impulse` vectors. Default
             is False.
         cumulative : bool, optional
             Whether or not to return cumulative impulse responses. Default is
             False.
+        direct : bool, optional
+            Not used.
+
+            .. deprecated:: 0.16.0
+
+               `direct` has no effect. It is deprecated and will be removed
+               after statsmodels 0.18 is released.
 
         Returns
         -------
         impulse_responses : ndarray
             Responses for each endogenous variable due to the impulse
-            given by the `impulse` argument. A (steps + 1 x k_endog) array.
+            given by the `impulse` argument. A (steps + 1 x k_endog) array if
+            the design, transition and selection matrices are time-invariant,
+            and a (steps x k_endog) array otherwise.
 
         Notes
         -----
         Intercepts in the measurement and state equation are ignored when
         calculating impulse responses.
+
+        The responses are computed by simulation, which needs a simulation
+        smoother: they are available for a `SimulationSmoother` (the class
+        used by `MLEModel`), and a `KalmanFilter` or `KalmanSmoother` raises
+        NotImplementedError.
 
         TODO: add note about how for time-varying systems this is - perhaps
         counter-intuitively - returning the impulse response within the given
@@ -1220,6 +1424,14 @@ class KalmanFilter(Representation):
         responses from arbitrary time points, it is necessary to clone a new
         model with the appropriate system matrices.
         """
+        if direct is not None:
+            warn(
+                "direct is not used by impulse_responses and is deprecated. It"
+                " will be removed after statsmodels 0.18 is released.",
+                FutureWarning,
+                stacklevel=2,
+            )
+
         # We need to add an additional step, since the first simulated value
         # will always be zeros (note that we take this value out at the end).
         steps += 1
@@ -1232,20 +1444,21 @@ class KalmanFilter(Representation):
                 self._selection.shape[2] == 1):
             steps += 1
 
-        # Check for what kind of impulse we want
-        if type(impulse) is int:
+        # Check for what kind of impulse we want (an index, but not a bool)
+        if is_int_like(impulse, strict=True):
             if impulse >= self.k_posdef or impulse < 0:
                 raise ValueError("Invalid value for `impulse`. Must be the"
                                  " index of one of the state innovations.")
 
             # Create the (non-orthogonalized) impulse vector
-            idx = impulse
+            idx = int(impulse)
             impulse = np.zeros(self.k_posdef)
             impulse[idx] = 1
         else:
             impulse = np.array(impulse)
             if impulse.ndim > 1:
-                impulse = np.squeeze(impulse)
+                # A (1, 1) impulse for k_posdef = 1 is squeezed to 0-d
+                impulse = np.atleast_1d(np.squeeze(impulse))
             if not impulse.shape == (self.k_posdef,):
                 raise ValueError("Invalid impulse vector. Must be shaped"
                                  f" ({self.k_posdef:d},)")
@@ -1327,7 +1540,7 @@ class FilterResults(FrozenRepresentation):
     k_posdef : int
         The dimension of a guaranteed positive definite
         covariance matrix describing the shocks in the
-        measurement equation.
+        transition equation.
     dtype : dtype
         Datatype of representation matrices
     prefix : str
@@ -1362,7 +1575,7 @@ class FilterResults(FrozenRepresentation):
         the ith row of the `endog` array.
     time_invariant : bool
         Whether or not the representation matrices are time-invariant
-    initialization : str
+    initialization : Initialization
         Kalman filter initialization method.
     initial_state : ndarray
         The state vector used to initialize the Kalman filter.
@@ -1401,6 +1614,12 @@ class FilterResults(FrozenRepresentation):
         The predicted state vector at each time period.
     predicted_state_cov : ndarray
         The predicted state covariance matrix at each time period.
+
+        .. versionchanged:: 0.16.0
+
+           With the filtered timing convention (``timing_init_filtered``),
+           the matrix for the period after the sample (the last one) is set
+           when the filter has converged. It was zero.
     forecasts_error_diffuse_cov : ndarray
         Diffuse forecast error covariance matrix at each time period.
     predicted_diffuse_state_cov : ndarray
@@ -1415,6 +1634,13 @@ class FilterResults(FrozenRepresentation):
         The forecast error covariance matrices at each time period.
     llf_obs : ndarray
         The loglikelihood values at each time period.
+    llf : float
+        The joint loglikelihood, without the first `loglikelihood_burn`
+        periods.
+    scale : float
+        The scale of the model: concentrated out of the loglikelihood if the
+        filter method includes FILTER_CONCENTRATED, the given scale within
+        `KalmanFilter.fixed_scale`, and 1 otherwise.
     """
     _filter_attributes = [
         "filter_method", "inversion_method", "stability_method",
@@ -1471,8 +1697,11 @@ class FilterResults(FrozenRepresentation):
 
         Parameters
         ----------
-        kalman_filter : statespace.kalman_filter.KalmanFilter
-            The model object from which to take the updated values.
+        kalman_filter : object
+            The compiled Kalman filter of the model (an instance of one of the
+            ``?KalmanFilter`` classes in
+            ``statsmodels.tsa.statespace._kalman_filter``) after filtering,
+            from which to take the updated values.
 
         Notes
         -----
@@ -1494,6 +1723,12 @@ class FilterResults(FrozenRepresentation):
         self.filter_timing = kalman_filter.filter_timing
         self.tolerance = kalman_filter.tolerance
         self.loglikelihood_burn = kalman_filter.loglikelihood_burn
+        # Set the boolean options from these bitmasks, which include options
+        # given for one call (e.g. to `filter`) that the model does not have.
+        # The combined memory options follow their parts in `memory_options`.
+        for name in self._filter_options:
+            option = vars(KalmanFilter)[name]
+            setattr(self, name, option.__get__(self, type(self)))
 
         # Save Kalman filter output
         self.converged = bool(kalman_filter.converged)
@@ -1569,6 +1804,16 @@ class FilterResults(FrozenRepresentation):
         # Note: below we will set self.llf, and in the memory_no_likelihood
         # case we will replace self.llf_obs = None at that time.
         self.llf_obs = np.array(kalman_filter.loglikelihood, copy=True)
+        # NaN in the periods with a forecast error variance that is not
+        # positive, for the stationary initialization of an explosive
+        # transition matrix (the sum after the burn-in if only that is stored)
+        nonpositive = _nonpositive_variance_periods(
+            kalman_filter, self.initialization)
+        if nonpositive is not None:
+            if self.memory_no_likelihood:
+                nonpositive = np.any(
+                    nonpositive[self.loglikelihood_burn:], keepdims=True)
+            self.llf_obs[nonpositive] *= np.nan
 
         # Diffuse objects
         self.nobs_diffuse = kalman_filter.nobs_diffuse
@@ -1795,8 +2040,24 @@ class FilterResults(FrozenRepresentation):
 
     @property
     def kalman_gain(self):
-        """Kalman gain matrices"""
+        """
+        Kalman gain matrices
+
+        .. versionchanged:: 0.16.0
+
+           Raises ValueError if memory conservation was used to avoid storing
+           the Kalman gain and either the predicted state or the forecast error
+           covariance matrices. It raised IndexError, or returned wrong values
+           for short samples.
+        """
         if self._kalman_gain is None:
+            # The gain is computed from the covariance matrices of every period
+            if self.memory_no_predicted_cov or self.memory_no_forecast_cov:
+                raise ValueError(
+                    "The Kalman gain is not available if memory conservation"
+                    " has been used to avoid storing it and the predicted"
+                    " state or forecast error covariance matrices."
+                )
             # k x n
             self._kalman_gain = np.zeros(
                 (self.k_states, self.k_endog, self.nobs), dtype=self.dtype)
@@ -1900,8 +2161,11 @@ class FilterResults(FrozenRepresentation):
             Zero-indexed observation number at which to start prediction, i.e.,
             the first prediction will be at start.
         end : int, optional
-            Zero-indexed observation number at which to end prediction, i.e.,
-            the last prediction will be at end.
+            Zero-indexed observation number at which to end prediction. It is
+            excluded, as the end of a slice: the last prediction is at
+            `end - 1`. Default is the number of observations, so that the
+            predictions cover the sample; a larger `end` adds out-of-sample
+            forecasts.
         dynamic : bool or int, optional
             Offset relative to `start` at which to begin dynamic prediction.
             Prior to this observation, true endogenous values will be used for
@@ -1917,6 +2181,14 @@ class FilterResults(FrozenRepresentation):
             sample, a (`k_endog` x 10) matrix must be provided with the new
             intercept values.
 
+            .. deprecated:: 0.16.0
+
+               Keyword arguments that the state space model does not use
+               raise a TypeError in dynamic prediction and out-of-sample
+               forecasting, but in-sample prediction ignored them. There,
+               they are deprecated and will raise a TypeError after
+               statsmodels 0.18 is released.
+
         Returns
         -------
         results : kalman_filter.PredictionResults
@@ -1929,6 +2201,12 @@ class FilterResults(FrozenRepresentation):
 
         Out-of-sample prediction first applies the Kalman filter to missing
         data for the number of periods desired to obtain the predicted states.
+
+        .. versionchanged:: 0.16.0
+
+           With the filtered timing convention (``timing_init_filtered``),
+           out-of-sample forecasts and dynamic predictions were one period
+           late. They equal those with the predicted timing convention.
         """
         # Get the start and the end of the entire prediction range
         if start is None:
@@ -1939,8 +2217,8 @@ class FilterResults(FrozenRepresentation):
             end = self.nobs
 
         # Prediction and forecasting is performed by iterating the Kalman
-        # Kalman filter through the entire range [0, end]
-        # Then, everything is returned corresponding to the range [start, end].
+        # filter through the entire range [0, end) (`end` is excluded).
+        # Then, everything is returned corresponding to the range [start, end).
         # In order to perform the calculations, the range is separately split
         # up into the following categories:
         # - static:   (in-sample) the Kalman filter is run as usual
@@ -1959,6 +2237,8 @@ class FilterResults(FrozenRepresentation):
 
         # If `dynamic=True`, then assume that we want to begin dynamic
         # prediction at the start of the sample prediction.
+        if is_bool_like(dynamic, strict=True):
+            dynamic = bool(dynamic)
         if dynamic is True:
             dynamic = 0
         # If `dynamic=False`, then assume we want no dynamic prediction
@@ -1999,6 +2279,9 @@ class FilterResults(FrozenRepresentation):
         if ndynamic == 0 and nforecast == 0:
             results = self
             oos_results = None
+            # The keyword arguments are only used to rerun the filter, which
+            # raises for unknown ones
+            _warn_unknown_kwargs(self.model, kwargs)
         # If we have dynamic prediction or forecasting, then we need to
         # re-apply the Kalman filter
         else:
@@ -2042,9 +2325,14 @@ class FilterResults(FrozenRepresentation):
                 constant = self.predicted_state[..., kf_start]
                 stationary_cov = self.predicted_state_cov[..., kf_start]
 
+            # The initial state is the predicted state of period kf_start, so
+            # the new filter uses the predicted timing convention (with the
+            # filtered timing, it would treat it as the filtered state of the
+            # period before and predict one period late)
             kwargs.update({"initialization": "known",
                            "constant": constant,
-                           "stationary_cov": stationary_cov})
+                           "stationary_cov": stationary_cov,
+                           "alternate_timing": False})
 
             # Construct the new endogenous array.
             endog = np.zeros((nforecast, self.k_endog)) * np.nan
@@ -2076,8 +2364,8 @@ class PredictionResults(FilterResults):
         Zero-indexed observation number at which to start forecasting,
         i.e., the first forecast will be at start.
     end : int
-        Zero-indexed observation number at which to end forecasting, i.e.,
-        the last forecast will be at end.
+        Zero-indexed observation number at which to end forecasting. It is
+        excluded, as the end of a slice: the last forecast is at `end - 1`.
     nstatic : int
         Number of in-sample static predictions (these are always the first
         elements of the prediction output).
@@ -2085,7 +2373,7 @@ class PredictionResults(FilterResults):
         Number of in-sample dynamic predictions (these always follow the static
         predictions directly, and are directly followed by the forecasts).
     nforecast : int
-        Number of in-sample forecasts (these always follow the dynamic
+        Number of out-of-sample forecasts (these always follow the dynamic
         predictions directly).
     oos_results : FilterResults, optional
         Filtering output associated with the out-of-sample forecasting
@@ -2097,20 +2385,26 @@ class PredictionResults(FilterResults):
         Number of observations in the predicted series; this is not necessarily
         the same as the number of observations in the original model from which
         prediction was performed.
+
+        .. versionchanged:: 0.16.0
+
+           `npredictions` is `end - start`. It was `start - end`, a negative
+           number.
     start : int
         Zero-indexed observation number at which to start prediction,
         i.e., the first predict will be at `start`; this is relative to the
         original model from which prediction was performed.
     end : int
-        Zero-indexed observation number at which to end prediction,
-        i.e., the last predict will be at `end`; this is relative to the
-        original model from which prediction was performed.
+        Zero-indexed observation number at which to end prediction. It is
+        excluded, as the end of a slice: the last prediction is at
+        `end - 1`; this is relative to the original model from which
+        prediction was performed.
     nstatic : int
         Number of in-sample static predictions.
     ndynamic : int
         Number of in-sample dynamic predictions.
     nforecast : int
-        Number of in-sample forecasts.
+        Number of out-of-sample forecasts.
     endog : ndarray
         The observation vector.
     design : ndarray
@@ -2171,7 +2465,7 @@ class PredictionResults(FilterResults):
         self.oos_results = oos_results
 
         # Save prediction ranges
-        self.npredictions = start - end
+        self.npredictions = end - start
         self.start = start
         self.end = end
         self.nstatic = nstatic
@@ -2185,9 +2479,9 @@ class PredictionResults(FilterResults):
         self._smoothed_signal = None
         self._smoothed_signal_cov = None
         self._filtered_forecasts = None
-        self._filtered_forecasts_error_cov = None
+        self._filtered_forecasts_cov = None
         self._smoothed_forecasts = None
-        self._smoothed_forecasts_error_cov = None
+        self._smoothed_forecasts_cov = None
 
     def clear(self):
         attributes = (["endog"] + self.representation_attributes
@@ -2393,6 +2687,55 @@ class PredictionResults(FilterResults):
         return self._smoothed_forecasts_cov
 
 
+def _warn_unknown_kwargs(model, kwargs):
+    """
+    Warn about prediction keyword arguments that the state space model rejects
+
+    Dynamic prediction and out-of-sample forecasting rerun the filter with an
+    extended model of the class of `model`, created with the keyword
+    arguments of ``FilterResults.predict``, whose constructor raises a
+    TypeError for keyword arguments that it does not use. In-sample
+    prediction does not use them; this creates a model of the same class with
+    them to apply the same check.
+
+    Parameters
+    ----------
+    model : Representation
+        The state space model of the results.
+    kwargs : dict
+        The keyword arguments of ``FilterResults.predict``.
+    """
+    # The extended model accepts the system matrices, and takes its dimensions
+    # from `model` and its initialization from predict, so these keyword
+    # arguments never fail its check
+    used = (set(model.shapes) - {"obs"}) | {
+        "k_endog",
+        "k_states",
+        "k_posdef",
+        "initialization",
+        "constant",
+        "stationary_cov",
+    }
+    check = {key: val for key, val in kwargs.items() if key not in used}
+    if not check:
+        return
+    try:
+        type(model)(model.k_endog, model.k_states, model.k_posdef, **check)
+    except (TypeError, ValueError) as exc:
+        # Invalid values of known keyword arguments raise other errors, which
+        # are left to the filter rerun
+        if str(exc).startswith("Unknown keyword arguments"):
+            warn(
+                f"{exc} In-sample prediction ignores keyword arguments that "
+                "the state space model does not use, while dynamic prediction "
+                "and forecasting raise a TypeError for them. They are "
+                "deprecated and will raise a TypeError after statsmodels 0.18 "
+                "is released.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+
+
 def _check_dynamic(dynamic, start, end, nobs):
     """
     Verify dynamic and warn or error if issues
@@ -2405,9 +2748,15 @@ def _check_dynamic(dynamic, start, end, nobs):
     start : int
         The location of the first forecast.
     end : int
-        The location of the final forecast (inclusive).
+        The location after the final forecast (exclusive, as the end of a
+        slice), out-of-sample forecasts included. ``FilterResults.predict``
+        passes its `end`, and ``STLForecastResults`` its inclusive in-sample
+        end plus the number of out-of-sample forecasts plus one. Dynamic
+        prediction that begins at or after `end` has no effect.
     nobs : int
-        The number of observations in the time series.
+        The number of observations in the time series. Dynamic prediction
+        that begins at or after `nobs`, in the out-of-sample period, has no
+        effect.
 
     Returns
     -------
@@ -2415,7 +2764,8 @@ def _check_dynamic(dynamic, start, end, nobs):
         The start location of the first dynamic forecast. None if there
         are no in-sample dynamic forecasts.
     ndynamic : int
-        The number of dynamic forecasts
+        The number of in-sample dynamic forecasts, ``min(end, nobs) -
+        dynamic`` (``STLForecastResults`` does not use it).
     """
     if dynamic is None:
         return dynamic, 0
@@ -2427,11 +2777,11 @@ def _check_dynamic(dynamic, start, end, nobs):
     if dynamic < 0:
         raise ValueError("Dynamic prediction cannot begin prior to the"
                          " first observation in the sample.")
-    elif dynamic > end:
+    elif dynamic >= end:
         warn("Dynamic prediction specified to begin after the end of"
              " prediction, and so has no effect.", ValueWarning, stacklevel=2)
         return None, 0
-    elif dynamic > nobs:
+    elif dynamic >= nobs:
         warn("Dynamic prediction specified to begin during"
              " out-of-sample forecasting period, and so has no"
              " effect.", ValueWarning, stacklevel=2)

@@ -1,0 +1,6 @@
+- ``Description`` describes boolean columns as numeric 0/1 data, so its output
+  for data with boolean columns changes. It left them out, and data with only
+  boolean columns raised a ``ValueError``. :pr:`12240`
+- ``nan_dot`` computes in double for integer and boolean arrays. Two boolean
+  arrays gave a boolean result, so a product of 2 or more became ``True``,
+  and two integer arrays raised a ``ValueError``. :pr:`12240`
