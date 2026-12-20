@@ -285,3 +285,25 @@ def test_el_test_nonstochastic_exog():
         [0, b0], [0, 1], result_object=True
     )
     assert_allclose(out.llr, restricted.statistic - res.llr, rtol=1e-10)
+
+
+@pytest.mark.parametrize("stochastic_exog", [True, False])
+def test_el_test_outside_hull(stochastic_exog):
+    # With a slope of 10 every residual is negative, as is every estimating
+    # equation x * resid, so that 0 is outside their convex hull and the
+    # empirical likelihood ratio is 0. The statistic was about 1700, set by
+    # the iteration limit.
+    rng = np.random.default_rng(2718)
+    x = rng.uniform(0.5, 2, 60)
+    y = 2 * x + rng.standard_normal(60)
+    assert np.all(y - 10 * x < 0)
+    res = ELOriginRegress(y, x).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = res.el_test(
+            [10.0], [1], stochastic_exog=stochastic_exog, return_weights=True
+        )
+    assert out.llr == np.inf
+    assert out.pvalue == 0
+    assert out.weights.shape == (60,)
+    assert np.all(np.isnan(out.weights))

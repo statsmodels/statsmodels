@@ -227,6 +227,50 @@ def _check_test_values(b0_vals, param_nums, nparams, first=0, broadcast=False):
     return b0_vals, param_nums
 
 
+def _inside_hull(est_vect):
+    """
+    Check whether 0 is strictly inside the convex hull of the rows of est_vect
+
+    Parameters
+    ----------
+    est_vect : ndarray
+        The estimating equations, one row for each observation.
+
+    Returns
+    -------
+    bool
+        True if 0 is in the relative interior of the convex hull of the rows.
+
+    Notes
+    -----
+    A point is in the relative interior of the convex hull of finitely many
+    points if, and only if, it is a convex combination of them with every
+    weight positive.  A linear program finds the largest lower bound ``s`` of
+    the weights times the number of observations, ``u = v + s`` with
+    ``v >= 0``, subject to ``mean(u) = 1`` and ``est_vect.T @ u = 0``.  It is
+    infeasible if 0 is outside the hull and has ``s = 0`` if 0 is on its
+    boundary.  Each column is scaled by its largest absolute value, so that
+    ``s``, which is between 0 and 1, does not depend on the units of the data.
+    """
+    nobs, k = est_vect.shape
+    scale = np.max(np.abs(est_vect), axis=0)
+    scale[scale == 0] = 1.0
+    scaled = est_vect / scale
+    a_eq = np.empty((k + 1, nobs + 1))
+    a_eq[0, :nobs] = 1.0 / nobs
+    a_eq[0, nobs] = 1.0
+    a_eq[1:, :nobs] = scaled.T
+    a_eq[1:, nobs] = scaled.sum(0)
+    b_eq = np.zeros(k + 1)
+    b_eq[0] = 1.0
+    cost = np.zeros(nobs + 1)
+    cost[nobs] = -1.0
+    bounds = [(0, None)] * nobs + [(0, 1)]
+    res = optimize.linprog(cost, A_eq=a_eq, b_eq=b_eq, bounds=bounds, method="highs")
+    # a margin below the precision of the solution counts as the boundary
+    return res.status == 0 and -res.fun > np.sqrt(np.finfo(float).eps)
+
+
 def DescStat(endog):
     """
     Return an instance to conduct inference on descriptive statistics
@@ -385,7 +429,7 @@ class _OptFuncts:
         data_star_prime[not_idx] = 1.0 / data_star_prime[not_idx]
         return np.dot(weights * data_star_prime, est_vect)
 
-    def _modif_newton(self, eta, est_vect, weights):
+    def _modif_newton(self, eta, est_vect, weights, return_converged=False):
         """
         Modified Newton's method for maximizing the log 'star' equation
 
@@ -402,10 +446,16 @@ class _OptFuncts:
         weights : 1darray
             Observation weights
 
+        return_converged : bool, optional
+            If True, also return whether the Newton iteration converged.
+
         Returns
         -------
         params : 1xm array
             Lagrange multiplier that maximizes the log-likelihood
+        converged : bool
+            Whether the Newton iteration converged.  Only returned if
+            `return_converged` is True.
         """
         nobs = len(est_vect)
 
@@ -423,6 +473,8 @@ class _OptFuncts:
         # keep one dimension when there is a single estimating equation
         eta = np.ravel(eta)
         res = _fit_newton(f, grad, eta, (), kwds, hess=hess, maxiter=50, disp=0)
+        if return_converged:
+            return res[0], res[1]["converged"]
         return res[0]
 
     def _find_eta(self, eta):
@@ -512,8 +564,11 @@ class _OptFuncts:
         sig_data = (endog - nuisance_mu) ** 2 - self.sig2_0
         mu_data = endog - nuisance_mu
         est_vect = np.column_stack((mu_data, sig_data))
-        eta_star = self._modif_newton(
-            np.array([1.0 / nobs, 1.0 / nobs]), est_vect, np.ones(nobs) * (1.0 / nobs)
+        eta_star, self._converged = self._modif_newton(
+            np.array([1.0 / nobs, 1.0 / nobs]),
+            est_vect,
+            np.ones(nobs) * (1.0 / nobs),
+            return_converged=True,
         )
 
         denom = 1 + np.dot(eta_star, est_vect.T)
@@ -601,10 +656,11 @@ class _OptFuncts:
             (((endog - nuis_params[0]) ** 4) / (nuis_params[1] ** 2)) - 3
         ) - self.kurt0
         est_vect = np.column_stack((mu_data, sig_data, kurt_data))
-        eta_star = self._modif_newton(
+        eta_star, self._converged = self._modif_newton(
             np.array([1.0 / nobs, 1.0 / nobs, 1.0 / nobs]),
             est_vect,
             np.ones(nobs) * (1.0 / nobs),
+            return_converged=True,
         )
         denom = 1 + np.dot(eta_star, est_vect.T)
         self.new_weights = 1.0 / nobs * 1.0 / denom
@@ -638,10 +694,11 @@ class _OptFuncts:
             (((endog - nuis_params[0]) ** 4) / (nuis_params[1] ** 2)) - 3
         ) - self.kurt0
         est_vect = np.column_stack((mu_data, sig_data, skew_data, kurt_data))
-        eta_star = self._modif_newton(
+        eta_star, self._converged = self._modif_newton(
             np.array([1.0 / nobs, 1.0 / nobs, 1.0 / nobs, 1.0 / nobs]),
             est_vect,
             np.ones(nobs) * (1.0 / nobs),
+            return_converged=True,
         )
         denom = 1.0 + np.dot(eta_star, est_vect.T)
         self.new_weights = 1.0 / nobs * 1.0 / denom
@@ -726,7 +783,9 @@ class _OptFuncts:
         est_vect = np.column_stack(
             (mu1_data, sig1_data, mu2_data, sig2_data, correl_data)
         )
-        eta_star = self._modif_newton(x0, est_vect, weights0)
+        eta_star, self._converged = self._modif_newton(
+            x0, est_vect, weights0, return_converged=True
+        )
         denom = 1.0 + np.dot(est_vect, eta_star)
         self.new_weights = 1.0 / nobs * 1.0 / denom
         llr = np.sum(np.log(nobs * self.new_weights))
@@ -823,17 +882,36 @@ class DescStatUV(_OptFuncts):
 
             Otherwise (the deprecated default), the plain ``(llr, pvalue)``
             tuple.
+
+        Notes
+        -----
+        The empirical likelihood ratio is 0 if `mu0` is not strictly between
+        the smallest and the largest observation, since then no weights on
+        the observations that have the mean `mu0` are all positive.  The test
+        statistic is then infinite: ``llr`` is ``inf``, the p-value is 0 and
+        the weights are nan.
+
+        .. versionchanged:: 0.16.0
+
+           A `mu0` outside the range of the data gave a nan statistic and
+           p-value with a RuntimeWarning, and a `mu0` equal to the smallest or
+           the largest observation raised a ValueError.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         self.mu0 = mu0
         endog = self.endog
         nobs = self.nobs
-        eta_min = (1.0 - (1.0 / nobs)) / (self.mu0 - max(endog))
-        eta_max = (1.0 - (1.0 / nobs)) / (self.mu0 - min(endog))
-        eta_star = optimize.brentq(self._find_eta, eta_min, eta_max)
-        new_weights = (1.0 / nobs) * 1.0 / (1.0 + eta_star * (endog - self.mu0))
-        llr = -2 * np.sum(np.log(nobs * new_weights))
-        pval = chi2.sf(llr, 1)
+        if mu0 <= endog.min() or mu0 >= endog.max():
+            # the likelihood ratio is 0 outside the range and at its ends
+            llr, pval = np.inf, 0.0
+            new_weights = np.full(nobs, np.nan)
+        else:
+            eta_min = (1.0 - (1.0 / nobs)) / (self.mu0 - max(endog))
+            eta_max = (1.0 - (1.0 / nobs)) / (self.mu0 - min(endog))
+            eta_star = optimize.brentq(self._find_eta, eta_min, eta_max)
+            new_weights = (1.0 / nobs) * 1.0 / (1.0 + eta_star * (endog - self.mu0))
+            llr = -2 * np.sum(np.log(nobs * new_weights))
+            pval = chi2.sf(llr, 1)
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatUV.test_mean")
         if result_object or return_weights:
@@ -978,6 +1056,22 @@ class DescStatUV(_OptFuncts):
                SciPy's ``OptimizeWarning`` about its ``maxfun`` argument was
                issued instead.
 
+        Notes
+        -----
+        Positive weights on the observations give a variance that is at most
+        the square of half the range of the data, and that is positive
+        unless all observations are equal.  The empirical likelihood ratio
+        is 0 for every mean if `sig2_0` is negative, larger than that bound,
+        or 0 for data that are not all equal, and the test statistic is
+        infinite: ``llr`` is ``inf``, the p-value is 0 and the weights are
+        nan.
+
+        .. versionchanged:: 0.16.0
+
+           Such a `sig2_0` gave a large finite statistic, which depended on
+           the iteration limit of the Newton iteration for the Lagrange
+           multiplier, with weights that did not sum to 1.
+
         Examples
         --------
         >>> import numpy as np
@@ -995,7 +1089,16 @@ class DescStatUV(_OptFuncts):
         )
         # the minimum and the error flag, the second and third of the output
         llr = res[1]
-        _warn_not_converged(res[2], "bounded", "the mean")
+        bound = ((mu_max - mu_min) / 2) ** 2
+        if not self._converged and (
+            sig2_0 < 0 or sig2_0 > bound or sig2_0 == 0 < bound
+        ):
+            # Popoviciu's inequality: no weights give the variance sig2_0, so
+            # that the Newton iteration fails for every mean
+            llr = np.inf
+            self.new_weights = np.full(self.nobs, np.nan)
+        else:
+            _warn_not_converged(res[2], "bounded", "the mean")
         p_val = chi2.sf(llr, 1)
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatUV.test_var")
@@ -1236,6 +1339,20 @@ class DescStatUV(_OptFuncts):
             .. versionchanged:: 0.16.0
 
                The statistic was returned without a warning.
+
+        Notes
+        -----
+        `kurt0` is an excess kurtosis, which is at least -2 for every
+        distribution.  The empirical likelihood ratio is 0 for every mean and
+        variance if `kurt0` is smaller than -2, and the test statistic is
+        infinite: ``llr`` is ``inf``, the p-value is 0 and the weights are
+        nan.
+
+        .. versionchanged:: 0.16.0
+
+           Such a `kurt0` gave a large finite statistic, which depended on
+           the iteration limit of the Newton iteration for the Lagrange
+           multiplier.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         self.kurt0 = kurt0
@@ -1246,7 +1363,13 @@ class DescStatUV(_OptFuncts):
         )
         # the minimum and the warning flag, the last of the output
         llr = res[1]
-        _warn_not_converged(res[-1], "Powell", "the mean and the variance")
+        if not self._converged and kurt0 < -2:
+            # the fourth central moment is at least the squared variance, so
+            # that the Newton iteration fails for every mean and variance
+            llr = np.inf
+            self.new_weights = np.full(self.nobs, np.nan)
+        else:
+            _warn_not_converged(res[-1], "Powell", "the mean and the variance")
         p_val = chi2.sf(llr, 1)
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatUV.test_kurt")
@@ -1308,6 +1431,21 @@ class DescStatUV(_OptFuncts):
             .. versionchanged:: 0.16.0
 
                The statistic was returned without a warning.
+
+        Notes
+        -----
+        `kurt0` is an excess kurtosis.  The excess kurtosis of every
+        distribution is at least its squared skewness minus 2 (Pearson's
+        inequality), so the empirical likelihood ratio is 0 for every mean
+        and variance if `kurt0` is smaller than ``skew0 ** 2 - 2``, and the
+        test statistic is infinite: ``llr`` is ``inf``, the p-value is 0 and
+        the weights are nan.
+
+        .. versionchanged:: 0.16.0
+
+           Such a hypothesis gave a large finite statistic, which depended on
+           the iteration limit of the Newton iteration for the Lagrange
+           multiplier, or nan.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         self.skew0 = skew0
@@ -1319,7 +1457,13 @@ class DescStatUV(_OptFuncts):
         )
         # the minimum and the warning flag, the last of the output
         llr = res[1]
-        _warn_not_converged(res[-1], "Powell", "the mean and the variance")
+        if not self._converged and kurt0 < skew0**2 - 2:
+            # Pearson's inequality: the Newton iteration fails for every mean
+            # and variance
+            llr = np.inf
+            self.new_weights = np.full(self.nobs, np.nan)
+        else:
+            _warn_not_converged(res[-1], "Powell", "the mean and the variance")
         p_val = chi2.sf(llr, 2)
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatUV.test_joint_skew_kurt")
@@ -1522,6 +1666,35 @@ class DescStatMV(_OptFuncts):
 
             Otherwise (the deprecated default), the plain ``(llr, pvalue)``
             tuple.
+
+        Warns
+        -----
+        ConvergenceWarning
+            If the Newton iteration for the Lagrange multiplier does not
+            converge although `mu_array` is inside the convex hull of the
+            observations, which can happen very close to its boundary.  The
+            statistic may then be too small and the p-value too large.
+
+            .. versionchanged:: 0.16.0
+
+               The statistic was returned without a warning.
+
+        Notes
+        -----
+        The empirical likelihood ratio is 0 if `mu_array` is not strictly
+        inside the convex hull of the observations, since then no weights on
+        the observations that have the mean `mu_array` are all positive.  The
+        test statistic is then infinite: ``llr`` is ``inf``, the p-value is 0
+        and the weights are nan.  The Newton iteration for the Lagrange
+        multiplier does not converge for such a mean; when it does not
+        converge, a linear program checks whether `mu_array` is strictly
+        inside the convex hull.
+
+        .. versionchanged:: 0.16.0
+
+           A `mu_array` outside the convex hull or on its boundary gave a
+           large finite statistic, which depended on the iteration limit,
+           with a p-value close to 0 and weights that did not sum to 1.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         mu_array = array_like(mu_array, "mu_array", ndim=1)
@@ -1537,13 +1710,26 @@ class DescStatMV(_OptFuncts):
         means = mu_array * means
         est_vect = endog - means
         start_vals = 1.0 / nobs * np.ones(endog.shape[1])
-        eta_star = self._modif_newton(
-            start_vals, est_vect, np.ones(nobs) * (1.0 / nobs)
+        eta_star, converged = self._modif_newton(
+            start_vals, est_vect, np.ones(nobs) * (1.0 / nobs), return_converged=True
         )
-        denom = 1 + np.dot(eta_star, est_vect.T)
-        self.new_weights = 1 / nobs * 1 / denom
-        llr = -2 * np.sum(np.log(nobs * self.new_weights))
-        p_val = chi2.sf(llr, mu_array.shape[1])
+        if not converged and not _inside_hull(est_vect):
+            # the likelihood ratio is 0 outside the convex hull and on it
+            self.new_weights = np.full(nobs, np.nan)
+            llr, p_val = np.inf, 0.0
+        else:
+            if not converged:
+                warnings.warn(
+                    "The Newton iteration for the Lagrange multiplier did not "
+                    "converge, so the statistic may be too small and the "
+                    "p-value too large.",
+                    ConvergenceWarning,
+                    stacklevel=2,
+                )
+            denom = 1 + np.dot(eta_star, est_vect.T)
+            self.new_weights = 1 / nobs * 1 / denom
+            llr = -2 * np.sum(np.log(nobs * self.new_weights))
+            p_val = chi2.sf(llr, mu_array.shape[1])
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatMV.mv_test_mean")
         if result_object or return_weights:
@@ -1689,6 +1875,19 @@ class DescStatMV(_OptFuncts):
             .. versionchanged:: 0.16.0
 
                The statistic was returned without a warning.
+
+        Notes
+        -----
+        The empirical likelihood ratio is 0 for every mean and variance if
+        the absolute value of `corr0` is larger than 1, and the test
+        statistic is infinite: ``llr`` is ``inf``, the p-value is 0 and the
+        weights are nan.
+
+        .. versionchanged:: 0.16.0
+
+           Such a `corr0` gave a large finite statistic, which depended on
+           the iteration limit of the Newton iteration for the Lagrange
+           multiplier.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         nobs = self.nobs
@@ -1710,7 +1909,13 @@ class DescStatMV(_OptFuncts):
         res = optimize.fmin(self._opt_correl, nuis0, args=args, full_output=1, disp=0)
         # the minimum and the warning flag, the last of the output
         llr = res[1]
-        _warn_not_converged(res[-1], "Nelder-Mead", "the means and the variances")
+        if not self._converged and abs(corr0) > 1:
+            # the Cauchy-Schwarz inequality: the Newton iteration fails for
+            # every mean and variance
+            llr = np.inf
+            self.new_weights = np.full(nobs, np.nan)
+        else:
+            _warn_not_converged(res[-1], "Nelder-Mead", "the means and the variances")
         p_val = chi2.sf(llr, 1)
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatMV.test_corr")

@@ -44,6 +44,7 @@ from scipy.linalg.lapack import get_lapack_funcs
 
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
+from statsmodels.emplike.descriptive import _inside_hull
 from statsmodels.emplike.elregress import _ELRegOpts
 
 # need import in module instead of lazily to copy `__doc__`
@@ -4821,6 +4822,21 @@ class OLSResults(RegressionResults):
             converge.  The statistic is then the smallest value found, which
             may be too large, and the p-value may be too small.
 
+        Notes
+        -----
+        If every parameter is tested, the empirical likelihood ratio is 0
+        unless 0 is strictly inside the convex hull of the estimating
+        equations at `b0_vals`, since otherwise no positive weights on the
+        observations solve them.  The test statistic is then infinite: the
+        statistic is ``inf``, the p-value is 0 and the weights are nan.  A
+        linear program checks this when the Newton iteration for the
+        Lagrange multiplier does not converge.
+
+        .. versionchanged:: 0.16.0
+
+           Such `b0_vals` gave a large finite statistic, which depended on
+           the iteration limit of the Newton iteration.
+
         Examples
         --------
         >>> import statsmodels.api as sm
@@ -4862,6 +4878,11 @@ class OLSResults(RegressionResults):
                 b0_vals=b0_vals,
                 stochastic_exog=stochastic_exog,
             )
+            est_vect = opt_fun_inst._est_vect
+            if not opt_fun_inst._converged and not _inside_hull(est_vect):
+                # the likelihood ratio is 0 outside the convex hull and on it
+                llr = np.inf
+                opt_fun_inst.new_weights = np.full(est_vect.shape[0], np.nan)
             # 1 - stats.chi2.cdf(llr, df) loses the upper tail
             pval = stats.chi2.sf(llr, len(param_nums))
             weights = opt_fun_inst.new_weights if return_weights else None

@@ -331,6 +331,21 @@ class OriginResults(RegressionResults):
 
             Otherwise (the deprecated default), the plain ``(llr, pvalue)``
             tuple.
+
+        Notes
+        -----
+        If every slope is tested, the empirical likelihood ratio is 0 unless
+        0 is strictly inside the convex hull of the estimating equations at
+        `b0_vals` and an intercept of 0, since otherwise no positive weights
+        on the observations solve them.  The test statistic is then
+        infinite: ``llr`` is ``inf``, the p-value is 0 and the weights are
+        nan.
+
+        .. versionchanged:: 0.16.0
+
+           Such `b0_vals` gave a large finite statistic, which depended on
+           the iteration limit of the Newton iteration for the Lagrange
+           multiplier.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         stochastic_exog = bool_like(stochastic_exog, "stochastic_exog")
