@@ -1576,3 +1576,21 @@ def test_hat_matrix_exog_diag_shared_column():
     q = np.linalg.qr(exog)[0]
     assert_allclose(hat, (q**2).sum(1), rtol=1e-10, atol=1e-14)
     assert_allclose(hat.sum(), 3, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "model_class", ["NegativeBinomial", "NegativeBinomialP", "GeneralizedPoisson"]
+)
+def test_hat_matrix_exog_diag_scalar_extra_param(model_class):
+    # The extra parameter of these models has no exog. NegativeBinomial uses
+    # the leverage of exog in plot_influence, which has no hat_matrix_diag.
+    from statsmodels.discrete import discrete_model
+
+    rng = np.random.default_rng(12267)
+    nobs = 100
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal(nobs)])
+    endog = rng.negative_binomial(2, 2 / (2 + np.exp(0.5 + 0.3 * exog[:, 1])))
+    res = getattr(discrete_model, model_class)(endog, exog).fit(disp=0)
+    hat = res.get_influence().hat_matrix_exog_diag
+    q = np.linalg.qr(exog)[0]
+    assert_allclose(hat, (q**2).sum(1), rtol=1e-10)

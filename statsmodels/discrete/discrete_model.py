@@ -4589,6 +4589,99 @@ class NegativeBinomial(CountModel):
         sc = approx_fprime_cs(params, self.loglikeobs)
         return sc
 
+    @property
+    def parameterization(self):
+        """
+        The power p of the variance, 2 for nb2, 1 for nb1 and None for geometric
+
+        The variance of nb2 and nb1 is :math:`\\mu + \\alpha \\mu^p`, as in
+        NegativeBinomialP with the same p.
+
+        .. versionadded:: 0.16.0
+        """
+        return {"nb2": 2, "nb1": 1}.get(self.loglike_method)
+
+    def _get_exogs(self):
+        return (self.exog, None)
+
+    def score_factor(self, params, endog=None):
+        """
+        Score factors of the mean and of alpha for each observation
+
+        nb2 and nb1 are NegativeBinomialP with ``p=2`` and ``p=1``, and the
+        factors are those of ``NegativeBinomialP.score_factor``.
+
+        .. versionadded:: 0.16.0
+
+        Parameters
+        ----------
+        params : array_like
+            The parameters of the model, with alpha last.
+        endog : array_like, optional
+            Endogenous variable to use in place of the model's `endog`.
+            If None, the model's `endog` is used.
+
+        Returns
+        -------
+        dparams : ndarray
+            The derivative of the log-likelihood of each observation with
+            respect to the linear predictor of the mean.
+        dalpha : ndarray
+            The derivative of the log-likelihood of each observation with
+            respect to alpha.
+
+        Raises
+        ------
+        NotImplementedError
+            If ``loglike_method`` is "geometric".
+        """
+        if self.parameterization is None:
+            raise NotImplementedError(
+                'score_factor is not available for loglike_method="geometric", '
+                "and neither is score_test with exog_extra"
+            )
+        return NegativeBinomialP.score_factor(self, params, endog=endog)
+
+    def hessian_factor(self, params):
+        """
+        Hessian factors of the log-likelihood for each observation
+
+        nb2 and nb1 are NegativeBinomialP with ``p=2`` and ``p=1``, and the
+        factors are those of ``NegativeBinomialP.hessian_factor``.
+
+        .. versionadded:: 0.16.0
+
+        Parameters
+        ----------
+        params : array_like
+            The parameters of the model, with alpha last.
+
+        Returns
+        -------
+        hfbb : ndarray
+            The factor for the block of the regression parameters, one value
+            for each observation. The block of the Hessian is
+            ``(exog.T * hfbb) @ exog``.
+        hfba : ndarray
+            The factor for the cross derivatives of the regression parameters
+            and ``alpha``, one value for each observation. The cross block of
+            the Hessian is ``hfba @ exog``.
+        hfaa : ndarray
+            The second derivative with respect to ``alpha`` of the
+            log-likelihood of each observation.
+
+        Raises
+        ------
+        NotImplementedError
+            If ``loglike_method`` is "geometric".
+        """
+        if self.parameterization is None:
+            raise NotImplementedError(
+                'hessian_factor is not available for loglike_method="geometric", '
+                "and neither is score_test with exog_extra"
+            )
+        return NegativeBinomialP.hessian_factor(self, params)
+
     @Appender(Poisson.predict.__doc__)
     def predict(
         self,

@@ -3872,6 +3872,55 @@ def test_negative_binomial_invalid_loglike_method():
         NegativeBinomial(endog, exog, loglike_method="nb3")
 
 
+@pytest.mark.parametrize("loglike_method, p", [("nb2", 2), ("nb1", 1)])
+@pytest.mark.parametrize(
+    "kwds", [{}, {"cov_type": "HC0", "demean": False}], ids=["nonrobust", "hc0"]
+)
+def test_negative_binomial_score_test_exog_extra(loglike_method, p, kwds):
+    # score_test with exog_extra raised AttributeError. nb2 and nb1 are
+    # NegativeBinomialP with p=2 and p=1, so the tests are the same.
+    endog, exog, _, _ = _count_model_data(nobs=300)
+    rng = np.random.default_rng(12267)
+    extra = np.column_stack([exog[:, 1] ** 2, rng.standard_normal(300)])
+    res_p = NegativeBinomialP(endog, exog, p=p).fit(method="newton", disp=0)
+    params = res_p.params
+    res = NegativeBinomial(endog, exog, loglike_method=loglike_method).fit(disp=0)
+    for exog_extra in (extra, (extra, None), (None, extra[:, :1])):
+        expected = res_p.score_test(
+            exog_extra=exog_extra, params_constrained=params, **kwds
+        )
+        result = res.score_test(
+            exog_extra=exog_extra, params_constrained=params, **kwds
+        )
+        assert_allclose(result.statistic, expected.statistic, rtol=1e-12)
+        assert_allclose(result.pvalue, expected.pvalue, rtol=1e-12)
+        assert result.k_constraint == expected.k_constraint
+
+    # the statistic from the score and Hessian of the model with the extra
+    # columns, which NegativeBinomial computes with its own formulas
+    k = exog.shape[1]
+    params_full = np.r_[params[:k], 0, 0, params[k]]
+    mod_full = NegativeBinomial(
+        endog, np.column_stack([exog, extra]), loglike_method=loglike_method
+    )
+    score = mod_full.score(params_full)
+    expected = score @ np.linalg.solve(-mod_full.hessian(params_full), score)
+    result = res.score_test(exog_extra=extra, params_constrained=params)
+    assert_allclose(result.statistic, expected, rtol=1e-10)
+
+
+def test_negative_binomial_geometric_score_test_exog_extra():
+    endog, exog, _, _ = _count_model_data(nobs=100)
+    res = NegativeBinomial(endog, exog, loglike_method="geometric").fit(disp=0)
+    extra = exog[:, 1:2] ** 2
+    with pytest.raises(NotImplementedError, match="geometric"):
+        res.score_test(exog_extra=extra)
+    with pytest.raises(NotImplementedError, match="geometric"):
+        res.score_test(exog_extra=(extra, None))
+    with pytest.raises(NotImplementedError, match="geometric"):
+        res.model.hessian_factor(res.params)
+
+
 @pytest.mark.parametrize(
     "n", [None, 3, [0, 2, 5], np.arange(4)], ids=["none", "int", "list", "array"]
 )
