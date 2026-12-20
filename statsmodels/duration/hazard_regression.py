@@ -36,7 +36,7 @@ from statsmodels.tools.validation import (
     int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 _predict_docstring = """
     Returns predicted values from the proportional hazards
@@ -2116,6 +2116,7 @@ class PHReg(model.LikelihoodModel):
         endog = array_like(endog, "endog", ndim=1, optional=True)
         strata = array_like(strata, "strata", dtype=None, ndim=1, optional=True)
         offset = array_like(offset, "offset", ndim=1, optional=True)
+        exog = _to_float(exog)
 
         class bunch:
             predicted_values = None

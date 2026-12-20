@@ -382,7 +382,7 @@ class CumIncidenceRight:
 
         if exog is not None:
             from ._kernel_estimates import _kernel_cumincidence
-            exog = self.exog = np.asarray(exog)
+            exog = self.exog = array_like(exog, "exog", dtype=np.floating)
             x = _kernel_cumincidence(time, status, exog, freq_weights, dimred,
                                      kernel, bw_factor)
             self.times = x[0]
@@ -961,11 +961,11 @@ def survdiff(time, status, group, weight_type=None, strata=None,
     """
 
     time = np.asarray(time)
-    status = np.asarray(status)
-    entry = _check_complex(entry, "entry")
+    status = array_like(status, "status", dtype=np.floating)
+    entry = array_like(
+        entry, "entry", dtype=np.floating, optional=True, allow_complex=False
+    )
     group = np.asarray(group)
-    if entry is not None:
-        entry = np.asarray(entry)
 
     gr = np.unique(group)
 
@@ -973,7 +973,7 @@ def survdiff(time, status, group, weight_type=None, strata=None,
         obs, var = _survdiff(time, status, group, weight_type, gr,
                              entry, **kwargs)
     else:
-        strata = np.asarray(strata)
+        strata = array_like(strata, "strata", dtype=None)
         stu = np.unique(strata)
         obs, var = 0., 0.
         for st in stu:
