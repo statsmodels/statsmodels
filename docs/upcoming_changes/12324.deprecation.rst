@@ -1,7 +1,0 @@
-- The default of ``fix_psd`` in ``RegressionResults.compare_lm_test`` and
-  ``compare_lr_test`` (used with ``large_sample=True``) will change to
-  ``True`` after statsmodels 0.18 is released. With two-way clustering,
-  leaving it unset issues a ``FutureWarning`` when the covariance of the
-  scores has a negative eigenvalue, the only case in which the results
-  change. Pass ``fix_psd=True`` to use the future default now, or
-  ``fix_psd=False`` to keep the current results. :pr:`12324`

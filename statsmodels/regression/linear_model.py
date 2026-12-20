@@ -3439,7 +3439,7 @@ class RegressionResults(base.LikelihoodModelResults):
                 stacklevel=3,
             )
 
-    def compare_lm_test(self, restricted, demean=True, use_lr=False, fix_psd=None):
+    def compare_lm_test(self, restricted, demean=True, use_lr=False, fix_psd=True):
         """
         Use Lagrange Multiplier test to test a set of linear restrictions.
 
@@ -3459,15 +3459,14 @@ class RegressionResults(base.LikelihoodModelResults):
             scores using the unrestricted model. Setting this to True improves
             the power of the test.
         fix_psd : bool, optional
-            Only used with two-way clustering. If True and the two-way
-            cluster covariance of the scores has a negative eigenvalue, its
-            negative eigenvalues are set to zero and its pseudo-inverse is
-            used, so that the statistic is not negative; a positive
-            semi-definite covariance is used as it is. If False, the
-            covariance is always used as it is. If None, the covariance is
-            used as it is and a FutureWarning is issued when it has a
-            negative eigenvalue, since the default will change to True after
-            statsmodels 0.18 is released.
+            Only used with two-way clustering. If True, the default, and the
+            two-way cluster covariance of the scores is not positive
+            definite, its negative eigenvalues and those that are zero up to
+            rounding error are set to zero and its pseudo-inverse is used, so
+            that the statistic is neither negative nor infinite. A positive
+            definite covariance is used as it is. If False, the covariance is
+            always used as it is, and the statistic can be negative. See
+            Notes.
 
             .. versionadded:: 0.16.0
 
@@ -3492,6 +3491,8 @@ class RegressionResults(base.LikelihoodModelResults):
                of the whitened designs. Previously, unrelated regressors
                could pass if they were orthogonal to the full model's
                residuals, and the check depended on the scale of the data.
+        TypeError
+            If `fix_psd` is not a bool.
 
         Notes
         -----
@@ -3504,12 +3505,24 @@ class RegressionResults(base.LikelihoodModelResults):
            the Bartlett kernel was always used.
 
         With two-way clustering (``cov_type="cluster"`` with two columns of
-        groups) the covariance of the scores is the sum of the one-way
-        cluster covariances of the two groupings minus that of their
-        intersection (Cameron, Gelbach and Miller, 2011). This sum need not
-        be positive semi-definite, and the statistic can then be negative;
-        ``fix_psd=True`` sets its negative eigenvalues to zero, as Cameron,
-        Gelbach and Miller (2011) suggest.
+        groups) the covariance of the scores is the sum
+        :math:`S_1 + S_2 - S_{12}` of the one-way cluster covariances of the
+        two groupings minus that of their intersection (Cameron, Gelbach and
+        Miller, 2011). This sum need not be positive semi-definite, and the
+        statistic can then be negative. With ``fix_psd=True`` the sum is
+        scaled to :math:`D^{-1/2}(S_1 + S_2 - S_{12})D^{-1/2}`, where
+        :math:`D` is the diagonal of :math:`S_1 + S_2 + S_{12}`, so that its
+        eigenvalues do not depend on the units of the regressors. If the
+        scaled sum has eigenvalues that are negative or zero up to rounding
+        error, at most :math:`10 k \\epsilon` with :math:`k` the number of
+        regressors and :math:`\\epsilon` the machine epsilon, they are set
+        to zero, as Cameron, Gelbach and Miller (2011) suggest for the
+        negative ones, and the pseudo-inverse of the result is used, so that
+        only the part of the scaled mean score in the space of the positive
+        eigenvalues enters the statistic. Eigenvalues that are zero up to
+        rounding error come from a singular covariance, for example when the
+        clusters of one grouping are nested in fewer clusters of the other
+        than there are regressors.
 
         .. versionchanged:: 0.16.0
 
@@ -3529,7 +3542,7 @@ class RegressionResults(base.LikelihoodModelResults):
 
         import statsmodels.stats.sandwich_covariance as sw
 
-        fix_psd = bool_like(fix_psd, "fix_psd", optional=True)
+        fix_psd = bool_like(fix_psd, "fix_psd", strict=True)
         if not self._is_nested(restricted):
             raise ValueError("Restricted model is not nested by full model.")
 
@@ -3575,37 +3588,33 @@ class RegressionResults(base.LikelihoodModelResults):
             # are float after the conversion: use the integer group codes
             from statsmodels.tools.grouputils import combine_indices
 
-            inv_func = inv
+            s_inv = None
             if groups.ndim == 2:
                 # two-way: S(groups 0) + S(groups 1) - S(intersection),
                 # Cameron, Gelbach and Miller (2011)
-                s_cluster = (
-                    sw.S_crosssection(scores, combine_indices(groups[:, 0])[0])
-                    + sw.S_crosssection(scores, combine_indices(groups[:, 1])[0])
-                    - sw.S_crosssection(scores, combine_indices(groups)[0])
-                )
-                eigval, eigvec = np.linalg.eigh(s_cluster)
-                if eigval.min() < 0:
-                    if fix_psd:
-                        # set the negative eigenvalues to zero, CGM (2011)
-                        s_cluster = (eigvec * np.clip(eigval, 0, None)) @ eigvec.T
-                        inv_func = np.linalg.pinv
-                    elif fix_psd is None:
-                        warnings.warn(
-                            "The two-way cluster covariance of the scores is "
-                            "not positive semi-definite, so the LM statistic "
-                            "can be negative. After statsmodels 0.18 is "
-                            "released, the default of fix_psd will change to "
-                            "True, which sets its negative eigenvalues to zero. "
-                            "Pass fix_psd=True to use the future default now, "
-                            "or fix_psd=False to keep the current computation "
-                            "and silence this warning.",
-                            FutureWarning,
-                            stacklevel=2,
-                        )
+                s_parts = [
+                    sw.S_crosssection(scores, combine_indices(codes)[0])
+                    for codes in (groups[:, 0], groups[:, 1], groups)
+                ]
+                s_cluster = s_parts[0] + s_parts[1] - s_parts[2]
+                if fix_psd:
+                    # scale by the diagonal of the sum of the three terms,
+                    # which are positive semi-definite: the eigenvalues then
+                    # do not depend on the units of the regressors, and
+                    # their rounding error is about k * eps
+                    scale = np.sqrt(sum(np.diag(part) for part in s_parts))
+                    eigval, eigvec = np.linalg.eigh(s_cluster / np.outer(scale, scale))
+                    keep = eigval > 10 * eigval.shape[0] * np.finfo(np.float64).eps
+                    if not keep.all():
+                        # set the negative eigenvalues (CGM, 2011) and those
+                        # that are zero up to rounding to zero, and use the
+                        # pseudo-inverse of the scaled sum
+                        eigvec = eigvec[:, keep] / scale[:, None]
+                        s_inv = n * (eigvec / eigval[keep]) @ eigvec.T
             else:
                 s_cluster = sw.S_crosssection(scores, combine_indices(groups)[0])
-            s_inv = inv_func(s_cluster / n)
+            if s_inv is None:
+                s_inv = inv(s_cluster / n)
         else:
             raise ValueError(
                 "Only nonrobust, HC, HAC and cluster are " + "currently connected"
@@ -3682,7 +3691,7 @@ class RegressionResults(base.LikelihoodModelResults):
         p_value = stats.f.sf(f_value, df_diff, df_full)
         return f_value, p_value, df_diff
 
-    def compare_lr_test(self, restricted, large_sample=False, fix_psd=None):
+    def compare_lr_test(self, restricted, large_sample=False, fix_psd=True):
         """
         Likelihood ratio test to test whether restricted model is correct.
 
@@ -3697,7 +3706,10 @@ class RegressionResults(base.LikelihoodModelResults):
             Flag indicating whether to use a heteroskedasticity robust version
             of the LR test, which is a modified LM test.
         fix_psd : bool, optional
-            Only used with ``large_sample=True`` and two-way clustering. See
+            Only used with ``large_sample=True`` and two-way clustering, and
+            ignored otherwise: the standard test does not use the covariance
+            of the scores. If True, the default, the negative eigenvalues of
+            the two-way covariance of the scores are set to zero. See
             `compare_lm_test`.
 
             .. versionadded:: 0.16.0
@@ -3724,6 +3736,8 @@ class RegressionResults(base.LikelihoodModelResults):
         ValueError
             If ``large_sample=True`` and `compare_lm_test` rejects the
             restricted model as non-nested.
+        TypeError
+            If `fix_psd` is not a bool.
 
         Warns
         -----
@@ -3775,6 +3789,7 @@ class RegressionResults(base.LikelihoodModelResults):
         """
         # TODO: put into separate function, needs tests
 
+        fix_psd = bool_like(fix_psd, "fix_psd", strict=True)
         # See mailing list discussion October 17,
         if large_sample:
             # compare_lm_test always returns a plain 3-tuple (lm_value,
