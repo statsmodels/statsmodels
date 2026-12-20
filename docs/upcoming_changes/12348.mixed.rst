@@ -1,0 +1,7 @@
+- ``MICEData.set_imputer`` with ``regularized=True`` raises ValueError
+  unless the perturbation method of the variable is "boot". With the
+  "gaussian" method the option was ignored, and the imputation model was
+  fit without regularization. :pr:`12348`
+- ``MICEData.plot_imputed_hist`` no longer adds ``histtype`` to the
+  dictionaries passed as ``imp_hist_args``, ``obs_hist_args`` and
+  ``all_hist_args``. :pr:`12348`
