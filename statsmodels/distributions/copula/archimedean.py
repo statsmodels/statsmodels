@@ -151,7 +151,7 @@ class ArchimedeanCopula(Copula):
         return tuple(_to_float(arg) for arg in args)
 
     def _handle_u(self, u):
-        u = np.asarray(u)
+        u = array_like(u, "u", dtype=np.floating)
         if u.shape[-1] != self.k_dim:
             import warnings
 

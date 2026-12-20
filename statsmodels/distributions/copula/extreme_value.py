@@ -8,6 +8,8 @@ License: BSD-3
 
 import numpy as np
 
+from statsmodels.tools.validation import array_like
+
 from .copulas import Copula
 
 
@@ -139,7 +141,7 @@ class ExtremeValueCopula(Copula):
             CDF values at evaluation points.
         """
         # currently only Bivariate
-        u, v = np.asarray(u).T
+        u, v = array_like(u, "u", dtype=np.floating).T
         args = self._handle_args(args)
         cdfv = np.exp(np.log(u * v) *
                       self.transform(np.log(u)/np.log(u*v), *args))
@@ -165,7 +167,7 @@ class ExtremeValueCopula(Copula):
             PDF values at evaluation points.
         """
         tr = self.transform
-        u1, u2 = np.asarray(u).T
+        u1, u2 = array_like(u, "u", dtype=np.floating).T
         args = self._handle_args(args)
 
         log_u12 = np.log(u1 * u2)

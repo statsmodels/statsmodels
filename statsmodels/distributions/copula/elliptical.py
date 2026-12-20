@@ -138,7 +138,7 @@ class EllipticalCopula(Copula):
             Copula pdf evaluated at points ``u``.
         """
         self._handle_args(args)
-        ppf = self.distr_uv.ppf(u)
+        ppf = self.distr_uv.ppf(_to_float(u))
         mv_pdf_ppf = self.distr_mv.pdf(ppf)
 
         return mv_pdf_ppf / np.prod(self.distr_uv.pdf(ppf), axis=-1)
@@ -176,7 +176,7 @@ class EllipticalCopula(Copula):
             Copula cdf evaluated at points ``u``.
         """
         self._handle_args(args)
-        ppf = self.distr_uv.ppf(u)
+        ppf = self.distr_uv.ppf(_to_float(u))
         rng = check_random_state(rng)
         try:
             # Modern SciPy supports this and is needed to avoid global random state
@@ -241,7 +241,7 @@ class EllipticalCopula(Copula):
             (k_dim == 2) this is a scalar; if k_dim > 2, then the full
             k_dim x k_dim matrix of pairwise correlations is returned.
         """
-        x = np.asarray(data)
+        x = array_like(data, "data", dtype=np.floating)
 
         if x.shape[1] == 2:
             tau = stats.kendalltau(x[:, 0], x[:, 1])[0]
