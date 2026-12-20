@@ -251,7 +251,7 @@ class MLEModel(tsbase.TimeSeriesModel):
         ).copy()
         exog = self.data.orig_exog
         if exog is not None:
-            exog = np.array(exog)
+            exog = array_like(exog, "exog", dtype=np.floating).copy()
 
         # Base class may allow 1-dim data, whereas we need 2-dim
         if endog.ndim == 1:
@@ -2633,7 +2633,7 @@ class MLEModel(tsbase.TimeSeriesModel):
                     " additional exogenous values via the"
                     " `exog` argument."
                 )
-            exog = np.array(exog)
+            exog = array_like(exog, "exog", dtype=np.floating)
             required_exog_shape = (out_of_sample, self.k_exog)
             try:
                 exog = exog.reshape(required_exog_shape)

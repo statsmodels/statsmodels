@@ -16,6 +16,7 @@ from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import EstimationWarning, SpecificationWarning
 from statsmodels.tools.tools import Bunch
+from statsmodels.tools.validation import array_like
 from statsmodels.tsa.arima.params import SARIMAXParams
 from statsmodels.tsa.arima.specification import SARIMAXSpecification
 from statsmodels.tsa.tsatools import lagmat
@@ -1841,7 +1842,8 @@ class SARIMAX(MLEModel):
             nobs = self.data.orig_endog.shape[0] + out_of_sample
             tmp_endog = np.zeros((nobs, self.k_endog))
             if exog is not None:
-                tmp_exog = np.c_[self.data.orig_exog.T, exog.T].T
+                orig_exog = array_like(self.data.orig_exog, "exog", dtype=np.floating)
+                tmp_exog = np.c_[orig_exog.T, exog.T].T
             else:
                 tmp_exog = None
         else:
