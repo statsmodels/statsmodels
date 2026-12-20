@@ -185,9 +185,6 @@ class _TEGMMGeneric1(GMM):
         self.results_select = res_select
         self.__dict__.update(kwargs)
 
-        # there is no exog, set xnames so it is not None
-        self.data.xnames = []
-
         # need information about decomposition of parameters
         if res_select is None:
             # no moment conditions of a selection model, as in ra
