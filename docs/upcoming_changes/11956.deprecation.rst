@@ -1,0 +1,4 @@
+- ``CountDiagnostic.test_chisquare_prob`` gives a ``FutureWarning`` for a
+  ``method`` other than ``None`` or ``"opg"``, which it ignored and computed
+  the OPG test for. It will raise a ``ValueError`` after statsmodels 0.18 is
+  released. :pr:`11956`

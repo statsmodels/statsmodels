@@ -2,7 +2,9 @@ import numpy as np
 import pandas as pd
 
 from statsmodels.base.model import LikelihoodModelResults
+from statsmodels.imputation.mice import _barnard_rubin, _check_use_t
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.validation import array_like
 
 
 class BayesGaussMI:
@@ -21,25 +23,44 @@ class BayesGaussMI:
     Parameters
     ----------
     data : array_like
-        The array of data to be imputed.  Values in the array equal to
-        NaN are imputed.
+        The 2-d array of data to be imputed.  Values in the array equal to
+        NaN are imputed.  The data are copied, so `data` is not modified.
+
+        .. versionchanged:: 0.16.0
+
+           `data` is copied.  Before, the imputed values were written into
+           `data` if it was a writeable ndarray, or a DataFrame without
+           copy-on-write (pandas before 3.0).
     mean_prior : array_like, optional
         The covariance matrix of the Gaussian prior distribution for
-        the mean vector.  If not provided, the identity matrix is
-        used.
+        the mean vector, whose mean is zero.  If not provided, the
+        identity matrix is used.
     cov_prior : array_like, optional
         The center matrix for the inverse Wishart prior distribution
         for the covariance matrix.  If not provided, the identity
         matrix is used.
-    cov_prior_df : positive float, optional
+    cov_prior_df : float, optional
         The degrees of freedom of the inverse Wishart prior
-        distribution for the covariance matrix.  Defaults to 1.
+        distribution for the covariance matrix, a positive number.
+        Defaults to 1.  The degrees of freedom of the posterior, the
+        number of observations plus `cov_prior_df`, are rounded up to an
+        integer.
     rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
         If `rng` is None, a new ``Generator`` is created using fresh
         entropy from the operating system. If `rng` is an int or array
         of ints, a new ``Generator`` is created, seeded with `rng`. If
         `rng` is already a ``Generator`` or ``RandomState`` instance,
         that instance is used.
+
+    Attributes
+    ----------
+    data : ndarray or DataFrame
+        The current imputed data set.  After the first update, it is a
+        DataFrame with the columns of `data` if `data` is a DataFrame.
+    mean : ndarray
+        The current draw of the mean vector.
+    cov : ndarray
+        The current draw of the covariance matrix.
 
     Examples
     --------
@@ -66,7 +87,8 @@ class BayesGaussMI:
         if type(data) is pd.DataFrame:
             self.exog_names = data.columns
 
-        data = np.require(data, requirements="W")
+        # Copy, so that the imputations do not fill in the caller's data
+        data = array_like(data, "data", ndim=2).copy()
         self.data = data
         self._data = data
         self.mask = np.isnan(data)
@@ -74,17 +96,14 @@ class BayesGaussMI:
         self.nvar = self.mask.shape[1]
         self.rng = check_random_state(rng)
 
-        # Identify all distinct missing data patterns
-        z = 1 + np.log(1 + np.arange(self.mask.shape[1]))
-        c = np.dot(self.mask, z)
+        # Identify all distinct missing data patterns, in the order of
+        # their first appearance
         rowmap = {}
-        for i, v in enumerate(c):
-            if v == 0:
+        for i, row in enumerate(self.mask):
+            if not row.any():
                 # No missing values
                 continue
-            if v not in rowmap:
-                rowmap[v] = []
-            rowmap[v].append(i)
+            rowmap.setdefault(row.tobytes(), []).append(i)
         self.patterns = [np.asarray(v) for v in rowmap.values()]
 
         # Simple starting values for mean and covariance
@@ -204,10 +223,12 @@ class MI:
     model : model class
         Any statsmodels model class.
     model_args_fn : callable, optional
-        A function taking an imputed dataset as input and returning
-        endog, exog.  If the model is fit using a formula, returns
-        a DataFrame used to build the model.  Optional when a formula
-        is used.
+        A function taking an imputed dataset as input and returning a
+        sequence of the positional arguments of the model, for example
+        ``(endog, exog)``.  If `formula` is given, the arguments follow
+        the formula in the call of `from_formula`, for example
+        ``(data,)``.  If not provided, no positional arguments are
+        passed, and the data can be passed with `model_kwds_fn`.
     model_kwds_fn : callable, optional
         A function taking an imputed dataset as input and returning
         a dictionary of model keyword arguments.
@@ -216,7 +237,7 @@ class MI:
         class method, otherwise the `__init__` method is used.
     fit_args : callable, optional
         A function taking an imputed dataset as input and returning a
-        list of arguments to be passed to the fit method.
+        sequence of positional arguments to be passed to the fit method.
     fit_kwds : callable, optional
         A function taking an imputed dataset as input and returning a
         dictionary of keyword arguments to be passed to the fit method.
@@ -224,7 +245,8 @@ class MI:
         A function that is applied to the complete data matrix
         prior to fitting the model
     burn : int, optional
-        Number of burn-in iterations
+        Number of burn-in iterations, which are run when the MI instance
+        is created.
     nrep : int, optional
         Number of imputed data sets to use in the analysis
     skip : int, optional
@@ -307,7 +329,7 @@ class MI:
         for _ in range(burn):
             imp.update()
 
-    def fit(self, results_cb=None):
+    def fit(self, results_cb=None, *, use_t=None):
         """
         Impute datasets, fit models, and pool results
 
@@ -318,6 +340,25 @@ class MI:
             then appended to the `results` attribute of the MIResults object.
             To save complete results, use `results_cb=lambda x: x`.  The default
             behavior is to save no results.
+        use_t : bool, optional
+            If True, the p-values and confidence intervals use the t
+            distribution with the Barnard-Rubin degrees of freedom of each
+            parameter, and the fraction of missing information includes a
+            term for the degrees of freedom. The degrees of freedom of the
+            analysis model with complete data are the ``df_resid`` of its
+            last fit, or infinite if its results have no ``df_resid``
+            (Rubin's large-sample degrees of freedom). If False, they use
+            the normal distribution. The default uses the normal
+            distribution and issues a ``FutureWarning``. See `MIResults`.
+
+            .. versionadded:: 0.16.0
+
+            .. deprecated:: 0.16.0
+
+               After statsmodels 0.18 is released, the default will change
+               to the t distribution. Pass ``use_t=True`` to use it now, or
+               ``use_t=False`` to keep the normal distribution and silence
+               the warning.
 
         Returns
         -------
@@ -325,6 +366,7 @@ class MI:
             The results of the multiple imputation analysis, including
             the pooled parameter estimates and covariance matrix.
         """
+        use_t = _check_use_t(use_t, "MI.fit")
 
         par, cov = [], []
         all_results = []
@@ -358,6 +400,13 @@ class MI:
 
         r = MIResults(self, model, params, cov_params)
         r.fmi = fmi
+        r.lambda_ = fmi
+        if use_t:
+            df_com = getattr(result, "df_resid", np.inf)
+            df, r.fmi = _barnard_rubin(fmi, self.nrep, df_com)
+            r.use_t = True
+            r.df_resid = df_com
+            r.df_resid_inference = df
 
         r.results = all_results
 
@@ -391,7 +440,7 @@ class MI:
 
 
 class MIResults(LikelihoodModelResults):
-    """
+    r"""
     A results class for multiple imputation (MI)
 
     Parameters
@@ -402,10 +451,78 @@ class MIResults(LikelihoodModelResults):
         This can be any instance from the multiple imputation runs.
         It is used to get class information, the specific parameter
         and data values are not used.
-    params : array_like
+    params : ndarray
         The overall multiple imputation parameter estimates.
     normalized_cov_params : ndarray
         The overall variance covariance matrix of the estimates.
+
+    Attributes
+    ----------
+    fmi : ndarray
+        The fraction of missing information for each parameter.  See
+        Notes.
+    lambda_ : ndarray
+        The proportion of the variance of each parameter estimate that is
+        due to the missing data.  See Notes.
+
+        .. versionadded:: 0.16.0
+    use_t : bool
+        Whether the p-values and confidence intervals use the t
+        distribution.
+    df_resid : float
+        The degrees of freedom of the analysis model with complete data:
+        the ``df_resid`` of its last fit, or inf if its results have no
+        ``df_resid``.  Only set if `use_t` is True.
+
+        .. versionadded:: 0.16.0
+    df_resid_inference : ndarray
+        The Barnard-Rubin degrees of freedom of each parameter, which the
+        p-values and confidence intervals use.  Only set if `use_t` is
+        True.
+
+        .. versionadded:: 0.16.0
+    results : list
+        The results of the fits to the imputed data sets, passed through
+        the `results_cb` argument of `MI.fit`.  Empty if `results_cb` is
+        not provided.
+
+    Notes
+    -----
+    The results of the :math:`m` imputed data sets are pooled with
+    Rubin's rules.  The covariance matrix of the pooled estimates is
+    :math:`T = W + (1 + 1/m) B`, where :math:`W` is the average of the
+    covariance matrices of the fits and :math:`B` is the sample
+    covariance matrix of their parameter estimates.  The proportion of the
+    variance of a parameter estimate that is due to the missing data is
+    :math:`\lambda = (1 + 1/m) B_{jj} / T_{jj}` (``lambda_``).
+
+    If `use_t` is False, the p-values and confidence intervals use the
+    normal distribution, and the fraction of missing information is
+    :math:`\lambda`, which does not include a small-sample adjustment for
+    the degrees of freedom.
+
+    If `use_t` is True, they use the t distribution with the degrees of
+    freedom of Barnard and Rubin (1999)
+
+    .. math::
+
+       \nu = \left(\frac{1}{\nu_{old}} + \frac{1}{\nu_{obs}}\right)^{-1},
+       \quad \nu_{old} = \frac{m - 1}{\lambda^2},
+       \quad \nu_{obs} = \frac{\nu_{com} + 1}{\nu_{com} + 3} \nu_{com}
+       (1 - \lambda),
+
+    where :math:`\nu_{com}` is the degrees of freedom of the analysis model
+    with complete data (``df_resid``).  If it is infinite,
+    :math:`\nu = \nu_{old}` is the large-sample degrees of freedom of
+    Rubin (1987).  The fraction of missing information is then
+    :math:`\lambda + 2 (1 - \lambda) / (\nu + 3)` (Rubin, 1987).
+
+    References
+    ----------
+    .. [*] Barnard, J. and Rubin, D. B. (1999). Small-sample degrees of
+       freedom with multiple imputation. Biometrika, 86(4), 948-955.
+    .. [*] Rubin, D. B. (1987). Multiple Imputation for Nonresponse in
+       Surveys. New York: Wiley.
     """
 
     def __init__(self, mi, model, params, normalized_cov_params):
@@ -429,7 +546,7 @@ class MIResults(LikelihoodModelResults):
 
         Returns
         -------
-        smry : Summary instance
+        Summary
             This holds the summary tables and text, which can be
             printed or converted to various output formats.
         """

@@ -56,10 +56,20 @@ from scipy.optimize import minimize
 
 import statsmodels.base.model as base
 from statsmodels.formula._manager import FormulaManager
+from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval_env
 from statsmodels.genmod import families
 from statsmodels.iolib import summary2
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    dict_like,
+    float_like,
+    int_like,
+    is_bool_like,
+    string_like,
+)
 
 # Gauss-Legendre weights
 glw = [
@@ -86,36 +96,68 @@ _init_doc = r"""
     Parameters
     ----------
     endog : array_like
-        Vector of response values.
+        Vector of response values: 0 and 1 for the binomial model, counts
+        for the Poisson model.
     exog : array_like
         Array of covariates for the fixed effects part of the mean
         structure.
-    exog_vc : array_like
+    exog_vc : array_like or scipy.sparse array
         Array of covariates for the random part of the model.  A
         scipy.sparse array may be provided, or else the passed
         array will be converted to sparse internally.
     ident : array_like of int
         Array of integer labels showing which random terms (columns
-        of `exog_vc`) have a common variance.
-    vcp_p : float
+        of `exog_vc`) have a common variance.  The variance components
+        are the distinct labels in sorted order: the model relabels them
+        0, 1, ..., k - 1 (its `ident` attribute), and the variance
+        parameters and `vcp_names` follow this order.
+
+        .. versionchanged:: 0.16.0
+
+           Labels other than 0, 1, ..., k - 1, such as 1-based labels or
+           labels with gaps, are relabelled.  Before, every integer from
+           0 to the largest label had a variance parameter, also those
+           that no random effect used, and `summary` raised for custom
+           `vcp_names`.
+    vcp_p : float, optional
         Prior standard deviation for variance component parameters
         (the prior standard deviation of log(s) is vcp_p, where s is
-        the standard deviation of a random effect).
-    fe_p : float
-        Prior standard deviation for fixed effects parameters.
+        the standard deviation of a random effect).  Default is 1.
+        Must be positive.
+
+        .. versionchanged:: 0.16.0
+
+           0 and NaN raise a ValueError; before, they gave NaN results.
+
+        .. deprecated:: 0.16.0
+
+           A negative value (which acted as its absolute value), a str
+           and a bool are deprecated and will raise after statsmodels
+           0.18 is released.
+    fe_p : float, optional
+        Prior standard deviation for fixed effects parameters.  Default
+        is 2.  Must be positive.
+
+        .. versionchanged:: 0.16.0
+
+           0 and NaN raise a ValueError; before, they gave NaN results.
+
+        .. deprecated:: 0.16.0
+
+           A negative value (which acted as its absolute value), a str
+           and a bool are deprecated and will raise after statsmodels
+           0.18 is released.
     fep_names : list of str, optional
         The names of the fixed effects parameters (corresponding to
-        columns of exog).  If None, default names are constructed.
+        columns of exog).  If None, the column names of `exog` are used
+        if it is a DataFrame or a Series, and FE_1, FE_2, ... otherwise.
     vcp_names : list of str, optional
         The names of the variance component parameters (corresponding
-        to distinct labels in ident).  If None, default names are
-        constructed.
+        to distinct labels in ident).  If None, VC_1, VC_2, ... are
+        used.
     vc_names : list of str, optional
-        The names of the random effect realizations.
-
-    Returns
-    -------
-    BayesMixedGLMResults instance.
+        The names of the random effect realizations.  If None, the
+        random effects have no names.
 
     Notes
     -----
@@ -172,7 +214,7 @@ _logit_example = """
 
     >>> random = {"a": '0 + C(Village)', "b": '0 + C(Village)*year_cen'}
     >>> model = BinomialBayesMixedGLM.from_formula(
-                   'y ~ year_cen', random, data)
+    ...     'y ~ year_cen', random, data)
     >>> result = model.fit_vb()
 """
 
@@ -184,9 +226,82 @@ _poisson_example = """
 
     >>> random = {"a": '0 + C(Village)', "b": '0 + C(Village)*year_cen'}
     >>> model = PoissonBayesMixedGLM.from_formula(
-                    'y ~ year_cen', random, data)
+    ...     'y ~ year_cen', random, data)
     >>> result = model.fit_vb()
 """
+
+
+def _check_which(which, linear):
+    """
+    Validate ``which`` and translate the deprecated ``linear`` keyword.
+    """
+    which = string_like(which, "which", options=("mean", "linear"), lower=False)
+    if linear is not None:
+        warnings.warn(
+            "The linear keyword is deprecated and will be removed in "
+            "statsmodels 0.18.0. Use which='linear' instead of linear=True "
+            "and which='mean' instead of linear=False.",
+            FutureWarning,
+            stacklevel=3,
+        )
+        if which != "mean":
+            raise ValueError("linear and which cannot both be set")
+        which = "linear" if linear else "mean"
+    return which
+
+
+def _check_prior_sd(value, name):
+    """
+    Validate the prior standard deviation ``vcp_p`` or ``fe_p``.
+
+    Only the square of the value is used, so a negative value acted as its
+    absolute value; it and a str or a bool are deprecated.
+    """
+    if isinstance(value, str) or is_bool_like(value, strict=True):
+        value = float(value)
+        warnings.warn(
+            f"{name} must be a float. A str or a bool is deprecated and will "
+            "raise a TypeError after statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=4,
+        )
+    value = float_like(value, name)
+    if value == 0 or np.isnan(value):
+        raise ValueError(f"{name} must be positive, got {value}")
+    if value < 0:
+        warnings.warn(
+            f"{name} must be positive. A negative {name} is used as its "
+            "absolute value, which is deprecated and will raise a ValueError "
+            "after statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=4,
+        )
+        value = -value
+    return value
+
+
+def _scale_exog(exog):
+    """
+    Scale the fixed effects design matrix for ``scale_fe=True``.
+
+    The non-constant columns are scaled to unit variance.  They are also
+    centered if `exog` has a nonzero constant column, which absorbs the
+    shift.  Returns the scaled design matrix and the matrix ``tmat`` that
+    maps its coefficients to those of `exog`, so that
+    ``exog @ (tmat @ b) == exog_scaled @ b``.
+    """
+    mn = exog.mean(0)
+    sc = exog.std(0)
+    ixs = np.flatnonzero(sc > 1e-8)
+    icon = np.flatnonzero((sc <= 1e-8) & (mn != 0))
+    shift = np.zeros(exog.shape[1])
+    scale = np.ones(exog.shape[1])
+    scale[ixs] = sc[ixs]
+    tmat = np.diag(1 / scale)
+    if len(icon) > 0:
+        shift[ixs] = mn[ixs]
+        tmat[icon[0]] -= shift / scale / mn[icon[0]]
+    return (exog - shift) / scale, tmat
 
 
 class _BayesMixedGLM(base.Model):
@@ -205,30 +320,30 @@ class _BayesMixedGLM(base.Model):
         **kwargs,
     ):
 
-        if exog.ndim == 1:
-            if isinstance(exog, np.ndarray):
-                exog = exog[:, None]
-            else:
-                exog = pd.DataFrame(exog)
+        if isinstance(exog, pd.Series):
+            exog = pd.DataFrame(exog)
+        elif not isinstance(exog, pd.DataFrame):
+            exog = array_like(exog, "exog", ndim=2)
 
-        if exog.ndim != 2:
-            msg = "'exog' must have one or two columns"
-            raise ValueError(msg)
+        if exog_vc is None:
+            raise ValueError(
+                "exog_vc is required: the design matrix of the random effects, "
+                "one column per random effect"
+            )
+        if not sparse.issparse(exog_vc):
+            exog_vc = sparse.csr_array(array_like(exog_vc, "exog_vc", ndim=2))
+        elif exog_vc.ndim != 2:
+            raise ValueError(
+                "A sparse exog_vc must be two-dimensional, with one column per "
+                f"random effect, but has shape {exog_vc.shape}"
+            )
 
-        if exog_vc.ndim == 1:
-            if isinstance(exog_vc, np.ndarray):
-                exog_vc = exog_vc[:, None]
-            else:
-                exog_vc = pd.DataFrame(exog_vc)
-
-        if exog_vc.ndim != 2:
-            msg = "'exog_vc' must have one or two columns"
-            raise ValueError(msg)
-
-        ident = np.asarray(ident)
-        if ident.ndim != 1:
-            msg = "ident must be a one-dimensional array"
-            raise ValueError(msg)
+        if ident is None:
+            raise ValueError(
+                "ident is required: a one-dimensional array of integer labels, "
+                "one per column of exog_vc"
+            )
+        ident = array_like(ident, "ident", dtype=None, mindim=0, shape=(None,))
 
         if len(ident) != exog_vc.shape[1]:
             msg = "len(ident) should match the number of columns of exog_vc"
@@ -237,6 +352,10 @@ class _BayesMixedGLM(base.Model):
         if not np.issubdtype(ident.dtype, np.integer):
             msg = "ident must have an integer dtype"
             raise ValueError(msg)
+
+        # The variance components are the distinct labels in sorted order:
+        # relabel them 0, 1, ..., k_vcp - 1
+        ident = np.unique(ident, return_inverse=True)[1]
 
         # Get the fixed effects parameter names
         if fep_names is None:
@@ -252,27 +371,17 @@ class _BayesMixedGLM(base.Model):
             msg = "The lengths of vcp_names and ident should be the same"
             raise ValueError(msg)
 
-        if not sparse.issparse(exog_vc):
-            exog_vc = sparse.csr_array(exog_vc)
-
         ident = ident.astype(int)
-        vcp_p = float(vcp_p)
-        fe_p = float(fe_p)
+        vcp_p = _check_prior_sd(vcp_p, "vcp_p")
+        fe_p = _check_prior_sd(fe_p, "fe_p")
 
         # Number of fixed effects parameters
-        if exog is None:
-            k_fep = 0
-        else:
-            k_fep = exog.shape[1]
+        k_fep = exog.shape[1]
 
         # Number of variance component structure parameters and
         # variance component realizations.
-        if exog_vc is None:
-            k_vc = 0
-            k_vcp = 0
-        else:
-            k_vc = exog_vc.shape[1]
-            k_vcp = max(ident) + 1
+        k_vc = exog_vc.shape[1]
+        k_vcp = max(ident) + 1
 
         # power might be better but not available in older scipy
         exog_vc2 = exog_vc.multiply(exog_vc)
@@ -320,6 +429,19 @@ class _BayesMixedGLM(base.Model):
 
         This differs by an additive constant from the log posterior
         log p(fe, vc, vcp | y).
+
+        Parameters
+        ----------
+        params : ndarray
+            The fixed effects parameters, the variance component
+            parameters (log standard deviations) and the random effect
+            realizations, in that order.
+
+        Returns
+        -------
+        float
+            The log density, without the normalizing constants of the
+            normal densities of the parameters.
         """
 
         fep, vcp, vc = self._unpack(params)
@@ -328,21 +450,18 @@ class _BayesMixedGLM(base.Model):
         lp = 0
         if self.k_fep > 0:
             lp += np.dot(self.exog, fep)
-        if self.k_vc > 0:
-            lp += self.exog_vc.dot(vc)
+        lp += self.exog_vc.dot(vc)
 
         mu = self.family.link.inverse(lp)
         ll = self.family.loglike(self.endog, mu)
 
-        if self.k_vc > 0:
+        # Contributions from p(vc | vcp)
+        vcp0 = vcp[self.ident]
+        s = np.exp(vcp0)
+        ll -= 0.5 * np.sum(vc**2 / s**2) + np.sum(vcp0)
 
-            # Contributions from p(vc | vcp)
-            vcp0 = vcp[self.ident]
-            s = np.exp(vcp0)
-            ll -= 0.5 * np.sum(vc**2 / s**2) + np.sum(vcp0)
-
-            # Contributions from p(vc)
-            ll -= 0.5 * np.sum(vcp**2 / self.vcp_p**2)
+        # Contributions from p(vc)
+        ll -= 0.5 * np.sum(vcp**2 / self.vcp_p**2)
 
         # Contributions from p(fep)
         if self.k_fep > 0:
@@ -353,6 +472,18 @@ class _BayesMixedGLM(base.Model):
     def logposterior_grad(self, params):
         """
         The gradient of the log posterior.
+
+        Parameters
+        ----------
+        params : ndarray
+            The fixed effects parameters, the variance component
+            parameters (log standard deviations) and the random effect
+            realizations, in that order.
+
+        Returns
+        -------
+        ndarray
+            The gradient of `logposterior` with respect to `params`.
         """
 
         fep, vcp, vc = self._unpack(params)
@@ -360,8 +491,7 @@ class _BayesMixedGLM(base.Model):
         lp = 0
         if self.k_fep > 0:
             lp += np.dot(self.exog, fep)
-        if self.k_vc > 0:
-            lp += self.exog_vc.dot(vc)
+        lp += self.exog_vc.dot(vc)
 
         mu = self.family.link.inverse(lp)
 
@@ -373,23 +503,21 @@ class _BayesMixedGLM(base.Model):
         # Contributions from p(y | x, z, vc)
         if self.k_fep > 0:
             te[0] = np.dot(score_factor, self.exog)
-        if self.k_vc > 0:
-            te[2] = self.exog_vc.transpose().dot(score_factor)
+        te[2] = self.exog_vc.transpose().dot(score_factor)
 
-        if self.k_vc > 0:
-            # Contributions from p(vc | vcp)
-            # vcp0 = vcp[self.ident]
-            # s = np.exp(vcp0)
-            # ll -= 0.5 * np.sum(vc**2 / s**2) + np.sum(vcp0)
-            vcp0 = vcp[self.ident]
-            s = np.exp(vcp0)
-            u = vc**2 / s**2 - 1
-            te[1] = np.bincount(self.ident, weights=u)
-            te[2] -= vc / s**2
+        # Contributions from p(vc | vcp)
+        # vcp0 = vcp[self.ident]
+        # s = np.exp(vcp0)
+        # ll -= 0.5 * np.sum(vc**2 / s**2) + np.sum(vcp0)
+        vcp0 = vcp[self.ident]
+        s = np.exp(vcp0)
+        u = vc**2 / s**2 - 1
+        te[1] = np.bincount(self.ident, weights=u)
+        te[2] -= vc / s**2
 
-            # Contributions from p(vcp)
-            # ll -= 0.5 * np.sum(vcp**2 / self.vcp_p**2)
-            te[1] -= vcp / self.vcp_p**2
+        # Contributions from p(vcp)
+        # ll -= 0.5 * np.sum(vcp**2 / self.vcp_p**2)
+        te[1] -= vcp / self.vcp_p**2
 
         # Contributions from p(fep)
         if self.k_fep > 0:
@@ -407,23 +535,35 @@ class _BayesMixedGLM(base.Model):
         return start
 
     @classmethod
-    def from_formula(cls, formula, vc_formulas, data, family=None, vcp_p=1, fe_p=2):
+    def from_formula(
+        cls, formula, vc_formulas, data, family=None, vcp_p=1, fe_p=2, eval_env=None
+    ):
         """
-        Fit a BayesMixedGLM using a formula.
+        Create a BayesMixedGLM from a formula and a DataFrame.
 
         Parameters
         ----------
         formula : str
             Formula for the endog and fixed effects terms (use ~ to
             separate dependent and independent expressions).
-        vc_formulas : dict
+        vc_formulas : dict of str to str
             vc_formulas[name] is a one-sided formula that creates one
             collection of random effects with a common variance
             parameter.  If using categorical (factor) variables to
             produce variance components, note that generally `0 + ...`
             should be used so that an intercept is not included.
         data : DataFrame
-            The data to which the formulas are applied.
+            The data to which the formulas are applied.  Rows with a
+            missing value in a variable of `formula` or of a formula in
+            `vc_formulas` are dropped.
+
+            .. versionchanged:: 0.16.0
+
+               The rows are dropped from all formulas.  Before, each
+               formula dropped its own rows, so the rows of the random
+               effects design matrix did not match those of `endog` and
+               `exog`: fitting raised an error, or the random effects
+               were assigned to the wrong observations.
         family : statsmodels.genmod.families instance, optional
             A GLM family.
         vcp_p : float, optional
@@ -431,15 +571,42 @@ class _BayesMixedGLM(base.Model):
             deviations of the random effects.
         fe_p : float, optional
             The prior standard deviation for the fixed effects parameters.
+        eval_env : int or dict, optional
+            The namespace in which variables of the formulas that are not in
+            ``data`` are looked up. None (the default) or 1 is the namespace
+            that calls ``from_formula``, an integer k the namespace k stack
+            frames above it, -1 an empty namespace, and a dict maps names to
+            values.
+
+            .. versionadded:: 0.16.0
+
+        Returns
+        -------
+        _BayesMixedGLM
+            The model, with the given family.
         """
 
         ident = []
         exog_vc = []
         vcp_names = []
         j = 0
+        vc_eval_env = get_matrices_eval_env(eval_env)
+        vc_formulas = dict_like(vc_formulas, "vc_formulas", strict=False)
+        if isinstance(data, pd.DataFrame):
+            # Drop the rows with a missing value in any formula from all of
+            # them, so that the rows of exog_vc match those of endog and exog
+            mgr = FormulaManager()
+            pos = data.set_axis(pd.RangeIndex(data.shape[0]), axis=0)
+            mats = mgr.get_matrices(formula, pos, eval_env=vc_eval_env, pandas=True)
+            keep = mats[0].index
+            for fml in vc_formulas.values():
+                mat = mgr.get_matrices(fml, pos, eval_env=vc_eval_env, pandas=True)
+                keep = keep.intersection(mat.index)
+            if len(keep) < data.shape[0]:
+                data = data.iloc[keep]
         for na, fml in vc_formulas.items():
             mgr = FormulaManager()
-            mat = mgr.get_matrices(fml, data, pandas=True)
+            mat = mgr.get_matrices(fml, data, eval_env=vc_eval_env, pandas=True)
             exog_vc.append(mat)
             vcp_names.append(na)
             ident.append(j * np.ones(mat.shape[1], dtype=np.int_))
@@ -449,6 +616,8 @@ class _BayesMixedGLM(base.Model):
 
         ident = np.concatenate(ident)
 
+        kwargs = {"eval_env": eval_env}
+        advance_eval_env(kwargs)
         model = super().from_formula(
             formula,
             data=data,
@@ -460,17 +629,35 @@ class _BayesMixedGLM(base.Model):
             vcp_names=vcp_names,
             fe_p=fe_p,
             vcp_p=vcp_p,
+            **kwargs,
         )
 
         return model
 
     def fit(self, method="BFGS", minim_opts=None):
         """
-        fit is equivalent to fit_map.
-
-        See fit_map for parameter information.
+        Fit the model using the Laplace approximation, as fit_map does.
 
         Use `fit_vb` to fit the model using variational Bayes.
+
+        Parameters
+        ----------
+        method : str, optional
+            Optimization method for finding the posterior mode, passed to
+            scipy.optimize.minimize.
+        minim_opts : dict, optional
+            Options passed to scipy.optimize.minimize.
+
+        Returns
+        -------
+        BayesMixedGLMResults
+            The posterior mode and the Laplace approximation to the
+            posterior covariance.
+
+        See Also
+        --------
+        fit_map
+            The same fit, with more options.
         """
         return self.fit_map(method, minim_opts)
 
@@ -485,10 +672,23 @@ class _BayesMixedGLM(base.Model):
         minim_opts : dict, optional
             Options passed to scipy.minimize.
         scale_fe : bool, optional
-            If True, the columns of the fixed effects design matrix
-            are centered and scaled to unit variance before fitting
-            the model.  The results are back-transformed so that the
-            results are presented on the original scale.
+            If True, the non-constant columns of the fixed effects design
+            matrix are scaled to unit variance, and centered if the design
+            matrix has a constant column, before fitting the model.  The
+            prior of the fixed effects parameters applies to the
+            coefficients of the scaled columns.  The posterior mode and
+            covariance are transformed back to the coefficients of the
+            original design matrix.
+
+            .. versionchanged:: 0.16.0
+
+               The intercept and the covariance of the fixed effects
+               parameters are transformed back to the original design
+               matrix, and the columns are centered only if there is a
+               constant column.  Before, the intercept was that of the
+               centered covariates, the covariance was that of the scaled
+               coefficients, and centering without a constant column
+               changed the model.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             If `rng` is None, a new ``Generator`` is created using fresh
             entropy from the operating system. If `rng` is an int or array
@@ -498,17 +698,14 @@ class _BayesMixedGLM(base.Model):
 
         Returns
         -------
-        BayesMixedGLMResults instance.
+        BayesMixedGLMResults
+            The posterior mode and the Laplace approximation to the
+            posterior covariance (the inverse of the Hessian of the
+            negative log posterior at the mode).
         """
 
-        if scale_fe:
-            mn = self.exog.mean(0)
-            sc = self.exog.std(0)
-            exog_save = self.exog
-            self.exog = self.exog.copy()
-            ixs = np.flatnonzero(sc > 1e-8)
-            self.exog[:, ixs] -= mn[ixs]
-            self.exog[:, ixs] /= sc[ixs]
+        minim_opts = dict_like(minim_opts, "minim_opts", optional=True, strict=False)
+        scale_fe = bool_like(scale_fe, "scale_fe")
 
         def fun(params):
             return -self.logposterior(params)
@@ -519,28 +716,37 @@ class _BayesMixedGLM(base.Model):
         rng = check_random_state(rng)
         start = self._get_start(rng)
 
-        r = minimize(fun, start, method=method, jac=grad, options=minim_opts)
-        if not r.success:
-            msg = "Laplace fitting did not converge, |gradient|={:.6f}".format(np.sqrt(
-                np.sum(r.jac**2)
-            ))
-            warnings.warn(msg, ConvergenceWarning, stacklevel=2)
-
         from statsmodels.tools.numdiff import approx_fprime
 
-        hess = approx_fprime(r.x, grad)
-        cov = np.linalg.inv(hess)
+        # Fit with the scaled design matrix, and restore the original one
+        # also if the fit raises
+        if scale_fe:
+            exog_save = self.exog
+            self.exog, tmat = _scale_exog(exog_save)
+        try:
+            r = minimize(fun, start, method=method, jac=grad, options=minim_opts)
+            if not r.success:
+                gnorm = np.sqrt(np.sum(r.jac**2))
+                msg = f"Laplace fitting did not converge, |gradient|={gnorm:.6f}"
+                warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+
+            hess = approx_fprime(r.x, grad)
+            cov = np.linalg.inv(hess)
+        finally:
+            if scale_fe:
+                self.exog = exog_save
 
         params = r.x
 
         if scale_fe:
-            self.exog = exog_save
-            params[ixs] /= sc[ixs]
-            cov[ixs, :][:, ixs] /= np.outer(sc[ixs], sc[ixs])
+            k = self.k_fep
+            params[:k] = tmat @ params[:k]
+            cov[:k] = tmat @ cov[:k]
+            cov[:, :k] = cov[:, :k] @ tmat.T
 
         return BayesMixedGLMResults(self, params, cov, optim_retvals=r)
 
-    def predict(self, params, exog=None, linear=False):
+    def predict(self, params, exog=None, linear=None, which="mean"):
         """
         Return the fitted mean structure.
 
@@ -556,18 +762,47 @@ class _BayesMixedGLM(base.Model):
             If True, return the linear predictor without passing through the
             link function.
 
+            .. deprecated:: 0.16.0
+
+                Use ``which="linear"`` instead of ``linear=True`` and
+                ``which="mean"`` instead of ``linear=False``. ``linear`` will
+                be removed in statsmodels 0.18.0.
+        which : {"mean", "linear"}, optional
+            Statistic to predict. Default is "mean".
+
+            - "mean" returns the inverse link function applied to the linear
+              predictor, ``exog @ params[:k_exog]``.
+            - "linear" returns the linear predictor, ``exog @ params[:k_exog]``,
+              without passing through the link function.
+
+            .. versionadded:: 0.16.0
+
         Returns
         -------
-        A 1-dimensional array of predicted values
+        ndarray
+            A 1-dimensional array of predicted values.
+
+        Notes
+        -----
+        Only the fixed effects part of ``params`` is used. "mean" is therefore
+        the conditional mean given that all random effects are zero, which is
+        not the marginal mean, E(y | x), of a mixed model with a non-identity
+        link. Use ``params`` from ``fit_map`` (posterior mode) or from
+        ``fit_vb`` (variational posterior mean).
         """
+        which = _check_which(which, linear)
 
         if exog is None:
             exog = self.exog
+        else:
+            exog = array_like(exog, "exog")
+            if exog.ndim != 2:
+                raise ValueError("exog must be a two-dimensional array")
 
         q = exog.shape[1]
         pr = np.dot(exog, params[0:q])
 
-        if not linear:
+        if which == "mean":
             pr = self.family.link.inverse(pr)
 
         return pr
@@ -607,26 +842,26 @@ class _VariationalBayesMixedGLM:
         Parameters
         ----------
         h : callable
-            A function mapping a 1d vector to a 1d vector.  The
-            contribution of the model to the ELBO function can be
-            expressed as y_i*lp_i + Eh_i(z), where y_i and lp_i are
-            the response and linear predictor for observation i, and z
-            is a standard normal random variable.  This formulation
-            can be achieved for any GLM with a canonical link
-            function.
-        tm : array_like
+            A function mapping a scalar z to a 1d vector with one value
+            for each observation.  The contribution of the model to the
+            ELBO function can be expressed as y_i*lp_i + Eh_i(z), where
+            y_i and lp_i are the response and linear predictor for
+            observation i, and z is a standard normal random variable.
+            This formulation can be achieved for any GLM with a canonical
+            link function.
+        tm : ndarray
             Mean of the linear predictor.
-        fep_mean : array_like
+        fep_mean : ndarray
             Mean of the fixed effects parameters.
-        vcp_mean : array_like
+        vcp_mean : ndarray
             Mean of the variance component parameters.
-        vc_mean : array_like
+        vc_mean : ndarray
             Mean of the random effects realizations.
-        fep_sd : array_like
+        fep_sd : ndarray
             Standard deviation of the fixed effects parameters.
-        vcp_sd : array_like
+        vcp_sd : ndarray
             Standard deviation of the variance component parameters.
-        vc_sd : array_like
+        vc_sd : ndarray
             Standard deviation of the random effects realizations.
 
         Returns
@@ -658,9 +893,36 @@ class _VariationalBayesMixedGLM:
         """
         Return the gradient of the ELBO function.
 
-        See vb_elbo_base for parameters. In addition, `tv` is the
-        variance of the linear predictor under the given distribution
-        parameters.
+        Parameters
+        ----------
+        h : callable
+            A function mapping a scalar z to a 1d vector with one value
+            for each observation: the derivative of the h function of
+            `vb_elbo_base` with respect to the linear predictor.
+        tm : ndarray
+            Mean of the linear predictor.
+        tv : ndarray
+            Variance of the linear predictor.
+        fep_mean : ndarray
+            Mean of the fixed effects parameters.
+        vcp_mean : ndarray
+            Mean of the variance component parameters.
+        vc_mean : ndarray
+            Mean of the random effects realizations.
+        fep_sd : ndarray
+            Standard deviation of the fixed effects parameters.
+        vcp_sd : ndarray
+            Standard deviation of the variance component parameters.
+        vc_sd : ndarray
+            Standard deviation of the random effects realizations.
+
+        Returns
+        -------
+        mean_grad : ndarray
+            The gradient of the ELBO with respect to the means.
+        sd_grad : ndarray
+            The gradient of the ELBO with respect to the standard
+            deviations.
         """
 
         fep_mean_grad = 0.0
@@ -688,6 +950,34 @@ class _VariationalBayesMixedGLM:
         vc_sd_grad *= self.rng
         fep_mean_grad += np.dot(self.endog, self.exog)
         vc_mean_grad += self.exog_vc.transpose().dot(self.endog)
+
+        grads = (
+            fep_mean_grad,
+            fep_sd_grad,
+            vcp_mean_grad,
+            vcp_sd_grad,
+            vc_mean_grad,
+            vc_sd_grad,
+        )
+        return self._vb_elbo_grad_finish(
+            grads, fep_mean, vcp_mean, vc_mean, fep_sd, vcp_sd, vc_sd
+        )
+
+    def _vb_elbo_grad_finish(
+        self, grads, fep_mean, vcp_mean, vc_mean, fep_sd, vcp_sd, vc_sd
+    ):
+        # Add the gradients of the prior terms and of the entropy to the
+        # gradients of the expected log-likelihood, `grads`, with respect to
+        # fep_mean, fep_sd, vcp_mean, vcp_sd, vc_mean and vc_sd.  Returns the
+        # gradients with respect to the means and to the standard deviations.
+        (
+            fep_mean_grad,
+            fep_sd_grad,
+            vcp_mean_grad,
+            vcp_sd_grad,
+            vc_mean_grad,
+            vc_sd_grad,
+        ) = grads
 
         (
             fep_mean_grad_i,
@@ -741,10 +1031,21 @@ class _VariationalBayesMixedGLM:
         minim_opts : dict, optional
             Options passed to scipy.minimize
         scale_fe : bool, optional
-            If true, the columns of the fixed effects design matrix
-            are centered and scaled to unit variance before fitting
-            the model.  The results are back-transformed so that the
-            results are presented on the original scale.
+            If True, the non-constant columns of the fixed effects design
+            matrix are scaled to unit variance, and centered if the design
+            matrix has a constant column, before fitting the model.  The
+            prior of the fixed effects parameters applies to the
+            coefficients of the scaled columns.  The posterior means and
+            variances are transformed back to the coefficients of the
+            original design matrix.
+
+            .. versionchanged:: 0.16.0
+
+               The mean and the variance of the intercept are transformed
+               back to the original design matrix, and the columns are
+               centered only if there is a constant column.  Before, the
+               intercept was that of the centered covariates, and
+               centering without a constant column changed the model.
         verbose : bool, optional
             If True, print the gradient norm to the screen each time
             it is calculated.
@@ -754,6 +1055,12 @@ class _VariationalBayesMixedGLM:
             of ints, a new ``Generator`` is created, seeded with `rng`. If
             `rng` is already a ``Generator`` or ``RandomState`` instance,
             that instance is used. Only used if sd is None.
+
+        Returns
+        -------
+        BayesMixedGLMResults
+            The means and the variances of the variational approximation
+            to the posterior.
 
         Notes
         -----
@@ -767,6 +1074,12 @@ class _VariationalBayesMixedGLM:
 
         where E* is expectation with respect to the product of qj.
 
+        .. versionchanged:: 0.16.0
+
+           ``PoissonBayesMixedGLM`` computes the expected log-likelihood
+           in the ELBO in closed form instead of with a 10-point
+           quadrature rule, so its results change slightly.
+
         References
         ----------
         Blei, Kucukelbir, McAuliffe (2017).  Variational Inference: A
@@ -774,16 +1087,11 @@ class _VariationalBayesMixedGLM:
         https://arxiv.org/pdf/1601.00670.pdf
         """
 
-        self.verbose = verbose
-
-        if scale_fe:
-            mn = self.exog.mean(0)
-            sc = self.exog.std(0)
-            exog_save = self.exog
-            self.exog = self.exog.copy()
-            ixs = np.flatnonzero(sc > 1e-8)
-            self.exog[:, ixs] -= mn[ixs]
-            self.exog[:, ixs] /= sc[ixs]
+        mean = array_like(mean, "mean", ndim=1, optional=True)
+        sd = array_like(sd, "sd", ndim=1, optional=True)
+        minim_opts = dict_like(minim_opts, "minim_opts", optional=True, strict=False)
+        scale_fe = bool_like(scale_fe, "scale_fe")
+        verbose = bool_like(verbose, "verbose")
 
         n = self.k_fep + self.k_vcp + self.k_vc
         ml = self.k_fep + self.k_vcp + self.k_vc
@@ -827,20 +1135,35 @@ class _VariationalBayesMixedGLM:
             return -np.concatenate((gm, gs))
 
         start = np.concatenate((m, s))
-        mm = minimize(elbo, start, jac=elbo_grad, method=fit_method, options=minim_opts)
-        if not mm.success:
-            warnings.warn(
-                "VB fitting did not converge", ConvergenceWarning, stacklevel=2
+
+        # Fit with the scaled design matrix and the verbose setting of this
+        # fit, and restore the model's also if the fit raises
+        if scale_fe:
+            exog_save = self.exog
+            self.exog, tmat = _scale_exog(exog_save)
+        verbose_save = self.verbose
+        self.verbose = verbose
+        try:
+            mm = minimize(
+                elbo, start, jac=elbo_grad, method=fit_method, options=minim_opts
             )
+            if not mm.success:
+                warnings.warn(
+                    "VB fitting did not converge", ConvergenceWarning, stacklevel=2
+                )
+        finally:
+            self.verbose = verbose_save
+            if scale_fe:
+                self.exog = exog_save
 
         n = len(mm.x) // 2
         params = mm.x[0:n]
         va = np.exp(2 * mm.x[n:])
 
         if scale_fe:
-            self.exog = exog_save
-            params[ixs] /= sc[ixs]
-            va[ixs] /= sc[ixs] ** 2
+            k = self.k_fep
+            params[:k] = tmat @ params[:k]
+            va[:k] = tmat**2 @ va[:k]
 
         return BayesMixedGLMResults(self, params, va, mm)
 
@@ -900,29 +1223,48 @@ class BayesMixedGLMResults:
     """
     Class to hold results from a Bayesian estimation of a Mixed GLM model.
 
-    Attributes
+    Parameters
     ----------
-    model : _BayesMixedGLM
+    model : BinomialBayesMixedGLM or PoissonBayesMixedGLM
         The model instance used to obtain this result.
     params : ndarray
         The full vector of posterior parameter estimates (fixed
         effects, variance component parameters, and random effect
         realizations, in that order).
+    cov_params : ndarray
+        The 2-dimensional posterior covariance matrix of `params`
+        (Laplace approximation) or the 1-dimensional posterior variances
+        (variational Bayes).
+    optim_retvals : OptimizeResult, optional
+        The return value of the numerical optimization routine used
+        to obtain the fit.
+
+    Attributes
+    ----------
+    model : BinomialBayesMixedGLM or PoissonBayesMixedGLM
+        The model instance used to obtain this result.
+    params : ndarray
+        The full vector of posterior parameter estimates (fixed
+        effects, variance component parameters, and random effect
+        realizations, in that order): the posterior mode for `fit_map`
+        and the posterior mean of the variational approximation for
+        `fit_vb`.
     fe_mean : ndarray
-        Posterior mean of the fixed effects coefficients.
+        Posterior mean (mode for `fit_map`) of the fixed effects
+        coefficients.
     fe_sd : ndarray
         Posterior standard deviation of the fixed effects coefficients
     vcp_mean : ndarray
-        Posterior mean of the logged variance component standard
-        deviations.
+        Posterior mean (mode for `fit_map`) of the logged variance
+        component standard deviations.
     vcp_sd : ndarray
         Posterior standard deviation of the logged variance component
         standard deviations.
     vc_mean : ndarray
-        Posterior mean of the random coefficients
+        Posterior mean (mode for `fit_map`) of the random coefficients
     vc_sd : ndarray
         Posterior standard deviation of the random coefficients
-    optim_retvals : optional
+    optim_retvals : OptimizeResult or None
         The return value of the numerical optimization routine used
         to obtain the fit (e.g. the ``OptimizeResult`` from
         ``scipy.optimize.minimize``), if available.
@@ -953,13 +1295,13 @@ class BayesMixedGLMResults:
         Returns
         -------
         DataFrame, Series, or ndarray
-            If the model data was fit using a formula (or otherwise has
-            named parameters), a DataFrame (2-dimensional covariance
-            matrix) or Series (1-dimensional variances only, as
-            produced by variational Bayes fitting) is returned, with
-            index and, if applicable, columns given by the parameter
-            names.  Otherwise, the covariance matrix or variance
-            vector is returned as an ndarray.
+            If the model was created using `from_formula`, a DataFrame
+            (2-dimensional covariance matrix, as produced by `fit_map`)
+            or Series (1-dimensional variances only, as produced by
+            variational Bayes fitting) is returned, with index and, if
+            applicable, columns given by the parameter names.
+            Otherwise, the covariance matrix or variance vector is
+            returned as an ndarray.
         """
 
         if hasattr(self.model.data, "frame"):
@@ -1029,17 +1371,30 @@ class BayesMixedGLMResults:
 
         Parameters
         ----------
-        term : int or None, optional
-            If None, results for all random effects are returned.  If
-            an integer, returns results for a given set of random
-            effects.  The value of `term` refers to an element of the
-            `ident` vector, or to a position in the `vc_formulas`
-            list.
+        term : int or str, optional
+            If None, results for all random effects are returned.
+            Otherwise, results for the random effects of one variance
+            component are returned.  An int refers to an element of the
+            model's `ident` attribute (the labels of `ident` relabelled
+            0, 1, ..., k - 1 in sorted order), or to a position in the
+            `vc_formulas` dict.
+            A str is the name of the variance component, an element of
+            `vcp_names` (a key of `vc_formulas`).
+
+            .. versionchanged:: 0.16.0
+
+               An int selects the variance component as documented, and a
+               term can be selected for a model without `vc_names`.
+               Before, an int raised ValueError, and a model without
+               `vc_names` raised TypeError.
 
         Returns
         -------
-        Data frame of posterior means and posterior standard
-        deviations of random effects.
+        DataFrame
+            The posterior means ("Mean") and posterior standard
+            deviations ("SD") of the random effects, indexed by
+            `vc_names`, or by the positions of the random effects
+            (columns of `exog_vc`) for a model without `vc_names`.
         """
 
         z = self.vc_mean
@@ -1047,11 +1402,20 @@ class BayesMixedGLMResults:
         na = self.model.vc_names
 
         if term is not None:
-            termix = self.model.vcp_names.index(term)
+            if isinstance(term, str):
+                options = tuple(self.model.vcp_names)
+                term = string_like(term, "term", options=options, lower=False)
+                termix = self.model.vcp_names.index(term)
+            else:
+                termix = int_like(term, "term", strict=True)
+                if not 0 <= termix < self.model.k_vcp:
+                    raise ValueError(
+                        f"term must be between 0 and {self.model.k_vcp - 1}"
+                    )
             ii = np.flatnonzero(self.model.ident == termix)
             z = z[ii]
             s = s[ii]
-            na = [na[i] for i in ii]
+            na = ii if na is None else [na[i] for i in ii]
 
         x = pd.DataFrame({"Mean": z, "SD": s})
 
@@ -1060,7 +1424,7 @@ class BayesMixedGLMResults:
 
         return x
 
-    def predict(self, exog=None, linear=False):
+    def predict(self, exog=None, linear=None, which="mean"):
         """
         Return predicted values for the mean structure.
 
@@ -1073,12 +1437,38 @@ class BayesMixedGLMResults:
             If True, returns the linear predictor, otherwise
             transform the linear predictor using the link function.
 
+            .. deprecated:: 0.16.0
+
+                Use ``which="linear"`` instead of ``linear=True`` and
+                ``which="mean"`` instead of ``linear=False``. ``linear`` will
+                be removed in statsmodels 0.18.0.
+        which : {"mean", "linear"}, optional
+            Statistic to predict. Default is "mean".
+
+            - "mean" returns the inverse link function applied to the linear
+              predictor, ``exog @ params[:k_exog]``.
+            - "linear" returns the linear predictor, ``exog @ params[:k_exog]``,
+              without passing through the link function.
+
+            .. versionadded:: 0.16.0
+
         Returns
         -------
-        A one-dimensional array of fitted values.
-        """
+        ndarray
+            A one-dimensional array of fitted values.
 
-        return self.model.predict(self.params, exog, linear)
+        Notes
+        -----
+        Only the fixed effects part of the parameters is used, ``fe_mean``.
+        "mean" is therefore the conditional mean given that all random effects
+        are zero, which is not the marginal mean, E(y | x), of a mixed model
+        with a non-identity link. The fixed effects are the posterior mode if
+        the model was fit using ``fit_map`` and the variational posterior mean
+        if it was fit using ``fit_vb``.
+        """
+        which = _check_which(which, linear)
+
+        return self.model.predict(self.params, exog, which=which)
 
 
 class BinomialBayesMixedGLM(_VariationalBayesMixedGLM, _BayesMixedGLM):
@@ -1111,42 +1501,84 @@ class BinomialBayesMixedGLM(_VariationalBayesMixedGLM, _BayesMixedGLM):
             vc_names=vc_names,
         )
 
-        if not np.all(np.unique(endog) == np.r_[0, 1]):
+        if not np.array_equal(np.unique(endog), [0, 1]):
             msg = "endog values must be 0 and 1, and not all identical"
             raise ValueError(msg)
 
     @classmethod
-    def from_formula(cls, formula, vc_formulas, data, vcp_p=1, fe_p=2):
+    def from_formula(
+        cls,
+        formula,
+        vc_formulas,
+        data,
+        vcp_p=1,
+        fe_p=2,
+        vcp_names=None,
+        vc_names=None,
+        eval_env=None,
+    ):
         """
-        Fit a BinomialBayesMixedGLM using a formula.
+        Create a BinomialBayesMixedGLM from a formula and a DataFrame.
 
         Parameters
         ----------
         formula : str
             Formula for the endog and fixed effects terms (use ~ to
             separate dependent and independent expressions).
-        vc_formulas : dict
+        vc_formulas : dict of str to str
             vc_formulas[name] is a one-sided formula that creates one
             collection of random effects with a common variance
             parameter.  If using categorical (factor) variables to
             produce variance components, note that generally `0 + ...`
             should be used so that an intercept is not included.
         data : DataFrame
-            The data to which the formulas are applied.
+            The data to which the formulas are applied.  Rows with a
+            missing value in a variable of `formula` or of a formula in
+            `vc_formulas` are dropped.
+
+            .. versionchanged:: 0.16.0
+
+               The rows are dropped from all formulas.  Before, each
+               formula dropped its own rows, so the rows of the random
+               effects design matrix did not match those of `endog` and
+               `exog`: fitting raised an error, or the random effects
+               were assigned to the wrong observations.
         vcp_p : float, optional
             The prior standard deviation for the logarithms of the standard
             deviations of the random effects.
         fe_p : float, optional
             The prior standard deviation for the fixed effects parameters.
+        vcp_names : list of str, optional
+            The names of the variance component parameters, one for each
+            item of `vc_formulas`.  If None, the keys of `vc_formulas`.
+
+            .. versionadded:: 0.16.0
+        vc_names : list of str, optional
+            The names of the random effect realizations, one for each
+            column of the random effects design matrix.  If None, the
+            column names that the formulas in `vc_formulas` create.
+
+            .. versionadded:: 0.16.0
+        eval_env : int or dict, optional
+            The namespace in which variables of the formulas that are not in
+            ``data`` are looked up. None (the default) or 1 is the namespace
+            that calls ``from_formula``, an integer k the namespace k stack
+            frames above it, -1 an empty namespace, and a dict maps names to
+            values.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
-        BinomialBayesMixedGLM instance.
+        BinomialBayesMixedGLM
+            The model.
         """
 
         fam = families.Binomial()
+        kwargs = {"eval_env": eval_env}
+        advance_eval_env(kwargs)
         x = _BayesMixedGLM.from_formula(
-            formula, vc_formulas, data, family=fam, vcp_p=vcp_p, fe_p=fe_p
+            formula, vc_formulas, data, family=fam, vcp_p=vcp_p, fe_p=fe_p, **kwargs
         )
 
         # Copy over to the intended class structure
@@ -1158,8 +1590,8 @@ class BinomialBayesMixedGLM(_VariationalBayesMixedGLM, _BayesMixedGLM):
             vcp_p=x.vcp_p,
             fe_p=x.fe_p,
             fep_names=x.fep_names,
-            vcp_names=x.vcp_names,
-            vc_names=x.vc_names,
+            vcp_names=vcp_names if vcp_names is not None else x.vcp_names,
+            vc_names=vc_names if vc_names is not None else x.vc_names,
         )
         mod.data = x.data
 
@@ -1270,24 +1702,42 @@ class PoissonBayesMixedGLM(_VariationalBayesMixedGLM, _BayesMixedGLM):
 
     @classmethod
     def from_formula(
-        cls, formula, vc_formulas, data, vcp_p=1, fe_p=2, vcp_names=None, vc_names=None
+        cls,
+        formula,
+        vc_formulas,
+        data,
+        vcp_p=1,
+        fe_p=2,
+        vcp_names=None,
+        vc_names=None,
+        eval_env=None,
     ):
         """
-        Fit a PoissonBayesMixedGLM using a formula.
+        Create a PoissonBayesMixedGLM from a formula and a DataFrame.
 
         Parameters
         ----------
         formula : str
             Formula for the endog and fixed effects terms (use ~ to
             separate dependent and independent expressions).
-        vc_formulas : dict
+        vc_formulas : dict of str to str
             vc_formulas[name] is a one-sided formula that creates one
             collection of random effects with a common variance
             parameter.  If using categorical (factor) variables to
             produce variance components, note that generally `0 + ...`
             should be used so that an intercept is not included.
         data : DataFrame
-            The data to which the formulas are applied.
+            The data to which the formulas are applied.  Rows with a
+            missing value in a variable of `formula` or of a formula in
+            `vc_formulas` are dropped.
+
+            .. versionchanged:: 0.16.0
+
+               The rows are dropped from all formulas.  Before, each
+               formula dropped its own rows, so the rows of the random
+               effects design matrix did not match those of `endog` and
+               `exog`: fitting raised an error, or the random effects
+               were assigned to the wrong observations.
         vcp_p : float, optional
             The prior standard deviation for the logarithms of the standard
             deviations of the random effects.
@@ -1297,15 +1747,26 @@ class PoissonBayesMixedGLM(_VariationalBayesMixedGLM, _BayesMixedGLM):
             The names of the variance component parameters.
         vc_names : list of str, optional
             The names of the random effect realizations.
+        eval_env : int or dict, optional
+            The namespace in which variables of the formulas that are not in
+            ``data`` are looked up. None (the default) or 1 is the namespace
+            that calls ``from_formula``, an integer k the namespace k stack
+            frames above it, -1 an empty namespace, and a dict maps names to
+            values.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
-        PoissonBayesMixedGLM instance.
+        PoissonBayesMixedGLM
+            The model.
         """
 
         fam = families.Poisson()
+        kwargs = {"eval_env": eval_env}
+        advance_eval_env(kwargs)
         x = _BayesMixedGLM.from_formula(
-            formula, vc_formulas, data, family=fam, vcp_p=vcp_p, fe_p=fe_p
+            formula, vc_formulas, data, family=fam, vcp_p=vcp_p, fe_p=fe_p, **kwargs
         )
 
         # Copy over to the intended class structure
@@ -1342,18 +1803,30 @@ class PoissonBayesMixedGLM(_VariationalBayesMixedGLM, _BayesMixedGLM):
         -------
         float
             The evidence lower bound value.
+
+        Notes
+        -----
+        The expected log-likelihood is computed in closed form: for a
+        linear predictor lp with a normal distribution with mean m and
+        variance v, E exp(lp) = exp(m + v / 2).
+
+        .. versionchanged:: 0.16.0
+
+           Computed in closed form.  Before, the expectation used a
+           10-point Gauss-Legendre rule, with a relative error of about
+           1e-3.
         """
 
         fep_mean, vcp_mean, vc_mean = self._unpack(vb_mean)
         fep_sd, vcp_sd, vc_sd = self._unpack(vb_sd)
         tm, tv = self._lp_stats(fep_mean, fep_sd, vc_mean, vc_sd)
 
-        def h(z):
-            return -np.exp(tm + np.sqrt(tv) * z)
+        # E[y * lp - exp(lp)] for the linear predictor lp ~ N(tm, tv)
+        iv = np.sum(self.endog * tm - np.exp(tm + tv / 2))
+        iv += self._elbo_common(fep_mean, fep_sd, vcp_mean, vcp_sd, vc_mean, vc_sd)
 
-        return self.vb_elbo_base(
-            h, tm, fep_mean, vcp_mean, vc_mean, fep_sd, vcp_sd, vc_sd
-        )
+        # The entropy of the variational distribution, without its constant
+        return iv + np.sum(np.log(vb_sd))
 
     def vb_elbo_grad(self, vb_mean, vb_sd):
         """
@@ -1375,16 +1848,35 @@ class PoissonBayesMixedGLM(_VariationalBayesMixedGLM, _BayesMixedGLM):
             The gradient of the ELBO with respect to `vb_mean`.
         sd_grad : ndarray
             The gradient of the ELBO with respect to `vb_sd`.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The gradient of the closed-form ELBO, see `vb_elbo`.  Before,
+           the gradient of the ELBO computed with a 10-point
+           Gauss-Legendre rule.
         """
 
         fep_mean, vcp_mean, vc_mean = self._unpack(vb_mean)
         fep_sd, vcp_sd, vc_sd = self._unpack(vb_sd)
         tm, tv = self._lp_stats(fep_mean, fep_sd, vc_mean, vc_sd)
 
-        def h(z):
-            y = -np.exp(tm + np.sqrt(tv) * z)
-            return y
-
-        return self.vb_elbo_grad_base(
-            h, tm, tv, fep_mean, vcp_mean, vc_mean, fep_sd, vcp_sd, vc_sd
+        # The derivatives of E[y * lp - exp(lp)] = y * tm - exp(tm + tv / 2)
+        # with respect to tm and tv.  tm is linear in the means, and tv in the
+        # variances, of the fixed and random effects; the variance
+        # parameters do not enter.
+        ex = np.exp(tm + tv / 2)
+        d_tm = self.endog - ex
+        d_tv = -ex / 2
+        grads = (
+            np.dot(d_tm, self.exog),
+            2 * fep_sd * np.dot(d_tv, self.exog**2),
+            0.0,
+            0.0,
+            self.exog_vc.transpose().dot(d_tm),
+            2 * vc_sd * self.exog_vc2.transpose().dot(d_tv),
+        )
+        return self._vb_elbo_grad_finish(
+            grads, fep_mean, vcp_mean, vc_mean, fep_sd, vcp_sd, vc_sd
         )

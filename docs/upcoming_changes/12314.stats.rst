@@ -1,0 +1,10 @@
+- Rank comparisons (``rankdata_2samp``, ``rank_compare_2indep``), trimmed
+  statistics (``trimboth``, ``trim_mean``, ``TrimmedMean``,
+  ``scale_transform``), ``omni_normtest``, ``jarque_bera``, ``medcouple``,
+  weighted statistics and tests of means (``DescrStatsW``, ``ttest_ind``,
+  ``CompareMeans.from_data``, ``ztest``, ``ztost``, ``zconfint``) and
+  ``OaxacaBlinder`` accept pandas data with nullable dtypes (such as
+  ``Float64``, ``Int64`` and pyarrow dtypes) and treat missing values
+  (``pd.NA``) like NaN; with a DataFrame of two or more such columns they
+  raised an exception (mostly ``TypeError``) or returned object arrays before.
+  :issue:`12267`, :pr:`12314`

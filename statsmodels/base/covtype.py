@@ -8,7 +8,13 @@ License: BSD-3
 
 from statsmodels.compat.python import lzip
 
+import sys
+import warnings
+
 import numpy as np
+
+from statsmodels.tools.sm_exceptions import SpecificationWarning
+from statsmodels.tools.validation import array_like
 
 descriptions = {
     "HC0": "Standard Errors are heteroscedasticity robust (HC0)",
@@ -67,6 +73,84 @@ def normalize_cov_type(cov_type):
     return cov_type
 
 
+def _stacklevel_outside_statsmodels():
+    """
+    Stack level of the first caller that is not statsmodels library code
+
+    The result is meant for the ``stacklevel`` argument of ``warnings.warn`` in
+    the function that calls this helper, so that the warning is attributed to
+    user code and not to one of the many statsmodels frames between the user
+    and the warning. Modules in a ``tests`` package are treated as user code.
+    """
+    level = 1
+    frame = sys._getframe(1)  # the function that issues the warning
+    while frame.f_back is not None:
+        name = frame.f_globals.get("__name__", "")
+        in_library = (
+            name == "statsmodels" or name.startswith("statsmodels.")
+        ) and ".tests." not in name
+        if not in_library:
+            break
+        frame = frame.f_back
+        level += 1
+    return level
+
+
+def _drop_missing_rows_cov_kwds(model, kwds):
+    """
+    Drop the rows removed by ``missing="drop"`` from ``groups`` and ``time``
+
+    Parameters
+    ----------
+    model : Model
+        The model of the results. The positions of the dropped rows are in
+        ``model.data.missing_row_idx``.
+    kwds : dict
+        The keywords of the covariance type.
+
+    Returns
+    -------
+    dict
+        A copy of ``kwds`` in which ``groups`` and ``time`` have one row for
+        each observation used by the model. An array that has this length
+        already is not changed.
+
+    Raises
+    ------
+    ValueError
+        If rows were dropped and ``groups`` or ``time`` has neither the
+        number of observations used by the model nor the number of rows
+        before the missing values were dropped.
+    """
+    dropped = getattr(getattr(model, "data", None), "missing_row_idx", None)
+    if dropped is None or len(dropped) == 0:
+        return kwds
+    # endog, since exog can be None in GenericLikelihoodModel
+    nobs = model.endog.shape[0]
+    nobs_all = nobs + len(dropped)
+    keep = np.ones(nobs_all, dtype=bool)
+    keep[dropped] = False
+    kwds = dict(kwds)
+    for key in ("groups", "time"):
+        value = kwds.get(key)
+        if value is None:
+            continue
+        if key == "groups" and not hasattr(value, "shape"):
+            # a list with one array of group labels for each way
+            value = np.asarray([np.squeeze(np.asarray(group)) for group in value]).T
+        arr = array_like(value, key, dtype=None, maxdim=2)
+        if arr.shape[0] == nobs_all:
+            kwds[key] = arr[keep]
+        elif arr.shape[0] != nobs:
+            raise ValueError(
+                f"{key} has {arr.shape[0]} rows. Missing values were dropped "
+                f"from the data, so it needs {nobs} rows, one for each "
+                f"observation used, or {nobs_all} rows, one for each row of "
+                "the data before they were dropped."
+            )
+    return kwds
+
+
 def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
     """Create new results instance with robust covariance as default
 
@@ -110,6 +194,23 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
 
       - no keyword arguments
 
+      HC1, HC2 and HC3 are only available for results classes that
+      implement them, i.e. linear regression models. For other models,
+      e.g. GLM and discrete models, HC0 is used instead, a
+      ``SpecificationWarning`` is issued and ``cov_type`` is set to 'HC0'.
+      A small sample correction can be added to HC0 with the
+      ``scaling_factor`` keyword in ``cov_kwds``. For example,
+      ``scaling_factor=nobs / (nobs - 1.)`` reproduces the robust standard
+      errors of Stata for Poisson and GLM.
+
+      .. versionchanged:: 0.16.0
+
+         Requesting HC1, HC2 or HC3 in a model without these options now
+         issues a ``SpecificationWarning`` and reports ``cov_type`` 'HC0'.
+         Previously, the HC0 covariance was used silently while ``cov_type``
+         and the summary reported the requested type. The numerical results
+         are unchanged.
+
     - 'HAC': heteroskedasticity-autocorrelation robust covariance
 
       ``maxlags`` : int, required
@@ -124,14 +225,22 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
 
     - 'cluster': clustered covariance estimator (CRV1)
 
-      ``groups`` : array_like of int, required
-        Integer-valued index of clusters or groups.
+      ``groups`` : array_like, required
+        Labels of the clusters. One column, or a 1-d array, for one-way
+        clustering. Two columns, or a list of two 1-d arrays, for two-way
+        clustering, in which case the degrees of freedom are based on the
+        smaller number of clusters.
 
       ``use_correction``: bool, optional
         If True the sandwich covariance is calculated with a small
         sample correction.
         If False the sandwich covariance is calculated without
         small sample correction.
+
+        .. versionchanged:: 0.16.0
+           With frequency weights, the number of observations in the
+           small sample correction is the sum of the weights. It was the
+           number of rows.
 
       ``df_correction``: bool, optional
         If True (default), then the degrees of freedom for the
@@ -225,7 +334,12 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         then the same small sample correction as in the case of
         `covtype='cluster'` is used.
       ``df_correction`` : bool, optional
-        The adjustment to df_resid, see cov_type 'cluster' above
+        The adjustment to df_resid, see cov_type 'cluster' above. The
+        degrees of freedom are the number of panel units minus one, as in
+        Stata's ``xtscc``, where the number of units is one plus the number
+        of times ``time`` decreases from one observation to the next, so the
+        data have to be stacked by unit with ``time`` increasing within each
+        unit.
 
     - 'hac-panel': heteroscedasticity and autocorrelation robust standard
       errors in panel data. The data needs to be sorted in this case, the
@@ -234,8 +348,8 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
       specified by group indicators or by increasing time periods. One of
       ``groups`` or ``time`` is required. # TODO: we need more options here
 
-      ``groups`` : array_like of int
-        indicator for groups
+      ``groups`` : array_like
+        Labels of the panel units
       ``time`` : array_like
         index of time periods
       ``maxlags`` : int, required
@@ -254,6 +368,17 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
 
     .. todo:: Currently there is no check for extra or misspelled keywords,
          except in the case of cov_type `HCx`
+
+    .. versionchanged:: 0.16.0
+
+       If the model dropped rows with missing values (``missing="drop"``),
+       ``groups`` and ``time`` can have one row for each row of the data
+       before they were dropped. The rows that the model dropped are then
+       dropped from them too. Before, they needed one row for each
+       observation that the model used, so that an array aligned with the
+       original data raised an exception. An array that has one row for each
+       observation used is still accepted. Any other length raises a
+       ``ValueError``.
     """
 
     import statsmodels.stats.sandwich_covariance as sw
@@ -267,6 +392,7 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
     # pop because HCx raises if any kwds
 
     sc_factor = kwds.pop("scaling_factor", None)
+    kwds = _drop_missing_rows_cov_kwds(self.model, kwds)
 
     # TODO: make separate function that returns a robust cov plus info
 
@@ -313,13 +439,27 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
             raise ValueError(
                 "heteroscedasticity robust covariance does not use keywords"
             )
-        res.cov_kwds["description"] = descriptions[cov_type.upper()]
-
-        res.cov_params_default = getattr(self, "cov_" + cov_type.upper(), None)
+        hc_type = cov_type.upper()
+        res.cov_params_default = getattr(self, "cov_" + hc_type, None)
         if res.cov_params_default is None:
             # results classes that do not have cov_HCx attribute
+            # only HC0 is available, see GH#7798
+            if hc_type != "HC0":
+                warnings.warn(
+                    f"cov_type '{cov_type}' was requested for "
+                    f"{self.model.__class__.__name__}, but HC1, HC2 and HC3 are "
+                    "only implemented for linear regression models. Using 'HC0' "
+                    "instead. Use cov_type='HC0' with "
+                    "cov_kwds={'scaling_factor': nobs / (nobs - 1)} for a small "
+                    "sample correction like the one used by Stata.",
+                    SpecificationWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+                hc_type = "HC0"
+                res.cov_type = hc_type
 
             res.cov_params_default = sw.cov_white_simple(self, use_correction=False)
+        res.cov_kwds["description"] = descriptions[hc_type]
     elif cov_type.lower() == "hac":
         maxlags = kwds["maxlags"]  # required?, default in cov_hac_simple
         res.cov_kwds["maxlags"] = maxlags
@@ -362,7 +502,7 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
             )
         elif groups.ndim == 2:
             if hasattr(groups, "values"):
-                groups = groups.values
+                groups = array_like(groups, "groups", dtype=None)
             if adjust_df:
                 # need to find number of groups
                 # duplicate work

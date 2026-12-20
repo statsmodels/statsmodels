@@ -1,0 +1,9 @@
+- ``lm_test_glm`` in ``statsmodels.stats._diagnostic_other`` treats a 1-d
+  ``exog_extra`` as one variable; it was broadcast to nobs variables, which
+  gave wrong statistics. A Series ``exog_extra`` and a 1-d or list
+  ``mean_deriv`` are accepted; they raised. :pr:`12173`
+- The ``pvalues`` of ``conditional_moment_test_generic`` are two-sided, as
+  those of ``CMTNewey.ztest`` and ``CMTTauchen.ztest``; they were half of that.
+  :pr:`12173`
+- ``test_chisquare_binning`` uses the ordinal degrees of freedom for any true
+  ``ordered``, such as ``numpy.True_`` or 1; only ``True`` did. :pr:`12173`

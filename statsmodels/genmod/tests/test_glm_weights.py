@@ -242,7 +242,7 @@ class TestGlmPoissonPwNr(CheckWeight):
             cpunish_data.exog,
             family=sm.families.Poisson(),
             freq_weights=fweights,
-        ).fit(cov_type="HC1")
+        ).fit(cov_type="HC0")
 
         cls.res2 = res_stata.results_poisson_pweight_nonrobust
 
@@ -932,6 +932,61 @@ class TestBinomialVsVarWeights(CheckWeight):
         ).fit()
 
 
+@pytest.mark.parametrize("scale", ["X2", "dev"])
+def test_binomial_two_column_estimated_scale(scale):
+    # The X2 scale of a two-column (successes, failures) endog left out the
+    # number of trials, so that it was about 1 / trials too small.
+    from statsmodels.datasets.star98 import load
+
+    data = load()
+    endog = np.asarray(data.endog, dtype=float)
+    exog = add_constant(np.asarray(data.exog, dtype=float))
+    trials = endog.sum(1)
+    prop = endog[:, 0] / trials
+    res = GLM(endog, exog, family=sm.families.Binomial()).fit(scale=scale)
+
+    # Pearson's chi-square and the deviance of the counts at the fitted mean
+    mu = res.fittedvalues
+    if scale == "X2":
+        stat = np.sum(trials * (prop - mu) ** 2 / (mu * (1 - mu)))
+    else:
+        succ, fail = endog.T
+        stat = 2 * np.sum(
+            succ * np.log(succ / (trials * mu))
+            + fail * np.log(fail / (trials * (1 - mu)))
+        )
+    assert_allclose(res.scale, stat / res.df_resid, rtol=1e-10)
+    # IRLS computes the covariance at the weights of its last iteration,
+    # which differ between fits at the convergence tolerance
+    res1 = GLM(endog, exog, family=sm.families.Binomial()).fit()
+    assert_allclose(res.bse, res1.bse * np.sqrt(res.scale), rtol=1e-5)
+
+    # the proportions with the number of trials as var_weights: the same
+    # scale at the same mean, and the same fit to the convergence tolerance
+    mod2 = GLM(prop, exog, family=sm.families.Binomial(), var_weights=trials)
+    res2 = mod2.fit(scale=scale)
+    assert_allclose(mod2.estimate_scale(mu), res.scale, rtol=1e-10)
+    assert_allclose(res2.scale, res.scale, rtol=1e-5)
+    assert_allclose(res2.bse, res.bse, rtol=1e-5)
+
+    if scale == "X2":
+        # R 4.6.2: summary(glm(cbind(succ, fail) ~ X, family=quasibinomial()))
+        # with the columns of star98.csv, succ = PR50M and
+        # fail = MATHTOT - PR50M. R's dispersion is computed from the
+        # working residuals of the last IRLS iteration.
+        bse_r = [
+            5.862938998562503, 0.001644910669371401, 0.002279547847319497,
+            0.002818487155676617, 0.001644602968943169, 0.1135118615664895,
+            0.2165872148541922, 0.05277849768003483, 1.200897755151471,
+            0.2322266482435905, 0.1239572929258127, 0.004752924067881941,
+            0.0008546370682482370, 0.007219439668768922, 0.001796674526763200,
+            0.003647923658529888, 0.05499844425351728, 0.02824615367998094,
+            0.005683966893827819, 0.0001132926879919000, 0.001322851888317894,
+        ]
+        assert_allclose(res.scale, 14.3685143281055, rtol=1e-6)
+        assert_allclose(res.bse, bse_r, rtol=1e-5)
+
+
 class TestGlmGaussianWLS(CheckWeight):
     @classmethod
     def setup_class(cls):
@@ -979,6 +1034,17 @@ def test_incompatible_input():
         GLM(endog, exog, family=family, var_weights=[weights, weights])
 
 
+@pytest.mark.parametrize("ncol", [1, 2])
+@pytest.mark.parametrize("kind", ["freq", "var"])
+def test_weights_too_many_dimensions(kind, ncol):
+    # weights with the length of endog in the first dimension
+    weights = np.ones((17, ncol))
+    exog = cpunish_data.exog
+    endog = cpunish_data.endog
+    with pytest.raises(ValueError, match=f"{kind} weights has too many dimensions"):
+        GLM(endog, exog, family=sm.families.Poisson(), **{f"{kind}_weights": weights})
+
+
 def test_poisson_residuals():
     nobs, k_exog = 100, 5
     rs = np.random.RandomState(987125)
@@ -1003,3 +1069,133 @@ def test_poisson_residuals():
     assert_allclose(res_poi_e.resid_deviance, res_poi_w.resid_deviance)
     assert_allclose(res_poi_e.resid_anscombe, res_poi_w.resid_anscombe)
     assert_allclose(res_poi_e.resid_anscombe_unscaled, res_poi_w.resid_anscombe)
+
+
+@pytest.mark.parametrize("observed", [True, False])
+@pytest.mark.parametrize(
+    "family",
+    [sm.families.Poisson(), sm.families.Gamma(sm.families.links.Log())],
+    ids=["poisson", "gamma"],
+)
+def test_score_test_freq_weights_vs_repeated(family, observed):
+    # the score test warns with freq_weights, but it is the test of the data
+    # with repeated observations
+    rng = np.random.default_rng(2928)
+    nobs = 60
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    mu = np.exp(exog @ [0.5, 0.2, -0.3])
+    if isinstance(family, sm.families.Poisson):
+        endog = rng.poisson(mu).astype(float)
+    else:
+        endog = rng.gamma(3.0, mu / 3.0)
+    exog_extra = rng.standard_normal(nobs) + 0.3 * endog
+    freq_weights = rng.integers(1, 4, size=nobs).astype(np.intp)
+    res = GLM(endog, exog, family=family, freq_weights=freq_weights).fit()
+    with pytest.warns(UserWarning, match="not been verified with freq_weights"):
+        st = res.score_test(exog_extra=exog_extra, observed=observed)
+    res_rep = GLM(
+        np.repeat(endog, freq_weights),
+        np.repeat(exog, freq_weights, axis=0),
+        family=family,
+    ).fit()
+    st_rep = res_rep.score_test(
+        exog_extra=np.repeat(exog_extra, freq_weights), observed=observed
+    )
+    assert_allclose(st.statistic, st_rep.statistic, rtol=1e-8)
+    assert_allclose(st.pvalue, st_rep.pvalue, rtol=1e-8)
+    assert st.k_constraint == st_rep.k_constraint == 1
+
+
+def test_score_test_var_weights_gaussian():
+    # var_weights of Gaussian are the weights of weighted least squares
+    rng = np.random.default_rng(2934)
+    nobs = 60
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    exog_extra = rng.standard_normal(nobs)
+    endog = exog @ [0.5, 0.2, -0.3] + 0.3 * exog_extra + rng.standard_normal(nobs)
+    var_weights = rng.uniform(0.5, 2.0, size=nobs)
+    res = GLM(endog, exog, var_weights=var_weights).fit()
+    with pytest.warns(UserWarning, match="not been verified with var_weights"):
+        st = res.score_test(exog_extra=exog_extra)
+    sw = np.sqrt(var_weights)
+    res_t = GLM(endog * sw, exog * sw[:, None]).fit()
+    st_t = res_t.score_test(exog_extra=exog_extra * sw)
+    assert_allclose(st.statistic, st_t.statistic, rtol=1e-10)
+    assert_allclose(st.pvalue, st_t.pvalue, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "family",
+    [
+        sm.families.Poisson(),
+        sm.families.Binomial(),
+        sm.families.Gaussian(),
+        sm.families.Gamma(sm.families.links.Log()),
+    ],
+    ids=["poisson", "binomial", "gaussian", "gamma"],
+)
+@pytest.mark.parametrize("use_var_weights", [False, True])
+def test_pseudo_rsquared_freq_weights_vs_repeated(family, use_var_weights):
+    # freq_weights must give the same pseudo R-squared as the data with
+    # each observation repeated according to its frequency weight.
+    # The Cox-Snell version used the number of rows instead of the sum
+    # of the frequency weights. var_weights do not change nobs.
+    rng = np.random.default_rng(4321)
+    nobs = 50
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    lin_pred = exog @ np.array([0.2, 0.5, -0.3])
+    if isinstance(family, sm.families.Poisson):
+        endog = rng.poisson(np.exp(lin_pred))
+    elif isinstance(family, sm.families.Binomial):
+        endog = rng.binomial(1, 1 / (1 + np.exp(-lin_pred)))
+    elif isinstance(family, sm.families.Gamma):
+        endog = rng.gamma(2.0, np.exp(lin_pred) / 2.0)
+    else:
+        endog = lin_pred + rng.standard_normal(nobs)
+    # intp: np.repeat needs counts that safely cast to intp (int32 on wasm32)
+    fweights = rng.integers(1, 5, size=nobs).astype(np.intp)
+    if use_var_weights:
+        vweights = rng.uniform(0.5, 2.0, size=nobs)
+    else:
+        vweights = np.ones(nobs)
+
+    res1 = GLM(
+        endog, exog, family=family, freq_weights=fweights, var_weights=vweights
+    ).fit()
+    res2 = GLM(
+        np.repeat(endog, fweights),
+        np.repeat(exog, fweights, axis=0),
+        family=family,
+        var_weights=np.repeat(vweights, fweights),
+    ).fit()
+
+    for kind in ["cs", "mcf"]:
+        assert_allclose(
+            res1.pseudo_rsquared(kind=kind),
+            res2.pseudo_rsquared(kind=kind),
+            rtol=1e-8,
+        )
+    # the value of the definition, n is the sum of the freq_weights
+    expected = 1 - np.exp(2 * (res1.llnull - res1.llf) / fweights.sum())
+    assert_allclose(res1.pseudo_rsquared(kind="cs"), expected, rtol=1e-10)
+    assert_allclose(res1.pseudo_rsquared(kind="mcf"), 1 - res1.llf / res1.llnull)
+
+
+def test_pseudo_rsquared_freq_weights_r():
+    # Reference values from R 4.6.1:
+    #   fit1 <- glm(y ~ x, family = poisson, weights = w)
+    #   fit0 <- glm(y ~ 1, family = poisson, weights = w)
+    #   cs <- 1 - exp(2 * (logLik(fit0) - logLik(fit1)) / sum(w))
+    #   mcf <- 1 - logLik(fit1) / logLik(fit0)
+    # R has no function for the Cox-Snell value. It is the formula with
+    # n = sum(w) = 15, not the 8 rows (which would give 0.9195844697).
+    x = np.array([-1.2, -0.7, -0.3, 0.1, 0.4, 0.8, 1.1, 1.5])
+    y = np.array([0, 1, 1, 2, 1, 3, 4, 6])
+    w = np.array([1, 2, 3, 1, 2, 1, 3, 2])
+
+    res = GLM(y, add_constant(x), family=sm.families.Poisson(), freq_weights=w).fit()
+
+    assert_allclose(res.llf, -19.5785041855379, rtol=1e-8)
+    assert_allclose(res.llnull, -29.6606960201116, rtol=1e-8)
+    assert_allclose(res.pseudo_rsquared(kind="cs"), 0.739275828487562, rtol=1e-8)
+    assert_allclose(res.pseudo_rsquared(kind="mcf"), 0.339917574008966, rtol=1e-8)

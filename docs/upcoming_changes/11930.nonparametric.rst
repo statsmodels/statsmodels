@@ -1,0 +1,12 @@
+- The significance tests of
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelCensoredReg`,
+  ``sig_test``,
+  :class:`~statsmodels.nonparametric.kernel_regression.TestRegCoefC` and
+  :class:`~statsmodels.nonparametric.kernel_regression.TestRegCoefD`, use the
+  censored fit of the model for the statistic, the restricted fit and every
+  bootstrap sample; ``sig_test`` raised an ``AttributeError``, and the tests
+  refitted an uncensored model. With censored observations the test of
+  continuous variables uses a wild bootstrap. In simulations with small
+  samples and random censoring it rejects somewhat more often than its level.
+  :class:`~statsmodels.nonparametric.kernel_regression.TestRegCoefD` stores
+  the bootstrap distribution in ``t_dist``. :pr:`11930`

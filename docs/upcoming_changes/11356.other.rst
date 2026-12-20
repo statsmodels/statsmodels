@@ -1,0 +1,3 @@
+- ``logdet_symm``, ``stationary_solve`` and the ``approx_hess``
+  functions with an array of step sizes accept lists and other
+  array_like input, as documented. :pr:`11356`

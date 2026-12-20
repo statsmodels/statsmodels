@@ -1,22 +1,13 @@
 from __future__ import annotations
 
-from statsmodels.compat.pandas import PD_LT_2, is_numeric_dtype
-from statsmodels.compat.scipy import SP_LT_19
+from statsmodels.compat.pandas import is_numeric_dtype
 
 from typing import TYPE_CHECKING
+import warnings
 
 import numpy as np
 import pandas as pd
-from pandas.api.types import is_extension_array_dtype
-
-if PD_LT_2:
-    from pandas.core.dtypes.common import is_categorical_dtype
-else:
-    # After pandas 2 is the minium, use the isinstance check
-    def is_categorical_dtype(dtype):
-        return isinstance(dtype, pd.CategoricalDtype)
-
-
+from pandas.api.types import is_extension_array_dtype, is_integer_dtype
 from scipy import stats
 
 from statsmodels.iolib.table import SimpleTable
@@ -30,43 +21,135 @@ from statsmodels.tools.validation import (
     float_like,
     int_like,
 )
+from statsmodels.tools.validation.validation import _check_complex
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+
+def is_categorical_dtype(dtype):
+    return isinstance(dtype, pd.CategoricalDtype)
+
+
 PERCENTILES = (1, 5, 10, 25, 50, 75, 90, 95, 99)
-QUANTILES = np.array(PERCENTILES) / 100.0
+_QUANTILES = np.array(PERCENTILES) / 100.0
+
+
+def _rounded_labels_are_valid(percentiles, decimals):
+    labels = [f"{val:.{decimals}f}" for val in percentiles]
+    distinct = len(set(labels)) == len(labels)
+    inside_bounds = all(0 < float(label) < 100 for label in labels)
+    return distinct and inside_bounds
+
+
+def _percentile_labels(percentiles):
+    if np.all(np.floor(percentiles) == percentiles):
+        return [f"{int(val)}%" for val in percentiles]
+    for decimals in range(1, 5):
+        if np.all(np.round(percentiles, decimals) == percentiles):
+            break
+    else:
+        decimals = 1
+        while not _rounded_labels_are_valid(percentiles, decimals):
+            decimals += 1
+    return [f"{val:.{decimals}f}%" for val in percentiles]
 
 
 def pd_ptp(df):
     return df.max() - df.min()
 
 
+def _deprecated(name, alternative):
+    warnings.warn(
+        f"{name} is deprecated and will be removed in statsmodels 0.18.0. "
+        f"Use {alternative} instead.",
+        FutureWarning,
+        stacklevel=3,
+    )
+
+
 def nancount(x, axis=0):
+    """
+    Number of non-missing values along an axis
+
+    .. deprecated:: 0.16.0
+
+       nancount is deprecated and will be removed in statsmodels 0.18.0. Use
+       ``np.sum(~np.isnan(x), axis=axis)`` instead.
+    """
+    _deprecated("nancount", "np.sum(~np.isnan(x), axis=axis)")
     return (1 - np.isnan(x)).sum(axis=axis)
 
 
 def nanptp(arr, axis=0):
+    """
+    Range of the non-missing values along an axis
+
+    .. deprecated:: 0.16.0
+
+       nanptp is deprecated and will be removed in statsmodels 0.18.0. Use
+       ``np.nanmax(arr, axis=axis) - np.nanmin(arr, axis=axis)`` instead.
+    """
+    _deprecated("nanptp", "np.nanmax(arr, axis=axis) - np.nanmin(arr, axis=axis)")
     return np.nanmax(arr, axis=axis) - np.nanmin(arr, axis=axis)
 
 
 def nanuss(arr, axis=0):
+    """
+    Sum of the squared non-missing values along an axis
+
+    .. deprecated:: 0.16.0
+
+       nanuss is deprecated and will be removed in statsmodels 0.18.0. Use
+       ``np.nansum(arr**2, axis=axis)`` instead.
+    """
+    _deprecated("nanuss", "np.nansum(arr**2, axis=axis)")
     return np.nansum(arr**2, axis=axis)
 
 
 def nanpercentile(arr, axis=0):
+    """
+    Percentiles 1, 5, 10, 25, 50, 75, 90, 95 and 99 of the non-missing values
+
+    .. deprecated:: 0.16.0
+
+       nanpercentile is deprecated and will be removed in statsmodels 0.18.0.
+       Use ``np.nanpercentile(arr, PERCENTILES, axis=axis)`` instead.
+    """
+    _deprecated("nanpercentile", "np.nanpercentile(arr, PERCENTILES, axis=axis)")
     return np.nanpercentile(arr, PERCENTILES, axis=axis)
 
 
 def nankurtosis(arr, axis=0):
+    """
+    Excess kurtosis of the non-missing values along an axis
+
+    .. deprecated:: 0.16.0
+
+       nankurtosis is deprecated and will be removed in statsmodels 0.18.0.
+       Use ``scipy.stats.kurtosis(arr, axis=axis, nan_policy="omit")``
+       instead.
+    """
+    _deprecated(
+        "nankurtosis", 'scipy.stats.kurtosis(arr, axis=axis, nan_policy="omit")'
+    )
     return stats.kurtosis(arr, axis=axis, nan_policy="omit")
 
 
 def nanskewness(arr, axis=0):
+    """
+    Skewness of the non-missing values along an axis
+
+    .. deprecated:: 0.16.0
+
+       nanskewness is deprecated and will be removed in statsmodels 0.18.0.
+       Use ``scipy.stats.skew(arr, axis=axis, nan_policy="omit")`` instead.
+    """
+    _deprecated("nanskewness", 'scipy.stats.skew(arr, axis=axis, nan_policy="omit")')
     return stats.skew(arr, axis=axis, nan_policy="omit")
 
 
-MISSING = {
+_MISSING = {
     "obs": nancount,
     "mean": np.nanmean,
     "std": np.nanstd,
@@ -81,59 +164,6 @@ MISSING = {
 }
 
 
-def _kurtosis(a):
-    """
-    Wrapper for scipy.stats.kurtosis that returns nan instead of raising
-    Error
-
-    Parameters
-    ----------
-    a : array_like
-        Data for which the kurtosis is computed.
-
-    Returns
-    -------
-    float
-        The kurtosis of `a`, or nan if scipy.stats.kurtosis raises a
-        ValueError.
-
-    Notes
-    -----
-    Missing options.
-    """
-    try:
-        res = stats.kurtosis(a)
-    except ValueError:
-        res = np.nan
-    return res
-
-
-def _skew(a):
-    """
-    Wrapper for scipy.stats.skew that returns nan instead of raising Error
-
-    Parameters
-    ----------
-    a : array_like
-        Data for which the skewness is computed.
-
-    Returns
-    -------
-    float
-        The skewness of `a`, or nan if scipy.stats.skew raises a
-        ValueError.
-
-    Notes
-    -----
-    Missing options.
-    """
-    try:
-        res = stats.skew(a)
-    except ValueError:
-        res = np.nan
-    return res
-
-
 def sign_test(samp, mu0=0):
     """
     Signs test
@@ -141,10 +171,18 @@ def sign_test(samp, mu0=0):
     Parameters
     ----------
     samp : array_like
-        1d array. The sample for which you want to perform the sign test.
+        1d array. The sample for which you want to perform the sign test. A
+        2d array with a single column is used as a 1d array.
+
+        .. versionchanged:: 0.16.0
+
+           2d data with more than one column raises ValueError instead of
+           pooling all values into one sample.
     mu0 : float, optional
-        See Notes for the definition of the sign test. mu0 is 0 by
-        default, but it is common to set it to the median.
+        The median under the null hypothesis. mu0 is 0 by default. Setting
+        it to the sample median is not useful for data without ties, because
+        N(+) and N(-) are then equal, so that M is 0 and the p-value is 1.
+        See Notes for the definition of the sign test.
 
     Returns
     -------
@@ -156,8 +194,9 @@ def sign_test(samp, mu0=0):
     Raises
     ------
     ValueError
-        If no observation differs from `mu0`. All values are then discarded
-        as ties and the test is not defined.
+        If `samp` has more than one column or more than 2 dimensions, or if
+        no observation differs from `mu0`. All values are then discarded as
+        ties and the test is not defined.
 
     See Also
     --------
@@ -176,8 +215,21 @@ def sign_test(samp, mu0=0):
     and can be interpreted the same as for a t-test. The test-statistic
     is distributed Binom(min(N(+), N(-)), n_trials, .5) where n_trials
     equals N(+) + N(-).
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``samp`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
-    samp = np.asarray(samp)
+    samp = array_like(samp, "samp", dtype=np.floating, allow_complex=False)
+    if samp.ndim == 2 and samp.shape[1] == 1:
+        samp = samp[:, 0]
+    elif samp.ndim > 1:
+        raise ValueError(
+            "samp must be 1d or a 2d array with a single column, but has shape "
+            f"{samp.shape}. The sign test does not pool several samples."
+        )
     pos = np.sum(samp > mu0)
     neg = np.sum(samp < mu0)
     if pos + neg == 0:
@@ -227,8 +279,9 @@ class Description:
     Parameters
     ----------
     data : array_like
-        Data to describe. Must be convertible to a pandas DataFrame.
-    stats : Sequence[str], optional
+        Data to describe, with at most 2 dimensions. Must be convertible to a
+        pandas DataFrame. 1-d input is described as a single column.
+    stats : str or sequence of str, optional
         Statistics to include. If not provided the full set of statistics is
         computed. This list may evolve across versions to reflect best
         practices. Supported options are:
@@ -236,20 +289,37 @@ class Description:
         "iqr_normal", "mad", "mad_normal", "coef_var", "range", "max",
         "min", "skew", "kurtosis", "jarque_bera", "mode",
         "median", "percentiles", "distinct", "top", and "freq". See Notes for
-        details.
-    numeric : bool, default True
+        details. A str selects a single statistic.
+
+        .. versionchanged:: 0.16.0
+
+           The rows of the results follow the order of ``stats`` also
+           for numeric data when ``stats`` does not include
+           "percentiles".
+    numeric : bool, optional
         Whether to include numeric columns in the descriptive statistics.
-    categorical : bool, default True
+        Default is True.
+    categorical : bool, optional
         Whether to include categorical columns in the descriptive statistics.
-    alpha : float, default 0.05
+        Default is True.
+    alpha : float, optional
         A number between 0 and 1 representing the size used to compute the
-        confidence interval, which has coverage 1 - alpha.
-    use_t : bool, default False
-        Use the Student's t distribution to construct confidence intervals.
-    percentiles : Sequence[float], optional
+        confidence interval, which has coverage 1 - alpha. Default is 0.05.
+    use_t : bool, optional
+        Use the Student's t distribution with nobs - 1 degrees of freedom,
+        where nobs is the number of non-missing observations, to construct
+        confidence intervals. Default is False, which uses the normal
+        distribution.
+    percentiles : sequence of float, optional
         A distinct sequence of floating point values all between 0 and 100.
         The default percentiles are 1, 5, 10, 25, 50, 75, 90, 95, 99.
-    ntop : int, default 5
+
+        .. versionchanged:: 0.16.0
+
+           Non-integer percentiles are labeled with rounded values that show
+           enough decimals to be distinct and to lie strictly between 0% and
+           100%, instead of truncated values.
+    ntop : int, optional
         The number of top categorical labels to report. Default is 5.
 
     Attributes
@@ -278,7 +348,8 @@ class Description:
     * "std_err" - Standard Error of the mean assuming no correlation
     * "ci" - Confidence interval with coverage (1 - alpha) using the normal or
       t. This option creates two entries in any tables: lower_ci and upper_ci.
-    * "std" - Standard Deviation
+    * "std" - Standard Deviation, using the number of non-missing observations
+      minus 1 as the divisor
     * "iqr" - Interquartile range
     * "iqr_normal" - Interquartile range relative to a Normal
     * "mad" - Mean absolute deviation
@@ -287,8 +358,13 @@ class Description:
     * "range" - Range between the maximum and the minimum
     * "max" - The maximum
     * "min" - The minimum
-    * "skew" - The skewness defined as the standardized 3rd central moment
-    * "kurtosis" - The kurtosis defined as the standardized 4th central moment
+    * "skew" - The skewness defined as the standardized 3rd central moment,
+      :math:`m_3 / m_2^{3/2}`, where the central moments :math:`m_k` use the
+      number of non-missing observations as the divisor (as in
+      ``scipy.stats.skew``)
+    * "kurtosis" - The kurtosis defined as the standardized 4th central moment,
+      :math:`m_4 / m_2^2`. This is not the excess kurtosis, so that it is 3 for
+      normal data (as in ``scipy.stats.kurtosis`` with ``fisher=False``)
     * "jarque_bera" - The Jarque-Bera test statistic for normality based on
       the skewness and kurtosis. This option creates two entries, jarque_bera
       and jarque_bera_pval.
@@ -297,10 +373,31 @@ class Description:
     * "median" - The median of the data.
     * "percentiles" - The percentiles. Values included depend on the input value of
       ``percentiles``.
-    * "distinct" - The number of distinct categories in a categorical.
+    * "distinct" - The number of distinct categories in a categorical. Unused
+      categories, which have no observations, are not counted.
     * "top" - The most common categories. Labeled top_n for n in 1, 2, ..., ``ntop``.
+      Unused categories are not listed.
     * "freq" - The frequency of the common categories. Labeled freq_n for n in 1,
       2, ..., ``ntop``.
+
+    .. versionchanged:: 0.16.0
+
+       "distinct", "top" and "freq" ignore unused categories, which were
+       counted as distinct and listed among the top categories with a
+       frequency of 0.
+
+       The statistics of integer columns are computed in double. The
+       "range" of small integer data, such as int8, overflowed and was
+       wrong.
+
+    .. versionchanged:: 0.16.0
+
+       Boolean columns are described as numeric 0/1 data. They were left out, and data
+       with only boolean columns raised a ValueError.
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     _int_fmt = ("nobs", "missing", "distinct")
@@ -320,9 +417,11 @@ class Description:
         percentiles: Sequence[int | float] = PERCENTILES,
         ntop: int = 5,
     ):
+        data = _check_complex(data, "data")
         data_arr = data
         if not isinstance(data, (pd.Series, pd.DataFrame)):
-            data_arr = array_like(data, "data", maxdim=2)
+            # only the dimension is used, so keep the dtype (categories)
+            data_arr = array_like(data, "data", maxdim=2, dtype=None)
         if data_arr.ndim == 1:
             data = pd.Series(data)
         numeric = bool_like(numeric, "numeric")
@@ -334,17 +433,27 @@ class Description:
             col_types = "numeric"
         if categorical:
             include.append("category")
-            col_types += "and " if col_types != "" else ""
+            col_types += " and " if col_types != "" else ""
             col_types += "categorical"
         if not numeric and not categorical:
             raise ValueError("At least one of numeric and categorical must be True")
-        self._data = pd.DataFrame(data).select_dtypes(include)
+        frame = pd.DataFrame(data)
+        # bool columns are numeric 0/1 data, which select_dtypes would drop.
+        # A categorical column with bool categories stays categorical.
+        bool_columns = [i for i, dt in enumerate(frame.dtypes) if dt.kind == "b"]
+        for i in bool_columns:
+            # isetitem inserts a new array, so data is not changed. By
+            # position, which also works with duplicate column labels.
+            frame.isetitem(i, frame.iloc[:, i].astype(np.float64))
+        self._data = frame.select_dtypes(include)
         if self._data.shape[1] == 0:
 
             raise ValueError(f"Selecting {col_types} results in an empty DataFrame")
         self._is_numeric = [is_numeric_dtype(dt) for dt in self._data.dtypes]
         self._is_cat_like = [is_categorical_dtype(dt) for dt in self._data.dtypes]
 
+        if isinstance(stats, str):
+            stats = [stats]
         if stats is not None:
             undef = [stat for stat in stats if stat not in DEFAULT_STATISTICS]
             if undef:
@@ -354,7 +463,7 @@ class Description:
         self._compute_top = "top" in self._stats
         self._compute_freq = "freq" in self._stats
         if self._compute_top and self._ntop <= 0 < sum(self._is_cat_like):
-            raise ValueError("top must be a non-negative integer")
+            raise ValueError("ntop must be a positive integer")
 
         # Expand special stats
         replacements = {
@@ -374,7 +483,7 @@ class Description:
         self._percentiles = np.sort(self._percentiles)
         if np.unique(self._percentiles).shape[0] != self._percentiles.shape[0]:
             raise ValueError("percentiles must be distinct")
-        if np.any(self._percentiles >= 100) or np.any(self._percentiles <= 0):
+        if not np.all((self._percentiles > 0) & (self._percentiles < 100)):
             raise ValueError("percentiles must be strictly between 0 and 100")
         self._alpha = float_like(alpha, "alpha")
         if not 0 < self._alpha < 1:
@@ -414,13 +523,18 @@ class Description:
             The statistics of the numeric columns
         """
         df: pd.DataFrame = self._data.loc[:, self._is_numeric]
+        # Compute in double: max - min overflows in a small integer dtype
+        df = df.astype(
+            {col: np.float64 for col, dt in df.dtypes.items() if is_integer_dtype(dt)}
+        )
         cols = df.columns
         _, k = df.shape
         std = df.std()
         count = df.count()
         mean = df.mean()
         mad = (df - mean).abs().mean()
-        std_err = std.copy()
+        # the division gives double, also for float32 data
+        std_err = std.astype(np.float64)
         std_err.loc[count > 0] /= count.loc[count > 0] ** 0.5
         if self._use_t:
             q = stats.t(count - 1).ppf(1.0 - self._alpha / 2)
@@ -432,14 +546,12 @@ class Description:
                 ser.dtype if isinstance(ser.dtype, np.dtype) else ser.dtype.numpy_dtype
             )
             ser_no_missing = ser.dropna().to_numpy(dtype=dtype)
-            kwargs = {} if SP_LT_19 else {"keepdims": True}
-            mode_res = stats.mode(ser_no_missing, **kwargs)
-            # Changes in SciPy 1.10
-            if np.isscalar(mode_res[0]):
-                return float(mode_res[0]), mode_res[1]
-            if mode_res[0].shape[0] > 0:
-                return [float(np.squeeze(val)) for val in mode_res]
-            return np.nan, np.nan
+            if ser_no_missing.size == 0:
+                # SciPy warns that there is no sample
+                return np.nan, 0
+            # mode and count are arrays with shape (1,) (keepdims=True)
+            mode_res = stats.mode(ser_no_missing, keepdims=True)
+            return [float(np.squeeze(val)) for val in mode_res]
 
         if df.shape[0] == 0:
             # No observations: the mode is undefined. Skip the apply since
@@ -520,28 +632,14 @@ class Description:
             list(final.values()), columns=cols, index=list(final.keys())
         )
         if "percentiles" not in self._stats:
-            return results_df
+            return self._reorder(results_df)
         # Pandas before 1.0 cannot handle empty DF
         if df.shape[1] > 0:
             # TODO: Remove when extension types support quantile
             perc = _df.quantile(self._percentiles / 100).astype(float)
         else:
             perc = pd.DataFrame(index=self._percentiles / 100, dtype=float)
-        if np.all(np.floor(100 * perc.index) == (100 * perc.index)):
-            perc.index = [f"{int(100 * idx)}%" for idx in perc.index]
-        else:
-            dupe = True
-            scale = 100
-            index = perc.index
-            while dupe:
-                scale *= 10
-                idx = np.floor(scale * perc.index)
-                if np.all(np.diff(idx) > 0):
-                    dupe = False
-            index = np.floor(scale * index) / (scale / 100)
-            fmt = f"0.{len(str(scale//100))-1}f"
-            output = f"{{0:{fmt}}}%"
-            perc.index = [output.format(val) for val in index]
+        perc.index = _percentile_labels(self._percentiles)
 
         # Add in the names of the percentiles to the output
         self._stats = self._stats + perc.index.tolist()
@@ -562,7 +660,11 @@ class Description:
         df = self._data.loc[:, list(self._is_cat_like)]
         k = df.shape[1]
         cols = df.columns
-        vc = {col: df[col].value_counts(normalize=True) for col in df}
+        vc = {}
+        for col in df:
+            counts = df[col].value_counts(normalize=True)
+            # unused categories have a count of 0 (nan if all are missing)
+            vc[col] = counts[counts > 0]
         distinct = pd.Series({col: vc[col].shape[0] for col in vc}, dtype=np.int64)
         top = {}
         freq = {}
@@ -609,22 +711,33 @@ class Description:
         -------
         SimpleTable
             A table instance supporting export to text, csv and LaTeX
+
+            .. versionchanged:: 0.16.0
+
+               bool categories are printed as True and False instead of 1
+               and 0.
         """
         df = self.frame.astype(object)
         if df.isna().any().any():
             df = df.fillna("")
         cols = [str(col) for col in df.columns]
         stubs = [str(idx) for idx in df.index]
-        data = []
-        for _, row in df.iterrows():
-            data.append(list(row))
+        data = df.to_numpy().tolist()
 
         def _formatter(v):
             if isinstance(v, str):
                 return v
-            elif v // 1 == v:
-                return str(int(v))
-            return f"{v:0.4g}"
+            elif isinstance(v, (bool, np.bool_)):
+                # bool categories, which the number format prints as 1 and 0
+                return str(v)
+            try:
+                if v // 1 == v:
+                    return str(int(v))
+                return f"{v:0.4g}"
+            except TypeError:
+                # categories that are not numbers, e.g., Timestamps or
+                # Intervals
+                return str(v)
 
         return SimpleTable(
             data,
@@ -667,7 +780,7 @@ def describe(
     alpha: float = 0.05,
     use_t: bool = False,
     percentiles: Sequence[int | float] = PERCENTILES,
-    ntop: bool = 5,
+    ntop: int = 5,
 ) -> pd.DataFrame:
     return Description(
         data,
@@ -681,8 +794,16 @@ def describe(
     ).frame
 
 
-class Describe:
-    """Removed"""
+_DEPRECATED_CONSTANTS = {"MISSING": _MISSING, "QUANTILES": _QUANTILES}
 
-    def __init__(self, dataset):
-        raise NotImplementedError("Describe has been removed")
+
+def __getattr__(name):
+    # MISSING and QUANTILES are deprecated and warn when they are used
+    if name in _DEPRECATED_CONSTANTS:
+        warnings.warn(
+            f"{name} is deprecated and will be removed in statsmodels 0.18.0.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        return _DEPRECATED_CONSTANTS[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

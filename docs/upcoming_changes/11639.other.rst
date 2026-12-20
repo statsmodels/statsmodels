@@ -1,0 +1,3 @@
+- The deprecated :class:`~statsmodels.miscmodels.try_mlecov.MLEGLS` can be
+  evaluated and fit without the undocumented ``nobs`` keyword argument.
+  ``loglike`` and ``fit`` raised an ``AttributeError``. :pr:`11639`

@@ -10,9 +10,10 @@ Author: Josef Perktold
 """
 
 from statsmodels.compat.platform import PLATFORM_OSX, PLATFORM_WIN
+from statsmodels.compat.python import PYTHON_IMPL_WASM
+from statsmodels.compat.scipy import SP_LT_115
 
 import copy
-import warnings
 
 import numpy as np
 from numpy.testing import (
@@ -21,11 +22,24 @@ from numpy.testing import (
     assert_array_equal,
     assert_equal,
 )
+import pandas as pd
 import pytest
+from scipy import integrate, stats
 
 import statsmodels.stats.power as smp
+from statsmodels.stats.tests.results import results_ttest_power_het
 from statsmodels.stats.tests.test_weightstats import Holder
-from statsmodels.tools.sm_exceptions import HypothesisTestWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    HypothesisTestWarning,
+    ValueWarning,
+)
+from statsmodels.tools.testing import warns_or_none
+
+# The noncentral t distribution of SciPy on WASM is accurate to about 1e-6
+# (relative), which is far from the 1e-12 of the other platforms
+NCT_RTOL = 1e-5 if (PYTHON_IMPL_WASM or SP_LT_115) else 1e-7
+POWER_RTOL = 1e-6 if (PYTHON_IMPL_WASM or SP_LT_115) else 1e-9
 
 try:
     import matplotlib.pyplot as plt
@@ -481,6 +495,39 @@ class TestTTPowerTwoS6(CheckPowerMixin):
         cls.cls = smp.TTestIndPower
 
 
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_power_plot_alpha(close_figures):
+    # one line per nobs with alpha on the horizontal axis
+    # R 4.6.2, pwr 1.3-0,
+    # pwr.t.test(n = n, d = 0.5, sig.level = alpha, type = "two.sample")$power
+    alpha = np.array([0.01, 0.1])
+    expected = {
+        10: [0.0599219220191196, 0.288004402608513],
+        20: [0.14395508348645, 0.464065295964008],
+    }
+    fig = smp.TTestIndPower().plot_power(
+        dep_var="alpha", nobs=np.array([10, 20]), effect_size=0.5, alpha=alpha
+    )
+    ax = fig.axes[0]
+    assert ax.get_title() == "Power of Test"
+    assert ax.get_xlabel() == "alpha"
+    lines = ax.get_lines()
+    assert [line.get_label() for line in lines] == ["N=10.00", "N=20.00"]
+    for line, nobs in zip(lines, [10, 20], strict=True):
+        assert_allclose(line.get_xdata(), alpha, rtol=1e-15)
+        assert_allclose(line.get_ydata(), expected[nobs], rtol=POWER_RTOL)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_power_plot_invalid_dep_var(close_figures):
+    with pytest.raises(ValueError, match="depvar not implemented"):
+        smp.TTestIndPower().plot_power(
+            dep_var="power", nobs=np.array([10, 20]), effect_size=0.5
+        )
+
+
 def test_normal_power_explicit():
     # a few initial test cases for NormalIndPower
     d = 0.3
@@ -741,6 +788,45 @@ def test_ftest_power():
     assert_almost_equal(res1, res2.power, decimal=5)
 
 
+@pytest.mark.parametrize(
+    "nobs, k_groups, power, expected",
+    [
+        (4, 2, 0.8, 2.82674463057855),
+        (4, 2, 0.99, 4.83251637002921),
+        (10, 2, 0.9, 1.17397556199534),
+        (12, 3, 0.8, 1.06863428482254),
+        (40, 4, 0.8, 0.551325913517358),
+    ],
+)
+def test_ftest_anova_solve_effect_size(nobs, k_groups, power, expected):
+    # Cohen's f is not bounded by 1, effect sizes above 1 raised a ValueError
+    # R 4.6.2, pwr 1.3-0, with n = nobs / k_groups per group; the default
+    # tolerance of pwr.anova.test(..., power = 0.9)$f is only about 1e-5:
+    # f <- function(x) pwr.anova.test(k = 2, n = 5, f = x,
+    #                                 sig.level = 0.05)$power - 0.9
+    # uniroot(f, c(0.01, 10), tol = 1e-13)$root
+    es = smp.FTestAnovaPower().solve_power(
+        effect_size=None, nobs=nobs, alpha=0.05, power=power, k_groups=k_groups
+    )
+    # brentq's default xtol is 2e-12. The noncentral F cdf of scipy 1.18 is
+    # accurate to about 1e-10, but in scipy 1.12 and older only to about 1e-6,
+    # which moves the root by up to 2e-5.
+    assert_allclose(es, expected, rtol=5e-5)
+    assert_allclose(
+        smp.ftest_anova_power(es, nobs, 0.05, k_groups=k_groups), power, rtol=1e-8
+    )
+
+
+def test_ftest_anova_solve_effect_size_no_solution():
+    # the power is at least alpha for any effect size, as documented, nan is
+    # returned with a ConvergenceWarning; brentq raised a ValueError
+    with pytest.warns(ConvergenceWarning, match="no solution for the effect size"):
+        es = smp.FTestAnovaPower().solve_power(
+            effect_size=None, nobs=40, alpha=0.05, power=0.04, k_groups=4
+        )
+    assert np.isnan(es)
+
+
 # class based version of two above test for Ftest
 class TestFtestAnovaPower(CheckPowerMixin):
 
@@ -778,6 +864,22 @@ class TestFtestAnovaPower(CheckPowerMixin):
         cls.cls = smp.FTestAnovaPower
         # precision for test_power
         cls.decimal = 4
+
+
+def test_ftest_anova_solve_power_k_groups():
+    # k_groups is not one of the documented targets and has no start value,
+    # the default start value is used with a warning
+    # R 4.6.2, pwr 1.3-0, with n per group = nobs / k:
+    # f <- function(k) pwr.anova.test(k = k, n = 60 / k, f = 0.3,
+    #                                 sig.level = 0.05)$power - 0.5
+    # uniroot(f, c(2, 10), tol = 1e-12)$root = 3.16948069910543
+    with pytest.warns(ValueWarning, match="using default start_value for k_groups"):
+        k_groups = smp.FTestAnovaPower().solve_power(
+            effect_size=0.3, nobs=60, alpha=0.05, power=0.5, k_groups=None
+        )
+    # the expanding bracket search stops at its default xtol of 1e-5, and the
+    # noncentral F cdf of scipy 1.12 and older is only accurate to about 1e-6
+    assert_allclose(k_groups, 3.16948069910543, rtol=1e-4)
 
 
 class TestFtestPower(CheckPowerMixin):
@@ -898,8 +1000,8 @@ def test_power_solver():
     # I let this case fail, could be fixed for some statistical tests
     # (we should not get here in the first place)
     # effect size is negative, but last stage brentq uses [1e-8, 1-1e-8]
-    with pytest.raises(ValueError):
-        nip.solve_power(
+    with pytest.warns(ConvergenceWarning):
+        es = nip.solve_power(
             None,
             nobs1=1600,
             alpha=0.01,
@@ -907,6 +1009,7 @@ def test_power_solver():
             ratio=1,
             alternative="larger",
         )
+    assert np.isnan(es)
 
     with pytest.warns(HypothesisTestWarning):
         with pytest.raises(ValueError):
@@ -918,6 +1021,31 @@ def test_power_solver():
                 ratio=1,
                 alternative="larger",
             )
+
+
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+def test_solve_power_zero_effect_size_alpha(alternative):
+    # with effect size 0 the power is alpha for any sample size, so the alpha
+    # that gives a power is that power
+    tt = smp.TTestPower()
+    assert_allclose(tt.power(0, 10, 0.3, alternative=alternative), 0.3, rtol=1e-12)
+    with pytest.warns(HypothesisTestWarning, match="Effect size of 0"):
+        alpha = tt.solve_power(
+            effect_size=0, nobs=10, alpha=None, power=0.3, alternative=alternative
+        )
+    assert_allclose(alpha, 0.3, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "kwds",
+    [
+        {"effect_size": None, "nobs": None, "alpha": 0.05, "power": 0.8},
+        {"effect_size": 0.5, "nobs": 20, "alpha": 0.05, "power": 0.8},
+    ],
+)
+def test_solve_power_needs_one_none(kwds):
+    with pytest.raises(ValueError, match="need exactly one keyword that is None"):
+        smp.TTestPower().solve_power(**kwds)
 
 
 @pytest.mark.parametrize("alpha", [0.05, 0.01])
@@ -1040,7 +1168,10 @@ def test_solve_power_impossible_one_sided_raises():
     )
     assert_almost_equal(res, 26.1375, decimal=3)
     res = tt.solve_power(
-        effect_size=-0.5, nobs=None, alpha=0.05, power=0.8,
+        effect_size=-0.5,
+        nobs=None,
+        alpha=0.05,
+        power=0.8,
         alternative="smaller",
     )
     assert_almost_equal(res, 26.1375, decimal=3)
@@ -1048,29 +1179,87 @@ def test_solve_power_impossible_one_sided_raises():
     # a wrong-signed effect size with target power below alpha can have a
     # valid solution and is not intercepted
     res = tt.solve_power(
-        effect_size=0.5, nobs=None, alpha=0.05, power=0.01,
+        effect_size=0.5,
+        nobs=None,
+        alpha=0.05,
+        power=0.01,
         alternative="smaller",
     )
-    roundtrip = tt.power(
-        effect_size=0.5, nobs=res, alpha=0.05, alternative="smaller"
-    )
+    roundtrip = tt.power(effect_size=0.5, nobs=res, alpha=0.05, alternative="smaller")
     assert_almost_equal(roundtrip, 0.01, decimal=6)
 
     # solving for other parameters is not affected by the sign check
     res = tt.solve_power(
-        effect_size=0.5, nobs=25, alpha=None, power=0.8,
+        effect_size=0.5,
+        nobs=25,
+        alpha=None,
+        power=0.8,
         alternative="smaller",
     )
     assert np.isfinite(res)
     res = tt.solve_power(
-        effect_size=None, nobs=25, alpha=0.05, power=0.8,
+        effect_size=None,
+        nobs=25,
+        alpha=0.05,
+        power=0.8,
         alternative="smaller",
     )
     assert res < 0
 
 
+_SOLVE_POWER_CASES = [
+    (smp.TTestPower, "nobs"),
+    (smp.TTestPower, "effect_size"),
+    (smp.TTestPower, "alpha"),
+    (smp.TTestPower, "power"),
+    (smp.TTestIndPower, "nobs1"),
+    (smp.TTestIndPower, "effect_size"),
+    (smp.TTestIndPower, "alpha"),
+    (smp.TTestIndPower, "power"),
+    (smp.NormalIndPower, "nobs1"),
+    (smp.NormalIndPower, "effect_size"),
+    (smp.NormalIndPower, "alpha"),
+    (smp.NormalIndPower, "power"),
+]
+
+
+def _solve_power_kwds(cls, solve_for):
+    nobs_kw = "nobs" if cls is smp.TTestPower else "nobs1"
+    kwds = {"effect_size": 0.5, nobs_kw: 30, "alpha": 0.05, "power": 0.8}
+    kwds[solve_for] = None
+    return kwds
+
+
+@pytest.mark.parametrize("cls, solve_for", _SOLVE_POWER_CASES)
+@pytest.mark.parametrize(
+    "bad", ["one-sided", "one_sided", "bogus", "Larger", "Two-Sided"]
+)
+def test_solve_power_invalid_alternative_raises(cls, solve_for, bad):
+    # GH#9378: an invalid ``alternative`` (e.g. the "one-sided" spelling
+    # that appears in some documentation) should raise an informative
+    # ``ValueError`` up front. Previously the ``string_like`` validation only
+    # ran inside ``ttest_power`` during root finding, where the resulting
+    # ``ValueError`` was swallowed and ``solve_power`` returned ``nan`` with a
+    # confusing ``ConvergenceWarning`` when solving for the sample size.
+    # The spellings are case sensitive, as in ``power`` and ``ttest_power``.
+    kwds = _solve_power_kwds(cls, solve_for)
+    with pytest.raises(ValueError, match="alternative must be one of"):
+        cls().solve_power(alternative=bad, **kwds)
+
+
+@pytest.mark.parametrize("cls, solve_for", _SOLVE_POWER_CASES)
+def test_solve_power_alternative_deprecated_alias(cls, solve_for):
+    # the deprecated "2s" alias still works in solve_power, with a single
+    # FutureWarning, and gives the same result as "two-sided"
+    kwds = _solve_power_kwds(cls, solve_for)
+    expected = cls().solve_power(alternative="two-sided", **kwds)
+    with pytest.warns(FutureWarning, match="is a deprecated alias") as record:
+        res = cls().solve_power(alternative="2s", **kwds)
+    assert len([r for r in record if issubclass(r.category, FutureWarning)]) == 1
+    assert_allclose(res, expected, rtol=1e-12)
+
+
 # TODO: can something useful be made from this?
-@pytest.mark.xfail(reason="Known failure on modern SciPy >= 0.10", strict=True)
 def test_power_solver_warn():
     # messing up the solver to trigger warning
     # I wrote this with scipy 0.9,
@@ -1081,9 +1270,11 @@ def test_power_solver_warn():
     nip = smp.NormalIndPower()
     # using nobs, has one backup (fsolve)
     nip.start_bqexp["nobs1"] = {"upp": 50, "low": -20}
-    val = nip.solve_power(
-        0.1, nobs1=None, alpha=0.01, power=pow_, ratio=1, alternative="larger"
-    )
+    # the solver evaluates the power at the negative lower bound of nobs
+    with warns_or_none(RuntimeWarning, match="invalid value encountered in sqrt"):
+        val = nip.solve_power(
+            0.1, nobs1=None, alpha=0.01, power=pow_, ratio=1, alternative="larger"
+        )
 
     assert_almost_equal(val, 1600, decimal=4)
     assert_equal(nip.cache_fit_res[0], 1)
@@ -1094,20 +1285,25 @@ def test_power_solver_warn():
 
     from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
-    with pytest.warns(ConvergenceWarning):
+    with (
+        pytest.warns(ConvergenceWarning),
+        warns_or_none(RuntimeWarning, match="invalid value encountered in sqrt"),
+    ):
         nip.solve_power(
             0.1, nobs1=None, alpha=0.01, power=pow_, ratio=1, alternative="larger"
         )
     # this converges with scipy 0.11  ???
     # nip.solve_power(0.1, nobs1=None, alpha=0.01, power=pow_, ratio=1, alternative='larger')
 
-    with warnings.catch_warnings():  # python >= 2.6
-        warnings.simplefilter("ignore")
+    with (
+        pytest.warns(ConvergenceWarning),
+        warns_or_none(RuntimeWarning, match="invalid value encountered in sqrt"),
+    ):
         nip.solve_power(
             0.1, nobs1=None, alpha=0.01, power=pow_, ratio=1, alternative="larger"
         )
-        assert_equal(nip.cache_fit_res[0], 0)
-        assert_equal(len(nip.cache_fit_res), 3)
+    assert_equal(nip.cache_fit_res[0], 0)
+    assert_equal(len(nip.cache_fit_res), 3)
 
 
 def test_normal_sample_size_one_tail():
@@ -1129,12 +1325,77 @@ def test_normal_sample_size_one_tail():
     assert_array_equal(nobs_with_zeros[powers <= alphas], 0)
 
 
+# (function, fixed arguments, argument, values)
+_SEQUENCE_CASES = [
+    (smp.ttest_power, {"nobs": 20, "alpha": 0.05}, "effect_size", [0.5, -0.3]),
+    (smp.ttest_power, {"effect_size": 0.5, "alpha": 0.05}, "nobs", [20, 30]),
+    (smp.ttest_power, {"effect_size": 0.5, "nobs": 20}, "alpha", [0.05, 0.1]),
+    (smp.ttest_power, {"effect_size": 0.5, "nobs": 20, "alpha": 0.05}, "df",
+     [10, 30]),
+    (smp.normal_power, {"nobs": 20, "alpha": 0.05}, "effect_size", [0.5, -0.3]),
+    (smp.normal_power, {"effect_size": 0.5, "nobs": 20}, "alpha", [0.05, 0.1]),
+    (smp.normal_power, {"effect_size": 0.5, "nobs": 20, "alpha": 0.05}, "sigma",
+     [1.0, 2.0]),
+    (smp.normal_power_het, {"nobs": 20, "alpha": 0.05}, "diff", [0.5, -0.3]),
+    (smp.normal_power_het, {"diff": 0.5, "nobs": 20}, "alpha", [0.05, 0.1]),
+    (smp.normal_power_het, {"diff": 0.5, "nobs": 20, "alpha": 0.05}, "std_null",
+     [1.0, 2.0]),
+    (smp.normal_power_het, {"diff": 0.5, "nobs": 20, "alpha": 0.05},
+     "std_alternative", [1.0, 2.0]),
+    (smp.normal_sample_size_one_tail, {"diff": 0.5, "power": 0.8, "alpha": 0.05},
+     "std_null", [1.0, 2.0]),
+    (smp.normal_sample_size_one_tail, {"diff": 0.5, "power": 0.8, "alpha": 0.05},
+     "std_alternative", [1.0, 2.0]),
+    (smp.ftest_anova_power, {"nobs": 40, "alpha": 0.05}, "effect_size",
+     [0.3, 0.5]),
+    (smp.ftest_anova_power, {"effect_size": 0.3, "alpha": 0.05}, "nobs",
+     [40, 60]),
+    (smp.ftest_anova_power, {"effect_size": 0.3, "nobs": 40, "alpha": 0.05},
+     "k_groups", [2, 3]),
+    (smp.ftest_power, {"df2": 40, "df1": 3, "alpha": 0.05}, "effect_size",
+     [0.3, 0.1]),
+    (smp.ftest_power, {"effect_size": 0.3, "df1": 3, "alpha": 0.05}, "df2",
+     [40, 50]),
+    (smp.ftest_power, {"effect_size": 0.3, "df2": 40, "alpha": 0.05}, "df1",
+     [3, 5]),
+    (smp.ftest_power_f2, {"df_num": 3, "df_denom": 40, "alpha": 0.05},
+     "effect_size", [0.3, 0.1]),
+    (smp.ftest_power_f2, {"effect_size": 0.3, "df_num": 3, "alpha": 0.05},
+     "df_denom", [40, 50]),
+    (smp.ftest_power_f2, {"effect_size": 0.3, "df_denom": 40, "alpha": 0.05},
+     "df_num", [3, 5]),
+    (smp.TTestPower().power, {"effect_size": 0.5, "nobs": 20}, "alpha",
+     [0.05, 0.1]),
+    (smp.NormalIndPower().power, {"effect_size": 0.5, "nobs1": 20}, "alpha",
+     [0.05, 0.1]),
+]
+_SEQUENCE_IDS = [
+    f"{getattr(case[0], '__qualname__', case[0])}-{case[2]}" for case in _SEQUENCE_CASES
+]
+
+
+@pytest.mark.parametrize("convert", [list, tuple])
+@pytest.mark.parametrize(
+    "func, fixed, arg, values", _SEQUENCE_CASES, ids=_SEQUENCE_IDS
+)
+def test_power_sequence_arguments(func, fixed, arg, values, convert):
+    # the power functions broadcast arrays, and lists and tuples are converted
+    # to arrays. Python arithmetic with a list raised a TypeError, and
+    # ftest_power_f2 repeated a list effect_size 44 times (list * int)
+    expected = [func(**fixed, **{arg: value}) for value in values]
+    res = func(**fixed, **{arg: convert(values)})
+    assert np.shape(res) == (2,)
+    assert_allclose(res, expected, rtol=1e-12)
+
+
 @pytest.mark.parametrize(
     "power_func",
     [
         lambda alternative: smp.ttest_power(0.5, 20, 0.05, alternative=alternative),
         lambda alternative: smp.normal_power(0.5, 20, 0.05, alternative=alternative),
-        lambda alternative: smp.normal_power_het(0.5, 20, 0.05, alternative=alternative),
+        lambda alternative: smp.normal_power_het(
+            0.5, 20, 0.05, alternative=alternative
+        ),
     ],
     ids=["ttest_power", "normal_power", "normal_power_het"],
 )
@@ -1148,6 +1409,552 @@ def test_alternative_deprecated_alias(power_func):
 
     with pytest.raises(ValueError, match="alternative must be one of"):
         power_func("bogus")
+
+
+def _ttest_power_het_integral(diff, nobs, alpha, s0, s1, df, alternative):
+    # Conditional on V=v, T1 > c iff
+    # Z > (c*s0*sqrt(v/df) - diff*sqrt(nobs))/s1. Integrate this normal
+    # probability against chi-square(df), without any noncentral-t routines.
+    tail_alpha = alpha / 2 if alternative == "two-sided" else alpha
+    lower = stats.t.ppf(tail_alpha, df)
+    upper = stats.t.isf(tail_alpha, df)
+
+    def integrand(v):
+        scale = s0 * np.sqrt(v / df)
+        shift = diff * np.sqrt(nobs)
+        probability = 0.0
+        if alternative != "smaller":
+            probability += stats.norm.sf((upper * scale - shift) / s1)
+        if alternative != "larger":
+            probability += stats.norm.cdf((lower * scale - shift) / s1)
+        return probability * stats.chi2.pdf(v, df)
+
+    result, error = integrate.quad(integrand, 0, np.inf, epsabs=1e-11, epsrel=1e-11)
+    assert error < 1e-10
+    return result
+
+
+@pytest.mark.parametrize("alternative", ["larger", "smaller", "two-sided"])
+@pytest.mark.parametrize("scales", [(1.0, 2.0), (2.0, 1.0)])
+@pytest.mark.parametrize(
+    "diff,nobs,alpha,ddof",
+    [(0.3, 10, 0.05, 1), (-0.2, 30, 0.1, 17.5), (0.0, 50, 0.01, 1), (0.4, 12, 0.05, 0)],
+)
+def test_ttest_power_het_integral(alternative, scales, diff, nobs, alpha, ddof):
+    s0, s1 = scales
+    df = nobs - ddof
+    expected = _ttest_power_het_integral(diff, nobs, alpha, s0, s1, df, alternative)
+    actual = smp.ttest_power_het(diff, nobs, alpha, s0, s1, alternative, ddof=ddof)
+    # atol, the absolute error of the quadrature
+    assert_allclose(actual, expected, rtol=1e-8, atol=1e-10)
+
+
+@pytest.mark.parametrize("alternative", ["larger", "smaller", "two-sided"])
+@pytest.mark.parametrize("diff", [-0.3, 0.0, 0.3])
+@pytest.mark.parametrize("ddof", [1, 17.5])
+def test_ttest_power_het_equal_scales(alternative, diff, ddof):
+    # exact for equal scales, the power of the t-test with df = nobs - ddof
+    expected = smp.ttest_power(diff / 2, 30, 0.05, df=30 - ddof, alternative=alternative)
+    for s1 in (None, 2.0):
+        actual = smp.ttest_power_het(diff, 30, 0.05, 2, s1, alternative, ddof=ddof)
+        assert_allclose(actual, expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize("alternative", ["larger", "smaller", "two-sided"])
+@pytest.mark.parametrize("scales", [(1.0, 2.0), (2.0, 1.0)])
+def test_ttest_power_het_normal_limit(alternative, scales):
+    # with 1e7 degrees of freedom the power is that of the normal test
+    s0, s1 = scales
+    nobs = 1e7
+    diff = np.array([-0.3, 0, 0.3]) * np.sqrt(30 / nobs)
+    expected = smp.normal_power_het(diff, nobs, 0.05, s0, s1, alternative)
+    actual = smp.ttest_power_het(diff, nobs, 0.05, s0, s1, alternative)
+    # the correction of order 1 / df is relatively larger in the far tail,
+    # where the power is 4e-7. SciPy before 1.15 computes that tail of the
+    # noncentral t distribution to only about 3e-4 relative, 1e-10 absolute;
+    # atol 1e-9 covers it and is far below any power of interest.
+    assert_allclose(actual, expected, rtol=2e-5, atol=1e-9)
+
+
+@pytest.mark.parametrize("alternative", ["larger", "smaller", "two-sided"])
+def test_ttest_power_het_broadcast_and_scale(alternative):
+    diff = np.array([[-0.2], [0.3]])
+    nobs = np.array([10, 30, 50])
+    alpha = np.array([0.01, 0.05, 0.1])
+    s0, s1 = np.array([1, 2, 1]), np.array([2, 1, 1])
+    actual = smp.ttest_power_het(diff, nobs, alpha, s0, s1, alternative)
+    expected = np.array(
+        [
+            [
+                _ttest_power_het_integral(d, n, a, x, y, n - 1, alternative)
+                for n, a, x, y in zip(nobs, alpha, s0, s1, strict=True)
+            ]
+            for d in diff[:, 0]
+        ]
+    )
+    # SciPy 1.14's CDFLIB nctdtr differs from quadrature by up to 8e-10
+    # in the small one-sided probabilities here, including on CPython.
+    assert_allclose(actual, expected, rtol=1e-8, atol=1e-9)
+    # lists and pandas objects give the same result
+    res = smp.ttest_power_het(
+        diff.tolist(), pd.Series(nobs), list(alpha), s0, pd.Series(s1), alternative
+    )
+    assert isinstance(res, np.ndarray)
+    assert_allclose(res, actual, rtol=1e-14)
+    scaled = smp.ttest_power_het(7 * diff, nobs, alpha, 7 * s0, 7 * s1, alternative)
+    assert_allclose(actual, scaled, rtol=1e-12)
+
+
+def test_ttest_power_het_symmetry():
+    diff = np.array([0.1, 0.3, 0.5])
+    for s0, s1 in [(1, 2), (2, 1)]:
+        upper = smp.ttest_power_het(diff, 20, 0.05, s0, s1, "larger")
+        lower = smp.ttest_power_het(-diff, 20, 0.05, s0, s1, "smaller")
+        assert_allclose(upper, lower, rtol=1e-6, atol=1e-10)
+        positive = smp.ttest_power_het(diff, 20, 0.05, s0, s1)
+        negative = smp.ttest_power_het(-diff, 20, 0.05, s0, s1)
+        assert_allclose(positive, negative, rtol=1e-6, atol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "n1, n2, sd1, sd2, diff, power_sim",
+    results_ttest_power_het.pooled_ttest_power,
+)
+def test_ttest_power_het_pooled_two_sample(n1, n2, sd1, sd2, diff, power_sim):
+    # The pooled two-sample t-test with unequal group variances, the power is
+    # an approximation. The relative errors of the simulated power are below
+    # 0.5%, those of the approximation up to 1.3%. A normal test statistic
+    # with the critical value of the t distribution is off by up to 7%.
+    nobs = n1 + n2
+    std_alternative = np.sqrt(nobs * (sd1**2 / n1 + sd2**2 / n2))
+    var_pooled = ((n1 - 1) * sd1**2 + (n2 - 1) * sd2**2) / (nobs - 2)
+    std_null = np.sqrt(nobs * var_pooled * (1 / n1 + 1 / n2))
+    power = smp.ttest_power_het(diff, nobs, 0.05, std_null, std_alternative, ddof=2)
+    assert_allclose(power, power_sim, rtol=0.02)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("name", ["nobs", "std_null", "std_alternative"])
+@pytest.mark.parametrize("value", [0, -1, -np.inf, np.inf, np.nan])
+@pytest.mark.parametrize("alternative", ["larger", "smaller", "two-sided"])
+def test_ttest_power_het_invalid_values_nan(name, value, alternative):
+    # the power is nan elementwise for invalid values, as in ttest_power
+    kwds = dict(diff=0.3, nobs=20, alpha=0.05, std_null=1.0, std_alternative=2.0)
+    expected = smp.ttest_power_het(**kwds, alternative=alternative)
+    kwds[name] = [kwds[name], value]
+    actual = smp.ttest_power_het(**kwds, alternative=alternative)
+    assert np.isfinite(actual[0])
+    assert_allclose(actual[0], expected, rtol=1e-14)
+    assert np.isnan(actual[1])
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_ttest_power_het_df_not_positive_nan():
+    # df = nobs - ddof must be positive
+    power = smp.ttest_power_het(0.3, [20, 2, 1.5, 1], 0.05, 1, 2, ddof=1.5)
+    assert np.all(np.isfinite(power[:2]))
+    assert np.all(np.isnan(power[2:]))
+    power = smp.ttest_power_het(0.3, [0.5, 0], 0.05, 1, 2, ddof=0)
+    assert np.isfinite(power[0])
+    assert np.isnan(power[1])
+    # nan in diff propagates
+    power = smp.ttest_power_het([0.3, np.nan], 20, 0.05, 1, 2)
+    assert np.isfinite(power[0])
+    assert np.isnan(power[1])
+    # scalar arguments give a scalar
+    assert isinstance(smp.ttest_power_het(0.3, 20, 0.05, 1, 2), float)
+
+
+def test_ttest_power_het_invalid_alpha_ddof_alternative():
+    for alpha in (0, 1, -0.1, 1.1, np.nan, [0.05, 1.0]):
+        with pytest.raises(ValueError, match="alpha must be in the range"):
+            smp.ttest_power_het(0.3, 20, alpha)
+    for ddof in (-1, -1e-8, np.inf, np.nan):
+        with pytest.raises(ValueError, match="ddof must be non-negative and finite"):
+            smp.ttest_power_het(0.3, 20, 0.05, ddof=ddof)
+    for ddof in ("1", [1, 2]):
+        with pytest.raises(TypeError, match="ddof must be float_like"):
+            smp.ttest_power_het(0.3, 20, 0.05, ddof=ddof)
+    with pytest.raises(ValueError, match="alternative must be one of"):
+        smp.ttest_power_het(0.3, 20, 0.05, alternative="bogus")
+
+
+@pytest.mark.parametrize("power", [0.5, 0.8, 0.95])
+@pytest.mark.parametrize("effect_size", [0.2, 0.5, 1.2])
+def test_ttest_sample_size_one_tail_equal_scales(power, effect_size):
+    # equal scales, the sample size of the one-sided t-test
+    expected = smp.TTestPower().solve_power(
+        effect_size=effect_size, alpha=0.05, power=power, alternative="larger"
+    )
+    nobs = smp.ttest_sample_size_one_tail(2 * effect_size, power, 0.05, 2)
+    assert_allclose(nobs, expected, rtol=1e-6)
+    nobs = smp.ttest_sample_size_one_tail(-2 * effect_size, power, 0.05, 2, 2)
+    assert_allclose(nobs, expected, rtol=1e-6)
+    # the t-test needs more observations than the normal test
+    assert nobs > smp.normal_sample_size_one_tail(effect_size, power, 0.05)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("ddof", [0, 1, 2, 3.5])
+def test_ttest_sample_size_one_tail_roundtrip(ddof):
+    diff = np.array([[0.3], [-0.6], [2.0]])
+    power = np.array([0.5, 0.8, 0.9, 0.95])
+    std_null = np.array([1.0, 1.0, 2.0, 0.5])
+    std_alternative = np.array([1.0, 2.0, 1.0, 1.5])
+    nobs = smp.ttest_sample_size_one_tail(
+        diff, power, 0.05, std_null, std_alternative, ddof=ddof
+    )
+    assert nobs.shape == (3, 4)
+    assert np.all(nobs > ddof + 1)
+    for alternative, sign in [("larger", 1), ("smaller", -1)]:
+        mask = np.broadcast_to(sign * diff > 0, nobs.shape)
+        power_nobs = smp.ttest_power_het(
+            diff, nobs, 0.05, std_null, std_alternative, alternative, ddof=ddof
+        )
+        assert_allclose(power_nobs[mask], np.broadcast_to(power, nobs.shape)[mask])
+    # lists give the same result, a scalar a scalar
+    res = smp.ttest_sample_size_one_tail(
+        diff.tolist(), list(power), 0.05, list(std_null), list(std_alternative), ddof=ddof
+    )
+    assert_allclose(res, nobs, rtol=1e-14)
+    res = smp.ttest_sample_size_one_tail(0.3, 0.8, 0.05, 1.0, 2.0, ddof=ddof)
+    assert isinstance(res, float)
+    assert_allclose(res, nobs[0, 1], rtol=1e-14)
+
+
+def test_ttest_sample_size_one_tail_small_df():
+    # The power for one degree of freedom, nobs = ddof + 1, is 0.4126 for
+    # diff = 2 and ddof = 2. It is at least the target power for all sample
+    # sizes, and the sample size is ddof + 1.
+    for power in [0.1, 0.4]:
+        nobs = smp.ttest_sample_size_one_tail(2.0, power, 0.05, ddof=2)
+        assert_allclose(nobs, 3, rtol=1e-15)
+    # The sample size of the normal test is below ddof + 1, that of the
+    # t-test above it
+    nobs_normal = smp.normal_sample_size_one_tail(2.0, 0.5, 0.05)
+    nobs = smp.ttest_sample_size_one_tail(2.0, 0.5, 0.05, ddof=2)
+    assert nobs_normal < 3 < nobs
+    assert_allclose(smp.ttest_power_het(2.0, nobs, 0.05, ddof=2, alternative="larger"), 0.5)
+    # If std_null is larger than std_alternative, then the power first
+    # decreases with the sample size. It is 0.0407 at nobs = 2 and has a
+    # minimum of 0.0202 at about nobs = 7.4. The sample size is the root on
+    # the increasing part of the power curve, here below the sample size of
+    # the normal test.
+    target = 0.0305
+    nobs = smp.ttest_sample_size_one_tail(0.3, target, 0.05, 2, 1)
+    assert 7.4 < nobs < smp.normal_sample_size_one_tail(0.3, target, 0.05, 2, 1)
+    power = smp.ttest_power_het(0.3, nobs * np.array([1, 1.1, 2]), 0.05, 2, 1, "larger")
+    assert_allclose(power[0], target)
+    assert np.all(np.diff(power) > 0)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize(
+    "name, value",
+    [
+        ("diff", 0),
+        ("diff", np.nan),
+        ("diff", np.inf),
+        ("std_null", 0),
+        ("std_null", -1),
+        ("std_null", np.inf),
+        ("std_null", np.nan),
+        ("std_alternative", 0),
+        ("std_alternative", -1),
+        ("std_alternative", np.inf),
+        ("std_alternative", np.nan),
+    ],
+)
+def test_ttest_sample_size_one_tail_invalid_values_nan(name, value):
+    kwds = dict(diff=0.5, power=0.8, alpha=0.05, std_null=1.0, std_alternative=2.0)
+    expected = smp.ttest_sample_size_one_tail(**kwds)
+    kwds[name] = [kwds[name], value]
+    nobs = smp.ttest_sample_size_one_tail(**kwds)
+    assert_allclose(nobs[0], expected, rtol=1e-14)
+    assert np.isnan(nobs[1])
+
+
+def test_ttest_sample_size_one_tail_raises():
+    for value in (0, 1, -0.1, np.nan, [0.8, 1.0]):
+        with pytest.raises(ValueError, match="power must be in the range"):
+            smp.ttest_sample_size_one_tail(0.5, value, 0.05)
+        with pytest.raises(ValueError, match="alpha must be in the range"):
+            smp.ttest_sample_size_one_tail(0.5, 0.8, value)
+    for ddof in (-1, np.inf, np.nan):
+        with pytest.raises(ValueError, match="ddof must be non-negative and finite"):
+            smp.ttest_sample_size_one_tail(0.5, 0.8, 0.05, ddof=ddof)
+    # also if there is no sample size to compute
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        smp.ttest_sample_size_one_tail(0, 0.8, 1.5)
+    with pytest.raises(ValueError, match="ddof must be non-negative and finite"):
+        smp.ttest_sample_size_one_tail(0, 0.8, 0.05, ddof=-1)
+
+
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+@pytest.mark.parametrize("nobs", [5, 20, 50.5, 200])
+def test_ttest_ind_power_ratio_zero_is_one_sample(alternative, nobs):
+    # ratio=0 is the convention for a one-sample t-test with nobs1
+    # observations; it used to raise a ZeroDivisionError for Python scalars and
+    # to return alpha with a RuntimeWarning for numpy scalars
+    ind = smp.TTestIndPower()
+    one = smp.TTestPower()
+    effect_size = -0.5 if alternative == "smaller" else 0.5
+    p_zero = ind.power(effect_size, nobs, 0.05, ratio=0, alternative=alternative)
+    p_one = one.power(effect_size, nobs, 0.05, alternative=alternative)
+    assert_allclose(p_zero, p_one, rtol=1e-12)
+    assert np.ndim(p_zero) == 0
+    # df is honored, and defaults to nobs1 - 1
+    p_df = ind.power(
+        effect_size, nobs, 0.05, ratio=0, df=nobs - 1, alternative=alternative
+    )
+    assert_allclose(p_df, p_zero, rtol=1e-12)
+    p_df = ind.power(effect_size, nobs, 0.05, ratio=0, df=7, alternative=alternative)
+    expected = smp.ttest_power(effect_size, nobs, 0.05, df=7, alternative=alternative)
+    assert_allclose(p_df, expected, rtol=1e-12)
+    assert not np.isclose(p_df, p_zero, rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "effect_size, nobs1, alpha, alternative, power_r",
+    [
+        (0.5, 50, 0.05, "two-sided", 0.933897581262),
+        (0.2, 5, 0.05, "two-sided", 0.0642695740480347),
+        (0.2, 5, 0.01, "two-sided", 0.0135358237849607),
+        (0.5, 20, 0.05, "larger", 0.6951493382),
+        (0.5, 50.5, 0.05, "two-sided", 0.9361781095),
+    ],
+)
+def test_ttest_ind_power_ratio_zero_r(effect_size, nobs1, alpha, alternative, power_r):
+    # R 4.6.1, package pwr 1.3-0:
+    # pwr.t.test(n = nobs1, d = effect_size, sig.level = alpha,
+    #            type = "one.sample", alternative = c("two.sided", "greater"))$power
+    # R has no equivalent of ratio=0 in the two-sample functions
+    res = smp.TTestIndPower().power(
+        effect_size, nobs1, alpha, ratio=0, alternative=alternative
+    )
+    # the noncentral t distribution of SciPy on WASM is accurate to about 1e-8
+    assert_allclose(res, power_r, rtol=1e-7)
+
+
+def test_ttest_ind_power_ratio_zero_is_not_the_limit():
+    # ratio=0 is a convention: for ratio -> 0 the second sample vanishes and
+    # the power goes to alpha, it does not go to the one-sample power
+    ind = smp.TTestIndPower()
+    assert_allclose(ind.power(0.5, 50, 0.05, ratio=1e-9), 0.05, atol=1e-6)
+    assert ind.power(0.5, 50, 0.05, ratio=0) > 0.9
+
+
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+def test_ttest_ind_solve_power_ratio_zero(alternative):
+    ind = smp.TTestIndPower()
+    one = smp.TTestPower()
+    sign = -1 if alternative == "smaller" else 1
+    kwds = {"ratio": 0, "alternative": alternative}
+
+    nobs1 = ind.solve_power(sign * 0.5, None, 0.05, 0.8, **kwds)
+    nobs = one.solve_power(sign * 0.5, None, 0.05, 0.8, alternative=alternative)
+    assert_allclose(nobs1, nobs, rtol=1e-5)
+    assert_allclose(ind.power(sign * 0.5, nobs1, 0.05, **kwds), 0.8, rtol=1e-5)
+
+    effect_size = ind.solve_power(None, 30, 0.05, 0.8, **kwds)
+    expected = one.solve_power(None, 30, 0.05, 0.8, alternative=alternative)
+    assert_allclose(effect_size, expected, rtol=1e-5)
+    assert_allclose(ind.power(effect_size, 30, 0.05, **kwds), 0.8, rtol=1e-5)
+
+    alpha = ind.solve_power(sign * 0.5, 30, None, 0.8, **kwds)
+    expected = one.solve_power(sign * 0.5, 30, None, 0.8, alternative=alternative)
+    assert_allclose(alpha, expected, rtol=1e-5)
+    assert_allclose(ind.power(sign * 0.5, 30, alpha, **kwds), 0.8, rtol=1e-5)
+
+    # solving for the power does not depend on the root finding
+    power = ind.solve_power(sign * 0.5, 30, 0.05, None, **kwds)
+    assert_allclose(power, ind.power(sign * 0.5, 30, 0.05, **kwds), rtol=1e-12)
+
+
+# R 4.6.1, package pwr 1.3-0, effect size 0.5, nobs1 = 50, alpha = 0.05; the
+# first element is for ratio = 0, the others for ratio = 0.5 and 1:
+# pwr.t.test(n = 50, d = 0.5, sig.level = 0.05, type = "one.sample",
+#            alternative = alt)$power
+# pwr.t2n.test(n1 = 50, n2 = c(25, 50), d = 0.5, sig.level = 0.05,
+#              alternative = alt)$power
+# with alt in c("two.sided", "greater", "less")
+POWER_RATIO_R = {
+    "two-sided": [0.933897581262, 0.521721300128, 0.696893405534],
+    "larger": [0.967206745826, 0.647066651831, 0.798936164150],
+    "smaller": [1.42685133153e-07, 1.22510474520e-04, 1.83145096917e-05],
+}
+RATIOS = np.array([0.0, 0.5, 1.0])
+
+
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+def test_ttest_ind_power_ratio_array(alternative):
+    ind = smp.TTestIndPower()
+    kwds = {"alternative": alternative}
+    res = ind.power(0.5, 50, 0.05, ratio=RATIOS, **kwds)
+    assert isinstance(res, np.ndarray)
+    assert res.shape == (3,)
+    # the noncentral t distribution of SciPy on WASM is accurate to about 1e-8
+    # (absolute), which matters for the tiny powers of the other alternative
+    assert_allclose(res, POWER_RATIO_R[alternative], rtol=1e-6, atol=1e-8)
+    # same as the scalar calls
+    expected = [ind.power(0.5, 50, 0.05, ratio=r, **kwds) for r in RATIOS]
+    assert_allclose(res, expected, rtol=1e-12)
+    # a list works too, and df is applied to all elements
+    assert_allclose(ind.power(0.5, 50, 0.05, ratio=list(RATIOS), **kwds), res)
+    res_df = ind.power(0.5, 50, 0.05, ratio=RATIOS, df=30, **kwds)
+    expected = [ind.power(0.5, 50, 0.05, ratio=r, df=30, **kwds) for r in RATIOS]
+    assert_allclose(res_df, expected, rtol=1e-12)
+
+
+def test_ttest_ind_power_ratio_array_positive():
+    # array ratio without zero works as before the ratio=0 support
+    ind = smp.TTestIndPower()
+    ratios = np.array([0.5, 1.0, 2.0])
+    res = ind.power(0.5, 50, 0.05, ratio=ratios)
+    # R 4.6.1, pwr 1.3-0: pwr.t2n.test(n1 = 50, n2 = c(25, 50, 100), d = 0.5)
+    # the noncentral t distribution of SciPy on WASM is accurate to about 1e-8
+    assert_allclose(res, [0.521721300128, 0.696893405534, 0.818063361118], rtol=1e-7)
+    assert_array_equal(res, [ind.power(0.5, 50, 0.05, ratio=r) for r in ratios])
+
+
+def test_ttest_ind_power_ratio_broadcast():
+    ind = smp.TTestIndPower()
+    ratios = np.array([0.0, 1.0, 2.0])
+    effect_size = np.array([[0.2], [0.5]])
+    res = ind.power(effect_size, 50, 0.05, ratio=ratios)
+    assert res.shape == (2, 3)
+    for i, es in enumerate([0.2, 0.5]):
+        expected = [ind.power(es, 50, 0.05, ratio=r) for r in ratios]
+        assert_allclose(res[i], expected, rtol=1e-12)
+
+    nobs1 = np.array([20, 50, 100])
+    res = ind.power(0.5, nobs1, 0.05, ratio=ratios)
+    assert res.shape == (3,)
+    expected = [
+        ind.power(0.5, n, 0.05, ratio=r) for n, r in zip(nobs1, ratios, strict=True)
+    ]
+    assert_allclose(res, expected, rtol=1e-12)
+
+
+def test_ttest_ind_power_ratio_series():
+    ind = smp.TTestIndPower()
+    ratios = pd.Series(RATIOS, index=list("abc"))
+    res = ind.power(0.5, 50, 0.05, ratio=ratios)
+    assert_allclose(res, POWER_RATIO_R["two-sided"], rtol=1e-6)
+
+
+def test_ttest_ind_power_ratio_series_result():
+    ind = smp.TTestIndPower()
+    ratios = pd.Series(RATIOS, index=list("abc"))
+    # without a zero the Series input keeps working as before, with a Series
+    # as result
+    res = ind.power(0.5, 50, 0.05, ratio=ratios.iloc[1:])
+    assert isinstance(res, pd.Series)
+    assert_allclose(res.to_numpy(), POWER_RATIO_R["two-sided"][1:], rtol=1e-6)
+    assert list(res.index) == ["b", "c"]
+
+
+@pytest.mark.parametrize("bad", [-1, -1e-10, np.nan, [0.5, -1.0], [1.0, np.nan]])
+def test_ttest_ind_ratio_invalid(bad):
+    ind = smp.TTestIndPower()
+    with pytest.raises(ValueError, match="ratio must be non-negative"):
+        ind.power(0.5, 50, 0.05, ratio=bad)
+    with pytest.raises(ValueError, match="ratio must be non-negative"):
+        ind.power(0.5, 50, 0.05, ratio=np.asarray(bad))
+    # solve_power validates before the root finding, which would swallow the
+    # error and return nan with a ConvergenceWarning
+    for args in [
+        (0.5, None, 0.05, 0.8),
+        (None, 50, 0.05, 0.8),
+        (0.5, 50, None, 0.8),
+        (0.5, 50, 0.05, None),
+    ]:
+        with pytest.raises(ValueError, match="ratio must be non-negative"):
+            ind.solve_power(*args, ratio=bad)
+
+
+@pytest.mark.parametrize("bad", [-1, -1e-10, -40, np.nan])
+def test_normal_ind_ratio_invalid(bad):
+    # a negative or NaN ratio used to give the power of the one sample test,
+    # which is the documented result of ratio=0 only
+    nip = smp.NormalIndPower()
+    # R 4.6.2, pwr 1.3-0, pwr.norm.test(d = 0.5, n = 20)$power
+    assert_allclose(nip.power(0.5, 20, 0.05, ratio=0), 0.608779484645457, rtol=1e-12)
+    with pytest.raises(ValueError, match="ratio must be non-negative"):
+        nip.power(0.5, 20, 0.05, ratio=bad)
+    for args in [
+        (0.5, None, 0.05, 0.8),
+        (None, 50, 0.05, 0.8),
+        (0.5, 50, None, 0.8),
+        (0.5, 50, 0.05, None),
+    ]:
+        with pytest.raises(ValueError, match="ratio must be non-negative"):
+            nip.solve_power(*args, ratio=bad)
+
+
+# R 4.6.2, pwr 1.3-0, effect size 0.3, nobs1 = 50, alpha = 0.05, two-sided;
+# the first element is ratio = 0, the others ratio = 0.5, 1 and 2:
+# pwr.norm.test(d = 0.3, n = 50)$power
+# pwr.2p2n.test(h = 0.3, n1 = 50, n2 = c(25, 50, 100))$power
+NORMAL_IND_POWER_R = [
+    0.564116025431004,
+    0.231827528807684,
+    0.323041159776805,
+    0.409968111537594,
+]
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_normal_ind_power_ratio_array():
+    # an array ratio raised "The truth value of an array ... is ambiguous";
+    # ratio=0 is the one sample test elementwise, as in TTestIndPower, without
+    # a warning for the division by nobs2 = 0 that is not used
+    nip = smp.NormalIndPower()
+    ratios = np.array([0, 0.5, 1, 2])
+    res = nip.power(0.3, 50, 0.05, ratio=ratios)
+    assert isinstance(res, np.ndarray)
+    assert_allclose(res, NORMAL_IND_POWER_R, rtol=1e-12)
+    assert_allclose(nip.power(0.3, 50, 0.05, ratio=list(ratios)), res, rtol=1e-15)
+    res_series = nip.power(0.3, 50, 0.05, ratio=pd.Series(ratios))
+    assert_allclose(res_series, res, rtol=1e-15)
+    # broadcasting with nobs1, one-sided alternatives and ddof as the scalar
+    # calls
+    nobs1 = np.array([[20], [50]])
+    for ddof in [0, 3]:
+        nip = smp.NormalIndPower(ddof=ddof)
+        for alternative in ["two-sided", "larger", "smaller"]:
+            res = nip.power(0.3, nobs1, 0.05, ratio=ratios, alternative=alternative)
+            assert res.shape == (2, 4)
+            for i, j in np.ndindex(*res.shape):
+                expected = nip.power(
+                    0.3, nobs1[i, 0], 0.05, ratio=ratios[j], alternative=alternative
+                )
+                assert_allclose(res[i, j], expected, rtol=1e-13)
+    # negative or NaN elements raise
+    for bad in [[0.5, -1.0], np.array([1.0, np.nan])]:
+        with pytest.raises(ValueError, match="ratio must be non-negative"):
+            nip.power(0.3, 50, 0.05, ratio=bad)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_plot_power_effect_size_aliases(close_figures):
+    # "es" and "effect size" are documented aliases of "effect_size"
+    nobs = np.array([10, 50])
+    effect_size = np.linspace(0.1, 1, 10)
+    for dep_var in ["effect_size", "es", "effect size"]:
+        fig = smp.TTestIndPower().plot_power(
+            dep_var=dep_var, nobs=nobs, effect_size=effect_size
+        )
+        ax = fig.axes[0]
+        assert ax.get_xlabel() == "Effect Size"
+        assert len(ax.lines) == 2
+        for line, n in zip(ax.lines, nobs, strict=True):
+            assert_allclose(line.get_xdata(), effect_size, rtol=1e-15)
+            expected = smp.TTestIndPower().power(effect_size, n, 0.05)
+            assert_allclose(line.get_ydata(), expected, rtol=1e-15)
+    with pytest.raises(ValueError, match="depvar not implemented"):
+        smp.TTestIndPower().plot_power(dep_var="effect-size", nobs=nobs)
 
 
 @pytest.mark.parametrize(
@@ -1171,3 +1978,403 @@ def test_power_class_invalid_inputs_raises(cls, kwargs):
     p = cls().power(alpha=0.05, **kwargs)
     assert np.isfinite(p)
     assert 0 < p < 1
+
+
+POWER_ALPHA = [
+    (smp.TTestPower().power, {"effect_size": 0.3, "nobs": 50}),
+    (smp.TTestIndPower().power, {"effect_size": 0.3, "nobs1": 50}),
+    (smp.NormalIndPower().power, {"effect_size": 0.3, "nobs1": 50}),
+    (smp.FTestPower().power, {"effect_size": 0.3, "df_num": 3, "df_denom": 57}),
+    (smp.FTestPowerF2().power, {"effect_size": 0.3, "df_num": 3, "df_denom": 57}),
+    (smp.FTestAnovaPower().power, {"effect_size": 0.3, "nobs": 60, "k_groups": 3}),
+    (smp.ttest_power, {"effect_size": 0.3, "nobs": 50}),
+    (smp.normal_power, {"effect_size": 0.3, "nobs": 50}),
+    (smp.normal_power_het, {"diff": 0.3, "nobs": 50}),
+    (smp.ftest_power, {"effect_size": 0.3, "df2": 57, "df1": 3}),
+    (smp.ftest_power_f2, {"effect_size": 0.3, "df_num": 3, "df_denom": 57}),
+    (smp.ftest_anova_power, {"effect_size": 0.3, "nobs": 60}),
+]
+POWER_ALPHA_IDS = [
+    "TTestPower",
+    "TTestIndPower",
+    "NormalIndPower",
+    "FTestPower",
+    "FTestPowerF2",
+    "FTestAnovaPower",
+    "ttest_power",
+    "normal_power",
+    "normal_power_het",
+    "ftest_power",
+    "ftest_power_f2",
+    "ftest_anova_power",
+]
+
+
+@pytest.mark.parametrize("func, kwargs", POWER_ALPHA, ids=POWER_ALPHA_IDS)
+def test_power_alpha_range(func, kwargs):
+    # alpha outside (0, 1) was only checked by four of the classes: 0 and 1
+    # gave a power of 0 and 1, alpha above 1 a power above 1 and a negative
+    # alpha nan
+    for alpha in [0, 1, 1.5, -0.1, np.nan, [0.05, 1.5], [np.nan, 0.05]]:
+        with pytest.raises(ValueError, match="alpha must be in the range"):
+            func(alpha=alpha, **kwargs)
+    power = func(alpha=np.array([0.01, 0.05, 0.1]), **kwargs)
+    assert power.shape == (3,)
+    assert np.all(np.diff(power) > 0)
+    assert_allclose(power[1], func(alpha=0.05, **kwargs), rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "cls, kwargs",
+    [
+        (smp.TTestPower, {"effect_size": 0.5, "nobs": 30, "power": 0.8}),
+        (smp.TTestIndPower, {"effect_size": 0.5, "nobs1": 30, "power": 0.8}),
+        (smp.NormalIndPower, {"effect_size": 0.5, "nobs1": 30, "power": 0.8}),
+        (
+            smp.FTestPower,
+            {"effect_size": 0.3, "df_num": 3, "df_denom": 57, "power": 0.5},
+        ),
+        (
+            smp.FTestPowerF2,
+            {"effect_size": 0.1, "df_num": 3, "df_denom": 57, "power": 0.5},
+        ),
+        (smp.FTestAnovaPower, {"effect_size": 0.25, "nobs": 60, "power": 0.8}),
+    ],
+)
+def test_solve_power_for_alpha(cls, kwargs):
+    # solving for alpha evaluates the power function while searching, and
+    # the check of alpha must not stand in the way
+    alpha = cls().solve_power(alpha=None, **kwargs)
+    assert 0 < alpha < 1
+    kwds = dict(kwargs)
+    power = kwds.pop("power")
+    assert_allclose(cls().power(alpha=alpha, **kwds), power, rtol=1e-5)
+
+
+def test_ttest_power_far_tail_not_nan():
+    # special.nctdtr can return nan far in the tails (scipy gh-25470);
+    # the power of an ordinary test must not become nan
+    pow_ = smp.TTestPower().power(0.3, 1000, 0.05)
+    assert np.isfinite(pow_)
+    assert_allclose(pow_, 1, atol=1e-10)
+    # R 4.6.1, pwr 1.3-0, pwr.t.test(n=1237, d=0.5, type="two.sample")$power
+    pow_ = smp.TTestIndPower().power(0.5, 1237, 0.05)
+    assert_allclose(pow_, 1, atol=1e-10)
+
+
+# Power of the one sample t-test with effect size 0.5 (-0.5 for "smaller") and
+# alpha 0.05, for nobs = 10 and df = 9 (first element) and df = 5 (second),
+# R 4.6.2:
+# pwr.t.test(n = 10, d = 0.5, sig.level = 0.05, type = "one.sample",
+#            alternative = alt)$power  # pwr 1.3-0
+# 1 - pt(qt(0.975, 5), 5, ncp = 0.5 * sqrt(10)) +
+#     pt(qt(0.025, 5), 5, ncp = 0.5 * sqrt(10))  # two-sided, df = 5
+# 1 - pt(qt(0.95, 5), 5, ncp = 0.5 * sqrt(10))  # larger, df = 5
+# pt(qt(0.05, 5), 5, ncp = -0.5 * sqrt(10))  # smaller, df = 5
+TTEST_POWER_R = {
+    "two-sided": [0.293175606514385, 0.251758561047317],
+    "larger": [0.427289826771351, 0.390604209610848],
+    "smaller": [0.427289826771351, 0.390604209610848],
+}
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+def test_ttest_power_df_not_positive_elementwise(alternative):
+    # A df <= 0 makes the power nan for those elements only; the whole result
+    # used to be a scalar nan
+    effect_size = -0.5 if alternative == "smaller" else 0.5
+    expected = TTEST_POWER_R[alternative]
+    kwds = {"alternative": alternative}
+    df = np.array([-1.0, 9, 0, 5])
+    res = smp.ttest_power(effect_size, 10, 0.05, df=df, **kwds)
+    assert res.shape == (4,)
+    assert np.all(np.isnan(res[[0, 2]]))
+    assert_allclose(res[[1, 3]], expected, rtol=POWER_RTOL)
+    # the default df = nobs - 1, also through TTestPower; a negative nobs
+    # (searched by the root finding of solve_power) gives nan without warning
+    nobs = np.array([1, 10, 0.5, -2])
+    for res in [
+        smp.ttest_power(effect_size, nobs, 0.05, **kwds),
+        smp.TTestPower().power(effect_size, nobs, 0.05, **kwds),
+    ]:
+        assert res.shape == (4,)
+        assert np.all(np.isnan(res[[0, 2, 3]]))
+        assert_allclose(res[1], expected[0], rtol=POWER_RTOL)
+    # a Series keeps its index
+    nobs = pd.Series([10.0, 1.0], index=["a", "b"])
+    res = smp.ttest_power(effect_size, nobs, 0.05, **kwds)
+    assert isinstance(res, pd.Series)
+    assert list(res.index) == ["a", "b"]
+    assert_allclose(res["a"], expected[0], rtol=POWER_RTOL)
+    assert np.isnan(res["b"])
+    # a scalar df <= 0 gives nan as before
+    assert np.isnan(smp.ttest_power(effect_size, 10, 0.05, df=0, **kwds))
+
+
+def test_ttest_power_small_alpha_not_nan():
+    # both the cdf and its reflection were nan in the lower tail for alpha from
+    # about 1e-12 to 1e-5 in this example (previously 536 of 2998 alphas)
+    alpha = np.logspace(-12, -0.001, 2998)
+    power = np.array([smp.TTestPower().power(1.0, 50, a) for a in alpha])
+    assert np.all(np.isfinite(power))
+    assert np.all(np.diff(power) > -1e-12)
+    # R 4.6.1, pwr 1.3-0
+    # pwr.t.test(n=50, d=1, sig.level=alpha, type="one.sample")$power
+    alpha = [1e-12, 1e-10, 1e-8, 1e-6, 1e-5]
+    expected = [
+        0.0405096719210527,
+        0.204604203411695,
+        0.573291656181119,
+        0.905732544135957,
+        0.973852570784929,
+    ]
+    power = [smp.TTestPower().power(1.0, 50, a) for a in alpha]
+    assert_allclose(power, expected, rtol=POWER_RTOL)
+
+
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+@pytest.mark.parametrize("nobs, df", [(1, None), (10, 0), (10, -1)])
+def test_ttest_power_no_degrees_of_freedom_nan(alternative, nobs, df):
+    # the t distribution needs df > 0, so there is no power for nobs=1 (the
+    # default df is nobs - 1 = 0) or a non-positive df
+    power = smp.ttest_power(0.5, nobs, 0.05, df=df, alternative=alternative)
+    assert np.isnan(power)
+
+
+@pytest.mark.parametrize("nobs1", [685, 1237, 1833])
+def test_solve_effect_size_smaller(nobs1):
+    # by symmetry the 'smaller' solution is minus the 'larger' solution
+    p = smp.TTestIndPower()
+    kwds = {"nobs1": nobs1, "alpha": 0.05, "power": 0.8}
+    es_larger = p.solve_power(alternative="larger", **kwds)
+    es_smaller = p.solve_power(alternative="smaller", **kwds)
+    assert_allclose(es_smaller, -es_larger, rtol=1e-5)
+
+
+class _NanPower(smp.TTestIndPower):
+    """Power function that is nan for effect sizes above ``nan_above``"""
+
+    nan_above = 0.4
+
+    def power(
+        self, effect_size, nobs1, alpha, ratio=1, df=None, alternative="two-sided"
+    ):
+        if effect_size > self.nan_above:
+            return np.nan
+        return super().power(
+            effect_size, nobs1, alpha, ratio=ratio, df=df, alternative=alternative
+        )
+
+
+def test_solve_power_rejects_jump_as_root():
+    # a power function that is nan on part of the bracket must not produce
+    # a "converged" root at the nan boundary
+    kwds = {"nobs1": 1237, "alpha": 0.05, "power": 0.8, "alternative": "smaller"}
+    with pytest.warns(ConvergenceWarning):
+        es = _NanPower().solve_power(**kwds)
+    assert np.isnan(es)
+
+
+def test_solve_power_nan_region_with_root():
+    # same as above, but the nan region leaves the root of the equation
+    # R 4.6.1, pwr 1.3-0, solution for 'larger'
+    # pwr.t.test(n=1237, power=0.8, sig.level=0.05, d=NULL, type="two.sample",
+    #            alternative="greater")$d = 0.100007522036773
+    class NanPowerFar(_NanPower):
+        nan_above = 2.0
+
+    kwds = {"nobs1": 1237, "alpha": 0.05, "power": 0.8, "alternative": "smaller"}
+    es = NanPowerFar().solve_power(**kwds)
+    assert_allclose(es, -0.100007522036773, atol=1e-5)
+
+
+@pytest.mark.parametrize(
+    "effect_size, nobs, expected",
+    [
+        (1.0, 50, 1.55870183959859e-07),
+        (0.5, 200, 3.23943954424975e-09),
+    ],
+)
+def test_solve_power_alpha_small_root(effect_size, nobs, expected):
+    # the roots are far below the default x tolerance of brentq
+    # R 4.6.1, pwr 1.3-0, uniroot (tol=1e-14) on log(sig.level) of
+    # pwr.t.test(n=nobs, d=effect_size, sig.level=exp(log_alpha),
+    #            type="one.sample")$power - 0.8
+    alpha = smp.TTestPower().solve_power(
+        effect_size=effect_size, nobs=nobs, power=0.8, alpha=None
+    )
+    assert_allclose(alpha, expected, rtol=1e-3)
+
+
+def test_solve_power_alpha_no_root_nan():
+    # The power of the 'smaller' test for a positive effect size stays below
+    # 0.5 in the whole search range of alpha, so there is no solution.
+    # R 4.6.1, pwr 1.3-0, pwr.t.test(n=1500, d=0.2, sig.level=0.999999,
+    #                                type="one.sample", alternative="less")
+    # has power 0.0015
+    with pytest.warns(ConvergenceWarning):
+        alpha = smp.TTestPower().solve_power(
+            effect_size=0.2, nobs=1500, power=0.5, alpha=None, alternative="smaller"
+        )
+    assert np.isnan(alpha)
+
+
+def test_solve_power_evaluation_limit():
+    # A power function that never reaches the target power makes the bracket
+    # search expand forever if its iteration limit is raised. solve_power
+    # stops after 500 evaluations of the power function.
+    class ConstantPower(smp.TTestPower):
+        def power(self, effect_size, nobs, alpha, df=None, alternative="two-sided"):
+            return 0.1
+
+    pw = ConstantPower()
+    pw.start_bqexp["nobs"] = {
+        "low": 2.0, "start_upp": 50.0, "increasing": True, "max_it": 1000
+    }
+    with pytest.raises(RuntimeError, match="possible endless loop"):
+        pw.solve_power(effect_size=0.5, nobs=None, alpha=0.05, power=0.8)
+
+
+@pytest.mark.parametrize(
+    "x, expected",
+    [
+        (-1.96, 1.391293061255217e-30),
+        (1.96, 2.737100334771259e-14),
+        ([-1.96, 1.96], [1.391293061255217e-30, 2.737100334771259e-14]),
+    ],
+)
+def test_nct_cdf_tail_fallback_scalar_and_array(x, expected):
+    # Fixed references from conditional-normal / chi-squared integration
+    # (60 and 85 decimal digits) avoid platform-dependent SciPy NaNs.
+    # The absolute tolerance covers cancellation in the reflected tail.
+    assert_allclose(smp.nct_cdf(x, 999, 0.3 * np.sqrt(1000)), expected, atol=1e-12)
+
+
+def test_nct_cdf_sf_far_tail_limit():
+    # CDFLIB returns nan for the cdf and for its reflection here. The exact
+    # probabilities (mpmath integration over the chi-squared density at 50
+    # digits) are 8.6e-35 and 2.3e-38; R's pt() is only accurate to about
+    # 1e-13 in this tail, pt(-9.52, 49, ncp=sqrt(50)) = 6.7e-14.
+    nc = np.sqrt(50)
+    assert_allclose(smp.nct_cdf(-7.75, 49, nc), 0, atol=1e-12)
+    assert_allclose(smp.nct_cdf(-9.52, 49, nc), 0, atol=1e-12)
+    assert_allclose(smp.nct_cdf(9.52, 49, -nc), 1, atol=1e-12)
+    assert_allclose(smp.nct_sf(9.52, 49, -nc), 0, atol=1e-12)
+    assert_allclose(smp.nct_sf(-9.52, 49, nc), 1, atol=1e-12)
+    # an array with nan and finite entries, the finite entries are unchanged;
+    # exact cdf(5; 49, sqrt(50)) = 0.030847613410683136
+    res = smp.nct_cdf(np.array([-9.52, 5.0]), 49, nc)
+    assert_allclose(res, [0, 0.030847613410683136], rtol=NCT_RTOL, atol=1e-12)
+    # invalid arguments stay nan
+    assert np.isnan(smp.nct_cdf(np.nan, 49, nc))
+    assert np.isnan(smp.nct_cdf(-9.52, -1, nc))
+
+
+def test_nct_cdf_sf_keep_pandas_type():
+    nc = np.sqrt(50)
+    x = pd.Series([-9.52, 5.0], index=["a", "b"])
+    for func in (smp.nct_cdf, smp.nct_sf):
+        # with and without nan from CDFLIB in the input
+        for xs in (x, x.iloc[1:]):
+            res = func(xs, 49, nc)
+            assert isinstance(res, pd.Series)
+            assert_array_equal(res.index, xs.index)
+    assert_allclose(
+        smp.nct_cdf(x, 49, nc), [0, 0.030847613410683136], rtol=NCT_RTOL, atol=1e-12
+    )
+
+
+def test_nct_sf_upper_tail_relative_accuracy():
+    # exact value from mpmath (50 digits) as the integral over the
+    # chi-squared density of Phi(nc - x * sqrt(v / df)); 1 - cdf loses all but
+    # about 6 digits here
+    nc = 0.2 * np.sqrt(30)
+    atol = 1e-10 if PYTHON_IMPL_WASM or SP_LT_115 else 0
+    assert_allclose(
+        smp.nct_sf(12.0, 29, nc), 7.6017385833974256e-11, rtol=1e-10, atol=atol
+    )
+
+
+@pytest.mark.parametrize("convert", [list, np.asarray, pd.Series])
+def test_ncf_functions(convert):
+    # R 4.6.2: pf(c(1.5, 0.5), 3, 10, ncp = 1), lower.tail = FALSE for the sf,
+    # and qf(c(0.5, 0.9), 3, 10, ncp = 1). CDFLIB in scipy 1.18 agrees to about
+    # 1e-10, in scipy 1.12 and older the cdf only to about 1e-6 and the ppf
+    # to about 2e-5.
+    x = convert([1.5, 0.5])
+    cdf = smp.ncf_cdf(x, 3, 10, 1)
+    assert_allclose(cdf, [0.610722210842621, 0.219461610224718], rtol=2e-6)
+    sf = smp.ncf_sf(x, 3, 10, 1)
+    assert_allclose(sf, [0.389277789157379, 0.780538389775282], rtol=2e-6)
+    ppf = smp.ncf_ppf(convert([0.5, 0.9]), 3, 10, 1)
+    assert_allclose(ppf, [1.14539749047734, 3.609375905636], rtol=5e-5)
+    expected_type = pd.Series if convert is pd.Series else np.ndarray
+    for res in (cdf, sf, ppf):
+        assert isinstance(res, expected_type)
+
+
+@pytest.mark.parametrize(
+    "x, dfd, nc, expected",
+    [
+        # 60-digit reference values, gh-11491
+        (100.0, 100, 10.0, 1.3841058819707835982e-28),
+        (50.0, 100, 10.0, 5.7333495955282770086e-18),
+        (100.0, 20, 3.0, 5.8592762402050951572e-12),
+        # small positive nc, which is not the central F distribution
+        (30.0, 20, 0.5, 2.58857548467828861e-8),
+        (60.0, 100, 0.5, 2.00108488503259645e-27),
+    ],
+)
+def test_ncf_sf_upper_tail(x, dfd, nc, expected):
+    assert_allclose(smp.ncf_sf(x, 5, dfd, nc), expected, rtol=1e-10, atol=0)
+
+
+def test_ncf_sf_central_and_series():
+    # nc == 0 is the central F distribution
+    assert_allclose(smp.ncf_sf(2.0, 5, 20, 0.0), 0.12250724468184261, rtol=1e-12)
+    nc = pd.Series([0.0, 10.0], index=["a", "b"])
+    res = smp.ncf_sf(100.0, 5, 100, nc)
+    assert isinstance(res, pd.Series)
+    # 60-digit reference values, the central F survival function and nc=10
+    expected = [2.6128192243443702e-37, 1.3841058819707835982e-28]
+    assert_allclose(res, expected, rtol=1e-10, atol=0)
+    assert_allclose(
+        smp.ftest_anova_power(0.0, 106, 0.05, 6), 0.05, rtol=1e-10
+    )
+
+
+@pytest.mark.parametrize("nc", [[0.0, 10.0], (0.0, 10.0)])
+def test_ncf_sf_nc_sequence(nc):
+    # the comparison nc == 0 needs an array, not a list or a tuple
+    expected = [2.6128192243443702e-37, 1.3841058819707835982e-28]
+    assert_allclose(smp.ncf_sf(100.0, 5, 100, nc), expected, rtol=1e-10, atol=0)
+
+
+@pytest.mark.parametrize(
+    "power_class, solution",
+    [
+        (smp.TTestIndPower, 1.00851157425621),
+        (smp.NormalIndPower, 0.960236190535714),
+    ],
+)
+def test_solve_power_ratio_no_solution(power_class, solution):
+    # with nobs1=20 the power is below 0.8 for any ratio, the bracket search
+    # for ratio started at the int 2 and multiplied it by 10 until it
+    # overflowed int64, and TTestIndPower raised a TypeError from scipy
+    # instead of returning nan with a ConvergenceWarning
+    pw = power_class()
+    assert pw.power(0.5, 20, 0.05, ratio=1e8) < 0.8
+    with pytest.warns(ConvergenceWarning):
+        res = pw.solve_power(0.5, 20, 0.05, 0.8, ratio=None)
+    assert np.isnan(res)
+
+    # a ratio that has a solution is still found. The solutions are from
+    # R 4.6.1 and pwr 1.3.0 (uniroot with tol=1e-13), n2 / n1 with n1 = 40:
+    # pwr.t2n.test(n1 = 40, n2 = n2, d = 0.5, sig.level = 0.05)$power = 0.6
+    # for the t test, and for the normal approximation
+    # pwr.norm.test(d = 0.5, n = n, sig.level = 0.05)$power = 0.6 with
+    # n = n1 * r / (1 + r) for the effective sample size, solved for r
+    res = pw.solve_power(0.5, 40, 0.05, 0.6, ratio=None)
+    assert_allclose(res, solution, rtol=1e-6)
+    assert_allclose(pw.power(0.5, 40, 0.05, ratio=res), 0.6, rtol=1e-6)

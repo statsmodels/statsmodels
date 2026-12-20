@@ -1,0 +1,3 @@
+- ``BinomialBayesMixedGLM`` and ``PoissonBayesMixedGLM`` accept a list as
+  ``exog`` or ``exog_vc``, as documented. It raised an ``AttributeError``.
+  :pr:`11729`

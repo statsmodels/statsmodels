@@ -1,0 +1,7 @@
+- ``OrdinalGEE.predict`` and the ``predict`` method of its results take ``exog``
+  with one row per observation and return an array of shape ``(nobs, ncat)``.
+  They took the expanded design with one row per observation and threshold,
+  and returned the probabilities ``P(y > c)`` of the thresholds, stacked into a
+  1d array. Use ``fittedvalues`` for the stacked fitted probabilities.
+  ``fittedvalues``, ``resid``, ``get_prediction`` and ``get_margeff`` are
+  unchanged. :issue:`12194`, :pr:`12195`

@@ -1,0 +1,4 @@
+- :meth:`~statsmodels.stats.meta_analysis.CombineResults.conf_int_samples`
+  computes the intervals again when ``nobs`` or ``ci_func`` is given. A
+  second call with the same ``alpha`` and ``use_t`` but another ``nobs`` or a
+  ``ci_func`` returned the intervals of the first call. :pr:`11460`

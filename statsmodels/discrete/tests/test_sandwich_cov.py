@@ -5,6 +5,7 @@ Created on Mon Dec 09 21:29:20 2013
 Author: Josef Perktold
 """
 from pathlib import Path
+import warnings
 
 import numpy as np
 from numpy.testing import assert_, assert_allclose, assert_equal
@@ -19,6 +20,8 @@ from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.regression.linear_model import OLS
 import statsmodels.stats.sandwich_covariance as sw
 import statsmodels.tools._testing as smt
+from statsmodels.tools.numdiff import approx_fprime, approx_hess
+from statsmodels.tools.sm_exceptions import SpecificationWarning
 from statsmodels.tools.tools import add_constant
 
 # get data and results as module global for now, TODO: move to class
@@ -132,6 +135,10 @@ class TestPoissonCluGeneric(CheckCountRobustMixin):
         cls.corr_fact = cls.get_correction_factor(cls.res1)
 
 
+# The HC1 test classes below keep their name to stay traceable to the Stata
+# results (results_poisson_hc1). HC1 is not implemented for Poisson and GLM, so
+# the tests request HC0 and reproduce Stata's HC1 with the explicit
+# correction factor in corr_fact, which is applied to the bse in test_basic.
 class TestPoissonHC1Generic(CheckCountRobustMixin):
 
     @classmethod
@@ -143,7 +150,8 @@ class TestPoissonHC1Generic(CheckCountRobustMixin):
         from statsmodels.base.covtype import get_robustcov_results
 
         # res_hc0_ = cls.res1.get_robustcov_results('HC1')
-        get_robustcov_results(cls.res1._results, "HC1", use_self=True)
+        # HC0 plus correction factor (cls.corr_fact below) matches Stata's HC1
+        get_robustcov_results(cls.res1._results, "HC0", use_self=True)
         cls.bse_rob = cls.res1.bse
 
         cls.corr_fact = cls.get_correction_factor(cls.res1, sub_kparams=False)
@@ -205,7 +213,8 @@ class TestPoissonHC1Fit(CheckCountRobustMixin):
     def setup_class(cls):
         cls.res2 = results_st.results_poisson_hc1
         mod = smd.Poisson(endog, exog)
-        cls.res1 = mod.fit(disp=False, cov_type="HC1")
+        # HC0 plus correction factor (cls.corr_fact below) matches Stata's HC1
+        cls.res1 = mod.fit(disp=False, cov_type="HC0")
 
         cls.bse_rob = cls.res1.bse
 
@@ -218,7 +227,8 @@ class TestPoissonHC1FitExposure(CheckCountRobustMixin):
     def setup_class(cls):
         cls.res2 = results_st.results_poisson_exposure_hc1
         mod = smd.Poisson(endog, exog, exposure=exposure)
-        cls.res1 = mod.fit(disp=False, cov_type="HC1")
+        # HC0 plus correction factor (cls.corr_fact below) matches Stata's HC1
+        cls.res1 = mod.fit(disp=False, cov_type="HC0")
 
         cls.bse_rob = cls.res1.bse
 
@@ -303,7 +313,8 @@ class TestGLMPoissonHC1Generic(CheckCountRobustMixin):
         cls.res1 = mod.fit()
 
         # res_hc0_ = cls.res1.get_robustcov_results('HC1')
-        get_robustcov_results(cls.res1._results, "HC1", use_self=True)
+        # HC0 plus correction factor (cls.corr_fact below) matches Stata's HC1
+        get_robustcov_results(cls.res1._results, "HC0", use_self=True)
         cls.bse_rob = cls.res1.bse
 
         cls.corr_fact = cls.get_correction_factor(cls.res1, sub_kparams=False)
@@ -341,7 +352,8 @@ class TestGLMPoissonHC1Fit(CheckCountRobustMixin):
     def setup_class(cls):
         cls.res2 = results_st.results_poisson_hc1
         mod = GLM(endog, exog, family=families.Poisson())
-        cls.res1 = mod.fit(cov_type="HC1")
+        # HC0 plus correction factor (cls.corr_fact below) matches Stata's HC1
+        cls.res1 = mod.fit(cov_type="HC0")
 
         cls.bse_rob = cls.res1.bse
 
@@ -442,6 +454,144 @@ class TestNegbinCluExposureFit(CheckCountRobustMixin):
         cls.bse_rob = cls.res1.bse
 
         cls.corr_fact = cls.get_correction_factor(cls.res1)
+
+
+# Reference values for accident ~ yr_con + op_75_79 with exposure service.
+# Coefficients are (yr_con, op_75_79, const), alpha is the dispersion parameter
+# of the model, bse and llf are those of the maximum likelihood estimate.
+# Source: R, MASS::glm.nb (nb2 coefficients and theta, alpha = 1 / theta),
+# glmmTMB::glmmTMB with family nbinom2 (bse, llf), nbinom1 (alpha is sigma)
+# and genpois (variance sigma * mu, alpha = sqrt(sigma) - 1), each with
+# offset(log(service)).
+SHIPS_EXPOSURE_REF = {
+    "nb2": {
+        "params": [0.285037625523, 0.171270035367, -6.59086390383],
+        "alpha": 1 / 4.06930501468,
+        "bse": [0.149836461042, 0.275805501002, 0.403918126566],
+        "llf": -82.4911561246,
+    },
+    "nb1": {
+        "params": [0.304153978661, 0.357678044238, -6.97069278573],
+        "alpha": 1.53908706902,
+        "bse": [0.0874422919815, 0.194261982174, 0.197619665476],
+        "llf": -79.3744762765,
+    },
+    "gp1": {
+        "params": [0.304219668873, 0.354102402544, -6.96866726686],
+        "alpha": np.sqrt(2.56437152003) - 1,
+        "bse": [0.0867834821334, 0.194328962741, 0.195945371744],
+        "llf": -79.4217263264,
+    },
+}
+
+
+@pytest.mark.parametrize(
+    "model_class, kwds, ref",
+    [
+        (smd.NegativeBinomial, {}, "nb2"),
+        (smd.NegativeBinomialP, {"p": 2}, "nb2"),
+        (smd.NegativeBinomial, {"loglike_method": "nb1"}, "nb1"),
+        (smd.NegativeBinomialP, {"p": 1}, "nb1"),
+        (smd.GeneralizedPoisson, {"p": 1}, "gp1"),
+    ],
+    ids=["nb2", "nbp2", "nb1", "nbp1", "gp1"],
+)
+@pytest.mark.parametrize("use_offset", [False, True], ids=["exposure", "offset"])
+def test_count_models_exposure_reference(model_class, kwds, ref, use_offset):
+    ref = SHIPS_EXPOSURE_REF[ref]
+    if use_offset:
+        kwds = dict(kwds, offset=np.log(exposure))
+    else:
+        kwds = dict(kwds, exposure=exposure)
+    mod = model_class(np.asarray(endog), np.asarray(exog), **kwds)
+    res = mod.fit(method="newton", disp=0)
+    # the reference is from other optimizers: rtol is above the precision of
+    # the estimates
+    assert_allclose(res.params, ref["params"] + [ref["alpha"]], rtol=2e-5)
+    assert_allclose(res.bse[:3], ref["bse"], rtol=2e-5)
+    assert_allclose(res.llf, ref["llf"], rtol=1e-8)
+    # the fitted mean is the exposure times the rate
+    linpred = np.asarray(exog) @ res.params[:3]
+    assert_allclose(res.predict(), exposure * np.exp(linpred), rtol=1e-12)
+
+
+def _numeric_sandwich(res, groups=None, maxlags=None):
+    # sandwich covariance from numerical derivatives: score by observation
+    # and hessian of the loglikelihood
+    mod = res.model
+    params = np.asarray(res.params)
+    score_obs = approx_fprime(params, mod.loglikeobs, centered=True)
+    bread = np.linalg.inv(-approx_hess(params, mod.loglike))
+    if groups is not None:
+        score_obs = np.asarray(
+            [score_obs[groups == g].sum(0) for g in np.unique(groups)]
+        )
+    meat = score_obs.T @ score_obs
+    if maxlags is not None:
+        # Bartlett kernel
+        for lag in range(1, maxlags + 1):
+            gamma = score_obs[lag:].T @ score_obs[:-lag]
+            meat += (1 - lag / (maxlags + 1)) * (gamma + gamma.T)
+    return bread @ meat @ bread
+
+
+@pytest.mark.parametrize(
+    "model_class, kwds",
+    [
+        (smd.NegativeBinomial, {}),
+        (smd.NegativeBinomial, {"loglike_method": "nb1"}),
+        (smd.NegativeBinomialP, {"p": 2}),
+        (smd.NegativeBinomialP, {"p": 1}),
+        (smd.GeneralizedPoisson, {"p": 1}),
+    ],
+    ids=["nb2", "nb1", "nbp2", "nbp1", "gp1"],
+)
+@pytest.mark.parametrize("cov_type", ["HC0", "cluster", "hac"])
+def test_count_models_robust_cov_numeric(model_class, kwds, cov_type):
+    # the cov_type options are checked against a sandwich computed from
+    # numerical derivatives (the Hessian is the bread, the scores are the meat)
+    mod = model_class(
+        np.asarray(endog), np.asarray(exog), exposure=exposure, **kwds
+    )
+    groups = None
+    maxlags = None
+    cov_kwds = {}
+    if cov_type == "cluster":
+        groups = group
+        cov_kwds = {"groups": group, "use_correction": False}
+    elif cov_type == "hac":
+        maxlags = 2
+        cov_kwds = {"maxlags": maxlags, "use_correction": False}
+    res = mod.fit(method="newton", disp=0, cov_type=cov_type, cov_kwds=cov_kwds)
+    expected = _numeric_sandwich(res, groups=groups, maxlags=maxlags)
+    assert res.cov_type == cov_type
+    # the finite differences have a relative error of 1e-5 or more
+    assert_allclose(res.cov_params(), expected, rtol=5e-4)
+    assert_allclose(res.bse, np.sqrt(np.diag(expected)), rtol=5e-4)
+    # the robust covariance is not the nonrobust one
+    res_nr = mod.fit(method="newton", disp=0)
+    assert np.abs(res_nr.bse / res.bse - 1).max() > 0.01
+
+
+@pytest.mark.parametrize(
+    "model_class, kwds",
+    [
+        (smd.NegativeBinomial, {}),
+        (smd.NegativeBinomialP, {"p": 2}),
+        (smd.GeneralizedPoisson, {"p": 1}),
+    ],
+    ids=["nb2", "nbp2", "gp1"],
+)
+@pytest.mark.parametrize("cov_type", ["HC1", "HC2", "HC3"])
+def test_count_models_hc123_use_hc0(model_class, kwds, cov_type):
+    mod = model_class(
+        np.asarray(endog), np.asarray(exog), exposure=exposure, **kwds
+    )
+    res0 = mod.fit(method="newton", disp=0, cov_type="HC0")
+    with pytest.warns(SpecificationWarning, match="HC0"):
+        res = mod.fit(method="newton", disp=0, cov_type=cov_type)
+    assert res.cov_type == "HC0"
+    assert_allclose(res.cov_params(), res0.cov_params(), rtol=1e-12)
 
 
 class CheckDiscreteGLM:
@@ -819,3 +969,94 @@ class TestGLMGaussHACGroupsum(CheckDiscreteGLM):
     def test_kwd(self):
         # test corrected keyword name
         assert_allclose(self.res1b.bse, self.res1.bse, rtol=1e-12)
+
+
+def _hc_models():
+    endog_bin = (endog > 0).astype(float)
+    return {
+        "poisson": lambda: smd.Poisson(endog, exog),
+        "logit": lambda: smd.Logit(endog_bin, exog),
+        "glm-poisson": lambda: GLM(endog, exog, family=families.Poisson()),
+        "glm-gaussian": lambda: GLM(endog, exog, family=families.Gaussian()),
+    }
+
+
+def _fit(mod, cov_type):
+    if isinstance(mod, GLM):
+        return mod.fit(cov_type=cov_type)
+    return mod.fit(disp=False, cov_type=cov_type)
+
+
+@pytest.mark.parametrize("cov_type", ["HC1", "HC2", "HC3", "hc3"])
+@pytest.mark.parametrize("model", ["poisson", "logit", "glm-poisson", "glm-gaussian"])
+def test_hcx_fallback_warns_and_labels_hc0(model, cov_type):
+    # GH#7798 HC1-HC3 are not implemented outside of linear regression
+    # models, the HC0 sandwich is used instead. Warn and report it as HC0.
+    mod = _hc_models()[model]()
+    res_hc0 = _fit(mod, "HC0")
+
+    with pytest.warns(SpecificationWarning, match="HC0"):
+        res = _fit(mod, cov_type)
+
+    assert_equal(res.cov_type, "HC0")
+    assert "(HC0)" in res.cov_kwds["description"]
+    assert "HC0" in str(res.summary())
+    assert_allclose(res.bse, res_hc0.bse, rtol=1e-12)
+
+
+@pytest.mark.parametrize("model", ["poisson", "logit", "glm-poisson", "glm-gaussian"])
+def test_hc0_does_not_warn(model):
+    mod = _hc_models()[model]()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", SpecificationWarning)
+        res = _fit(mod, "HC0")
+    assert_equal(res.cov_type, "HC0")
+
+
+@pytest.mark.parametrize("cov_type", ["HC1", "HC2", "HC3"])
+def test_ols_hcx_unchanged(cov_type):
+    # linear regression implements HC1-HC3, no fallback
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", SpecificationWarning)
+        res = OLS(endog, exog).fit(cov_type=cov_type)
+    res_hc0 = OLS(endog, exog).fit(cov_type="HC0")
+    assert_equal(res.cov_type, cov_type)
+    assert np.all(res.bse > res_hc0.bse)
+
+
+@pytest.mark.parametrize("model", ["logit", "glm-poisson"])
+def test_hcx_fallback_warning_points_to_caller(model):
+    # The warning should be attributed to the user's call, not to statsmodels
+    mod = _hc_models()[model]()
+    with pytest.warns(SpecificationWarning) as record:
+        _fit(mod, "HC2")
+    assert len(record) == 1
+    assert record[0].filename == __file__
+
+    res = _fit(mod, "HC0")
+    with pytest.warns(SpecificationWarning) as record:
+        get_robustcov_results(res._results, "HC2", use_self=True)
+    assert len(record) == 1
+    assert record[0].filename == __file__
+
+
+def test_hcx_fallback_message():
+    mod = _hc_models()["poisson"]()
+    with pytest.warns(SpecificationWarning, match="was requested") as record:
+        _fit(mod, "HC1")
+    msg = str(record[0].message)
+    assert "Poisson" in msg
+    assert "..." not in msg
+
+
+@pytest.mark.parametrize("model", ["poisson", "glm-poisson"])
+def test_hc0_scaling_factor_matches_stata_hc1(model):
+    # the example in the fallback warning reproduces Stata's robust se
+    mod = _hc_models()[model]()
+    nobs = mod.exog.shape[0]
+    kwds = {"scaling_factor": nobs / (nobs - 1.0)}
+    if isinstance(mod, GLM):
+        res = mod.fit(cov_type="HC0", cov_kwds=kwds)
+    else:
+        res = mod.fit(disp=False, cov_type="HC0", cov_kwds=kwds)
+    assert_allclose(res.bse, results_st.results_poisson_hc1.bse, rtol=6e-5)

@@ -1,0 +1,3 @@
+- ``scatter_ellipse`` passes all ``ell_kwds`` to the ellipse patches, as
+  documented. Any keyword other than ``color``, such as ``linewidth`` or
+  ``ls``, raised ``TypeError``. :pr:`11540`

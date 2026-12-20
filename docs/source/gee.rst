@@ -7,7 +7,7 @@ Generalized Estimating Equations
 
 Generalized Estimating Equations estimate generalized linear models for
 panel, cluster or repeated measures data when the observations are possibly
-correlated withing a cluster but uncorrelated across clusters. It supports
+correlated within a cluster but uncorrelated across clusters. It supports
 estimation of the same one-parameter exponential families as Generalized
 Linear models (`GLM`).
 
@@ -54,6 +54,10 @@ References
   http://www.sph.umn.edu/faculty1/wp-content/uploads/2012/11/rr2002-013.pdf
 * LA Mancl LA, TA DeRouen (2001). A covariance estimator for GEE with improved
   small-sample properties.  Biometrics. 2001 Mar;57(1):126-34.
+* MP Fay and BI Graubard (2001). Small-sample adjustments for Wald-type tests
+  using sandwich estimators. Biometrics, 57(4), 1198-1206.
+* JG Morel, MC Bokossa and NK Neerchal (2003). Small sample correction for the
+  variance of GEE estimators. Biometrical Journal, 45(4), 395-409.
 
 
 Module Reference
@@ -71,6 +75,16 @@ Model Class
    GEE
    NominalGEE
    OrdinalGEE
+
+.. module:: statsmodels.genmod.distributed_gee
+   :synopsis: Divide-and-conquer GEE
+
+.. currentmodule:: statsmodels.genmod.distributed_gee
+
+.. autosummary::
+   :toctree: generated/
+
+   DistributedGEE
 
 .. module:: statsmodels.genmod.qif
    :synopsis: Quadratic inference functions
@@ -91,7 +105,16 @@ Results Classes
    :toctree: generated/
 
    GEEResults
+   NominalGEEResults
+   OrdinalGEEResults
    GEEMargins
+
+.. currentmodule:: statsmodels.genmod.distributed_gee
+
+.. autosummary::
+   :toctree: generated/
+
+   DistributedGEEResults
 
 .. currentmodule:: statsmodels.genmod.qif
 
@@ -114,6 +137,7 @@ The dependence structures currently implemented are
    :toctree: generated/
 
    CovStruct
+   CategoricalCovStruct
    Autoregressive
    Equivalence
    Exchangeable
@@ -121,8 +145,22 @@ The dependence structures currently implemented are
    Independence
    Nested
    NominalIndependence
+   OrdinalIndependence
    Stationary
    Unstructured
+
+The working covariances for the ``cov_struct`` argument of
+:class:`~statsmodels.genmod.qif.QIF` are
+
+.. currentmodule:: statsmodels.genmod.qif
+
+.. autosummary::
+   :toctree: generated/
+
+   QIFCovariance
+   QIFAutoregressive
+   QIFExchangeable
+   QIFIndependence
 
 
 Families

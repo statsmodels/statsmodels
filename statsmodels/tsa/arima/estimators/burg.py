@@ -8,6 +8,7 @@ import numpy as np
 
 from statsmodels.regression import linear_model
 from statsmodels.tools.tools import Bunch
+from statsmodels.tools.validation.validation import _check_complex
 from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
 from statsmodels.tsa.arima.params import SARIMAXParams
 from statsmodels.tsa.arima.specification import SARIMAXSpecification
@@ -19,7 +20,7 @@ def burg(endog, ar_order=0, demean=True):
 
     Parameters
     ----------
-    endog : array_like or SARIMAXSpecification
+    endog : array_like
         Input time series array, assumed to be stationary.
     ar_order : int, optional
         Autoregressive order. Default is 0.
@@ -47,11 +48,18 @@ def burg(endog, ar_order=0, demean=True):
 
     This function is a light wrapper around `statsmodels.linear_model.burg`.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Brockwell, Peter J., and Richard A. Davis. 2016.
        Introduction to Time Series and Forecasting. Springer.
     """
+    endog = _check_complex(endog, "endog")
     spec = SARIMAXSpecification(endog, ar_order=ar_order)
     endog = spec.endog
 

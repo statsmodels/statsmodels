@@ -1,0 +1,5 @@
+- :class:`~statsmodels.duration.hazard_regression.PHReg` accepts
+  ``ties="exact"`` for the exact partial likelihood with tied failure times,
+  as ``ties = "exact"`` in R's ``coxph``. It works with strata, offsets and
+  entry times, but not with case weights, and it is slower the more failures
+  are tied. :issue:`2386`, :pr:`11457`

@@ -10,7 +10,7 @@ import numpy as np
 # import matplotlib.pyplot as plt
 from numpy.testing import assert_allclose
 import pytest
-from scipy import stats
+from scipy import optimize, stats
 
 from statsmodels.base.model import GenericLikelihoodModel
 from statsmodels.distributions.copula import depfunc_ev as dep
@@ -85,9 +85,8 @@ class CheckEVfit1:
 
         # TODO: patching for now
         mod.k_copparams = self.k_copparams
-        mod.df_resid = len(mod.endog) - mod.nparams
-        mod.df_model = mod.nparams - 0
         res = mod.fit(start_params=list(args) + [0.5, 1, -0.1, 1], method="bfgs")
+        # the refit counts the parameters without names once, as in the fit
         res = mod.fit(method="newton", start_params=res.params)
 
         assert mod.nparams == self.k_copparams + k_marg
@@ -109,8 +108,6 @@ class CheckEVfit1:
 
         # TODO: patching for now
         mod.k_copparams = self.k_copparams
-        mod.df_resid = len(mod.endog) - mod.nparams
-        mod.df_model = mod.nparams - 0
         res = mod.fit(start_params=list(args) + [0.5, -0.1], method="bfgs")
         # the following fails in TestEVAsymLogistic with nan loglike
         # res = mod.fit(method="newton", start_params=res.params)
@@ -140,8 +137,6 @@ class CheckEVfit0:
 
         # TODO: patching for now
         mod.k_copparams = 0
-        mod.df_resid = len(mod.endog) - mod.nparams
-        mod.df_model = mod.nparams - 0
         res = mod.fit(start_params=[0.5, -0.1], method="bfgs")
         # the following fails in TestEVAsymLogistic with nan loglike
         # res = mod.fit(method="newton", start_params=res.params)
@@ -240,6 +235,39 @@ class TestIndependence(CheckEVfit0):
         cls.cop_args = ()
         cls.k_copparams = 0
         cls.copula_fixed = IndependenceCopula(*cls.cop_args)
+
+
+@pytest.mark.parametrize(
+    "copula, theta, bounds",
+    [
+        (FrankCopula, 3.0, (0.01, 30)),
+        (ClaytonCopula, 1.5, (0.01, 30)),
+        (GumbelCopula, 2.0, (1.01, 30)),
+    ],
+)
+def test_copula_param_mle(copula, theta, bounds):
+    # maximum likelihood estimate of the copula parameter, marginals known
+    cd_true = CopulaDistribution(copula(theta=theta), [stats.norm, stats.norm])
+    data = cd_true.rvs(400, rng=np.random.default_rng(3))
+
+    cd = CopulaDistribution(copula(), [stats.norm, stats.norm])
+    mod = CopulaModel(cd, data, k_params=1)
+    res = mod.fit(start_params=[1.3 * theta], method="newton", disp=0)
+    assert res.mle_retvals["converged"]
+
+    # the same maximum from a bounded scalar optimizer, an interior optimum
+    opt = optimize.minimize_scalar(
+        lambda t: -cd.logpdf(data, cop_args=(t,)).sum(),
+        bounds=bounds,
+        method="bounded",
+        options={"xatol": 1e-8},
+    )
+    # both optimizers stop at some distance of the optimum of the
+    # likelihood, which is flat there
+    assert_allclose(res.params[0], opt.x, rtol=1e-4)
+    assert_allclose(res.llf, -opt.fun, rtol=1e-8)
+    # the estimate is within four standard errors of the true value
+    assert np.abs(res.params[0] - theta) < 4 * res.bse[0]
 
 
 @pytest.mark.parametrize("rng", [None, 0, np.random.RandomState(0), np.random.default_rng(0)])

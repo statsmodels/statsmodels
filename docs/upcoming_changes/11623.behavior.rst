@@ -1,0 +1,5 @@
+- After :meth:`~statsmodels.multivariate.factor.FactorResults.rotate` with
+  an unknown method raised ``ValueError``, ``rotation_method`` held the
+  unknown name, so ``summary()`` showed the unchanged loadings under it and
+  ``plot_loadings`` used it in its titles. ``rotation_method`` now changes
+  only with a successful rotation. :pr:`11623`

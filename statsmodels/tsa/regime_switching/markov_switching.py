@@ -15,10 +15,18 @@ from statsmodels.base.data import PandasData
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.eval_measures import aic, bic, hqic
-from statsmodels.tools.numdiff import approx_fprime_cs, approx_hess_cs
+from statsmodels.tools.numdiff import (
+    approx_fprime,
+    approx_fprime_cs,
+    approx_hess1,
+    approx_hess3,
+    approx_hess_cs,
+)
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import EstimationWarning
-from statsmodels.tools.tools import Bunch, pinv_extended
+from statsmodels.tools.sm_exceptions import EstimationWarning, MissingDataError
+from statsmodels.tools.tools import Bunch, _pinv_extended_scaled
+from statsmodels.tools.validation import array_like, is_int_like
+from statsmodels.tools.validation.validation import _to_float
 import statsmodels.tsa.base.tsa_model as tsbase
 from statsmodels.tsa.regime_switching._hamilton_filter import (
     chamilton_filter_log,
@@ -53,61 +61,6 @@ prefix_kim_smoother_log_map = {
 }
 
 
-def _logistic(x):
-    """Note that this is not a vectorized function"""
-    x = np.array(x)
-    # np.exp(x) / (1 + np.exp(x))
-    if x.ndim == 0:
-        y = np.reshape(x, (1, 1, 1))
-    # np.exp(x[i]) / (1 + np.sum(np.exp(x[:])))
-    elif x.ndim == 1:
-        y = np.reshape(x, (len(x), 1, 1))
-    # np.exp(x[i,t]) / (1 + np.sum(np.exp(x[:,t])))
-    elif x.ndim == 2:
-        y = np.reshape(x, (x.shape[0], 1, x.shape[1]))
-    # np.exp(x[i,j,t]) / (1 + np.sum(np.exp(x[:,j,t])))
-    elif x.ndim == 3:
-        y = x
-    else:
-        raise NotImplementedError
-
-    tmp = np.c_[np.zeros((y.shape[-1], y.shape[1], 1)), y.T].T
-    evaluated = np.reshape(np.exp(y - logsumexp(tmp, axis=0)), x.shape)
-
-    return evaluated
-
-
-def _partials_logistic(x):
-    """Note that this is not a vectorized function"""
-    tmp = _logistic(x)
-
-    # k
-    if tmp.ndim == 0:
-        return tmp - tmp**2
-    # k x k
-    elif tmp.ndim == 1:
-        partials = np.diag(tmp - tmp**2)
-    # k x k x t
-    elif tmp.ndim == 2:
-        partials = [np.diag(tmp[:, t] - tmp[:, t] ** 2) for t in range(tmp.shape[1])]
-        shape = tmp.shape[1], tmp.shape[0], tmp.shape[0]
-        partials = np.concatenate(partials).reshape(shape).transpose((1, 2, 0))
-    # k x k x j x t
-    else:
-        partials = [
-            [np.diag(tmp[:, j, t] - tmp[:, j, t] ** 2) for t in range(tmp.shape[2])]
-            for j in range(tmp.shape[1])
-        ]
-        shape = tmp.shape[1], tmp.shape[2], tmp.shape[0], tmp.shape[0]
-        partials = np.concatenate(partials).reshape(shape).transpose((2, 3, 0, 1))
-
-    for i in range(tmp.shape[0]):
-        for j in range(i):
-            partials[i, j, ...] = -tmp[i, ...] * tmp[j, ...]
-            partials[j, i, ...] = partials[i, j, ...]
-    return partials
-
-
 def cy_hamilton_filter_log(
     initial_probabilities, regime_transition, conditional_loglikelihoods, model_order
 ):
@@ -119,7 +72,11 @@ def cy_hamilton_filter_log(
     initial_probabilities : ndarray
         Array of initial probabilities, shaped (k_regimes,) giving the
         distribution of the regime process at time t = -order where order
-        is a nonnegative integer.
+        is a nonnegative integer and the first observation is at t = 1.
+        Here order is the number of lagged regimes in
+        `conditional_loglikelihoods`, so for order 0 these are the
+        probabilities of the regime in the period before the first
+        observation.
     regime_transition : ndarray
         Matrix of regime transition probabilities, shaped either
         (k_regimes, k_regimes, 1) or if there are time-varying transition
@@ -149,20 +106,30 @@ def cy_hamilton_filter_log(
         being in each combination of regimes conditional on time t-1
         information. Shaped (k_regimes,) * (order + 1) + (nobs,).
     joint_loglikelihoods : ndarray
-        Array of loglikelihoods condition on time t information,
-        shaped (nobs,).
+        Array containing log f(y_t | Y_{t-1}) - the loglikelihood of each
+        observation conditional on time t-1 information, shaped (nobs,).
     filtered_joint_probabilities : ndarray
         Array containing Pr[S_t=s_t, ..., S_{t-order}=s_{t-order} | Y_{t}] -
         the joint probability of the current and previous `order` periods
         being in each combination of regimes conditional on time t
         information. Shaped (k_regimes,) * (order + 1) + (nobs,).
+    predicted_joint_probabilities_log : ndarray
+        The log of `predicted_joint_probabilities`, as used by
+        `cy_kim_smoother_log`.
+    filtered_joint_probabilities_log : ndarray
+        The log of `filtered_joint_probabilities`, as used by
+        `cy_kim_smoother_log`.
     """
 
     # Dimensions
     k_regimes = len(initial_probabilities)
     nobs = conditional_loglikelihoods.shape[-1]
     order = conditional_loglikelihoods.ndim - 2
-    dtype = conditional_loglikelihoods.dtype
+    # The outputs and every input of the compiled filter share one dtype
+    dtype = np.result_type(
+        initial_probabilities, regime_transition, conditional_loglikelihoods
+    )
+    conditional_loglikelihoods = conditional_loglikelihoods.astype(dtype, copy=False)
 
     # Check for compatible shapes.
     incompatible_shapes = (
@@ -175,7 +142,9 @@ def cy_hamilton_filter_log(
 
     # Convert to log space
     initial_probabilities = np.log(initial_probabilities)
-    regime_transition = np.log(np.maximum(regime_transition, 1e-20))
+    regime_transition = np.log(np.maximum(regime_transition, 1e-20)).astype(
+        dtype, copy=False
+    )
 
     # Storage
     # Pr[S_t = s_t | Y_t]
@@ -266,17 +235,23 @@ def cy_kim_smoother_log(
     regime_transition : ndarray
         Matrix of regime transition probabilities, shaped either
         (k_regimes, k_regimes, 1) or if there are time-varying transition
-        probabilities (k_regimes, k_regimes, nobs).
+        probabilities (k_regimes, k_regimes, nobs) or
+        (k_regimes, k_regimes, nobs + order), in which case the first
+        `order` entries are dropped.
     predicted_joint_probabilities : ndarray
-        Array containing Pr[S_t=s_t, ..., S_{t-order}=s_{t-order} | Y_{t-1}] -
-        the joint probability of the current and previous `order` periods
-        being in each combination of regimes conditional on time t-1
-        information. Shaped (k_regimes,) * (order + 1) + (nobs,).
+        Array containing log Pr[S_t=s_t, ..., S_{t-order}=s_{t-order} | Y_{t-1}]
+        - the log of the joint probability of the current and previous
+        `order` periods being in each combination of regimes conditional on
+        time t-1 information. Shaped (k_regimes,) * (order + 1) + (nobs,).
+        This is the `predicted_joint_probabilities_log` output of
+        `cy_hamilton_filter_log`.
     filtered_joint_probabilities : ndarray
-        Array containing Pr[S_t=s_t, ..., S_{t-order}=s_{t-order} | Y_{t}] -
-        the joint probability of the current and previous `order` periods
-        being in each combination of regimes conditional on time t
-        information. Shaped (k_regimes,) * (order + 1) + (nobs,).
+        Array containing log Pr[S_t=s_t, ..., S_{t-order}=s_{t-order} | Y_{t}]
+        - the log of the joint probability of the current and previous
+        `order` periods being in each combination of regimes conditional on
+        time t information. Shaped (k_regimes,) * (order + 1) + (nobs,).
+        This is the `filtered_joint_probabilities_log` output of
+        `cy_hamilton_filter_log`.
 
     Returns
     -------
@@ -288,13 +263,29 @@ def cy_kim_smoother_log(
     smoothed_marginal_probabilities : ndarray
         Array containing Pr[S_t=s_t | Y_T] - the probability of being in each
         regime conditional on all information. Shaped (k_regimes, nobs).
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer probabilities are converted to double. They raised a ValueError.
     """
 
     # Dimensions
     k_regimes = filtered_joint_probabilities.shape[0]
     nobs = filtered_joint_probabilities.shape[-1]
     order = filtered_joint_probabilities.ndim - 2
-    dtype = filtered_joint_probabilities.dtype
+    # The compiled smoother takes one floating dtype for every array, double
+    # for integer input
+    prefix, dtype, _ = find_best_blas_type(
+        (regime_transition, predicted_joint_probabilities, filtered_joint_probabilities)
+    )
+    predicted_joint_probabilities = predicted_joint_probabilities.astype(
+        dtype, copy=False
+    )
+    filtered_joint_probabilities = filtered_joint_probabilities.astype(
+        dtype, copy=False
+    )
 
     # Storage
     smoothed_joint_probabilities = np.zeros(
@@ -309,9 +300,6 @@ def cy_kim_smoother_log(
     regime_transition = np.log(np.maximum(regime_transition, 1e-20))
 
     # Run Cython smoother iterations
-    prefix, dtype, _ = find_best_blas_type(
-        (regime_transition, predicted_joint_probabilities, filtered_joint_probabilities)
-    )
     func = prefix_kim_smoother_log_map[prefix]
     func(
         nobs,
@@ -370,14 +358,14 @@ class MarkovSwitchingParams:
 
     This implies the model has 7 parameters: 4 "regime_transition"-related
     parameters (2 parameters that each switch according to regimes) and 3
-    "exog"-related parameters (1 parameter that does not switch, and one 1 that
+    "exog"-related parameters (1 parameter that does not switch, and one that
     does).
 
     The order of parameters is then:
 
     1. The first "regime_transition" parameter, regime 0
     2. The first "regime_transition" parameter, regime 1
-    3. The second "regime_transition" parameter, regime 1
+    3. The second "regime_transition" parameter, regime 0
     4. The second "regime_transition" parameter, regime 1
     5. The first "exog" parameter
     6. The second "exog" parameter, regime 0
@@ -393,15 +381,15 @@ class MarkovSwitchingParams:
     In the above example, consider the following getters:
 
     >>> parameters[0]
-    array([0, 2, 4, 6])
+    array([0, 2, 4, 5])
     >>> parameters[1]
-    array([1, 3, 5, 6])
+    array([1, 3, 4, 6])
     >>> parameters['exog']
     slice(4, 7, None)
     >>> parameters[0, 'exog']
-    [4, 6]
+    [4, 5]
     >>> parameters[1, 'exog']
-    [4, 7]
+    [4, 6]
 
     Notice that in the last two examples, both lists of indexes include 4.
     That's because that is the index of the non-switching first "exog"
@@ -415,6 +403,18 @@ class MarkovSwitchingParams:
     4
     >>> parameters.k_parameters['exog']
     3
+
+    .. versionchanged:: 0.16.0
+
+       A 0-d integer array is a regime number, as an int is. It raised an
+       IndexError. A bool is not a regime number, so that a tuple key such
+       as ``(True, 'exog')`` raises an IndexError, as ``True`` alone did.
+       It was regime 1.
+
+       The values of ``k_parameters``, ``k_params`` and the bounds of the
+       slices returned for a named type string are Python ints, as in the
+       example above. They were NumPy integers, which print as, for example,
+       ``np.int64(4)`` with NumPy 2.
     """
 
     def __init__(self, k_regimes):
@@ -435,15 +435,15 @@ class MarkovSwitchingParams:
         if _type is str:
             return self.slices_purpose[key]
         # Get a slice for a block of parameters by regime
-        elif _type is int:
-            return self.index_regime[key]
+        elif is_int_like(key, strict=True):
+            return self.index_regime[int(key)]
         elif _type is tuple:
             if not len(key) == 2:
                 raise IndexError("Invalid index")
-            if type(key[1]) is str and type(key[0]) is int:
-                return self.index_regime_purpose[key[0]][key[1]]
-            elif type(key[0]) is str and type(key[1]) is int:
-                return self.index_regime_purpose[key[1]][key[0]]
+            if type(key[1]) is str and is_int_like(key[0], strict=True):
+                return self.index_regime_purpose[int(key[0])][key[1]]
+            elif type(key[0]) is str and is_int_like(key[1], strict=True):
+                return self.index_regime_purpose[int(key[1])][key[0]]
             else:
                 raise IndexError("Invalid index")
         else:
@@ -455,7 +455,10 @@ class MarkovSwitchingParams:
         if _type is str:
             value = np.array(value, dtype=bool, ndmin=1)
             k_params = self.k_params
-            self.k_parameters[key] = value.size + np.sum(value) * (self.k_regimes - 1)
+            # np.sum gives a NumPy integer; keep the counts and slices Python ints
+            self.k_parameters[key] = int(
+                value.size + np.sum(value) * (self.k_regimes - 1)
+            )
             self.k_params += self.k_parameters[key]
             self.switching[key] = value
             self.slices_purpose[key] = np.s_[k_params : self.k_params]
@@ -508,6 +511,11 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         time-varying transition probabilities (TVTP). TVTP is only used if this
         variable is provided. If an intercept is desired, a column of ones must
         be explicitly included in this array.
+
+        .. versionchanged:: 0.16.0
+
+           Raises ``MissingDataError`` if ``exog_tvtp`` contains NaN or inf.
+           The ``missing`` option does not apply to ``exog_tvtp``.
     exog : array_like, optional
         Array of exogenous regressors, shaped nobs x k.
     dates : array_like, optional
@@ -553,8 +561,8 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         self.order = order
 
         # Exogenous data
-        # TODO add checks for exog_tvtp consistent shape and indices
-        self.k_tvtp, self.exog_tvtp = prepare_exog(exog_tvtp)
+        # TODO: check that the index of a pandas exog_tvtp matches endog
+        self.k_tvtp, self.exog_tvtp = prepare_exog(_to_float(exog_tvtp))
 
         # Initialize the base model
         super().__init__(endog, exog, dates=dates, freq=freq, missing=missing)
@@ -573,6 +581,8 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
                 " array must have the same number of observations"
                 " as the endogenous array."
             )
+        if self.tvtp and not np.isfinite(np.asarray(self.exog_tvtp, dtype=float)).all():
+            raise MissingDataError("exog_tvtp contains inf or nans")
 
         # Parameters
         self.parameters = MarkovSwitchingParams(self.k_regimes)
@@ -619,15 +629,27 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         tol : float, optional
             The tolerance to use when checking that `probabilities` sums to
             one. Default is 1e-8.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           A call that raises a ValueError keeps the previous initialization.
+           It set the initialization to known without probabilities, so that
+           the model could no longer compute the initial probabilities.
         """
-        self._initialization = "known"
-        probabilities = np.array(probabilities, ndmin=1)
+        # copy, so that the model does not share the caller's array
+        probabilities = array_like(
+            probabilities, "probabilities", dtype=None, shape=(None,)
+        ).copy()
         if not probabilities.shape == (self.k_regimes,):
             raise ValueError(
                 "Initial probabilities must be a vector of shape (k_regimes,)."
             )
         if not np.abs(np.sum(probabilities) - 1) < tol:
             raise ValueError("Initial probabilities vector must sum to one.")
+        # Set only now, so that a failed call keeps the previous initialization
+        self._initialization = "known"
         self._initial_probabilities = probabilities
 
     def initial_probabilities(self, params, regime_transition=None):
@@ -639,13 +661,18 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         params : array_like
             Parameters at which to create the initial probabilities.
         regime_transition : ndarray, optional
-            The regime transition matrix. If not provided, calculated using
-            the parameters `params`.
+            The regime transition matrix, shaped (k_regimes, k_regimes) or
+            (k_regimes, k_regimes, n). If not provided, calculated using
+            the parameters `params`. Only used with steady-state
+            initialization, where a three-dimensional matrix is replaced by
+            its first slice, ``regime_transition[..., 0]``.
 
         Returns
         -------
         initial_probabilities : ndarray
-            Array of initial probabilities, shaped (k_regimes,).
+            Array of initial probabilities, shaped (k_regimes,). With
+            steady-state initialization, these are the ergodic probabilities
+            of the transition matrix.
         """
         params = np.array(params, ndmin=1)
         if self._initialization == "steady-state":
@@ -661,10 +688,9 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
                 raise RuntimeError(
                     "Steady-state probabilities could not be constructed."
                 ) from exc
-        elif self._initialization == "known":
-            probabilities = self._initial_probabilities
         else:
-            raise RuntimeError("Invalid initialization method selected.")
+            # Known initialization
+            probabilities = self._initial_probabilities
 
         # Slightly bound probabilities away from zero (for filters in log
         # space)
@@ -714,8 +740,9 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             Array of parameters at which to construct the transition matrix.
         exog_tvtp : array_like, optional
             Array of exogenous or lagged variables to use in calculating
-            time-varying transition probabilities. If not provided,
-            `self.exog_tvtp` is used.
+            time-varying transition probabilities, shaped (n, k_tvtp). If not
+            provided, `self.exog_tvtp` is used. Ignored if the model does
+            not have time-varying transition probabilities.
 
         Returns
         -------
@@ -726,7 +753,8 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         -----
         This matrix will either be shaped (k_regimes, k_regimes, 1) or if there
         are time-varying transition probabilities, it will be shaped
-        (k_regimes, k_regimes, nobs).
+        (k_regimes, k_regimes, n), where n is the number of rows of
+        `exog_tvtp` (the model's `exog_tvtp` if it is not given).
 
         The (i,j)th element of this matrix is the probability of transitioning
         from regime j to regime i; thus the previous regime is represented in a
@@ -751,7 +779,7 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             )
         else:
             regime_transition_matrix = self._regime_transition_matrix_tvtp(
-                params, exog_tvtp
+                params, _to_float(exog_tvtp)
             )
 
         return regime_transition_matrix
@@ -770,6 +798,14 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             Zero-indexed observation number at which to start forecasting,
             i.e., the first forecast is start. Can also be a date string to
             parse or a datetime type. Default is the zeroth observation.
+
+            .. versionchanged:: 0.16.0
+
+               The default is the zeroth observation also for data with a
+               ``RangeIndex`` that does not start at zero, such as a
+               ``MarkovAutoregression`` of a Series with the default index.
+               Before, the first label of the index was used as a location,
+               so the first predictions were missing and ``resid`` raised.
         end : int, str, or datetime, optional
             Zero-indexed observation number at which to end forecasting, i.e.,
             the last forecast is end. Can also be a date string to
@@ -782,6 +818,12 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             prediction as a weighted average. If a string, can be 'predicted',
             'filtered', or 'smoothed'. Otherwise can be an array of
             probabilities to use. Default is smoothed.
+
+            .. versionchanged:: 0.16.0
+
+               An ndarray of joint probabilities, shaped like the
+               ``smoothed_joint_probabilities`` of the results, is accepted.
+               Before, an ndarray raised ValueError.
         conditional : bool or int, optional
             Whether or not to return predictions conditional on current or
             past regimes. If False, returns a single vector of weighted
@@ -789,14 +831,46 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             current regime. For larger integers, returns predictions
             conditional on the current regime and some number of past regimes.
 
+            .. versionchanged:: 0.16.0
+
+               With `start` or `end`, conditional predictions are selected
+               along the time axis. Before, the selection was applied to the
+               regime axis, so the result had every period and the wrong
+               regimes (none if `start` was at least ``k_regimes``).
+
+               With a single observation (``nobs`` 1), predictions are
+               computed as with more observations. Before, the last regime
+               axis was taken for the time axis, so only the predictions for
+               the first regime of that axis were returned, without a time
+               axis: for ``MarkovRegression`` also with `conditional` False
+               (and so in ``fittedvalues`` and ``resid``), for
+               ``MarkovAutoregression`` with `conditional` at least
+               ``order``.
+
+               A ``MarkovAutoregression`` prediction conditional on the
+               current regime and fewer than ``order`` past regimes (True or
+               1 to ``order``) is the expected value given those regimes.
+               Before, it was multiplied by their probability, so it was
+               shrunk toward zero where that probability was below one.
+               Where the probability is zero, the prediction is NaN.
+
         Returns
         -------
         predict : ndarray
-            Array of out of in-sample predictions and / or out-of-sample
-            forecasts.
+            Array of in-sample predictions. If `conditional` is False, it is
+            shaped (npredict,). Otherwise its leading dimensions, each of
+            length k_regimes, index the current regime and the conditioning
+            past regimes.
+
+        Raises
+        ------
+        NotImplementedError
+            If `end` is beyond the end of the sample. Out-of-sample
+            forecasting is not implemented.
         """
         if start is None:
-            start = self._index[0]
+            # An integer is a location, also for a RangeIndex
+            start = 0
 
         # Handle start, end
         start, end, out_of_sample, prediction_index = self._get_prediction_index(
@@ -806,31 +880,44 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         if out_of_sample > 0:
             raise NotImplementedError
 
-        # Perform in-sample prediction
+        # Perform in-sample prediction. Drop the regime axes of length one
+        # (predictions that do not depend on that regime), never the last
+        # (time) axis, which has length one if nobs is 1
         predict = self.predict_conditional(params)
-        squeezed = np.squeeze(predict)
+        regime_axes = tuple(i for i, n in enumerate(predict.shape[:-1]) if n == 1)
+        squeezed = np.squeeze(predict, axis=regime_axes)
 
         # Check if we need to do weighted averaging
         if squeezed.ndim - 1 > conditional:
-            # Determine in-sample weighting probabilities
-            if probabilities is None or probabilities == "smoothed":
+            # Determine in-sample weighting probabilities; an array is used
+            # as given
+            is_str = isinstance(probabilities, str)
+            if probabilities is None or (is_str and probabilities == "smoothed"):
                 results = self.smooth(params, return_raw=True)
                 probabilities = results.smoothed_joint_probabilities
-            elif probabilities == "filtered":
+            elif is_str and probabilities == "filtered":
                 results = self.filter(params, return_raw=True)
                 probabilities = results.filtered_joint_probabilities
-            elif probabilities == "predicted":
+            elif is_str and probabilities == "predicted":
                 results = self.filter(params, return_raw=True)
                 probabilities = results.predicted_joint_probabilities
 
-            # Compute weighted average
+            # Compute weighted average over the regimes that are not conditioned
+            # on, with weights that sum to one given the conditioning regimes
+            weights = probabilities
             predict = predict * probabilities
             for _ in range(predict.ndim - 1 - int(conditional)):
                 predict = np.sum(predict, axis=-2)
+                weights = np.sum(weights, axis=-2)
+            # Undefined (NaN) where the conditioning regimes have probability 0
+            predict = np.divide(
+                predict, weights, out=np.full_like(predict, np.nan), where=weights != 0
+            )
         else:
             predict = squeezed
 
-        return predict[start : end + out_of_sample + 1]
+        # Select the periods, the last axis
+        return predict[..., start : end + out_of_sample + 1]
 
     def predict_conditional(self, params):
         """
@@ -859,10 +946,9 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         """
         raise NotImplementedError
 
-    def _filter(self, params, regime_transition=None):
-        # Get the regime transition matrix if not provided
-        if regime_transition is None:
-            regime_transition = self.regime_transition_matrix(params)
+    def _filter(self, params):
+        # Get the regime transition matrix
+        regime_transition = self.regime_transition_matrix(params)
         # Get the initial probabilities
         initial_probabilities = self.initial_probabilities(params, regime_transition)
 
@@ -902,7 +988,8 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             Whether or not `params` is already transformed. Default is True.
         cov_type : str, optional
             See `fit` for a description of covariance matrix types
-            for results object.
+            for results object. If not given, the outer product of gradients
+            ('opg') is used.
         cov_kwds : dict, optional
             See `fit` for a description of required keywords for alternative
             covariance estimators
@@ -915,12 +1002,14 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             subclasses.
         results_wrapper_class : type, optional
             A results wrapper class to instantiate rather than
-            `MarkovSwitchingResults`. Usually only used internally by
+            `MarkovSwitchingResultsWrapper`. Usually only used internally by
             subclasses.
 
         Returns
         -------
-        MarkovSwitchingResults
+        MarkovSwitchingResults or HamiltonFilterResults
+            The results object (wrapped in the results wrapper class), or
+            the raw Hamilton filter output if `return_raw` is True.
         """
         params = np.array(params, ndmin=1)
 
@@ -962,11 +1051,9 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         params,
         predicted_joint_probabilities_log,
         filtered_joint_probabilities_log,
-        regime_transition=None,
     ):
         # Get the regime transition matrix
-        if regime_transition is None:
-            regime_transition = self.regime_transition_matrix(params)
+        regime_transition = self.regime_transition_matrix(params)
 
         # Apply the smoother
         return cy_kim_smoother_log(
@@ -1027,25 +1114,30 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             Whether or not `params` is already transformed. Default is True.
         cov_type : str, optional
             See `fit` for a description of covariance matrix types
-            for results object.
+            for results object. If not given, the outer product of gradients
+            ('opg') is used.
         cov_kwds : dict, optional
             See `fit` for a description of required keywords for alternative
             covariance estimators
         return_raw : bool, optional
-            Whether or not to return only the raw Hamilton filter output or a
-            full results object. Default is to return a full results object.
+            Whether or not to return only the raw Hamilton filter and Kim
+            smoother output or a full results object. Default is to return a
+            full results object.
         results_class : type, optional
             A results class to instantiate rather than
             `MarkovSwitchingResults`. Usually only used internally by
             subclasses.
         results_wrapper_class : type, optional
             A results wrapper class to instantiate rather than
-            `MarkovSwitchingResults`. Usually only used internally by
+            `MarkovSwitchingResultsWrapper`. Usually only used internally by
             subclasses.
 
         Returns
         -------
-        MarkovSwitchingResults
+        MarkovSwitchingResults or KimSmootherResults
+            The results object (wrapped in the results wrapper class), or
+            the raw Hamilton filter and Kim smoother output if `return_raw`
+            is True.
         """
         params = np.array(params, ndmin=1)
 
@@ -1103,6 +1195,12 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             function.
         transformed : bool, optional
             Whether or not `params` is already transformed. Default is True.
+
+        Returns
+        -------
+        loglikeobs : ndarray
+            The loglikelihood of each observation conditional on the
+            previous observations, log f(y_t | Y_{t-1}), shaped (nobs,).
         """
         params = np.array(params, ndmin=1)
 
@@ -1124,6 +1222,11 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             function.
         transformed : bool, optional
             Whether or not `params` is already transformed. Default is True.
+
+        Returns
+        -------
+        loglike : float
+            The loglikelihood, the sum of `loglikeobs`.
         """
         return np.sum(self.loglikeobs(params, transformed))
 
@@ -1138,6 +1241,13 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             function.
         transformed : bool, optional
             Whether or not `params` is already transformed. Default is True.
+
+        Returns
+        -------
+        score : ndarray
+            The derivative of the loglikelihood with respect to `params`
+            (the unconstrained parameters if `transformed` is False),
+            computed by complex-step differentiation. Shaped (k_params,).
         """
         params = np.array(params, ndmin=1)
 
@@ -1154,6 +1264,13 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             function.
         transformed : bool, optional
             Whether or not `params` is already transformed. Default is True.
+
+        Returns
+        -------
+        score_obs : ndarray
+            The derivative of each element of `loglikeobs` with respect to
+            `params`, computed by complex-step differentiation. Shaped
+            (nobs, k_params).
         """
         params = np.array(params, ndmin=1)
 
@@ -1171,10 +1288,42 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             function.
         transformed : bool, optional
             Whether or not `params` is already transformed. Default is True.
+
+        Returns
+        -------
+        hessian : ndarray
+            The matrix of second derivatives of the loglikelihood with
+            respect to `params`, computed by complex-step differentiation.
+            Shaped (k_params, k_params).
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The step of a parameter below 0.1 in absolute value is that of the
+           larger of the parameter and its scale in one observation (the
+           inverse of the root mean square of its scores), if that scale is
+           below 0.1. Before, it was always that of a parameter of 0.1, which
+           is far too large for parameters such as the variances of data in
+           small units, and gave a wrong Hessian.
         """
         params = np.array(params, ndmin=1)
+        # The second derivatives difference complex-step first derivatives
+        # over real steps, which must be small relative to the scale on which
+        # the loglikelihood changes with a parameter. That scale depends on the
+        # units of the data (the variance of data in small units can be far
+        # below 0.1, the usual floor of the steps), so the floor is lowered to
+        # the scale of each parameter in one observation, the inverse of the
+        # root mean square of its scores. 1 / max(rms, 10) is the smaller of
+        # 0.1 and that scale, and 0.1 if the scores are zero.
+        score_obs = self.score_obs(params, transformed=transformed)
+        rms = np.sqrt(np.mean(score_obs**2, axis=0))
+        floor = 1 / np.fmax(rms, 10)
+        epsilon = np.finfo(float).eps ** (1 / 3) * np.maximum(np.abs(params), floor)
 
-        return approx_hess_cs(params, self.loglike, args=(transformed,))
+        return approx_hess_cs(
+            params, self.loglike, epsilon=epsilon, args=(transformed,)
+        )
 
     def fit(
         self,
@@ -1210,7 +1359,20 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             The type of covariance matrix estimator to use. Can be one of
             'approx', 'opg', 'robust', or 'none'. Default is 'approx'.
         cov_kwds : dict, optional
-            Keywords for alternative covariance estimators
+            Keywords for alternative covariance estimators:
+
+            - 'approx_complex_step' : bool, optional - If True (the default),
+              the numerical derivatives of the 'approx', 'opg' and 'robust'
+              covariance matrices are computed by complex-step
+              differentiation, otherwise by finite differences.
+            - 'approx_centered' : bool, optional - If True, the finite
+              differences are centered. Default is False.
+
+            .. versionchanged:: 0.16.0
+
+               'approx_complex_step' and 'approx_centered' are used, and the
+               dict is not changed. Before, both keys were removed from the
+               dict and ignored.
         method : str, optional
             The `method` determines which solver from `scipy.optimize`
             is used, and it can be chosen from among the following strings:
@@ -1226,15 +1388,18 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             The explicit arguments in `fit` are passed to the solver,
             with the exception of the basin-hopping solver. Each
             solver has several optional arguments that are not the same across
-            solvers. See the notes section below (or scipy.optimize) for the
-            available arguments and for the list of explicit arguments that the
-            basin-hopping solver supports.
+            solvers. See the notes section of
+            `statsmodels.base.model.LikelihoodModel.fit` (or scipy.optimize)
+            for the available arguments and for the list of explicit
+            arguments that the basin-hopping solver supports.
         maxiter : int, optional
-            The maximum number of iterations to perform.
+            The maximum number of iterations to perform. Default is 100.
         full_output : bool, optional
             Set to True to have all available output in the Results object's
             mle_retvals attribute. The output is dependent on the solver.
             See LikelihoodModelResults notes section for more information.
+            ``full_output=False`` is deprecated, has no effect and issues a
+            ``FutureWarning``.
         disp : bool, optional
             Set to True to print convergence messages.
         callback : callable callback(xk), optional
@@ -1245,16 +1410,29 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             Default is False.
         em_iter : int, optional
             Number of initial EM iteration steps used to improve starting
-            parameters.
+            parameters. Not used if the model has time-varying transition
+            probabilities. Default is 5.
+
+            .. versionchanged:: 0.16.0
+
+               The EM step of the transition probabilities divides by the
+               smoothed probabilities of the previous regime. It used those of
+               the current regime, so the parameters after the EM steps (also
+               those of ``search_iter``), and the estimates that the optimizer
+               reaches from them, can change.
         search_reps : int, optional
             Number of randomly drawn search parameters that are drawn around
             `start_params` to try and improve starting parameters. Default is
             0.
         search_iter : int, optional
             Number of initial EM iteration steps used to improve each of the
-            search parameter repetitions.
+            search parameter repetitions. Default is 5.
         search_scale : float or array_like, optional
-            Scale of variates for random start parameter search.
+            Scale of variates for random start parameter search. The variates
+            are drawn uniformly from (-search_scale / 2, search_scale / 2) and
+            added to the unconstrained start parameters. Can be given as a
+            single scalar or as an array of length equal to the number of
+            parameters. Default is 1.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             If `rng` is None, a new ``Generator`` is created using fresh
             entropy from the operating system. If `rng` is an int or array
@@ -1266,7 +1444,22 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
 
         Returns
         -------
-        MarkovSwitchingResults
+        MarkovSwitchingResults or ndarray
+            The results object, or the array of maximizing (constrained)
+            parameters if `return_params` is True.
+
+        Raises
+        ------
+        ValueError
+            If an iteration of the EM algorithm (see `em_iter`) of a
+            MarkovRegression or MarkovAutoregression model estimates a
+            variance that is zero, on the boundary of the parameter space
+            where the likelihood is unbounded, or NaN.
+
+            .. versionchanged:: 0.16.0
+
+               Before, a later step raised another error, such as a
+               ``LinAlgError`` from the next EM iteration.
         """
 
         if start_params is None:
@@ -1289,14 +1482,15 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
 
         # Get better start params through EM algorithm
         if em_iter and not self.tvtp:
-            start_params = self._fit_em(
+            em_params = self._fit_em(
                 start_params,
                 transformed=transformed,
                 maxiter=em_iter,
                 tolerance=0,
-                return_params=True,
             )
-            transformed = True
+            if self._em_params_usable(em_params):
+                start_params = em_params
+                transformed = True
 
         if transformed:
             start_params = self.untransform_params(start_params)
@@ -1334,13 +1528,8 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         self,
         start_params=None,
         transformed=True,
-        cov_type="none",
-        cov_kwds=None,
         maxiter=50,
         tolerance=1e-6,
-        full_output=True,
-        return_params=False,
-        **kwargs,
     ):
         """
         Fits the model using the Expectation-Maximization (EM) algorithm
@@ -1353,29 +1542,16 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         transformed : bool, optional
             Whether or not `start_params` is already transformed. Default is
             True.
-        cov_type : str, optional
-            The type of covariance matrix estimator to use. Can be one of
-            'approx', 'opg', 'robust', or 'none'. Default is 'none'.
-        cov_kwds : dict, optional
-            Keywords for alternative covariance estimators
         maxiter : int, optional
             The maximum number of iterations to perform.
         tolerance : float, optional
             The iteration stops when the difference between subsequent
             loglikelihood values is less than this tolerance.
-        full_output : bool, optional
-            Set to True to have all available output in the Results object's
-            mle_retvals attribute. This includes all intermediate values for
-            parameters and loglikelihood values
-        return_params : bool, optional
-            Whether or not to return only the array of maximizing parameters.
-            Default is False.
-        **kwargs
-            Additional keyword arguments to pass to the optimizer.
 
         Returns
         -------
-        MarkovSwitchingResults
+        params : ndarray
+            The (constrained) parameters after the last EM iteration.
 
         Notes
         -----
@@ -1407,27 +1583,7 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
                 delta = 2 * (llf[-1] - llf[-2]) / np.abs(llf[-1] + llf[-2])
             i += 1
 
-        # Just return the fitted parameters if requested
-        if return_params:
-            result = params[-1]
-        # Otherwise construct the results class if desired
-        else:
-            result = self.filter(
-                params[-1], transformed=True, cov_type=cov_type, cov_kwds=cov_kwds
-            )
-
-            # Save the output
-            if full_output:
-                em_retvals = Bunch(params=np.array(params), llf=np.array(llf), iter=i)
-                em_settings = Bunch(tolerance=tolerance, maxiter=maxiter)
-            else:
-                em_retvals = None
-                em_settings = None
-
-            result.mle_retvals = em_retvals
-            result.mle_settings = em_settings
-
-        return result
+        return params[-1]
 
     def _em_iteration(self, params0):
         """
@@ -1472,9 +1628,10 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         regime_transition = np.zeros((self.k_regimes, k_transition))
         for i in range(self.k_regimes):  # S_{t_1}
             for j in range(self.k_regimes - 1):  # S_t
+                # sum_t Pr[S_t = j, S_{t-1} = i] / sum_t Pr[S_{t-1} = i]
                 regime_transition[i, j] = np.sum(
                     smoothed_joint_probabilities[j, i]
-                ) / np.sum(result.smoothed_marginal_probabilities[i])
+                ) / np.sum(smoothed_joint_probabilities[:, i])
 
             # It may be the case that due to rounding error this estimates
             # transition probabilities that sum to greater than one. If so,
@@ -1496,7 +1653,7 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
     def _start_params_search(
         self,
         reps,
-        start_params=None,
+        start_params,
         transformed=True,
         em_iter=5,
         scale=1.0,
@@ -1509,12 +1666,11 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         ----------
         reps : int
             Number of random permutations to try.
-        start_params : array_like, optional
-            Starting parameter vector. If not given, class-level start
-            parameters are used.
+        start_params : array_like
+            Starting parameter vector.
         transformed : bool, optional
-            If `start_params` was provided, whether or not those parameters
-            are already transformed. Default is True.
+            Whether or not `start_params` are already transformed. Default
+            is True.
         em_iter : int, optional
             Number of EM iterations to apply to each random permutation.
         scale : float or array_like, optional
@@ -1533,11 +1689,7 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         This is a private method for finding good starting parameters for MLE
         by scoring, where the defaults have been set heuristically.
         """
-        if start_params is None:
-            start_params = self.start_params
-            transformed = True
-        else:
-            start_params = np.array(start_params, ndmin=1)
+        start_params = np.array(start_params, ndmin=1)
 
         # Random search is over untransformed space
         if transformed:
@@ -1571,18 +1723,37 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
                         start_params + variates[i],
                         transformed=False,
                         maxiter=em_iter,
-                        return_params=True,
                     )
                     proposed_llf = self.loglike(proposed_params)
 
                     if proposed_llf > llf:
-                        llf = proposed_llf
+                        # Keep llf in step with params if this raises
                         params = self.untransform_params(proposed_params)
+                        llf = proposed_llf
                 except Exception:  # FIXME: catch something specific
                     pass
 
         # Return transformed parameters
         return self.transform_params(params)
+
+    def _em_params_usable(self, params):
+        """
+        Whether the optimizer can start from the parameters after EM
+
+        Parameters
+        ----------
+        params : ndarray
+            The (constrained) parameters after the EM iterations of `fit`.
+
+        Returns
+        -------
+        bool
+            True in the base class. A model whose EM step can estimate
+            parameters that `untransform_params` cannot map warns and returns
+            False for them, and `fit` then starts the optimizer from the
+            parameters before the EM iterations.
+        """
+        return True
 
     @property
     def start_params(self):
@@ -1645,6 +1816,7 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         In the base class, this only transforms the transition-probability-
         related parameters.
         """
+        unconstrained = np.asarray(unconstrained)
         constrained = np.array(unconstrained, copy=True)
         constrained = constrained.astype(
             np.promote_types(np.float64, constrained.dtype)
@@ -1669,22 +1841,6 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
 
         return constrained
 
-    def _untransform_logistic(self, unconstrained, constrained):
-        """
-        Function to allow using a numerical root-finder to reverse the
-        logistic transform.
-        """
-        resid = np.zeros(unconstrained.shape, dtype=unconstrained.dtype)
-        exp = np.exp(unconstrained)
-        sum_exp = np.sum(exp)
-        for i in range(len(unconstrained)):
-            resid[i] = (
-                unconstrained[i]
-                - np.log(1 + sum_exp - exp[i])
-                + np.log(1 / constrained[i] - 1)
-            )
-        return resid
-
     def untransform_params(self, constrained):
         """
         Transform constrained parameters used in likelihood evaluation
@@ -1701,11 +1857,36 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         unconstrained : ndarray
             Array of unconstrained parameters used by the optimizer.
 
+        Raises
+        ------
+        ValueError
+            If a transition probability is negative or NaN, or the
+            transition probabilities out of a regime sum to more than one by
+            more than 1e-8.
+
         Notes
         -----
         In the base class, this only untransforms the transition-probability-
         related parameters.
+
+        Without time-varying transition probabilities, the transition
+        probabilities ``p[i->j]`` out of each regime ``i`` are untransformed
+        with the closed-form inverse of the logistic transform of
+        `transform_params`, ``log(p[i->j]) - log(p[i->k-1])``, where the
+        probability of moving to the last regime, ``p[i->k-1]``, is one minus
+        the sum of the others. A probability of zero, including a
+        ``p[i->k-1]`` that is zero or slightly negative after rounding, is
+        replaced by the smallest positive normal float
+        (``np.finfo(np.float64).tiny``, about 2.2e-308), so that the
+        unconstrained parameters are finite.
+
+        .. versionchanged:: 0.16.0
+
+           The closed-form inverse replaces a numerical root finder, which
+           failed for tiny or zero transition probabilities with more than
+           two regimes.
         """
+        constrained = np.asarray(constrained)
         unconstrained = np.array(constrained, copy=True)
         unconstrained = unconstrained.astype(
             np.promote_types(np.float64, unconstrained.dtype)
@@ -1718,21 +1899,21 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             ]
         # Otherwise reverse logistic transformation
         else:
+            floor = np.finfo(np.float64).tiny
             for i in range(self.k_regimes):
                 s = self.parameters[i, "regime_transition"]
-                if self.k_regimes == 2:
-                    unconstrained[s] = -np.log(1.0 / constrained[s] - 1)
-                else:
-                    from scipy.optimize import root
-
-                    out = root(
-                        self._untransform_logistic,
-                        np.zeros(unconstrained[s].shape, unconstrained.dtype),
-                        args=(constrained[s],),
+                probs = constrained[s]
+                # The probability of the last regime is implied
+                last = 1 - np.sum(probs)
+                if not (np.all(probs >= 0) and last >= -1e-8):
+                    raise ValueError(
+                        "Could not untransform parameters: the transition "
+                        "probabilities must be non-negative and sum to at "
+                        "most one."
                     )
-                    if not out["success"]:
-                        raise ValueError("Could not untransform parameters.")
-                    unconstrained[s] = out["x"]
+                unconstrained[s] = np.log(np.maximum(probs, floor)) - np.log(
+                    max(last, floor)
+                )
 
         # Do not do anything for the rest of the parameters
 
@@ -1756,28 +1937,44 @@ class HamiltonFilterResults:
 
     Attributes
     ----------
+    model : MarkovSwitching instance
+        The model.
     nobs : int
         Number of observations.
+    order : int
+        The order of the model.
     k_regimes : int
         The number of unobserved regimes.
     regime_transition : ndarray
-        The regime transition matrix.
+        The regime transition matrix, shaped (k_regimes, k_regimes, 1), or
+        (k_regimes, k_regimes, nobs) with time-varying transition
+        probabilities.
     initialization : str
         Initialization method for regime probabilities.
     initial_probabilities : ndarray
-        Initial regime probabilities
+        Initial regime probabilities, shaped (k_regimes,).
     conditional_loglikelihoods : ndarray
         The loglikelihood values at each time period, conditional on regime.
     predicted_joint_probabilities : ndarray
         Predicted joint probabilities at each time period.
+    predicted_marginal_probabilities : ndarray
+        Predicted marginal probabilities Pr[S_t = s_t | Y_{t-1}] at each
+        time period, shaped (k_regimes, nobs).
     filtered_marginal_probabilities : ndarray
-        Filtered marginal probabilities at each time period.
+        Filtered marginal probabilities Pr[S_t = s_t | Y_t] at each time
+        period, shaped (k_regimes, nobs).
     filtered_joint_probabilities : ndarray
         Filtered joint probabilities at each time period.
     joint_loglikelihoods : ndarray
-        The likelihood values at each time period.
+        The loglikelihood values at each time period, log f(y_t | Y_{t-1}),
+        shaped (nobs,).
     llf_obs : ndarray
-        The loglikelihood values at each time period.
+        The loglikelihood values at each time period (the same array as
+        `joint_loglikelihoods`).
+    llf : float
+        The loglikelihood, the sum of `llf_obs`.
+    expected_durations : ndarray
+        The expected duration of each regime, see the property.
     """
 
     def __init__(self, model, result):
@@ -1813,6 +2010,12 @@ class HamiltonFilterResults:
 
     @property
     def predicted_marginal_probabilities(self):
+        """
+        (array) Predicted marginal probabilities, shaped (k_regimes, nobs).
+
+        Pr[S_t = s_t | Y_{t-1}], computed from
+        `predicted_joint_probabilities` by summing over the previous regimes.
+        """
         if self._predicted_marginal_probabilities is None:
             self._predicted_marginal_probabilities = self.predicted_joint_probabilities
             for _ in range(self._predicted_marginal_probabilities.ndim - 2):
@@ -1825,6 +2028,12 @@ class HamiltonFilterResults:
     def expected_durations(self):
         """
         (array) Expected duration of a regime, possibly time-varying.
+
+        1 / (1 - p_ii), where p_ii is the probability of staying in regime
+        i. Shaped (k_regimes,), or (nobs, k_regimes) with time-varying
+        transition probabilities. If a regime is absorbing (p_ii = 1) in a
+        period, its expected duration in that period is inf and those of the
+        other regimes are nan.
         """
         # It is possible that we will have a degenerate system, so that there
         # is no possibility of transitioning to a different state. In that
@@ -1853,9 +2062,10 @@ class KimSmootherResults(HamiltonFilterResults):
     ----------
     model : MarkovSwitching instance
         The model object.
-    result : dict
-        A dictionary containing two keys: 'smoothed_joint_probabilities' and
-        'smoothed_marginal_probabilities'.
+    result : Bunch
+        A Bunch object containing the raw Hamilton filter output (see
+        `HamiltonFilterResults`) and the Kim smoother output
+        `smoothed_joint_probabilities` and `smoothed_marginal_probabilities`.
 
     Attributes
     ----------
@@ -1866,7 +2076,13 @@ class KimSmootherResults(HamiltonFilterResults):
     smoothed_joint_probabilities : ndarray
         Smoothed joint probabilities at each time period.
     smoothed_marginal_probabilities : ndarray
-        Smoothed marginal probabilities at each time period.
+        Smoothed marginal probabilities Pr[S_t = s_t | Y_T] at each time
+        period, shaped (k_regimes, nobs).
+
+    See Also
+    --------
+    HamiltonFilterResults
+        The other attributes.
     """
 
     def __init__(self, model, result):
@@ -1888,11 +2104,15 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
         The fitted model instance
     params : ndarray
         Fitted parameters
-    filter_results : HamiltonFilterResults or KimSmootherResults instance
+    results : HamiltonFilterResults or KimSmootherResults instance
         The underlying filter and, optionally, smoother output
     cov_type : str, optional
         The type of covariance matrix estimator to use. Can be one of 'approx',
-        'opg', 'robust', or 'none'.
+        'opg', 'robust', or 'none'. Default is 'opg'.
+    cov_kwds : dict, optional
+        Keywords for alternative covariance estimators.
+    **kwargs
+        Not used.
 
     Attributes
     ----------
@@ -1900,12 +2120,61 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
         A reference to the model that was fit.
     filter_results : HamiltonFilterResults or KimSmootherResults instance
         The underlying filter and, optionally, smoother output
-    nobs : float
+    smoother_results : KimSmootherResults instance or None
+        The underlying smoother output, or None if only the filter was
+        applied.
+    nobs : int
         The number of observations used to fit the model.
     params : ndarray
         The parameters of the model.
     scale : float
         This is currently set to 1.0 and not used by the model or its results.
+    cov_type : str
+        The type of covariance matrix estimator used.
+    regime_transition : ndarray
+        The regime transition matrix, see `HamiltonFilterResults`.
+    initial_probabilities : ndarray
+        Initial regime probabilities, shaped (k_regimes,).
+    predicted_marginal_probabilities : ndarray or DataFrame
+        Pr[S_t = s_t | Y_{t-1}], shaped (nobs, k_regimes). A DataFrame indexed
+        like the data if the model was created with pandas data.
+    filtered_marginal_probabilities : ndarray or DataFrame
+        Pr[S_t = s_t | Y_t], shaped (nobs, k_regimes). A DataFrame indexed
+        like the data if the model was created with pandas data.
+    smoothed_marginal_probabilities : ndarray, DataFrame or None
+        Pr[S_t = s_t | Y_T], shaped (nobs, k_regimes). A DataFrame indexed
+        like the data if the model was created with pandas data, and None if
+        only the filter was applied.
+    predicted_joint_probabilities : ndarray
+        Predicted joint probabilities, see `HamiltonFilterResults`.
+    filtered_joint_probabilities : ndarray
+        Filtered joint probabilities, see `HamiltonFilterResults`.
+    smoothed_joint_probabilities : ndarray or None
+        Smoothed joint probabilities, see `KimSmootherResults`, or None if
+        only the filter was applied.
+    joint_loglikelihoods : ndarray
+        The loglikelihood values at each time period, log f(y_t | Y_{t-1}),
+        shaped (nobs,).
+    expected_durations : ndarray or DataFrame
+        The expected duration of each regime, see
+        `HamiltonFilterResults.expected_durations`. With time-varying
+        transition probabilities and pandas data, a DataFrame indexed like
+        the data.
+
+    Notes
+    -----
+    The covariance matrices are pseudo-inverses, and their rank decides
+    whether `summary` warns that the covariance matrix is singular. Both are
+    computed for the matrices scaled to a unit diagonal, so that they do not
+    depend on the units of the parameters.
+
+    .. versionchanged:: 0.16.0
+
+       The pseudo-inverses and the ranks were computed for the unscaled
+       matrices, which cut off the directions of parameters with much less
+       information than others, such as the variance of data in large units:
+       for a Markov switching model of data scaled by 1e4, every covariance
+       matrix could be wrong and `summary` warned that it was singular.
     """
 
     use_t = False
@@ -1930,28 +2199,28 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
         self.k_regimes = model.k_regimes
 
         # Setup covariance matrix notes dictionary
-        if not hasattr(self, "cov_kwds"):
-            self.cov_kwds = {}
+        self.cov_kwds = {}
         self.cov_type = cov_type
 
         # Setup the cache
         self._cache = {}
 
-        # Handle covariance matrix calculation
-        if cov_kwds is None:
-            cov_kwds = {}
+        # Handle covariance matrix calculation; copy cov_kwds so that the
+        # caller's dict does not change
+        cov_kwds = {} if cov_kwds is None else dict(cov_kwds)
         self._cov_approx_complex_step = cov_kwds.pop("approx_complex_step", True)
         self._cov_approx_centered = cov_kwds.pop("approx_centered", False)
         try:
             self._rank = None
             self._get_robustcov_results(cov_type=cov_type, use_self=True, **cov_kwds)
         except np.linalg.LinAlgError:
-            self._rank = 0
+            # As for cov_type="none": no note on the rank in the summary
+            self._rank = np.nan
             k_params = len(self.params)
             self.cov_params_default = np.zeros((k_params, k_params)) * np.nan
-            self.cov_kwds["cov_type"] = (
-                "Covariance matrix could not be calculated: singular."
-                " information matrix."
+            self.cov_kwds["description"] = (
+                "Covariance matrix could not be calculated: the information"
+                " matrix is not finite or is singular."
             )
 
         # Copy over arrays
@@ -2010,26 +2279,21 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
             res = self
         else:
             raise NotImplementedError
-            res = self.__class__(
-                self.model,
-                self.params,
-                normalized_cov_params=self.normalized_cov_params,
-                scale=self.scale,
-            )
 
         # Set the new covariance type
         res.cov_type = cov_type
         res.cov_kwds = {}
 
-        approx_type_str = "complex-step"
+        if self._cov_approx_complex_step:
+            approx_type_str = "complex-step"
+        elif self._cov_approx_centered:
+            approx_type_str = "centered finite differences"
+        else:
+            approx_type_str = "finite differences"
 
         # Calculate the new covariance matrix
         k_params = len(self.params)
-        if k_params == 0:
-            res.cov_params_default = np.zeros((0, 0))
-            res._rank = 0
-            res.cov_kwds["description"] = "No parameters estimated."
-        elif cov_type == "custom":
+        if cov_type == "custom":
             res.cov_type = kwargs["custom_cov_type"]
             res.cov_params_default = kwargs["custom_cov_params"]
             res.cov_kwds["description"] = kwargs["custom_description"]
@@ -2058,6 +2322,64 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
 
         return res
 
+    def _finite_difference_epsilon(self, s):
+        # Steps of finite-difference derivatives at params,
+        # EPS**(1/s) * max(|params|, floor), relative to the parameters. Steps
+        # relative to a parameter that is zero, or close to zero, would be so
+        # small that rounding errors dominate, so they are floored, as in
+        # `MarkovSwitching.hessian`, by the smaller of 0.1 and the scale of the
+        # parameter in one observation, the inverse of the root mean square of
+        # its scores. These scores are finite differences with steps relative
+        # to the parameters (those of a parameter of 0.1 for a parameter that
+        # is zero). The floor only matters for parameters below 0.1.
+        params = self.params
+        centered = self._cov_approx_centered
+        eps = np.finfo(float).eps
+        floor = np.full(params.shape, 0.1)
+        small = np.abs(params) < 0.1
+        if np.any(small):
+
+            def loglikeobs(small_params):
+                full_params = params.copy()
+                full_params[small] = small_params
+                return self.model.loglikeobs(full_params)
+
+            small_params = params[small]
+            score_obs = approx_fprime(
+                small_params,
+                loglikeobs,
+                epsilon=eps ** (1 / (3 if centered else 2))
+                * np.where(small_params != 0, np.abs(small_params), 0.1),
+                centered=centered,
+            )
+            rms = np.sqrt(np.mean(score_obs**2, axis=0))
+            floor[small] = 1 / np.fmax(rms, 10)
+        return eps ** (1 / s) * np.maximum(np.abs(params), floor)
+
+    def _hessian(self):
+        # The Hessian of the loglikelihood at params, by the method that
+        # cov_kwds selects
+        if self._cov_approx_complex_step:
+            return self.model.hessian(self.params, transformed=True)
+        if self._cov_approx_centered:
+            epsilon = self._finite_difference_epsilon(4)
+            return approx_hess3(self.params, self.model.loglike, epsilon=epsilon)
+        epsilon = self._finite_difference_epsilon(3)
+        return approx_hess1(self.params, self.model.loglike, epsilon=epsilon)
+
+    def _score_obs(self):
+        # The score of each observation at params, by the method that
+        # cov_kwds selects
+        if self._cov_approx_complex_step:
+            return self.model.score_obs(self.params, transformed=True)
+        centered = self._cov_approx_centered
+        return approx_fprime(
+            self.params,
+            self.model.loglikeobs,
+            epsilon=self._finite_difference_epsilon(3 if centered else 2),
+            centered=centered,
+        )
+
     @cache_readonly
     def aic(self):
         """
@@ -2078,10 +2400,10 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
     def cov_params_approx(self):
         """
         (array) The variance / covariance matrix. Computed using the numerical
-        Hessian approximated by complex step or finite differences methods.
+        Hessian approximated by complex-step differentiation.
         """
-        evaluated_hessian = self.model.hessian(self.params, transformed=True)
-        neg_cov, singular_values = pinv_extended(evaluated_hessian)
+        evaluated_hessian = self._hessian()
+        neg_cov, singular_values = _pinv_extended_scaled(evaluated_hessian)
 
         if self._rank is None:
             self._rank = np.linalg.matrix_rank(np.diag(singular_values))
@@ -2094,8 +2416,10 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
         (array) The variance / covariance matrix. Computed using the outer
         product of gradients method.
         """
-        score_obs = self.model.score_obs(self.params, transformed=True).T
-        cov_params, singular_values = pinv_extended(np.inner(score_obs, score_obs))
+        score_obs = self._score_obs().T
+        cov_params, singular_values = _pinv_extended_scaled(
+            np.inner(score_obs, score_obs)
+        )
 
         if self._rank is None:
             self._rank = np.linalg.matrix_rank(np.diag(singular_values))
@@ -2107,14 +2431,23 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
         """
         (array) The QMLE variance / covariance matrix. Computed using the
         numerical Hessian as the evaluated hessian.
+
+        .. versionchanged:: 0.16.0
+
+           For results with ``cov_type="robust"``, the rank of this matrix
+           decides whether ``summary`` warns that the covariance matrix is
+           singular. The rank of the outer product of gradients matrix was
+           used.
         """
+        # If this is the covariance matrix of the results, the rank is that of
+        # this matrix, not that of the OPG matrix, which sets it first
+        set_rank = self._rank is None
         cov_opg = self.cov_params_opg
-        evaluated_hessian = self.model.hessian(self.params, transformed=True)
-        cov_params, singular_values = pinv_extended(
+        evaluated_hessian = self._hessian()
+        cov_params, singular_values = _pinv_extended_scaled(
             np.dot(np.dot(evaluated_hessian, cov_opg), evaluated_hessian)
         )
-
-        if self._rank is None:
+        if set_rank:
             self._rank = np.linalg.matrix_rank(np.diag(singular_values))
 
         return cov_params
@@ -2122,7 +2455,10 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
     @cache_readonly
     def fittedvalues(self):
         """
-        (array) The predicted values of the model. An (nobs x k_endog) array.
+        (array) The predicted values of the model, shaped (nobs,).
+
+        A Series indexed like the data if the model was created with pandas
+        data.
         """
         return self.model.predict(self.params)
 
@@ -2137,7 +2473,8 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
     @cache_readonly
     def llf_obs(self):
         """
-        (float) The value of the log-likelihood function evaluated at `params`.
+        (array) The value of the log-likelihood function for each
+        observation, evaluated at `params`, shaped (nobs,).
         """
         return self.model.loglikeobs(self.params)
 
@@ -2151,12 +2488,20 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
     @cache_readonly
     def resid(self):
         """
-        (array) The model residuals. An (nobs x k_endog) array.
+        (array) The model residuals, shaped (nobs,).
+
+        A Series indexed like the data if the model was created with pandas
+        data.
         """
         return self.model.endog - self.fittedvalues
 
     @property
     def joint_likelihoods(self):
+        """
+        (array) The likelihood values at each time period, f(y_t | Y_{t-1}).
+
+        The exponential of `joint_loglikelihoods`, shaped (nobs,).
+        """
         return np.exp(self.joint_loglikelihoods)
 
     def predict(self, start=None, end=None, probabilities=None, conditional=False):
@@ -2169,6 +2514,14 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
             Zero-indexed observation number at which to start forecasting,
             i.e., the first forecast is start. Can also be a date string to
             parse or a datetime type. Default is the zeroth observation.
+
+            .. versionchanged:: 0.16.0
+
+               The default is the zeroth observation also for data with a
+               ``RangeIndex`` that does not start at zero, such as a
+               ``MarkovAutoregression`` of a Series with the default index.
+               Before, the first label of the index was used as a location,
+               so the first predictions were missing and ``resid`` raised.
         end : int, str, or datetime, optional
             Zero-indexed observation number at which to end forecasting, i.e.,
             the last forecast is end. Can also be a date string to
@@ -2181,6 +2534,12 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
             prediction as a weighted average. If a string, can be 'predicted',
             'filtered', or 'smoothed'. Otherwise can be an array of
             probabilities to use. Default is smoothed.
+
+            .. versionchanged:: 0.16.0
+
+               An ndarray of joint probabilities, shaped like the
+               ``smoothed_joint_probabilities`` of the results, is accepted.
+               Before, an ndarray raised ValueError.
         conditional : bool or int, optional
             Whether or not to return predictions conditional on current or
             past regimes. If False, returns a single vector of weighted
@@ -2188,11 +2547,43 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
             current regime. For larger integers, returns predictions
             conditional on the current regime and some number of past regimes.
 
+            .. versionchanged:: 0.16.0
+
+               With `start` or `end`, conditional predictions are selected
+               along the time axis. Before, the selection was applied to the
+               regime axis, so the result had every period and the wrong
+               regimes (none if `start` was at least ``k_regimes``).
+
+               With a single observation (``nobs`` 1), predictions are
+               computed as with more observations. Before, the last regime
+               axis was taken for the time axis, so only the predictions for
+               the first regime of that axis were returned, without a time
+               axis: for ``MarkovRegression`` also with `conditional` False
+               (and so in ``fittedvalues`` and ``resid``), for
+               ``MarkovAutoregression`` with `conditional` at least
+               ``order``.
+
+               A ``MarkovAutoregression`` prediction conditional on the
+               current regime and fewer than ``order`` past regimes (True or
+               1 to ``order``) is the expected value given those regimes.
+               Before, it was multiplied by their probability, so it was
+               shrunk toward zero where that probability was below one.
+               Where the probability is zero, the prediction is NaN.
+
         Returns
         -------
-        predict : ndarray
-            Array of out of in-sample predictions and / or out-of-sample
-            forecasts. An (npredict x k_endog) array.
+        predict : ndarray or Series
+            Array of in-sample predictions. If `conditional` is False, it is
+            shaped (npredict,), and a Series indexed like the data if the
+            model was created with pandas data. Otherwise its leading
+            dimensions, each of length k_regimes, index the current regime
+            and the conditioning past regimes.
+
+        Raises
+        ------
+        NotImplementedError
+            If `end` is beyond the end of the sample. Out-of-sample
+            forecasting is not implemented.
         """
         return self.model.predict(
             self.params,
@@ -2221,6 +2612,12 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
         -------
         forecast : ndarray
             Array of out of sample forecasts. A (steps x k_endog) array.
+
+        Raises
+        ------
+        NotImplementedError
+            Always. Out-of-sample forecasting is not implemented for Markov
+            switching models.
         """
         raise NotImplementedError
 
@@ -2243,6 +2640,11 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
         display_params : bool, optional
             Whether or not to display tables of estimated parameters. Default
             is True. Usually only used internally.
+
+            .. versionchanged:: 0.16.0
+
+               ``display_params=False`` leaves out the parameter tables.
+               Before, it was ignored.
 
         Returns
         -------
@@ -2299,8 +2701,7 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
             ("HQIC", [f"{self.hqic:#5.3f}"]),
         ]
 
-        if hasattr(self, "cov_type"):
-            top_left.append(("Covariance Type:", [self.cov_type]))
+        top_left.append(("Covariance Type:", [self.cov_type]))
 
         summary = Summary()
         summary.add_table_2cols(self, gleft=top_left, gright=top_right, title=title)
@@ -2327,7 +2728,6 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
 
             return summary_params(
                 res,
-                yname=None,
                 xname=param_names,
                 alpha=alpha,
                 use_t=False,
@@ -2352,25 +2752,26 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
 
         for i in range(self.k_regimes):
             mask = regime_masks[i]
-            if len(mask) > 0:
+            if display_params and len(mask) > 0:
                 table = make_table(self, mask, f"Regime {i:d} parameters")
                 summary.tables.append(table)
 
         mask = []
         for _mask in other_masks.values():
             mask.extend(_mask)
-        if len(mask) > 0:
+        if display_params and len(mask) > 0:
             table = make_table(self, mask, "Non-switching parameters")
             summary.tables.append(table)
 
         # Transition parameters
-        mask = params["regime_transition"]
-        table = make_table(self, mask, "Regime transition parameters")
-        summary.tables.append(table)
+        if display_params:
+            mask = params["regime_transition"]
+            table = make_table(self, mask, "Regime transition parameters")
+            summary.tables.append(table)
 
         # Add warnings/notes, added to text format only
         etext = []
-        if hasattr(self, "cov_type") and "description" in self.cov_kwds:
+        if "description" in self.cov_kwds:
             etext.append(self.cov_kwds["description"])
 
         if self._rank < len(self.params):
@@ -2380,10 +2781,9 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
                 " unstable."
             )
 
-        if etext:
-            etext = [f"[{i + 1}] {text}" for i, text in enumerate(etext)]
-            etext.insert(0, "Warnings:")
-            summary.add_extra_txt(etext)
+        etext = [f"[{i + 1}] {text}" for i, text in enumerate(etext)]
+        etext.insert(0, "Warnings:")
+        summary.add_extra_txt(etext)
 
         return summary
 
@@ -2402,6 +2802,17 @@ class MarkovSwitchingResultsWrapper(wrap.ResultsWrapper):
     _wrap_methods = wrap.union_dicts(
         tsbase.TimeSeriesResultsWrapper._wrap_methods, _methods
     )
+    # Conditional predictions are not indexed by dates, see predict below
+    del _wrap_methods["predict"]
+
+    def predict(self, *args, **kwargs):
+        results = object.__getattribute__(self, "_results")
+        predict = results.predict(*args, **kwargs)
+        if predict.ndim == 1:
+            predict = results.model.data.wrap_output(predict, how="dates")
+        return predict
+
+    predict.__doc__ = MarkovSwitchingResults.predict.__doc__
 
 
 wrap.populate_wrapper(MarkovSwitchingResultsWrapper, MarkovSwitchingResults)

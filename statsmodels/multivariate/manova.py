@@ -39,6 +39,18 @@ class MANOVA(Model):
         variables. An intercept is not included by default and should be added
         by the user. Models specified using a formula include an intercept by
         default.
+    missing : str, optional
+        Available options are 'none', 'drop', and 'raise'. If 'none', no nan
+        checking is done. If 'drop', any observations with nans are dropped.
+        If 'raise', an error is raised. Default is 'none'.
+    hasconst : None or bool, optional
+        Indicates whether the RHS includes a user-supplied constant. If None,
+        exog is checked for a constant. If True, a constant is not checked
+        for and k_constant is set to 1. If False, a constant is not checked
+        for and k_constant is set to 0.
+    **kwargs
+        Extra arguments that are used to set model properties when using the
+        formula interface.
 
     Attributes
     ----------
@@ -63,15 +75,25 @@ class MANOVA(Model):
     _formula_max_endog = None
 
     def __init__(self, endog, exog, missing="none", hasconst=None, **kwargs):
-        if len(endog.shape) == 1 or endog.shape[1] == 1:
+        super().__init__(endog, exog, missing=missing, hasconst=hasconst, **kwargs)
+        # self.endog is the ndarray of any array_like endog, with an (n, 1)
+        # endog squeezed to 1-d
+        if self.endog.ndim == 1:
             raise ValueError(
                 "There must be more than one dependent variable to fit MANOVA!"
             )
-        super().__init__(endog, exog, missing=missing, hasconst=hasconst, **kwargs)
         self._fittedmod = _multivariate_ols_fit(self.endog, self.exog)
 
     def fit(self):
-        raise NotImplementedError("fit is not needed to use MANOVA. Call"
+        """
+        Not used, MANOVA has no fit step
+
+        Raises
+        ------
+        NotImplementedError
+            Always. Call ``mv_test`` directly on the MANOVA instance.
+        """
+        raise NotImplementedError("fit is not needed to use MANOVA. Call "
                                   "mv_test directly on a MANOVA instance.")
 
     @Substitution(hypotheses_doc=_hypotheses_doc)
@@ -98,16 +120,29 @@ class MANOVA(Model):
         -----
         Testing the linear hypotheses
 
-            L * params * M = 0
+            L * params * M = C
 
         where `params` is the regression coefficient matrix for the
-        linear model y = x * params
+        linear model y = x * params, `L` is the contrast matrix, `M` is the
+        dependent variable transform matrix and C is the constant matrix.
 
         If the model is not specified using the formula interface, then the
         hypotheses test each included exogenous variable, one at a time. In
         most applications with categorical variables, the ``from_formula``
         interface should be preferred when specifying a model since it
         provides knowledge about the model when specifying the hypotheses.
+
+        With the formula interface, the default hypotheses test, for each
+        term, that the coefficients of the columns of that term are zero.
+        When the model has an interaction, the test of a main effect
+        therefore depends on the coding of the categorical variables. With
+        the default treatment coding, the test of ``A`` in ``A * B`` is a
+        test of the effect of ``A`` at the reference level of ``B``. Sum or
+        Helmert coding, for example ``C(A, Sum) * C(B, Sum)``, gives the
+        type III tests of R's ``car::Anova(..., type=3)`` with ``contr.sum``
+        contrasts. For balanced data these equal the sequential tests of R's
+        ``summary(manova(...))``. The test of the interaction does not
+        depend on the coding.
         """
         if hypotheses is None:
             if (
@@ -123,7 +158,7 @@ class MANOVA(Model):
 
                 for key in terms:
                     if skip_intercept_test and (
-                        key == "Intercept" or key == mgr.intercept_term
+                        key in ("Intercept", mgr.intercept_term)
                     ):
                         continue
                     L_contrast = np.eye(self.exog.shape[1])[terms[key], :]

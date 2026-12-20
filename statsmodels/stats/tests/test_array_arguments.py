@@ -20,8 +20,11 @@ from statsmodels.stats.multivariate import (
     test_cov_diagonal as cov_diagonal,
     test_cov_spherical as cov_spherical,
 )
+from statsmodels.stats.nonparametric import rank_compare_2indep
 from statsmodels.stats.oneway import equivalence_oneway
 from statsmodels.stats.proportion import (
+    binom_test,
+    binom_test_reject_interval,
     binom_tost_reject_interval,
     power_binom_tost,
     power_proportions_2indep,
@@ -40,11 +43,12 @@ from statsmodels.stats.rates import (
     tolerance_int_poisson,
     tost_poisson_2indep,
 )
-from statsmodels.stats.weightstats import zconfint, ztest
+from statsmodels.stats.weightstats import CompareMeans, DescrStatsW, zconfint, ztest
 
 NAN = np.nan
 _rs = np.random.default_rng(987654)
 X1 = _rs.standard_normal(40)
+X2 = _rs.standard_normal(25) + 0.3
 GROUPS = [_rs.standard_normal(30), _rs.standard_normal(30) + 0.1, _rs.standard_normal(30)]
 COV = np.eye(3) + 0.2
 TABLE = np.array([[10, 5], [4, 12]])
@@ -98,14 +102,21 @@ CASES = [
     ("samplesize_proportions_2indep_onetail-prop2", samplesize_proportions_2indep_onetail, dict(diff=0.1, power=0.8), "prop2", (0.2, 0.3), ([0.2, 1.2], [0.2, -0.1], [0.2, NAN]), "prop2 must be in the range"),
     ("power_proportions_2indep-diff", partial(power_proportions_2indep, return_results=False), dict(prop2=0.2, nobs1=100), "diff", (0.1, 0.15), ([0.1, 0.9], [0.1, -0.3], [0.1, NAN]), "diff must keep"),
     ("power_proportions_2indep-prop2", partial(power_proportions_2indep, return_results=False), dict(diff=0.1, nobs1=100), "prop2", (0.2, 0.3), ([0.2, 1.2], [0.2, -0.1], [0.2, NAN]), "prop2 must be in the range"),
+    ("binom_test-prop", partial(binom_test, alternative="larger"), dict(count=3, nobs=10), "prop", (0.3, 0.5), ([0.3, 1.5], [0.3, -0.1], [0.3, NAN]), "p must be in range"),
+    ("binom_test-nobs", partial(binom_test, alternative="smaller"), dict(count=3, prop=0.5), "nobs", (10, 12), ([10, 0], [10, -4], [10, NAN]), "nobs must be positive"),
+    ("binom_test-count", partial(binom_test, alternative="larger"), dict(nobs=10, prop=0.5), "count", (3, 4), ([3, -1],), "count must be non-negative"),
+    ("binom_test-count-exceeds-nobs", partial(binom_test, alternative="smaller"), dict(nobs=10, prop=0.5), "count", (3, 4), ([3, 11],), "count must not exceed nobs"),
+    ("binom_test_reject_interval-alpha", binom_test_reject_interval, dict(value=0.4, nobs=100), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
+    ("binom_test_reject_interval-value", binom_test_reject_interval, dict(nobs=100, alpha=0.05), "value", (0.3, 0.5), ([0.3, 1.5], [0.3, -0.1], [0.3, NAN]), "value must be in the range"),
+    ("binom_test_reject_interval-nobs", binom_test_reject_interval, dict(value=0.4, alpha=0.05), "nobs", (10, 12), ([10, 0], [10, -4], [10, NAN]), "nobs must be positive"),
     ("binom_tost_reject_interval-alpha", binom_tost_reject_interval, dict(low=0.4, upp=0.6, nobs=100), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
     ("binom_tost_reject_interval-low", binom_tost_reject_interval, dict(upp=0.6, nobs=100, alpha=0.05), "low", (0.4, 0.45), ([0.4, 0.7], [0.4, NAN]), "equivalence interval"),
     ("binom_tost_reject_interval-upp", binom_tost_reject_interval, dict(low=0.4, nobs=100, alpha=0.05), "upp", (0.6, 0.65), ([0.6, 0.3], [0.6, NAN]), "equivalence interval"),
     ("power_binom_tost-alpha", power_binom_tost, dict(low=0.4, upp=0.6, nobs=100, p_alt=0.5), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
     ("power_binom_tost-low", power_binom_tost, dict(upp=0.6, nobs=100, p_alt=0.5, alpha=0.05), "low", (0.4, 0.45), ([0.4, 0.7], [0.4, NAN]), "equivalence interval"),
     ("power_binom_tost-upp", power_binom_tost, dict(low=0.4, nobs=100, p_alt=0.5, alpha=0.05), "upp", (0.6, 0.65), ([0.6, 0.3], [0.6, NAN]), "equivalence interval"),
-    ("power_ztost_prop-alpha", power_ztost_prop, dict(low=0.4, upp=0.6, nobs=200, p_alt=0.5), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
-    ("power_ztost_prop-low", power_ztost_prop, dict(upp=0.6, nobs=200, p_alt=0.5, alpha=0.05), "low", (0.4, 0.45), ([0.4, 0.7], [0.4, NAN]), "equivalence interval"),
+    ("power_ztost_prop-alpha", power_ztost_prop, dict(low=0.4, upp=0.6, nobs=200, p_alt=0.5, nested_limits=False), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
+    ("power_ztost_prop-low", power_ztost_prop, dict(upp=0.6, nobs=200, p_alt=0.5, alpha=0.05, nested_limits=False), "low", (0.4, 0.45), ([0.4, 0.7], [0.4, NAN]), "equivalence interval"),
     ("TTestPower-alpha", lambda **kw: smpower.TTestPower().power(**kw), dict(effect_size=0.5, nobs=20), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
     ("NormalIndPower-alpha", lambda **kw: smpower.NormalIndPower().power(**kw), dict(effect_size=0.5, nobs1=20), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
     ("FTestPower-alpha", lambda **kw: smpower.FTestPower().power(**kw), dict(effect_size=0.3, df_num=3, df_denom=40), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
@@ -115,6 +126,11 @@ CASES = [
     ("log_riskratio_confint-alpha", lambda **kw: Table2x2(TABLE).log_riskratio_confint(**kw), dict(), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
     ("riskratio_confint-alpha", lambda **kw: Table2x2(TABLE).riskratio_confint(**kw), dict(), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
     ("zconfint-alpha", partial(zconfint, X1), dict(), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
+    ("tconfint_mean-alpha", lambda **kw: DescrStatsW(X1).tconfint_mean(**kw), dict(), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
+    ("tconfint_mean-alpha-larger", lambda **kw: DescrStatsW(X1).tconfint_mean(alternative="larger", **kw), dict(), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
+    ("tconfint_mean-alpha-smaller", lambda **kw: DescrStatsW(X1).tconfint_mean(alternative="smaller", **kw), dict(), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
+    ("tconfint_diff-alpha", lambda **kw: CompareMeans(DescrStatsW(X1), DescrStatsW(X2)).tconfint_diff(**kw), dict(), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
+    ("rank_compare_2indep-conf_int-alpha", lambda **kw: rank_compare_2indep(X1, X2).conf_int(**kw), dict(), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
     ("zconfint-ddof", partial(zconfint, X1), dict(), "ddof", (1.0, 0.0), ([1.0, -1.0], [1.0, NAN]), "ddof must be non-negative"),
     ("ztest-ddof", lambda **kw: ztest(X1, **kw)[1], dict(), "ddof", (1.0, 0.0), ([1.0, -1.0], [1.0, NAN]), "ddof must be non-negative"),
     ("equivalence_oneway-equiv_margin", _equiv_oneway, dict(), "equiv_margin", (0.5, 0.8), ([0.5, 0.0], [0.5, -1.0], [0.5, NAN]), "equiv_margin must be positive"),

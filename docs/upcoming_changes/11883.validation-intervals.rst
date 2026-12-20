@@ -1,0 +1,4 @@
+- ``Runs`` raises a ``ValueError`` for an empty ``x`` and values other than 0
+  and 1, and ``runstest_1samp`` for an empty ``x`` and NaN; they gave
+  meaningless results such as z = -inf or p = 2e-6. A bool ``cutoff`` raises a
+  ``TypeError``. :pr:`11883`

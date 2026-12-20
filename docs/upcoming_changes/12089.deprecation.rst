@@ -1,0 +1,4 @@
+- ``score_test`` with ``hypothesis="separate"`` and ``params_constrained``,
+  where the restrictions are not known, warns with a ``FutureWarning`` and
+  returns the previous statistics. It will raise after statsmodels 0.18 is
+  released. :pr:`12089`

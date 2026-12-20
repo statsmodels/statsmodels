@@ -1,0 +1,2 @@
+- ``TreatmentEffect`` accepts a list, a tuple or a one-column DataFrame as
+  ``treatment``, which raised. :pr:`12131`

@@ -6,8 +6,11 @@ License: BSD-3
 
 """
 
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
+import pandas as pd
 import pytest
 
 from statsmodels.regression.linear_model import OLS
@@ -28,6 +31,7 @@ from statsmodels.stats.oneway import (
     equivalence_oneway_generic,
     f2_to_wellek,
     fstat_to_wellek,
+    icc_oneway,
     power_equivalence_oneway,
     wellek_to_f2,
 )
@@ -154,6 +158,25 @@ def test_effectsize_fstat_stata():
     assert_allclose(ci_es.ci_omega2, (lb_omega2, ub_omega2), rtol=0.025)
 
 
+def test_convert_effectsize_fsqu():
+    # f2 = eta2 / (1 - eta2), e.g. eta2 = 0.2 is f2 = 0.2 / 0.8 = 0.25
+    f2 = np.array([0.05, 0.25, 4.0])
+    eta2 = np.array([1 / 21, 0.2, 0.8])
+    res = smo.convert_effectsize_fsqu(f2=f2)
+    assert_allclose(res.f2, f2, rtol=1e-13)
+    assert_allclose(res.eta2, eta2, rtol=1e-13)
+    res = smo.convert_effectsize_fsqu(eta2=eta2)
+    assert_allclose(res.f2, f2, rtol=1e-13)
+    assert_allclose(res.eta2, eta2, rtol=1e-13)
+    # f2 is used if both are given
+    res = smo.convert_effectsize_fsqu(f2=0.25, eta2=0.5)
+    assert_allclose(res.eta2, 0.2, rtol=1e-13)
+    # nothing to convert
+    res = smo.convert_effectsize_fsqu()
+    assert res.f2 is None
+    assert res.eta2 is None
+
+
 @pytest.mark.parametrize("center", ["median", "mean", "trimmed"])
 def test_scale_transform(center):
     rs = np.random.RandomState(32832187)
@@ -182,8 +205,57 @@ def test_scale_transform_transform_options(transform):
 
     with pytest.raises(ValueError, match="transform"):
         scale_transform(x, center="median", transform="not-a-transform")
+    # neither a string nor a callable
+    with pytest.raises(ValueError, match="transform should be"):
+        scale_transform(x, center="median", transform=5)
     with pytest.raises(ValueError, match="center"):
         scale_transform(x, center="not-a-center", transform="abs")
+
+
+# Reference values from R 4.6.2, with y and g as below
+# > g <- c(rep(c("b", "a", "c"), 6), "c", "c", "a", "b")
+# > oneway.test(y ~ g, var.equal = FALSE)  # use_var="unequal"
+# > oneway.test(y ~ g, var.equal = TRUE)  # use_var="equal"
+ANOVA_LONG_Y = np.array(
+    [2.9, 3.0, 2.5, 2.6, 3.2, 3.8, 2.7, 4.0, 2.4, 2.8, 3.4]
+    + [3.7, 2.2, 2.0, 4.1, 4.5, 3.9, 4.2, 3.7, 4.4, 5.0, 3.6]
+)
+ANOVA_LONG_G = np.array(list("bac" * 6 + "ccab"))
+
+
+@pytest.mark.parametrize(
+    "use_var, expected",
+    [
+        ("unequal", [1.019213294913495, 2, 12.294721974921492, 0.389444024572197]),
+        ("equal", [0.953965183752419, 2, 19, 0.402906506831468]),
+    ],
+)
+def test_anova_oneway_long_format(use_var, expected):
+    # data in long format, the group labels are strings in no sorted order
+    y, g = ANOVA_LONG_Y, ANOVA_LONG_G
+    res = anova_oneway(y, groups=g, use_var=use_var)
+    assert_allclose([res.statistic, *res.df, res.pvalue], expected, rtol=1e-12)
+    assert_equal(res.nobs, [7, 7, 8])
+
+    # the same samples in wide format, also with trimming and use_var="bf"
+    data = [y[g == label] for label in ["c", "a", "b"]]
+    for uv in [use_var, "bf"]:
+        for trim_frac in [0, 0.2]:
+            res_long = anova_oneway(y, groups=g, use_var=uv, trim_frac=trim_frac)
+            res_wide = anova_oneway(data, use_var=uv, trim_frac=trim_frac)
+            assert_allclose(res_long.statistic, res_wide.statistic, rtol=1e-13)
+            assert_allclose(res_long.pvalue, res_wide.pvalue, rtol=1e-13)
+            assert_allclose(res_long.df, res_wide.df, rtol=1e-13)
+
+
+def test_anova_data_not_1d_raises():
+    rng = np.random.default_rng(5639371)
+    data = [rng.standard_normal((10, 1)), rng.standard_normal((12, 1))]
+    with pytest.raises(ValueError, match="data arrays have to be one-dimensional"):
+        anova_oneway(data)
+    means = np.array([[0.0], [1.0]])
+    with pytest.raises(ValueError, match="has to be one-dimensional"):
+        anova_generic(means, np.ones(2), np.array([10, 12]))
 
 
 class TestOnewayEquivalenc:
@@ -358,6 +430,33 @@ class TestOnewayEquivalenc:
             margin_type="f2",
         )
         assert_allclose(pow_, 0.1552, atol=0.007)
+
+    @pytest.mark.parametrize("margin_type", ["f2", "wellek"])
+    def test_equivalence_critical_effectsize(self, margin_type):
+        # the effect size and its critical value are in the units of
+        # margin_type: f_stat / nobs_t for "f2" and
+        # f_stat * (n_groups - 1) / nobs_mean for "wellek"
+        from scipy import special
+
+        nobs = self.nobs
+        nobs_t = nobs.sum()
+        n_groups = self.n_groups
+        res0 = anova_generic(self.means, self.stds**2, nobs, use_var="equal")
+        f_stat = res0.statistic
+        if margin_type == "f2":
+            margin, scale = 0.05, 1 / nobs_t
+            nc = nobs_t * margin
+        else:
+            margin, scale = 0.5, (n_groups - 1) / self.nobs_mean
+            nc = self.nobs_mean * margin**2
+        res = equivalence_oneway_generic(
+            f_stat, n_groups, nobs, margin, res0.df, margin_type=margin_type
+        )
+        assert_allclose(res.effectsize, f_stat * scale, rtol=1e-13)
+        assert_allclose(res.crit_es, res.crit_f * scale, rtol=1e-13)
+        # the critical value is the alpha quantile at the margin
+        assert_allclose(special.ncfdtr(*res0.df, nc, res.crit_f), 0.05, rtol=1e-8)
+        assert_equal(res.reject, f_stat < res.crit_f)
 
 
 class TestOnewayScale:
@@ -638,6 +737,56 @@ class TestOnewayScale:
         assert_allclose(res.statistic, res2.statistic, rtol=1e-13)
         assert_allclose(res.df, res2.df)
 
+    @pytest.mark.parametrize("container", ["ndarray", "list", "frame"])
+    def test_long_format(self, container):
+        # groups was documented but not a parameter
+        y = np.concatenate(self.data)
+        nobs = [len(x) for x in self.data]
+        labels = np.repeat(["c", "a", "b"], nobs)
+        data = {
+            "ndarray": y,
+            "list": list(y),
+            "frame": pd.DataFrame({"y": y}),
+        }[container]
+
+        # lawstat: Test Statistic = 1.0866123063642, p-value = 0.3471072204516
+        res = smo.test_scale_oneway(
+            data,
+            method="equal",
+            center="median",
+            transform="abs",
+            trim_frac_mean=0.2,
+            groups=labels,
+        )
+        assert_allclose(res.statistic, 1.0866123063642, rtol=1e-13)
+        assert_allclose(res.pvalue, 0.3471072204516, rtol=1e-12)
+        # the samples are ordered by label, a, b, c
+        assert_equal(res.nobs, [nobs[1], nobs[2], nobs[0]])
+
+        res = smo.equivalence_scale_oneway(
+            data, 0.5, method="bf", center=0, transform="identity", groups=labels
+        )
+        res2 = equivalence_oneway(y, 0.5, groups=labels, use_var="bf")
+        assert_allclose(res.pvalue, res2.pvalue, rtol=1e-13)
+        assert_allclose(res.statistic, res2.statistic, rtol=1e-13)
+        assert_allclose(res.df, res2.df, rtol=1e-13)
+
+    def test_wide_dataframe(self):
+        # one sample per column, the columns were iterated as labels
+        from scipy import stats
+
+        nobs = min(len(x) for x in self.data)
+        samples = [x[:nobs] for x in self.data]
+        data = pd.DataFrame(np.column_stack(samples), columns=["y0", "y1", "y2"])
+        res = smo.test_scale_oneway(data, method="equal", center="median")
+        res_sp = stats.levene(*samples, center="median")
+        assert_allclose([res.statistic, res.pvalue], res_sp, rtol=1e-12)
+
+        res = smo.equivalence_scale_oneway(data, 0.5, method="unequal")
+        res2 = smo.equivalence_scale_oneway(samples, 0.5, method="unequal")
+        assert_allclose(res.pvalue, res2.pvalue, rtol=1e-13)
+        assert_allclose(res.statistic, res2.statistic, rtol=1e-13)
+
 
 class TestOnewayOLS:
 
@@ -775,6 +924,63 @@ class TestOnewayOLS:
             assert_allclose(nc_wt_vec[i], nc_wt_i, rtol=1e-13)
 
 
+@pytest.mark.parametrize("n_groups", [2, 3, 5])
+def test_simulate_equivalence_k_groups(n_groups):
+    # the simulation unpacked exactly four samples and raised for any other
+    # number of groups
+    rng_seed = 8723145
+    means = np.linspace(-0.1, 0.1, n_groups)
+    nobs = np.arange(10, 10 + 2 * n_groups, 2)
+    vars_ = np.linspace(0.5, 2.0, n_groups)
+    k_mc = 2
+    res = smo.simulate_power_equivalence_oneway(
+        means, nobs, 0.5, vars_=vars_, k_mc=k_mc, rng=np.random.default_rng(rng_seed)
+    )
+    assert res.pvalue.shape == (k_mc, 3)
+
+    # each replication by hand, with the same draws in the same order
+    rng = np.random.default_rng(rng_seed)
+    for j in range(k_mc):
+        data = [
+            m + np.sqrt(v) * rng.standard_normal(n)
+            for n, m, v in zip(nobs, means, vars_, strict=True)
+        ]
+        for i, use_var in enumerate(["unequal", "equal", "bf"]):
+            res_i = equivalence_oneway(data, 0.5, use_var=use_var)
+            assert_allclose(res.pvalue[j, i], res_i.pvalue, rtol=1e-13)
+            # Wellek's effect size, f_stat * (n_groups - 1) / nobs_mean
+            es = res_i.f_stat * (n_groups - 1) / nobs.mean()
+            assert_allclose(res.f_stat[j, i], es, rtol=1e-13)
+
+
+def test_simulate_equivalence_four_groups_unchanged():
+    # the same seed gives the same draws and results for four groups as
+    # before groups other than four were supported, the values are from the
+    # implementation that unpacked four samples (statsmodels 0.16.0.dev)
+    means = np.array([0.0, 0.1, 0.0, -0.1])
+    nobs = np.array([10, 12, 13, 15])
+    vars_ = np.array([1.0, 2.0, 1.5, 0.5])
+    res = smo.simulate_power_equivalence_oneway(
+        means, nobs, 0.5, vars_=vars_, k_mc=3, rng=np.random.default_rng(20261129)
+    )
+    f_stat = [
+        [0.04641872940842422, 0.05612791478867048, 0.05525135527886372],
+        [0.23356248381545047, 0.18666566572352136, 0.18274586810687857],
+        [0.6324359101988646, 0.34066617607772953, 0.33636618620695186],
+    ]
+    assert_allclose(res.f_stat, f_stat, rtol=1e-12)
+    pvalue = [
+        [1.4468167242846367e-06, 2.1424499882427081e-06, 2.3339789271364463e-06],
+        [2.1777106732056122e-04, 7.9743958356015855e-05, 5.6844543917975763e-05],
+        [1.1350368770709766e-02, 7.5393555724152577e-04, 4.3742132033451137e-04],
+    ]
+    # the p-values also depend on the noncentral F cdf of scipy.special, which
+    # differs between SciPy versions by up to about 3e-5 relative (1.14
+    # against 1.18); the draws themselves are checked by f_stat above
+    assert_allclose(res.pvalue, pvalue, rtol=1e-4)
+    assert res.reject.all()
+
+
 def test_simulate_equivalence():
     # regression test, needs large k_mc to be reliable
 
@@ -829,6 +1035,68 @@ def test_simulate_equivalence():
     assert_allclose(pow_, [0.147749, 0.173358, 0.177412], atol=0.007)
 
 
+def test_simulate_equivalence_defaults():
+    # the defaults are unit variances and all three use_var options
+    means = np.array([0.0, 0.1, 0.0, -0.1])
+    nobs = np.array([10, 12, 13, 15])
+    k_mc = 3
+    res = smo.simulate_power_equivalence_oneway(
+        means, nobs, 0.5, k_mc=k_mc, rng=np.random.default_rng(9876123)
+    )
+    assert res.pvalue.shape == (k_mc, 3)
+    assert res.other.shape == (k_mc, 9)
+
+    # first replication by hand, with the same draws
+    rng = np.random.default_rng(9876123)
+    data = [m + rng.standard_normal(n) for n, m in zip(nobs, means, strict=True)]
+    for i, use_var in enumerate(["unequal", "equal", "bf"]):
+        res_i = equivalence_oneway(data, 0.5, use_var=use_var)
+        assert_allclose(res.pvalue[0, i], res_i.pvalue, rtol=1e-13)
+        assert_equal(res.reject[0, i], res_i.reject)
+        assert_allclose(
+            res.other[0, 3 * i : 3 * i + 3],
+            [res_i.crit_f, res_i.crit_es, res_i.power_zero],
+            rtol=1e-13,
+        )
+        # Wellek's effect size, f_stat * (n_groups - 1) / nobs_mean
+        assert_allclose(res.f_stat[0, i], res_i.f_stat * 3 / 12.5, rtol=1e-13)
+
+
+def test_power_equivalence_oneway_options():
+    from scipy import stats
+
+    nobs_t, n_groups = 60, 3
+    df = (n_groups - 1, nobs_t - n_groups)
+    f2_alt, margin = 0.02, 0.1
+    pow_ = power_equivalence_oneway(f2_alt, margin, nobs_t, n_groups=n_groups)
+    pow_df = power_equivalence_oneway(f2_alt, margin, nobs_t, df=df)
+    assert_allclose(pow_df, pow_, rtol=1e-13)
+    # the test rejects if the F statistic is below the alpha quantile of the
+    # noncentral F distribution at the margin, scipy.stats.ncf is a separate
+    # implementation of the noncentral F distribution
+    crit = stats.ncf.ppf(0.05, *df, nobs_t * margin)
+    assert_allclose(pow_, stats.ncf.cdf(crit, *df, nobs_t * f2_alt), rtol=1e-6)
+    # zero effect size under the alternative: central F distribution
+    pow0 = power_equivalence_oneway(0, margin, nobs_t, n_groups=n_groups)
+    assert_allclose(pow0, stats.f.cdf(crit, *df), rtol=1e-6)
+
+    with pytest.raises(ValueError, match="either df or n_groups"):
+        power_equivalence_oneway(f2_alt, margin, nobs_t)
+    with pytest.raises(ValueError, match="n_groups has to be provided"):
+        power_equivalence_oneway(f2_alt, margin, nobs_t, df=df, margin_type="wellek")
+    with pytest.raises(ValueError, match="`margin_type` should be"):
+        power_equivalence_oneway(
+            f2_alt, margin, nobs_t, n_groups=n_groups, margin_type="eta2"
+        )
+
+
+def test_equivalence_oneway_margin_type_raises():
+    rng = np.random.default_rng(3654365)
+    data = [rng.standard_normal(20) for _ in range(3)]
+    with pytest.raises(ValueError, match="`margin_type` should be"):
+        equivalence_oneway(data, 0.5, margin_type="eta2")
+
+
 def test_confint_noncentrality_alternative():
     f_stat, df = 5.0, (2, 30)
     # undocumented "2s"/"ts" aliases still work but warn
@@ -855,6 +1123,58 @@ def test_confint_noncentrality_invalid_alpha_raises():
     # confint_effectsize_oneway delegates and is covered transitively
     with pytest.raises(ValueError, match="alpha must be in the range"):
         smo.confint_effectsize_oneway(2.0, (3, 57), alpha=2)
+
+
+@pytest.mark.parametrize(
+    "f_stat",
+    [
+        [5.0, 1.0],
+        np.array([5.0, 1.0, 8.0]),
+        [[5.0], [1.0]],
+        pd.Series([5.0, 0.2, 8.0]),
+        [5.0],
+    ],
+    ids=["list", "array", "column", "series", "length-1"],
+)
+def test_confint_noncentrality_array_f_stat(f_stat):
+    # k F-statistics give k intervals, each row is the interval of one
+    # F-statistic. Two F-statistics were each paired with one of the two
+    # confidence levels, [0.42, 9.97] for [5, 1], other lengths raised.
+    from scipy import stats
+
+    df = (2, 30)
+    values = np.asarray(f_stat, dtype=float).ravel()
+    ci = confint_noncentrality(f_stat, df, alpha=0.1)
+    assert ci.shape == (len(values), 2)
+    es = confint_effectsize_oneway(f_stat, df, alpha=0.1)
+    for i, f in enumerate(values):
+        ci_f = confint_noncentrality(f, df, alpha=0.1)
+        assert ci_f.shape == (2,)
+        assert_allclose(ci[i], ci_f, rtol=1e-12)
+        # the noncentral F cdf at a positive limit is 1 - alpha / 2 or
+        # alpha / 2, scipy.stats.ncf is a separate implementation, the
+        # tolerance is that of the root search in ncfdtrinc
+        positive = ci_f > 0
+        assert_allclose(
+            stats.ncf.cdf(f, *df, ci_f[positive]),
+            np.array([0.95, 0.05])[positive],
+            rtol=1e-4,
+        )
+        # the effect sizes at the limits, row by row
+        es_f = confint_effectsize_oneway(f, df, alpha=0.1)
+        for name in es._fields:
+            assert getattr(es, name).shape == (len(values), 2)
+            assert_allclose(getattr(es, name)[i], getattr(es_f, name), rtol=1e-12)
+
+
+@pytest.mark.parametrize("f_stat", [[[5.0, 1.0]], np.ones((2, 2)), np.ones((2, 1, 1))])
+def test_confint_noncentrality_f_stat_shape_raises(f_stat):
+    # a row of two F-statistics paired each with one confidence level
+    df = (2, 30)
+    with pytest.raises(ValueError, match="f_stat must"):
+        confint_noncentrality(f_stat, df)
+    with pytest.raises(ValueError, match="f_stat must"):
+        confint_effectsize_oneway(f_stat, df)
 
 
 def test_effectsize_oneway_invalid_inputs_raise():
@@ -887,6 +1207,88 @@ def test_effectsize_oneway_list_inputs(use_var):
         effectsize_oneway(means, vars_, [10, -1, 10], use_var=use_var)
 
 
+# R 4.6.2
+# > y <- c(4.1, 3.3, 5.0, 2.8, 4.4, 3.9, 5.6, 4.8, 3.1, 4.0, 6.2, 5.1, 4.7,
+# +        3.6, 5.9, 4.3)
+# > g <- c("z", "x", "y", "z", "x", "y", "z", "x", "y", "z", "x", "y", "x",
+# +        "x", "y", "z")
+# > oneway.test(y ~ g, var.equal = FALSE)  # use_var="unequal"
+# > oneway.test(y ~ g, var.equal = TRUE)  # use_var="equal"
+ONEWAY_LONG_Y = [4.1, 3.3, 5.0, 2.8, 4.4, 3.9, 5.6, 4.8, 3.1, 4.0, 6.2, 5.1, 4.7]
+ONEWAY_LONG_Y += [3.6, 5.9, 4.3]
+ONEWAY_LONG_G = list("zxyzxyzxyzxyxxyz")
+ONEWAY_LONG_R = {
+    "unequal": [0.236258097451707, 2, 8.448180202459019, 0.794623011663240],
+    "equal": [0.248154981549815, 2, 13, 0.783851880358720],
+}
+
+
+@pytest.mark.parametrize("use_var", ["unequal", "equal"])
+@pytest.mark.parametrize(
+    "container",
+    ["list", "tuple", "series", "frame", "column", "list groups"],
+)
+def test_anova_oneway_long_format_containers(use_var, container):
+    # groups given means long format, data was indexed with the boolean
+    # group masks and only worked for a 1-d ndarray or Series
+    y, g = ONEWAY_LONG_Y, np.array(ONEWAY_LONG_G)
+    data = {
+        "list": y,
+        "tuple": tuple(y),
+        "series": pd.Series(y),
+        "frame": pd.DataFrame({"y": y}),
+        "column": np.array(y)[:, None],
+        "list groups": np.array(y),
+    }[container]
+    groups = list(g) if container == "list groups" else g
+    res = anova_oneway(data, groups=groups, use_var=use_var)
+    assert_allclose(
+        [res.statistic, *res.df, res.pvalue], ONEWAY_LONG_R[use_var], rtol=1e-12
+    )
+    # samples in the order of the sorted labels x, y, z
+    assert_equal(res.nobs, [6, 5, 5])
+
+    res_eq = equivalence_oneway(data, 0.5, groups=groups, use_var=use_var)
+    assert_allclose(res_eq.f_stat, ONEWAY_LONG_R[use_var][0], rtol=1e-12)
+
+
+def test_anova_oneway_long_format_index_alignment():
+    # a Series or one-column DataFrame aligns with a Series of groups on the
+    # index, the order of the rows does not matter
+    y, g = ONEWAY_LONG_Y, ONEWAY_LONG_G
+    index = np.arange(100, 116)
+    groups = pd.Series(g, index=index).iloc[::-1]
+    expected = ONEWAY_LONG_R["unequal"]
+    for data in [pd.Series(y, index=index), pd.DataFrame({"y": y}, index=index)]:
+        res = anova_oneway(data, groups=groups)
+        assert_allclose([res.statistic, *res.df, res.pvalue], expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("use_var", ["unequal", "equal", "bf"])
+def test_anova_oneway_wide_dataframe(use_var):
+    # groups None and a DataFrame: one sample per column, the columns were
+    # iterated as labels and raised
+    from scipy import stats
+
+    rng = np.random.default_rng(3984521)
+    values = rng.standard_normal((12, 3)) * [1.0, 2.0, 0.5] + [0.0, 0.5, 0.2]
+    data = pd.DataFrame(values, columns=["c", "a", "b"])
+    res = anova_oneway(data, use_var=use_var)
+    res_list = anova_oneway(list(values.T), use_var=use_var)
+    assert_allclose(res.statistic, res_list.statistic, rtol=1e-13)
+    assert_allclose(res.pvalue, res_list.pvalue, rtol=1e-13)
+    assert_allclose(res.means, values.mean(0), rtol=1e-13)
+    if use_var == "equal":
+        res_sp = stats.f_oneway(*values.T)
+        assert_allclose([res.statistic, res.pvalue], res_sp, rtol=1e-12)
+
+
+def test_anova_oneway_long_format_two_columns_raises():
+    data = pd.DataFrame({"y": ONEWAY_LONG_Y, "z": ONEWAY_LONG_Y})
+    with pytest.raises(ValueError, match="data is required to have ndim 1"):
+        anova_oneway(data, groups=ONEWAY_LONG_G)
+
+
 def test_equivalence_oneway_nonpositive_margin_raises():
     rs = np.random.RandomState(3654365799)
     g = [rs.standard_normal(30), rs.standard_normal(30), rs.standard_normal(30)]
@@ -904,11 +1306,359 @@ def test_equivalence_oneway_nonpositive_margin_raises():
     assert 0 <= res.pvalue <= 1
 
 
+@pytest.mark.parametrize("margin_type", ["f2", "wellek"])
+@pytest.mark.parametrize("container", [list, tuple, np.array])
+def test_equivalence_oneway_margin_array_like(margin_type, container):
+    # equiv_margin is array_like, a list or tuple raised TypeError
+    rng = np.random.default_rng(3654365)
+    g = [rng.standard_normal(n) for n in (20, 25, 30)]
+    margins = [0.2, 0.5]
+    res = equivalence_oneway(g, container(margins), margin_type=margin_type)
+    for i, margin in enumerate(margins):
+        res_i = equivalence_oneway(g, margin, margin_type=margin_type)
+        assert_allclose(res.pvalue[i], res_i.pvalue, rtol=1e-13)
+        assert_allclose(res.crit_f[i], res_i.crit_f, rtol=1e-13)
+        assert_allclose(res.crit_es[i], res_i.crit_es, rtol=1e-13)
+        assert_equal(res.reject[i], res_i.reject)
+    assert_allclose(res.statistic, res_i.statistic, rtol=1e-13)
+
+    nobs = np.array([20, 25, 30])
+    res_g = equivalence_oneway_generic(
+        res_i.f_stat, 3, nobs, container(margins), res_i.df, margin_type=margin_type
+    )
+    assert_allclose(res_g.pvalue, res.pvalue, rtol=1e-13)
+
+
+@pytest.mark.parametrize("alpha", [0, 1, 1.5, -0.05])
+def test_equivalence_oneway_alpha_out_of_range(alpha):
+    # alpha outside (0, 1) returned nan critical values and power silently
+    nobs = np.array([20, 25, 30])
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        equivalence_oneway_generic(2.0, 3, nobs, 0.5, (2, 72), alpha=alpha)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        power_equivalence_oneway(0.01, 0.1, 75, n_groups=3, alpha=alpha)
+    # the critical value is the alpha quantile of the noncentral F
+    # distribution at the margin, nc = nobs_t * margin
+    from scipy import special
+
+    res = equivalence_oneway_generic(2.0, 3, nobs, 0.5, (2, 72), alpha=0.1)
+    assert_allclose(special.ncfdtr(2, 72, 75 * 0.5, res.crit_f), 0.1, rtol=1e-8)
+
+
 def test_confint_effectsize_oneway_invalid_nobs_raises():
     # a negative nobs previously produced a negative f2 bound silently
     with pytest.raises(ValueError, match="nobs must be positive"):
         smo.confint_effectsize_oneway(2.0, (3, 57), nobs=-5)
     with pytest.raises(ValueError, match="nobs must be positive"):
         smo.confint_effectsize_oneway(2.0, (3, 57), nobs=0)
-    res = smo.confint_effectsize_oneway(2.0, (3, 57))
-    assert np.isfinite(res.f2).all()
+
+
+def test_confint_effectsize_oneway_zero_lower_limit():
+    # The lower confidence limit of the noncentrality is zero if the p-value
+    # of the F test is above alpha / 2. The conversion to eta2 divided by
+    # zero (RuntimeWarning, ZeroDivisionError for a Python float).
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = smo.confint_effectsize_oneway(2.0, (3, 57))
+    assert_equal(res.ci_nc[0], 0)
+    assert_equal(res.f2[0], 0)
+    assert_equal(res.eta2[0], 0)
+    # the upper limit: eta2 = f2 / (1 + f2) with f2 = nc / nobs, nobs = 61
+    f2_upp = res.ci_nc[1] / 61
+    assert_allclose(res.f2[1], f2_upp, rtol=1e-13)
+    assert_allclose(res.eta2[1], f2_upp / (1 + f2_upp), rtol=1e-13)
+
+    for f2 in [0.0, 0, [0.0, 0.25], (0.0, 0.25)]:
+        res = smo.convert_effectsize_fsqu(f2=f2)
+        assert_allclose(res.eta2, np.array([0.0, 0.2])[: np.size(f2)], rtol=1e-13)
+    # eta2 = 1 is an infinite f2
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = smo.convert_effectsize_fsqu(eta2=[0.2, 1.0])
+    assert_allclose(res.f2, [0.25, np.inf], rtol=1e-13)
+    res = smo.convert_effectsize_fsqu(eta2=1)
+    assert_equal(res.f2, np.inf)
+
+
+@pytest.mark.parametrize("use_var", ["unequal", "equal", "bf"])
+@pytest.mark.parametrize("nobs", [np.array([10, 12, 14, 9]), 11])
+def test_effectsize_oneway_scalar_vars(use_var, nobs):
+    # A scalar vars_ is the variance of all samples and use_var is ignored.
+    # "bf" divided by zero for a scalar. With the same variance in all samples
+    # the three effect sizes are the weighted sum of squares of the means
+    # divided by var * nobs_total.
+    means = np.array([1.0, 2.0, 4.0, 3.0])
+    var = 2.5
+    n = np.ones(4) * nobs
+    mean_w = (n * means).sum() / n.sum()
+    expected = (n * (means - mean_w) ** 2).sum() / (var * n.sum())
+    es = effectsize_oneway(means, var, nobs, use_var=use_var)
+    assert_allclose(es, expected, rtol=1e-12)
+    es_vector = effectsize_oneway(means, np.full(4, var), nobs, use_var=use_var)
+    assert_allclose(es_vector, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "variances",
+    [2.5, np.float64(2.5), [2.5], np.full(4, 2.5)],
+    ids=["float", "float64", "list", "ndarray"],
+)
+def test_anova_generic_bf_scalar_variance(variances):
+    # A scalar is the variance of all samples. "bf" raised AttributeError for
+    # a float and divided by zero (df_num = inf) for a numpy scalar. With the
+    # same variance s2 in all samples the Brown-Forsythe statistic is the
+    # standard F statistic, df_num = k - 1 and
+    # df_denom = (k - 1)**2 / sum((1 - n_i / n)**2 / (n_i - 1))
+    from scipy import stats
+
+    means = np.array([1.0, 2.0, 4.0, 3.0])
+    nobs = np.array([10, 12, 14, 9])
+    k, n = 4, nobs.sum()
+    mean_w = nobs @ means / n
+    f_stat = (nobs * (means - mean_w) ** 2).sum() / (k - 1) / 2.5
+    df_denom = (k - 1) ** 2 / ((1 - nobs / n) ** 2 / (nobs - 1)).sum()
+    res = anova_generic(means, variances, nobs, use_var="bf")
+    assert_allclose(res.statistic, f_stat, rtol=1e-13)
+    assert_allclose(res.df, (k - 1, df_denom), rtol=1e-13)
+    assert_allclose(res.pvalue, stats.f.sf(f_stat, k - 1, df_denom), rtol=1e-12)
+    assert_allclose(res.pvalue2, res.pvalue, rtol=1e-12)
+    # the standard F test has the same statistic
+    res_equal = anova_generic(means, variances, nobs, use_var="equal")
+    assert_allclose(res_equal.statistic, f_stat, rtol=1e-13)
+
+
+@pytest.mark.parametrize("use_var", ["unequal", "equal", "bf"])
+def test_anova_generic_lists(use_var):
+    # means and nobs were documented as ndarray and lists raised
+    # AttributeError, a list of variances raised TypeError with "bf"
+    means = [1.0, 2.0, 4.0, 3.0]
+    variances = [1.0, 2.0, 2.5, 4.0]
+    nobs = [10, 12, 14, 9]
+    res = anova_generic(means, variances, nobs, use_var=use_var)
+    # the same as the oneway Anova of the samples with these statistics
+    rng = np.random.default_rng(8723155)
+    data = []
+    for m, v, n in zip(means, variances, nobs, strict=True):
+        x = rng.standard_normal(n)
+        data.append(m + np.sqrt(v) * (x - x.mean()) / x.std(ddof=1))
+    res_data = anova_oneway(data, use_var=use_var)
+    assert_allclose(res.statistic, res_data.statistic, rtol=1e-12)
+    assert_allclose(res.pvalue, res_data.pvalue, rtol=1e-12)
+    assert_allclose(res.df, res_data.df, rtol=1e-12)
+
+
+@pytest.mark.parametrize("center", [1, np.int64(1), np.float32(1.0)])
+def test_scale_transform_numeric_center(center):
+    x = np.array([[0.5, 2.0], [1.5, -1.0], [4.0, 1.0]])
+    assert_allclose(scale_transform(x, center=center), np.abs(x - 1.0), rtol=1e-15)
+
+
+@pytest.mark.parametrize("center", [True, 1 + 0j], ids=["bool", "complex"])
+def test_scale_transform_center_not_a_number(center):
+    # a bool and a complex number were accepted as numbers (numbers.Number)
+    with pytest.raises(ValueError, match="center should be"):
+        scale_transform(np.array([0.5, 1.5, 4.0]), center=center)
+
+
+# R 4.5.3, ICC 2.4.0, ICCest(x, y, CI.type = "THD"), and anova(aov(y ~ x)),
+# see results/icc_oneway.R
+icc_data = {
+    "unbalanced": (
+        [5.1, 4.8, 6.0, 7.2, 6.9, 7.5, 7.0, 3.9, 4.4, 4.1, 5.5, 5.9, 6.2, 5.0,
+         5.3, 8.1, 7.7],
+        [1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 6, 6],
+    ),
+    "single": (
+        [2.3, 2.9, 2.6, 4.1, 3.8, 1.7, 2.2, 2.0, 1.5, 3.3],
+        ["a", "a", "a", "b", "b", "c", "c", "c", "c", "d"],
+    ),
+    "negative": (
+        [1.0, 3.0, 2.1, 1.1, 2.9, 2.0, 0.9, 3.1, 1.9, 1.0, 3.0, 2.0],
+        [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4],
+    ),
+    "balanced": (
+        [9, 2, 5, 8, 6, 1, 3, 2, 8, 4, 6, 8, 7, 1, 2, 6, 10, 5, 6, 9, 6, 2,
+         4, 7],
+        np.repeat(np.arange(6), 4),
+    ),
+}
+
+icc_results = {
+    "unbalanced": {
+        "icc": 0.92993136680221,
+        "conf_int": (0.750810057797512, 0.98890796276468),
+        "var_between": 1.79570409982175,
+        "var_within": 0.13530303030303,
+        "k0": 2.8,
+        "statistic": 38.1608194453593,
+        "pvalue": 1.37837676471408e-06,
+        "df": (5, 11),
+    },
+    "single": {
+        "icc": 0.910488156130506,
+        "conf_int": (0.540825995987838, 0.993620965327198),
+        "var_between": 0.873071428571428,
+        "var_within": 0.0858333333333333,
+        "k0": 2.33333333333333,
+        "statistic": 24.7339805825243,
+        "pvalue": 0.000889806399896639,
+        "df": (3, 6),
+    },
+    "negative": {
+        "icc": -0.498346196251378,
+        "conf_int": (-0.499694367927055, -0.476307566707531),
+        "var_between": -0.334814814814815,
+        "var_within": 1.00666666666667,
+        "k0": 3.0,
+        "statistic": 0.00220750551876387,
+        "pvalue": 0.99984412259272,
+        "df": (3, 8),
+    },
+    # irr 0.85, icc(ratings, model = "oneway") gives the same values
+    "balanced": {
+        "icc": 0.165741768405475,
+        "conf_int": (-0.132932324874751, 0.722560062328121),
+        "var_between": 1.24444444444444,
+        "var_within": 6.26388888888889,
+        "k0": 4.0,
+        "statistic": 1.79467849223947,
+        "pvalue": 0.16476880834464,
+        "df": (5, 18),
+    },
+}
+
+
+def _icc_groups(y, g):
+    y, g = np.asarray(y, dtype=float), np.asarray(g)
+    return [y[g == u] for u in np.unique(g)]
+
+
+class TestIccOneway:
+    @pytest.mark.parametrize("name", list(icc_data))
+    @pytest.mark.parametrize("layout", ["long", "list", "pandas"])
+    def test_r(self, name, layout):
+        y, g = icc_data[name]
+        if layout == "long":
+            res = icc_oneway(y, g)
+        elif layout == "list":
+            res = icc_oneway(_icc_groups(y, g))
+        else:
+            index = np.arange(100, 100 + len(y))
+            res = icc_oneway(pd.Series(y, index=index), pd.Series(g, index=index))
+        expected = icc_results[name]
+        for key in ["icc", "var_between", "var_within", "k0", "statistic"]:
+            assert_allclose(getattr(res, key), expected[key], rtol=1e-12, err_msg=key)
+        assert_allclose(res.conf_int, expected["conf_int"], rtol=1e-12)
+        assert_allclose(res.pvalue, expected["pvalue"], rtol=1e-10)
+        assert_equal(res.df, expected["df"])
+        assert_equal(res.n_groups, expected["df"][0] + 1)
+        assert_equal(res.nobs_total, len(y))
+        assert res.conf_int[0] <= res.icc <= res.conf_int[1]
+
+    def test_r_alpha(self):
+        # R ICCest(x, y, alpha = 0.1, CI.type = "THD"), see results/icc_oneway.R
+        y, g = icc_data["unbalanced"]
+        res = icc_oneway(y, g, alpha=0.1)
+        assert_allclose(
+            res.conf_int, (0.795781957188481, 0.984556601633216), rtol=1e-12
+        )
+        assert_equal(res.alpha, 0.1)
+
+    @pytest.mark.parametrize("layout", ["array", "frame"])
+    def test_wide(self, layout):
+        # one row for each group, as the ratings matrix of irr::icc
+        y, _ = icc_data["balanced"]
+        ratings = np.reshape(y, (6, 4))
+        if layout == "frame":
+            ratings = pd.DataFrame(ratings, columns=list("abcd"))
+        res = icc_oneway(ratings)
+        expected = icc_results["balanced"]
+        assert_allclose(res.icc, expected["icc"], rtol=1e-12)
+        assert_allclose(res.conf_int, expected["conf_int"], rtol=1e-12)
+        assert_equal(res.df, expected["df"])
+
+    @pytest.mark.parametrize("seed", range(20))
+    def test_anova_and_invariance(self, seed):
+        # the F test is the equal variance oneway Anova, and the results do
+        # not depend on the order of the groups or on a linear transformation
+        # anova_oneway needs two observations in each group for the variances
+        rng = np.random.default_rng(seed)
+        n_groups = rng.integers(2, 8)
+        nobs = rng.integers(2, 6, size=n_groups)
+        effects = rng.normal(scale=rng.uniform(0, 2), size=n_groups)
+        data = [e + rng.normal(size=n) for e, n in zip(effects, nobs, strict=True)]
+        res = icc_oneway(data, alpha=0.1)
+        res_anova = anova_oneway(data, use_var="equal")
+        assert_allclose(res.statistic, res_anova.statistic, rtol=1e-12)
+        assert_allclose(res.pvalue, res_anova.pvalue, rtol=1e-10)
+
+        res2 = icc_oneway([3 * x - 7 for x in data[::-1]], alpha=0.1)
+        # atol because the correlation and the limits can be close to zero,
+        # where the rounding errors of the transformed data dominate
+        assert_allclose(res2.icc, res.icc, rtol=1e-10, atol=1e-12)
+        assert_allclose(res2.conf_int, res.conf_int, rtol=1e-10, atol=1e-12)
+        assert_allclose(res2.statistic, res.statistic, rtol=1e-10)
+
+        assert res.conf_int[0] <= res.icc <= res.conf_int[1]
+        res_wide = icc_oneway(data, alpha=0.01)
+        assert res_wide.conf_int[0] <= res.conf_int[0]
+        assert res_wide.conf_int[1] >= res.conf_int[1]
+
+    @pytest.mark.parametrize("value", [0.1, 1.0, 1e-8])
+    def test_no_within_variation(self, value):
+        # the group means of equal values like 0.1 have rounding errors
+        data = [[value] * 3, [2 * value] * 4, [value] * 2, [3 * value]]
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            res = icc_oneway(data)
+        assert_equal(res.icc, 1)
+        assert_equal(res.conf_int, (1, 1))
+        assert_equal(res.statistic, np.inf)
+        assert_equal(res.pvalue, 0)
+        assert_equal(res.var_within, 0)
+        # group means v, 2 v, v and 3 v with sizes 3, 4, 2 and 1: the mean
+        # square between groups is 4.4 v**2 / 3 and k0 = (10 - 30 / 10) / 3
+        assert_allclose(res.k0, 7 / 3, rtol=1e-12)
+        assert_allclose(res.var_between, 4.4 / 7 * value**2, rtol=1e-12)
+
+    @pytest.mark.parametrize("value", [0.1, 1.0, -3.7])
+    def test_constant(self, value):
+        data = [[value] * 3, [value] * 2, [value] * 4]
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            res = icc_oneway(data)
+        for key in ["icc", "statistic", "pvalue"]:
+            assert np.isnan(getattr(res, key)), key
+        assert np.isnan(res.conf_int).all()
+        assert_equal(res.var_between, 0)
+        assert_equal(res.var_within, 0)
+
+    @pytest.mark.parametrize(
+        "data, groups, match",
+        [
+            ([[1.0, 2.0, 3.0]], None, "two groups"),
+            ([1.0, 2.0, 3.0], [1, 1, 1], "two groups"),
+            ([[1.0], [2.0], [3.0]], None, "two or more"),
+            ([[1.0, 2.0], []], None, "at least one observation"),
+            ([[1.0, np.nan], [2.0, 3.0]], None, "finite"),
+            ([[1.0, np.inf], [2.0, 3.0]], None, "finite"),
+            ([[[1.0, 2.0]], [[2.0, 3.0]]], None, "ndim 1"),
+            ([1.0, 2.0, 3.0], [1, 2], "same length"),
+            ([[1.0, 2.0], [2.0, 3.0]], [1, 2], "ndim 1"),
+            ([1.0, 2.0, 3.0, 4.0], [[1, 1], [2, 2]], "ndim 1"),
+            ([1.0, 2.0, 3.0, 4.0], [1, 1, np.nan, 2], "missing"),
+            ([1.0, 2.0, 3.0, 4.0], ["a", "a", None, "b"], "missing"),
+            ([1.0, 2.0, 3.0, 4.0], pd.Series(["a", "a", None, "b"]), "missing"),
+        ],
+    )
+    def test_errors(self, data, groups, match):
+        with pytest.raises(ValueError, match=match):
+            icc_oneway(data, groups)
+
+    @pytest.mark.parametrize("alpha", [0, 1, -0.1, np.nan])
+    def test_alpha(self, alpha):
+        with pytest.raises(ValueError, match="alpha"):
+            icc_oneway([[1.0, 2.0], [3.0, 5.0]], alpha=alpha)
+

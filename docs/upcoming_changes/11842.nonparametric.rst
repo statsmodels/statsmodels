@@ -1,0 +1,4 @@
+- :func:`~statsmodels.nonparametric.smoothers_lowess.lowess` with ``xvals``
+  and ``missing="raise"`` raised a ``ValueError`` for any ``xvals``, also when
+  ``xvals``, ``endog`` and ``exog`` were all finite. It raises only if
+  ``xvals``, ``endog`` or ``exog`` contain nan or inf. :pr:`11842`

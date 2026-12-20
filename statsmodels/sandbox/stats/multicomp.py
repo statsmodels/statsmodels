@@ -1,95 +1,71 @@
 """
+Deprecated location of the multiple comparison code
 
-from pystatsmodels mailinglist 20100524
-
-Notes:
- - unfinished, unverified, but most parts seem to work in MonteCarlo
- - one example taken from lecture notes looks ok
- - needs cases with non-monotonic inequality for test to see difference between
-   one-step, step-up and step-down procedures
- - FDR does not look really better then Bonferoni in the MC examples that I tried
-update:
- - now tested against R, stats and multtest,
-   I have all of their methods for p-value correction
- - getting Hommel was impossible until I found reference for pvalue correction
- - now, since I have p-values correction, some of the original tests (rej/norej)
-   implementation is not really needed anymore. I think I keep it for reference.
-   Test procedure for Hommel in development session log
- - I have not updated other functions and classes in here.
-   - multtest has some good helper function according to docs
- - still need to update references, the real papers
- - fdr with estimated true hypothesis still missing
- - multiple comparison procedures incomplete or missing
- - I will get multiple comparison for now only for independent case, which might
-   be conservative in correlated case (?).
-
-
-some References:
-
-Gibbons, Jean Dickinson and Chakraborti Subhabrata, 2003, Nonparametric Statistical
-Inference, Fourth Edition, Marcel Dekker
-    p.363: 10.4 THE KRUSKAL-WALLIS ONE-WAY ANOVA TEST AND MULTIPLE COMPARISONS
-    p.367: multiple comparison for kruskal formula used in multicomp.kruskal
-
-Sheskin, David J., 2004, Handbook of Parametric and Nonparametric Statistical
-Procedures, 3rd ed., Chapman&Hall/CRC
-    Test 21: The Single-Factor Between-Subjects Analysis of Variance
-    Test 22: The Kruskal-Wallis One-Way Analysis of Variance by Ranks Test
-
-Zwillinger, Daniel and Stephen Kokoska, 2000, CRC standard probability and
-statistics tables and formulae, Chapman&Hall/CRC
-    14.9 WILCOXON RANKSUM (MANN WHITNEY) TEST
-
-
-S. Paul Wright, Adjusted P-Values for Simultaneous Inference, Biometrics
-    Vol. 48, No. 4 (Dec., 1992), pp. 1005-1013, International Biometric Society
-    Stable URL: http://www.jstor.org/stable/2532694
- (p-value correction for Hommel in appendix)
-
-for multicomparison
-
-new book "multiple comparison in R"
-Hsu is a good reference but I do not have it.
-
-
-Author: Josef Pktd and example from H Raja and rewrite from Vincent Davis
-
-
-TODO
-----
-* name of function multipletests, rename to something like pvalue_correction?
-
-
+MultiComparison, TukeyHSDResults and tukeyhsd have moved to
+statsmodels.stats.multicomp. Importing them from
+statsmodels.sandbox.stats.multicomp is deprecated and stops working in
+statsmodels 0.18.0. The other names of this module are deprecated and will
+be removed in statsmodels 0.18.0.
 """
-from statsmodels.compat.python import lrange, lzip
+
+from statsmodels.compat.python import lrange
 
 import copy
 import math
-from typing import NamedTuple
+import warnings
 
 import numpy as np
-import pandas as pd
 from scipy import interpolate, stats
+from scipy.stats import studentized_range
 
-from statsmodels.graphics import utils
-from statsmodels.iolib.table import SimpleTable
-from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import float_like, string_like
+from statsmodels.stats import _multicomp
+from statsmodels.stats._multicomp import (
+    _GroupsStats,
+    _simultaneous_ci,
+    _varcorrection_pairs_unbalanced,
+    _varcorrection_pairs_unequal,
+)
 
-try:
-    # Studentized Range in SciPy 1.7+
-    from scipy.stats import studentized_range
-except ImportError:
-    from statsmodels.stats.libqsturng import psturng, qsturng
-
-    class StudentizedRangeTuple(NamedTuple):
-        ppf: float
-        sf: float
-
-    studentized_range = StudentizedRangeTuple(ppf=qsturng, sf=psturng)
+_MOVED = ("MultiComparison", "TukeyHSDResults", "tukeyhsd")
 
 
-qcrit = """
+def __getattr__(name):
+    if name in _MOVED:
+        warnings.warn(
+            f"statsmodels.sandbox.stats.multicomp.{name} has moved to "
+            f"statsmodels.stats.multicomp.{name}. The old location is "
+            "deprecated and will be removed in statsmodels 0.18.0.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        return getattr(_multicomp, name)
+    if name in _DEPRECATED_TABLE:
+        _warn_deprecated(name, _STUDENTIZED_RANGE_PPF)
+        return _DEPRECATED_TABLE[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _warn_deprecated(name, replacement=None, module=None):
+    # stacklevel=3: the caller of the deprecated function
+    if module is None:
+        module = "statsmodels.sandbox.stats.multicomp"
+    if replacement is None:
+        msg = (
+            f"{module}.{name} is not used by statsmodels and is deprecated. It "
+            "will be removed in statsmodels 0.18.0."
+        )
+    else:
+        msg = (
+            f"{module}.{name} is deprecated and will be removed in "
+            f"statsmodels 0.18.0. Use {replacement} instead."
+        )
+    warnings.warn(msg, FutureWarning, stacklevel=3)
+
+
+_STUDENTIZED_RANGE_PPF = "scipy.stats.studentized_range.ppf"
+
+# Table of the studentized range, deprecated
+_qcrit = """
   2     3     4     5     6     7     8     9     10
 5   3.64 5.70   4.60 6.98   5.22 7.80   5.67 8.42   6.03 8.91   6.33 9.32   6.58 9.67   6.80 9.97   6.99 10.24
 6   3.46 5.24   4.34 6.33   4.90 7.03   5.30 7.56   5.63 7.97   5.90 8.32   6.12 8.61   6.32 8.87   6.49 9.10
@@ -115,19 +91,47 @@ qcrit = """
 infinity  2.77 3.64   3.31 4.12   3.63 4.40   3.86 4.60   4.03 4.76   4.17 4.88   4.29 4.99   4.39 5.08   4.47 5.16
 """
 
-res = [line.split() for line in qcrit.replace("infinity", "9999").split("\n")]
-c = np.array(res[2:-1]).astype(float)
-# c[c==9999] = np.inf
-ccols = np.arange(2, 11)
-crows = c[:, 0]
-cv005 = c[:, 1::2]
-cv001 = c[:, 2::2]
+_c = np.array(
+    [line.split() for line in _qcrit.replace("infinity", "9999").split("\n")[2:-1]]
+).astype(float)
+_ccols = np.arange(2, 11)
+_crows = _c[:, 0]
+_cv005 = _c[:, 1::2]
+_cv001 = _c[:, 2::2]
+del _c
+
+_DEPRECATED_TABLE = {
+    "qcrit": _qcrit,
+    "ccols": _ccols,
+    "crows": _crows,
+    "cv005": _cv005,
+    "cv001": _cv001,
+}
+
+
+def _get_tukeyQcrit(k, df, alpha=0.05):
+    """interpolated critical values of the table, see get_tukeyQcrit"""
+    if alpha == 0.05:
+        intp = interpolate.interp1d(_crows, _cv005[:, k - 2])
+    elif alpha == 0.01:
+        intp = interpolate.interp1d(_crows, _cv001[:, k - 2])
+    else:
+        raise ValueError("only implemented for alpha equal to 0.01 and 0.05")
+    return intp(df)
 
 
 def get_tukeyQcrit(k, df, alpha=0.05):
     """
     return critical values for Tukey's HSD (Q)
 
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.get_tukeyQcrit is deprecated and
+       will be removed in statsmodels 0.18.0. Use
+       scipy.stats.studentized_range.ppf(1 - alpha, k, df) instead. It is
+       known to use the last column for k < 2 and to interpolate linearly
+       between the 2 decimal values of a table.
+
     Parameters
     ----------
     k : int in {2, ..., 10}
@@ -141,19 +145,20 @@ def get_tukeyQcrit(k, df, alpha=0.05):
 
     not enough error checking for limitations
     """
-    if alpha == 0.05:
-        intp = interpolate.interp1d(crows, cv005[:, k - 2])
-    elif alpha == 0.01:
-        intp = interpolate.interp1d(crows, cv001[:, k - 2])
-    else:
-        raise ValueError("only implemented for alpha equal to 0.01 and 0.05")
-    return intp(df)
+    _warn_deprecated("get_tukeyQcrit", f"{_STUDENTIZED_RANGE_PPF}(1 - alpha, k, df)")
+    return _get_tukeyQcrit(k, df, alpha=alpha)
 
 
 def get_tukeyQcrit2(k, df, alpha=0.05):
     """
     return critical values for Tukey's HSD (Q)
 
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.get_tukeyQcrit2 is deprecated and
+       will be removed in statsmodels 0.18.0. Use
+       scipy.stats.studentized_range.ppf(1 - alpha, k, df) instead.
+
     Parameters
     ----------
     k : int in {2, ..., 10}
@@ -167,12 +172,19 @@ def get_tukeyQcrit2(k, df, alpha=0.05):
 
     not enough error checking for limitations
     """
+    _warn_deprecated("get_tukeyQcrit2", f"{_STUDENTIZED_RANGE_PPF}(1 - alpha, k, df)")
     return studentized_range.ppf(1 - alpha, k, df)
 
 
 def get_tukey_pvalue(k, df, q):
     """
     return adjusted p-values for Tukey's HSD
+
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.get_tukey_pvalue is deprecated and
+       will be removed in statsmodels 0.18.0. Use
+       scipy.stats.studentized_range.sf(q, k, df) instead.
 
     Parameters
     ----------
@@ -184,10 +196,23 @@ def get_tukey_pvalue(k, df, q):
         quantile value of Studentized Range
 
     """
+    _warn_deprecated("get_tukey_pvalue", "scipy.stats.studentized_range.sf(q, k, df)")
     return studentized_range.sf(q, k, df)
 
 
 def Tukeythreegene(first, second, third):
+    """
+    Tukey HSD for three samples
+
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.Tukeythreegene is deprecated and
+       will be removed in statsmodels 0.18.0. Use
+       statsmodels.stats.multicomp.pairwise_tukeyhsd instead. It is known to
+       give wrong results: the mean squared error and the degrees of freedom
+       are wrong and the labels of the decisions are swapped.
+    """
+    _warn_deprecated("Tukeythreegene", "statsmodels.stats.multicomp.pairwise_tukeyhsd")
     # Performing the Tukey HSD post-hoc test for three genes
     # qwb = xlrd.open_workbook('F:/Lab/bioinformatics/qcrittable.xls')
     # # opening the workbook containing the q crit table
@@ -225,7 +250,7 @@ def Tukeythreegene(first, second, third):
     dferror = dftotal - dfgroups  # noqa: F841
 
     qcrit = 0.5  # fix arbitrary#qcrittable.cell(dftotal, 3).value
-    qcrit = get_tukeyQcrit(3, dftotal, alpha=0.05)
+    qcrit = _get_tukeyQcrit(3, dftotal, alpha=0.05)
     # getting the q critical value, for degrees of freedom total and 3 groups
 
     qtest3to1 = (math.fabs(thirdmean - firstmean)) / standarderror
@@ -257,44 +282,17 @@ def Tukeythreegene(first, second, third):
     return conclusion
 
 
-# rewrite by Vincent
-def Tukeythreegene2(genes):  # Performing the Tukey HSD post-hoc test for three genes
-    """gend is a list, ie [first, second, third]"""
-    #   qwb = xlrd.open_workbook('F:/Lab/bioinformatics/qcrittable.xls')
-    # opening the workbook containing the q crit table
-    #   qwb.sheet_names()
-    #   qcrittable = qwb.sheet_by_name(u'Sheet1')
-
-    means = []
-    stds = []
-    for gene in genes:
-        means.append(np.mean(gene))
-        std.append(np.std(gene))  # noqa:F821  See GH#5756
-
-    # firstmean = np.mean(first) # means of the three arrays
-    # secondmean = np.mean(second)
-    # thirdmean = np.mean(third)
-
-    # firststd = np.std(first) # standard deviations of the three arrays
-    # secondstd = np.std(second)
-    # thirdstd = np.std(third)
-
-    stds2 = []
-    for std in stds:
-        stds2.append(math.pow(std, 2))
-
-    # firsts2 = math.pow(firststd,2) # standard deviation squared of the three arrays
-    # seconds2 = math.pow(secondstd,2)
-    # thirds2 = math.pow(thirdstd,2)
-
-    # Unused result, comented out
-    # mserrornum = firsts2*2+seconds2*2+thirds2*2 # numerator for mean square error
-    # mserrornum = sum(stds2)*2
-    # mserrorden = (len(genes[0])+len(genes[1])+len(genes[2]))-3 # denominator for mean square error
-    # mserrornum/mserrorden # mean square error
-
-
 def catstack(args):
+    """
+    stack samples and create group labels
+
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.catstack is deprecated and will be
+       removed in statsmodels 0.18.0. Use numpy.concatenate and
+       numpy.repeat instead.
+    """
+    _warn_deprecated("catstack", "numpy.concatenate and numpy.repeat")
     x = np.hstack(args)
     labels = np.hstack([k * np.ones(len(arr)) for k, arr in enumerate(args)])
     return x, labels
@@ -302,6 +300,11 @@ def catstack(args):
 
 def maxzero(x):
     """find all up zero crossings and return the index of the highest
+
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.maxzero is deprecated and will be
+       removed in statsmodels 0.18.0. Use numpy.nonzero instead.
 
     Not used anymore
 
@@ -325,6 +328,7 @@ def maxzero(x):
     >>> maxzero(x)
     (None, array([6]))
     """
+    _warn_deprecated("maxzero", "numpy.nonzero")
     x = np.asarray(x)
     cond1 = x[:-1] < 0
     cond2 = x[1:] > 0
@@ -340,6 +344,12 @@ def maxzero(x):
 def maxzerodown(x):
     """find all up zero crossings and return the index of the highest
 
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.maxzerodown is deprecated and will
+       be removed in statsmodels 0.18.0. Use numpy.nonzero
+       instead.
+
     Not used anymore
 
     >>> np.random.seed(12345)
@@ -361,6 +371,7 @@ def maxzerodown(x):
     >>> maxzero(x)
     (None, array([6]))
     """
+    _warn_deprecated("maxzerodown", "numpy.nonzero")
     x = np.asarray(x)
     cond1 = x[:-1] > 0
     cond2 = x[1:] < 0
@@ -376,10 +387,17 @@ def maxzerodown(x):
 def rejectionline(n, alpha=0.5):
     """reference line for rejection in multiple tests
 
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.rejectionline is deprecated and
+       will be removed in statsmodels 0.18.0. Use
+       statsmodels.stats.multitest.fdrcorrection instead.
+
     Not used anymore
 
     from: section 3.2, page 60
     """
+    _warn_deprecated("rejectionline", "statsmodels.stats.multitest.fdrcorrection")
     t = np.arange(n) / float(n)
     frej = t / (t * (1 - alpha) + alpha)
     return frej
@@ -392,12 +410,26 @@ def rejectionline(n, alpha=0.5):
 def fdrcorrection_bak(pvals, alpha=0.05, method="indep"):
     """Reject False discovery rate correction for pvalues
 
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.fdrcorrection_bak is deprecated
+       and will be removed in statsmodels 0.18.0. Use
+       statsmodels.stats.multitest.fdrcorrection instead. It is known to
+       give wrong decisions with method="n", the sum of the correction
+       misses its last term.
+
     Old version, to be deleted
 
 
     missing: methods that estimate fraction of true hypotheses
 
     """
+    _warn_deprecated("fdrcorrection_bak", "statsmodels.stats.multitest.fdrcorrection")
+    return _fdrcorrection_bak(pvals, alpha=alpha, method=method)
+
+
+def _fdrcorrection_bak(pvals, alpha=0.05, method="indep"):
+    """fdrcorrection_bak without the deprecation warning"""
     from statsmodels.stats.multitest import _ecdf as ecdf
 
     pvals = np.asarray(pvals)
@@ -428,7 +460,14 @@ def fdrcorrection_bak(pvals, alpha=0.05, method="indep"):
 
 
 def mcfdr(nrepl=100, nobs=50, ntests=10, ntrue=6, mu=0.5, alpha=0.05, rho=0.0):
-    """MonteCarlo to test fdrcorrection"""
+    """MonteCarlo to test fdrcorrection
+
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.mcfdr is not used by statsmodels
+       and is deprecated. It will be removed in statsmodels 0.18.0.
+    """
+    _warn_deprecated("mcfdr")
     from statsmodels.stats.multitest import fdrcorrection as fdrcorrection0
 
     # Unused result, commented out
@@ -437,9 +476,9 @@ def mcfdr(nrepl=100, nobs=50, ntests=10, ntrue=6, mu=0.5, alpha=0.05, rho=0.0):
     results = []
     for _ in range(nrepl):
         # rvs = locs + stats.norm.rvs(size=(nobs, ntests))
-        rvs = locs + randmvn(rho, size=(nobs, ntests))
+        rvs = locs + _randmvn(rho, size=(nobs, ntests))
         tt, tpval = stats.ttest_1samp(rvs, 0)
-        res = fdrcorrection_bak(np.abs(tpval), alpha=alpha, method="i")
+        res = _fdrcorrection_bak(np.abs(tpval), alpha=alpha, method="i")
         res0 = fdrcorrection0(np.abs(tpval), alpha=alpha)
         # res and res0 give the same results
         results.append(
@@ -459,6 +498,12 @@ def mcfdr(nrepl=100, nobs=50, ntests=10, ntrue=6, mu=0.5, alpha=0.05, rho=0.0):
 def randmvn(rho, size=(1, 2), standardize=False):
     """create random draws from equi-correlated multivariate normal distribution
 
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.randmvn is deprecated and will be
+       removed in statsmodels 0.18.0. Use
+       numpy.random.Generator.multivariate_normal instead.
+
     Parameters
     ----------
     rho : float
@@ -476,6 +521,12 @@ def randmvn(rho, size=(1, 2), standardize=False):
         dimensional correlated rvs
 
     """
+    _warn_deprecated("randmvn", "numpy.random.Generator.multivariate_normal")
+    return _randmvn(rho, size=size, standardize=standardize)
+
+
+def _randmvn(rho, size=(1, 2), standardize=False):
+    """randmvn without the deprecation warning"""
     nobs, nvars = size
     if 0 < rho < 1:
         rvs = np.random.randn(nobs, nvars + 1)
@@ -507,7 +558,19 @@ def tiecorrect(xranks):
 
     should be equivalent of scipy.stats.tiecorrect
 
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.tiecorrect is deprecated and will
+       be removed in statsmodels 0.18.0. Use the tie correction
+       1 - (t**3 - t).sum() / (n**3 - n), with
+       t = numpy.unique(xranks, return_counts=True)[1] and n = len(xranks),
+       instead. scipy.stats.tiecorrect is deprecated in SciPy 2.0.
     """
+    _warn_deprecated(
+        "tiecorrect",
+        "the tie correction 1 - (t**3 - t).sum() / (n**3 - n), with "
+        "t = numpy.unique(xranks, return_counts=True)[1] and n = len(xranks),",
+    )
     # casting to int rounds down, but not relevant for this case
     rankbincount = np.bincount(np.asarray(xranks, dtype=int))
     nties = rankbincount[rankbincount > 1]
@@ -516,50 +579,30 @@ def tiecorrect(xranks):
     return tiecorrection
 
 
-class GroupsStats:
+class GroupsStats(_GroupsStats):
     """
     statistics by groups (another version)
 
-    groupstats as a class with lazy evaluation (not yet - decorators are still
-    missing)
+    .. deprecated:: 0.16.0
 
-    written this time as equivalent of scipy.stats.rankdata
-    gs = GroupsStats(X, useranks=True)
-    assert_almost_equal(gs.groupmeanfilter, stats.rankdata(X[:,0]), 15)
+       statsmodels.sandbox.stats.multicomp.GroupsStats is deprecated and will
+       be removed in statsmodels 0.18.0. Use
+       pandas.Series.groupby instead.
 
-    TODO: incomplete doc strings
-
+    Parameters
+    ----------
+    x : ndarray, 2d
+        first column data, second column group labels
+    useranks : bool
+        if true, then use ranks as data corresponding to the
+        scipy.stats.rankdata definition (start at 1, ties get mean)
+    uni, intlab : arrays (optional)
+        to avoid call to unique, these can be given as inputs
     """
 
     def __init__(self, x, useranks=False, uni=None, intlab=None):
-        """descriptive statistics by groups
-
-        Parameters
-        ----------
-        x : ndarray, 2d
-            first column data, second column group labels
-        useranks : bool
-            if true, then use ranks as data corresponding to the
-            scipy.stats.rankdata definition (start at 1, ties get mean)
-        uni, intlab : arrays (optional)
-            to avoid call to unique, these can be given as inputs
-
-
-        """
-        self.x = np.asarray(x)
-        if intlab is None:
-            uni, intlab = np.unique(x[:, 1], return_inverse=True)
-        elif uni is None:
-            uni = np.unique(x[:, 1])
-
-        self.useranks = useranks
-
-        self.uni = uni
-        self.intlab = intlab
-        self.groupnobs = np.bincount(intlab)
-
-        # temporary until separated and made all lazy
-        self.runbasic(useranks=useranks)
+        _warn_deprecated(type(self).__name__, "pandas.Series.groupby")
+        super().__init__(x, useranks=useranks, uni=uni, intlab=intlab)
 
     def runbasic_old(self, useranks=False):
         """runbasic_old"""
@@ -577,679 +620,21 @@ class GroupsStats:
         # start at 1 for stats.rankdata :
         self.groupmean = grouprankmean = groupranksum * 1.0 / self.groupnobs  # + 1
         self.groupmeanfilter = grouprankmean[self.intlab]
-        # return grouprankmean[intlab]
-
-    def runbasic(self, useranks=False):
-        """runbasic"""
-        # check: refactoring screwed up case useranks=True
-
-        # groupxsum = np.bincount(intlab, weights=X[:,0])
-        # groupxmean = groupxsum * 1.0 / groupnobs
-        x = self.x
-        if useranks:
-            xuni, xintlab = np.unique(x[:, 0], return_inverse=True)
-            ranksraw = x[:, 0].argsort().argsort() + 1  # rankraw
-            self.xx = GroupsStats(
-                np.column_stack([ranksraw, xintlab]), useranks=False
-            ).groupmeanfilter
-        else:
-            self.xx = x[:, 0]
-        self.groupsum = groupranksum = np.bincount(self.intlab, weights=self.xx)
-        # print('groupranksum', groupranksum, groupranksum.shape, self.groupnobs.shape
-        # start at 1 for stats.rankdata :
-        self.groupmean = grouprankmean = groupranksum * 1.0 / self.groupnobs  # + 1
-        self.groupmeanfilter = grouprankmean[self.intlab]
-        # return grouprankmean[intlab]
-
-    def groupdemean(self):
-        """groupdemean"""
-        return self.xx - self.groupmeanfilter
-
-    def groupsswithin(self):
-        """groupsswithin"""
-        xtmp = self.groupdemean()
-        return np.bincount(self.intlab, weights=xtmp**2)
-
-    def groupvarwithin(self):
-        """groupvarwithin"""
-        return self.groupsswithin() / (self.groupnobs - 1)  # .sum()
-
-
-class TukeyHSDResults:
-    """Results from Tukey HSD test, with additional plot methods
-
-    Can also compute and plot additional post-hoc evaluations using this
-    results class.
-
-    Attributes
-    ----------
-    reject : ndarray
-        Boolean array indicating whether the null hypothesis is rejected for
-        each group pair.
-    meandiffs : ndarray
-        Pairwise mean differences.
-    confint : ndarray
-        Confidence intervals for the pairwise mean differences.
-    std_pairs : ndarray
-        Standard deviations of the pairwise mean differences.
-    q_crit : float or ndarray
-        Critical value or values of the studentized range statistic at the
-        specified significance level.
-    halfwidths : ndarray
-        Half widths of the simultaneous confidence intervals. This attribute
-        is available after calling `plot_simultaneous`.
-    pvalues : ndarray
-        Adjusted p-values from the HSD test.
-    reject2 : ndarray
-        Alternative boolean rejection decisions based on the confidence
-        intervals.
-    df_total : float or ndarray
-        Total degrees of freedom used for each pairwise comparison.
-    df_total_hsd : float
-        Total degrees of freedom used for the HSD critical value.
-    variance : float or ndarray
-        Variance estimate or estimates used in the pairwise comparisons.
-    alpha : float
-        Significance level used for the test.
-    group_t : ndarray
-        Treatment group label for each pairwise comparison.
-    group_c : ndarray
-        Control group label for each pairwise comparison.
-    data : ndarray
-        Original response data from the `MultiComparison` instance.
-    groups : ndarray
-        Original group labels from the `MultiComparison` instance.
-    groupsunique : ndarray
-        Unique group labels from the `MultiComparison` instance.
-
-    """
-
-    def __init__(
-        self,
-        mc_object,
-        results_table,
-        q_crit,
-        reject=None,
-        meandiffs=None,
-        std_pairs=None,
-        confint=None,
-        df_total=None,
-        reject2=None,
-        variance=None,
-        pvalues=None,
-        alpha=None,
-        group_t=None,
-        group_c=None,
-    ):
-        self._multicomp = mc_object
-        self._results_table = results_table
-        self.q_crit = q_crit
-        self.reject = reject
-        self.meandiffs = meandiffs
-        self.std_pairs = std_pairs
-        self.confint = confint
-        self.df_total = df_total
-        self.reject2 = reject2
-        self.variance = variance
-        self.pvalues = pvalues
-        self.alpha = alpha
-        self.group_t = group_t
-        self.group_c = group_c
-        # Taken out of _multicomp for ease of access for unknowledgeable users
-        self.data = self._multicomp.data
-        self.groups = self._multicomp.groups
-        self.groupsunique = self._multicomp.groupsunique
-
-        if np.size(df_total) > 1:  # or should it be np.isscalar
-            # assume we have Games-Howell, unequal var case
-            self._qcrit_hsd = None
-        else:
-            self._qcrit_hsd = q_crit
-
-        nobs_group = self._multicomp.groupstats.groupnobs
-        self.df_total_hsd = np.sum(nobs_group - 1)
-
-    def __str__(self):
-        return str(self._results_table)
-
-    def summary(self):
-        """Summary table that can be printed"""
-        return self._results_table
-
-    def summary_frame(self):
-        """Summary DataFrame
-
-        The group columns are labeled as "group_t" and "group_c" with mean
-        difference defined as treatment minus control.
-        This should be less confusing than numeric labels group1 and group2.
-
-        Returns
-        -------
-        pandas.DataFrame
-
-        Notes
-        -----
-        The number of columns will likely increase in a future version of
-        statsmodels. Do not use numeric indices for the DataFrame in order
-        to be robust to the addition of columns.
-        """
-        frame = pd.DataFrame(
-            {
-                "group_t": self.group_t,
-                "group_c": self.group_c,
-                "meandiff": self.meandiffs,
-                "p-adj": self.pvalues,
-                "lower": self.confint[:, 0],
-                "upper": self.confint[:, 1],
-                "reject": self.reject,
-            }
-        )
-        return frame
-
-    def _get_q_crit(self, hsd=True, alpha=None):
-        n_means = len(self.groupsunique)
-
-        if alpha is None:
-            alpha = self.alpha
-            use_attr = True
-
-        if hsd is True:
-            if use_attr and self._qcrit_hsd is not None:
-                q_crit = self._qcrit_hsd
-            else:  # compute it
-                q_crit = get_tukeyQcrit2(n_means, self.df_total_hsd, alpha=alpha)
-            if use_attr:
-                self._qcrit_hsd = q_crit
-        else:
-            raise NotImplementedError("not yet")
-
-        return q_crit
-
-    def _simultaneous_ci(self):
-        """Compute simultaneous confidence intervals for comparison of means."""
-
-        q_crit_hsd = self._get_q_crit(hsd=True)
-
-        self.halfwidths = simultaneous_ci(
-            q_crit_hsd,
-            self.variance,
-            self._multicomp.groupstats.groupnobs,
-            self._multicomp.pairindices,
-        )
-
-    def plot_simultaneous(
-        self, comparison_name=None, ax=None, figsize=(10, 6), xlabel=None, ylabel=None
-    ):
-        """Plot a universal confidence interval of each group mean
-
-        Visualize significant differences in a plot with one confidence
-        interval per group instead of all pairwise confidence intervals.
-
-        Parameters
-        ----------
-        comparison_name : str, optional
-            if provided, plot_intervals will color code all groups that are
-            significantly different from the comparison_name red, and will
-            color code insignificant groups gray. Otherwise, all intervals will
-            just be plotted in black.
-        ax : matplotlib axis, optional
-            An axis handle on which to attach the plot.
-        figsize : tuple, optional
-            tuple for the size of the figure generated
-        xlabel : str, optional
-            Name to be displayed on x axis
-        ylabel : str, optional
-            Name to be displayed on y axis
-
-        Returns
-        -------
-        Figure
-            handle to figure object containing interval plots
-
-        Notes
-        -----
-        Multiple comparison tests are nice, but lack a good way to be
-        visualized. If you have, say, 6 groups, showing a graph of the means
-        between each group will require 15 confidence intervals.
-        Instead, we can visualize inter-group differences with a single
-        interval for each group mean. Hochberg et al. [1] first proposed this
-        idea and used Tukey's Q critical value to compute the interval widths.
-        Unlike plotting the differences in the means and their respective
-        confidence intervals, any two pairs can be compared for significance
-        by looking for overlap.
-
-        The derivation in Hochberg and Tamhane is under the equal variance
-        assumption. We use the same computation in the case of unequal
-        variances, however, with replacement of the common pooled variance
-        by the unequal estimates of the whithin group variances.
-        This provides a plot that looks more informative and plausible in the
-        case where there are large differences in variances. In the equal
-        sample size and equal variance case, the confidence intervals computed
-        by the two methods, equal and unequal variance, are very close to
-        each other in larger samples.
-
-        References
-        ----------
-        .. [*] Hochberg, Y., and A. C. Tamhane. Multiple Comparison Procedures.
-               Hoboken, NJ: John Wiley & Sons, 1987.
-
-        Examples
-        --------
-        >>> from statsmodels.examples.try_tukey_hsd import cylinders, cyl_labels
-        >>> from statsmodels.stats.multicomp import MultiComparison
-        >>> cardata = MultiComparison(cylinders, cyl_labels)
-        >>> results = cardata.tukeyhsd()
-        >>> results.plot_simultaneous()
-        <matplotlib.figure.Figure at 0x...>
-
-        This example shows an example plot comparing significant differences
-        in group means. Significant differences at the alpha=0.05 level can be
-        identified by intervals that do not overlap (i.e., USA vs Japan,
-        USA vs Germany).
-
-        >>> results.plot_simultaneous(comparison_name="USA")
-        <matplotlib.figure.Figure at 0x...>
-
-        Optionally provide one of the group names to color code the plot to
-        highlight group means different from comparison_name.
-        """
-        fig, ax1 = utils.create_mpl_ax(ax)
-        if figsize is not None:
-            fig.set_size_inches(figsize)
-        if getattr(self, "halfwidths", None) is None:
-            self._simultaneous_ci()
-        means = self._multicomp.groupstats.groupmean
-
-        sigidx = []
-        nsigidx = []
-        minrange = [means[i] - self.halfwidths[i] for i in range(len(means))]
-        maxrange = [means[i] + self.halfwidths[i] for i in range(len(means))]
-
-        if comparison_name is None:
-            ax1.errorbar(
-                means,
-                lrange(len(means)),
-                xerr=self.halfwidths,
-                marker="o",
-                linestyle="None",
-                color="k",
-                ecolor="k",
-            )
-        else:
-            if comparison_name not in self.groupsunique:
-                raise ValueError("comparison_name not found in group names.")
-            midx = np.where(self.groupsunique == comparison_name)[0][0]
-            for i in range(len(means)):
-                if self.groupsunique[i] == comparison_name:
-                    continue
-                if (
-                    min(maxrange[i], maxrange[midx]) - max(minrange[i], minrange[midx])
-                    < 0
-                ):
-                    sigidx.append(i)
-                else:
-                    nsigidx.append(i)
-            # Plot the main comparison
-            ax1.errorbar(
-                means[midx],
-                midx,
-                xerr=self.halfwidths[midx],
-                marker="o",
-                linestyle="None",
-                color="b",
-                ecolor="b",
-            )
-            ax1.plot(
-                [minrange[midx]] * 2,
-                [-1, self._multicomp.ngroups],
-                linestyle="--",
-                color="0.7",
-            )
-            ax1.plot(
-                [maxrange[midx]] * 2,
-                [-1, self._multicomp.ngroups],
-                linestyle="--",
-                color="0.7",
-            )
-            # Plot those that are significantly different
-            if len(sigidx) > 0:
-                ax1.errorbar(
-                    means[sigidx],
-                    sigidx,
-                    xerr=self.halfwidths[sigidx],
-                    marker="o",
-                    linestyle="None",
-                    color="r",
-                    ecolor="r",
-                )
-            # Plot those that are not significantly different
-            if len(nsigidx) > 0:
-                ax1.errorbar(
-                    means[nsigidx],
-                    nsigidx,
-                    xerr=self.halfwidths[nsigidx],
-                    marker="o",
-                    linestyle="None",
-                    color="0.5",
-                    ecolor="0.5",
-                )
-
-        ax1.set_title("Multiple Comparisons Between All Pairs (Tukey)")
-        r = np.max(maxrange) - np.min(minrange)
-        ax1.set_ylim([-1, self._multicomp.ngroups])
-        ax1.set_xlim([np.min(minrange) - r / 10.0, np.max(maxrange) + r / 10.0])
-        ylbls = [""] + self.groupsunique.astype(str).tolist() + [""]
-        ax1.set_yticks(np.arange(-1, len(means) + 1))
-        ax1.set_yticklabels(ylbls)
-        ax1.set_xlabel(xlabel if xlabel is not None else "")
-        ax1.set_ylabel(ylabel if ylabel is not None else "")
-        return fig
-
-
-class MultiComparison:
-    """Tests for multiple comparisons
-
-    Parameters
-    ----------
-    data : ndarray
-        independent data samples
-    groups : ndarray
-        group labels corresponding to each data point
-    group_order : list[str], optional
-        the desired order for the group mean results to be reported in. If
-        not specified, results are reported in increasing order.
-        If group_order does not contain all labels that are in groups, then
-        only those observations are kept that have a label in group_order.
-
-    """
-
-    def __init__(self, data, groups, group_order=None):
-        if len(data) != len(groups):
-            raise ValueError(
-                f"data has {len(data):d} elements and groups has {len(groups):d}"
-            )
-        self.data = np.asarray(data)
-        self.groups = groups = np.asarray(groups)
-
-        # Allow for user-provided sorting of groups
-        if group_order is None:
-            self.groupsunique, self.groupintlab = np.unique(groups, return_inverse=True)
-        else:
-            # check if group_order has any names not in groups
-            for grp in group_order:
-                if grp not in groups:
-                    raise ValueError(f"group_order value '{grp}' not found in groups")
-            self.groupsunique = np.array(group_order)
-            self.groupintlab = np.empty(len(data), int)
-            self.groupintlab.fill(-999)  # instead of a nan
-            count = 0
-            for name in self.groupsunique:
-                idx = np.where(self.groups == name)[0]
-                count += len(idx)
-                self.groupintlab[idx] = np.where(self.groupsunique == name)[0]
-            if count != self.data.shape[0]:
-                # raise ValueError('group_order does not contain all groups')
-                # warn and keep only observations with label in group_order
-                import warnings
-
-                warnings.warn(
-                    "group_order does not contain all groups: dropping observations",
-                    ValueWarning,
-                    stacklevel=2,
-                )
-
-                mask_keep = self.groupintlab != -999
-                self.groupintlab = self.groupintlab[mask_keep]
-                self.data = self.data[mask_keep]
-                self.groups = self.groups[mask_keep]
-
-        if len(self.groupsunique) < 2:
-            raise ValueError("2 or more groups required for multiple comparisons")
-
-        self.datali = [self.data[self.groups == k] for k in self.groupsunique]
-        self.pairindices = np.triu_indices(len(self.groupsunique), 1)  # tuple
-        self.nobs = self.data.shape[0]
-        self.ngroups = len(self.groupsunique)
-
-    def getranks(self):
-        """convert data to rankdata and attach
-
-
-        This creates rankdata as it is used for non-parametric tests, where
-        in the case of ties the average rank is assigned.
-
-
-        """
-        # bug: the next should use self.groupintlab instead of self.groups
-        # update: looks fixed
-        # self.ranks = GroupsStats(np.column_stack([self.data, self.groups]),
-        self.ranks = GroupsStats(
-            np.column_stack([self.data, self.groupintlab]), useranks=True
-        )
-        self.rankdata = self.ranks.groupmeanfilter
-
-    def kruskal(self, pairs=None, multimethod="T"):
-        """
-        pairwise comparison for kruskal-wallis test
-
-        This is just a reimplementation of scipy.stats.kruskal and does
-        not yet use a multiple comparison correction.
-
-        """
-        self.getranks()
-        tot = self.nobs
-        meanranks = self.ranks.groupmean
-        groupnobs = self.ranks.groupnobs
-
-        # simultaneous/separate treatment of multiple tests
-        f = (tot * (tot + 1.0) / 12.0) / stats.tiecorrect(self.rankdata)  # (xranks)
-        print("MultiComparison.kruskal")
-        for i, j in zip(*self.pairindices, strict=True):
-            # pdiff = np.abs(mrs[i] - mrs[j])
-            pdiff = np.abs(meanranks[i] - meanranks[j])
-            se = np.sqrt(
-                f * np.sum(1.0 / groupnobs[[i, j]])
-            )  # np.array([8,8]))) # Fixme groupnobs[[i,j]] ))
-            Q = pdiff / se
-
-            # TODO : print(statments, fix
-            print(i, j, pdiff, se, pdiff / se, pdiff / se > 2.6310)
-            print(stats.norm.sf(Q) * 2)
-            return stats.norm.sf(Q) * 2
-
-    def allpairtest(self, testfunc, alpha=0.05, method="bonf", pvalidx=1):
-        """run a pairwise test on all pairs with multiple test correction
-
-        The statistical test given in testfunc is calculated for all pairs
-        and the p-values are adjusted by methods in multipletests. The p-value
-        correction is generic and based only on the p-values, and does not
-        take any special structure of the hypotheses into account.
-
-        Parameters
-        ----------
-        testfunc : function
-            A test function for two (independent) samples. It is assumed that
-            the return value on position pvalidx is the p-value.
-        alpha : float
-            familywise error rate
-        method : str
-            This specifies the method for the p-value correction. Any method
-            of multipletests is possible.
-        pvalidx : int (default: 1)
-            position of the p-value in the return of testfunc
-
-        Returns
-        -------
-        sumtab : SimpleTable instance
-            summary table for printing
-
-        errors:  TODO: check if this is still wrong, I think it's fixed.
-        results from multipletests are in different order
-        pval_corrected can be larger than 1 ???
-        """
-
-        from statsmodels.stats.multitest import multipletests
-
-        res = []
-        for i, j in zip(*self.pairindices, strict=True):
-            res.append(testfunc(self.datali[i], self.datali[j]))
-        res = np.array(res)
-        reject, pvals_corrected, alphacSidak, alphacBonf = multipletests(
-            res[:, pvalidx], alpha=alpha, method=method
-        )
-        # print(np.column_stack([res[:,0],res[:,1], reject, pvals_corrected])
-
-        i1, i2 = self.pairindices
-        if pvals_corrected is None:
-            resarr = np.array(
-                lzip(
-                    self.groupsunique[i1],
-                    self.groupsunique[i2],
-                    np.round(res[:, 0], 4),
-                    np.round(res[:, 1], 4),
-                    reject,
-                ),
-                dtype=[
-                    ("group1", object),
-                    ("group2", object),
-                    ("stat", float),
-                    ("pval", float),
-                    ("reject", np.bool_),
-                ],
-            )
-        else:
-            resarr = np.array(
-                lzip(
-                    self.groupsunique[i1],
-                    self.groupsunique[i2],
-                    np.round(res[:, 0], 4),
-                    np.round(res[:, 1], 4),
-                    np.round(pvals_corrected, 4),
-                    reject,
-                ),
-                dtype=[
-                    ("group1", object),
-                    ("group2", object),
-                    ("stat", float),
-                    ("pval", float),
-                    ("pval_corr", float),
-                    ("reject", np.bool_),
-                ],
-            )
-        results_table = SimpleTable(resarr, headers=resarr.dtype.names)
-        results_table.title = "Test Multiple Comparison {} \n{}{:4.2f} method={}".format(
-            testfunc.__name__,
-            "FWER=",
-            alpha,
-            method,
-        ) + f"\nalphacSidak={alphacSidak:4.2f}, alphacBonf={alphacBonf:5.3f}"
-
-        return (
-            results_table,
-            (res, reject, pvals_corrected, alphacSidak, alphacBonf),
-            resarr,
-        )
-
-    def tukeyhsd(self, alpha=0.05, use_var="equal"):
-        """
-        Tukey's range test to compare means of all pairs of groups
-
-        Parameters
-        ----------
-        alpha : float, optional
-            Value of FWER at which to calculate HSD.
-        use_var : {"unequal", "equal"}
-            If ``use_var`` is "equal", then the Tukey-hsd pvalues are returned.
-            Tukey-hsd assumes that (within) variances are the same across groups.
-            If ``use_var`` is "unequal", then the Games-Howell pvalues are
-            returned. This uses Welch's t-test for unequal variances with
-            Satterthwait's corrected degrees of freedom for each pairwise
-            comparison.
-
-        Returns
-        -------
-        results : TukeyHSDResults
-            A results class containing relevant data and some post-hoc
-            calculations
-
-        Notes
-        -----
-        The ``use_var`` keyword and option for Games-Howell test.
-
-        .. versionadded:: 0.15.0
-        """
-        alpha = float_like(alpha, "alpha", optional=False)
-        if not 0 < alpha < 1:
-            raise ValueError(
-                f"alpha must be in the range (0, 1), got {alpha}"
-            )
-        self.groupstats = GroupsStats(
-            np.column_stack([self.data, self.groupintlab]), useranks=False
-        )
-
-        use_var = string_like(
-            use_var, "use_var", options=("unequal", "equal"), lower=False
-        )
-        gmeans = self.groupstats.groupmean
-        gnobs = self.groupstats.groupnobs
-        if use_var == "unequal":
-            var_ = self.groupstats.groupvarwithin()
-        else:  # use_var == "equal"
-            var_ = np.var(self.groupstats.groupdemean(), ddof=len(gmeans))
-
-        # res contains: 0:(idx1, idx2), 1:reject, 2:meandiffs, 3: std_pairs,
-        # 4:confint, 5:q_crit, 6:df_total, 7:reject2, 8: pvals
-        res = tukeyhsd(gmeans, gnobs, var_, df=None, alpha=alpha, q_crit=None)
-
-        resarr = np.array(
-            lzip(
-                self.groupsunique[res[0][0]],
-                self.groupsunique[res[0][1]],
-                np.round(res[2], 4),
-                np.round(res[8], 4),
-                np.round(res[4][:, 0], 4),
-                np.round(res[4][:, 1], 4),
-                res[1],
-            ),
-            dtype=[
-                ("group1", object),
-                ("group2", object),
-                ("meandiff", float),
-                ("p-adj", float),
-                ("lower", float),
-                ("upper", float),
-                ("reject", np.bool_),
-            ],
-        )
-        results_table = SimpleTable(resarr, headers=resarr.dtype.names)
-        results_table.title = (
-            "Multiple Comparison of Means - Tukey HSD, " + f"FWER={alpha:4.2f}"
-        )
-
-        return TukeyHSDResults(
-            self,  # mc_object, attached as _multicomp
-            results_table,
-            res[5],  # q_crit, positional
-            reject=res[1],
-            meandiffs=res[2],
-            std_pairs=res[3],
-            confint=res[4],
-            df_total=res[6],
-            reject2=res[7],
-            variance=var_,
-            pvalues=res[8],
-            alpha=alpha,
-            group_t=self.groupsunique[res[0][1]],
-            group_c=self.groupsunique[res[0][0]],
-        )
 
 
 def rankdata(x):
     """rankdata, equivalent to scipy.stats.rankdata
 
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.rankdata is deprecated and will be
+       removed in statsmodels 0.18.0. Use scipy.stats.rankdata
+       instead.
+
     just a different implementation, I have not yet compared speed
 
     """
+    _warn_deprecated("rankdata", "scipy.stats.rankdata")
     uni, intlab = np.unique(x[:, 0], return_inverse=True)
     groupnobs = np.bincount(intlab)
     # Unused result, commented out
@@ -1269,11 +654,18 @@ def rankdata(x):
 def compare_ordered(vals, alpha):
     """simple ordered sequential comparison of means
 
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.compare_ordered is not used by
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0.
+
     vals : array_like
         means or rankmeans for independent groups
 
     incomplete, no return, not used yet
     """
+    _warn_deprecated("compare_ordered")
     vals = np.asarray(vals)
     sortind = np.argsort(vals)
     sortind.argsort()
@@ -1289,6 +681,12 @@ def compare_ordered(vals, alpha):
 
 def varcorrection_unbalanced(nobs_all, srange=False):
     """correction factor for variance with unequal sample sizes
+
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.varcorrection_unbalanced is
+       deprecated and will be removed in statsmodels 0.18.0. Use
+       numpy.sum(1 / nobs_all) instead.
 
     this is just a harmonic mean
 
@@ -1321,6 +719,7 @@ def varcorrection_unbalanced(nobs_all, srange=False):
     square root needs to be taken.
 
     """
+    _warn_deprecated("varcorrection_unbalanced", "numpy.sum(1 / nobs_all)")
     nobs_all = np.asarray(nobs_all)
     if not srange:
         return (1.0 / nobs_all).sum()
@@ -1331,7 +730,11 @@ def varcorrection_unbalanced(nobs_all, srange=False):
 def varcorrection_pairs_unbalanced(nobs_all, srange=False):
     """correction factor for variance with unequal sample sizes for all pairs
 
-    this is just a harmonic mean
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.varcorrection_pairs_unbalanced is
+       deprecated and will be removed in statsmodels 0.18.0. Use
+       1 / nobs_all[:, None] + 1 / nobs_all instead.
 
     Parameters
     ----------
@@ -1344,38 +747,26 @@ def varcorrection_pairs_unbalanced(nobs_all, srange=False):
     Returns
     -------
     correction : ndarray
-        Correction factor for variance.
-
-
-    Notes
-    -----
-
-    variance correction factor is
-
-    1/k * sum_i 1/n_i
-
-    where k is the number of samples and summation is over i=0,...,k-1.
-    If all n_i are the same, then the correction factor is 1.
-
-    This needs to be multiplies by the joint variance estimate, means square
-    error, MSE. To obtain the correction factor for the standard deviation,
-    square root needs to be taken.
-
-    For the studentized range statistic, the resulting factor has to be
-    divided by 2.
-
+        Correction factor for variance, square with one row and column for
+        each sample.
     """
-    # TODO: test and replace with broadcasting
-    n1, n2 = np.meshgrid(nobs_all, nobs_all)
-    if not srange:
-        return 1.0 / n1 + 1.0 / n2
-    else:
-        return (1.0 / n1 + 1.0 / n2) / 2.0
+    _warn_deprecated(
+        "varcorrection_pairs_unbalanced", "1 / nobs_all[:, None] + 1 / nobs_all"
+    )
+    return _varcorrection_pairs_unbalanced(nobs_all, srange=srange)
 
 
 def varcorrection_unequal(var_all, nobs_all, df_all):
     """return joint variance from samples with unequal variances and unequal
     sample sizes
+
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.varcorrection_unequal is
+       deprecated and will be removed in statsmodels 0.18.0. Use
+       statsmodels.stats.weightstats.CompareMeans.ttest_ind with
+       usevar="unequal" instead. It is known to return wrong degrees of
+       freedom.
 
     something is wrong
 
@@ -1412,7 +803,10 @@ def varcorrection_unequal(var_all, nobs_all, df_all):
 
     This is for variance of mean difference not of studentized range.
     """
-
+    _warn_deprecated(
+        "varcorrection_unequal",
+        'statsmodels.stats.weightstats.CompareMeans.ttest_ind with usevar="unequal"',
+    )
     var_all = np.asarray(var_all)
     var_over_n = var_all * 1.0 / nobs_all  # avoid integer division
     varjoint = var_over_n.sum()
@@ -1426,7 +820,12 @@ def varcorrection_pairs_unequal(var_all, nobs_all, df_all):
     """return joint variance from samples with unequal variances and unequal
     sample sizes for all pairs
 
-    something is wrong
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.varcorrection_pairs_unequal is
+       deprecated and will be removed in statsmodels 0.18.0. Use
+       statsmodels.stats.weightstats.CompareMeans.ttest_ind with
+       usevar="unequal" instead.
 
     Parameters
     ----------
@@ -1440,139 +839,35 @@ def varcorrection_pairs_unequal(var_all, nobs_all, df_all):
     Returns
     -------
     varjoint : ndarray
-        joint variance.
+        joint variance, square with one row and column for each sample.
     dfjoint : ndarray
-        joint Satterthwait's degrees of freedom
-
-
-    Notes
-    -----
-
-    (copy, paste not correct)
-    variance is
-
-    1/k * sum_i 1/n_i
-
-    where k is the number of samples and summation is over i=0,...,k-1.
-    If all n_i are the same, then the correction factor is 1.
-
-    This needs to be multiplies by the joint variance estimate, means square
-    error, MSE. To obtain the correction factor for the standard deviation,
-    square root needs to be taken.
-
+        joint Satterthwait's degrees of freedom, square with one row and
+        column for each sample.
     """
-    # TODO: test and replace with broadcasting
-    v1, v2 = np.meshgrid(var_all, var_all)
-    n1, n2 = np.meshgrid(nobs_all, nobs_all)
-    df1, df2 = np.meshgrid(df_all, df_all)
-
-    varjoint = v1 / n1 + v2 / n2
-    dfjoint = varjoint**2 / ((v1 / n1) ** 2 / df1 + (v2 / n2) ** 2 / df2)
-
-    return varjoint, dfjoint
-
-
-def tukeyhsd(mean_all, nobs_all, var_all, df=None, alpha=0.05, q_crit=None):
-    """
-    simultaneous Tukey HSD
-
-    check: instead of sorting, I use absolute value of pairwise differences
-    in means. That's irrelevant for the test, but maybe reporting actual
-    differences would be better.
-    CHANGED: meandiffs are with sign, studentized range uses abs
-
-    q_crit added for testing
-
-    TODO: error in variance calculation when nobs_all is scalar, missing 1/n
-
-    """
-    mean_all = np.asarray(mean_all)
-    # check if or when other ones need to be arrays
-
-    n_means = len(mean_all)
-
-    if df is None:
-        df = nobs_all - 1
-
-    if np.size(df) == 1:  # assumes balanced samples with df = n - 1, n_i = n
-        df_total = n_means * df
-        df = np.ones(n_means) * df
-    else:
-        df_total = np.sum(df)
-
-    df_pairs_ = None
-    if (np.size(nobs_all) == 1) and (np.size(var_all) == 1):
-        # balanced sample sizes and homogenous variance
-        var_pairs = 1.0 * var_all / nobs_all * np.ones((n_means, n_means))
-
-    elif np.size(var_all) == 1:
-        # unequal sample sizes and homogenous variance
-        var_pairs = var_all * varcorrection_pairs_unbalanced(nobs_all, srange=True)
-    elif np.size(var_all) > 1:
-        var_pairs, df_pairs_ = varcorrection_pairs_unequal(var_all, nobs_all, df)
-        var_pairs /= 2.0
-        # check division by two for studentized range
-
-    else:
-        raise ValueError("not supposed to be here")
-
-    # meandiffs_ = mean_all[:,None] - mean_all
-    meandiffs_ = mean_all - mean_all[:, None]  # reverse sign, check with R example
-    std_pairs_ = np.sqrt(var_pairs)
-
-    # select all pairs from upper triangle of matrix
-    idx1, idx2 = np.triu_indices(n_means, 1)
-    meandiffs = meandiffs_[idx1, idx2]
-    std_pairs = std_pairs_[idx1, idx2]
-    if df_pairs_ is not None:
-        df_total = df_pairs_[idx1, idx2]
-
-    st_range = np.abs(meandiffs) / std_pairs  # studentized range statistic
-
-    # df_total_ = np.maximum(df_total, 5)  # TODO: smallest df in table
-
-    if q_crit is None:
-        q_crit = get_tukeyQcrit2(n_means, df_total, alpha=alpha)
-
-    pvalues = get_tukey_pvalue(n_means, df_total, st_range)
-    # we need pvalues to be atleast_1d for iteration. see #6132
-    pvalues = np.atleast_1d(pvalues)
-
-    reject = st_range > q_crit
-    crit_int = std_pairs * q_crit
-    reject2 = np.abs(meandiffs) > crit_int
-
-    confint = np.column_stack((meandiffs - crit_int, meandiffs + crit_int))
-
-    return (
-        (idx1, idx2),
-        reject,
-        meandiffs,
-        std_pairs,
-        confint,
-        q_crit,
-        df_total,
-        reject2,
-        pvalues,
+    _warn_deprecated(
+        "varcorrection_pairs_unequal",
+        'statsmodels.stats.weightstats.CompareMeans.ttest_ind with usevar="unequal"',
     )
+    return _varcorrection_pairs_unequal(var_all, nobs_all, df_all)
 
 
 def simultaneous_ci(q_crit, var, groupnobs, pairindices=None):
     """Compute simultaneous confidence intervals for comparison of means.
 
-    q_crit value is generated from tukey hsd test. Variance is considered
-    across all groups. Returned halfwidths can be thought of as uncertainty
-    intervals around each group mean. They allow for simultaneous
-    comparison of pairwise significance among any pairs (by checking for
-    overlap)
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.simultaneous_ci is deprecated and
+       will be removed in statsmodels 0.18.0. Use
+       statsmodels.stats.multicomp.TukeyHSDResults.plot_simultaneous instead,
+       it attaches the half widths as halfwidths.
 
     Parameters
     ----------
     q_crit : float
         The Q critical value studentized range statistic from Tukey's HSD
-    var : float
-        The group variance
-    groupnobs : array_like object
+    var : float or ndarray
+        The pooled variance, or the variance of each group.
+    groupnobs : ndarray
         Number of observations contained in each group.
     pairindices : tuple of lists, optional
         Indices corresponding to the upper triangle of matrix. Computed
@@ -1583,48 +878,22 @@ def simultaneous_ci(q_crit, var, groupnobs, pairindices=None):
     halfwidths : ndarray
         Half the width of each confidence interval for each group given in
         groupnobs
-
-    See Also
-    --------
-    MultiComparison : statistics class providing significance tests
-    tukeyhsd : among other things, computes q_crit value
-
-    References
-    ----------
-    .. [*] Hochberg, Y., and A. C. Tamhane. Multiple Comparison Procedures.
-           Hoboken, NJ: John Wiley & Sons, 1987.)
     """
-    # Set initial variables
-    ng = len(groupnobs)
-    if pairindices is None:
-        pairindices = np.triu_indices(ng, 1)
-
-    # Compute dij for all pairwise comparisons ala hochberg p. 95
-    gvar = var / groupnobs
-
-    d12 = np.sqrt(gvar[pairindices[0]] + gvar[pairindices[1]])
-
-    # Create the full d matrix given all known dij vals
-    d = np.zeros((ng, ng))
-    d[pairindices] = d12
-    d = d + d.conj().T
-
-    # Compute the two global sums from hochberg eq 3.32
-    sum1 = np.sum(d12)
-    sum2 = np.sum(d, axis=0)
-
-    if ng > 2:
-        w = ((ng - 1.0) * sum2 - sum1) / ((ng - 1.0) * (ng - 2.0))
-    else:
-        w = sum1 * np.ones((2, 1)) / 2.0
-
-    return (q_crit / np.sqrt(2)) * w
+    _warn_deprecated(
+        "simultaneous_ci",
+        "statsmodels.stats.multicomp.TukeyHSDResults.plot_simultaneous",
+    )
+    return _simultaneous_ci(q_crit, var, groupnobs, pairindices=pairindices)
 
 
 def distance_st_range(mean_all, nobs_all, var_all, df=None, triu=False):
     """pairwise distance matrix, outsourced from tukeyhsd
 
+    .. deprecated:: 0.16.0
 
+       statsmodels.sandbox.stats.multicomp.distance_st_range is not used by
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0. It is known to fail with triu=True.
 
     CHANGED: meandiffs are with sign, studentized range uses abs
 
@@ -1633,6 +902,12 @@ def distance_st_range(mean_all, nobs_all, var_all, df=None, triu=False):
     TODO: error in variance calculation when nobs_all is scalar, missing 1/n
 
     """
+    _warn_deprecated("distance_st_range")
+    return _distance_st_range(mean_all, nobs_all, var_all, df=df, triu=triu)
+
+
+def _distance_st_range(mean_all, nobs_all, var_all, df=None, triu=False):
+    """distance_st_range without the deprecation warning"""
     mean_all = np.asarray(mean_all)
     # check if or when other ones need to be arrays
 
@@ -1647,9 +922,9 @@ def distance_st_range(mean_all, nobs_all, var_all, df=None, triu=False):
 
     elif np.size(var_all) == 1:
         # unequal sample sizes and homogenous variance
-        var_pairs = var_all * varcorrection_pairs_unbalanced(nobs_all, srange=True)
+        var_pairs = var_all * _varcorrection_pairs_unbalanced(nobs_all, srange=True)
     elif np.size(var_all) > 1:
-        var_pairs, df_sum = varcorrection_pairs_unequal(var_all, nobs_all, df)
+        var_pairs, df_sum = _varcorrection_pairs_unequal(var_all, nobs_all, df)
         var_pairs /= 2.0
         # check division by two for studentized range
     else:
@@ -1673,6 +948,12 @@ def distance_st_range(mean_all, nobs_all, var_all, df=None, triu=False):
 def contrast_allpairs(nm):
     """contrast or restriction matrix for all pairs of nm variables
 
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.contrast_allpairs is not used by
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0.
+
     Parameters
     ----------
     nm : int
@@ -1683,6 +964,12 @@ def contrast_allpairs(nm):
        contrast matrix for all pairwise comparisons
 
     """
+    _warn_deprecated("contrast_allpairs")
+    return _contrast_allpairs(nm)
+
+
+def _contrast_allpairs(nm):
+    """contrast_allpairs without the deprecation warning"""
     contr = []
     for i in range(nm):
         for j in range(i + 1, nm):
@@ -1696,6 +983,12 @@ def contrast_allpairs(nm):
 def contrast_all_one(nm):
     """contrast or restriction matrix for all against first comparison
 
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.contrast_all_one is not used by
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0.
+
     Parameters
     ----------
     nm : int
@@ -1706,12 +999,19 @@ def contrast_all_one(nm):
        contrast matrix for all against first comparisons
 
     """
+    _warn_deprecated("contrast_all_one")
     contr = np.column_stack((np.ones(nm - 1), -np.eye(nm - 1)))
     return contr
 
 
 def contrast_diff_mean(nm):
     """contrast or restriction matrix for all against mean comparison
+
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.contrast_diff_mean is not used by
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0.
 
     Parameters
     ----------
@@ -1723,27 +1023,55 @@ def contrast_diff_mean(nm):
        contrast matrix for all against mean comparisons
 
     """
+    _warn_deprecated("contrast_diff_mean")
     return np.eye(nm) - np.ones((nm, nm)) / nm
 
 
 def tukey_pvalues(std_range, nm, df):
-    """compute tukey p-values by numerical integration of multivariate-t distribution"""
+    """compute tukey p-values by numerical integration of multivariate-t distribution
+
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.tukey_pvalues is not used by
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0. It is known to fail with SciPy 1.16 or newer.
+       scipy.stats.studentized_range.sf computes the p-value of the
+       studentized range.
+    """
+    _warn_deprecated("tukey_pvalues")
     # corrected but very slow with warnings about integration
     # need to increase maxiter or similar
     # nm = len(std_range)
-    contr = contrast_allpairs(nm)
+    contr = _contrast_allpairs(nm)
     corr = np.dot(contr, contr.T) / 2.0
     tstat = std_range / np.sqrt(2) * np.ones(corr.shape[0])  # need len of all pairs
-    return multicontrast_pvalues(tstat, corr, df=df)
+    return _multicontrast_pvalues(tstat, corr, df=df)
 
 
 def multicontrast_pvalues(tstat, tcorr, df=None, dist="t", alternative="two-sided"):
     """pvalues for simultaneous tests
 
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.multicontrast_pvalues is not used
+       by statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0. It is known to fail with SciPy 1.16 or newer and to
+       return the global p-value for each contrast.
+
     currently only for t distribution, normal distribution not added yet
     alternative is ignored
     """
-    from statsmodels.sandbox.distributions.multivariate import mvstdtprob
+    _warn_deprecated("multicontrast_pvalues")
+    return _multicontrast_pvalues(
+        tstat, tcorr, df=df, dist=dist, alternative=alternative
+    )
+
+
+def _multicontrast_pvalues(tstat, tcorr, df=None, dist="t", alternative="two-sided"):
+    """multicontrast_pvalues without the deprecation warning"""
+    from statsmodels.sandbox.distributions.multivariate import (
+        _mvstdtprob as mvstdtprob,
+    )
 
     if (df is None) and (dist == "t"):
         raise ValueError("df has to be specified for the t-distribution")
@@ -1761,6 +1089,12 @@ def multicontrast_pvalues(tstat, tcorr, df=None, dist="t", alternative="two-side
 
 class StepDown:
     """a class for step down methods
+
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.StepDown is not used by
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0.
 
     This is currently for simple tree subset descend, similar to homogeneous_subsets,
     but checks all leave-one-out subsets instead of assuming an ordered set.
@@ -1790,11 +1124,10 @@ class StepDown:
     of means in each subset. This would also outsource how pairwise conditions are
     combined, any larger or max. This would also imply that the distance matrix cannot
     be calculated in advance for tests like the F-based ones.
-
-
     """
 
     def __init__(self, vals, nobs_all, var_all, df=None):
+        _warn_deprecated(type(self).__name__)
         self.vals = vals
         self.n_vals = len(vals)
         self.nobs_all = nobs_all
@@ -1811,13 +1144,13 @@ class StepDown:
 
         currently tukey Q, add others
         """
-        q_crit = get_tukeyQcrit(self.n_vals, self.df, alpha=alpha)
+        q_crit = _get_tukeyQcrit(self.n_vals, self.df, alpha=alpha)
         return q_crit * np.ones(self.n_vals)
 
     def get_distance_matrix(self):
         """studentized range statistic"""
         # make into property, decorate
-        dres = distance_st_range(self.vals, self.nobs_all, self.var_all, df=self.df)
+        dres = _distance_st_range(self.vals, self.nobs_all, self.var_all, df=self.df)
         self.distance_matrix = dres[0]
 
     def iter_subsets(self, indices):
@@ -1877,6 +1210,12 @@ class StepDown:
 def homogeneous_subsets(vals, dcrit):
     """recursively check all pairs of vals for minimum distance
 
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.homogeneous_subsets is not used by
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0.
+
     step down method as in Newman-Keuls and Ryan procedures. This is not a
     closed procedure since not all partitions are checked.
 
@@ -1913,10 +1252,8 @@ def homogeneous_subsets(vals, dcrit):
     ([(5, 6, 7, 8), (1, 2, 3), (4,)], [0])
     >>> [np.array(m)[list(pp)] for pp in set_partition(ssli)[0]]
     [array([  8. ,   9. ,   9.5,  10. ]), array([ 2. ,  2.5,  3. ]), array([ 6.])]
-
-
     """
-
+    _warn_deprecated("homogeneous_subsets")
     nvals = len(vals)
     indices_ = lrange(nvals)
     rejected = []
@@ -1953,6 +1290,12 @@ def homogeneous_subsets(vals, dcrit):
 def set_partition(ssli):
     """extract a partition from a list of tuples
 
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.set_partition is not used by
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0.
+
     this should be correctly called select largest disjoint sets.
     Begun and Gabriel 1981 do not seem to be bothered by sets of accepted
     hypothesis with joint elements,
@@ -1971,8 +1314,8 @@ def set_partition(ssli):
     [(5, 6, 7, 8), (1, 2, 3), (4, 5), (0, 1)]
     >>> set_partition(li)
     ([(5, 6, 7, 8), (1, 2, 3)], [0, 4])
-
     """
+    _warn_deprecated("set_partition")
     part = []
     for s in sorted(set(ssli), key=len)[::-1]:
         # print(s,
@@ -1988,6 +1331,12 @@ def set_partition(ssli):
 
 def set_remove_subs(ssli):
     """remove sets that are subsets of another set from a list of tuples
+
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.set_remove_subs is not used by
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0.
 
     Parameters
     ----------
@@ -2006,8 +1355,8 @@ def set_remove_subs(ssli):
     [(1, 2, 3), (0, 1)]
     >>> set_remove_subs([(0, 1), (1, 2), (1,1, 1, 2, 3), (0,)])
     [(1, 1, 1, 2, 3), (0, 1)]
-
     """
+    _warn_deprecated("set_remove_subs")
     # TODO: maybe convert all tuples to sets immediately, but I do not need the extra efficiency
     part = []
     for s in sorted(set(ssli), key=lambda x: len(set(x)))[::-1]:
