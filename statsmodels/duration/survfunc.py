@@ -4,7 +4,6 @@ from scipy.stats.distributions import chi2, norm
 
 from statsmodels.graphics import utils
 from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.validation import _check_complex
 
 
 def _calc_survfunc_right(time, status, weights=None, entry=None, compress=True,
