@@ -1233,7 +1233,10 @@ class GLMGam(PenalizedMixin, GLM):
         -------
         alpha : ndarray
             penalization parameter found by minimizing the criterion.
-            Note that this can be only a local (near) optimum.
+            Note that this can be only a local (near) optimum. For
+            "basinhopping", it is the alpha with the smallest criterion of all
+            fits in `history`, which can differ from the optimizer's result
+            ``fit_res.x``, see Notes.
         fit_res : tuple or OptimizeResult
             results returned by the scipy optimization routine, a tuple for
             "nm" and an OptimizeResult otherwise. The
@@ -1250,6 +1253,19 @@ class GLMGam(PenalizedMixin, GLM):
 
         This does not use any analytical derivatives for the criterion
         minimization.
+
+        `scipy.optimize.basinhopping` keeps the result of a local minimization
+        only if the minimizer reports success, and Nelder-Mead stops after
+        100 iterations by default here. A local minimization that reaches a
+        smaller criterion but stops at the iteration limit is not part of
+        ``fit_res``, so the alpha with the smallest criterion of all fits is
+        returned instead.
+
+        .. versionchanged:: 0.16.0
+
+           With "basinhopping", the alpha with the smallest criterion of all
+           fits is returned. Before, the optimizer's result was returned even
+           if an earlier fit had a smaller criterion.
 
         Status: experimental, It is possible that defaults change if there
         is a better way to find a global optimum. API (e.g., type of return)
@@ -1301,6 +1317,11 @@ class GLMGam(PenalizedMixin, GLM):
             )
             fit_res = optimize.basinhopping(fun, start_params, **kwds)
             opt = fit_res.x
+            # basinhopping drops local minimizations that do not report
+            # success, which can have the smallest criterion
+            i_best = np.argmin(history["criterion"])
+            if history["criterion"][i_best] < fit_res.fun:
+                opt = np.log(history["alpha"][i_best])
         elif method == "minimize":
             fit_res = optimize.minimize(fun, start_params, **fit_kwds)
             opt = fit_res.x

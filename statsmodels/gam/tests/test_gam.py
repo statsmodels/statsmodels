@@ -625,6 +625,28 @@ def test_select_penweight_invalid_method():
         model.select_penweight(method="bfgs")
 
 
+def test_select_penweight_basinhopping_smallest_criterion():
+    # basinhopping keeps the result of a local minimization only if it reports
+    # success. With at most 5 Nelder-Mead iterations none does, so fit_res is
+    # the first local minimization, and later fits have a smaller criterion.
+    # The alpha with the smallest criterion of all fits is returned.
+    y, exog, smoother = _gam_one_smooth_data()
+    model = GLMGam(y, exog, smoother=smoother, alpha=[1.0])
+    minimizer_kwargs = {"method": "Nelder-Mead", "options": {"maxiter": 5}}
+    alpha, fit_res, history = model.select_penweight(
+        criterion="gcv",
+        minimizer_kwargs=minimizer_kwargs,
+        niter=5,
+        rng=np.random.default_rng(20261220),
+    )
+    criterion = np.array(history["criterion"])
+    i_best = np.argmin(criterion)
+    assert criterion[i_best] < fit_res.fun
+    assert_allclose(alpha, history["alpha"][i_best], rtol=1e-12)
+    gcv = GLMGam(y, exog, smoother=smoother, alpha=alpha).fit().gcv
+    assert_allclose(gcv, criterion[i_best], rtol=1e-8)
+
+
 def test_select_penweight_kfold_cost_cv_iterator():
     # The cross-validation error of each alpha is the mean of the cost over
     # the folds of the penalized least squares fits on the training rows.
