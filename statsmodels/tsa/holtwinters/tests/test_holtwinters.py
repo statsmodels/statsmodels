@@ -39,6 +39,8 @@ from statsmodels.tsa.holtwinters._exponential_smoothers import (
 )
 from statsmodels.tsa.holtwinters._smoothers import (
     HoltWintersArgs as PyHoltWintersArgs,
+)
+from statsmodels.tsa.holtwinters._transform import (
     to_restricted,
     to_unrestricted,
 )

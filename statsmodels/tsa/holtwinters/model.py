@@ -49,7 +49,7 @@ from statsmodels.tsa.holtwinters import (
     _smoothers as py_smoothers,
 )
 from statsmodels.tsa.holtwinters._exponential_smoothers import HoltWintersArgs
-from statsmodels.tsa.holtwinters._smoothers import (
+from statsmodels.tsa.holtwinters._transform import (
     to_restricted,
     to_unrestricted,
 )
