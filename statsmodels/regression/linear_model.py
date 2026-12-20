@@ -67,7 +67,7 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation.validation import _to_float
 
 from . import _prediction as pred
 
@@ -862,7 +862,7 @@ class RegressionModel(base.LikelihoodModel):
         if exog is None:
             exog = self.exog
 
-        return np.dot(exog, params)
+        return np.dot(_to_float(exog), params)
 
     def _obs_var_weights(self):
         """
@@ -1099,7 +1099,7 @@ class GLS(RegressionModel):
         nobs = len(endog) if missing_idx is None else len(missing_idx)
         sigma_2d_nan = False
         if missing == "drop" and sigma is not None:
-            sigma_arr = np.asarray(sigma, dtype=float).squeeze()
+            sigma_arr = array_like(sigma, "sigma", dtype=np.floating).squeeze()
             sigma_2d_nan = (
                 sigma_arr.shape == (nobs, nobs) and np.isnan(sigma_arr).any()
             )
@@ -1772,7 +1772,7 @@ class OLS(WLS):
             exog = self.exog
             if offset is None:
                 offset = self.offset
-        fitted = np.dot(exog, params)
+        fitted = np.dot(_to_float(exog), params)
         if offset is not None:
             fitted = fitted + np.asarray(offset, dtype=float)
         return fitted
@@ -2468,8 +2468,7 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
     method = string_like(method, "method", options=("adjusted", "mle"))
 
     # TODO: Require??
-    x = _check_complex(x, "x")
-    x = np.array(x, dtype=np.float64)
+    x = array_like(x, "x").copy()  # demeaned in place below
     order = int_like(order, "order", optional=False)
     if order < 0:
         # a negative order used to leak a bare IndexError from the
@@ -3554,20 +3553,22 @@ class RegressionResults(base.LikelihoodModelResults):
             s_inv = inv(s_hac / n)
         elif cov_type == "cluster":
             # cluster robust standard errors
-            groups = np.asarray(self.cov_kwds["groups"])
+            groups = array_like(self.cov_kwds["groups"], "groups", dtype=None)
             # TODO: Might need demean option in S_crosssection by group?
+            # S_crosssection needs integer labels, and nullable integer labels
+            # are float after the conversion: use the integer group codes
+            from statsmodels.tools.grouputils import combine_indices
+
             if groups.ndim == 2:
                 # two-way: S(groups 0) + S(groups 1) - S(intersection),
                 # Cameron, Gelbach and Miller (2011)
-                from statsmodels.tools.grouputils import combine_indices
-
                 s_cluster = (
-                    sw.S_crosssection(scores, groups[:, 0])
-                    + sw.S_crosssection(scores, groups[:, 1])
+                    sw.S_crosssection(scores, combine_indices(groups[:, 0])[0])
+                    + sw.S_crosssection(scores, combine_indices(groups[:, 1])[0])
                     - sw.S_crosssection(scores, combine_indices(groups)[0])
                 )
             else:
-                s_cluster = sw.S_crosssection(scores, groups)
+                s_cluster = sw.S_crosssection(scores, combine_indices(groups)[0])
             s_inv = inv(s_cluster / n)
         else:
             raise ValueError(
@@ -4096,7 +4097,7 @@ class RegressionResults(base.LikelihoodModelResults):
                 )
             elif groups.ndim == 2:
                 if hasattr(groups, "values"):
-                    groups = groups.values
+                    groups = array_like(groups, "groups", dtype=None)
                 if adjust_df:
                     # need to find number of groups
                     # duplicate work

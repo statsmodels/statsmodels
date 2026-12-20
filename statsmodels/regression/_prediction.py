@@ -11,7 +11,7 @@ import pandas as pd
 from scipy import stats
 
 from statsmodels.formula._manager import FormulaManager
-from statsmodels.tools.validation import float_like
+from statsmodels.tools.validation import array_like, float_like
 
 
 # this is similar to ContrastResults after t_test, copied and adjusted
@@ -247,7 +247,7 @@ def get_prediction(self, exog=None, transform=True, weights=None,
             if callable(row_labels):
                 row_labels = None
 
-        exog = np.asarray(exog)
+        exog = array_like(exog, "exog", dtype=np.floating)
         if exog.ndim == 1:
             # Params informs whether a row or column vector
             if self.params.shape[0] > 1:

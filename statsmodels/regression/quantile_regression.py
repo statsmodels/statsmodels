@@ -39,6 +39,7 @@ from statsmodels.regression.linear_model import (
 from statsmodels.tools._decorators import cache_readonly, cache_writable
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, IterationLimitWarning
 from statsmodels.tools.validation import array_like, float_like, int_like, string_like
+from statsmodels.tools.validation.validation import _to_float
 
 
 class QuantReg(RegressionModel):
@@ -951,7 +952,7 @@ class QuantRegSmoothed(GenericLikelihoodModel):
         """
         if exog is None:
             exog = self.exog
-        return np.dot(exog, params)
+        return np.dot(_to_float(exog), params)
 
     def _resid(self, params):
         return self.endog - self.exog @ params
