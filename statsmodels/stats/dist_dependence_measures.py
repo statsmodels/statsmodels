@@ -16,14 +16,12 @@ References
 """
 
 from typing import NamedTuple
-import warnings
 
 import numpy as np
 from scipy.spatial.distance import pdist, squareform
 from scipy.stats import norm
 
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import HypothesisTestWarning
 from statsmodels.tools.validation import array_like, string_like
 from statsmodels.tools.validation.validation import _check_complex
 
@@ -93,7 +91,7 @@ def distance_covariance_test(x, y, B=None, method="auto", rng=None):
         - `auto` : Default method. The number of observations will be used to
           determine the method.
         - `emp` : Empirical evaluation of the p-value using permutations of
-          the rows of `y` to obtain the null distribution.
+          the rows of `y` to obtain the null distribution (see Notes).
         - `asym` : An asymptotic approximation of the distribution of the test
           statistic is used to find the p-value.
 
@@ -109,7 +107,7 @@ def distance_covariance_test(x, y, B=None, method="auto", rng=None):
     test_statistic : float
         The value of the test statistic used in the test.
     pval : float
-        The p-value.
+        The p-value. The `emp` p-value is at least ``1 / (B + 1)``.
     chosen_method : str
         The method that was used to obtain the p-value. Mostly relevant when
         the function is called with `method='auto'`.
@@ -126,6 +124,26 @@ def distance_covariance_test(x, y, B=None, method="auto", rng=None):
     As noted in [1]_ the statistics are sensitive to all types of departures
     from independence, including nonlinear or nonmonotone dependence
     structure.
+
+    The `emp` method computes the test statistics :math:`T^*_b`,
+    :math:`b = 1, \ldots, B`, of `x` and `B` random permutations of the rows
+    of `y`. Under independence, the data are one more random arrangement of
+    the rows of `y`, so their statistic :math:`T` is counted among the
+    :math:`B + 1` statistics, and the p-value is
+
+    .. math::
+
+       p = \frac{1 + \#\{b : T^*_b \geq T\}}{1 + B}.
+
+    It is never 0. Its smallest value is :math:`1 / (B + 1)`, when no
+    permutation gives a statistic as large as :math:`T`, and it is 1 when
+    none gives a smaller one.
+
+    .. versionchanged:: 0.16.0
+
+       The `emp` p-value is :math:`(1 + \#\{b : T^*_b \geq T\}) / (1 + B)`.
+       It was :math:`\#\{b : T^*_b \geq T\} / B`, and when that was 0 or 1,
+       the function warned and returned the asymptotic p-value instead.
 
     If `x` or `y` is constant, its distance variance is 0 and `x` and `y`
     are independent. Both methods then return a test statistic of 0 and a
@@ -185,17 +203,6 @@ def distance_covariance_test(x, y, B=None, method="auto", rng=None):
         test_statistic, pval = _empirical_pvalue(x, y, B, n, stats, rng)
     else:
         test_statistic, pval = _asymptotic_pvalue(stats)
-
-    # In case we got an extreme p-value (0 or 1) when using the empirical
-    # distribution of the test statistic under the null, we fall back
-    # to the asymptotic approximation.
-    if chosen_method == "emp" and pval in [0, 1]:
-        msg = (
-            f"p-value was {pval} when using the empirical method. "
-            "The asymptotic approximation will be used instead"
-        )
-        warnings.warn(msg, HypothesisTestWarning, stacklevel=2)
-        _, pval = _asymptotic_pvalue(stats)
 
     return test_statistic, pval, chosen_method
 
@@ -284,9 +291,10 @@ def _empirical_pvalue(x, y, B, n, stats, rng):
     """
     B = int(B) if B else int(np.floor(200 + 5000 / n))
     empirical_dist = _get_test_statistic_distribution(x, y, B, rng)
-    pval = 1 - np.searchsorted(sorted(empirical_dist), stats.test_statistic) / len(
-        empirical_dist
-    )
+    # The data are one of the B + 1 equally likely arrangements under the
+    # null, so the p-value counts them too and is never 0
+    n_extreme = np.count_nonzero(empirical_dist >= stats.test_statistic)
+    pval = np.float64((1 + n_extreme) / (1 + B))
     test_statistic = stats.test_statistic
 
     return test_statistic, pval
