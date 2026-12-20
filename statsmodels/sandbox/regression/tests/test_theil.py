@@ -35,8 +35,10 @@ class TestTheilTextile:
     @classmethod
     def setup_class(cls):
 
-        cur_dir = Path(__file__).resolve().parent
-        filepath = Path(cur_dir).joinpath("theil_textile_predict.csv")
+        cur_dir = Path(__file__).resolve().parents[3]
+        filepath = cur_dir.joinpath(
+            "regression", "tests", "results", "theil_textile_predict.csv"
+        )
         cls.res_predict = pd.read_csv(filepath, sep=",")
 
         # Data col names:
@@ -76,7 +78,9 @@ class TestTheilTextile:
         cls.res1 = mod.fit(cov_type="data-prior", use_t=True)
         # cls.res1._cache['scale'] = 0.0001852252884817586 # from tg_mixed
         cls.res1._cache["scale"] = 0.00018334123641580062  # from OLS
-        from . import results_theil_textile as resmodule
+        from statsmodels.regression.tests.results import (
+            results_theil_textile as resmodule,
+        )
 
         cls.res2 = resmodule.results_theil_textile
 
