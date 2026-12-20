@@ -125,6 +125,7 @@ class ELOriginRegress:
         """
         if exog is None:
             exog = self.exog
+        exog = array_like(exog, "exog", dtype=np.floating, mindim=None)
         return np.dot(add_constant(exog, prepend=True), params)
 
 

@@ -245,7 +245,7 @@ def DescStat(endog):
         If k=1, the function returns a univariate instance, DescStatUV.
         If k>1, the function returns a multivariate instance, DescStatMV.
     """
-    endog = np.asarray(endog)
+    endog = array_like(endog, "endog", dtype=np.floating)
 
     if endog.size == 0:
         raise ValueError("endog must contain data")
