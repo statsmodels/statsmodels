@@ -1285,13 +1285,17 @@ class VARProcess:
             observations to start the autoregressive process.
             If offset is not None, then exog of the model are used if they were
             provided in the model
-        offset : ndarray or None, optional
+        offset : array_like or None, optional
             If not None, then offset is added as an observation specific
             intercept to the autoregression. If it is None and either trend
             (including intercept) or exog were used in the VAR model, then
             the linear predictor of those components will be used as offset.
             This should have the same number of rows as steps, and the same
             number of columns as endogenous variables (neqs).
+
+            .. versionchanged:: 0.16.0
+
+               A DataFrame or a list is accepted. They raised an error.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             Source of random numbers used for the simulation. If `rng` is
             None, a new ``Generator`` is created using fresh entropy from
@@ -1338,6 +1342,7 @@ class VARProcess:
             else:
                 offset = self.intercept
         else:
+            offset = array_like(offset, "offset", dtype=np.floating)
             steps_ = offset.shape[0]
 
         # default, but over written if exog or offset are used
