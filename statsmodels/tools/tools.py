@@ -9,7 +9,7 @@ import scipy.linalg
 
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.validation import array_like, int_like, string_like
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools.validation.validation import _to_float
 
 
 def asstr2(s):
@@ -312,8 +312,7 @@ def recipr(x):
        released.
 
     """
-    x = _check_complex(x, "x")
-    x = np.asarray(x)
+    x = array_like(x, "x", dtype=np.floating, mindim=0, allow_complex=False)
     out = np.zeros_like(x, dtype=np.float64)
     nans = np.isnan(x.flat)
     pos = ~nans
@@ -346,8 +345,7 @@ def recipr0(x):
        released.
 
     """
-    x = _check_complex(x, "x")
-    x = np.asarray(x)
+    x = array_like(x, "x", dtype=np.floating, mindim=0, allow_complex=False)
     out = np.zeros_like(x, dtype=np.float64)
     nans = np.isnan(x.flat)
     non_zero = ~nans
