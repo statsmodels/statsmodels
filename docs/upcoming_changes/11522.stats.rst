@@ -1,0 +1,5 @@
+- ``mean_diff_plot`` accepts ``array_like`` ``m1`` and ``m2``, and a list no
+  longer raises ``TypeError``. The observations are paired by position, also
+  for two Series. Two Series with the same observations in a different index
+  order were plotted with the mean of one observation against the difference of
+  another. Two-dimensional input raises. :pr:`11522`

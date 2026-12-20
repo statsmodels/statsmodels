@@ -35,8 +35,10 @@ __all__ = [
     "ProbPlot",
     "Probit",
     "QuantReg",
+    "QuantRegSmoothed",
     "RecursiveLS",
     "SurvfuncRight",
+    "TruncatedLFGeneralizedPoisson",
     "TruncatedLFNegativeBinomialP",
     "TruncatedLFPoisson",
     "VCSpec",
@@ -104,6 +106,7 @@ from .discrete.discrete_model import (
 )
 from .discrete.truncated_model import (
     HurdleCountModel,
+    TruncatedLFGeneralizedPoisson,
     TruncatedLFNegativeBinomialP,
     TruncatedLFPoisson,
 )
@@ -140,7 +143,7 @@ from .multivariate.pca import PCA
 from .nonparametric import api as nonparametric
 from .regression.linear_model import GLS, GLSAR, OLS, WLS
 from .regression.mixed_linear_model import MixedLM, VCSpec
-from .regression.quantile_regression import QuantReg
+from .regression.quantile_regression import QuantReg, QuantRegSmoothed
 from .regression.recursive_ls import RecursiveLS
 from .robust.robust_linear_model import RLM
 from .stats import api as stats

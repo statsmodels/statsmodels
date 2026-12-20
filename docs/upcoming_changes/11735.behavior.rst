@@ -1,0 +1,9 @@
+- When ``time`` is not given,
+  :class:`~statsmodels.genmod.generalized_estimating_equations.GEE` builds the
+  default time, the position of each observation in its group, in the order
+  of the rows. It was in the order of the groups, so when the rows were not
+  sorted by group, for example long data sorted by wave and then by subject,
+  the ``Stationary`` dependence structure with ``grid=False`` (the current
+  default) and ``GEEResults.plot_isotropic_dependence`` used wrong times and
+  gave wrong estimates and plots. These results change; models of rows sorted
+  by group are unchanged. :pr:`11735`

@@ -1,0 +1,11 @@
+- Half precision data are converted to double in ``BoxCox.transform_boxcox``,
+  ``violinplot``, ``beanplot``, ``mahalanobis``, ``test_proportions_2indep``,
+  ``power_equivalence_poisson_2indep`` and ``power_equivalence_neginb_2indep``.
+  They were used in half precision, so results change slightly, and
+  ``mahalanobis`` raised a ``TypeError``. Object arrays of numbers are
+  converted to double in ``BoxCox.transform_boxcox``, ``violinplot``,
+  ``beanplot`` and ``mahalanobis``, and so is a ``mahalanobis`` ``cov``
+  DataFrame with pandas nullable dtypes; they raised. State space models store
+  half precision and nullable ``endog`` as double, and raise for non-numeric
+  ``endog`` when the model is created instead of when it is filtered.
+  :pr:`12284`

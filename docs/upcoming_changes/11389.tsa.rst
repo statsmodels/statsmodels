@@ -1,0 +1,11 @@
+- :class:`~statsmodels.tsa.regime_switching.markov_regression.MarkovRegression` and
+  :class:`~statsmodels.tsa.regime_switching.markov_autoregression.MarkovAutoregression` with
+  switching variances and few observations: when an EM iteration of
+  ``fit`` (``em_iter``) concentrated a regime on observations that its
+  coefficients fit exactly, its estimated variance was zero, where the
+  likelihood is unbounded, and the next iteration raised
+  ``LinAlgError: SVD did not converge``. ``fit`` raises a ``ValueError``
+  that names the variance parameter, also for a variance of NaN (a
+  regime with zero probability in every period). With the corrected EM
+  steps (:pr:`11066`), a few short series whose EM steps did not reach
+  a zero variance before now do, and raise this error. :pr:`11389`

@@ -1,0 +1,6 @@
+- ``cumulant_from_moments`` in ``statsmodels.distributions.edgeworth`` is
+  deprecated and will be removed after statsmodels 0.18 is released. It warns
+  with a ``FutureWarning``; statsmodels does not use it and it computes only
+  the cumulants of order 1 to 4. ``statsmodels.stats.moment_helpers.mnc2cum``
+  (raw moments) and ``mc2cum`` (central moments) give the cumulants of any
+  order. :pr:`11996`

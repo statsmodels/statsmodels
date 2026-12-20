@@ -1,0 +1,3 @@
+- ``ConditionalLogit`` and ``ConditionalPoisson`` drop the rows with missing
+  values with ``missing="drop"`` and in ``from_formula``. They raised an
+  ``IndexError`` or a ``ValueError``. :pr:`11967`

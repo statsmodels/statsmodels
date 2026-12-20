@@ -1,0 +1,8 @@
+- The default tuning constant of
+  :class:`~statsmodels.robust.norms.StudentT`, ``c=2.3849``, gives 95%
+  efficiency only for ``df=1``; with the default ``df=4`` the efficiency is
+  99.3%. After statsmodels 0.18 is released the default becomes
+  ``c=2.3849 / sqrt(df)``, which gives 95% efficiency for every ``df``.
+  ``StudentT`` without ``c`` gives a ``FutureWarning`` unless ``df=1``.
+  Pass ``c=2.3849`` to keep the current norm or ``c=2.3849 / np.sqrt(df)``
+  to use the future default now. :pr:`11660`

@@ -33,6 +33,7 @@ import pandas as pd
 import pytest
 
 import statsmodels.api as sm
+from statsmodels.base.model import GenericLikelihoodModel
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.formula.api import glm, ols
 import statsmodels.tools._testing as smt
@@ -41,6 +42,7 @@ from statsmodels.tools.sm_exceptions import (
     SingularMatrixWarning,
     ValueWarning,
 )
+from statsmodels.tools.testing import warns_or_none
 
 
 class CheckGenericMixinBase:
@@ -151,11 +153,15 @@ class CheckGenericMixinBase:
         # TODO: Investigate how to resolve unseen warnings for Pyodide
         # Most likely coming from NumPy.linalg + lack of fp exceptions
         # support under WASM
+        warns = pytest_warns
         if isinstance(mod, sm.GLM) and not PYTHON_IMPL_WASM:
             warn_cls = HessianInversionWarning
-        elif self.__class__.__name__ == "TestGenericOLSOneExog" and PYTHON_IMPL_WASM:
-            # Workaround for likely bug in WASM
-            warn_cls = None
+            # The warning comes from the fit of the full model with collinear
+            # exog at the end of _fit_zeros, which is only used to create the
+            # results instance. It is raised if np.linalg.inv raises a
+            # LinAlgError for the singular Hessian. This depends on the
+            # LAPACK library, for example it is not raised on Windows ARM64.
+            warns = warns_or_none
         elif isinstance(mod, (sm.WLS, sm.GLS, sm.RLM)):
             warn_cls = SingularMatrixWarning
         else:
@@ -179,7 +185,7 @@ class CheckGenericMixinBase:
                     sp[self.transform_index] = np.exp(sp[self.transform_index])
 
                 start_params[keep_index_p] = sp
-                with pytest_warns(warn_cls):
+                with warns(warn_cls):
                     res1 = mod._fit_collinear(
                         cov_type=cov_type,
                         start_params=start_params,
@@ -188,7 +194,7 @@ class CheckGenericMixinBase:
                     )
                 if cov_type != "nonrobust":
                     # reestimate original model to get robust cov
-                    with pytest_warns(warn_cls):
+                    with warns(warn_cls):
                         res2 = self.results.model.fit(
                             cov_type=cov_type, start_params=sp, method=method, disp=0
                         )
@@ -196,7 +202,7 @@ class CheckGenericMixinBase:
                 # TODO: _fit_collinear is clearly broken with OLS/WLS/GLS/RLM
                 #  Should be fixed in one of these classes.
                 #  For now just skip the test for these classes
-                with pytest_warns(warn_cls):
+                with warns(warn_cls):
                     # more special casing RLM
                     if isinstance(self.results.model, (sm.RLM)):
                         res1 = mod._fit_collinear()
@@ -381,6 +387,73 @@ def test_ttest_tvalues(fit_model):
     assert_array_equal(summf.columns.values, cols)
 
 
+class _KnownScaleLeastSquares(GenericLikelihoodModel):
+    # The Gaussian loglikelihood of endog - offset with known standard
+    # deviation sigma, up to a constant, so that the maximizer is weighted
+    # least squares. offset and sigma are keyword arguments of the model, so
+    # they are among the keywords that recreate the model, as the offset of
+    # OrderedModel. sigma is a scalar or an array of the observations.
+    def __init__(self, endog, exog, offset=None, sigma=None, **kwds):
+        super().__init__(endog, exog, offset=offset, sigma=sigma, **kwds)
+
+    def _wresid(self, params):
+        resid = self.endog - np.asarray(self.offset) - self.exog @ params
+        return resid / np.asarray(self.sigma)
+
+    def loglike(self, params):
+        wresid = self._wresid(params)
+        return -0.5 * (wresid @ wresid)
+
+    def score(self, params):
+        wexog = self.exog / np.asarray(self.sigma)[..., None]
+        return wexog.T @ self._wresid(params)
+
+    def hessian(self, params):
+        wexog = self.exog / np.asarray(self.sigma)[..., None]
+        return -wexog.T @ wexog
+
+
+@pytest.mark.parametrize("pandas", [False, True])
+@pytest.mark.parametrize("sigma_shape", ["scalar", "single", "nobs"])
+def test_bootstrap_resamples_init_arrays(pandas, sigma_shape):
+    # bootstrap resampled endog and exog, but passed the offset and the other
+    # arrays of the observations in the model keywords unchanged
+    nobs = 40
+    rng = np.random.default_rng(20261208)
+    exog = np.column_stack((np.ones(nobs), rng.standard_normal(nobs)))
+    offset = rng.uniform(-3, 3, size=nobs)
+    sigma = {
+        "scalar": np.asarray(2.0),
+        "single": np.array([2.0]),
+        "nobs": rng.uniform(0.5, 2, size=nobs),
+    }[sigma_shape]
+    endog = offset + exog @ [1.0, 0.5] + sigma * rng.standard_normal(nobs)
+    if pandas:
+        index = pd.date_range("2000-01-01", periods=nobs, freq="D")
+        endog = pd.Series(endog, index=index, name="y")
+        exog = pd.DataFrame(exog, index=index, columns=["const", "x"])
+        offset = pd.Series(offset, index=index, name="offset")
+    res = _KnownScaleLeastSquares(endog, exog, offset=offset, sigma=sigma).fit(
+        method="newton", disp=0
+    )
+
+    nrep = 3
+    _, _, boot_params = res.bootstrap(nrep=nrep, method="newton", rng=123)
+
+    # weighted least squares on the rows that bootstrap draws
+    endog, exog, offset = map(np.asarray, (endog, exog, offset))
+    sigma = np.broadcast_to(sigma, (nobs,))
+    rng_boot = np.random.default_rng(123)
+    expected = []
+    for _ in range(nrep):
+        idx = rng_boot.integers(nobs, size=nobs)
+        wexog = exog[idx] / sigma[idx, None]
+        wendog = (endog[idx] - offset[idx]) / sigma[idx]
+        expected.append(np.linalg.lstsq(wexog, wendog, rcond=None)[0])
+    # Newton reaches the maximizer of the quadratic loglikelihood in one step
+    assert_allclose(boot_params, expected, rtol=1e-10)
+
+
 class TestGenericOLS(CheckGenericMixin):
 
     def setup_method(self):
@@ -495,10 +568,7 @@ class TestGenericLogit(CheckGenericMixin):
         # # bug with default
         # use start_params to converge faster
         start_params = np.array([-0.73403806, -1.00901514, -0.97754543, -0.95648212])
-        with pytest.warns(FutureWarning, match="Keyword arguments have been passed"):
-            self.results = model.fit(
-                start_params=start_params, method="bfgs", disp=0, tol=1e-5
-            )
+        self.results = model.fit(start_params=start_params, method="bfgs", disp=0)
 
 
 class TestGenericRLM(CheckGenericMixin):
@@ -968,6 +1038,63 @@ class TestWaldAnovaRankDeficient:
         assert interaction_df < 4
 
 
+class _NormalUnnamedParams(GenericLikelihoodModel):
+    # Gaussian loglikelihood with the mean exog @ params[:-1], or params[0]
+    # without exog, and the log of the standard deviation params[-1]. Without
+    # exog no parameter has a name, with exog the last one has none.
+    def loglikeobs(self, params):
+        mean = params[0] if self.exog is None else self.exog @ params[:-1]
+        resid = (self.endog - mean) / np.exp(params[-1])
+        return -0.5 * (np.log(2 * np.pi) + resid**2) - params[-1]
+
+
+class _NormalDeclaredExtraParams(_NormalUnnamedParams):
+    # declares the parameters without names as extra parameters, with their
+    # degrees of freedom, as a subclass that sets k_extra does
+    def __init__(self, endog):
+        super().__init__(endog)
+        self.k_extra = 2
+        self.df_model = 0
+        self.df_resid = len(endog) - 2
+
+
+@pytest.mark.parametrize("case", ["no-exog", "exog", "declared-extra"])
+def test_generic_refit_unnamed_params(case):
+    # The first fit named the parameters without names after the results were
+    # created, which made them extra parameters and subtracted them from
+    # df_resid again. Without exog, the first fit counted them in df_model,
+    # too, which doubled their number in aic and bic, and the next fit warned
+    # that df_model and df_resid differ. With exog, the first fit warned and
+    # did not subtract them from df_resid. If the model declared them in
+    # k_extra and df_resid, the next fit warned.
+    rng = np.random.default_rng(20261208)
+    nobs = 50
+    x = rng.standard_normal(nobs)
+    endog = 1.0 + 0.5 * x + rng.standard_normal(nobs)
+    if case == "exog":
+        model = _NormalUnnamedParams(endog, np.column_stack([np.ones(nobs), x]))
+        names, df_model = ["const", "x1", "par0"], 1
+    elif case == "no-exog":
+        model = _NormalUnnamedParams(endog)
+        names, df_model = ["par0", "par1"], 0
+    else:
+        model = _NormalDeclaredExtraParams(endog)
+        names, df_model = ["par0", "par1"], 0
+    k_params = len(names)
+    start_params = np.zeros(k_params)
+    with pytest_warns(None):
+        res1 = model.fit(start_params=start_params, method="bfgs", disp=0)
+        res2 = model.fit(start_params=start_params, method="bfgs", disp=0)
+    assert model.exog_names == names
+    assert_allclose(res2.params, res1.params, rtol=1e-12)
+    for res in [res1, res2]:
+        assert_allclose(res.df_model, df_model, rtol=1e-12)
+        assert_allclose(res.df_resid, nobs - k_params, rtol=1e-12)
+        assert_allclose(res.aic, -2 * res.llf + 2 * k_params, rtol=1e-12)
+        bic = -2 * res.llf + np.log(nobs) * k_params
+        assert_allclose(res.bic, bic, rtol=1e-12)
+
+
 def test_conf_int_alpha_validation():
     # alpha outside (0, 1) previously returned inf/-inf or reversed bounds
     # silently from conf_int, t_test intervals, and prediction intervals
@@ -990,6 +1117,38 @@ def test_conf_int_alpha_validation():
     assert np.isfinite(res.conf_int()).all()
 
 
+@pytest.mark.parametrize("use_t", [False, True])
+def test_wald_test_chi2_dist_args(use_t):
+    # The chi2 Wald test holds its degrees of freedom in dist_args, as the F
+    # and t tests do, so that dist and dist_args give its p-value. They were
+    # passed as distargs, which ContrastResults ignored, so dist_args was ().
+    from scipy import stats
+
+    rng = np.random.default_rng(20261128)
+    exog = sm.add_constant(rng.standard_normal((50, 3)))
+    endog = exog @ [1.0, 0.5, 0.0, -0.25] + rng.standard_normal(50)
+    res = sm.OLS(endog, exog).fit(use_t=use_t)
+    r_matrix = np.eye(4)[1:]
+
+    wt = res.wald_test(r_matrix, use_f=False, scalar=True)
+    assert wt.distribution == "chi2"
+    assert wt.dist_args == (3,)
+    assert wt.df_denom == 3
+    assert_allclose(wt.pvalue, stats.chi2.sf(wt.statistic, 3), rtol=1e-12)
+    assert_allclose(wt.dist.sf(wt.statistic, *wt.dist_args), wt.pvalue, rtol=1e-12)
+    ft = res.wald_test(r_matrix, use_f=True, scalar=True)
+    assert ft.dist_args == (3, 46)
+
+    # the degrees of freedom given or reduced to the rank of the constraints
+    wt = res.wald_test(r_matrix, use_f=False, scalar=True, df_constraints=2)
+    assert wt.dist_args == (2,)
+    assert_allclose(wt.dist.sf(wt.statistic, *wt.dist_args), wt.pvalue, rtol=1e-12)
+    with pytest.warns(ValueWarning, match="covariance of constraints"):
+        wt = res.wald_test(r_matrix[[0, 0, 1]], use_f=False, scalar=True)
+    assert wt.dist_args == (2,)
+    assert_allclose(wt.pvalue, stats.chi2.sf(wt.statistic, 2), rtol=1e-12)
+
+
 def test_invalid_missing_option_raises():
     # an unknown missing option was previously silently treated as 'none'
     rng = np.random.RandomState(0)
@@ -1002,3 +1161,130 @@ def test_invalid_missing_option_raises():
         sm.GLM(y, X, missing="bogus")
     res = sm.OLS(y, X, missing="none").fit()
     assert np.isfinite(res.params).all()
+
+
+class _LeastSquaresOwnLoglike(GenericLikelihoodModel):
+    # Least squares with its own methods given to GenericLikelihoodModel as
+    # the loglike, score and hessian functions, so that a model recreated from
+    # endog, exog and the init keywords has them, too
+    def __init__(self, endog, exog, **kwds):
+        super().__init__(
+            endog,
+            exog,
+            loglike=self._loglike,
+            score=self._score,
+            hessian=self._hessian,
+            **kwds,
+        )
+
+    def _loglike(self, params):
+        resid = self.endog - self.exog @ params
+        return -0.5 * resid @ resid
+
+    def _score(self, params):
+        return self.exog.T @ (self.endog - self.exog @ params)
+
+    def _hessian(self, params):
+        return -self.exog.T @ self.exog
+
+
+def test_bootstrap_loglike_given_to_model():
+    rng = np.random.default_rng(20261208)
+    nobs = 30
+    exog = sm.add_constant(rng.standard_normal(nobs))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(nobs)
+
+    # The loglike of another model depends only on params, so that every
+    # replication would give the estimate of the original data. The model
+    # recreated without it raised an AttributeError.
+    mod = GenericLikelihoodModel(endog, exog, loglike=sm.OLS(endog, exog).loglike)
+    res = mod.fit(method="bfgs", disp=0)
+    with pytest.raises(NotImplementedError, match="loglike function is given"):
+        res.bootstrap(nrep=2, rng=0)
+
+    # a model that gives its own methods is recreated with them
+    res = _LeastSquaresOwnLoglike(endog, exog).fit(method="newton", disp=0)
+    _, _, params = res.bootstrap(nrep=3, method="newton", rng=123)
+    draws = np.random.default_rng(123)
+    for value in params:
+        idx = draws.integers(nobs, size=nobs)
+        desired = np.linalg.lstsq(exog[idx], endog[idx], rcond=None)[0]
+        assert_allclose(value, desired, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "trend, has_exog, params",
+    [
+        ("c", True, [0.2, 0.5, 0.3, 1.2]),
+        ("n", True, [0.5, 0.3, 1.2]),
+        ("c", False, [0.2, 0.3, 1.2]),
+    ],
+    ids=["exog-not-first", "exog-first", "no-exog"],
+)
+def test_wald_test_terms_model_param_names(trend, has_exog, params):
+    # Without a formula, the terms of a model with param_names are its
+    # parameters. Before, the exog names labelled the first parameters (with
+    # trend="c", the test of the intercept was labelled "x1"), and a model
+    # without exog raised TypeError.
+    rng = np.random.default_rng(37192)
+    nobs = 100
+    x = rng.standard_normal(nobs)
+    y = 0.5 * x + rng.standard_normal(nobs)
+    mod = sm.tsa.SARIMAX(
+        y, exog=x if has_exog else None, order=(1, 0, 0), trend=trend
+    )
+    # At fixed parameters, so that nothing depends on where an optimizer stops
+    res = mod.smooth(params)
+    wa = res.wald_test_terms(scalar=True)
+
+    assert list(wa.table.index) == mod.param_names
+    eye = np.eye(len(params))
+    for i in range(len(params)):
+        wt = res.wald_test(eye[i], scalar=True)
+        assert_allclose(wa.table["statistic"].iloc[i], wt.statistic, rtol=1e-12)
+    # A single restriction: the Wald statistic is the squared z statistic
+    assert_allclose(wa.table["statistic"], res.tvalues**2, rtol=1e-10)
+    assert_allclose(wa.table["pvalue"], res.pvalues, rtol=1e-8)
+    assert_equal(wa.table["df_constraint"].to_numpy(), np.ones(len(params)))
+
+
+def test_wald_test_terms_model_param_names_combined():
+    # The coefficient of exog is the last parameter of UnobservedComponents,
+    # and combine_terms matches the names of the parameters
+    rng = np.random.default_rng(83021)
+    nobs = 100
+    x = rng.standard_normal(nobs)
+    y = np.cumsum(0.3 * rng.standard_normal(nobs)) + 0.5 * x
+    y += rng.standard_normal(nobs)
+    mod = sm.tsa.UnobservedComponents(y, "llevel", exog=x)
+    res = mod.smooth([1.1, 0.2, 0.6])
+    wa = res.wald_test_terms(combine_terms=["sigma2"], scalar=True)
+
+    assert list(wa.table.index) == mod.param_names + ["sigma2"]
+    eye = np.eye(3)
+    constraints = [eye[0], eye[1], eye[2], eye[:2]]
+    for i, constraint in enumerate(constraints):
+        wt = res.wald_test(constraint, scalar=True)
+        assert_allclose(wa.table["statistic"].iloc[i], wt.statistic, rtol=1e-12)
+        assert_allclose(wa.table["pvalue"].iloc[i], wt.pvalue, rtol=1e-12)
+    assert_equal(wa.table["df_constraint"].to_numpy(), [1, 1, 1, 2])
+    assert_allclose(wa.table["statistic"].iloc[:3], res.tvalues**2, rtol=1e-10)
+
+
+def test_wald_test_terms_mixedlm_fixed_effects():
+    # MixedLM has no param_names: without a formula, the terms are still the
+    # fixed effects (the columns of exog), not the variance parameters
+    rng = np.random.default_rng(56103)
+    nobs = 120
+    exog = sm.add_constant(rng.standard_normal((nobs, 2)))
+    groups = np.repeat(np.arange(12), 10)
+    endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(12)[groups]
+    endog += rng.standard_normal(nobs)
+    res = sm.MixedLM(endog, exog, groups).fit()
+    wa = res.wald_test_terms(scalar=True)
+
+    assert list(wa.table.index) == ["const", "x1", "x2"]
+    eye = np.eye(len(res.params))
+    for i in range(3):
+        wt = res.wald_test(eye[i], scalar=True)
+        assert_allclose(wa.table["statistic"].iloc[i], wt.statistic, rtol=1e-12)

@@ -1,0 +1,10 @@
+- ``recipr``, ``recipr0``, ``score_test`` with ``exog_extra``,
+  ``get_prediction`` with a new ``exog`` (results of the discrete models, of
+  ``GenericLikelihoodModel`` subclasses and of ``GLM`` with ``which``),
+  ``DistributedResults.predict`` and two-way cluster-robust standard errors
+  (``cov_type="cluster"`` with a DataFrame of two group columns) of ``GLM`` and
+  the discrete models accept pandas data with nullable dtypes (such as
+  ``Float64``, ``Int64`` and pyarrow dtypes) and treat missing values
+  (``pd.NA``) like NaN; they raised ``TypeError`` before, and
+  ``DistributedResults.predict`` returned an object array with ``pd.NA``.
+  :issue:`12267`, :pr:`12296`

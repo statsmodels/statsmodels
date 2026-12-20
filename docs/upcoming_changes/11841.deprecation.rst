@@ -1,0 +1,12 @@
+- ``kernel_pdf_invgauss_``, ``kernel_pdf_recipinvgauss_`` and
+  ``kernel_pdf_lognorm_`` in ``statsmodels.nonparametric.kernels_asymmetric``
+  are deprecated and will be removed after statsmodels 0.18 is released. They
+  are explicit-formula versions of kernels that ``pdf_kernel_asym`` computes
+  with ``kernel_pdf_invgauss``, ``kernel_pdf_recipinvgauss`` and
+  ``kernel_pdf_lognorm``, and nothing in statsmodels calls them. They warn
+  with a ``FutureWarning`` and name the replacement:
+  ``pdf_kernel_asym(x, sample, bw, "invgauss")``, ``kernel_pdf_recipinvgauss``
+  and ``pdf_kernel_asym(x, sample, bw, "lognorm")``. Their values do not
+  change, except that the exponent of ``kernel_pdf_recipinvgauss_``, which
+  misplaced parentheses made wrong by factors from 0.1 to 1e50, is corrected.
+  :pr:`11841`

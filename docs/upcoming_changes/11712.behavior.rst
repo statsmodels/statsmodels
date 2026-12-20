@@ -1,0 +1,5 @@
+- ``NominalGEEResults.plot_distribution`` holds the variables not given in
+  ``exog_values`` at their means. For a response with J > 2 categories it used
+  the means divided by J - 1, the constant included, so the plotted
+  probabilities were wrong. Plots of a binary response are unchanged.
+  :pr:`11712`

@@ -1,0 +1,4 @@
+- ``statsmodels.datasets.check_internet`` is deprecated and emits a
+  ``FutureWarning``. It is a helper of the statsmodels test suite and will be
+  removed after statsmodels 0.18 is released; open the url with
+  ``urllib.request.urlopen`` instead. :pr:`12050`

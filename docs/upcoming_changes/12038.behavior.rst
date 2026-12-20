@@ -1,0 +1,3 @@
+- ``confint_poisson`` with ``method="midp-c"`` no longer raises ``ValueError``
+  for a small count with a small ``alpha``, and its limits are no longer off
+  by up to about 1e-5 relative. :pr:`12038`

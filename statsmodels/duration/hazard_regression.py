@@ -15,7 +15,10 @@ hazards model.
 http://www.mwsug.org/proceedings/2006/stats/MWSUG-2006-SD08.pdf
 """
 
+from statsmodels.compat.numpy import np_matrix_rank
 from statsmodels.compat.pandas import deprecate_kwarg
+
+import warnings
 
 import numpy as np
 
@@ -26,7 +29,14 @@ from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import SpecificationWarning
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    float_like,
+    int_like,
+    string_like,
+)
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 _predict_docstring = """
     Returns predicted values from the proportional hazards
@@ -60,17 +70,34 @@ _predict_docstring = """
 
     Returns
     -------
-    Bunch
-        A bunch containing two fields: `predicted_values` and
-        `standard_errors`.
+    Bunch or ndarray
+        An object with two attributes, `predicted_values` and
+        `standard_errors`, or an ndarray of the predicted values if
+        `pred_only` is True.
 
     Notes
     -----
+    In a stratum of the model without failures, the estimated baseline
+    cumulative hazard is 0, so that the predicted cumulative hazard is 0
+    and the predicted survival function is 1.
+
+    .. versionchanged:: 0.16.0
+
+       Predictions in a stratum of the model without failures. Before,
+       they raised a ``KeyError``.
+
     Standard errors are only returned when predicting the log
     hazard ratio (pred_type is 'lhr').
 
     Types `surv` and `cumhaz` require estimation of the cumulative
     hazard function.
+
+    .. versionchanged:: 0.16.0
+
+       `endog`, `strata` and `offset` are used by position. Before, with
+       pred_type 'surv' or 'cumhaz', a list of `endog` values or a pandas
+       Series `endog` or `offset` with an index other than 0, ..., n - 1
+       raised an error, and a list of `strata` values gave NaN.
 """
 
 _predict_params_doc = """
@@ -95,31 +122,37 @@ _predict_transform_docstring = """
         through the formula before forming the prediction."""
 
 
-def _tie_terms(xp0, xp1, xp0d, xp1d, ndeath, efron):
+def _tie_terms(xp0, xp1, xp0d, xp1d, ndeath, wdeath, efron):
     """
     Terms of the Breslow or Efron approximation at one failure time
 
     With ties the Efron approximation uses ``ndeath`` steps j = 0, ..., ndeath
     - 1 in which the subjects that fail at the time have the weight 1 - f_j
     in the risk set, with f_j = j / ndeath. The increment of the cumulative
-    hazard in step j is ``1 / denom_j`` and the average of the covariates is
-    ``xbar_j``. The Breslow approximation has one step with f = 0 and the
-    hazard ``ndeath / denom``.
+    hazard in step j is ``(wdeath / ndeath) / denom_j``, the mean case weight
+    of the failing subjects over ``denom_j``, and the average of the
+    covariates is ``xbar_j``. The Breslow approximation has one step with
+    f = 0 and the hazard ``wdeath / denom``.
 
     Parameters
     ----------
     xp0 : float
-        Sum of the hazard multipliers of the subjects in the risk set.
-    xp1 : ndarray
-        Sum of the hazard multipliers times the covariates of the subjects
+        Sum of the hazard multipliers times the case weights of the subjects
         in the risk set.
+    xp1 : ndarray
+        Sum of the hazard multipliers times the case weights times the
+        covariates of the subjects in the risk set.
     xp0d : float
-        Sum of the hazard multipliers of the subjects that fail at the time.
-    xp1d : ndarray
-        Sum of the hazard multipliers times the covariates of the subjects
+        Sum of the hazard multipliers times the case weights of the subjects
         that fail at the time.
+    xp1d : ndarray
+        Sum of the hazard multipliers times the case weights times the
+        covariates of the subjects that fail at the time.
     ndeath : int
         The number of subjects that fail at the time.
+    wdeath : float
+        The sum of the case weights of the subjects that fail at the time,
+        ``ndeath`` without case weights.
     efron : bool
         If True, the Efron approximation is used, otherwise the Breslow
         approximation.
@@ -143,19 +176,249 @@ def _tie_terms(xp0, xp1, xp0d, xp1d, ndeath, efron):
     """
     if not efron:
         xbar = xp1 / xp0
-        h = ndeath / xp0
+        h = wdeath / xp0
         return h, h * xbar, 0.0, np.zeros_like(xbar), xbar
 
     f = np.arange(ndeath, dtype=np.float64) / ndeath
     denom = xp0 - f * xp0d
     xbar_j = (xp1[None, :] - np.outer(f, xp1d)) / denom[:, None]
-    haz = 1.0 / denom
+    haz = (wdeath / ndeath) / denom
     return haz.sum(), haz @ xbar_j, (f * haz).sum(), (f * haz) @ xbar_j, xbar_j.mean(0)
+
+
+def _sum_risk_sets(values, first, last, nperiods):
+    """
+    Sum the values of the subjects at risk at each failure time
+
+    Parameters
+    ----------
+    values : ndarray
+        The values of the subjects, one row for each subject.
+    first : ndarray
+        The index of the first failure time at which each subject is at risk.
+    last : ndarray
+        The index of the last failure time at which each subject is at risk.
+        A subject with ``first > last`` is never at risk.
+    nperiods : int
+        The number of failure times.
+
+    Returns
+    -------
+    ndarray
+        The sums of `values` over the risk sets, one row for each failure
+        time.
+
+    Notes
+    -----
+    The interval of failure times of a subject is added to its disjoint
+    nodes of a dyadic tree over the failure times. Propagating each node to
+    its children then gives the total at every failure time. Values are only
+    added, so a subject leaving the risk set with a much larger value than
+    the others cannot erase their contribution to a later risk set, as
+    subtracting it from a running sum would.
+    """
+    size = 1 << (nperiods - 1).bit_length()
+    totals = np.zeros((2 * size, values.shape[1]), dtype=values.dtype)
+    # An empty interval, left >= right, stays empty when both are halved
+    left = first + size
+    right = last + size + 1
+    while np.any(left < right):
+        take = (left < right) & (left % 2 != 0)
+        np.add.at(totals, left[take], values[take])
+        left[take] += 1
+
+        take = (left < right) & (right % 2 != 0)
+        right[take] -= 1
+        np.add.at(totals, right[take], values[take])
+
+        left //= 2
+        right //= 2
+
+    width = 1
+    while width < size:
+        totals[2 * width:4 * width:2] += totals[width:2 * width]
+        totals[2 * width + 1:4 * width:2] += totals[width:2 * width]
+        width *= 2
+    return totals[size:size + nperiods].copy()
+
+
+def _sum_risk_intervals(values, first, last):
+    """
+    Sum the values of the failure times at which each subject is at risk
+
+    Parameters
+    ----------
+    values : ndarray
+        The values of the failure times, one row for each failure time.
+    first : ndarray
+        The index of the first failure time at which each subject is at risk.
+    last : ndarray
+        The index of the last failure time at which each subject is at risk.
+        A subject with ``first > last`` is never at risk and its sum is 0.
+
+    Returns
+    -------
+    ndarray
+        The sums of the rows ``first`` to ``last`` of `values`, one row for
+        each subject.
+
+    Notes
+    -----
+    All subjects are processed together at each level of a pairwise
+    reduction of `values`. This avoids a matrix of failure times by
+    subjects, and the loss of small sums when two large cumulative sums are
+    subtracted.
+    """
+    # An empty interval, left >= right, stays empty when both are halved
+    left = first.copy()
+    right = last + 1
+    result = np.zeros((len(first),) + values.shape[1:], dtype=values.dtype)
+    while np.any(left < right):
+        take = (left < right) & (left % 2 != 0)
+        result[take] += values[left[take]]
+        left[take] += 1
+
+        take = (left < right) & (right % 2 != 0)
+        right[take] -= 1
+        result[take] += values[right[take]]
+
+        left //= 2
+        right //= 2
+        if np.any(left < right):
+            # The last of an odd number of values is not needed at the next
+            # level: the intervals that end with it have taken it at this one
+            npaired = 2 * (len(values) // 2)
+            values = values[:npaired:2] + values[1:npaired:2]
+
+    return result
+
+
+# With one failure at a time, the exact partial likelihood uses the sums of
+# the Breslow method, unless the sum of the hazard multipliers is so small that
+# terms may have underflowed. The recursion of _exact_terms is then used, which
+# is on the log scale.
+_EXACT_MIN_SUM = np.sqrt(np.finfo(np.float64).tiny)
+
+
+def _exact_terms(linpred, exog, ndeath, order):
+    """
+    Terms of the exact partial likelihood at one failure time
+
+    The denominator of the exact partial likelihood at a failure time with
+    ``ndeath`` failures is the sum, over all subsets S of the risk set with
+    ``ndeath`` subjects, of ``exp(linpred_S)``, where ``linpred_S`` is the sum
+    of the linear predictors of the subjects in S. With B(k, m) the sum over
+    the subsets of size k of the first m subjects, it is B(ndeath, n), which
+    is computed with the recursion
+
+        B(k, m) = B(k, m - 1) + exp(linpred_m) * B(k - 1, m - 1)
+
+    of Gail, Lubin and Rubinstein (1981), one cumulative sum over m for each
+    k. Instead of the sums of the first and second derivatives, the
+    recursion carries their ratios to B(k, m), the mean and the second moment
+    of ``x_S``, the sum of the covariates of the subjects in S, when S has
+    probability proportional to ``exp(linpred_S)``. B is kept on the log
+    scale and the subjects are sorted by decreasing linear predictor, so that
+    large linear predictors and many ties do not overflow or underflow.
+
+    Parameters
+    ----------
+    linpred : ndarray
+        The linear predictors of the subjects in the risk set.
+    exog : ndarray
+        The covariates of the subjects in the risk set.
+    ndeath : int
+        The number of subjects that fail at the time.
+    order : int
+        The mean is returned if order is at least 1, the covariance if order
+        is 2.
+
+    Returns
+    -------
+    logden : float
+        The log of the denominator.
+    mean : ndarray or None
+        The derivative of `logden` with respect to the parameters, the mean
+        of ``x_S``.
+    cov : ndarray or None
+        The second derivative of `logden`, the covariance matrix of ``x_S``.
+
+    References
+    ----------
+    M Gail, J Lubin, L Rubinstein (1981). Likelihood calculations for matched
+    case-control studies and survival studies with tied death times.
+    Biometrika 68(3), 703-707.
+    """
+    n, p = exog.shape
+    # Each level is scaled by its largest term, and terms that underflow are
+    # lost. In the order of decreasing linear predictor, the first term of
+    # level k is the subset of the k largest linear predictors, so leading
+    # terms can underflow only through the number of subsets, as with many
+    # ties. In the order of the data, a term that underflowed can be multiplied
+    # by a much larger exp(linpred_m) at the next level, and the most likely
+    # subsets are lost.
+    ii = np.argsort(-linpred, kind="stable")
+    linpred = linpred[ii]
+    # Centering the covariates reduces the rounding error of the covariance.
+    xc = exog.mean(0)
+    x = exog[ii, :] - xc
+
+    # Only B(k, m) with k <= m <= n - ndeath + k is needed. Entry j of the
+    # arrays of level k is m = k + j. Level 0 has the empty subset.
+    nb = n - ndeath + 1
+    logb = np.zeros(nb)
+    mean = np.zeros((nb, p))
+    mom2 = np.zeros((nb, p, p))
+    for k in range(ndeath - 1):
+        # The terms exp(linpred_m) * B(k, m - 1) of level k + 1, scaled by
+        # exp(-c). Adding subject m to a subset adds x_m to x_S.
+        lp, xk = linpred[k : k + nb], x[k : k + nb, :]
+        logt = lp + logb
+        c = logt.max()
+        t = np.exp(logt - c)
+
+        # Leading terms can underflow to 0 in very large risk sets. All
+        # cumulative sums are then 0 there, and the moments are not divided
+        # by them.
+        cs = np.cumsum(t)
+        ok = cs > 0
+        with np.errstate(divide="ignore"):
+            logb = c + np.log(cs)
+        if order == 2:
+            xmom = xk[:, :, None] * mean[:, None, :]
+            xmom += xmom.transpose(0, 2, 1) + xk[:, :, None] * xk[:, None, :]
+            xmom += mom2
+            mom2 = np.cumsum(t[:, None, None] * xmom, 0)
+            mom2[ok] /= cs[ok, None, None]
+        if order >= 1:
+            mean = np.cumsum(t[:, None] * (mean + xk), 0)
+            mean[ok] /= cs[ok, None]
+
+    # The last level: B(ndeath, n) is the sum of all terms.
+    k = ndeath - 1
+    lp, xk = linpred[k : k + nb], x[k : k + nb, :]
+    logt = lp + logb
+    c = logt.max()
+    t = np.exp(logt - c)
+    tsum = t.sum()
+    logden = c + np.log(tsum)
+    if order == 0:
+        return logden, None, None
+    tx = t[:, None] * xk
+    m = (t @ mean + tx.sum(0)) / tsum
+    cov = None
+    if order == 2:
+        a = tx.T @ mean
+        cov = (np.tensordot(t, mom2, 1) + a + a.T + tx.T @ xk) / tsum
+        cov -= np.outer(m, m)
+    return logden, m + ndeath * xc, cov
 
 
 class PHSurvivalTime:
 
-    def __init__(self, time, status, exog, strata=None, entry=None, offset=None):
+    def __init__(
+        self, time, status, exog, strata=None, entry=None, offset=None, weights=None
+    ):
         """
         Represent a collection of survival times with possible
         stratification and left truncation
@@ -184,6 +447,9 @@ class PHSurvivalTime:
             than or equal to `time`.
         offset : ndarray, optional
             An optional array of offsets
+        weights : ndarray, optional
+            Non-negative case weights. Observations with weight zero are
+            not used. If None, all observations have weight one.
         """
 
         # Default strata
@@ -204,6 +470,17 @@ class PHSurvivalTime:
             sth[k].append(i)
         stratum_rows = [np.asarray(sth[k], dtype=np.int32) for k in stu]
         stratum_names = stu
+
+        # Observations with zero weight do not contribute to the fit.
+        if weights is not None:
+            stratum_rows = [ix[weights[ix] > 0] for ix in stratum_rows]
+            if not any(status[ix].sum() > 0 for ix in stratum_rows):
+                raise ValueError(
+                    "weights must be positive for at least one observation "
+                    "with an event"
+                )
+        else:
+            weights = np.ones(len(time))
 
         # Remove strata with no events
         ix = [i for i, ix in enumerate(stratum_rows) if status[ix].sum() > 0]
@@ -255,6 +532,7 @@ class PHSurvivalTime:
         self.exog_s = self._split(exog)
         self.status_s = self._split(status)
         self.entry_s = self._split(entry)
+        self.weights_s = self._split(weights)
 
         # Precalculate some indices needed to fit Cox models.
         # Distinct failure times within a stratum are always taken to
@@ -362,12 +640,33 @@ class PHReg(model.LikelihoodModel):
     strata : array_like, optional
         Stratum labels.  If None, all observations are taken to be
         in a single stratum.
-    ties : {'breslow', 'efron'}, optional
-        The method used to handle tied times.
+    ties : {'breslow', 'efron', 'exact'}, optional
+        The method used to handle tied times. 'breslow' and 'efron' are
+        approximations of the partial likelihood, 'exact' is the exact
+        partial likelihood for discrete times, see Notes.
+
+        .. versionadded:: 0.16.0
+
+           ``ties="exact"``.
     offset : array_like, optional
         Array of offset values
     missing : str, optional
         The method used to handle missing data
+    weights : array_like, optional
+        Non-negative case weights, for example inverse probability of
+        treatment weights or survey weights. In the partial log-likelihood
+        and its score and Hessian, the term of each failure is multiplied by
+        its weight and the sums over the risk sets are weighted sums. The
+        robust covariance multiplies the score residuals by the weights.
+        Observations with weight zero are not used, see Notes. If None, all
+        observations have weight one.
+
+        .. versionadded:: 0.16.0
+    **kwargs
+        Extra arguments that are used to set model properties when using the
+        formula interface, for example ``hasconst``. Any other keyword
+        argument is not used by the model and raises a ``ValueWarning``.
+        A common mistake is ``event``, which is called ``status`` here.
 
     Notes
     -----
@@ -375,15 +674,55 @@ class PHReg(model.LikelihoodModel):
     explicit or implicit intercept.  The effect of an intercept is
     not identified using the partial likelihood approach.
 
-    `endog`, `event`, `strata`, `entry`, and the first dimension
-    of `exog` all must have the same length.
+    `endog`, `status`, `strata`, `entry`, `weights`, and the first
+    dimension of `exog` all must have the same length.
+
+    .. versionchanged:: 0.16.0
+
+       `status`, `entry`, `strata` and `offset` can be lists. Before, a
+       list raised an ``AttributeError``.
+
+    With case weights, the Efron approximation for tied failure times uses
+    the mean weight of the subjects that fail at a time. The model based
+    covariance is the inverse of the weighted information matrix. It is not
+    adjusted for the weights, so with weights that are not frequency weights,
+    for example inverse probability weights, the robust covariance of
+    ``fit(groups=...)`` is usually more appropriate. With one group for each
+    observation, it is the sandwich covariance built from the score residual
+    of each observation times its weight. The score, martingale and
+    Schoenfeld residuals use the weighted risk sets, but are not multiplied
+    by the case weight of the observation.
+
+    Observations with weight zero are dropped from the risk sets and do not
+    contribute to the fit. They are still counted in ``nobs``, which
+    ``fit_regularized`` uses to scale the log-likelihood in its objective.
+
+    With ``ties="exact"``, the term of a failure time with d failures in the
+    partial likelihood is the probability that the d subjects that fail at
+    the time are the ones that fail, given that d subjects of the risk set
+    fail. This is the likelihood of a conditional logit model with a group
+    for each risk set. With one failure it is the term of the Breslow
+    method. With d > 1 failures and n subjects at risk, it is computed with
+    the recursion of Gail, Lubin and Rubinstein (1981), whose cost is
+    proportional to d * (n - d + 1). Case weights other than one, the score
+    and Schoenfeld residuals, and the robust covariance of
+    ``fit(groups=...)`` are not available with ``ties="exact"``, and neither
+    is ``fit_regularized``. The baseline cumulative hazard, the predicted
+    survival and cumulative hazard functions, and the martingale residuals use
+    the Breslow estimate of the baseline hazard.
 
     The inclusive entry boundary differs from the ``(start, stop]``
-    convention used by R's ``survival::Surv`` counting-process response.
-    Results can differ when an entry time coincides with a failure time.
-    To reproduce the R results in that case, add to the affected `entry`
-    values an amount that is smaller than the smallest gap between distinct
-    observed times.
+    convention of the counting-process formulation, in which an observation
+    is not at risk at its entry time. Results can differ when an entry time
+    coincides with a failure time. To use the ``(start, stop]`` convention in
+    that case, add to the affected `entry` values an amount that is smaller
+    than the smallest gap between distinct observed times.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``entry`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     def __init__(
@@ -396,12 +735,37 @@ class PHReg(model.LikelihoodModel):
         offset=None,
         ties="breslow",
         missing="drop",
+        weights=None,
         **kwargs,
     ):
 
+        # Unknown keywords would otherwise be swallowed silently, e.g.
+        # ``event`` (a typo for ``status``), see GH 7741
+        self._check_kwargs(kwargs)
+
+        # With a formula, endog has already lost the rows with missing values
+        # and missing_idx has one entry per original row.
+        missing_idx = kwargs.get("missing_idx")
+        nrows = len(endog) if missing_idx is None else len(missing_idx)
+
         # Default is no censoring
         if status is None:
-            status = np.ones(len(endog))
+            status = np.ones(nrows)
+        # The missing data handling needs arrays, not lists
+        status = array_like(status, "status", dtype=None)
+        entry = array_like(
+            entry, "entry", dtype=None, optional=True, allow_complex=False
+        )
+        strata = array_like(strata, "strata", dtype=None, optional=True)
+        offset = array_like(offset, "offset", dtype=None, optional=True)
+
+        # Convert and check the weights before the missing data handling,
+        # which would otherwise drop rows before the lengths are compared.
+        # The base class then drops the same rows from weights.
+        if weights is not None:
+            weights = array_like(weights, "weights", ndim=1, dtype=np.float64)
+            if weights.shape[0] != nrows:
+                raise ValueError("weights and endog must have the same length")
 
         super().__init__(
             endog,
@@ -410,6 +774,7 @@ class PHReg(model.LikelihoodModel):
             entry=entry,
             strata=strata,
             offset=offset,
+            weights=weights,
             missing=missing,
             **kwargs,
         )
@@ -424,9 +789,19 @@ class PHReg(model.LikelihoodModel):
             self.strata = np.asarray(self.strata)
         if self.offset is not None:
             self.offset = np.asarray(self.offset)
+        if self.weights is not None:
+            self.weights = np.asarray(self.weights, dtype=np.float64)
+            if not np.all(np.isfinite(self.weights)) or np.any(self.weights < 0):
+                raise ValueError("weights must be finite and non-negative")
 
         self.surv = PHSurvivalTime(
-            self.endog, self.status, self.exog, self.strata, self.entry, self.offset
+            self.endog,
+            self.status,
+            self.exog,
+            self.strata,
+            self.entry,
+            self.offset,
+            self.weights,
         )
         self.nobs = len(self.endog)
         self.groups = None
@@ -434,10 +809,14 @@ class PHReg(model.LikelihoodModel):
         # TODO: not used?
         self.missing = missing
 
-        self.df_resid = float(self.exog.shape[0] - np.linalg.matrix_rank(self.exog))
-        self.df_model = float(np.linalg.matrix_rank(self.exog))
+        self.df_resid = float(self.exog.shape[0] - np_matrix_rank(self.exog))
+        self.df_model = float(np_matrix_rank(self.exog))
 
-        ties = string_like(ties, "ties", options=("efron", "breslow"))
+        ties = string_like(ties, "ties", options=("efron", "breslow", "exact"))
+        if ties == "exact" and self.weights is not None and np.any(self.weights != 1):
+            raise NotImplementedError(
+                "case weights are not supported with ties='exact'"
+            )
 
         self.ties = ties
 
@@ -454,6 +833,7 @@ class PHReg(model.LikelihoodModel):
         ties="breslow",
         missing="drop",
         *args,
+        weights=None,
         **kwargs,
     ):
         """
@@ -484,19 +864,33 @@ class PHReg(model.LikelihoodModel):
             An array-like object of booleans, integers, or index
             values that indicate the subset of df to use in the
             model. Assumes df is a `pandas.DataFrame`
-        ties : {'breslow', 'efron'}, optional
-            The method used to handle tied times.
+        ties : {'breslow', 'efron', 'exact'}, optional
+            The method used to handle tied times, see `PHReg`.
+
+            .. versionadded:: 0.16.0
+
+               ``ties="exact"``.
         missing : str, optional
             The method used to handle missing data
         args : extra arguments
             These are passed to the model
+        weights : array_like or str, optional
+            Non-negative case weights, or the name of the column of `data`
+            that contains them. See `PHReg`.
+
+            .. versionadded:: 0.16.0
         kwargs : extra keyword arguments
-            These are passed to the model with one exception. The
-            ``eval_env`` keyword is passed to patsy. It can be either a
-            :class:`patsy:patsy.EvalEnvironment` object or an integer
-            indicating the depth of the namespace to use. For example, the
-            default ``eval_env=0`` uses the calling namespace. If you wish
-            to use a "clean" environment set ``eval_env=-1``.
+            These are passed to the model with one exception: ``eval_env``,
+            the namespace in which variables of the formula that are not in
+            ``data`` are looked up. None (the default) or 1 is the namespace
+            that calls ``from_formula``, and an integer k is the namespace k
+            stack frames above ``from_formula``. -1 is an empty namespace,
+            and a dict maps names to values.
+
+            .. versionchanged:: 0.16.0
+
+               An integer counts stack frames as in other models. Before, it
+               referred to one frame lower: 2 was the calling namespace.
 
         Returns
         -------
@@ -518,6 +912,8 @@ class PHReg(model.LikelihoodModel):
             strata = data[strata]
         if isinstance(offset, str):
             offset = data[offset]
+        if isinstance(weights, str):
+            weights = data[weights]
 
         import re
 
@@ -541,6 +937,7 @@ class PHReg(model.LikelihoodModel):
             entry=entry,
             strata=strata,
             offset=offset,
+            weights=weights,
             subset=subset,
             ties=ties,
             missing=missing,
@@ -560,6 +957,10 @@ class PHReg(model.LikelihoodModel):
             Labels indicating groups of observations that may be
             dependent.  If present, the standard errors account for
             this dependence. Does not affect fitted values.
+        **args
+            Keyword arguments passed to the optimizer of
+            `LikelihoodModel.fit`, for example `method`, `maxiter` and
+            `disp`, which is False by default.
 
         Returns
         -------
@@ -616,8 +1017,9 @@ class PHReg(model.LikelihoodModel):
 
         Returns
         -------
-        PHRegResults
-            Returns a results instance.
+        PHRegResults or RegularizedResultsWrapper
+            A PHRegResults instance if `refit` is True, otherwise the
+            regularized parameters in a RegularizedResultsWrapper.
 
         Notes
         -----
@@ -631,6 +1033,8 @@ class PHReg(model.LikelihoodModel):
             -loglike/n + alpha*((1-L1\_wt)*|params|_2^2/2 + L1\_wt*|params|_1)
 
         where :math:`|*|_1` and :math:`|*|_2` are the L1 and L2 norms.
+        With case weights, loglike is the weighted log partial likelihood,
+        and n is the number of observations, not the sum of the weights.
 
         Post-estimation results are based on the same data used to
         select variables, hence may be subject to overfitting biases.
@@ -649,6 +1053,11 @@ class PHReg(model.LikelihoodModel):
         """
 
         from statsmodels.base.elastic_net import fit_elasticnet
+
+        if self.ties == "exact":
+            raise NotImplementedError(
+                "fit_regularized is not available with ties='exact'"
+            )
 
         method = string_like(method, "method", options=("elastic_net",), lower=False)
 
@@ -684,6 +1093,8 @@ class PHReg(model.LikelihoodModel):
             return self.breslow_loglike(params)
         elif self.ties == "efron":
             return self.efron_loglike(params)
+        else:
+            return self._exact_partial_likelihood(params, 0)[0]
 
     def score(self, params):
         """
@@ -704,6 +1115,8 @@ class PHReg(model.LikelihoodModel):
             return self.breslow_gradient(params)
         elif self.ties == "efron":
             return self.efron_gradient(params)
+        else:
+            return self._exact_partial_likelihood(params, 1)[1]
 
     def hessian(self, params):
         """
@@ -723,8 +1136,99 @@ class PHReg(model.LikelihoodModel):
 
         if self.ties == "breslow":
             return self.breslow_hessian(params)
-        else:
+        elif self.ties == "efron":
             return self.efron_hessian(params)
+        else:
+            return self._exact_partial_likelihood(params, 2)[2]
+
+    def _exact_partial_likelihood(self, params, order):
+        """
+        The exact log partial likelihood and its derivatives
+
+        Parameters
+        ----------
+        params : ndarray
+            The proportional hazards model parameters.
+        order : int
+            The highest derivative that is computed, 0, 1 or 2.
+
+        Returns
+        -------
+        like : float
+            The log partial likelihood.
+        grad : ndarray or None
+            The gradient, if order is at least 1.
+        hess : ndarray or None
+            The Hessian, if order is 2.
+        """
+
+        surv = self.surv
+
+        like = 0.0
+        grad = np.zeros(len(params)) if order >= 1 else None
+        hess = np.zeros((len(params), len(params))) if order == 2 else None
+
+        # Loop over strata
+        for stx in range(surv.nstrat):
+            uft_ix = surv.ufailt_ix[stx]
+            exog_s = surv.exog_s[stx]
+
+            linpred = np.dot(exog_s, params)
+            if surv.offset_s is not None:
+                linpred += surv.offset_s[stx]
+            lpmax = linpred.max()
+            e_linpred = np.exp(linpred - lpmax)
+
+            first, last = self._risk_range(stx)
+            xp0, xp1, xp2 = 0.0, 0.0, 0.0
+
+            # Iterate backward through the unique failure times.
+            for i in range(len(uft_ix))[::-1]:
+                # Update the sums of the Breslow method for new cases
+                # entering the risk set.
+                ix = surv.risk_enter[stx][i]
+                xp0 += e_linpred[ix].sum()
+                if order >= 1:
+                    xp1 += np.dot(e_linpred[ix], exog_s[ix, :])
+                if order == 2:
+                    v = exog_s[ix, :]
+                    xp2 += np.dot(v.T * e_linpred[ix], v)
+
+                ix = uft_ix[i]
+                like += linpred[ix].sum()
+                if order >= 1:
+                    grad += exog_s[ix, :].sum(0)
+
+                if len(ix) == 1 and xp0 > _EXACT_MIN_SUM:
+                    # With one failure, the exact and the Breslow terms are
+                    # the same.
+                    like -= lpmax + np.log(xp0)
+                    if order >= 1:
+                        xbar = xp1 / xp0
+                        grad -= xbar
+                    if order == 2:
+                        hess -= xp2 / xp0 - np.outer(xbar, xbar)
+                else:
+                    at_risk = (first <= i) & (i <= last)
+                    logden, mean, cov = _exact_terms(
+                        linpred[at_risk], exog_s[at_risk, :], len(ix), order
+                    )
+                    like -= logden
+                    if order >= 1:
+                        grad -= mean
+                    if order == 2:
+                        hess -= cov
+
+                # Update for cases leaving the risk set.
+                ix = surv.risk_exit[stx][i]
+                xp0 -= e_linpred[ix].sum()
+                if order >= 1:
+                    xp1 -= np.dot(e_linpred[ix], exog_s[ix, :])
+                if order == 2:
+                    v = exog_s[ix, :]
+                    xp2 -= np.dot(v.T * e_linpred[ix], v)
+
+        return like, grad, hess
 
     def breslow_loglike(self, params):
         """
@@ -752,13 +1256,14 @@ class PHReg(model.LikelihoodModel):
 
             uft_ix = surv.ufailt_ix[stx]
             exog_s = surv.exog_s[stx]
+            w = surv.weights_s[stx]
             nuft = len(uft_ix)
 
             linpred = np.dot(exog_s, params)
             if surv.offset_s is not None:
                 linpred += surv.offset_s[stx]
             linpred -= linpred.max()
-            e_linpred = np.exp(linpred)
+            e_linpred = np.exp(linpred) * w
 
             xp0 = 0.0
 
@@ -771,7 +1276,7 @@ class PHReg(model.LikelihoodModel):
 
                 # Account for all cases that fail at this point.
                 ix = uft_ix[i]
-                like += (linpred[ix] - np.log(xp0)).sum()
+                like += (w[ix] * (linpred[ix] - np.log(xp0))).sum()
 
                 # Update for cases leaving the risk set.
                 ix = surv.risk_exit[stx][i]
@@ -805,11 +1310,12 @@ class PHReg(model.LikelihoodModel):
 
             # exog and linear predictor for this stratum
             exog_s = surv.exog_s[stx]
+            w = surv.weights_s[stx]
             linpred = np.dot(exog_s, params)
             if surv.offset_s is not None:
                 linpred += surv.offset_s[stx]
             linpred -= linpred.max()
-            e_linpred = np.exp(linpred)
+            e_linpred = np.exp(linpred) * w
 
             xp0 = 0.0
 
@@ -825,11 +1331,14 @@ class PHReg(model.LikelihoodModel):
 
                 # Account for all cases that fail at this point.
                 ix = uft_ix[i]
-                like += linpred[ix].sum()
+                like += (w[ix] * linpred[ix]).sum()
 
+                # Each step of the Efron approximation has the mean weight
+                # of the cases that fail at this point.
                 m = len(ix)
+                meanwt = w[ix].sum() / m
                 J = np.arange(m, dtype=np.float64) / m
-                like -= np.log(xp0 - J * xp0f).sum()
+                like -= meanwt * np.log(xp0 - J * xp0f).sum()
 
                 # Update for cases leaving the risk set.
                 ix = surv.risk_exit[stx][i]
@@ -869,11 +1378,12 @@ class PHReg(model.LikelihoodModel):
 
             # exog and linear predictor for the stratum
             exog_s = surv.exog_s[stx]
+            w = surv.weights_s[stx]
             linpred = np.dot(exog_s, params)
             if surv.offset_s is not None:
                 linpred += surv.offset_s[stx]
             linpred -= linpred.max()
-            e_linpred = np.exp(linpred)
+            e_linpred = np.exp(linpred) * w
 
             xp0, xp1 = 0.0, 0.0
 
@@ -889,7 +1399,7 @@ class PHReg(model.LikelihoodModel):
 
                 # Account for all cases that fail at this point.
                 ix = uft_ix[i]
-                grad += (exog_s[ix, :] - xp1 / xp0).sum(0)
+                grad += (w[ix][:, None] * (exog_s[ix, :] - xp1 / xp0)).sum(0)
 
                 # Update for cases leaving the risk set.
                 ix = surv.risk_exit[stx][i]
@@ -928,11 +1438,12 @@ class PHReg(model.LikelihoodModel):
 
             # exog and linear predictor of the stratum
             exog_s = surv.exog_s[stx]
+            w = surv.weights_s[stx]
             linpred = np.dot(exog_s, params)
             if surv.offset_s is not None:
                 linpred += surv.offset_s[stx]
             linpred -= linpred.max()
-            e_linpred = np.exp(linpred)
+            e_linpred = np.exp(linpred) * w
 
             xp0, xp1 = 0.0, 0.0
 
@@ -954,15 +1465,16 @@ class PHReg(model.LikelihoodModel):
                     xp1f = (e_linpred[ixf][:, None] * v).sum(0)
 
                     # Consider all cases that fail at this point.
-                    grad += v.sum(0)
+                    grad += (w[ixf][:, None] * v).sum(0)
 
                     m = len(ixf)
+                    meanwt = w[ixf].sum() / m
                     J = np.arange(m, dtype=np.float64) / m
                     numer = xp1 - np.outer(J, xp1f)
                     denom = xp0 - np.outer(J, xp0f)
                     ratio = numer / denom
                     rsum = ratio.sum(0)
-                    grad -= rsum
+                    grad -= meanwt * rsum
 
                 # Update for cases leaving the risk set.
                 ix = surv.risk_exit[stx][i]
@@ -1000,12 +1512,13 @@ class PHReg(model.LikelihoodModel):
             nuft = len(uft_ix)
 
             exog_s = surv.exog_s[stx]
+            w = surv.weights_s[stx]
 
             linpred = np.dot(exog_s, params)
             if surv.offset_s is not None:
                 linpred += surv.offset_s[stx]
             linpred -= linpred.max()
-            e_linpred = np.exp(linpred)
+            e_linpred = np.exp(linpred) * w
 
             xp0, xp1, xp2 = 0.0, 0.0, 0.0
 
@@ -1022,7 +1535,7 @@ class PHReg(model.LikelihoodModel):
                     xp2 += np.einsum("ij,ik,i->jk", v, v, elx)
 
                 # Account for all cases that fail at this point.
-                m = len(uft_ix[i])
+                m = w[uft_ix[i]].sum()
                 hess += m * (xp2 / xp0 - np.outer(xp1, xp1) / xp0**2)
 
                 # Update for new cases entering the risk set.
@@ -1060,12 +1573,13 @@ class PHReg(model.LikelihoodModel):
         for stx in range(surv.nstrat):
 
             exog_s = surv.exog_s[stx]
+            w = surv.weights_s[stx]
 
             linpred = np.dot(exog_s, params)
             if surv.offset_s is not None:
                 linpred += surv.offset_s[stx]
             linpred -= linpred.max()
-            e_linpred = np.exp(linpred)
+            e_linpred = np.exp(linpred) * w
 
             xp0, xp1, xp2 = 0.0, 0.0, 0.0
 
@@ -1093,12 +1607,13 @@ class PHReg(model.LikelihoodModel):
 
                 # Account for all cases that fail at this point.
                 m = len(uft_ix[i])
+                meanwt = w[uft_ix[i]].sum() / m
                 J = np.arange(m, dtype=np.float64) / m
                 c0 = xp0 - J * xp0f
-                hess += xp2 * np.sum(1 / c0)
-                hess -= xp2f * np.sum(J / c0)
+                hess += meanwt * xp2 * np.sum(1 / c0)
+                hess -= meanwt * xp2f * np.sum(J / c0)
                 mat = (xp1[None, :] - np.outer(J, xp1f)) / c0[:, None]
-                hess -= np.einsum("ij,ik->jk", mat, mat)
+                hess -= meanwt * np.einsum("ij,ik->jk", mat, mat)
 
                 # Update for new cases entering the risk set.
                 ix = surv.risk_exit[stx][i]
@@ -1133,11 +1648,17 @@ class PHReg(model.LikelihoodModel):
         This function uses the `groups` argument to determine groups
         within which observations may be dependent.  The covariance
         matrix is calculated using the Huber-White "sandwich" approach.
+        With case weights, the score residuals are multiplied by the case
+        weights before they are summed within the groups.
         """
 
         if self.groups is None:
             raise ValueError(
                 "`groups` must be specified to calculate the robust covariance matrix"
+            )
+        if self.ties == "exact":
+            raise NotImplementedError(
+                "the robust covariance is not available with ties='exact'"
             )
 
         hess = self.hessian(params)
@@ -1146,6 +1667,8 @@ class PHReg(model.LikelihoodModel):
         # observations that are not used have NaN residuals and do not
         # contribute to the score
         score_obs = np.where(np.isnan(score_obs), 0.0, score_obs)
+        if self.weights is not None:
+            score_obs = score_obs * self.weights[:, None]
 
         # Collapse
         grads = {}
@@ -1193,6 +1716,108 @@ class PHReg(model.LikelihoodModel):
             last[ix] = k
         return first, last
 
+    def _residuals(self, params, score):
+        """
+        Score or martingale residuals at a given vector of parameters
+
+        Parameters
+        ----------
+        params : ndarray
+            The parameter vector at which the residuals are calculated.
+        score : bool
+            If True, the score residuals are returned, otherwise the
+            martingale residuals.
+
+        Returns
+        -------
+        ndarray
+            The score residuals, with the shape of `exog`, or the martingale
+            residuals, one for each observation. Observations that are not
+            used are NaN.
+
+        Notes
+        -----
+        The sums over the risk set at each failure time and, for each
+        subject, the sums of the increments of the cumulative hazard over the
+        failure times at which it is at risk are computed with
+        `_sum_risk_sets` and `_sum_risk_intervals`, in a time that grows like
+        ``n log(n)`` and not like ``n`` times the number of failure times.
+        With case weights, the risk sets are weighted and the residuals are
+        not.
+        """
+        surv = self.surv
+        efron = self.ties == "efron"
+        shape = self.exog.shape if score else self.exog.shape[:1]
+        residuals = np.full(shape, np.nan, dtype=np.float64)
+
+        for stx in range(surv.nstrat):
+            uft_ix = surv.ufailt_ix[stx]
+            exog_s = surv.exog_s[stx]
+            w = surv.weights_s[stx]
+            strat_ix = surv.stratum_rows[stx]
+
+            linpred = np.dot(exog_s, params)
+            if surv.offset_s is not None:
+                linpred += surv.offset_s[stx]
+            linpred -= linpred.max()
+            e_linpred = np.exp(linpred)
+            # the risk sets are weighted, the residuals are not
+            we_linpred = e_linpred * w
+
+            first, last = self._risk_range(stx)
+            if score:
+                # The score residuals do not change if the covariates are
+                # shifted. Centering them keeps large common values from
+                # cancelling in the compensator, the difference of the sums
+                # over the failure times of x * h and of h * xbar.
+                score_exog = exog_s - np.median(exog_s, axis=0)
+                values = np.column_stack(
+                    (we_linpred, we_linpred[:, None] * score_exog)
+                )
+                resid_s = np.zeros(exog_s.shape)
+            else:
+                values = we_linpred[:, None]
+                resid_s = surv.status_s[stx].astype(np.float64)
+            # the sums over the risk set at each failure time
+            increments = _sum_risk_sets(values, first, last, len(uft_ix))
+
+            # Replace the sums by the increment of the cumulative hazard, and
+            # of the hazard times the average of the covariates, at each
+            # failure time
+            for i, ix in enumerate(uft_ix):
+                xp0d = we_linpred[ix].sum()
+                if score:
+                    xp1 = increments[i, 1:]
+                    xp1d = np.dot(we_linpred[ix], score_exog[ix, :])
+                else:
+                    xp1 = xp1d = np.zeros(1)
+                h, hx, hf, hxf, xbar = _tie_terms(
+                    increments[i, 0], xp1, xp0d, xp1d, len(ix), w[ix].sum(), efron
+                )
+                increments[i, 0] = h
+                # The subjects that fail add their event and have the weight
+                # 1 - f in the steps of the Efron approximation, which is
+                # corrected here for the compensator subtracted below
+                if score:
+                    increments[i, 1:] = hx
+                    resid_s[ix, :] += (score_exog[ix, :] - xbar) + (
+                        e_linpred[ix, None] * (score_exog[ix, :] * hf - hxf)
+                    )
+                else:
+                    resid_s[ix] += e_linpred[ix] * hf
+
+            # the compensator of each subject over the times it is at risk
+            compensator = _sum_risk_intervals(increments, first, last)
+            if score:
+                resid_s -= e_linpred[:, None] * (
+                    score_exog * compensator[:, :1] - compensator[:, 1:]
+                )
+            else:
+                resid_s -= e_linpred * compensator[:, 0]
+            residuals[strat_ix] = resid_s
+
+        return residuals
+
     def score_residuals(self, params):
         """
         Returns the score residuals calculated at a given vector of
@@ -1214,7 +1839,9 @@ class PHReg(model.LikelihoodModel):
         -----
         The score residuals use the approximation for tied failure times of
         the model, Breslow or Efron. Their sum over the observations is the
-        score of the partial likelihood.
+        score of the partial likelihood. With case weights, the residuals use
+        the weighted risk sets but are not multiplied by the case weights,
+        and their sum weighted by the case weights is the score.
 
         Observations that are not used, for example observations in a
         stratum with no observed events, have undefined score residuals, and
@@ -1222,60 +1849,12 @@ class PHReg(model.LikelihoodModel):
         observations that are not at risk at any failure time are 0.
         """
 
-        surv = self.surv
-        efron = self.ties == "efron"
+        if self.ties == "exact":
+            raise NotImplementedError(
+                "score residuals are not available with ties='exact'"
+            )
 
-        score_resid = np.full(self.exog.shape, np.nan, dtype=np.float64)
-
-        # Loop over strata
-        for stx in range(surv.nstrat):
-
-            uft_ix = surv.ufailt_ix[stx]
-            exog_s = surv.exog_s[stx]
-            nuft = len(uft_ix)
-            strat_ix = surv.stratum_rows[stx]
-
-            linpred = np.dot(exog_s, params)
-            if surv.offset_s is not None:
-                linpred += surv.offset_s[stx]
-            linpred -= linpred.max()
-            e_linpred = np.exp(linpred)
-
-            first, last = self._risk_range(stx)
-            resid_s = np.zeros(exog_s.shape, dtype=np.float64)
-
-            # Loop over the unique failure times.
-            for i in range(nuft):
-
-                at_risk = np.flatnonzero((first <= i) & (i <= last))
-                e_risk = e_linpred[at_risk]
-                x_risk = exog_s[at_risk, :]
-
-                ix = uft_ix[i]
-                xp0d = e_linpred[ix].sum()
-                xp1d = np.dot(e_linpred[ix], exog_s[ix, :])
-                h, hx, hf, hxf, xbar = _tie_terms(
-                    e_risk.sum(),
-                    np.dot(e_risk, x_risk),
-                    xp0d,
-                    xp1d,
-                    len(ix),
-                    efron,
-                )
-
-                # The compensator of the subjects at risk, the subjects that
-                # fail have the weight 1 - f in the steps of the Efron
-                # approximation.
-                comp = -e_risk[:, None] * (x_risk * h - hx)
-                dead = np.isin(at_risk, ix)
-                comp[dead, :] += (x_risk[dead, :] - xbar) + e_risk[dead, None] * (
-                    x_risk[dead, :] * hf - hxf
-                )
-                resid_s[at_risk, :] += comp
-
-            score_resid[strat_ix, :] = resid_s
-
-        return score_resid
+        return self._residuals(params, score=True)
 
     def _martingale_residuals(self, params):
         """
@@ -1294,51 +1873,7 @@ class PHReg(model.LikelihoodModel):
             observations that are not used.
         """
 
-        surv = self.surv
-        efron = self.ties == "efron"
-
-        mart_resid = np.full(self.exog.shape[0], np.nan, dtype=np.float64)
-
-        # Loop over strata
-        for stx in range(surv.nstrat):
-
-            uft_ix = surv.ufailt_ix[stx]
-            exog_s = surv.exog_s[stx]
-            nuft = len(uft_ix)
-            strat_ix = surv.stratum_rows[stx]
-
-            linpred = np.dot(exog_s, params)
-            if surv.offset_s is not None:
-                linpred += surv.offset_s[stx]
-            linpred -= linpred.max()
-            e_linpred = np.exp(linpred)
-
-            first, last = self._risk_range(stx)
-            # cumulative hazard of each subject while it is at risk
-            cumhaz = np.zeros(exog_s.shape[0], dtype=np.float64)
-
-            for i in range(nuft):
-
-                at_risk = np.flatnonzero((first <= i) & (i <= last))
-                e_risk = e_linpred[at_risk]
-
-                ix = uft_ix[i]
-                xp0d = e_linpred[ix].sum()
-                # only the hazard is needed, not the averages of the covariates
-                h, _, hf, _, _ = _tie_terms(
-                    e_risk.sum(),
-                    np.zeros(1),
-                    xp0d,
-                    np.zeros(1),
-                    len(ix),
-                    efron,
-                )
-                cumhaz[at_risk] += h
-                cumhaz[ix] -= hf
-
-            mart_resid[strat_ix] = surv.status_s[stx] - e_linpred * cumhaz
-
-        return mart_resid
+        return self._residuals(params, score=False)
 
     def weighted_covariate_averages(self, params):
         """
@@ -1356,7 +1891,8 @@ class PHReg(model.LikelihoodModel):
             averages[stx][i,:] is a row vector containing the weighted
             average values (for all the covariates) of at-risk
             subjects at the i^th largest observed failure time in
-            stratum `stx`, using the hazard multipliers as weights.
+            stratum `stx`, using the hazard multipliers times the case
+            weights as weights.
 
         Notes
         -----
@@ -1393,7 +1929,7 @@ class PHReg(model.LikelihoodModel):
             if surv.offset_s is not None:
                 linpred += surv.offset_s[stx]
             linpred -= linpred.max()
-            e_linpred = np.exp(linpred)
+            e_linpred = np.exp(linpred) * surv.weights_s[stx]
 
             # Iterate backward through the unique failure times.
             for i in range(nuft)[::-1]:
@@ -1442,12 +1978,20 @@ class PHReg(model.LikelihoodModel):
 
         Notes
         -----
-        Uses the Nelson-Aalen estimator.
+        The cumulative hazard is the Breslow estimator, or with
+        ``ties="efron"`` its Efron version, evaluated at each failure time
+        so that it includes the jump at that time. With case weights, the
+        Breslow increment at a failure time is the weighted number of
+        failures over the weighted sum of the hazard multipliers of the
+        risk set.
+
+        .. versionchanged:: 0.16.0
+
+           The cumulative hazard includes the jump at each failure time and
+           uses the Efron increments for ``ties="efron"``.
         """
 
-        # TODO: some disagreements with R, not the same algorithm but
-        # hard to deduce what R is doing.  Our results are reasonable.
-
+        efron = self.ties == "efron"
         surv = self.surv
         rslt = []
 
@@ -1459,10 +2003,11 @@ class PHReg(model.LikelihoodModel):
             exog_s = surv.exog_s[stx]
             nuft = len(uft_ix)
 
+            w = surv.weights_s[stx]
             linpred = np.dot(exog_s, params)
             if surv.offset_s is not None:
                 linpred += surv.offset_s[stx]
-            e_linpred = np.exp(linpred)
+            e_linpred = np.exp(linpred) * w
 
             xp0 = 0.0
             h0 = np.zeros(nuft, dtype=np.float64)
@@ -1476,13 +2021,22 @@ class PHReg(model.LikelihoodModel):
 
                 # Account for all cases that fail at this point.
                 ix = uft_ix[i]
-                h0[i] = len(ix) / xp0
+                ndeath = len(ix)
+                wdeath = w[ix].sum()
+                if efron and ndeath > 1:
+                    # Efron: the tied failures leave the risk set in
+                    # ndeath equal steps.
+                    xp0d = e_linpred[ix].sum()
+                    f = np.arange(ndeath, dtype=np.float64) / ndeath
+                    h0[i] = wdeath / ndeath * np.sum(1 / (xp0 - f * xp0d))
+                else:
+                    h0[i] = wdeath / xp0
 
                 # Update for cases leaving the risk set.
                 ix = surv.risk_exit[stx][i]
                 xp0 -= e_linpred[ix].sum()
 
-            cumhaz = np.cumsum(h0) - h0
+            cumhaz = np.cumsum(h0)
             current_strata_surv = np.exp(-cumhaz)
             rslt.append([uft, cumhaz, current_strata_surv])
 
@@ -1503,6 +2057,13 @@ class PHReg(model.LikelihoodModel):
         dict
             A dict mapping stratum names to the estimated baseline
             cumulative hazard function.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The cumulative hazard includes the jump at each failure time and
+           uses the Efron increments for ``ties="efron"``.
         """
 
         from scipy.interpolate import interp1d
@@ -1514,8 +2075,9 @@ class PHReg(model.LikelihoodModel):
         for stx in range(surv.nstrat):
             time_h = base[stx][0]
             cumhaz = base[stx][1]
+            # The cumulative hazard is 0 before the first failure time
             time_h = np.r_[-np.inf, time_h, np.inf]
-            cumhaz = np.r_[cumhaz[0], cumhaz, cumhaz[-1]]
+            cumhaz = np.r_[0.0, cumhaz, cumhaz[-1]]
             func = interp1d(time_h, cumhaz, kind="zero")
             cumhaz_f[self.surv.stratum_names[stx]] = func
 
@@ -1544,10 +2106,17 @@ class PHReg(model.LikelihoodModel):
         # This function breaks mediation, because it does not simply
         # return the predicted values as an array.
 
-        pred_type = pred_type.lower()
-        if pred_type not in ["lhr", "hr", "surv", "cumhaz"]:
-            msg = f"Type {pred_type} not allowed for prediction"
-            raise ValueError(msg)
+        pred_type = string_like(
+            pred_type, "pred_type", options=("lhr", "hr", "surv", "cumhaz")
+        )
+        params = array_like(params, "params", ndim=1)
+        cov_params = array_like(cov_params, "cov_params", ndim=2, optional=True)
+        pred_only = bool_like(pred_only, "pred_only")
+        # pandas inputs are used by position, not by their index
+        endog = array_like(endog, "endog", ndim=1, optional=True)
+        strata = array_like(strata, "strata", dtype=None, ndim=1, optional=True)
+        offset = array_like(offset, "offset", ndim=1, optional=True)
+        exog = _to_float(exog)
 
         class bunch:
             predicted_values = None
@@ -1613,8 +2182,14 @@ class PHReg(model.LikelihoodModel):
         cumhaz = np.nan * np.ones(len(endog), dtype=np.float64)
         stv = np.unique(strata)
         bhaz = self.baseline_cumulative_hazard_function(params)
+        # Strata of the model without failures are not in bhaz. Their
+        # estimated baseline cumulative hazard is 0 at all times.
+        model_strata = () if self.strata is None else np.unique(self.strata)
         for stx in stv:
             ix = np.flatnonzero(strata == stx)
+            if stx not in bhaz and stx in model_strata:
+                cumhaz[ix] = 0.0
+                continue
             func = bhaz[stx]
             cumhaz[ix] = func(endog[ix]) * hr[ix]
 
@@ -1640,15 +2215,27 @@ class PHReg(model.LikelihoodModel):
         params : array_like
             The proportional hazards model parameters.
         scale : float, optional
-            Present for compatibility, not used.
+            The scale of the distribution.  The proportional hazards model
+            has no scale parameter, so the only valid value is 1.  The
+            argument is accepted so that `get_distribution` can be called
+            like the ``get_distribution`` of models that have a scale
+            parameter, as `statsmodels.stats.mediation.Mediation` does
+            with the scale of the fitted mediator model, which is 1 for
+            proportional hazards regression.
+
+            .. versionchanged:: 0.16.0
+
+               A value other than 1 gives a ``FutureWarning``.  It is
+               ignored, and will raise a ``ValueError`` after statsmodels
+               0.18 is released.
         exog : ndarray, optional
             A design matrix, defaults to model.exog.
 
         Returns
         -------
-        list
-            A list of objects of type
-            scipy.stats.distributions.rv_discrete.
+        rv_discrete_float
+            A discrete distribution with a row for each case, see
+            `rv_discrete_float`.
 
         Notes
         -----
@@ -1656,6 +2243,17 @@ class PHReg(model.LikelihoodModel):
         of the survivor function that puts all mass on the observed
         failure times within a stratum.
         """
+
+        scale = float_like(scale, "scale", optional=True)
+        if scale is not None and scale != 1:
+            warnings.warn(
+                "The proportional hazards model has no scale parameter, so "
+                f"scale must be 1. The scale {scale} is ignored. After "
+                "statsmodels 0.18 is released, a scale other than 1 will "
+                "raise a ValueError.",
+                FutureWarning,
+                stacklevel=2,
+            )
 
         surv = self.surv
         bhaz = self.baseline_cumulative_hazard(params)
@@ -1683,8 +2281,12 @@ class PHReg(model.LikelihoodModel):
             pts = bhaz[stx][0]
 
             # The individual cumulative hazards for everyone in this
-            # stratum.
-            ichaz = np.outer(e_linpred, bhaz[stx][1])
+            # stratum, just before each failure time, so that the mass at
+            # a failure time is the drop of the survival function there
+            # and the mass that remains after the last failure time is put
+            # on it.
+            cumhaz_left = np.r_[0.0, bhaz[stx][1][:-1]]
+            ichaz = np.outer(e_linpred, cumhaz_left)
 
             # The individual survival functions.
             usurv = np.exp(-ichaz)
@@ -1782,9 +2384,9 @@ class PHRegResults(base.LikelihoodModelResults):
 
         Returns
         -------
-        list
-            A list of objects of type
-            scipy.stats.distributions.rv_discrete.
+        rv_discrete_float
+            A discrete distribution with a row for each case, see
+            `rv_discrete_float`.
 
         Notes
         -----
@@ -1873,8 +2475,8 @@ class PHRegResults(base.LikelihoodModelResults):
     @cache_readonly
     def baseline_cumulative_hazard_function(self):
         """
-        A list (corresponding to the strata) containing function
-        objects that calculate the cumulative hazard function
+        A dict mapping the stratum labels to functions that calculate the
+        baseline cumulative hazard function
         """
         return self.model.baseline_cumulative_hazard_function(self.params)
 
@@ -1884,7 +2486,14 @@ class PHRegResults(base.LikelihoodModelResults):
         A matrix containing the Schoenfeld residuals
 
         Schoenfeld residuals for censored observations are set to zero.
+        With case weights, the averages of the risk sets are weighted by the
+        case weights, and the residuals are not multiplied by them.
         """
+
+        if self.model.ties == "exact":
+            raise NotImplementedError(
+                "Schoenfeld residuals are not available with ties='exact'"
+            )
 
         surv = self.model.surv
         if self.model.ties == "efron":
@@ -1926,9 +2535,14 @@ class PHRegResults(base.LikelihoodModelResults):
         The martingale residual of an observation is its event indicator
         minus its cumulative hazard while it is at risk, using the Breslow or
         Efron approximation for ties of the model. The residuals of a stratum
-        add up to 0 at the estimated parameters. Observations that are not
+        add up to 0 at the estimated parameters. With ``ties="exact"``, the
+        cumulative hazard uses the Breslow approximation, and the residuals
+        of a stratum add up to 0 as well. Observations that are not
         used, for example observations in a stratum without events, have NaN
-        residuals.
+        residuals. With
+        case weights, the cumulative hazard uses the weighted risk sets, the
+        residuals are not multiplied by the case weights, and their sum
+        weighted by the case weights is 0.
         """
         return self.model._martingale_residuals(self.params)
 
@@ -1939,7 +2553,8 @@ class PHRegResults(base.LikelihoodModelResults):
         Parameters
         ----------
         yname : str, optional
-            Default is `y`
+            The name of the dependent variable, default is the name of
+            `endog` in the model
         xname : list of str, optional
             Names for the exogenous variables, default is `x#` for # in
             the number of regressors. Must match the number of parameters
@@ -1975,8 +2590,11 @@ class PHRegResults(base.LikelihoodModelResults):
         info["Sample size:"] = str(self.model.surv.n_obs)
         info["Num. events:"] = str(int(sum(self.model.status)))
 
-        if self.groups is not None:
-            mn, mx, avg, num = self._group_stats(self.groups)
+        # Results pickled by statsmodels 0.14 do not keep their own groups,
+        # and summary read them from the model, as it does here
+        groups = getattr(self, "groups", self.model.groups)
+        if groups is not None:
+            mn, mx, avg, num = self._group_stats(groups)
             info["Num groups:"] = f"{num:.0f}"
             info["Min group size:"] = f"{mn:.0f}"
             info["Max group size:"] = f"{mx:.0f}"
@@ -2018,7 +2636,7 @@ class PHRegResults(base.LikelihoodModelResults):
             else:
                 smry.add_text(f"{n_entry:d} observations have positive entry times")
 
-        if self.groups is not None:
+        if groups is not None:
             smry.add_text("Standard errors account for dependence within groups")
 
         if hasattr(self, "regularized"):
@@ -2053,12 +2671,18 @@ class rv_discrete_float:
 
     Only a limited number of methods are implemented here compared to
     the other scipy distribution classes.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``xk`` and ``pk`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     def __init__(self, xk, pk):
 
-        self.xk = xk
-        self.pk = pk
+        self.xk = _check_complex(xk, "xk")
+        self.pk = _check_complex(pk, "pk")
         self.cpk = np.cumsum(self.pk, axis=1)
 
     @deprecate_kwarg("random_state", "rng")
@@ -2071,8 +2695,18 @@ class rv_discrete_float:
 
         Parameters
         ----------
-        n : not used
-            Present for signature compatibility.
+        n : int, optional
+            The number of draws, which is the number of distributions (the
+            rows of `xk`), since one value is drawn from each distribution.
+            The argument is accepted so that `rvs` can be called with a
+            sample size like the ``rvs`` of other distributions, as
+            `statsmodels.stats.mediation.Mediation` does.
+
+            .. versionchanged:: 0.16.0
+
+               A value other than the number of rows of `xk` gives a
+               ``FutureWarning``.  It is ignored, and will raise a
+               ``ValueError`` after statsmodels 0.18 is released.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             If `rng` is None, a new ``Generator`` is created using fresh
             entropy from the operating system. If `rng` is an int, a new
@@ -2081,7 +2715,7 @@ class rv_discrete_float:
             creating a ``Generator`` in a future release. If `rng` is
             already a ``Generator`` or ``RandomState`` instance, that
             instance is used.
-        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             .. deprecated:: 0.15
 
                random_state has been deprecated. In-line with SPEC-007, use
@@ -2093,7 +2727,18 @@ class rv_discrete_float:
             A vector containing one random draw for each row of `xk`.
         """
 
-        n = self.xk.shape[0]
+        n_dist = self.xk.shape[0]
+        n = int_like(n, "n", optional=True)
+        if n is not None and n != n_dist:
+            warnings.warn(
+                f"rvs draws one value from each of the {n_dist} "
+                f"distributions, so n must be {n_dist}. n={n} is ignored. "
+                "After statsmodels 0.18 is released, a value of n other "
+                f"than {n_dist} will raise a ValueError.",
+                FutureWarning,
+                stacklevel=3,
+            )
+        n = n_dist
         rng = check_random_state(rng, deprecated=True)
         u = rng.uniform(size=n)
         ix = (self.cpk < u[:, None]).sum(1)
@@ -2130,12 +2775,19 @@ class rv_discrete_float:
         -------
         ndarray
             The variance of each row of `xk`.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The variance is returned. Before, the square of the mean was
+           returned.
         """
 
         mn = self.mean()
         xkc = self.xk - mn[:, None]
 
-        return (self.pk * (self.xk - xkc) ** 2).sum(1)
+        return (self.pk * xkc**2).sum(1)
 
     def std(self):
         """
@@ -2150,6 +2802,13 @@ class rv_discrete_float:
         -------
         ndarray
             The standard deviation of each row of `xk`.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The standard deviation is returned. Before, the mean was
+           returned.
         """
 
         return np.sqrt(self.var())

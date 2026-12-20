@@ -1,0 +1,5 @@
+- The dependence estimate of ``Autoregressive(grid=False)`` pairs the
+  observations of each cluster in time order, so that it no longer depends
+  on the order of the rows, and an instance used by a second model uses the
+  times of that model. A reused instance raised a broadcast error or gave a
+  wrong estimate. :pr:`12163`

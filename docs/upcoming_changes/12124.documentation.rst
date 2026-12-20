@@ -1,0 +1,2 @@
+- Correct the docstrings of ``impute_ros`` and ``plotting_positions``.
+  :pr:`12124`

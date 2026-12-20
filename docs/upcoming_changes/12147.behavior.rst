@@ -1,0 +1,4 @@
+- ``GLMGam.fit`` now checks the most recent change in deviance during
+  PIRLS. A fit that meets the tolerance on the last allowed iteration now
+  reports convergence. Fits can stop one iteration earlier, which can change
+  parameter estimates and standard errors. :issue:`12136`, :pr:`12147`

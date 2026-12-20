@@ -1,0 +1,6 @@
+- :attr:`~statsmodels.nonparametric.kde.KDEUnivariate.icdf` returns sample
+  quantiles of the data, not the inverse of the estimated cdf. It gives a
+  ``FutureWarning``, and after statsmodels 0.18 is released it will return
+  ``kde.ppf(np.linspace(0, 1, len(kde.density)))``. Use
+  :meth:`~statsmodels.nonparametric.kde.KDEUnivariate.ppf` for the quantiles
+  of the estimate. :pr:`11932`

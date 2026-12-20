@@ -1,0 +1,8 @@
+- Correct the docstrings of
+  :class:`~statsmodels.genmod.generalized_linear_model.GLM` and
+  ``GLMResults``: attributes that the model does not have are removed,
+  ``GLM.score_test`` documents that it returns arrays of shape (1,),
+  ``GLMResults.score_test`` does not list ``r_matrix`` and ``scale``, which it
+  does not accept, ``fit`` and ``fit_regularized`` document what they return,
+  and the values of ``tol_criterion``, ``wls_method``, ``crit``, ``at`` and
+  ``method`` are listed. :pr:`11697`

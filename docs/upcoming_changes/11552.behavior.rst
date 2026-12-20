@@ -1,0 +1,6 @@
+- ``cov_hc0`` and ``cov_hc1`` in ``statsmodels.stats.sandwich_covariance``
+  use the whitened residuals ``wresid`` of WLS and GLS results, matching
+  ``cov_HC0`` and ``cov_HC1`` of the results and the HC0 and HC1 sandwich of
+  R. They used the unweighted residuals, which gave wrong standard errors for
+  WLS and GLS results and raised a ``ValueError`` for GLSAR results. Results
+  for OLS are unchanged. :pr:`11552`

@@ -1,0 +1,5 @@
+- ``mosaic`` draws a plot when all counts under a category, or under a
+  combination of categories, are zero at any level but the last, for example a
+  categorical column that keeps an unused category after filtering. It raised
+  ``at least one proportion should be greater than zero``. The tick of an empty
+  category is at the mean position of its tiles. :pr:`11504`

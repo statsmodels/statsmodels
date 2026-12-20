@@ -1,0 +1,4 @@
+- :class:`~statsmodels.miscmodels.ordinal_model.OrderedModel` accepts a
+  numpy array or a list of string labels as ``endog``, as documented, with
+  the categories in lexicographic order. It raised a ``TypeError``.
+  :pr:`11606`

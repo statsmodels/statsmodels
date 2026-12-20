@@ -10,12 +10,6 @@ This section collects various methods in nonparametric statistics. This
 includes kernel density estimation for univariate and multivariate data,
 kernel regression and locally weighted scatterplot smoothing (lowess).
 
-sandbox.nonparametric contains additional functions that are work in progress
-or do not have unit tests yet. We are planning to include here nonparametric
-density estimators, especially based on kernel or orthogonal polynomials,
-smoothers, and tools for nonparametric models and methods in other parts of
-statsmodels.
-
 
 Kernel density estimation
 -------------------------
@@ -27,6 +21,10 @@ Univariate estimation (as provided by `KDEUnivariate`) uses FFT transforms,
 which makes it quite fast.  Therefore it should be preferred for *continuous,
 univariate* data if speed is important.  It supports using different kernels;
 bandwidth estimation is done only by a rule of thumb (Scott or Silverman).
+The kernels are the classes in :mod:`statsmodels.nonparametric.kde_kernels`.
+`KDEUnivariate.fit` selects one with its ``kernel`` argument, and the fitted
+kernel, ``KDEUnivariate.kernel``, gives the pointwise variance and confidence
+interval of the density estimate.
 
 Multivariate estimation (as provided by `KDEMultivariate`) uses product
 kernels.   It supports least squares and maximum likelihood cross-validation
@@ -48,9 +46,6 @@ kernel approach as `KDEMultivariate`, and therefore has the same set of
 features (mixed data, cross-validated bandwidth estimation, kernels) as
 described above for `KDEMultivariate`.  Censored regression is provided by
 `KernelCensoredReg`.
-
-Note that code for semi-parametric partial linear models and single index
-models, based on `KernelReg`, can be found in the sandbox.
 
 
 References
@@ -101,6 +96,26 @@ The public functions and classes are
 
    KDEUnivariate
 
+kernels of the univariate kernel density estimator
+
+.. module:: statsmodels.nonparametric.kde_kernels
+   :synopsis: Kernels of the univariate kernel density estimator
+
+.. currentmodule:: statsmodels.nonparametric.kde_kernels
+.. autosummary::
+   :toctree: generated/
+
+   Biweight
+   Cosine
+   Cosine2
+   CustomKernel
+   Epanechnikov
+   Gaussian
+   Triangular
+   Tricube
+   Triweight
+   Uniform
+
 .. currentmodule:: statsmodels.nonparametric.kernel_density
 .. autosummary::
    :toctree: generated/
@@ -122,6 +137,7 @@ helper functions for kernel bandwidths
 .. autosummary::
    :toctree: generated/
 
+   bw_normal_reference
    bw_scott
    bw_silverman
    select_bandwidth
@@ -138,8 +154,8 @@ valued random variables avoid problems at the boundary of the support of the
 distribution.
 
 Statsmodels has preliminary support for estimating density and cumulative
-distribution function using kernels for the unit interval, ``beta`` or the
-positive real line, all other kernels.
+distribution function using kernels for the unit interval, ``beta`` and
+``beta2``, or the positive real line, all other kernels.
 
 Several of the kernels for the positive real line assume that the density at
 the zero boundary is zero. The gamma kernel also allows the case of positive
@@ -182,7 +198,3 @@ The available kernel functions for pdf and cdf are
    kernel_cdf_lognorm
    kernel_cdf_recipinvgauss
    kernel_cdf_weibull
-
-
-The sandbox.nonparametric contains additional insufficiently tested classes
-for testing functional form and for semi-linear and single index models.

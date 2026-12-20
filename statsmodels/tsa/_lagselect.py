@@ -11,6 +11,8 @@ from typing import NamedTuple
 
 import numpy as np
 
+from statsmodels.tools.validation import array_like
+
 __all__ = ["NestedLagOLSResults", "nested_lag_ols"]
 
 
@@ -25,9 +27,8 @@ class NestedLagOLSResults(NamedTuple):
     ----------
     r : ndarray
         The upper triangular factor of the regressors of the largest model
-        and the dependent variables, including any indicator columns. If
-        ``exog`` has a constant column, the lags and the dependent variables
-        are shifted by constants, see ``nested_lag_ols``.
+        and the dependent variables, including any indicator columns, after
+        subtracting ``offset``.
     nobs : ndarray
         The number of observations used by each order.
     df_model : ndarray
@@ -42,6 +43,11 @@ class NestedLagOLSResults(NamedTuple):
     tvalues_last : ndarray
         The t-value(s) of the coefficient(s) of the last regressor of each
         order, using ``ssr / (nobs - df_model)`` as the residual variance.
+    offset : ndarray
+        The constants subtracted from the columns of ``[exog, lags, endog]``
+        before the decomposition, of shape (k + neqs,). Zero unless ``exog``
+        has a constant column, see ``nested_lag_ols``. A caller that combines
+        ``r`` with the data must subtract the same constants.
     """
 
     r: np.ndarray
@@ -50,6 +56,7 @@ class NestedLagOLSResults(NamedTuple):
     ssr: np.ndarray
     params_last: np.ndarray
     tvalues_last: np.ndarray
+    offset: np.ndarray
 
 
 def _as_blocks(lags, nobs):
@@ -102,12 +109,13 @@ def nested_lag_ols(endog, lags, exog=None, *, rcond, start=None, check_fit=True)
     ----------
     endog : array_like
         The dependent variable, (nobs,), or variables, (nobs, neqs).
-    lags : ndarray or list of array_like
+    lags : ndarray or sequence of array_like
         The lag blocks in the order in which they enter the regressions. If
         an ndarray of shape (nobs, nlags), each column is one block. If a
-        list, each block has shape (nobs, k_j). Order p uses the first p
-        blocks. The blocks are copied in groups of rows, so views of the data
-        avoid forming the full matrix of lags.
+        sequence, each block has shape (nobs, k_j), or (nobs,) for a single
+        column. Order p uses the first p blocks. The blocks are copied in
+        groups of rows, so views of the data avoid forming the full matrix
+        of lags.
     exog : array_like, optional
         Regressors included in every order, of shape (nobs, k_exog).
     rcond : float or None
@@ -189,7 +197,8 @@ def nested_lag_ols(endog, lags, exog=None, *, rcond, start=None, check_fit=True)
     reduce the accuracy or trigger the fit check. The rank check is applied
     to the original columns, as the solver that is replaced sees them. The
     coefficient of the constant of order 0 is corrected for the shift. The
-    factor ``r`` belongs to the centered data.
+    factor ``r`` belongs to the centered data, and ``offset`` holds the
+    means that were subtracted.
 
     Designs that are nearly collinear are still accepted if the rank check
     passes, which is the case up to a condition number of about ``1e12``
@@ -207,8 +216,8 @@ def nested_lag_ols(endog, lags, exog=None, *, rcond, start=None, check_fit=True)
     nobs, neqs = endog.shape
     if exog is None:
         exog = np.empty((nobs, 0))
-    exog = np.asarray(exog)
-    if exog.ndim != 2 or exog.shape[0] != nobs:
+    exog = array_like(exog, "exog", dtype=None, shape=(None, None))
+    if exog.shape[0] != nobs:
         raise ValueError("exog must have shape (nobs, k_exog)")
     blocks, widths = _as_blocks(lags, nobs)
     nlags = widths.shape[0]
@@ -218,7 +227,7 @@ def nested_lag_ols(endog, lags, exog=None, *, rcond, start=None, check_fit=True)
     if start is None:
         start = np.zeros(nlags + 1, dtype=int)
     else:
-        start = np.asarray(start, dtype=int)
+        start = array_like(start, "start", dtype=int, mindim=0, shape=(None,))
         if (
             start.shape != (nlags + 1,)
             or start[0] != 0
@@ -362,4 +371,6 @@ def nested_lag_ols(endog, lags, exog=None, *, rcond, start=None, check_fit=True)
     if univariate:
         params_last = params_last[:, 0]
         tvalues_last = tvalues_last[:, 0]
-    return NestedLagOLSResults(r, nobs_order, df_model, ssr, params_last, tvalues_last)
+    return NestedLagOLSResults(
+        r, nobs_order, df_model, ssr, params_last, tvalues_last, offset
+    )

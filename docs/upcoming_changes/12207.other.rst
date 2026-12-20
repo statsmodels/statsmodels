@@ -1,0 +1,6 @@
+- ``GenericLikelihoodModelResults.bootstrap`` gives the models of the
+  bootstrap replications the names of the extra parameters, given as
+  ``extra_params_names`` or added by ``fit``. Before, the replications of a
+  model whose class does not set these names and does not define
+  ``start_params`` failed, for example a regression with a log-scale
+  parameter or a model without exog. :pr:`12207`

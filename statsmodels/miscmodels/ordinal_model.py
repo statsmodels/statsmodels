@@ -11,16 +11,20 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from pandas.api.types import CategoricalDtype
-from scipy import stats
+from pandas.api.types import CategoricalDtype, is_numeric_dtype
+from scipy import optimize, stats
 
 from statsmodels.base.model import (
     GenericLikelihoodModel,
     GenericLikelihoodModelResults,
-    LikelihoodModel,
     Model,
 )
 import statsmodels.base.wrapper as wrap
+from statsmodels.discrete.discrete_margins import (
+    DiscreteMargins,
+    _get_count_effects,
+    _get_dummy_effects,
+)
 from statsmodels.formula.formulatools import advance_eval_env
 
 # for results wrapper:
@@ -28,7 +32,7 @@ import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import SpecificationWarning
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 
 class OrderedModel(GenericLikelihoodModel):
@@ -74,18 +78,26 @@ class OrderedModel(GenericLikelihoodModel):
         gives the order relation between the levels.
         If endog is not a pandas Categorical, then categories are
         sorted in lexicographic order (by numpy.unique).
-    exog : array_like
+    exog : array_like or None
         Exogenous, explanatory variables. This should not include an intercept.
-        A DataFrame is also accepted.
+        A DataFrame is also accepted. If None, the model has no explanatory
+        variables and only the thresholds are estimated.
         See Notes about constant when using formulas.
     offset : array_like, optional
         Offset is added to the linear prediction with coefficient equal to 1.
+        1-d with one value for each observation.
     distr : {"probit", "logit"} or distribution instance, optional
         The default is currently 'probit' which uses the normal distribution
         and corresponds to an ordered Probit model. The distribution is
         assumed to have the main methods of scipy.stats distributions, mainly
         cdf, pdf and ppf. The inverse cdf, ppf, is only use to calculate
-        starting values.
+        starting values. A frozen scipy.stats distribution, for example
+        ``scipy.stats.t(4)``, can be used to fix shape parameters.
+
+        .. versionchanged:: 0.16.0
+
+           Frozen scipy.stats distributions and distributions without a
+           ``name`` attribute are accepted.
     **kwds
         Extra keyword arguments passed to the model, for example
         ``missing``.
@@ -119,6 +131,15 @@ class OrderedModel(GenericLikelihoodModel):
 
     The model will raise a ValueError if a remaining constant is detected.
 
+    ``bootstrap`` of the results raises a ValueError if a bootstrap sample does
+    not contain all levels of endog, because the thresholds of the levels that
+    are not in the sample are not identified.
+
+    .. versionchanged:: 0.16.0
+
+       ``bootstrap`` raises a ValueError for a bootstrap sample that does not
+       contain all levels of endog. Before, it raised an unrelated error or
+       returned estimates with fewer elements than ``params``.
     """
 
     _formula_max_endog = np.inf
@@ -134,19 +155,29 @@ class OrderedModel(GenericLikelihoodModel):
 
         if offset is not None:
             offset = np.asarray(offset)
-
-        self.offset = offset
+            if offset.ndim > 0:
+                # an offset with a single column, for example a DataFrame,
+                # is converted to 1-dim
+                offset = array_like(offset, "offset", ndim=1)
 
         endog, labels, is_pandas = self._check_inputs(endog, exog)
 
-        super().__init__(endog, exog, **kwds)
+        # offset is passed to the data handling so that rows with missing
+        # values are also dropped from it
+        super().__init__(endog, exog, offset=offset, **kwds)
         k_levels = None  # initialize
+        if is_pandas:
+            # the data handling converts the codes to double; they are indices
+            self.endog = self.endog.astype(np.intp)
         if not is_pandas:
             if self.endog.ndim == 1:
                 unique, index = np.unique(self.endog, return_inverse=True)
                 self.endog = index
-                labels = unique
-                if np.isnan(labels).any():
+                # the labels keep the dtype of the data, for example integer
+                # levels, which the data handling converts to double
+                labels = unique.astype(np.asarray(self.data.orig_endog).dtype)
+                # isna also handles string labels
+                if pd.isna(labels).any():
                     msg = (
                         "NaN in dependent variable detected. "
                         "Missing values need to be removed."
@@ -173,6 +204,11 @@ class OrderedModel(GenericLikelihoodModel):
         self.df_resid = self.nobs - (self.k_vars + self.k_extra)
 
         self.results_class = OrderedResults
+        # needed to recreate the model, for example in bootstrap
+        self._init_keys.append("distr")
+        # bootstrap copies the labels to the models of the bootstrap samples,
+        # so that fit detects a sample that does not contain all levels
+        self.cloneattr = ["labels"]
 
     def _check_inputs(self, endog, exog):
         """
@@ -194,17 +230,23 @@ class OrderedModel(GenericLikelihoodModel):
         endog : array_like or pandas Series
             If the original endog is a pandas ordered Categorical Series,
             then the returned endog are the ``codes``, i.e., integer
-            representation of ordered categorical variable
+            representation of ordered categorical variable. If it is a
+            Series that is not numeric, for example of strings, then the
+            returned endog are the codes of its sorted unique values.
         labels : None or list
             If original endog is pandas ordered Categorical Series, then the
-            categories are returned. Otherwise ``labels`` is None.
+            categories are returned, and for a Series that is not numeric
+            its sorted unique values. Otherwise ``labels`` is None.
         is_pandas : bool
             This is True if original endog is a pandas ordered Categorical
-            Series and False otherwise.
+            Series or a Series that is not numeric and False otherwise.
         """
 
-        if not isinstance(self.distr, stats.rv_continuous):
-            msg = f"{self.distr.name} is not a scipy.stats distribution."
+        # frozen distributions keep the scipy.stats distribution in dist
+        distr = getattr(self.distr, "dist", self.distr)
+        if not isinstance(distr, stats.rv_continuous):
+            name = getattr(distr, "name", type(distr).__name__)
+            msg = f"{name} is not a scipy.stats distribution."
             warnings.warn(msg, RuntimeWarning, stacklevel=2)
 
         labels = None
@@ -228,6 +270,17 @@ class OrderedModel(GenericLikelihoodModel):
                         "missing values in categorical endog are not supported"
                     )
                 endog.name = endog_name
+                is_pandas = True
+            elif not is_numeric_dtype(endog.dtype):
+                # labels that are not numbers, for example strings, are sorted
+                # by numpy.unique as for other endog; the index is kept
+                if endog.isna().any():
+                    raise ValueError(
+                        "NaN in dependent variable detected. "
+                        "Missing values need to be removed."
+                    )
+                labels, codes = np.unique(endog.to_numpy(), return_inverse=True)
+                endog = pd.Series(codes, index=endog.index, name=endog.name)
                 is_pandas = True
 
         return endog, labels, is_pandas
@@ -363,7 +416,7 @@ class OrderedModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Contains (exog_coef, transformed_thresholds) where exog_coef are
             the coefficient for the explanatory variables in the linear term,
             transformed threshold or cutoff points. The first, lowest threshold
@@ -373,7 +426,9 @@ class OrderedModel(GenericLikelihoodModel):
         Returns
         -------
         thresh : ndarray
-            Thresh are the thresholds or cutoff constants for the intervals.
+            Thresh are the thresholds or cutoff constants for the intervals,
+            with ``-inf`` and ``inf`` added as the first and last element,
+            k_levels + 1 values in total.
         """
         th_params = params[-(self.k_levels - 1) :]
         thresh = np.concatenate((th_params[:1], np.exp(th_params[1:]))).cumsum()
@@ -386,9 +441,11 @@ class OrderedModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Threshold values, cutoff constants for choice intervals, which
-            need to be monotonically increasing.
+            need to be monotonically increasing. The last element, the upper
+            bound ``inf`` of the last interval, is ignored, so that
+            ``transform_threshold_params(params)[1:]`` can be used.
 
         Returns
         -------
@@ -407,7 +464,7 @@ class OrderedModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Parameters for the Model, (exog_coef, transformed_thresholds).
         exog : array_like, optional
             Design / exogenous data. If exog is None, model exog is used.
@@ -488,10 +545,11 @@ class OrderedModel(GenericLikelihoodModel):
             offset = 0
 
         if offset is not None:
-            offset = np.asarray(offset)
+            # an offset with a single column is converted to 1-dim
+            offset = array_like(offset, "offset", ndim=1)
 
         if exog is not None:
-            _exog = np.asarray(exog)
+            _exog = array_like(exog, "exog", dtype=np.floating, mindim=None)
             _params = np.asarray(params)
             linpred = _exog.dot(_params[: -(self.k_levels - 1)])
         else:  # means self.exog is also None
@@ -499,6 +557,133 @@ class OrderedModel(GenericLikelihoodModel):
         if offset is not None:
             linpred += offset
         return linpred
+
+    def _pdf_thresholds(self, params, exog):
+        # The density at the thresholds minus the linear prediction, with
+        # shape (nobs, k_levels + 1). It is zero at the infinite bounds of
+        # the lowest and the largest level. The marginal effects are not
+        # available with an offset, so that there is none.
+        params = np.asarray(params)
+        if np.iscomplexobj(params):
+            # scipy.stats distributions such as logistic drop the imaginary
+            # part of the density, which would give a wrong complex step
+            # derivative. margeff_cov_params uses finite differences instead.
+            raise TypeError("complex params are not supported")
+        thresh = self.transform_threshold_params(params)[1:-1]
+        linpred = np.dot(exog, params[: self.k_vars])
+        dens = self.pdf(thresh - linpred[:, None])
+        zeros = np.zeros((dens.shape[0], 1))
+        return np.column_stack((zeros, dens, zeros))
+
+    def _derivative_exog(
+        self, params, exog=None, transform="dydx", dummy_idx=None, count_idx=None
+    ):
+        """
+        Derivative of the probabilities of the levels with respect to exog.
+
+        Used by `get_margeff` of the results for the marginal effects.
+
+        Parameters
+        ----------
+        params : ndarray
+            Parameters for the model, (exog_coef, transformed_thresholds).
+        exog : ndarray, optional
+            The explanatory variables. If None, the exog of the model.
+        transform : {"dydx", "eyex", "dyex", "eydx"}, optional
+            The transformation of the marginal effects, see `get_margeff`.
+        dummy_idx : ndarray, optional
+            The columns of exog whose effects are the changes of the
+            probabilities when the variable changes from 0 to 1.
+        count_idx : ndarray, optional
+            The columns of exog whose effects are half the changes of the
+            probabilities when the variable changes from its value minus
+            one to its value plus one.
+
+        Returns
+        -------
+        ndarray
+            The marginal effects with shape (nobs, k_vars * k_levels), the
+            effects of the explanatory variables on each level in turn, as
+            for MNLogit.
+
+        Notes
+        -----
+        The probability of level j is ``F(t_j - x b) - F(t_{j-1} - x b)``,
+        so that its derivative with respect to x is
+        ``(f(t_{j-1} - x b) - f(t_j - x b)) b``, where f is the density of
+        the distribution.
+        """
+        if exog is None:
+            exog = self.exog
+        exog = np.asarray(exog)
+        dens = self._pdf_thresholds(params, exog)
+        # (nobs, k_levels), the derivative with respect to x b
+        dprob = dens[:, :-1] - dens[:, 1:]
+        coef = np.asarray(params)[: self.k_vars]
+        margeff = dprob[:, None, :] * coef[None, :, None]
+        if "ex" in transform:
+            margeff *= exog[:, :, None]
+        if "ey" in transform:
+            margeff /= self.predict(params, exog)[:, None, :]
+
+        if count_idx is not None:
+            margeff = _get_count_effects(
+                margeff, exog, count_idx, transform, self, params
+            )
+        if dummy_idx is not None:
+            margeff = _get_dummy_effects(
+                margeff, exog, dummy_idx, transform, self, params
+            )
+        return margeff.reshape(exog.shape[0], -1, order="F")
+
+    def _derivative_predict(self, params, exog=None, transform="dydx"):
+        """
+        Derivative of the probabilities of the levels with respect to params.
+
+        Used for the standard errors of the marginal effects of dummy and
+        count variables.
+
+        Parameters
+        ----------
+        params : ndarray
+            Parameters for the model, (exog_coef, transformed_thresholds).
+        exog : ndarray, optional
+            The explanatory variables. If None, the exog of the model.
+        transform : {"dydx", "eydx"}, optional
+            With "eydx", the derivative of the log probabilities.
+
+        Returns
+        -------
+        ndarray
+            The derivatives with shape (nobs, k_levels, k_params).
+        """
+        if exog is None:
+            exog = self.exog
+        exog = np.asarray(exog)
+        params = np.asarray(params)
+        dens = self._pdf_thresholds(params, exog)
+        # the derivative with respect to exog_coef
+        dprob = dens[:, :-1] - dens[:, 1:]
+        dexog = dprob[:, :, None] * exog[:, None, :]
+
+        # The thresholds are t_m = p_0 + sum_{i=1}^m exp(p_i) for the
+        # transformed thresholds p, so that dt_m / dp_0 = 1 and
+        # dt_m / dp_i = exp(p_i) for 1 <= i <= m.
+        th_params = params[self.k_vars :]
+        k_thresh = len(th_params)
+        dthresh = np.tril(np.ones((k_thresh, k_thresh)))
+        dthresh[:, 1:] *= np.exp(th_params[1:])
+        # the derivative of F(t_m - x b) with respect to p, with zeros for
+        # the infinite bounds, then of P(y = j) = F(t_j - x b) - F(t_{j-1} - x b)
+        dcdf = dens[:, :, None] * np.vstack(
+            (np.zeros(k_thresh), dthresh, np.zeros(k_thresh))
+        )
+        dthresh_params = dcdf[:, 1:] - dcdf[:, :-1]
+
+        dmat = np.concatenate((dexog, dthresh_params), axis=2)
+        if "ey" in transform:
+            dmat /= self.predict(params, exog)[:, :, None]
+        return dmat
 
     def _bounds(self, params):
         """
@@ -555,7 +740,7 @@ class OrderedModel(GenericLikelihoodModel):
 
         Returns
         -------
-        loglike_obs : array_like
+        loglike_obs : ndarray
             The log likelihood for each observation of the model evaluated
             at ``params``.
         """
@@ -572,15 +757,14 @@ class OrderedModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Parameters for the model, (exog_coef, transformed_thresholds)
 
         Returns
         -------
         ndarray
             The score for each observation with respect to the exog
-            parameters and the transformed threshold parameters, 2-dim
-            with shape (nobs, k_vars + k_levels - 1).
+            parameters, 2-dim with shape (nobs, k_vars).
         """
         low, upp = self._bounds(params)
 
@@ -627,7 +811,6 @@ class OrderedModel(GenericLikelihoodModel):
         start_params = np.concatenate((np.zeros(self.k_vars), start_threshold))
         return start_params
 
-    @Appender(LikelihoodModel.fit.__doc__)
     def fit(
         self,
         start_params=None,
@@ -639,7 +822,51 @@ class OrderedModel(GenericLikelihoodModel):
         retall=0,
         **kwargs,
     ):
+        """
+        Fit the model by maximum likelihood
 
+        Parameters
+        ----------
+        start_params : array_like, optional
+            Initial guess of the parameters, (exog_coef,
+            transformed_thresholds). The default is `start_params`, zero
+            coefficients and the thresholds of the model without explanatory
+            variables.
+        method : str, optional
+            The solver from `scipy.optimize`, see `LikelihoodModel.fit` for
+            the available methods. The default is "nm", Nelder-Mead.
+        maxiter : int, optional
+            The maximum number of iterations to perform.
+        full_output : bool, optional
+            Set to True to have all available output in the Results object's
+            mle_retvals attribute.
+        disp : bool, optional
+            Set to True to print convergence messages.
+        callback : callable, optional
+            Called after each iteration as ``callback(xk)``, where ``xk`` is
+            the current parameter vector.
+        retall : bool, optional
+            Set to True to return the solution at each iteration in
+            ``mle_retvals["allvecs"]`` of the results.
+        **kwargs
+            Additional keyword arguments passed to
+            `GenericLikelihoodModel.fit`, for example ``cov_type``,
+            ``cov_kwds`` and options of the solver.
+
+        Returns
+        -------
+        OrderedResults
+            The results instance.
+        """
+
+        if len(self.labels) != self.k_levels:
+            # only in the model of a bootstrap sample, which has the labels
+            # of the original model
+            raise ValueError(
+                f"A bootstrap sample has {self.k_levels} of the "
+                f"{len(self.labels)} levels of endog. The thresholds of the "
+                "levels that are not in the sample are not identified."
+            )
         fit_method = super().fit
         mlefit = fit_method(
             start_params=start_params,
@@ -648,6 +875,7 @@ class OrderedModel(GenericLikelihoodModel):
             full_output=full_output,
             disp=disp,
             callback=callback,
+            retall=retall,
             **kwargs,
         )
         # use the proper result class
@@ -667,7 +895,129 @@ class OrderedResults(GenericLikelihoodModelResults):
 
     This class inherits from GenericLikelihoodModelResults and not all
     inherited methods might be appropriate in this case.
+
+    Parameters
+    ----------
+    model : OrderedModel
+        The estimated model.
+    mlefit : LikelihoodModelResults
+        The results of the maximum likelihood estimation.
     """
+
+    def _get_endog_name(self, yname, yname_list, all=False):
+        """
+        The name of endog and the names of its levels.
+
+        All levels are returned whatever `all` is. Unlike MNLogit, no level
+        is dropped, and `all` only keeps the signature of
+        MultinomialResults._get_endog_name, which DiscreteMargins calls.
+        """
+        if yname is None:
+            yname = self.model.endog_names
+        if yname_list is None:
+            yname_list = [f"{yname}={label}" for label in self.model.labels]
+        return yname, yname_list
+
+    def get_margeff(
+        self, at="overall", method="dydx", atexog=None, dummy=False, count=False
+    ):
+        """
+        Get marginal effects of the fitted model
+
+        The marginal effects are the effects of the explanatory variables on
+        the probability of each level of endog, as for MNLogit.
+
+        .. versionadded:: 0.16.0
+
+        Parameters
+        ----------
+        at : {"overall", "mean", "median", "zero", "all"}, optional
+            Options are:
+
+            - 'overall', The average of the marginal effects at each
+              observation.
+            - 'mean', The marginal effects at the mean of each regressor.
+            - 'median', The marginal effects at the median of each regressor.
+            - 'zero', The marginal effects at zero for each regressor.
+            - 'all', The marginal effects at each observation. If `at` is all
+              only margeff will be available from the returned object.
+
+            Note that if `atexog` is specified, then marginal effects for all
+            variables not specified by `atexog` are calculated using the `at`
+            option.
+        method : {"dydx", "eyex", "dyex", "eydx"}, optional
+            Options are:
+
+            - 'dydx' - dy/dx - No transformation is made and marginal effects
+              are returned.  This is the default.
+            - 'eyex' - estimate elasticities of variables in `exog` --
+              d(lny)/d(lnx)
+            - 'dyex' - estimate semi-elasticity -- dy/d(lnx)
+            - 'eydx' - estimate semi-elasticity -- d(lny)/dx
+
+            Here y is the probability of a level. Note that transformations
+            are done after each observation is calculated. 'dyex' and 'eyex'
+            do not make sense for discrete variables.
+        atexog : dict or array_like, optional
+            Optionally, you can provide the exogenous variables over which to
+            get the marginal effects. If this is a dictionary, then the key is
+            the zero-indexed column number and the value of the dictionary is
+            the value of that variable, a scalar or one value for each
+            observation. If this is array_like, then it replaces the exog of
+            the model, each row is an observation and a 1-dim array is a single
+            observation. The other variables are set according to `at`.
+            Default is None for all explanatory variables.
+        dummy : bool, optional
+            If False, treats binary variables (if present) as continuous.  This
+            is the default.  Else if True, treats binary variables as
+            changing from 0 to 1.  Note that any variable that is either 0 or 1
+            is treated as binary.  Each binary variable is treated separately
+            for now.
+        count : bool, optional
+            If False, treats count variables (if present) as continuous.  This
+            is the default.  Else if True, the marginal effect is half the
+            change in the probabilities when the variable changes from its
+            value minus one to its value plus one.
+
+        Returns
+        -------
+        DiscreteMargins
+            The marginal effects, their standard errors, confidence intervals
+            and summary. ``margeff`` has shape ``(k_vars, k_levels)``, with
+            the levels in the order of ``model.labels``, and the shape
+            ``(nobs, k_vars, k_levels)`` if `at` is "all". See
+            `statsmodels.discrete.discrete_margins.DiscreteMargins`.
+
+        Raises
+        ------
+        NotImplementedError
+            If the model has an offset.
+        ValueError
+            If the model has no explanatory variables, if `at` or `method`
+            are not one of the options, and if `dummy` or `count` is True
+            with `at` "median" or "zero", or with `method` "eyex" or "dyex".
+
+        Notes
+        -----
+        The probability of level j is ``F(t_j - x b) - F(t_{j-1} - x b)``,
+        where F is the distribution of the model and t are the thresholds.
+        Its derivative with respect to x is
+        ``(f(t_{j-1} - x b) - f(t_j - x b)) b``, where f is the density.
+        The effects on the probabilities of all levels sum to zero for
+        `method` "dydx" and "dyex".
+
+        The standard errors use the delta method with ``cov_params`` of the
+        results. The derivative of the effects of continuous variables with
+        respect to the parameters is computed by finite differences.
+        """
+        if self.model.offset is not None:
+            raise NotImplementedError("Margins with offset are not available.")
+        if self.model.k_vars == 0:
+            raise ValueError(
+                "Marginal effects are not available for a model without "
+                "explanatory variables."
+            )
+        return DiscreteMargins(self, (at, method, atexog, dummy, count))
 
     def pred_table(self):
         """
@@ -676,8 +1026,11 @@ class OrderedResults(GenericLikelihoodModelResults):
         Returns
         -------
         DataFrame
-            Table with observed and predicted counts, cross-tabulated by
-            category, with margins.
+            Counts of the observations by observed category (rows) and
+            predicted category (columns), with the totals in the last row
+            and column ("All"). The predicted category is the one with the
+            largest predicted probability. The categories are labeled
+            0, 1, ..., k_levels - 1.
         """
         # todo: add category labels
         categories = np.arange(self.model.k_levels)
@@ -694,9 +1047,28 @@ class OrderedResults(GenericLikelihoodModelResults):
     def llnull(self):
         """
         Value of the loglikelihood of model without explanatory variables
+
+        .. versionchanged:: 0.16.0
+
+           With an offset, the null model keeps the offset and its thresholds
+           are estimated. Before, the loglikelihood was evaluated at the
+           thresholds of the observed frequencies, which maximize it only
+           without an offset.
         """
         params_null = self.model.start_params
-        return self.model.loglike(params_null)
+        if self.model.offset is None:
+            return self.model.loglike(params_null)
+
+        # With an offset, the thresholds of the observed frequencies are only
+        # start values, the null model has to be estimated
+        k_vars = self.model.k_vars
+
+        def nloglike(threshold_params):
+            params = np.concatenate((np.zeros(k_vars), threshold_params))
+            return -self.model.loglike(params)
+
+        res = optimize.minimize(nloglike, params_null[k_vars:], method="BFGS")
+        return -res.fun
 
     # next 3 are copied from discrete
     @cache_readonly
@@ -728,9 +1100,9 @@ class OrderedResults(GenericLikelihoodModelResults):
         """
         Probability residual
 
-        Probability-scale residual is ``P(Y < y) − P(Y > y)`` where `Y` is the
-        observed choice and ``y`` is a random variable corresponding to the
-        predicted distribution.
+        Probability-scale residual is ``P(Y < y) − P(Y > y)`` where ``y`` is
+        the observed choice and ``Y`` is a random variable corresponding to
+        the predicted distribution.
 
         Calculations based on work by:
 

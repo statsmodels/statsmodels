@@ -1,16 +1,21 @@
 from collections import defaultdict
+import warnings
 
 import numpy as np
 from numpy import hstack, vstack
 from numpy.linalg import inv, svd
+import pandas as pd
 import scipy
 import scipy.stats
 
 from statsmodels.iolib.summary import Summary
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.sm_exceptions import HypothesisTestWarning
-from statsmodels.tools.validation import int_like, string_like
+from statsmodels.tools._lstsq import default_rcond
+from statsmodels.tools.sm_exceptions import HypothesisTestWarning, MissingDataError
+from statsmodels.tools.tools import pinv_extended
+from statsmodels.tools.validation import array_like, int_like, is_int_like, string_like
+from statsmodels.tools.validation.validation import _to_float
 import statsmodels.tsa.base.tsa_model as tsbase
 from statsmodels.tsa.coint_tables import c_sja, c_sjt
 from statsmodels.tsa.tsatools import duplication_matrix, lagmat, vec
@@ -30,6 +35,11 @@ from statsmodels.tsa.vector_ar.var_model import (
     ma_rep,
     orth_ma_rep,
     test_normality,
+)
+
+# The values of deterministic in VECM, "" and "nc" are aliases of "n"
+_DETERMINISTIC_OPTIONS = (
+    "", "n", "nc", "co", "ci", "lo", "li", "coli", "cili", "colo", "cilo"
 )
 
 
@@ -52,7 +62,7 @@ def select_order(
     maxlags : int
         All orders until maxlag will be compared according to the information
         criteria listed in the Results-section of this docstring.
-    deterministic : {"n", "co", "ci", "lo", "li"}, optional
+    deterministic : {"n", "co", "ci", "lo", "li", "coli", "cili", "colo", "cilo"}, optional
         * ``"n"`` - no deterministic terms
         * ``"co"`` - constant outside the cointegration relation
         * ``"ci"`` - constant within the cointegration relation
@@ -62,6 +72,13 @@ def select_order(
         Combinations of these are possible (e.g., ``"cili"`` or ``"colo"`` for
         linear trend with intercept). See the docstring of the
         :class:`VECM`-class for more information.
+
+        .. deprecated:: 0.16.0
+
+           Other values, which VECM does not accept, are deprecated and will
+           raise a ValueError after statsmodels 0.18 is released. They add a
+           constant if they contain "co" or "ci", and a linear trend if they
+           contain "lo" or "li".
     seasons : int, optional
         Number of periods in a seasonal cycle. 0 means no seasons.
     exog : ndarray (nobs_tot x #det_terms), optional
@@ -72,12 +89,32 @@ def select_order(
     Returns
     -------
     selected_orders : :class:`statsmodels.tsa.vector_ar.var_model.LagOrderResults`
+
+    Notes
+    -----
+    The information criteria are those of a VAR in levels with the
+    deterministic terms as exogenous variables and the constant that ``VAR``
+    adds by default. For ``"co"`` and ``"ci"`` the two constants are collinear,
+    which is not reported as a ``SingularMatrixWarning``, as it is not for a
+    collinear ``exog`` or ``exog_coint``.
     """
     ic = defaultdict(list)
     deterministic = string_like(deterministic, "deterministic")
+    if deterministic not in _DETERMINISTIC_OPTIONS:
+        documented = [v for v in _DETERMINISTIC_OPTIONS if v not in ("", "nc")]
+        options = ", ".join(f'"{v}"' for v in documented)
+        warnings.warn(
+            f"deterministic must be one of {options}, got {deterministic!r}. "
+            "Other values are deprecated and will raise a ValueError after "
+            "statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=2,
+        )
     maxlags = int_like(maxlags, "maxlags", optional=False)
     if maxlags < 0:
         raise ValueError(f"maxlags must be non-negative, got {maxlags}")
+    exog = array_like(exog, "exog", dtype=np.floating, optional=True)
+    exog_coint = array_like(exog_coint, "exog_coint", dtype=np.floating, optional=True)
     for p in range(1, maxlags + 2):  # +2 because k_ar_VECM == k_ar_VAR - 1
         exogs = []
         if "co" in deterministic or "ci" in deterministic:
@@ -93,7 +130,17 @@ def select_order(
         exogs = hstack(exogs) if exogs else None
         var_model = VAR(data, exogs)
         # exclude some periods ==> same amount of data used for each lag order
-        var_result = var_model._estimate_var(lags=p, offset=maxlags + 1 - p)
+        # warn_singular=False: when "co" or "ci" is requested, exogs already
+        # includes a constant column, which VAR's own default trend="c" then
+        # duplicates, matching JMulTi's lag-order-selection procedure; the
+        # resulting design matrix is rank-deficient by construction, so a
+        # warning would not tell the user anything. The duplicated column
+        # is counted in the number of parameters of AIC, BIC and HQIC, which
+        # therefore differ from those of the model without the duplicate.
+        # A rank deficiency of a user supplied exog is not reported either.
+        var_result = var_model._estimate_var(
+            lags=p, offset=maxlags + 1 - p, warn_singular=False
+        )
 
         for k, v in var_result.info_criteria.items():
             ic[k].append(v)
@@ -238,25 +285,6 @@ def _deterministic_to_exog(
     return np.column_stack(exogs) if exogs else None
 
 
-def _mat_sqrt(_2darray):
-    """
-    Calculates the square root of a matrix
-
-    Parameters
-    ----------
-    _2darray : ndarray
-        A 2-dimensional ndarray representing a square matrix.
-
-    Returns
-    -------
-    result : ndarray
-        Square root of the matrix given as function argument.
-    """
-    u_, s_, v_ = svd(_2darray, full_matrices=False)
-    s_ = np.sqrt(s_)
-    return u_.dot(s_[:, None] * v_)
-
-
 def _endog_matrices(
     endog,
     exog,
@@ -374,6 +402,50 @@ def _endog_matrices(
     return y_1_T, delta_y_1_T, y_lag1, delta_x
 
 
+def _full_rank_svd(matrix):
+    """
+    SVD of a matrix of full column rank with its columns scaled
+
+    Parameters
+    ----------
+    matrix : ndarray
+        A 2-dimensional array with at least as many rows as columns.
+
+    Returns
+    -------
+    u : ndarray
+        The left singular vectors, an orthonormal basis of the column space.
+    s : ndarray
+        The singular values of the scaled matrix, in decreasing order.
+    vh : ndarray
+        The right singular vectors of the scaled matrix.
+    scale : ndarray
+        The largest absolute value of each column.
+        ``matrix = (u * s) @ vh * scale``.
+
+    Raises
+    ------
+    LinAlgError
+        If a column is zero, if there are more columns than rows, or if the
+        scaled matrix does not have full column rank by the rule of
+        ``default_rcond``.
+
+    Notes
+    -----
+    Scaling the columns before the rank check makes the decision independent
+    of the units of the variables.
+    """
+    scale = np.max(np.abs(matrix), axis=0, initial=0)
+    if np.any(scale == 0):
+        raise np.linalg.LinAlgError("Singular matrix")
+    u, s, vh = svd(matrix / scale, full_matrices=False)
+    if s.size < matrix.shape[1] or (
+        s.size and s[-1] <= default_rcond(*matrix.shape) * s[0]
+    ):
+        raise np.linalg.LinAlgError("Singular matrix")
+    return u, s, vh, scale
+
+
 def _r_matrices(delta_y_1_T, y_lag1, delta_x):
     """
     Returns two ndarrays needed for parameter estimation as well as the
@@ -404,11 +476,13 @@ def _r_matrices(delta_y_1_T, y_lag1, delta_x):
     .. [1] Lütkepohl, H. 2005. *New Introduction to Multiple Time Series Analysis*. Springer.
     """
 
-    delta_x_t = delta_x.T
-    xx_inv = inv(delta_x.dot(delta_x_t))
+    # Project onto an orthonormal basis, rather than inverting the Gram
+    # matrix of the short-run regressors. This also handles zero regressors
+    # without constructing an nobs-by-nobs projection matrix.
+    q, _, _, _ = _full_rank_svd(delta_x.T)
 
     def _residualize(mat):
-        return mat - mat.dot(delta_x_t).dot(xx_inv).dot(delta_x)
+        return mat - (mat @ q) @ q.T
 
     r0 = _residualize(delta_y_1_T)  # p. 292
     r1 = _residualize(y_lag1)
@@ -417,8 +491,7 @@ def _r_matrices(delta_y_1_T, y_lag1, delta_x):
 
 def _sij(delta_x, delta_y_1_T, y_lag1):
     """
-    Returns matrices and eigenvalues and -vectors used for parameter
-    estimation and the calculation of a models loglikelihood.
+    Returns the factors of the cointegration relations of the ML estimator
 
     Parameters
     ----------
@@ -432,12 +505,21 @@ def _sij(delta_x, delta_y_1_T, y_lag1):
 
     Returns
     -------
-    result : tuple of ndarray
-        A tuple of five ndarrays as well as eigenvalues and -vectors of a
-        certain (matrix) product of some of the returned ndarrays.
-        (See pp. 294-295 in [1]_ for more information on
-        :math:`S_0, S_1, \\lambda_i, \\v_i` for
-        :math:`i \\in \\{1, \\dots, K\\}`.)
+    s11_ : ndarray
+        A whitening factor W of :math:`S_{11}`, with ``W.T @ S_11 @ W = I``.
+    v : ndarray
+        The eigenvectors :math:`v_i` of p. 295 in [1]_ in the whitened
+        coordinates, ordered by decreasing eigenvalues :math:`\\lambda_i`.
+        The first r columns of ``s11_ @ v`` span the cointegration relations
+        of a model of cointegration rank r.
+
+    Notes
+    -----
+    The eigenvalues are the squared canonical correlations of the residuals
+    :math:`R_0` and :math:`R_1` of p. 292 in [1]_, and the eigenvectors the
+    right singular vectors of the product of orthonormal bases of the two
+    residual spaces. Forming and inverting the moment matrices
+    :math:`S_{ij}` would square the condition numbers of the residuals.
 
     References
     ----------
@@ -445,21 +527,16 @@ def _sij(delta_x, delta_y_1_T, y_lag1):
     """
     nobs = y_lag1.shape[1]
     r0, r1 = _r_matrices(delta_y_1_T, y_lag1, delta_x)
-    s00 = np.dot(r0, r0.T) / nobs
-    s01 = np.dot(r0, r1.T) / nobs
-    s10 = s01.T
-    s11 = np.dot(r1, r1.T) / nobs
-    s11_ = inv(_mat_sqrt(s11))
-    # p. 295:
-    s01_s11_ = np.dot(s01, s11_)
-    eig = np.linalg.eig(s01_s11_.T @ inv(s00) @ s01_s11_)
-    lambd = eig[0]
-    v = eig[1]
-    # reorder eig_vals to make them decreasing (and order eig_vecs accordingly)
-    lambd_order = np.argsort(lambd)[::-1]
-    lambd = lambd[lambd_order]
-    v = v[:, lambd_order]
-    return s00, s01, s10, s11, s11_, lambd, v
+    # GH 9081, the canonical correlations of the residual spaces
+    u0, _, _, _ = _full_rank_svd(r0.T)
+    u1, singular_values, vh1, scale1 = _full_rank_svd(r1.T)
+    _, _, vh = svd(u0.T @ u1, full_matrices=False)
+
+    # A whitening factor: s11_.T @ s11 @ s11_ = I. It need not be the
+    # symmetric inverse square root. Keeping the factors separate avoids
+    # forming that ill-conditioned matrix before computing beta.
+    s11_ = (vh1.T / singular_values) / scale1[:, None] * np.sqrt(nobs)
+    return s11_, vh.T
 
 
 class CointRankResults:
@@ -498,6 +575,16 @@ class CointRankResults:
         self.signif = signif
 
     def summary(self):
+        """
+        Summary table of the tests.
+
+        Returns
+        -------
+        SimpleTable
+            One row for each test with the rank in the null hypothesis
+            (``r_0``), the rank in the alternative (``r_1``), the test
+            statistic and the critical value.
+        """
         headers = ["r_0", "r_1", "test statistic", "critical value"]
         title = (
             "Johansen cointegration test using "
@@ -556,11 +643,19 @@ def select_coint_rank(endog, det_order, k_ar_diff, method="trace", signif=0.05):
     rank : :class:`CointRankResults`
         A :class:`CointRankResults` object containing the cointegration rank suggested
         by the test and allowing a summary to be printed.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The test statistics, and so the rank, were wrong for ``k_ar_diff=0``
+       before, because the levels were not lagged. The results for
+       ``k_ar_diff`` of 1 or more are unchanged.
     """
     method = string_like(method, "method", options=("trace", "maxeig"), lower=False)
 
     if det_order not in [-1, 0, 1]:
-        if type(det_order) is int and det_order > 1:
+        if is_int_like(det_order) and det_order > 1:
             raise ValueError(
                 "A det_order greather than 1 is not supported."
                 "Use a value of -1, 0, or 1."
@@ -572,6 +667,7 @@ def select_coint_rank(endog, det_order, k_ar_diff, method="trace", signif=0.05):
     if signif not in possible_signif_values:
         raise ValueError("Please choose a significance level from 0.1, 0.05, or 0.01")
 
+    endog = array_like(endog, "endog", dtype=np.floating)
     coint_result = coint_johansen(endog, det_order, k_ar_diff)
     test_stat = coint_result.lr1 if method == "trace" else coint_result.lr2
     crit_vals = coint_result.cvt if method == "trace" else coint_result.cvm
@@ -627,13 +723,31 @@ def coint_johansen(endog, det_order, k_ar_diff):
     The implementation might change to make more use of the existing VECM
     framework.
 
+    The eigenvalues and eigenvectors are computed from a QR decomposition and
+    a singular value decomposition using the algorithm of [2]_, which avoids
+    forming the moment matrices. This requires one matrix with the lagged
+    differences, the levels and the differences of ``endog``, so the memory
+    use is larger than if only the moment matrices were stored. A
+    ``LinAlgError`` is raised if these columns are linearly dependent, for
+    example if ``endog`` contains a duplicated series.
+
+    .. versionchanged:: 0.16.0
+
+       The eigenvalues, the eigenvectors and the test statistics were wrong
+       for ``k_ar_diff=0`` before, because the levels were not lagged. The
+       results for ``k_ar_diff`` of 1 or more are unchanged.
+
     References
     ----------
     .. [1] Lütkepohl, H. 2005. New Introduction to Multiple Time Series
         Analysis. Springer.
+    .. [2] Doornik, J. A. and O'Brien, R. J. 2002. Numerically stable
+        cointegration analysis. Computational Statistics & Data Analysis,
+        40(1), 185-193.
     """
     import warnings
 
+    endog = array_like(endog, "endog", dtype=np.floating)
     if det_order not in [-1, 0, 1]:
         warnings.warn(
             "Critical values are only available for a det_order of -1, 0, or 1.",
@@ -648,20 +762,15 @@ def coint_johansen(endog, det_order, k_ar_diff):
             stacklevel=2,
         )
 
-    from statsmodels.regression.linear_model import OLS
-
     def detrend(y, order):
         if order == -1:
             return y
-        return OLS(y, np.vander(np.linspace(-1, 1, len(y)), order + 1)).fit().resid
+        # the OLS residuals of each column, computed as OLS does, which
+        # deprecates endog with more than one column
+        x = np.vander(np.linspace(-1, 1, len(y)), order + 1)
+        pinv_x, _ = pinv_extended(x, rcond=default_rcond(*x.shape))
+        return y - np.dot(x, np.dot(pinv_x, y))
 
-    def resid(y, x):
-        if x.size == 0:
-            return y
-        r = y - np.dot(x, np.dot(np.linalg.pinv(x), y))
-        return r
-
-    endog = np.asarray(endog)
     nobs, neqs = endog.shape
 
     # why this?  f is detrend transformed series, det_order is detrend data
@@ -679,49 +788,67 @@ def coint_johansen(endog, det_order, k_ar_diff):
     dx = dx[k_ar_diff:]
 
     dx = detrend(dx, f)
-    r0t = resid(dx, z)
-    # GH 5731, [:-0] does not work, need [:t-0]
-    lx = endog[: (endog.shape[0] - k_ar_diff)]
-    lx = lx[1:]
-    dx = detrend(lx, f)
-    rkt = resid(dx, z)  # level on lagged diffs
-    # Level covariance after filtering k_ar_diff
-    skk = np.dot(rkt.T, rkt) / rkt.shape[0]
-    # Covariacne between filtered and unfiltered
-    sk0 = np.dot(rkt.T, r0t) / rkt.shape[0]
-    s00 = np.dot(r0t.T, r0t) / r0t.shape[0]
-    sig = np.dot(sk0, np.dot(inv(s00), sk0.T))
-    tmp = inv(skk)
-    au, du = np.linalg.eig(np.dot(tmp, sig))  # au is eval, du is evec
-    # NumPy 2.5 and later return complex arrays even for real eigenvalues
-    au = np.real_if_close(au)
-    du = np.real_if_close(du)
-
-    temp = inv(np.linalg.cholesky(np.dot(du.T, np.dot(skk, du))))
-    dt = np.dot(du, temp)
-
-    # JP: the next part can be done much  easier
-    auind = np.argsort(au)
-    aind = np.flipud(auind)
-    a = au[aind]
-    d = dt[:, aind]
+    # levels lagged once, y_{t-1}, aligned with dx. For k_ar_diff > 0 any
+    # lag y_{t-j}, 1 <= j <= k_ar_diff + 1, gives the same residuals after
+    # partialling out the lagged differences, but for k_ar_diff = 0 there is
+    # nothing to partial out and the lag must be one.
+    lx = endog[k_ar_diff:-1]
+    lx = detrend(lx, f)
+    # Doornik and O'Brien (2002), Algorithm 3: the thin QR of the lagged
+    # differences, the levels and the differences partials out the lagged
+    # differences, and the SVD of R10 R00^{-1} gives the eigenvalues and the
+    # eigenvectors normalized to d' Skk d = I.
+    k = z.shape[1]
+    if lx.shape[0] < k + 2 * neqs:
+        raise ValueError(
+            "endog has too few observations for the number of variables and "
+            "k_ar_diff; at least k_ar_diff * neqs + 2 * neqs + k_ar_diff + 1 "
+            "observations are required."
+        )
+    regressors = np.column_stack((z, lx, dx))
+    r = np.linalg.qr(regressors, mode="r")
+    # R_ii is the part of column i that is orthogonal to the columns before
+    # it, so a tiny relative value means that the columns are linearly
+    # dependent (for example duplicated or collinear series).
+    if np.any(np.abs(np.diag(r)) <= 1e-12 * np.linalg.norm(regressors, axis=0)):
+        raise np.linalg.LinAlgError(
+            "Singular matrix: the lagged differences, the levels and the "
+            "differences of endog are linearly dependent."
+        )
+    r11 = r[k : k + neqs, k : k + neqs]
+    resids = np.column_stack((lx, dx))
+    # Old SciPy versions raise for an empty system when k_ar_diff is 0
+    if k > 0:
+        resids = resids - z @ scipy.linalg.solve_triangular(
+            r[:k, :k], r[:k, k:]
+        )
+    rkt = resids[:, :neqs]  # level on lagged diffs
+    r0t = resids[:, neqs:]
+    u, s, _ = svd(
+        scipy.linalg.solve_triangular(
+            r[k + neqs :, k + neqs :], r[k : k + neqs, k + neqs :].T, trans="T"
+        ).T
+    )
+    a = s**2 / (1 + s**2)
+    # log(1 - a) without the cancellation for eigenvalues close to 1
+    log_1m_a = -np.log1p(s**2)
+    d = np.sqrt(rkt.shape[0]) * scipy.linalg.solve_triangular(r11, u)
+    aind = np.arange(neqs)
     # Normalize by first non-zero element of d, usually [0, 0]
-    # GH 5517
+    # GH 5517. d is nonsingular (r11 is checked above and u is orthogonal),
+    # so it has a non-zero element.
     non_zero_d = d.flat != 0
-    if np.any(non_zero_d):
-        d *= np.sign(d.flat[non_zero_d][0])
+    d *= np.sign(d.flat[non_zero_d][0])
 
     #  Compute the trace and max eigenvalue statistics
     lr1 = np.zeros(neqs)
     lr2 = np.zeros(neqs)
     cvm = np.zeros((neqs, 3))
     cvt = np.zeros((neqs, 3))
-    iota = np.ones(neqs)
     t, junk = rkt.shape
     for i in range(neqs):
-        tmp = np.log(iota - a)[i:]
-        lr1[i] = -t * np.sum(tmp, 0)
-        lr2[i] = -t * np.log(1 - a[i])
+        lr1[i] = -t * np.sum(log_1m_a[i:], 0)
+        lr2[i] = -t * log_1m_a[i]
         cvm[i, :] = c_sja(neqs - i, det_order)
         cvt[i, :] = c_sjt(neqs - i, det_order)
         aind[i] = i
@@ -767,12 +894,27 @@ class JohansenTestResult:
 
     @property
     def eig(self):
-        """Eigenvalues of VECM coefficient matrix"""
+        """
+        Eigenvalues of the Johansen problem, in decreasing order.
+
+        The squared canonical correlations of `r0t` and `rkt`, the
+        eigenvalues :math:`\\lambda` of
+        :math:`|\\lambda S_{kk} - S_{k0} S_{00}^{-1} S_{0k}| = 0` with the
+        moment matrices :math:`S_{ij}` of the residuals divided by the number
+        of observations (Lütkepohl 2005, p. 295).
+        """
         return self._eig
 
     @property
     def evec(self):
-        """Eigenvectors of VECM coefficient matrix"""
+        """
+        Eigenvectors of the Johansen problem, in the columns.
+
+        Normalized so that :math:`v' S_{kk} v = I`. The signs of the columns
+        are not normalized, except that the matrix is multiplied by -1 if
+        needed so that its first nonzero element (in general ``evec[0, 0]``)
+        is positive.
+        """
         return self._evec
 
     @property
@@ -826,6 +968,37 @@ class JohansenTestResult:
         return self._meth
 
 
+def _handle_missing_rows(endog, exog, exog_coint, missing):
+    """
+    Handle the missing values of endog, exog and exog_coint together.
+
+    The missing data handling of the base class drops the rows and the
+    columns of a 2-d extra array, so the rows of exog_coint are handled
+    here, before the base class handles endog and exog.
+    """
+    nobs = len(endog)
+    if len(exog_coint) != nobs:
+        raise ValueError("exog_coint must have as many rows as endog")
+    arrays = (endog, exog, exog_coint)
+    nan_rows = np.zeros(nobs, dtype=bool)
+    for arr in arrays:
+        if arr is not None:
+            nan_rows |= pd.isna(np.asarray(arr)).reshape(nobs, -1).any(axis=1)
+    if not nan_rows.any():
+        return arrays
+    if missing == "raise":
+        raise MissingDataError("NaNs were encountered in the data")
+    keep = ~nan_rows
+    return tuple(
+        None
+        if arr is None
+        else arr.iloc[keep]
+        if isinstance(arr, (pd.Series, pd.DataFrame))
+        else np.asarray(arr)[keep]
+        for arr in arrays
+    )
+
+
 class VECM(tsbase.TimeSeriesModel):
     """
     Class representing a Vector Error Correction Model (VECM).
@@ -844,8 +1017,9 @@ class VECM(tsbase.TimeSeriesModel):
     ----------
     endog : array_like (nobs_tot x neqs)
         2-d endogenous response variable.
-    exog : ndarray (nobs_tot x #det_terms), optional
-        Deterministic terms outside the cointegration relation.
+    exog : array_like (nobs_tot x #det_terms), optional
+        Deterministic terms outside the cointegration relation. A 1-d array
+        is a single term.
     exog_coint : ndarray (nobs_tot x #det_terms_coint), optional
         Deterministic terms inside the cointegration relation.
     dates : array_like of datetime, optional
@@ -856,13 +1030,20 @@ class VECM(tsbase.TimeSeriesModel):
         information.
     missing : str, optional
         See :class:`statsmodels.base.model.Model` for more information.
+
+        .. versionchanged:: 0.16.0
+
+           The missing values of `exog_coint` are handled with those of
+           `endog` and `exog`. Before, ``missing="drop"`` did not drop the
+           rows of `exog_coint`, so that the rows of `endog` before a
+           dropped row were used with the next row of `exog_coint`.
     k_ar_diff : int, optional
         Number of lagged differences in the model. Equals :math:`k_{ar} - 1` in
         the formula above.
     coint_rank : int, optional
         Cointegration rank, equals the rank of the matrix :math:`\\Pi` and the
         number of columns of :math:`\\alpha` and :math:`\\beta`.
-    deterministic : {"n", "co", "ci", "lo", "li"}, optional
+    deterministic : {"n", "co", "ci", "lo", "li", "coli", "cili", "colo", "cilo"}, optional
         * ``"n"`` - no deterministic terms
         * ``"co"`` - constant outside the cointegration relation
         * ``"ci"`` - constant within the cointegration relation
@@ -874,11 +1055,13 @@ class VECM(tsbase.TimeSeriesModel):
         choose whether you want to restrict it to the cointegration relation
         (i.e., ``"ci"``) or leave it unrestricted (i.e., ``"co"``). Do not use
         both ``"ci"`` and ``"co"``. The same applies for ``"li"`` and ``"lo"``
-        when using a linear term. See the Notes-section for more information.
+        when using a linear term. The string is not case sensitive. See the
+        Notes-section for more information.
     seasons : int, optional
         Number of periods in a seasonal cycle. 0 means no seasons.
     first_season : int, optional
-        Season of the first observation.
+        Season of the first observation, 0 for the first season up to
+        ``seasons - 1`` for the last. Other values are taken modulo `seasons`.
 
     Notes
     -----
@@ -908,6 +1091,12 @@ class VECM(tsbase.TimeSeriesModel):
     an intercept we pass ``"co"`` and for a linear trend we pass ``"lo"`` where
     the `o` stands for `outside`.
 
+    The linear trend of ``"li"`` and ``"lo"`` is :math:`t = 1, 2, \\ldots`,
+    counted from the first row of `endog` (the presample included), so
+    ``"li"`` equals ``1 + np.arange(len(data))`` as `exog_coint` and ``"lo"``
+    equals the same array as `exog`. The seasonal dummies are centered and
+    enter :math:`D_t`.
+
     The following table shows the five cases considered in [2]_. The last
     column indicates which string to pass to the `deterministic` argument for
     each of these cases.
@@ -921,6 +1110,14 @@ class VECM(tsbase.TimeSeriesModel):
     IV    :math:`\\neq 0`                   :math:`- \\alpha \\beta^T \\gamma`      ``"coli"``
     V     :math:`\\neq 0`                   :math:`\\neq 0`                       ``"colo"``
     ====  ===============================  ===================================  =============
+
+    .. deprecated:: 0.16.0
+
+       A `coint_rank` larger than the number of variables is deprecated and
+       will raise a ValueError after statsmodels 0.18 is released. Such a
+       model is estimated with the rank equal to the number of variables,
+       but the larger rank is kept in the results (for example in the
+       degrees of freedom of ``test_whiteness``).
 
     References
     ----------
@@ -944,9 +1141,15 @@ class VECM(tsbase.TimeSeriesModel):
         seasons=0,
         first_season=0,
     ):
+        exog_coint = _to_float(exog_coint)
+        if exog_coint is not None and missing in ("drop", "raise"):
+            endog, exog, exog_coint = _handle_missing_rows(
+                endog, exog, exog_coint, missing
+            )
+
         super().__init__(endog, exog, dates, freq, missing=missing)
-        if exog_coint is not None and not exog_coint.shape[0] == endog.shape[0]:
-            raise ValueError("exog_coint must have as many rows as enodg_tot!")
+        if exog_coint is not None and not exog_coint.shape[0] == len(endog):
+            raise ValueError("exog_coint must have as many rows as endog")
         if self.endog.ndim == 1:
             raise ValueError("Only gave one variable to VECM")
         self.y = self.endog.T
@@ -954,11 +1157,23 @@ class VECM(tsbase.TimeSeriesModel):
         self.neqs = self.endog.shape[1]
         self.k_ar = k_ar_diff + 1
         self.k_ar_diff = k_ar_diff
+        if coint_rank < 0:
+            raise ValueError(
+                f"coint_rank must be between 0 and neqs ({self.neqs}), got "
+                f"{coint_rank}."
+            )
+        if coint_rank > self.neqs:
+            warnings.warn(
+                f"coint_rank must be between 0 and neqs ({self.neqs}), got "
+                f"{coint_rank}. The model is estimated with rank {self.neqs}. "
+                "A coint_rank larger than neqs is deprecated and will raise a "
+                "ValueError after statsmodels 0.18 is released.",
+                FutureWarning,
+                stacklevel=2,
+            )
         self.coint_rank = coint_rank
         deterministic = string_like(
-            deterministic,
-            "deterministic",
-            options=("", "n", "nc", "co", "ci", "lo", "li", "coli", "cili", "colo", "cilo"),
+            deterministic, "deterministic", options=_DETERMINISTIC_OPTIONS
         )
         deterministic = "n" if deterministic == "nc" else deterministic
 
@@ -972,6 +1187,17 @@ class VECM(tsbase.TimeSeriesModel):
         Estimates the parameters of a VECM.
 
         The estimation procedure is described on pp. 269-304 in [1]_.
+
+        .. versionchanged:: 0.16.0
+
+           The estimates are computed from singular value decompositions of
+           the data, with each variable divided by its largest absolute
+           value, instead of from inverted moment matrices. Changing the
+           units of a variable only rescales the estimates, and nearly
+           collinear variables are handled accurately. Before, both could
+           give inaccurate estimates, fitted values and log-likelihoods.
+           Collinear short-run regressors, deterministic terms or exogenous
+           variables, or more of them than observations, raise LinAlgError.
 
         Parameters
         ----------
@@ -1001,28 +1227,30 @@ class VECM(tsbase.TimeSeriesModel):
         )
         T = y_1_T.shape[1]
 
-        s00, s01, s10, s11, s11_, _, v = _sij(delta_x, delta_y_1_T, y_lag1)
+        s11_, v = _sij(delta_x, delta_y_1_T, y_lag1)
 
-        beta_tilde = (v[:, : self.coint_rank].T.dot(s11_)).T
-        beta_tilde = np.real_if_close(beta_tilde)
-        # normalize beta tilde such that eye(r) forms the first r rows of it:
-        beta_tilde = np.dot(beta_tilde, inv(beta_tilde[: self.coint_rank]))
-        alpha_tilde = s01.dot(beta_tilde).dot(
-            inv(beta_tilde.T.dot(s11).dot(beta_tilde))
-        )
-        gamma_tilde = (
-            (delta_y_1_T - alpha_tilde.dot(beta_tilde.T).dot(y_lag1))
-            .dot(delta_x.T)
-            .dot(inv(np.dot(delta_x, delta_x.T)))
-        )
-        temp = (
-            delta_y_1_T
-            - alpha_tilde.dot(beta_tilde.T).dot(y_lag1)
-            - gamma_tilde.dot(delta_x)
-        )
+        # A coint_rank larger than neqs is the model of rank neqs
+        rank = min(self.coint_rank, self.neqs)
+        beta_tilde = s11_ @ v[:, :rank]
+        # Normalize beta tilde such that eye(r) forms its first r rows.
+        beta_tilde = np.linalg.solve(beta_tilde[:rank].T, beta_tilde.T).T
+
+        # Conditional on beta, the adjustment and short-run coefficients
+        # are a single least-squares problem. Do not reintroduce covariance
+        # normal equations after obtaining beta from the stable SVD.
+        regressors = np.vstack((beta_tilde.T @ y_lag1, delta_x)).T
+        u, singular_values, vh, scale = _full_rank_svd(regressors)
+        projected = u.T @ delta_y_1_T.T
+        parameters = ((vh.T / singular_values) @ projected) / scale[:, None]
+        alpha_tilde = parameters[:rank].T
+        gamma_tilde = parameters[rank:].T
+        # Obtain fitted observations from the orthogonal projection. Large
+        # coefficients can cancel when multiplied by collinear regressors,
+        # even after those coefficients have been estimated accurately.
+        temp = delta_y_1_T - (u @ projected).T
         sigma_u_tilde = temp.dot(temp.T) / T
 
-        return VECMResults(
+        result = VECMResults(
             self.y,
             self.exog,
             self.exog_coint,
@@ -1042,6 +1270,10 @@ class VECM(tsbase.TimeSeriesModel):
             dates=self.data.dates,
             first_season=self.first_season,
         )
+        # Keep the fitted values and residuals of the projection, which are
+        # more accurate than those recomputed from the estimates
+        result._cache = {"fittedvalues": (y_1_T - temp).T, "resid": temp.T}
+        return result
 
     @property
     def _lagged_param_names(self):
@@ -1202,7 +1434,7 @@ class VECMResults:
         `det_coef` attributes.
     sigma_u : ndarray (neqs x neqs)
         Estimate of white noise process covariance matrix :math:`\\Sigma_u`.
-    deterministic : {"n", "co", "ci", "lo", "li"}, optional
+    deterministic : {"n", "co", "ci", "lo", "li", "coli", "cili", "colo", "cilo"}, optional
         * ``"n"`` - no deterministic terms
         * ``"co"`` - constant outside the cointegration relation
         * ``"ci"`` - constant within the cointegration relation
@@ -1314,11 +1546,14 @@ class VECMResults:
         number of columns of :math:`\\alpha` and :math:`\\beta`.
     llf : float
         The model's log-likelihood.
-    cov_params : ndarray (d x d)
+    cov_params_default : ndarray (d x d)
         Covariance matrix of the parameters. The number of rows and columns, d
         (used in the dimension specification of this argument),
         is equal to neqs * (neqs+num_det_coef_coint + neqs*(k_ar-1)+number of
-        deterministic dummy variables outside the cointegration relation). For
+        deterministic dummy variables outside the cointegration relation),
+        in the order of
+        :math:`vec([\\alpha (\\beta', \\eta'), \\Gamma_1, \\ldots, \\Gamma_{k_{ar}-1}, C])`.
+        For
         the case with no deterministic terms this matrix is defined on p. 287
         in [1]_ as :math:`\\Sigma_{co}` and its relationship to the
         ML-estimators can be seen in eq. (7.2.21) on p. 296 in [1]_.
@@ -1326,7 +1561,7 @@ class VECMResults:
         Covariance matrix of the parameters
         :math:`\\tilde{\\Pi}, \\tilde{\\Gamma}` where
         :math:`\\tilde{\\Pi} = \\tilde{\\alpha} \\tilde{\\beta'}`.
-        Equals `cov_params` without the rows and columns related to
+        Equals `cov_params_default` without the rows and columns related to
         deterministic terms. This matrix is defined as :math:`\\Sigma_{co}` on
         p. 287 in [1]_.
     stderr_params : ndarray (d)
@@ -1411,12 +1646,6 @@ class VECMResults:
         self.first_season = first_season
 
         self.coint_rank = coint_rank
-        if alpha.dtype == np.complex128 and np.all(np.imag(alpha) == 0):
-            alpha = np.real_if_close(alpha)
-        if beta.dtype == np.complex128 and np.all(np.imag(beta) == 0):
-            beta = np.real_if_close(beta)
-        if gamma.dtype == np.complex128 and np.all(np.imag(gamma) == 0):
-            gamma = np.real_if_close(gamma)
 
         self.alpha = alpha
         self.beta, self.det_coef_coint = np.vsplit(beta, [self.neqs])
@@ -1460,7 +1689,15 @@ class VECMResults:
                 self._delta_y_1_T,
                 self._y_lag1,
                 self._delta_x,
-            ) = _endog_matrices(endog, self.exog, k_ar, deterministic, seasons)
+            ) = _endog_matrices(
+                endog,
+                self.exog,
+                self.exog_coint,
+                k_ar - 1,
+                deterministic,
+                seasons,
+                first_season,
+            )
         self.nobs = self._y_lag1.shape[1]
 
     @cache_readonly
@@ -1468,13 +1705,13 @@ class VECMResults:
         """Compute the VECM's loglikelihood"""
         K = self.neqs
         T = self.nobs
-        r = self.coint_rank
-        s00, _, _, _, _, lambd, _ = _sij(self._delta_x, self._delta_y_1_T, self._y_lag1)
-        return (
-            -K * T * np.log(2 * np.pi) / 2
-            - T * (np.log(np.linalg.det(s00)) + sum(np.log(1 - lambd)[:r])) / 2
-            - K * T / 2
-        )
+        # The determinant of the fitted innovation covariance is the product
+        # of the squared residual singular values divided by T**K. Evaluate
+        # it in log space, without forming an ill-conditioned covariance or
+        # subtracting canonical roots close to one.
+        singular_values = svd(self.resid, compute_uv=False)
+        logdet = 2 * np.log(singular_values).sum() - K * np.log(T)
+        return -T * (K * (np.log(2 * np.pi) + 1) + logdet) / 2
 
     @cache_readonly
     def _cov_sigma(self):
@@ -1676,20 +1913,91 @@ class VECMResults:
         return struct_arr
 
     def conf_int_alpha(self, alpha=0.05):
+        """
+        Confidence intervals of the loading coefficients alpha.
+
+        Parameters
+        ----------
+        alpha : float, optional
+            Significance level, 0 < `alpha` < 1. The intervals are the
+            estimates plus and minus ``norm.ppf(1 - alpha / 2)`` standard
+            errors.
+
+        Returns
+        -------
+        ndarray (neqs x `coint_rank`)
+            A structured array with the fields ``"lower"`` and ``"upper"``.
+        """
         return self._make_conf_int(self.alpha, self.stderr_alpha, alpha)
 
     def conf_int_beta(self, alpha=0.05):
+        """
+        Confidence intervals of the cointegration matrix beta.
+
+        Parameters
+        ----------
+        alpha : float, optional
+            Significance level, 0 < `alpha` < 1.
+
+        Returns
+        -------
+        ndarray (neqs x `coint_rank`)
+            A structured array with the fields ``"lower"`` and ``"upper"``.
+            The first `coint_rank` rows are normalized to the identity and
+            have intervals of width zero.
+        """
         return self._make_conf_int(self.beta, self.stderr_beta, alpha)
 
     def conf_int_det_coef_coint(self, alpha=0.05):
+        """
+        Confidence intervals of the deterministic terms inside the relation.
+
+        Parameters
+        ----------
+        alpha : float, optional
+            Significance level, 0 < `alpha` < 1.
+
+        Returns
+        -------
+        ndarray (#det. terms inside the coint. relation x `coint_rank`)
+            A structured array with the fields ``"lower"`` and ``"upper"``,
+            with no rows if the model has no such terms.
+        """
         return self._make_conf_int(
             self.det_coef_coint, self.stderr_det_coef_coint, alpha
         )
 
     def conf_int_gamma(self, alpha=0.05):
+        """
+        Confidence intervals of the short-run parameters Gamma.
+
+        Parameters
+        ----------
+        alpha : float, optional
+            Significance level, 0 < `alpha` < 1.
+
+        Returns
+        -------
+        ndarray (neqs x neqs*(k_ar-1))
+            A structured array with the fields ``"lower"`` and ``"upper"``.
+        """
         return self._make_conf_int(self.gamma, self.stderr_gamma, alpha)
 
     def conf_int_det_coef(self, alpha=0.05):
+        """
+        Confidence intervals of the deterministic terms outside the relation.
+
+        Parameters
+        ----------
+        alpha : float, optional
+            Significance level, 0 < `alpha` < 1.
+
+        Returns
+        -------
+        ndarray (neqs x #det. terms outside the coint. relation)
+            A structured array with the fields ``"lower"`` and ``"upper"``,
+            with no columns if the model has no such terms.
+        """
         return self._make_conf_int(self.det_coef, self.stderr_det_coef, alpha)
 
     @cache_readonly
@@ -1760,6 +2068,19 @@ class VECMResults:
         return vvt @ self.cov_params_wo_det @ vvt.T
 
     def ma_rep(self, maxn=10):
+        """
+        Compute the MA coefficient matrices of the VAR representation.
+
+        Parameters
+        ----------
+        maxn : int, optional
+            Number of coefficient matrices to compute after the identity.
+
+        Returns
+        -------
+        ndarray (maxn + 1 x neqs x neqs)
+            The matrices :math:`\\Phi_0 = I, \\Phi_1, \\ldots, \\Phi_{maxn}`.
+        """
         return ma_rep(self.var_rep, maxn)
 
     @cache_readonly
@@ -1783,7 +2104,7 @@ class VECMResults:
 
         Returns
         -------
-        coefs : ndarray (maxn x neqs x neqs)
+        coefs : ndarray (maxn + 1 x neqs x neqs)
         """
         return orth_ma_rep(self, maxn, P)
 
@@ -1798,27 +2119,39 @@ class VECMResults:
         alpha : float or None, optional
             If None, compute point forecast only. If float, compute
             confidence intervals too. In this case the argument (which must
-            satisfy 0 < `alpha` < 1) stands for the confidence level.
+            satisfy 0 < `alpha` < 1) is the significance level, so that
+            ``alpha=0.05`` gives 95% intervals.
         exog_fc : ndarray (steps x self.exog.shape[1]), optional
             If self.exog is not None, then information about the future values
             of exog have to be passed via this parameter. The ndarray may be
             larger in it's first dimension. In this case only the first steps
             rows will be considered.
-        exog_coint_fc : ndarray (steps x self.exog_coint.shape[1]), optional
+        exog_coint_fc : ndarray (steps - 1 x self.exog_coint.shape[1]), optional
             If self.exog_coint is not None, then information about the future
             values of exog_coint have to be passed via this parameter. The
-            ndarray may be larger in it's first dimension. In this case only
-            the first steps rows will be considered.
+            terms inside the cointegration relation enter lagged once, so the
+            forecast of the first period uses the last row of exog_coint and
+            only ``steps - 1`` future values are needed. The ndarray may be
+            larger in it's first dimension. In this case only the first
+            ``steps - 1`` rows will be considered. A 1-d array is a single
+            term.
 
         Returns
         -------
-        forecast : ndarray (steps x neqs) or three ndarrays
+        forecast : ndarray (steps x neqs) or ForecastInterval
             In case of a point forecast: each row of the returned ndarray
             represents the forecast of the neqs variables for a specific
             period. The first row (index [0]) is the forecast for the next
             period, the last row (index [steps-1]) is the steps-periods-ahead-
-            forecast.
+            forecast. If `alpha` is not None, a
+            :class:`~statsmodels.tsa.vector_ar.hypothesis_test_results.ForecastInterval`
+            with the point forecast and the lower and upper bounds, each an
+            ndarray (steps x neqs).
         """
+        exog_fc = array_like(exog_fc, "exog_fc", dtype=np.floating, optional=True)
+        exog_coint_fc = array_like(
+            exog_coint_fc, "exog_coint_fc", dtype=np.floating, optional=True
+        )
         if self.exog is not None and exog_fc is None:
             raise ValueError(
                 "exog_fc is None: Please pass the future values "
@@ -1852,7 +2185,7 @@ class VECMResults:
         if exog_coint_fc is not None and exog_coint_fc.shape[0] < steps - 1:
             raise ValueError(
                 "The argument exog_coint_fc must have at least "
-                "steps elements in its first dimension"
+                "steps - 1 elements in its first dimension"
             )
 
         last_observations = self.y_all.T[-self.k_ar :]
@@ -1933,7 +2266,8 @@ class VECMResults:
         steps : int
             Prediction horizon.
         alpha : float, 0 < `alpha` < 1, optional
-            The confidence level.
+            The significance level of the confidence intervals, so that
+            ``alpha=0.05`` gives 95% intervals.
         plot_conf_int : bool, optional
             If True, plot bounds of confidence intervals.
         n_last_obs : int or None, optional
@@ -1978,6 +2312,12 @@ class VECMResults:
             If a sequence of int or str, test whether the corresponding
             variables are Granger-caused by the variable(s) specified
             by `causing`.
+
+            .. versionchanged:: 0.16.0
+
+               A 0-d integer array is an index, as an int is, in `caused`
+               and `causing`. It raised a TypeError. A bool is not an index
+               and raises a TypeError: True was the variable with index 1.
         causing : int or str or sequence of int or str or None, optional
             If int or str, test whether the variable specified via this index
             (int) or name (str) is Granger-causing the variable(s) specified by
@@ -2006,28 +2346,36 @@ class VECMResults:
         if not (0 < signif < 1):
             raise ValueError("signif has to be between 0 and 1")
 
-        allowed_types = (str, int)
-
-        if isinstance(caused, allowed_types):
+        # A variable is a name or an index (strict)
+        if isinstance(caused, str) or is_int_like(caused, strict=True):
             caused = [caused]
-        if not all(isinstance(c, allowed_types) for c in caused):
+        if not np.iterable(caused) or not all(
+            isinstance(c, str) or is_int_like(c, strict=True) for c in caused
+        ):
             raise TypeError(
                 "caused has to be of type string or int (or a "
                 "sequence of these types)."
             )
-        caused = [self.names[c] if type(c) is int else c for c in caused]
+        caused = [
+            self.names[int(c)] if is_int_like(c, strict=True) else c for c in caused
+        ]
         caused_ind = [get_index(self.names, c) for c in caused]
 
         if causing is not None:
 
-            if isinstance(causing, allowed_types):
+            if isinstance(causing, str) or is_int_like(causing, strict=True):
                 causing = [causing]
-            if not all(isinstance(c, allowed_types) for c in causing):
+            if not np.iterable(causing) or not all(
+                isinstance(c, str) or is_int_like(c, strict=True) for c in causing
+            ):
                 raise TypeError(
                     "causing has to be of type string or int (or "
                     "a sequence of these types) or None."
                 )
-            causing = [self.names[c] if type(c) is int else c for c in causing]
+            causing = [
+                self.names[int(c)] if is_int_like(c, strict=True) else c
+                for c in causing
+            ]
             causing_ind = [get_index(self.names, c) for c in causing]
 
         if causing is None:
@@ -2132,6 +2480,12 @@ class VECMResults:
             the variable(s) specified in caused.
             If sequence of int or str, test whether the corresponding variables
             are causing the variable(s) specified in caused.
+
+            .. versionchanged:: 0.16.0
+
+               A 0-d integer array is an index, as an int is. It raised a
+               TypeError. A bool is not an index and raises a TypeError:
+               True was the variable with index 1.
         signif : float, 0 < `signif` < 1, optional
             Significance level for computing critical values for test,
             defaulting to standard 0.05 level.
@@ -2156,6 +2510,21 @@ class VECMResults:
 
         .. |H1| replace:: H\ :sub:`1`
         """
+        # A variable is a name or an index (strict)
+        if isinstance(causing, str) or is_int_like(causing, strict=True):
+            causing = [causing]
+        if not np.iterable(causing) or not all(
+            isinstance(c, str) or is_int_like(c, strict=True) for c in causing
+        ):
+            raise TypeError(
+                "causing has to be of type string or int (or a sequence of "
+                "these types)."
+            )
+        # pass the names, which also covers integer indices of numpy types
+        causing = [
+            self.names[int(c)] if is_int_like(c, strict=True) else c for c in causing
+        ]
+
         exog = _deterministic_to_exog(
             self.deterministic,
             self.seasons,
@@ -2174,6 +2543,20 @@ class VECMResults:
         return var_results.test_inst_causality(causing=causing, signif=signif)
 
     def irf(self, periods=10):
+        """
+        Analyze the impulse responses of the VAR representation.
+
+        Parameters
+        ----------
+        periods : int, optional
+            Number of periods after the impulse.
+
+        Returns
+        -------
+        :class:`statsmodels.tsa.vector_ar.irf.IRAnalysis`
+            The impulse responses, with `irfs` from :meth:`ma_rep` and
+            `orth_irfs` from :meth:`orth_ma_rep`.
+        """
         return irf.IRAnalysis(self, periods=periods, vecm=True)
 
     @cache_readonly
@@ -2240,8 +2623,15 @@ class VECMResults:
         Parameters
         ----------
         nlags : int > 0, optional
+            Number of autocovariances of the residuals in the statistic. The
+            test has ``neqs**2 * (nlags - k_ar + 1) - neqs * coint_rank``
+            degrees of freedom.
         signif : float, 0 < `signif` < 1, optional
+            Significance level of the critical value and the conclusion.
         adjusted : bool, optional
+            If True, compute the adjusted (small sample) Portmanteau
+            statistic, which weights the autocovariance of lag i with
+            ``1 / (nobs - i)``.
 
         Returns
         -------
@@ -2263,8 +2653,6 @@ class VECMResults:
         # the calculation of autocovariances with lag > 0. (used in the
         # argument of trace() four rows below this comment.)
         c0_inv = inv(self.sigma_u)  # instead of inv(cov(0))
-        if c0_inv.dtype == np.complex128 and np.all(np.imag(c0_inv) == 0):
-            c0_inv = np.real(c0_inv)
         for t in range(1, nlags + 1):
             ct = acov_list[t]
             to_add = np.trace(ct.T @ c0_inv @ ct @ c0_inv)
@@ -2350,7 +2738,6 @@ class VECMResults:
             ]
             return summary_params(
                 res,
-                yname=None,
                 xname=param_names,
                 alpha=alpha,
                 use_t=False,
@@ -2442,6 +2829,17 @@ class VECMResults:
                 )
                 summary.tables.append(table)
 
+        # Without cointegration there are no loading coefficients and no
+        # cointegration relations
+        if self.coint_rank == 0:
+            if not summary.tables:
+                raise ValueError(
+                    "The model has no estimated parameters to summarize: "
+                    "coint_rank is 0 and it has no lagged differences and no "
+                    "deterministic terms outside the cointegration relation."
+                )
+            return summary
+
         # ---------------------------------------------------------------------
         # Loading coefficients (alpha):
         a = self.alpha.flatten()
@@ -2455,10 +2853,9 @@ class VECMResults:
         a_names = self.model._load_coef_param_names
         alpha_masks = []
         for i in range(self.neqs):
-            if self.coint_rank > 0:
-                start = i * self.coint_rank
-                end = start + self.coint_rank
-                mask = np.arange(start, end)
+            start = i * self.coint_rank
+            end = start + self.coint_rank
+            mask = np.arange(start, end)
 
             # Create the table
             alpha_masks.append(mask)
@@ -2475,15 +2872,14 @@ class VECMResults:
         tvalues_coint_components = []
         pvalues_coint_components = []
         conf_int_coint_components = []
-        if self.coint_rank > 0:
-            coint_components.append(self.beta.T.flatten())
-            stderr_coint_components.append(self.stderr_beta.T.flatten())
-            tvalues_coint_components.append(self.tvalues_beta.T.flatten())
-            pvalues_coint_components.append(self.pvalues_beta.T.flatten())
-            conf_int = self.conf_int_beta(alpha=alpha)
-            lower = conf_int["lower"].T.flatten()
-            upper = conf_int["upper"].T.flatten()
-            conf_int_coint_components.append(np.column_stack((lower, upper)))
+        coint_components.append(self.beta.T.flatten())
+        stderr_coint_components.append(self.stderr_beta.T.flatten())
+        tvalues_coint_components.append(self.tvalues_beta.T.flatten())
+        pvalues_coint_components.append(self.pvalues_beta.T.flatten())
+        conf_int = self.conf_int_beta(alpha=alpha)
+        lower = conf_int["lower"].T.flatten()
+        upper = conf_int["upper"].T.flatten()
+        conf_int_coint_components.append(np.column_stack((lower, upper)))
         if self.det_coef_coint.size > 0:
             coint_components.append(self.det_coef_coint.flatten())
             stderr_coint_components.append(self.stderr_det_coef_coint.flatten())
@@ -2505,11 +2901,10 @@ class VECMResults:
             offset = 0
 
             # 1. Cointegration matrix (beta)
-            if self.coint_rank > 0:
-                start = i * self.neqs
-                end = start + self.neqs
-                masks.append(offset + np.arange(start, end))
-                offset += self.neqs * self.coint_rank
+            start = i * self.neqs
+            end = start + self.neqs
+            masks.append(offset + np.arange(start, end))
+            offset += self.neqs * self.coint_rank
 
             # 2. Deterministic terms inside cointegration relation
             if "ci" in self.deterministic:

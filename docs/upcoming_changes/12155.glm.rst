@@ -1,0 +1,6 @@
+- The methods of the GLM families (``loglike``, ``loglike_obs``,
+  ``deviance``, ``resid_dev``, ``resid_anscombe``, ``weights``,
+  ``starting_mu``, ``fitted``, ``predict`` and ``get_distribution``) and
+  ``Binomial.initialize`` accept lists and tuples, as documented. They
+  raised a ``TypeError``, or returned the list unchanged for ``fitted`` and
+  ``predict`` with the identity link. :pr:`12155`
