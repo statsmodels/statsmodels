@@ -5587,6 +5587,12 @@ class MLEResults(tsbase.TimeSeriesModelResults):
                `endog` is a named Series; it raised ValueError.
         exog : array_like, optional
             New observations of exogenous regressors, if applicable.
+
+            .. versionchanged:: 0.16.0
+
+               A pandas `exog` is accepted when the model's data are
+               ndarrays, as in `extend` and `apply`; it raised an
+               AttributeError.
         refit : bool, optional
             Whether to re-fit the parameters, based on the combined dataset.
             Default is False (so parameters from the current results object
@@ -5696,7 +5702,8 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         # Handle `exog`
         if exog is not None:
             _, exog = prepare_exog(exog)
-            _check_index(append_ix, exog, "`exog`")
+            if isinstance(self.model.data, PandasData):
+                _check_index(append_ix, exog, "`exog`")
 
             orig_exog = self.model.data.orig_exog
             if orig_exog is not None:
