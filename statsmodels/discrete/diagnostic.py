@@ -20,7 +20,7 @@ from statsmodels.discrete._diagnostics_count import (
 )
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.sm_exceptions import ModelWarning
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.validation import array_like
 
 
 class CountDiagnostic:
@@ -298,7 +298,6 @@ class PoissonDiagnostic(CountDiagnostic):
                Analysis 40 (1): 75-96.
                https://doi.org/10.1016/S0167-9473(01)00104-9.
         """
-        exog_infl = _check_complex(exog_infl, "exog_infl")
         from statsmodels.tools.validation import string_like
 
         method = string_like(method, "method", options=("prob", "broek"))
@@ -314,7 +313,9 @@ class PoissonDiagnostic(CountDiagnostic):
             if exog_infl is None:
                 res = test_poisson_zeroinflation_broek(self.results)
             else:
-                exog_infl = np.asarray(exog_infl)
+                exog_infl = array_like(
+                    exog_infl, "exog_infl", dtype=np.floating, allow_complex=False
+                )
                 if exog_infl.ndim == 1:
                     exog_infl = exog_infl[:, None]
                 res = test_poisson_zeroinflation_jh(self.results, exog_infl=exog_infl)
