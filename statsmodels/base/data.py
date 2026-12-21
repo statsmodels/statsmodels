@@ -15,7 +15,12 @@ from pandas import DataFrame, MultiIndex, Series, isnull
 from statsmodels.tools._decorators import cache_readonly, cache_writable
 import statsmodels.tools.data as data_util
 from statsmodels.tools.sm_exceptions import MissingDataError
+from statsmodels.tools.validation import match_by_labels
 from statsmodels.tools.validation.validation import _to_float
+
+# The start of the error for endog and exog with different labels, which was
+# the whole message before they were matched by label
+_NOT_ALIGNED = "The indices for endog and exog are not aligned"
 
 
 def _asarray_2d_null_rows(x):
@@ -29,6 +34,40 @@ def _asarray_2d_null_rows(x):
     if x.ndim == 1:
         x = x[:, None]
     return np.any(isnull(x), axis=1)[:, None]
+
+
+def _match_endog_exog(endog, exog):
+    """
+    Match the rows of pandas endog and exog by their index
+
+    The rows are paired by the rule of ``match_by_labels``, always: exog with
+    the labels of endog in another order is reordered to endog, and other
+    labels raise a ValueError. A default index is paired by position and
+    gets the labels of the other, so that endog and exog have the same index.
+    Inputs that are not pandas objects are returned unchanged.
+    """
+    pandas_types = (Series, DataFrame)
+    if not (isinstance(endog, pandas_types) and isinstance(exog, pandas_types)):
+        return endog, exog
+    if endog.index.equals(exog.index):
+        return endog, exog
+    # endog is the reference, so that the rows of the results follow endog
+    match = match_by_labels(
+        exog,
+        names=["exog"],
+        func=_NOT_ALIGNED,
+        reference=endog.index,
+        reference_name="endog.index",
+        always=True,
+    )
+    exog = match.arrays[0]
+    labels = match.labels
+    # the sizes are checked later
+    if len(endog) == len(labels) and not endog.index.equals(labels):
+        endog = endog.set_axis(labels, axis=0)
+    if len(exog) == len(labels) and not exog.index.equals(labels):
+        exog = exog.set_axis(labels, axis=0)
+    return endog, exog
 
 
 def _nan_rows(*arrs):
@@ -61,6 +100,7 @@ class ModelData:
             from statsmodels.tools.sm_exceptions import recarray_exception
 
             raise NotImplementedError(recarray_exception)
+        endog, exog = _match_endog_exog(endog, exog)
         if "model_spec" in kwargs:
             self.model_spec = kwargs.pop("model_spec")
         if "formula" in kwargs:
@@ -645,7 +685,7 @@ class PandasData(ModelData):
             and (hasattr(endog, "index") and hasattr(exog, "index"))
             and not self.orig_endog.index.equals(self.orig_exog.index)
         ):
-            raise ValueError("The indices for endog and exog are not aligned")
+            raise ValueError(_NOT_ALIGNED)
         super()._check_integrity()
 
     def _get_row_labels(self, arr):
