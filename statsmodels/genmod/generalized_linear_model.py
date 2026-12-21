@@ -2150,8 +2150,9 @@ class GLM(base.LikelihoodModel):
 
                With ``method="elastic_net"`` and ``L1_wt`` greater than 0, a
                Series whose labels are not integers is matched to the
-               parameter names, and a Series with one value is the weight of
-               every parameter. Before, both raised an exception.
+               parameter names, and a Series or an array with one value is
+               the weight of every parameter. Before, these raised an
+               exception.
         start_params : array_like, optional
             Starting values for `params`.
 

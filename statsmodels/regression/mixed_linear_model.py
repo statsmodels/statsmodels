@@ -1451,8 +1451,8 @@ class MixedLM(base.LikelihoodModel):
 
                For L1 regularization, a Series whose labels are not
                integers is matched to the names of the fixed effects, and a
-               Series with one value is the weight of every fixed effect.
-               Before, both raised an exception.
+               Series or an array with one value is the weight of every
+               fixed effect. Before, these raised an exception.
         ceps : positive real scalar, optional
             Fixed effects parameters smaller than this value
             in magnitude are treated as being zero.
@@ -1517,6 +1517,15 @@ class MixedLM(base.LikelihoodModel):
             fit_kwargs.update({"fe_pen": method})
             return self.fit(start_params=start_params, **fit_kwargs)
 
+        if (
+            not np.isscalar(alpha)
+            and not isinstance(alpha, pd.Series)
+            and np.size(alpha) == 1
+            and self.k_fe != 1
+        ):
+            # an array with one value is the weight of every fixed effect, as
+            # a scalar is
+            alpha = np.asarray(alpha).ravel()[0]
         if np.isscalar(alpha):
             alpha = alpha * np.ones(self.k_fe, dtype=np.float64)
 

@@ -114,6 +114,9 @@ _fit_regularized_doc = r"""
                Series whose labels are not integers is matched to the
                parameter names, and a Series with one value is the weight
                of every parameter. Before, both raised an exception.
+               For the elastic net with ``L1_wt`` greater than 0, an array
+               with one value is the weight of every parameter, as a scalar
+               is. Before, it raised an IndexError.
         L1_wt : float, optional
             The fraction of the penalty given to the L1 penalty term.
             Must be between 0 and 1 (inclusive).  If 0, the fit is a

@@ -238,8 +238,6 @@ def test_unchanged(case, data, option, kind):
         "array": weights,
         "length-1": pd.Series([weights[1]], index=[names[1]]),
     }[kind]
-    if kind == "length-1" and case == "WLS":
-        pytest.skip("the elastic net of WLS raises for an array of length 1")
     # one value is the weight of every parameter
     expected = weights[1] if kind == "length-1" else weights
     if case == "HurdleCountModel" and kind == "length-1":
@@ -292,3 +290,39 @@ def test_multinomial_positional(data):
         warnings.simplefilter("error", LabelMatchingWarning)
         params = _params(model, {"disp": 0}, alpha)
     assert_allclose(params, _params(model, {"disp": 0}, weights), rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda d: sm.OLS(d["y"], d["exog"]),
+        lambda d: sm.WLS(d["y"], d["exog"], weights=d["weights"]),
+        lambda d: sm.GLS(d["y"], d["exog"], sigma=d["weights"]),
+        lambda d: sm.GLM(d["y"], d["exog"]),
+        lambda d: sm.PHReg(d["time"], d["exog"][["x1", "x2"]]),
+        lambda d: ConditionalLogit(
+            d["ybin"], d["exog"][["x1", "x2"]], groups=d["groups"]
+        ),
+    ],
+    ids=["OLS", "WLS", "GLS", "GLM", "PHReg", "ConditionalLogit"],
+)
+@pytest.mark.parametrize("value", [np.array([0.1]), [0.1]], ids=["array", "list"])
+def test_one_value_array_alpha(data, build, value):
+    # an array with one value is the weight of every parameter, as a scalar
+    # is; the elastic net raised an IndexError
+    mod = build(data)
+    expected = mod.fit_regularized(alpha=0.1, L1_wt=1.0).params
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        result = mod.fit_regularized(alpha=value, L1_wt=1.0).params
+    assert_allclose(np.asarray(result), np.asarray(expected), rtol=1e-12)
+
+
+@pytest.mark.parametrize("value", [np.array([0.1]), [0.1]], ids=["array", "list"])
+def test_one_value_array_alpha_mixedlm(data, value):
+    mod = sm.MixedLM(data["ymixed"], data["exog"], groups=data["groups"])
+    expected = mod.fit_regularized(alpha=0.1).fe_params
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        result = mod.fit_regularized(alpha=value).fe_params
+    assert_allclose(np.asarray(result), np.asarray(expected), rtol=1e-12)

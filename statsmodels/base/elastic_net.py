@@ -346,6 +346,12 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
            is matched to the parameter names, and a Series with one value
            is the weight of every parameter. Before, both raised an
            exception.
+
+        .. versionchanged:: 0.16.0
+
+           An array with one value is the weight of every parameter, as a
+           scalar is. Before, it raised an IndexError with coordinate
+           descent.
     L1_wt : float, optional
         The fraction of the penalty given to the L1 penalty term.
         Must be between 0 and 1 (inclusive).  If 0, the fit is
@@ -512,6 +518,15 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
         f"{type(model).__name__}.fit_regularized",
         lookup=coord_descent,
     )
+    if (
+        not np.isscalar(alpha)
+        and not isinstance(alpha, pd.Series)
+        and np.size(alpha) == 1
+        and k_exog != 1
+    ):
+        # an array with one value is the weight of every parameter, as a
+        # scalar and a Series with one value are
+        alpha = np.asarray(alpha).ravel()[0]
     if np.isscalar(alpha):
         alpha = alpha * np.ones(k_exog)
 
