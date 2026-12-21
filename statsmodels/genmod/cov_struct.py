@@ -390,10 +390,10 @@ class Fixed(Unstructured):
             raise ValueError("corr must be a square matrix")
         if not np.allclose(corr, corr.T) or not np.allclose(np.diag(corr), 1):
             raise ValueError("corr must be symmetric with ones on the diagonal")
-        try:
-            np.linalg.cholesky(corr)
-        except np.linalg.LinAlgError as err:
-            raise ValueError("corr must be positive definite") from err
+        # relative to rounding error, so that singular matrices are rejected
+        eigs = np.linalg.eigvalsh(corr)
+        if eigs[0] <= len(corr) * np.finfo(float).eps * eigs[-1]:
+            raise ValueError("corr must be positive definite")
         self._corr = corr
 
     @Appender(CovStruct.initialize.__doc__)
