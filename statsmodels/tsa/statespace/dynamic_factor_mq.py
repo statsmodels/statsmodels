@@ -1740,9 +1740,6 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     def _get_endog_names(self, truncate=None, as_string=None):
         if truncate is None:
             truncate = False if as_string is False or self.k_endog == 1 else 24
-        if as_string is False and truncate is not False:
-            raise ValueError("Can only truncate endog names if they"
-                             " are returned as a string.")
         if as_string is None:
             as_string = truncate is not False
 
@@ -3501,7 +3498,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                 # pd.DataFrame (k_endog > 1, replications=None)
                 # [or]
                 # pd.DataFrame with MultiIndex (replications > 0)
-                elif len(shape) == 2:
+                else:
                     sim = (sim.multiply(self._endog_std, axis=1, level=0)
                               .add(self._endog_mean, axis=1, level=0))
             # 1-dim array (k_endog=1, replications=None)
@@ -3622,10 +3619,10 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                 # pd.DataFrame (k_endog > 1)
                 # [or]
                 # pd.DataFrame with MultiIndex (replications > 0)
-                elif len(shape) == 2:
+                else:
                     irfs = irfs.multiply(self._endog_std, axis=1, level=0)
-            # 1-dim array (k_endog=1)
-            elif len(shape) == 1 or len(shape) == 2:
+            # ndarray, 1-dim (k_endog=1) or 2-dim
+            else:
                 irfs = irfs * self._endog_std
 
         return irfs
@@ -3682,19 +3679,17 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
               covariance matrix of the factors, or None if the results do not
               include smoothed output
         """
-        out = None
-        if self.model.k_factors > 0:
-            iloc = self.model._s.factors_L1
-            ix = np.array(self.model.state_names)[iloc].tolist()
-            out = Bunch(
-                filtered=self.states.filtered.loc[:, ix],
-                filtered_cov=self.states.filtered_cov.loc[np.s_[ix, :], ix],
-                smoothed=None, smoothed_cov=None)
-            if self.smoothed_state is not None:
-                out.smoothed = self.states.smoothed.loc[:, ix]
-            if self.smoothed_state_cov is not None:
-                out.smoothed_cov = (
-                    self.states.smoothed_cov.loc[np.s_[ix, :], ix])
+        iloc = self.model._s.factors_L1
+        ix = np.array(self.model.state_names)[iloc].tolist()
+        out = Bunch(
+            filtered=self.states.filtered.loc[:, ix],
+            filtered_cov=self.states.filtered_cov.loc[np.s_[ix, :], ix],
+            smoothed=None, smoothed_cov=None)
+        if self.smoothed_state is not None:
+            out.smoothed = self.states.smoothed.loc[:, ix]
+        if self.smoothed_state_cov is not None:
+            out.smoothed_cov = (
+                self.states.smoothed_cov.loc[np.s_[ix, :], ix])
         return out
 
     def get_coefficients_of_determination(self, method="individual",
@@ -3771,7 +3766,7 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
                 coefficients[j] = (
                     OLS(endog, X, missing="drop").fit().rsquared)
             coefficients = pd.Series(coefficients, index=endog_names)
-        elif method == "cumulative":
+        else:
             coefficients = np.zeros((k_endog, k_factors))
             exog = add_constant(self.factors[which])
             for j in range(k_endog):
@@ -3890,7 +3885,7 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
                     ax.xaxis.set_ticklabels([])
 
                 plot_idx += 1
-        elif method == "joint":
+        else:
             ax = fig.add_subplot(1, 1, 1)
             ax.set_ylim((0, 1))
             ax.set(title=r"$R^2$ - regression on all loaded factors",
@@ -4150,15 +4145,12 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
                 news_results.total_impacts * endog_std)
             news_results.update_impacts = (
                 news_results.update_impacts * endog_std)
-            if news_results.revision_impacts is not None:
-                news_results.revision_impacts = (
-                    news_results.revision_impacts * endog_std)
-            if news_results.revision_detailed_impacts is not None:
-                news_results.revision_detailed_impacts = (
-                    news_results.revision_detailed_impacts * endog_std)
-            if news_results.revision_grouped_impacts is not None:
-                news_results.revision_grouped_impacts = (
-                    news_results.revision_grouped_impacts * endog_std)
+            news_results.revision_impacts = (
+                news_results.revision_impacts * endog_std)
+            news_results.revision_detailed_impacts = (
+                news_results.revision_detailed_impacts * endog_std)
+            news_results.revision_grouped_impacts = (
+                news_results.revision_grouped_impacts * endog_std)
 
             # Update forecasts
             for name in ["prev_impacted_forecasts", "news", "revisions",
