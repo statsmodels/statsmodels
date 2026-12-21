@@ -6,6 +6,7 @@ License: Simplified-BSD
 """
 from statsmodels.compat.platform import PLATFORM_WIN
 
+from itertools import product
 from pathlib import Path
 import warnings
 
@@ -3988,3 +3989,124 @@ def test_hamilton_representation_state_regression_ma(
             res_harvey.forecast(steps, exog=new_exog),
             rtol=1e-10,
         )
+
+
+@pytest.mark.parametrize(
+    "order, seasonal_order",
+    [
+        ((0, 0, 0), (0, 0, 0, 0)),
+        ((1, 0, 0), (0, 0, 0, 0)),
+        ((0, 0, 1), (0, 0, 0, 0)),
+        ((1, 1, 1), (0, 0, 0, 0)),
+        ((0, 1, 0), (0, 0, 0, 0)),
+        ((0, 2, 0), (0, 0, 0, 0)),
+        ((0, 0, 0), (0, 1, 0, 4)),
+        ((0, 0, 0), (1, 0, 0, 4)),
+    ],
+)
+def test_time_varying_regression_k_params(order, seasonal_order):
+    # k_params left out the variances of the time-varying coefficients and
+    # counted sigma2 also without a state error. Concentrating the scale
+    # removes exactly one parameter.
+    rng = np.random.default_rng(20261224)
+    nobs = 40
+    endog = rng.standard_normal(nobs).cumsum()
+    exog = rng.standard_normal((nobs, 2))
+    for trend, k_exog, measurement_error, simple_differencing in product(
+        ["n", "c", "ct"], [1, 2], [False, True], [False, True]
+    ):
+        k_params = {}
+        for concentrate_scale in [False, True]:
+            mod = sarimax.SARIMAX(
+                endog,
+                exog=exog[:, :k_exog],
+                order=order,
+                seasonal_order=seasonal_order,
+                trend=trend,
+                measurement_error=measurement_error,
+                simple_differencing=simple_differencing,
+                concentrate_scale=concentrate_scale,
+                mle_regression=False,
+                time_varying_regression=True,
+            )
+            with warnings.catch_warnings():
+                # Start values of the AR and MA terms may be rejected
+                warnings.simplefilter("ignore", EstimationWarning)
+                start_params = mod.start_params
+            assert_equal(mod.k_params, len(mod.param_names))
+            assert_equal(len(start_params), len(mod.param_names))
+            k_params[concentrate_scale] = mod.k_params
+        assert_equal(k_params[True], k_params[False] - 1)
+
+
+def _time_varying_regression_scale_data():
+    rng = np.random.default_rng(20261223)
+    nobs = 120
+    exog = rng.standard_normal((nobs, 1))
+    beta = 0.5 + 0.3 * rng.standard_normal(nobs).cumsum()
+    endog = 1.0 + exog[:, 0] * beta + rng.standard_normal(nobs)
+    return endog, exog
+
+
+def test_time_varying_regression_concentrate_scale_profile():
+    # Without a state error (no ARMA terms, trend or differencing) the
+    # concentrated scale is the measurement error variance, and the only
+    # parameter is the variance ratio of the coefficient. Both variances
+    # were ratios to the scale, so the likelihood was flat along their
+    # common scaling.
+    endog, exog = _time_varying_regression_scale_data()
+    kwargs = dict(
+        order=(0, 0, 0),
+        mle_regression=False,
+        time_varying_regression=True,
+        use_exact_diffuse=True,
+    )
+    mod = sarimax.SARIMAX(endog, exog=exog, **kwargs)
+    mod_conc = sarimax.SARIMAX(endog, exog=exog, concentrate_scale=True, **kwargs)
+    assert_equal(mod.param_names, ["var.x1", "var.measurement_error"])
+    assert_equal(mod_conc.param_names, ["snr.x1"])
+
+    snr = 0.05
+    res_conc = mod_conc.smooth([snr])
+    scale = res_conc.scale
+    # The concentrated loglikelihood is that of the unconcentrated model at
+    # the variances given by the ratio and the scale
+    llf = mod.loglike([snr * scale, scale])
+    assert_allclose(res_conc.llf, llf, rtol=1e-12)
+    # and is the maximum along the common scaling of the variances
+    for factor in [0.5, 0.9, 1.1, 2.0]:
+        assert mod.loglike([factor * snr * scale, factor * scale]) < llf - 1e-3
+
+
+@pytest.mark.parametrize(
+    "order, trend",
+    [((0, 0, 0), "n"), ((0, 0, 0), "c"), ((1, 0, 0), "n"), ((0, 1, 0), "n")],
+    ids=["no-state-error", "trend", "ar1", "d1"],
+)
+def test_time_varying_regression_concentrate_scale_fit(order, trend):
+    # The concentrated fit is the unconcentrated fit. The scale is the
+    # measurement error variance without a state error and sigma2 otherwise,
+    # the last parameter in both cases.
+    endog, exog = _time_varying_regression_scale_data()
+    kwargs = dict(
+        order=order,
+        trend=trend,
+        mle_regression=False,
+        time_varying_regression=True,
+        use_exact_diffuse=True,
+    )
+    mod = sarimax.SARIMAX(endog, exog=exog, **kwargs)
+    mod_conc = sarimax.SARIMAX(endog, exog=exog, concentrate_scale=True, **kwargs)
+    assert_equal(len(mod_conc.param_names), len(mod.param_names) - 1)
+    fit_kwargs = dict(disp=False, method="bfgs", gtol=1e-8)
+    res = mod.fit(**fit_kwargs)
+    res_conc = mod_conc.fit(**fit_kwargs)
+    params_conc = res_conc.params
+    params = np.r_[
+        params_conc[:-1], params_conc[-1] * res_conc.scale, res_conc.scale
+    ]
+    # rtol: where the optimizers stop (both converge)
+    assert_allclose(params, res.params, rtol=1e-6)
+    assert_allclose(res_conc.llf, res.llf, rtol=1e-10)
+    # The concentrated scale counts as a parameter
+    assert_allclose(res_conc.aic, res.aic, rtol=1e-10)
