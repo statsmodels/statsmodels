@@ -789,6 +789,9 @@ class MixedLM(base.LikelihoodModel):
 
     """
 
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("groups", "exog_re")
+
     def __init__(
         self,
         endog,
@@ -808,6 +811,15 @@ class MixedLM(base.LikelihoodModel):
                     f"argument {x} not permitted for MixedLM initialization"
                 )
 
+        from statsmodels.base.data import _match_extra_rows
+
+        extras = _match_extra_rows(
+            type(self).__name__,
+            endog,
+            {"groups": groups, "exog_re": exog_re},
+            kwargs,
+        )
+        groups, exog_re = extras["groups"], extras["exog_re"]
         self.use_sqrt = use_sqrt
 
         # Some defaults, fit sets them again

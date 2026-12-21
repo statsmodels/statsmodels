@@ -363,6 +363,10 @@ class GLM(base.LikelihoodModel):
     and statistics based on it, such AIC or likelihood ratio tests, are not
     appropriate.
     """
+
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("offset", "exposure", "freq_weights", "var_weights")
+
     # Maximum number of endogenous variables when using a formula
     _formula_max_endog = 2
 
@@ -400,6 +404,21 @@ class GLM(base.LikelihoodModel):
 
         if type(self) is GLM:
             self._check_kwargs(kwargs, ["n_trials"])
+        from statsmodels.base.data import _match_extra_rows
+
+        extras = _match_extra_rows(
+            type(self).__name__,
+            endog,
+            {
+                "offset": offset,
+                "exposure": exposure,
+                "freq_weights": freq_weights,
+                "var_weights": var_weights,
+            },
+            kwargs,
+        )
+        offset, exposure = extras["offset"], extras["exposure"]
+        freq_weights, var_weights = extras["freq_weights"], extras["var_weights"]
 
         if (family is not None) and not isinstance(
             family.link, tuple(family.safe_links)

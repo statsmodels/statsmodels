@@ -619,6 +619,11 @@ class TreatmentEffect:
         # Note _cov_type is only for preliminary estimators,
         # cov in GMM always corresponds to HC0
         self.__dict__.update(kwds)  # currently not used
+        from statsmodels.base.covtype import _match_model_rows
+
+        treatment = _match_model_rows(
+            model, {"treatment": treatment}, "TreatmentEffect"
+        )["treatment"]
         self.treatment = array_like(treatment, "treatment", ndim=1)
         if not np.isin(self.treatment, [0, 1]).all():
             raise ValueError(

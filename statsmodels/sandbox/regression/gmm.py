@@ -90,6 +90,11 @@ class IV2SLS(LikelihoodModel):
 
     def __init__(self, endog, exog, instrument=None):
         _warn_deprecated("IV2SLS", "linearmodels.iv.IV2SLS")
+        from statsmodels.base.data import _match_extra_rows
+
+        instrument = _match_extra_rows(
+            type(self).__name__, endog, {"instrument": instrument}
+        )["instrument"]
         self.instrument, self.instrument_names = _ensure_2d(instrument, True)
         super().__init__(endog, exog)
         # RegressionResults expects these on the model
