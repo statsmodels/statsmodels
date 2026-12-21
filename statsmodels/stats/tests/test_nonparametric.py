@@ -411,6 +411,20 @@ def test_rank_compare_ord_column_counts(column):
         rank_compare_2ordinal(np.array(new)[None, :], active)
 
 
+@pytest.mark.parametrize(
+    "count1, count2", [([3, 7, 12], [5]), ([5], [3, 7, 12]), ([3, 7, 12], [5, 6])]
+)
+def test_rank_compare_ord_length_mismatch(count1, count2):
+    # a single count was broadcast against the categories of the other sample
+    # and gave prob1 = 0.5, other lengths raised a broadcasting error
+    msg = (
+        "count1 and count2 must have the same number of categories, got "
+        f"{len(count1)} and {len(count2)}"
+    )
+    with pytest.raises(ValueError, match=msg):
+        rank_compare_2ordinal(count1, count2)
+
+
 def test_rank_compare_ord():
     # compare ordinal count version with full version
     # Example from Munzel and Hauschke 2003
