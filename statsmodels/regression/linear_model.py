@@ -45,7 +45,7 @@ from scipy.linalg.lapack import get_lapack_funcs
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
 from statsmodels.emplike.descriptive import _inside_hull
-from statsmodels.emplike.elregress import _ELRegOpts
+from statsmodels.emplike.elregress import _ELRegOpts, _subset_impossible
 
 # need import in module instead of lazily to copy `__doc__`
 from statsmodels.regression._prediction import PredictionResults
@@ -4904,7 +4904,15 @@ class OLSResults(RegressionResults):
         ConvergenceWarning
             If the optimization over the nuisance parameters does not
             converge.  The statistic is then the smallest value found, which
-            may be too large, and the p-value may be too small.
+            may be too large, and the p-value may be too small.  Also if the
+            Newton iteration for the Lagrange multiplier does not converge at
+            the smallest value found, and no weights meet the hypothesis
+            there, unless no weights meet it for any nuisance parameters as
+            described in the notes.
+
+            .. versionchanged:: 0.16.0
+
+               The statistic was returned without a warning.
 
         Notes
         -----
@@ -4915,6 +4923,16 @@ class OLSResults(RegressionResults):
         statistic is ``inf``, the p-value is 0 and the weights are nan.  A
         linear program checks this when the Newton iteration for the
         Lagrange multiplier does not converge.
+
+        If the only parameter that is not tested is the coefficient of a
+        constant column, positive weights meet the hypothesis only if their
+        covariance of each tested regressor with
+        ``endog - exog[:, param_nums] @ b0_vals`` is 0.  If the products of
+        the differences of pairs of observations of the two have a common
+        sign for some tested regressor, no weights do, and the statistic is
+        ``inf``, the p-value is 0 and the weights and the nuisance parameter
+        are nan.  For a single tested slope, these are the slopes outside
+        the range of the slopes between pairs of observations.
 
         .. versionchanged:: 0.16.0
 
@@ -4999,15 +5017,37 @@ class OLSResults(RegressionResults):
                 )
             # the minimum and the warning flag, the last of the full output
             llr, warnflag = opt[1], opt[-1]
-            if warnflag:
-                name = "Nelder-Mead" if method == "nm" else "Powell"
-                warnings.warn(
-                    f"The {name} optimization over the nuisance parameters "
-                    "did not converge, so the statistic may be too large and "
-                    "the p-value too small.",
-                    ConvergenceWarning,
-                    stacklevel=2,
-                )
+            # the weights and the parameters at the minimum, not at the last
+            # point that was tried
+            opt_fun_inst._opt_nuis_regress(opt[0], *args)
+            if not opt_fun_inst._converged and _subset_impossible(
+                self.model.endog, self.model.exog, param_nums, b0_vals
+            ):
+                # the Newton iteration fails for every value of the constant
+                llr = np.inf
+                opt_fun_inst.new_weights = np.full(len(self.model.endog), np.nan)
+                new_params = np.array(opt_fun_inst.new_params, dtype=float)
+                new_params[np.delete(np.arange(len(params)), param_nums)] = np.nan
+                opt_fun_inst.new_params = new_params
+            else:
+                if warnflag:
+                    name = "Nelder-Mead" if method == "nm" else "Powell"
+                    warnings.warn(
+                        f"The {name} optimization over the nuisance parameters "
+                        "did not converge, so the statistic may be too large and "
+                        "the p-value too small.",
+                        ConvergenceWarning,
+                        stacklevel=2,
+                    )
+                if not opt_fun_inst._converged:
+                    warnings.warn(
+                        "The Newton iteration for the Lagrange multiplier did not "
+                        "converge at the minimum over the nuisance parameters, so "
+                        "the weights do not meet the hypothesis and the statistic "
+                        "may be wrong.",
+                        ConvergenceWarning,
+                        stacklevel=2,
+                    )
 
             # 1 - stats.chi2.cdf(llr, df) loses the upper tail
             pval = stats.chi2.sf(llr, len(param_nums))

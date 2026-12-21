@@ -72,6 +72,38 @@ def _warn_not_converged(warnflag, optimizer, nuisance):
         )
 
 
+def _warn_newton(nuisance):
+    """
+    Warn if the Newton iteration did not converge at the smallest statistic
+
+    No weights that meet the hypothesis were found at the nuisance parameters
+    of the smallest statistic, so that it is not an empirical likelihood
+    ratio statistic.
+    """
+    warnings.warn(
+        "The Newton iteration for the Lagrange multiplier did not converge at "
+        f"the minimum over {nuisance}, so the weights do not meet the "
+        "hypothesis and the statistic may be wrong.",
+        ConvergenceWarning,
+        stacklevel=3,
+    )
+
+
+def _log_star(z, nobs):
+    """
+    Owen's pseudo-logarithm, log extended below 1 / nobs by a quadratic
+
+    The quadratic has the value and the first two derivatives of the log at
+    1 / nobs, so that the function is concave and defined everywhere.
+    """
+    out = np.empty_like(z)
+    small = z < 1.0 / nobs
+    out[~small] = np.log(z[~small])
+    nz = nobs * z[small]
+    out[small] = np.log(1.0 / nobs) - 1.5 + nz * (2.0 - nz / 2)
+    return out
+
+
 def _warn_return_weights(name):
     """Emit the ``return_weights`` variable-arity FutureWarning for ``name``."""
     warnings.warn(
@@ -270,6 +302,295 @@ def _inside_hull(est_vect):
     return res.status == 0 and -res.fun > np.sqrt(np.finfo(float).eps)
 
 
+def _concordance(x, y):
+    """
+    The common sign of the products of the differences of pairs
+
+    Parameters
+    ----------
+    x, y : ndarray
+        1-d arrays of the same length.
+
+    Returns
+    -------
+    int
+        1 if no product ``(x[i] - x[j]) * (y[i] - y[j])`` is negative and
+        one is positive, -1 if no product is positive and one is negative,
+        and 0 otherwise.
+
+    Notes
+    -----
+    The weighted covariance of x and y is half the weighted sum of these
+    products over all pairs, with the products of the weights.  If the
+    result is 1 or -1, every positive weighting has a covariance of that
+    sign, so that a covariance of 0 or of the other sign is impossible.
+    No product is negative if, and only if, every y of a group of equal x is
+    at least every y of the groups with a smaller x.
+    """
+    order = np.lexsort((y, x))
+    x = x[order]
+    y = y[order]
+    start = np.flatnonzero(np.r_[True, x[1:] != x[:-1]])
+    if start.size < 2:
+        return 0
+    low = np.minimum.reduceat(y, start)
+    high = np.maximum.reduceat(y, start)
+    increasing = np.all(np.maximum.accumulate(high)[:-1] <= low[1:])
+    decreasing = np.all(np.minimum.accumulate(low)[:-1] >= high[1:])
+    if increasing and not decreasing:
+        return 1
+    if decreasing and not increasing:
+        return -1
+    return 0
+
+
+def _corr_start(endog, corr0):
+    """
+    Means and variances of positive weights with a given correlation
+
+    Parameters
+    ----------
+    endog : ndarray
+        The data, with two columns that are not constant.
+    corr0 : float
+        The correlation.
+
+    Returns
+    -------
+    ndarray or None
+        The means and the variances, in the order of the nuisance parameters
+        of ``test_corr``, or None if this construction finds no such weights.
+
+    Notes
+    -----
+    The weights mix equal weights with two observations whose differences
+    have a product of the sign needed, so that their correlation is 1 or -1.
+    One of the two is an observation with the smallest or the largest sum,
+    or difference, of the standardized variables, and the other has the
+    largest product with it.  The correlation of the mixture moves from the
+    sample correlation towards 1 or -1 as the share of the pair grows, and a
+    root finder chooses the share.  Every weight is positive, so that the
+    estimating equations of ``test_corr`` have a solution at these means and
+    variances.
+    """
+    nobs = endog.shape[0]
+    std = (endog - endog.mean(0)) / endog.std(0)
+    sample = np.mean(std[:, 0] * std[:, 1])
+    sign = np.sign(corr0 - sample)
+    if sign == 0 or not abs(corr0) < 1:
+        return None
+    along = std[:, 0] + sign * std[:, 1]
+    best = 0.0
+    for first in (np.argmin(along), np.argmax(along)):
+        diff = std[first] - std
+        prod = sign * diff[:, 0] * diff[:, 1]
+        if prod.max() > best:
+            best = prod.max()
+            pair = [first, np.argmax(prod)]
+    if not best > 0:
+        return None
+
+    def weights(share):
+        w = np.full(nobs, (1 - share) / nobs)
+        w[pair] += share / 2
+        return w
+
+    def corr_diff(share):
+        w = weights(share)
+        dev = std - w @ std
+        cov = (w * dev.T) @ dev
+        return cov[0, 1] / np.sqrt(cov[0, 0] * cov[1, 1]) - corr0
+
+    # the largest share of the pair, which keeps every weight positive
+    largest = 1 - 1e-8
+    if not sign * corr_diff(largest) > 0:
+        return None
+    share = optimize.brentq(corr_diff, 0.0, largest, xtol=1e-300)
+    w = weights(share)
+    mean = w @ endog
+    var = w @ (endog - mean) ** 2
+    return np.array([mean[0], var[0], mean[1], var[1]])
+
+
+def _moment_start(endog, skew0=None, kurt0=None):
+    """
+    Mean and variance of positive weights with a given skewness or kurtosis
+
+    Parameters
+    ----------
+    endog : ndarray
+        The data, a 1-d array.
+    skew0 : float, optional
+        The skewness.
+    kurt0 : float, optional
+        The excess kurtosis.  If both `skew0` and `kurt0` are given, the
+        weights have both.
+
+    Returns
+    -------
+    ndarray or None
+        The mean and the variance, or None if this construction finds no
+        such weights.
+
+    Notes
+    -----
+    The weights mix equal weights, with a share of at least 1e-8, with point
+    masses: on the smallest or the largest observation for the skewness, and
+    on the observation closest to the mean or equally on the smallest and
+    the largest for the kurtosis.  A root finder chooses the share of the
+    point masses.
+
+    For both, the point masses are on the smallest, the largest and a middle
+    observation, with nearly all of the weight.  Weights on two points have
+    an excess kurtosis of the squared skewness less 2, and the kurtosis
+    grows without bound as the weight of one point approaches 1, so that
+    weights on three points can have any skewness with a larger kurtosis.
+    For each split between the smallest and the largest observation of the
+    weight that is not on the middle one, a root finder chooses a weight of
+    the middle observation below or above the one with the smallest
+    kurtosis at which the kurtosis is `kurt0`.  A second root finder
+    chooses the split with the skewness `skew0`.  The search can miss the
+    weights, and it tries up to five middle observations, the closest to
+    the mean first.
+    """
+    std = endog.std()
+    if std == 0:
+        return None
+    z = (endog - endog.mean()) / std
+    # the raw moments of the standardized data
+    base = np.array([np.mean(z**power) for power in range(1, 5)])
+
+    def moments(share, values, masses):
+        # the mean, variance, skewness and excess kurtosis of the mixture of
+        # equal weights and point masses at values, a column of masses each
+        powers = np.asarray(values, dtype=float) ** np.arange(1, 5)[:, None]
+        raw = (1 - share) * base[:, None] + share * (powers @ np.asarray(masses))
+        mean = raw[0]
+        var = raw[1] - mean**2
+        third = raw[2] - 3 * mean * raw[1] + 2 * mean**3
+        fourth = raw[3] - 4 * mean * raw[2] + 6 * mean**2 * raw[1] - 3 * mean**4
+        return mean, var, third / var**1.5, fourth / var**2 - 3
+
+    def solve(func, lower, upper):
+        # a root of func between lower and upper, if it changes sign there
+        flow, fupp = func(lower), func(upper)
+        if not (np.isfinite(flow) and np.isfinite(fupp) and flow * fupp < 0):
+            return None
+        try:
+            root, info = optimize.brentq(
+                func, lower, upper, xtol=1e-300, full_output=True, disp=False
+            )
+        except ValueError:
+            # func is nan between lower and upper
+            return None
+        return root if info.converged else None
+
+    # the largest share of the point masses, which keeps every weight positive
+    largest = 1 - 1e-8
+    low, high = z.min(), z.max()
+    inside = z[(z > low) & (z < high)]
+    if kurt0 is None or (skew0 is not None and inside.size == 0):
+        # The skewness grows without bound with the share of the smallest
+        # observation, and falls with that of the largest.  Weights on two
+        # values have the excess kurtosis of their skewness.
+        values = [low if skew0 > base[2] else high]
+        masses = np.ones((1, 1))
+        share = solve(lambda s: moments(s, values, masses)[2][0] - skew0, 0, largest)
+    elif skew0 is None:
+        if kurt0 > base[3] - 3:
+            values, masses = [z[np.argmin(np.abs(z))]], np.ones((1, 1))
+        else:
+            values, masses = [low, high], np.full((2, 1), 0.5)
+        share = solve(lambda s: moments(s, values, masses)[3][0] - kurt0, 0, largest)
+    else:
+        if not kurt0 > skew0**2 - 2:
+            return None
+        share = largest
+        ends = np.logspace(-8, -1, 15)
+        grid = np.r_[0, ends, np.linspace(0.1, 0.9, 33), 1 - ends[::-1]]
+
+        def split(upper, mid):
+            mid = np.atleast_1d(mid)
+            return np.array([(1 - mid) * (1 - upper), mid, (1 - mid) * upper])
+
+        def three_points(values):
+            # the masses on values with the skewness and the kurtosis, or None
+
+            def kurt_diff(mid, upper):
+                return moments(share, values, split(upper, mid))[3][0] - kurt0
+
+            def mid_root(upper, last):
+                # The weight of the middle observation below or above the
+                # smallest kurtosis at which the kurtosis is kurt0. Starting
+                # from weights on two points, the kurtosis falls and then
+                # grows without bound.
+                kurt = moments(share, values, split(upper, grid))[3]
+                pos = np.argmin(kurt)
+                lowest = optimize.minimize_scalar(
+                    kurt_diff,
+                    bounds=(grid[max(pos - 1, 0)], grid[min(pos + 1, grid.size - 1)]),
+                    args=(upper,),
+                    method="bounded",
+                    options={"xatol": 1e-14},
+                ).x
+                if last:
+                    return solve(lambda m: kurt_diff(m, upper), lowest, grid[-1])
+                return solve(lambda m: kurt_diff(m, upper), 0.0, lowest)
+
+            def skew_diff(upper, last):
+                mid = mid_root(upper, last)
+                if mid is None:
+                    return np.nan
+                return moments(share, values, split(upper, mid))[2][0] - skew0
+
+            # The first and the last weight with the kurtosis kurt0 meet where
+            # the kurtosis stops reaching kurt0, and the splits next to these
+            # points are added to the search.
+            uppers = list(grid)
+            found = np.array([mid_root(upper, True) is not None for upper in grid])
+            for pos in np.flatnonzero(found[:-1] != found[1:]):
+                inner, outer = grid[pos], grid[pos + 1]
+                if not found[pos]:
+                    inner, outer = outer, inner
+                for _ in range(50):
+                    half = (inner + outer) / 2
+                    if mid_root(half, True) is None:
+                        outer = half
+                    else:
+                        inner = half
+                uppers.append(inner)
+            uppers = np.unique(uppers)
+            for last in (True, False):
+                diffs = np.array([skew_diff(upper, last) for upper in uppers])
+
+                def branch(upper, last=last):
+                    return skew_diff(upper, last)
+
+                for pos in np.flatnonzero(diffs[:-1] * diffs[1:] < 0):
+                    upper = solve(branch, uppers[pos], uppers[pos + 1])
+                    if upper is not None:
+                        return split(upper, mid_root(upper, last))
+            return None
+
+        # up to five middle observations, the closest to the mean first
+        middle = np.unique(inside)
+        for value in middle[np.argsort(np.abs(middle))][:5]:
+            values = [low, value, high]
+            masses = three_points(values)
+            if masses is not None:
+                break
+        else:
+            return None
+    if share is None:
+        return None
+    mean, var, skew, kurt = (val[0] for val in moments(share, values, masses))
+    # the root finders can stop at a jump, where the moments are not those
+    for val, target in ((skew, skew0), (kurt, kurt0)):
+        if target is not None and not np.isclose(val, target, rtol=1e-6, atol=1e-6):
+            return None
+    return np.array([endog.mean() + std * mean, std**2 * var])
+
+
 def DescStat(endog):
     """
     Return an instance to conduct inference on descriptive statistics
@@ -424,6 +745,15 @@ class _OptFuncts:
         equations by least squares, so that a column of zeros, whose
         restriction holds for all weights, and repeated columns need no
         ridge on the Hessian.
+
+        The multiplier maximizes the sum of the weighted pseudo-logarithms
+        of ``sum(weights) + est_vect @ eta``, a concave function.  If 50
+        Newton steps do not converge, which happens close to the boundary of
+        the hypotheses that some weights meet, where a full step can
+        overshoot, up to 100 steps that are halved until they do not
+        decrease that sum are tried, until the multiplier shows that no
+        weights solve the equations.  If these do not converge either, the
+        multiplier of the first iteration is returned.
         """
         nobs = len(est_vect)
         # a column of zeros is left as it is
@@ -432,23 +762,46 @@ class _OptFuncts:
         est_vect = est_vect / scale
         # keep one dimension when there is a single estimating equation, and
         # use the multiplier of the scaled columns
-        eta = np.ravel(eta) * scale
-        converged = False
-        for _ in range(50):
-            hess = self._hess(eta, est_vect, weights, nobs)
-            if not np.all(np.isfinite(hess)):
-                break
-            grad = self._grad(eta, est_vect, weights, nobs)
-            step = np.linalg.lstsq(hess, grad, rcond=None)[0]
-            eta = eta - step
-            if np.all(np.abs(step) <= 1e-8):
-                # The weights sum to 1 at the solution. When no weights solve
-                # the equations the multiplier grows without bound, until
-                # least squares drops the direction in which it grows and the
-                # step is small with weights that sum to much less than 1.
-                total = np.sum(weights / (np.sum(weights) + est_vect @ eta))
-                converged = abs(total - 1) <= 1e-8
-                break
+        start = np.ravel(eta) * scale
+        total = np.sum(weights)
+
+        def objective(eta):
+            return np.sum(weights * _log_star(total + est_vect @ eta, nobs))
+
+        def iterate(eta, maxiter, damped):
+            current = objective(eta)
+            for _ in range(maxiter):
+                hess = self._hess(eta, est_vect, weights, nobs)
+                if not np.all(np.isfinite(hess)):
+                    break
+                grad = self._grad(eta, est_vect, weights, nobs)
+                step = np.linalg.lstsq(hess, grad, rcond=None)[0]
+                if damped:
+                    trial = objective(eta - step)
+                    while not trial >= current and np.any(np.abs(step) > 1e-8):
+                        step = step / 2
+                        trial = objective(eta - step)
+                    current = trial
+                eta = eta - step
+                if damped and np.all(est_vect @ eta > 0):
+                    # every weighted sum of the rows has a positive product
+                    # with eta, so that no weights solve the equations
+                    return eta, False
+                if np.all(np.abs(step) <= 1e-8):
+                    # The weights sum to 1 at the solution. When no weights
+                    # solve the equations the multiplier grows without bound,
+                    # until least squares drops the direction in which it
+                    # grows and the step is small with weights that sum to
+                    # much less than 1.
+                    wsum = np.sum(weights / (total + est_vect @ eta))
+                    return eta, abs(wsum - 1) <= 1e-8
+            return eta, False
+
+        eta, converged = iterate(start, 50, False)
+        if not converged:
+            damped, converged = iterate(start, 100, True)
+            if converged:
+                eta = damped
         eta = eta / scale
         if return_converged:
             return eta, converged
@@ -599,10 +952,11 @@ class _OptFuncts:
             ((endog - nuis_params[0]) ** 3) / (nuis_params[1] ** 1.5)
         ) - self.skew0
         est_vect = np.column_stack((mu_data, sig_data, skew_data))
-        eta_star = self._modif_newton(
+        eta_star, self._converged = self._modif_newton(
             np.zeros(3),
             est_vect,
             np.ones(nobs) * (1.0 / nobs),
+            return_converged=True,
         )
         denom = 1.0 + np.dot(eta_star, est_vect.T)
         self.new_weights = 1.0 / nobs * 1.0 / denom
@@ -1045,6 +1399,17 @@ class DescStatUV(_OptFuncts):
                SciPy's ``OptimizeWarning`` about its ``maxfun`` argument was
                issued instead.
 
+        ConvergenceWarning
+            If the Newton iteration for the Lagrange multiplier does not
+            converge at the smallest value found, so that the weights do
+            not meet the hypothesis.  Infinite statistics, described in the
+            notes, are not warned about.
+
+            .. versionchanged:: 0.16.0
+
+               The statistic, which is then not an empirical likelihood
+               ratio statistic, was returned without a warning.
+
         Notes
         -----
         Positive weights on the observations give a variance that is at most
@@ -1060,6 +1425,12 @@ class DescStatUV(_OptFuncts):
            Such a `sig2_0` gave a large finite statistic, which depended on
            the iteration limit of the Newton iteration for the Lagrange
            multiplier, with weights that did not sum to 1.
+
+        .. versionchanged:: 0.16.0
+
+           The Newton iteration halves steps that overshoot, so that it
+           converges close to the bound.  A `sig2_0` close to it gave a large
+           statistic, with weights that did not sum to 1.
 
         Examples
         --------
@@ -1084,6 +1455,8 @@ class DescStatUV(_OptFuncts):
         )
         # the minimum and the error flag, the second and third of the output
         llr = res[1]
+        # the weights at the minimum, not at the last point that was tried
+        self._opt_var(res[0])
         bound = ((mu_max - mu_min) / 2) ** 2
         if not self._converged and (
             sig2_0 < 0 or sig2_0 > bound or sig2_0 == 0 < bound
@@ -1094,6 +1467,8 @@ class DescStatUV(_OptFuncts):
             self.new_weights = np.full(self.nobs, np.nan)
         else:
             _warn_not_converged(res[2], "bounded", "the mean")
+            if not self._converged:
+                _warn_newton("the mean")
         p_val = chi2.sf(llr, 1)
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatUV.test_var")
@@ -1218,7 +1593,7 @@ class DescStatUV(_OptFuncts):
         ax.contour(mu_vect, var_vect, z, levels=levs)
         return fig
 
-    def _powell_mean_var(self, opt):
+    def _powell_mean_var(self, opt, skew0=None, kurt0=None):
         """
         Minimize a function of the nuisance mean and variance with Powell
 
@@ -1227,11 +1602,15 @@ class DescStatUV(_OptFuncts):
         opt : callable
             The function to minimize, of an array with the nuisance mean and
             variance.
+        skew0, kurt0 : float, optional
+            The hypothesized skewness and excess kurtosis, for a second start
+            of the search.
 
         Returns
         -------
         tuple
-            The full output of ``optimize.fmin_powell``.
+            The full output of ``optimize.fmin_powell``.  The weights and
+            whether the Newton iteration converged are those at the minimum.
 
         Notes
         -----
@@ -1239,6 +1618,11 @@ class DescStatUV(_OptFuncts):
         the variance ``var * exp(b)``, from the sample mean and variance at
         ``(0, 0)``.  The variance stays positive, and the steps of the search
         do not depend on the location and the scale of the data.
+
+        If no weights meet the hypothesis with the sample mean and variance,
+        the search also starts from the mean and the variance of weights
+        that do, if ``_moment_start`` finds them, and the smaller minimum at
+        which the Newton iteration converges is kept.
         """
         mean = self.endog.mean()
         var = self.endog.var()
@@ -1247,7 +1631,24 @@ class DescStatUV(_OptFuncts):
         def objective(params):
             return opt(np.array([mean + std * params[0], var * np.exp(params[1])]))
 
-        return optimize.fmin_powell(objective, np.zeros(2), full_output=1, disp=0)
+        def search(start):
+            res = optimize.fmin_powell(objective, start, full_output=1, disp=0)
+            # the weights at the minimum, not at the last point that was tried
+            objective(res[0])
+            return res, self._converged
+
+        objective(np.zeros(2))
+        start_converged = self._converged
+        res, converged = search(np.zeros(2))
+        if not start_converged and var > 0:
+            start = _moment_start(self.endog, skew0, kurt0)
+            if start is not None:
+                start = np.array([(start[0] - mean) / std, np.log(start[1] / var)])
+                other, other_converged = search(start)
+                if (other_converged, -other[1]) > (converged, -res[1]):
+                    res = other
+            objective(res[0])
+        return res
 
     def test_skew(self, skew0, return_weights=False, *, result_object=None):
         """
@@ -1299,13 +1700,35 @@ class DescStatUV(_OptFuncts):
             .. versionchanged:: 0.16.0
 
                The statistic was returned without a warning.
+
+        ConvergenceWarning
+            If the Newton iteration for the Lagrange multiplier does not
+            converge at the smallest value found, so that the weights do
+            not meet the hypothesis.
+
+            .. versionchanged:: 0.16.0
+
+               The statistic, which is then not an empirical likelihood
+               ratio statistic, was returned without a warning.
+
+        Notes
+        -----
+        If no weights meet the hypothesis with the sample mean and variance,
+        the search over the mean and the variance also starts from those of
+        weights that do, and the smaller of the two minima is used.
+
+        .. versionchanged:: 0.16.0
+
+           Only the sample mean and variance were used as a start.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         self.skew0 = skew0
-        res = self._powell_mean_var(self._opt_skew)
+        res = self._powell_mean_var(self._opt_skew, skew0=skew0)
         # the minimum and the warning flag, the last of the output
         llr = res[1]
         _warn_not_converged(res[-1], "Powell", "the mean and the variance")
+        if not self._converged:
+            _warn_newton("the mean and the variance")
         p_val = chi2.sf(llr, 1)
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatUV.test_skew")
@@ -1364,6 +1787,17 @@ class DescStatUV(_OptFuncts):
 
                The statistic was returned without a warning.
 
+        ConvergenceWarning
+            If the Newton iteration for the Lagrange multiplier does not
+            converge at the smallest value found, so that the weights do
+            not meet the hypothesis.  Infinite statistics, described in the
+            notes, are not warned about.
+
+            .. versionchanged:: 0.16.0
+
+               The statistic, which is then not an empirical likelihood
+               ratio statistic, was returned without a warning.
+
         Notes
         -----
         `kurt0` is an excess kurtosis, which is at least -2 for every
@@ -1377,10 +1811,20 @@ class DescStatUV(_OptFuncts):
            Such a `kurt0` gave a large finite statistic, which depended on
            the iteration limit of the Newton iteration for the Lagrange
            multiplier.
+
+        Notes
+        -----
+        If no weights meet the hypothesis with the sample mean and variance,
+        the search over the mean and the variance also starts from those of
+        weights that do, and the smaller of the two minima is used.
+
+        .. versionchanged:: 0.16.0
+
+           Only the sample mean and variance were used as a start.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         self.kurt0 = kurt0
-        res = self._powell_mean_var(self._opt_kurt)
+        res = self._powell_mean_var(self._opt_kurt, kurt0=kurt0)
         # the minimum and the warning flag, the last of the output
         llr = res[1]
         if not self._converged and kurt0 < -2:
@@ -1390,6 +1834,8 @@ class DescStatUV(_OptFuncts):
             self.new_weights = np.full(self.nobs, np.nan)
         else:
             _warn_not_converged(res[-1], "Powell", "the mean and the variance")
+            if not self._converged:
+                _warn_newton("the mean and the variance")
         p_val = chi2.sf(llr, 1)
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatUV.test_kurt")
@@ -1452,6 +1898,17 @@ class DescStatUV(_OptFuncts):
 
                The statistic was returned without a warning.
 
+        ConvergenceWarning
+            If the Newton iteration for the Lagrange multiplier does not
+            converge at the smallest value found, so that the weights do
+            not meet the hypothesis.  Infinite statistics, described in the
+            notes, are not warned about.
+
+            .. versionchanged:: 0.16.0
+
+               The statistic, which is then not an empirical likelihood
+               ratio statistic, was returned without a warning.
+
         Notes
         -----
         `kurt0` is an excess kurtosis.  The excess kurtosis of every
@@ -1459,27 +1916,45 @@ class DescStatUV(_OptFuncts):
         inequality), so the empirical likelihood ratio is 0 for every mean
         and variance if `kurt0` is smaller than ``skew0 ** 2 - 2``, and the
         test statistic is infinite: ``llr`` is ``inf``, the p-value is 0 and
-        the weights are nan.
+        the weights are nan.  Every weighting of data with only two distinct
+        values has an excess kurtosis of exactly ``skew0 ** 2 - 2``, so that
+        the statistic is also infinite if `kurt0` is larger for such data.
 
         .. versionchanged:: 0.16.0
 
            Such a hypothesis gave a large finite statistic, which depended on
            the iteration limit of the Newton iteration for the Lagrange
            multiplier, or nan.
+
+        Notes
+        -----
+        If no weights meet the hypothesis with the sample mean and variance,
+        the search over the mean and the variance also starts from those of
+        weights that do, and the smaller of the two minima is used.
+
+        .. versionchanged:: 0.16.0
+
+           Only the sample mean and variance were used as a start.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         self.skew0 = skew0
         self.kurt0 = kurt0
-        res = self._powell_mean_var(self._opt_skew_kurt)
+        res = self._powell_mean_var(self._opt_skew_kurt, skew0, kurt0)
         # the minimum and the warning flag, the last of the output
         llr = res[1]
-        if not self._converged and kurt0 < skew0**2 - 2:
-            # Pearson's inequality: the Newton iteration fails for every mean
-            # and variance
+        # Pearson's inequality, which every weighting of data with two values
+        # meets with equality
+        two_values = np.unique(self.endog).size == 2
+        if not self._converged and (
+            kurt0 < skew0**2 - 2 or (two_values and kurt0 > skew0**2 - 2)
+        ):
+            # the Newton iteration fails for every mean and variance
             llr = np.inf
             self.new_weights = np.full(self.nobs, np.nan)
         else:
             _warn_not_converged(res[-1], "Powell", "the mean and the variance")
+            if not self._converged:
+                _warn_newton("the mean and the variance")
         p_val = chi2.sf(llr, 2)
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatUV.test_joint_skew_kurt")
@@ -1901,18 +2376,44 @@ class DescStatMV(_OptFuncts):
 
                The statistic was returned without a warning.
 
+        ConvergenceWarning
+            If the Newton iteration for the Lagrange multiplier does not
+            converge at the smallest value found, so that the weights do
+            not meet the hypothesis.  Infinite statistics, described in the
+            notes, are not warned about.
+
+            .. versionchanged:: 0.16.0
+
+               The statistic, which is then not an empirical likelihood
+               ratio statistic, was returned without a warning.
+
         Notes
         -----
         The empirical likelihood ratio is 0 for every mean and variance if
-        the absolute value of `corr0` is larger than 1, and the test
+        no positive weights give the correlation `corr0`, and the test
         statistic is infinite: ``llr`` is ``inf``, the p-value is 0 and the
-        weights are nan.
+        weights are nan.  This is the case if the absolute value of `corr0`
+        is larger than 1, if the data are on a line and `corr0` is not the
+        sign of its slope, and if no pair of observations has a negative
+        product of the differences of the two variables while some pair has
+        a positive one and `corr0` is not positive, or the reverse.
 
         .. versionchanged:: 0.16.0
 
            Such a `corr0` gave a large finite statistic, which depended on
            the iteration limit of the Newton iteration for the Lagrange
            multiplier.
+
+        If no weights give the correlation `corr0` with the sample means and
+        variances, the search over the means and the variances also starts
+        from those of weights that do, and the smaller of the two minima is
+        used.
+
+        .. versionchanged:: 0.16.0
+
+           Only the sample means and variances were used as a start, and a
+           `corr0` far from the sample correlation gave a large statistic
+           with weights that did not sum to 1.
 
         .. versionchanged:: 0.16.0
 
@@ -1940,16 +2441,49 @@ class DescStatMV(_OptFuncts):
         def objective(params):
             return self._opt_correl(units * params, corr0, endog, nobs, x0, weights0)
 
-        res = optimize.fmin(objective, nuis0, full_output=1, disp=0)
+        def search(start):
+            res = optimize.fmin(objective, start, full_output=1, disp=0)
+            # whether the Newton iteration converges at the minimum
+            objective(res[0])
+            return res, self._converged
+
+        objective(nuis0)
+        start_converged = self._converged
+        res, converged = search(nuis0)
+        if not start_converged and np.all(var > 0):
+            # No weights give the hypothesized correlation with the means and
+            # the variances of the data.  The search also starts where some
+            # weights do, if this finds such a point, and the smaller minimum
+            # at which the Newton iteration converges is kept.
+            start = _corr_start(endog, corr0)
+            if start is not None:
+                other, other_converged = search(start / units)
+                if (other_converged, -other[1]) > (converged, -res[1]):
+                    res = other
         # the minimum and the warning flag, the last of the output
-        llr = res[1]
-        if not self._converged and abs(corr0) > 1:
-            # the Cauchy-Schwarz inequality: the Newton iteration fails for
-            # every mean and variance
+        llr = objective(res[0])
+        sign = _concordance(endog[:, 0], endog[:, 1])
+        # the rank of the standardized data does not depend on the units
+        collinear = np.all(var > 0) and (
+            np.linalg.matrix_rank((endog - mean) / np.sqrt(var)) < 2
+        )
+        impossible = (
+            # the Cauchy-Schwarz inequality
+            abs(corr0) > 1
+            # every weighting has a covariance of the sign of every pair
+            or sign * corr0 < 0
+            or (sign != 0 and corr0 == 0)
+            # every weighting of points on a line has a correlation of 1 or -1
+            or (collinear and abs(corr0) < 1)
+        )
+        if not self._converged and impossible:
+            # the Newton iteration fails for every mean and variance
             llr = np.inf
             self.new_weights = np.full(nobs, np.nan)
         else:
             _warn_not_converged(res[-1], "Nelder-Mead", "the means and the variances")
+            if not self._converged:
+                _warn_newton("the means and the variances")
         p_val = chi2.sf(llr, 1)
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatMV.test_corr")

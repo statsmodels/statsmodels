@@ -235,7 +235,9 @@ class ANOVA(_ANOVAOpt):
             If ``mu`` is None and the Powell optimization over the common
             mean does not converge.  The statistic is then the smallest
             value found, which may be too large, and the p-value may be
-            too small.
+            too small.  Also if the Newton iteration for the Lagrange
+            multiplier does not converge at the common mean, unless no
+            weights meet the hypothesis as described in the notes.
 
             .. versionchanged:: 0.16.0
 
@@ -304,6 +306,8 @@ class ANOVA(_ANOVAOpt):
                 # the minimum and the warning flag, the last of the output
                 llr, warnflag = res[1], res[-1]
                 mu_common = float(np.squeeze(res[0]))
+                # the weights at the minimum, not at the last point tried
+                self._opt_common_mu(mu_common)
             # one restriction is used to estimate the common mean
             df = self.num_groups - 1
         if not self._converged and _no_common_mean(self.endog, mu):
@@ -313,14 +317,23 @@ class ANOVA(_ANOVAOpt):
             self.new_weights = np.full(self.nobs, np.nan)
             if mu is None:
                 mu_common = np.nan
-        elif warnflag:
-            warnings.warn(
-                "The Powell optimization over the common mean did not "
-                "converge, so the statistic may be too large and the "
-                "p-value too small.",
-                ConvergenceWarning,
-                stacklevel=2,
-            )
+        else:
+            if warnflag:
+                warnings.warn(
+                    "The Powell optimization over the common mean did not "
+                    "converge, so the statistic may be too large and the "
+                    "p-value too small.",
+                    ConvergenceWarning,
+                    stacklevel=2,
+                )
+            if not self._converged:
+                warnings.warn(
+                    "The Newton iteration for the Lagrange multiplier did not "
+                    "converge at the common mean, so the weights do not meet the "
+                    "hypothesis and the statistic may be wrong.",
+                    ConvergenceWarning,
+                    stacklevel=2,
+                )
         # 1 - chi2.cdf(llr, df) loses the upper tail to cancellation
         pval = chi2.sf(llr, df)
 
