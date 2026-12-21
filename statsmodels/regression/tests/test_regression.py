@@ -3830,6 +3830,110 @@ def test_glshet2_fit(use_sigma):
     assert_allclose(res.params, _lstsq_weighted(endog, exog, weights), rtol=1e-10)
 
 
+@pytest.mark.parametrize(
+    "form",
+    ["list", "tuple", np.int8, np.uint8, np.intp, np.float32, "series", "frame"],
+)
+@pytest.mark.parametrize("cls_name", ["GLSHet", "GLSHet2"])
+def test_glshet_exog_var_forms(cls_name, form):
+    # exog_var is converted to an array, a 1-d exog_var is a single column
+    from statsmodels.regression import feasible_gls
+
+    rng = np.random.default_rng(141421)
+    nobs = 120
+    x = rng.uniform(0.5, 3, nobs)
+    exog = add_constant(x)
+    endog = exog @ [1.0, 2.0] + np.sqrt(0.2 + x**2) * rng.standard_normal(nobs)
+    # integer values, so that every dtype holds them exactly
+    z = np.round(4 * x**2)
+    if form == "list":
+        exog_var = z.tolist()
+    elif form == "tuple":
+        exog_var = tuple(z.tolist())
+    elif form == "series":
+        exog_var = pd.Series(z, index=np.arange(10, 10 + nobs), name="z")
+    elif form == "frame":
+        exog_var = pd.DataFrame({"z": z})
+    else:
+        exog_var = z.astype(form)
+
+    def fit(value):
+        cls = getattr(feasible_gls, cls_name)
+        with pytest.warns(FutureWarning, match=f"{cls_name} is deprecated"):
+            mod = cls(endog, exog, value)
+        res = mod.iterative_fit(2) if cls_name == "GLSHet" else mod.fit()
+        return mod, res
+
+    mod, res = fit(exog_var)
+    _, expected = fit(z[:, None])
+    assert isinstance(mod.exog_var, np.ndarray)
+    assert mod.exog_var.shape == (nobs, 1)
+    # the variance regression of the second step, written out
+    params_first = _lstsq_weighted(endog, exog, np.ones(nobs))
+    resid2 = (endog - exog @ params_first) ** 2
+    gamma = np.linalg.lstsq(z[:, None], resid2, rcond=None)[0]
+    # the dtype of exog_var is kept, so the variance regression on a float32
+    # exog_var is in single precision
+    rtol = 1e-6 if form is np.float32 else 1e-10
+    assert_allclose(res.results_residual_regression.params, gamma, rtol=rtol)
+    assert_allclose(res.params, expected.params, rtol=rtol)
+    assert_allclose(res.bse, expected.bse, rtol=rtol)
+
+
+def test_glshet_without_exog_var():
+    # without exog_var a single iteration is the WLS fit with the given
+    # weights; updating the weights needs exog_var
+    from statsmodels.regression.feasible_gls import GLSHet
+
+    rng = np.random.default_rng(173205)
+    nobs = 80
+    exog = add_constant(rng.standard_normal(nobs))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(nobs)
+    weights = rng.uniform(0.5, 2.0, nobs)
+    with pytest.warns(FutureWarning, match="GLSHet is deprecated"):
+        mod = GLSHet(endog, exog, weights=weights)
+    assert mod.exog_var is None
+    res = mod.iterative_fit(1)
+    assert_allclose(res.params, _lstsq_weighted(endog, exog, weights), rtol=1e-10)
+    with pytest.raises(ValueError, match="exog_var is required"):
+        mod.iterative_fit(2)
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ([1.0, 2.0], [[1.0], [2.0]]),
+        ((1, 2), [[1], [2]]),
+        ([[1, 2], [3, 4]], [[1, 2], [3, 4]]),
+        (2.0, [[2.0]]),
+        (np.asarray(2.0), [[2.0]]),
+        (pd.Series([1.0, 2.0], index=[3, 4]), [[1.0], [2.0]]),
+    ],
+)
+def test_atleast_2dcols(value, expected):
+    from statsmodels.regression.feasible_gls import atleast_2dcols
+
+    with pytest.warns(FutureWarning, match="atleast_2dcols is deprecated") as record:
+        res = atleast_2dcols(value)
+    # the warning points at the caller
+    assert record[0].filename == __file__
+    expected = np.asarray(expected)
+    assert isinstance(res, np.ndarray)
+    assert res.shape == expected.shape
+    assert res.dtype == expected.dtype
+    assert_equal(res, expected)
+
+
+def test_atleast_2dcols_none_raises():
+    from statsmodels.regression.feasible_gls import atleast_2dcols
+
+    with (
+        pytest.warns(FutureWarning, match="atleast_2dcols is deprecated"),
+        pytest.raises(TypeError, match="x must be array_like, not None"),
+    ):
+        atleast_2dcols(None)
+
+
 def test_ols_wls_fixed_scale():
     rs = np.random.RandomState(3293829)
     X = add_constant(rs.uniform(size=(50, 2)))

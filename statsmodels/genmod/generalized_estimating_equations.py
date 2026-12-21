@@ -5039,9 +5039,7 @@ class GEEMargins:
         self._reset()  # always reset the cache when this is called
         # TODO: if at is not all or overall, we can also put atexog values
         # in summary table head
-        method = method.lower()
-        at = at.lower()
-        _check_margeff_args(at, method)
+        at, method = _check_margeff_args(at, method)
         self.margeff_options = dict(method=method, at=at)
         results = self.results
         model = results.model
