@@ -366,12 +366,14 @@ class VARMAX(MLEModel):
             exog = self.exog
 
         # Although the Kalman filter can deal with missing values in endog,
-        # conditional sum of squares cannot
-        if np.any(np.isnan(endog)):
-            mask = ~np.any(np.isnan(endog), axis=1)
-            endog = endog[mask]
-            if exog is not None:
-                exog = exog[mask]
+        # conditional sum of squares cannot. After the interpolation, only a
+        # variable without any observed value is missing.
+        missing = np.all(np.isnan(endog), axis=0)
+        if np.any(missing):
+            names = np.atleast_1d(self.endog_names)[missing].tolist()
+            raise ValueError("Starting parameters cannot be computed, because"
+                             f" the variable(s) {names} have no observed"
+                             " values. Give `start_params` to fit the model.")
 
         # Regression and trend effects via OLS
         trend_params = np.zeros(0)
