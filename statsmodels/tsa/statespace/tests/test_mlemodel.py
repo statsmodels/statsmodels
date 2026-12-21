@@ -2115,9 +2115,7 @@ def test_dynamic_factor_fit_explosive_region():
     )
     res = mod.fit(method="nm", maxiter=20000, disp=False)
     mod_stationary = dynamic_factor.DynamicFactor(endog, k_factors=1, factor_order=1)
-    # L-BFGS-B takes 49 or 50 iterations, depending on the SciPy version;
-    # with the default maxiter=50 it did not converge with SciPy 1.14
-    res_stationary = mod_stationary.fit(maxiter=200, disp=False)
+    res_stationary = mod_stationary.fit(disp=False)
     assert res_stationary.mle_retvals["converged"]
     assert res.mle_retvals["converged"]
     assert abs(res.params[-1]) < 1
@@ -4985,3 +4983,41 @@ def test_fit_converged_check_not_finite(where, monkeypatch):
     assert np.isnan(found)
     # The model is left at the estimate
     assert_allclose(mod.ssm["state_cov"], [[res.params[-1]]], rtol=1e-12)
+
+
+def test_fit_lbfgs_default_maxiter():
+    # L-BFGS-B takes about 70 iterations for this dynamic factor model. With
+    # maxiter=50, the default before 0.16.0, it stopped about 7 short of the
+    # maximum, and with the default of 500 it reaches it.
+    dta = macrodata.load_pandas().data[["realgdp", "realcons", "realinv"]]
+    endog = np.diff(np.log(dta.to_numpy()), axis=0)
+    mod = dynamic_factor.DynamicFactor(endog, k_factors=1, factor_order=1)
+    res = mod.fit(disp=False)
+    assert res.mle_settings["maxiter"] == 500
+    assert res.mle_retvals["converged"]
+    # The maximum, which BFGS with the complex-step score finds from the
+    # estimate. The tolerance is that of the convergence check, well above the
+    # difference of about 7e-4 that is left.
+    desired = mod.fit(
+        start_params=res.params,
+        method="bfgs",
+        optim_score="approx",
+        gtol=1e-9,
+        maxiter=1000,
+        disp=False,
+    )
+    assert desired.mle_retvals["converged"]
+    assert_allclose(res.llf, desired.llf, rtol=0, atol=0.01)
+    # A maxiter that is given is used
+    with pytest.warns(ConvergenceWarning, match="failed to converge"):
+        short = mod.fit(disp=False, maxiter=50)
+    assert short.mle_settings["maxiter"] == 50
+    assert not short.mle_retvals["converged"]
+    assert desired.llf - short.llf > 1
+
+
+@pytest.mark.parametrize("method", ["bfgs", "nm"])
+def test_fit_default_maxiter_other_methods(method):
+    # The default maxiter of the other methods is still 50
+    res = _nile_arma().fit(method=method, disp=False, warn_convergence=False)
+    assert res.mle_settings["maxiter"] == 50
