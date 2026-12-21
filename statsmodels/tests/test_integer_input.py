@@ -763,6 +763,14 @@ def _tukeyhsd(make):
     )
 
 
+def _anova_power(make):
+    # the start values k_groups * 10 of the sample size wrapped around
+    return tuple(
+        sm.stats.FTestAnovaPower().solve_power(0.25, None, 0.05, 0.8, k_groups=k)
+        for k in _scalars(make, 13, 26)
+    )
+
+
 CASES = {
     "ARIMA": _arima,
     "GLM exposure": _glm_exposure,
@@ -828,6 +836,7 @@ CASES = {
     "GEE time with Autoregressive": _gee_autoregressive,
     "score_test exog_extra": _score_test,
     "tukeyhsd": _tukeyhsd,
+    "FTestAnovaPower.solve_power": _anova_power,
 }
 
 
