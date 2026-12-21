@@ -200,7 +200,10 @@ class _ConditionalModel(base.LikelihoodModel):
         fargs : tuple, optional
             Extra arguments passed to the likelihood function, its score and
             its Hessian. The conditional models do not take any, so this is
-            only useful in a subclass that overrides these methods.
+            only useful in a subclass that overrides these methods. The
+            Hessian computed after the optimization, and so the covariance
+            of the parameters, uses `fargs`. The results do not keep
+            `fargs`, so ``llf`` evaluates the model without them.
         callback : callable, optional
             Called after each iteration, as callback(xk), where xk is
             the current parameter vector.
@@ -951,7 +954,11 @@ class ConditionalMNLogit(_ConditionalModel):
         fargs : tuple, optional
             Extra arguments passed to the likelihood function, its score and
             its Hessian. The conditional models do not take any, so this is
-            only useful in a subclass that overrides these methods.
+            only useful in a subclass that overrides these methods. The
+            Hessian computed after the optimization, and so the covariance
+            of the parameters, uses `fargs`. The results do not keep
+            `fargs`, so ``llf`` and the statistics computed from it, such as
+            ``aic`` and ``bic``, evaluate the model without them.
         callback : callable, optional
             Called after each iteration, as callback(xk), where xk is
             the current parameter vector.
