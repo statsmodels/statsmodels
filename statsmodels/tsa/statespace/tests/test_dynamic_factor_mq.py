@@ -8,6 +8,7 @@ expected exceptions are raised, etc.
 from statsmodels.compat.pandas import assert_frame_equal, assert_series_equal
 
 import re
+import warnings
 
 import numpy as np
 from numpy.testing import assert_, assert_allclose, assert_equal
@@ -1836,6 +1837,60 @@ def test_em_convergence_flag_after_revert(monkeypatch):
 
     assert res.mle_retvals.iter < 10
     assert res.mle_retvals.converged is False
+
+
+def test_fit_lbfgs_default_maxiter_polished():
+    # With the default maxiter, a fit with "lbfgs" that does not converge is
+    # polished, as by MLEModel.fit. Here, with data in small units that are
+    # not standardized, L-BFGS-B ends with a failed line search about 1.2
+    # short of the maximum. fit passed maxiter=500 on, which MLEModel.fit
+    # took as given, so that the fit was not polished and warned
+    endog = _ar1_factor_data(nobs=30, k_endog=3) * 1e-4
+    mod = dynamic_factor_mq.DynamicFactorMQ(
+        endog, standardize=False, idiosyncratic_ar1=False
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res = mod.fit(method="lbfgs")
+    assert not res.mle_retvals["converged"]
+    assert_equal(res.mle_settings["maxiter"], 500)
+    polish = res.mle_retvals["polish"]
+    assert polish["ran"]
+    assert polish["converged"]
+    # The maximum, which BFGS finds from the estimate. The tolerance is well
+    # below the difference of 1.2 without the polish
+    desired = mod.fit(
+        start_params=res.params,
+        method="bfgs",
+        gtol=1e-9,
+        maxiter=1000,
+        warn_convergence=False,
+    )
+    assert_allclose(res.llf, desired.llf, rtol=0, atol=1e-3)
+
+    # A maxiter that is given is passed on: the fit is not polished, and it
+    # warns
+    with pytest.warns(ConvergenceWarning, match="failed to converge"):
+        res_given = mod.fit(method="lbfgs", maxiter=500)
+    assert_equal(res_given.mle_retvals["polish"], {"ran": False})
+    assert_allclose(res_given.llf, polish["llf_before"], rtol=1e-13)
+    assert desired.llf - res_given.llf > 1
+
+
+def test_fit_default_maxiter_em_and_other_methods():
+    # The EM algorithm, the default method, stops after 500 iterations by
+    # default (a negative tolerance is never reached), and the methods other
+    # than "lbfgs" also have the default 500, not the 50 of MLEModel.fit
+    mod = dynamic_factor_mq.DynamicFactorMQ(
+        _ar1_factor_data(nobs=30, k_endog=3), idiosyncratic_ar1=False
+    )
+    msg = r"EM reached maximum number of iterations \(500\)"
+    with pytest.warns(ConvergenceWarning, match=msg):
+        res = mod.fit(tolerance=-1.0)
+    assert_equal(res.mle_retvals.iter, 500)
+    assert_equal(res.mle_settings.maxiter, 500)
+    res = mod.fit(method="bfgs", warn_convergence=False)
+    assert_equal(res.mle_settings["maxiter"], 500)
 
 
 @pytest.mark.filterwarnings("ignore:Log-likelihood decreased")
