@@ -319,6 +319,20 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
       ``use_correction``: bool, optional
         If true, use small sample correction
 
+      The rows are the consecutive periods of one time series. With
+      frequency weights, such as ``freq_weights`` of GLM, a copy of a row is
+      not a later period, so ``maxlags`` other than 0 requires the same
+      weight in all rows, and different weights raise a ``ValueError``. Use
+      'hac-groupsum' with the period of each row as ``time`` for several
+      observations in one period. The small sample correction counts the
+      sum of the weights.
+
+      .. versionchanged:: 0.16.0
+
+         With frequency weights, ``maxlags`` other than 0 and weights that
+         are not all equal raise a ``ValueError``, and the small sample
+         correction counts the sum of the weights instead of the rows.
+
     - 'cluster': clustered covariance estimator (CRV1)
 
       ``groups`` : array_like, required
@@ -460,6 +474,18 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
            unit, and such data without ``groups`` will raise a
            ``ValueError`` after statsmodels 0.18 is released.
 
+      With frequency weights, such as ``freq_weights`` of GLM, the results
+      are the ones of the data with each row repeated by its weight, the
+      copies in the period and the unit of the row.
+
+      .. versionchanged:: 0.16.0
+
+         With frequency weights, the sum of a period adds the score of a row
+         times its weight, not times the square root of the weight, and the
+         small sample corrections count the sum of the weights instead of the
+         rows. The standard errors differed from those of the data with
+         repeated rows, also without lags and without correction.
+
     - 'hac-panel': heteroscedasticity and autocorrelation robust standard
       errors in panel data. The data needs to be sorted in this case, the
       time series for each panel unit or cluster need to be stacked. The
@@ -481,6 +507,37 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         small sample correction.
       ``df_correction`` : bool, optional
         Adjustment to df_resid, see cov_type 'cluster' above
+
+      The rows of a unit are its consecutive periods. With frequency
+      weights, such as ``freq_weights`` of GLM, a copy of a row is not a
+      later period, so a unit with weight ``w`` stands for ``w`` identical
+      units, and the weights have to be the same in all rows of a unit. The
+      results, also the number of units of ``use_correction='cluster'`` and
+      of ``df_correction``, are the ones of the data with each unit repeated
+      by its weight as new units. Weights that differ within a unit raise a
+      ``ValueError`` with ``maxlags`` other than 0 or with
+      ``use_correction='cluster'``. Otherwise the covariance is the White
+      covariance of the data with each row repeated by its weight, and
+      ``df_correction`` counts the distinct units.
+
+      .. versionchanged:: 0.16.0
+
+         With frequency weights, the small sample corrections and the
+         degrees of freedom count the sum of the weights and the units
+         repeated by their weights instead of the rows and the units. With
+         weights that are the same in all rows of each unit,
+         ``df_resid_inference`` is the sum of the weights of the units minus
+         one instead of the number of units minus one. Weights that differ
+         within a unit raise a ``ValueError`` with lags or with the cluster
+         correction.
+
+      .. deprecated:: 0.16.0
+
+         Frequency weights that differ within a unit with ``df_correction``,
+         which then counts the distinct units, issue a ``FutureWarning``.
+         They will raise a ``ValueError`` after statsmodels 0.18 is released.
+         Give every row of a unit the same weight, use 'hac-groupsum', or
+         pass ``df_correction=False``.
 
     **Reminder**: ``use_correction`` in "hac-groupsum" and "hac-panel" is
     not bool, needs to be in {False, 'hac', 'cluster'}.
@@ -668,7 +725,8 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         else:
             raise ValueError("either time or groups needs to be given")
         groupidx = lzip([0] + tt, tt + [nobs_])
-        self.n_groups = n_groups = len(groupidx)
+        # raises for frequency weights that differ within a unit with lags or
+        # the cluster correction
         res.cov_params_default = sw.cov_nw_panel(
             self,
             maxlags,
@@ -676,6 +734,26 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
             weights_func=weights_func,
             use_correction=use_correction,
         )
+        # with frequency weights, each unit repeated by its weight
+        n_groups = sw._hac_n_series(self, groupidx)
+        if n_groups is None:
+            # The weights differ within a unit, so the number of units is not
+            # defined. Without lags and without the cluster correction, the
+            # distinct units are counted, deprecated for df_correction.
+            n_groups = len(groupidx)
+            if adjust_df:
+                warnings.warn(
+                    "freq_weights differ within a panel unit, so the number of "
+                    "units of df_correction is not defined: a frequency weight "
+                    "of a unit stands for identical copies of the whole unit. "
+                    "The distinct units are counted. This is deprecated and "
+                    "will raise a ValueError after statsmodels 0.18 is "
+                    "released. Give every row of a unit the same weight, use "
+                    "cov_type='hac-groupsum', or pass df_correction=False.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+        self.n_groups = n_groups
         res.cov_kwds["description"] = descriptions["HAC-Panel"]
     elif cov_type.lower() == "hac-groupsum":
         # Driscoll-Kraay standard errors
