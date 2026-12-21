@@ -21,6 +21,7 @@ from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tools.validation import array_like, bool_like, float_like
 
 from .descriptive import _legacy_arg, _legacy_number, _OptFuncts
+from .elregress import _param_units
 
 
 class ANOVAResult(NamedTuple):
@@ -160,7 +161,7 @@ class ANOVA(_ANOVAOpt):
             self.nobs = self.nobs + len(i)
 
     def compute_ANOVA(
-        self, mu=None, mu_start=0, return_weights=False, *, result_object=None
+        self, mu=None, mu_start=None, return_weights=False, *, result_object=None
     ):
         """
         Returns -2 log likelihood, the pvalue and the maximum likelihood
@@ -183,7 +184,15 @@ class ANOVA(_ANOVAOpt):
                there are groups.  It used one less, which made it too small.
         mu_start : float, optional
             Starting value for common mean if specific mu is not specified.
-            Default is 0.
+            Default is None, the mean of all observations, or the midpoint
+            of the possible common means if it is not one of them.
+
+            .. versionchanged:: 0.16.0
+
+               The default start was 0, from which the search failed for
+               data far from 0.  The search now runs in units of the
+               standard error of the mean of all observations, so that its
+               steps and tolerances do not depend on the units of the data.
 
             .. deprecated:: 0.16.0
 
@@ -280,7 +289,7 @@ class ANOVA(_ANOVAOpt):
         mu_start = _legacy_arg(
             mu_start,
             "mu_start",
-            lambda val: float_like(val, "mu_start"),
+            lambda val: float_like(val, "mu_start", optional=True),
             _legacy_number,
             "a float",
         )
@@ -300,12 +309,29 @@ class ANOVA(_ANOVAOpt):
                 llr = self._opt_common_mu(mu_common)
                 warnflag = 0
             else:
-                res = optimize.fmin_powell(
-                    self._opt_common_mu, mu_start, full_output=1, disp=False
-                )
+                pooled = np.concatenate(self.endog)
+                if mu_start is None:
+                    mu_start = pooled.mean()
+                    # the possible common means are between the largest of
+                    # the smallest observations and the smallest of the
+                    # largest
+                    low = max(group.min() for group in self.endog)
+                    high = min(group.max() for group in self.endog)
+                    if low < high and not low < mu_start < high:
+                        mu_start = (low + high) / 2
+                # The search is over the change from the start in units of
+                # the standard error of the mean of all observations, so that
+                # its first step and its tolerances do not depend on the
+                # units of the data.
+                unit = _param_units(pooled, np.ones((self.nobs, 1)))[0]
+
+                def objective(step):
+                    return self._opt_common_mu(mu_start + unit * step)
+
+                res = optimize.fmin_powell(objective, 0.0, full_output=1, disp=False)
                 # the minimum and the warning flag, the last of the output
                 llr, warnflag = res[1], res[-1]
-                mu_common = float(np.squeeze(res[0]))
+                mu_common = float(mu_start + unit * np.squeeze(res[0]))
                 # the weights at the minimum, not at the last point tried
                 self._opt_common_mu(mu_common)
             # one restriction is used to estimate the common mean
