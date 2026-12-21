@@ -1,0 +1,4 @@
+- ``RegularizedInvCovariance`` accepts a DataFrame, also with nullable dtypes,
+  or a list of lists as ``exog`` and gives the result of the ndarray of its
+  values. A DataFrame raised ``InvalidIndexError`` or ``KeyError`` in
+  ``fit``. :pr:`12340`
