@@ -30,6 +30,7 @@ from numpy.linalg import LinAlgError
 from statsmodels.base import _prediction_inference as pred
 import statsmodels.base._parameter_inference as pinfer
 from statsmodels.base._prediction_inference import PredictionResultsMean
+from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
 from statsmodels.graphics._regressionplots_doc import (
@@ -2142,7 +2143,15 @@ class GLM(base.LikelihoodModel):
             must have the same length as `params`, and contains a
             penalty weight for each coefficient.  The default is 0, which
             applies no penalty and gives the unpenalized maximum likelihood
-            estimate.
+            estimate.  The index of a Series is matched to the parameter
+            names, see :ref:`labelled_inputs`.
+
+            .. versionchanged:: 0.16.0
+
+               With ``method="elastic_net"`` and ``L1_wt`` greater than 0, a
+               Series whose labels are not integers is matched to the
+               parameter names, and a Series with one value is the weight of
+               every parameter. Before, both raised an exception.
         start_params : array_like, optional
             Starting values for `params`.
 
@@ -2350,6 +2359,10 @@ class GLM(base.LikelihoodModel):
             start_params = self._regularized_start_params()
 
         if method == "elastic_net" and kwargs.get("L1_wt", 1) == 0:
+            # fit_elasticnet matches the labels of alpha for the other fits
+            alpha = _match_alpha(
+                alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+            )
             return self._fit_ridge(alpha, start_params, opt_method)
 
         from statsmodels.base.elastic_net import fit_elasticnet

@@ -42,6 +42,7 @@ from scipy import optimize, stats
 from scipy.linalg import cho_solve, cholesky, toeplitz
 from scipy.linalg.lapack import get_lapack_funcs
 
+from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
 from statsmodels.emplike.descriptive import _inside_hull
@@ -104,7 +105,15 @@ _fit_regularized_doc = r"""
             The penalty weight.  If a scalar, the same penalty weight
             applies to all variables in the model.  If a vector, it
             must have the same length as `params`, and contains a
-            penalty weight for each coefficient.
+            penalty weight for each coefficient.  The index of a Series
+            is matched to the parameter names, see :ref:`labelled_inputs`.
+
+            .. versionchanged:: 0.16.0
+
+               For the elastic net of OLS with ``L1_wt`` greater than 0, a
+               Series whose labels are not integers is matched to the
+               parameter names, and a Series with one value is the weight
+               of every parameter. Before, both raised an exception.
         L1_wt : float, optional
             The fraction of the penalty given to the L1 penalty term.
             Must be between 0 and 1 (inclusive).  If 0, the fit is a
@@ -1282,6 +1291,9 @@ class GLS(RegressionModel):
         refit=False,
         **kwargs,
     ):
+        alpha = _match_alpha(
+            alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+        )
         if not np.isscalar(alpha):
             alpha = np.asarray(alpha)
         # Need to adjust since RSS/n term in elastic net uses nominal
@@ -1527,6 +1539,9 @@ class WLS(RegressionModel):
         **kwargs,
     ):
         # Docstring attached below
+        alpha = _match_alpha(
+            alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+        )
         if not np.isscalar(alpha):
             alpha = np.asarray(alpha)
         # Need to adjust since RSS/n in elastic net uses nominal n in
@@ -1920,6 +1935,12 @@ class OLS(WLS):
         # Set default parameters.
         defaults = {"maxiter": 50, "cnvrg_tol": 1e-10, "zero_tol": 1e-8}
         defaults.update(kwargs)
+
+        if method == "sqrt_lasso" or L1_wt == 0:
+            # fit_elasticnet matches the labels of alpha for the elastic net
+            alpha = _match_alpha(
+                alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+            )
 
         if method == "sqrt_lasso":
             from statsmodels.base.elastic_net import (
