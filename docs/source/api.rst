@@ -28,6 +28,7 @@ Regression
    ~statsmodels.regression.linear_model.WLS
    ~statsmodels.regression.linear_model.GLS
    ~statsmodels.regression.linear_model.GLSAR
+   ~statsmodels.regression.penalized.TheilGLS
    ~statsmodels.regression.recursive_ls.RecursiveLS
    ~statsmodels.regression.rolling.RollingOLS
    ~statsmodels.regression.rolling.RollingWLS
