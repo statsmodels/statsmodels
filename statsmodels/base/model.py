@@ -485,7 +485,9 @@ class LikelihoodModel(Model):
         fargs : tuple, optional
             Extra arguments passed to the likelihood function, i.e.,
             loglike(x,*args), and to its score and Hessian, also to the
-            Hessian computed after the optimization.
+            Hessian computed after the optimization. The results do not keep
+            `fargs`, so ``llf`` and the robust covariances chosen with
+            ``cov_type`` evaluate the model without them.
 
             .. versionchanged:: 0.16.0
 
