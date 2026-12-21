@@ -19,6 +19,7 @@ from statsmodels.tools.validation import (
     is_bool_like,
     string_like,
 )
+from statsmodels.tools.validation.labels import _match_to_first
 
 from ._smoothers_lowess import lowess as _lowess
 
@@ -208,6 +209,14 @@ def lowess(
        as 0 or 1 as before. It will raise a ``TypeError`` after statsmodels
        0.18 is released.
 
+    .. deprecated:: 0.16.0
+
+       A Series `exog` is paired with `endog` by position, with a
+       ``LabelMatchingWarning`` where matching it by label would change the
+       result. After statsmodels 0.18 is released, its index is matched to
+       the index of `endog`, as it is now with the option
+       ``future.match_labels`` (see :ref:`labelled_inputs`).
+
     References
     ----------
     Cleveland, W.S. (1979) "Robust Locally Weighted Regression
@@ -240,6 +249,10 @@ def lowess(
 
     """
 
+    # The rows of exog are the observations of endog
+    (exog,) = _match_to_first(
+        endog, exog, names=["endog", "exog"], func="lowess"
+    ).arrays
     endog = array_like(endog, "endog", mindim=0, shape=(None,))
     exog = array_like(exog, "exog", mindim=0, shape=(None,))
     # xvals is converted to float before it is passed to _lowess

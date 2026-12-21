@@ -9,6 +9,7 @@ import pytest
 from scipy import integrate, stats
 from scipy.integrate import IntegrationWarning
 
+from statsmodels import option_context
 from statsmodels.distributions.mixture_rvs import mixture_rvs
 from statsmodels.nonparametric import bandwidths, kde_kernels as kernels
 from statsmodels.nonparametric.kde import (
@@ -21,6 +22,7 @@ from statsmodels.nonparametric.kde import (
     kernel_switch,
 )
 from statsmodels.nonparametric.linbin import fast_linbin
+from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 from statsmodels.tools.testing import warns_or_none
 
 # get results from Stata
@@ -1285,3 +1287,73 @@ def test_kdensityfft_matrix(shape):
     npt.assert_allclose(density, expected[0], rtol=1e-12)
     npt.assert_allclose(grid, expected[1], rtol=1e-12)
     assert bw == expected[2]
+
+
+# Labelled weights. The weights of fit are paired with the observations of
+# endog by position, with a LabelMatchingWarning where matching their index
+# to the index of endog changes the result, and matched with the option
+# future.match_labels on.
+LABEL_INDEX = pd.Index([f"r{i}" for i in range(30)])
+LABEL_PERM = np.random.default_rng(1221).permutation(30)
+
+
+def _kde_label_density(endog, weights):
+    kde = KDE(endog).fit(weights=weights, fft=False, bw=0.5, gridsize=40)
+    return np.r_[kde.density, kde.evaluate([-1.0, 0.0, 1.5])]
+
+
+def _kde_label_data():
+    rng = np.random.default_rng(20261221)
+    return rng.standard_normal(30), rng.uniform(0.2, 2.0, 30)
+
+
+@pytest.mark.parametrize("default", [False, True], ids=["labels", "default index"])
+def test_weights_labels_reordered(default):
+    endog, weights = _kde_label_data()
+    index = None if default else LABEL_INDEX
+    s_endog = pd.Series(endog, index=index)
+    s_weights = pd.Series(weights, index=index).iloc[LABEL_PERM]
+    positional = _kde_label_density(endog, weights[LABEL_PERM])
+    with pytest.warns(LabelMatchingWarning, match="KDEUnivariate.fit pairs") as rec:
+        actual = _kde_label_density(s_endog, s_weights)
+    found = [w for w in rec if issubclass(w.category, LabelMatchingWarning)]
+    assert [w.filename for w in found] == [__file__]
+    npt.assert_allclose(actual, positional, rtol=1e-12)
+    expected = _kde_label_density(endog, weights)
+    with option_context("future.match_labels", True):
+        actual = _kde_label_density(s_endog, s_weights)
+    npt.assert_allclose(actual, expected, rtol=1e-12)
+    assert not np.allclose(positional, expected)
+
+
+def test_weights_labels_different():
+    endog, weights = _kde_label_data()
+    s_endog = pd.Series(endog, index=LABEL_INDEX)
+    s_weights = pd.Series(weights, index=[f"s{i}" for i in range(30)])
+    with pytest.warns(LabelMatchingWarning, match="different labels"):
+        actual = _kde_label_density(s_endog, s_weights)
+    npt.assert_allclose(actual, _kde_label_density(endog, weights), rtol=1e-12)
+    with option_context("future.match_labels", True):
+        with pytest.raises(ValueError, match="different labels"):
+            _kde_label_density(s_endog, s_weights)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize(
+    "case", ["identical", "default index", "array", "endog array"]
+)
+def test_weights_labels_unchanged(case, option):
+    endog, weights = _kde_label_data()
+    s_endog = pd.Series(endog, index=LABEL_INDEX)
+    s_weights = pd.Series(weights, index=LABEL_INDEX)
+    if case == "default index":
+        s_weights = pd.Series(weights)
+    elif case == "array":
+        s_weights = weights
+    elif case == "endog array":
+        s_endog, s_weights = endog, s_weights.iloc[LABEL_PERM]
+        weights = weights[LABEL_PERM]
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        actual = _kde_label_density(s_endog, s_weights)
+    npt.assert_allclose(actual, _kde_label_density(endog, weights), rtol=1e-12)
