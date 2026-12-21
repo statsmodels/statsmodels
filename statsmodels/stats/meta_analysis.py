@@ -595,7 +595,8 @@ def effectsize_2proportions(
         # treatment arm continuity correction, Sweeting et al 2004 and
         # Ruecker et al 2009, section 3.2: the constants added to the cells of
         # each arm are proportional to the size of that arm and add up to one
-        nobs_t = nobs1 + nobs2
+        # nobs1 + nobs2 of small integer sample sizes wraps around
+        nobs_t = _to_float(nobs1) + _to_float(nobs2)
         cc1 = nobs1 / nobs_t
         cc2 = nobs2 / nobs_t
     elif zero_correction == "clip":

@@ -771,6 +771,25 @@ def _anova_power(make):
     )
 
 
+def _effectsize_2proportions(make):
+    # nobs1 + nobs2 of int8 sample sizes wrapped around in the treatment arm
+    # continuity correction
+    counts = _fixed(make, [[0, 3, 5], [1, 2, 0]])
+    nobs = _fixed(make, [[100, 40, 30], [120, 40, 25]])
+    return tuple(
+        value
+        for statistic in ("diff", "risk-ratio", "odds-ratio", "arcsin")
+        for value in sm.stats.effectsize_2proportions(
+            counts[0],
+            nobs[0],
+            counts[1],
+            nobs[1],
+            statistic=statistic,
+            zero_correction="tac",
+        )
+    )
+
+
 CASES = {
     "ARIMA": _arima,
     "GLM exposure": _glm_exposure,
@@ -837,6 +856,7 @@ CASES = {
     "score_test exog_extra": _score_test,
     "tukeyhsd": _tukeyhsd,
     "FTestAnovaPower.solve_power": _anova_power,
+    "effectsize_2proportions": _effectsize_2proportions,
 }
 
 
