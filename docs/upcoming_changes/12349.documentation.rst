@@ -1,0 +1,4 @@
+- The Notes of ``FactorResults.rotate`` describe the rotations: no row
+  normalization, equamax as the Crawford-Ferguson rotation with
+  ``kappa = k / (2 p)``, and promax's target and pattern matrix. They used to
+  say only that some rotations differ from other software. :pr:`12349`

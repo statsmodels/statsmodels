@@ -2177,7 +2177,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         elif exog is not None:
             exog = _check(
                 existing.exog,
-                array_like(exog, "exog", dtype=np.floating),
+                array_like(exog, "exog", ndim=2, dtype=np.floating),
                 "endog",
                 use_pandas=False,
             )

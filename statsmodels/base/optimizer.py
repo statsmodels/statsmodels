@@ -21,6 +21,40 @@ from statsmodels.tools.validation import bool_like, string_like
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+# Why an optimizer stopped, kept as "message" in the optimizer output. The
+# fmin_* functions of scipy.optimize return only the warnflag, so these are
+# the messages SciPy gives for each warnflag in scipy.optimize.minimize.
+_SUCCESS = "Optimization terminated successfully."
+_MAXFEV = "Maximum number of function evaluations has been exceeded."
+_MAXITER = "Maximum number of iterations has been exceeded."
+_PR_LOSS = "Desired error not necessarily achieved due to precision loss."
+_NAN = "NaN result encountered."
+_STOP_MESSAGES = {
+    "nm": {0: _SUCCESS, 1: _MAXFEV, 2: _MAXITER},
+    "bfgs": {0: _SUCCESS, 1: _MAXITER, 2: _PR_LOSS, 3: _NAN},
+    "cg": {0: _SUCCESS, 1: _MAXITER, 2: _PR_LOSS, 3: _NAN},
+    "ncg": {
+        0: _SUCCESS,
+        1: _MAXITER,
+        2: _PR_LOSS,
+        3: "NaN result encountered, or the conjugate gradient iterations did "
+        "not converge because the Hessian is not positive definite.",
+    },
+    "powell": {
+        0: _SUCCESS,
+        1: _MAXFEV,
+        2: _MAXITER,
+        3: _NAN,
+        4: "The result is outside of the provided bounds.",
+    },
+}
+
+
+def _stop_message(method, warnflag):
+    """The reason why the solver `method` stopped with `warnflag`"""
+    default = f"Stopped with warnflag {warnflag}."
+    return _STOP_MESSAGES[method].get(int(warnflag), default)
+
 
 def check_kwargs(kwargs: dict[str, Any], allowed: Sequence[str], method: str):
     extra = set(kwargs.keys()).difference(list(allowed))
@@ -475,6 +509,7 @@ def _fit_minimize(
             "fcalls": res.nfev,
             "warnflag": res.status,
             "converged": res.success,
+            "message": str(res.message),
         }
         if retall:
             retvals.update({"allvecs": allvecs})
@@ -734,23 +769,26 @@ def _fit_newton(
     fval = fcur  # this is the negative likelihood
     if step_failed or not (np.all(np.isfinite(newparams)) and np.isfinite(fval)):
         warnflag = 2
+        if step_failed:
+            message = "No acceptable step was found."
+        else:
+            message = "The parameters or the function value are not finite."
         if disp:
-            if step_failed:
-                print("Warning: No acceptable step was found.")
-            else:
-                print("Warning: The parameters or the function value are not finite.")
+            print(f"Warning: {message}")
             print(f"         Current function value: {fval:f}")
             print(f"         Iterations: {iterations:d}")
     elif iterations == maxiter:
         warnflag = 1
+        message = _MAXITER
         if disp:
-            print("Warning: Maximum number of iterations has been exceeded.")
+            print(f"Warning: {message}")
             print(f"         Current function value: {fval:f}")
             print(f"         Iterations: {iterations:d}")
     else:
         warnflag = 0
+        message = _SUCCESS
         if disp:
-            print("Optimization terminated successfully.")
+            print(message)
             print(f"         Current function value: {fval:f}")
             print(f"         Iterations {iterations:d}")
     if full_output:
@@ -770,6 +808,7 @@ def _fit_newton(
             "Hessian": hopt,
             "warnflag": warnflag,
             "converged": converged,
+            "message": message,
         }
         if retall:
             retvals.update({"allvecs": history})
@@ -869,6 +908,7 @@ def _fit_bfgs(
             "gcalls": gcalls,
             "warnflag": warnflag,
             "converged": converged,
+            "message": _stop_message("bfgs", warnflag),
         }
         if retall:
             retvals.update({"allvecs": allvecs})
@@ -1034,6 +1074,9 @@ def _fit_lbfgs(
         # 0 if converged
         # 1 if too many function evaluations or too many iterations
         # 2 if stopped for another reason, given in d['task']
+        # The task also says which test stopped a converged run: the norm of
+        # the projected gradient (pgtol) or the relative reduction of f
+        # (factr).
         warnflag = d["warnflag"]
         converged = warnflag == 0
         gopt = d["grad"]
@@ -1046,6 +1089,7 @@ def _fit_lbfgs(
             "warnflag": warnflag,
             "converged": converged,
             "iterations": iterations,
+            "message": str(d["task"]),
         }
     else:
         xopt = retvals[0]
@@ -1139,6 +1183,7 @@ def _fit_nm(
             "fcalls": fcalls,
             "warnflag": warnflag,
             "converged": converged,
+            "message": _stop_message("nm", warnflag),
         }
         if retall:
             retvals.update({"allvecs": allvecs})
@@ -1235,6 +1280,7 @@ def _fit_cg(
             "gcalls": gcalls,
             "warnflag": warnflag,
             "converged": converged,
+            "message": _stop_message("cg", warnflag),
         }
         if retall:
             retvals.update({"allvecs": allvecs})
@@ -1334,6 +1380,7 @@ def _fit_ncg(
             "hcalls": hcalls,
             "warnflag": warnflag,
             "converged": converged,
+            "message": _stop_message("ncg", warnflag),
         }
         if retall:
             retvals.update({"allvecs": allvecs})
@@ -1432,6 +1479,7 @@ def _fit_powell(
             "fcalls": fcalls,
             "warnflag": warnflag,
             "converged": converged,
+            "message": _stop_message("powell", warnflag),
         }
         if retall:
             retvals.update({"allvecs": allvecs})
@@ -1570,11 +1618,14 @@ def _fit_basinhopping(
     )
     xopt = retvals.x
     if full_output:
+        # basinhopping gives a list of messages
+        message = " ".join(retvals.message)
         retvals = {
             "fopt": retvals.fun,
             "iterations": retvals.nit,
             "fcalls": retvals.nfev,
             "converged": "completed successfully" in retvals.message[0],
+            "message": message,
         }
     else:
         retvals = None

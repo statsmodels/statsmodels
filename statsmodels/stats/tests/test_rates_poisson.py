@@ -2266,13 +2266,144 @@ def test_confint_poisson_2indep_ratio_score_wilson(
     prop = np.array([prop_low, prop_upp])
     with np.errstate(divide="ignore"):
         expected = exposure2 / exposure1 * prop / (1 - prop)
-    # with count2 = 0 the inverted test divides by the zero rate of sample 2
-    with np.errstate(divide="ignore", invalid="ignore"):
+    ci = confint_poisson_2indep(
+        count1, exposure1, count2, exposure2, method="score", compare="ratio"
+    )
+    # The limits were found by fmin with xtol=1e-8, rtol=1e-6 was needed. fmin
+    # also stepped to negative ratios, which gave RuntimeWarnings for count2 = 0
+    assert_allclose(ci, expected, rtol=1e-10)
+
+
+def _invert_on_grid(pvalue, x_est, grid, alpha):
+    # Limits of the part of the set {x : pvalue(x) > alpha} that contains the
+    # estimate x_est, located on a dense grid and refined by bisection. A
+    # limit is -inf or inf if the set reaches the end of the grid.
+    inside = pvalue(grid) > alpha
+    out_low = np.flatnonzero(~inside & (grid < x_est))
+    out_upp = np.flatnonzero(~inside & (grid > x_est))
+
+    def bisect(x_in, x_out):
+        for _ in range(200):
+            x_mid = (x_in + x_out) / 2
+            if pvalue(x_mid) > alpha:
+                x_in = x_mid
+            else:
+                x_out = x_mid
+        return x_in
+
+    if out_low.size == 0:
+        low = -np.inf
+    else:
+        low = bisect(grid[out_low[-1] + 1], grid[out_low[-1]])
+    if out_upp.size == 0:
+        upp = np.inf
+    else:
+        upp = bisect(grid[out_upp[0] - 1], grid[out_upp[0]])
+    return low, upp
+
+
+@pytest.mark.parametrize(
+    "compare, method, counts, alpha",
+    [
+        # score-log, (0.0713, 1.8286) before #11473; the p-value is 0.148 at
+        # 0.0713 and above 0.1 for all lower ratios
+        ("ratio", "score-log", (3, 20, 7, 30), 0.1),
+        ("ratio", "score-log", (12, 10, 20, 10), 0.05),
+        ("ratio", "score", (3, 20, 7, 30), 0.1),
+        ("ratio", "score", (60, 51477.5, 30, 54308.7), 0.05),
+        ("ratio", "score", (1, 100, 2, 0.1), 0.05),
+        ("ratio", "score", (1, 10000, 2, 0.1), 0.05),
+        ("ratio", "score", (1, 100, 0, 0.1), 0.05),
+        ("ratio", "score", (0, 100, 2, 0.1), 0.01),
+        # a 40% interval, the test rejects the estimate with 0.5 added to
+        # the zero count
+        ("ratio", "score", (0, 100, 2, 0.1), 0.6),
+        ("ratio", "score", (1, 100, 0, 0.1), 0.6),
+        ("diff", "score", (3, 20, 7, 30), 0.1),
+        ("diff", "score", (60, 51.4775, 30, 54.3087), 0.05),
+        ("diff", "score", (1, 100, 1, 1), 0.05),
+        # (-0.728, 0.111) contained 0, where the p-value is 6e-45
+        ("diff", "score", (2, 2000, 2, 10), 0.05),
+        ("diff", "score", (7, 12.8, 3, 0.064), 0.01),
+        ("diff", "score", (2, 4.5, 1, 1600), 0.01),
+        ("diff", "score", (1, 100, 0, 1), 0.05),
+        ("diff", "score", (0, 10, 1, 0.1), 0.05),
+    ],
+)
+def test_confint_poisson_2indep_inverted_grid(compare, method, counts, alpha):
+    # The interval is the set of values that test_poisson_2indep does not
+    # reject, the part of it that contains the estimate, here found on a
+    # dense grid and refined by bisection. The score p-value is 1 at the
+    # estimate and decreases on both sides; the score-log p-value goes back
+    # to 1 for ratio -> 0 and ratio -> inf.
+    # The fmin inversion of the score test stopped where (pvalue - alpha)**2
+    # is flat: for counts (1, 100, 1, 1) the 'diff' interval was
+    # (-5.655, 1.411) with pvalue 0 at 1.411, the upper limit is -0.166. For
+    # a ratio of order 1e-5, its absolute xtol=1e-8 gave relative errors of
+    # 1e-5 to 1e-3.
+    count1, exposure1, count2, exposure2 = counts
+    rate1, rate2 = count1 / exposure1, count2 / exposure2
+
+    if compare == "ratio":
+        # x = log(ratio), the estimate is -inf for count1 = 0 and inf for
+        # count2 = 0
+        if count1 > 0 and count2 > 0:
+            x_est = np.log(rate1 / rate2)
+        else:
+            x_est = -np.inf if count1 == 0 else np.inf
+        grid = np.log(exposure2 / exposure1) + np.linspace(-50, 50, 100000)
+
+        def value(x):
+            return np.exp(x)
+
+    else:
+        x_est = rate1 - rate2
+        # a symmetric grid around the estimate, finer close to it
+        scale = np.sqrt((count1 + 1) / exposure1**2 + (count2 + 1) / exposure2**2)
+        grid = x_est + scale * np.sinh(np.linspace(-25, 25, 100000))
+
+        def value(x):
+            return x
+
+    def pvalue(x):
+        return smr.test_poisson_2indep(
+            *counts, value=value(x), method=method, compare=compare
+        ).pvalue
+
+    expected = [value(x) for x in _invert_on_grid(pvalue, x_est, grid, alpha)]
+    ci = confint_poisson_2indep(*counts, method=method, compare=compare, alpha=alpha)
+    assert_allclose(ci, expected, rtol=1e-9)
+    # finite limits are roots of pvalue = alpha
+    for x in ci:
+        if 0 < abs(x) < np.inf:
+            assert_allclose(pvalue(np.log(x) if compare == "ratio" else x), alpha)
+
+
+@pytest.mark.parametrize("exposures", [(100, 1), (1, 100), (3.5, 1.4)])
+@pytest.mark.parametrize("alpha", [0.1, 0.05, 0.01])
+def test_confint_poisson_2indep_diff_score_zero_counts(exposures, alpha):
+    # With count1 = count2 = 0 the constrained MLE of the rates are (d, 0)
+    # for a difference d > 0 and (0, -d) for d < 0, the score statistic is
+    # -sqrt(d * exposure1) and sqrt(-d * exposure2), and the interval is
+    # (-crit**2 / exposure2, crit**2 / exposure1). The statistic is 0 / 0 at
+    # the estimate 0. The fmin inversion returned the upper limit 1.386 for
+    # exposures (100, 1) at all three alphas, the limits are 0.027 to 0.066.
+    exposure1, exposure2 = exposures
+    crit = stats.norm.isf(alpha / 2)
+    # test_poisson_2indep warns about the observed ratio 0 / 0 at every value
+    with np.errstate(invalid="ignore"):
         ci = confint_poisson_2indep(
-            count1, exposure1, count2, exposure2, method="score", compare="ratio"
+            0, exposure1, 0, exposure2, method="score", compare="diff", alpha=alpha
         )
-    # the limits are found by fmin with xtol=1e-8
-    assert_allclose(ci, expected, rtol=1e-6)
+    assert_allclose(ci, (-(crit**2) / exposure2, crit**2 / exposure1), rtol=1e-10)
+
+
+@pytest.mark.parametrize("compare", ["ratio", "diff"])
+def test_confint_poisson_2indep_score_not_vectorized(compare):
+    # the numerical inversion needs scalar counts and exposures
+    count1, count2 = np.array([3, 4]), np.array([7, 8])
+    with pytest.raises(ValueError, match=r"not vectorized.*count1: 2"):
+        confint_poisson_2indep(count1, 20, count2, 30, method="score", compare=compare)
 
 
 def test_power_2indep_invalid_method_var_raises():
@@ -3350,6 +3481,78 @@ def test_rates_sequence_arguments(func, fixed, arg, values, convert):
     for k, leaf in enumerate(result):
         desired = np.array([e[k] for e in expected])
         assert_allclose(np.broadcast_to(leaf, desired.shape), desired, rtol=1e-12)
+
+
+_DTYPES = [np.bool_, np.int8, np.uint8, np.intp, np.float32, np.float64]
+
+
+@pytest.mark.parametrize("dtype", _DTYPES, ids=lambda dt: np.dtype(dt).name)
+@pytest.mark.parametrize("method_var", ["score", "alt", "ftotal"])
+@pytest.mark.parametrize(
+    "func, kwds",
+    [
+        (power_negbin_ratio_2indep, {}),
+        (power_equivalence_neginb_2indep, {"low": 0.8, "upp": 1.25}),
+    ],
+    ids=["negbin_ratio", "equivalence_neginb"],
+)
+def test_power_negbin_dispersion_dtypes(func, kwds, method_var, dtype):
+    # integer and boolean dispersions are converted to double. The score
+    # variance negates the dispersion, which wrapped around for unsigned
+    # integers and raised a TypeError for booleans.
+    dispersion = np.array([0, 1])
+    kwds = {"rate1": 5.0, "rate2": 5.2, "nobs1": 200, "method_var": method_var, **kwds}
+    expected = func(**kwds, dispersion=dispersion.astype(np.float64))
+    res = func(**kwds, dispersion=dispersion.astype(dtype))
+    # float32 is kept, and the variance is computed at single precision
+    rtol = 1e-6 if dtype is np.float32 else 1e-12
+    assert_allclose(res, expected, rtol=rtol)
+
+
+@pytest.mark.parametrize(
+    "dtype",
+    [np.int8, np.uint8, np.intp, np.float32, np.float64],
+    ids=lambda dt: np.dtype(dt).name,
+)
+@pytest.mark.parametrize("method_var", ["score", "alt"])
+@pytest.mark.parametrize(
+    "func, dispersion",
+    [(power_equivalence_poisson_2indep, 1), (power_equivalence_neginb_2indep, 0.5)],
+)
+def test_power_equivalence_margin_dtypes(func, dispersion, method_var, dtype):
+    # integer margins are converted to double; the log of int8 and uint8
+    # margins was half precision, and changed the power by up to 3e-4
+    low, upp = np.array([0, 1]), np.array([2, 3])
+    kwds = {"rate1": 5.0, "rate2": 5.2, "nobs1": 20, "method_var": method_var}
+    kwds["dispersion"] = dispersion
+    expected = func(**kwds, low=low.astype(np.float64), upp=upp.astype(np.float64))
+    res = func(**kwds, low=low.astype(dtype), upp=upp.astype(dtype))
+    # the log of float32 margins is single precision
+    rtol = 1e-6 if dtype is np.float32 else 1e-12
+    assert_allclose(res, expected, rtol=rtol)
+
+
+@pytest.mark.parametrize(
+    "dtype",
+    [np.int8, np.intp, np.float32, np.float64],
+    ids=lambda dt: np.dtype(dt).name,
+)
+@pytest.mark.parametrize(
+    "func", [smr.tost_poisson_2indep, nonequivalence_poisson_2indep]
+)
+def test_equivalence_tests_margin_dtypes(func, dtype):
+    # integer margins are converted to double; the score test of the
+    # difference multiplies the margin by 4, which overflowed for int8
+    low, upp = np.array([-40, -3]), np.array([40, 3])
+    counts = {"count1": 6000, "exposure1": 100, "count2": 6400, "exposure2": 100}
+    kwds = {**counts, "method": "score", "compare": "diff"}
+    expected = func(**kwds, low=low.astype(np.float64), upp=upp.astype(np.float64))
+    res = func(**kwds, low=low.astype(dtype), upp=upp.astype(dtype))
+    assert_allclose(res.statistic, expected.statistic, rtol=1e-12)
+    assert_allclose(res.pvalue, expected.pvalue, rtol=1e-12)
+    # the one-sided tests use the margins as the null values
+    assert_allclose(res.results_larger.value, low, rtol=1e-15)
+    assert_allclose(res.results_smaller.value, upp, rtol=1e-15)
 
 
 @pytest.mark.parametrize(

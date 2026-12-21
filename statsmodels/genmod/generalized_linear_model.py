@@ -60,7 +60,6 @@ from statsmodels.tools.validation import (
     is_float_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _to_float
 
 # need import in module instead of lazily to copy `__doc__`
 from . import families
@@ -1448,6 +1447,13 @@ class GLM(base.LikelihoodModel):
            ``df[["log_pop"]]``, is used as a 1d array. Before, the
            prediction was an array of shape (nobs, nobs), or a
            ``DataFrame`` offset raised a ``ValueError``.
+
+        .. versionchanged:: 0.16.0
+
+           With an ``offset`` Series, ``which="linear"`` returns an ndarray,
+           as the other values of ``which`` do. Before, it returned a Series
+           with the index of the offset, and the results' ``predict``
+           returned NaN where that index differed from the index of ``exog``.
         """
         # Use fit offset if appropriate
         if offset is None and exog is None and self._has_offset:
@@ -1455,7 +1461,13 @@ class GLM(base.LikelihoodModel):
         elif offset is None:
             offset = 0.0
         else:
-            offset = _to_float(_one_column_as_1d(offset, "offset"))
+            offset = array_like(
+                _one_column_as_1d(offset, "offset"),
+                "offset",
+                dtype=np.floating,
+                mindim=None,
+                allow_complex=False,
+            )
 
         if exposure is not None and not isinstance(
             self.family.link, families.links.Log
@@ -2692,13 +2704,18 @@ class GLMResults(base.LikelihoodModelResults):
     def resid_working(self):
         """
         Working residuals.  The working residuals are defined as
-        `resid_response`/link'(`mu`).  See sm.family.links for the
+        (`endog` - `mu`) * link'(`mu`).  See sm.family.links for the
         derivatives of the link functions.  They are defined analytically.
+
+        For the Binomial family `endog` is the proportion of successes, so
+        the working residuals do not depend on the number of trials.
+
+        .. versionchanged:: 0.16.0
+
+           The working residuals of a Binomial model with more than one trial
+           per observation were `n_trials` ** 2 times too large.
         """
-        # Isn't self.resid_response is already adjusted by _n_trials?
-        val = self.resid_response * self.family.link.deriv(self.mu)
-        val *= self._n_trials
-        return val
+        return (self._endog - self.mu) * self.family.link.deriv(self.mu)
 
     @cached_data
     def resid_anscombe(self):

@@ -1,0 +1,3 @@
+- ``mahalanobis`` accepts ``cov_inv`` as a list, which raised
+  ``AttributeError``, and ``sqrt=True`` with a ``Float64`` DataFrame
+  ``cov_inv``, which raised ``TypeError``. :pr:`12332`

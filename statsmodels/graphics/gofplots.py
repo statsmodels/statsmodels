@@ -27,11 +27,14 @@ class ProbPlot:
     Parameters
     ----------
     data : array_like
-        A 1d data array.
+        A 1d data array. NaN values are ignored: only the other values are
+        used, and `nobs` is their number.
 
         .. versionchanged:: 0.16.0
            A list is accepted and a single column is treated as a 1d array.
            Data with more than one column raise a ValueError.
+           NaN values are ignored; previously they were kept as the largest
+           values and counted in `nobs`.
     dist : callable, optional
         Compare x against dist. A scipy.stats or statsmodels distribution. The
         default is scipy.stats.distributions.norm (a standard normal). Can be
@@ -204,6 +207,8 @@ class ProbPlot:
     ):
 
         data = array_like(data, "data", ndim=1)
+        # missing values are ignored, as in R's qqnorm
+        data = data[~np.isnan(data)]
         self.data = data
         self.a = a
         self.nobs = data.shape[0]
@@ -637,11 +642,13 @@ def qqplot(
     Parameters
     ----------
     data : array_like
-        A 1d data array.
+        A 1d data array. NaN values are ignored.
 
         .. versionchanged:: 0.16.0
            A list is accepted and a single column is treated as a 1d array.
            Data with more than one column raise a ValueError.
+           NaN values are ignored; previously they were kept as the largest
+           values and counted in the number of observations.
     dist : callable, optional
         Comparison distribution. The default is
         scipy.stats.distributions.norm (a standard normal).
@@ -794,6 +801,9 @@ def qqplot_2samples(
        created using the default parameters. Therefore, it is recommended to use
        `ProbPlot` instance if fine-grained control is needed in the computation
        of the quantiles.
+
+    .. versionchanged:: 0.16.0
+       NaN values in `data1` and `data2` are ignored, as in `ProbPlot`.
 
     Examples
     --------

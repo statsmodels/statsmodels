@@ -1552,6 +1552,25 @@ def test_autoreg_append_deterministic(append_data):
     assert_allclose(res_append.params, res_direct.params)
 
 
+@pytest.mark.parametrize("refit", [True, False])
+def test_autoreg_append_1d_exog(append_data, refit):
+    # A 1-D ndarray exog is accepted by the model, so append must accept it too
+    y = np.asarray(append_data.y)
+    y_oos = np.asarray(append_data.y_oos)
+    x = np.asarray(append_data.x)[:, 0]
+    x_oos = np.asarray(append_data.x_oos)[:, 0]
+    res = AutoReg(y, lags=2, exog=x).fit()
+    res_append = res.append(y_oos, exog=x_oos, refit=refit)
+    res_direct = AutoReg(
+        np.concatenate([y, y_oos]), lags=2, exog=np.concatenate([x, x_oos])
+    )
+    params = res_direct.fit().params if refit else res.params
+    assert_allclose(res_append.params, params, rtol=1e-12)
+    assert_allclose(
+        res_append.fittedvalues, res_direct.predict(params)[2:], rtol=1e-12
+    )
+
+
 def test_no_obs_for_adjustment():
     # Ensure model work when there are insufficient observations to
     # apply a small sample adjustment

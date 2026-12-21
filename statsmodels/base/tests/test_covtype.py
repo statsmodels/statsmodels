@@ -20,6 +20,8 @@ from scipy import stats
 from statsmodels.base.covtype import get_robustcov_results
 from statsmodels.base.model import LikelihoodModel
 from statsmodels.discrete.discrete_model import Poisson
+from statsmodels.genmod import families
+from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.tools.sm_exceptions import SpecificationWarning
 
 NOBS = 60
@@ -328,6 +330,33 @@ def test_hac_groupsum_default_correction(data):
     )
     assert not hasattr(res_nodf, "df_resid_inference")
     assert_allclose(res_nodf.cov_params(), res.cov_params(), rtol=1e-13)
+
+
+@pytest.mark.parametrize("model", ["Poisson", "GLM"])
+@pytest.mark.parametrize("form", ["list", "tuple", "series", "series-index"])
+def test_hac_groupsum_time_array_like(data, model, form):
+    # time is documented as array_like; a list or tuple raised in np.nonzero
+    # and a Series in the comparison of its misaligned slices
+    endog, exog, _, time = data[:4]
+    alt = {
+        "list": time.tolist(),
+        "tuple": tuple(time),
+        "series": pd.Series(time),
+        "series-index": pd.Series(time, index=np.arange(100, 100 + NOBS)),
+    }[form]
+
+    def fit(time):
+        cov_kwds = {"time": time, "maxlags": 2}
+        if model == "GLM":
+            mod = GLM(endog, exog, family=families.Poisson())
+            return mod.fit(cov_type="hac-groupsum", cov_kwds=cov_kwds)
+        return _fit(data, "hac-groupsum", cov_kwds=cov_kwds)
+
+    expected = fit(time)
+    res = fit(alt)
+    assert_allclose(res.cov_params(), expected.cov_params(), rtol=1e-12)
+    assert res.df_resid_inference == expected.df_resid_inference == N_UNITS - 1
+    assert_allclose(res.cov_kwds["time"], time)
 
 
 @pytest.mark.parametrize("cov_type", ["HC0", "HAC"])

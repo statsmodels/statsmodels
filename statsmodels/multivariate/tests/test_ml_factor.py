@@ -278,6 +278,35 @@ def test_fit_start_values_invalid(case, match):
         mod.fit(start=start)
 
 
+def test_signs_do_not_depend_on_start():
+    # The sign of each factor is not identified, and fits from different
+    # random starting values returned loadings with different signs.  The
+    # columns are signed so that their sums are nonnegative, so that all fits
+    # give the same loadings.
+    load, uniq = _stderr_structure(3)
+    corr = load @ load.T + np.diag(uniq)
+    # The loadings that satisfy IC3 of Bai and Li are
+    # diag(U)^(1/2) W diag(lambda)^(1/2), with the largest eigenvalues lambda
+    # and their eigenvectors W of diag(U)^(-1/2) load load' diag(U)^(-1/2)
+    scale = np.sqrt(uniq)[:, None]
+    lam, vecs = np.linalg.eigh((load / scale) @ (load / scale).T)
+    ic3 = scale * vecs[:, -3:] * np.sqrt(lam[-3:])
+    ic3 *= np.where(ic3.sum(0) < 0, -1, 1)
+    mod = Factor(corr=corr, n_factor=3, method="ml")
+    for seed in range(6):
+        res = mod.fit(rng=seed)
+        # L L' + U is not affected by the signs.  atol from the optimizer's
+        # tolerance, which leaves the correlations within about 2e-6
+        assert_allclose(res.fitted_cov, corr, rtol=1e-5, atol=1e-5)
+        # The diagonal of L' diag(U)^(-1) L holds the eigenvalues: match the
+        # order of the columns with them
+        order = np.argsort(np.diag(res.loadings.T @ (res.loadings / uniq[:, None])))
+        # atol from the optimizer's tolerance, which leaves the loadings within
+        # about 2e-6 of the maximum; a column of the opposite sign differs by
+        # twice its loadings
+        assert_allclose(res.loadings[:, order], ic3, rtol=1e-5, atol=1e-4)
+
+
 def test_near_zero_uniqueness_warns():
     # The factor explains the first variable almost perfectly: the maximum of
     # the likelihood has a uniqueness of 1e-12 (a Heywood case)
@@ -317,9 +346,6 @@ def test_1factor():
     fa = Factor(corr=cm, n_factor=1, method="ml")
     rs = np.random.RandomState(3427)
     rslt = fa.fit(rng=rs)
-
-    if rslt.loadings[0, 0] < 0:
-        rslt.loadings[:, 0] *= -1
 
     # R solution, but our likelihood is higher
     # uniq = np.r_[0.8392472054, 0.5820958187, 0.5820958187, 0.8392472054]
@@ -375,21 +401,20 @@ def test_2factor():
     fa = Factor(corr=cm, n_factor=2, nobs=100, method="ml")
     rslt = fa.fit(rng=rs)
 
-    for j in 0, 1:
-        if rslt.loadings[0, j] < 0:
-            rslt.loadings[:, j] *= -1
-
     uniq = np.r_[0.782, 0.367, 0.696, 0.696, 0.367, 0.782]
     assert_allclose(uniq, rslt.uniqueness, rtol=1e-3, atol=1e-3)
 
-    loads = [
-        np.r_[0.323, 0.586, 0.519, 0.519, 0.586, 0.323],
-        np.r_[0.337, 0.538, 0.187, -0.187, -0.538, -0.337],
-    ]
-    for k in 0, 1:
-        if np.dot(loads[k], rslt.loadings[:, k]) < 0:
-            loads[k] *= -1
-        assert_allclose(loads[k], rslt.loadings[:, k], rtol=1e-3, atol=1e-3)
+    loads = np.array(
+        [
+            [0.323, 0.586, 0.519, 0.519, 0.586, 0.323],
+            [0.337, 0.538, 0.187, -0.187, -0.538, -0.337],
+        ]
+    ).T
+    # The loadings of the second factor are antisymmetric and sum to zero, so
+    # that the sign rule (nonnegative sums) leaves its sign to the starting
+    # values: compare with its first loading positive
+    sign = np.sign(rslt.loadings[0, 1])
+    assert_allclose(rslt.loadings * [1, sign], loads, rtol=1e-3, atol=1e-3)
 
     assert_equal(rslt.df, 4)
 
