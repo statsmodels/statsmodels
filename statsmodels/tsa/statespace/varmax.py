@@ -1246,9 +1246,10 @@ class VARMAXResults(MLEResults):
                 masks = []
                 offset = 0
 
-                # 1. Intercept terms
+                # 1. Intercept terms (the trend terms of each equation are
+                # together, in the order of the equations)
                 if k_trend > 0:
-                    masks.append(np.arange(i, i + k_endog * k_trend, k_endog))
+                    masks.append(np.arange(i * k_trend, (i + 1) * k_trend))
                     offset += k_endog * k_trend
 
                 # 2. AR terms
