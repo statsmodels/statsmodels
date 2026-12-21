@@ -38,6 +38,7 @@ from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     DomainWarning,
     IterationLimitWarning,
+    ModelWarning,
     SingularMatrixWarning,
     SpecificationWarning,
     ValueWarning,
@@ -3921,6 +3922,74 @@ def test_qic_penalty(family, trace):
     result = model.fit()
     ql, qic, _ = model.qic(result.params, 1.0, result.cov_params())
     assert_allclose((qic + 2 * ql) / 2, trace, rtol=1e-6)
+
+
+# the traces above are geepack's CIC at scale 1
+@pytest.mark.parametrize(
+    "family, trace",
+    [(families.Gaussian, 0.24), (families.Binomial, 4 / 3), (families.Poisson, 0.4)],
+)
+def test_cic_geepack(family, trace):
+    y, x1, x2, g = simple_qic_data(family)
+    exog = np.column_stack((x2, x1))
+    model = gee.GEE(
+        y, exog, family=family(), groups=g, cov_struct=cov_struct.Independence()
+    )
+    result = model.fit()
+    assert_allclose(result.cic(scale=1.0), trace, rtol=1e-6)
+
+
+@pytest.mark.parametrize("cov_type", ["robust", "naive"])
+def test_cic(cov_type):
+    # tr(Omega V_R) with the sandwich of an exchangeable Poisson fit by hand
+    rng = np.random.default_rng(3489)
+    n, m = 40, 4
+    groups = np.repeat(np.arange(n), m)
+    exog = np.column_stack((np.ones(n * m), rng.normal(size=n * m)))
+    u = np.repeat(rng.normal(scale=0.5, size=n), m)
+    endog = rng.poisson(np.exp(0.3 + 0.4 * exog[:, 1] + u)).astype(float)
+    model = gee.GEE(
+        endog,
+        exog,
+        groups,
+        family=families.Poisson(),
+        cov_struct=cov_struct.Exchangeable(),
+    )
+    res = model.fit(cov_type=cov_type)
+    mu = np.exp(exog @ res.params)
+    rho = model.cov_struct.dep_params
+    bmat = np.zeros((2, 2))
+    cmat = np.zeros((2, 2))
+    for i in range(n):
+        ii = groups == i
+        dmat = mu[ii, None] * exog[ii]
+        sd = np.sqrt(mu[ii])
+        vinv = np.linalg.inv(np.outer(sd, sd) * ((1 - rho) * np.eye(m) + rho))
+        bmat += dmat.T @ vinv @ dmat
+        score = dmat.T @ vinv @ (endog[ii] - mu[ii])
+        cmat += np.outer(score, score)
+    bmati = np.linalg.inv(bmat)
+    cov_robust = bmati @ cmat @ bmati
+    scale = 1.7
+    omega = exog.T @ (mu[:, None] * exog) / scale
+    assert_allclose(res.cic(scale=scale), np.trace(omega @ cov_robust), rtol=1e-8)
+
+    with pytest.warns(ModelWarning, match="CIC values obtained using"):
+        cic = res.cic()
+    assert_allclose(cic, scale * res.cic(scale=scale) / res.scale, rtol=1e-10)
+
+
+def test_cic_default_scale():
+    # the default is the estimated scale, which is not 1 here
+    rng = np.random.default_rng(3489)
+    groups = np.repeat(np.arange(40), 4)
+    exog = np.column_stack((np.ones(160), rng.normal(size=160)))
+    endog = exog.sum(1) + rng.normal(scale=2, size=160)
+    res = gee.GEE(endog, exog, groups, cov_struct=cov_struct.Exchangeable()).fit()
+    assert abs(res.scale - 1) > 0.5
+    with pytest.warns(ModelWarning, match="CIC values obtained using"):
+        cic = res.cic()
+    assert_allclose(cic, res.cic(scale=res.scale), rtol=1e-12)
 
 
 @pytest.mark.parametrize("reg", [False, True])
