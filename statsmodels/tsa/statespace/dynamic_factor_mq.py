@@ -159,7 +159,7 @@ class DynamicFactorMQStates(dict):
         (global) factors, or a dictionary with:
 
         - keys : names of endogenous variables
-        - values : lists of factor names.
+        - values : lists of factor names, or a single factor name as a str.
 
         If this is an integer, then the factor names will be 0, 1, ....
     factor_orders : int or dict
@@ -367,6 +367,10 @@ class DynamicFactorMQStates(dict):
             else:
                 factor_names = [f"{i}" for i in range(int(factors))]
             factors = dict.fromkeys(endog_names, factor_names[:])
+        else:
+            # A single factor name may be given as a string
+            factors = {name: [value] if isinstance(value, str) else value
+                       for name, value in factors.items()}
         _factor_names = []
         for val in factors.values():
             _factor_names.extend(val)
@@ -381,6 +385,15 @@ class DynamicFactorMQStates(dict):
         # Apply the factor multiplicities
         factors, factor_orders = self._apply_factor_multiplicities(
             factors, factor_orders, factor_multiplicities)
+
+        # The keys of `factor_orders` are now tuples, and the only empty one
+        # is (): a block without factors, which adds nothing to the model
+        if () in factor_orders:
+            warn("The factor block () in `factor_orders` contains no factors"
+                 " and adds nothing to the model. An empty factor block is"
+                 " deprecated and will raise a ValueError after statsmodels"
+                 " 0.18 is released. Remove it from `factor_orders`.",
+                 FutureWarning, stacklevel=3)
 
         # Save the (potentially expanded) variables
         self.factors = factors
@@ -407,9 +420,11 @@ class DynamicFactorMQStates(dict):
                 .set_index("factor"))
         # `block_loading_counts`: block -> average of (# loading on factor)
         # across each factor in the block
+        # (NaN for an empty block, without the warnings of an empty mean)
         block_loading_counts = {
             block: np.atleast_1d(
                 self.loading_counts.loc[list(block), "count"]).mean(axis=0)
+            if block else np.nan
             for block in factor_orders}
         ix = pd.Index(block_loading_counts.keys(), tupleize_cols=False,
                       name="block")
@@ -614,10 +629,7 @@ class DynamicFactorMQStates(dict):
         # collect the keys, in order, without duplicates.)
         factor_names = {}
         for value in factors.values():
-            if isinstance(value, str):
-                factor_names[value] = 0
-            else:
-                factor_names.update(dict.fromkeys(value, 0))
+            factor_names.update(dict.fromkeys(value, 0))
         factor_names = list(factor_names.keys())
         k_factors = len(factor_names)
 
@@ -752,11 +764,18 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         the names of (global) factors, or a dictionary with:
 
         - keys : names of endogenous variables
-        - values : lists (or tuples) of factor names.
+        - values : lists (or tuples) of factor names, or a single factor name
+          as a str.
 
         If this is an integer, then the factor names will be 0, 1, .... The
         default is a single factor that loads on all variables. Note that there
         cannot be more factors specified than there are monthly variables.
+
+        .. versionchanged:: 0.16.0
+
+           A str value in the dictionary is the name of one factor. It was
+           split into its characters, so that "global" gave the factors "g",
+           "l", "o", "b" and "a".
     factor_orders : int or dict, optional
         Integer describing the order of the vector autoregression (VAR)
         governing all factor block dynamics or dictionary with:
@@ -775,6 +794,14 @@ class DynamicFactorMQ(mlemodel.MLEModel):
            A negative order, or an order of 0 with only monthly variables,
            raises a ValueError. Such models could not be used, and raised
            other errors when they were created or used.
+
+        .. deprecated:: 0.16.0
+
+           An empty factor block, the key (), contains no factors and adds
+           nothing to the model. It is deprecated and will raise a ValueError
+           after statsmodels 0.18 is released. With an empty block of a
+           nonzero order, computing the starting parameters raises a
+           ValueError that names the block; it failed with other errors.
     factor_multiplicities : int or dict, optional
         This argument provides a convenient way to specify multiple factors
         that load identically on variables. For example, one may want two
@@ -2037,6 +2064,11 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                     np.reshape(block_factor_ar,
                                (block.k_factors, block.k_factors,
                                 block.factor_order)), (2, 0, 1))
+            else:
+                # An empty block (deprecated) has no autoregression to start
+                raise ValueError("Starting parameters cannot be computed for"
+                                 " the factor block (), which contains no"
+                                 " factors. Remove it from `factor_orders`.")
 
             # Test for stationarity
             stationary = is_invertible([1] + list(-coefficient_matrices))
