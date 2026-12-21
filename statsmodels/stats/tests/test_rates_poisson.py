@@ -1,4 +1,5 @@
 # we cannot import test_poisson_2indep directly, pytest treats that as test
+import dataclasses
 import warnings
 
 import numpy as np
@@ -303,7 +304,8 @@ vectorized_methods = [
 )
 def test_confint_poisson_sequence(method, alternative, count, exposure):
     # Array-like inputs have the same elementwise results as arrays, including
-    # scalar broadcasting. Pandas inputs are converted to positional ndarrays.
+    # scalar broadcasting. Pandas inputs are used by position, as arrays, and
+    # the limits are Series with their index.
     count_arr, exposure_arr = np.broadcast_arrays(count, exposure)
     expected = [
         confint_poisson(c, e, method=method, alternative=alternative)
@@ -318,8 +320,10 @@ def test_confint_poisson_sequence(method, alternative, count, exposure):
     if isinstance(count, pd.Series):
         for bound in ci:
             if alternative != "two-sided" and np.isscalar(bound):
+                # the limit 0 or inf of a one-sided interval stays a scalar
                 continue
-            assert isinstance(bound, np.ndarray)
+            assert isinstance(bound, pd.Series)
+            assert bound.index.equals(count.index)
 
 
 @pytest.mark.parametrize("container", [range, pd.Index, _ArrayLike])
@@ -337,6 +341,8 @@ def test_confint_poisson_array_like_containers(container):
 
 
 def test_confint_poisson_pandas_positional():
+    # Series with different indexes are used by position, and no index labels
+    # the limits
     count = pd.Series([0, 2], index=["a", "b"])
     exposure = pd.Series([2, 1], index=["b", "a"])
     ci = confint_poisson(count, exposure, method="exact-c")
@@ -1322,7 +1328,7 @@ def test_confint_poisson_2indep():
 def test_poisson_2indep_sequence_counts(func, method, compare, convert):
     # These methods used the counts as given, and lists and tuples raised a
     # TypeError (list + float). The results are the closed forms, elementwise.
-    # Series are not converted, the limits stay Series.
+    # Series give Series, with their index.
     count1, exposure1 = np.array([60, 6]), np.array([51477.5, 51.0])
     count2, exposure2 = np.array([30, 1]), np.array([54308.7, 54.0])
     alpha = 0.1
@@ -3748,3 +3754,339 @@ def test_confint_poisson_2indep_sqrtcc_array_like():
             counts[0], 10, counts[1], 10, method="sqrtcc", compare="ratio", alpha=alpha
         )
         assert_allclose(np.column_stack(ci), expected, rtol=1e-12)
+
+
+# Pandas arguments are used by position, as arrays, and the arrays of the
+# results that have the shape of the pandas arguments get their index.
+# Each case: the function, its array arguments and other keyword arguments.
+_COUNTS_2INDEP = {
+    "count1": [60, 6, 30],
+    "exposure1": [51.0, 50.0, 60.0],
+    "count2": [30, 3, 35],
+    "exposure2": [54.0, 49.0, 61.0],
+}
+_RATES_POWER = {
+    "rate1": [0.1, 0.12, 0.2],
+    "rate2": [0.15, 0.15, 0.25],
+    "nobs1": [300, 400, 500],
+}
+_RATES_EQUIV = {
+    "rate1": [0.1, 0.11, 0.2],
+    "rate2": [0.1, 0.1, 0.21],
+    "nobs1": [1000, 1500, 2000],
+    "low": [0.8, 0.75, 0.85],
+    "upp": [1.25, 1.3, 1.2],
+}
+_SETTINGS_POWER = {
+    "nobs_ratio": [1.0, 2.0, 1.5],
+    "exposure": [1.0, 2.0, 1.0],
+    "alpha": [0.05, 0.1, 0.05],
+}
+_PANDAS_CASES = {
+    **{
+        f"test_poisson {method}": (
+            smr.test_poisson,
+            {"count": [10, 12, 9], "nobs": [2.0, 3.0, 2.5], "value": [4.0, 4.5, 3.0]},
+            {"method": method},
+        )
+        for method in method_names_poisson_1samp["test"]
+    },
+    **{
+        f"confint_poisson {method}": (
+            confint_poisson,
+            {
+                "count": [0, 2, 9],
+                "exposure": [1.0, 2.0, 2.5],
+                "alpha": [0.05, 0.1, 0.05],
+            },
+            {"method": method},
+        )
+        for method in vectorized_methods
+    },
+    "confint_poisson exact-c larger": (
+        confint_poisson,
+        {"count": [0, 2, 9], "exposure": [1.0, 2.0, 2.5], "alpha": [0.05, 0.1, 0.05]},
+        {"method": "exact-c", "alternative": "larger"},
+    ),
+    **{
+        f"{func.__name__} {alternative}": (
+            func,
+            {
+                "count": [15, 30, 150],
+                "exposure": [1.0, 2.0, 100.0],
+                "prob": [0.95, 0.9, 0.5],
+                "alpha": [0.05, 0.1, 0.05],
+            },
+            {"method": "score", "alternative": alternative},
+        )
+        for func in (tolerance_int_poisson, confint_quantile_poisson)
+        for alternative in ("two-sided", "larger")
+    },
+    **{
+        f"test_poisson_2indep {method} ratio": (
+            smr.test_poisson_2indep,
+            {**_COUNTS_2INDEP, "value": [1.0, 1.2, 0.8]},
+            {"method": method},
+        )
+        # the e-tests take scalar counts only, and the conditional tests use
+        # scipy.stats.binomtest, which takes arrays in recent SciPy only
+        for method in method_names_poisson_2indep["test"]["ratio"]
+        if not method.startswith("etest") and method not in ("exact-cond", "cond-midp")
+    },
+    **{
+        f"test_poisson_2indep {method} diff": (
+            smr.test_poisson_2indep,
+            {**_COUNTS_2INDEP, "value": [0.0, 0.05, -0.1]},
+            {"method": method, "compare": "diff"},
+        )
+        for method in method_names_poisson_2indep["test"]["diff"]
+        if not method.startswith("etest")
+    },
+    **{
+        f"{func.__name__} {compare}": (
+            func,
+            {**_COUNTS_2INDEP, "low": low, "upp": upp},
+            {"compare": compare},
+        )
+        for func in (smr.tost_poisson_2indep, nonequivalence_poisson_2indep)
+        for compare, low, upp in (
+            ("ratio", [0.8, 0.7, 0.9], [1.25, 1.4, 1.1]),
+            ("diff", [-0.2, -0.3, -0.1], [0.2, 0.3, 0.1]),
+        )
+    },
+    **{
+        f"confint_poisson_2indep {method} {compare}": (
+            confint_poisson_2indep,
+            {**_COUNTS_2INDEP, "alpha": [0.05, 0.1, 0.05]},
+            {"method": method, "compare": compare},
+        )
+        for compare in ("ratio", "diff")
+        for method in method_names_poisson_2indep["confint"][compare]
+        if method not in ("score", "score-log")
+    },
+    **{
+        f"power_poisson_ratio_2indep {method_var} {return_results}": (
+            power_poisson_ratio_2indep,
+            {
+                **_RATES_POWER,
+                **_SETTINGS_POWER,
+                "value": [1.0, 1.1, 0.9],
+                "dispersion": [1.0, 1.2, 0.8],
+            },
+            {"method_var": method_var, "return_results": return_results},
+        )
+        for method_var in ("alt", "score")
+        for return_results in (True, False)
+    },
+    **{
+        f"power_equivalence_poisson_2indep {method_var}": (
+            power_equivalence_poisson_2indep,
+            {**_RATES_EQUIV, **_SETTINGS_POWER, "dispersion": [1.0, 1.2, 0.8]},
+            {"method_var": method_var, "return_results": True},
+        )
+        for method_var in ("alt", "score")
+    },
+    **{
+        f"power_poisson_diff_2indep {method_var}": (
+            power_poisson_diff_2indep,
+            {
+                **_RATES_POWER,
+                "nobs_ratio": [1.0, 2.0, 1.5],
+                "alpha": [0.05, 0.1, 0.05],
+                "value": [0.0, 0.01, -0.02],
+            },
+            {"method_var": method_var},
+        )
+        for method_var in ("alt", "score")
+    },
+    **{
+        f"power_negbin_ratio_2indep {method_var}": (
+            power_negbin_ratio_2indep,
+            {
+                **_RATES_POWER,
+                **_SETTINGS_POWER,
+                "value": [1.0, 1.1, 0.9],
+                "dispersion": [0.5, 0.2, 0.1],
+            },
+            {"method_var": method_var},
+        )
+        for method_var in ("alt", "score", "ftotal")
+    },
+    **{
+        f"power_equivalence_neginb_2indep {method_var}": (
+            power_equivalence_neginb_2indep,
+            {**_RATES_EQUIV, **_SETTINGS_POWER, "dispersion": [0.5, 0.2, 0.1]},
+            {"method_var": method_var, "return_results": True},
+        )
+        for method_var in ("alt", "score", "ftotal")
+    },
+}
+_PANDAS_INDEX = pd.Index(["a", "b", "c"], name="group")
+
+
+def _result_items(res, path="res"):
+    # the values of a result by attribute path, also in tuples and in the
+    # results of the one-sided tests
+    if dataclasses.is_dataclass(res):
+        for field in dataclasses.fields(res):
+            yield from _result_items(getattr(res, field.name), f"{path}.{field.name}")
+    elif isinstance(res, tuple):
+        for i, value in enumerate(res):
+            yield from _result_items(value, f"{path}[{i}]")
+    elif res is not None and not isinstance(res, str):
+        yield path, res
+
+
+def _assert_pandas_results(res, expected, template):
+    # The arrays of the result for array arguments that have the shape of the
+    # pandas arguments are pandas objects with their index and the same
+    # values, other values have the same type and value.
+    items, expected_items = dict(_result_items(res)), dict(_result_items(expected))
+    assert items.keys() == expected_items.keys()
+    n_pandas = 0
+    for path, value in expected_items.items():
+        actual = items[path]
+        if np.shape(value) == template.shape:
+            assert isinstance(actual, type(template)), path
+            assert actual.index.equals(template.index), path
+            if isinstance(template, pd.DataFrame):
+                assert actual.columns.equals(template.columns), path
+            actual = actual.to_numpy()
+            n_pandas += 1
+        else:
+            assert type(actual) is type(value), path
+        assert_allclose(actual, value, rtol=1e-14, atol=0, err_msg=path)
+    return n_pandas
+
+
+@pytest.mark.parametrize("case", sorted(_PANDAS_CASES))
+@pytest.mark.parametrize("pandas_args", ["all", "first", "last", "first, ndarrays"])
+def test_rates_pandas_results(case, pandas_args):
+    # Series arguments give the results for their values as ndarrays, with the
+    # index, also mixed with scalar and ndarray arguments. The arguments that
+    # are not Series are scalars, or ndarrays in "first, ndarrays".
+    func, arrays, kwds = _PANDAS_CASES[case]
+    names = list(arrays)
+    series = {"all": names, "last": names[-1:]}.get(pandas_args, names[:1])
+    other = (
+        np.asarray
+        if pandas_args in ("all", "first, ndarrays")
+        else (lambda values: values[0])
+    )
+    args = {
+        name: np.asarray(values) if name in series else other(values)
+        for name, values in arrays.items()
+    }
+    expected = func(**args, **kwds)
+    for name in series:
+        args[name] = pd.Series(args[name], index=_PANDAS_INDEX)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = func(**args, **kwds)
+    template = args[series[0]]
+    n_pandas = _assert_pandas_results(res, expected, template)
+    # the main result, and the echoed Series arguments, are Series
+    assert n_pandas > 0
+    for path, value in _result_items(res):
+        if path in (f"res.{name}" for name in series) or path.endswith(".alpha"):
+            if np.ndim(value) > 0:
+                assert isinstance(value, pd.Series), path
+
+
+@pytest.mark.parametrize("case", sorted(_PANDAS_CASES))
+def test_rates_pandas_dataframe(case):
+    func, arrays, kwds = _PANDAS_CASES[case]
+    # two columns, the second with the values in reverse order
+    arrays = {
+        name: np.column_stack([values, values[::-1]]) for name, values in arrays.items()
+    }
+    expected = func(**arrays, **kwds)
+    frames = {
+        name: pd.DataFrame(values, index=_PANDAS_INDEX, columns=["x", "y"])
+        for name, values in arrays.items()
+    }
+    res = func(**frames, **kwds)
+    template = next(iter(frames.values()))
+    assert _assert_pandas_results(res, expected, template) > 0
+
+
+@pytest.mark.parametrize("case", sorted(_PANDAS_CASES))
+def test_rates_lists(case):
+    # lists give the results of ndarrays; some methods of
+    # confint_poisson_2indep and the negative binomial power raised a
+    # TypeError for lists
+    func, arrays, kwds = _PANDAS_CASES[case]
+    expected = func(**{name: np.asarray(x) for name, x in arrays.items()}, **kwds)
+    res = func(**{name: list(x) for name, x in arrays.items()}, **kwds)
+    items, expected_items = dict(_result_items(res)), dict(_result_items(expected))
+    assert items.keys() == expected_items.keys()
+    for path, value in expected_items.items():
+        assert type(items[path]) is type(value), path
+        assert_allclose(items[path], value, rtol=1e-14, atol=0, err_msg=path)
+
+
+@pytest.mark.parametrize("case", sorted(_PANDAS_CASES))
+def test_rates_pandas_different_indexes(case):
+    # Series with different indexes are used by position, and no index labels
+    # the results, which are ndarrays as for ndarray arguments. Some methods
+    # aligned some Series by label, so that a result mixed values of different
+    # rows.
+    func, arrays, kwds = _PANDAS_CASES[case]
+    args = {name: np.asarray(values) for name, values in arrays.items()}
+    expected = func(**args, **kwds)
+    first, second = list(args)[:2]
+    args[first] = pd.Series(args[first], index=_PANDAS_INDEX)
+    args[second] = pd.Series(args[second], index=_PANDAS_INDEX[::-1])
+    res = func(**args, **kwds)
+    items, expected_items = dict(_result_items(res)), dict(_result_items(expected))
+    assert items.keys() == expected_items.keys()
+    for path, value in expected_items.items():
+        assert type(items[path]) is type(value), path
+        assert_allclose(items[path], value, rtol=1e-14, atol=0, err_msg=path)
+
+
+@pytest.mark.parametrize(
+    "names, expected",
+    [(["x", "x"], "x"), (["x", "y"], None), ([None, "x"], None)],
+)
+def test_rates_pandas_names(names, expected):
+    # Series results have the name that the Series arguments share
+    counts = [
+        pd.Series(values, index=_PANDAS_INDEX, name=name)
+        for values, name in zip(([60, 6, 30], [30, 3, 35]), names, strict=True)
+    ]
+    res = smr.test_poisson_2indep(counts[0], 51.0, counts[1], 54.0)
+    for value in (res.statistic, res.pvalue, res.ratio):
+        assert value.name == expected
+    ci = confint_poisson_2indep(counts[0], 51.0, counts[1], 54.0, method="waldcc")
+    assert [bound.name for bound in ci] == [expected, expected]
+
+
+def test_rates_pandas_echoed_arguments():
+    # result attributes that repeat a pandas argument are pandas objects
+    # again, as in statsmodels 0.15
+    low = pd.Series([-0.2, -0.1], index=_PANDAS_INDEX[:2])
+    upp = pd.Series([0.2, 0.1], index=_PANDAS_INDEX[:2])
+    res = smr.tost_poisson_2indep(60, 51.0, 30, 54.0, low, upp, compare="diff")
+    for value, margin in [
+        (res.equiv_limits[0], low),
+        (res.equiv_limits[1], upp),
+        (res.results_larger.value, low),
+        (res.results_smaller.value, upp),
+    ]:
+        pd.testing.assert_series_equal(value, margin)
+    # Series with different names give results without a name
+    alpha = pd.Series([0.05, 0.1], index=_PANDAS_INDEX[:2], name="alpha")
+    nobs1 = pd.Series([300, 400], index=_PANDAS_INDEX[:2], name="nobs")
+    for func in (
+        power_poisson_ratio_2indep,
+        power_negbin_ratio_2indep,
+        power_poisson_diff_2indep,
+    ):
+        res = func(0.1, 0.15, nobs1, alpha=alpha)
+        pd.testing.assert_series_equal(res.alpha, alpha.rename(None))
+        pd.testing.assert_series_equal(res.nobs_1, nobs1.astype(float).rename(None))
+        expected = func(0.1, 0.15, nobs1.to_numpy(), alpha=alpha.to_numpy())
+        pd.testing.assert_series_equal(
+            res.power, pd.Series(expected.power, index=_PANDAS_INDEX[:2])
+        )
