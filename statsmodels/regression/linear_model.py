@@ -3975,6 +3975,13 @@ class RegressionResults(base.LikelihoodModelResults):
 
           ``time`` : array_like, required
             index of time periods
+          ``groups`` : array_like, optional
+            The panel unit of each observation. It is only used for the
+            degrees of freedom of ``df_correction``, and the observations can
+            be in any order.
+
+            .. versionadded:: 0.16.0
+
           ``maxlags`` : int, required
             number of lags to use
           ``kernel`` : callable or str, optional
@@ -3984,14 +3991,31 @@ class RegressionResults(base.LikelihoodModelResults):
             If False the sandwich covariance is calculated without small
             sample correction. If `use_correction = 'cluster'` (default),
             then the same small sample correction as in the case of
-            `covtype='cluster'` is used.
+            `covtype='cluster'` is used, with the time periods, the distinct
+            values of ``time``, as the clusters, not the panel units.
           ``df_correction`` : bool, optional
             The adjustment to df_resid, see cov_type 'cluster' above. The
             degrees of freedom are the number of panel units minus one, as in
-            Stata's ``xtscc``, where the number of units is one plus the number
-            of times ``time`` decreases from one observation to the next, so
-            the data have to be stacked by unit with ``time`` increasing within
-            each unit.
+            Stata's ``xtscc``. The units are the distinct values of ``groups``
+            if it is given. Otherwise, the number of units is one plus the
+            number of times ``time`` decreases from one observation to the
+            next, so the data have to be stacked by unit with ``time``
+            increasing within each unit. Without ``groups``, two consecutive
+            observations with the same ``time`` raise a ``ValueError`` if
+            ``time`` never decreases (data stacked by period), and issue a
+            ``FutureWarning`` otherwise.
+
+            .. versionchanged:: 0.16.0
+
+               Without ``groups``, two consecutive observations with the same
+               ``time`` raise a ``ValueError`` if ``time`` never decreases.
+               Such data, stacked by period, were counted as one unit, so that
+               the degrees of freedom were 0 and the F test, and with
+               ``use_t=True`` the p-values and confidence intervals, were nan.
+               If ``time`` also decreases, the number of units is counted as
+               before, with a ``FutureWarning``: this count is right only for
+               data stacked by unit, and such data without ``groups`` will
+               raise a ``ValueError`` after statsmodels 0.18 is released.
 
         - 'hac-panel': heteroscedasticity and autocorrelation robust standard
           errors in panel data. The data needs to be sorted in this case, the
@@ -4040,6 +4064,8 @@ class RegressionResults(base.LikelihoodModelResults):
         """
         from statsmodels.base.covtype import (
             _drop_missing_rows_cov_kwds,
+            _hac_groupsum_groups,
+            _hac_groupsum_n_groups,
             descriptions,
             normalize_cov_type,
         )
@@ -4224,11 +4250,11 @@ class RegressionResults(base.LikelihoodModelResults):
             res.cov_kwds["use_correction"] = use_correction
             weights_func = kwargs.get("weights_func", sw.weights_bartlett)
             res.cov_kwds["weights_func"] = weights_func
+            groups = _hac_groupsum_groups(kwargs, self.model.endog.shape[0])
+            res.cov_kwds["groups"] = groups
             if adjust_df:
-                # need to find number of groups
-
-                tt = np.nonzero(time[1:] < time[:-1])[0] + 1
-                res.n_groups = n_groups = len(tt) + 1
+                # the number of panel units for the degrees of freedom
+                res.n_groups = n_groups = _hac_groupsum_n_groups(time, groups)
             res.cov_params_default = sw.cov_nw_groupsum(
                 self,
                 maxlags,

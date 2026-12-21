@@ -112,6 +112,34 @@ def test_cov_kwds_aligned_with_original_rows(model_name, cov_type, name, extra, 
     assert len(cov_kwds[name]) == NOBS
 
 
+@pytest.mark.parametrize("kind", ["array", "series", "list"])
+def test_hac_groupsum_groups_aligned_with_original_rows(model_name, kind):
+    # Stacked by period, the units of hac-groupsum come from groups, from
+    # which the rows that the model dropped are dropped as from time
+    endog, exog, groups, time = make_data(model_name)
+    order = np.lexsort((groups, time))
+    endog, exog, groups, time = endog[order], exog[order], groups[order], time[order]
+    endog_nan = endog.copy()
+    endog_nan[ROW_ENDOG] = np.nan
+    exog_nan = exog.copy()
+    exog_nan[ROW_EXOG, 1] = np.nan
+
+    mod = get_model(model_name, endog_nan, exog_nan, missing="drop")
+    cov_kwds = {"groups": make_array(groups, kind), "time": time, "maxlags": 1}
+    res = fit_model(mod, cov_type="hac-groupsum", cov_kwds=cov_kwds)
+
+    keep = np.ones(NOBS, dtype=bool)
+    keep[[ROW_ENDOG, ROW_EXOG]] = False
+    mod_ref = get_model(model_name, endog[keep], exog[keep])
+    cov_kwds_ref = {"groups": groups[keep], "time": time[keep], "maxlags": 1}
+    res_ref = fit_model(mod_ref, cov_type="hac-groupsum", cov_kwds=cov_kwds_ref)
+
+    assert_allclose(res.cov_params(), res_ref.cov_params(), rtol=1e-12)
+    # the two dropped rows are in different units, so all of them remain
+    assert res.df_resid_inference == res_ref.df_resid_inference == N_GROUPS - 1
+    assert len(res.cov_kwds["groups"]) == NOBS - 2
+
+
 @pytest.mark.parametrize("kind", ["array", "series"])
 def test_cov_kwds_already_dropped(model_name, kind):
     # an array with one row for each observation used is still accepted
