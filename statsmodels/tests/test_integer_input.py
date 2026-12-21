@@ -699,6 +699,25 @@ def _binom_test(make):
     )
 
 
+def _ordinal_association(make):
+    # the squares of int8 scores of 12 or more, and of uint8 scores of 16 or
+    # more, wrapped around
+    table = np.array([[20, 15, 10], [12, 18, 14], [8, 12, 25], [5, 9, 30]])
+    row_scores = _fixed(make, [0, 10, 20, 40])
+    col_scores = _fixed(make, [15, 25, 35])
+    results = (
+        sm.stats.Table(table).test_ordinal_association(row_scores, col_scores),
+        sm.stats.SquareTable(table[:3]).test_ordinal_association(
+            col_scores, col_scores
+        ),
+    )
+    return tuple(
+        value
+        for res in results
+        for value in (res.statistic, res.null_mean, res.null_sd, res.pvalue)
+    )
+
+
 CASES = {
     "ARIMA": _arima,
     "GLM exposure": _glm_exposure,
@@ -760,6 +779,7 @@ CASES = {
         order=(1, 1, 0),
     ).start_params,
     "binom_test and binom_tost": _binom_test,
+    "test_ordinal_association": _ordinal_association,
 }
 
 

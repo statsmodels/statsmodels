@@ -298,6 +298,10 @@ class Table:
             )
             raise ValueError(msg)
 
+        # the squares of small integer scores wrap around
+        row_scores = array_like(row_scores, "row_scores", dtype=np.floating)
+        col_scores = array_like(col_scores, "col_scores", dtype=np.floating)
+
         # The test statistic
         statistic = np.dot(row_scores, np.dot(self.table, col_scores))
 
