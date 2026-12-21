@@ -42,6 +42,7 @@ from statsmodels.genmod.generalized_linear_model import GLM, lm
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools.linalg import matrix_sqrt
 from statsmodels.tools.sm_exceptions import (
+    MissingDataError,
     PerfectSeparationWarning,
     SingularMatrixWarning,
 )
@@ -1900,3 +1901,31 @@ def test_gam_fit_constrained_unsupported(model_class, alpha, constraint_format):
     msg = f"fit_constrained is not supported for {model_class.__name__}"
     with pytest.raises(NotImplementedError, match=msg):
         model.fit_constrained(constraints[constraint_format])
+
+
+def test_glmgam_missing_smooth_variable():
+    # NaN in the smooth variable gives NaN basis rows only where it is NaN, so
+    # that missing="drop" fits the complete cases, and the default raises
+    # MissingDataError. The whole basis was NaN, and missing="drop" raised
+    # that all observations were dropped.
+    rng = np.random.default_rng(12267)
+    nobs = 80
+    x = rng.uniform(0, 10, size=nobs)
+    exog = np.column_stack((np.ones(nobs), rng.standard_normal(nobs)))
+    endog = exog[:, 1] + np.sin(x) + 0.3 * rng.standard_normal(nobs)
+    x[[4, 9, 30]] = np.nan
+    valid = ~np.isnan(x)
+    smoother = BSplines(x, df=6, degree=3)
+    res = GLMGam(endog, exog, smoother=smoother, alpha=1.0, missing="drop").fit()
+    expected = GLMGam(
+        endog[valid],
+        exog[valid],
+        smoother=BSplines(x[valid], df=6, degree=3),
+        alpha=1.0,
+    ).fit()
+    assert res.nobs == valid.sum()
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.bse, expected.bse, rtol=1e-12)
+    assert_allclose(res.fittedvalues, expected.fittedvalues, rtol=1e-12)
+    with pytest.raises(MissingDataError, match="exog contains inf or nans"):
+        GLMGam(endog, exog, smoother=smoother, alpha=1.0)
