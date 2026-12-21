@@ -9,12 +9,18 @@ from warnings import warn
 
 import numpy as np
 import pandas as pd
+from pandas.tseries.offsets import Tick
 
+from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.sm_exceptions import EstimationWarning, SpecificationWarning
+from statsmodels.tools.sm_exceptions import (
+    EstimationWarning,
+    SpecificationWarning,
+    ValueWarning,
+)
 from statsmodels.tools.tools import Bunch
 from statsmodels.tools.validation import array_like
 from statsmodels.tsa.arima.params import SARIMAXParams
@@ -33,6 +39,18 @@ from .tools import (
     prepare_trend_spec,
     unconstrain_stationary_univariate,
 )
+
+
+def _has_dst_transitions(index):
+    tz = index.tz
+    if tz is None or len(index) == 0:
+        return False
+    year = index[0].year
+    jan = pd.Timestamp(year, 1, 1, 12, tz=tz).utcoffset()
+    jul = pd.Timestamp(year, 7, 1, 12, tz=tz).utcoffset()
+    if jan != jul:
+        return True
+    return index[0].utcoffset() != index[-1].utcoffset()
 
 
 class SARIMAX(MLEModel):
@@ -64,6 +82,15 @@ class SARIMAX(MLEModel):
         integer giving the periodicity (number of periods in season), often it
         is 4 for quarterly data or 12 for monthly data. Default is no seasonal
         effect.
+
+        .. versionchanged:: 0.16.0
+
+           A ``ValueWarning`` is raised if the model has a seasonal component
+           and the index is a timezone-aware ``DatetimeIndex`` with a
+           sub-daily frequency in a time zone with daylight saving time
+           transitions. The seasonal lags count observations, not hours of
+           the local clock, so across a transition a seasonal lag refers to
+           a different local time of day.
     trend : {'n', 'c', 't', 'ct'} or iterable, optional
         Parameter controlling the deterministic trend polynomial :math:`A(t)`.
         Can be specified as a string where 'c' indicates a constant (i.e., a
@@ -552,6 +579,32 @@ class SARIMAX(MLEModel):
         super().__init__(
             endog, exog=exog, k_states=k_states, k_posdef=k_posdef, **kwargs
         )
+
+        # Warn if a seasonal model is given a sub-daily DatetimeIndex with DST
+        # transitions, since seasonal lags count fixed observations rather than
+        # local clock time (GH#6667)
+        has_seasonal = (
+            self.k_seasonal_ar > 0
+            or self.k_seasonal_diff > 0
+            or self.k_seasonal_ma > 0
+        )
+        if (
+            has_seasonal
+            and isinstance(self._index, pd.DatetimeIndex)
+            and isinstance(self._index.freq, Tick)
+            and pd.Timedelta(self._index.freq) < pd.Timedelta(days=1)
+            and _has_dst_transitions(self._index)
+        ):
+            warn(
+                "A timezone-aware DatetimeIndex with daylight saving time "
+                "transitions and a sub-daily frequency was provided to a "
+                "seasonal model. Seasonal lags are indexed by fixed "
+                "observation counts rather than local clock time, so "
+                "forecasts across DST transitions may be misaligned with "
+                "time-of-day seasonality.",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         # Set the filter to concentrate out the scale if requested
         if self.concentrate_scale:

@@ -60,7 +60,6 @@ from statsmodels.tools.validation import (
     is_float_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _to_float
 
 # need import in module instead of lazily to copy `__doc__`
 from . import families
@@ -1429,6 +1428,13 @@ class GLM(base.LikelihoodModel):
            ``df[["log_pop"]]``, is used as a 1d array. Before, the
            prediction was an array of shape (nobs, nobs), or a
            ``DataFrame`` offset raised a ``ValueError``.
+
+        .. versionchanged:: 0.16.0
+
+           With an ``offset`` Series, ``which="linear"`` returns an ndarray,
+           as the other values of ``which`` do. Before, it returned a Series
+           with the index of the offset, and the results' ``predict``
+           returned NaN where that index differed from the index of ``exog``.
         """
         # Use fit offset if appropriate
         if offset is None and exog is None and self._has_offset:
@@ -1436,7 +1442,13 @@ class GLM(base.LikelihoodModel):
         elif offset is None:
             offset = 0.0
         else:
-            offset = _to_float(_one_column_as_1d(offset, "offset"))
+            offset = array_like(
+                _one_column_as_1d(offset, "offset"),
+                "offset",
+                dtype=np.floating,
+                mindim=None,
+                allow_complex=False,
+            )
 
         if exposure is not None and not isinstance(
             self.family.link, families.links.Log
@@ -2666,9 +2678,11 @@ class GLMResults(base.LikelihoodModelResults):
     def resid_pearson(self):
         """
         Pearson residuals.  The Pearson residuals are defined as
-        (`endog` - `mu`)/sqrt(VAR(`mu`)) where VAR is the distribution
-        specific variance function.  See sm.families.family and
-        sm.families.varfuncs for more information.
+        sqrt(`n_trials` * `var_weights`) * (`endog` - `mu`)/sqrt(VAR(`mu`))
+        where VAR is the distribution specific variance function, `n_trials`
+        is the number of trials for the Binomial family and 1 for other
+        families, and `var_weights` are the variance weights.  See
+        sm.families.family and sm.families.varfuncs for more information.
         """
         return (
             np.sqrt(self._n_trials)

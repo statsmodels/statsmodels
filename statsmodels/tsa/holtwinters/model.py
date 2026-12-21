@@ -44,12 +44,10 @@ from statsmodels.tsa.exponential_smoothing.ets import (
     _initialization_heuristic,
     _initialization_simple,
 )
-from statsmodels.tsa.holtwinters import (
-    _exponential_smoothers as smoothers,
-    _smoothers as py_smoothers,
-)
+from statsmodels.tsa.holtwinters import _exponential_smoothers as smoothers
 from statsmodels.tsa.holtwinters._exponential_smoothers import HoltWintersArgs
-from statsmodels.tsa.holtwinters._smoothers import (
+from statsmodels.tsa.holtwinters._smoothers import PY_SMOOTHERS as _PY_SMOOTHERS
+from statsmodels.tsa.holtwinters._transform import (
     to_restricted,
     to_unrestricted,
 )
@@ -71,17 +69,27 @@ SMOOTHERS = {
     (None, None): smoothers.holt__,
 }
 
-PY_SMOOTHERS = {
-    ("mul", "add"): py_smoothers.holt_win_add_mul_dam,
-    ("mul", "mul"): py_smoothers.holt_win_mul_mul_dam,
-    ("mul", None): py_smoothers.holt_win__mul,
-    ("add", "add"): py_smoothers.holt_win_add_add_dam,
-    ("add", "mul"): py_smoothers.holt_win_mul_add_dam,
-    ("add", None): py_smoothers.holt_win__add,
-    (None, "add"): py_smoothers.holt_add_dam,
-    (None, "mul"): py_smoothers.holt_mul_dam,
-    (None, None): py_smoothers.holt__,
+# Names that ExponentialSmoothing does not use. They are deprecated and kept
+# until statsmodels 0.18 is released. PY_SMOOTHERS is the pure-Python twin of
+# SMOOTHERS, kept in _smoothers as the reference for testing the Cython
+# smoothers.
+_DEPRECATED = {
+    "PY_SMOOTHERS": _PY_SMOOTHERS,
 }
+
+
+def __getattr__(name):
+    if name in _DEPRECATED:
+        warnings.warn(
+            f"statsmodels.tsa.holtwinters.model.{name} is not used by "
+            "ExponentialSmoothing and is deprecated. It will be removed after "
+            "statsmodels 0.18 is released. ExponentialSmoothing uses the "
+            "smoothers in SMOOTHERS.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        return _DEPRECATED[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def opt_wrapper(func):

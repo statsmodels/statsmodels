@@ -981,6 +981,27 @@ def test_survfunc_array_like_inputs(container):
         SurvfuncRight(times, status, exog=container(map(container, x[:-1])))
 
 
+@pytest.mark.parametrize(
+    "dtypes", [{"x": "float64", "d": "bool"}, {"x": "Int64", "d": "boolean"}]
+)
+def test_survfunc_exog_mixed_dtypes(dtypes):
+    # A DataFrame exog whose columns have different dtypes became an object
+    # array, and the proportional hazards regressions raised a TypeError
+    rng = np.random.default_rng(3405)
+    nobs = 50
+    time = rng.exponential(size=nobs)
+    status = (rng.random(nobs) < 0.8).astype(float)
+    x = pd.DataFrame(
+        {"x": rng.integers(-3, 4, size=nobs), "d": rng.random(nobs) < 0.5}
+    )
+    expected = SurvfuncRight(time, status, exog=x.astype(float))
+    result = SurvfuncRight(time, status, exog=x.astype(dtypes))
+    assert result.exog.dtype == np.float64
+    assert_allclose(result.exog, x.to_numpy(dtype=float))
+    assert_allclose(result.surv_times, expected.surv_times, rtol=1e-12)
+    assert_allclose(result.surv_prob, expected.surv_prob, rtol=1e-12)
+
+
 def test_survfunc_entry_3():
     # times = c(1, 2, 5, 6, 6, 6, 6, 6, 9)
     # status = c(0, 0, 1, 1, 1, 0, 1, 1, 0)

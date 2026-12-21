@@ -30,13 +30,19 @@ from statsmodels.tools.numdiff import (
 )
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
     HessianInversionWarning,
     ModelWarning,
     PrecisionWarning,
     ValueWarning,
 )
 from statsmodels.tools.tools import Bunch, pinv_extended
-from statsmodels.tools.validation import array_like, is_int_like, string_like
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    is_int_like,
+    string_like,
+)
 import statsmodels.tsa.base.prediction as pred
 import statsmodels.tsa.base.tsa_model as tsbase
 from statsmodels.tsa.stattools._stattools import breakvar_heteroskedasticity_test
@@ -155,6 +161,13 @@ def _pinv_rank(matrix):
     scale = np.outer(scale, scale)
     pinv, singular_values = pinv_extended(matrix / scale)
     return pinv / scale, np.linalg.matrix_rank(np.diag(singular_values))
+
+
+# The increase of the loglikelihood beyond an estimate that `fit` warns about
+# after a converged fit. Along a direction in which the estimate is d standard
+# errors from the maximum, the loglikelihood is lower by about d**2 / 2, so
+# that 0.01 is about 0.14 standard errors.
+_GAIN_TOLERANCE = 0.01
 
 
 class MLEModel(tsbase.TimeSeriesModel):
@@ -766,7 +779,10 @@ class MLEModel(tsbase.TimeSeriesModel):
             prediction), although out-of-sample forecasting is possible.
             Default is False.
         **kwargs
-            Additional keyword arguments to pass to the optimizer.
+            Additional keyword arguments to pass to the optimizer, except
+            ``warn_convergence``, a bool, True by default. If it is False, no
+            ConvergenceWarning is issued when the optimizer does not converge,
+            and a converged fit is not checked (see the Notes).
 
         Returns
         -------
@@ -779,7 +795,68 @@ class MLEModel(tsbase.TimeSeriesModel):
         statsmodels.base.model.LikelihoodModel.fit
         statsmodels.tsa.statespace.mlemodel.MLEResults
         statsmodels.tsa.statespace.structural.UnobservedComponentsResults
+
+        Notes
+        -----
+        The default optimizer, L-BFGS-B, works on the untransformed parameters
+        (see `untransform_params`). Unless `optim_score` is given, it
+        approximates the gradient by forward differences with a step of
+        ``epsilon=1e-5``, and it stops when every element of the gradient of
+        the average negative loglikelihood is at most ``pgtol=1e-5``, or when
+        an iteration reduces it by a fraction of at most ``factr=1e7`` times
+        the machine epsilon (see ``scipy.optimize.fmin_l_bfgs_b``). These
+        defaults assume parameters of order 1. Variances, intercepts,
+        regression coefficients, factor loadings and initial states are in
+        the units of the data, so that the fit can stop short of the maximum
+        of the loglikelihood if the innovations have a standard deviation far
+        from 1, for example about 0.01 for growth rates as fractions, or 1000
+        for a series in large units. It then often reports convergence. In
+        small units the forward differences are inaccurate, and in large units
+        the gradient and the change of the objective are small also far from
+        the maximum.
+
+        ``mle_retvals["message"]`` gives the reason why the optimizer stopped.
+        A fit that stops short can often be improved:
+
+        - by rescaling the data, so that the innovations have a standard
+          deviation of about 1 to 10, for example growth rates in percent
+          rather than as fractions. Rescaling changes the loglikelihood only
+          by a constant;
+        - by fitting again starting from the estimate, ``start_params``
+          set to the estimated ``params``, possibly with another `method`
+          such as "bfgs" or "nm";
+        - with a larger `maxiter` and smaller ``pgtol`` and ``factr``.
+
+        After a fit with the method "lbfgs" or "bfgs" that converged, the
+        increase of the loglikelihood that remains is predicted from the
+        score g and the outer product of the scores of the observations A at
+        the estimate, as ``0.5 * g' A^+ g``. The prediction can be large also
+        at the maximum, for example if a variance is 0 or for initial states,
+        whose information the outer product of the scores does not estimate
+        well. So if it is above 0.01, a step towards the predicted maximum,
+        from the estimate and shortened up to 5 times, looks for a point with
+        a higher loglikelihood, and if one is higher by more than 0.01, a
+        ConvergenceWarning is issued.
+        ``mle_retvals`` has the predicted increase as "predicted_gain" (nan if
+        a score is not finite) and the increase found as "found_gain" (nan if
+        the step was not tried or did not increase the loglikelihood). An
+        increase of 0.01 corresponds to about 0.14 standard errors in the
+        direction of the step. The check costs about one evaluation of the
+        score, and if the step is tried, a few evaluations of the
+        loglikelihood for each parameter. It is not done with
+        ``return_params=True`` or ``warn_convergence=False``, and a point that
+        is found is not used.
+
+        .. versionchanged:: 0.16.0
+
+           A converged fit with "lbfgs" or "bfgs" is checked, and
+           ``mle_retvals`` has the entries "message", "predicted_gain" and
+           "found_gain".
         """
+        # Passed on to LikelihoodModel.fit, which also uses it
+        warn_convergence = bool_like(
+            kwargs.get("warn_convergence", True), "warn_convergence"
+        )
         if start_params is None:
             start_params = self.start_params
             transformed = True
@@ -895,7 +972,136 @@ class MLEModel(tsbase.TimeSeriesModel):
             if low_memory:
                 self.ssm.set_conserve_memory(conserve_memory)
 
+            # A converged L-BFGS-B or BFGS fit can still be short of the
+            # maximum (see the Notes)
+            retvals = mlefit.mle_retvals
+            if (
+                warn_convergence
+                and isinstance(retvals, dict)
+                and retvals.get("converged", False)
+                and mlefit.mle_settings["optimizer"] in ("lbfgs", "bfgs")
+            ):
+                predicted, found = self._remaining_gain(
+                    res._results.params, mlefit.params, res._results.llf
+                )
+                retvals["predicted_gain"] = predicted
+                retvals["found_gain"] = found
+                if found > _GAIN_TOLERANCE:
+                    warnings.warn(
+                        "The optimizer reported convergence, but the estimate "
+                        "is short of the maximum of the loglikelihood, which "
+                        f"is higher by {found:.3g} at a point close to it "
+                        f"({predicted:.3g} predicted from the score). Fit "
+                        "again from the estimate, possibly with another "
+                        "method such as 'bfgs' or 'nm', or rescale the data; "
+                        "see the Notes of MLEModel.fit.",
+                        ConvergenceWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
+                    )
+
             return res
+
+    def _remaining_gain(self, params, unconstrained, llf):
+        """
+        Increase of the loglikelihood beyond an estimate, predicted and found
+
+        Parameters
+        ----------
+        params : ndarray
+            The estimate, all parameters (transformed), including any fixed
+            parameters.
+        unconstrained : ndarray
+            The free parameters of the estimate, untransformed, as the
+            optimizer of `fit` returns them.
+        llf : float
+            The loglikelihood at the estimate.
+
+        Returns
+        -------
+        predicted : float
+            The increase predicted by a quadratic model, ``0.5 * g' A^+ g``,
+            where g is the score of the free parameters and A the outer
+            product of the scores of the observations at `params`.
+        found : float
+            If `predicted` is above the tolerance, the increase at the first
+            of the points that increases the loglikelihood, of the steps ``t *
+            d`` from `unconstrained` with ``t = 1, 1/2, ..., 1/32``, where d
+            is the step ``A^+ g`` of the transformed parameters, mapped to the
+            untransformed parameters. Otherwise, or if none of them increases
+            the loglikelihood, nan.
+
+        Notes
+        -----
+        The predicted increase is the Newton decrement with the outer product
+        of gradients estimate of the information. It is unit-free and also
+        does not depend on the parameterization. At a parameter on the
+        boundary of its space, such as a variance of 0, or for parameters
+        whose outer product of gradients is a poor estimate of the
+        information, such as initial states, it can be large although the
+        estimate is the maximum. So the increase is only reported as found
+        if a point that has it exists. The steps are taken in the
+        untransformed parameters of the optimizer, so that every point is
+        valid.
+        """
+        k_params = len(params)
+        free = (
+            np.asarray(self._free_params_index)
+            if self._has_fixed_params
+            else np.arange(k_params)
+        )
+        # The loglikelihood of each observation is needed even if memory
+        # conservation does not store it
+        memory_no_likelihood = self.ssm.memory_no_likelihood
+        self.ssm.memory_no_likelihood = False
+        try:
+            score_obs = self.score_obs(params, transformed=True, includes_fixed=True)
+        finally:
+            self.ssm.memory_no_likelihood = memory_no_likelihood
+        score_obs = score_obs[:, free]
+        predicted = found = np.nan
+        # There is no prediction if a score is not finite, and no step if the
+        # transformation has no finite derivative at the estimate
+        if np.all(np.isfinite(score_obs)):
+            score = np.sum(score_obs, axis=0)
+            step = _pinv_rank(score_obs.T @ score_obs)[0] @ score
+            predicted = 0.5 * float(score @ step)
+        if predicted > _GAIN_TOLERANCE:
+            # The Jacobian of the transformation of the free parameters, as
+            # the optimizer applies it, so that the step of the untransformed
+            # parameters gives the step of the transformed ones
+            constrain_kwargs = {"transformed": False, "includes_fixed": False}
+
+            def constrain(x):
+                return self.handle_params(x, **constrain_kwargs)[free]
+
+            jacobian = approx_fprime(unconstrained, constrain, centered=True)
+            if np.all(np.isfinite(jacobian)):
+                ustep = np.linalg.lstsq(jacobian, step, rcond=None)[0]
+                found = self._gain_along(unconstrained, ustep, llf)
+        self.update(params, transformed=True, includes_fixed=True)
+        return predicted, found
+
+    def _gain_along(self, unconstrained, ustep, llf):
+        # The increase of the loglikelihood at the first of the points
+        # ``unconstrained + t * ustep``, t = 1, 1/2, ..., 1/32, where it is
+        # higher than `llf`, or nan. A trial point is only compared with the
+        # estimate, and it can be far from it, so that its warnings are of no
+        # interest, and a point where the model cannot be evaluated is
+        # skipped.
+        for t in 0.5 ** np.arange(6):
+            try:
+                with np.errstate(all="ignore"), warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    value = self.loglike(
+                        unconstrained + t * ustep,
+                        transformed=False,
+                        includes_fixed=False,
+                    )
+            except (np.linalg.LinAlgError, ValueError):
+                continue
+            if np.isfinite(value) and value > llf:
+                return float(value - llf)
+        return np.nan
 
     def fit_constrained(self, constraints, start_params=None, **fit_kwds):
         """
@@ -5587,6 +5793,12 @@ class MLEResults(tsbase.TimeSeriesModelResults):
                `endog` is a named Series; it raised ValueError.
         exog : array_like, optional
             New observations of exogenous regressors, if applicable.
+
+            .. versionchanged:: 0.16.0
+
+               A pandas `exog` is accepted when the model's data are
+               ndarrays, as in `extend` and `apply`; it raised an
+               AttributeError.
         refit : bool, optional
             Whether to re-fit the parameters, based on the combined dataset.
             Default is False (so parameters from the current results object
@@ -5696,7 +5908,8 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         # Handle `exog`
         if exog is not None:
             _, exog = prepare_exog(exog)
-            _check_index(append_ix, exog, "`exog`")
+            if isinstance(self.model.data, PandasData):
+                _check_index(append_ix, exog, "`exog`")
 
             orig_exog = self.model.data.orig_exog
             if orig_exog is not None:
