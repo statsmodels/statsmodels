@@ -79,6 +79,36 @@ def test_el_test_all_params(stochastic_exog):
     assert_allclose(out.weights, weights, rtol=1e-9)
 
 
+@pytest.mark.parametrize("scale", [1e-6, 1e-3, 1e3])
+@pytest.mark.parametrize("stochastic_exog", [True, False])
+def test_el_test_all_params_scale(stochastic_exog, scale):
+    # Changing the units of the response and the regressors scales each
+    # estimating equation, which leaves the empirical likelihood ratio and
+    # the weights unchanged. The Newton iteration for the Lagrange multiplier
+    # had an absolute tolerance, so that the statistic was wrong for data in
+    # small units.
+    data = stackloss.load()
+    endog = np.asarray(data.endog)
+    exog = add_constant(np.asarray(data.exog))
+    res = OLS(endog, exog).fit()
+    b0 = res.params + np.linalg.cholesky(res.cov_params()) @ [0.5, -0.4, 0.3, 0.6]
+    # the units of the regressors, the first of which is the constant
+    units = np.array([1.0, scale, 1 / scale, scale])
+    kwargs = {
+        "return_weights": True,
+        "stochastic_exog": stochastic_exog,
+        "result_object": True,
+    }
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ref = res.el_test(b0, [0, 1, 2, 3], **kwargs)
+        scaled = OLS(scale * endog, exog * units).fit()
+        out = scaled.el_test(scale * b0 / units, [0, 1, 2, 3], **kwargs)
+    assert_allclose(out.statistic, ref.statistic, rtol=1e-8)
+    assert_allclose(out.weights, ref.weights, rtol=1e-8)
+    assert_allclose(out.weights.sum(), 1, rtol=1e-10)
+
+
 @pytest.mark.thread_unsafe(reason="Patches a scipy.optimize function")
 @pytest.mark.parametrize(
     ("method", "optimizer", "name"),
@@ -105,9 +135,13 @@ def test_el_test_warns_without_convergence(monkeypatch, method, optimizer, name)
         return out
 
     monkeypatch.setattr(optimize, optimizer, one_iteration)
-    with pytest.warns(ConvergenceWarning, match=f"The {name} optimization") as rec:
+    # where Nelder-Mead stops, no weights meet the hypothesis either, which
+    # is the second warning
+    with pytest.warns(ConvergenceWarning) as rec:
         stopped = res.el_test([0.5], [1], method=method, result_object=True)
-    assert rec[0].filename == __file__
+    assert str(rec[0].message).startswith(f"The {name} optimization")
+    assert all("Newton iteration" in str(w.message) for w in rec[1:])
+    assert all(w.filename == __file__ for w in rec)
     # the optimizer reported that it reached the iteration limit
     assert len(outputs) == 1
     assert outputs[0][-1] == 2
@@ -290,3 +324,42 @@ def test_el_test_all_params_hull(steps, stochastic_exog, inside):
         assert out.pvalue == 0
         assert out.weights.shape == endog.shape
         assert np.all(np.isnan(out.weights))
+
+
+SLOPE_RNG = np.random.default_rng(0)
+SLOPE_X = SLOPE_RNG.standard_normal(20)
+SLOPE_Y = 1 + 0.5 * SLOPE_X + 0.3 * SLOPE_RNG.standard_normal(20)
+_DX = np.subtract.outer(SLOPE_X, SLOPE_X)
+# the slopes between pairs of observations
+PAIR_SLOPES = np.subtract.outer(SLOPE_Y, SLOPE_Y)[_DX != 0] / _DX[_DX != 0]
+
+
+@pytest.mark.parametrize("stochastic_exog", [True, False])
+@pytest.mark.parametrize("slope", [1.05 * PAIR_SLOPES.max(), 1.05 * PAIR_SLOPES.min()])
+def test_el_test_slope_impossible(stochastic_exog, slope):
+    # With the intercept as the nuisance parameter, positive weights meet a
+    # slope only between the smallest and the largest slope of a pair, -8.0
+    # and 54.9. The statistic was 550 to 650, set by the iteration limit.
+    res = OLS(SLOPE_Y, add_constant(SLOPE_X)).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = res.el_test(
+            [slope], [1], stochastic_exog=stochastic_exog, ret_params=True
+        )
+    assert out.statistic == np.inf
+    assert out.pvalue == 0
+    assert np.all(np.isnan(out.weights))
+    # the intercept is nan, and the slope is the hypothesized one
+    nuisance = np.ravel(out.nuisance_params)
+    assert np.isnan(nuisance[0])
+    assert nuisance[1] == slope
+
+
+def test_el_test_slope_not_found_warns():
+    # Weights meet the slope, between the smallest and the largest slope of a
+    # pair, but the search over the intercept does not find them
+    res = OLS(SLOPE_Y, add_constant(SLOPE_X)).fit()
+    with pytest.warns(ConvergenceWarning, match="Newton iteration") as rec:
+        out = res.el_test([0.95 * PAIR_SLOPES.max()], [1], result_object=True)
+    assert rec[0].filename == __file__
+    assert np.isfinite(out.statistic)

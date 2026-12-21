@@ -13,7 +13,48 @@ Owen, A.B.(2001). Empirical Likelihood. Chapman and Hall
 """
 import numpy as np
 
-from statsmodels.emplike.descriptive import _OptFuncts
+from statsmodels.emplike.descriptive import _concordance, _OptFuncts
+
+
+def _subset_impossible(endog, exog, param_nums, b0_vals):
+    """
+    Whether no weights meet a hypothesis whose only nuisance is the constant
+
+    Parameters
+    ----------
+    endog : ndarray
+        The dependent variable, 1-d.
+    exog : ndarray
+        The regressors, 2-d.
+    param_nums : array_like of int
+        The positions of the tested parameters.
+    b0_vals : array_like
+        Their hypothesized values.
+
+    Returns
+    -------
+    bool
+        True if the parameters that are not tested are the coefficient of a
+        constant column only, and no positive weights meet the hypothesis.
+        False if they do, or if this is not known.
+
+    Notes
+    -----
+    With the constant as the only nuisance parameter, positive weights meet
+    the hypothesis if, and only if, their covariance of each tested
+    regressor with ``endog - exog[:, param_nums] @ b0_vals`` is 0.  That
+    covariance has the sign of the products of the differences of pairs of
+    observations if these have a common sign, so that no weights meet the
+    hypothesis then.  For a single tested regressor no weights meet it only
+    then.  The restrictions on the moments of the regressors when they are
+    not stochastic only add to these.
+    """
+    param_nums = np.asarray(param_nums, dtype=int)
+    nuisance = np.delete(exog, param_nums, axis=1)
+    if nuisance.shape[1] != 1 or np.ptp(nuisance) != 0 or nuisance[0, 0] == 0:
+        return False
+    resid = endog - exog[:, param_nums] @ np.asarray(b0_vals, dtype=float)
+    return any(_concordance(exog[:, num], resid) != 0 for num in param_nums)
 
 
 class _ELRegOpts(_OptFuncts):

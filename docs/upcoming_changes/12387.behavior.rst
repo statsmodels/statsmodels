@@ -1,0 +1,17 @@
+- The empirical likelihood tests find weights that meet hypotheses close to
+  the limits of what weights can give, such as ``test_var`` close to the square
+  of half the range or ``test_corr(-0.9)`` for positively correlated data,
+  which returned a statistic of about 1000 with weights that did not sum to 1.
+  The Newton iteration for the Lagrange multiplier halves steps that
+  overshoot, and the searches over nuisance parameters of ``test_corr``,
+  ``test_skew``, ``test_kurt`` and ``test_joint_skew_kurt`` also start from
+  weights that meet the hypothesis. ``test_var``, ``test_skew``, ``test_kurt``,
+  ``test_joint_skew_kurt``, ``test_corr``, ``ANOVA.compute_ANOVA`` and
+  ``OLSResults.el_test`` with nuisance parameters issue a
+  ``ConvergenceWarning`` if the iteration has not converged at the minimum.
+  ``test_corr`` for data on a line, or whose pairs of observations all have
+  products of the differences of the two variables of one sign,
+  ``test_joint_skew_kurt`` for data with two distinct values, and
+  ``OLSResults.el_test`` and ``AFTResults.test_beta`` with only the constant
+  untested and slopes that no weights meet return a statistic of ``inf``, a
+  p-value of 0 and nan weights. :pr:`12387`
