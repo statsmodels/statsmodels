@@ -906,11 +906,15 @@ class TimeSeriesModel(base.LikelihoodModel):
                     " but `freq` argument was provided."
                 )
 
+        # An integer index with step 1 that does not start at zero is
+        # converted to the equivalent RangeIndex, so that forecasts and
+        # simulations can extend it (GH#8487)
         if (
-            isinstance(index, Index) and
-            not isinstance(index, RangeIndex) and
-            index.is_integer() and
-            index[0] != 0
+            isinstance(index, Index)
+            and not isinstance(index, RangeIndex)
+            and is_int_index(index)
+            and len(index) > 0
+            and index[0] != 0
         ):
             _index = RangeIndex(index[0], index[-1] + 1)
             if _index.equals(index):
@@ -1000,7 +1004,6 @@ class TimeSeriesModel(base.LikelihoodModel):
         else:
             _index = increment
             index_generated = True
-
         self._index = _index
         self._index_generated = index_generated
         self._index_none = index is None

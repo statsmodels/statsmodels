@@ -119,6 +119,8 @@ not_starting_from_zero_int_indexes = [
 other_unsupported_indexes = [
     # Reverse order index
     (np.arange(nobs)[::-1], None),
+    # Integer index with a step other than 1
+    (np.arange(1, 2 * nobs + 1, 2), None),
     # Float indexes, even if they increment from zero
     (np.arange(nobs) * 1.0, None),
     # Non-date-string indexes
@@ -455,7 +457,7 @@ def test_instantiation_valid():
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
 
-            for ix, freq in not_starting_from_zero_int_indexes:
+            for ix, _ in not_starting_from_zero_int_indexes:
                 endog = base_endog.copy()
                 endog.index = ix
                 mod = tsa_model.TimeSeriesModel(endog)
@@ -480,7 +482,7 @@ def test_instantiation_valid():
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
 
-            for ix, _ in unsupported_indexes:
+            for ix, _ in other_unsupported_indexes:
                 endog = base_endog.copy()
                 endog.index = ix
                 mod = tsa_model.TimeSeriesModel(endog)
@@ -1456,6 +1458,13 @@ SUPPORTED_INDEXES = {
         pd.Index(np.arange(4, 8, dtype=np.int64)),
         None,
     ),
+    # An integer index with step 1 is converted to a RangeIndex (GH#8487)
+    "integer-from-one": (
+        pd.Index(np.arange(1, 7, dtype=np.int64)),
+        "converted to a range index",
+        pd.RangeIndex(start=5, stop=9),
+        None,
+    ),
 }
 # index of 6 observations and the expected ValueWarning
 UNSUPPORTED_INDEXES = {
@@ -1471,10 +1480,6 @@ UNSUPPORTED_INDEXES = {
             ]
         ),
         "A date index has been provided, but it has no associated frequency",
-    ),
-    "integer-from-one": (
-        pd.Index(np.arange(1, 7, dtype=np.int64)),
-        "An unsupported index was provided",
     ),
     "integer-with-step": (
         pd.Index(np.arange(0, 12, 2, dtype=np.int64)),
