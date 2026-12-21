@@ -19,9 +19,11 @@ from .empirical_distribution import (
     monotone_fn_inverter,
 )
 from .mixture_rvs import MixtureDistribution, mixture_rvs, mv_mixture_rvs
+from .skewt import ACSkewT_gen, acskewt
 
 __all__ = [
     "ECDF",
+    "ACSkewT_gen",
     "BernsteinDistribution",
     "BernsteinDistributionBV",
     "BernsteinDistributionUV",
@@ -29,6 +31,7 @@ __all__ = [
     "ExpandedNormal",
     "MixtureDistribution",
     "StepFunction",
+    "acskewt",
     "genpoisson_p",
     "mixture_rvs",
     "monotone_fn_inverter",

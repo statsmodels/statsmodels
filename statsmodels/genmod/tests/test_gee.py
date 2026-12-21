@@ -5912,6 +5912,28 @@ def test_multicategory_predict_1d_exog(model_class, formula):
         assert_allclose(res.predict(new.to_list()), expected, rtol=1e-12)
 
 
+@pytest.mark.parametrize("kind", ["Series", "unnamed Series", "ndarray", "list"])
+@pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
+def test_multicategory_1d_exog(model_class, kind):
+    # A 1d exog is one covariate, as in GEE, and gives the fit of the exog
+    # with one column, a DataFrame for a named Series. It raised an IndexError.
+    data = pd.read_csv(Path(__file__).parent / "results" / "gee_ordinal_multgee.csv")
+    x = data["x"]
+    exog = {
+        "Series": x,
+        "unnamed Series": x.rename(None),
+        "ndarray": x.to_numpy(),
+        "list": x.to_list(),
+    }[kind]
+    exog_2d = data[["x"]] if kind == "Series" else x.to_numpy()[:, None]
+    res_2d = model_class(data["y"], exog_2d, data["id"]).fit()
+    res = model_class(data["y"], exog, data["id"]).fit()
+    assert_equal(list(res.params.index), list(res_2d.params.index))
+    assert_allclose(res.params, res_2d.params, rtol=1e-12)
+    assert_allclose(res.bse, res_2d.bse, rtol=1e-12)
+    assert_allclose(res.predict(), res_2d.predict(), rtol=1e-12)
+
+
 @pytest.mark.parametrize(
     "make_model",
     [_ordinal_multgee_model, _nominal_multgee_model],

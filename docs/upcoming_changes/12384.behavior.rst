@@ -1,0 +1,10 @@
+- ``MLEModel.fit`` polishes a fit with the default method ``"lbfgs"`` that
+  did not converge, or that the convergence check finds short of the
+  maximum of the loglikelihood. Up to 20 steps with the outer product of the
+  scores, which do not depend on the units of the parameters, and then up
+  to 50 iterations of BFGS start from the estimate, and a point is used
+  only if its loglikelihood is higher. The estimates of these fits change,
+  most of them to the maximum, and a ``ConvergenceWarning`` is issued only
+  if the polished fit is still short. ``mle_retvals["polish"]`` records
+  what the polish did, and ``polish=False`` turns it off. A fit that stops
+  at a ``maxiter`` that is given is not polished. :pr:`12384`

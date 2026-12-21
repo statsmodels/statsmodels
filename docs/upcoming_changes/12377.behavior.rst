@@ -1,0 +1,8 @@
+- ``Factor.fit`` with ``method="ml"`` and ``rng=None`` (the default) starts
+  from the principal axis solution instead of random loadings, so that the
+  estimates no longer change from run to run. If the optimizer stops without
+  convergence, it is restarted from where it stopped, at most three times,
+  and the columns of the ML loadings are ordered by decreasing sums of
+  squared loadings. Fits with ``rng=None`` change; fits with a given ``rng``
+  keep their random start and change in the order of the columns and, where
+  the first run did not converge, in the estimates. :pr:`12377`

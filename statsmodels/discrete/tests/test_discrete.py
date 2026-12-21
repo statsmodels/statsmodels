@@ -55,6 +55,7 @@ from statsmodels.genmod.tests.results import results_poisson_large_exog as large
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
+    MissingDataError,
     PerfectSeparationError,
     PerfectSeparationWarning,
     SpecificationWarning,
@@ -118,8 +119,12 @@ def check_jac(self, res=None):
     score = res1.model.score(res1.params)
     assert_almost_equal(jacsum, score, DECIMAL_9)  # Poisson has low precision ?
 
-    if isinstance(res1.model, (NegativeBinomial, MNLogit)):
-        # skip the rest
+    model = res1.model
+    if isinstance(model, MNLogit) or (
+        isinstance(model, NegativeBinomial) and model.loglike_method == "geometric"
+    ):
+        # skip the rest: no score_factor and hessian_factor, geometric has no
+        # alpha
         return
 
     # check score_factor
@@ -132,7 +137,11 @@ def check_jac(self, res=None):
         sf0, sf1 = sf
         s2 = np.column_stack((sf0[:, None] * exog, sf1))
 
-    assert_allclose(s2, s1, rtol=1e-10)
+    # The score_obs of NegativeBinomial is the complex-step derivative of
+    # loglikeobs, whose rounding error is absolute: 5e-15 for scores of 4e-6
+    # with NumPy 2.5 and SciPy 1.18 on Linux
+    atol = 1e-12 * np.abs(s1).max() if isinstance(model, NegativeBinomial) else 0
+    assert_allclose(s2, s1, rtol=1e-10, atol=atol)
 
     # check hessian_factor
     h1 = res1.model.hessian(res1.params)
@@ -2734,8 +2743,7 @@ def test_mnlogit_predict_in_sample_input_types(pandas_endog, pandas_exog):
 @pytest.mark.parametrize("which", ["mean", "linear", "var"])
 @pytest.mark.parametrize("pandas_exog", [False, True])
 def test_mnlogit_predict_in_sample_pandas_missing(which, pandas_exog):
-    # The NaN are only in exog. A NaN in a categorical endog is not dropped
-    # by MNLogit (not changed by GH 4541), so it is not tested here.
+    # The NaN are only in exog, test_mnlogit_missing_endog has NaN in endog.
     endog = _mnlogit_names_endog("categorical")
     exog = _mnlogit_predict_data(endog)
     index = pd.Index(np.arange(len(endog))[::-1] // 2, name="obs")
@@ -2772,6 +2780,63 @@ def test_mnlogit_in_sample_pandas_missing_diagnostics(pandas_exog):
         assert isinstance(actual, np.ndarray)
         assert_allclose(actual, getattr(expected._results, name))
     assert_array_equal(res.pred_table(), expected.pred_table())
+
+
+def _mnlogit_missing_endog_data():
+    rng = np.random.default_rng(12267)
+    nobs = 80
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal(nobs)])
+    endog = rng.integers(0, 3, nobs).astype(float)
+    endog[[3, 8]] = np.nan
+    return endog, exog
+
+
+def _check_mnlogit_missing_endog(endog, exog, codes):
+    # the model with missing="drop" is the model of the complete cases
+    keep = ~np.isnan(codes)
+    expected = MNLogit(codes[keep], exog[keep])
+    params = np.array([[0.2, -0.1], [-0.3, 0.4]])
+    model = MNLogit(endog, exog, missing="drop")
+    assert_equal(model.endog, expected.endog)
+    assert_equal(model.wendog, expected.wendog)
+    assert_equal(model.exog, expected.exog)
+    assert_allclose(model.loglike(params), expected.loglike(params), rtol=1e-13)
+    assert_allclose(model.score(params), expected.score(params), rtol=1e-13)
+    with pytest.raises(MissingDataError):
+        MNLogit(endog, exog, missing="raise")
+    return model
+
+
+@pytest.mark.parametrize(
+    "kind", ["ndarray", "Series", "DataFrame", "object", "category"]
+)
+def test_mnlogit_missing_endog(kind):
+    # get_dummies coded a missing endog as a row of zeros, which the missing
+    # option did not find, so that the fit used the observation
+    codes, exog = _mnlogit_missing_endog_data()
+    keep = ~np.isnan(codes)
+    index = pd.RangeIndex(7, 7 + 3 * len(codes), 3)
+    endog = codes
+    if kind == "Series":
+        endog = pd.Series(codes, index=index)
+    elif kind == "DataFrame":
+        endog = pd.DataFrame({"y": codes}, index=index)
+    elif kind == "object":
+        # the labels sort like the codes
+        labels = np.array(["a", "b", "c"])[np.nan_to_num(codes).astype(np.intp)]
+        endog = pd.Series(np.where(keep, labels, None), index=index)
+    elif kind == "category":
+        endog = pd.Series(codes, index=index).astype("category")
+    model = _check_mnlogit_missing_endog(endog, exog, codes)
+    if kind != "ndarray":
+        res = model.fit(method="newton", disp=0)
+        assert_index_equal(res.predict().index, index[keep])
+
+
+def test_mnlogit_missing_endog_nullable(nullable_dtype):
+    codes, exog = _mnlogit_missing_endog_data()
+    endog = pd.Series(codes).astype(nullable_dtype)
+    _check_mnlogit_missing_endog(endog, exog, codes)
 
 
 def test_mnlogit_predict_in_sample_formula_missing():
@@ -3872,6 +3937,94 @@ def test_negative_binomial_invalid_loglike_method():
         NegativeBinomial(endog, exog, loglike_method="nb3")
 
 
+@pytest.mark.parametrize("loglike_method, p", [("nb2", 2), ("nb1", 1)])
+@pytest.mark.parametrize(
+    "kwds", [{}, {"cov_type": "HC0", "demean": False}], ids=["nonrobust", "hc0"]
+)
+def test_negative_binomial_score_test_exog_extra(loglike_method, p, kwds):
+    # score_test with exog_extra raised AttributeError. nb2 and nb1 are
+    # NegativeBinomialP with p=2 and p=1, so the tests are the same.
+    endog, exog, _, _ = _count_model_data(nobs=300)
+    rng = np.random.default_rng(12267)
+    extra = np.column_stack([exog[:, 1] ** 2, rng.standard_normal(300)])
+    res_p = NegativeBinomialP(endog, exog, p=p).fit(method="newton", disp=0)
+    params = res_p.params
+    res = NegativeBinomial(endog, exog, loglike_method=loglike_method).fit(disp=0)
+    for exog_extra in (extra, (extra, None), (None, extra[:, :1])):
+        expected = res_p.score_test(
+            exog_extra=exog_extra, params_constrained=params, **kwds
+        )
+        result = res.score_test(
+            exog_extra=exog_extra, params_constrained=params, **kwds
+        )
+        assert_allclose(result.statistic, expected.statistic, rtol=1e-12)
+        assert_allclose(result.pvalue, expected.pvalue, rtol=1e-12)
+        assert result.k_constraint == expected.k_constraint
+
+    # the statistic from the score and Hessian of the model with the extra
+    # columns, which NegativeBinomial computes with its own formulas
+    k = exog.shape[1]
+    params_full = np.r_[params[:k], 0, 0, params[k]]
+    mod_full = NegativeBinomial(
+        endog, np.column_stack([exog, extra]), loglike_method=loglike_method
+    )
+    score = mod_full.score(params_full)
+    expected = score @ np.linalg.solve(-mod_full.hessian(params_full), score)
+    result = res.score_test(exog_extra=extra, params_constrained=params)
+    assert_allclose(result.statistic, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("loglike_method", ["nb2", "nb1", "geometric"])
+def test_negative_binomial_parameterization(loglike_method):
+    # nb2 and nb1 are NegativeBinomialP with p=parameterization; geometric,
+    # which has no alpha, is nb2 with alpha=1
+    endog, exog, _, _ = _count_model_data(nobs=100)
+    mod = NegativeBinomial(endog, exog, loglike_method=loglike_method)
+    beta = np.array([0.5, 0.2, -0.1])
+    if loglike_method == "geometric":
+        assert mod.parameterization is None
+        params, p, alpha = beta, 2, 1.0
+    else:
+        assert mod.parameterization == {"nb2": 2, "nb1": 1}[loglike_method]
+        params, p, alpha = np.r_[beta, 0.7], mod.parameterization, 0.7
+    mod_p = NegativeBinomialP(endog, exog, p=p)
+    params_p = np.r_[beta, alpha]
+    assert_allclose(mod.loglike(params), mod_p.loglike(params_p), rtol=1e-12)
+    mu = np.exp(exog @ beta)
+    var = mod.predict(params, which="var")
+    assert_allclose(var, mu + alpha * mu**p, rtol=1e-12)
+
+
+@pytest.mark.parametrize("loglike_method", ["nb2", "nb1"])
+def test_negative_binomial_score_factor_endog(loglike_method):
+    # score_factor with endog is that of the model with this endog, whose
+    # score_obs is the complex-step derivative of loglikeobs
+    endog, exog, _, _ = _count_model_data(nobs=100)
+    endog_new = np.random.default_rng(12267).permutation(endog)
+    params = np.array([0.5, 0.2, -0.1, 0.7])
+    mod = NegativeBinomial(endog, exog, loglike_method=loglike_method)
+    mod_new = NegativeBinomial(endog_new, exog, loglike_method=loglike_method)
+    dparams, dalpha = mod.score_factor(params, endog=endog_new)
+    score_obs = np.column_stack([dparams[:, None] * exog, dalpha])
+    expected = mod_new.score_obs(params)
+    # atol: the rounding error of the complex-step derivative is absolute
+    atol = 1e-12 * np.abs(expected).max()
+    assert_allclose(score_obs, expected, rtol=1e-10, atol=atol)
+    assert not np.allclose(score_obs, mod.score_obs(params), rtol=1e-3)
+
+
+def test_negative_binomial_geometric_score_test_exog_extra():
+    endog, exog, _, _ = _count_model_data(nobs=100)
+    res = NegativeBinomial(endog, exog, loglike_method="geometric").fit(disp=0)
+    extra = exog[:, 1:2] ** 2
+    with pytest.raises(NotImplementedError, match="geometric"):
+        res.score_test(exog_extra=extra)
+    with pytest.raises(NotImplementedError, match="geometric"):
+        res.score_test(exog_extra=(extra, None))
+    with pytest.raises(NotImplementedError, match="geometric"):
+        res.model.hessian_factor(res.params)
+
+
 @pytest.mark.parametrize(
     "n", [None, 3, [0, 2, 5], np.arange(4)], ids=["none", "int", "list", "array"]
 )
@@ -3888,6 +4041,26 @@ def test_poisson_results_predict_prob(n, use_exog):
     prob = res.predict_prob(n=n, **kwds)
     counts = np.arange(endog.max() + 1) if n is None else np.atleast_1d(n)
     assert prob.shape == (len(mu), len(counts))
+    assert_allclose(prob, stats.poisson.pmf(counts[None, :], mu[:, None]), rtol=1e-12)
+
+
+@pytest.mark.parametrize("formula", [False, True])
+def test_poisson_results_predict_prob_dataframe(formula):
+    # With a DataFrame exog, predict returns a Series, which pandas 3 does not
+    # index with [:, None]
+    endog, exog, exposure, _ = _count_model_data(nobs=60)
+    data = pd.DataFrame({"y": endog, "a": exog[:, 1], "b": exog[:, 2]})
+    if formula:
+        res = Poisson.from_formula("y ~ a + b", data).fit(disp=0)
+        new = data.iloc[:7]
+    else:
+        exog_df = pd.DataFrame(exog, columns=["const", "a", "b"])
+        res = Poisson(data["y"], exog_df).fit(disp=0)
+        new = exog_df.iloc[:7]
+    prob = res.predict_prob(exog=new, exposure=exposure[:7])
+    mu = np.exp(exog[:7] @ np.asarray(res.params)) * exposure[:7]
+    counts = np.arange(endog.max() + 1)
+    assert isinstance(prob, np.ndarray)
     assert_allclose(prob, stats.poisson.pmf(counts[None, :], mu[:, None]), rtol=1e-12)
 
 

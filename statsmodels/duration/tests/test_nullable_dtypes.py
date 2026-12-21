@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 
 from statsmodels.duration.hazard_regression import PHReg
-from statsmodels.duration.survfunc import CumIncidenceRight, survdiff
+from statsmodels.duration.survfunc import CumIncidenceRight, SurvfuncRight, survdiff
 
 
 def _data():
@@ -67,3 +67,30 @@ def test_survdiff_boolean(arg):
     data[arg] = data[arg].astype("boolean")
     result = survdiff(time, data["status"], group, strata=data["strata"])
     assert_allclose(result, expected, rtol=1e-12)
+
+
+def test_survfunc_right_exog(nullable_dtype):
+    time, status, _, _, _, exog = _data()
+    expected = SurvfuncRight(time, status, exog=exog)
+    result = SurvfuncRight(time, status, exog=exog.astype(nullable_dtype))
+    assert_allclose(result.surv_times, expected.surv_times, rtol=1e-12)
+    assert_allclose(result.surv_prob, expected.surv_prob, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "cls, kwds",
+    [
+        (CumIncidenceRight, {"dimred": True}),
+        (CumIncidenceRight, {"dimred": False}),
+        (SurvfuncRight, {}),
+    ],
+)
+def test_kernel_exog_missing_raises(nullable_dtype, cls, kwds):
+    # Missing values in exog are not supported, pd.NA raises as NaN does
+    time, status, cause, _, _, exog = _data()
+    exog.iloc[3, 1] = np.nan
+    endog = cause if cls is CumIncidenceRight else status
+    with pytest.raises(ValueError, match="exog contains NaN or infinite"):
+        cls(time, endog, exog=exog, **kwds)
+    with pytest.raises(ValueError, match="exog contains NaN or infinite"):
+        cls(time, endog, exog=exog.astype(nullable_dtype), **kwds)

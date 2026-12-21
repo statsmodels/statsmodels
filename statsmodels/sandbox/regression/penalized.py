@@ -5,32 +5,8 @@ Created on Tue Dec 20 00:10:10 2011
 Author: Josef Perktold
 License: BSD-3
 
-open issues
-* selection of smoothing factor, strength of prior, cross validation
-* GLS, does this really work this way
-* None of inherited results have been checked yet,
-  I'm not sure if any need to be adjusted or if only interpretation changes
-  One question is which results are based on likelihood (residuals) and which
-  are based on "posterior" as for example bse and cov_params
-
-* helper functions to construct priors?
-* increasing penalization for ordered regressors, e.g., polynomials
-
-* compare with random/mixed effects/coefficient, like estimated priors
-
-
-
-there is something fishy with the result instance, some things, e.g.
-normalized_cov_params, do not look like they update correctly as we
-search over lambda -> some stale state again ?
-
-I added df_model to result class using the hatmatrix, but df_model is defined
-in model instance not in result instance. -> not clear where refactoring should
-occur. df_resid does not get updated correctly.
-problem with definition of df_model, it has 1 subtracted for constant
-
-
-
+``TheilGLS`` moved to :mod:`statsmodels.regression.penalized`. The classes
+here are deprecated subclasses that keep the old defaults and names.
 """
 
 from statsmodels.compat.python import lrange
@@ -38,10 +14,12 @@ from statsmodels.compat.python import lrange
 import warnings
 
 import numpy as np
+from scipy import optimize
 
-from statsmodels.regression.feasible_gls import atleast_2dcols
-from statsmodels.regression.linear_model import GLS, OLS, RegressionResults
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.regression.penalized import (
+    TheilGLS as _TheilGLS,
+    TheilGLSResults as _TheilGLSResults,
+)
 
 
 def _warn_deprecated(name, replacement=None):
@@ -59,73 +37,72 @@ def _warn_deprecated(name, replacement=None):
     warnings.warn(msg, FutureWarning, stacklevel=3)
 
 
-class TheilGLS(GLS):
+class TheilRegressionResults(_TheilGLSResults):
+    """
+    Results of TheilGLS
+
+    .. deprecated:: 0.16.0
+
+       ``TheilRegressionResults`` is deprecated and will be removed in
+       statsmodels 0.18.0. Use
+       :class:`statsmodels.regression.penalized.TheilGLSResults` instead,
+       whose ``pen_weight``, ``hat_matrix_diag``, ``hat_matrix_trace`` and
+       ``share_sample`` are ``penalization_factor``, ``hatmatrix_diag``,
+       ``hatmatrix_trace()`` and ``share_data()`` here.
+
+    .. versionchanged:: 0.16.0
+
+       The hat matrix uses the inverse of the penalized cross-product
+       matrix. Before, it used the sandwich covariance, so that
+       ``hatmatrix_diag``, ``df_model``, ``df_resid``, ``share_data``,
+       ``gcv``, ``cv`` and ``aicc`` were wrong. See
+       :class:`statsmodels.regression.penalized.TheilGLSResults` for the
+       definitions.
+    """
+
+    @property
+    def penalization_factor(self):
+        """The penalization weight, ``pen_weight``"""
+        return self.pen_weight
+
+    @property
+    def hatmatrix_diag(self):
+        """The diagonal of the hat matrix, ``hat_matrix_diag``"""
+        return self.hat_matrix_diag
+
+    def hatmatrix_trace(self):
+        """The trace of the hat matrix, ``hat_matrix_trace``"""
+        return self.hat_matrix_trace
+
+    def share_data(self):
+        """The share of the sample in the precision, ``share_sample``"""
+        return self.share_sample
+
+
+class TheilGLS(_TheilGLS):
     r"""GLS with stochastic restrictions
 
     .. deprecated:: 0.16.0
 
-       ``TheilGLS`` is not used by statsmodels and is deprecated. It will be
-       removed in statsmodels 0.18.0. It is known to compute
-       the hat matrix from the sandwich covariance instead of the inverse of
-       the penalized cross-product matrix, so that ``df_model``,
-       ``df_resid``, the scale, the default ``bse``, ``share_data``, ``gcv``,
-       ``cv``, ``aicc`` and ``select_pen_weight`` are wrong.
+       ``TheilGLS`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use :class:`statsmodels.regression.penalized.TheilGLS` instead. This
+       subclass keeps the old interface: ``fit`` uses
+       ``cov_type="sandwich"`` by default and returns unwrapped results,
+       ``select_pen_weight`` uses ``scipy.optimize.fmin`` from
+       ``start_params``, and a restriction with a zero variance in
+       ``sigma_prior`` is not used (the new class requires a positive
+       definite ``sigma_prior``).
 
-    TheilGLS estimates the following linear model
+    .. versionchanged:: 0.16.0
 
-    .. math:: y = X \beta + u
-
-    using additional information given by a stochastic constraint
-
-    .. math:: q = R \beta + v
-
-    :math:`E(u) = 0`, :math:`cov(u) = \Sigma`
-    :math:`cov(u, v) = \Sigma_p`, with full rank.
-
-    u and v are assumed to be independent of each other.
-    If :math:`E(v) = 0`, then the estimator is unbiased.
-
-    Note: The explanatory variables are not rescaled, the parameter estimates
-    not scale equivariant and fitted values are not scale invariant since
-    scaling changes the relative penalization weights (for given \Sigma_p).
-
-    Note: GLS is not tested yet, only Sigma is identity is tested
-
-    Notes
-    -----
-
-    The parameter estimates solves the moment equation:
-
-    .. math:: (X' \Sigma X + \lambda R' \sigma^2 \Sigma_p^{-1} R) b = X' \Sigma y + \lambda R' \Sigma_p^{-1} q
-
-    :math:`\lambda` is the penalization weight similar to Ridge regression.
-
-    If lambda is zero, then the parameter estimate is the same as OLS. If
-    lambda goes to infinity, then the restriction is imposed with equality.
-    In the model `pen_weight` is used as name instead of $\lambda$
-
-    R does not have to be square. The number of rows of R can be smaller
-    than the number of parameters. In this case not all linear combination
-    of parameters are penalized.
-
-    The stochastic constraint can be interpreted in several different ways:
-
-     - The prior information represents parameter estimates from independent
-       prior samples.
-     - We can consider it just as linear restrictions that we do not want
-       to impose without uncertainty.
-     - With a full rank square restriction matrix R, the parameter estimate
-       is the same as a Bayesian posterior mean for the case of an informative
-       normal prior, normal likelihood and known error variance Sigma. If R
-       is less than full rank, then it defines a partial prior.
-
-    References
-    ----------
-    Theil Goldberger
-
-    Baum, Christopher slides for tgmixed in Stata
-
-    (I do not remember what I used when I first wrote the code.)
+       The estimates are computed by
+       :class:`statsmodels.regression.penalized.TheilGLS`. The hat matrix,
+       the degrees of freedom, ``share_data``, ``gcv``, ``cv`` and ``aicc``
+       were wrong before, because the hat matrix used the sandwich
+       covariance. The scale is now the error variance of the GLS fit without
+       the restrictions, which the estimator uses. Before, it was the mean
+       squared residual of the penalized fit with the wrong degrees of
+       freedom.
 
     Parameters
     ----------
@@ -143,7 +120,7 @@ class TheilGLS(GLS):
         A fully specified sigma_prior is a square matrix with the same number
         of rows and columns as there are constraints (number of rows of r_matrix).
         If sigma_prior is None, a scalar or one-dimensional, then a diagonal matrix
-        is created.
+        is created. Its pseudo-inverse is the precision of the restrictions.
     sigma : None or array_like
         Sigma is the covariance matrix of the error term that is used in the same
         way as in GLS.
@@ -152,53 +129,25 @@ class TheilGLS(GLS):
     def __init__(
         self, endog, exog, r_matrix=None, q_matrix=None, sigma_prior=None, sigma=None
     ):
-        _warn_deprecated(type(self).__name__)
-        super().__init__(endog, exog, sigma=sigma)
+        _warn_deprecated(
+            type(self).__name__, "statsmodels.regression.penalized.TheilGLS"
+        )
+        super().__init__(
+            endog,
+            exog,
+            r_matrix=r_matrix,
+            q_matrix=q_matrix,
+            sigma_prior=sigma_prior,
+            sigma=sigma,
+        )
+        self.sigma_prior_inv = np.linalg.pinv(self.sigma_prior)
 
-        if r_matrix is not None:
-            r_matrix = np.asarray(r_matrix)
-        else:
-            try:
-                const_idx = self.data.const_idx
-            except AttributeError:
-                const_idx = None
-
-            k_exog = exog.shape[1]
-            r_matrix = np.eye(k_exog)
-            if const_idx is not None:
-                keep_idx = lrange(k_exog)
-                del keep_idx[const_idx]
-                r_matrix = r_matrix[keep_idx]  # delete row for constant
-
-        k_constraints, k_exog = r_matrix.shape
-        self.r_matrix = r_matrix
-        if k_exog != self.exog.shape[1]:
-            raise ValueError(
-                "r_matrix needs to have the same number of columnsas exog"
-            )
-
-        if q_matrix is not None:
-            self.q_matrix = atleast_2dcols(q_matrix)
-        else:
-            self.q_matrix = np.zeros(k_constraints)[:, None]
-        if self.q_matrix.shape != (k_constraints, 1):
-            raise ValueError("q_matrix has wrong shape")
-
-        if sigma_prior is not None:
-            sigma_prior = np.asarray(sigma_prior)
-            if np.size(sigma_prior) == 1:
-                sigma_prior = np.diag(sigma_prior * np.ones(k_constraints))
-                # no numerical shortcuts are used for this case
-            elif sigma_prior.ndim == 1:
-                sigma_prior = np.diag(sigma_prior)
-        else:
-            sigma_prior = np.eye(k_constraints)
-
-        if sigma_prior.shape != (k_constraints, k_constraints):
-            raise ValueError("sigma_prior has wrong shape")
-
-        self.sigma_prior = sigma_prior
-        self.sigma_prior_inv = np.linalg.pinv(sigma_prior)  # or inv
+    @staticmethod
+    def _get_prior_root(sigma_prior):
+        # the pseudo-inverse of sigma_prior is the precision, so that a zero
+        # variance gives a restriction without information
+        evals, evecs = np.linalg.eigh(np.linalg.pinv(sigma_prior))
+        return np.sqrt(np.clip(evals, 0, None))[:, None] * evecs.T
 
     def fit(self, pen_weight=1.0, cov_type="sandwich", use_t=True):
         """Estimate parameters and return results instance
@@ -225,69 +174,9 @@ class TheilGLS(GLS):
 
         Notes
         -----
-        cov_params for cov_type data-prior, is calculated as
-
-        .. math:: \\sigma^2 A^{-1}
-
-        cov_params for cov_type sandwich, is calculated as
-
-        .. math:: \\sigma^2 A^{-1} (X'X) A^{-1}
-
-        where :math:`A = X' \\Sigma X + \\lambda \\sigma^2 R' \\Simga_p^{-1} R`
-
-        :math:`\\sigma^2` is an estimate of the error variance.
-        :math:`\\sigma^2` inside A is replaced by the estimate from the initial
-        GLS estimate. :math:`\\sigma^2` in cov_params is obtained from the
-        residuals of the final estimate.
-
-        The sandwich form of the covariance estimator is not robust to
-        misspecified heteroscedasticity or autocorrelation.
+        See :meth:`statsmodels.regression.penalized.TheilGLS.fit`.
         """
-        lambd = pen_weight
-        # this does duplicate transformation, but I need resid not wresid
-        res_gls = GLS(self.endog, self.exog, sigma=self.sigma).fit()
-        self.res_gls = res_gls
-        sigma2_e = res_gls.mse_resid
-
-        r_matrix = self.r_matrix
-        q_matrix = self.q_matrix
-        sigma_prior_inv = self.sigma_prior_inv
-        x = self.wexog
-        y = self.wendog[:, None]
-        # why are sigma2_e * lambd multiplied, not ratio?
-        # larger lambd -> stronger prior  (it's not the variance)
-        # Bayesian: lambd is precision = 1/sigma2_prior
-        # print('lambd inside fit', lambd
-        xx = np.dot(x.T, x)
-        xpx = xx + sigma2_e * lambd * np.dot(
-            r_matrix.T, np.dot(sigma_prior_inv, r_matrix)
-        )
-        xpy = np.dot(x.T, y) + sigma2_e * lambd * np.dot(
-            r_matrix.T, np.dot(sigma_prior_inv, q_matrix)
-        )
-        # xpy = xpy[:,None]
-
-        xpxi = np.linalg.pinv(xpx, rcond=1e-15**2)  # to match pinv(x) in OLS case
-        xpxi_sandwich = xpxi.dot(xx).dot(xpxi)
-        params = np.dot(xpxi, xpy)  # or solve
-        params = np.squeeze(params)
-        # normalized_cov_params should have sandwich form xpxi @ xx @ xpxi
-        if cov_type == "sandwich":
-            normalized_cov_params = xpxi_sandwich
-        elif cov_type == "data-prior":
-            normalized_cov_params = xpxi  # why attach it to self, i.e., model?
-        else:
-            raise ValueError("cov_type has to be 'sandwich' or 'data-prior'")
-
-        self.normalized_cov_params = xpxi_sandwich
-        self.xpxi = xpxi
-        self.sigma2_e = sigma2_e
-        lfit = TheilRegressionResults(
-            self, params, normalized_cov_params=normalized_cov_params, use_t=use_t
-        )
-
-        lfit.penalization_factor = lambd
-        return lfit
+        return self._fit(pen_weight, cov_type, None, use_t, warn=True)
 
     def select_pen_weight(self, method="aicc", start_params=1.0, optim_args=None):
         """find penalization factor that minimizes gcv or an information criterion
@@ -296,7 +185,7 @@ class TheilGLS(GLS):
         ----------
         method : str
             the name of an attribute of the results class. Currently the following
-            are available aic, aicc, bic, gc and gcv.
+            are available aic, aicc, bic, cv and gcv.
         start_params : float
             starting values for the minimization to find the penalization factor
             `lambd`. Not since there can be local minima, it is best to try
@@ -306,9 +195,9 @@ class TheilGLS(GLS):
 
         Returns
         -------
-        min_pen_weight : float
+        min_pen_weight : ndarray
             The penalization factor at which the target criterion is (locally)
-            minimized.
+            minimized, a 1-element array as returned by `scipy.optimize.fmin`.
 
         Notes
         -----
@@ -317,142 +206,17 @@ class TheilGLS(GLS):
         if optim_args is None:
             optim_args = {}
 
-        # this does not make sense, since number of parameters stays unchanged
-        # information criteria changes if we use df_model based on trace(hat_matrix)
-        # need leave-one-out, gcv; or some penalization for weak priors
-        # added extra penalization for lambd
         def get_ic(lambd):
-            # this can be optimized more
-            # for pure Ridge we can keep the eigenvector decomposition
-            return getattr(self.fit(lambd), method)
-
-        from scipy import optimize
+            lambd = float(np.squeeze(lambd))
+            if lambd < 0:
+                return np.inf
+            return getattr(self._fit(lambd, "sandwich", None, True, warn=False), method)
 
         lambd = optimize.fmin(get_ic, start_params, **optim_args)
         return lambd
 
 
-# TODO:
-# I need the hatmatrix in the model if I want to do iterative fitting, e.g., GCV
-# move to model or use it from a results instance inside the model,
-#    each call to fit returns results instance
-# note: we need to recalculate hatmatrix for each lambda, so keep in results is fine
-
-
-class TheilRegressionResults(RegressionResults):
-    """
-    Results of TheilGLS
-
-    .. deprecated:: 0.16.0
-
-       ``TheilRegressionResults`` is not used by statsmodels and is
-       deprecated. It will be removed in statsmodels 0.18.0.
-       It is known to compute ``hatmatrix_diag`` from the sandwich
-       covariance, see ``TheilGLS``.
-    """
-
-    def __init__(self, model, *args, **kwds):
-        if not isinstance(model, TheilGLS):
-            # TheilGLS warned when it was created
-            _warn_deprecated(type(self).__name__)
-        super().__init__(model, *args, **kwds)
-
-        # overwrite df_model and df_resid
-        self.df_model = self.hatmatrix_trace() - 1  # assume constant
-        self.df_resid = self.model.endog.shape[0] - self.df_model - 1
-
-    @cache_readonly
-    def hatmatrix_diag(self):
-        """diagonal of hat matrix
-
-        diag(X' xpxi X)
-
-        where xpxi = (X'X + sigma2_e * lambd * sigma_prior)^{-1}
-
-        Uses wexog, so this includes weights or sigma - check this case
-
-        not clear whether I need to multiply by sigmahalf, i.e.
-
-        (W^{-0.5} X) (X' W X)^{-1} (W^{-0.5} X)'  or
-        (W X) (X' W X)^{-1} (W X)'
-
-        projection y_hat = H y    or in terms of transformed variables (W^{-0.5} y)
-
-        might be wrong for WLS and GLS case
-        """
-        # TODO is this still correct with sandwich normalized_cov_params, I guess not
-        xpxi = self.model.normalized_cov_params
-        # something fishy with self.normalized_cov_params in result, does not update
-        # print(self.model.wexog.shape, np.dot(xpxi, self.model.wexog.T).shape
-        return (self.model.wexog * np.dot(xpxi, self.model.wexog.T).T).sum(1)
-
-    # @cache_readonly
-    def hatmatrix_trace(self):
-        """trace of hat matrix"""
-        return self.hatmatrix_diag.sum()
-
-    #    # this does not update df_resid
-    #    @property   # needs to be property or attribute (no call)
-    #    def df_model(self):
-    #        return self.hatmatrix_trace()
-
-    # Note: mse_resid uses df_resid not nobs-k_vars, which might differ if df_model, tr(H), is used
-    # in paper for gcv ess/nobs is used instead of mse_resid
-    @cache_readonly
-    def gcv(self):
-        return self.mse_resid / (1.0 - self.hatmatrix_trace() / self.nobs) ** 2
-
-    @cache_readonly
-    def cv(self):
-        return ((self.resid / (1.0 - self.hatmatrix_diag)) ** 2).sum() / self.nobs
-
-    @cache_readonly
-    def aicc(self):
-        aic = np.log(self.mse_resid) + 1
-        eff_dof = self.nobs - self.hatmatrix_trace() - 2
-        if eff_dof > 0:
-            adj = 2 * (1.0 + self.hatmatrix_trace()) / eff_dof
-        else:
-            adj = np.inf
-        return aic + adj
-
-    def test_compatibility(self):
-        """Hypothesis test for the compatibility of prior mean with data"""
-        # TODO: should we store the OLS results ?  not needed so far, but maybe cache
-        # params_ols = np.linalg.pinv(self.model.exog).dot(self.model.endog)
-        # res = self.wald_test(self.model.r_matrix, q_matrix=self.model.q_matrix, use_f=False)
-        # from scratch
-        res_ols = OLS(self.model.endog, self.model.exog).fit()
-        r_mat = self.model.r_matrix
-        r_diff = self.model.q_matrix - r_mat.dot(res_ols.params)[:, None]
-        ols_cov_r = res_ols.cov_params(r_matrix=r_mat)
-        statistic = r_diff.T.dot(
-            np.linalg.solve(ols_cov_r + self.model.sigma_prior, r_diff)
-        )
-        from scipy import stats
-
-        df = np.linalg.matrix_rank(self.model.sigma_prior)  # same as r_mat.shape[0]
-        pvalue = stats.chi2.sf(statistic, df)
-        # TODO: return results class
-        return statistic, pvalue, df
-
-    def share_data(self):
-        """a measure for the fraction of the data in the estimation result
-
-        The share of the prior information is `1 - share_data`.
-
-        Returns
-        -------
-        share : float between 0 and 1
-            share of data defined as the ration between effective degrees of
-            freedom of the model and the number (TODO should be rank) of the
-            explanatory variables.
-        """
-
-        # this is hatmatrix_trace / self.exog.shape[1]
-        # This needs to use rank of exog and not shape[1],
-        # since singular exog is allowed
-        return (self.df_model + 1) / self.model.rank  # + 1 is for constant
+TheilGLS._results_class = TheilRegressionResults
 
 
 # contrast/restriction matrices, temporary location

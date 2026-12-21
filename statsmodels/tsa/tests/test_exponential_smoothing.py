@@ -20,8 +20,10 @@ from numpy.testing import (
 )
 import pandas as pd
 import pytest
+from scipy.optimize import minimize
 import scipy.stats
 
+from statsmodels.datasets import nile
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.numdiff import approx_hess3, approx_hess_cs
@@ -3807,3 +3809,30 @@ def test_simulate_deprecated_random_state():
         rng=np.random.default_rng(7),
     )
     assert_allclose(pred.summary_frame(), desired.summary_frame())
+
+
+def test_fit_lbfgs_default_tolerances():
+    # With pgtol=1e-8 and factr=10, L-BFGS-B reaches the maximum of the
+    # loglikelihood, which Nelder-Mead finds from the estimate. With pgtol=1e-5
+    # and factr=1e7, the defaults before 0.16.0, it stopped about 0.08 short,
+    # with an initial level 38 lower.
+    endog = nile.load_pandas().data["volume"].to_numpy().astype(float)
+    model = ETSModel(endog)
+    res = model.fit(disp=False)
+    assert res.mle_settings["pgtol"] == 1e-8
+    assert res.mle_settings["factr"] == 10.0
+    desired = minimize(
+        lambda params: -model.loglike(params),
+        res.params,
+        method="Nelder-Mead",
+        options={"xatol": 1e-10, "fatol": 1e-12, "maxiter": 10000},
+    )
+    # The loglikelihood is compared in absolute terms: its level is
+    # arbitrary, and 1e-6 is well below the difference of 0.08
+    assert_allclose(res.llf, -desired.fun, rtol=0, atol=1e-6)
+    assert_allclose(res.params, desired.x, rtol=1e-4)
+    # Tolerances that are given are used
+    previous = model.fit(disp=False, pgtol=1e-5, factr=1e7)
+    assert previous.mle_settings["pgtol"] == 1e-5
+    assert previous.mle_settings["factr"] == 1e7
+    assert -desired.fun - previous.llf > 0.05

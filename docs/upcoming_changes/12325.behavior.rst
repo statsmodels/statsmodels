@@ -1,0 +1,9 @@
+- ``bw_scott``, ``bw_silverman`` and ``bw_normal_reference``, also through
+  ``select_bandwidth``, compute the IQR of a 2-D ``x`` for each column, as
+  the standard deviation, so that each column gets the bandwidth of that
+  column alone. The IQR was computed from all values together, which gave
+  wrong bandwidths, for example 1.05 instead of 4.81 for a column whose
+  spread was 10 times that of the other. pandas input gives an ndarray, and
+  NaN for a missing value, as an ndarray does: a Series with NaN or
+  ``pd.NA`` gave a finite, wrong bandwidth, and a DataFrame gave a
+  Series. :pr:`12325`

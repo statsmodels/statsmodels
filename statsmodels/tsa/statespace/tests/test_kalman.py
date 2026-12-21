@@ -27,6 +27,7 @@ import pytest
 from scipy.linalg import solve_discrete_are, solve_discrete_lyapunov
 from scipy.linalg.blas import find_best_blas_type
 
+from statsmodels.datasets import nile
 from statsmodels.tsa.statespace import _kalman_filter, _representation, sarimax
 from statsmodels.tsa.statespace.kalman_filter import (
     FILTER_CONVENTIONAL,
@@ -39,6 +40,7 @@ from statsmodels.tsa.statespace.kalman_filter import (
     KalmanFilter,
 )
 from statsmodels.tsa.statespace.mlemodel import MLEModel
+from statsmodels.tsa.statespace.structural import UnobservedComponents
 
 from .results import results_kalman_filter
 
@@ -1085,6 +1087,66 @@ def test_filtered_timing_converged_last_predicted_state_cov(k_states, filter_uni
     assert_allclose(
         res.predicted_state[..., -1], desired.predicted_state[..., -1], rtol=1e-8
     )
+
+
+@pytest.mark.parametrize("scale", [2.0**-10, 2.0**-7, 2.0**7])
+def test_steady_state_units(scale):
+    # The filter stops updating the covariance matrices once they reach a
+    # steady state. The test for it was absolute, so that with the data in
+    # other units the filter converged in another period and the
+    # loglikelihood depended on the units. The data are scaled by a power of
+    # 2, which is exact, so the filter converges in the same period and the
+    # loglikelihood of each observation differs by log(scale), except that of
+    # the first, in the diffuse period, which does not depend on the units
+    endog = nile.load().data["volume"].to_numpy(dtype=float)
+    params = np.array([15099.0, 1469.1])
+    mod = UnobservedComponents(endog, "llevel", use_exact_diffuse=True)
+    desired = mod.filter(params)
+    mod = UnobservedComponents(endog * scale, "llevel", use_exact_diffuse=True)
+    res = mod.filter(params * scale**2)
+
+    assert desired.filter_results.converged
+    assert (
+        res.filter_results.period_converged == desired.filter_results.period_converged
+    )
+    assert_allclose(res.llf_obs[1:] + np.log(scale), desired.llf_obs[1:], rtol=1e-12)
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.complex128])
+@pytest.mark.parametrize("timing_init_filtered", [False, True])
+@pytest.mark.parametrize("tolerance", [1e-8, 1e-26])
+def test_steady_state_relative_tolerance(tolerance, timing_init_filtered, dtype):
+    # The filter converges in the first period in which the sum of the
+    # squared changes in the predicted state covariance matrix is less than
+    # `tolerance` times the sum of its squared elements, computed here from
+    # the matrices of a filter that does not converge (tolerance=0). The
+    # data are in small units, where an absolute test converged several
+    # periods earlier. Real data in a complex dtype give the same period
+    endog = np.random.default_rng(5820).standard_normal((60, 2)) * 1e-3
+
+    def filter_results(tolerance):
+        kf = KalmanFilter(2, 2, k_posdef=2, tolerance=tolerance)
+        kf.bind(endog.astype(dtype))
+        kf["design"] = np.eye(2, dtype=dtype)
+        kf["obs_cov"] = np.diag([1.0, 0.6]).astype(dtype) * 1e-6
+        kf["transition"] = np.array([[0.9, 0.1], [0.0, 0.7]], dtype=dtype)
+        kf["selection"] = np.eye(2, dtype=dtype)
+        kf["state_cov"] = np.array([[1.0, 0.2], [0.2, 0.5]], dtype=dtype) * 1e-6
+        kf.initialize_known(np.zeros(2), np.eye(2) * 1e-5)
+        kf.timing_init_filtered = timing_init_filtered
+        return kf.filter()
+
+    res = filter_results(tolerance)
+    cov = filter_results(0).predicted_state_cov.real
+    # The change from period t to t + 1 (predicted timing) or from t - 1 to t
+    # (filtered timing), relative to the newer matrix
+    new = cov[..., 2:] if not timing_init_filtered else cov[..., 1:-1]
+    old = cov[..., 1:-1] if not timing_init_filtered else cov[..., :-2]
+    ratio = np.sum((new - old) ** 2, axis=(0, 1)) / np.sum(new**2, axis=(0, 1))
+    desired = 1 + np.flatnonzero(ratio < tolerance)[0]
+
+    assert res.converged
+    assert res.period_converged == desired
 
 
 @pytest.mark.parametrize("dynamic", [None, 2])

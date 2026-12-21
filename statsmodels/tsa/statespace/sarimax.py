@@ -9,12 +9,18 @@ from warnings import warn
 
 import numpy as np
 import pandas as pd
+from pandas.tseries.offsets import Tick
 
+from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.sm_exceptions import EstimationWarning, SpecificationWarning
+from statsmodels.tools.sm_exceptions import (
+    EstimationWarning,
+    SpecificationWarning,
+    ValueWarning,
+)
 from statsmodels.tools.tools import Bunch
 from statsmodels.tools.validation import array_like
 from statsmodels.tsa.arima.params import SARIMAXParams
@@ -33,6 +39,18 @@ from .tools import (
     prepare_trend_spec,
     unconstrain_stationary_univariate,
 )
+
+
+def _has_dst_transitions(index):
+    tz = index.tz
+    if tz is None or len(index) == 0:
+        return False
+    year = index[0].year
+    jan = pd.Timestamp(year, 1, 1, 12, tz=tz).utcoffset()
+    jul = pd.Timestamp(year, 7, 1, 12, tz=tz).utcoffset()
+    if jan != jul:
+        return True
+    return index[0].utcoffset() != index[-1].utcoffset()
 
 
 class SARIMAX(MLEModel):
@@ -64,6 +82,15 @@ class SARIMAX(MLEModel):
         integer giving the periodicity (number of periods in season), often it
         is 4 for quarterly data or 12 for monthly data. Default is no seasonal
         effect.
+
+        .. versionchanged:: 0.16.0
+
+           A ``ValueWarning`` is raised if the model has a seasonal component
+           and the index is a timezone-aware ``DatetimeIndex`` with a
+           sub-daily frequency in a time zone with daylight saving time
+           transitions. The seasonal lags count observations, not hours of
+           the local clock, so across a transition a seasonal lag refers to
+           a different local time of day.
     trend : {'n', 'c', 't', 'ct'} or iterable, optional
         Parameter controlling the deterministic trend polynomial :math:`A(t)`.
         Can be specified as a string where 'c' indicates a constant (i.e., a
@@ -553,6 +580,32 @@ class SARIMAX(MLEModel):
             endog, exog=exog, k_states=k_states, k_posdef=k_posdef, **kwargs
         )
 
+        # Warn if a seasonal model is given a sub-daily DatetimeIndex with DST
+        # transitions, since seasonal lags count fixed observations rather than
+        # local clock time (GH#6667)
+        has_seasonal = (
+            self.k_seasonal_ar > 0
+            or self.k_seasonal_diff > 0
+            or self.k_seasonal_ma > 0
+        )
+        if (
+            has_seasonal
+            and isinstance(self._index, pd.DatetimeIndex)
+            and isinstance(self._index.freq, Tick)
+            and pd.Timedelta(self._index.freq) < pd.Timedelta(days=1)
+            and _has_dst_transitions(self._index)
+        ):
+            warn(
+                "A timezone-aware DatetimeIndex with daylight saving time "
+                "transitions and a sub-daily frequency was provided to a "
+                "seasonal model. Seasonal lags are indexed by fixed "
+                "observation counts rather than local clock time, so "
+                "forecasts across DST transitions may be misaligned with "
+                "time-of-day seasonality.",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+
         # Set the filter to concentrate out the scale if requested
         if self.concentrate_scale:
             self.ssm.filter_concentrated = True
@@ -606,13 +659,12 @@ class SARIMAX(MLEModel):
             if self.data.row_labels is not None:
                 self.data._cache["row_labels"] = (
                     self.data.row_labels[orig_length - new_length:])
-            if self._index is not None:
-                if self._index_int64:
-                    self._index = pd.RangeIndex(start=1, stop=new_length + 1)
-                elif self._index_generated:
-                    self._index = self._index[:-(orig_length - new_length)]
-                else:
-                    self._index = self._index[orig_length - new_length:]
+            if self._index_int64:
+                self._index = pd.RangeIndex(start=1, stop=new_length + 1)
+            elif self._index_generated:
+                self._index = self._index[:-(orig_length - new_length)]
+            else:
+                self._index = self._index[orig_length - new_length:]
 
         # Reset the nobs
         self.nobs = endog.shape[0]
@@ -855,17 +907,11 @@ class SARIMAX(MLEModel):
     def initial_selection(self):
         """Initial selection matrix"""
         if not (self.state_regression and self.time_varying_regression):
-            if self.k_posdef > 0:
-                selection = np.r_[
-                    [0] * (self._k_states_diff),
-                    [1] * (self._k_order > 0), [0] * (self._k_order - 1),
-                    [0] * ((1 - self.mle_regression) * self._k_exog)
-                ][:, None]
-
-                if len(selection) == 0:
-                    selection = np.zeros((self.k_states, self.k_posdef))
-            else:
-                selection = np.zeros((self.k_states, 0))
+            selection = np.r_[
+                [0] * (self._k_states_diff),
+                [1] * (self._k_order > 0), [0] * (self._k_order - 1),
+                [0] * ((1 - self.mle_regression) * self._k_exog)
+            ][:, None]
         else:
             selection = np.zeros((self.k_states, self.k_posdef))
             # Typical state variance
@@ -903,8 +949,8 @@ class SARIMAX(MLEModel):
 
     @staticmethod
     def _conditional_sum_squares(endog, k_ar, polynomial_ar, k_ma,
-                                 polynomial_ma, k_trend=0, trend_data=None,
-                                 warning_description=None):
+                                 polynomial_ma, k_trend=0, trend_data=None, *,
+                                 warning_description):
         k = 2 * k_ma
         r = max(k + k_ma, k_ar)
 
@@ -929,9 +975,6 @@ class SARIMAX(MLEModel):
 
                 X = np.empty((Y.shape[0], 0))
                 if k_trend > 0:
-                    if trend_data is None:
-                        raise ValueError("Trend data must be provided if"
-                                         " `k_trend` > 0.")
                     X = np.c_[X, trend_data[:(-r if r > 0 else None), :]]
                 if k_ar > 0:
                     cols = polynomial_ar.nonzero()[0][1:] - 1
@@ -944,11 +987,8 @@ class SARIMAX(MLEModel):
                 params = np.linalg.pinv(X).dot(Y)
                 residuals = Y - np.dot(X, params)
             except ValueError:
-                if warning_description is not None:
-                    warning_description = f" for {warning_description}"
-                else:
-                    warning_description = ""
-                warn(f"Too few observations to estimate starting parameters{warning_description}."
+                warn("Too few observations to estimate starting parameters"
+                     f" for {warning_description}."
                      " All parameters except for variances will be set to"
                      " zeros.", EstimationWarning,
                      stacklevel=2)
@@ -1023,8 +1063,7 @@ class SARIMAX(MLEModel):
             endog = endog[mask]
             if exog is not None:
                 exog = exog[mask]
-            if trend_data is not None:
-                trend_data = trend_data[mask]
+            trend_data = trend_data[mask]
 
         # Regression effects via OLS
         params_exog = []
@@ -1755,8 +1794,7 @@ class SARIMAX(MLEModel):
                 # mean of the process. The trend values in `data` are meant for
                 # an intercept, and so must be transformed to represent the
                 # mean instead
-                if self.hamilton_representation:
-                    data /= np.sum(-reduced_polynomial_ar)
+                data /= np.sum(-reduced_polynomial_ar)
 
                 # If we already set the observation intercept for MLE
                 # regression, just add to it
@@ -1790,11 +1828,10 @@ class SARIMAX(MLEModel):
                 self.ssm[self.design_ma_params_idx] = reduced_polynomial_ma[1:]
 
         # State covariance matrix
-        if self.k_posdef > 0:
-            if not self.concentrate_scale:
-                self["state_cov", 0, 0] = params_variance
-            if self.state_regression and self.time_varying_regression:
-                self.ssm[self._exog_variance_idx] = params_exog_variance
+        if not self.concentrate_scale:
+            self["state_cov", 0, 0] = params_variance
+        if self.state_regression and self.time_varying_regression:
+            self.ssm[self._exog_variance_idx] = params_exog_variance
 
         return params
 

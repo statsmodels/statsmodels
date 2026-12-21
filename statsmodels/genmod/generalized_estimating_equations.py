@@ -3400,6 +3400,11 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
 
     .. versionchanged:: 0.16.0
 
+       A 1d ``exog`` is used as one covariate, as in GEE. It raised an
+       ``IndexError``.
+
+    .. versionchanged:: 0.16.0
+
        ``fit`` returns None with a ``ConvergenceWarning`` when the
        parameters cannot be estimated, as ``NominalGEE.fit`` does. It
        raised an ``AttributeError``.
@@ -3524,6 +3529,7 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
         """
 
         exog = _check_complex(exog, "exog")
+        exog = _exog_as_column(exog)
         self.endog_orig = endog.copy()
         self.exog_orig = exog.copy()
         self.groups_orig = groups.copy()
@@ -4001,6 +4007,16 @@ def _level_names(levels):
     return names
 
 
+def _exog_as_column(exog):
+    # OrdinalGEE and NominalGEE use a 1d exog as one covariate, as GEE does.
+    # The name of a Series is the name of the covariate, as in GEE.
+    if np.ndim(exog) != 1:
+        return exog
+    if isinstance(exog, pd.Series) and exog.name is not None:
+        return exog.to_frame()
+    return array_like(exog, "exog", ndim=2, dtype=None)
+
+
 class OrdinalGEEResultsWrapper(GEEResultsWrapper):
     pass
 
@@ -4045,6 +4061,11 @@ _gee_nominal_notes = (
     .. versionchanged:: 0.16.0
 
        A 1d ``time`` is accepted, as documented. It raised an
+       ``IndexError``.
+
+    .. versionchanged:: 0.16.0
+
+       A 1d ``exog`` is used as one covariate, as in GEE. It raised an
        ``IndexError``.
 
     .. versionchanged:: 0.16.0
@@ -4190,6 +4211,7 @@ class NominalGEE(_MulticategoryGEE, GEE):
         """
 
         exog = _check_complex(exog, "exog")
+        exog = _exog_as_column(exog)
         self.endog_orig = endog.copy()
         self.exog_orig = exog.copy()
         self.groups_orig = groups.copy()
@@ -5078,9 +5100,7 @@ class GEEMargins:
         self._reset()  # always reset the cache when this is called
         # TODO: if at is not all or overall, we can also put atexog values
         # in summary table head
-        method = method.lower()
-        at = at.lower()
-        _check_margeff_args(at, method)
+        at, method = _check_margeff_args(at, method)
         self.margeff_options = dict(method=method, at=at)
         results = self.results
         model = results.model

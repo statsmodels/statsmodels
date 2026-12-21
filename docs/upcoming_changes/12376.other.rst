@@ -1,0 +1,7 @@
+- ``Factor.loglike`` and ``Factor.score`` are computed from the covariance
+  matrix of the factor model. They used the matrix determinant lemma and the
+  Woodbury identity, which divide by the uniquenesses and lost precision as
+  a uniqueness approached zero: below a uniqueness of about 1e-16
+  ``loglike`` could be off by more than its value, and below about 1e-8
+  ``score`` by more than its size. Maximum likelihood fits with a uniqueness
+  near zero can change slightly and report convergence more often. :pr:`12376`

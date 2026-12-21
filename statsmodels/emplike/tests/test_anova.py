@@ -240,3 +240,69 @@ def test_anova_namedtuple():
     assert isinstance(opted_in, ANOVAResult)
     assert opted_in.weights is not None
     assert_equal(len(opted_out), 3)
+
+
+LOW = np.arange(4.0).repeat(5)
+
+
+@pytest.mark.parametrize(
+    "groups, mu",
+    [
+        # ranges without a common point
+        ([LOW, LOW + 10], None),
+        # ranges with a common end but no common interior point
+        ([LOW, LOW + 3], None),
+        ([LOW, LOW + 3], 3.0),
+        # outside the range of a group
+        ([LOW, LOW + 2.5], 0.5),
+        ([LOW, LOW + 2.5], 10.0),
+        # constant groups have a single possible mean
+        ([np.full(10, 3.0), np.full(8, 4.0)], None),
+        ([np.full(10, 3.0), LOW], 2.0),
+        ([np.full(10, 5.0), LOW], None),
+    ],
+)
+def test_anova_no_common_mean(groups, mu):
+    # Positive weights give a group a mean strictly inside its range, or the
+    # value of a constant group, so that the empirical likelihood ratio is 0
+    # if mu is not such a mean of every group, or if no common mean is. The
+    # statistic was 500 to 1200, set by the iteration limit.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = ANOVA(groups).compute_ANOVA(mu=mu, return_weights=True)
+    assert res.statistic == np.inf
+    assert res.pvalue == 0
+    assert np.isnan(res.mu) if mu is None else res.mu == mu
+    assert res.weights.shape == (sum(len(g) for g in groups),)
+    assert np.all(np.isnan(res.weights))
+
+
+def test_anova_common_mean_near_bound():
+    # The ranges overlap in (2.5, 3), and the second group is the first
+    # shifted by 2.5, and the data of a group are symmetric about 1.5, so
+    # that the common mean is 2.75 and the statistic twice that of a group
+    groups = [LOW, LOW + 2.5]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = ANOVA(groups).compute_ANOVA(return_weights=True)
+        fixed = ANOVA(groups).compute_ANOVA(mu=2.99, return_weights=True)
+    assert_allclose(res.mu, 2.75, rtol=1e-8)
+    llr = DescStat(LOW).test_mean(2.75, result_object=True).llr
+    assert_allclose(res.statistic, 2 * llr, rtol=1e-8)
+    assert_allclose(res.weights.sum(), 1, rtol=1e-10)
+    # with a fixed common mean, the sum of the group statistics
+    llr = sum(DescStat(g).test_mean(2.99, result_object=True).llr for g in groups)
+    assert_allclose(fixed.statistic, llr, rtol=1e-10)
+
+
+def test_anova_constant_group():
+    # a constant group fixes the common mean, which is then a possible mean
+    # of the other group
+    rng = np.random.default_rng(0)
+    other = rng.uniform(2, 4, 15)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = ANOVA([np.full(10, 3.0), other]).compute_ANOVA(result_object=True)
+    assert_allclose(res.mu, 3.0, rtol=1e-8)
+    llr = DescStat(other).test_mean(3.0, result_object=True).llr
+    assert_allclose(res.statistic, llr, rtol=1e-8)

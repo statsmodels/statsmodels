@@ -1,0 +1,9 @@
+- ``GLMGam.select_penweight`` without ``start_params`` runs a second search
+  that starts from penalty weights matched to the scale of the data, and
+  returns the weights of the search with the smaller criterion. Before, the
+  only search started at weights of 1, where the criterion can be flat far
+  from its minimum, and the search could stop there without a warning. Each
+  weight is now also limited to ``exp(20)`` times its scale weight, because the
+  criterion of the penalized fit can be wrong at much larger weights. The
+  selected weights change in those cases, and the search takes about twice as
+  long. :pr:`12322`
