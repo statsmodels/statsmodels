@@ -350,7 +350,7 @@ def _dense_llf(res):
 def test_ml_default_start_longley():
     # The default start was random also with rng=None: 30 fits of these
     # data gave 30 different log-likelihoods between 0.4 and 0.95.  The start
-    # is now the principal axis solution, so that two fits are identical.
+    # is now the principal axis solution, so that two fits agree.
     data = longley.load_pandas().data
     mod = Factor(data, n_factor=2, method="ml")
     # The maximum is on the boundary, where two uniquenesses are zero, and
@@ -358,9 +358,13 @@ def test_ml_default_start_longley():
     with warns_or_none((ConvergenceWarning, EstimationWarning)):
         res = mod.fit()
         res2 = mod.fit()
-    # Deterministic: the same computation gives the same numbers
-    assert_equal(res.loadings, res2.loadings)
-    assert_equal(res.uniqueness, res2.uniqueness)
+    # Not random: the two fits agree up to rounding.  Near the boundary,
+    # rounding moves where the optimizer stops: the loadings change by up to
+    # 1e-5 relative (between two fits in one process on macOS, or with the
+    # data changed in the last digit), while fits from random starts differ
+    # by more than 0.8.
+    assert_allclose(res.loadings, res2.loadings, rtol=1e-4)
+    assert_allclose(res.uniqueness, res2.uniqueness, rtol=1e-4)
     # The supremum of the log-likelihood was found by maximizing the
     # likelihood concentrated on the uniquenesses (the ML loadings given U
     # from the eigenvectors of U^(-1/2) R U^(-1/2)) over log U with L-BFGS-B
