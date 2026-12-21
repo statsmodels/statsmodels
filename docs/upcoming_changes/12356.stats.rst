@@ -1,0 +1,15 @@
+- Integer and boolean margins (``low``, ``upp``) and ``dispersion`` of
+  ``tost_poisson_2indep``, ``nonequivalence_poisson_2indep``,
+  ``power_equivalence_poisson_2indep``, ``power_equivalence_neginb_2indep`` and
+  ``power_negbin_ratio_2indep`` are converted to double. An int8 margin
+  overflowed in the score test of the difference, int8 and uint8 margins gave
+  a power computed with half-precision logarithms, and a uint8 or boolean
+  ``dispersion`` wrapped around or raised a ``TypeError`` with
+  ``method_var="score"``. Result attributes of the rate functions that
+  repeated a pandas argument are now ndarrays. :pr:`12356`
+- The power functions of ``statsmodels.stats.power`` and
+  ``statsmodels.stats.rates`` compute float16 arguments in double precision. :pr:`12356`
+- ``mc2mnc``, ``mnc2mc``, ``cum2mc``, ``mnc2cum``, ``mc2cum``, ``mvsk2mc``,
+  ``mvsk2mnc``, ``mc2mvsk`` and ``mnc2mvsk`` convert ``np.matrix`` and masked
+  arrays to ndarrays, as ``cov2corr`` does. A column ``np.matrix`` was returned
+  unchanged or raised, and a masked array gave a masked result. :pr:`12356`

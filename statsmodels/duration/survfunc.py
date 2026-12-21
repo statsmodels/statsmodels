@@ -4,7 +4,6 @@ from scipy.stats.distributions import chi2, norm
 
 from statsmodels.graphics import utils
 from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.validation import _check_complex
 
 
 def _calc_survfunc_right(time, status, weights=None, entry=None, compress=True,
@@ -530,6 +529,9 @@ class SurvfuncRight:
        The arguments are converted to arrays before they are checked. Before,
        a list `exog` raised an ``AttributeError``, and with lists `time` and
        `entry`, an entry time on or after the event time was not detected.
+       `exog` is converted to a floating dtype, so that a DataFrame whose
+       columns have different dtypes, for example float64 and bool, works
+       where it raised a ``TypeError``.
 
     .. versionchanged:: 0.16.0
 
@@ -561,7 +563,7 @@ class SurvfuncRight:
         entry = array_like(
             entry, "entry", dtype=None, optional=True, allow_complex=False
         )
-        exog = array_like(exog, "exog", dtype=None, optional=True)
+        exog = array_like(exog, "exog", dtype=np.floating, optional=True)
         _checkargs(time, status, entry, freq_weights, exog)
 
         if entry is not None:

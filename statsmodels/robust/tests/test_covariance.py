@@ -44,6 +44,31 @@ def test_mahalanobis_requires_cov():
         robcov.mahalanobis(np.ones((5, 2)))
 
 
+@pytest.mark.parametrize("sqrt", [False, True])
+@pytest.mark.parametrize("form", ["DataFrame", "Float64", "list"])
+def test_mahalanobis_cov_inv_array_like(form, sqrt):
+    # A DataFrame cov_inv gave a Series (object dtype for Float64, where
+    # sqrt=True raised), and a list raised AttributeError
+    rng = np.random.default_rng(40312)
+    x = rng.standard_normal((10, 3))
+    cov = np.array([[2.0, 0.3, 0.1], [0.3, 1.0, 0.2], [0.1, 0.2, 1.5]])
+    cov_inv = np.linalg.inv(cov)
+    frame = pd.DataFrame(cov_inv, columns=["a", "b", "c"])
+    alt = {
+        "DataFrame": frame,
+        "Float64": frame.astype("Float64"),
+        "list": cov_inv.tolist(),
+    }[form]
+    expected = np.einsum("ij,jk,ik->i", x, cov_inv, x)
+    if sqrt:
+        expected = np.sqrt(expected)
+    d = robcov.mahalanobis(x, cov_inv=alt, sqrt=sqrt)
+    assert type(d) is np.ndarray
+    assert d.dtype == np.float64
+    assert_allclose(d, expected, rtol=1e-12)
+    assert_allclose(d, robcov.mahalanobis(x, cov_inv=cov_inv, sqrt=sqrt), rtol=1e-15)
+
+
 class TestOGKMad:
 
     @classmethod

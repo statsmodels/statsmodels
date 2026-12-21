@@ -3,12 +3,29 @@ from numpy.testing import assert_allclose, assert_almost_equal
 import pandas as pd
 import pytest
 from scipy import stats
-from scipy.spatial.distance import pdist
+from scipy.spatial.distance import pdist, squareform
 
 from statsmodels.datasets import get_rdataset
 from statsmodels.datasets.tests.test_utils import IGNORED_EXCEPTIONS, USES_NETWORK
 import statsmodels.stats.dist_dependence_measures as ddm
-from statsmodels.tools.sm_exceptions import HypothesisTestWarning
+
+
+def _permutation_statistics(x, y, n_perm, seed):
+    # The statistics n dCov^2 of x and of the rows of y shuffled in place
+    # n_perm times by default_rng(seed), the permutations that
+    # distance_covariance_test draws, from the doubly centered distances
+    x = np.asarray(x, dtype=float).reshape((len(x), -1))
+    y = np.asarray(y, dtype=float).reshape((len(y), -1)).copy()
+    rng = np.random.default_rng(seed)
+    a = squareform(pdist(x))
+    a = a - a.mean(0) - a.mean(1)[:, None] + a.mean()
+    out = np.empty(n_perm)
+    for i in range(n_perm):
+        rng.shuffle(y)
+        b = squareform(pdist(y))
+        b = b - b.mean(0) - b.mean(1)[:, None] + b.mean()
+        out[i] = len(x) * (a * b).mean()
+    return out
 
 
 @pytest.mark.parametrize(
@@ -122,27 +139,75 @@ class TestDistDependenceMeasures:
         assert_almost_equal(statistic, self.test_stat_asym_exp, 4)
         assert_almost_equal(pval, self.pval_asym_exp, 3)
 
-    def test_statistic_value_emp_method(self):
-        rs = np.random.RandomState(34784729)
-        with pytest.warns(HypothesisTestWarning):
-            statistic, pval, method = ddm.distance_covariance_test(
-                self.x, self.y, method="emp", rng=rs
-            )
+    @pytest.mark.filterwarnings("error")
+    @pytest.mark.parametrize("B", [200, None])
+    def test_statistic_value_emp_method(self, B):
+        # No permutation of the rows of y gives a statistic as large as that
+        # of the data, so the p-value is 1 / (B + 1), its smallest value. R
+        # energy's dcov.test(x, y, R=200) gives 0.004975 = 1 / 201. It was
+        # 0 / B, which warned and fell back to the asymptotic p-value.
+        statistic, pval, method = ddm.distance_covariance_test(
+            self.x, self.y, method="emp", B=B, rng=np.random.default_rng(3478)
+        )
+        # B = 200 + 5000 / n by default
+        n_perm = 200 if B is not None else 450
+        perm_stats = _permutation_statistics(self.x, self.y, n_perm, 3478)
 
         assert method == "emp"
-
         assert_almost_equal(statistic, self.test_stat_emp_exp, 0)
-        assert_almost_equal(pval, self.pval_emp_exp, 3)
+        assert np.all(perm_stats < 0.5 * statistic)
+        assert_allclose(pval, 1 / (n_perm + 1), rtol=1e-15)
+        if B is not None:
+            # R prints 4 significant digits
+            assert_allclose(pval, self.pval_emp_exp, rtol=1e-3)
 
-    def test_fallback_to_asym_method(self):
-        rs = np.random.RandomState(34784727)
-        match_text = "The asymptotic approximation will be used"
-        with pytest.warns(UserWarning, match=match_text):
-            statistic, pval, _ = ddm.distance_covariance_test(
-                self.x, self.y, method="emp", B=200, rng=rs
-            )
-        assert_almost_equal(statistic, self.test_stat_emp_exp, 0)
-        assert_almost_equal(pval, self.pval_asym_exp, 3)
+    @pytest.mark.filterwarnings("error")
+    @pytest.mark.parametrize("B", [99, None])
+    @pytest.mark.parametrize("seed", [0, 4, 7])
+    def test_emp_pvalue_counts_permutations(self, seed, B):
+        # Weak dependence, so some permutations give a statistic at least
+        # that of the data. The p-value is (1 + #{T* >= T}) / (1 + B), where
+        # the data count as one more arrangement; it was #{T* >= T} / B.
+        rng = np.random.default_rng(seed)
+        x = rng.standard_normal(30)
+        y = np.column_stack(
+            [0.15 * x**2 + rng.standard_normal(30), rng.standard_normal(30)]
+        )
+        statistic, pval, method = ddm.distance_covariance_test(
+            x, y, method="emp", B=B, rng=np.random.default_rng(seed + 100)
+        )
+        # B = 200 + 5000 / n by default
+        n_perm = 99 if B is not None else 366
+        perm_stats = _permutation_statistics(x, y, n_perm, seed + 100)
+        # No permutation statistic is within rounding of that of the data,
+        # so the count does not depend on how either is rounded
+        assert np.min(np.abs(perm_stats / statistic - 1)) > 1e-8
+        n_extreme = np.sum(perm_stats >= statistic)
+        assert 0 < n_extreme < n_perm
+
+        assert method == "emp"
+        assert_allclose(pval, (1 + n_extreme) / (1 + n_perm), rtol=1e-15)
+
+    @pytest.mark.filterwarnings("error")
+    def test_emp_pvalue_one(self):
+        # With two observations, both orders of the rows of y have the same
+        # distance matrix, so every permutation gives the statistic of the
+        # data and the p-value is (1 + B) / (1 + B) = 1, the exact
+        # permutation p-value. It warned and fell back to the asymptotic
+        # p-value.
+        x = np.array([0.0, 1.0])
+        y = np.array([0.0, 2.0])
+        statistic, pval, method = ddm.distance_covariance_test(
+            x, y, method="emp", B=9, rng=np.random.default_rng(1913)
+        )
+        perm_stats = _permutation_statistics(x, y, 9, 1913)
+
+        assert method == "emp"
+        # The doubly centered distances are [[-1, 1], [1, -1]] / 2 and
+        # [[-1, 1], [1, -1]], so n dCov^2 = 2 * 0.5 = 1
+        assert_allclose(statistic, 1.0, rtol=1e-14)
+        assert_allclose(perm_stats, 1.0, rtol=1e-14)
+        assert_allclose(pval, 1.0, rtol=1e-15)
 
     def test_statistics_for_2d_input(self):
         stats = ddm.distance_statistics(
@@ -203,7 +268,8 @@ class TestDistDependenceMeasures:
         if constant in ("y", "both"):
             y = np.full((nobs, 2), -1.0)
         # Every permutation of the rows of y gives the statistic 0 of the
-        # data, so the exact permutation p-value #{T* >= T} / B is 1
+        # data, so the exact permutation p-value (1 + #{T* >= T}) / (1 + B)
+        # is 1
         for _ in range(3):
             perm = rng.permutation(nobs)
             perm_stat = ddm.distance_statistics(x, y[perm]).test_statistic

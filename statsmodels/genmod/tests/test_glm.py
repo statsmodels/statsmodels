@@ -17,7 +17,7 @@ from numpy.testing import (
     assert_equal,
 )
 import pandas as pd
-from pandas.testing import assert_series_equal
+from pandas.testing import assert_index_equal, assert_series_equal
 import pytest
 from scipy import special, stats
 
@@ -4998,6 +4998,33 @@ def test_glm_predict_offset_exposure_one_column(name, kind):
     assert_allclose(res.predict(**kwds), expected, rtol=1e-12)
     pred = res.get_prediction(x, **kwds)
     assert_allclose(pred.predicted_mean, expected, rtol=1e-12)
+
+
+def test_glm_predict_offset_series():
+    # An offset Series is used by position. With which="linear", predict
+    # returned a Series with the offset's index, which results.predict then
+    # aligned with the index of exog, giving NaN.
+    rng = np.random.default_rng(3909)
+    n = 50
+    x = pd.DataFrame({"const": 1.0, "a": rng.standard_normal(n)})
+    y = pd.Series(rng.poisson(2.0, size=n))
+    res = GLM(y, x, family=sm.families.Poisson()).fit()
+    offset = rng.uniform(0.0, 0.5, size=n)
+    offset_series = pd.Series(offset, index=np.arange(100, 100 + n))
+
+    linpred = x.to_numpy() @ res.params.to_numpy() + offset
+    for which in ["linear", "mean", "var_unscaled"]:
+        # the Poisson mean and variance are both exp(linpred)
+        expected = linpred if which == "linear" else np.exp(linpred)
+        pred = res.model.predict(res.params, x, offset=offset_series, which=which)
+        assert type(pred) is np.ndarray
+        assert_allclose(pred, expected, rtol=1e-13)
+        pred = res.predict(x, offset=offset_series, which=which)
+        assert_index_equal(pred.index, x.index)
+        assert_allclose(pred, expected, rtol=1e-13)
+        pred = res.get_prediction(x, offset=offset_series, which=which).predicted
+        assert type(pred) is np.ndarray
+        assert_allclose(pred, expected, rtol=1e-13)
 
 
 def _offset_model_case(name, rng):

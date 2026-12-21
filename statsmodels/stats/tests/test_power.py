@@ -1854,6 +1854,49 @@ def test_ttest_ind_power_ratio_series_result():
     assert list(res.index) == ["b", "c"]
 
 
+@pytest.mark.parametrize(
+    "func, kwds, arg",
+    [
+        (smp.ttest_power, {"effect_size": 0.3, "nobs": 40, "alpha": 0.05}, "nobs"),
+        (smp.ttest_power, {"effect_size": 0.3, "nobs": 40, "alpha": 0.05}, "df"),
+        (
+            smp.ftest_anova_power,
+            {"effect_size": 0.3, "nobs": 40, "alpha": 0.05, "k_groups": 3},
+            "k_groups",
+        ),
+        (
+            smp.ftest_power,
+            {"effect_size": 0.3, "df2": 40, "df1": 3, "alpha": 0.05},
+            "df1",
+        ),
+        (
+            smp.ftest_power_f2,
+            {"effect_size": 0.1, "df_num": 3, "df_denom": 40, "alpha": 0.05},
+            "df_denom",
+        ),
+        (
+            smp.normal_sample_size_one_tail,
+            {"diff": 0.3, "power": 0.8, "alpha": 0.05, "std_null": 1.0},
+            "std_alternative",
+        ),
+        (
+            smp.TTestIndPower().power,
+            {"effect_size": 0.3, "nobs1": 40, "alpha": 0.05},
+            "nobs1",
+        ),
+    ],
+)
+def test_power_pandas_argument_keeps_index(func, kwds, arg):
+    # integer pandas input is converted to double and keeps its type, so that
+    # the result has its index
+    values = pd.Series([30, 40, 50], index=list("abc"), dtype=np.int8)
+    res = func(**{**kwds, arg: values})
+    expected = [func(**{**kwds, arg: float(value)}) for value in values]
+    assert isinstance(res, pd.Series)
+    assert list(res.index) == ["a", "b", "c"]
+    assert_allclose(res.to_numpy(), expected, rtol=1e-12)
+
+
 @pytest.mark.parametrize("bad", [-1, -1e-10, np.nan, [0.5, -1.0], [1.0, np.nan]])
 def test_ttest_ind_ratio_invalid(bad):
     ind = smp.TTestIndPower()
