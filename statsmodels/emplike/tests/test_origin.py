@@ -164,6 +164,173 @@ def origin_two_regressors():
     return ELOriginRegress(endog, exog).fit()
 
 
+@pytest.fixture(scope="module")
+def origin_predict_models():
+    # predict is a method of the model, which the results do not keep (their
+    # model is the OLS with a constant), so keep the model with the params
+    rng = np.random.default_rng(0)
+    exog = rng.uniform(1, 5, (40, 2))
+    endog = {
+        1: 2 * exog[:, 0] + rng.standard_normal(40),
+        2: exog @ [2.0, -1.0] + rng.standard_normal(40),
+    }
+    models = {}
+    for nvar, y in endog.items():
+        mod = ELOriginRegress(y, exog[:, :nvar])
+        models[nvar] = (mod, mod.fit().params)
+    return models
+
+
+@pytest.mark.parametrize(
+    ("nvar", "form", "rows"),
+    [
+        (1, "ndarray", [[3.0]]),
+        (1, "1d", [[3.0]]),
+        (1, "scalar", [[3.0]]),
+        (1, "ndarray", [[3.0]] * 3),
+        (1, "list", [[3.0]]),
+        (1, "series", [[3.0]] * 2),
+        (2, "ndarray", [[3.0, 1.5]]),
+        (2, "ndarray", [[3.0, 1.5], [3.0, 2.5], [3.0, 4.0]]),
+        (2, "list", [[3.0, 1.5]] * 2),
+        (2, "dataframe", [[3.0, 1.5], [3.0, 2.5]]),
+    ],
+    ids=[
+        "single-row",
+        "single-row-1d",
+        "scalar",
+        "shared-value",
+        "list",
+        "series",
+        "two-single-row",
+        "two-shared-column",
+        "two-list-shared-rows",
+        "two-dataframe",
+    ],
+)
+def test_predict_single_value_regressor(origin_predict_models, nvar, form, rows):
+    # A regressor with one value, as in a single new row, was taken for the
+    # constant, so no intercept column was added and the product failed (or,
+    # for a scalar, returned params times the scalar)
+    mod, params = origin_predict_models[nvar]
+    if form == "ndarray":
+        exog = np.array(rows)
+    elif form == "1d":
+        exog = np.array(rows)[:, 0]
+    elif form == "scalar":
+        exog = rows[0][0]
+    elif form == "list":
+        exog = rows
+    elif form == "series":
+        exog = pd.Series([row[0] for row in rows])
+    else:
+        exog = pd.DataFrame(rows, columns=["x1", "x2"])
+    expected = [
+        params[0] + sum(beta * val for beta, val in zip(params[1:], row, strict=True))
+        for row in rows
+    ]
+    assert_allclose(mod.predict(params, exog), expected, rtol=1e-12)
+
+
+@pytest.fixture(scope="module", params=["ndarray", "dataframe"])
+def origin_ones_model(request):
+    # an exog that already holds a column of ones, as from add_constant
+    rng = np.random.default_rng(0)
+    x = rng.uniform(1, 5, 40)
+    y = 2 * x + rng.standard_normal(40)
+    exog = add_constant(x)
+    if request.param == "dataframe":
+        exog = pd.DataFrame(exog, columns=["const", "x"])
+    mod = ELOriginRegress(y, exog)
+    return request.param, mod, mod.fit().params, x
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [None, [[1.0, 3.0]], [[1.0, 3.0], [1.0, 3.0]], [[1.0, 3.0], [1.0, 4.5]]],
+    ids=["in-sample", "single-row", "shared-rows", "rows"],
+)
+def test_predict_exog_with_ones(origin_ones_model, rows):
+    # The column of ones takes the place of the intercept in fit, so params
+    # has one element for each column of exog, and predict uses exog with
+    # the ones as given
+    form, mod, params, x = origin_ones_model
+    assert_equal(params.shape, (2,))
+    if rows is None:
+        new_exog, rows = None, [[1.0, val] for val in x]
+    elif form == "dataframe":
+        new_exog = pd.DataFrame(rows, columns=["const", "x"])
+    else:
+        new_exog = np.array(rows)
+    expected = [params[0] * row[0] + params[1] * row[1] for row in rows]
+    assert_allclose(mod.predict(params, new_exog), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("form", ["ndarray", "dataframe"])
+@pytest.mark.parametrize(
+    ("nvar", "rows"),
+    [(1, [[3.0], [4.5], [2.0]]), (2, [[3.0, 1.5], [4.0, 2.5], [2.0, 2.5]])],
+)
+def test_predict_add_constant_exog(origin_predict_models, form, nvar, rows):
+    # exog that already has the column of ones is used as given
+    mod, params = origin_predict_models[nvar]
+    new = np.array(rows) if form == "ndarray" else pd.DataFrame(rows)
+    expected = [
+        params[0] + sum(beta * val for beta, val in zip(params[1:], row, strict=True))
+        for row in rows
+    ]
+    assert_allclose(mod.predict(params, add_constant(new)), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("nvar", "row"), [(1, [2.0, 3.0]), (2, [1.0, 3.0, 1.5]), (2, [2.0, 3.0, 1.5])]
+)
+def test_predict_full_width_single_row(origin_predict_models, nvar, row):
+    # every column of a single row has a single value, so a row with a value
+    # for each param is used as given, as add_constant(..., "skip") did
+    mod, params = origin_predict_models[nvar]
+    expected = sum(beta * val for beta, val in zip(params, row, strict=True))
+    assert_allclose(mod.predict(params, [row]), [expected], rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("nvar", "exog", "ncols"),
+    [
+        (1, np.ones((2, 3)), 3),
+        (2, np.ones((2, 1)), 1),
+        (2, np.ones((2, 4)), 4),
+        # a 1-D exog is a single regressor, not one row
+        (2, [3.0, 1.5], 1),
+    ],
+)
+def test_predict_exog_width(origin_predict_models, nvar, exog, ncols):
+    mod, params = origin_predict_models[nvar]
+    match = rf"exog must have {nvar} columns, or {nvar + 1} .* got {ncols} columns$"
+    with pytest.raises(ValueError, match=match):
+        mod.predict(params, exog)
+
+
+@pytest.mark.parametrize("form", ["ndarray", "dataframe"])
+@pytest.mark.parametrize(
+    ("nvar", "rows"),
+    [
+        (1, [[1.0, 3.0], [2.0, 4.5]]),
+        # a column of zeros is not a constant
+        (1, [[0.0, 3.0], [0.0, 4.5]]),
+        (2, [[1.0, 3.0, 1.5], [1.5, 4.0, 1.5], [1.0, 2.0, 2.5]]),
+    ],
+    ids=["one", "zeros", "two"],
+)
+def test_predict_full_width_without_constant(origin_predict_models, form, nvar, rows):
+    # an exog with a column for each param but no constant column raised in
+    # the product with params, as add_constant added another column
+    mod, params = origin_predict_models[nvar]
+    exog = np.array(rows) if form == "ndarray" else pd.DataFrame(rows)
+    match = rf"or {nvar + 1} columns .* got {nvar + 1} columns and no constant column"
+    with pytest.raises(ValueError, match=match):
+        mod.predict(params, exog)
+
+
 @pytest.mark.parametrize("param_nums", [[1], [2], [1, 2]])
 def test_el_test_df_two_regressors(origin_two_regressors, param_nums):
     # one degree of freedom for each tested slope
