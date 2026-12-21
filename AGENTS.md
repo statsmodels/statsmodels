@@ -307,7 +307,10 @@ in review. Check before submitting:
     of their own copy of these steps: they pair labels on the axes that
     broadcasting pairs, use a single value as a scalar, prepare the inputs
     so that pandas arithmetic pairs them by position, and point the warning
-    at the first caller outside statsmodels.
+    at the first caller outside statsmodels. Inputs with one row for each
+    row of a first input (exog next to endog, weights next to observations)
+    use `_match_to_first` there. `func=None` names the statsmodels function
+    that the user called, as `Class.method`, in the messages.
   - Tests cover the same labels reordered, different labels and a default
     index, with the option off (the warning and the old result) and on (the
     matched result, or the `ValueError`), set with
