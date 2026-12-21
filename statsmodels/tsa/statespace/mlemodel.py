@@ -5424,8 +5424,9 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         return irfs
 
     def _apply(self, mod, refit=False, fit_kwargs=None):
-        if fit_kwargs is None:
-            fit_kwargs = {}
+        # A copy, so that the start parameters and covariance arguments set
+        # below do not change the dictionary of the caller
+        fit_kwargs = {} if fit_kwargs is None else dict(fit_kwargs)
 
         if refit:
             fit_kwargs.setdefault("start_params", self.params)
@@ -6024,6 +6025,14 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         fit_kwargs : dict, optional
             Keyword arguments to pass to `fit` (if `refit=True`) or `filter` /
             `smooth`.
+
+            .. versionchanged:: 0.16.0
+
+               The dictionary is not changed. The covariance of these results
+               (without ``refit``) or their parameters (as ``start_params``,
+               with ``refit=True``) were added to it, so that a later call
+               with it could raise an error or, with ``refit=True``, report
+               that covariance instead of the one of the new fit.
         copy_initialization : bool, optional
             Whether or not to copy the initialization from the current results
             set to the new model. Default is False
@@ -6175,6 +6184,12 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             New observations of exogenous regressors, if applicable.
         fit_kwargs : dict, optional
             Keyword arguments to pass to `filter` or `smooth`.
+
+            .. versionchanged:: 0.16.0
+
+               The dictionary is not changed. The covariance of these results
+               was added to it, so that a later call with it raised a
+               ValueError.
         **kwargs
             Keyword arguments may be used to modify model specification
             arguments when created the new model object.
@@ -6307,6 +6322,14 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         fit_kwargs : dict, optional
             Keyword arguments to pass to `fit` (if `refit=True`) or `filter` /
             `smooth`.
+
+            .. versionchanged:: 0.16.0
+
+               The dictionary is not changed. The covariance of these results
+               (without ``refit``) or their parameters (as ``start_params``,
+               with ``refit=True``) were added to it, so that a later call
+               with it could raise an error or, with ``refit=True``, report
+               that covariance instead of the one of the new fit.
         copy_initialization : bool, optional
             Whether or not to copy the initialization from the current results
             set to the new model. Default is False
