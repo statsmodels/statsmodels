@@ -169,6 +169,14 @@ def _pinv_rank(matrix):
 # that 0.01 is about 0.14 standard errors.
 _GAIN_TOLERANCE = 0.01
 
+# The polish of a fit (see MLEModel.fit) takes at most _POLISH_STEPS steps of
+# the outer product of gradients, as long as they are predicted to increase
+# the loglikelihood by more than _POLISH_TOLERANCE, and then at most
+# _POLISH_MAXITER iterations of BFGS.
+_POLISH_STEPS = 20
+_POLISH_TOLERANCE = 1e-4
+_POLISH_MAXITER = 50
+
 
 class MLEModel(tsbase.TimeSeriesModel):
     r"""
@@ -648,7 +656,7 @@ class MLEModel(tsbase.TimeSeriesModel):
         cov_type=None,
         cov_kwds=None,
         method="lbfgs",
-        maxiter=50,
+        maxiter=None,
         full_output=1,
         disp=5,
         callback=None,
@@ -658,6 +666,7 @@ class MLEModel(tsbase.TimeSeriesModel):
         optim_hessian=None,
         flags=None,
         low_memory=False,
+        polish=True,
         **kwargs,
     ):
         """
@@ -734,7 +743,12 @@ class MLEModel(tsbase.TimeSeriesModel):
             available arguments and for the list of explicit arguments that the
             basin-hopping solver supports.
         maxiter : int, optional
-            The maximum number of iterations to perform.
+            The maximum number of iterations to perform. The default is 500
+            for the method "lbfgs" and 50 for the other methods.
+
+            .. versionchanged:: 0.16.0
+
+               The default for "lbfgs" is 500. It was 50.
         full_output : bool, optional
             Set to True to have all available output in the Results object's
             mle_retvals attribute. The output is dependent on the solver.
@@ -778,11 +792,20 @@ class MLEModel(tsbase.TimeSeriesModel):
             not be available (including smoothed results and in-sample
             prediction), although out-of-sample forecasting is possible.
             Default is False.
+        polish : bool, optional
+            Whether to polish a fit with the method "lbfgs" that converged
+            short of the maximum of the loglikelihood, or that did not
+            converge, with steps of the outer product of gradients and BFGS
+            (see the Notes). Default is True. A fit that did not converge is
+            not polished if `maxiter` is given, and no fit is polished if
+            `return_params` is True.
+
+            .. versionadded:: 0.16.0
         **kwargs
             Additional keyword arguments to pass to the optimizer, except
             ``warn_convergence``, a bool, True by default. If it is False, no
-            ConvergenceWarning is issued when the optimizer does not converge,
-            and a converged fit is not checked (see the Notes).
+            ConvergenceWarning is issued, and a converged fit is only checked
+            if it can be polished (see the Notes).
 
         Returns
         -------
@@ -802,18 +825,18 @@ class MLEModel(tsbase.TimeSeriesModel):
         (see `untransform_params`). Unless `optim_score` is given, it
         approximates the gradient by forward differences with a step of
         ``epsilon=1e-5``, and it stops when every element of the gradient of
-        the average negative loglikelihood is at most ``pgtol=1e-5``, or when
-        an iteration reduces it by a fraction of at most ``factr=1e7`` times
-        the machine epsilon (see ``scipy.optimize.fmin_l_bfgs_b``). These
-        defaults assume parameters of order 1. Variances, intercepts,
-        regression coefficients, factor loadings and initial states are in
-        the units of the data, so that the fit can stop short of the maximum
-        of the loglikelihood if the innovations have a standard deviation far
-        from 1, for example about 0.01 for growth rates as fractions, or 1000
-        for a series in large units. It then often reports convergence. In
-        small units the forward differences are inaccurate, and in large units
-        the gradient and the change of the objective are small also far from
-        the maximum.
+        the average negative loglikelihood is at most ``pgtol=1e-5``, when an
+        iteration reduces it by a fraction of at most ``factr=1e7`` times the
+        machine epsilon (see ``scipy.optimize.fmin_l_bfgs_b``), or after
+        ``maxiter=500`` iterations. These defaults assume parameters of
+        order 1. Variances, intercepts, regression coefficients, factor
+        loadings and initial states are in the units of the data, so that the
+        fit can stop short of the maximum of the loglikelihood if the
+        innovations have a standard deviation far from 1, for example about
+        0.01 for growth rates as fractions, or 1000 for a series in large
+        units. It then often reports convergence. In small units the forward
+        differences are inaccurate, and in large units the gradient and the
+        change of the objective are small also far from the maximum.
 
         ``mle_retvals["message"]`` gives the reason why the optimizer stopped.
         A fit that stops short can often be improved:
@@ -835,8 +858,9 @@ class MLEModel(tsbase.TimeSeriesModel):
         whose information the outer product of the scores does not estimate
         well. So if it is above 0.01, a step towards the predicted maximum,
         from the estimate and shortened up to 5 times, looks for a point with
-        a higher loglikelihood, and if one is higher by more than 0.01, a
-        ConvergenceWarning is issued.
+        a higher loglikelihood, and if one is higher by more than 0.01, the
+        fit is polished (see below) or, if it is not, a ConvergenceWarning is
+        issued.
         ``mle_retvals`` has the predicted increase as "predicted_gain" (nan if
         a score is not finite) and the increase found as "found_gain" (nan if
         the step was not tried or did not increase the loglikelihood). An
@@ -844,23 +868,59 @@ class MLEModel(tsbase.TimeSeriesModel):
         direction of the step. The check costs about one evaluation of the
         score, and if the step is tried, a few evaluations of the
         loglikelihood for each parameter. It is not done with
-        ``return_params=True`` or ``warn_convergence=False``, and a point that
-        is found is not used.
+        ``return_params=True``, nor with ``warn_convergence=False`` unless the
+        fit can be polished.
+
+        A fit with "lbfgs" that the check finds short of the maximum, or that
+        did not converge, is polished, unless ``polish=False`` or
+        ``return_params=True``, and unless `maxiter` is given for a fit that
+        did not converge. The polish takes up to 20 steps like the step of the
+        check, each from the point that the previous one found, as long as
+        the predicted increase is above 1e-4 and the step increases the
+        loglikelihood. A step is shortened until the transformation of the
+        parameters (see `transform_params`) moves them about as the step
+        intends, which it may not do near a bound. These steps do not depend
+        on the units of the parameters. Then up to 50 iterations of BFGS
+        start from the point reached, with the score that `optim_score` gives
+        as for the method "bfgs". The point with the highest loglikelihood is
+        the estimate, and it is checked again. A ConvergenceWarning is then
+        issued if the check finds a point higher by more than 0.01, and after
+        a fit that did not converge also if a score is not finite. A polish
+        costs about one evaluation of the score for each step and the
+        iterations of BFGS. ``mle_retvals`` and ``mle_settings`` keep the
+        results and settings of L-BFGS-B, such as "converged" and "message",
+        but "predicted_gain" and "found_gain" are those of the estimate. With
+        "lbfgs" and ``polish=True``, ``mle_retvals["polish"]`` is a dict with
+        "ran", whether the fit was polished, and, if it was, "steps", the
+        number of steps taken, "iterations" and "message" of BFGS,
+        "llf_before" and "llf_after", the loglikelihood before and after the
+        polish, and "converged", True if a score is finite and the check
+        finds no point higher by more than 0.01.
 
         .. versionchanged:: 0.16.0
 
            A converged fit with "lbfgs" or "bfgs" is checked, and
            ``mle_retvals`` has the entries "message", "predicted_gain" and
-           "found_gain".
+           "found_gain". A fit with "lbfgs" that is short of the maximum or
+           did not converge is polished, and ``mle_retvals`` has the entry
+           "polish".
         """
         # Passed on to LikelihoodModel.fit, which also uses it
         warn_convergence = bool_like(
             kwargs.get("warn_convergence", True), "warn_convergence"
         )
+        # Only a fit with the default optimizer that returns results is
+        # polished (see the Notes)
+        polish = bool_like(polish, "polish") and method == "lbfgs" and not return_params
+        # A fit that stops at a maxiter that is given is not polished
+        polish_unconverged = polish and maxiter is None
         if start_params is None:
             start_params = self.start_params
             transformed = True
             includes_fixed = True
+
+        if maxiter is None:
+            maxiter = 500 if method == "lbfgs" else 50
 
         # Update the score method
         if optim_score is None and method == "lbfgs":
@@ -921,6 +981,10 @@ class MLEModel(tsbase.TimeSeriesModel):
             if optim_hessian is not None:
                 flags["hessian_method"] = optim_hessian
             fargs = (flags,)
+            if polish_unconverged:
+                # A fit that does not converge is polished, and the warning
+                # depends on the result
+                kwargs["warn_convergence"] = False
             mlefit = super().fit(
                 start_params,
                 method=method,
@@ -940,6 +1004,67 @@ class MLEModel(tsbase.TimeSeriesModel):
             )
         # Otherwise construct the results class if desired
         else:
+            # A converged L-BFGS-B or BFGS fit can still be short of the
+            # maximum, and a fit with L-BFGS-B that is short or did not
+            # converge is polished (see the Notes)
+            retvals = mlefit.mle_retvals
+            check = (
+                isinstance(retvals, dict)
+                and mlefit.mle_settings["optimizer"] in ("lbfgs", "bfgs")
+                and (warn_convergence or polish)
+            )
+            converged = check and retvals.get("converged", False)
+            if check and (converged or polish_unconverged):
+                unconstrained = mlefit.params
+                params = self.handle_params(
+                    unconstrained, transformed=False, includes_fixed=False
+                )
+                llf = self.loglike(unconstrained, transformed=False)
+                predicted = found = np.nan
+                if converged:
+                    predicted, found = self._remaining_gain(params, unconstrained, llf)
+                polished = polish and (found > _GAIN_TOLERANCE or not converged)
+                info = {"ran": False}
+                if polished:
+                    unconstrained, info = self._polish(unconstrained, llf, flags)
+                    params = self.handle_params(
+                        unconstrained, transformed=False, includes_fixed=False
+                    )
+                    predicted, found = self._remaining_gain(
+                        params, unconstrained, info["llf_after"]
+                    )
+                    info["converged"] = bool(
+                        np.isfinite(predicted) and not found > _GAIN_TOLERANCE
+                    )
+                    mlefit.params = unconstrained
+                if polish:
+                    retvals["polish"] = info
+                if converged or polished:
+                    retvals["predicted_gain"] = predicted
+                    retvals["found_gain"] = found
+                if warn_convergence and converged and found > _GAIN_TOLERANCE:
+                    warnings.warn(
+                        "The optimizer reported convergence, but the estimate "
+                        "is short of the maximum of the loglikelihood, which "
+                        f"is higher by {found:.3g} at a point close to it "
+                        f"({predicted:.3g} predicted from the score). Fit "
+                        "again from the estimate, possibly with another "
+                        "method such as 'bfgs' or 'nm', or rescale the data; "
+                        "see the Notes of MLEModel.fit.",
+                        ConvergenceWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
+                    )
+                elif warn_convergence and not converged and not info.get("converged"):
+                    # The warning of LikelihoodModel.fit, which was held back
+                    warnings.warn(
+                        "Maximum Likelihood optimization failed to converge. "
+                        "Check mle_retvals",
+                        ConvergenceWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
+                    )
+            elif check and polish:
+                retvals["polish"] = {"ran": False}
+
             # Handle memory conservation option
             if low_memory:
                 conserve_memory = self.ssm.conserve_memory
@@ -971,33 +1096,6 @@ class MLEModel(tsbase.TimeSeriesModel):
             # Reset memory conservation
             if low_memory:
                 self.ssm.set_conserve_memory(conserve_memory)
-
-            # A converged L-BFGS-B or BFGS fit can still be short of the
-            # maximum (see the Notes)
-            retvals = mlefit.mle_retvals
-            if (
-                warn_convergence
-                and isinstance(retvals, dict)
-                and retvals.get("converged", False)
-                and mlefit.mle_settings["optimizer"] in ("lbfgs", "bfgs")
-            ):
-                predicted, found = self._remaining_gain(
-                    res._results.params, mlefit.params, res._results.llf
-                )
-                retvals["predicted_gain"] = predicted
-                retvals["found_gain"] = found
-                if found > _GAIN_TOLERANCE:
-                    warnings.warn(
-                        "The optimizer reported convergence, but the estimate "
-                        "is short of the maximum of the loglikelihood, which "
-                        f"is higher by {found:.3g} at a point close to it "
-                        f"({predicted:.3g} predicted from the score). Fit "
-                        "again from the estimate, possibly with another "
-                        "method such as 'bfgs' or 'nm', or rescale the data; "
-                        "see the Notes of MLEModel.fit.",
-                        ConvergenceWarning,
-                        stacklevel=_stacklevel_outside_statsmodels(),
-                    )
 
             return res
 
@@ -1043,6 +1141,20 @@ class MLEModel(tsbase.TimeSeriesModel):
         untransformed parameters of the optimizer, so that every point is
         valid.
         """
+        predicted, point, value = self._opg_step(
+            params, unconstrained, llf, _GAIN_TOLERANCE
+        )
+        self.update(params, transformed=True, includes_fixed=True)
+        found = np.nan if point is None else float(value - llf)
+        return predicted, found
+
+    def _opg_step(self, params, unconstrained, llf, tolerance, linear=False):
+        # The step of `_remaining_gain`, tried if the predicted increase is
+        # above `tolerance`. Returns the predicted increase, the untransformed
+        # free parameters of the point found (None if there is none) and the
+        # loglikelihood there (nan if there is no point). With `linear`, a
+        # point is only used if the transformation moves the parameters about
+        # as the step intends (see `_polish`).
         k_params = len(params)
         free = (
             np.asarray(self._free_params_index)
@@ -1058,14 +1170,16 @@ class MLEModel(tsbase.TimeSeriesModel):
         finally:
             self.ssm.memory_no_likelihood = memory_no_likelihood
         score_obs = score_obs[:, free]
-        predicted = found = np.nan
+        predicted = value = np.nan
+        point = None
         # There is no prediction if a score is not finite, and no step if the
         # transformation has no finite derivative at the estimate
         if np.all(np.isfinite(score_obs)):
             score = np.sum(score_obs, axis=0)
-            step = _pinv_rank(score_obs.T @ score_obs)[0] @ score
+            information = score_obs.T @ score_obs
+            step = _pinv_rank(information)[0] @ score
             predicted = 0.5 * float(score @ step)
-        if predicted > _GAIN_TOLERANCE:
+        if predicted > tolerance:
             # The Jacobian of the transformation of the free parameters, as
             # the optimizer applies it, so that the step of the untransformed
             # parameters gives the step of the transformed ones
@@ -1077,31 +1191,135 @@ class MLEModel(tsbase.TimeSeriesModel):
             jacobian = approx_fprime(unconstrained, constrain, centered=True)
             if np.all(np.isfinite(jacobian)):
                 ustep = np.linalg.lstsq(jacobian, step, rcond=None)[0]
-                found = self._gain_along(unconstrained, ustep, llf)
-        self.update(params, transformed=True, includes_fixed=True)
-        return predicted, found
+                follows = None
+                if linear:
+                    start = params[free]
 
-    def _gain_along(self, unconstrained, ustep, llf):
-        # The increase of the loglikelihood at the first of the points
-        # ``unconstrained + t * ustep``, t = 1, 1/2, ..., 1/32, where it is
-        # higher than `llf`, or nan. A trial point is only compared with the
-        # estimate, and it can be far from it, so that its warnings are of no
-        # interest, and a point where the model cannot be evaluated is
-        # skipped.
+                    def follows(point, t):
+                        # The difference to the point of the step, measured
+                        # by the outer product of the scores, is at most half
+                        # the length of the step
+                        error = constrain(point) - start - t * step
+                        return error @ information @ error <= predicted * t**2 / 2
+
+                point, value = self._gain_along(unconstrained, ustep, llf, follows)
+        return predicted, point, value
+
+    def _gain_along(self, unconstrained, ustep, llf, follows=None):
+        # The first of the points ``unconstrained + t * ustep``, t = 1, 1/2,
+        # ..., 1/32, where the loglikelihood is higher than `llf`, and the
+        # loglikelihood there, or None and nan. If `follows` is given, a point
+        # is only tried if ``follows(point, t)`` is True. A trial point is
+        # only compared with the estimate, and it can be far from it, so that
+        # its warnings are of no interest, and a point where the model cannot
+        # be evaluated is skipped.
         for t in 0.5 ** np.arange(6):
+            point = unconstrained + t * ustep
             try:
                 with np.errstate(all="ignore"), warnings.catch_warnings():
                     warnings.simplefilter("ignore")
-                    value = self.loglike(
-                        unconstrained + t * ustep,
-                        transformed=False,
-                        includes_fixed=False,
-                    )
+                    if follows is not None and not follows(point, t):
+                        continue
+                    value = self.loglike(point, transformed=False, includes_fixed=False)
             except (np.linalg.LinAlgError, ValueError):
                 continue
             if np.isfinite(value) and value > llf:
-                return float(value - llf)
-        return np.nan
+                return point, float(value)
+        return None, np.nan
+
+    def _polish(self, unconstrained, llf, flags):
+        """
+        Polish an estimate with steps of the outer product of gradients, BFGS
+
+        Parameters
+        ----------
+        unconstrained : ndarray
+            The free parameters of the estimate, untransformed, as the
+            optimizer of `fit` returns them.
+        llf : float
+            The loglikelihood at the estimate.
+        flags : dict
+            The flags of the loglikelihood and the score in `fit`.
+
+        Returns
+        -------
+        unconstrained : ndarray
+            The free parameters, untransformed, of the point with the highest
+            loglikelihood: the estimate, or a point of the polish.
+        info : dict
+            "ran" (True), "steps", the number of steps taken, "iterations"
+            and "message" of BFGS, and "llf_before" and "llf_after", the
+            loglikelihood at the estimate and at the point returned.
+
+        Notes
+        -----
+        The steps are those of `_remaining_gain`, each from the point that
+        the previous one found, as long as the predicted increase is above
+        _POLISH_TOLERANCE. They are Newton steps with the outer product of
+        gradients estimate of the information, which do not depend on the
+        units of the parameters, unlike the first steps of BFGS, which
+        follow the gradient. BFGS then starts from the point reached. A point
+        is only used if its loglikelihood is higher than that of the point
+        before.
+
+        The step is computed for the transformed parameters and mapped to
+        the untransformed ones with the Jacobian of the transformation. Near
+        a bound, where the Jacobian is small, the mapped step can move the
+        parameters far beyond the step, for example an autoregressive
+        coefficient from 1 to -1, where the loglikelihood can be evaluated
+        inaccurately. A point is therefore only tried if it differs from the
+        point of the step by at most half the length of the step, measured
+        with the outer product of the scores.
+        """
+        info = {"ran": True, "steps": 0, "llf_before": float(llf)}
+        # BFGS with the score that fit uses for it by default
+        bfgs_flags = dict(flags)
+        if bfgs_flags["score_method"] is None:
+            bfgs_flags["score_method"] = "approx"
+        iterations = []
+        point, value = None, np.nan
+        # The points of the polish and the trial points of BFGS can be far
+        # from the estimate, so that their warnings are of no interest, and
+        # the steps end at a point where the scores cannot be evaluated
+        with np.errstate(all="ignore"), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            for _ in range(_POLISH_STEPS):
+                params = self.handle_params(
+                    unconstrained, transformed=False, includes_fixed=False
+                )
+                try:
+                    _, point, value = self._opg_step(
+                        params, unconstrained, llf, _POLISH_TOLERANCE, linear=True
+                    )
+                except (np.linalg.LinAlgError, ValueError):
+                    break
+                if point is None:
+                    break
+                unconstrained, llf = point, value
+                info["steps"] += 1
+            point, value = None, np.nan
+            try:
+                bfgs = super().fit(
+                    unconstrained,
+                    method="bfgs",
+                    fargs=(bfgs_flags,),
+                    maxiter=_POLISH_MAXITER,
+                    full_output=True,
+                    disp=False,
+                    callback=iterations.append,
+                    skip_hessian=True,
+                    warn_convergence=False,
+                )
+                point = bfgs.params
+                value = self.loglike(point, transformed=False)
+                info["message"] = bfgs.mle_retvals["message"]
+            except (np.linalg.LinAlgError, ValueError) as exc:
+                info["message"] = f"{type(exc).__name__}: {exc}"
+        info["iterations"] = len(iterations)
+        if np.isfinite(value) and value > llf:
+            unconstrained, llf = point, value
+        info["llf_after"] = float(llf)
+        return unconstrained, info
 
     def fit_constrained(self, constraints, start_params=None, **fit_kwds):
         """
