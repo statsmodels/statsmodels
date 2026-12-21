@@ -100,6 +100,10 @@ def test_poisson(
        square roots of int8 and uint8 counts were half precision, which changed the
        results of the ``"sqrt"`` method.
 
+       NumPy integer and boolean ``value`` is converted to double as well. The score
+       test multiplies it by the dispersion, which overflowed for an int8 ``value``
+       and an integer ``dispersion`` and gave a wrong or nan statistic.
+
        Complex ``count``, ``nobs``, ``value`` and ``dispersion`` with a nonzero
        imaginary part are deprecated and give a ``FutureWarning``. They will raise a
        ``TypeError`` after statsmodels 0.18 is released.
@@ -171,8 +175,9 @@ def test_poisson(
         np.asarray(x) if isinstance(x, (list, tuple)) else x
         for x in (count, nobs, value)
     )
-    # the square roots of NumPy integer counts are half or single precision
-    count, nobs = _to_float(count), _to_float(nobs)
+    # the square roots of NumPy integer counts are half or single precision,
+    # and the product of an integer value and dispersion overflows
+    count, nobs, value = (_to_float(x) for x in (count, nobs, value))
     # a negative count or exposure or a zero exposure used to flow through
     # the arithmetic silently (nan statistics, nonsense rates) or crash with
     # a bare ZeroDivisionError
@@ -1133,6 +1138,13 @@ def test_poisson_2indep(
        NumPy integer and boolean counts and exposures are converted to double. The
        products of int8 counts overflowed and gave wrong score tests.
 
+       NumPy integer and boolean ``value`` is converted to double as well, and a list
+       or tuple to an array. With ``compare="diff"`` the score test multiplies
+       ``value`` by 4, which overflowed for int8 values from 32 (from 5 for an int8
+       Series) and repeated a list instead of multiplying it, so the statistic was
+       wrong. The e-tests gave a nan p-value or raised a ``ValueError`` for an int8
+       value from 32.
+
        Complex ``count1``, ``exposure1``, ``count2``, ``exposure2`` and ``value`` with a
        nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
        raise a ``TypeError`` after statsmodels 0.18 is released.
@@ -1158,9 +1170,10 @@ def test_poisson_2indep(
         ``count1``.
     exposure2 : float
         Total exposure (time * subjects) in second sample.
-    value : float, optional
+    value : float or array_like, optional
         Value of the ratio or difference of 2 independent rates under the null
         hypothesis. Default is equal rates, i.e., 1 for ratio and 0 for diff.
+        Arrays as for ``count1``.
     method : str, optional
         Method for the test statistic and the p-value. Defaults to `'score'`.
         see Notes.
@@ -1266,16 +1279,17 @@ def test_poisson_2indep(
     count2 = _check_complex(count2, "count2")
     exposure2 = _check_complex(exposure2, "exposure2")
     value = _check_complex(value, "value")
-    # Some methods use the counts as given, and Python arithmetic with lists
-    # and tuples fails. Scalars and pandas objects are kept as they are, so
-    # that the results keep their types.
-    count1, count2 = (
-        np.asarray(x) if isinstance(x, (list, tuple)) else x for x in (count1, count2)
+    # Some methods use the counts and the value as given, and Python arithmetic
+    # with lists and tuples fails or repeats them. Scalars and pandas objects
+    # are kept as they are, so that the results keep their types.
+    count1, count2, value = (
+        np.asarray(x) if isinstance(x, (list, tuple)) else x
+        for x in (count1, count2, value)
     )
-    # NumPy integer counts and exposures, such as the sum of a uint8 column,
-    # overflow or wrap around in the products and differences below
-    count1, exposure1, count2, exposure2 = (
-        _to_float(x) for x in (count1, exposure1, count2, exposure2)
+    # NumPy integer counts, exposures and values, such as the sum of a uint8
+    # column, overflow or wrap around in the products and differences below
+    count1, exposure1, count2, exposure2, value = (
+        _to_float(x) for x in (count1, exposure1, count2, exposure2, value)
     )
 
     # shortcut names
@@ -1521,6 +1535,11 @@ def etest_poisson_2indep(
        Integer and boolean counts and exposures are converted to double. int8 counts
        raised a ``ValueError``.
 
+       Integer and boolean ``value`` is converted to double as well. With
+       ``compare="diff"`` the constrained estimates multiply it by 4, which
+       overflowed for int8 values from 32 and gave a nan p-value or raised a
+       ``ValueError``.
+
        Complex ``count1``, ``exposure1``, ``count2``, ``exposure2`` and ``value`` with a
        nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
        raise a ``TypeError`` after statsmodels 0.18 is released.
@@ -1588,7 +1607,15 @@ def etest_poisson_2indep(
             (exposure2, "exposure2"),
         )
     )
-    value = _check_complex(value, "value")
+    # and so does an integer value in the constrained estimates of the diff
+    value = array_like(
+        value,
+        "value",
+        dtype=np.floating,
+        mindim=0,
+        optional=True,
+        allow_complex=False,
+    )
     alternative = string_like(
         alternative,
         "alternative",
@@ -2431,32 +2458,6 @@ class PowerRatioResult(PowerResult):
     std_null: float
 
 
-def _check_null_ratio(value):
-    """
-    Check the rate ratio under the null of the power functions for ratios
-
-    Parameters
-    ----------
-    value : float or array_like
-        Rate ratio, rate1 / rate2, under the null hypothesis.
-
-    Returns
-    -------
-    ndarray
-        The rate ratio as an array of float.
-
-    Raises
-    ------
-    ValueError
-        If any element of ``value`` is not positive and finite. The power is
-        based on the log of the rate ratio.
-    """
-    value_arr = np.asarray(value, dtype=float)
-    if not np.all((value_arr > 0) & np.isfinite(value_arr)):
-        raise ValueError(f"value must be positive and finite, got {value}")
-    return value_arr
-
-
 def _check_rates(rate1, rate2):
     """
     Check the rates under the alternative of the power functions
@@ -2594,7 +2595,7 @@ def power_poisson_ratio_2indep(
     rate2 = array_like(rate2, "rate2", dtype=np.floating, mindim=0, allow_complex=False)
     nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False)
     exposure = _check_complex(exposure, "exposure")
-    value = _check_complex(value, "value")
+    value = array_like(value, "value", mindim=0)
     alpha, dispersion = (
         array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)[()]
         for x, name in ((alpha, "alpha"), (dispersion, "dispersion"))
@@ -2607,7 +2608,9 @@ def power_poisson_ratio_2indep(
         raise ValueError(
             f"dispersion must be non-negative, got {dispersion}"
         )
-    value = _check_null_ratio(value)
+    # the power is based on the log of the rate ratio
+    if not np.all((value > 0) & np.isfinite(value)):
+        raise ValueError(f"value must be positive and finite, got {value}")
     nobs_ratio = _check_nobs_ratio(nobs_ratio)
     _check_rates(rate1, rate2)
     # TODO: avoid possible circular import, check if needed
@@ -3159,6 +3162,11 @@ def power_poisson_diff_2indep(
        NumPy integer and boolean sample sizes are converted to double. The square roots
        of int8 and uint8 sample sizes were half precision, which changed the power.
 
+       NumPy integer and boolean ``value`` is converted to double, and a list or tuple
+       to an array. The variance with ``method_var="score"`` multiplies ``value`` by
+       4, which overflowed for int8 values from 32 and gave a wrong or nan power,
+       and a list or tuple raised a ``TypeError``.
+
        Complex ``rate1``, ``rate2``, ``nobs1``, ``alpha`` and ``value`` with a nonzero
        imaginary part are deprecated and give a ``FutureWarning``. They will raise a
        ``TypeError`` after statsmodels 0.18 is released.
@@ -3190,7 +3198,7 @@ def power_poisson_diff_2indep(
     alpha : float or array_like in interval (0,1), optional
         Significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
-    value : float, optional
+    value : float or array_like, optional
         Difference between rates 1 and 2 under the null hypothesis.
     method_var : {"score", "alt"}, optional
         The variance of the test statistic for the null hypothesis given the
@@ -3238,10 +3246,10 @@ def power_poisson_diff_2indep(
     rate1 = array_like(rate1, "rate1", dtype=np.floating, mindim=0, allow_complex=False)
     rate2 = array_like(rate2, "rate2", dtype=np.floating, mindim=0, allow_complex=False)
     nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False)
-    alpha = array_like(
-        alpha, "alpha", dtype=np.floating, mindim=0, allow_complex=False
-    )[()]
-    value = _check_complex(value, "value")
+    alpha, value = (
+        array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)[()]
+        for x, name in ((alpha, "alpha"), (value, "value"))
+    )
     if np.any(nobs1 <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
@@ -3504,7 +3512,7 @@ def power_negbin_ratio_2indep(
     rate2 = array_like(rate2, "rate2", dtype=np.floating, mindim=0, allow_complex=False)
     nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False)
     exposure = _check_complex(exposure, "exposure")
-    value = _check_complex(value, "value")
+    value = array_like(value, "value", mindim=0)
     alpha, dispersion = (
         array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)[()]
         for x, name in ((alpha, "alpha"), (dispersion, "dispersion"))
@@ -3517,7 +3525,9 @@ def power_negbin_ratio_2indep(
         raise ValueError(
             f"dispersion must be non-negative, got {dispersion}"
         )
-    value = _check_null_ratio(value)
+    # the power is based on the log of the rate ratio
+    if not np.all((value > 0) & np.isfinite(value)):
+        raise ValueError(f"value must be positive and finite, got {value}")
     nobs_ratio = _check_nobs_ratio(nobs_ratio)
     _check_rates(rate1, rate2)
     # TODO: avoid possible circular import, check if needed
