@@ -3555,6 +3555,121 @@ def test_equivalence_tests_margin_dtypes(func, dtype):
     assert_allclose(res.results_smaller.value, upp, rtol=1e-15)
 
 
+_VALUE_DTYPES = [np.int8, np.uint8, np.intp, np.float32, np.float64]
+
+
+def _convert_values(values, container):
+    # the null values in a container, a NumPy scalar is the last value
+    if container == "numpy scalar":
+        return values[-1]
+    if container == "list":
+        return values.tolist()
+    if container == "tuple":
+        return tuple(values.tolist())
+    if container == "Series":
+        return pd.Series(values, index=pd.Index(["a", "b"], name="group"))
+    return values
+
+
+@pytest.mark.parametrize("dtype", _VALUE_DTYPES, ids=lambda dt: np.dtype(dt).name)
+@pytest.mark.parametrize(
+    "container", ["numpy scalar", "ndarray", "Series", "list", "tuple"]
+)
+@pytest.mark.parametrize("method", ["score", "wald"])
+def test_poisson_2indep_diff_value_types(method, container, dtype):
+    # value is converted as the counts are: integer values to double, lists
+    # and tuples to arrays. The score test multiplies the value by 4, which
+    # overflowed for int8 values from 32 (an int8 Series from 5) and repeated
+    # a list instead of multiplying it, and gave wrong statistics.
+    values = np.array([36, 40], dtype=dtype)
+    kwds = {"count1": 4300, "exposure1": 100, "count2": 500, "exposure2": 100}
+    kwds.update(method=method, compare="diff")
+    value = _convert_values(values, container)
+    # float32 is kept, and part of the arithmetic is at single precision
+    rtol = 1e-5 if dtype is np.float32 else 1e-12
+    expected = smr.test_poisson_2indep(
+        **kwds, value=np.asarray(value, dtype=np.float64)
+    )
+    res = smr.test_poisson_2indep(**kwds, value=value)
+    assert_allclose(res.statistic, expected.statistic, rtol=rtol)
+    assert_allclose(res.pvalue, expected.pvalue, rtol=rtol)
+    assert_allclose(res.value, np.asarray(value, dtype=np.float64), rtol=1e-15)
+    if container == "Series":
+        # pandas values are kept, as before
+        assert isinstance(res.statistic, pd.Series)
+        assert res.statistic.index.equals(value.index)
+
+
+@pytest.mark.parametrize("dtype", _VALUE_DTYPES, ids=lambda dt: np.dtype(dt).name)
+@pytest.mark.parametrize("method", ["score", "wald"])
+def test_etest_poisson_2indep_diff_value_dtypes(method, dtype):
+    # integer values are converted to double. The constrained estimates of
+    # the rates multiply the value by 4, which overflowed for int8 values
+    # from 32, and the p-value was nan or the grid could not be computed.
+    counts = (45, 1, 8, 1)
+    value = np.array(35, dtype=dtype)[()]
+    rtol = 1e-5 if dtype is np.float32 else 1e-12
+    expected = etest_poisson_2indep(*counts, value=35.0, method=method, compare="diff")
+    res = etest_poisson_2indep(*counts, value=value, method=method, compare="diff")
+    assert_allclose(res, expected, rtol=rtol)
+    # the p-value is not at a bound, the null distribution is used
+    assert 0.5 < expected[1] < 0.9
+
+    res = smr.test_poisson_2indep(
+        *counts, value=value, method="etest-" + method, compare="diff"
+    )
+    assert_allclose(res.statistic, expected[0], rtol=rtol)
+    assert_allclose(res.pvalue, expected[1], rtol=rtol)
+
+
+@pytest.mark.parametrize("dtype", _VALUE_DTYPES, ids=lambda dt: np.dtype(dt).name)
+@pytest.mark.parametrize("container", ["numpy scalar", "ndarray", "Series"])
+@pytest.mark.parametrize("method", ["score", "wald"])
+def test_poisson_value_dtypes(method, container, dtype):
+    # integer values are converted to double. The score test multiplies the
+    # value by the dispersion, which overflowed for an int8 value and an
+    # integer dispersion and gave a nan statistic.
+    values = np.array([100, 110], dtype=dtype)
+    kwds = {"method": method, "dispersion": 2}
+    value = _convert_values(values, container)
+    # float32 is kept, and part of the arithmetic is at single precision
+    rtol = 1e-5 if dtype is np.float32 else 1e-12
+    expected = smr.test_poisson(10500, 100, np.asarray(value, dtype=np.float64), **kwds)
+    res = smr.test_poisson(10500, 100, value, **kwds)
+    assert_allclose(res.statistic, expected.statistic, rtol=rtol)
+    assert_allclose(res.pvalue, expected.pvalue, rtol=rtol)
+    # closed form of the score statistic, (rate - value) / sqrt(2 * value / nobs)
+    if method == "score":
+        value64 = np.asarray(value, dtype=np.float64)
+        stat = (105 - value64) / np.sqrt(2 * value64 / 100)
+        assert_allclose(res.statistic, stat, rtol=rtol)
+    if container == "Series":
+        assert isinstance(res.statistic, pd.Series)
+        assert res.statistic.index.equals(value.index)
+
+
+@pytest.mark.parametrize("dtype", _VALUE_DTYPES, ids=lambda dt: np.dtype(dt).name)
+@pytest.mark.parametrize("container", ["numpy scalar", "ndarray", "list", "tuple"])
+@pytest.mark.parametrize("method_var", ["score", "alt"])
+def test_power_poisson_diff_2indep_value_types(method_var, container, dtype):
+    # integer values are converted to double, lists and tuples to arrays. The
+    # score variance multiplies the value by 4, which overflowed for int8
+    # values from 32 and gave a nan power; lists raised a TypeError.
+    values = np.array([36, 40], dtype=dtype)
+    kwds = {"rate1": 100.0, "rate2": 55.0, "nobs1": 20, "method_var": method_var}
+    value = _convert_values(values, container)
+    # float32 is kept, and part of the arithmetic is at single precision
+    rtol = 1e-5 if dtype is np.float32 else 1e-12
+    expected = power_poisson_diff_2indep(
+        **kwds, value=np.asarray(value, dtype=np.float64)
+    )
+    res = power_poisson_diff_2indep(**kwds, value=value)
+    assert_allclose(res.power, expected.power, rtol=rtol)
+    assert_allclose(res.std_null, expected.std_null, rtol=rtol)
+    # the power is not at a bound
+    assert np.all((expected.power > 0.4) & (expected.power < 0.99))
+
+
 @pytest.mark.parametrize(
     "count1, exposure1, count2, exposure2, alpha, expected",
     [
