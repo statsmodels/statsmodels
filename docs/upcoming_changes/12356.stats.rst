@@ -5,8 +5,7 @@
   overflowed in the score test of the difference, int8 and uint8 margins gave
   a power computed with half-precision logarithms, and a uint8 or boolean
   ``dispersion`` wrapped around or raised a ``TypeError`` with
-  ``method_var="score"``. Result attributes of the rate functions that
-  repeated a pandas argument are now ndarrays. :pr:`12356`
+  ``method_var="score"``. :pr:`12356`
 - The power functions of ``statsmodels.stats.power`` and
   ``statsmodels.stats.rates`` compute float16 arguments in double precision. :pr:`12356`
 - ``mc2mnc``, ``mnc2mc``, ``cum2mc``, ``mnc2cum``, ``mc2cum``, ``mvsk2mc``,
