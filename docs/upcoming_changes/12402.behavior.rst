@@ -1,0 +1,5 @@
+- ``DynamicFactorMQ.fit`` has ``maxiter=None`` as its default. The EM
+  algorithm and the methods other than ``"lbfgs"`` still use 500 iterations.
+  With ``"lbfgs"``, the default of ``MLEModel.fit`` is used, so that a fit that
+  does not converge is polished, as for the other state space models. A
+  ``maxiter`` that is given is used as before. :pr:`12402`
