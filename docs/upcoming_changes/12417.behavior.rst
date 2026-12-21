@@ -1,0 +1,7 @@
+- ``SARIMAX`` with ``concentrate_scale=True`` and time-varying regression
+  without a state error (no AR or MA terms, trend or differencing in the state
+  vector) concentrates out the measurement error variance, so
+  ``snr.measurement_error`` is no longer a parameter and ``snr.x1`` is the
+  coefficient variance relative to it. Before, both were ratios to the scale,
+  the likelihood did not change when they were scaled together, and the model
+  was not identified. :pr:`12417`
