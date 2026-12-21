@@ -772,32 +772,42 @@ class Factor(Model):
         uniq = 0.5 * np.ones(self.k_endog)
 
         for _ in range(iter):
+            load, uniq = self._em_step(load, uniq)
 
-            loadu = load / uniq[:, None]
+        return load, uniq
 
-            f = np.dot(load.T, loadu)
-            f.flat[:: f.shape[0] + 1] += 1
+    def _em_step(self, load, uniq):
+        """
+        One iteration of the EM algorithm
 
-            r = np.linalg.solve(f, loadu.T)
-            q = np.dot(loadu.T, load)
-            h = np.dot(r, load)
+        Parameters
+        ----------
+        load : ndarray
+            The factor loadings.
+        uniq : ndarray
+            The uniquenesses.
 
-            c = load - np.dot(load, h)
-            c /= uniq[:, None]
+        Returns
+        -------
+        load : ndarray
+            The updated factor loadings.
+        uniq : ndarray
+            The updated uniquenesses.
+        """
+        # E step: the coefficients of the regression of the factors on the
+        # variables, beta = L' S^-1 with S = L L' + diag(U), computed from S,
+        # which stays well conditioned as a uniqueness goes to zero, while
+        # the Woodbury identity divides by the uniquenesses.  The expected
+        # cross products of the factors are E[f f'] = I - beta L +
+        # beta C beta', and those of the variables and the factors are
+        # E[x f'] = C beta'.
+        beta = np.linalg.solve(self._sigma(load, uniq), load).T
+        beta_corr = beta @ self.corr
+        eff = np.eye(self.n_factor) - beta @ load + beta_corr @ beta.T
 
-            g = np.dot(q, r)
-            e = np.dot(g, self.corr)
-            d = np.dot(loadu.T, self.corr) - e
-
-            a = np.dot(d, c)
-            a -= np.dot(load.T, c)
-            a.flat[:: a.shape[0] + 1] += 1
-
-            b = np.dot(self.corr, c)
-
-            load = np.linalg.solve(a, b.T).T
-            uniq = np.diag(self.corr) - (load * d.T).sum(1)
-
+        # M step: L = E[x f'] E[f f']^-1 and U = diag(C - L E[f x'])
+        load = np.linalg.solve(eff, beta_corr).T
+        uniq = np.diag(self.corr) - (load * beta_corr.T).sum(1)
         return load, uniq
 
     def _rotate(self, load, uniq):
@@ -815,22 +825,50 @@ class Factor(Model):
         -------
         ndarray
             The rotated factor loadings satisfying condition IC3 of Bai
-            and Li (2012).
+            and Li (2012), ``L R`` with an orthogonal ``R`` such that
+            ``R' L' diag(U)^-1 L R`` is diagonal.
         """
-        # Rotations used in ML estimation.
-        load, s, _ = np.linalg.svd(load, 0)
-        load *= s
-
-        if self.nobs is None:
-            nobs = 1
-        else:
-            nobs = self.nobs
-
-        cm = np.dot(load.T, load / uniq[:, None]) / nobs
-        _, f = np.linalg.eig(cm)
-        # NumPy 2.5 and later return complex arrays even for real eigenvalues
-        f = np.real_if_close(f)
-        load = np.dot(load, f)
+        # One-sided Jacobi: pairs of columns are rotated until all columns are
+        # orthogonal in the inner product weighted by 1 / U, up to the
+        # rounding error of the inner product.  Each rotation is computed from
+        # the inner products of its two columns and applied to the loadings,
+        # so that L L' is kept up to rounding.  The rotated columns are
+        # accurate also when a uniqueness is near zero, where the elements of
+        # L' diag(U)^-1 L differ in size by many orders of magnitude and its
+        # eigenvectors lose the precision of the smaller ones.  Then the
+        # loadings of that variable on the other factors are of the size of
+        # its uniqueness, and they keep their precision relative to it, which
+        # the standard errors need.  A uniqueness below eps**2, too small to
+        # change the likelihood, is raised to eps**2, so that a zero has a
+        # finite weight.
+        load = np.array(load, dtype=float)
+        n_var, n_factor = load.shape
+        eps = np.finfo(float).eps
+        weights = 1 / np.maximum(uniq, eps**2)
+        # The relative rounding error of the inner products
+        tol = n_var * eps
+        for _ in range(100):
+            converged = True
+            for i in range(n_factor - 1):
+                for j in range(i + 1, n_factor):
+                    terms = weights * load[:, i] * load[:, j]
+                    c = terms.sum()
+                    if abs(c) <= tol * np.abs(terms).sum():
+                        continue
+                    converged = False
+                    a = weights @ load[:, i] ** 2
+                    b = weights @ load[:, j] ** 2
+                    # The rotation by the smaller angle that makes the
+                    # columns orthogonal
+                    zeta = (b - a) / (2 * c)
+                    t = np.copysign(1.0, zeta) / (abs(zeta) + np.hypot(1.0, zeta))
+                    cos = 1 / np.hypot(1.0, t)
+                    sin = cos * t
+                    col_i = load[:, i].copy()
+                    load[:, i] = cos * col_i - sin * load[:, j]
+                    load[:, j] = sin * col_i + cos * load[:, j]
+            if converged:
+                break
         return load
 
 
@@ -1505,18 +1543,31 @@ class FactorResults:
         info[nl:, :nl] = info[:nl, nl:].T
         info[nl:, nl:] = w**2 / 2
 
-        # The loadings are identified by the condition that L' diag(U)^-1 L is
-        # diagonal (IC3 of Bai and Li), imposed with the bordered information
-        # matrix
+        # The loadings are identified by the condition that G = L' diag(U)^-1 L
+        # is diagonal (IC3 of Bai and Li), imposed with the bordered
+        # information matrix.  The derivatives of the off-diagonal elements
+        # g_ab divide by the uniquenesses and their squares, and as a
+        # uniqueness goes to zero, rows that large make the inverse of the
+        # bordered matrix lose precision.  They are divided by
+        # (1 + g_a)(1 + g_b), which keeps them of order one and does not
+        # change the covariance: at the estimates, where G is diagonal, they
+        # are then the derivatives of the off-diagonal elements of
+        # L' S^-1 L = G (I + G)^-1, the same condition.  Each element is a
+        # product, which keeps its precision also when it is small (computed
+        # from S^-1 L, the small ones would lose it).  A uniqueness below
+        # eps**2 is raised to eps**2 as in the rotation.
+        weights = 1 / np.maximum(uniq, np.finfo(float).eps ** 2)
+        scale = 1 / (1 + weights @ load**2)
         rows, cols = np.triu_indices(k, 1)
         ncon = rows.shape[0]
         bordered = np.zeros((npar + ncon, npar + ncon))
         bordered[:npar, :npar] = info
         for c, (f1, f2) in enumerate(zip(rows, cols, strict=True)):
+            dg = scale[f1] * scale[f2] * weights
             con = np.zeros(npar)
-            con[f1 * p : (f1 + 1) * p] = load[:, f2] / uniq
-            con[f2 * p : (f2 + 1) * p] = load[:, f1] / uniq
-            con[nl:] = -load[:, f1] * load[:, f2] / uniq**2
+            con[f1 * p : (f1 + 1) * p] = dg * load[:, f2]
+            con[f2 * p : (f2 + 1) * p] = dg * load[:, f1]
+            con[nl:] = -dg * weights * load[:, f1] * load[:, f2]
             bordered[npar + c, :npar] = con
             bordered[:npar, npar + c] = con
         cov = np.linalg.inv(bordered)[:npar, :npar]

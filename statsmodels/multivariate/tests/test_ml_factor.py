@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 import itertools
 import warnings
 
@@ -119,6 +120,207 @@ def test_score_small_uniqueness(uniq0):
     expected = approx_fprime_cs(par, loglike)
     assert_allclose(mod.score(par), expected, rtol=1e-10)
     assert_allclose(mod.score((load, uniq)), expected, rtol=1e-10)
+
+
+def _ic3_structure(heywood):
+    # Loadings that satisfy IC3 by construction, with the uniquenesses of the
+    # first variables given by heywood (a Heywood case as they go to zero):
+    # L = diag(U)^(1/2) W diag(lam)^(1/2) with orthonormal columns W, so that
+    # L' diag(U)^-1 L = diag(lam).  The first columns of W are close to the
+    # unit vectors of the first variables, and lam and the other uniquenesses
+    # make the variances one.  The structure changes by O(heywood).
+    heywood = np.atleast_1d(heywood)
+    p, k, m = 7, 3, heywood.shape[0]
+    a = np.array([[0.9, 0.4, -0.5, 1.2, 0.7, 0.6], [0.3, 1.1, 0.8, -0.6, 0.5, 0.9]])
+    v = np.array(
+        [[0.5, 0.4, 0.3, -0.4, 0.6, 0.2, 0.1], [0.1, -0.4, 0.5, 0.3, 0.2, -0.6, 0.3]]
+    )
+    cols = np.zeros((p, k))
+    cols[:m, :m] = np.eye(m)
+    cols[m:, :m] = np.sqrt(heywood) * a[:m, : p - m].T
+    cols[m:, m:] = v[: k - m, m:].T
+    w = np.linalg.qr(cols)[0]
+    lam = np.r_[np.zeros(m), [2.0, 0.8][: k - m]]
+    # The variances of the first m variables are one
+    rhs = (1 - heywood) / heywood - w[:m, m:] ** 2 @ lam[m:]
+    lam[:m] = np.linalg.solve(w[:m, :m] ** 2, rhs)
+    uniq = np.r_[heywood, 1 / (1 + w[m:] ** 2 @ lam)]
+    load = np.sqrt(uniq)[:, None] * w * np.sqrt(lam)
+    corr = load @ load.T + np.diag(uniq)
+    return load, uniq, corr
+
+
+def _sort_sign(load):
+    # Columns ordered and signed as in the results of ML estimation
+    load = load[:, np.argsort(-(load**2).sum(0))]
+    return load * np.where(load.sum(0) < 0, -1.0, 1.0)
+
+
+def _fit_at(load, uniq, corr, nobs=None):
+    # A fit without iterations returns the start, with the loadings rotated
+    mod = Factor(corr=corr, n_factor=load.shape[1], method="ml", nobs=nobs)
+    near_zero = nullcontext()
+    if uniq.min() < 1e-10:
+        near_zero = pytest.warns(EstimationWarning, match="Some uniquenesses")
+    with near_zero, pytest.warns(ConvergenceWarning, match="Fitting did not"):
+        res = mod.fit(start=(load, uniq), opt={"maxiter": 0}, max_restarts=0)
+    return mod, res
+
+
+HEYWOOD = [*SMALL_UNIQUENESSES, (1e-12, 1e-14)]
+
+
+@pytest.mark.parametrize("heywood", HEYWOOD)
+def test_ml_rotation_small_uniqueness(heywood):
+    # The IC3 rotation used the eigenvectors of L' diag(U)^-1 L, whose
+    # elements differ by many orders of magnitude when a uniqueness is near
+    # zero, and which were not orthogonal.  At a uniqueness of 1e-14, the
+    # rotated loadings were off by 1e-2 and L L' by 1e-3.
+    load, uniq, corr = _ic3_structure(heywood)
+    rot = np.linalg.qr(np.random.default_rng(0).standard_normal((3, 3)))[0]
+    start = load @ rot
+    mod, res = _fit_at(start, uniq, corr)
+    assert_allclose(res.uniqueness, uniq, rtol=1e-15)
+    # The rotation returns the loadings that satisfy IC3 by construction.
+    # atol: the loadings of a Heywood variable on the other factors are of
+    # the size of its uniqueness, and are zero up to rounding in its loading
+    # near one
+    assert_allclose(res.loadings, _sort_sign(load), rtol=1e-10, atol=1e-15)
+    # L L' is kept, and so is the log-likelihood.  atol: the correlation of
+    # two Heywood variables is 6e-14.
+    assert_allclose(res.fitted_cov, corr, rtol=1e-14, atol=1e-15)
+    llf = mod.loglike((start, uniq))
+    assert_allclose(mod.loglike((res.loadings, uniq)), llf, rtol=1e-14)
+    if np.min(heywood) >= 1e-5:
+        # The dense formula: the loadings diag(U)^(1/2) V diag(lam)^(1/2) from
+        # the eigenvalues lam and eigenvectors V of
+        # diag(U)^(-1/2) L L' diag(U)^(-1/2).  It loses precision for smaller
+        # uniquenesses.
+        scale = np.sqrt(uniq)[:, None]
+        lam, vecs = np.linalg.eigh((start / scale) @ (start / scale).T)
+        ic3 = scale * vecs[:, -3:] * np.sqrt(lam[-3:])
+        assert_allclose(res.loadings, _sort_sign(ic3), rtol=1e-10)
+
+
+def _dense_em_step(load, uniq, corr):
+    # The EM algorithm for the factor model with the inverse of
+    # S = L L' + diag(U): beta = L' S^-1, E[f f'] = I - beta L + beta C beta',
+    # E[x f'] = C beta', L = E[x f'] E[f f']^-1 and U = diag(C - L beta C)
+    beta = load.T @ np.linalg.inv(load @ load.T + np.diag(uniq))
+    eff = np.eye(load.shape[1]) - beta @ load + beta @ corr @ beta.T
+    load = corr @ beta.T @ np.linalg.inv(eff)
+    return load, np.diag(corr - load @ beta @ corr)
+
+
+@pytest.mark.parametrize("seed", [0, 1])
+def test_ml_em_iterations(seed):
+    # The EM iterations after the random start, which no longer use the
+    # Woodbury identity, against the dense formula
+    load, uniq, corr = _exact_two_factor()
+    mod = Factor(corr=corr, n_factor=2, method="ml")
+    with pytest.warns(ConvergenceWarning, match="Fitting did not converge"):
+        res = mod.fit(rng=seed, em_iter=20, opt={"maxiter": 0}, max_restarts=0)
+    load = 0.1 * np.random.default_rng(seed).standard_normal((6, 2))
+    uniq = np.full(6, 0.5)
+    for _ in range(20):
+        load, uniq = _dense_em_step(load, uniq, corr)
+    assert_allclose(res.uniqueness, uniq, rtol=1e-10)
+    # The loadings are rotated, which keeps L L'
+    assert_allclose(res.fitted_cov, load @ load.T + np.diag(uniq), rtol=1e-10)
+
+
+@pytest.mark.parametrize("uniq0", SMALL_UNIQUENESSES)
+def test_em_step_small_uniqueness(uniq0):
+    # The EM step used the Woodbury identity, which divides by the
+    # uniquenesses: from the maximum of the likelihood, it moved a uniqueness
+    # of 1e-11 to -1e-5, and one of 1e-14 to 1e-2.  No public path starts
+    # the EM iterations at given values, so the step is called directly.
+    load, uniq, corr = _ic3_structure(uniq0)
+    mod = Factor(corr=corr, n_factor=3, method="ml")
+    # The maximum of the likelihood of an exact structure is a fixed point.
+    # atol: the small uniqueness is 1 minus a communality near one, and some
+    # loadings are of the size of the uniqueness.
+    new_load, new_uniq = mod._em_step(load, uniq)
+    assert_allclose(new_uniq, uniq, rtol=1e-10, atol=1e-15)
+    assert_allclose(new_load, load, rtol=1e-10, atol=1e-15)
+    if uniq0 >= 1e-5:
+        # Away from the maximum, the dense formula
+        start = (load * 0.9, uniq + 0.1 * (1 - uniq))
+        new_load, new_uniq = mod._em_step(*start)
+        exp_load, exp_uniq = _dense_em_step(*start, corr)
+        assert_allclose(new_load, exp_load, rtol=1e-10)
+        assert_allclose(new_uniq, exp_uniq, rtol=1e-10)
+
+
+def _dense_stderr(load, uniq, nobs, kurt):
+    # The standard errors from the information matrix of S = L L' + diag(U),
+    # I_ab = tr(S^-1 dS_a S^-1 dS_b) / 2, bordered with the derivatives of the
+    # IC3 constraints, the off-diagonal elements of L' diag(U)^-1 L.  The
+    # fourth cumulants of the unique errors add kurt * U**2 to the variances
+    # of the diagonal of the sample covariance, and the derivatives of the
+    # score with respect to those are the columns of the information of U.
+    # The estimates are mapped to the correlation scale, L_i / s_i and
+    # U_i / s_i**2 with s_i**2 = L_i L_i' + U_i, by the delta method.
+    p, k = load.shape
+    nl, npar = p * k, p * (k + 1)
+    w = np.linalg.inv(load @ load.T + np.diag(uniq))
+    dsig = []
+    for j, r in itertools.product(range(k), range(p)):
+        d = np.zeros((p, p))
+        d[r] += load[:, j]
+        d[:, r] += load[:, j]
+        dsig.append(d)
+    dsig += [np.diag(np.eye(p)[r]) for r in range(p)]
+    info = np.array([[np.trace(w @ a @ w @ b) / 2 for b in dsig] for a in dsig])
+    cons = []
+    for i, j in zip(*np.triu_indices(k, 1), strict=True):
+        dl = np.zeros((p, k))
+        dl[:, i] = load[:, j] / uniq
+        dl[:, j] = load[:, i] / uniq
+        cons.append(np.r_[dl.T.ravel(), -load[:, i] * load[:, j] / uniq**2])
+    cons = np.array(cons)
+    bordered = np.block([[info, cons.T], [cons, np.zeros((len(cons), len(cons)))]])
+    cov = np.linalg.inv(bordered)[:npar, :npar]
+    score_u = cov @ info[:, nl:]
+    cov += score_u @ np.diag(kurt * uniq**2) @ score_u.T
+
+    def to_corr(par):
+        lo = par[:nl].reshape(k, p).T
+        s2 = (lo**2).sum(1) + par[nl:]
+        return np.r_[(lo / np.sqrt(s2)[:, None]).T.ravel(), par[nl:] / s2]
+
+    jac = approx_fprime_cs(np.r_[load.T.ravel(), uniq], to_corr)
+    se = np.sqrt(np.diag(jac @ cov @ jac.T) / nobs)
+    return se[:nl].reshape(k, p).T, se[nl:]
+
+
+@pytest.mark.parametrize(
+    "heywood", [1e-2, 1e-3, 1e-8, 1e-11, 1e-14, 1e-17, 1e-30, (1e-12, 1e-14)]
+)
+def test_ml_stderr_small_uniqueness(heywood):
+    # The standard errors imposed IC3 with the derivatives of the
+    # off-diagonal elements of L' diag(U)^-1 L, which divide by the squares
+    # of the uniquenesses, and lost precision: by 1e-4 at a uniqueness of
+    # 1e-11 and by 0.3 at 1e-14.
+    nobs = 200
+    kurt = np.linspace(-1, 2, 7)
+    _, res = _fit_at(*_ic3_structure(heywood), nobs=nobs)
+    load, uniq = res.loadings, res.uniqueness
+    rtol = 1e-10
+    if np.min(heywood) < 1e-3:
+        # The dense formula loses precision for smaller uniquenesses (1e-9 at
+        # 1e-5).  The standard errors change by O(heywood) with the
+        # structure: compare with the dense formula at the structure whose
+        # smallest uniqueness is 1e-8 (the ratio of two small uniquenesses
+        # changes the limit), which is within 5e-6 of the limit.
+        heywood = np.asarray(heywood) * (1e-8 / np.min(heywood))
+        load, uniq, _ = _ic3_structure(heywood)
+        load = _sort_sign(load)
+        rtol = 1e-5
+    # The loadings' standard errors are those of normal unique errors
+    assert_allclose(res.load_stderr, _dense_stderr(load, uniq, nobs, 0)[0], rtol=rtol)
+    expected = _dense_stderr(load, uniq, nobs, kurt)[1]
+    assert_allclose(res.uniq_stderr(kurt), expected, rtol=rtol)
 
 
 def test_exact():
