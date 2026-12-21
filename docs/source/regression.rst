@@ -38,6 +38,7 @@ Detailed examples can be found here:
 * `GLS <examples/notebooks/generated/gls.ipynb>`_
 * `Recursive LS <examples/notebooks/generated/recursive_ls.ipynb>`_
 * `Rolling LS <examples/notebooks/generated/rolling_ls.ipynb>`_
+* `TheilGLS <examples/notebooks/generated/theil_gls.ipynb>`_
 
 Technical Documentation
 -----------------------
