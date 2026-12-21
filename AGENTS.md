@@ -285,6 +285,33 @@ in review. Check before submitting:
     a value that `array_like` does not convert. Do not pass the result of
     `_to_float` or `_check_complex` to `np.asarray` or `array_like`: that
     is one `array_like` call, with `allow_complex=False`.
+- Labelled inputs (required): code that pairs two or more inputs that can
+  carry pandas labels (rows of Series and DataFrames, DataFrame columns,
+  parameter names, the rows and columns of a covariance matrix) pairs them
+  through `match_by_labels` in `statsmodels.tools.validation`. Never call
+  `np.asarray` on each and pair them by position, and never rely on pandas
+  arithmetic to align them. The rule is in
+  `docs/source/labelled_inputs.rst`: the same labels in another order are
+  matched, different labels raise `ValueError`, a default index and arrays
+  are paired by position.
+  - Until statsmodels 0.18 is released, the rule applies only with
+    `statsmodels.set_option("future.match_labels", True)`. With the option
+    off the helper keeps the old pairing and issues a `LabelMatchingWarning`
+    where the result would change. After 0.18 the default becomes True.
+  - Pass `always=True` only where today's result is wrong (partial pandas
+    alignment, NaN from alignment, a raw pandas error), so there is nothing
+    to keep. Label array results with `wrap` only when `matched` is True.
+  - Functions that compute elementwise with their inputs (NumPy
+    broadcasting or pandas arithmetic) use the private `_match_elementwise`
+    and `_wrap_results` in `statsmodels/tools/validation/labels.py` instead
+    of their own copy of these steps: they pair labels on the axes that
+    broadcasting pairs, use a single value as a scalar, prepare the inputs
+    so that pandas arithmetic pairs them by position, and point the warning
+    at the first caller outside statsmodels.
+  - Tests cover the same labels reordered, different labels and a default
+    index, with the option off (the warning and the old result) and on (the
+    matched result, or the `ValueError`), set with
+    `statsmodels.option_context`.
 - For the degenerate input that a change touches (empty, constant, NaN,
   rank-deficient design), raise a clear error or return NaN by a documented
   rule, and test it. Do not return a plausible number silently. Silence a
