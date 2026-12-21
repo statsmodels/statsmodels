@@ -244,7 +244,8 @@ def test_confint_poisson_midp_mpmath():
 
 @pytest.mark.parametrize("count", [0, 2])
 def test_confint_poisson_midp_array_like(count):
-    # inputs with a single element are accepted, also if not scalars
+    # inputs with a single element are accepted, also if not scalars, and
+    # the limits have their shape, as for the other methods
     ci = confint_poisson(count, 2.5, method="midp-c")
     if count == 0:
         assert_equal(ci[0], 0)
@@ -257,9 +258,12 @@ def test_confint_poisson_midp_array_like(count):
         (np.array(count), np.array(2.5)),
         (np.array([[count]]), 2.5),
     ]:
-        assert_allclose(
-            confint_poisson(count_, nobs_, method="midp-c"), ci, rtol=1e-12
-        )
+        shape = np.broadcast_shapes(np.shape(count_), np.shape(nobs_))
+        for bound, expected in zip(
+            confint_poisson(count_, nobs_, method="midp-c"), ci, strict=True
+        ):
+            assert np.shape(bound) == shape
+            assert_allclose(bound, np.full(shape, expected), rtol=1e-12)
 
 
 @pytest.mark.parametrize(
@@ -273,16 +277,36 @@ def test_confint_poisson_midp_array_like(count):
         ((0, 1), (1.0, 2.0)),
         ([0, 1], 1.0),
         (0, [1.0, 2.0]),
+        ([2], 1.5),
+        (np.array([[0], [3]]), [1.0, 2.0, 4.0]),
     ],
 )
-def test_confint_poisson_midp_not_vectorized(count, nobs):
-    with pytest.raises(ValueError, match="not vectorized"):
-        confint_poisson(count, nobs, method="midp-c")
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+def test_confint_poisson_midp_vectorized(count, nobs, alternative):
+    # The numerical inversion raised a ValueError for more than one element
+    # and gave scalar limits for one element. The limits have the broadcast
+    # shape of the arguments and are those of the scalar arguments.
+    ndim = len(np.broadcast_shapes(np.shape(count), np.shape(nobs)))
+    alphas = np.array([0.1, 0.01]).reshape((2,) + (1,) * ndim)
+    for alpha in [0.05, alphas]:
+        ci = confint_poisson(
+            count, nobs, method="midp-c", alpha=alpha, alternative=alternative
+        )
+        args = np.broadcast_arrays(count, nobs, alpha)
+        expected = [
+            confint_poisson(c, n, method="midp-c", alpha=a, alternative=alternative)
+            for c, n, a in zip(*(x.ravel() for x in args), strict=True)
+        ]
+        for i, bound in enumerate(ci):
+            # the limit 0 or inf of a one-sided interval is a scalar
+            one_sided = alternative == ("larger", "smaller")[i]
+            assert np.shape(bound) == (() if one_sided else args[0].shape)
+            actual = np.broadcast_to(bound, args[0].shape).ravel()
+            assert_equal(actual, [limits[i] for limits in expected])
 
 
-vectorized_methods = [
-    method for method in method_names_poisson_1samp["confint"] if method != "midp-c"
-]
+# "midp-c" inverts the test for each element
+vectorized_methods = method_names_poisson_1samp["confint"]
 
 
 @pytest.mark.parametrize("method", vectorized_methods)
@@ -1103,7 +1127,8 @@ def test_confint_poisson_2indep_score_log_small_counts(
 
 def test_confint_poisson_2indep_score_log_length1():
     # a length-1 array or Series is valid input; the scalar conversion in
-    # the score-log branch used to raise a TypeError on it
+    # the score-log branch used to raise a TypeError on it. The limits have
+    # the shape of the input
     ci_scalar = confint_poisson_2indep(3, 1.0, 4, 1.0, method="score-log")
     assert 0 <= ci_scalar[0] < 0.75 < ci_scalar[1]
     for count1, count2 in [
@@ -1111,7 +1136,8 @@ def test_confint_poisson_2indep_score_log_length1():
         (pd.Series([3.0]), pd.Series([4.0])),
     ]:
         ci = confint_poisson_2indep(count1, 1.0, count2, 1.0, method="score-log")
-        assert_allclose(ci, ci_scalar, rtol=1e-12)
+        assert np.shape(ci) == (2, 1)
+        assert_allclose(np.squeeze(ci), ci_scalar, rtol=1e-12)
 
 
 def test_confint_poisson_2indep_score_log_values():
@@ -2404,12 +2430,41 @@ def test_confint_poisson_2indep_diff_score_zero_counts(exposures, alpha):
     assert_allclose(ci, (-(crit**2) / exposure2, crit**2 / exposure1), rtol=1e-10)
 
 
-@pytest.mark.parametrize("compare", ["ratio", "diff"])
-def test_confint_poisson_2indep_score_not_vectorized(compare):
-    # the numerical inversion needs scalar counts and exposures
-    count1, count2 = np.array([3, 4]), np.array([7, 8])
-    with pytest.raises(ValueError, match=r"not vectorized.*count1: 2"):
-        confint_poisson_2indep(count1, 20, count2, 30, method="score", compare=compare)
+@pytest.mark.parametrize(
+    "method, compare", [("score", "ratio"), ("score", "diff"), ("score-log", "ratio")]
+)
+def test_confint_poisson_2indep_inversion_vectorized(method, compare):
+    # The numerical inversion raised an error for more than one element. The
+    # limits have the broadcast shape of the arguments and are those of the
+    # scalar arguments, also for zero counts with 'score'.
+    zero = 0 if method == "score" else 1
+    args = (np.array([[3], [zero], [12]]), 20.0, [zero, 8], np.array([30.0, 25.0]))
+    alpha = np.array([0.05, 0.1])
+    kwds = {"method": method, "compare": compare}
+    # test_poisson_2indep warns about the observed ratio 0 / 0
+    with np.errstate(invalid="ignore", divide="ignore"):
+        ci = confint_poisson_2indep(*args, alpha=alpha, **kwds)
+        arrays = np.broadcast_arrays(*args, alpha)
+        expected = [
+            confint_poisson_2indep(*values[:4], alpha=values[4], **kwds)
+            for values in zip(*(x.ravel() for x in arrays), strict=True)
+        ]
+    assert np.shape(ci) == (2, 3, 2)
+    assert_equal(np.reshape(ci, (2, -1)).T, expected)
+    # Series give Series limits with their index
+    index = pd.Index(["a", "b"], name="group")
+    ci = confint_poisson_2indep(
+        pd.Series([3, 12], index=index), 20.0, pd.Series([7, 8], index=index), 30.0,
+        **kwds,
+    )
+    for bound, i in zip(ci, (0, 1), strict=True):
+        assert isinstance(bound, pd.Series)
+        assert bound.index.equals(index)
+        assert_equal(
+            bound.to_numpy(),
+            [confint_poisson_2indep(c1, 20.0, c2, 30.0, **kwds)[i]
+             for c1, c2 in [(3, 7), (12, 8)]],
+        )
 
 
 def test_power_2indep_invalid_method_var_raises():
@@ -3862,7 +3917,6 @@ _PANDAS_CASES = {
         )
         for compare in ("ratio", "diff")
         for method in method_names_poisson_2indep["confint"][compare]
-        if method not in ("score", "score-log")
     },
     **{
         f"power_poisson_ratio_2indep {method_var} {return_results}": (

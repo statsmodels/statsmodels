@@ -219,7 +219,6 @@ def test_poisson(
       the confidence interval.
     - "exact-c" central confidence interval based on gamma distribution
     - "midp-c" : based on midp correction of central exact confidence interval.
-      this uses numerical inversion of the test function. not vectorized.
     - "sqrt" : based on square root transformed counts
     - "sqrt-a" based on Anscombe square root transformation of counts + 3/8.
     - "sqrt-v" based on Vandenbroucke square root transformation of counts.
@@ -347,8 +346,8 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
     """
     Confidence interval for a Poisson mean or rate
 
-    The function is vectorized for all methods except "midp-c", which uses
-    an iterative method to invert the hypothesis test function.
+    The function is vectorized for all methods. "midp-c" inverts the
+    hypothesis test function numerically for each element.
 
     All current methods are central, that is the probability of each tail is
     smaller or equal to alpha / 2.
@@ -402,7 +401,8 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
       computation. This does not use continuity correction for the center of
       the confidence interval.
     - "midp-c" : based on midp correction of central exact confidence interval.
-      this uses numerical inversion of the test function. not vectorized.
+      this uses numerical inversion of the test function, for each element
+      of the broadcast arguments.
     - "jeffreys" : based on Jeffreys' prior. computed using gamma distribution
     - "sqrt" : based on square root transformed counts
     - "sqrt-a" based on Anscombe square root transformation of counts + 3/8.
@@ -435,6 +435,12 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
        The "midp-c" limits are found by root finding. Previously a small
        count with a small ``alpha`` raised a ``ValueError`` and the limits
        were accurate to about 1e-5 only.
+
+    .. versionchanged:: 0.16.0
+       The "midp-c" limits are vectorized: ``count``, ``exposure`` and
+       ``alpha`` broadcast, and the limits of each element are those of the
+       scalar arguments. Arguments with more than one element raised an
+       error, and an array with a single element gave scalar limits.
 
     Todo:
 
@@ -845,6 +851,33 @@ def confint_quantile_poisson(
     return wrap((low_pred, upp_pred))
 
 
+def _limits_elementwise(func, *args, **kwds):
+    """
+    Confidence limits of a scalar inversion for each element of the arguments
+
+    Parameters
+    ----------
+    func : callable
+        ``func(*args, **kwds)`` returns the lower and the upper limit for
+        scalar ``args``.
+    *args : array_like
+        Arguments of `func` that broadcast to a common shape.
+    **kwds
+        Keyword arguments of `func`.
+
+    Returns
+    -------
+    tuple
+        Lower and upper confidence limits, arrays with the broadcast shape of
+        `args`.
+    """
+    arrays = np.broadcast_arrays(*(np.asarray(x, dtype=np.double) for x in args))
+    low, upp = np.empty(arrays[0].shape), np.empty(arrays[0].shape)
+    for idx in np.ndindex(arrays[0].shape):
+        low[idx], upp[idx] = func(*(x[idx].item() for x in arrays), **kwds)
+    return low, upp
+
+
 def _invert_test_confint(
     count, nobs, alpha=0.05, method="midp-c", method_start="exact-c"
 ):
@@ -857,7 +890,7 @@ def _invert_test_confint(
         Observed count, number of events.
     nobs : array_like
         Total exposure time of the count variable.
-    alpha : float in (0, 1), optional
+    alpha : array_like in (0, 1), optional
         Significance level, nominal coverage of the confidence interval is
         1 - alpha.
     method : str, optional
@@ -869,17 +902,21 @@ def _invert_test_confint(
     Returns
     -------
     tuple
-        Lower and upper confidence limits.
+        Lower and upper confidence limits, scalars for scalar arguments and
+        arrays with the broadcast shape of the arguments otherwise.
     """
-
+    if np.broadcast_shapes(np.shape(count), np.shape(nobs), np.shape(alpha)):
+        # the test is inverted for each element
+        return _limits_elementwise(
+            _invert_test_confint,
+            count,
+            nobs,
+            alpha,
+            method=method,
+            method_start=method_start,
+        )
     count = array_like(count, "count", dtype=np.double)
     nobs = array_like(nobs, "nobs", dtype=np.double)
-    if count.size != 1 or nobs.size != 1:
-        raise ValueError(
-            "the numerical inversion is not vectorized, count and nobs must "
-            f"each have a single element, got sizes {count.size} and "
-            f"{nobs.size}"
-        )
     count = count.item()
     nobs = nobs.item()
 
@@ -929,15 +966,16 @@ def _invert_test_confint_2indep(
     Parameters
     ----------
     count1 : float or array_like
-        Number of events in first sample, treatment group. An array must
-        have a single element, as for the other counts and exposures.
+        Number of events in first sample, treatment group. Arrays of counts,
+        exposures and alpha broadcast, and the test is inverted for each
+        element.
     exposure1 : float or array_like
         Total exposure (time * subjects) in first sample.
     count2 : float or array_like
         Number of events in second sample, control group.
     exposure2 : float or array_like
         Total exposure (time * subjects) in second sample.
-    alpha : float in (0, 1), optional
+    alpha : array_like in (0, 1), optional
         Significance level, nominal coverage of the confidence interval is
         1 - alpha.
     method : str, optional
@@ -949,7 +987,8 @@ def _invert_test_confint_2indep(
     Returns
     -------
     tuple
-        Lower and upper confidence limits.
+        Lower and upper confidence limits, scalars for scalar arguments and
+        arrays with the broadcast shape of the arguments otherwise.
 
     Notes
     -----
@@ -971,14 +1010,16 @@ def _invert_test_confint_2indep(
         "count2": count2,
         "exposure2": exposure2,
     }
-    values = {name: array_like(x, name, dtype=np.double) for name, x in args.items()}
-    if any(x.size != 1 for x in values.values()):
-        sizes = ", ".join(f"{name}: {x.size}" for name, x in values.items())
-        raise ValueError(
-            "the numerical inversion is not vectorized, count1, exposure1, "
-            f"count2 and exposure2 must each have a single element, got sizes "
-            f"{sizes}"
+    if np.broadcast_shapes(*(np.shape(x) for x in [*args.values(), alpha])):
+        # the test is inverted for each element
+        return _limits_elementwise(
+            _invert_test_confint_2indep,
+            *args.values(),
+            alpha,
+            method=method,
+            compare=compare,
         )
+    values = {name: array_like(x, name, dtype=np.double) for name, x in args.items()}
     y1, n1, y2, n2 = (x.item() for x in values.values())
 
     if compare == "ratio":
@@ -2251,15 +2292,20 @@ def confint_poisson_2indep(
     Parameters
     ----------
     count1 : int or array_like
-        Number of events in first sample. All methods except 'score' and
-        'score-log' accept an array of counts and compute the limits
-        elementwise; 'score' and 'score-log' invert a test numerically and
-        need scalar counts.
-    exposure1 : float
+        Number of events in first sample. Arrays of counts, exposures and
+        ``alpha`` broadcast, and the limits are computed elementwise. 'score'
+        and 'score-log' invert a test numerically for each element.
+
+        .. versionchanged:: 0.16.0
+
+           'score' and 'score-log' accept arrays. Arrays with more than one
+           element raised an error, and an array with a single element gave
+           scalar limits.
+    exposure1 : float or array_like
         Total exposure (time * subjects) in first sample.
     count2 : int or array_like
         Number of events in second sample. Arrays as for ``count1``.
-    exposure2 : float
+    exposure2 : float or array_like
         Total exposure (time * subjects) in second sample.
     method : str, optional
         Method for the test statistic and the p-value. Defaults to `'score'`.
@@ -2424,12 +2470,12 @@ def confint_poisson_2indep(
             # log(y1 / y2) is not finite for a zero count, the score-log test
             # rejects every ratio and there is no interval to invert
             _check_positive_counts_log(y1, y2, count1, count2, method, "'score'")
-            # squeeze and convert here so that a length-1 array or Series,
-            # which is valid input, does not hit the scalar conversion
-            # inside _confint_score_log_ratio
-            y1s, n1s = float(np.squeeze(y1)), float(np.squeeze(n1))
-            y2s, n2s = float(np.squeeze(y2)), float(np.squeeze(n2))
-            ci = _confint_score_log_ratio(y1s, n1s, y2s, n2s, alpha)
+            args = (y1, n1, y2, n2, alpha)
+            if np.broadcast_shapes(*(np.shape(x) for x in args)):
+                # the test is inverted for each element
+                ci = _limits_elementwise(_confint_score_log_ratio, *args)
+            else:
+                ci = _confint_score_log_ratio(*args)
 
         elif method == "waldcc":
             crit = stats.norm.isf(alpha)
