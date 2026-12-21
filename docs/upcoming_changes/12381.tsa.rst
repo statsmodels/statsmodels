@@ -1,0 +1,9 @@
+- State space models: the Kalman filter decided that it had reached
+  its steady state by an absolute bound on the changes of the
+  predicted state covariance matrix, so that with the data in other
+  units it stopped updating the covariance matrices in another
+  period, and the loglikelihood and other results depended on the
+  units of the data. For a local level model of the Nile data scaled
+  by 1e-3, the loglikelihoods of single observations differed from
+  those in the original units by up to 1.4e-8 relative. The bound is
+  now relative to the size of the matrix. :pr:`12381`
