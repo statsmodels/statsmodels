@@ -379,6 +379,108 @@ def test_mv_test(data, option):
             assert "contrast_L.columns" in msg
 
 
+@pytest.fixture(scope="module")
+def mv_results():
+    rng = np.random.default_rng(78)
+    exog = pd.DataFrame(
+        {"const": 1.0, "x1": rng.standard_normal(NOBS), "x2": rng.standard_normal(NOBS)}
+    )
+    endog = pd.DataFrame(
+        {
+            "y1": exog["x1"] + rng.standard_normal(NOBS),
+            "y2": 0.4 * exog["x2"] + rng.standard_normal(NOBS),
+            "y3": 0.2 * exog["x1"] + rng.standard_normal(NOBS),
+        }
+    )
+    return _MultivariateOLS(endog, exog).fit()
+
+
+def _mv_test(res, transform_m):
+    contrast = np.array([[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+    return res.mv_test([("h", contrast, transform_m)]).results["h"]
+
+
+def _mv_stat(res, transform_m):
+    return _mv_test(res, transform_m)["stat"].iloc[0, 0]
+
+
+ENDOG_NAMES = ["y1", "y2", "y3"]
+M_SQUARE = np.array([[1.0, 0.0, 0.5], [-1.0, 1.0, 0.0], [0.0, -1.0, 1.0]])
+M_TALL = np.array([[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]])
+
+
+@pytest.mark.parametrize(
+    "transform_m",
+    [
+        pd.DataFrame(M_SQUARE, index=ENDOG_NAMES, columns=["a", "b", "c"]),
+        pd.DataFrame(M_TALL, index=ENDOG_NAMES, columns=["d1", "d2"]),
+        pd.DataFrame(M_TALL),
+    ],
+    ids=["square", "string-columns", "default-labels"],
+)
+def test_mv_test_dataframe_transform(mv_results, transform_m):
+    # a DataFrame M is the matrix M; one whose columns are strings was read
+    # as linear combinations and transposed, and other DataFrames raised
+    expected = _mv_test(mv_results, transform_m.to_numpy())
+    result = _call_quietly(_mv_test, mv_results, transform_m)
+    assert_allclose(result["transform_M"], transform_m.to_numpy())
+    assert_allclose(result["stat"].to_numpy(), expected["stat"].to_numpy())
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_mv_test_dataframe_transform_rows(mv_results, option):
+    transform_m = pd.DataFrame(M_TALL, index=ENDOG_NAMES, columns=["d1", "d2"])
+    # the same rows in another order
+    transform_perm = transform_m.iloc[[2, 0, 1]]
+    positional = _mv_stat(mv_results, transform_perm.to_numpy())
+    matched = _mv_stat(mv_results, M_TALL)
+    assert not np.isclose(positional, matched)
+    other = transform_m.set_axis(["a", "b", "c"])
+    with option_context("future.match_labels", option):
+        for same in (transform_m, transform_m.reset_index(drop=True)):
+            assert_allclose(_call_quietly(_mv_stat, mv_results, same), matched)
+        if option:
+            value = _call_quietly(_mv_stat, mv_results, transform_perm)
+            assert_allclose(value, matched, rtol=1e-12)
+            with pytest.raises(ValueError, match="different labels"):
+                _mv_stat(mv_results, other)
+        else:
+            value, msg = _expect_warning(_mv_stat, mv_results, transform_perm)
+            assert_allclose(value, positional, rtol=1e-12)
+            assert "mv_test pairs labelled inputs" in msg
+            assert "transform_M.index" in msg
+            value, _ = _expect_warning(_mv_stat, mv_results, other, match="will raise")
+            assert_allclose(value, matched, rtol=1e-12)
+
+
+def _mv_contrast_stat(res, contrast_l):
+    return res.mv_test([("h", contrast_l)]).results["h"]["stat"].to_numpy()
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_mv_test_contrast_integer_labels(mv_results, option):
+    # a DataFrame contrast_L whose column labels are not strings is the
+    # matrix L; it raised because it is not an ndarray
+    contrast = np.array([[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+    expected = _mv_contrast_stat(mv_results, contrast)
+    shuffled = pd.DataFrame(contrast, columns=[2, 0, 1])
+    with option_context("future.match_labels", option):
+        result = _call_quietly(_mv_contrast_stat, mv_results, pd.DataFrame(contrast))
+        assert_allclose(result, expected)
+        # integer labels other than the default are not the names of exog
+        if option:
+            with pytest.raises(ValueError, match="different labels"):
+                _mv_contrast_stat(mv_results, shuffled)
+        else:
+            value, msg = _expect_warning(
+                _mv_contrast_stat, mv_results, shuffled, match="will raise"
+            )
+            assert_allclose(value, expected)
+            assert "contrast_L.columns" in msg
+    with pytest.raises(ValueError):
+        _mv_contrast_stat(mv_results, pd.DataFrame(contrast[:, :2]))
+
+
 @pytest.mark.parametrize("option", [False, True])
 def test_gee_constraint(data, option):
     lhs = pd.DataFrame([[0.0, 1.0, 2.0]], index=["r1"], columns=NAMES)
