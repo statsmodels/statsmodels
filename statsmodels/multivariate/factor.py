@@ -22,6 +22,25 @@ from .factor_rotation import promax, rotate_factors
 _opt_defaults = {"gtol": 1e-7}
 
 
+def _column_signs(loadings):
+    """
+    The signs that make the sum of each column of loadings nonnegative
+
+    Parameters
+    ----------
+    loadings : ndarray
+        The factor loadings, one column per factor.
+
+    Returns
+    -------
+    ndarray
+        1.0 for each column with a nonnegative sum, -1.0 for the others.
+        The sign of a factor is not identified, and multiplying the
+        loadings by these signs fixes it.
+    """
+    return np.where(loadings.sum(0) < 0, -1.0, 1.0)
+
+
 def _check_args_1(endog, n_factor, corr, nobs):
     """
     Validate the arguments provided to Factor before endog is processed
@@ -289,6 +308,21 @@ class Factor(Model):
         -------
         FactorResults
             Results class instance.
+
+        Notes
+        -----
+        The sign of each factor is not identified.  The signs of the
+        columns of the loadings are chosen so that each column has a
+        nonnegative sum.  A column whose loadings sum to nearly zero, such
+        as one that is antisymmetric in the variables, can still differ in
+        sign between ML fits from different starting values.
+
+        .. versionchanged:: 0.16.0
+
+           The columns of the loadings are signed so that their sums are
+           nonnegative.  Before, the signs were left to the solver, so that
+           ML fits with different `rng`, or with `rng` None, could return
+           loadings with opposite signs.
         """
         method = self.method.lower()
         if method == "pa":
@@ -371,7 +405,7 @@ class Factor(Model):
         self.eigenvals = eigenvals
         self.communality = c
         self.uniqueness = 1 - c
-        self.loadings = A
+        self.loadings = A * _column_signs(A)
         return FactorResults(self)
 
     # Unpacks the model parameters from a flat vector, used for ML
@@ -564,8 +598,9 @@ class Factor(Model):
                 "Some uniquenesses are nearly zero", EstimationWarning, stacklevel=2
             )
 
-        # Rotate solution to satisfy IC3 of Bai and Li
+        # Rotate solution to satisfy IC3 of Bai and Li, and sign the factors
         load = self._rotate(load, uniq)
+        load = load * _column_signs(load)
 
         self.uniqueness = uniq
         self.communality = 1 - uniq
@@ -689,7 +724,8 @@ class FactorResults:
         1 - uniqueness
     loadings : ndarray
         Each column is the loading vector for one factor.  These are the
-        rotated loadings after `rotate` has been called.
+        rotated loadings after `rotate` has been called.  Each column has a
+        nonnegative sum, see Notes.
     loadings_no_rot : ndarray
         Unrotated loadings.  Under maximum likelihood estimation these
         are rotated to satisfy condition IC3 of Bai and Li (2012), see
@@ -697,8 +733,9 @@ class FactorResults:
     rotation_method : str or None
         The rotation applied by `rotate`, None if no rotation was applied.
     rotation_matrix : ndarray
-        The rotation matrix returned by the rotation method, the identity
-        matrix if no rotation was applied.
+        The rotation matrix returned by the rotation method, with its
+        columns signed like the rotated loadings, or the identity matrix if
+        no rotation was applied.
     eigenvals : ndarray
         The eigenvalues of the reduced correlation matrix at the final
         iteration of the principal axis method; not available under ML
@@ -723,6 +760,11 @@ class FactorResults:
     loadings and `U` is the vector of uniquenesses, then the
     covariance matrix implied by the factor analysis is `GG' +
     diag(U)`.
+
+    The sign of each factor is not identified.  The columns of the
+    loadings, unrotated and rotated, are signed so that each has a
+    nonnegative sum, and the factor scores and the correlations of the
+    factors have the matching signs.
 
     Status: experimental. Some refactoring will be necessary when new
     features are added.
@@ -782,11 +824,19 @@ class FactorResults:
         varimax loadings to the power 4, keeping their signs, to form its
         target, and its loadings are the pattern matrix.
 
+        The columns of the rotated loadings are signed like the unrotated
+        loadings, so that each has a nonnegative sum, and the columns of
+        rotation_matrix change sign with them.
+
         .. versionchanged:: 0.16.0
 
            A call that raises, for example for an unknown method, leaves
            rotation_method unchanged.  Before, it was set to the requested
            method, so that summary labeled the loadings as rotated by it.
+
+           The columns of the rotated loadings, and of rotation_matrix with
+           them, are signed so that the sums of the loadings are
+           nonnegative.  Before, they had the signs that the rotation gave.
 
         See Also
         --------
@@ -814,13 +864,18 @@ class FactorResults:
             "parsimony",
             "biquartimin",
         ]:
-            self.loadings, T = rotate_factors(self.loadings_no_rot, method)
+            loadings, T = rotate_factors(self.loadings_no_rot, method)
         elif method == "oblimin":
-            self.loadings, T = rotate_factors(self.loadings_no_rot, "quartimin")
+            loadings, T = rotate_factors(self.loadings_no_rot, "quartimin")
         else:  # method == "promax"
-            self.loadings, T = promax(self.loadings_no_rot)
+            loadings, T = promax(self.loadings_no_rot)
 
-        self.rotation_matrix = T
+        # The rotated factors are signed like the unrotated ones.  The columns
+        # of T change sign with them, so that the loadings are still A T, or
+        # A inv(T)' for an oblique rotation.
+        signs = _column_signs(loadings)
+        self.loadings = loadings * signs
+        self.rotation_matrix = T * signs
         # set only after a successful rotation, so that a failed call leaves
         # the labels of the results as they were
         self.rotation_method = method
