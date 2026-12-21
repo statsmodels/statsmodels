@@ -38,6 +38,7 @@ from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     DomainWarning,
     IterationLimitWarning,
+    ModelWarning,
     SingularMatrixWarning,
     SpecificationWarning,
     ValueWarning,
@@ -3973,9 +3974,22 @@ def test_cic(cov_type):
     omega = exog.T @ (mu[:, None] * exog) / scale
     assert_allclose(res.cic(scale=scale), np.trace(omega @ cov_robust), rtol=1e-8)
 
-    with pytest.warns(UserWarning, match="CIC values obtained using"):
+    with pytest.warns(ModelWarning, match="CIC values obtained using"):
         cic = res.cic()
     assert_allclose(cic, scale * res.cic(scale=scale) / res.scale, rtol=1e-10)
+
+
+def test_cic_default_scale():
+    # the default is the estimated scale, which is not 1 here
+    rng = np.random.default_rng(3489)
+    groups = np.repeat(np.arange(40), 4)
+    exog = np.column_stack((np.ones(160), rng.normal(size=160)))
+    endog = exog.sum(1) + rng.normal(scale=2, size=160)
+    res = gee.GEE(endog, exog, groups, cov_struct=cov_struct.Exchangeable()).fit()
+    assert abs(res.scale - 1) > 0.5
+    with pytest.warns(ModelWarning, match="CIC values obtained using"):
+        cic = res.cic()
+    assert_allclose(cic, res.cic(scale=res.scale), rtol=1e-12)
 
 
 @pytest.mark.parametrize("reg", [False, True])
