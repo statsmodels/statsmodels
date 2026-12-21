@@ -258,6 +258,49 @@ def _check_test_values(b0_vals, param_nums, nparams, first=0, broadcast=False):
     return b0_vals, param_nums
 
 
+def _hull_margin(est_vect):
+    """
+    The largest smallest weight, times nobs, of weights that average to 0
+
+    Parameters
+    ----------
+    est_vect : ndarray
+        The estimating equations, one row for each observation.
+
+    Returns
+    -------
+    float
+        The largest ``s`` such that weights ``u / nobs`` with ``u >= s`` and
+        ``mean(u) = 1`` give a weighted mean of the rows of 0.  It is at most
+        1, positive if 0 is in the relative interior of the convex hull of
+        the rows, and 0 or negative otherwise.  It is -inf if no weights,
+        negative or not, give a mean of 0.
+
+    Notes
+    -----
+    A linear program finds ``s``, with ``u = v + s`` and ``v >= 0``, subject
+    to ``mean(u) = 1`` and ``est_vect.T @ u = 0``.  Each column is scaled by
+    its largest absolute value, so that ``s`` does not depend on the units
+    of the data.
+    """
+    nobs, k = est_vect.shape
+    scale = np.max(np.abs(est_vect), axis=0)
+    scale[scale == 0] = 1.0
+    scaled = est_vect / scale
+    a_eq = np.empty((k + 1, nobs + 1))
+    a_eq[0, :nobs] = 1.0 / nobs
+    a_eq[0, nobs] = 1.0
+    a_eq[1:, :nobs] = scaled.T
+    a_eq[1:, nobs] = scaled.sum(0)
+    b_eq = np.zeros(k + 1)
+    b_eq[0] = 1.0
+    cost = np.zeros(nobs + 1)
+    cost[nobs] = -1.0
+    bounds = [(0, None)] * nobs + [(None, 1)]
+    res = optimize.linprog(cost, A_eq=a_eq, b_eq=b_eq, bounds=bounds, method="highs")
+    return -res.fun if res.status == 0 else -np.inf
+
+
 def _inside_hull(est_vect):
     """
     Check whether 0 is strictly inside the convex hull of the rows of est_vect
@@ -276,30 +319,10 @@ def _inside_hull(est_vect):
     -----
     A point is in the relative interior of the convex hull of finitely many
     points if, and only if, it is a convex combination of them with every
-    weight positive.  A linear program finds the largest lower bound ``s`` of
-    the weights times the number of observations, ``u = v + s`` with
-    ``v >= 0``, subject to ``mean(u) = 1`` and ``est_vect.T @ u = 0``.  It is
-    infeasible if 0 is outside the hull and has ``s = 0`` if 0 is on its
-    boundary.  Each column is scaled by its largest absolute value, so that
-    ``s``, which is between 0 and 1, does not depend on the units of the data.
+    weight positive, so that the margin of ``_hull_margin`` is positive.
     """
-    nobs, k = est_vect.shape
-    scale = np.max(np.abs(est_vect), axis=0)
-    scale[scale == 0] = 1.0
-    scaled = est_vect / scale
-    a_eq = np.empty((k + 1, nobs + 1))
-    a_eq[0, :nobs] = 1.0 / nobs
-    a_eq[0, nobs] = 1.0
-    a_eq[1:, :nobs] = scaled.T
-    a_eq[1:, nobs] = scaled.sum(0)
-    b_eq = np.zeros(k + 1)
-    b_eq[0] = 1.0
-    cost = np.zeros(nobs + 1)
-    cost[nobs] = -1.0
-    bounds = [(0, None)] * nobs + [(0, 1)]
-    res = optimize.linprog(cost, A_eq=a_eq, b_eq=b_eq, bounds=bounds, method="highs")
     # a margin below the precision of the solution counts as the boundary
-    return res.status == 0 and -res.fun > np.sqrt(np.finfo(float).eps)
+    return _hull_margin(est_vect) > np.sqrt(np.finfo(float).eps)
 
 
 def _concordance(x, y):
@@ -407,6 +430,164 @@ def _corr_start(endog, corr0):
         return None
     share = optimize.brentq(corr_diff, 0.0, largest, xtol=1e-300)
     w = weights(share)
+    mean = w @ endog
+    var = w @ (endog - mean) ** 2
+    return np.array([mean[0], var[0], mean[1], var[1]])
+
+
+def _three_point_probs(values, skew0, kurt0):
+    """
+    Every set of positive probabilities on three values with given moments
+
+    Parameters
+    ----------
+    values : ndarray
+        Three distinct values.
+    skew0 : float
+        The skewness.
+    kurt0 : float
+        The excess kurtosis.
+
+    Returns
+    -------
+    list of ndarray
+        The probabilities of the values, one array for each solution, or
+        None if the equations below degenerate.
+
+    Notes
+    -----
+    Standardized by the mean ``m`` and the standard deviation ``s`` of the
+    probabilities, the values are the roots ``x`` of the cubic
+    ``x**3 - e1 * x**2 + e2 * x - e3``, whose expectations times 1 and times
+    ``x`` are 0.  With a mean of 0, a variance of 1 and the skewness and
+    kurtosis ``k = kurt0 + 3`` of the hypothesis, these are
+    ``e1 + e3 = skew0`` and ``k - e1 * skew0 + e2 = 0``.  Multiplied by
+    powers of ``s``, they are polynomials in ``m`` and ``s``, quadratic and
+    cubic in ``s``.  Eliminating ``s`` leaves a polynomial in ``m`` of
+    degree at most 6.  Its real roots, each with the ``s`` that solve the
+    quadratic, are refined by a root finder.  The probabilities follow from
+    the mean and the variance, and the solutions with positive probabilities
+    are returned.
+    """
+    # the values in units of their standard deviation, so that the
+    # polynomials are well scaled
+    u = (values - values.mean()) / values.std()
+    poly = np.polynomial.polynomial
+    kappa = kurt0 + 3.0
+    # sums of the values less m, of their products in pairs, and their
+    # product, as polynomials in m
+    s1 = np.array([u.sum(), -3.0])
+    e2 = np.zeros(1)
+    for i, j in itertools.combinations(range(3), 2):
+        e2 = poly.polyadd(e2, poly.polymul([u[i], -1.0], [u[j], -1.0]))
+    e3 = poly.polymul(poly.polymul([u[0], -1.0], [u[1], -1.0]), [u[2], -1.0])
+    # s = num / den solves both equations
+    num = poly.polysub(
+        (kappa - skew0**2) * poly.polymul(s1, e2), kappa**2 * e3
+    )
+    den = skew0 * poly.polyadd(
+        (kappa - skew0**2) * poly.polymul(s1, s1), kappa * e2
+    )
+    resultant = poly.polyadd(
+        poly.polysub(
+            kappa * poly.polymul(num, num),
+            skew0 * poly.polymul(s1, poly.polymul(num, den)),
+        ),
+        poly.polymul(e2, poly.polymul(den, den)),
+    )
+    if not np.any(np.abs(resultant) > 1e-12 * np.abs(resultant).sum()):
+        return None
+
+    def equations(point):
+        x = (u - point[0]) / point[1]
+        e1 = x.sum()
+        pairs = x[0] * x[1] + x[0] * x[2] + x[1] * x[2]
+        return [e1 + x.prod() - skew0, kappa - e1 * skew0 + pairs]
+
+    # Roots that are double, as for skew0 = 0, have imaginary parts of the
+    # order of the square root of the precision
+    roots = poly.polyroots(resultant)
+    roots = roots[np.abs(roots.imag) <= 1e-5 * (1 + np.abs(roots))].real
+    solutions = []
+    for mean in roots[(roots > u.min()) & (roots < u.max())]:
+        # k s**2 - skew0 * s1 s + e2 = 0
+        b = -skew0 * poly.polyval(mean, s1)
+        c = poly.polyval(mean, e2)
+        disc = max(b**2 - 4 * kappa * c, 0.0)
+        root = np.sqrt(disc)
+        for std in ((-b + root) / (2 * kappa), (-b - root) / (2 * kappa)):
+            if not std > 0:
+                continue
+            res = optimize.root(equations, [mean, std], method="hybr")
+            if not (res.success and res.x[1] > 0):
+                continue
+            x = (u - res.x[0]) / res.x[1]
+            # the probabilities with a mean of 0 and a variance of 1
+            probs = np.linalg.solve(np.vstack([np.ones(3), x, x**2]), [1.0, 0, 1])
+            if not np.all(probs > 0):
+                continue
+            moments = [probs @ x**3 - skew0, (probs @ x**4 - kappa) / kappa]
+            if np.max(np.abs(moments)) > 1e-10 * (1 + abs(skew0)):
+                continue
+            if all(np.max(np.abs(probs - other)) > 1e-10 for other in solutions):
+                solutions.append(probs)
+    return solutions
+
+
+def _corr_tilt_start(endog, corr0):
+    """
+    Means and variances of exponentially tilted weights with a correlation
+
+    Parameters
+    ----------
+    endog : ndarray
+        The data, with two columns that are not constant.
+    corr0 : float
+        The correlation.
+
+    Returns
+    -------
+    ndarray or None
+        The means and the variances, in the order of the nuisance parameters
+        of ``test_corr``, or None if this construction finds no such weights.
+
+    Notes
+    -----
+    The weights are proportional to ``exp(t * z[:, 0] * z[:, 1])``, where
+    ``z`` are the standardized data, so that ``t = 0`` gives equal weights
+    and a positive ``t`` weights the observations that add to the
+    covariance more.  A root finder chooses ``t``, after the correlation
+    has been found on both sides of `corr0` at ``t = 0`` and at one of
+    ``+-2**k``, ``k = 0, ..., 10``.
+    """
+    std = (endog - endog.mean(0)) / endog.std(0)
+    prod = std[:, 0] * std[:, 1]
+
+    def weights(t):
+        tilt = t * prod
+        w = np.exp(tilt - tilt.max())
+        return w / w.sum()
+
+    def corr_diff(t):
+        w = weights(t)
+        dev = std - w @ std
+        cov = (w * dev.T) @ dev
+        return cov[0, 1] / np.sqrt(cov[0, 0] * cov[1, 1]) - corr0
+
+    sign = np.sign(-corr_diff(0.0))
+    if sign == 0 or not abs(corr0) < 1:
+        return None
+    for k in range(11):
+        bound = sign * 2.0**k
+        with np.errstate(invalid="ignore", divide="ignore"):
+            diff = corr_diff(bound)
+        # weights that are too concentrated have a variance of 0
+        if np.isfinite(diff) and sign * diff > 0:
+            break
+    else:
+        return None
+    tilt = optimize.brentq(corr_diff, 0.0, bound, xtol=1e-300)
+    w = weights(tilt)
     mean = w @ endog
     var = w @ (endog - mean) ** 2
     return np.array([mean[0], var[0], mean[1], var[1]])
@@ -740,11 +921,14 @@ class _OptFuncts:
         Scaling a column of `est_vect` scales the multiplier of that column
         inversely and leaves the weights unchanged.  The iteration is run on
         the columns divided by their root mean square, and it stops when no
-        element of the Newton step is larger than 1e-8, so that the weights
-        do not depend on the units of the data.  The step solves the Newton
-        equations by least squares, so that a column of zeros, whose
-        restriction holds for all weights, and repeated columns need no
-        ridge on the Hessian.
+        element of the Newton step is larger than 1e-8, or when the step
+        changes no weight by more than a relative 1e-8, so that the weights
+        do not depend on the units of the data.  The second applies when
+        some weights are so small that the multiplier is too large for an
+        absolute step of 1e-8, and it requires positive weights that sum to
+        1.  The step solves the Newton equations by least squares, so that a
+        column of zeros, whose restriction holds for all weights, and
+        repeated columns need no ridge on the Hessian.
 
         The multiplier maximizes the sum of the weighted pseudo-logarithms
         of ``sum(weights) + est_vect @ eta``, a concave function.  If 50
@@ -787,14 +971,24 @@ class _OptFuncts:
                     # every weighted sum of the rows has a positive product
                     # with eta, so that no weights solve the equations
                     return eta, False
+                denom = total + est_vect @ eta
                 if np.all(np.abs(step) <= 1e-8):
                     # The weights sum to 1 at the solution. When no weights
                     # solve the equations the multiplier grows without bound,
                     # until least squares drops the direction in which it
                     # grows and the step is small with weights that sum to
                     # much less than 1.
-                    wsum = np.sum(weights / (total + est_vect @ eta))
+                    wsum = np.sum(weights / denom)
                     return eta, abs(wsum - 1) <= 1e-8
+                if (
+                    np.all(denom > 0)
+                    and np.all(np.abs(est_vect @ step) <= 1e-8 * denom)
+                    and abs(np.sum(weights / denom) - 1) <= 1e-8
+                ):
+                    # no weight changes by more than 1e-8 relative, and they
+                    # sum to 1, with a multiplier too large for an absolute
+                    # step of 1e-8
+                    return eta, True
             return eta, False
 
         eta, converged = iterate(start, 50, False)
@@ -1104,7 +1298,8 @@ class _OptFuncts:
         llr : float
             The log-likelihood of the correlation coefficient holding nuisance
             parameters constant.  It is inf if a variance is negative, which
-            no weights give, so that the search rejects such values.
+            no weights give, or if the Newton iteration returns negative
+            weights, so that the search rejects such values.
         """
         if nuis_params[1] < 0 or nuis_params[3] < 0:
             return np.inf
@@ -1122,6 +1317,10 @@ class _OptFuncts:
         )
         denom = 1.0 + np.dot(est_vect, eta_star)
         self.new_weights = 1.0 / nobs * 1.0 / denom
+        if np.any(denom <= 0):
+            # The Newton iteration did not converge, and some weights are
+            # negative, which have no likelihood
+            return np.inf
         llr = np.sum(np.log(nobs * self.new_weights))
         return -2 * llr
 
@@ -1969,8 +2168,6 @@ class DescStatUV(_OptFuncts):
            the iteration limit of the Newton iteration for the Lagrange
            multiplier, or nan.
 
-        Notes
-        -----
         If no weights meet the hypothesis with the sample mean and variance,
         the search over the mean and the variance also starts from those of
         weights that do, and the smaller of the two minima is used.
@@ -1978,26 +2175,58 @@ class DescStatUV(_OptFuncts):
         .. versionchanged:: 0.16.0
 
            Only the sample mean and variance were used as a start.
+
+        For data with three distinct values, the weights that meet the
+        hypothesis are isolated points, at which the estimating equations
+        have only two independent directions, so that the search over the
+        mean and the variance cannot reach them.  The weights are then
+        computed directly: the shares of the three values solve polynomial
+        equations, the weights of the observations of each value are equal,
+        and the solution with the largest empirical likelihood is used.  The
+        statistic is infinite if there is no solution with positive shares.
+
+        .. versionchanged:: 0.16.0
+
+           The search stopped near a solution, with weights whose kurtosis
+           was off by about 1e-4, and without a warning, or warned that the
+           Newton iteration did not converge.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         self.skew0 = skew0
         self.kurt0 = kurt0
-        res = self._powell_mean_var(self._opt_skew_kurt, skew0, kurt0)
-        # the minimum and the warning flag, the last of the output
-        llr = res[1]
-        # Pearson's inequality, which every weighting of data with two values
-        # meets with equality
-        two_values = np.unique(self.endog).size == 2
-        if not self._converged and (
-            kurt0 < skew0**2 - 2 or (two_values and kurt0 > skew0**2 - 2)
-        ):
-            # the Newton iteration fails for every mean and variance
-            llr = np.inf
-            self.new_weights = np.full(self.nobs, np.nan)
+        values, inverse, counts = np.unique(
+            self.endog, return_inverse=True, return_counts=True
+        )
+        solutions = None
+        if values.size == 3:
+            solutions = _three_point_probs(values, skew0, kurt0)
+        if solutions is not None:
+            if solutions:
+                # the weights of the observations of a value are equal at the
+                # largest empirical likelihood with these shares
+                shares = max(solutions, key=lambda p: counts @ np.log(p / counts))
+                self.new_weights = (shares / counts)[inverse.ravel()]
+                llr = -2 * np.sum(np.log(self.nobs * self.new_weights))
+            else:
+                llr = np.inf
+                self.new_weights = np.full(self.nobs, np.nan)
         else:
-            _warn_not_converged(res[-1], "Powell", "the mean and the variance")
-            if not self._converged:
-                _warn_newton("the mean and the variance")
+            res = self._powell_mean_var(self._opt_skew_kurt, skew0, kurt0)
+            # the minimum and the warning flag, the last of the output
+            llr = res[1]
+            # Pearson's inequality, which every weighting of data with two values
+            # meets with equality
+            two_values = values.size == 2
+            if not self._converged and (
+                kurt0 < skew0**2 - 2 or (two_values and kurt0 > skew0**2 - 2)
+            ):
+                # the Newton iteration fails for every mean and variance
+                llr = np.inf
+                self.new_weights = np.full(self.nobs, np.nan)
+            else:
+                _warn_not_converged(res[-1], "Powell", "the mean and the variance")
+                if not self._converged:
+                    _warn_newton("the mean and the variance")
         p_val = chi2.sf(llr, 2)
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatUV.test_joint_skew_kurt")
@@ -2447,16 +2676,33 @@ class DescStatMV(_OptFuncts):
            the iteration limit of the Newton iteration for the Lagrange
            multiplier.
 
-        If no weights give the correlation `corr0` with the sample means and
-        variances, the search over the means and the variances also starts
-        from those of weights that do, and the smaller of the two minima is
-        used.
+        It is also the case for every `corr0` if a column is constant, since
+        every weighting of it has a variance of 0, so that no weights have a
+        correlation.
 
         .. versionchanged:: 0.16.0
 
-           Only the sample means and variances were used as a start, and a
+           A constant column gave a statistic of about 0, a p-value of 1 and
+           equal weights for every `corr0`.
+
+        The statistic can have several local minima over the means and the
+        variances.  The Nelder-Mead search starts from the sample means and
+        variances and from those of weights proportional to
+        ``exp(t * z0 * z1)`` with the correlation `corr0`, where ``z0`` and
+        ``z1`` are the standardized data.  If no weights give `corr0` with
+        the sample means and variances, it also starts from those of equal
+        weights mixed with a pair of observations.  The smallest minimum at
+        which the Newton iteration for the Lagrange multiplier converges is
+        used, and the search is restarted there, up to 10 times, while it
+        stops at its iteration limit.  The search can still stop at a local
+        minimum that is not the smallest.
+
+        .. versionchanged:: 0.16.0
+
+           Only the sample means and variances were used as a start.  A
            `corr0` far from the sample correlation gave a large statistic
-           with weights that did not sum to 1.
+           with weights that did not sum to 1, and the search could stop at
+           a local minimum or short of one.
 
         .. versionchanged:: 0.16.0
 
@@ -2471,62 +2717,85 @@ class DescStatMV(_OptFuncts):
             raise NotImplementedError("Correlation matrix not yet implemented")
         mean = endog.mean(0)
         var = endog.var(0)
-        # The search is over the means and the variances in units of the
-        # standard deviations and the variances of the data, so that it does
-        # not depend on the units.  Its first steps change each by 5%.
-        units = np.array([np.sqrt(var[0]), var[0], np.sqrt(var[1]), var[1]])
-        units[units == 0] = 1.0
-        nuis0 = np.array([mean[0], var[0], mean[1], var[1]]) / units
-
-        x0 = np.zeros(5)
-        weights0 = np.array([1.0 / nobs] * int(nobs))
-
-        def objective(params):
-            return self._opt_correl(units * params, corr0, endog, nobs, x0, weights0)
-
-        def search(start):
-            res = optimize.fmin(objective, start, full_output=1, disp=0)
-            # whether the Newton iteration converges at the minimum
-            objective(res[0])
-            return res, self._converged
-
-        objective(nuis0)
-        start_converged = self._converged
-        res, converged = search(nuis0)
-        if not start_converged and np.all(var > 0):
-            # No weights give the hypothesized correlation with the means and
-            # the variances of the data.  The search also starts where some
-            # weights do, if this finds such a point, and the smaller minimum
-            # at which the Newton iteration converges is kept.
-            start = _corr_start(endog, corr0)
-            if start is not None:
-                other, other_converged = search(start / units)
-                if (other_converged, -other[1]) > (converged, -res[1]):
-                    res = other
-        # the minimum and the warning flag, the last of the output
-        llr = objective(res[0])
-        sign = _concordance(endog[:, 0], endog[:, 1])
-        # the rank of the standardized data does not depend on the units
-        collinear = np.all(var > 0) and (
-            np.linalg.matrix_rank((endog - mean) / np.sqrt(var)) < 2
-        )
-        impossible = (
-            # the Cauchy-Schwarz inequality
-            abs(corr0) > 1
-            # every weighting has a covariance of the sign of every pair
-            or sign * corr0 < 0
-            or (sign != 0 and corr0 == 0)
-            # every weighting of points on a line has a correlation of 1 or -1
-            or (collinear and abs(corr0) < 1)
-        )
-        if not self._converged and impossible:
-            # the Newton iteration fails for every mean and variance
+        if np.any(np.all(endog == endog[0], axis=0)):
+            # Every weighting of a constant column has a variance of 0, so
+            # that no weights have a correlation
             llr = np.inf
             self.new_weights = np.full(nobs, np.nan)
         else:
-            _warn_not_converged(res[-1], "Nelder-Mead", "the means and the variances")
-            if not self._converged:
-                _warn_newton("the means and the variances")
+            sign = _concordance(endog[:, 0], endog[:, 1])
+            # the rank of the standardized data does not depend on the units
+            collinear = np.linalg.matrix_rank((endog - mean) / np.sqrt(var)) < 2
+            impossible = (
+                # the Cauchy-Schwarz inequality
+                abs(corr0) > 1
+                # every weighting has a covariance of the sign of every pair
+                or sign * corr0 < 0
+                or (sign != 0 and corr0 == 0)
+                # every weighting of points on a line has a correlation of
+                # 1 or -1
+                or (collinear and abs(corr0) < 1)
+            )
+            # The search is over the means and the variances in units of the
+            # standard deviations and the variances of the data, so that it
+            # does not depend on the units.  Its first steps change each by 5%.
+            units = np.array([np.sqrt(var[0]), var[0], np.sqrt(var[1]), var[1]])
+            nuis0 = np.array([mean[0], var[0], mean[1], var[1]]) / units
+
+            x0 = np.zeros(5)
+            weights0 = np.array([1.0 / nobs] * int(nobs))
+
+            def objective(params):
+                return self._opt_correl(
+                    units * params, corr0, endog, nobs, x0, weights0
+                )
+
+            def search(start):
+                res = optimize.fmin(objective, start, full_output=1, disp=0)
+                # whether the Newton iteration converges at the minimum
+                objective(res[0])
+                return res, self._converged
+
+            objective(nuis0)
+            start_converged = self._converged
+            res, converged = search(nuis0)
+            if not impossible:
+                # The surface has local minima, so that the search also
+                # starts from the means and the variances of exponentially
+                # tilted weights with the correlation corr0, and, if no
+                # weights give it with the sample values, from those of equal
+                # weights mixed with a pair.  The smallest minimum at which
+                # the Newton iteration converges is kept.
+                starts = [_corr_tilt_start(endog, corr0)]
+                if not start_converged:
+                    starts.append(_corr_start(endog, corr0))
+                for start in starts:
+                    if start is not None:
+                        other, other_converged = search(start / units)
+                        if (other_converged, -other[1]) > (converged, -res[1]):
+                            res, converged = other, other_converged
+                # Nelder-Mead can stop at its iteration limit, so that it is
+                # restarted where it stopped, up to 10 times, until it
+                # converges
+                for _ in range(10):
+                    if not res[-1]:
+                        break
+                    other, other_converged = search(res[0])
+                    if (other_converged, -other[1]) < (converged, -res[1]):
+                        break
+                    res, converged = other, other_converged
+            # the minimum and the warning flag, the last of the output
+            llr = objective(res[0])
+            if not self._converged and impossible:
+                # the Newton iteration fails for every mean and variance
+                llr = np.inf
+                self.new_weights = np.full(nobs, np.nan)
+            else:
+                _warn_not_converged(
+                    res[-1], "Nelder-Mead", "the means and the variances"
+                )
+                if not self._converged:
+                    _warn_newton("the means and the variances")
         p_val = chi2.sf(llr, 1)
         if result_object is None and not return_weights:
             _warn_return_weights("DescStatMV.test_corr")

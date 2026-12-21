@@ -1,3 +1,4 @@
+import functools
 import itertools
 import warnings
 
@@ -14,10 +15,12 @@ from statsmodels.emplike.descriptive import (
     DescStatMV,
     DescStatUV,
     EmpLikeTestResult,
+    _OptFuncts,
 )
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 from .results.el_results import DescStatRes
+from .test_regression import el_llr
 
 
 def el_mean_llr(x, mu):
@@ -415,11 +418,13 @@ def test_warns_without_convergence(monkeypatch, attr):
     # only this warning, attributed to the caller
     assert [w.category for w in rec] == [ConvergenceWarning]
     assert rec[0].filename == __file__
-    # the optimizer reported that it stopped before it converged
-    assert len(outputs) == 1
-    assert outputs[0][flag_pos] != 0
-    # the statistic is the value where the optimizer stopped, above the minimum
-    llr = outputs[0][1]
+    # the optimizer reported that it stopped before it converged; test_corr
+    # searches from several starts and restarts the best
+    assert len(outputs) == 1 or attr == "test_corr"
+    assert all(out[flag_pos] != 0 for out in outputs)
+    # the statistic is the smallest value where the optimizer stopped, above
+    # the minimum
+    llr = min(out[1] for out in outputs)
     assert_allclose(stopped.llr, llr, rtol=1e-15)
     assert_allclose(stopped.pvalue, stats.chi2.sf(llr, df), rtol=1e-15)
     assert stopped.llr > converged.llr
@@ -919,14 +924,16 @@ def test_mv_scale(units):
 
 @pytest.fixture(scope="module")
 def unscaled_intervals():
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        return {
-            "ci_var": DescStat(SCALE_DATA).ci_var(),
-            "ci_skew": DescStat(SCALE_DATA).ci_skew(),
-            "ci_kurt": DescStat(SCALE_DATA).ci_kurt(),
-            "ci_corr": DescStat(SCALE_XY).ci_corr(),
-        }
+    # each interval is computed once, when a test first asks for it, so that
+    # skipping the slow ci_corr cases skips its unscaled interval as well
+    @functools.cache
+    def interval(attr):
+        data = SCALE_XY if attr == "ci_corr" else SCALE_DATA
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            return getattr(DescStat(data), attr)()
+
+    return interval
 
 
 @pytest.mark.parametrize("scale", [1e-6, 1e3])
@@ -936,7 +943,7 @@ def unscaled_intervals():
         ("ci_var", "test_var", 2),
         ("ci_skew", "test_skew", 0),
         ("ci_kurt", "test_kurt", 0),
-        ("ci_corr", "test_corr", 0),
+        pytest.param("ci_corr", "test_corr", 0, marks=pytest.mark.slow),
     ],
 )
 def test_ci_scale(unscaled_intervals, attr, test, power, scale):
@@ -951,7 +958,8 @@ def test_ci_scale(unscaled_intervals, attr, test, power, scale):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         ci = getattr(desc, attr)()
-    assert_allclose(np.array(ci) / scale**power, unscaled_intervals[attr], rtol=1e-8)
+    expected = unscaled_intervals(attr)
+    assert_allclose(np.array(ci) / scale**power, expected, rtol=1e-8)
     # the statistic at a limit is the critical value
     for limit in ci:
         res = getattr(desc, test)(limit, result_object=True)
@@ -1124,3 +1132,174 @@ def test_skew_kurt_second_start(attr, args, moments, expected):
     assert_allclose(res.llr, -2 * np.log(8 * res.weights).sum(), rtol=1e-10)
     if expected is not None:
         assert_allclose(res.llr, expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize("corr0", [0.0, 0.5, -0.9, 1.5])
+@pytest.mark.parametrize("column", [0, 1])
+def test_corr_constant_column(column, corr0):
+    # Every weighting of a constant column has a variance of 0, so that no
+    # weights have a correlation, and the statistic is inf.  It was about 0,
+    # with a p-value of 1 and equal weights, for every corr0.
+    xy = np.random.default_rng(3).standard_normal((20, 2))
+    xy[:, column] = 2.0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(xy).test_corr(corr0, return_weights=True)
+    assert res.llr == np.inf
+    assert res.pvalue == 0
+    assert np.all(np.isnan(res.weights))
+
+
+def corr_brute_force(xy, corr0, starts=40):
+    """
+    -2 log empirical likelihood ratio of a correlation, by brute force
+
+    Maximizes sum(log(nobs * w)) over the weights directly, with SLSQP from
+    many starts, subject to the weighted correlation.
+    """
+    nobs = len(xy)
+    rng = np.random.default_rng(0)
+
+    def weights(z):
+        e = np.exp(z - z.max())
+        return e / e.sum()
+
+    def objective(z):
+        return -2 * np.sum(np.log(nobs * weights(z)))
+
+    constraint = {
+        "type": "eq",
+        "fun": lambda z: corr_of_weights(xy, weights(z)) - corr0,
+    }
+    best = np.inf
+    for k in range(starts):
+        z0 = rng.normal(scale=1.0 + k / 10, size=nobs) if k else np.zeros(nobs)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            res = optimize.minimize(
+                objective,
+                z0,
+                constraints=[constraint],
+                method="SLSQP",
+                options={"maxiter": 2000, "ftol": 1e-14},
+            )
+        if abs(corr_of_weights(xy, weights(res.x)) - corr0) < 1e-9:
+            best = min(best, res.fun)
+    return best
+
+
+@pytest.mark.parametrize("seed", [7, 14, 38])
+def test_corr_local_minima(seed):
+    # The statistic has local minima in the means and the variances, and the
+    # search from the sample values stopped at one: 27.53, 11.39 and 22.51
+    # instead of 22.84, 9.73 and 17.59.
+    z = np.random.default_rng(seed).standard_normal((8, 2))
+    xy = np.column_stack([z[:, 0], 0.5 * z[:, 0] + z[:, 1]])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(xy).test_corr(-0.5, return_weights=True)
+    assert_allclose(res.llr, corr_brute_force(xy, -0.5), rtol=1e-6)
+    assert_allclose(corr_of_weights(xy, res.weights), -0.5, rtol=1e-8)
+    assert_allclose(res.weights.sum(), 1, rtol=1e-10)
+    assert_allclose(res.llr, -2 * np.log(8 * res.weights).sum(), rtol=1e-10)
+
+
+def three_values_brute_force(values, counts, skew0, kurt0, starts=200):
+    """
+    -2 log empirical likelihood ratio of a skewness and an excess kurtosis
+    for data with three distinct values
+
+    The weights of equal observations are equal at the maximum, as the log is
+    strictly concave and the moments depend on the share of each value only.
+    The three shares meet the two moments, so that the solutions are
+    isolated points, which root finding from many starts finds; the
+    statistic is the smallest of -2 * sum(counts * log(nobs * share /
+    counts)) over them.
+    """
+    rng = np.random.default_rng(0)
+
+    def shares(z):
+        e = np.exp(np.r_[z, 0.0] - max(z.max(), 0.0))
+        return e / e.sum()
+
+    def moments(p):
+        dev = values - p @ values
+        var = p @ dev**2
+        return [
+            p @ dev**3 / var**1.5 - skew0,
+            p @ dev**4 / var**2 - 3 - kurt0,
+        ]
+
+    best = np.inf
+    for _ in range(starts):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            res = optimize.root(
+                lambda z: moments(shares(z)), rng.normal(scale=3.0, size=2)
+            )
+        p = shares(res.x)
+        if np.max(np.abs(moments(p))) < 1e-10:
+            best = min(best, -2 * np.sum(counts * np.log(counts.sum() * p / counts)))
+    return best
+
+
+@pytest.mark.parametrize(
+    "values, args, shares",
+    [
+        ([0.0, 1.0, 10.0], (0.0, 10.0), None),
+        ([0.0, 1.0, 10.0], (0.0, -1.9), None),
+        ([0.0, 1.0, 10.0], (1.0, 5.0), None),
+        ([0.0, 1.0, 10.0], (0.0, 0.0), None),
+        ([0.0, 1.0, 10.0], (2.5, 4.4), None),
+        ([0.0, 1.0, 2.0], (0.5, 0.0), None),
+        # With d = x - 1 and m its mean, the third central moment is
+        # m * (1 - 3 * q + 2 * m**2), q the share of 0 and 2, and the excess
+        # kurtosis is 0 only for m = 0 and q = 1 / 3.  The skewness is of
+        # third order in the difference of the shares of 0 and 2, so that
+        # root finding cannot find them precisely.
+        ([0.0, 1.0, 2.0], (0.0, 0.0), [1 / 6, 2 / 3, 1 / 6]),
+    ],
+)
+def test_joint_skew_kurt_three_values(values, args, shares):
+    # The mean, the variance, the skewness and the kurtosis are four
+    # equations for the three shares of the values and the two nuisance
+    # parameters, whose solutions are found exactly.  The search did not
+    # meet them: for 0, 1 and 10 the excess kurtosis was 10.0001 instead of
+    # 10, -1.89983 with a warning instead of -1.9, and 1.7e-4 instead of 0,
+    # and for 0, 1 and 2 the statistic was 5.73844 instead of 5.73942.
+    values = np.array(values)
+    counts = np.array([4, 3, 3])
+    x = np.repeat(values, counts)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(x).test_joint_skew_kurt(*args, return_weights=True)
+    if shares is None:
+        expected = three_values_brute_force(values, counts, *args)
+        rtol = 1e-8
+    else:
+        expected = -2 * np.sum(counts * np.log(10 * np.array(shares) / counts))
+        rtol = 1e-12
+    assert_allclose(res.llr, expected, rtol=rtol)
+    assert_allclose(res.weights.sum(), 1, rtol=1e-12)
+    # atol for a skewness of 0
+    assert_allclose(
+        weighted_moments(x, res.weights)[2:], args, rtol=1e-10, atol=1e-12
+    )
+    assert_allclose(res.llr, -2 * np.log(10 * res.weights).sum(), rtol=1e-12)
+
+
+@pytest.mark.parametrize("power", [6, 8, 10])
+def test_newton_small_weights(power):
+    # A mean close to the largest observation needs weights as small as
+    # 1e-power times those of the others, and a multiplier too large for a
+    # Newton step below 1e-8.  The iteration found the weights but did not
+    # report convergence, which gave a ConvergenceWarning.
+    x = np.random.default_rng(0).standard_normal(20)
+    ordered = np.sort(x)
+    mu = ordered[-2] + (1 - 10.0**-power) * (ordered[-1] - ordered[-2])
+    z = (x - mu)[:, None]
+    eta, converged = _OptFuncts(x)._modif_newton(
+        np.zeros(1), z, np.ones(20), return_converged=True
+    )
+    assert converged
+    assert_allclose(1 / (20 + z @ eta), el_llr(z)[1], rtol=1e-8)
