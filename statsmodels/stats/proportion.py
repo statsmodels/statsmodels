@@ -1342,7 +1342,8 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
             nobs = int(nobs)
         pval = stats.binomtest(count, n=nobs, p=prop).pvalue
     elif alternative == "larger":
-        pval = stats.binom.sf(np.subtract(count, 1), nobs, prop)
+        # count - 1 of an unsigned integer count of 0 wraps around
+        pval = stats.binom.sf(np.subtract(_to_float(count), 1), nobs, prop)
     elif alternative == "smaller":
         pval = stats.binom.cdf(count, nobs, prop)
     return pval

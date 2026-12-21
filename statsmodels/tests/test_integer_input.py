@@ -688,6 +688,17 @@ def _kim_smoother(make):
     return cy_kim_smoother_log(transition, predicted, filtered)
 
 
+def _binom_test(make):
+    # count - 1 of a uint8 count of 0 wrapped around to 255
+    count, nobs = _scalars(make, 0, 50)
+    counts = _fixed(make, [0, 3, 10])
+    return (
+        proportion.binom_test(count, nobs, prop=0.1, alternative="larger"),
+        proportion.binom_test(counts, nobs, prop=0.1, alternative="larger"),
+        *proportion.binom_tost(count, nobs, 0.1, 0.3),
+    )
+
+
 CASES = {
     "ARIMA": _arima,
     "GLM exposure": _glm_exposure,
@@ -748,6 +759,7 @@ CASES = {
         exog=make((150, 2)),
         order=(1, 1, 0),
     ).start_params,
+    "binom_test and binom_tost": _binom_test,
 }
 
 
