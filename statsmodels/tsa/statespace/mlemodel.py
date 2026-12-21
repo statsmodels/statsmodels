@@ -648,7 +648,7 @@ class MLEModel(tsbase.TimeSeriesModel):
         cov_type=None,
         cov_kwds=None,
         method="lbfgs",
-        maxiter=50,
+        maxiter=None,
         full_output=1,
         disp=5,
         callback=None,
@@ -734,7 +734,12 @@ class MLEModel(tsbase.TimeSeriesModel):
             available arguments and for the list of explicit arguments that the
             basin-hopping solver supports.
         maxiter : int, optional
-            The maximum number of iterations to perform.
+            The maximum number of iterations to perform. The default is 500
+            for the method "lbfgs" and 50 for the other methods.
+
+            .. versionchanged:: 0.16.0
+
+               The default for "lbfgs" is 500. It was 50.
         full_output : bool, optional
             Set to True to have all available output in the Results object's
             mle_retvals attribute. The output is dependent on the solver.
@@ -802,18 +807,18 @@ class MLEModel(tsbase.TimeSeriesModel):
         (see `untransform_params`). Unless `optim_score` is given, it
         approximates the gradient by forward differences with a step of
         ``epsilon=1e-5``, and it stops when every element of the gradient of
-        the average negative loglikelihood is at most ``pgtol=1e-5``, or when
-        an iteration reduces it by a fraction of at most ``factr=1e7`` times
-        the machine epsilon (see ``scipy.optimize.fmin_l_bfgs_b``). These
-        defaults assume parameters of order 1. Variances, intercepts,
-        regression coefficients, factor loadings and initial states are in
-        the units of the data, so that the fit can stop short of the maximum
-        of the loglikelihood if the innovations have a standard deviation far
-        from 1, for example about 0.01 for growth rates as fractions, or 1000
-        for a series in large units. It then often reports convergence. In
-        small units the forward differences are inaccurate, and in large units
-        the gradient and the change of the objective are small also far from
-        the maximum.
+        the average negative loglikelihood is at most ``pgtol=1e-5``, when an
+        iteration reduces it by a fraction of at most ``factr=1e7`` times the
+        machine epsilon (see ``scipy.optimize.fmin_l_bfgs_b``), or after
+        ``maxiter=500`` iterations. These defaults assume parameters of
+        order 1. Variances, intercepts, regression coefficients, factor
+        loadings and initial states are in the units of the data, so that the
+        fit can stop short of the maximum of the loglikelihood if the
+        innovations have a standard deviation far from 1, for example about
+        0.01 for growth rates as fractions, or 1000 for a series in large
+        units. It then often reports convergence. In small units the forward
+        differences are inaccurate, and in large units the gradient and the
+        change of the objective are small also far from the maximum.
 
         ``mle_retvals["message"]`` gives the reason why the optimizer stopped.
         A fit that stops short can often be improved:
@@ -861,6 +866,9 @@ class MLEModel(tsbase.TimeSeriesModel):
             start_params = self.start_params
             transformed = True
             includes_fixed = True
+
+        if maxiter is None:
+            maxiter = 500 if method == "lbfgs" else 50
 
         # Update the score method
         if optim_score is None and method == "lbfgs":
