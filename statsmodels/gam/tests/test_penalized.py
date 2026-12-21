@@ -163,6 +163,11 @@ class TestGAM5Pirls(CheckGAMMixin):
         # edf is implemented
         cls.covp_corrfact = 1
 
+    def test_gcv(self):
+        # GCV score of mgcv, n * SSR / (n - edf)**2. Before, gcv was
+        # n / (n - edf) times larger, 1509.99.
+        assert_allclose(self.res1.gcv, self.res2.gcv_ubre, rtol=1e-10)
+
 
 class TestGAM5Bfgs(CheckGAMMixin):
 
@@ -587,6 +592,11 @@ class TestGAMMPGBS(CheckGAMMixin):
         assert_allclose(res1.edf, res2.edf_all, rtol=1e-6)
         hat = res1.get_hat_matrix_diag()
         assert_allclose(hat, res2.hat, rtol=1e-6)
+
+    def test_gcv(self):
+        # GCV score of mgcv, n * SSR / (n - edf)**2. Before, gcv was
+        # n / (n - edf) times larger, 5.6608.
+        assert_allclose(self.res1.gcv, self.res2.gcv_ubre, rtol=1e-8)
 
     def test_smooth(self):
         res1 = self.res1

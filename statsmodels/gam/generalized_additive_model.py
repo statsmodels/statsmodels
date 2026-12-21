@@ -158,7 +158,23 @@ class GLMGamResults(GLMResults):
         diagonal of hat matrix
     gcv : float
         generalized cross-validation criterion computed as
-        ``gcv = scale / (1. - hat_matrix_trace / self.nobs)**2``
+        ``gcv = scale / (1 - hat_matrix_trace / n)``, where ``n`` is the
+        number of observations, the sum of the frequency weights if there
+        are any, and ``hat_matrix_trace`` is the total effective degrees of
+        freedom, ``edf.sum()``. For the Gaussian family, whose scale is
+        ``SSR / (n - hat_matrix_trace)`` with the weighted sum of squared
+        residuals ``SSR``, this is the usual
+        ``n * SSR / (n - hat_matrix_trace)**2``.
+
+        .. versionchanged:: 0.16.0
+
+           Before, ``gcv`` was ``scale / (1 - hat_matrix_trace / nobs)**2``,
+           which is ``n / (n - hat_matrix_trace)`` times the usual criterion
+           and penalizes the effective degrees of freedom more, and ``nobs``
+           did not count frequency weights. The values of ``gcv`` change,
+           and ``GLMGam.select_penweight`` with ``criterion="gcv"`` selects
+           less smoothing (more effective degrees of freedom) than before, or
+           the same.
     cv : float
         cross-validation criterion computed as
         ``cv = ((resid_pearson / (1 - hat_matrix_diag))**2).sum() / nobs``
@@ -607,7 +623,9 @@ class GLMGamResults(GLMResults):
 
     @cache_readonly
     def gcv(self):
-        return self.scale / (1.0 - self.hat_matrix_trace / self.nobs) ** 2
+        # scale is SSR / (n - edf) for the Gaussian family, so this is
+        # n * SSR / (n - edf)**2; frequency weights count observations
+        return self.scale / (1.0 - self.hat_matrix_trace / self.model.wnobs)
 
     @cache_readonly
     def cv(self):
@@ -1290,6 +1308,10 @@ class GLMGam(PenalizedMixin, GLM):
            a second search starts from the scale alpha, and each alpha is
            limited to ``exp(20)`` times the scale alpha. Before, the only
            search started from alpha equal to 1, and alpha was not limited.
+           The criterion ``gcv`` of the results is the usual generalized
+           cross-validation criterion, see ``GLMGamResults``. Before, it
+           penalized the effective degrees of freedom more, and
+           ``criterion="gcv"`` selected more smoothing, or the same.
 
         Status: experimental, It is possible that defaults change if there
         is a better way to find a global optimum. API (e.g., type of return)
