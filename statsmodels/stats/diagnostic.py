@@ -1831,10 +1831,16 @@ def het_goldfeldquandt(
        residual degrees of freedom.
 
     Results are identical to R, but the drop option is defined differently.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``y`` or ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
     result_object = bool_like(result_object, "result_object", optional=True)
-    x = np.asarray(x)
-    y = np.asarray(y)  # **2
+    x = array_like(x, "x", dtype=np.floating, mindim=0, allow_complex=False)
+    y = array_like(y, "y", dtype=np.floating, allow_complex=False)  # **2
     if x.ndim != 2:
         # a 1-d x failed when its shape was unpacked
         raise ValueError(
@@ -2246,8 +2252,10 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
 
     Notes
     -----
-    This test assumes residuals are homoskedastic and may reject a correct
-    linear specification if the residuals are heteroskedastic.
+    For results without weights or ``sigma`` (``OLS``, ``GLSAR`` and ``GLS``
+    with ``sigma=None``), this test assumes residuals are homoskedastic and
+    may reject a correct linear specification if the residuals are
+    heteroskedastic.
 
     The subset model of a ``WLS`` result is a ``WLS`` model with the weights
     of the observations in the subset, and that of a ``GLS`` result is a
@@ -2259,11 +2267,12 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
 
     .. versionchanged:: 0.16.0
 
-        The subset model of a ``WLS`` or ``GLS`` result was estimated by OLS,
-        which ignored the weights or ``sigma`` of the model, although the sum
-        of squared residuals of the full sample is weighted. The statistic and
-        the p-value change for results of ``WLS`` and ``GLS`` but not for those
-        of ``OLS`` and ``GLSAR``.
+        The subset model of a ``WLS`` result, or of a ``GLS`` result with a
+        ``sigma``, was estimated by OLS, which ignored the weights or
+        ``sigma``, although the sum of squared residuals of the full sample is
+        weighted. The statistic and the p-value of these results change in
+        general; those of ``OLS``, ``GLSAR`` and ``GLS`` without ``sigma`` do
+        not.
 
     When ``use_distance`` is True the observations are ordered by their
     Mahalanobis distance to the centroid of ``exog``. Using the centroid (the
@@ -2787,8 +2796,9 @@ def breaks_cusumolsresid(resid, ddof=0):
        Integer and boolean ``resid`` are converted to double. The sum of
        squares of small integer data overflowed and gave a wrong statistic.
 
-       Complex ``resid`` is deprecated and gives a ``FutureWarning``. It will
-       raise a ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``resid`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------

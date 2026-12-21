@@ -1434,8 +1434,23 @@ class GlobalOddsRatio(CategoricalCovStruct):
            Other values raise.  Before, any value other than "ordinal",
            including "Ordinal", was used as "nominal".
 
+        .. deprecated:: 0.16.0
+
+           "nominal" is deprecated and will raise a ValueError after
+           statsmodels 0.18 is released.  Use NominalIndependence for a
+           nominal response (see Notes).
+
     Notes
     -----
+    The global odds ratio is generally not a valid working dependence
+    structure for a nominal response.  A single odds ratio for every pair
+    of categories of two subjects in a cluster gives a working covariance
+    matrix that is often not positive semidefinite, and the fit then often
+    stops at the iteration limit or raises.  For a nominal response, use
+    NominalIndependence, the default of NominalGEE, with the robust
+    covariance of the estimates, the default of ``fit``, which is valid
+    under any dependence within the clusters.
+
     The following data structures are calculated in the class:
 
     'ibd' is a list whose i^th element ibd[i] is a sequence of integer
@@ -1483,6 +1498,16 @@ class GlobalOddsRatio(CategoricalCovStruct):
         self.endog_type = string_like(
             endog_type, "endog_type", options=("ordinal", "nominal")
         )
+        if self.endog_type == "nominal":
+            warnings.warn(
+                'GlobalOddsRatio("nominal") is deprecated and will raise a '
+                "ValueError after statsmodels 0.18 is released. The global odds "
+                "ratio is generally not a valid working covariance for nominal "
+                "data. Use NominalIndependence with the robust covariance (the "
+                "default cov_type) instead.",
+                FutureWarning,
+                stacklevel=2,
+            )
         self.dep_params = 0.0
 
     @Appender(CovStruct.initialize.__doc__)

@@ -1,0 +1,15 @@
+- With finite differences instead of complex-step differentiation
+  (``approx_complex_step=False`` in ``score``, ``score_obs``, ``hessian``,
+  ``observed_information_matrix`` and ``opg_information_matrix``,
+  ``cov_kwds={"approx_complex_step": False}`` in ``fit``, ``smooth`` and
+  ``filter``, and the gradient of ``fit`` with ``optim_complex_step=False``),
+  the numerical derivatives of state space models took a step of 0.1 for every
+  parameter below 0.1 in absolute value, far too large for parameters such
+  as the variances of data in small units. For an AR(1) model of 200
+  observations scaled by 0.001, the centered finite-difference score and
+  Hessian were off by about 100%. The steps are now relative to the
+  parameters, and the step of a parameter below 0.1 is that of the larger of
+  the parameter and its scale in one observation, if that scale is below 0.1.
+  The finite-difference covariance matrices of Markov switching results use
+  the same steps. Results change for data in small units; for data in
+  natural units they do not change. :pr:`12273`

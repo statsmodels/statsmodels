@@ -37,10 +37,15 @@ import warnings
 import numpy as np
 from scipy import optimize, special, stats
 
-from statsmodels.base.data import _integer_to_double
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.tools.rootfinding import brentq_expanding
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import (
+    PandasWrapper,
+    array_like,
+    float_like,
+    string_like,
+)
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 # Undocumented short form accepted for backwards compatibility by
 # ttest_power, normal_power and normal_power_het. Deprecated in favor of
@@ -52,33 +57,6 @@ _ALTERNATIVE_ALIASES = {"2s": "two-sided"}
 # accuracy of the CDFLIB functions in scipy.special, which are used to compute
 # the power, or valid roots are rejected.
 _POWER_ROOT_TOL = 1e-4
-
-
-def _asarray_sequence(*args):
-    """
-    Convert lists and tuples to arrays, and integer data to double
-
-    Scalars, arrays and pandas objects keep their type, so that the results of
-    the arithmetic have the types of the arguments. Python arithmetic with
-    lists and tuples fails or repeats the sequence. NumPy integer and boolean
-    values are converted to double, since ``np.sqrt`` of int8 data is half
-    precision and products of small integers overflow.
-
-    Parameters
-    ----------
-    *args
-        The arguments to convert.
-
-    Returns
-    -------
-    tuple
-        The arguments, lists and tuples converted with ``np.asarray``, and
-        integer and boolean values converted to double.
-    """
-    return tuple(
-        _integer_to_double(np.asarray(x) if isinstance(x, (list, tuple)) else x)
-        for x in args
-    )
 
 
 def nct_cdf(x, df, nc):
@@ -107,7 +85,16 @@ def nct_cdf(x, df, nc):
     that is nan too, then the probability is below the resolution of the
     function and 0 (``x < 0 < nc``) or 1 (``nc < 0 < x``) is returned.
     Values in the tails are therefore not accurate in a relative sense.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``x``, ``df`` and ``nc`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
     """
+    x = _check_complex(x, "x")
+    df = _check_complex(df, "df")
+    nc = _check_complex(nc, "nc")
     res = special.nctdtr(df, nc, x)
     nan = np.asarray(np.isnan(res))
     if not nan.any():
@@ -159,7 +146,17 @@ def nct_sf(x, df, nc):
     This is ``nct_cdf(-x, df, -nc)``, which keeps the relative accuracy in the
     upper tail, where ``1 - nct_cdf(x, df, nc)`` cancels most digits. See
     `nct_cdf` for the handling of nan in the far tail.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `x` and `nc` are converted to double. Their negatives wrapped
+       around for unsigned integers, and the result was wrong.
+
+       Complex ``x``, ``df`` and ``nc`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
     """
+    x, nc = _to_float(x), _to_float(nc)
     return nct_cdf(np.negative(x), df, np.negative(nc))
 
 
@@ -187,7 +184,17 @@ def ncf_cdf(x, dfn, dfd, nc):
     Notes
     -----
     This uses ``scipy.special.ncfdtr``.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``x``, ``dfn``, ``dfd`` and ``nc`` with a nonzero imaginary part are
+       deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
     """
+    x = _check_complex(x, "x")
+    dfn = _check_complex(dfn, "dfn")
+    dfd = _check_complex(dfd, "dfd")
+    nc = _check_complex(nc, "nc")
     return special.ncfdtr(dfn, dfd, nc, x)
 
 
@@ -224,7 +231,15 @@ def ncf_sf(x, dfn, dfd, nc):
        The upper tail keeps its relative accuracy, where
        ``1 - ncf_cdf(x, dfn, dfd, nc)`` returned 0 or lost all digits.
        ``x < 0`` returns 1.0 instead of nan.
+
+       Complex ``x``, ``dfn``, ``dfd`` and ``nc`` with a nonzero imaginary part are
+       deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
     """
+    x = _check_complex(x, "x")
+    dfn = _check_complex(dfn, "dfn")
+    dfd = _check_complex(dfd, "dfd")
+    nc = _check_complex(nc, "nc")
     res = 1 - special.ncfdtr(dfn, dfd, nc, x)
     x_, dfn_, dfd_, nc_ = np.broadcast_arrays(x, dfn, dfd, nc)
     sf = np.where(
@@ -261,7 +276,17 @@ def ncf_ppf(q, dfn, dfd, nc):
     Notes
     -----
     This uses ``scipy.special.ncfdtri``.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``q``, ``dfn``, ``dfd`` and ``nc`` with a nonzero imaginary part are
+       deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
     """
+    q = _check_complex(q, "q")
+    dfn = _check_complex(dfn, "dfn")
+    dfd = _check_complex(dfd, "dfd")
+    nc = _check_complex(nc, "nc")
     return special.ncfdtri(dfn, dfd, nc, q)
 
 
@@ -274,6 +299,10 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
        NumPy integer and boolean values are converted to double. With int8 and uint8
        sample sizes the square root was half precision and products overflowed, which
        gave a wrong power or nan.
+
+       Complex ``effect_size``, ``nobs``, ``alpha`` and ``df`` with a nonzero imaginary
+       part are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
+       after statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -304,7 +333,17 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
     """
-    effect_size, nobs, alpha, df = _asarray_sequence(effect_size, nobs, alpha, df)
+    # pandas input keeps its type, so that the power has its index
+    effect_size, nobs, alpha = (
+        PandasWrapper(x).wrap(
+            array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        )
+        for x, name in ((effect_size, "effect_size"), (nobs, "nobs"), (alpha, "alpha"))
+    )
+    if df is not None:
+        df = PandasWrapper(df).wrap(
+            array_like(df, "df", dtype=np.floating, mindim=0, allow_complex=False)
+        )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     d = effect_size
@@ -358,6 +397,10 @@ def normal_power(effect_size, nobs, alpha, alternative="two-sided", sigma=1.0):
        sample sizes the square root was half precision and products overflowed, which
        gave a wrong power or nan.
 
+       Complex ``effect_size``, ``nobs``, ``alpha`` and ``sigma`` with a nonzero
+       imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     Parameters
     ----------
     effect_size : float or array_like
@@ -382,8 +425,14 @@ def normal_power(effect_size, nobs, alpha, alternative="two-sided", sigma=1.0):
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
     """
-    effect_size, nobs, alpha, sigma = _asarray_sequence(
-        effect_size, nobs, alpha, sigma
+    effect_size, nobs, alpha, sigma = (
+        array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        for x, name in (
+            (effect_size, "effect_size"),
+            (nobs, "nobs"),
+            (alpha, "alpha"),
+            (sigma, "sigma"),
+        )
     )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -428,6 +477,10 @@ def normal_power_het(
        sample sizes the square root was half precision and products overflowed, which
        gave a wrong power or nan.
 
+       Complex ``diff``, ``nobs``, ``alpha``, ``std_null`` and ``std_alternative`` with
+       a nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
+
     Parameters
     ----------
     diff : float or array_like
@@ -456,8 +509,22 @@ def normal_power_het(
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
     """
-    diff, nobs, alpha, std_null, std_alternative = _asarray_sequence(
-        diff, nobs, alpha, std_null, std_alternative
+    diff, nobs, alpha, std_null = (
+        array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        for x, name in (
+            (diff, "diff"),
+            (nobs, "nobs"),
+            (alpha, "alpha"),
+            (std_null, "std_null"),
+        )
+    )
+    std_alternative = array_like(
+        std_alternative,
+        "std_alternative",
+        dtype=np.floating,
+        mindim=0,
+        optional=True,
+        allow_complex=False,
     )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -488,6 +555,155 @@ def normal_power_het(
         crit = stats.norm.ppf(alpha_)
         pow_ += stats.norm.cdf(crit * std_ratio - d * np.sqrt(nobs) / std_alternative)
     return pow_
+
+
+def ttest_power_het(
+    diff,
+    nobs,
+    alpha,
+    std_null=1.0,
+    std_alternative=None,
+    alternative="two-sided",
+    *,
+    ddof=1,
+):
+    """
+    Calculate power of a t distributed test statistic with heterogeneous scales
+
+    This is the t distribution version of `normal_power_het`, for a test
+    statistic whose standard deviation differs under the null and the
+    alternative hypothesis.
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    diff : float or array_like
+        Difference in the estimated means or statistics under the
+        alternative.
+    nobs : float or array_like
+        Number of observations.
+    alpha : float or array_like in interval (0,1)
+        Significance level, e.g., 0.05, is the probability of a type I
+        error, that is wrong rejections if the Null Hypothesis is true.
+    std_null : float or array_like, optional
+        Standard deviation under the null hypothesis without division by
+        sqrt(nobs). Default is 1.
+    std_alternative : float or array_like, optional
+        Standard deviation under the alternative hypothesis without division
+        by sqrt(nobs). If None, ``std_alternative`` is set to the value of
+        ``std_null``.
+    alternative : {"two-sided", "larger", "smaller"}, optional
+        Whether the power is calculated for a two-sided (default) or a
+        one-sided test, with the alternative hypothesis that the difference
+        is larger or smaller than 0.
+    ddof : float, optional
+        Degrees of freedom correction, a non-negative number. The degrees of
+        freedom of the t distribution are ``df = nobs - ddof``. Default is 1,
+        the one-sample t-test.
+
+    Returns
+    -------
+    power : float or ndarray
+        Power of the test, e.g., 0.8, is one minus the probability of a
+        type II error. Power is the probability that the test correctly
+        rejects the Null Hypothesis if the Alternative Hypothesis is true.
+        The power is nan where ``nobs``, ``std_null`` or ``std_alternative``
+        is not positive and finite, or where ``df = nobs - ddof`` is not
+        positive.
+
+    Raises
+    ------
+    ValueError
+        If ``alpha`` is not in the interval (0, 1), or if ``ddof`` is
+        negative or not finite.
+
+    See Also
+    --------
+    normal_power_het
+        The power with a normal distributed test statistic.
+    ttest_power
+        The power of the t-test, equal to this power if ``std_null`` and
+        ``std_alternative`` are equal.
+    ttest_sample_size_one_tail
+        The sample size for a given power.
+
+    Notes
+    -----
+    The test statistic is ``T = sqrt(nobs) * d / s``, where ``d`` is the
+    estimate of the difference and ``s`` the estimate of its standard
+    deviation, with ``df`` degrees of freedom. Under the alternative
+    hypothesis the power is computed for
+
+    ``T = (sqrt(nobs) * diff + std_alternative * Z) / (std_null * sqrt(V / df))``
+
+    with independent ``Z``, a standard normal random variable, and ``V``, a
+    chi-square random variable with ``df`` degrees of freedom. The scaled
+    statistic ``T * std_null / std_alternative`` has the noncentral t
+    distribution with noncentrality ``sqrt(nobs) * diff / std_alternative``.
+    The null hypothesis is rejected if ``T`` is in the tails of the t
+    distribution with ``df`` degrees of freedom.
+
+    The power is exact if ``std_null`` is equal to ``std_alternative``, and
+    then equal to the power of `ttest_power` with effect size
+    ``diff / std_null`` and ``df = nobs - ddof``. Otherwise it is an
+    approximation. An example is the two-sample t-test with pooled variance
+    if the variances of the two groups differ. With ``nobs1`` and ``nobs2``
+    observations, group variances ``var1`` and ``var2`` and
+    ``nobs = nobs1 + nobs2``, ``ddof=2``,
+
+    ``std_alternative = sqrt(nobs * (var1 / nobs1 + var2 / nobs2))``
+
+    is the standard deviation of the difference in means and
+
+    ``std_null = sqrt(nobs * var_pooled * (1 / nobs1 + 1 / nobs2))``
+
+    with the expected value of the pooled variance,
+    ``var_pooled = ((nobs1 - 1) * var1 + (nobs2 - 1) * var2) / (nobs - 2)``.
+    The pooled variance is not a scaled chi-square random variable with
+    ``nobs - 2`` degrees of freedom if the variances differ.
+    """
+    diff = array_like(diff, "diff", mindim=0)
+    nobs = array_like(nobs, "nobs", mindim=0)
+    alpha = array_like(alpha, "alpha", mindim=0)
+    std_null = array_like(std_null, "std_null", mindim=0)
+    std_alternative = array_like(
+        std_alternative, "std_alternative", mindim=0, optional=True
+    )
+    ddof = float_like(ddof, "ddof")
+    alternative = string_like(
+        alternative,
+        "alternative",
+        options=("two-sided", "larger", "smaller"),
+        lower=False,
+    )
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    if not (np.isfinite(ddof) and ddof >= 0):
+        raise ValueError(f"ddof must be non-negative and finite, got {ddof}")
+    if std_alternative is None:
+        std_alternative = std_null
+
+    df = nobs - ddof
+    # The power is nan for invalid values, elementwise as in ttest_power. The
+    # critical values and the noncentral t functions are nan where df <= 0 or
+    # nobs is not finite, but not for invalid scales.
+    valid = (
+        np.isfinite(std_null)
+        & (std_null > 0)
+        & np.isfinite(std_alternative)
+        & (std_alternative > 0)
+    )
+    alpha_ = alpha / 2 if alternative == "two-sided" else alpha
+    with np.errstate(invalid="ignore", divide="ignore"):
+        std_ratio = std_null / std_alternative
+        nc = diff * np.sqrt(nobs) / std_alternative
+    power = 0.0
+    if alternative in ("two-sided", "larger"):
+        power = nct_sf(std_ratio * stats.t.isf(alpha_, df), df, nc)
+    if alternative in ("two-sided", "smaller"):
+        power = power + nct_cdf(std_ratio * stats.t.ppf(alpha_, df), df, nc)
+    return np.where(valid, power, np.nan)[()]
 
 
 def normal_sample_size_one_tail(diff, power, alpha, std_null=1.0, std_alternative=None):
@@ -529,17 +745,210 @@ def normal_sample_size_one_tail(diff, power, alpha, std_null=1.0, std_alternativ
         ``nobs`` will be zero. This will be the case when power <= alpha if
         std_alternative is equal to std_null.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``diff``, ``power``, ``alpha``, ``std_null`` and ``std_alternative`` with
+       a nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
     """
-    diff, power, alpha, std_null, std_alternative = _asarray_sequence(
-        diff, power, alpha, std_null, std_alternative
+    # pandas input keeps its type, so that the sample size has its index
+    diff, power, alpha, std_null = (
+        PandasWrapper(x).wrap(
+            array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        )
+        for x, name in (
+            (diff, "diff"),
+            (power, "power"),
+            (alpha, "alpha"),
+            (std_null, "std_null"),
+        )
     )
     if std_alternative is None:
         std_alternative = std_null
+    else:
+        std_alternative = PandasWrapper(std_alternative).wrap(
+            array_like(
+                std_alternative,
+                "std_alternative",
+                dtype=np.floating,
+                mindim=0,
+                allow_complex=False,
+            )
+        )
 
     crit_power = stats.norm.isf(power)
     crit = stats.norm.isf(alpha)
     n1 = (np.maximum(crit * std_null - crit_power * std_alternative, 0) / diff) ** 2
     return n1
+
+
+def ttest_sample_size_one_tail(
+    diff, power, alpha, std_null=1.0, std_alternative=None, *, ddof=1
+):
+    """
+    Sample size of a t distributed test statistic if only one tail is relevant
+
+    This is the t distribution version of `normal_sample_size_one_tail`. It
+    solves the power in the tail of ``diff`` of `ttest_power_het` for the
+    number of observations. Use alpha/2 to compute the one tail approximation
+    to the two-sided test, i.e., consider only one tail of two-sided test.
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    diff : float or array_like
+        Difference in the estimated means or statistics under the
+        alternative.
+    power : float or array_like in interval (0,1)
+        Power of the test, e.g., 0.8, is one minus the probability of a type
+        II error. Power is the probability that the test correctly rejects
+        the Null Hypothesis if the Alternative Hypothesis is true.
+    alpha : float or array_like in interval (0,1)
+        Significance level, e.g., 0.05, is the probability of a type I
+        error, that is wrong rejections if the Null Hypothesis is true.
+        Note: alpha is used for one tail. Use alpha/2 for two-sided
+        alternative.
+    std_null : float or array_like, optional
+        Standard deviation under the null hypothesis without division by
+        sqrt(nobs). Default is 1.
+    std_alternative : float or array_like, optional
+        Standard deviation under the alternative hypothesis without division
+        by sqrt(nobs). If None, ``std_alternative`` is set to the value of
+        ``std_null``.
+    ddof : float, optional
+        Degrees of freedom correction, a non-negative number. The degrees of
+        freedom of the t distribution are ``df = nobs - ddof``. Default is 1,
+        the one-sample t-test.
+
+    Returns
+    -------
+    nobs : float or ndarray
+        Sample size to achieve the desired power. If the power is at least
+        ``power`` for all sample sizes with at least one degree of freedom,
+        then ``nobs`` is ``ddof + 1``. ``nobs`` is nan where ``diff`` is 0 or
+        not finite, or where ``std_null`` or ``std_alternative`` is not
+        positive and finite.
+
+    Raises
+    ------
+    ValueError
+        If ``power`` or ``alpha`` is not in the interval (0, 1), or if
+        ``ddof`` is negative or not finite.
+
+    See Also
+    --------
+    normal_sample_size_one_tail
+        The sample size with a normal distributed test statistic.
+    ttest_power_het
+        The power of the test statistic.
+
+    Notes
+    -----
+    The sample size is not an integer. The power of the t-test is not
+    monotonic in the sample size if the degrees of freedom are small, and
+    the sample size is the root of the power equation that is found by a
+    search that starts at the sample size of `normal_sample_size_one_tail`.
+    """
+    diff = array_like(diff, "diff", mindim=0)
+    power = array_like(power, "power", mindim=0)
+    alpha = array_like(alpha, "alpha", mindim=0)
+    std_null = array_like(std_null, "std_null", mindim=0)
+    std_alternative = array_like(
+        std_alternative, "std_alternative", mindim=0, optional=True
+    )
+    ddof = float_like(ddof, "ddof")
+    if not np.all(np.greater(power, 0) & np.less(power, 1)):
+        raise ValueError(f"power must be in the range (0, 1), got {power}")
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    if not (np.isfinite(ddof) and ddof >= 0):
+        raise ValueError(f"ddof must be non-negative and finite, got {ddof}")
+    if std_alternative is None:
+        std_alternative = std_null
+
+    # the power in the tail of diff is the power in the upper tail of |diff|
+    diff, power, alpha, std_null, std_alternative = np.broadcast_arrays(
+        np.abs(diff), power, alpha, std_null, std_alternative
+    )
+    valid = (
+        np.isfinite(diff)
+        & (diff > 0)
+        & np.isfinite(std_null)
+        & (std_null > 0)
+        & np.isfinite(std_alternative)
+        & (std_alternative > 0)
+    )
+    nobs = np.full(diff.shape, np.nan)
+    for idx in np.ndindex(diff.shape):
+        if valid[idx]:
+            nobs[idx] = _ttest_nobs_one_tail(
+                diff[idx],
+                power[idx],
+                alpha[idx],
+                std_null[idx],
+                std_alternative[idx],
+                ddof,
+            )
+    return nobs[()]
+
+
+def _ttest_nobs_one_tail(diff, power, alpha, std_null, std_alternative, ddof):
+    """
+    Sample size of the upper tail of ttest_power_het for scalar arguments
+
+    Parameters
+    ----------
+    diff : float
+        Positive difference under the alternative.
+    power : float
+        Power of the test, in the interval (0, 1).
+    alpha : float
+        Significance level of the upper tail, in the interval (0, 1).
+    std_null : float
+        Positive standard deviation under the null hypothesis.
+    std_alternative : float
+        Positive standard deviation under the alternative hypothesis.
+    ddof : float
+        Non-negative degrees of freedom correction.
+
+    Returns
+    -------
+    float
+        The sample size. See `ttest_sample_size_one_tail`.
+    """
+
+    def func(nobs):
+        power_nobs = ttest_power_het(
+            diff,
+            nobs,
+            alpha,
+            std_null,
+            std_alternative,
+            alternative="larger",
+            ddof=ddof,
+        )
+        return power_nobs - power
+
+    # at least one degree of freedom
+    nobs_min = ddof + 1
+    nobs_normal = normal_sample_size_one_tail(
+        diff, power, alpha, std_null, std_alternative
+    )
+    upp = max(nobs_normal, nobs_min)
+    # the power increases to 1 with the sample size since diff > 0
+    while func(upp) < 0:
+        upp = 2 * upp
+    # halve the degrees of freedom until the power is below the target, the
+    # power is not monotonic in the sample size for small degrees of freedom
+    low = upp
+    while low > nobs_min:
+        low = max(ddof + (low - ddof) / 2, nobs_min)
+        if func(low) < 0:
+            return optimize.brentq(func, low, upp)
+    return nobs_min
 
 
 def ftest_anova_power(effect_size, nobs, alpha, k_groups=2, df=None):
@@ -571,9 +980,27 @@ def ftest_anova_power(effect_size, nobs, alpha, k_groups=2, df=None):
         Power of the test, e.g., 0.8, is one minus the probability of a
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``effect_size``, ``nobs``, ``alpha``, ``k_groups`` and ``df`` with a
+       nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
     """
-    effect_size, nobs, alpha, k_groups = _asarray_sequence(
-        effect_size, nobs, alpha, k_groups
+    df = _check_complex(df, "df")
+    # pandas input keeps its type, so that the power has its index
+    effect_size, nobs, alpha, k_groups = (
+        PandasWrapper(x).wrap(
+            array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        )
+        for x, name in (
+            (effect_size, "effect_size"),
+            (nobs, "nobs"),
+            (alpha, "alpha"),
+            (k_groups, "k_groups"),
+        )
     )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -628,8 +1055,26 @@ def ftest_power(effect_size, df2, df1, alpha, ncc=1):
     ftest_power with ncc=0 should also be correct for f_test in regression
     models, with df_num (df1) as number of constraints and d_denom (df2) as
     df_resid.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``effect_size``, ``df2``, ``df1``, ``alpha`` and ``ncc`` with a nonzero
+       imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
     """
-    effect_size, df2, df1, alpha = _asarray_sequence(effect_size, df2, df1, alpha)
+    ncc = _check_complex(ncc, "ncc")
+    # pandas input keeps its type, so that the power has its index
+    effect_size, df2, df1, alpha = (
+        PandasWrapper(x).wrap(
+            array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        )
+        for x, name in (
+            (effect_size, "effect_size"),
+            (df2, "df2"),
+            (df1, "df1"),
+            (alpha, "alpha"),
+        )
+    )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     df_num, df_denom = df1, df2
@@ -693,10 +1138,26 @@ def ftest_power_f2(effect_size, df_num, df_denom, alpha, ncc=1):
     ftest_power with ncc=0 should also be correct for f_test in regression
     models, with df_num (df1) as number of constraints and d_denom (df2) as
     df_resid.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``effect_size``, ``df_num``, ``df_denom``, ``alpha`` and ``ncc`` with a
+       nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
     """
-    # a list effect_size used to be repeated by the multiplication below
-    effect_size, df_num, df_denom, alpha = _asarray_sequence(
-        effect_size, df_num, df_denom, alpha
+    ncc = _check_complex(ncc, "ncc")
+    # a list effect_size used to be repeated by the multiplication below;
+    # pandas input keeps its type, so that the power has its index
+    effect_size, df_num, df_denom, alpha = (
+        PandasWrapper(x).wrap(
+            array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        )
+        for x, name in (
+            (effect_size, "effect_size"),
+            (df_num, "df_num"),
+            (df_denom, "df_denom"),
+            (alpha, "alpha"),
+        )
     )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -1144,6 +1605,10 @@ class TTestPower(Power):
            sample sizes the square root was half precision and products overflowed,
            which gave a wrong power or nan.
 
+           Complex ``effect_size``, ``nobs``, ``alpha`` and ``df`` with a nonzero
+           imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+           ``TypeError`` after statsmodels 0.18 is released.
+
         Parameters
         ----------
         effect_size : float
@@ -1241,7 +1706,13 @@ class TTestPower(Power):
         of the power equation, for example because it has no solution, a
         ``ConvergenceWarning`` is issued and ``nan`` is returned.
 
+        .. versionchanged:: 0.16.0
+
+           Complex ``effect_size``, ``nobs``, ``alpha`` and ``power`` with a nonzero
+           imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+           ``TypeError`` after statsmodels 0.18 is released.
         """
+        power = _check_complex(power, "power")
         # Validate `alternative` up front so an invalid value raises a clear
         # error instead of being swallowed by the root finder (GH#9378).
         # Otherwise e.g. ``alternative="one-sided"`` returns ``nan`` with a
@@ -1304,6 +1775,10 @@ class TTestIndPower(Power):
            sample sizes the square root was half precision and products overflowed,
            which gave a wrong power or nan.
 
+           Complex ``effect_size``, ``nobs1``, ``alpha``, ``ratio`` and ``df`` with a
+           nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+           raise a ``TypeError`` after statsmodels 0.18 is released.
+
         Parameters
         ----------
         effect_size : float
@@ -1363,14 +1838,20 @@ class TTestIndPower(Power):
            ``ValueError``.
 
         """
+        ratio = _check_complex(ratio, "ratio")
 
         # negative ratios have no sample-size interpretation and used to
         # crash with a bare ZeroDivisionError or return nan
         _validate_ratio(ratio)
         if isinstance(ratio, (list, tuple)):
             ratio = np.asarray(ratio, dtype=float)
-        # nobs2 and df of NumPy integer nobs1 overflow
-        (nobs1,) = _asarray_sequence(nobs1)
+        # nobs2 and df of NumPy integer nobs1 overflow; pandas input keeps its
+        # type, so that the power has its index
+        nobs1 = PandasWrapper(nobs1).wrap(
+            array_like(
+                nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False
+            )
+        )
 
         is_one_sample = np.equal(ratio, 0)
         if np.any(is_one_sample):
@@ -1477,7 +1958,12 @@ class TTestIndPower(Power):
            negative or NaN ``ratio`` raises a ``ValueError``, it used to
            return nan with a ``ConvergenceWarning``.
 
+           Complex ``effect_size``, ``nobs1``, ``alpha``, ``power`` and ``ratio`` with a
+           nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+           raise a ``TypeError`` after statsmodels 0.18 is released.
+
         """
+        power = _check_complex(power, "power")
         if ratio is not None:
             # validate before the root finding, which swallows ValueError and
             # returns nan with a ConvergenceWarning instead
@@ -1534,6 +2020,10 @@ class NormalIndPower(Power):
            sizes the square root was half precision and products overflowed, which gave
            a wrong power or nan.
 
+           Complex ``effect_size``, ``nobs1``, ``alpha`` and ``ratio`` with a nonzero
+           imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+           ``TypeError`` after statsmodels 0.18 is released.
+
         Parameters
         ----------
         effect_size : float
@@ -1577,12 +2067,15 @@ class NormalIndPower(Power):
         ValueError
             If ``ratio`` is negative or NaN.
         """
+        ratio = _check_complex(ratio, "ratio")
         if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
         # a negative or NaN ratio used to fall into the one sample case below
         _validate_ratio(ratio)
         # nobs2 of NumPy integer nobs1 overflows
-        (nobs1,) = _asarray_sequence(nobs1)
+        nobs1 = array_like(
+            nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False
+        )
 
         ddof = self.ddof  # for correlation, ddof=3
 
@@ -1680,7 +2173,12 @@ class NormalIndPower(Power):
            ``ValueError``. The root finding used to swallow the error and
            return nan with a ``ConvergenceWarning``, or the power of the one
            sample test was used for a negative ``ratio``.
+
+           Complex ``effect_size``, ``nobs1``, ``alpha``, ``power`` and ``ratio`` with a
+           nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+           raise a ``TypeError`` after statsmodels 0.18 is released.
         """
+        power = _check_complex(power, "power")
         if ratio is not None:
             # validate before the root finding, which swallows ValueError and
             # returns nan with a ConvergenceWarning instead
@@ -1794,7 +2292,15 @@ class FTestPower(Power):
 
         ftest_power with ncc=0 should also be correct for f_test in regression
         models, with df_num and d_denom as defined there. (not verified yet)
+
+        .. versionchanged:: 0.16.0
+
+           Complex ``effect_size``, ``df_num``, ``df_denom``, ``alpha`` and ``ncc`` with
+           a nonzero imaginary part are deprecated and give a ``FutureWarning``. They
+           will raise a ``TypeError`` after statsmodels 0.18 is released.
         """
+        df_num = _check_complex(df_num, "df_num")
+        df_denom = _check_complex(df_denom, "df_denom")
         if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
         if np.any(np.asarray(df_num) <= 0) or np.any(np.asarray(df_denom) <= 0):
@@ -1875,7 +2381,14 @@ class FTestPower(Power):
         of the power equation, for example because it has no solution, a
         ``ConvergenceWarning`` is issued and ``nan`` is returned.
 
+        .. versionchanged:: 0.16.0
+
+           Complex ``effect_size``, ``df_num``, ``df_denom``, ``alpha``, ``power`` and
+           ``ncc`` with a nonzero imaginary part are deprecated and give a
+           ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
         """
+        power = _check_complex(power, "power")
         if kwargs:
             if "nobs" in kwargs:
                 warnings.warn("nobs is not used", stacklevel=2)
@@ -1968,6 +2481,12 @@ class FTestPowerF2(Power):
 
         ftest_power with ncc=0 should also be correct for f_test in regression
         models, with df_num and d_denom as defined there. (not verified yet)
+
+        .. versionchanged:: 0.16.0
+
+           Complex ``effect_size``, ``df_num``, ``df_denom``, ``alpha`` and ``ncc`` with
+           a nonzero imaginary part are deprecated and give a ``FutureWarning``. They
+           will raise a ``TypeError`` after statsmodels 0.18 is released.
         """
         if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -2039,7 +2558,14 @@ class FTestPowerF2(Power):
         of the power equation, for example because it has no solution, a
         ``ConvergenceWarning`` is issued and ``nan`` is returned.
 
+        .. versionchanged:: 0.16.0
+
+           Complex ``effect_size``, ``df_num``, ``df_denom``, ``alpha``, ``power`` and
+           ``ncc`` with a nonzero imaginary part are deprecated and give a
+           ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
         """
+        power = _check_complex(power, "power")
 
         return super().solve_power(
             effect_size=effect_size,
@@ -2087,6 +2613,13 @@ class FTestAnovaPower(Power):
             type II error. Power is the probability that the test correctly
             rejects the Null Hypothesis if the Alternative Hypothesis is true.
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``effect_size``, ``nobs``, ``alpha`` and ``k_groups`` with a nonzero
+           imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+           ``TypeError`` after statsmodels 0.18 is released.
         """
         return ftest_anova_power(effect_size, nobs, alpha, k_groups=k_groups)
 
@@ -2146,7 +2679,13 @@ class FTestAnovaPower(Power):
            Effect sizes larger than 1 are found, and nan with a
            ``ConvergenceWarning`` is returned if there is no solution. Both
            cases used to raise a ``ValueError``.
+
+           Complex ``effect_size``, ``nobs``, ``alpha``, ``power`` and ``k_groups`` with
+           a nonzero imaginary part are deprecated and give a ``FutureWarning``. They
+           will raise a ``TypeError`` after statsmodels 0.18 is released.
         """
+        power = _check_complex(power, "power")
+        k_groups = _check_complex(k_groups, "k_groups")
         # update start values for root finding
         if k_groups is not None:
             self.start_ttp["nobs"] = k_groups * 10
@@ -2244,6 +2783,13 @@ class GofChisquarePower(Power):
             type II error. Power is the probability that the test correctly
             rejects the Null Hypothesis if the Alternative Hypothesis is true.
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
         """
         from statsmodels.stats.gof import chisquare_power
 
@@ -2298,7 +2844,13 @@ class GofChisquarePower(Power):
         of the power equation, for example because it has no solution, a
         ``ConvergenceWarning`` is issued and ``nan`` is returned.
 
+        .. versionchanged:: 0.16.0
+
+           Complex ``alpha`` and ``power`` with a nonzero imaginary part are deprecated
+           and give a ``FutureWarning``. They will raise a ``TypeError`` after
+           statsmodels 0.18 is released.
         """
+        power = _check_complex(power, "power")
         return super().solve_power(
             effect_size=effect_size, nobs=nobs, n_bins=n_bins, alpha=alpha, power=power
         )

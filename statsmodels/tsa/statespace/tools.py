@@ -609,8 +609,13 @@ def solve_discrete_lyapunov(a, q, complex_step=False):
     which allows passing through the complex numbers in the matrix a
     (usually the transition matrix) in order to allow complex step
     differentiation.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `a` are converted to double. For unsigned integer `a`, the
+       difference with the identity matrix wrapped around and the solution was wrong.
     """
-    a = np.asarray(a)
+    a = array_like(a, "a", dtype=np.floating)
     eye = np.eye(a.shape[0], dtype=a.dtype)
     if not complex_step:
         aH = a.conj().transpose()
@@ -644,6 +649,13 @@ def constrain_stationary_univariate(unconstrained):
         Constrained parameters of, e.g., an autoregressive or moving average
         component, used in likelihood evaluation.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `unconstrained` are converted to double. The constrained
+       parameters had the integer dtype and were truncated, for example to 0.
+
     References
     ----------
     .. [*] Monahan, John F. 1984.
@@ -652,6 +664,7 @@ def constrain_stationary_univariate(unconstrained):
        Biometrika 71 (2) (August 1): 403-404.
     """
 
+    unconstrained = array_like(unconstrained, "unconstrained", dtype=np.floating)
     n = unconstrained.shape[0]
     y = np.zeros((n, n), dtype=unconstrained.dtype)
     r = unconstrained/((1 + unconstrained**2)**0.5)
@@ -985,6 +998,12 @@ def constrain_stationary_multivariate_python(unconstrained, error_variance,
     While this function can be used even in the univariate case, it is much
     slower, so in that case `constrain_stationary_univariate` is preferred.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `error_variance` is converted to double. With an unsigned
+       integer `error_variance`, the transformed variance was computed in single
+       precision.
+
     References
     ----------
     .. [1] Ansley, Craig F., and Robert Kohn. 1986.
@@ -997,6 +1016,9 @@ def constrain_stationary_multivariate_python(unconstrained, error_variance,
        American Statistical Association
     """
 
+    error_variance = array_like(
+        error_variance, "error_variance", dtype=np.floating, mindim=0
+    )
     use_list = type(unconstrained) is list
     if not use_list:
         k_endog, order = unconstrained.shape
@@ -1103,6 +1125,11 @@ def constrain_stationary_multivariate(unconstrained, variance,
     While this function can be used even in the univariate case, it is much
     slower, so in that case `constrain_stationary_univariate` is preferred.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `unconstrained` and `variance` are converted to double. Small
+       integer input, such as int8, was transformed in single precision.
+
     References
     ----------
     .. [1] Ansley, Craig F., and Robert Kohn. 1986.
@@ -1124,6 +1151,11 @@ def constrain_stationary_multivariate(unconstrained, variance,
     if order < 1:
         raise ValueError("Must have order at least 1")
 
+    # small integer input would select single precision
+    unconstrained, variance = (
+        array_like(value, name, dtype=np.floating, mindim=0)
+        for value, name in ((unconstrained, "unconstrained"), (variance, "variance"))
+    )
     if prefix is None:
         prefix, dtype, _ = find_best_blas_type(
             [unconstrained, variance])
@@ -2544,68 +2576,3 @@ def get_impact_dates(previous_model, updated_model, impact_date=None,
     end = end + out_of_sample
 
     return start, end, prediction_index
-
-
-def _atleast_1d(ary):
-    """
-    Version of `np.atleast_1d`, copied from
-    https://github.com/numpy/numpy/blob/master/numpy/core/shape_base.py,
-    with the following modifications:
-
-    1. It allows for a `None` argument, and passes it directly through
-    2. It takes one input
-
-    Parameters
-    ----------
-    ary : array_like or None
-        The input array (or None) to be converted to an array with at least
-        one dimension.
-
-    Returns
-    -------
-    ret : ndarray or None
-        An array (or None, if the input was None) with `a.ndim >= 1`.
-    """
-    if ary is None:
-        return None
-    arr = np.asanyarray(ary)
-    if arr.ndim == 0:
-        return arr.reshape(1)
-    return arr
-
-
-def _atleast_2d(*arys):
-    """
-    Version of `np.atleast_2d`, copied from
-    https://github.com/numpy/numpy/blob/master/numpy/core/shape_base.py,
-    with the following modifications:
-
-    1. It allows for `None` arguments, and passes them directly through
-    2. Instead of creating new axis at the beginning, it creates it at the end
-
-    Parameters
-    ----------
-    *arys : array_like or None
-        One or more input arrays (or None) to be converted to arrays with
-        at least two dimensions.
-
-    Returns
-    -------
-    ret : list of ndarray or None
-        A list with an array (or None, if the corresponding input was None)
-        with `a.ndim >= 2` for each input.
-    """
-    res = []
-    for ary in arys:
-        if ary is None:
-            result = None
-        else:
-            arr = np.asanyarray(ary)
-            if arr.ndim == 0:
-                result = arr.reshape(1, 1)
-            elif arr.ndim == 1:
-                result = arr[:, np.newaxis]
-            else:
-                result = arr
-        res.append(result)
-    return res

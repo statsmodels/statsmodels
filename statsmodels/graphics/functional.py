@@ -478,7 +478,7 @@ def hdrboxplot(
         else:
             labels = np.arange(len(data))
 
-    data = np.asarray(data)
+    data = array_like(data, "data", dtype=np.floating)
     if xdata is None:
         xdata = np.arange(data.shape[1])
 
@@ -822,7 +822,7 @@ def fboxplot(
 
         plot_opts["cmap_outliers"] = rainbow_r
 
-    data = np.asarray(data)
+    data = array_like(data, "data", dtype=np.floating)
     if xdata is None:
         xdata = np.arange(data.shape[1])
 
@@ -986,7 +986,7 @@ def rainbowplot(data, xdata=None, depth=None, method="MBD", ax=None, cmap=None):
 
         cmap = rainbow_r
 
-    data = np.asarray(data)
+    data = array_like(data, "data", dtype=np.floating)
     if xdata is None:
         xdata = np.arange(data.shape[1])
 

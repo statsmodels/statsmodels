@@ -26,6 +26,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tools.testing import warns_or_none
 from statsmodels.tools.tools import Bunch
+import statsmodels.tsa.arima.model as arima_model
 from statsmodels.tsa.statespace import sarimax, tools
 
 from .results import results_sarimax
@@ -802,7 +803,11 @@ class TestFriedmanStateRegression(Friedman):
 
     @pytest.mark.thread_unsafe(reason="statespace cython is not thread safe")
     def test_mle(self):
-        result = self.model.fit(disp=-1)
+        # The default fit stops about 0.2 short of the maximum, which
+        # MLEModel.fit reports if the optimizer reports convergence. As for
+        # TestFriedmanMLERegression, that can depend on rounding.
+        with warns_or_none(ConvergenceWarning):
+            result = self.model.fit(disp=-1)
         assert_allclose(result.params, self.result.params, atol=1e-1, rtol=2e-1)
 
     def test_regression_parameters(self):
@@ -3659,3 +3664,102 @@ def test_time_varying_regression_without_exog(kwargs):
         # of the second observation)
         expected = norm.logpdf(np.diff(endog), scale=np.sqrt(2.0)).sum()
         assert_allclose(res_tvr.llf, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "tz,freq,seasonal_order",
+    [
+        ("Europe/London", "h", (1, 0, 0, 24)),
+        ("America/New_York", "h", (0, 1, 0, 24)),
+        ("Australia/Sydney", "30min", (0, 0, 1, 48)),
+    ],
+    ids=["london-hourly-sar", "ny-hourly-sdiff", "sydney-30min-sma"],
+)
+def test_sarimax_tz_aware_subdaily_dst_warns(tz, freq, seasonal_order):
+    # GH#6667: seasonal SARIMAX with a sub-daily DatetimeIndex in a DST
+    # timezone warns that seasonal lags count fixed observations rather than
+    # local clock time.
+    rng = np.random.default_rng(20261218)
+    index = pd.date_range("2020-01-01", periods=100, freq=freq, tz=tz)
+    y = pd.Series(rng.standard_normal(len(index)), index=index)
+    with pytest.warns(ValueWarning, match="daylight saving time") as w:
+        sarimax.SARIMAX(y, order=(1, 0, 0), seasonal_order=seasonal_order)
+    assert_equal(Path(w[0].filename).name, Path(__file__).name)
+
+
+@pytest.mark.parametrize(
+    "tz,freq,seasonal_order",
+    [
+        ("Europe/London", "h", (0, 0, 0, 0)),
+        ("Europe/London", "h", (0, 0, 0, 24)),
+        ("UTC", "h", (1, 0, 0, 24)),
+        ("Asia/Singapore", "h", (1, 0, 0, 24)),
+        ("Etc/GMT+5", "h", (1, 0, 0, 24)),
+        ("Europe/London", "D", (1, 0, 0, 7)),
+        (None, "h", (1, 0, 0, 24)),
+    ],
+    ids=[
+        "non-seasonal",
+        "zero-seasonal-orders",
+        "utc-no-dst",
+        "singapore-no-dst",
+        "fixed-offset-no-dst",
+        "daily-freq",
+        "tz-naive",
+    ],
+)
+def test_sarimax_tz_aware_no_dst_warning(tz, freq, seasonal_order):
+    rng = np.random.default_rng(20261218)
+    index = pd.date_range("2020-01-01", periods=100, freq=freq, tz=tz)
+    y = pd.Series(rng.standard_normal(len(index)), index=index)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        sarimax.SARIMAX(y, order=(1, 0, 0), seasonal_order=seasonal_order)
+
+
+def test_sarimax_tz_aware_subdaily_offset_change_warns():
+    # Cover the endpoint UTC-offset check in _has_dst_transitions when
+    # Jan 1 and Jul 1 share the same offset (Europe/Moscow shifted from
+    # UTC+4 to UTC+3 on 2014-10-26).
+    rng = np.random.default_rng(20261218)
+    index = pd.date_range("2014-10-20", periods=300, freq="h", tz="Europe/Moscow")
+    assert index[0].utcoffset() != index[-1].utcoffset()
+    y = pd.Series(rng.standard_normal(len(index)), index=index)
+    with pytest.warns(ValueWarning, match="daylight saving time") as w:
+        sarimax.SARIMAX(y, order=(1, 0, 0), seasonal_order=(1, 0, 0, 24))
+    assert_equal(Path(w[0].filename).name, Path(__file__).name)
+
+
+def _dst_warnings(record):
+    return [w for w in record if "daylight saving time" in str(w.message)]
+
+
+def test_sarimax_tz_aware_subdaily_dst_warns_arima():
+    # ARIMA creates the model one frame deeper inside statsmodels than
+    # SARIMAX does, and the warning still points at the caller.
+    rng = np.random.default_rng(20261218)
+    index = pd.date_range("2020-01-01", periods=100, freq="h", tz="Europe/London")
+    y = pd.Series(rng.standard_normal(len(index)), index=index)
+    with pytest.warns(ValueWarning, match="daylight saving time") as record:
+        arima_model.ARIMA(y, order=(1, 0, 0), seasonal_order=(1, 0, 0, 24))
+    dst = _dst_warnings(record)
+    assert len(dst) == 1
+    assert_equal(Path(dst[0].filename).name, Path(__file__).name)
+
+
+def test_sarimax_tz_aware_subdaily_dst_warns_append():
+    # append creates a new model from the results, many frames deeper inside
+    # statsmodels than creating the model directly.
+    rng = np.random.default_rng(20261218)
+    index = pd.date_range("2020-01-01", periods=100, freq="h", tz="Europe/London")
+    y = pd.Series(rng.standard_normal(len(index)), index=index)
+    with pytest.warns(ValueWarning, match="daylight saving time"):
+        mod = sarimax.SARIMAX(y, order=(1, 0, 0), seasonal_order=(1, 0, 0, 24))
+    res = mod.smooth([0.3, 0.3, 1.0])
+    new_index = pd.date_range(index[-1] + pd.Timedelta(hours=1), periods=10, freq="h")
+    y_new = pd.Series(rng.standard_normal(len(new_index)), index=new_index)
+    with pytest.warns(ValueWarning, match="daylight saving time") as record:
+        res.append(y_new)
+    dst = _dst_warnings(record)
+    assert len(dst) == 1
+    assert_equal(Path(dst[0].filename).name, Path(__file__).name)

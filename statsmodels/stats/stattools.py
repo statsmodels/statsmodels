@@ -53,8 +53,9 @@ def durbin_watson(resids, axis=0):
        differences of small integer data overflowed and gave a wrong
        statistic.
 
-       Complex ``resids`` are deprecated and give a ``FutureWarning``. They
-       will raise a ``TypeError`` after statsmodels 0.18 is released.
+       Complex ``resids`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
     resids = array_like(resids, "resids", dtype=np.floating, allow_complex=False)
     diff_resids = np.diff(resids, 1, axis=axis)
@@ -94,7 +95,7 @@ def omni_normtest(resids, axis=0):
     """
     # TODO: change to exception in summary branch and catch in summary()
     #   behavior changed between scipy 0.9 and 0.10
-    resids = np.asarray(resids)
+    resids = array_like(resids, "resids", dtype=np.floating, mindim=0)
     axis = int_like(axis, "axis", optional=False)
     if axis >= resids.ndim or axis < -resids.ndim:
         # an out-of-range axis used to leak a bare IndexError from the
@@ -154,8 +155,14 @@ def jarque_bera(resids, axis=0):
 
     where n is the number of data points, S is the sample skewness, and K is
     the sample kurtosis of the data.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``resids`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
-    resids = np.atleast_1d(np.asarray(resids, dtype=float))
+    resids = array_like(resids, "resids")
     if resids.size < 2:
         raise ValueError("resids must contain at least 2 elements")
     # Calculate residual skewness and kurtosis
@@ -340,6 +347,16 @@ def robust_kurtosis(y, axis=0, ab=(5.0, 50.0), dg=(2.5, 25.0), excess=True):
     axis : int or None, optional
         Axis along which the kurtosis are computed.  If `None`, the
         entire array is used.
+
+        .. versionchanged:: 0.16.0
+
+           `axis` is used for all input with more than one dimension, as in
+           :func:`robust_skewness`. Input with only one dimension longer
+           than 1, such as an (n, 1) column or a (1, n) row, was flattened
+           whatever `axis` was: ``axis=1`` on an (n, 1) column returned the
+           measures of the column instead of n NaN (each row is a single
+           observation), and ``axis=0`` returned scalars instead of arrays
+           of shape (1,).
     ab : iterable, optional
         Contains 100*(alpha, beta) in the kr3 measure where alpha is the tail
         quantile cut-off for measuring the extreme tail and beta is the central
@@ -394,8 +411,7 @@ def robust_kurtosis(y, axis=0, ab=(5.0, 50.0), dg=(2.5, 25.0), excess=True):
        March 2004.
     """
     y = array_like(y, "y")
-    if (axis is None or
-            (y.squeeze().ndim == 1 and y.ndim != 1)):
+    if axis is None:
         y = y.ravel()
         axis = 0
 
@@ -929,13 +945,19 @@ def medcouple(y, axis=0, use_fast=True):
     .. [*] Guy Brys, Mia Hubert and Anja Struyf (2004) A Robust Measure
        of Skewness; JCGS 13 (4), 996-1017.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``y`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [*] M. Hubert and E. Vandervieren, "An adjusted boxplot for skewed
        distributions" Computational Statistics & Data Analysis, vol. 52, pp.
        5186-5201, August 2008.
     """
-    y = np.asarray(y, dtype=np.double)  # GH 4243
+    y = array_like(y, "y")  # GH 4243
     if axis is None:
         return _medcouple_1d(y.ravel(), use_fast=use_fast)
 

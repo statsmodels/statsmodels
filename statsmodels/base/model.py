@@ -19,6 +19,7 @@ from statsmodels.formula._manager import FormulaManager
 from statsmodels.stats.contrast import (
     ContrastResults,
     WaldTestResults,
+    _get_formula_param_offset,
     t_test_pairwise,
 )
 from statsmodels.tools._decorators import (
@@ -34,8 +35,8 @@ from statsmodels.tools.sm_exceptions import (
     ValueWarning,
 )
 from statsmodels.tools.tools import nan_dot, recipr
-from statsmodels.tools.validation import bool_like, float_like, is_int_like
-from statsmodels.tools.validation.validation import _warn_complex
+from statsmodels.tools.validation import array_like, bool_like, float_like, is_int_like
+from statsmodels.tools.validation.validation import _check_complex
 
 ERROR_INIT_KWARGS = False
 
@@ -63,6 +64,17 @@ _extra_param_doc = """
     **kwargs
         Extra arguments that are used to set model properties when using the
         formula interface."""
+
+
+def _exog_is_one_column(model):
+    # Whether the exog of model has one column, so that 1-d exog in predict
+    # holds one value per observation. remove_data deletes exog and keeps
+    # _k_exog_cols. exog is read while the model has it: models pickled by
+    # an earlier version have no _k_exog_cols, and NonlinearLS, which does
+    # not call Model.__init__, keeps a 1-d exog.
+    if model.exog is None:
+        return model._k_exog_cols == 1
+    return model.exog.ndim == 1 or model.exog.shape[1] == 1
 
 
 class Model:
@@ -106,12 +118,15 @@ class Model:
         hasconst = kwargs.pop("hasconst", None)
         # RollingWLS calls Model.__init__ without subclassing Model
         if not getattr(self, "_allow_complex_data", False):
-            _warn_complex(endog, "endog")
-            _warn_complex(exog, "exog")
+            endog = _check_complex(endog, "endog")
+            exog = _check_complex(exog, "exog")
         self.data = self._handle_data(endog, exog, missing, hasconst, **kwargs)
         self.k_constant = self.data.k_constant
         self.exog = self.data.exog
         self.endog = self.data.endog
+        # predict reads the number of exog columns to tell whether 1-d exog
+        # is one observation or one column; remove_data keeps it
+        self._k_exog_cols = 0 if self.exog is None else self.exog.shape[1]
         self._data_attr = []
         self._data_attr.extend(["exog", "endog", "data.exog", "data.endog"])
         if "formula" not in kwargs:  # will not be able to unpickle without these
@@ -236,6 +251,8 @@ class Model:
         # TODO: provide a docs template for args/kwargs from child models
         # TODO: subset could use syntax. issue #469.
         mgr = FormulaManager()
+        # converted here too, since data is stored as data.frame below
+        data = _check_complex(data, "data")
         if subset is not None:
             data = data.loc[subset]
         eval_env = kwargs.pop("eval_env", None)
@@ -467,7 +484,17 @@ class LikelihoodModel(Model):
             Set to True to print convergence messages.
         fargs : tuple, optional
             Extra arguments passed to the likelihood function, i.e.,
-            loglike(x,*args)
+            loglike(x,*args), and to its score and Hessian, also to the
+            Hessian computed after the optimization. The results do not keep
+            `fargs`, so ``llf`` and the robust covariances chosen with
+            ``cov_type`` evaluate the model without them.
+
+            .. versionchanged:: 0.16.0
+
+               The Hessian computed after the optimization is evaluated with
+               `fargs`. Before, it was evaluated without them, so that the
+               covariance of the parameters was wrong when the Hessian
+               depends on them, or the fit raised when they are required.
         callback : callable callback(xk), optional
             Called after each iteration, as callback(xk), where xk is the
             current parameter vector.
@@ -703,7 +730,7 @@ class LikelihoodModel(Model):
         elif method == "newton" and full_output:
             Hinv = np.linalg.inv(retvals["Hessian"]) / nobs
         elif not skip_hessian:
-            H = -1 * self.hessian(xopt)
+            H = -1 * self.hessian(xopt, *fargs)
             invertible = False
             if np.all(np.isfinite(H)):
                 eigvals, eigvecs = np.linalg.eigh(H)
@@ -746,6 +773,7 @@ class LikelihoodModel(Model):
         start_params=None,
         return_auxiliary=False,
         k_params=None,
+        init_kwds=None,
         **fit_kwds,
     ):
         """
@@ -776,6 +804,10 @@ class LikelihoodModel(Model):
             If True, then return the auxiliary results. Currently not used.
         k_params : int or None, optional
             If None, then we try to infer from start_params or model.
+        init_kwds : dict, optional
+            Keyword arguments of the auxiliary model that replace those of
+            the model, for example a penalty restricted to the kept
+            parameters.
         **fit_kwds : keyword arguments
             fit_kwds are used in the optimization of the transformed model.
 
@@ -801,8 +833,10 @@ class LikelihoodModel(Model):
             # ignore k_params in this case, or verify consisteny?
 
         # build auxiliary model and fit
-        init_kwds = self._get_init_kwds()
-        mod_constr = self.__class__(self.endog, self.exog[:, keep_index], **init_kwds)
+        kwds_constr = self._get_init_kwds()
+        if init_kwds is not None:
+            kwds_constr.update(init_kwds)
+        mod_constr = self.__class__(self.endog, self.exog[:, keep_index], **kwds_constr)
         res_constr = mod_constr.fit(**fit_kwds)
         # switch name, only need keep_index for params below
         keep_index = keep_index_p
@@ -1290,8 +1324,8 @@ class GenericLikelihoodModel(LikelihoodModel):
         k_miss = len(exog_names) - len(mlefit.params)
         if not k_miss == 0:
             if k_miss < 0:
-                # a model that counts the parameters without names in k_extra,
-                # as DiscretizedModel, has subtracted them from df_resid
+                # a subclass that sets k_extra to count the parameters without
+                # names has subtracted them from df_resid
                 k_counted = getattr(self, "k_extra", 0)
                 self._set_extra_params_names([f"par{i:d}" for i in range(-k_miss)])
                 self.df_resid += k_counted
@@ -1349,12 +1383,11 @@ class Results:
 
     def _transform_predict_exog(self, exog, transform=True):
 
+        exog = _check_complex(exog, "exog")
         is_pandas = _is_using_pandas(exog, None)
         exog_index = None
         if is_pandas:
-            if exog.ndim == 2 or (
-                self.model.exog is not None and self.model.exog.shape[1] == 1
-            ):
+            if exog.ndim == 2 or _exog_is_one_column(self.model):
                 exog_index = exog.index
             else:
                 exog_index = [exog.index.name]
@@ -1400,10 +1433,8 @@ class Results:
             exog_index = exog.index
 
         if exog is not None:
-            exog = np.asarray(exog)
-            if exog.ndim == 1 and (
-                self.model.exog.ndim == 1 or self.model.exog.shape[1] == 1
-            ):
+            exog = array_like(exog, "exog", dtype=np.floating)
+            if exog.ndim == 1 and _exog_is_one_column(self.model):
                 exog = exog[:, None]
             exog = np.atleast_2d(exog)  # needed in count model shape[1]
 
@@ -1457,6 +1488,12 @@ class Results:
 
         Row indices as in pandas data frames are supported, and added to the
         returned prediction.
+
+        .. versionchanged:: 0.16.0
+
+           Complex ``exog`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
         """
         exog, exog_index = self._transform_predict_exog(exog, transform=transform)
 
@@ -1521,6 +1558,15 @@ class LikelihoodModelResults(Results):
     Notes
     -----
     The covariance of params is given by scale times normalized_cov_params.
+
+    Every solver returns ``message``, a str with the reason why it stopped.
+    For 'lbfgs' it is the task of L-BFGS-B, which also tells which test
+    stopped a converged run, the norm of the projected gradient (`pgtol`) or
+    the relative reduction of the objective (`factr`).
+
+    .. versionadded:: 0.16.0
+
+       ``message``.
 
     Return values by solver if full_output is True during fit:
 
@@ -2281,6 +2327,13 @@ class LikelihoodModelResults(Results):
            tests if the coefficients of exog were not the first parameters,
            and models without exog raised.
 
+        .. versionchanged:: 0.16.0
+
+           With a formula, zero-inflated and hurdle models test the
+           coefficients of the term's columns. Before, the positions of the
+           columns were taken as positions in the parameters, which start
+           with those of the inflation or zero model.
+
         Parameters
         ----------
         skip_single : bool, optional
@@ -2345,8 +2398,10 @@ class LikelihoodModelResults(Results):
         constraints = []
         combined = defaultdict(list)
         if model_spec is not None:
+            offset = _get_formula_param_offset(result, model_spec)
             for term in model_spec.terms:
                 cols = mgr.get_slice(model_spec, term)
+                cols = slice(cols.start + offset, cols.stop + offset)
                 name = mgr.get_term_name(term)
                 constraint_matrix = identity[cols]
 
@@ -2462,6 +2517,18 @@ class LikelihoodModelResults(Results):
 
         Currently there are no multiple testing corrected confidence intervals
         available.
+
+        Interaction terms are not supported. If the factor of `term_name` also
+        appears in an interaction term, the comparisons use only the
+        coefficients of `term_name`, so they depend on the coding of the other
+        variables of the interaction. With treatment coding, they compare the
+        levels at the reference levels of the other factors. A
+        HypothesisTestWarning says so.
+
+        .. versionchanged:: 0.16.0
+
+           A main effect whose factor also appears in an interaction term
+           gives a HypothesisTestWarning.
 
         Examples
         --------

@@ -1,0 +1,3 @@
+- ``BSplines`` accepts an unnamed Series, which gets the name of an ndarray
+  (``x0``), and integer labels of a DataFrame or a Series, which are used
+  as str. Both raised ``TypeError``. :pr:`12326`

@@ -13,6 +13,7 @@ import numpy as np
 from scipy.special import expm1, gamma
 
 from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _to_float
 
 
 class Transforms:
@@ -72,6 +73,13 @@ class Transforms:
 
 class TransfFrank(Transforms):
     """Transformation (generator) function of the Frank copula.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `theta` is converted to double. With an int8, uint8 or int16
+       `theta` the results could be wrong.
     """
 
     def evaluate(self, t, theta):
@@ -90,6 +98,7 @@ class TransfFrank(Transforms):
         ndarray
             Value(s) of the generator function at `t`.
         """
+        theta = _to_float(theta)
         t = np.asarray(t)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
@@ -111,6 +120,7 @@ class TransfFrank(Transforms):
         ndarray
             Value(s) of the inverse generator function at `phi`.
         """
+        theta = _to_float(theta)
         phi = np.asarray(phi)
         return -np.log1p(np.exp(-phi) * expm1(-theta)) / theta
 
@@ -127,12 +137,14 @@ class TransfFrank(Transforms):
 
     def deriv2_inverse(self, phi, theta):
 
+        theta = _to_float(theta)
         et = np.exp(theta)
         ept = np.exp(phi + theta)
         d2 = (et - 1) * ept / (theta * (ept - et + 1)**2)
         return d2
 
     def deriv3_inverse(self, phi, theta):
+        theta = _to_float(theta)
         et = np.exp(theta)
         ept = np.exp(phi + theta)
         d3 = -(((et - 1) * ept * (ept + et - 1)) /
@@ -140,6 +152,7 @@ class TransfFrank(Transforms):
         return d3
 
     def deriv4_inverse(self, phi, theta):
+        theta = _to_float(theta)
         et = np.exp(theta)
         ept = np.exp(phi + theta)
         p = phi
@@ -182,6 +195,13 @@ class TransfFrank(Transforms):
 
 class TransfClayton(Transforms):
     """Transformation (generator) function of the Clayton copula.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `theta` is converted to double. With a uint8 `theta` the
+       results could be wrong.
     """
 
     def evaluate(self, t, theta):
@@ -200,6 +220,7 @@ class TransfClayton(Transforms):
         ndarray
             Value(s) of the generator function at `t`.
         """
+        theta = _to_float(theta)
         return np.power(t, -theta) - 1.
 
     def inverse(self, phi, theta):
@@ -235,6 +256,7 @@ class TransfClayton(Transforms):
         ndarray
             Value(s) of the derivative.
         """
+        theta = _to_float(theta)
         return -theta * np.power(t, -theta-1)
 
     def deriv2(self, t, theta):
@@ -252,6 +274,7 @@ class TransfClayton(Transforms):
         ndarray
             Value(s) of the derivative.
         """
+        theta = _to_float(theta)
         return theta * (theta + 1) * np.power(t, -theta-2)
 
     def deriv_inverse(self, phi, theta):
@@ -269,6 +292,7 @@ class TransfClayton(Transforms):
         ndarray
             Value(s) of the derivative.
         """
+        theta = _to_float(theta)
         return -(1 + phi)**(-(theta + 1) / theta) / theta
 
     def deriv2_inverse(self, phi, theta):
@@ -380,6 +404,13 @@ class TransfGumbel(Transforms):
     """Transformation (generator) function of the Gumbel copula.
 
     Requires theta >= 1.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `theta` is converted to double. With a uint8 `theta` the
+       results could be wrong.
     """
 
     def evaluate(self, t, theta):
@@ -418,6 +449,7 @@ class TransfGumbel(Transforms):
         return np.exp(-np.power(phi, 1. / theta))
 
     def deriv(self, t, theta):
+        theta = _to_float(theta)
         return - theta * (-np.log(t))**(theta - 1) / t
 
     def deriv2(self, t, theta):
@@ -433,6 +465,7 @@ class TransfGumbel(Transforms):
         return d2
 
     def deriv3_inverse(self, phi, theta):
+        theta = _to_float(theta)
         p = phi  # shorthand
         b = theta
         d3 = (-p**(3 / b) + (3 - 3 * b) * p**(2 / b) +

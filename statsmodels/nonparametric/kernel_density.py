@@ -224,8 +224,9 @@ class KDEMultivariate(GenericKDE):
        small integer data, such as int8, overflowed
        and gave wrong bandwidths and densities.
 
-       Complex data are deprecated and give a ``FutureWarning``. They will
-       raise a ``TypeError`` after statsmodels 0.18 is released.
+       Complex data with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     Examples
     --------
@@ -759,8 +760,9 @@ class KDEMultivariateConditional(GenericKDE):
        small integer data, such as int8, overflowed
        and gave wrong bandwidths and densities.
 
-       Complex data are deprecated and give a ``FutureWarning``. They will
-       raise a ``TypeError`` after statsmodels 0.18 is released.
+       Complex data with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------

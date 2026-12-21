@@ -37,19 +37,6 @@ def test_cov2corr():
     assert_(isinstance(corr_mat, np.ndarray))
     assert_equal(corr_mat, corr)
 
-    cov_ma = np.ma.array(cov_a)
-    corr_ma = cov2corr(cov_ma)
-    assert_equal(corr_mat, corr)
-
-    assert_(isinstance(corr_ma, np.ma.core.MaskedArray))
-
-    cov_ma2 = np.ma.array(cov_a, mask=[[False, True, False],
-                                       [True, False, False],
-                                       [False, False, False]])
-
-    corr_ma2 = cov2corr(cov_ma2)
-    assert_(np.ma.allclose(corr_ma, corr, atol=1e-15))
-    assert_equal(corr_ma2.mask, cov_ma2.mask)
 
 
 ms = [([0.0, 1, 0, 3], [0.0, 1.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]),
@@ -189,3 +176,48 @@ def test_cov2corr_corr2cov_negative_scales_raise():
     assert_allclose(res.std, [2.0, 3.0])
     cov = moment_helpers.corr2cov(corr, np.array([1.0, 2.0]))
     assert_allclose(cov, [[1.0, 1.0], [1.0, 4.0]])
+
+
+@pytest.mark.parametrize(
+    "func",
+    [
+        cov2corr,
+        lambda corr: moment_helpers.corr2cov(corr, np.array([1.0, 2, 3])),
+        moment_helpers.se_cov,
+    ],
+)
+def test_masked_array_is_converted(func):
+    # the mask is ignored and the result is an ndarray, as for plain data
+    cov = np.array([[4.0, 2, 1], [2, 3, 1], [1, 1, 2]])
+    result = func(np.ma.array(cov, mask=np.eye(3, k=1, dtype=bool)))
+    assert type(result) is np.ndarray
+    assert_allclose(result, func(cov), rtol=1e-15)
+
+
+_CONVERSIONS = [
+    "cum2mc",
+    "mc2cum",
+    "mc2mnc",
+    "mc2mvsk",
+    "mnc2cum",
+    "mnc2mc",
+    "mnc2mvsk",
+    "mvsk2mc",
+    "mvsk2mnc",
+]
+
+
+@pytest.mark.filterwarnings("ignore:the matrix subclass:PendingDeprecationWarning")
+@pytest.mark.parametrize("func_name", _CONVERSIONS)
+def test_moment_conversion_matrix_and_masked_array(func_name):
+    # array subclasses are converted to an ndarray, as for cov2corr. A column
+    # np.matrix returned its input or raised, and the mask of a masked array
+    # was kept in the result.
+    func = getattr(moment_helpers, func_name)
+    moments = np.array([[0.5, 1.5, 0.3, 4.0], [1.0, 2.0, 0.0, 3.0]]).T
+    expected = func(moments)
+    res = func(np.asmatrix(moments))
+    assert_allclose(res, expected, rtol=1e-15)
+    res = func(np.ma.array(moments, mask=np.eye(4, 2, dtype=bool)))
+    assert type(res) is np.ndarray
+    assert_allclose(res, expected, rtol=1e-15)

@@ -959,7 +959,8 @@ def _adjust_points(points, k_vars, name):
     Returns
     -------
     ndarray
-        The points, of shape (n_points, k_vars).
+        The points, of shape (n_points, k_vars). Integer and boolean points
+        are converted to double.
 
     Notes
     -----
@@ -967,7 +968,7 @@ def _adjust_points(points, k_vars, name):
     with ``k_vars`` rows is not transposed, so that the orientation of the
     points does not depend on their number.
     """
-    points = np.atleast_1d(np.asarray(points))
+    points = array_like(points, name, dtype=np.floating)
     if points.ndim > 2:
         points = np.squeeze(points)
     if points.ndim == 2 and points.shape[1] != k_vars:

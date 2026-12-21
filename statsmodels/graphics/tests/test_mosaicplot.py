@@ -116,6 +116,29 @@ def test_mosaic_simple(close_figures):
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize("dtype", ["uint8", "int8"])
+@pytest.mark.parametrize("statistic", [False, True])
+def test_mosaic_integer_counts(dtype, statistic, close_figures):
+    # the margins of a table of small integer counts wrapped around, which
+    # gave wrong tiles and colors, or raised for int8
+    counts = np.random.default_rng(1218).integers(1, 20, size=(2, 8, 8))
+
+    def tiles(table):
+        fig, rects = mosaic(table, statistic=statistic, labelizer=lambda k: "")
+        colors = [patch.get_facecolor() for patch in fig.axes[0].patches]
+        plt.close(fig)
+        return rects, colors
+
+    expected, expected_colors = tiles(counts.astype(float))
+    actual, actual_colors = tiles(counts.astype(dtype))
+    assert actual.keys() == expected.keys()
+    for key in expected:
+        assert_allclose(actual[key], expected[key], rtol=1e-12)
+    assert_allclose(actual_colors, expected_colors, rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
 def test_mosaic(close_figures):
     # make the same analysis on a known dataset
 
@@ -369,6 +392,36 @@ def test_mosaic_input_forms(close_figures, form):
     assert list(rects) == list(expected)
     for key, tile in expected.items():
         assert_allclose(rects[key], tile, atol=1e-12)
+
+
+def _counts_with_missing():
+    index = pd.MultiIndex.from_product([["a", "b"], ["x", "y"]])
+    return pd.Series([1.0, np.nan, 3.0, 4.0], index=index)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("form", ["array", "dict", "series"])
+def test_mosaic_missing_count(close_figures, form):
+    # a missing count raises, as a negative count does, instead of giving
+    # every tile nan coordinates
+    counts = _counts_with_missing()
+    data = {
+        "array": counts.to_numpy().reshape(2, 2),
+        "dict": counts.to_dict(),
+        "series": counts,
+    }[form]
+    with pytest.raises(ValueError, match="counts must not be missing"):
+        mosaic(data)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_mosaic_missing_count_nullable(close_figures, nullable_dtype):
+    # NA raises the error of nan
+    counts = _counts_with_missing().astype(nullable_dtype)
+    with pytest.raises(ValueError, match="counts must not be missing"):
+        mosaic(counts)
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")

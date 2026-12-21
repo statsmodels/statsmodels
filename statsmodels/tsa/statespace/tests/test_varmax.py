@@ -1865,3 +1865,71 @@ def test_filtered_timing_exog_trend(spec, measurement_error):
     desired = desired.get_forecast(3, **forecast_kwargs)
     assert_allclose(fcast.predicted_mean, desired.predicted_mean, rtol=1e-10)
     assert_allclose(fcast.var_pred_mean, desired.var_pred_mean, rtol=1e-10)
+
+
+@pytest.mark.parametrize("use_pandas", [True, False])
+def test_start_params_variable_without_observations(use_pandas):
+    # Without an observed value of a variable, the starting parameters cannot
+    # be computed: a clear error, instead of the error of the VAR fitted to no
+    # observations ("maxlags must be smaller than the number of observations")
+    endog = np.random.default_rng(20261221).standard_normal((40, 3))
+    endog[:, 1] = np.nan
+    name = "y2"
+    if use_pandas:
+        endog = pd.DataFrame(endog, columns=["a", "b", "c"])
+        name = "b"
+    mod = varmax.VARMAX(endog, order=(1, 0))
+    match = rf"the variable\(s\) \['{name}'\] have no observed values"
+    with pytest.raises(ValueError, match=match):
+        _ = mod.start_params
+    with pytest.raises(ValueError, match=match):
+        mod.fit(disp=False)
+
+
+def test_variable_without_observations_given_params():
+    # With given parameters, a model with a variable without observations
+    # still filters and smooths. When the variable's error is uncorrelated
+    # with the others and it does not enter their equations, the model of the
+    # observed variables is the VAR of those variables alone
+    rng = np.random.default_rng(20261222)
+    data = rng.standard_normal((40, 3))
+    data[1:] += 0.5 * data[:-1]
+    data[:, 1] = np.nan
+    # A missing value of an observed variable, which the filter predicts
+    data[10, 0] = np.nan
+    endog = pd.DataFrame(data, columns=["a", "b", "c"])
+    mod = varmax.VARMAX(endog, order=(1, 0))
+    mod_ac = varmax.VARMAX(endog[["a", "c"]], order=(1, 0))
+    params_ac = pd.Series(
+        [0.1, -0.2, 0.5, 0.1, -0.2, 0.4, 1.2, 0.3, 0.9], index=mod_ac.param_names
+    )
+    params = pd.Series(0.0, index=mod.param_names)
+    params[params_ac.index] = params_ac
+    params[["intercept.b", "L1.b.b", "sqrt.var.b"]] = [0.3, 0.6, 1.5]
+
+    res = mod.smooth(params.to_numpy())
+    res_ac = mod_ac.smooth(params_ac.to_numpy())
+    assert np.isfinite(res_ac.llf)
+    assert_allclose(res.llf, res_ac.llf, rtol=1e-12)
+    assert_allclose(res.filtered_state[[0, 2]], res_ac.filtered_state, rtol=1e-10)
+    assert_allclose(res.smoothed_state[[0, 2]], res_ac.smoothed_state, rtol=1e-10)
+    # The smoothed missing variable is its unconditional mean, 0.3 / (1 - 0.6)
+    assert_allclose(res.smoothed_state[1], 0.75, rtol=1e-10)
+
+
+def test_start_params_partially_missing():
+    # Missing values of a variable with observed values are interpolated
+    # (linearly inside the sample, the nearest observed value at either end),
+    # so the starting parameters are those of the filled data
+    rng = np.random.default_rng(20261223)
+    filled = rng.standard_normal((40, 2))
+    filled[1:] += 0.5 * filled[:-1]
+    endog = filled.copy()
+    endog[:3, 0] = endog[-2:, 0] = endog[20:22, 1] = np.nan
+    filled[:3, 0] = filled[3, 0]
+    filled[-2:, 0] = filled[-3, 0]
+    step = (filled[22, 1] - filled[19, 1]) / 3
+    filled[20:22, 1] = filled[19, 1] + step * np.array([1.0, 2.0])
+    start_params = varmax.VARMAX(endog, order=(1, 0)).start_params
+    desired = varmax.VARMAX(filled, order=(1, 0)).start_params
+    assert_allclose(start_params, desired, rtol=1e-12)

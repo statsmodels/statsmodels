@@ -7,6 +7,9 @@ had no test coverage at all, and could raise TypeError whenever cancorr's
 underlying eigenvalue solver returned a complex dtype (which happens for
 some inputs even though the canonical correlations are mathematically real).
 """
+import copy
+import dataclasses
+import pickle
 import warnings
 
 import numpy as np
@@ -339,6 +342,53 @@ def test_cc_stats_degrees_of_freedom(data, demean, df_resid):
         assert res.get("df_m") == 1.5
     with pytest.warns(FutureWarning, match=match):
         assert res_obj.df_model == 1.5
+
+
+def test_cc_stats_result_warns_on_reads_only(data):
+    # Only reading df_model warns. The repr, ==, copies and pickles of the
+    # result warned as well, and == of two results raised a ValueError (the
+    # truth value of an array).
+    x1, x2 = data
+    res = cc_stats(x1, x2, return_object=True)
+    res_same = cc_stats(x1, x2, return_object=True)
+    res_other = cc_stats(x1, x2[:, :1], return_object=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        text = repr(res)
+        copies = [copy.copy(res), copy.deepcopy(res), pickle.loads(pickle.dumps(res))]
+        assert res == res_same
+        assert res != res_other
+        assert res.__eq__(x1) is NotImplemented
+        for res_copy in copies:
+            assert res_copy is not res
+            assert res_copy == res
+
+    # dataclasses.asdict and astuple read every field and still warn
+    match = r"In statsmodels 0.18.0 they will be k1 \* k2"
+    names = [field.name for field in dataclasses.fields(CCStatsResult)]
+    with pytest.warns(FutureWarning, match=match):
+        assert list(dataclasses.asdict(res)) == names
+    with pytest.warns(FutureWarning, match=match):
+        values = dataclasses.astuple(res)
+    # the repr is that of a plain dataclass with the same fields
+    plain = dataclasses.make_dataclass("CCStatsResult", names)
+    assert text == repr(plain(*values))
+    # the copies hold the same values, and df_model is still (k1 * k2 - k1) / 2
+    assert_allclose(values[-1], 1.5, rtol=1e-15)
+    for res_copy in copies:
+        with pytest.warns(FutureWarning, match=match):
+            copy_values = dataclasses.astuple(res_copy)
+        for value, expected in zip(copy_values, values, strict=True):
+            assert_allclose(value, expected, rtol=1e-15)
+    # a result that differs in one field, an array element or a scalar, is
+    # not equal
+    ccorr = values[0].copy()
+    ccorr[-1] += 0.01
+    changed = [(ccorr, *values[1:]), (*values[:-2], values[-2] + 1, values[-1])]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        for changed_values in changed:
+            assert res != CCStatsResult(*changed_values)
 
 
 def test_cc_stats_accepts_array_like(data):

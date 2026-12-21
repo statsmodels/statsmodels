@@ -12,6 +12,7 @@ from typing import NamedTuple
 import numpy as np
 
 from statsmodels.stats._knockoff import RegressionFDR
+from statsmodels.tools.validation.validation import _to_float
 
 __all__ = [
     "LocalFDRCorrectionResult",
@@ -440,12 +441,18 @@ def fdrcorrection(pvals, alpha=0.05, method="indep", is_sorted=False):
     are also available in the function ``multipletests``, as ``method="fdr_bh"`` and
     ``method="fdr_by"``, respectively.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``pvals`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     See Also
     --------
     multipletests
 
     """
-    pvals = np.asarray(pvals)
+    pvals = array_like(pvals, "pvals", dtype=np.floating, mindim=0, allow_complex=False)
     if pvals.ndim != 1:
         raise ValueError("pvals must be 1-dimensional, that is of shape (n,)")
     # alpha == 1 is allowed here: fdrcorrection_twostage legitimately calls
@@ -709,6 +716,10 @@ def fdrcorrection_twostage(
 
            Boolean maxiter is used as documented. True and False were
            used as maxiter=1 and maxiter=0.
+
+       Complex ``pvals`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     iter : None, optional
         Removed keyword that is kept only for backwards compatibility.
         Passing anything other than the default ``None`` raises a
@@ -866,6 +877,12 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
     fdr : ndarray
         A vector of FDR values
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer `zscores` are converted to double. They raised a UFuncTypeError.
+
     References
     ----------
     .. [*] B Efron (2008).  Microarrays, Empirical Bayes, and the Two-Groups
@@ -899,6 +916,9 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
     if nbins < 2:
         raise ValueError(f"nbins must be a positive integer >= 2, got {nbins}")
 
+    zscores = _to_float(
+        np.asarray(zscores) if isinstance(zscores, (list, tuple)) else zscores
+    )
     # Bins for Poisson modeling of the marginal Z-score density
     minz = min(zscores)
     maxz = max(zscores)
@@ -997,6 +1017,12 @@ class NullDistribution:
     See also:
 
     http://nipy.org/nipy/labs/enn.html#nipy.algorithms.statistics.empirical_pvalue.NormalEmpiricalNull.fdr
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``zscores`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     def __init__(
@@ -1008,6 +1034,7 @@ class NullDistribution:
         estimate_scale=True,
         estimate_null_proportion=False,
     ):
+        zscores = array_like(zscores, "zscores", dtype=np.floating, allow_complex=False)
 
         # Extract the null z-scores
         ii = np.flatnonzero((zscores >= null_lb) & (zscores <= null_ub))

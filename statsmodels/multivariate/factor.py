@@ -15,11 +15,92 @@ from statsmodels.tools.sm_exceptions import (
     EstimationWarning,
     SpecificationWarning,
 )
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation import array_like, int_like, string_like
 
 from .factor_rotation import promax, rotate_factors
 
 _opt_defaults = {"gtol": 1e-7}
+# The number of times ML estimation restarts the optimizer from where it
+# stopped without convergence
+_ml_restarts = 3
+
+
+def _column_signs(loadings):
+    """
+    The signs that make the sum of each column of loadings nonnegative
+
+    Parameters
+    ----------
+    loadings : ndarray
+        The factor loadings, one column per factor.
+
+    Returns
+    -------
+    ndarray
+        1.0 for each column with a nonnegative sum, -1.0 for the others.
+        The sign of a factor is not identified, and multiplying the
+        loadings by these signs fixes it.
+    """
+    return np.where(loadings.sum(0) < 0, -1.0, 1.0)
+
+
+def _principal_axis(R, n_factor, c, maxiter, tol):
+    """
+    Iterated principal axis factoring
+
+    Parameters
+    ----------
+    R : ndarray
+        The correlation matrix.  Its diagonal is overwritten.
+    n_factor : int
+        The number of factors to extract.
+    c : ndarray
+        The initial communalities.
+    maxiter : int
+        Maximum number of iterations.
+    tol : float
+        The iterations stop when the norm of the change in the
+        communalities is less than `tol`.
+
+    Returns
+    -------
+    loadings : ndarray
+        The loadings, one column for each factor with a positive eigenvalue,
+        at most `n_factor`, in the order of decreasing eigenvalues.
+    communality : ndarray
+        The communalities, the sums of the squared loadings.
+    eigenvals : ndarray
+        The eigenvalues of the reduced correlation matrix at the last
+        iteration, in decreasing order.
+    """
+    # Iterative communality estimation
+    eigenvals = None
+    for _ in range(maxiter):
+        # Get eigenvalues/eigenvectors of R with diag replaced by
+        # communality
+        for j in range(len(R)):
+            R[j, j] = c[j]
+        L, V = eigh(R, UPLO="U")
+        c_last = np.array(c)
+        ind = np.argsort(L)
+        ind = ind[::-1]
+        L = L[ind]
+        n_pos = (L > 0).sum()
+        V = V[:, ind]
+        eigenvals = np.array(L)
+
+        # Select eigenvectors with positive eigenvalues
+        n = np.min([n_pos, n_factor])
+        sL = np.diag(np.sqrt(L[:n]))
+        V = V[:, :n]
+
+        # Calculate new loadings and communality
+        A = V.dot(sL)
+        c = np.power(A, 2).sum(axis=1)
+        if norm(c_last - c) < tol:
+            break
+
+    return A, c, eigenvals
 
 
 def _check_args_1(endog, n_factor, corr, nobs):
@@ -188,7 +269,7 @@ class Factor(Model):
             if endog_names is None:
                 # The column names of a DataFrame correlation matrix
                 endog_names = getattr(corr, "columns", None)
-            corr = self.corr = np.asarray(corr)
+            corr = self.corr = array_like(corr, "corr", dtype=np.floating)
             k_endog = self.corr.shape[0]
             self.endog = None
 
@@ -266,7 +347,8 @@ class Factor(Model):
         start : tuple of (ndarray, ndarray), optional
             Starting values for the loadings (k_endog x n_factor) and the
             uniquenesses (k_endog), only used for ML estimation. If None,
-            starting values are obtained using the EM algorithm.
+            the start is the principal axis solution if `rng` is None, and
+            random otherwise, see `rng`.
         opt_method : str, optional
             Optimization method for ML estimation, passed to
             ``scipy.optimize.minimize``.
@@ -275,26 +357,71 @@ class Factor(Model):
             ``scipy.optimize.minimize``), only used for ML estimation.  The
             default is ``{"gtol": 1e-7}``.
         em_iter : int, optional
-            The number of EM iterations before starting gradient optimization,
-            only used for ML estimation.
+            The number of EM iterations after the random start, only used
+            for ML estimation when `rng` is given and `start` is None.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
-            If `rng` is None, a new ``Generator`` is created using fresh
-            entropy from the operating system. If `rng` is an int or array
-            of ints, a new ``Generator`` is created, seeded with `rng`. If
-            `rng` is already a ``Generator`` or ``RandomState`` instance,
-            that instance is used. Only used for ML estimation to generate
-            starting values when `start` is None.
+            Only used for ML estimation when `start` is None.  If `rng` is
+            None, the start is the principal axis solution (see Notes), so
+            that the estimates do not change from run to run.  Otherwise
+            the start is random: loadings that are 0.1 times standard
+            normal draws from `rng`, and uniquenesses 0.5, followed by
+            `em_iter` iterations of the EM algorithm.  If `rng` is an int
+            or array of ints, a new ``Generator`` is created, seeded with
+            `rng`. If `rng` is already a ``Generator`` or ``RandomState``
+            instance, that instance is used.
+
+            .. versionchanged:: 0.16.0
+
+               If `rng` is None, the start is the principal axis solution.
+               Before, the start was random, from a ``Generator`` created
+               with fresh entropy from the operating system, so that the
+               estimates could change from run to run.
 
         Returns
         -------
         FactorResults
             Results class instance.
+
+        Notes
+        -----
+        The sign of each factor is not identified.  The signs of the
+        columns of the loadings are chosen so that each column has a
+        nonnegative sum.  A column whose loadings sum to nearly zero, such
+        as one that is antisymmetric in the variables, can still differ in
+        sign between ML fits from different starting values.
+
+        Under ML estimation, the columns of the loadings are ordered by
+        decreasing sums of squared loadings, as they are by the principal
+        axis method, where these sums are the eigenvalues.
+
+        The default start of ML estimation is the principal axis solution
+        (method 'pa' with ``smc=True`` and the default `maxiter` and `tol`)
+        with the uniquenesses ``1 - communality`` clipped to [0.005, 1].
+        If the optimizer stops without convergence, which happens mostly
+        when a uniqueness approaches zero (a Heywood case), it is restarted
+        from where it stopped, at most three times, and `mle_retvals` holds
+        the result of the last run.
+
+        .. versionchanged:: 0.16.0
+
+           The columns of the loadings are signed so that their sums are
+           nonnegative.  Before, the signs were left to the solver, so that
+           ML fits with different `rng`, or with `rng` None, could return
+           loadings with opposite signs.
+
+           Under ML estimation, the start is the principal axis solution
+           if `rng` is None, the optimizer is restarted after a stop without
+           convergence, and the columns of the loadings are ordered by
+           decreasing sums of squared loadings.  Before, the start was
+           always random, the optimizer ran once, and the order of the
+           columns was that of an eigen decomposition, not sorted.
         """
         method = self.method.lower()
         if method == "pa":
             return self._fit_pa(maxiter=maxiter, tol=tol)
         elif method == "ml":
-            rng = check_random_state(rng)
+            if rng is not None:
+                rng = check_random_state(rng)
             return self._fit_ml(start, em_iter, opt_method, opt, rng)
         else:
             msg = f"Unknown factor extraction approach '{self.method}'"
@@ -341,37 +468,12 @@ class Factor(Model):
         else:
             c = np.ones(len(R))
 
-        # Iterative communality estimation
-        eigenvals = None
-        for _ in range(maxiter):
-            # Get eigenvalues/eigenvectors of R with diag replaced by
-            # communality
-            for j in range(len(R)):
-                R[j, j] = c[j]
-            L, V = eigh(R, UPLO="U")
-            c_last = np.array(c)
-            ind = np.argsort(L)
-            ind = ind[::-1]
-            L = L[ind]
-            n_pos = (L > 0).sum()
-            V = V[:, ind]
-            eigenvals = np.array(L)
-
-            # Select eigenvectors with positive eigenvalues
-            n = np.min([n_pos, self.n_factor])
-            sL = np.diag(np.sqrt(L[:n]))
-            V = V[:, :n]
-
-            # Calculate new loadings and communality
-            A = V.dot(sL)
-            c = np.power(A, 2).sum(axis=1)
-            if norm(c_last - c) < tol:
-                break
+        A, c, eigenvals = _principal_axis(R, self.n_factor, c, maxiter, tol)
 
         self.eigenvals = eigenvals
         self.communality = c
         self.uniqueness = 1 - c
-        self.loadings = A
+        self.loadings = A * _column_signs(A)
         return FactorResults(self)
 
     # Unpacks the model parameters from a flat vector, used for ML
@@ -415,6 +517,14 @@ class Factor(Model):
         ``nobs * k_endog``, ``-(log|S| + tr(S^{-1} C)) / (2 * k_endog)``,
         where ``S = L L' + diag(U)`` with loadings ``L`` and uniquenesses
         ``U``.
+
+        .. versionchanged:: 0.16.0
+
+           The value is computed from ``S`` itself.  Before, the matrix
+           determinant lemma and the Woodbury identity were used, which
+           divide by the uniquenesses and lost precision as a uniqueness
+           approached zero: the error could exceed 1e-6 for a uniqueness
+           below 1e-12, and the value itself below 1e-16.
         """
 
         if type(par) is np.ndarray:
@@ -422,26 +532,22 @@ class Factor(Model):
         else:
             load, uniq = par[0], par[1]
 
-        loadu = load / uniq[:, None]
-        lul = np.dot(load.T, loadu)
-
-        # log|GG' + S|
-        # Using matrix determinant lemma:
-        # |GG' + S| = |I + G'S^{-1}G|*|S|
-        lul.flat[:: lul.shape[0] + 1] += 1
-        _, ld = np.linalg.slogdet(lul)
-        v = np.sum(np.log(uniq)) + ld
-
-        # tr((GG' + S)^{-1}C)
-        # Using Sherman-Morrison-Woodbury
-        w = np.sum(1 / uniq)
-        b = np.dot(load.T, self.corr / uniq[:, None])
-        b = np.linalg.solve(lul, b)
-        b = np.dot(loadu, b)
-        w -= np.trace(b)
+        # S = L L' + diag(U) stays well conditioned as a uniqueness goes to
+        # zero (if its loadings are not all zero), while the matrix
+        # determinant lemma and the Woodbury identity divide by it
+        sigma = self._sigma(load, uniq)
+        _, logdet = np.linalg.slogdet(sigma)
+        trace = np.trace(np.linalg.solve(sigma, self.corr))
 
         # Scaled log-likelihood
-        return -(v + w) / (2 * self.k_endog)
+        return -(logdet + trace) / (2 * self.k_endog)
+
+    @staticmethod
+    def _sigma(load, uniq):
+        # The covariance matrix of the factor model, L L' + diag(U)
+        sigma = load @ load.T
+        sigma.flat[:: sigma.shape[0] + 1] += uniq
+        return sigma
 
     def score(self, par):
         """
@@ -463,6 +569,16 @@ class Factor(Model):
             The score function evaluated at par, with shape
             ``(k_endog * (n_factor + 1),)``.  It is the derivative with
             respect to the packed parameters, also when `par` is a tuple.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The score is computed from ``S = L L' + diag(U)`` itself.
+           Before, the Woodbury identity was used, which divides by the
+           squares of the uniquenesses and lost precision as a uniqueness
+           approached zero: the error could exceed 1e-5 for a uniqueness
+           below 1e-6, and the score itself below 1e-8.
         """
 
         if type(par) is np.ndarray:
@@ -470,31 +586,15 @@ class Factor(Model):
         else:
             load, uniq = par[0], par[1]
 
-        # Center term of SMW
-        loadu = load / uniq[:, None]
-        c = np.dot(load.T, loadu)
-        c.flat[:: c.shape[0] + 1] += 1
-        d = np.linalg.solve(c, load.T)
+        # The derivative of -(log|S| + tr(S^{-1} C)) with respect to S is
+        # -(W - W C W) with W = S^{-1}.  Computed from S, see loglike.
+        w = np.linalg.inv(self._sigma(load, uniq))
+        g = w - w @ self.corr @ w
 
-        # Precompute these terms
-        lud = np.dot(loadu, d)
-        cu = (self.corr / uniq) / uniq[:, None]
-        r = np.dot(cu, load)
-        lul = np.dot(lud.T, load)
-        luz = np.dot(cu, lul)
-
-        # First term
-        du = 2 * np.sqrt(uniq) * (1 / uniq - (d * load.T).sum(0) / uniq**2)
-        dl = 2 * (loadu - np.dot(lud, loadu))
-
-        # Second term
-        h = np.dot(lud, cu)
-        f = np.dot(h, lud.T)
-        du -= 2 * np.sqrt(uniq) * (np.diag(cu) - 2 * np.diag(h) + np.diag(f))
-        dl -= 2 * r
-        dl += 2 * np.dot(lud, r)
-        dl += 2 * luz
-        dl -= 2 * np.dot(lud, luz)
+        # The chain rule for S = L L' + diag(U), with U the squares of the
+        # packed parameters
+        du = 2 * np.sqrt(uniq) * np.diag(g)
+        dl = 2 * g @ load
 
         # Cannot use _pack because we are working with the square root
         # uniquenesses directly.
@@ -509,22 +609,19 @@ class Factor(Model):
         ----------
         start : None or tuple of (ndarray, ndarray)
             Starting values for the loadings and uniquenesses. If None,
-            starting values are obtained using the EM algorithm.
+            the principal axis solution is used if `rng` is None, and
+            otherwise random loadings followed by `em_iter` iterations of
+            the EM algorithm.
         em_iter : int
-            The number of EM iterations before starting gradient
-            optimization.
+            The number of EM iterations after the random start.
         opt_method : str
             Optimization method used by `scipy.optimize.minimize`.
         opt : dict or None
             Keyword arguments passed to the optimizer.
-        rng : int, array_like of int, numpy.random.Generator, numpy.random.RandomState, optional
+        rng : numpy.random.Generator or numpy.random.RandomState, optional
             Random number generator used to draw starting values when
-            `start` is None. If `rng` is None, a new ``Generator`` is
-            created using fresh entropy from the operating system. If
-            `rng` is an int or array of ints, a new ``Generator`` is
-            created, seeded with `rng`. If `rng` is already a
-            ``Generator`` or ``RandomState`` instance, that instance is
-            used.
+            `start` is None.  If None, the start is the principal axis
+            solution.
 
         Returns
         -------
@@ -533,7 +630,10 @@ class Factor(Model):
         """
 
         # Starting values
-        if start is None:
+        if start is None and rng is None:
+            load, uniq = self._start_pa()
+            start = self._pack(load, uniq)
+        elif start is None:
             load, uniq = self._fit_ml_em(em_iter, rng)
             start = self._pack(load, uniq)
         elif len(start) == 2:
@@ -550,10 +650,19 @@ class Factor(Model):
         def nscore(par):
             return -self.score(par)
 
-        # Do the optimization
+        # Do the optimization.  If the optimizer stops without convergence,
+        # which happens mostly near a uniqueness of zero, it is restarted
+        # from where it stopped, with the loadings rotated as in the results
+        # (the same log-likelihood) and a new approximation of the Hessian.
         if opt is None:
             opt = _opt_defaults
         r = minimize(nloglike, start, jac=nscore, method=opt_method, options=opt)
+        for _ in range(_ml_restarts):
+            if r.success:
+                break
+            uniq, load = self._unpack(r.x)
+            start = self._pack(self._rotate(load, uniq), uniq)
+            r = minimize(nloglike, start, jac=nscore, method=opt_method, options=opt)
         if not r.success:
             warnings.warn("Fitting did not converge", ConvergenceWarning, stacklevel=2)
         par = r.x
@@ -564,8 +673,11 @@ class Factor(Model):
                 "Some uniquenesses are nearly zero", EstimationWarning, stacklevel=2
             )
 
-        # Rotate solution to satisfy IC3 of Bai and Li
+        # Rotate solution to satisfy IC3 of Bai and Li, sign the factors and
+        # order them by decreasing sums of squared loadings
         load = self._rotate(load, uniq)
+        load = load * _column_signs(load)
+        load = load[:, np.argsort(-(load**2).sum(0), kind="stable")]
 
         self.uniqueness = uniq
         self.communality = 1 - uniq
@@ -573,6 +685,32 @@ class Factor(Model):
         self.mle_retvals = r
 
         return FactorResults(self)
+
+    def _start_pa(self):
+        """
+        The principal axis solution as the start of ML estimation
+
+        Returns
+        -------
+        load : ndarray
+            The principal axis loadings, from the squared multiple
+            correlations, signed as in the results, with a column of zeros
+            for each factor without a positive eigenvalue.
+        uniq : ndarray
+            The uniquenesses of the loadings, clipped to [0.005, 1].
+        """
+        # The squared multiple correlations 1 - 1 / diag(inv(corr)), from
+        # the eigenvalues bounded away from zero, so that the variables of a
+        # singular correlation matrix that depend on others get 1 rather
+        # than raising
+        eigenvals, eigenvecs = eigh(self.corr)
+        eigenvals = np.maximum(eigenvals, np.finfo(float).eps * eigenvals[-1])
+        smc = 1 - 1 / (eigenvecs**2 / eigenvals).sum(1)
+        pa_load, _, _ = _principal_axis(self.corr.copy(), self.n_factor, smc, 50, 1e-8)
+        load = np.zeros((self.k_endog, self.n_factor))
+        load[:, : pa_load.shape[1]] = pa_load * _column_signs(pa_load)
+        uniq = np.clip(1 - (load**2).sum(1), 0.005, 1)
+        return load, uniq
 
     def _fit_ml_em(self, iter, rng):
         """
@@ -689,7 +827,8 @@ class FactorResults:
         1 - uniqueness
     loadings : ndarray
         Each column is the loading vector for one factor.  These are the
-        rotated loadings after `rotate` has been called.
+        rotated loadings after `rotate` has been called.  Each column has a
+        nonnegative sum, see Notes.
     loadings_no_rot : ndarray
         Unrotated loadings.  Under maximum likelihood estimation these
         are rotated to satisfy condition IC3 of Bai and Li (2012), see
@@ -697,14 +836,16 @@ class FactorResults:
     rotation_method : str or None
         The rotation applied by `rotate`, None if no rotation was applied.
     rotation_matrix : ndarray
-        The rotation matrix returned by the rotation method, the identity
-        matrix if no rotation was applied.
+        The rotation matrix returned by the rotation method, with its
+        columns signed like the rotated loadings, or the identity matrix if
+        no rotation was applied.
     eigenvals : ndarray
         The eigenvalues of the reduced correlation matrix at the final
         iteration of the principal axis method; not available under ML
         estimation.
     mle_retvals : scipy.optimize.OptimizeResult
-        The result of the optimizer; only available under ML estimation.
+        The result of the optimizer, of its last run if it was restarted;
+        only available under ML estimation.
     n_comp : int
         Number of components (factors)
     nobs : int or None
@@ -723,6 +864,11 @@ class FactorResults:
     loadings and `U` is the vector of uniquenesses, then the
     covariance matrix implied by the factor analysis is `GG' +
     diag(U)`.
+
+    The sign of each factor is not identified.  The columns of the
+    loadings, unrotated and rotated, are signed so that each has a
+    nonnegative sum, and the factor scores and the correlations of the
+    factors have the matching signs.
 
     Status: experimental. Some refactoring will be necessary when new
     features are added.
@@ -773,15 +919,28 @@ class FactorResults:
 
         Notes
         -----
-        Warning: 'varimax', 'quartimax' and 'oblimin' are verified against R or
-        Stata. Some rotation methods such as promax do not produce the same
-        results as the R or Stata default functions.
+        The rows of the loadings are not normalized before the rotation (no
+        Kaiser normalization), so the rotated loadings differ from those of
+        a rotation with row normalization.  equamax is the orthogonal
+        Crawford-Ferguson rotation with ``kappa = k / (2 p)`` for ``p``
+        variables and ``k`` factors, which is varimax when ``k = 2``.
+        oblimin is the oblique quartimin rotation.  promax raises the
+        varimax loadings to the power 4, keeping their signs, to form its
+        target, and its loadings are the pattern matrix.
+
+        The columns of the rotated loadings are signed like the unrotated
+        loadings, so that each has a nonnegative sum, and the columns of
+        rotation_matrix change sign with them.
 
         .. versionchanged:: 0.16.0
 
            A call that raises, for example for an unknown method, leaves
            rotation_method unchanged.  Before, it was set to the requested
            method, so that summary labeled the loadings as rotated by it.
+
+           The columns of the rotated loadings, and of rotation_matrix with
+           them, are signed so that the sums of the loadings are
+           nonnegative.  Before, they had the signs that the rotation gave.
 
         See Also
         --------
@@ -809,13 +968,18 @@ class FactorResults:
             "parsimony",
             "biquartimin",
         ]:
-            self.loadings, T = rotate_factors(self.loadings_no_rot, method)
+            loadings, T = rotate_factors(self.loadings_no_rot, method)
         elif method == "oblimin":
-            self.loadings, T = rotate_factors(self.loadings_no_rot, "quartimin")
+            loadings, T = rotate_factors(self.loadings_no_rot, "quartimin")
         else:  # method == "promax"
-            self.loadings, T = promax(self.loadings_no_rot)
+            loadings, T = promax(self.loadings_no_rot)
 
-        self.rotation_matrix = T
+        # The rotated factors are signed like the unrotated ones.  The columns
+        # of T change sign with them, so that the loadings are still A T, or
+        # A inv(T)' for an oblique rotation.
+        signs = _column_signs(loadings)
+        self.loadings = loadings * signs
+        self.rotation_matrix = T * signs
         # set only after a successful rotation, so that a failed call leaves
         # the labels of the results as they were
         self.rotation_method = method
@@ -939,7 +1103,7 @@ class FactorResults:
 
         if transform is False and endog is not None:
             # no transformation in this case
-            endog = np.asarray(endog)
+            endog = array_like(endog, "endog", dtype=np.floating)
         else:
             # we need to standardize with the original mean and scale
             if self.model.endog is not None:
@@ -948,7 +1112,7 @@ class FactorResults:
                 if endog is None:
                     endog = self.model.endog
                 else:
-                    endog = np.asarray(endog)
+                    endog = array_like(endog, "endog", dtype=np.floating)
             else:
                 raise ValueError(
                     "If transform is True, then `endog` needs to be available "
@@ -1187,8 +1351,6 @@ class FactorResults:
            eigenvalues of the correlation matrix are plotted instead of
            raising an AttributeError, and ncomp is checked.
         """
-        from statsmodels.tools.validation import int_like
-
         if self.fa_method.lower() == "pa":
             eigenvals = self.eigenvals
         else:  # ML, which has no eigenvalues: those of the correlation matrix

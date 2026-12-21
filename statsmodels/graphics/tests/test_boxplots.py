@@ -203,6 +203,33 @@ def test_violinplot_outline(groups, side, positions, plot_opts, width, close_fig
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize("dtype", ["uint8", "int8", "float16", "object"])
+@pytest.mark.parametrize("plot", [violinplot, beanplot], ids=["violin", "bean"])
+def test_violin_bean_data_dtypes(plot, dtype, close_figures):
+    # cutoff_type="abs" subtracts cutoff_val from the minimum of the data,
+    # which wrapped around for small unsigned data. Half precision data were
+    # used in half precision, and object arrays raised.
+    rng = np.random.default_rng(1218)
+    data = [np.r_[1, rng.integers(1, 90, 49)] for _ in range(3)]
+    plot_opts = {"cutoff_val": 5, "cutoff_type": "abs"}
+
+    def outlines(groups):
+        fig, ax = plt.subplots()
+        plot(groups, ax=ax, plot_opts=plot_opts)
+        polys = [c for c in ax.collections if isinstance(c, PolyCollection)]
+        verts = [poly.get_paths()[0].vertices for poly in polys]
+        plt.close(fig)
+        return verts
+
+    expected = outlines([values.astype(float) for values in data])
+    actual = outlines([values.astype(dtype) for values in data])
+    assert len(actual) == len(expected) == 3
+    for act, exp in zip(actual, expected, strict=True):
+        assert_allclose(act, exp, rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
 def test_violinplot_style(groups, close_figures):
     fig, ax = plt.subplots()
     violinplot(

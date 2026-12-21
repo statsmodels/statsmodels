@@ -260,7 +260,31 @@ in review. Check before submitting:
   integer input gives the `float64` result (see "Testing conventions"). Keep
   an integer dtype only for values the code needs as integers: indices,
   lags, group or category labels, and counts used as sizes or repeats (as
-  `np.intp`, see "Testing conventions").
+  `np.intp`, see "Testing conventions"). Convert with these helpers:
+  - `array_like(x, "x", dtype=np.floating)` where the data become an
+    ndarray. It converts integer, boolean and half precision input to
+    `float64` and keeps `float32`, `float64` and complex input. Add
+    `mindim=0` where a scalar must stay 0-d; by default it becomes 1-d.
+  - `allow_complex=False` in `array_like` for data, since no statistic is
+    defined for complex values. Complex input whose imaginary part is 0 is
+    converted to the real dtype of the same precision, and other complex
+    input gives a deprecation `FutureWarning`. Keep complex input only
+    where it is valid, such as parameters during complex step
+    differentiation.
+  - `_to_float(x)` from `statsmodels.tools.validation.validation`
+    where the type of the input must be kept: a pandas object whose index
+    is used later, or a value that may be an array or a scalar and is
+    returned the same way. It converts integer and boolean dtypes and the
+    pandas nullable and pyarrow dtypes (`Int64`, `Float64`, `boolean`,
+    `double[pyarrow]`, ...), with missing values (`pd.NA`) as NaN, also
+    those columns of a DataFrame, and returns everything else unchanged.
+    `np.asarray` of a DataFrame with such columns is an object array, so
+    convert pandas input with one of these helpers. A parameter that can
+    only be a scalar uses `float_like` instead.
+  - `_check_complex(x, "x")` from the same module for the complex check of
+    a value that `array_like` does not convert. Do not pass the result of
+    `_to_float` or `_check_complex` to `np.asarray` or `array_like`: that
+    is one `array_like` call, with `allow_complex=False`.
 - For the degenerate input that a change touches (empty, constant, NaN,
   rank-deficient design), raise a clear error or return NaN by a documented
   rule, and test it. Do not return a plausible number silently. Silence a
@@ -295,6 +319,10 @@ in review. Check before submitting:
   `int8`, `uint8` or `bool` data is half precision. Add other dtypes where
   the function calls for them, for example `bool` for arguments that are
   masks or indicators.
+- Where a function takes pandas input, also test the pandas dtypes that hold
+  missing values with the `nullable_dtype` fixture (masked `Float64`, `Int64`,
+  ... and pyarrow dtypes): the input with `pd.NA` must give the result of the
+  float64 input with NaN in the same places.
 - Where a function accepts complex input, also test `complex64` and
   `complex128`, with two kinds of values: real data promoted to complex, so
   that the imaginary part is 0, and complex data with a nonzero imaginary

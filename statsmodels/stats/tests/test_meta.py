@@ -1040,3 +1040,142 @@ def test_combine_effects_cochran_q_codata():
     res = combine_effects(effect, variance, method_re="dl")
     assert_allclose(res.q, 31.0199400789365, rtol=1e-12, atol=0)
     assert_allclose(res.tau2, 3.77203880675326e-15, rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("tau2_start", [0.0, 0.5, 0.9, 1.0, 2.0, 10.0, 1e200])
+def test_combine_effects_pm_tau2_start_closed_form(tau2_start):
+    # GH#12144: With equal variances 0.1 and effects [0, 1, 2], the weighted
+    # mean is 1 for every tau2 >= 0 and Q(tau2) = 2 / (0.1 + tau2).
+    # Solving Q(tau2) = k - 1 = 2 gives exact tau2 = 0.9 and
+    # sd_eff_w_re = sqrt((0.1 + 0.9) / 3) = 1 / sqrt(3).
+    effect = np.array([0.0, 1.0, 2.0])
+    variance = np.array([0.1, 0.1, 0.1])
+
+    tau2, converged = _fit_tau_iterative(
+        effect, variance, tau2_start=tau2_start, atol=1e-10
+    )
+    assert converged is True
+    assert_allclose(tau2, 0.9, rtol=1e-9, atol=0)
+
+    res = combine_effects(
+        effect, variance, method_re="pm", tau2_start=tau2_start, atol=1e-10
+    )
+    assert_allclose(res.tau2, 0.9, rtol=1e-9, atol=0)
+    assert_allclose(res.mean_effect_re, 1.0, rtol=1e-13, atol=0)
+    assert_allclose(res.sd_eff_w_re, np.sqrt(1.0 / 3.0), rtol=1e-9, atol=0)
+
+
+def test_combine_effects_pm_tau2_start_warm_start():
+    # GH#12144: Warm-starting a leave-one-out Paule-Mandel fit from the
+    # full-sample tau2 (which exceeds the leave-one-out root) should match
+    # both the cold-start estimate and an independent root-finder solution.
+    from scipy.optimize import brentq
+
+    effect = np.array([0.10, 0.25, 0.30, 0.45, 0.60, 1.20])
+    variance = np.array([0.04, 0.03, 0.05, 0.04, 0.03, 0.05])
+
+    full = combine_effects(effect, variance, method_re="pm", atol=1e-12)
+    eff_loo = effect[1:]
+    var_loo = variance[1:]
+
+    def pm_ee(t2):
+        w = 1.0 / (var_loo + t2)
+        m = w.dot(eff_loo) / w.sum()
+        return w.dot((eff_loo - m) ** 2) - (len(eff_loo) - 1)
+
+    tau2_ref = brentq(pm_ee, 0.0, 10.0, xtol=1e-14, rtol=1e-14)
+    assert full.tau2 > tau2_ref
+
+    cold = combine_effects(eff_loo, var_loo, method_re="pm", atol=1e-12)
+    warm = combine_effects(
+        eff_loo, var_loo, method_re="pm", tau2_start=full.tau2, atol=1e-12
+    )
+    assert_allclose(cold.tau2, tau2_ref, rtol=1e-10, atol=0)
+    assert_allclose(warm.tau2, tau2_ref, rtol=1e-10, atol=0)
+    assert_allclose(warm.mean_effect_re, cold.mean_effect_re, rtol=1e-12)
+    assert_allclose(warm.sd_eff_w_re, cold.sd_eff_w_re, rtol=1e-10)
+
+
+@pytest.mark.parametrize("tau2_start", [0.0, 0.5, 1.0, 10.0])
+def test_combine_effects_pm_tau2_start_truncated_zero(tau2_start):
+    # Homogeneous studies (Q(0) < k - 1) must still truncate at tau2 = 0
+    # regardless of tau2_start.
+    eff = np.array([0.30, 0.32, 0.28, 0.31])
+    var = np.array([0.04, 0.09, 0.05, 0.06])
+    tau2, converged = _fit_tau_iterative(eff, var, tau2_start=tau2_start)
+    assert tau2 == 0
+    assert converged is True
+
+    res = combine_effects(eff, var, method_re="pm", tau2_start=tau2_start)
+    assert res.tau2 == 0
+    assert_allclose(res.mean_effect_re, res.mean_effect_fe, rtol=1e-13)
+
+    # Without clamping tau2 + delta at 0, starting at 1.0 steps into negative
+    # tau2 and produces nan on this data.
+    eff_clamp = np.array([-0.02, 0.26, 0.51])
+    var_clamp = np.array([0.26, 0.34, 0.18])
+    res_clamp = combine_effects(
+        eff_clamp, var_clamp, method_re="pm", tau2_start=tau2_start
+    )
+    assert res_clamp.tau2 == 0.0
+    assert_allclose(res_clamp.mean_effect_re, res_clamp.mean_effect_fe, rtol=1e-13)
+
+    # Identical effects (Q(tau2) == 0 and derivative == 0) must not divide
+    # by zero when tau2_start > 0.
+    eff0 = np.full(3, 0.5)
+    var0 = np.array([0.25, 0.5, 1.0])
+    tau2_0, converged_0 = _fit_tau_iterative(eff0, var0, tau2_start=tau2_start)
+    assert tau2_0 == 0
+    assert converged_0 is True
+
+
+def test_fit_tau_iterative_negative_tau2_start_raises():
+    eff = np.array([0.0, 1.0, 2.0])
+    var = np.array([0.1, 0.1, 0.1])
+    with pytest.raises(ValueError, match="tau2_start must be non-negative"):
+        _fit_tau_iterative(eff, var, tau2_start=-0.1)
+    with pytest.raises(ValueError, match="tau2_start must be non-negative"):
+        combine_effects(eff, var, method_re="pm", tau2_start=-0.1)
+
+
+@pytest.mark.parametrize("tau2_start", ["0.1", [0.1], [0.1, 0.2], None, True, 0.1j])
+def test_fit_tau_iterative_tau2_start_not_float_like(tau2_start):
+    eff = np.array([0.0, 1.0, 2.0])
+    var = np.array([0.1, 0.1, 0.1])
+    with pytest.raises(TypeError, match="tau2_start must be float_like"):
+        _fit_tau_iterative(eff, var, tau2_start=tau2_start)
+    with pytest.raises(TypeError, match="tau2_start must be float_like"):
+        combine_effects(eff, var, method_re="pm", tau2_start=tau2_start)
+
+
+@pytest.mark.parametrize("tau2_start", [np.float32(0.5), np.int64(2), 1])
+def test_fit_tau_iterative_tau2_start_real_types(tau2_start):
+    # NumPy and Python real numbers give the result of the same float start.
+    eff = np.array([0.0, 1.0, 2.0, 0.5])
+    var = np.array([0.1, 0.2, 0.1, 0.3])
+    expected, _ = _fit_tau_iterative(eff, var, tau2_start=float(tau2_start))
+    tau2, converged = _fit_tau_iterative(eff, var, tau2_start=tau2_start)
+    assert converged
+    assert_allclose(tau2, expected, rtol=1e-12)
+
+
+def test_fit_tau_iterative_loose_atol_positive_start():
+    # With homogeneous effects and a loose atol, ee < 0 at a positive start
+    # satisfies np.allclose(ee, 0, atol=atol), but Q(0) <= k - 1 so tau2 = 0.
+    eff_hom = np.array([1.0, 1.0, 1.0])
+    var_hom = np.array([10.0, 10.0, 10.0])
+    tau2_hom, converged_hom = _fit_tau_iterative(
+        eff_hom, var_hom, tau2_start=5.0, atol=2.0
+    )
+    assert tau2_hom == 0.0
+    assert converged_hom is True
+
+    # With a positive root (tau2 = 0.9), starting slightly above it with ee < 0
+    # within atol should keep the positive estimate rather than truncating.
+    eff_het = np.array([0.0, 1.0, 2.0])
+    var_het = np.array([0.1, 0.1, 0.1])
+    tau2_het, converged_het = _fit_tau_iterative(
+        eff_het, var_het, tau2_start=0.9 + 1e-4, atol=1e-2
+    )
+    assert converged_het is True
+    assert_allclose(tau2_het, 0.9 + 1e-4, rtol=1e-12, atol=0)

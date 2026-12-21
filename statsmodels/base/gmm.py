@@ -148,8 +148,9 @@ class GMM(Model):
        products of small integer instruments, such as int8 dummies,
        overflowed, and those of boolean instruments were boolean.
 
-       Complex instruments are deprecated and give a ``FutureWarning``. They
-       will raise a ``TypeError`` after statsmodels 0.18 is released.
+       Complex instruments with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     results_class = "GMMResults"

@@ -4,7 +4,7 @@ import numpy as np
 from scipy.stats import norm, scoreatpercentile
 
 from statsmodels.nonparametric import kde_kernels as kernels
-from statsmodels.tools.validation import float_like
+from statsmodels.tools.validation import array_like, float_like
 
 
 def _select_sigma(x, percentile=25):
@@ -26,22 +26,22 @@ def _select_sigma(x, percentile=25):
 
     Returns
     -------
-    float
+    float or ndarray
         The smaller of the sample standard deviation and the normalized
-        inter-percentile range.
+        inter-percentile range, for each column if ``x`` is 2-d. The
+        standard deviation if the range is 0.
 
     References
     ----------
     Silverman (1986) p.47
     """
+    x = array_like(x, "x", dtype=np.floating, allow_complex=False)
     percentile, normalize = _normal_percentile_range(percentile)
-    iqr = scoreatpercentile(x, 100 - percentile) - scoreatpercentile(x, percentile)
+    upper = scoreatpercentile(x, 100 - percentile, axis=0)
+    iqr = upper - scoreatpercentile(x, percentile, axis=0)
     IQR = iqr / normalize
     std_dev = np.std(x, axis=0, ddof=1)
-    if IQR > 0:
-        return np.minimum(std_dev, IQR)
-    else:
-        return std_dev
+    return np.where(IQR > 0, np.minimum(std_dev, IQR), std_dev)
 
 
 def _normal_percentile_range(percentile):
@@ -128,14 +128,15 @@ def bw_scott(x, kernel=None):
     Parameters
     ----------
     x : array_like
-        Array for which to get the bandwidth
+        Array for which to get the bandwidth, 1-d, or 2-d with a variable in
+        each column
     kernel : CustomKernel instance, optional
         Unused
 
     Returns
     -------
-    bw : float
-        The estimate of the bandwidth
+    bw : float or ndarray
+        The estimate of the bandwidth, one for each column of a 2-d ``x``
 
     Notes
     -----
@@ -145,6 +146,19 @@ def bw_scott(x, kernel=None):
        IQR = np.subtract.reduce(np.percentile(x, [75,25]))
 
     If the IQR is 0, A = std(x, ddof=1).
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
+    .. versionchanged:: 0.16.0
+
+       The IQR of 2-d ``x`` is computed for each column, as the standard
+       deviation is, and no longer from all values together. pandas input
+       with missing values gives NaN, as an ndarray does, and a DataFrame
+       gives an ndarray.
 
     References
     ----------
@@ -164,14 +178,15 @@ def bw_silverman(x, kernel=None):
     Parameters
     ----------
     x : array_like
-        Array for which to get the bandwidth
+        Array for which to get the bandwidth, 1-d, or 2-d with a variable in
+        each column
     kernel : CustomKernel instance, optional
         Unused
 
     Returns
     -------
-    bw : float
-        The estimate of the bandwidth
+    bw : float or ndarray
+        The estimate of the bandwidth, one for each column of a 2-d ``x``
 
     Notes
     -----
@@ -181,6 +196,19 @@ def bw_silverman(x, kernel=None):
        IQR = np.subtract.reduce(np.percentile(x, [75,25]))
 
     If the IQR is 0, A = std(x, ddof=1).
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
+    .. versionchanged:: 0.16.0
+
+       The IQR of 2-d ``x`` is computed for each column, as the standard
+       deviation is, and no longer from all values together. pandas input
+       with missing values gives NaN, as an ndarray does, and a DataFrame
+       gives an ndarray.
 
     References
     ----------
@@ -203,15 +231,16 @@ def bw_normal_reference(x, kernel=None):
     Parameters
     ----------
     x : array_like
-        Array for which to get the bandwidth
+        Array for which to get the bandwidth, 1-d, or 2-d with a variable in
+        each column
     kernel : CustomKernel instance, optional
         Used to calculate the constant for the plug-in bandwidth.
         The default is a Gaussian kernel.
 
     Returns
     -------
-    bw : float
-        The estimate of the bandwidth
+    bw : float or ndarray
+        The estimate of the bandwidth, one for each column of a 2-d ``x``
 
     Notes
     -----
@@ -229,6 +258,19 @@ def bw_normal_reference(x, kernel=None):
     When using a Gaussian kernel this is equivalent to the 'scott' bandwidth up
     to two decimal places. This is the accuracy to which the 'scott' constant is
     specified.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
+    .. versionchanged:: 0.16.0
+
+       The IQR of 2-d ``x`` is computed for each column, as the standard
+       deviation is, and no longer from all values together. pandas input
+       with missing values gives NaN, as an ndarray does, and a DataFrame
+       gives an ndarray.
 
     References
     ----------
@@ -276,8 +318,8 @@ def select_bandwidth(x, bw, kernel, *, weights=None):
 
     Returns
     -------
-    bw : float
-        The estimate of the bandwidth
+    bw : float or ndarray
+        The estimate of the bandwidth, one for each column of a 2-d ``x``
 
     Other Parameters
     ----------------
@@ -301,6 +343,19 @@ def select_bandwidth(x, bw, kernel, *, weights=None):
     the variance of a weighted kernel density estimate. Observations with
     weight zero have no effect: the bandwidth is the bandwidth of the
     observations with positive weights.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
+    .. versionchanged:: 0.16.0
+
+       The IQR of 2-d ``x`` is computed for each column, as the standard
+       deviation is, and no longer from all values together. pandas input
+       with missing values gives NaN, as an ndarray does, and a DataFrame
+       gives an ndarray.
 
     References
     ----------

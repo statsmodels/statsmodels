@@ -74,7 +74,7 @@ from statsmodels.graphics import utils
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.stats._dunnett_t3 import _dunnett_t3
 from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import float_like, string_like
+from statsmodels.tools.validation import array_like, float_like, string_like
 
 
 class _GroupsStats:
@@ -563,6 +563,14 @@ class MultiComparison:
         If group_order does not contain all labels that are in groups, then
         only those observations are kept that have a label in group_order.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     """
 
     def __init__(self, data, groups, group_order=None):
@@ -570,7 +578,7 @@ class MultiComparison:
             raise ValueError(
                 f"data has {len(data):d} elements and groups has {len(groups):d}"
             )
-        self.data = np.asarray(data)
+        self.data = array_like(data, "data", dtype=np.floating, allow_complex=False)
         self.groups = groups = np.asarray(groups)
 
         # Allow for user-provided sorting of groups

@@ -6,6 +6,7 @@ License: Simplified-BSD
 """
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
+import contextlib
 import inspect
 from pathlib import Path
 import re
@@ -27,6 +28,7 @@ from statsmodels.datasets import macrodata, nile
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools.numdiff import approx_fprime, approx_hess3
 from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
     HessianInversionWarning,
     PrecisionWarning,
     ValueWarning,
@@ -1109,10 +1111,9 @@ def test_basic_endog():
     res = mod.filter([])
     assert_equal(res.filter_results.endog, [[1]])
 
-    mod = MLEModel(["a"], **kwargs)
     # raises error due to inability coerce string to numeric
-    with pytest.raises(ValueError):
-        mod.filter([])
+    with pytest.raises(ValueError, match="could not convert string to float"):
+        MLEModel(["a"], **kwargs)
 
     # Check that a different iterable tpyes give the expected result
     endog = [1.0, 2.0]
@@ -2114,9 +2115,7 @@ def test_dynamic_factor_fit_explosive_region():
     )
     res = mod.fit(method="nm", maxiter=20000, disp=False)
     mod_stationary = dynamic_factor.DynamicFactor(endog, k_factors=1, factor_order=1)
-    # L-BFGS-B takes 49 or 50 iterations, depending on the SciPy version;
-    # with the default maxiter=50 it did not converge with SciPy 1.14
-    res_stationary = mod_stationary.fit(maxiter=200, disp=False)
+    res_stationary = mod_stationary.fit(disp=False)
     assert res_stationary.mle_retvals["converged"]
     assert res.mle_retvals["converged"]
     assert abs(res.params[-1]) < 1
@@ -2686,6 +2685,45 @@ def test_append_unnamed_series():
     forecast = actual.forecast(2)
     assert forecast.index.equals(desired.forecast(2).index)
     assert_allclose(forecast, desired.forecast(2), rtol=1e-12)
+
+
+@pytest.mark.parametrize("form", ["DataFrame", "Float64", "Series"])
+@pytest.mark.parametrize(
+    "method, simple_differencing",
+    [("append", False), ("append", True), ("extend", True)],
+)
+def test_append_pandas_exog_ndarray_model(method, simple_differencing, form):
+    # A pandas exog for a model of ndarrays raised AttributeError in append,
+    # and in extend with simple differencing, which appends to the last
+    # observations. It gives the results of the same values as an ndarray
+    rng = np.random.default_rng(20261220)
+    endog = rng.standard_normal(40)
+    exog = rng.standard_normal((40, 1))
+    order = (1, int(simple_differencing), 0)
+    mod = sarimax.SARIMAX(
+        endog[:30],
+        exog=exog[:30],
+        order=order,
+        simple_differencing=simple_differencing,
+    )
+    res = mod.smooth([0.3, 0.5, 1.0])
+    new_exog = pd.DataFrame(exog[30:], columns=["x"])
+    if form == "Float64":
+        new_exog = new_exog.astype("Float64")
+    elif form == "Series":
+        new_exog = new_exog["x"]
+
+    actual = getattr(res, method)(endog[30:], exog=new_exog)
+    desired = getattr(res, method)(endog[30:], exog=exog[30:])
+    assert_allclose(actual.model.exog, desired.model.exog, rtol=1e-15)
+    assert_allclose(actual.llf, desired.llf, rtol=1e-12)
+    assert_allclose(actual.smoothed_state, desired.smoothed_state, rtol=1e-12)
+    exog_future = rng.standard_normal((2, 1))
+    assert_allclose(
+        actual.forecast(2, exog=exog_future),
+        desired.forecast(2, exog=exog_future),
+        rtol=1e-12,
+    )
 
 
 def _centered_jacobian(func, x):
@@ -3263,6 +3301,35 @@ def test_observed_information_matrix_small_units(scale):
     assert_allclose(info[1] * scale**4, info[0], rtol=1e-8)
 
 
+@pytest.mark.parametrize("scale", [1e-2, 1e-3])
+@pytest.mark.parametrize("approx_centered", [False, True])
+def test_harvey_finite_difference_small_units(scale, approx_centered):
+    # As above, the information matrix of the data rescaled by c, scaled back,
+    # is that of the original data, and so are the Harvey scores, which scale
+    # by c**-2. The reference are the complex-step derivatives of the original
+    # data, exact to rounding error. Finite differences took the steps of a
+    # parameter of 0.1 for the variances, far too large for data in small
+    # units. They are accurate to about 1e-7 (forward) and 1e-9 (centered).
+    params = np.array([1.2, 0.3])
+    rtol = 1e-8 if approx_centered else 1e-6
+    mods = []
+    for c in [1, scale]:
+        mod = structural.UnobservedComponents(
+            c * _AR1_ENDOG, "llevel", use_exact_diffuse=True
+        )
+        mod.ssm.tolerance = 0
+        mods.append(mod)
+    kwds = {"approx_complex_step": False, "approx_centered": approx_centered}
+    desired = mods[0].observed_information_matrix(params)
+    actual = mods[1].observed_information_matrix(scale**2 * params, **kwds)
+    assert_allclose(actual * scale**4, desired, rtol=rtol)
+    desired = mods[0].score_obs(params, method="harvey")
+    actual = mods[1].score_obs(scale**2 * params, method="harvey", **kwds)
+    # The errors scale with the largest score
+    atol = rtol * np.max(np.abs(desired))
+    assert_allclose(actual * scale**2, desired, rtol=rtol, atol=atol)
+
+
 @pytest.mark.parametrize("approx_centered", [False, True])
 def test_hessian_finite_difference_ar1(approx_centered):
     # Second derivatives by finite differences of finite differences are only
@@ -3277,7 +3344,93 @@ def test_hessian_finite_difference_ar1(approx_centered):
     assert_allclose(actual, cf.hessian / mod.nobs, rtol=0.1)
 
 
-COV_NOT_PSD = "Covariance matrix is not positive semidefinite"
+@pytest.mark.parametrize("scale", [1e-2, 1e-3])
+@pytest.mark.parametrize("approx_centered", [False, True])
+def test_finite_difference_derivatives_small_units_ar1(scale, approx_centered):
+    # Rescaling the data by c rescales the variance by c**2, and the first
+    # and second derivatives with respect to it by c**-2 and c**-4, so that,
+    # scaled back, the derivatives are those of the original data (closed
+    # form). Finite differences took the steps of a parameter of 0.1 for the
+    # variance, far too large for data in small units. The first derivatives
+    # are accurate to about 1e-7 (forward) and 1e-9 (centered). As in
+    # test_hessian_finite_difference_ar1, the second derivatives are far less
+    # accurate, and forward differences of forward differences lose more
+    # digits to the size of the loglikelihood, which grows in small units
+    # (15% for the AR coefficient at 1e-3, with the same steps as before), so
+    # they are checked to the precision that catches a wrong element or scale.
+    cf = _ar1_closed_form(_AR1_ENDOG, *_AR1_PARAMS)
+    mod = sarimax.SARIMAX(scale * _AR1_ENDOG, order=(1, 0, 0))
+    params = _AR1_PARAMS * [1, scale**2]
+    d = np.array([1, scale**2])
+    kwds = {"approx_complex_step": False, "approx_centered": approx_centered}
+    rtol = 1e-8 if approx_centered else 2e-6
+    hessian_rtol = 0.1 if approx_centered else 0.5
+    assert_allclose(mod.score(params, **kwds) * d, cf.score_obs.sum(0), rtol=rtol)
+    # The errors scale with the largest score
+    atol = rtol * np.max(np.abs(cf.score_obs))
+    actual = mod.score_obs(params, **kwds) * d
+    assert_allclose(actual, cf.score_obs, rtol=rtol, atol=atol)
+    actual = mod.opg_information_matrix(params, **kwds) * np.outer(d, d)
+    assert_allclose(actual, cf.opg, rtol=rtol)
+    with pytest.warns(PrecisionWarning, match="finite differences"):
+        actual = mod.hessian(params, **kwds) * np.outer(d, d)
+    assert_allclose(actual, cf.hessian / mod.nobs, rtol=hessian_rtol)
+    # The steps need the loglikelihood of each observation, which is not
+    # stored with memory conservation
+    mod.ssm.memory_no_likelihood = True
+    with pytest.warns(PrecisionWarning, match="finite differences"):
+        actual = mod.hessian(params, **kwds) * np.outer(d, d)
+    assert_allclose(actual, cf.hessian / mod.nobs, rtol=hessian_rtol)
+    assert mod.ssm.memory_no_likelihood
+
+
+@pytest.mark.parametrize("scale", [1e-2, 1e-3])
+def test_finite_difference_zero_variance_small_units(scale):
+    # A variance at zero, the boundary, has no step relative to it. Its step
+    # is that of its scale in one observation (here about that of the other
+    # variance), which follows the units of the data. As above, the scores of
+    # the rescaled data, scaled back, are those of the original data, whose
+    # complex-step derivatives are exact to rounding error. Forward
+    # differences are accurate to about 1e-7 here.
+    params = np.array([1.2, 0.0])
+    scores = []
+    for c, kwds in [(1, {}), (scale, {"approx_complex_step": False})]:
+        mod = structural.UnobservedComponents(
+            c * _AR1_ENDOG, "llevel", use_exact_diffuse=True
+        )
+        mod.ssm.tolerance = 0
+        scores.append(mod.score(c**2 * params, **kwds) * c**2)
+    assert_allclose(scores[1], scores[0], rtol=1e-6)
+
+
+def test_finite_difference_steps_natural_units():
+    # For data in natural units, where the scale of every parameter in one
+    # observation is above 0.1, the steps are the usual ones,
+    # EPS**(1/2) * max(|x|, 0.1), also for a coefficient below 0.1
+    endog = np.random.default_rng(0).standard_normal(200)
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0))
+    params = np.array([0.05, 1.0])
+    epsilon = np.finfo(float).eps ** (1 / 2) * np.maximum(np.abs(params), 0.1)
+    desired = approx_fprime(params, mod.loglike, epsilon=epsilon)
+    actual = mod.score(params, approx_complex_step=False)
+    assert_allclose(actual, desired, rtol=1e-14)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_finite_difference_steps_variance_below_rounding():
+    # A variance far below the rounding error of the loglikelihood, as
+    # estimates at the boundary often are, does not change the loglikelihood
+    # by a step relative to it, so that its scores give no scale. It keeps the
+    # usual step, EPS**(1/2) * 0.1, and no warning is raised
+    mod = structural.UnobservedComponents(_AR1_ENDOG, "llevel", use_exact_diffuse=True)
+    params = np.array([1.2, 1e-20])
+    epsilon = np.finfo(float).eps ** (1 / 2) * np.maximum(np.abs(params), 0.1)
+    desired = approx_fprime(params, mod.loglike, epsilon=epsilon)
+    actual = mod.score(params, approx_complex_step=False)
+    assert_allclose(actual, desired, rtol=1e-14)
+
+
+COV_NOT_PSD ="Covariance matrix is not positive semidefinite"
 
 
 @pytest.mark.parametrize(
@@ -3300,6 +3453,35 @@ def test_cov_params_approx_finite_difference(approx_centered, approx_type):
     # As above, the finite difference Hessian is only accurate to about 2%
     desired = np.linalg.inv(-cf.hessian)
     assert_allclose(res.cov_params_default, desired, rtol=0.1)
+
+
+@pytest.mark.parametrize("method", ["fit", "smooth", "filter"])
+def test_cov_kwds_not_changed(method):
+    # The dict of the caller is not changed, so that a second call with it
+    # uses the centered finite differences that it asks for. The keys were
+    # removed from it, and the second call used complex-step differentiation,
+    # whose variances differ here by 0.1% to 7%.
+    endog = np.random.default_rng(20261219).standard_normal(100)
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0))
+    func = getattr(mod, method)
+    args, kwds = ((), {"disp": False}) if method == "fit" else (([0.1, 1.0],), {})
+    cov_kwds = {"approx_complex_step": False, "approx_centered": True}
+    for _ in range(2):
+        with pytest.warns(PrecisionWarning, match="finite differences"):
+            res = func(*args, cov_type="approx", cov_kwds=cov_kwds, **kwds)
+        assert cov_kwds == {"approx_complex_step": False, "approx_centered": True}
+        assert "(centered finite differences)" in res.cov_kwds["description"]
+        with pytest.warns(PrecisionWarning, match="finite differences"):
+            hessian = mod.hessian(
+                res.params, approx_complex_step=False, approx_centered=True
+            )
+        desired = np.linalg.inv(-res.nobs_effective * hessian)
+        # An element that is exactly zero in desired is rounding error in
+        # cov_params() (-2.6e-18 against 0.0 on Pyodide), so atol is small
+        # relative to the largest element instead of zero
+        assert_allclose(
+            res.cov_params(), desired, rtol=1e-10, atol=1e-12 * np.abs(desired).max()
+        )
 
 
 def test_cov_params_approx_not_psd_warns():
@@ -4654,3 +4836,378 @@ def test_news_time_varying_dataset_beyond_end_message(comparison_type):
     match = f"providing an {comparison_type} dataset as the `comparison`"
     with pytest.raises(ValueError, match=match):
         res.news(endog[:nobs], exog=exog[:nobs], impact_date=22)
+
+
+def _nile_arma():
+    endog = nile.load_pandas().data["volume"].to_numpy().astype(float)
+    return sarimax.SARIMAX(endog, order=(1, 0, 1), trend="c")
+
+
+@pytest.mark.parametrize("fixed", [False, True])
+def test_fit_converged_short_of_maximum_warns(fixed):
+    # L-BFGS-B stops with its relative reduction test (factr) about 1 short of
+    # the maximum of the loglikelihood of this model in the units of the data,
+    # and reports convergence. The fit is not polished.
+    mod = _nile_arma()
+    if fixed:
+        with pytest.warns(ConvergenceWarning, match="reported convergence"):
+            res = mod.fit_constrained({"ma.L1": -0.2}, disp=False, polish=False)
+    else:
+        with pytest.warns(ConvergenceWarning, match="reported convergence"):
+            res = mod.fit(disp=False, polish=False)
+    retvals = res.mle_retvals
+    assert retvals["converged"]
+    assert "FACTR" in retvals["message"]
+    # The predicted increase is that of the score and of the outer product
+    # of gradients covariance of the results, which are computed separately
+    free = res._free_params_index if fixed else slice(None)
+    with mod.fix_params({"ma.L1": -0.2}) if fixed else contextlib.nullcontext():
+        score = mod.score(res.params[free], includes_fixed=False)
+    cov = res.cov_params_opg[free][:, free]
+    assert_allclose(retvals["predicted_gain"], 0.5 * score @ cov @ score, rtol=1e-6)
+    # The increase found is no more than the distance to the maximum, which
+    # BFGS finds from the estimate
+    kwargs = {"method": "bfgs", "gtol": 1e-8, "maxiter": 1000, "disp": False}
+    if fixed:
+        desired = mod.fit_constrained(
+            {"ma.L1": -0.2}, start_params=res.params[free], **kwargs
+        )
+    else:
+        desired = mod.fit(start_params=res.params, **kwargs)
+    assert 0.01 < retvals["found_gain"] <= desired.llf - res.llf
+    # At the maximum, nothing is left
+    assert desired.mle_retvals["predicted_gain"] < 1e-8
+    assert np.isnan(desired.mle_retvals["found_gain"])
+
+
+def test_fit_converged_at_boundary_does_not_warn():
+    # The variance of the level is 0 at the maximum, where the score of this
+    # variance is not 0, so that the predicted increase is large. No step
+    # increases the loglikelihood, and there is no warning.
+    endog = 10 * np.log(macrodata.load_pandas().data["realgdp"].to_numpy())
+    mod = structural.UnobservedComponents(endog, "lltrend")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res = mod.fit(disp=False)
+    assert res.mle_retvals["converged"]
+    # Where the variance stops near 0 depends on rounding: up to 5e-8 times
+    # the trend variance when the data change in the last digit
+    assert res.params[0] < 1e-6 * res.params[1]
+    assert res.mle_retvals["predicted_gain"] > 1
+    assert np.isnan(res.mle_retvals["found_gain"])
+    # The estimate is the maximum: BFGS from it gains very little. It stops
+    # with a loss of precision, which does not matter here.
+    desired = mod.fit(
+        start_params=res.params,
+        method="bfgs",
+        gtol=1e-8,
+        maxiter=1000,
+        disp=False,
+        warn_convergence=False,
+    )
+    assert desired.llf - res.llf < 1e-4
+
+
+@pytest.mark.parametrize("method", ["lbfgs", "nm"])
+def test_fit_converged_check_skipped(method):
+    # Neither warn_convergence=False without the polish nor another method
+    # are checked
+    mod = _nile_arma()
+    if method == "lbfgs":
+        kwargs = {"warn_convergence": False, "polish": False}
+    else:
+        kwargs = {"maxiter": 1000}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res = mod.fit(method=method, disp=False, **kwargs)
+    assert res.mle_retvals["converged"]
+    assert "predicted_gain" not in res.mle_retvals
+    assert "found_gain" not in res.mle_retvals
+
+
+@pytest.mark.parametrize("error", [np.linalg.LinAlgError, ValueError])
+def test_fit_converged_check_skips_failed_points(error, monkeypatch):
+    # A trial point of the check where the loglikelihood raises is skipped:
+    # the first trial point fails, and a shorter step is tried
+    mod = _nile_arma()
+    res = mod.fit(disp=False, warn_convergence=False, polish=False)
+    loglike = mod.loglike
+    calls = []
+
+    def failing_loglike(params, *args, **kwargs):
+        calls.append(params)
+        if len(calls) == 1:
+            raise error("cannot evaluate")
+        return loglike(params, *args, **kwargs)
+
+    monkeypatch.setattr(mod, "loglike", failing_loglike)
+    predicted, found = mod._remaining_gain(
+        res._results.params, res.mlefit.params, res.llf
+    )
+    assert len(calls) > 1
+    desired = loglike(calls[-1], transformed=False) - res.llf
+    assert_allclose(found, desired, rtol=1e-12)
+    assert found > 0.01
+    assert predicted > 0.01
+
+
+@pytest.mark.parametrize("where", ["score", "jacobian"])
+def test_fit_converged_check_not_finite(where, monkeypatch):
+    # A score that is not finite gives no prediction, and a Jacobian of the
+    # transformation that is not finite no step, without an error or a
+    # warning
+    mod = _nile_arma()
+    res = mod.fit(disp=False, warn_convergence=False, polish=False)
+    if where == "score":
+        score_obs = mod.score_obs
+
+        def nan_score_obs(*args, **kwargs):
+            out = score_obs(*args, **kwargs)
+            out[0, 0] = np.nan
+            return out
+
+        monkeypatch.setattr(mod, "score_obs", nan_score_obs)
+    else:
+        handle_params = mod.handle_params
+
+        def nan_untransformed(params, *args, **kwargs):
+            out = handle_params(params, *args, **kwargs)
+            if not kwargs.get("transformed", True):
+                out = np.full_like(out, np.nan)
+            return out
+
+        monkeypatch.setattr(mod, "handle_params", nan_untransformed)
+    predicted, found = mod._remaining_gain(
+        res._results.params, res.mlefit.params, res.llf
+    )
+    if where == "score":
+        assert np.isnan(predicted)
+    else:
+        assert predicted > 0.01
+    assert np.isnan(found)
+    # The model is left at the estimate
+    assert_allclose(mod.ssm["state_cov"], [[res.params[-1]]], rtol=1e-12)
+
+
+def test_fit_lbfgs_default_maxiter():
+    # L-BFGS-B takes about 70 iterations for this dynamic factor model. With
+    # maxiter=50, the default before 0.16.0, it stopped about 7 short of the
+    # maximum, and with the default of 500 it reaches it.
+    dta = macrodata.load_pandas().data[["realgdp", "realcons", "realinv"]]
+    endog = np.diff(np.log(dta.to_numpy()), axis=0)
+    mod = dynamic_factor.DynamicFactor(endog, k_factors=1, factor_order=1)
+    res = mod.fit(disp=False)
+    assert res.mle_settings["maxiter"] == 500
+    assert res.mle_retvals["converged"]
+    # The maximum, which BFGS with the complex-step score finds from the
+    # estimate. The tolerance is that of the convergence check, well above the
+    # difference of about 7e-4 that is left.
+    desired = mod.fit(
+        start_params=res.params,
+        method="bfgs",
+        optim_score="approx",
+        gtol=1e-9,
+        maxiter=1000,
+        disp=False,
+    )
+    assert desired.mle_retvals["converged"]
+    assert_allclose(res.llf, desired.llf, rtol=0, atol=0.01)
+    # A maxiter that is given is used
+    with pytest.warns(ConvergenceWarning, match="failed to converge"):
+        short = mod.fit(disp=False, maxiter=50)
+    assert short.mle_settings["maxiter"] == 50
+    assert not short.mle_retvals["converged"]
+    assert desired.llf - short.llf > 1
+
+
+@pytest.mark.parametrize("method", ["bfgs", "nm"])
+def test_fit_default_maxiter_other_methods(method):
+    # The default maxiter of the other methods is still 50
+    res = _nile_arma().fit(method=method, disp=False, warn_convergence=False)
+    assert res.mle_settings["maxiter"] == 50
+
+
+def _lgdp_arima():
+    # L-BFGS-B stops with a failed line search about 0.018 short of the
+    # maximum of the loglikelihood of this model: the growth rates as
+    # fractions are in small units
+    endog = np.log(macrodata.load_pandas().data["realgdp"].to_numpy())
+    return sarimax.SARIMAX(endog, order=(1, 1, 0))
+
+
+@pytest.mark.parametrize("converged", [True, False])
+def test_fit_polish(converged):
+    # A fit that converged short of the maximum (Nile) and one that did not
+    # converge (log GDP) are polished to the maximum, without a warning
+    mod = _nile_arma() if converged else _lgdp_arima()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res = mod.fit(disp=False)
+    # The results and settings of L-BFGS-B are kept
+    retvals = res.mle_retvals
+    assert retvals["converged"] is converged
+    assert ("FACTR" if converged else "ABNORMAL") in retvals["message"]
+    assert res.mle_settings["optimizer"] == "lbfgs"
+    # The maximum, which BFGS finds from the estimate. The tolerance is well
+    # above the difference of at most 6e-5 that is left, and well below the
+    # differences of 1.08 and 0.018 without the polish.
+    desired = mod.fit(
+        start_params=res.params,
+        method="bfgs",
+        gtol=1e-9,
+        maxiter=1000,
+        disp=False,
+        warn_convergence=False,
+    )
+    assert_allclose(res.llf, desired.llf, rtol=0, atol=1e-3)
+    # The check at the estimate finds nothing
+    assert retvals["predicted_gain"] < 0.01
+    assert np.isnan(retvals["found_gain"])
+    # The estimate is the point of the optimizer
+    params = mod.handle_params(res.mlefit.params, transformed=False)
+    assert_allclose(params, res.params, rtol=1e-13)
+    polish = retvals["polish"]
+    assert polish["ran"]
+    assert polish["converged"]
+    assert polish["steps"] > 0
+    assert polish["iterations"] > 0
+    assert isinstance(polish["message"], str)
+    assert_allclose(polish["llf_after"], res.llf, rtol=1e-13)
+    # Without the polish, the fit stops short and warns
+    match = "reported convergence" if converged else "failed to converge"
+    with pytest.warns(ConvergenceWarning, match=match):
+        unpolished = mod.fit(disp=False, polish=False)
+    assert "polish" not in unpolished.mle_retvals
+    assert_allclose(polish["llf_before"], unpolished.llf, rtol=1e-13)
+    assert desired.llf - unpolished.llf > 0.01
+
+
+def test_fit_polish_fixed_params():
+    # The polish of a fit with a fixed parameter keeps it fixed and reaches
+    # the maximum of the other parameters
+    mod = _nile_arma()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res = mod.fit_constrained({"ma.L1": -0.2}, disp=False)
+    assert res.mle_retvals["polish"]["ran"]
+    assert res.params[2] == -0.2
+    free = res._free_params_index
+    desired = mod.fit_constrained(
+        {"ma.L1": -0.2},
+        start_params=res.params[free],
+        method="bfgs",
+        gtol=1e-9,
+        maxiter=1000,
+        disp=False,
+        warn_convergence=False,
+    )
+    assert_allclose(res.llf, desired.llf, rtol=0, atol=1e-3)
+    assert desired.llf - res.mle_retvals["polish"]["llf_before"] > 0.01
+
+
+def test_fit_polish_maxiter_given():
+    # A fit that did not converge with a maxiter that is given is not
+    # polished, and it warns as without the polish
+    mod = _lgdp_arima()
+    with pytest.warns(ConvergenceWarning, match="Maximum Likelihood"):
+        res = mod.fit(disp=False, maxiter=500)
+    assert res.mle_retvals["polish"] == {"ran": False}
+    assert "predicted_gain" not in res.mle_retvals
+    unpolished = mod.fit(disp=False, warn_convergence=False, polish=False)
+    assert_allclose(res.llf, unpolished.llf, rtol=1e-13)
+    # A converged fit is polished, also with warn_convergence=False
+    unpolished = _nile_arma().fit(disp=False, warn_convergence=False, polish=False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res = _nile_arma().fit(disp=False, maxiter=500, warn_convergence=False)
+    assert res.mle_retvals["polish"]["ran"]
+    assert res.mle_retvals["polish"]["converged"]
+    assert res.llf - unpolished.llf > 1
+
+
+def test_fit_polish_not_needed():
+    # A fit that is at the maximum is not polished
+    endog = 10 * np.log(macrodata.load_pandas().data["realgdp"].to_numpy())
+    mod = structural.UnobservedComponents(endog, "lltrend")
+    res = mod.fit(disp=False)
+    assert res.mle_retvals["polish"] == {"ran": False}
+    unpolished = mod.fit(disp=False, polish=False)
+    assert_allclose(res.params, unpolished.params, rtol=1e-13)
+
+
+def test_fit_polish_still_short_warns(monkeypatch):
+    # If the polish does not reach the maximum, the fit warns as without it.
+    # Here BFGS cannot evaluate the score and only one step is taken.
+    mod = _nile_arma()
+
+    def failing_score(*args, **kwargs):
+        raise ValueError("cannot evaluate")
+
+    monkeypatch.setattr(mod, "score", failing_score)
+    monkeypatch.setattr("statsmodels.tsa.statespace.mlemodel._POLISH_STEPS", 1)
+    with pytest.warns(ConvergenceWarning, match="reported convergence"):
+        res = mod.fit(disp=False)
+    polish = res.mle_retvals["polish"]
+    assert polish["steps"] == 1
+    assert polish["iterations"] == 0
+    assert polish["message"] == "ValueError: cannot evaluate"
+    assert not polish["converged"]
+    assert polish["llf_after"] > polish["llf_before"]
+    assert_allclose(res.llf, polish["llf_after"], rtol=1e-13)
+    assert res.mle_retvals["found_gain"] > 0.01
+
+
+def test_fit_polish_steps_end_at_failed_point(monkeypatch):
+    # The steps of the polish end at a point where the scores cannot be
+    # evaluated, and BFGS starts from the last point reached
+    mod = _nile_arma()
+    opg_step = mod._opg_step
+    calls = []
+
+    def failing_step(*args, **kwargs):
+        calls.append(1)
+        # The first call is the check of the estimate of L-BFGS-B
+        if len(calls) == 2:
+            raise np.linalg.LinAlgError("cannot evaluate")
+        return opg_step(*args, **kwargs)
+
+    monkeypatch.setattr(mod, "_opg_step", failing_step)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res = mod.fit(disp=False)
+    polish = res.mle_retvals["polish"]
+    assert polish["steps"] == 0
+    assert polish["iterations"] > 0
+    assert polish["converged"]
+    assert polish["llf_after"] - polish["llf_before"] > 1
+
+
+def test_fit_polish_step_follows_transformation():
+    # Near the bound of the autoregressive coefficient, the step of the
+    # untransformed parameters, mapped from the step of the transformed ones,
+    # moves it from 1 to -1. There the loglikelihood of this model, with the
+    # regression coefficients in the state, is evaluated inaccurately and is
+    # far higher than at the maximum. The polish does not take such a step.
+    data = results_sarimax.friedman2_mle["data"]
+    exog = np.column_stack([np.ones(len(data["m2"])), data["m2"]]) / 10.0
+    mod = sarimax.SARIMAX(
+        np.asarray(data["consump"]),
+        exog=exog,
+        order=(1, 0, 1),
+        mle_regression=False,
+        simple_differencing=True,
+        hamilton_representation=True,
+    )
+    params = np.array([0.999999, 0.253246, 100.793527])
+    unconstrained = mod.untransform_params(params)
+    llf = mod.loglike(params)
+    _, point, value = mod._opg_step(params, unconstrained, llf, 1e-4)
+    assert mod.transform_params(point)[0] < -0.99
+    assert value - llf > 100
+    _, point, value = mod._opg_step(params, unconstrained, llf, 1e-4, linear=True)
+    assert point is None or mod.transform_params(point)[0] > 0.99
+    # The polished fit stays close to the maximum near 1
+    with warns_or_none(ConvergenceWarning, match="The optimizer reported"):
+        res = mod.fit(disp=False)
+    assert res.params[0] > 0.9
+    assert res.llf < -336

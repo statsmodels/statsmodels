@@ -15,12 +15,43 @@ import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
+from scipy import stats
 
 import statsmodels.api as sm
+from statsmodels.base.transform import BoxCox
 from statsmodels.discrete.count_model import ZeroInflatedPoisson
+from statsmodels.distributions.copula.api import (
+    ArchimedeanCopula,
+    ClaytonCopula,
+    ExtremeValueCopula,
+    FrankCopula,
+    GumbelCopula,
+    StudentTCopula,
+)
+from statsmodels.distributions.copula.archimedean import tau_frank
+from statsmodels.distributions.copula.depfunc_ev import (
+    AsymLogistic,
+    AsymMixed,
+    AsymNegLogistic,
+)
+from statsmodels.distributions.copula.transforms import (
+    TransfClayton,
+    TransfFrank,
+    TransfGumbel,
+)
 from statsmodels.distributions.empirical_distribution import monotone_fn_inverter
+from statsmodels.distributions.skewt import ACSkewT_gen
 from statsmodels.emplike.aft_el import emplikeAFT
+from statsmodels.gam.smooth_basis import (
+    CubicSplines,
+    PolynomialSmoother,
+    UnivariateCubicSplines,
+    UnivariatePolynomialSmoother,
+    get_knots_bsplines,
+)
 from statsmodels.imputation.ros import impute_ros
+from statsmodels.multivariate.multivariate_ols import multivariate_stats
+from statsmodels.nonparametric import kde_kernels, kernels
 from statsmodels.nonparametric.api import (
     KDEMultivariate,
     KDEMultivariateConditional,
@@ -29,20 +60,63 @@ from statsmodels.nonparametric.api import (
 )
 from statsmodels.othermod.betareg import BetaModel
 from statsmodels.regression.gmm import IVGMM
+from statsmodels.robust import norms
+from statsmodels.robust.covariance import cov_gk, cov_gk1, cov_weighted, mahalanobis
+from statsmodels.robust.scale import HuberScale
+from statsmodels.robust.tools import scale_bias_cov_biw
 from statsmodels.stats import multivariate, proportion, rates
+from statsmodels.stats.contrast import contrastfromcols
+from statsmodels.stats.correlation_tools import FactoredPSDMatrix, kernel_covariance
+from statsmodels.stats.covariance import transform_corr_normal
 from statsmodels.stats.descriptivestats import describe
 from statsmodels.stats.diagnostic import breaks_cusumolsresid, linear_lm
-from statsmodels.stats.meta_analysis import effectsize_smd
+from statsmodels.stats.diagnostic_gen import cov_multinomial
+from statsmodels.stats.meta_analysis import combine_effects, effectsize_smd
+from statsmodels.stats.moment_helpers import cov2corr
+from statsmodels.stats.multitest import local_fdr
+from statsmodels.stats.oneway import anova_generic
 from statsmodels.stats.power import (
     NormalIndPower,
     TTestIndPower,
+    nct_sf,
     normal_power_het,
     tt_solve_power,
+    ttest_power_het,
+)
+from statsmodels.stats.sandwich_covariance import (
+    S_hac_simple,
+    S_nw_panel,
+    S_white_simple,
+    weights_bartlett,
 )
 from statsmodels.stats.stattools import durbin_watson
 from statsmodels.stats.weightstats import ttost_ind, ttost_paired
+from statsmodels.tools.eval_measures import (
+    aic,
+    aic_sigma,
+    aicc,
+    aicc_sigma,
+    bic,
+    bic_sigma,
+    hqic,
+    hqic_sigma,
+)
+from statsmodels.tools.tools import nan_dot
+from statsmodels.tsa.ar_model import sumofsq
 from statsmodels.tsa.arima.model import ARIMA
-from statsmodels.tsa.statespace.tools import companion_matrix, diff, is_invertible
+from statsmodels.tsa.regime_switching.markov_switching import cy_kim_smoother_log
+from statsmodels.tsa.statespace.kalman_filter import KalmanFilter
+from statsmodels.tsa.statespace.tools import (
+    companion_matrix,
+    constrain_stationary_multivariate,
+    constrain_stationary_multivariate_python,
+    constrain_stationary_univariate,
+    diff,
+    is_invertible,
+    solve_discrete_lyapunov,
+)
+from statsmodels.tsa.varma_process import VarmaPoly, varfilter
+from statsmodels.tsa.vector_ar.util import acf_to_acorr
 
 DTYPES = [np.int8, np.uint8, np.int16]
 # Realistic magnitudes that fit the dtype; their squares and sums do not
@@ -200,6 +274,9 @@ def _impute_ros(make):
     # ROS with 30% censored and substitution with 90% censored
     censored = rng.random(40) < 0.3
     mostly_censored = rng.random(40) < 0.9
+    # ROS cannot impute values above the largest uncensored observation
+    largest = observations == observations.max()
+    censored[largest] = mostly_censored[largest] = False
     return (
         impute_ros(observations, censored),
         impute_ros(observations, mostly_censored),
@@ -266,6 +343,16 @@ def _ttost(make):
     return pvalue, *lower[:2], *upper[:2], pvalue_log, *lower_log[:2], *upper_log[:2]
 
 
+def _information_criteria(make):
+    # the log of an int8 or uint8 nobs or sigma2 was half precision
+    (nobs,) = _scalars(make, 120)
+    sigma2 = make(4, positive=True)
+    return (
+        *(ic(-250.0, nobs, 3) for ic in (aic, aicc, bic, hqic)),
+        *(ic(sigma2, nobs, 3) for ic in (aic_sigma, aicc_sigma, bic_sigma, hqic_sigma)),
+    )
+
+
 def _power(make):
     # nobs2 = nobs1 * ratio and the degrees of freedom overflowed
     (nobs,) = _scalars(make, 120)
@@ -274,6 +361,7 @@ def _power(make):
         NormalIndPower().power(0.3, nobs, 0.05, ratio=2),
         tt_solve_power(effect_size=0.2, nobs=nobs, alpha=0.05),
         normal_power_het(0.2, nobs, 0.05, std_null=1.0, std_alternative=1.2),
+        ttest_power_het(0.2, nobs, 0.05, std_null=1.0, std_alternative=1.2),
     )
 
 
@@ -308,6 +396,298 @@ def _cov_oneway(make):
     return res.statistic, res.pvalue, res.statistic_chi2, res.pvalue_chi2
 
 
+def _fixed(make, values):
+    # Fixed values that fit every dtype under test
+    return np.array(values).astype(make.dtype)
+
+
+def _boxcox(make):
+    # the log of int8 and uint8 data was half precision
+    x = make(60, positive=True)
+    box_cox = BoxCox()
+    return (
+        *box_cox.transform_boxcox(x, method="loglik"),
+        box_cox.transform_boxcox(x, 0.0)[0],
+    )
+
+
+def _gam_smoothers(make):
+    # powers of small integer data overflowed, and x - min of the spline
+    # domain and the range of equally spaced knots wrapped around
+    x = make((50, 2))
+    return (
+        PolynomialSmoother(x, degrees=[3, 3]).basis,
+        UnivariatePolynomialSmoother(x[:, 0], degree=3).basis,
+        CubicSplines(x, df=[5, 5]).basis,
+        UnivariateCubicSplines(x[:, 0], df=5).basis,
+        get_knots_bsplines(x[:, 0], df=6, spacing="equal"),
+    )
+
+
+def _robust_covariance(make):
+    # sums and differences of small integer data wrapped around, weighted
+    # cross products overflowed, and np.sqrt of an int8 covariance is half
+    # precision
+    x = make((40, 2))
+    cov = _fixed(make, [[30, 10], [10, 20]])
+    return (
+        cov_gk1(x[:, 0], x[:, 1]),
+        cov_gk(x),
+        *cov_weighted(x, make(40, positive=True)),
+        mahalanobis(x, cov=cov),
+    )
+
+
+def _nonparametric_kernels(make):
+    # squared differences of small integer points overflowed, and absolute
+    # differences of unsigned ordered levels wrapped around
+    xi, x = make(30), _fixed(make, 7)
+    levels, level = _fixed(make, [0, 1, 2, 3, 4, 5]), _fixed(make, 3)
+    return (
+        kernels.gaussian(20.0, xi, x),
+        # points below 90 wrapped around for uint8, and int8 overflowed
+        kernels.tricube(200.0, xi, _fixed(make, 90)),
+        kernels.gaussian_convolution(20.0, xi, x),
+        kernels.gaussian_cdf(20.0, xi, x),
+        kernels.wang_ryzin(0.5, levels, level),
+        kernels.wang_ryzin_reg(0.5, levels, level),
+    )
+
+
+def _stationarity_transforms(make):
+    # the univariate transform was truncated to the integer dtype, small
+    # integer input selected single precision, and a - I wrapped around for an
+    # unsigned transition matrix
+    variance = _fixed(make, [[4, 1], [1, 3]])
+    unconstrained = _fixed(make, [[1, 2, 0, 1], [3, 1, 2, 0]])
+    return (
+        constrain_stationary_univariate(make(3)),
+        *constrain_stationary_multivariate(
+            unconstrained, variance, transform_variance=True
+        ),
+        constrain_stationary_multivariate_python(
+            unconstrained, variance, transform_variance=True
+        )[1],
+        solve_discrete_lyapunov(_fixed(make, [[0, 1], [0, 0]]), np.eye(2)),
+    )
+
+
+def _kalman_filter(make):
+    # small integer endog and system matrices selected single precision
+    matrices = {
+        "design": [[1, 0]],
+        "obs_intercept": [1],
+        "obs_cov": [[4]],
+        "transition": [[0, 1], [0, 0]],
+        "state_intercept": [2, 0],
+        "selection": [[1], [0]],
+        "state_cov": [[9]],
+    }
+    kf = KalmanFilter(
+        1, 2, k_posdef=1, **{k: _fixed(make, v) for k, v in matrices.items()}
+    )
+    kf.bind(make(50))
+    kf.initialize_known(np.array([1.0, 0.0]), 10 * np.eye(2))
+    res = kf.filter()
+    return res.llf, res.filtered_state
+
+
+def _varma_tools(make):
+    # the reduced form had the integer dtype, the filter and the squares of
+    # small integer data overflowed, and np.sqrt of int8 autocovariances is
+    # half precision
+    apoly = _fixed(make, [[[2, 0], [0, 1]], [[1, 1], [0, 1]]])
+    acov = _fixed(make, [[[50, 20], [20, 60]], [[10, 5], [5, 12]]])
+    with pytest.warns(FutureWarning, match="varfilter in statsmodels.tsa"):
+        filtered = varfilter(make((50, 2)), _fixed(make, [[1, 2], [3, 1]]))
+    return (
+        VarmaPoly(apoly).reduceform(apoly),
+        filtered,
+        acf_to_acorr(acov),
+        sumofsq(make(50)),
+    )
+
+
+def _kernel_covariance(make):
+    # squared bandwidths and squared distances of small integer locations
+    # overflowed
+    exog, loc = make((40, 2)), make(40)
+    groups = np.repeat(np.arange(8), 5)
+    cov = kernel_covariance(exog, loc, groups, bw=_fixed(make, [20]))
+    return cov(_fixed(make, [3]), _fixed(make, [10]))
+
+
+def _factored_psd_matrix(make):
+    # np.sqrt of int8 and uint8 diagonals is half precision, and the products
+    # of the root overflowed
+    root = _fixed(make, [[12, 11], [10, 12], [11, 10]])
+    mat = FactoredPSDMatrix(_fixed(make, [4, 9, 16]), root)
+    return mat.to_matrix(), mat.scales, mat.logdet()
+
+
+def _correlation(make):
+    # the standard deviations and arcsin of int8 and uint8 values are half
+    # precision
+    cov = _fixed(make, [[10, 3, 2], [3, 10, 3], [2, 3, 10]])
+    corr = _fixed(make, [[1, 0, 0], [0, 1, 1], [0, 1, 1]])
+    return (
+        *cov2corr(cov, return_std=True),
+        transform_corr_normal(corr, "quadrant", return_var=True)[1],
+    )
+
+
+def _sandwich_inner(make):
+    # the inner products of small integer scores overflowed
+    scores = make((60, 2))
+    return (
+        S_white_simple(scores),
+        S_hac_simple(scores, nlags=2),
+        S_nw_panel(scores, weights_bartlett(2), [(0, 30), (30, 60)]),
+    )
+
+
+def _stats_misc(make):
+    # (nobs - 1) * variances overflowed, np.sqrt of int8 and uint8 variances
+    # and proportions is half precision, and negating unsigned values wrapped
+    # around
+    anova = anova_generic(
+        _fixed(make, [10, 12, 15]),
+        _fixed(make, [40, 50, 60]),
+        _fixed(make, [100, 110, 120]),
+        use_var="equal",
+    )
+    meta = combine_effects(make(8), make(8, positive=True))
+    return (
+        anova.statistic,
+        anova.pvalue,
+        meta.summary_frame().to_numpy(),
+        proportion.proportion_effectsize(
+            _fixed(make, [0, 1, 1, 0, 1, 1]), _fixed(make, [1, 0, 1, 0, 0, 1])
+        ),
+        cov_multinomial(_fixed(make, np.eye(4)[[0, 2, 1, 3, 2, 0, 1, 1, 3, 2]])),
+        nct_sf(*_scalars(make, 2, 20, 1)),
+        contrastfromcols(_fixed(make, [[1, 2, 0], [0, 1, 3]]), make((30, 3))),
+    )
+
+
+def _local_fdr(make):
+    # the design matrix of integer z-scores had an integer dtype
+    rng = np.random.default_rng(1218)
+    zscores = np.clip(np.round(1.5 * rng.standard_normal(400)) + 5, 0, 10)
+    return local_fdr(
+        zscores.astype(make.dtype), null_pdf=stats.norm(5, 1.5).pdf, deg=5
+    )
+
+
+def _frank(make):
+    # theta 1 uses the series expansion of tau, the others the Debye function
+    thetas = _scalars(make, 1, 5, 60)
+    return tuple(tau_frank(theta) for theta in thetas) + (
+        FrankCopula(theta=thetas[1]).tau(),
+    )
+
+
+def _copulas(make):
+    # copula parameters given as NumPy integer scalars
+    two, three, five = _scalars(make, 2, 3, 5)
+    u = np.random.default_rng(1219).uniform(0.05, 0.95, (25, 2))
+    out = []
+    for cop in (
+        ClaytonCopula(theta=two),
+        FrankCopula(theta=three),
+        GumbelCopula(theta=three),
+        ArchimedeanCopula(TransfFrank(), args=(three,)),
+        ExtremeValueCopula(AsymLogistic(), args=(0.5, 0.8, two)),
+    ):
+        out += [cop.cdf(u), cop.pdf(u), cop.logpdf(u)]
+    # the parameter as an argument of the method
+    clayton = ClaytonCopula()
+    out += [clayton.cdf(u, args=(two,)), clayton.pdf(u, args=(two,))]
+    t_copula = StudentTCopula(corr=[[1.0, 0.4], [0.4, 1.0]], df=five)
+    out += [t_copula.pdf(u), t_copula.logpdf(u), t_copula.tau()]
+    return tuple(out)
+
+
+def _copula_generators(make):
+    # the generators and dependence functions, called directly
+    one, two, three = _scalars(make, 1, 2, 3)
+    t = np.linspace(0.05, 0.95, 9)
+    phi = np.linspace(0.2, 3.0, 9)
+    clayton, frank, gumbel = TransfClayton(), TransfFrank(), TransfGumbel()
+    neg_logistic = AsymNegLogistic()
+    return (
+        clayton.evaluate(t, two),
+        clayton.deriv(t, two),
+        clayton.deriv2(t, two),
+        clayton.deriv_inverse(phi, two),
+        frank.evaluate(t, three),
+        frank.inverse(phi, three),
+        frank.deriv2_inverse(phi, three),
+        frank.deriv3_inverse(phi, three),
+        frank.deriv4_inverse(phi, three),
+        gumbel.deriv(t, two),
+        gumbel.deriv3_inverse(phi, two),
+        AsymLogistic().deriv2(t, 0.5, 0.8, two),
+        neg_logistic(t, 0.5, 0.8, two),
+        neg_logistic.deriv(t, 0.5, 0.8, two),
+        neg_logistic.deriv2(t, 0.5, 0.8, two),
+        # an int k keeps theta + k in uint8, so its negation wrapped around
+        AsymMixed().deriv(t, one, 0),
+    )
+
+
+def _skewt(make):
+    df, alpha = _scalars(make, 5, 2)
+    x = np.linspace(-2.0, 2.0, 11)
+    dist = ACSkewT_gen(name="skewt")
+    return (
+        dist.pdf(x, df, 2.0),
+        dist.logpdf(x, df, 2.0),
+        dist.stats(6.0, alpha, moments="mvsk"),
+    )
+
+
+def _robust_constants(make):
+    one, two, four, five = _scalars(make, 1, 2, 4, 5)
+    z = np.linspace(-6.0, 6.0, 25)
+    out = []
+    for norm in (norms.RamsayE(a=one), norms.StudentT(c=2.0, df=four)):
+        out += [norm.rho(z), norm.psi(z), norm.weights(z)]
+    resid = np.random.default_rng(1219).standard_normal(100)
+    out += [HuberScale(d=two)(98, 100, resid), scale_bias_cov_biw(five, 3)]
+    return tuple(out)
+
+
+def _kernel_bandwidth(make):
+    # the density divides by nobs * h, which overflowed for an int8 h
+    (three,) = _scalars(make, 3)
+    xs = np.random.default_rng(1219).standard_normal(60) * 3
+    out = []
+    for kernel in (kde_kernels.Gaussian, kde_kernels.Epanechnikov):
+        out.append(kernel(h=three).density(xs, 0.5))
+        k = kernel(h=2.0)
+        k.seth(three)
+        out.append(k.density(xs, 0.5))
+    return tuple(out)
+
+
+def _multivariate_stats(make):
+    # the ranks p < q wrapped around in p - q for uint8
+    p, q = _scalars(make, 2, 3)
+    # squared canonical correlations, one for each of the min(p, q) roots
+    eigenvals = np.array([0.6, 0.25])
+    return multivariate_stats(eigenvals, p, q, 96).to_numpy(dtype=float)
+
+
+def _kim_smoother(make):
+    # log probabilities, which are not integers in practice, only checked for
+    # the conversion
+    transition = np.array([[0.9, 0.2], [0.1, 0.8]])[:, :, None]
+    predicted = _fixed(make, np.arange(60).reshape(2, 30) % 3)
+    filtered = _fixed(make, np.arange(60).reshape(2, 30) % 4)
+    return cy_kim_smoother_log(transition, predicted, filtered)
+
+
 CASES = {
     "ARIMA": _arima,
     "GLM exposure": _glm_exposure,
@@ -334,12 +714,35 @@ CASES = {
     # the start parameters difference exog, which wrapped around for uint8
     "confint_poisson and test_poisson": _poisson_1samp,
     "effectsize_smd": _effectsize_smd,
+    "information criteria": _information_criteria,
     "power of the t and normal tests": _power,
     "power of two-sample proportions and rates": _power_2indep,
     "proportions of two samples": _proportions_2indep,
     "rates of two samples": _rates_2indep,
     "test_cov_oneway": _cov_oneway,
     "ttost_paired and ttost_ind": _ttost,
+    "FactoredPSDMatrix": _factored_psd_matrix,
+    "KalmanFilter": _kalman_filter,
+    "anova_generic, combine_effects and other stats functions": _stats_misc,
+    "cov2corr and transform_corr_normal": _correlation,
+    "kernel_covariance": _kernel_covariance,
+    "BoxCox": _boxcox,
+    "FrankCopula and tau_frank": _frank,
+    "copulas": _copulas,
+    "copula generators and dependence functions": _copula_generators,
+    "ACSkewT_gen": _skewt,
+    "robust norms and scales": _robust_constants,
+    "kernel bandwidth": _kernel_bandwidth,
+    "multivariate_stats": _multivariate_stats,
+    "cy_kim_smoother_log": _kim_smoother,
+    "nan_dot": lambda make: nan_dot(make((5, 3)), make((3, 4))),
+    "gam smoothers": _gam_smoothers,
+    "local_fdr": _local_fdr,
+    "nonparametric kernels": _nonparametric_kernels,
+    "robust covariance": _robust_covariance,
+    "sandwich inner products": _sandwich_inner,
+    "statespace stationarity transforms": _stationarity_transforms,
+    "varma tools": _varma_tools,
     "SARIMAX differenced exog": lambda make: sm.tsa.SARIMAX(
         np.cumsum(np.random.default_rng(1218).standard_normal(150)),
         exog=make((150, 2)),
@@ -361,6 +764,83 @@ def test_integer_input(name, dtype):
         assert_allclose(np.asarray(act, dtype=float), exp, rtol=1e-10)
 
 
+def _as_kind(values, kind):
+    values = np.asarray(values)
+    if kind == "Int8":
+        return (pd.DataFrame if values.ndim == 2 else pd.Series)(values, dtype=kind)
+    # a NumPy scalar for a scalar value
+    return values.astype(kind)[()]
+
+
+def _boxcox_kinds(convert):
+    x = convert(np.r_[1:10, 2:8])
+    box_cox = BoxCox()
+    return (
+        *box_cox.transform_boxcox(x, method="loglik"),
+        box_cox.transform_boxcox(x, 0.5)[0],
+    )
+
+
+def _mahalanobis_kinds(convert):
+    x = np.random.default_rng(1219).standard_normal((20, 2))
+    return mahalanobis(x, cov=convert([[30, 10], [10, 20]]))
+
+
+def _proportions_kinds(convert):
+    counts = [convert(v) for v in (45, 100, 62, 95)]
+    out = []
+    for compare in ("diff", "ratio", "odds-ratio"):
+        res = proportion.test_proportions_2indep(*counts, compare=compare)
+        out += [res.statistic, res.pvalue]
+    return tuple(out)
+
+
+def _power_equivalence_kinds(convert):
+    nobs = convert([50, 100, 120])
+    return (
+        rates.power_equivalence_poisson_2indep(5.0, 5.2, nobs, 0.8, 1.25),
+        rates.power_equivalence_neginb_2indep(5.0, 5.2, nobs, 0.8, 1.25),
+    )
+
+
+def _varmax_kinds(convert):
+    y = np.random.default_rng(1219).integers(1, 9, (60, 2))
+    return sm.tsa.VARMAX(convert(y), order=(1, 0)).endog
+
+
+# array_like(..., dtype=np.floating) also converts half precision data, which
+# were used in half precision, and object arrays and pandas nullable dtypes,
+# which raised or were kept as object arrays
+KIND_CASES = [
+    ("BoxCox", _boxcox_kinds, "float16"),
+    ("BoxCox", _boxcox_kinds, "object"),
+    ("BoxCox", _boxcox_kinds, "Int8"),
+    ("mahalanobis", _mahalanobis_kinds, "float16"),
+    ("mahalanobis", _mahalanobis_kinds, "object"),
+    ("mahalanobis", _mahalanobis_kinds, "Int8"),
+    ("test_proportions_2indep", _proportions_kinds, "float16"),
+    ("power_equivalence", _power_equivalence_kinds, "float16"),
+    ("VARMAX", _varmax_kinds, "float16"),
+    ("VARMAX", _varmax_kinds, "Int8"),
+]
+
+
+@pytest.mark.parametrize(
+    "func, kind",
+    [case[1:] for case in KIND_CASES],
+    ids=[f"{case[0]}-{case[2]}" for case in KIND_CASES],
+)
+def test_other_input_kinds(func, kind):
+    expected = func(lambda values: _as_kind(values, np.float64))
+    actual = func(lambda values: _as_kind(values, kind))
+    if not isinstance(expected, tuple):
+        expected, actual = (expected,), (actual,)
+    assert len(actual) == len(expected)
+    for act, exp in zip(actual, expected, strict=True):
+        assert np.asarray(act).dtype == np.float64
+        assert_allclose(act, exp, rtol=1e-12)
+
+
 @pytest.mark.parametrize("dtype", DTYPES, ids=lambda dt: np.dtype(dt).name)
 @pytest.mark.parametrize("model", [sm.Poisson, sm.NegativeBinomial])
 def test_count_model_offset(model, dtype):
@@ -380,11 +860,16 @@ FAMILIES = [
     sm.families.InverseGaussian(),
     sm.families.NegativeBinomial(alpha=1.0),
     sm.families.Tweedie(var_power=1.5),
+    sm.families.Tweedie(var_power=1.5, eql=True),
 ]
 
 
 @pytest.mark.parametrize("dtype", DTYPES, ids=lambda dt: np.dtype(dt).name)
-@pytest.mark.parametrize("family", FAMILIES, ids=lambda f: type(f).__name__)
+@pytest.mark.parametrize(
+    "family",
+    FAMILIES,
+    ids=lambda f: type(f).__name__ + ("-eql" if getattr(f, "eql", False) else ""),
+)
 def test_family_methods(family, dtype):
     # Direct calls of the family methods, outside GLM: integer endog and
     # var_weights overflowed, wrapped around or were half precision
@@ -413,6 +898,101 @@ def test_family_methods(family, dtype):
         assert_allclose(act, exp, rtol=1e-10)
 
 
+links = sm.families.links
+# Links of a mean, whose argument can be a count. The argument of a link of
+# a probability is not an integer (0 and 1 map to infinity), only its linear
+# predictor is used.
+MEAN_LINKS = [
+    links.Identity(),
+    links.Log(),
+    links.Power(2),
+    links.Power(2.0),
+    links.Power(0.5),
+    links.InversePower(),
+    links.InverseSquared(),
+    links.NegativeBinomial(alpha=0.5),
+]
+PROBABILITY_LINKS = [
+    links.Logit(),
+    links.Probit(),
+    links.Cauchy(),
+    links.CLogLog(),
+    links.LogLog(),
+    links.LogC(),
+]
+
+
+def _link_methods(link, p, z):
+    values = (link.inverse(z), link.inverse_deriv(z), link.inverse_deriv2(z))
+    if p is None:
+        return values
+    return values + (link(p), link.deriv(p), link.deriv2(p))
+
+
+@pytest.mark.parametrize("container", [np.asarray, pd.Series])
+@pytest.mark.parametrize("dtype", DTYPES, ids=lambda dt: np.dtype(dt).name)
+@pytest.mark.parametrize(
+    "link",
+    MEAN_LINKS + PROBABILITY_LINKS,
+    ids=lambda link: (
+        f"Power({link.power})" if type(link) is links.Power else type(link).__name__
+    ),
+)
+def test_link_methods(link, dtype, container):
+    # Direct calls of the link methods with integer means and linear
+    # predictors: exp and log of int8 and uint8 were half precision, squares
+    # overflowed and negatives of unsigned values wrapped around. np.clip of an
+    # integer Series keeps its dtype, where an integer array becomes double.
+    rng = np.random.default_rng(1218)
+    p = None if link in PROBABILITY_LINKS else rng.integers(1, 30, 40)
+    low = 0 if np.dtype(dtype).kind == "u" else -5
+    z = rng.integers(low, 6, 40)
+    if isinstance(link, (links.Power, links.NegativeBinomial)) and not isinstance(
+        link, links.Identity
+    ):
+        # inside the domain of the inverse
+        z = rng.integers(1, 6, 40)
+        if isinstance(link, links.NegativeBinomial):
+            z = -z
+            if np.dtype(dtype).kind == "u":
+                pytest.skip("the linear predictor is negative")
+    expected = _link_methods(link, None if p is None else p.astype(float), 1.0 * z)
+    actual = _link_methods(
+        link,
+        None if p is None else container(p.astype(dtype)),
+        container(z.astype(dtype)),
+    )
+    for act, exp in zip(actual, expected, strict=True):
+        assert_allclose(np.asarray(act), exp, rtol=1e-10)
+
+
+VARIANCE_FUNCTIONS = {
+    "constant": sm.families.varfuncs.constant,
+    "mu": sm.families.varfuncs.mu,
+    "mu_squared": sm.families.varfuncs.mu_squared,
+    "mu_cubed": sm.families.varfuncs.mu_cubed,
+    "Power(1.5)": sm.families.varfuncs.Power(1.5),
+    "binary": sm.families.varfuncs.binary,
+    "NegativeBinomial": sm.families.varfuncs.NegativeBinomial(alpha=0.5),
+}
+
+
+@pytest.mark.parametrize("dtype", DTYPES, ids=lambda dt: np.dtype(dt).name)
+@pytest.mark.parametrize("name", sorted(VARIANCE_FUNCTIONS))
+def test_variance_functions(name, dtype):
+    # integer means were half precision (fabs of int8) or overflowed
+    variance = VARIANCE_FUNCTIONS[name]
+    rng = np.random.default_rng(1218)
+    if isinstance(variance, sm.families.varfuncs.Binomial):
+        mu = rng.integers(0, 2, 40)
+    else:
+        mu = rng.integers(1, 30, 40)
+    for method in (variance, variance.deriv):
+        assert_allclose(
+            method(mu.astype(dtype)), method(mu.astype(float)), rtol=1e-10
+        )
+
+
 @pytest.mark.parametrize("dtype", ["uint8", "UInt8", "Int8", "int16", "bool"])
 @pytest.mark.parametrize("frame", [False, True], ids=["Series", "DataFrame"])
 def test_statespace_diff_pandas(dtype, frame):
@@ -432,6 +1012,46 @@ def test_statespace_diff_pandas(dtype, frame):
     assert_allclose(np.asarray(actual, dtype=float), expected, rtol=1e-12)
     if frame:
         assert actual["y"].dtype == np.float32
+
+
+@pytest.mark.parametrize("dtype", ["int8", "uint8", "int16", "Int8", "bool"])
+def test_integer_frame_columns(dtype):
+    # the integer columns of a DataFrame were not converted, so squares, sums
+    # and products of small integer data overflowed or wrapped around
+    kind = np.uint8 if dtype == "uint8" else np.int8
+    values = Maker(np.float64, kind)((60, 2))
+    if dtype == "bool":
+        values = values % 2
+    data = pd.DataFrame(values, columns=["a", "a"]).astype(dtype)
+    data["z"] = np.linspace(-1, 1, 60, dtype=np.float32)
+    weights = np.linspace(0.5, 1.5, 60)
+    # the float32 column is kept, so the results agree to single precision
+    expected = data.astype(float)
+    assert_allclose(sumofsq(data), sumofsq(expected), rtol=1e-6)
+    actual = cov_weighted(data, weights)
+    for act, exp in zip(actual, cov_weighted(expected, weights), strict=True):
+        assert_allclose(np.asarray(act), np.asarray(exp), rtol=1e-6)
+
+
+@pytest.mark.parametrize("dtype", ["Int8", "UInt8", "Int16"])
+def test_nullable_integer_frame_endog(dtype):
+    # a DataFrame endog with nullable integer columns was an object array
+    kind = np.uint8 if dtype == "UInt8" else np.int8
+    values = Maker(np.float64, kind)((80, 2))
+    expected = sm.tsa.VAR(pd.DataFrame(values, columns=["a", "b"])).fit(1)
+    data = pd.DataFrame(values, columns=["a", "b"]).astype(dtype)
+    res = sm.tsa.VAR(data).fit(1)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+
+
+def test_nan_dot_bool():
+    # two boolean arrays gave a boolean product, so 2 became True
+    a = np.array([[True, False], [True, True]])
+    b = np.array([[True, True], [False, True]])
+    expected = a.astype(np.float64) @ b.astype(np.float64)
+    res = nan_dot(a, b)
+    assert res.dtype == np.float64
+    assert_allclose(res, expected, rtol=1e-15)
 
 
 def test_beta_model_bool_frame_exog_precision():

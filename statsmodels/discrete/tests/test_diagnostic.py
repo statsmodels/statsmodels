@@ -862,6 +862,60 @@ def test_dispersion_generic_closed_form(
     assert_allclose(pvalue, stats.chi2.sf(statistic, k_test), rtol=1e-6)
 
 
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC3"])
+@pytest.mark.parametrize("include_score", [False, True])
+@pytest.mark.parametrize("controls", [False, True])
+def test_dispersion_generic_controls(zi_poisson, controls, include_score, cov_type):
+    # Test of the NB2 variance function mu (1 + a mu), the tested variable is
+    # mu, optionally with the NB1 term (a constant) as a control variable.
+    # With only the tested variable, the statistic is nobs times the
+    # uncentered R-squared of the auxiliary regression. Otherwise it is the
+    # Wald test of the tested coefficient: with the nonrobust covariance
+    # (nobs - k) (R2 - R2_r) / (1 - R2), from the uncentered R-squared of the
+    # auxiliary regression with (R2) and without (R2_r) the tested variable,
+    # and with HC3 written out.
+    endog, exog, res = zi_poisson
+    nobs = len(endog)
+    mu = np.exp(exog @ res.params)
+    y_aux = ((endog - mu) ** 2 - endog) / mu
+    ex = mu[:, None]
+    added = []
+    if include_score:
+        added.append(exog * (endog - mu)[:, None])
+    if controls:
+        added.append(np.ones((nobs, 1)))
+    x = np.column_stack([ex] + added)
+
+    def rsquared(x_aux):
+        resid = y_aux - x_aux @ np.linalg.lstsq(x_aux, y_aux, rcond=None)[0]
+        return 1 - resid @ resid / (y_aux @ y_aux)
+
+    if not added:
+        statistic = nobs * rsquared(x)
+    elif cov_type == "nonrobust":
+        k = x.shape[1]
+        r2, r2_r = rsquared(x), rsquared(np.column_stack(added))
+        statistic = (nobs - k) * (r2 - r2_r) / (1 - r2)
+    else:
+        beta = np.linalg.lstsq(x, y_aux, rcond=None)[0]
+        resid = y_aux - x @ beta
+        xtx_inv = np.linalg.inv(x.T @ x)
+        hat = np.einsum("ij,jk,ik->i", x, xtx_inv, x)
+        xe = x * (resid / (1 - hat))[:, None]
+        cov = xtx_inv @ (xe.T @ xe) @ xtx_inv
+        statistic = beta[0] ** 2 / cov[0, 0]
+
+    stat, pvalue = dia._test_poisson_dispersion_generic(
+        res,
+        ex,
+        exog_new_control=np.ones((nobs, 1)) if controls else None,
+        include_score=include_score,
+        cov_type=cov_type,
+    )
+    assert_allclose(stat, statistic, rtol=1e-7)
+    assert_allclose(pvalue, stats.chi2.sf(statistic, 1), rtol=1e-6)
+
+
 def test_dispersion_negative_binomial_score(zi_poisson):
     # Dean B is the score test of a = 0 in the NB2 alternative, mu (1 + a mu),
     # and Dean C the one in the NB1 alternative, mu (1 + a). The score with

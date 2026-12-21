@@ -1,0 +1,2 @@
+- The kernels in ``nonparametric.kde_kernels`` store the bandwidth ``h`` as a
+  float. With an int8 ``h`` the density could be wrong. :pr:`12243`
