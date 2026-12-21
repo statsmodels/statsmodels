@@ -3529,8 +3529,10 @@ def test_fit_em_full_output_and_summary():
     assert "EM Iterations" not in str(res_short.summary())
 
 
-def _two_block_results():
-    endog = _ar1_factor_data()
+def _two_block_results(use_pandas=True):
+    # The names y1, y2 and y3 of the columns of the DataFrame are also the
+    # default names of the variables of an ndarray
+    endog = _ar1_factor_data(use_pandas=use_pandas)
     factors = {"y1": ["g", "b"], "y2": ["g", "b"], "y3": ["g"]}
     mod = dynamic_factor_mq.DynamicFactorMQ(
         endog, factors=factors, idiosyncratic_ar1=False
@@ -3538,33 +3540,41 @@ def _two_block_results():
     return endog, factors, mod.smooth(mod.start_params)
 
 
-def test_coefficients_of_determination_property():
+@pytest.mark.parametrize("use_pandas", [True, False])
+def test_coefficients_of_determination_property(use_pandas):
     # With one factor and a constant, R-squared is the squared correlation
     # of the variable and the (smoothed) factor; NaN if the variable does not
-    # load on the factor
-    endog, factors, res = _two_block_results()
+    # load on the factor. Without pandas data, the variables have the default
+    # names (this raised an AttributeError)
+    endog, factors, res = _two_block_results(use_pandas)
     actual = res.coefficients_of_determination
 
-    smoothed = res.factors.smoothed
+    endog = np.asarray(endog)
+    smoothed = np.asarray(res.factors.smoothed)
+    endog_names = ["y1", "y2", "y3"]
     desired = np.full((3, 2), np.nan)
-    for i, endog_name in enumerate(endog.columns):
+    for i, endog_name in enumerate(endog_names):
         for j, factor_name in enumerate(["g", "b"]):
             if factor_name in factors[endog_name]:
-                corr = np.corrcoef(endog[endog_name], smoothed[factor_name])
+                corr = np.corrcoef(endog[:, i], smoothed[:, j])
                 desired[i, j] = corr[0, 1] ** 2
-    assert_equal(actual.index.tolist(), endog.columns.tolist())
+    assert_equal(actual.index.tolist(), endog_names)
     assert_equal(actual.columns.tolist(), ["g", "b"])
     assert_allclose(actual, desired)
 
 
 @pytest.mark.matplotlib
+@pytest.mark.parametrize("use_pandas", [True, False])
 @pytest.mark.parametrize("endog_labels", [True, False])
 @pytest.mark.parametrize("method", ["individual", "joint"])
-def test_plot_coefficients_of_determination_labels(close_figures, method, endog_labels):
+def test_plot_coefficients_of_determination_labels(
+    close_figures, method, endog_labels, use_pandas
+):
     # One panel per factor ("individual") or one panel ("joint"), with a bar
     # for the R-squared of each variable; only the last panel has the names
-    # of the variables, and only with endog_labels=True
-    endog, _, res = _two_block_results()
+    # of the variables, and only with endog_labels=True. Without pandas data,
+    # the names are the default names (this raised an AttributeError)
+    _, _, res = _two_block_results(use_pandas)
     fig = res.plot_coefficients_of_determination(
         method=method, endog_labels=endog_labels
     )
@@ -3581,7 +3591,7 @@ def test_plot_coefficients_of_determination_labels(close_figures, method, endog_
         assert all(label.get_text() == "" for label in ax.get_xticklabels())
     labels = [label.get_text() for label in fig.axes[-1].get_xticklabels()]
     if endog_labels:
-        assert_equal(labels, endog.columns.tolist())
+        assert_equal(labels, ["y1", "y2", "y3"])
     else:
         assert all(label == "" for label in labels)
 
@@ -3614,6 +3624,94 @@ def test_results_factors_filtered_and_smoothed(method):
         assert_allclose(
             factors.smoothed_cov.to_numpy().ravel(), res_df.smoothed_state_cov[0, 0]
         )
+
+
+def _two_block_lag_results(method, use_pandas):
+    # Two factors, which are two of the seven states (g, L1.g, b, L1.b and
+    # three idiosyncratic states), at fixed parameters
+    endog = _ar1_factor_data(use_pandas=use_pandas)
+    factors = {"y1": ["g", "b"], "y2": ["g", "b"], "y3": ["g"]}
+    mod = dynamic_factor_mq.DynamicFactorMQ(endog, factors=factors, factor_orders=2)
+    params = dynamic_factor_mq.DynamicFactorMQ(
+        _ar1_factor_data(), factors=factors, factor_orders=2
+    ).start_params
+    return getattr(mod, method)(params)
+
+
+@pytest.mark.parametrize("method", ["filter", "smooth"])
+def test_results_factors_ndarray(method):
+    # Without pandas data, the factor estimates are ndarrays with the values
+    # of those of the same data in a DataFrame, and the covariance matrices
+    # have the shape (nobs, k_factors, k_factors) (this raised an
+    # AttributeError)
+    res = _two_block_lag_results(method, use_pandas=False)
+    res_pd = _two_block_lag_results(method, use_pandas=True)
+    names = ["g", "b"]
+    assert_equal(res.model.factor_names, names)
+    assert_equal(res.model.k_states, 7)
+
+    factors = res.factors
+    factors_pd = res_pd.factors
+    periods = res_pd.model._index
+    which = ["filtered"] if method == "filter" else ["filtered", "smoothed"]
+    for name in which:
+        assert isinstance(factors[name], np.ndarray)
+        assert_allclose(factors[name], factors_pd[name][names], rtol=1e-12)
+        cov_pd = factors_pd[f"{name}_cov"]
+        desired = [cov_pd.xs(period, level=1).loc[names, names] for period in periods]
+        assert_equal(factors[f"{name}_cov"].shape, (len(periods), 2, 2))
+        assert_allclose(factors[f"{name}_cov"], np.stack(desired), rtol=1e-12)
+    if method == "filter":
+        assert factors.smoothed is None
+        assert factors.smoothed_cov is None
+
+
+@pytest.mark.parametrize("which", ["filtered", "smoothed"])
+@pytest.mark.parametrize("method", ["individual", "joint", "cumulative"])
+def test_coefficients_of_determination_ndarray(method, which):
+    # Without pandas data, the R-squared values are those of the same data in
+    # a DataFrame, whose columns have the default names y1, y2 and y3 of the
+    # variables (this raised an AttributeError)
+    res = _two_block_lag_results("smooth", use_pandas=False)
+    res_pd = _two_block_lag_results("smooth", use_pandas=True)
+    actual = res.get_coefficients_of_determination(method=method, which=which)
+    desired = res_pd.get_coefficients_of_determination(method=method, which=which)
+    if method == "joint":
+        assert_series_equal(actual, desired, rtol=1e-12)
+    else:
+        assert_frame_equal(actual, desired, rtol=1e-12)
+        # NaN only where a variable does not load on a factor
+        nan = [[False, False], [False, False], [False, True]]
+        assert_equal(np.isnan(actual.to_numpy()), nan)
+
+
+@pytest.mark.parametrize("method", ["individual", "joint", "cumulative"])
+@pytest.mark.parametrize("use_frame", [False, True], ids=["series", "frame"])
+def test_coefficients_of_determination_single_variable(use_frame, method):
+    # One variable in a Series or a one-column DataFrame: R-squared is the
+    # squared correlation of the variable and the factor, with the name of the
+    # variable as the index (this raised a TypeError)
+    endog = _ar1_factor_data(k_endog=1)["y1"]
+    if use_frame:
+        endog = endog.to_frame()
+    mod = dynamic_factor_mq.DynamicFactorMQ(
+        endog, idiosyncratic_ar1=False, standardize=False
+    )
+    # loading, factor AR(1) coefficient, Cholesky factor of the factor
+    # variance, idiosyncratic variance
+    res = mod.smooth([0.5, 0.5, 1.0, 2.0])
+    actual = res.get_coefficients_of_determination(method=method)
+
+    corr = np.corrcoef(np.squeeze(endog.to_numpy()), res.factors.smoothed["0"])
+    desired = corr[0, 1] ** 2
+    # The variance of the noise keeps R-squared clearly below 1
+    assert desired < 0.95
+    assert_equal(actual.index.tolist(), ["y1"])
+    if method == "joint":
+        assert_allclose(actual, [desired])
+    else:
+        assert_equal(actual.columns.tolist(), ["0"])
+        assert_allclose(actual, [[desired]])
 
 
 def test_news_common_states():
@@ -4198,6 +4296,30 @@ def test_factors_dict_str_value(values, factor_multiplicities, factor_names):
     res_list = mod_list.smooth(params)
     assert_allclose(res.llf, res_list.llf, rtol=1e-12)
     assert_allclose(res.smoothed_state, res_list.smoothed_state, rtol=1e-12)
+
+
+@pytest.mark.parametrize("values", [["", "f", "f"], [""] * 3], ids=["one", "all"])
+def test_factors_dict_empty_str_value(values):
+    # An empty str names no factor, so that its variable is mapped to no
+    # factor, as with an empty list; it gave a factor named ""
+    endog = _ar1_factor_data(nobs=30, k_endog=3)
+    factors = dict(zip(endog.columns, values, strict=True))
+    msg = "Each observed variable must be mapped to at least one factor"
+    with pytest.raises(ValueError, match=msg):
+        dynamic_factor_mq.DynamicFactorMQ(endog, factors=factors)
+
+
+def test_factors_dict_empty_str_in_list():
+    # A list with an empty str names the factor "", which is the model with
+    # one global factor
+    endog = _ar1_factor_data(nobs=30, k_endog=3)
+    factors = {name: [""] for name in endog.columns}
+    mod = dynamic_factor_mq.DynamicFactorMQ(endog, factors=factors)
+    mod_global = dynamic_factor_mq.DynamicFactorMQ(endog, factors=1)
+    assert_equal(mod.factor_names, [""])
+    params = mod_global.start_params
+    assert_allclose(mod.start_params, params, rtol=1e-12)
+    assert_allclose(mod.loglike(params), mod_global.loglike(params), rtol=1e-12)
 
 
 @pytest.mark.parametrize("position", ["first", "last"])
