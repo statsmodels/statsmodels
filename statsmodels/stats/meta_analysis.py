@@ -904,7 +904,7 @@ def _fit_tau_iterative(eff, var_eff, tau2_start=0, atol=1e-5, maxiter=50):
     converged = False
     for _ in range(maxiter):
         w = 1 / (var_eff + tau2)
-        m = w.dot(eff) / w.sum(0)
+        m = w.dot(eff) / w.sum(axis=0)
         resid_sq = (eff - m) ** 2
         q_w = w.dot(resid_sq)
         # estimating equation
@@ -912,7 +912,7 @@ def _fit_tau_iterative(eff, var_eff, tau2_start=0, atol=1e-5, maxiter=50):
         if np.allclose(ee, 0, atol=atol):
             if tau2 > 0 and ee < 0:
                 w0 = 1 / var_eff
-                m0 = w0.dot(eff) / w0.sum(0)
+                m0 = w0.dot(eff) / w0.sum(axis=0)
                 if w0.dot((eff - m0) ** 2) <= k - 1:
                     tau2 = 0.0
             converged = True
@@ -953,7 +953,7 @@ def _fit_tau_mm(eff, var_eff, weights):
     """
     w = weights
 
-    m = w.dot(eff) / w.sum(0)
+    m = w.dot(eff) / w.sum(axis=0)
     resid_sq = (eff - m) ** 2
     q_w = w.dot(resid_sq)
     w_t = w.sum()

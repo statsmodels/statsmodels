@@ -7,6 +7,7 @@ License: BSD-3
 """
 
 import io
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
@@ -946,6 +947,43 @@ def test_combine_effects_series_input():
     assert_allclose(res.tau2, res_arr.tau2, rtol=1e-14)
     assert_allclose(res.mean_effect_re, res_arr.mean_effect_re, rtol=1e-14)
     assert_allclose(res.sd_eff_w_re, res_arr.sd_eff_w_re, rtol=1e-14)
+
+
+@pytest.mark.parametrize("method_re", ["iterated", "pm", "chi2", "dl"])
+@pytest.mark.parametrize("container", ["Series", "DataFrame"])
+def test_combine_effects_pandas_no_deprecation(method_re, container):
+    # The Paule-Mandel iteration summed pandas weights with a positional
+    # axis, which pandas deprecates, and warned in every iteration.
+    eff = np.array([0.1, 0.5, 0.9, 0.3, 1.2, -0.2])
+    var = np.array([0.02, 0.05, 0.03, 0.04, 0.06, 0.02])
+    if container == "Series":
+        effect, variance = pd.Series(eff), pd.Series(var)
+    else:
+        effect, variance = pd.DataFrame({"eff": eff}), pd.DataFrame({"var": var})
+    res_arr = combine_effects(eff, var, method_re=method_re)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = combine_effects(effect, variance, method_re=method_re)
+    assert res.tau2 > 0
+    assert_allclose(res.tau2, res_arr.tau2, rtol=1e-14)
+    assert_allclose(res.mean_effect_re, res_arr.mean_effect_re, rtol=1e-14)
+
+
+def test_fit_tau_pandas_no_deprecation():
+    eff = pd.Series([0.1, 0.5, 0.9, 0.3, 1.2, -0.2])
+    var = pd.Series([0.02, 0.05, 0.03, 0.04, 0.06, 0.02])
+    eff_hom, var_hom = pd.Series([1.0, 1.0, 1.0]), pd.Series([10.0, 10.0, 10.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        tau2_mm = _fit_tau_mm(eff, var, 1 / var)
+        tau2_iter_mm, _ = _fit_tau_iter_mm(eff, var)
+        # a positive start within atol of a negative estimating equation
+        # checks the estimate at tau2 = 0
+        tau2_hom, _ = _fit_tau_iterative(eff_hom, var_hom, tau2_start=5.0, atol=2.0)
+    e, v = eff.to_numpy(), var.to_numpy()
+    assert_allclose(tau2_mm, _fit_tau_mm(e, v, 1 / v), rtol=1e-14)
+    assert_allclose(tau2_iter_mm, _fit_tau_iter_mm(e, v)[0], rtol=1e-14)
+    assert tau2_hom == 0.0
 
 
 @pytest.mark.parametrize("use_t", [0, np.False_])
