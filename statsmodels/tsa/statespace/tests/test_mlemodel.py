@@ -4892,7 +4892,9 @@ def test_fit_converged_at_boundary_does_not_warn():
         warnings.simplefilter("error", ConvergenceWarning)
         res = mod.fit(disp=False)
     assert res.mle_retvals["converged"]
-    assert res.params[0] < 1e-8 * res.params[1]
+    # Where the variance stops near 0 depends on rounding: up to 5e-8 times
+    # the trend variance when the data change in the last digit
+    assert res.params[0] < 1e-6 * res.params[1]
     assert res.mle_retvals["predicted_gain"] > 1
     assert np.isnan(res.mle_retvals["found_gain"])
     # The estimate is the maximum: BFGS from it gains very little. It stops
