@@ -725,6 +725,19 @@ class DynamicFactor(MLEModel):
 
         return names
 
+    def _error_cov_from_params(self, params_error_cov):
+        # The error covariance matrix given by the (constrained) error
+        # covariance parameters, as set in update
+        if self.error_cov_type == "scalar":
+            return params_error_cov[0] * np.eye(
+                self.k_endog, dtype=params_error_cov.dtype)
+        elif self.error_cov_type == "diagonal":
+            return np.diag(params_error_cov)
+        error_cov_lower = np.zeros((self.k_endog, self.k_endog),
+                                   dtype=params_error_cov.dtype)
+        error_cov_lower[self._idx_lower_error_cov] = params_error_cov
+        return np.dot(error_cov_lower, error_cov_lower.T)
+
     def transform_params(self, unconstrained):
         """
         Transform unconstrained parameters used by the optimizer to constrained
@@ -747,6 +760,15 @@ class DynamicFactor(MLEModel):
         Constrains the factor transition and the error transition to be
         stationary if `enforce_stationarity` is True, and the variances (with
         scalar or diagonal error covariance) to be positive.
+
+        .. versionchanged:: 0.16.0
+
+           With `error_var` True, the transformation of the error transition
+           uses the error covariance matrix given by the error covariance
+           parameters in `unconstrained`. Before, it used the error
+           covariance of the last update of the model, so the result
+           depended on earlier calls, and `fit` raised for a model that had
+           not been updated.
         """
         unconstrained = np.array(unconstrained, ndmin=1)
         dtype = unconstrained.dtype
@@ -800,9 +822,9 @@ class DynamicFactor(MLEModel):
                 unconstrained_matrices = (
                     unconstrained[self._params_error_transition].reshape(
                         self.k_endog, self._error_order))
-                start = self.k_factors
-                end = self.k_factors + self.k_endog
-                cov = self.ssm["state_cov", start:end, start:end].real
+                # The error covariance given by these parameters
+                cov = self._error_cov_from_params(
+                    constrained[self._params_error_cov])
                 coefficient_matrices, variance = (
                     constrain_stationary_multivariate(
                         unconstrained_matrices, cov))
@@ -840,6 +862,17 @@ class DynamicFactor(MLEModel):
         -------
         unconstrained : ndarray
             Array of unconstrained parameters used by the optimizer.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           With `error_var` True, the transformation of the error transition
+           uses the error covariance matrix given by the error covariance
+           parameters in `constrained`. Before, it used the error covariance
+           of the last update of the model, so the result depended on
+           earlier calls, and it raised for a model that had not been
+           updated.
         """
         constrained = np.array(constrained, ndmin=1)
         dtype = constrained.dtype
@@ -891,9 +924,9 @@ class DynamicFactor(MLEModel):
                 constrained_matrices = (
                     constrained[self._params_error_transition].reshape(
                         self.k_endog, self._error_order))
-                start = self.k_factors
-                end = self.k_factors + self.k_endog
-                cov = self.ssm["state_cov", start:end, start:end].real
+                # The error covariance given by these parameters
+                cov = self._error_cov_from_params(
+                    constrained[self._params_error_cov])
                 coefficient_matrices, variance = (
                     unconstrain_stationary_multivariate(
                         constrained_matrices, cov))

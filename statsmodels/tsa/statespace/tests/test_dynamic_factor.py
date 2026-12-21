@@ -17,7 +17,7 @@ import pytest
 from statsmodels.iolib.summary import Summary, forg
 from statsmodels.multivariate.pca import PCA
 from statsmodels.tools.sm_exceptions import HessianInversionWarning
-from statsmodels.tsa.statespace import dynamic_factor
+from statsmodels.tsa.statespace import dynamic_factor, varmax
 
 from .results import results_dynamic_factor, results_varmax
 
@@ -1477,3 +1477,96 @@ def test_start_params_error_ar_cov_type(k_factors, error_order, error_cov_type):
         assert_allclose(
             mod.loglike(start_params), diagonal.loglike(desired), rtol=1e-12
         )
+
+
+def _error_var_unconstrained(error_cov_type):
+    # Unconstrained parameters of a model with one AR(1) factor and VAR(1)
+    # errors (loadings, error covariance, factor transition, error
+    # transition), with error variances that differ
+    rng = np.random.default_rng(20261221)
+    error_cov = {
+        "scalar": [1.1],
+        "diagonal": [0.8, 1.3, 0.6],
+        "unstructured": [0.8, 0.3, 1.3, -0.2, 0.4, 0.6],
+    }[error_cov_type]
+    return np.r_[[0.5, 0.3, -0.2], error_cov, 0.4, 0.5 * rng.standard_normal(9)]
+
+
+@pytest.mark.parametrize("error_cov_type", ["scalar", "diagonal", "unstructured"])
+def test_transform_params_error_var(error_cov_type):
+    # With VAR errors, the transformation of the error transition uses the
+    # error covariance given by the parameters being transformed, as the
+    # transformation of the VAR coefficients of VARMAX does. It used the
+    # error covariance of the last update, so it depended on earlier calls,
+    # and a model that had not been updated used a zero covariance
+    endog = error_var_data()
+    kwargs = dict(
+        k_factors=1,
+        factor_order=1,
+        error_order=1,
+        error_var=True,
+        error_cov_type=error_cov_type,
+    )
+    mod = dynamic_factor.DynamicFactor(endog, **kwargs)
+    unconstrained = _error_var_unconstrained(error_cov_type)
+    constrained = mod.transform_params(unconstrained)
+
+    # A VAR(1) with the same coefficients and error covariance (a scalar
+    # covariance is a diagonal one with equal variances)
+    params_error_cov = unconstrained[mod._params_error_cov]
+    if error_cov_type == "scalar":
+        params_error_cov = np.repeat(params_error_cov, 3)
+    var_cov_type = "unstructured" if error_cov_type == "unstructured" else "diagonal"
+    mod_var = varmax.VARMAX(endog, order=(1, 0), trend="n", error_cov_type=var_cov_type)
+    unconstrained_var = np.r_[
+        unconstrained[mod._params_error_transition], params_error_cov
+    ]
+    constrained_var = mod_var.transform_params(unconstrained_var)
+    assert_allclose(
+        constrained[mod._params_error_transition],
+        constrained_var[mod_var._params_ar],
+        rtol=1e-10,
+    )
+    # The error transition is stationary
+    coefficients = constrained[mod._params_error_transition].reshape(3, 3)
+    assert np.max(np.abs(np.linalg.eigvals(coefficients))) < 1
+
+    # The round trip gives the unconstrained parameters back (a scalar or
+    # diagonal variance is the square of its unconstrained parameter, which
+    # is positive here)
+    assert_allclose(mod.untransform_params(constrained), unconstrained, rtol=1e-10)
+
+    # An update with other error variances does not change either transform
+    other = constrained.copy()
+    other[mod._params_error_cov] = {
+        "scalar": [2.5],
+        "diagonal": [2.0, 0.3, 1.0],
+        "unstructured": [1.5, -0.7, 0.4, 0.9, 0.2, 2.0],
+    }[error_cov_type]
+    mod.update(other)
+    assert_allclose(mod.transform_params(unconstrained), constrained, rtol=1e-12)
+    assert_allclose(mod.untransform_params(constrained), unconstrained, rtol=1e-10)
+
+
+def test_fit_error_var():
+    # A model with VAR errors could not be fit unless it had been updated
+    # before (the start parameters were untransformed with a zero error
+    # covariance, which raised), and the fit then depended on that update
+    endog = error_var_data()
+    kwargs = dict(
+        k_factors=1,
+        factor_order=1,
+        error_order=1,
+        error_var=True,
+        error_cov_type="scalar",
+    )
+    mod = dynamic_factor.DynamicFactor(endog, **kwargs)
+    res = mod.fit(disp=False)
+    assert res.llf > mod.loglike(mod.start_params)
+    mod_updated = dynamic_factor.DynamicFactor(endog, **kwargs)
+    params = mod_updated.start_params
+    params[mod_updated._params_error_cov] *= 3
+    mod_updated.update(params)
+    res_updated = mod_updated.fit(disp=False)
+    assert_allclose(res_updated.params, res.params, rtol=1e-12)
+    assert_allclose(res_updated.llf, res.llf, rtol=1e-12)
