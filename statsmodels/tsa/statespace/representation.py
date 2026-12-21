@@ -682,9 +682,7 @@ class Representation:
         This method does not allow replacing a time-varying system matrix with
         a time-invariant one (or vice-versa). If that is required, use `clone`.
         """
-        endog = array_like(endog, "endog", dtype=np.floating)
-        if endog.ndim == 1:
-            endog = endog[:, np.newaxis]
+        endog = array_like(endog, "endog", dtype=np.floating, mindim=2)
         nobs = len(endog)
 
         if start is None:

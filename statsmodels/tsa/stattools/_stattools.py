@@ -2765,9 +2765,7 @@ def breakvar_heteroskedasticity_test(
         },
         removed_after="0.17",
     )
-    squared_resid = array_like(resid, "resid") ** 2
-    if squared_resid.ndim == 1:
-        squared_resid = squared_resid.reshape(-1, 1)
+    squared_resid = array_like(resid, "resid", mindim=2) ** 2
     nobs = len(resid)
 
     length = float_like(subset_length, "subset_length")
