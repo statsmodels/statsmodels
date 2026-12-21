@@ -23,8 +23,36 @@ from typing import NamedTuple
 import numpy as np
 from scipy import special, stats
 
-from statsmodels.tools.validation import array_like, int_like, string_like
+from statsmodels.tools.validation import (
+    array_like,
+    int_like,
+    match_by_labels,
+    string_like,
+)
 from statsmodels.tools.validation.validation import _check_complex
+
+
+def _match_bins(x, y, names, func, mixed_axis=1):
+    """
+    Pair the bins (and series) of two inputs by label or by position
+
+    Two 2-d inputs are paired on both axes. For a 2-d and a 1-d input,
+    `mixed_axis` of the 2-d input is paired with the 1-d input, or nothing if
+    it is None.
+    """
+    ndims = [getattr(v, "ndim", 0) for v in (x, y)]
+    if ndims == [2, 2]:
+        axes = (1, 0)
+    elif sorted(ndims) == [1, 2]:
+        if mixed_axis is None:
+            return x, y
+        axes = ([mixed_axis if nd == 2 else 0 for nd in ndims],)
+    else:
+        axes = (0,)
+    for axis in axes:
+        m = match_by_labels(x, y, names=names, func=func, axis=axis, stacklevel=None)
+        x, y = m.arrays
+    return x, y
 
 
 # copied from regression/stats.utils
@@ -156,6 +184,23 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
     >>> powerdiscrepancy(np.column_stack((observed,2*observed)), np.column_stack((10*expected,20*expected)), lambd=-1, axis=0)
     (array([[ 2.77258872,  5.54517744]]), array([[ 0.59657359,  0.2357868 ]]))
     """
+    # a 1-d expected is paired with the bins of a 2-d observed, a 1-d observed
+    # with the last axis of a 2-d expected by broadcasting
+    mixed_axis = 1
+    if getattr(observed, "ndim", 0) == 2:
+        # axis is validated below, an invalid axis pairs nothing here
+        try:
+            mixed_axis = int_like(axis, "axis", strict=True)
+        except TypeError:
+            mixed_axis = None
+        mixed_axis = mixed_axis % 2 if mixed_axis in (0, 1, -1, -2) else None
+    observed, expected = _match_bins(
+        observed,
+        expected,
+        ["observed", "expected"],
+        "powerdiscrepancy",
+        mixed_axis=mixed_axis,
+    )
     o = array_like(observed, "observed", dtype=np.floating)
     e = array_like(expected, "expected", dtype=np.floating)
 
@@ -597,6 +642,8 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
 
     '''
 
+    # a 1-d input is paired with the last axis of a 2-d one by broadcasting
+    f_obs, f_exp = _match_bins(f_obs, f_exp, ["f_obs", "f_exp"], "chisquare")
     f_obs = array_like(f_obs, "f_obs", dtype=np.floating)
     n_bins = len(f_obs)
     nobs = f_obs.sum(0)
@@ -741,6 +788,10 @@ def chisquare_effectsize(probs0, probs1, correction=None, cohen=True, axis=0):
        and give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
        0.18 is released.
     """
+    # a 1-d input is paired with the last axis of a 2-d one by broadcasting
+    probs0, probs1 = _match_bins(
+        probs0, probs1, ["probs0", "probs1"], "chisquare_effectsize"
+    )
     probs0 = array_like(probs0, "probs0")
     probs1 = array_like(probs1, "probs1")
 
