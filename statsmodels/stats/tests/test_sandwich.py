@@ -97,6 +97,27 @@ def test_cov_cluster_2groups_two_column_group():
             sw.cov_cluster_2groups(res, bad)
 
 
+def test_cov_cluster_2groups_dataframe():
+    # a DataFrame with two columns raised an InvalidIndexError from group[:, 0]
+    cur_dir = Path(__file__).parent.resolve()
+    pet = pd.read_csv(cur_dir / "test_data.txt", delimiter=r"\s+", header=None)
+    pet = pet.values
+    res = OLS(pet[:, -1], add_constant(pet[:, 2])).fit()
+    groups = pet[:, :2].astype(int)
+    expected = sw.cov_cluster_2groups(res, groups)
+    frame = pd.DataFrame(groups, columns=["firm", "year"])
+    actual = sw.cov_cluster_2groups(res, frame)
+    for a, e in zip(actual, expected, strict=True):
+        assert_allclose(a, e, rtol=1e-13)
+    # the same as the columns given as group and group2
+    expected = sw.cov_cluster_2groups(res, frame["firm"], group2=frame["year"])
+    for a, e in zip(actual, expected, strict=True):
+        assert_allclose(a, e, rtol=1e-13)
+    for bad in (frame[["firm"]], frame.assign(other=1)):
+        with pytest.raises(ValueError, match="two columns"):
+            sw.cov_cluster_2groups(res, bad)
+
+
 def test_hac_simple():
     from statsmodels.datasets import macrodata
     d2 = macrodata.load_pandas().data

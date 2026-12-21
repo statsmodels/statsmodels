@@ -107,6 +107,7 @@ Statistics 90, no. 3 (2008): 414-427.
 import warnings
 
 import numpy as np
+import pandas as pd
 from scipy import linalg
 
 from statsmodels.stats.moment_helpers import se_cov
@@ -1077,10 +1078,14 @@ def cov_cluster_2groups(
     results : result instance
        result of a regression, uses results.model.exog and results.resid
        TODO: this should use wexog instead
-    group : ndarray
+    group : ndarray or DataFrame
        Group/cluster indicator for the first cluster dimension. If `group2`
-       is not given, `group` must be a 2-D array with two columns, one for
-       each cluster dimension.
+       is not given, `group` must be a 2-D array or a DataFrame with two
+       columns, one for each cluster dimension.
+
+       .. versionchanged:: 0.16.0
+
+          A DataFrame with two columns is accepted. It raised an error.
     group2 : ndarray, optional
        Group/cluster indicator for the second cluster dimension.
     use_correction : bool, optional
@@ -1127,8 +1132,13 @@ def cov_cluster_2groups(
                 "if group2 is not given, then groups needs to be "
                 "an array with two columns"
             )
-        group0 = group[:, 0]
-        group1 = group[:, 1]
+        if isinstance(group, pd.DataFrame):
+            # the columns as arrays with their own dtypes, as group and group2
+            group = tuple(group.iloc[:, i].to_numpy() for i in range(2))
+            group0, group1 = group
+        else:
+            group0 = group[:, 0]
+            group1 = group[:, 1]
     else:
         group0 = group
         group1 = group2
