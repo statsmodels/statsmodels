@@ -136,7 +136,17 @@ class KalmanFilter(Representation):
         recorded. Default is 0.
     tolerance : float, optional
         The tolerance at which the Kalman filter determines convergence to
-        steady-state. Default is 1e-19.
+        steady-state. Default is 1e-19. The filter has converged once the sum
+        of the squared changes in the predicted state covariance matrix is
+        less than `tolerance` times the sum of its squared elements. A
+        tolerance of 0 turns off the check.
+
+        .. versionchanged:: 0.16.0
+
+           The tolerance is relative to the size of the predicted state
+           covariance matrix, so that the period of convergence does not
+           depend on the units of the data. It was an absolute bound on the
+           sum of the squared changes.
     results_class : type, optional
         Default results class to use to save filtering output. Default is
         `FilterResults`. If specified, class must extend from `FilterResults`.
