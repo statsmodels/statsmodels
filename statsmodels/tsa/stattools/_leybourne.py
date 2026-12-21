@@ -230,6 +230,13 @@ class LeybourneMcCabeStationarity:
                         (default)
             * 'var99' : method used in follow-up paper (1999)
 
+            .. versionchanged:: 0.16.0
+
+               With method 'mle', 'var99' uses the invertible MA(1)
+               coefficient. The likelihood has the same maximum at the MA(1)
+               coefficient theta and at 1 / theta, the fit could end at
+               either, and the statistic depended on which one.
+
         Returns
         -------
         lmstat : float
@@ -259,8 +266,12 @@ class LeybourneMcCabeStationarity:
         Two methods are provided for residual variance estimation used in the
         calculation of the test statistic. The first method ('var94') is the
         mean of the squared residuals from the filtered regression. The second
-        method ('var99') is the MA(1) coefficient times the mean of the squared
-        residuals from the ARIMA(p, 1, 1) filtering model.
+        method ('var99') is the absolute value of the MA(1) coefficient times
+        the mean of the squared residuals from the ARIMA(p, 1, 1) filtering
+        model. The MLE does not enforce invertibility; when the fit ends at a
+        non-invertible MA(1) coefficient theta, the invertible 1 / theta is
+        used, which, with the variance scaled by theta ** 2, has the same
+        likelihood and residuals.
 
         An empirical autolag procedure is provided. In this context, the number
         of lags is equal to the number of AR(p) terms used in the filtering
@@ -344,6 +355,12 @@ class LeybourneMcCabeStationarity:
             if arlags > 0:
                 arcoeffs = arfit.arparams
             theta = arfit.maparams[0]
+            # The fit does not enforce invertibility, and the likelihood has
+            # the same maximum at theta and at 1 / theta (with the variance
+            # scaled by theta ** 2), with the same innovations, so the fit
+            # can end at either root. var99 uses the invertible one.
+            if abs(theta) > 1:
+                theta = 1 / theta
         else:
             arcoeffs, theta, resids = self._tsls_arima(x, arlags, model=regression)
         # variance estimator from (1999) LM paper
