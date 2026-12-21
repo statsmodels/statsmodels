@@ -1210,6 +1210,8 @@ def tukeyhsd(mean_all, nobs_all, var_all, df=None, alpha=0.05, q_crit=None):
 
     if df is None:
         df = nobs_all - 1
+    # n_means * df of a small integer df wraps around
+    df = array_like(df, "df", dtype=np.floating, mindim=0)
 
     if np.size(df) == 1:  # assumes balanced samples with df = n - 1, n_i = n
         df_total = n_means * df

@@ -751,6 +751,18 @@ def _score_test(make):
     return tuple(out)
 
 
+def _tukeyhsd(make):
+    # the total degrees of freedom, the number of groups times df, of a small
+    # integer number of observations or df wrapped around
+    means = np.array([10.2, 11.0, 12.1, 10.5])
+    nobs, df = _scalars(make, 70, 69)
+    # all results but the indices of the pairs
+    return (
+        *sm.stats.tukeyhsd(means, nobs, 1.3)[1:],
+        *sm.stats.tukeyhsd(means, 70, 1.3, df=df)[1:],
+    )
+
+
 CASES = {
     "ARIMA": _arima,
     "GLM exposure": _glm_exposure,
@@ -815,6 +827,7 @@ CASES = {
     "test_ordinal_association": _ordinal_association,
     "GEE time with Autoregressive": _gee_autoregressive,
     "score_test exog_extra": _score_test,
+    "tukeyhsd": _tukeyhsd,
 }
 
 
