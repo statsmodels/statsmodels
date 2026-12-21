@@ -257,6 +257,15 @@ class ANOVA(_ANOVAOpt):
            iteration limit of the Newton iteration for the Lagrange
            multiplier, and a common mean found where the optimization over
            it stopped.
+
+        .. versionchanged:: 0.16.0
+
+           The statistic does not depend on the units of the data.  The
+           Newton iteration for the Lagrange multiplier had an absolute
+           tolerance, so that the statistic was wrong for data with a small
+           variance.  If `mu` is None and a group has all observations
+           equal, the common mean is their value, which the optimization
+           over the common mean found only approximately.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         mu = _legacy_arg(
@@ -281,12 +290,20 @@ class ANOVA(_ANOVAOpt):
             df = self.num_groups
             warnflag = 0
         else:
-            res = optimize.fmin_powell(
-                self._opt_common_mu, mu_start, full_output=1, disp=False
-            )
-            # the minimum and the warning flag, the last of the output
-            llr, warnflag = res[1], res[-1]
-            mu_common = float(np.squeeze(res[0]))
+            constant = [group[0] for group in self.endog if np.ptp(group) == 0]
+            if constant:
+                # every weighting of a constant group has its value as the
+                # mean, so that the value is the only possible common mean
+                mu_common = float(constant[0])
+                llr = self._opt_common_mu(mu_common)
+                warnflag = 0
+            else:
+                res = optimize.fmin_powell(
+                    self._opt_common_mu, mu_start, full_output=1, disp=False
+                )
+                # the minimum and the warning flag, the last of the output
+                llr, warnflag = res[1], res[-1]
+                mu_common = float(np.squeeze(res[0]))
             # one restriction is used to estimate the common mean
             df = self.num_groups - 1
         if not self._converged and _no_common_mean(self.endog, mu):

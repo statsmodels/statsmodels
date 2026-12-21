@@ -286,13 +286,34 @@ def test_anova_common_mean_near_bound():
         warnings.simplefilter("error")
         res = ANOVA(groups).compute_ANOVA(return_weights=True)
         fixed = ANOVA(groups).compute_ANOVA(mu=2.99, return_weights=True)
-    assert_allclose(res.mu, 2.75, rtol=1e-8)
+    # the search stops within its tolerance of the common mean, where the
+    # statistic is flat
+    assert_allclose(res.mu, 2.75, rtol=1e-6)
     llr = DescStat(LOW).test_mean(2.75, result_object=True).llr
     assert_allclose(res.statistic, 2 * llr, rtol=1e-8)
     assert_allclose(res.weights.sum(), 1, rtol=1e-10)
     # with a fixed common mean, the sum of the group statistics
     llr = sum(DescStat(g).test_mean(2.99, result_object=True).llr for g in groups)
     assert_allclose(fixed.statistic, llr, rtol=1e-10)
+
+
+@pytest.mark.parametrize("scale", [1e-6, 1e-3, 1e3])
+def test_anova_scale(scale):
+    # Changing the units of the data and of mu leaves the statistic and the
+    # weights unchanged. The Newton iteration for the Lagrange multiplier had
+    # an absolute tolerance, so that the statistic was wrong for data in
+    # small units.
+    rng = np.random.default_rng(0)
+    groups = [rng.standard_normal(15), rng.standard_normal(20) + 0.5]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ref = ANOVA(groups).compute_ANOVA(mu=0.3, return_weights=True)
+        res = ANOVA([scale * g for g in groups]).compute_ANOVA(
+            mu=0.3 * scale, return_weights=True
+        )
+    assert_allclose(res.statistic, ref.statistic, rtol=1e-8)
+    assert_allclose(res.weights, ref.weights, rtol=1e-8)
+    assert_allclose(res.weights.sum(), 1, rtol=1e-10)
 
 
 def test_anova_constant_group():

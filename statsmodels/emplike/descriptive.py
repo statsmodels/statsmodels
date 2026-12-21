@@ -24,7 +24,6 @@ import numpy as np
 from scipy import optimize
 from scipy.stats import chi2, kurtosis, skew
 
-from statsmodels.base.optimizer import _fit_newton
 from statsmodels.graphics import utils
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tools.validation import array_like, bool_like, is_int_like
@@ -326,46 +325,6 @@ class _OptFuncts:
     def __init__(self, endog):
         pass
 
-    def _log_star(self, eta, est_vect, weights, nobs):
-        """
-        Transform the log of observation probabilities
-
-        In terms of the Lagrange multiplier to the log 'star' of the
-        probabilities.
-
-        Parameters
-        ----------
-        eta : ndarray, (1,m)
-            Lagrange multiplier in the profile likelihood maximization
-
-        est_vect : ndarray (n,k)
-            Estimating equations vector
-
-        weights : 1darray
-            Observation weights
-
-        nobs : int
-            Number of observations
-
-        Returns
-        -------
-        data_star : ndarray
-            The weighted logstar of the estimating equations
-
-        Notes
-        -----
-        This function is only a placeholder for the _fit_Newton.
-        The function value is not used in optimization and the optimal value
-        is disregarded when computing the log likelihood ratio.
-        """
-        data_star = np.log(weights) + (np.sum(weights) + np.dot(est_vect, eta))
-        idx = data_star < 1.0 / nobs
-        not_idx = ~idx
-        nx = nobs * data_star[idx]
-        data_star[idx] = np.log(1.0 / nobs) - 1.5 + nx * (2.0 - nx / 2)
-        data_star[not_idx] = np.log(data_star[not_idx])
-        return data_star
-
     def _hess(self, eta, est_vect, weights, nobs):
         """
         Calculate the hessian of a weighted empirical likelihood problem
@@ -433,8 +392,6 @@ class _OptFuncts:
         """
         Modified Newton's method for maximizing the log 'star' equation
 
-        This function calls _fit_newton to find the optimal values of eta.
-
         Parameters
         ----------
         eta : ndarray, (1,m)
@@ -456,26 +413,46 @@ class _OptFuncts:
         converged : bool
             Whether the Newton iteration converged.  Only returned if
             `return_converged` is True.
+
+        Notes
+        -----
+        Scaling a column of `est_vect` scales the multiplier of that column
+        inversely and leaves the weights unchanged.  The iteration is run on
+        the columns divided by their root mean square, and it stops when no
+        element of the Newton step is larger than 1e-8, so that the weights
+        do not depend on the units of the data.  The step solves the Newton
+        equations by least squares, so that a column of zeros, whose
+        restriction holds for all weights, and repeated columns need no
+        ridge on the Hessian.
         """
         nobs = len(est_vect)
-
-        def f(x0):
-            return -np.sum(self._log_star(x0, est_vect, weights, nobs))
-
-        def grad(x0):
-            return -self._grad(x0, est_vect, weights, nobs)
-
-        def hess(x0):
-            return -self._hess(x0, est_vect, weights, nobs)
-
-        # the modified Newton method uses its own extension of the log
-        kwds = {"tol": 1e-8, "step_halving": False}
-        # keep one dimension when there is a single estimating equation
-        eta = np.ravel(eta)
-        res = _fit_newton(f, grad, eta, (), kwds, hess=hess, maxiter=50, disp=0)
+        # a column of zeros is left as it is
+        scale = np.sqrt(np.mean(est_vect**2, axis=0))
+        scale[scale == 0] = 1.0
+        est_vect = est_vect / scale
+        # keep one dimension when there is a single estimating equation, and
+        # use the multiplier of the scaled columns
+        eta = np.ravel(eta) * scale
+        converged = False
+        for _ in range(50):
+            hess = self._hess(eta, est_vect, weights, nobs)
+            if not np.all(np.isfinite(hess)):
+                break
+            grad = self._grad(eta, est_vect, weights, nobs)
+            step = np.linalg.lstsq(hess, grad, rcond=None)[0]
+            eta = eta - step
+            if np.all(np.abs(step) <= 1e-8):
+                # The weights sum to 1 at the solution. When no weights solve
+                # the equations the multiplier grows without bound, until
+                # least squares drops the direction in which it grows and the
+                # step is small with weights that sum to much less than 1.
+                total = np.sum(weights / (np.sum(weights) + est_vect @ eta))
+                converged = abs(total - 1) <= 1e-8
+                break
+        eta = eta / scale
         if return_converged:
-            return res[0], res[1]["converged"]
-        return res[0]
+            return eta, converged
+        return eta
 
     def _find_eta(self, eta):
         """
@@ -565,7 +542,7 @@ class _OptFuncts:
         mu_data = endog - nuisance_mu
         est_vect = np.column_stack((mu_data, sig_data))
         eta_star, self._converged = self._modif_newton(
-            np.array([1.0 / nobs, 1.0 / nobs]),
+            np.zeros(2),
             est_vect,
             np.ones(nobs) * (1.0 / nobs),
             return_converged=True,
@@ -623,7 +600,7 @@ class _OptFuncts:
         ) - self.skew0
         est_vect = np.column_stack((mu_data, sig_data, skew_data))
         eta_star = self._modif_newton(
-            np.array([1.0 / nobs, 1.0 / nobs, 1.0 / nobs]),
+            np.zeros(3),
             est_vect,
             np.ones(nobs) * (1.0 / nobs),
         )
@@ -657,7 +634,7 @@ class _OptFuncts:
         ) - self.kurt0
         est_vect = np.column_stack((mu_data, sig_data, kurt_data))
         eta_star, self._converged = self._modif_newton(
-            np.array([1.0 / nobs, 1.0 / nobs, 1.0 / nobs]),
+            np.zeros(3),
             est_vect,
             np.ones(nobs) * (1.0 / nobs),
             return_converged=True,
@@ -695,7 +672,7 @@ class _OptFuncts:
         ) - self.kurt0
         est_vect = np.column_stack((mu_data, sig_data, skew_data, kurt_data))
         eta_star, self._converged = self._modif_newton(
-            np.array([1.0 / nobs, 1.0 / nobs, 1.0 / nobs, 1.0 / nobs]),
+            np.zeros(4),
             est_vect,
             np.ones(nobs) * (1.0 / nobs),
             return_converged=True,
@@ -772,8 +749,11 @@ class _OptFuncts:
         -------
         llr : float
             The log-likelihood of the correlation coefficient holding nuisance
-            parameters constant
+            parameters constant.  It is inf if a variance is negative, which
+            no weights give, so that the search rejects such values.
         """
+        if nuis_params[1] < 0 or nuis_params[3] < 0:
+            return np.inf
         mu1_data, mu2_data = (endog - nuis_params[::2]).T
         sig1_data = mu1_data**2 - nuis_params[1]
         sig2_data = mu2_data**2 - nuis_params[3]
@@ -835,6 +815,15 @@ class DescStatUV(_OptFuncts):
        Complex ``endog`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
+
+    .. versionchanged:: 0.16.0
+
+       The tests and the confidence intervals for the variance, the
+       skewness and the kurtosis do not depend on the units of the data.
+       The Newton iteration for the Lagrange multiplier and the search over
+       the mean in ``test_var`` had absolute tolerances, so that the
+       statistics were wrong for data with a small variance, and the
+       intervals raised a ValueError.
     """
 
     def __init__(self, endog):
@@ -1084,8 +1073,14 @@ class DescStatUV(_OptFuncts):
         self.sig2_0 = sig2_0
         mu_max = max(self.endog)
         mu_min = min(self.endog)
+        # the default tolerance for the mean in the units of the data
         res = optimize.fminbound(
-            self._opt_var, mu_min, mu_max, full_output=1, disp=0
+            self._opt_var,
+            mu_min,
+            mu_max,
+            xtol=1e-5 * (self.endog.std() or 1.0),
+            full_output=1,
+            disp=0,
         )
         # the minimum and the error flag, the second and third of the output
         llr = res[1]
@@ -1159,8 +1154,10 @@ class DescStatUV(_OptFuncts):
                 chi2.ppf(0.9999, self.nobs - 1)
             )
         self.r0 = chi2.ppf(1 - sig, 1)
-        llim = optimize.brentq(self._ci_limits_var, lower_bound, endog.var())
-        ulim = optimize.brentq(self._ci_limits_var, endog.var(), upper_bound)
+        # the default tolerance of brentq in the units of the variance
+        xtol = 2e-12 * (endog.var() or 1.0)
+        llim = optimize.brentq(self._ci_limits_var, lower_bound, endog.var(), xtol=xtol)
+        ulim = optimize.brentq(self._ci_limits_var, endog.var(), upper_bound, xtol=xtol)
         return llim, ulim
 
     def plot_contour(
@@ -1633,6 +1630,15 @@ class DescStatMV(_OptFuncts):
        Complex ``endog`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
+
+    .. versionchanged:: 0.16.0
+
+       The tests of the mean and the correlation and the confidence interval
+       for the correlation do not depend on the units of the data.  The
+       Newton iteration for the Lagrange multiplier and the search over the
+       means and the variances in ``test_corr`` had absolute tolerances, so
+       that the statistics were wrong for data with a small variance, and
+       ``ci_corr`` raised a ValueError.
     """
 
     def __init__(self, endog):
@@ -1728,7 +1734,7 @@ class DescStatMV(_OptFuncts):
         means = np.ones((endog.shape[0], endog.shape[1]))
         means = mu_array * means
         est_vect = endog - means
-        start_vals = 1.0 / nobs * np.ones(endog.shape[1])
+        start_vals = np.zeros(endog.shape[1])
         eta_star, converged = self._modif_newton(
             start_vals, est_vect, np.ones(nobs) * (1.0 / nobs), return_converged=True
         )
@@ -1907,25 +1913,34 @@ class DescStatMV(_OptFuncts):
            Such a `corr0` gave a large finite statistic, which depended on
            the iteration limit of the Newton iteration for the Lagrange
            multiplier.
+
+        .. versionchanged:: 0.16.0
+
+           The search over the means and the variances rejects negative
+           variances.  It tried them with a RuntimeWarning about the square
+           root of a negative number.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         nobs = self.nobs
         endog = self.endog
         if endog.shape[1] != 2:
             raise NotImplementedError("Correlation matrix not yet implemented")
-        nuis0 = np.array(
-            [
-                endog[:, 0].mean(),
-                endog[:, 0].var(),
-                endog[:, 1].mean(),
-                endog[:, 1].var(),
-            ]
-        )
+        mean = endog.mean(0)
+        var = endog.var(0)
+        # The search is over the means and the variances in units of the
+        # standard deviations and the variances of the data, so that it does
+        # not depend on the units.  Its first steps change each by 5%.
+        units = np.array([np.sqrt(var[0]), var[0], np.sqrt(var[1]), var[1]])
+        units[units == 0] = 1.0
+        nuis0 = np.array([mean[0], var[0], mean[1], var[1]]) / units
 
         x0 = np.zeros(5)
         weights0 = np.array([1.0 / nobs] * int(nobs))
-        args = (corr0, endog, nobs, x0, weights0)
-        res = optimize.fmin(self._opt_correl, nuis0, args=args, full_output=1, disp=0)
+
+        def objective(params):
+            return self._opt_correl(units * params, corr0, endog, nobs, x0, weights0)
+
+        res = optimize.fmin(objective, nuis0, full_output=1, disp=0)
         # the minimum and the warning flag, the last of the output
         llr = res[1]
         if not self._converged and abs(corr0) > 1:

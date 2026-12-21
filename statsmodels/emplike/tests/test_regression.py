@@ -79,6 +79,36 @@ def test_el_test_all_params(stochastic_exog):
     assert_allclose(out.weights, weights, rtol=1e-9)
 
 
+@pytest.mark.parametrize("scale", [1e-6, 1e-3, 1e3])
+@pytest.mark.parametrize("stochastic_exog", [True, False])
+def test_el_test_all_params_scale(stochastic_exog, scale):
+    # Changing the units of the response and the regressors scales each
+    # estimating equation, which leaves the empirical likelihood ratio and
+    # the weights unchanged. The Newton iteration for the Lagrange multiplier
+    # had an absolute tolerance, so that the statistic was wrong for data in
+    # small units.
+    data = stackloss.load()
+    endog = np.asarray(data.endog)
+    exog = add_constant(np.asarray(data.exog))
+    res = OLS(endog, exog).fit()
+    b0 = res.params + np.linalg.cholesky(res.cov_params()) @ [0.5, -0.4, 0.3, 0.6]
+    # the units of the regressors, the first of which is the constant
+    units = np.array([1.0, scale, 1 / scale, scale])
+    kwargs = {
+        "return_weights": True,
+        "stochastic_exog": stochastic_exog,
+        "result_object": True,
+    }
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ref = res.el_test(b0, [0, 1, 2, 3], **kwargs)
+        scaled = OLS(scale * endog, exog * units).fit()
+        out = scaled.el_test(scale * b0 / units, [0, 1, 2, 3], **kwargs)
+    assert_allclose(out.statistic, ref.statistic, rtol=1e-8)
+    assert_allclose(out.weights, ref.weights, rtol=1e-8)
+    assert_allclose(out.weights.sum(), 1, rtol=1e-10)
+
+
 @pytest.mark.thread_unsafe(reason="Patches a scipy.optimize function")
 @pytest.mark.parametrize(
     ("method", "optimizer", "name"),
