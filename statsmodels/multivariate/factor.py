@@ -20,9 +20,6 @@ from statsmodels.tools.validation import array_like, int_like, string_like
 from .factor_rotation import promax, rotate_factors
 
 _opt_defaults = {"gtol": 1e-7}
-# The number of times ML estimation restarts the optimizer from where it
-# stopped without convergence
-_ml_restarts = 3
 
 
 def _column_signs(loadings):
@@ -205,7 +202,15 @@ class Factor(Model):
         for principal axis factor analysis or 'ml' for maximum
         likelihood estimation.
     smc : bool, optional
-        Whether or not to apply squared multiple correlations (method='pa')
+        Whether the initial communalities of the principal axis method are
+        the squared multiple correlations (True) or ones (False).  Used by
+        method 'pa', and by method 'ml' for its default start, the principal
+        axis solution.
+
+        .. versionchanged:: 0.16.0
+
+           Under method 'ml', `smc` sets the initial communalities of the
+           principal axis start.  Before, method 'ml' did not use it.
     endog_names : array_like of str, optional
         Names of endogenous variables.  If specified, it will be used
         instead of the column names in endog.  If None, the column names
@@ -331,6 +336,8 @@ class Factor(Model):
         opt=None,
         em_iter=3,
         rng=None,
+        *,
+        max_restarts=3,
     ):
         """
         Estimate factor model parameters.
@@ -355,7 +362,9 @@ class Factor(Model):
         opt : dict, optional
             Options of the optimizer (the `options` argument of
             ``scipy.optimize.minimize``), only used for ML estimation.  The
-            default is ``{"gtol": 1e-7}``.
+            default is ``{"gtol": 1e-7}``.  They apply to each run of the
+            optimizer, so that a ``maxiter`` limits the iterations of each
+            run, see `max_restarts`.
         em_iter : int, optional
             The number of EM iterations after the random start, only used
             for ML estimation when `rng` is given and `start` is None.
@@ -376,6 +385,15 @@ class Factor(Model):
                Before, the start was random, from a ``Generator`` created
                with fresh entropy from the operating system, so that the
                estimates could change from run to run.
+        max_restarts : int, optional
+            The maximum number of times that ML estimation restarts the
+            optimizer from where it stopped without convergence, see Notes.
+            The default is 3, and 0 runs the optimizer once.  A ``maxiter``
+            in `opt` applies to each run, so that the optimizer runs at most
+            ``(max_restarts + 1) * maxiter`` iterations in all.  Only used
+            for ML estimation.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -395,12 +413,14 @@ class Factor(Model):
         axis method, where these sums are the eigenvalues.
 
         The default start of ML estimation is the principal axis solution
-        (method 'pa' with ``smc=True`` and the default `maxiter` and `tol`)
-        with the uniquenesses ``1 - communality`` clipped to [0.005, 1].
-        If the optimizer stops without convergence, which happens mostly
-        when a uniqueness approaches zero (a Heywood case), it is restarted
-        from where it stopped, at most three times, and `mle_retvals` holds
-        the result of the last run.
+        (method 'pa' with the model's `smc` and the default `maxiter` and
+        `tol`) with the uniquenesses ``1 - communality`` clipped to
+        [0.005, 1].  If the optimizer stops without convergence, which
+        happens mostly when a uniqueness approaches zero (a Heywood case), it
+        is restarted from where it stopped, at most `max_restarts` times, and
+        `mle_retvals` holds the result of the last run.  A stop at a
+        ``maxiter`` given in `opt` is a stop without convergence, so that the
+        optimizer is restarted after it too, unless `max_restarts` is 0.
 
         .. versionchanged:: 0.16.0
 
@@ -422,7 +442,12 @@ class Factor(Model):
         elif method == "ml":
             if rng is not None:
                 rng = check_random_state(rng)
-            return self._fit_ml(start, em_iter, opt_method, opt, rng)
+            max_restarts = int_like(max_restarts, "max_restarts")
+            if max_restarts < 0:
+                raise ValueError(
+                    f"max_restarts must be nonnegative, got {max_restarts}"
+                )
+            return self._fit_ml(start, em_iter, opt_method, opt, rng, max_restarts)
         else:
             msg = f"Unknown factor extraction approach '{self.method}'"
             raise ValueError(msg)
@@ -601,7 +626,7 @@ class Factor(Model):
         return -np.concatenate((du, dl.T.flat)) / (2 * self.k_endog)
 
     # Maximum likelihood factor analysis.
-    def _fit_ml(self, start, em_iter, opt_method, opt, rng):
+    def _fit_ml(self, start, em_iter, opt_method, opt, rng, max_restarts):
         """
         Estimate Factor model using Maximum Likelihood
 
@@ -622,6 +647,9 @@ class Factor(Model):
             Random number generator used to draw starting values when
             `start` is None.  If None, the start is the principal axis
             solution.
+        max_restarts : int
+            The maximum number of times that the optimizer is restarted from
+            where it stopped without convergence.
 
         Returns
         -------
@@ -657,7 +685,7 @@ class Factor(Model):
         if opt is None:
             opt = _opt_defaults
         r = minimize(nloglike, start, jac=nscore, method=opt_method, options=opt)
-        for _ in range(_ml_restarts):
+        for _ in range(max_restarts):
             if r.success:
                 break
             uniq, load = self._unpack(r.x)
@@ -693,20 +721,23 @@ class Factor(Model):
         Returns
         -------
         load : ndarray
-            The principal axis loadings, from the squared multiple
-            correlations, signed as in the results, with a column of zeros
+            The principal axis loadings, from the initial communalities that
+            `smc` selects, signed as in the results, with a column of zeros
             for each factor without a positive eigenvalue.
         uniq : ndarray
             The uniquenesses of the loadings, clipped to [0.005, 1].
         """
-        # The squared multiple correlations 1 - 1 / diag(inv(corr)), from
-        # the eigenvalues bounded away from zero, so that the variables of a
-        # singular correlation matrix that depend on others get 1 rather
-        # than raising
-        eigenvals, eigenvecs = eigh(self.corr)
-        eigenvals = np.maximum(eigenvals, np.finfo(float).eps * eigenvals[-1])
-        smc = 1 - 1 / (eigenvecs**2 / eigenvals).sum(1)
-        pa_load, _, _ = _principal_axis(self.corr.copy(), self.n_factor, smc, 50, 1e-8)
+        if self.smc:
+            # The squared multiple correlations 1 - 1 / diag(inv(corr)), from
+            # the eigenvalues bounded away from zero, so that the variables of
+            # a singular correlation matrix that depend on others get 1
+            # rather than raising
+            eigenvals, eigenvecs = eigh(self.corr)
+            eigenvals = np.maximum(eigenvals, np.finfo(float).eps * eigenvals[-1])
+            c = 1 - 1 / (eigenvecs**2 / eigenvals).sum(1)
+        else:
+            c = np.ones(self.k_endog)
+        pa_load, _, _ = _principal_axis(self.corr.copy(), self.n_factor, c, 50, 1e-8)
         load = np.zeros((self.k_endog, self.n_factor))
         load[:, : pa_load.shape[1]] = pa_load * _column_signs(pa_load)
         uniq = np.clip(1 - (load**2).sum(1), 0.005, 1)

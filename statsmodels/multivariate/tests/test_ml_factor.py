@@ -402,19 +402,43 @@ def test_ml_columns_sorted(rng):
     assert_allclose(res.loadings, ic3, rtol=1e-7)
 
 
-def test_ml_start_principal_axis():
-    # The default start is the principal axis solution, with the
-    # uniquenesses clipped to [0.005, 1]
-    mod = Factor(_anes96(), n_factor=3, method="ml")
+@pytest.mark.parametrize("smc", [True, False])
+def test_ml_start_principal_axis(smc):
+    # The default start is the principal axis solution with the same smc,
+    # with the uniquenesses clipped to [0.005, 1]
+    mod = Factor(_anes96(), n_factor=3, method="ml", smc=smc)
     res = mod.fit()
-    pa = Factor(_anes96(), n_factor=3).fit()
+    pa = Factor(_anes96(), n_factor=3, smc=smc).fit()
     start = (pa.loadings, np.clip(pa.uniqueness, 0.005, 1))
     res_pa = mod.fit(start=start)
-    # The starts differ by rounding (the squared multiple correlations are
-    # computed differently), which the optimizer does not amplify here
+    # With smc=True the starts differ by rounding (the squared multiple
+    # correlations are computed differently), which the optimizer does not
+    # amplify here
     assert_equal(res.mle_retvals.nit, res_pa.mle_retvals.nit)
     assert_allclose(res.loadings, res_pa.loadings, rtol=1e-8)
     assert_allclose(res.uniqueness, res_pa.uniqueness, rtol=1e-8)
+
+
+@pytest.mark.parametrize("smc", [True, False])
+def test_ml_start_smc(smc):
+    # The start of ML estimation used the squared multiple correlations also
+    # with smc=False.  It uses the initial communalities of method 'pa' with
+    # the same smc, ones for smc=False.  Without iterations, the fit returns
+    # the start (with the loadings rotated, which keeps L L').
+    mod = Factor(_anes96(), n_factor=3, method="ml", smc=smc)
+    with pytest.warns(ConvergenceWarning, match="Fitting did not converge"):
+        res = mod.fit(opt={"maxiter": 0})
+    assert_equal(res.mle_retvals.nit, 0)
+    pa = Factor(_anes96(), n_factor=3, smc=smc).fit()
+    # rtol: with smc=True, the squared multiple correlations are computed
+    # differently (from the eigenvalues, not the inverse)
+    assert_allclose(res.uniqueness, np.clip(pa.uniqueness, 0.005, 1), rtol=1e-10)
+    lsig = res.fitted_cov - np.diag(res.uniqueness)
+    assert_allclose(lsig, pa.loadings @ pa.loadings.T, rtol=1e-10)
+    # The starts of smc=True and smc=False differ, by up to 2.3e-4 here
+    # (the principal axis method stops after 50 iterations)
+    other = Factor(_anes96(), n_factor=3, smc=not smc).fit()
+    assert np.abs(res.uniqueness - np.clip(other.uniqueness, 0.005, 1)).max() > 1e-4
 
 
 def test_ml_start_singular_corr():
@@ -454,9 +478,10 @@ def test_ml_rng_random_start(seed):
     assert_allclose(res.fitted_cov, corr, rtol=1e-5)
 
 
-def test_ml_restarts(monkeypatch):
+@pytest.mark.parametrize("max_restarts", [None, 0, 1, 5])
+def test_ml_restarts(monkeypatch, max_restarts):
     # If the optimizer stops without convergence, it is restarted from where
-    # it stopped, at most three times
+    # it stopped, at most max_restarts times (3 by default)
     calls = []
     minimize = factor_module.minimize
 
@@ -468,10 +493,12 @@ def test_ml_restarts(monkeypatch):
     monkeypatch.setattr(factor_module, "minimize", counting_minimize)
     load, uniq, corr = _exact_two_factor()
     mod = Factor(corr=corr, n_factor=2, method="ml")
-    # One iteration per run never converges
+    kwargs = {} if max_restarts is None else {"max_restarts": max_restarts}
+    # One iteration per run never converges, so that maxiter applies to
+    # each run
     with pytest.warns(ConvergenceWarning, match="Fitting did not converge"):
-        res = mod.fit(opt={"maxiter": 1, "gtol": 1e-10})
-    assert len(calls) == 4
+        res = mod.fit(opt={"maxiter": 1, "gtol": 1e-10}, **kwargs)
+    assert len(calls) == (3 if max_restarts is None else max_restarts) + 1
     assert not res.mle_retvals.success
     assert_equal(res.mle_retvals.nit, 1)
     # Each run starts with the value at which the previous one stopped
@@ -486,9 +513,24 @@ def test_ml_restarts(monkeypatch):
         assert_allclose(lul[0, 1], 0, atol=1e-12 * np.abs(lul).max())
     # A fit that converges runs once
     calls.clear()
-    res = mod.fit()
+    res = mod.fit(**kwargs)
     assert res.mle_retvals.success
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "max_restarts, error, match",
+    [
+        (-1, ValueError, "max_restarts must be nonnegative"),
+        (1.5, TypeError, "max_restarts must be integer_like"),
+        ("3", TypeError, "max_restarts must be integer_like"),
+    ],
+)
+def test_ml_max_restarts_invalid(max_restarts, error, match):
+    load, uniq, corr = _exact_two_factor()
+    mod = Factor(corr=corr, n_factor=2, method="ml")
+    with pytest.raises(error, match=match):
+        mod.fit(max_restarts=max_restarts)
 
 
 def test_signs_do_not_depend_on_start():
