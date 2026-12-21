@@ -222,7 +222,7 @@ class VARMAX(MLEModel):
             self.parameters["state_cov"] = self.k_endog
         # These parameters fill in a lower-triangular matrix which is then
         # dotted with itself to get a positive definite matrix.
-        elif self.error_cov_type == "unstructured":
+        else:
             self.parameters["state_cov"] = (
                 int(self.k_endog * (self.k_endog + 1) / 2)
             )
@@ -287,7 +287,7 @@ class VARMAX(MLEModel):
         if self.error_cov_type == "diagonal":
             self._idx_state_cov = (
                 ("state_cov",) + np.diag_indices(self.k_endog))
-        elif self.error_cov_type == "unstructured":
+        else:
             self._idx_lower_state_cov = np.tril_indices(self.k_endog)
         if self.measurement_error:
             self._idx_obs_cov = ("obs_cov",) + np.diag_indices(self.k_endog)
@@ -381,8 +381,7 @@ class VARMAX(MLEModel):
             endog -= np.dot(exog, trendexog_params)
             if self.k_trend > 0:
                 trend_params = trendexog_params[:self.k_trend].T
-            if self.k_endog > 0:
-                exog_params = trendexog_params[self.k_trend:].T
+            exog_params = trendexog_params[self.k_trend:].T
 
         # B. Run a VAR model on endog to get trend, AR parameters
         ar_params = []
@@ -466,7 +465,7 @@ class VARMAX(MLEModel):
         # 5. State covariance terms
         if self.error_cov_type == "diagonal":
             params[self._params_state_cov] = res_ar.sigma_u.diagonal()
-        elif self.error_cov_type == "unstructured":
+        else:
             cov_factor = np.linalg.cholesky(res_ar.sigma_u)
             params[self._params_state_cov] = (
                 cov_factor[self._idx_lower_state_cov].ravel())
@@ -527,7 +526,7 @@ class VARMAX(MLEModel):
                 f"sigma2.{endog_names[i]}"
                 for i in range(self.k_endog)
             ]
-        elif self.error_cov_type == "unstructured":
+        else:
             param_names += [
                 (f"sqrt.var.{endog_names[i]}" if i == j else
                  f"sqrt.cov.{endog_names[j]}.{endog_names[i]}")
@@ -580,7 +579,7 @@ class VARMAX(MLEModel):
             # Create the state covariance matrix
             if self.error_cov_type == "diagonal":
                 state_cov = np.diag(unconstrained[self._params_state_cov]**2)
-            elif self.error_cov_type == "unstructured":
+            else:
                 state_cov_lower = np.zeros(self.ssm["state_cov"].shape,
                                            dtype=unconstrained.dtype)
                 state_cov_lower[self._idx_lower_state_cov] = (
@@ -618,7 +617,7 @@ class VARMAX(MLEModel):
             constrained[self._params_state_cov] = (
                 unconstrained[self._params_state_cov]**2)
         # Otherwise, nothing needs to be done
-        elif self.error_cov_type == "unstructured":
+        else:
             constrained[self._params_state_cov] = (
                 unconstrained[self._params_state_cov])
 
@@ -657,7 +656,7 @@ class VARMAX(MLEModel):
             # Create the state covariance matrix
             if self.error_cov_type == "diagonal":
                 state_cov = np.diag(constrained[self._params_state_cov])
-            elif self.error_cov_type == "unstructured":
+            else:
                 state_cov_lower = np.zeros(self.ssm["state_cov"].shape,
                                            dtype=constrained.dtype)
                 state_cov_lower[self._idx_lower_state_cov] = (
@@ -695,7 +694,7 @@ class VARMAX(MLEModel):
             unconstrained[self._params_state_cov] = (
                 constrained[self._params_state_cov]**0.5)
         # Otherwise, nothing needs to be done
-        elif self.error_cov_type == "unstructured":
+        else:
             unconstrained[self._params_state_cov] = (
                 constrained[self._params_state_cov])
 
@@ -726,16 +725,15 @@ class VARMAX(MLEModel):
                         " must either fix all autoregressive parameters or"
                         " none.")
         if self.enforce_invertibility and self.k_ma > 0:
-            if self.k_endog or self.k_ma > 1:
-                fix_all = param_names.issuperset(ma_names)
-                fix_any = (
-                    len(param_names.intersection(ma_names)) > 0)
-                if fix_any and not fix_all:
-                    raise ValueError(
-                        "Cannot fix individual moving average parameters"
-                        " when `enforce_invertibility=True`. In this case,"
-                        " must either fix all moving average parameters or"
-                        " none.")
+            fix_all = param_names.issuperset(ma_names)
+            fix_any = (
+                len(param_names.intersection(ma_names)) > 0)
+            if fix_any and not fix_all:
+                raise ValueError(
+                    "Cannot fix individual moving average parameters"
+                    " when `enforce_invertibility=True`. In this case,"
+                    " must either fix all moving average parameters or"
+                    " none.")
 
     def update(self, params, transformed=True, includes_fixed=False,
                complex_step=False):
@@ -814,7 +812,7 @@ class VARMAX(MLEModel):
             self.ssm[self._idx_state_cov] = (
                 params[self._params_state_cov]
             )
-        elif self.error_cov_type == "unstructured":
+        else:
             state_cov_lower = np.zeros(self.ssm["state_cov"].shape,
                                        dtype=params.dtype)
             state_cov_lower[self._idx_lower_state_cov] = (
@@ -1074,10 +1072,7 @@ class VARMAXResults(MLEResults):
         if flag:
             tmp_endog = concat([
                 self.model.endog[-1:], np.zeros((1, self.model.k_endog))])
-            if self.model.k_exog > 0:
-                tmp_exog = concat([self.model.exog[-1:], exog[:1]])
-            else:
-                tmp_exog = None
+            tmp_exog = concat([self.model.exog[-1:], exog[:1]])
 
             tmp_trend_offset = self.model.trend_offset + self.nobs - 1
             tmp_mod = self.model.clone(tmp_endog, exog=tmp_exog,
@@ -1142,8 +1137,6 @@ class VARMAXResults(MLEResults):
             if isinstance(iloc, slice):
                 iloc = iloc.start
 
-        if iloc < 0:
-            iloc = self.nobs + iloc
         if iloc > self.nobs:
             raise ValueError("Cannot anchor simulation after the estimated"
                              " sample.")
@@ -1223,8 +1216,6 @@ class VARMAXResults(MLEResults):
         )
 
         if separate_params:
-            indices = np.arange(len(self.params))
-
             def make_table(self, mask, title, strip_end=True):
                 res = (self, self.params[mask], self.bse[mask],
                        self.zvalues[mask], self.pvalues[mask],
@@ -1249,7 +1240,6 @@ class VARMAXResults(MLEResults):
             k_ma = self.model.k_ma
             k_trend = self.model.k_trend
             k_exog = self.model.k_exog
-            endog_masks = []
             for i in range(k_endog):
                 masks = []
                 offset = 0
@@ -1289,7 +1279,6 @@ class VARMAXResults(MLEResults):
 
                 # Create the table
                 mask = np.concatenate(masks)
-                endog_masks.append(mask)
 
                 endog_names = self.model.endog_names
                 if not isinstance(endog_names, list):
@@ -1304,19 +1293,6 @@ class VARMAXResults(MLEResults):
             table = make_table(self, state_cov_mask, "Error covariance matrix",
                                strip_end=False)
             summary.tables.append(table)
-
-            # Add a table for all other parameters
-            masks = []
-            for group in (endog_masks, [state_cov_mask]):
-                flat_mask = np.array(group).flatten()
-                if len(flat_mask) > 0:
-                    masks.append(flat_mask)
-            masks = np.concatenate(masks)
-            inverse_mask = np.array(list(set(indices).difference(set(masks))))
-            if len(inverse_mask) > 0:
-                table = make_table(self, inverse_mask, "Other parameters",
-                                   strip_end=False)
-                summary.tables.append(table)
 
         return summary
 
