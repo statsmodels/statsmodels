@@ -1133,6 +1133,9 @@ def test_glmgam_pirls_weights(kind):
     wnobs = weights.sum() if kind == "freq_weights" else nobs
     ssr = weights @ (y - design @ params) ** 2
     assert_allclose(res.scale, ssr / (wnobs - edf.sum()), rtol=1e-8)
+    # GCV is the usual wnobs * SSR / (wnobs - edf)**2, for frequency weights
+    # that of the repeated observations
+    assert_allclose(res.gcv, wnobs * ssr / (wnobs - edf.sum()) ** 2, rtol=1e-8)
     # without penalty, the fit is that of GLM with the same weights
     res0 = GLMGam(y, exog, smoother=smoother, alpha=[0.0], **{kind: weights}).fit()
     res_glm = GLM(y, design, **{kind: weights}).fit()
@@ -1423,7 +1426,10 @@ def test_glmgam_results_hat_matrix_cv_gcv_test_significance():
     hd = res.get_hat_matrix_diag(observed=True)
     assert_allclose(res.hat_matrix_diag, hd)
     assert_allclose(res.hat_matrix_trace, hd.sum())
-    assert_allclose(res.gcv, res.scale / (1.0 - hd.sum() / res.nobs) ** 2)
+    # the usual GCV, n * SSR / (n - edf)**2. Before, it was n / (n - edf)
+    # times larger.
+    ssr = np.sum((y - res.fittedvalues) ** 2)
+    assert_allclose(res.gcv, n * ssr / (n - hd.sum()) ** 2, rtol=1e-12)
     expected_cv = ((res.resid_pearson / (1.0 - hd)) ** 2).sum() / res.nobs
     assert_allclose(res.cv, expected_cv)
 
