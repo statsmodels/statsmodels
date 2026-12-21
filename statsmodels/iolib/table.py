@@ -88,6 +88,8 @@ from itertools import cycle, zip_longest
 from pathlib import Path
 import warnings
 
+import pandas as pd
+
 from statsmodels.tools.validation import (
     int_like,
     is_bool_like,
@@ -227,8 +229,15 @@ class SimpleTable(list):
         """
         Parameters
         ----------
-        data : list of lists or 2d array (not matrix!)
+        data : list of lists, 2d array (not matrix!) or DataFrame
             R rows by K columns of table elements
+
+            .. versionchanged:: 0.16.0
+
+               A DataFrame is used as the 2d array of its values,
+               ``data.to_numpy()``. Its index and column labels are not
+               used as stubs or headers. A DataFrame raised a ``KeyError``
+               or a ``TypeError``.
         headers : sequence of str, optional
             sequence of K strings, one per header
 
@@ -264,6 +273,8 @@ class SimpleTable(list):
         fmt_dict : dict
             general formatting options
         """
+        if isinstance(data, pd.DataFrame):
+            data = data.to_numpy()
         self.title = title
         self._datatypes = datatypes
         if self._datatypes is None:

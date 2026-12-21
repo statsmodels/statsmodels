@@ -590,7 +590,9 @@ class MLEInfluence(_BaseInfluenceMixin):
         """Diagonal of the hat_matrix using only exog as in OLS"""
         get_exogs = getattr(self.results.model, "_get_exogs", None)
         if get_exogs is not None:
-            exog = np.column_stack(get_exogs())
+            # the second exog is None if the extra parameter is a scalar, as in
+            # NegativeBinomialP
+            exog = np.column_stack([ex for ex in get_exogs() if ex is not None])
         else:
             exog = self.exog
         # The exog of zero-inflated models can share a column, e.g. a

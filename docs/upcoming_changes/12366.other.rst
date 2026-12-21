@@ -1,0 +1,4 @@
+- ``summary2`` shows degrees of freedom that are not integers, such as the
+  effective degrees of freedom of ``GLMGam`` and ``TheilGLS``, with two
+  decimals, as ``summary`` does. Before, "Df Model:" and "Df Residuals:"
+  were truncated to integers. :pr:`12366`

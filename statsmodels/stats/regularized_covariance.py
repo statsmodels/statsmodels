@@ -139,8 +139,14 @@ class RegularizedInvCovariance:
 
     Parameters
     ----------
-    exog : ndarray
+    exog : array_like
         A weighted design matrix for covariance.
+
+        .. versionchanged:: 0.16.0
+
+           exog is converted to an ndarray, so that a DataFrame gives the
+           result of its values. A DataFrame raised an ``InvalidIndexError``
+           or a ``KeyError`` in ``fit``.
 
     Attributes
     ----------
@@ -150,7 +156,7 @@ class RegularizedInvCovariance:
 
     def __init__(self, exog):
 
-        self.exog = exog
+        self.exog = array_like(exog, "exog", dtype=np.floating)
         # Populated by `fit`; declared here so it exists (as None) even
         # before `fit` has been called.
         self._approx_inv_cov = None

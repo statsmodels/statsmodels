@@ -27,7 +27,7 @@ import pandas as pd
 
 from statsmodels.iolib import summary2
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation import array_like, string_like
 
 
 class RegressionFDR:
@@ -93,11 +93,12 @@ class RegressionFDR:
 
         if method != "knockoff":
             raise ValueError(f"method must be 'knockoff', got {method!r}")
-        design_method = kwargs.pop("design_method", "equi")
-        if design_method not in ("equi", "sdp"):
-            raise ValueError(
-                f"design_method must be 'equi' or 'sdp', got {design_method!r}"
-            )
+        design_method = string_like(
+            kwargs.pop("design_method", "equi"),
+            "design_method",
+            options=("equi", "sdp"),
+            lower=False,
+        )
         if kwargs:
             raise TypeError(f"unexpected keyword arguments: {', '.join(kwargs)}")
 

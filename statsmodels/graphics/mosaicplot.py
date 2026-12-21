@@ -14,7 +14,7 @@ from itertools import product
 
 import numpy as np
 from numpy import array, cumsum, iterable, r_
-from pandas import DataFrame
+from pandas import DataFrame, isna
 
 from statsmodels.graphics import utils
 from statsmodels.tools.validation.validation import _check_complex, _to_float
@@ -490,6 +490,11 @@ def _normalize_data(data, index):
     # make all the keys a tuple, even if simple numbers
     # counts of a small integer dtype wrapped around in sums
     data = {_tuplify(k): _to_float(v) for k, v in items}
+    for key, value in data.items():
+        if isna(value):
+            raise ValueError(
+                f"counts must not be missing, the count of {key} is {value}"
+            )
     categories_levels = _categories_level(list(data.keys()))
     # fill the void in the counting dictionary
     indexes = product(*categories_levels)
@@ -816,6 +821,10 @@ def mosaic(data, index=None, ax=None, horizontal=True, gap=0.005,
        Complex ``data`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
+
+       Missing counts (NaN or ``pd.NA``) raise a ``ValueError``, as negative counts
+       do. Previously a NaN count gave every tile NaN coordinates, so nothing was
+       drawn.
 
     References
     ----------

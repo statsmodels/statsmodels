@@ -1,0 +1,13 @@
+- ``MNLogit`` treats a missing value of the response (NaN, None or
+  ``pd.NA``) as missing: ``missing="drop"`` drops the observation and
+  ``missing="raise"`` raises a ``MissingDataError``. It was coded as an
+  observation in none of the categories, which changed the estimates
+  without a warning. With the default ``missing="none"`` the
+  log-likelihood is now nan. :pr:`12323`
+- ``get_prediction`` of zero-inflated count results uses ``row_labels`` as
+  the index of ``summary_frame``. They were ignored. :pr:`12323`
+- ``predict`` of zero-inflated count models and results raises a
+  ``ValueError`` if ``exog`` is given without ``exog_infl`` and the
+  inflation model has more than a constant, as documented. The
+  ``exog_infl`` of the model was used, which gave predictions of the wrong
+  shape or for the wrong rows, or raised a broadcast error. :pr:`12323`

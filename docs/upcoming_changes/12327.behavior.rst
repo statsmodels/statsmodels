@@ -1,0 +1,14 @@
+- ``plot_partregress`` with formulas uses only the rows of ``data`` without
+  missing values in any of ``endog``, ``exog_i`` and ``exog_others``. Each
+  formula dropped only its own incomplete rows, so with missing values in
+  different rows the points paired different observations and the slope of
+  the line was not the coefficient of the full regression. The plots of such
+  data change. :pr:`12327`
+- ``ProbPlot``, ``qqplot`` and ``qqplot_2samples`` ignore NaN values in the
+  data, and ``nobs`` is the number of the other values. NaN was kept as the
+  largest value and counted, so the valid points were drawn against the
+  quantiles of a larger sample, ``line="s"`` was not drawn and ``line="q"``
+  was wrong. The plots of data with NaN change. :pr:`12327`
+- ``mosaic`` raises a ``ValueError`` for a missing count (NaN or ``pd.NA``),
+  as for a negative count. A NaN count gave every tile NaN coordinates, so
+  nothing was drawn, and ``pd.NA`` raised a ``TypeError``. :pr:`12327`

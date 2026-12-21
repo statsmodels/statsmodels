@@ -1,0 +1,9 @@
+- ``MLEResults.append`` of a state space model of ndarrays raised an
+  ``AttributeError`` for a pandas ``exog``, which ``extend`` and ``apply``
+  accept, and so did ``SARIMAXResults.extend`` with
+  ``simple_differencing=True``. They now give the results of the same values
+  as an ndarray. :pr:`12337`
+- ``VARResults.forecast`` and ``forecast_interval`` accept a DataFrame or a
+  list ``y``, and ``simulate_var`` a DataFrame or a list ``offset``, with the
+  results of the same values as an ndarray. They raised a ``KeyError``, a
+  pandas ``ValueError`` or an ``AttributeError``. :pr:`12337`

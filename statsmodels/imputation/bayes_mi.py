@@ -2,7 +2,11 @@ import numpy as np
 import pandas as pd
 
 from statsmodels.base.model import LikelihoodModelResults
-from statsmodels.imputation.mice import _barnard_rubin, _check_use_t
+from statsmodels.imputation.mice import (
+    _barnard_rubin,
+    _check_use_t,
+    _MIInferenceMixin,
+)
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.validation import array_like
 
@@ -401,8 +405,12 @@ class MI:
         r = MIResults(self, model, params, cov_params)
         r.fmi = fmi
         r.lambda_ = fmi
+        # The fits, for t_test, f_test and wald_test
+        df_com = getattr(result, "df_resid", np.inf)
+        r._mi_params = np.asarray(par)
+        r._mi_cov = np.asarray(cov)
+        r._df_com = df_com
         if use_t:
-            df_com = getattr(result, "df_resid", np.inf)
             df, r.fmi = _barnard_rubin(fmi, self.nrep, df_com)
             r.use_t = True
             r.df_resid = df_com
@@ -439,7 +447,7 @@ class MI:
         return params, covp, fmi
 
 
-class MIResults(LikelihoodModelResults):
+class MIResults(_MIInferenceMixin, LikelihoodModelResults):
     r"""
     A results class for multiple imputation (MI)
 
@@ -517,6 +525,11 @@ class MIResults(LikelihoodModelResults):
     Rubin (1987).  The fraction of missing information is then
     :math:`\lambda + 2 (1 - \lambda) / (\nu + 3)` (Rubin, 1987).
 
+    By default, `t_test` and `wald_test` follow `use_t`: with the t and F
+    distributions, they use degrees of freedom for multiple imputation, and
+    with the normal and chi-square distributions, the pooled covariance
+    matrix.  `f_test` always uses the F distribution.
+
     References
     ----------
     .. [*] Barnard, J. and Rubin, D. B. (1999). Small-sample degrees of
@@ -530,6 +543,9 @@ class MIResults(LikelihoodModelResults):
         super().__init__(model, params, normalized_cov_params)
         self.mi = mi
         self._model = model
+
+    def _mi_names(self):
+        return self.model.data.cov_names
 
     def summary(self, title=None, alpha=0.05):
         """
