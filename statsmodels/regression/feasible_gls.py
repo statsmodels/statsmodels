@@ -11,6 +11,7 @@ import warnings
 import numpy as np
 
 from statsmodels.regression.linear_model import GLS, OLS, WLS
+from statsmodels.tools.validation import array_like
 
 
 def atleast_2dcols(x):
@@ -26,11 +27,15 @@ def atleast_2dcols(x):
     -------
     ndarray
         ``x`` as an array, with a 1-d array converted to a single column.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       A scalar is returned as a ``(1, 1)`` array, where it was returned as
+       a 0-d array, and None raises a ``TypeError``.
     """
-    x = np.asarray(x)
-    if x.ndim == 1:
-        x = x[:, None]
-    return x
+    return array_like(x, "x", dtype=None, mindim=2)
 
 
 class GLSHet2(GLS):
@@ -70,7 +75,7 @@ class GLSHet2(GLS):
             FutureWarning,
             stacklevel=2,
         )
-        self.exog_var = atleast_2dcols(exog_var)
+        self.exog_var = array_like(exog_var, "exog_var", dtype=None, mindim=2)
         super(self.__class__, self).__init__(endog, exog, sigma=sigma)
 
     def fit(self, lambd=1.):
@@ -203,7 +208,11 @@ class GLSHet(WLS):
             FutureWarning,
             stacklevel=2,
         )
-        self.exog_var = atleast_2dcols(exog_var)
+        # None is kept: exog_var is only used from the second iteration of
+        # iterative_fit
+        self.exog_var = array_like(
+            exog_var, "exog_var", dtype=None, mindim=2, optional=True
+        )
         if weights is None:
             weights = np.ones(endog.shape)
         if link is not None:
@@ -250,6 +259,8 @@ class GLSHet(WLS):
         Calling iterative_fit(maxiter) once does not do any redundant
         recalculations (whitening or calculating pinv_wexog).
         """
+        if self.exog_var is None and maxiter > 1:
+            raise ValueError("exog_var is required to update the weights.")
         import collections
         self.history = collections.defaultdict(list)  # not really necessary
         res_resid = None  # if maxiter < 2 no updating
