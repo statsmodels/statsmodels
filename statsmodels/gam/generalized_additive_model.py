@@ -158,23 +158,33 @@ class GLMGamResults(GLMResults):
         diagonal of hat matrix
     gcv : float
         generalized cross-validation criterion computed as
-        ``gcv = scale / (1 - hat_matrix_trace / n)``, where ``n`` is the
-        number of observations, the sum of the frequency weights if there
-        are any, and ``hat_matrix_trace`` is the total effective degrees of
-        freedom, ``edf.sum()``. For the Gaussian family, whose scale is
-        ``SSR / (n - hat_matrix_trace)`` with the weighted sum of squared
-        residuals ``SSR``, this is the usual
-        ``n * SSR / (n - hat_matrix_trace)**2``.
+        ``gcv = n * deviance / (n - hat_matrix_trace)**2``, where ``n`` is
+        the number of observations, the sum of the frequency weights if
+        there are any, ``deviance`` is the deviance of the fit, without the
+        penalty, and ``hat_matrix_trace`` is the total effective degrees of
+        freedom, ``edf.sum()``. For the Gaussian family the deviance is the
+        weighted sum of squared residuals ``SSR``, and this is the usual
+        ``n * SSR / (n - hat_matrix_trace)**2``. For the other families it
+        is the generalized cross-validation criterion of the deviance, which
+        does not use the scale. For families with a fixed scale, such as
+        Poisson and binomial, ``aic`` is an alternative, the unbiased risk
+        criterion: there it is ``deviance + 2 * hat_matrix_trace`` up to a
+        constant that does not depend on the penalization.
 
         .. versionchanged:: 0.16.0
 
            Before, ``gcv`` was ``scale / (1 - hat_matrix_trace / nobs)**2``,
-           which is ``n / (n - hat_matrix_trace)`` times the usual criterion
-           and penalizes the effective degrees of freedom more, and ``nobs``
-           did not count frequency weights. The values of ``gcv`` change,
-           and ``GLMGam.select_penweight`` with ``criterion="gcv"`` selects
+           and ``nobs`` did not count frequency weights. For the Gaussian
+           family this is ``n / (n - hat_matrix_trace)`` times the usual
+           criterion, which penalizes the effective degrees of freedom more,
+           so ``GLMGam.select_penweight`` with ``criterion="gcv"`` selects
            less smoothing (more effective degrees of freedom) than before, or
-           the same.
+           the same. For families with a fixed scale of 1, such as Poisson
+           and binomial, it depended only on the effective degrees of
+           freedom, not on the residuals, and was smallest for the most
+           smoothing, which ``criterion="gcv"`` selected. For the other
+           families it used the scale estimated from the Pearson chi-squared
+           statistic instead of the deviance.
     cv : float
         cross-validation criterion computed as
         ``cv = ((resid_pearson / (1 - hat_matrix_diag))**2).sum() / nobs``
@@ -623,9 +633,10 @@ class GLMGamResults(GLMResults):
 
     @cache_readonly
     def gcv(self):
-        # scale is SSR / (n - edf) for the Gaussian family, so this is
-        # n * SSR / (n - edf)**2; frequency weights count observations
-        return self.scale / (1.0 - self.hat_matrix_trace / self.model.wnobs)
+        # n * deviance / (n - edf)**2, n * SSR / (n - edf)**2 for the Gaussian
+        # family; frequency weights count observations
+        nobs = self.model.wnobs
+        return nobs * self.deviance / (nobs - self.hat_matrix_trace) ** 2
 
     @cache_readonly
     def cv(self):
@@ -1225,7 +1236,11 @@ class GLMGam(PenalizedMixin, GLM):
         ----------
         criterion : str, optional
             name of results attribute to be minimized.
-            Default is 'aic', other options are 'gcv', 'cv' or 'bic'.
+            Default is 'aic', other options are 'gcv', 'cv' or 'bic'. For
+            families with a fixed scale, such as Poisson and binomial, 'aic'
+            is the unbiased risk criterion, ``deviance + 2 * edf`` up to a
+            constant, and 'gcv' is the generalized cross-validation
+            criterion of the deviance, see ``GLMGamResults``.
         start_params : array_like, optional
             starting values of alpha. The minimization is with respect to
             ``log(alpha)``. If not given, the search runs twice, first from
@@ -1308,10 +1323,13 @@ class GLMGam(PenalizedMixin, GLM):
            a second search starts from the scale alpha, and each alpha is
            limited to ``exp(20)`` times the scale alpha. Before, the only
            search started from alpha equal to 1, and alpha was not limited.
-           The criterion ``gcv`` of the results is the usual generalized
-           cross-validation criterion, see ``GLMGamResults``. Before, it
-           penalized the effective degrees of freedom more, and
-           ``criterion="gcv"`` selected more smoothing, or the same.
+           The criterion ``gcv`` of the results is the generalized
+           cross-validation criterion of the deviance, see
+           ``GLMGamResults``. Before, for the Gaussian family it penalized
+           the effective degrees of freedom more, and ``criterion="gcv"``
+           selected more smoothing, or the same. For families with a fixed
+           scale, such as Poisson and binomial, it selected the most
+           smoothing whatever the data.
 
         Status: experimental, It is possible that defaults change if there
         is a better way to find a global optimum. API (e.g., type of return)
