@@ -499,6 +499,13 @@ def _get_exog_predict(self, exog=None, transform=True, row_labels=None):
     """
 
     # prepare exog and row_labels, based on base Results.predict
+    if not (transform and hasattr(self.model, "formula")):
+        # the formula matches the columns by name
+        from statsmodels.base.model import _match_predict_exog
+
+        exog = _match_predict_exog(
+            self.model, exog, f"{type(self).__name__}.get_prediction"
+        )
     if transform and hasattr(self.model, "formula") and exog is not None:
         from statsmodels.formula._manager import FormulaManager
 
@@ -523,6 +530,20 @@ def _get_exog_predict(self, exog=None, transform=True, row_labels=None):
         if row_labels is None:
             row_labels = getattr(self.model.data, "row_labels", None)
     return exog, row_labels
+
+
+def _match_pred_kwds(self, pred_kwds, exog):
+    # offset and exposure are matched to the rows of exog as given, or of the
+    # model without exog, except for models created from a formula
+    if not pred_kwds or hasattr(self.model, "formula"):
+        return pred_kwds
+    from statsmodels.base.model import _match_predict_rows, _predict_row_labels
+
+    return _match_predict_rows(
+        pred_kwds,
+        _predict_row_labels(self.model, exog),
+        f"{type(self).__name__}.get_prediction",
+    )
 
 
 def get_prediction_glm(
@@ -580,6 +601,7 @@ def get_prediction_glm(
     # prepare exog and row_labels, based on base Results.predict
     # without exog, predict must use the model's offset and exposure
     use_model_exog = exog is None
+    exog_given = exog
     exog, row_labels = _get_exog_predict(
         self,
         exog=exog,
@@ -589,6 +611,7 @@ def get_prediction_glm(
 
     if pred_kwds is None:
         pred_kwds = {}
+    pred_kwds = _match_pred_kwds(self, pred_kwds, exog_given)
 
     predicted_mean = self.model.predict(
         self.params, None if use_model_exog else exog, **pred_kwds
@@ -678,6 +701,7 @@ def get_prediction_linear(
     # prepare exog and row_labels, based on base Results.predict
     # without exog, predict must use the model's offset and exposure
     use_model_exog = exog is None
+    exog_given = exog
     exog, row_labels = _get_exog_predict(
         self,
         exog=exog,
@@ -687,6 +711,7 @@ def get_prediction_linear(
 
     if pred_kwds is None:
         pred_kwds = {}
+    pred_kwds = _match_pred_kwds(self, pred_kwds, exog_given)
 
     k1 = exog.shape[1]
     if index is None and len(self.params) > k1:
@@ -766,6 +791,7 @@ def get_prediction_monotonic(
     # prepare exog and row_labels, based on base Results.predict
     # without exog, predict must use the model's offset and exposure
     use_model_exog = exog is None
+    exog_given = exog
     exog, row_labels = _get_exog_predict(
         self,
         exog=exog,
@@ -775,6 +801,7 @@ def get_prediction_monotonic(
 
     if pred_kwds is None:
         pred_kwds = {}
+    pred_kwds = _match_pred_kwds(self, pred_kwds, exog_given)
 
     if link is None:
         link = self.model.family.link
@@ -873,7 +900,9 @@ def get_prediction_delta(
     # prepare exog, based on base Results.predict
     # without exog, predict must use the model's offset and exposure
     use_model_exog = exog is None
+    exog_given = exog
     exog, _ = _get_exog_predict(self, exog=exog, transform=transform)
+    pred_kwds = _match_pred_kwds(self, pred_kwds, exog_given)
     if agg_weights is None:
         agg_weights = np.array(1.0)
 
@@ -988,6 +1017,9 @@ def get_prediction(
         else:
             # the columns of exog, which do not need the exog of the model
             # that remove_data deletes
+            # offset and exposure are matched to exog before it becomes an
+            # array
+            pred_kwds = _match_pred_kwds(self, pred_kwds, exog)
             exog, row_labels = _get_exog_predict(
                 self, exog=exog, transform=transform, row_labels=row_labels
             )

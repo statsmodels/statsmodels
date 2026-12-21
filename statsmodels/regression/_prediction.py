@@ -174,9 +174,9 @@ def get_prediction(self, exog=None, transform=True, weights=None,
     ----------
     exog : array_like, optional
         The values for which you want to predict. If the model was not fit
-        using a formula, the columns are matched by position and not by name,
-        so a DataFrame must have its columns in the same order as the exog
-        used to fit the model.
+        using a formula, the columns of a DataFrame are matched to the
+        columns of the exog of the model, see :ref:`labelled_inputs`; with
+        the option ``future.match_labels`` off they are used by position.
         If None, then the model's exog together with the offset and exposure
         stored in the model are used, as in ``predict``. If exog is given,
         then the stored offset and exposure are not used unless they are
@@ -235,6 +235,14 @@ def get_prediction(self, exog=None, transform=True, weights=None,
     # prepare exog and row_labels, based on base Results.predict
     # without exog, predict must use the model's offset and exposure
     use_model_exog = exog is None
+    exog_given = exog
+    if not (transform and hasattr(self.model, "formula")):
+        # the formula matches the columns by name
+        from statsmodels.base.model import _match_predict_exog
+
+        exog = _match_predict_exog(
+            self.model, exog, f"{type(self).__name__}.get_prediction"
+        )
     if transform and hasattr(self.model, "formula") and exog is not None:
         if isinstance(exog, pd.Series):
             # GH-6509
@@ -280,6 +288,15 @@ def get_prediction(self, exog=None, transform=True, weights=None,
 
     if pred_kwds is None:
         pred_kwds = {}
+    if not hasattr(self.model, "formula"):
+        # offset and exposure are matched to the rows of the prediction
+        from statsmodels.base.model import _match_predict_rows, _predict_row_labels
+
+        pred_kwds = _match_predict_rows(
+            pred_kwds,
+            _predict_row_labels(self.model, exog_given),
+            f"{type(self).__name__}.get_prediction",
+        )
     predicted_mean = self.model.predict(
         self.params, None if use_model_exog else exog, **pred_kwds)
 

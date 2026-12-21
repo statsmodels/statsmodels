@@ -35,7 +35,13 @@ from statsmodels.tools.sm_exceptions import (
     ValueWarning,
 )
 from statsmodels.tools.tools import nan_dot, recipr
-from statsmodels.tools.validation import array_like, bool_like, float_like, is_int_like
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    float_like,
+    is_int_like,
+    match_by_labels,
+)
 from statsmodels.tools.validation.validation import _check_complex
 
 ERROR_INIT_KWARGS = False
@@ -75,6 +81,112 @@ def _exog_is_one_column(model):
     if model.exog is None:
         return model._k_exog_cols == 1
     return model.exog.ndim == 1 or model.exog.shape[1] == 1
+
+
+def _match_params(model, values, func, name="start_params"):
+    """
+    Match the index of a Series of parameter values to the parameter names
+
+    With the option ``future.match_labels`` off, the values are returned
+    unchanged, with a ``LabelMatchingWarning`` where matching would change
+    them. Values that are not a Series, and models without parameter names,
+    are returned unchanged.
+    """
+    if not isinstance(values, pd.Series):
+        return values
+    names = getattr(getattr(model, "data", None), "param_names", None)
+    if names is None:
+        return values
+    return match_by_labels(
+        values,
+        names=[name],
+        func=func,
+        reference=pd.Index(list(names)),
+        reference_name="the parameter names",
+        stacklevel=None,
+    ).arrays[0]
+
+
+def _match_predict_exog(model, exog, func):
+    """
+    Match the columns of a pandas exog for prediction to those of the model
+
+    The reference is the columns of the pandas exog of the model. A model
+    whose exog was an array has no labels, and its exog for prediction is
+    used by position. A Series is one row whose index is matched, unless the
+    model has one column of exog, where it holds the rows.
+    """
+    if not isinstance(exog, (pd.Series, pd.DataFrame)):
+        return exog
+    if hasattr(model, "exog_orig"):
+        # OrdinalGEE and NominalGEE expand the exog that they are given
+        orig_exog = model.exog_orig
+    else:
+        orig_exog = getattr(getattr(model, "data", None), "orig_exog", None)
+    if not isinstance(orig_exog, pd.DataFrame):
+        return exog
+    if isinstance(exog, pd.Series) and _exog_is_one_column(model):
+        return exog
+    return match_by_labels(
+        exog,
+        names=["exog"],
+        func=func,
+        reference=orig_exog.columns,
+        reference_name="the columns of exog of the model",
+        axis=1 if isinstance(exog, pd.DataFrame) else 0,
+        stacklevel=None,
+    ).arrays[0]
+
+
+def _predict_row_labels(model, exog):
+    """
+    The row labels of the exog of a prediction
+
+    The index of a DataFrame exog, or of a Series exog of a model with one
+    column, or the row labels of the model if exog is None. None for arrays
+    and for a Series that is one row of exog. Labels given with
+    ``row_labels`` only relabel the output and are not used.
+    """
+    if exog is None:
+        labels = getattr(model.data, "row_labels", None)
+    elif isinstance(exog, pd.DataFrame) or (
+        isinstance(exog, pd.Series) and _exog_is_one_column(model)
+    ):
+        labels = exog.index
+    else:
+        labels = None
+    return labels if isinstance(labels, pd.Index) else None
+
+
+def _match_predict_rows(kwargs, row_labels, func):
+    """
+    Match the index of pandas offset and exposure to the rows of a prediction
+
+    `row_labels` is the index of the exog of the prediction, or of the model
+    if exog is not given, see ``_predict_row_labels``; None, as for array
+    exog, pairs them by position. The values in `kwargs` are replaced, by
+    arrays if they are matched.
+    """
+    if row_labels is None or not isinstance(row_labels, pd.Index):
+        return kwargs
+    keys = [
+        key
+        for key in ("offset", "exposure")
+        if isinstance(kwargs.get(key), (pd.Series, pd.DataFrame))
+    ]
+    if not keys:
+        return kwargs
+    kwargs = dict(kwargs)
+    for key in keys:
+        kwargs[key] = match_by_labels(
+            kwargs[key],
+            names=[key],
+            func=func,
+            reference=row_labels,
+            reference_name="the rows of exog",
+            stacklevel=None,
+        ).arrays[0]
+    return kwargs
 
 
 class Model:
@@ -454,7 +566,8 @@ class LikelihoodModel(Model):
         ----------
         start_params : array_like, optional
             Initial guess of the solution for the loglikelihood maximization.
-            The default is an array of zeros.
+            The default is an array of zeros. The index of a Series is
+            matched to the parameter names, see :ref:`labelled_inputs`.
         method : str, optional
             The `method` determines which solver from `scipy.optimize`
             is used, and it can be chosen from among the following strings:
@@ -666,6 +779,7 @@ class LikelihoodModel(Model):
 
         Hinv = None  # JP error if full_output=0, Hinv not defined
 
+        start_params = _match_params(self, start_params, f"{type(self).__name__}.fit")
         if start_params is None:
             if hasattr(self, "start_params"):
                 start_params = self.start_params
@@ -1381,7 +1495,7 @@ class Results:
         if hasattr(model, "k_constant"):
             self.k_constant = model.k_constant
 
-    def _transform_predict_exog(self, exog, transform=True):
+    def _transform_predict_exog(self, exog, transform=True, func=None):
 
         exog = _check_complex(exog, "exog")
         is_pandas = _is_using_pandas(exog, None)
@@ -1392,6 +1506,10 @@ class Results:
             else:
                 exog_index = [exog.index.name]
 
+        if not (transform and hasattr(self.model, "formula")):
+            # the formula matches the columns by name
+            func = func or f"{type(self).__name__}.predict"
+            exog = _match_predict_exog(self.model, exog, func)
         if transform and hasattr(self.model, "formula") and (exog is not None):
             # allow both location of model_spec, see #7043
             model_spec = (
@@ -1447,7 +1565,11 @@ class Results:
         Parameters
         ----------
         exog : array_like, optional
-            The values for which you want to predict. see Notes below.
+            The values for which you want to predict. see Notes below. If
+            the model was not created from a formula, the columns of a
+            DataFrame are matched to the columns of the exog of the model,
+            and the index of a Series ``offset`` or ``exposure`` in
+            `kwargs` to the index of `exog`, see :ref:`labelled_inputs`.
         transform : bool, optional
             If the model was fit via a formula, do you want to pass
             exog through the formula. Default is True. E.g., if you fit
@@ -1495,7 +1617,12 @@ class Results:
            ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
            released.
         """
+        row_labels = _predict_row_labels(self.model, exog)
         exog, exog_index = self._transform_predict_exog(exog, transform=transform)
+        if not hasattr(self.model, "formula"):
+            kwargs = _match_predict_rows(
+                kwargs, row_labels, f"{type(self).__name__}.predict"
+            )
 
         predict_results = self.model.predict(self.params, exog, *args, **kwargs)
 
