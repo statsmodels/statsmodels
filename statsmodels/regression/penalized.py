@@ -15,6 +15,7 @@ from typing import NamedTuple
 import warnings
 
 import numpy as np
+import pandas as pd
 from scipy import optimize, stats
 
 import statsmodels.base.wrapper as wrap
@@ -68,6 +69,36 @@ class _UnrestrictedFit(NamedTuple):
     df_resid: float
 
 
+def _label_positions(labels, names, what, of_what):
+    """
+    Positions of `names` in the pandas labels `labels`
+
+    Labels that are `names` in any order give the positions of `names` in
+    them, and None if they are in the order of `names`. Otherwise, labels
+    0, 1, ..., n - 1, the default of pandas, are positions, and so are any
+    labels if `names` are 0, 1, ..., n - 1, the names of values without
+    labels; None is returned. Other labels raise a ValueError.
+    """
+    labels = pd.Index(labels)
+    names = pd.Index(names)
+    if labels.equals(names):
+        return None
+    # n unique names that are all in the n labels are the labels in any order
+    if len(labels) == len(names) and names.is_unique and names.isin(labels).all():
+        return labels.get_indexer(names)
+    if labels.equals(pd.RangeIndex(len(labels))) or names.equals(
+        pd.RangeIndex(len(names))
+    ):
+        return None
+    n = len(names)
+    positions = ", ".join(map(str, range(n))) if n <= 3 else f"0, 1, ..., {n - 1}"
+    raise ValueError(
+        f"The labels of {what} must be {of_what} in any order, or {positions} "
+        f"to use them by position, but they are {list(labels)} and {of_what} "
+        f"are {list(names)}."
+    )
+
+
 class TheilGLS(GLS):
     r"""
     GLS with stochastic linear restrictions (Theil-Goldberger mixed estimation)
@@ -104,15 +135,39 @@ class TheilGLS(GLS):
         The default is one restriction ``beta_j = 0`` for each regressor
         that is not the constant, which shrinks all slopes towards zero as
         in ridge regression.
+
+        The columns of a DataFrame, or the index of a Series for a single
+        restriction, are matched to the regressors by their labels. Labels
+        that are the names of the columns of `exog` in any order are
+        reordered to the order of `exog`. The labels 0, 1, ..., k - 1, as
+        in a DataFrame created from an array, are positions. Other labels
+        raise a ``ValueError``, unless the columns of a DataFrame `exog` are
+        0, 1, ..., k - 1, which are not labels, and then they are positions.
     q_matrix : array_like, optional
         The prior mean :math:`r` of the restrictions, one value for each row
         of `r_matrix`. The default is zero. Not allowed if `r_matrix` is a
         str.
+
+        The index of a Series or one-column DataFrame is matched to the
+        labels of the restrictions: the index of a DataFrame `r_matrix`, or
+        the names of the restricted regressors for the default `r_matrix`.
+        Labels that are the labels of the restrictions in any order are
+        reordered to the order of the restrictions, the labels 0, 1, ...,
+        k_constraints - 1 are positions, and other labels raise a
+        ``ValueError``. Restrictions without labels, given by an array, a
+        str, a Series or a DataFrame with the index 0, 1, ...,
+        k_constraints - 1, have the labels 0, 1, ..., k_constraints - 1, and
+        any labels other than these numbers in another order are positions.
     sigma_prior : array_like, optional
         The covariance :math:`\Psi` of the restrictions, a symmetric positive
         definite matrix with one row and one column for each restriction. A
         scalar or a 1-d array gives a diagonal matrix of these variances.
         The default is the identity matrix.
+
+        The index and the columns of a DataFrame, and the index of a Series
+        of variances, are matched to the labels of the restrictions as the
+        index of `q_matrix` is. The index and the columns of a DataFrame have
+        to be in the same order.
     sigma : array_like, optional
         The covariance :math:`\Omega` of the errors, up to the scale
         :math:`\sigma^2`, as in :class:`~statsmodels.regression.linear_model.GLS`:
@@ -262,12 +317,23 @@ class TheilGLS(GLS):
             lc = FormulaManager().get_linear_constraints(r_matrix, self.exog_names)
             r_matrix = lc.constraint_matrix
             q_matrix = lc.constraint_values
+        # The labels of the restrictions, to which the labels of q_matrix and
+        # sigma_prior are matched, and their description in errors
+        restriction_labels = None
+        labels_of = "the labels of the rows of r_matrix"
         if r_matrix is None:
             r_matrix = np.eye(k_exog)
+            restriction_labels = list(self.exog_names)
             const_idx = self.data.const_idx
             if const_idx is not None:
                 r_matrix = np.delete(r_matrix, const_idx, axis=0)
+                del restriction_labels[const_idx]
+            # restriction j is beta_j = 0, labelled by the name of regressor j
+            labels_of = "the names of the restricted regressors"
         else:
+            r_matrix = self._match_labels(r_matrix)
+            if isinstance(r_matrix, pd.DataFrame):
+                restriction_labels = r_matrix.index
             r_matrix = array_like(r_matrix, "r_matrix", maxdim=2, allow_complex=False)
             r_matrix = np.atleast_2d(r_matrix)
         k_constraints = r_matrix.shape[0]
@@ -276,6 +342,15 @@ class TheilGLS(GLS):
                 "r_matrix must have at least one row and one column for each "
                 f"column of exog ({k_exog}), but it has shape {r_matrix.shape}."
             )
+        if restriction_labels is None:
+            # restrictions without labels
+            restriction_labels = pd.RangeIndex(k_constraints)
+        q_matrix = self._match_restriction_labels(
+            q_matrix, "q_matrix", restriction_labels, labels_of
+        )
+        sigma_prior = self._match_restriction_labels(
+            sigma_prior, "sigma_prior", restriction_labels, labels_of
+        )
 
         if q_matrix is None:
             q_matrix = np.zeros(k_constraints)
@@ -322,6 +397,71 @@ class TheilGLS(GLS):
         # C with C'C equal to the inverse of sigma_prior
         self._prior_root = self._get_prior_root(sigma_prior)
         self._init_keys.extend(["r_matrix", "q_matrix", "sigma_prior"])
+
+    def _match_labels(self, r_matrix):
+        """
+        Match the labels of a pandas `r_matrix` to the regressors
+
+        The columns of a DataFrame `r_matrix`, or the index of a Series, are
+        matched to the names of the columns of exog, see
+        ``_label_positions``. Other values are returned unchanged.
+        """
+        if isinstance(r_matrix, pd.Series):
+            # a single restriction, with one value for each regressor
+            pos = _label_positions(
+                r_matrix.index, self.exog_names, "r_matrix", "the names of exog"
+            )
+            return r_matrix if pos is None else r_matrix.iloc[pos]
+        if not isinstance(r_matrix, pd.DataFrame):
+            return r_matrix
+        pos = _label_positions(
+            r_matrix.columns,
+            self.exog_names,
+            "the columns of r_matrix",
+            "the names of exog",
+        )
+        return r_matrix if pos is None else r_matrix.iloc[:, pos]
+
+    @staticmethod
+    def _match_restriction_labels(value, name, restriction_labels, labels_of):
+        """
+        Match the labels of a pandas `q_matrix` or `sigma_prior` to the
+        restrictions
+
+        The index of a Series, or of a one-column DataFrame `q_matrix`, and
+        both the index and the columns of a DataFrame `sigma_prior` are
+        matched to `restriction_labels`, see ``_label_positions``. The rows
+        and the columns of `sigma_prior` have to be in the same order. Other
+        values are returned unchanged.
+        """
+        if isinstance(value, pd.DataFrame) and name == "sigma_prior":
+            pos = _label_positions(
+                value.index, restriction_labels, f"the index of {name}", labels_of
+            )
+            pos_columns = _label_positions(
+                value.columns, restriction_labels, f"the columns of {name}", labels_of
+            )
+            same_order = (pos is None and pos_columns is None) or (
+                pos is not None
+                and pos_columns is not None
+                and np.array_equal(pos, pos_columns)
+            )
+            if not same_order:
+                raise ValueError(
+                    f"The index and the columns of {name} must be in the same "
+                    f"order, but they are {list(value.index)} and "
+                    f"{list(value.columns)}, and {labels_of} are "
+                    f"{list(restriction_labels)}."
+                )
+            return value if pos is None else value.iloc[pos, pos]
+        if isinstance(value, pd.Series) or (
+            isinstance(value, pd.DataFrame) and value.shape[1] == 1
+        ):
+            pos = _label_positions(
+                value.index, restriction_labels, f"the index of {name}", labels_of
+            )
+            return value if pos is None else value.iloc[pos]
+        return value
 
     @staticmethod
     def _get_prior_root(sigma_prior):
