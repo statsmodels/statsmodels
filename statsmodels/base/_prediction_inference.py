@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from statsmodels.base.model import _exog_is_one_column
+from statsmodels.base.model import _exog_is_one_column, _exog_row_labels
 from statsmodels.tools.validation import array_like, float_like, string_like
 
 
@@ -516,9 +516,9 @@ def _get_exog_predict(self, exog=None, transform=True, row_labels=None):
 
     if exog is not None:
         if row_labels is None:
-            row_labels = getattr(exog, "index", None)
-            if callable(row_labels):
-                row_labels = None
+            row_labels = _exog_row_labels(
+                exog, one_row=not _exog_is_one_column(self.model)
+            )
 
         exog = array_like(exog, "exog", dtype=np.floating)
         if exog.ndim == 1 and _exog_is_one_column(self.model):

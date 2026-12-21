@@ -3106,6 +3106,14 @@ class GLMResults(base.LikelihoodModelResults):
             .. versionchanged:: 0.16.0
 
                Without exog, the stored offset and exposure are now used.
+
+            .. versionchanged:: 0.16.0
+
+               A Series that is one row of exog, with the names of the
+               explanatory variables as its index, gives one prediction,
+               labelled by the name of the Series or by position. Before, the
+               prediction was labelled with the index of the Series, so that
+               ``summary_frame`` had one row per explanatory variable.
         exposure : array_like, optional
             Exposure time values, only can be used with the log link
             function.

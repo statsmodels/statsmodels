@@ -155,17 +155,15 @@ def test_predict_exog_columns(data, name, method, option):
     matched = _predict(res, method, new.to_numpy())
     func = f"{type(res._results).__name__}.{method}"
     _check(option, lambda: _predict(res, method, perm), by_position, matched, func)
-    # one row as a Series in another order; get_prediction labels the
-    # prediction of a Series by its index
-    if method == "predict":
-        row = new.iloc[0]
-        _check(
-            option,
-            lambda: _predict(res, method, row[REORDERED]),
-            _predict(res, method, row[REORDERED].to_numpy()),
-            _predict(res, method, row.to_numpy()),
-            func,
-        )
+    # one row as a Series in another order
+    row = new.iloc[0]
+    _check(
+        option,
+        lambda: _predict(res, method, row[REORDERED]),
+        _predict(res, method, row[REORDERED].to_numpy()),
+        _predict(res, method, row.to_numpy()),
+        func,
+    )
     with option_context("future.match_labels", option):
         for same in (new, new.T.reset_index(drop=True).T, new.to_numpy()):
             assert_allclose(_quiet(_predict, res, method, same), matched, rtol=1e-10)
@@ -176,6 +174,51 @@ def test_predict_exog_columns(data, name, method, option):
         else:
             value, _ = _warned(_predict, res, method, other, match="will raise")
             assert_allclose(value, matched, rtol=1e-10)
+
+
+@pytest.mark.parametrize("name", GET_PREDICTION)
+@pytest.mark.parametrize("row_name", ["r7", None])
+def test_get_prediction_series_row(data, name, row_name):
+    # a Series that is one row of exog gives one prediction, labelled by its
+    # name or by position; it was labelled by the index of the Series, so
+    # that summary_frame had one row per explanatory variable
+    res = PREDICT_MODELS[name](data)
+    row = data["exog"].iloc[7].rename(row_name)
+    expected = res.get_prediction(data["exog"].iloc[[7]]).summary_frame()
+    frame = _quiet(res.get_prediction, row).summary_frame()
+    assert frame.shape == expected.shape
+    assert list(frame.index) == [0 if row_name is None else row_name]
+    assert_allclose(frame.to_numpy(), expected.to_numpy(), rtol=1e-10)
+
+
+@pytest.mark.parametrize("name", list(PREDICT_MODELS))
+@pytest.mark.parametrize("row_name", ["r7", None])
+def test_predict_series_row(data, name, row_name):
+    # predict labels the prediction for a one-row Series by its name, or 0,
+    # as get_prediction does; it was labelled by the name of the index of
+    # the Series, usually None
+    res = PREDICT_MODELS[name](data)
+    row = data["exog"].iloc[7].rename(row_name)
+    expected = res.predict(data["exog"].iloc[[7]])
+    result = _quiet(res.predict, row)
+    assert list(result.index) == [0 if row_name is None else row_name]
+    assert_allclose(np.asarray(result), np.asarray(expected), rtol=1e-10)
+    if name in GET_PREDICTION:
+        frame = res.get_prediction(row).summary_frame()
+        assert list(frame.index) == list(result.index)
+
+
+@pytest.mark.parametrize("name", ["OLS", "GLM"])
+def test_get_prediction_series_one_column(data, name):
+    # on a model with one explanatory variable, a Series is one column
+    cls = sm.OLS if name == "OLS" else sm.GLM
+    res = cls(data["endog"], data["exog"][["x1"]]).fit()
+    column = data["exog"]["x1"].iloc[:4]
+    frame = _quiet(res.get_prediction, column).summary_frame()
+    assert list(frame.index) == list(column.index)
+    assert list(_quiet(res.predict, column).index) == list(column.index)
+    expected = res.get_prediction(column.to_frame()).summary_frame()
+    assert_allclose(frame.to_numpy(), expected.to_numpy(), rtol=1e-10)
 
 
 @pytest.mark.parametrize("option", [False, True])

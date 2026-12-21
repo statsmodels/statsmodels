@@ -185,6 +185,14 @@ def get_prediction(self, exog=None, transform=True, weights=None,
         .. versionchanged:: 0.16.0
 
            Without exog, the stored offset and exposure are now used.
+
+        .. versionchanged:: 0.16.0
+
+           A Series that is one row of exog, with the names of the
+           explanatory variables as its index, gives one prediction, labelled
+           by the name of the Series or by position. Before, the prediction
+           was labelled with the index of the Series, so that
+           ``summary_frame`` had one row per explanatory variable.
     transform : bool, optional
         If the model was fit via a formula, do you want to pass
         exog through the formula. Default is True. E.g., if you fit
@@ -251,9 +259,10 @@ def get_prediction(self, exog=None, transform=True, weights=None,
 
     if exog is not None:
         if row_labels is None:
-            row_labels = getattr(exog, "index", None)
-            if callable(row_labels):
-                row_labels = None
+            from statsmodels.base.model import _exog_row_labels
+
+            # Params informs whether a 1-d exog is a row or column vector
+            row_labels = _exog_row_labels(exog, one_row=self.params.shape[0] > 1)
 
         exog = array_like(exog, "exog", dtype=np.floating)
         if exog.ndim == 1:

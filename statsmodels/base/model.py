@@ -83,6 +83,35 @@ def _exog_is_one_column(model):
     return model.exog.ndim == 1 or model.exog.shape[1] == 1
 
 
+def _exog_row_labels(exog, one_row):
+    """
+    The labels of the rows of the exog given to ``predict`` or ``get_prediction``
+
+    Parameters
+    ----------
+    exog : array_like
+        The exog given to ``get_prediction``, after the formula transform.
+    one_row : bool
+        True if a 1-d `exog` is one row, the values of the explanatory
+        variables of one observation, and not one column.
+
+    Returns
+    -------
+    Index, list or None
+        The index of a DataFrame or of a Series that is a column. A Series
+        that is one row, whose index holds the names of the explanatory
+        variables, is labelled by its name, or by position (None) if it has
+        no name. None for other inputs.
+    """
+    if isinstance(exog, pd.Series) and one_row:
+        return None if exog.name is None else [exog.name]
+    row_labels = getattr(exog, "index", None)
+    if callable(row_labels):
+        # list.index
+        row_labels = None
+    return row_labels
+
+
 def _match_params(model, values, func, name="start_params"):
     """
     Match the index of a Series of parameter values to the parameter names
@@ -1501,10 +1530,12 @@ class Results:
         is_pandas = _is_using_pandas(exog, None)
         exog_index = None
         if is_pandas:
-            if exog.ndim == 2 or _exog_is_one_column(self.model):
-                exog_index = exog.index
-            else:
-                exog_index = [exog.index.name]
+            # a Series that is one row is labelled by its name or by position
+            exog_index = _exog_row_labels(
+                exog, one_row=not _exog_is_one_column(self.model)
+            )
+            if exog_index is None:
+                exog_index = pd.RangeIndex(1)
 
         if not (transform and hasattr(self.model, "formula")):
             # the formula matches the columns by name
@@ -1570,6 +1601,14 @@ class Results:
             DataFrame are matched to the columns of the exog of the model,
             and the index of a Series ``offset`` or ``exposure`` in
             `kwargs` to the index of `exog`, see :ref:`labelled_inputs`.
+
+            .. versionchanged:: 0.16.0
+
+               The prediction for a Series that is one row of exog, with the
+               names of the explanatory variables as its index, is labelled
+               by the name of the Series, or 0 if it has no name, as in
+               ``get_prediction``. Before, it was labelled by the name of the
+               index of the Series, which is usually None.
         transform : bool, optional
             If the model was fit via a formula, do you want to pass
             exog through the formula. Default is True. E.g., if you fit
