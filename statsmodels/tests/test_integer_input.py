@@ -734,6 +734,23 @@ def _gee_autoregressive(make):
     return res.params, res.bse, res.cov_struct.dep_params
 
 
+def _score_test(make):
+    # the squares of int8 and int16 exog_extra wrapped around in the rank
+    # check; with these int8 values it raised
+    _, exog, rng = _float_data(300)
+    endog = rng.poisson(np.exp(0.2 + 0.3 * exog[:, 1]))
+    exog_extra = make((300, 2))
+    results = (
+        sm.GLM(endog, exog, family=sm.families.Poisson()).fit(),
+        sm.Poisson(endog, exog).fit(disp=0),
+    )
+    out = []
+    for res in results:
+        score_test = res.score_test(exog_extra=exog_extra)
+        out += [score_test.statistic, score_test.pvalue]
+    return tuple(out)
+
+
 CASES = {
     "ARIMA": _arima,
     "GLM exposure": _glm_exposure,
@@ -797,6 +814,7 @@ CASES = {
     "binom_test and binom_tost": _binom_test,
     "test_ordinal_association": _ordinal_association,
     "GEE time with Autoregressive": _gee_autoregressive,
+    "score_test exog_extra": _score_test,
 }
 
 
