@@ -76,6 +76,7 @@ Author: Chad Fulton
 License: BSD-3
 """
 from pathlib import Path
+import warnings
 
 import numpy as np
 from numpy.testing import assert_, assert_allclose, assert_equal
@@ -1115,3 +1116,46 @@ def test_summary_initial_state_numpy():
     rows = [line.split() for line in table.splitlines()]
     assert ["level", "1.5000"] in rows
     assert ["trend", "0.2500"] in rows
+
+
+# - Transformation of the parameters ------------------------------------------
+
+
+def _logistic(x):
+    # 1 / (1 + exp(-x)), written so that exp does not overflow
+    if x >= 0:
+        return 1 / (1 + np.exp(-x))
+    return np.exp(x) / (1 + np.exp(x))
+
+
+@pytest.mark.parametrize("concentrate_scale", [True, False])
+@pytest.mark.parametrize("value", [-800.0, -30.0, 0.5, 30.0, 800.0])
+def test_transform_params_logistic(value, concentrate_scale):
+    # The smoothing and damping parameters are the logistic function of the
+    # unconstrained parameters, scaled to their bounds: beta is below alpha
+    # and gamma below 1 - alpha. Far towards a bound, where an optimizer can
+    # step, the logistic function overflowed with a RuntimeWarning; its value
+    # there, the bound, is unchanged
+    mod = ExponentialSmoothing(
+        aust,
+        trend=True,
+        damped_trend=True,
+        seasonal=4,
+        initialization_method="simple",
+        concentrate_scale=concentrate_scale,
+    )
+    unconstrained = np.full(mod.k_params, value)
+    if not concentrate_scale:
+        unconstrained[-1] = 2.0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        actual = mod.transform_params(unconstrained)
+
+    low, high = 1e-4, 1 - 1e-4
+    alpha = low + (high - low) * _logistic(value)
+    beta = low + (min(high, alpha) - low) * _logistic(value)
+    gamma = low + (min(high, 1 - alpha) - low) * _logistic(value)
+    phi = 0.8 + (0.98 - 0.8) * _logistic(value)
+    desired = [alpha, beta, gamma, phi] + [4.0] * (not concentrate_scale)
+    # At +-800, these are the bounds
+    assert_allclose(actual, desired, rtol=1e-14)

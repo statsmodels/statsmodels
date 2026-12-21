@@ -2848,7 +2848,7 @@ class PredictionResults:
         self.row_labels = getattr(self.predicted_mean, "index", None)
         # one value per prediction: with a start after the sample, the
         # forecasts before start are not predictions
-        self.endog = np.empty(end_dynamic - start + 1) * np.nan
+        self.endog = np.full(end_dynamic - start + 1, np.nan)
         # the observed values of the in-sample periods, also of those that
         # are predicted dynamically
         if start <= end:
