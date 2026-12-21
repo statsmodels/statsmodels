@@ -5,6 +5,8 @@ Created on Fri Aug 16 13:41:12 2013
 Author: Josef Perktold
 """
 
+from fractions import Fraction
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pytest
@@ -114,6 +116,57 @@ class Test_Trim:
         assert_equal(trimboth(a, 0), a)
         assert_equal(trim_mean(a, 0), 4.5)
         assert_equal(TrimmedMean(a, 0).mean_trimmed, 4.5)
+
+    @pytest.mark.parametrize(
+        "frac",
+        [0.25, np.float32(0.25), np.float64(0.25), np.array(0.25), Fraction(1, 4)],
+        ids=["float", "float32", "float64", "0-d array", "Fraction"],
+    )
+    def test_fraction_real_number(self, frac):
+        # Real numbers, NumPy scalars and 0-d arrays work as the float does:
+        # 12 * 0.25 = 3 observations are trimmed at each end
+        a = np.arange(12.0)
+        assert_allclose(trimboth(a, frac), np.arange(3.0, 9.0), rtol=1e-15)
+        assert_allclose(trim_mean(a, frac), 5.5, rtol=1e-15)
+        assert_allclose(TrimmedMean(a, frac).mean_trimmed, 5.5, rtol=1e-15)
+
+    def test_fraction_size1_array_deprecated(self):
+        # NumPy converted a size-1 array, with its own DeprecationWarning
+        a = np.arange(12.0)
+        frac = np.array([0.25])
+        match = "Passing proportiontocut of type ndarray is deprecated"
+        with pytest.warns(FutureWarning, match=match):
+            assert_allclose(trimboth(a, frac), np.arange(3.0, 9.0), rtol=1e-15)
+        with pytest.warns(FutureWarning, match=match):
+            assert_allclose(trim_mean(a, frac), 5.5, rtol=1e-15)
+        match = "Passing fraction of type ndarray is deprecated"
+        with pytest.warns(FutureWarning, match=match):
+            assert_allclose(TrimmedMean(a, frac).mean_trimmed, 5.5, rtol=1e-15)
+
+    @pytest.mark.parametrize(
+        "frac, error, match",
+        [
+            (np.nan, ValueError, "must be non-negative"),
+            (True, TypeError, "must be float_like"),
+            ("0.25", TypeError, "must be float_like"),
+            ([0.25], TypeError, "must be float_like"),
+        ],
+        ids=["nan", "bool", "str", "list"],
+    )
+    def test_fraction_invalid(self, frac, error, match):
+        # nan failed in int(nan * nobs), True trimmed everything ("Proportion
+        # too big"), and a str or list failed in the comparison with 0
+        a = np.arange(12.0)
+        with pytest.raises(error, match=f"proportiontocut {match}"):
+            trimboth(a, frac)
+        with pytest.raises(error, match=f"proportiontocut {match}"):
+            trim_mean(a, frac)
+        with pytest.raises(error, match=f"proportiontocut {match}"):
+            smo.scale_transform(a, center="trimmed", trim_frac=frac)
+        with pytest.raises(error, match=f"fraction {match}"):
+            TrimmedMean(a, frac)
+        with pytest.raises(error, match=f"fraction {match}"):
+            smo.anova_oneway([a, a + 1], trim_frac=frac)
 
 
 class TestTrimmedR1:

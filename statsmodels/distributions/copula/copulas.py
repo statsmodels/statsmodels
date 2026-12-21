@@ -136,8 +136,16 @@ class CopulaDistribution:
         ndarray
             CDF values evaluated at ``y``.
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``y`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
+
         """
-        y = np.asarray(y)
+        y = array_like(y, "y", dtype=np.floating, allow_complex=False)
         if cop_args is None:
             cop_args = self.cop_args
         if marg_args is None:
@@ -176,6 +184,14 @@ class CopulaDistribution:
         -------
         ndarray
             PDF values evaluated at ``y``.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``y`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
         """
         return np.exp(self.logpdf(y, cop_args=cop_args, marg_args=marg_args))
 
@@ -204,8 +220,16 @@ class CopulaDistribution:
         ndarray
             Log-pdf values evaluated at ``y``.
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``y`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
+
         """
-        y = np.asarray(y)
+        y = array_like(y, "y", dtype=np.floating, allow_complex=False)
         if cop_args is None:
             cop_args = self.cop_args
         if marg_args is None:
@@ -547,7 +571,7 @@ class Copula(ABC):
             pearson correlation in elliptical.
             If k_dim > 2, then average tau is used.
         """
-        x = np.asarray(data)
+        x = array_like(data, "data", dtype=np.floating)
 
         if x.shape[1] == 2:
             tau = stats.kendalltau(x[:, 0], x[:, 1])[0]

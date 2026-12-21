@@ -22,6 +22,8 @@ from statsmodels.discrete.discrete_model import (
     Poisson,
     Probit,
     _discrete_results_docs,
+    _log_alpha_start_params,
+    _start_at_poisson_limit,
     _validate_l1_method,
 )
 from statsmodels.distributions import zigenpoisson, zinegbin, zipoisson
@@ -62,6 +64,10 @@ class GenericZeroInflated(CountModel):
     exog_infl : ndarray
         A reference to the zero-inflated exogenous design.
     """
+
+    # fit optimizes over log(alpha), the last parameter, if True, and returns
+    # the zero-inflated Poisson estimate with alpha = 0 if that is better
+    _fit_log_alpha = False
 
     def __init__(
         self,
@@ -196,26 +202,62 @@ class GenericZeroInflated(CountModel):
         use_t=None,
         **kwargs
     ):
+        default_start = None
         if start_params is None:
             offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
             if np.size(offset) == 1 and offset == 0:
                 offset = None
-            start_params = self._get_start_params()
+            start_params = default_start = self._get_start_params()
         if callback is None:
             # work around perfect separation callback #3895
 
             def callback(*x):
                 return x
 
-        mlefit = super().fit(
-            start_params=start_params,
-            maxiter=maxiter,
-            disp=disp,
-            method=method,
-            full_output=full_output,
-            callback=callback,
-            **kwargs
-        )
+        # newton and ncg step in alpha, the other methods in log(alpha)
+        use_lnalpha = self._fit_log_alpha and method not in ["newton", "ncg"]
+        skip_hessian = kwargs.get("skip_hessian", False)
+        if use_lnalpha and _start_at_poisson_limit(start_params, maxiter):
+            use_lnalpha = False
+        if use_lnalpha:
+            # the covariance is computed with respect to alpha after the fit
+            start_params = _log_alpha_start_params(start_params)
+            kwargs["skip_hessian"] = True
+
+        limit = None
+        if self._fit_log_alpha and maxiter != 0:
+            # the zero-inflated Poisson model is the limit at alpha = 0, the
+            # default start values are its estimate and alpha, maxiter=0
+            # gives the results at start_params
+            start_limit = None if default_start is None else default_start[:-1]
+            limit = self._poisson_limit(start_limit)
+
+        # if the limit can be the maximum, the warnings of the optimizer are
+        # issued only if its estimate is kept
+        with warnings.catch_warnings(record=limit is not None) as caught:
+            if limit is not None:
+                warnings.simplefilter("always")
+            if use_lnalpha:
+                self.model_main._transparams = True
+            try:
+                mlefit = super().fit(
+                    start_params=start_params,
+                    maxiter=maxiter,
+                    disp=disp,
+                    method=method,
+                    full_output=full_output,
+                    callback=callback,
+                    **kwargs
+                )
+            finally:
+                if use_lnalpha:
+                    # params hold alpha outside of the optimization, also if
+                    # it raised
+                    self.model_main._transparams = False
+            if use_lnalpha:
+                self._log_alpha_to_alpha(mlefit, skip_hessian)
+        if limit is not None:
+            self._select_poisson_limit(mlefit, limit, skip_hessian, caught)
 
         zipfit = self.result_class(self, mlefit._results)
         result = self.result_class_wrapper(zipfit)
@@ -479,6 +521,12 @@ class GenericZeroInflated(CountModel):
             Explanatory variables for the zero-inflation model.
             ``exog_infl`` has to be provided if ``exog`` was provided unless
             ``exog_infl`` in the model is only a constant.
+
+            .. versionchanged:: 0.16.0
+
+               A ValueError is raised if ``exog_infl`` is required but not
+               provided. The ``exog_infl`` of the model was used, which gave
+               wrong predictions or raised.
         offset : array_like, optional
             Offset is added to the linear predictor of the mean function with
             coefficient equal to 1.
@@ -521,14 +569,20 @@ class GenericZeroInflated(CountModel):
         if exog is None:
             no_exog = True
             exog = self.exog
+        exog = array_like(exog, "exog", dtype=np.floating)
 
         if exog_infl is None:
             if no_exog:
                 exog_infl = self.exog_infl
             elif self._no_exog_infl:
                 exog_infl = np.ones((len(exog), 1))
+            else:
+                raise ValueError(
+                    "exog_infl is required if exog is given and the model has "
+                    "an exog_infl"
+                )
         else:
-            exog_infl = np.asarray(exog_infl)
+            exog_infl = array_like(exog_infl, "exog_infl", dtype=np.floating)
             if exog_infl.ndim == 1 and self.k_inflate == 1:
                 exog_infl = exog_infl[:, None]
 
@@ -553,6 +607,10 @@ class GenericZeroInflated(CountModel):
                 offset = getattr(self, "offset", 0)
             else:
                 offset = 0
+        else:
+            offset = array_like(
+                offset, "offset", dtype=np.floating, mindim=None, allow_complex=False
+            )
 
         params_infl = params[:self.k_inflate]
         params_main = params[self.k_inflate:]
@@ -568,24 +626,27 @@ class GenericZeroInflated(CountModel):
         tmp_endog = self.model_main.endog
         tmp_offset = getattr(self.model_main, "offset", False)
         tmp_exposure = getattr(self.model_main, "exposure", False)
-        self.model_main.exog = exog
-        self.model_main.endog = np.zeros(exog.shape[0])
-        self.model_main.offset = offset
-        self.model_main.exposure = exposure
-        llf = self.model_main.loglikeobs(params_main)
-        self.model_main.exog = tmp_exog
-        self.model_main.endog = tmp_endog
-        # tmp_offset might be an array with elementwise equality testing
-        # if np.size(tmp_offset) == 1 and tmp_offset[0] == 'no':
-        if tmp_offset is False:
-            del self.model_main.offset
-        else:
-            self.model_main.offset = tmp_offset
-        # if np.size(tmp_exposure) == 1 and tmp_exposure[0] == 'no':
-        if tmp_exposure is False:
-            del self.model_main.exposure
-        else:
-            self.model_main.exposure = tmp_exposure
+        # restore the model also if loglikeobs raises
+        try:
+            self.model_main.exog = exog
+            self.model_main.endog = np.zeros(exog.shape[0])
+            self.model_main.offset = offset
+            self.model_main.exposure = exposure
+            llf = self.model_main.loglikeobs(params_main)
+        finally:
+            self.model_main.exog = tmp_exog
+            self.model_main.endog = tmp_endog
+            # tmp_offset might be an array with elementwise equality testing
+            # if np.size(tmp_offset) == 1 and tmp_offset[0] == 'no':
+            if tmp_offset is False:
+                del self.model_main.offset
+            else:
+                self.model_main.offset = tmp_offset
+            # if np.size(tmp_exposure) == 1 and tmp_exposure[0] == 'no':
+            if tmp_exposure is False:
+                del self.model_main.exposure
+            else:
+                self.model_main.exposure = tmp_exposure
         # end hack
 
         prob_zero = (1 - prob_main) + prob_main * np.exp(llf)
@@ -1040,6 +1101,39 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
         A reference to the exogenous design.
     exog_infl : ndarray
         A reference to the zero-inflated exogenous design.
+
+    Notes
+    -----
+    ``fit`` optimizes over log(alpha), unless ``method`` is "newton" or
+    "ncg", which step in alpha. The alpha of ``start_params`` must then not
+    be negative, and the optimizer starts at alpha = 0.05 if it is 0.
+
+    With counts of the main model that are not overdispersed, the maximum of
+    the log-likelihood over alpha >= 0 is at alpha = 0, the zero-inflated
+    Poisson model. ``fit`` also fits the zero-inflated Poisson model with
+    Newton's method. If that fit converges and the score with respect to
+    alpha is not positive at its estimate with alpha = 0, ``fit`` returns
+    that estimate, with every ``method``, whenever the log-likelihood at the
+    estimate of the optimizer is nan or not higher. The covariance of the
+    parameters is then computed from the Hessian at alpha = 0, and
+    ``mle_retvals`` holds only ``converged``, True, and ``warnflag``, 0.
+    With ``maxiter=0`` no optimization runs, and ``fit`` returns the results
+    at ``start_params``. At alpha = 0, ``get_distribution`` and
+    ``predict(which="prob")`` give the zero-inflated Poisson distribution.
+
+    .. versionchanged:: 0.16.0
+
+       ``fit`` optimized over alpha with every method, and could step to a
+       negative alpha, with a log-likelihood of nan, when the counts of the
+       main model are not overdispersed.
+
+    .. versionchanged:: 0.16.0
+
+       ``fit`` returns the zero-inflated Poisson estimate with alpha = 0
+       when it is the maximum. The fit stopped at a small alpha, below the
+       maximum of the log-likelihood, or at a negative alpha with a
+       log-likelihood of nan. At alpha = 0, ``get_distribution`` and
+       ``predict(which="prob")`` returned nan.
     """.format(
         params=base._model_params_doc,
         extra_params=_doc_zi_params
@@ -1049,6 +1143,8 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
     """
         + base._missing_param_doc,
     )
+
+    _fit_log_alpha = True
 
     def __init__(
         self,
@@ -1084,6 +1180,39 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
         self.result_class_reg = L1ZeroInflatedNegativeBinomialResults
         self.result_class_reg_wrapper = L1ZeroInflatedNegativeBinomialResultsWrapper
 
+    def _hessian_main(self, params):
+        """Observed main-parameter curvature of the NB-P mixture.
+
+        A zero observation has posterior count-component probability tau.
+        Its curvature is tau*H + tau*(1-tau)*s*s.T. Nonzero observations
+        belong to the count component with probability one.
+        """
+        params_main = params[self.k_inflate:]
+        score = self.model_main.score_obs(params_main)
+        hfbb, hfba, hfaa = self.model_main.hessian_factor(params_main)
+        if self.model_main._transparams:
+            # during the fit over log(alpha), score is with respect to
+            # log(alpha) and the factors with respect to alpha
+            alpha = np.exp(params[-1])
+            hfba = alpha * hfba
+            hfaa = alpha**2 * hfaa + score[:, -1]
+        w = self.model_infl.predict(params[:self.k_inflate])
+        w = np.clip(w, np.finfo(float).eps, 1 - np.finfo(float).eps)
+        tau = np.ones_like(self.endog, dtype=float)
+        zero = self.endog == 0
+        pmf_main = np.exp(self.model_main.loglikeobs(params_main)[zero])
+        numerator = (1 - w[zero]) * pmf_main
+        tau[zero] = numerator / (w[zero] + numerator)
+
+        exog = self.exog
+        dim = exog.shape[1]
+        hess = np.empty((dim + 1, dim + 1))
+        hess[:-1, :-1] = (exog.T * (tau * hfbb)) @ exog
+        hess[-1, :-1] = hess[:-1, -1] = (tau * hfba) @ exog
+        hess[-1, -1] = (tau * hfaa).sum()
+        hess += (score.T * (tau * (1 - tau))) @ score
+        return hess
+
     def _get_init_kwds(self):
         kwds = super()._get_init_kwds()
         kwds["p"] = self.model_main.parameterization
@@ -1109,7 +1238,11 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
         mu = self.model_main.predict(
             params_main, exog, exposure=np.exp(exposure), offset=offset
         )[:, None]
-        result = self.distribution.pmf(y_values, mu, params_main[-1], p, w)
+        if params[-1] == 0:
+            # the zero-inflated Poisson limit
+            result = zipoisson.pmf(y_values, mu, w)
+        else:
+            result = self.distribution.pmf(y_values, mu, params_main[-1], p, w)
         return result[0] if transform else result
 
     def _predict_var(self, params, mu, prob_infl):
@@ -1144,16 +1277,22 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
         # alpha * mu**p), with w the probability of the main model. A fit of
         # the NB model to all of the data takes the excess zeros as
         # overdispersion and starts alpha far too large.
-        kwds = self._get_init_kwds()
-        del kwds["p"]
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=ConvergenceWarning)
-            res = ZeroInflatedPoisson(self.endog, self.exog, **kwds).fit(disp=0)
+            res = self._poisson_model().fit(disp=0)
         mu = res.predict(which="mean-main")
         w = res.predict(which="prob-main")
         p = self.model_main.parameterization
         alpha = np.sum(self.endog**2 - w * (mu + mu**2)) / np.sum(w * mu**p)
         return np.append(res.params, max(alpha, 0.001))
+
+    def _poisson_model(self):
+        """
+        The model at alpha = 0, the zero-inflated Poisson model
+        """
+        kwds = self._get_init_kwds()
+        del kwds["p"]
+        return ZeroInflatedPoisson(self.endog, self.exog, **kwds)
 
     @Appender(ZeroInflatedPoisson.get_distribution.__doc__)
     def get_distribution(self, params, exog=None, exog_infl=None,
@@ -1165,6 +1304,9 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
         w = self.predict(params, exog=exog, exog_infl=exog_infl,
                          exposure=exposure, offset=offset, which="prob-main")
 
+        if params[-1] == 0:
+            # the zero-inflated Poisson limit
+            return zipoisson(mu, 1 - w)
         # distr = self.distribution(mu[:, None], params[-1], p, 1 - w[:, None])
         distr = self.distribution(mu, params[-1], p, 1 - w)
         return distr
@@ -1224,7 +1366,12 @@ class ZeroInflatedResults(CountResults):
             first.
         row_labels : list of str, optional
             If row_labels are provided, then they will replace the
-            generated labels.
+            generated labels. They are not used if average is True.
+
+            .. versionchanged:: 0.16.0
+
+               row_labels are the index of ``summary_frame``. They were
+               ignored.
 
         Returns
         -------
@@ -1246,6 +1393,8 @@ class ZeroInflatedResults(CountResults):
         res = pred.get_prediction_delta(self, exog=exog, which=which,
                                         average=average,
                                         agg_weights=agg_weights,
+                                        transform=transform,
+                                        row_labels=row_labels,
                                         pred_kwds=pred_kwds)
         return res
 

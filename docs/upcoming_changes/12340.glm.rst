@@ -1,0 +1,3 @@
+- ``OrdinalGEE`` and ``NominalGEE`` accept a 1-D ``exog`` (a Series, a 1-D
+  ndarray or a list) as one covariate, as ``GEE`` does, and give the fit of
+  the ``exog`` with one column. They raised ``IndexError``. :pr:`12340`

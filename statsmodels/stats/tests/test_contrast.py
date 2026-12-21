@@ -1,10 +1,16 @@
+import re
+import warnings
+
 import numpy as np
 import numpy.random
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pytest
 
+import statsmodels.formula
+from statsmodels.formula._manager import HAVE_FORMULAIC, HAVE_PATSY
 import statsmodels.stats.contrast as smc
 from statsmodels.stats.contrast import Contrast
+from statsmodels.tools.sm_exceptions import HypothesisTestWarning
 
 
 class TestContrast:
@@ -155,11 +161,16 @@ def test_t_test_pairwise_options():
     pw = smc.t_test_pairwise(res, "C(Weight)", factor_labels=["A", "B", "C"])
     assert pw.contrast_labels == ["B-A", "C-A", "C-B"]
     assert_equal(pw.result_frame.values, expected.values)
-    # ignore only turns off the check for interactions, a main effect is
-    # unaffected
-    pw = smc.t_test_pairwise(res, "C(Weight)", ignore=True)
-    assert_equal(pw.result_frame.values, expected.values)
+    # ignore has no effect and is deprecated, a main effect is unaffected;
+    # passing it warns whatever its value, so that no call breaks silently
+    # when it is removed
+    for ignore in [True, False]:
+        with pytest.warns(FutureWarning, match="ignore has no effect"):
+            pw = smc.t_test_pairwise(res, "C(Weight)", ignore=ignore)
+        assert_equal(pw.result_frame.values, expected.values)
     assert_allclose(expected["pvalue-hs"], PAIRWISE_WEIGHT_R["pvalue-hs"], rtol=1e-10)
+    with pytest.raises(TypeError, match="ignore must be a bool"):
+        smc.t_test_pairwise(res, "C(Weight)", ignore=np.array([True, False]))
 
     with pytest.raises(ValueError, match="factor_labels has the wrong length"):
         smc.t_test_pairwise(res, "C(Weight)", factor_labels=["A", "B"])
@@ -171,13 +182,91 @@ def test_t_test_pairwise_options():
         with pytest.raises(ValueError, match="is not a term of the model"):
             res.t_test_pairwise(term_name)
 
-    from statsmodels.formula.api import ols
 
-    res_int = ols(
-        "np.log(Days+1) ~ C(Duration) * C(Weight)", res.model.data.frame
-    ).fit()
-    with pytest.raises(ValueError, match="interaction effects not yet supported"):
-        smc.t_test_pairwise(res_int, "C(Duration):C(Weight)")
+ENGINES = (["patsy"] if HAVE_PATSY else []) + (["formulaic"] if HAVE_FORMULAIC else [])
+
+
+@pytest.fixture(params=ENGINES)
+def engine(request, monkeypatch):
+    monkeypatch.setattr(statsmodels.formula.options, "formula_engine", request.param)
+    return request.param
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+@pytest.mark.parametrize("ignore", [None, False, True])
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "C(Duration) * C(Weight)",
+        "C(Duration) + C(Duration):C(Weight)",
+        "C(Duration):C(Weight)",
+    ],
+)
+def test_t_test_pairwise_interaction_raises(engine, formula, ignore):
+    # The comparisons of an interaction term used only the coding of its
+    # first factor, applied to the first columns of the interaction, so they
+    # were wrong. They raise whatever ignore is.
+    from statsmodels.formula.api import ols
+    from statsmodels.stats.tests.test_anova import kidney_table
+
+    res = ols(f"np.log(Days+1) ~ {formula}", kidney_table.drop([0, 1, 2])).fit()
+    term = "C(Duration):C(Weight)"
+    match = r"interaction effects are not supported: 'C\(Duration\):C\(Weight\)'"
+    if ignore is not None:
+        with pytest.warns(FutureWarning, match="ignore has no effect"):
+            with pytest.raises(ValueError, match=match):
+                smc.t_test_pairwise(res, term, ignore=ignore)
+    else:
+        with pytest.raises(ValueError, match=match):
+            smc.t_test_pairwise(res, term)
+        with pytest.raises(ValueError, match=match):
+            res.t_test_pairwise(term)
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+@pytest.mark.parametrize("other", ["C(Duration)", "Duration"])
+def test_t_test_pairwise_main_effect_in_interaction(engine, other):
+    # With treatment coding, the C(Weight) coefficients of a model with an
+    # interaction are the differences between the Weight levels at the
+    # reference level of the other factor (Duration 1), or at zero of a
+    # numeric variable (Duration 0). This is said in a warning.
+    from statsmodels.formula.api import ols
+    from statsmodels.stats.tests.test_anova import kidney_table
+
+    data = kidney_table.drop([0, 1, 2])
+    res = ols(f"np.log(Days+1) ~ C(Weight) * {other}", data).fit()
+    message = f"'C(Weight)' also appears in the interaction term(s) C(Weight):{other}."
+    match = re.escape(message)
+    with pytest.warns(HypothesisTestWarning, match=match):
+        pw = smc.t_test_pairwise(res, "C(Weight)")
+    with pytest.warns(HypothesisTestWarning, match="the reference levels"):
+        pw_method = res.t_test_pairwise("C(Weight)")
+    assert_equal(pw_method.result_frame.values, pw.result_frame.values)
+
+    # Both models fit each Weight level separately: the cell means of the
+    # Duration levels 1 and 2, or the line through them in Duration
+    y = np.log(data["Days"] + 1)
+    mean_1 = y[data["Duration"] == 1].groupby(data["Weight"]).mean()
+    mean_2 = y[data["Duration"] == 2].groupby(data["Weight"]).mean()
+    level = mean_1 if other == "C(Duration)" else 2 * mean_1 - mean_2
+    expected = [level[2] - level[1], level[3] - level[1], level[3] - level[2]]
+    assert_allclose(pw.result_frame["coef"], expected, rtol=1e-10)
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+def test_t_test_pairwise_other_interaction_no_warning(engine):
+    # An interaction of other variables does not change the C(Weight)
+    # comparisons, which are the differences of its coefficients
+    from statsmodels.formula.api import ols
+    from statsmodels.stats.tests.test_anova import kidney_table
+
+    data = kidney_table.drop([0, 1, 2])
+    res = ols("np.log(Days+1) ~ C(Weight) + C(Duration) * ID", data).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", HypothesisTestWarning)
+        pw = smc.t_test_pairwise(res, "C(Weight)")
+    b2, b3 = res.params["C(Weight)[T.2]"], res.params["C(Weight)[T.3]"]
+    assert_allclose(pw.result_frame["coef"], [b2, b3, b3 - b2], rtol=1e-10)
 
 
 @pytest.mark.parametrize("names", [None, ["w2", "w3", "w3-w2"]])

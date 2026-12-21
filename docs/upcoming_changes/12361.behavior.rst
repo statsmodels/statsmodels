@@ -1,0 +1,6 @@
+- ``MLEModel.fit`` issues a ``ConvergenceWarning`` after a converged
+  ``"lbfgs"`` or ``"bfgs"`` fit when one step from the estimate finds a
+  loglikelihood more than 0.01 higher. The default L-BFGS-B often stops
+  short of the maximum while reporting convergence, mostly for data in
+  large units. ``warn_convergence=False`` skips the check. No estimate
+  changes. :pr:`12361`

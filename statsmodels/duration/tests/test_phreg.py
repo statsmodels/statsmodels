@@ -683,6 +683,88 @@ def test_residuals_sums(name):
         assert_allclose(np.nansum(res.martingale_residuals[strata == g]), 0, atol=1e-10)
 
 
+def _residuals_by_definition(time, status, exog, ties, params, **kwds):
+    # The score and martingale residuals from their definition, with the
+    # subjects at risk found at every failure time. The covariates are
+    # centered, which does not change the score residuals.
+    nobs = len(time)
+    strata = kwds.get("strata", np.zeros(nobs))
+    entry = kwds.get("entry", np.zeros(nobs))
+    weights = kwds.get("weights", np.ones(nobs))
+    linpred = exog @ params + kwds.get("offset", np.zeros(nobs))
+    score = np.full(exog.shape, np.nan)
+    martingale = np.full(nobs, np.nan)
+    for g in np.unique(strata):
+        rows = np.flatnonzero(strata == g)
+        t, d, a, w = time[rows], status[rows], entry[rows], weights[rows]
+        x = exog[rows] - exog[rows].mean(0)
+        e = np.exp(linpred[rows] - linpred[rows].max())
+        resid = np.zeros(x.shape)
+        compensator = np.zeros(len(rows))
+        for u in np.unique(t[d == 1]):
+            risk = (a <= u) & (u <= t)
+            dead = (t == u) & (d == 1)
+            ndeath = dead.sum()
+            f = np.arange(ndeath) / ndeath if ties == "efron" else np.zeros(1)
+            we = w * e
+            denom = we[risk].sum() - f * we[dead].sum()
+            xbar = we[risk] @ x[risk] - np.outer(f, we[dead] @ x[dead])
+            xbar /= denom[:, None]
+            haz = w[dead].sum() / len(f) / denom
+            # The weight of a subject in each step: 1 if it is at risk, and
+            # 1 - f if it fails in the steps of the Efron approximation
+            share = risk[:, None] * np.where(dead[:, None], 1 - f, 1.0)
+            compensator += e * (share @ haz)
+            resid -= e[:, None] * ((share @ haz)[:, None] * x - (share * haz) @ xbar)
+            resid[dead] += x[dead] - xbar.mean(0)
+        # subjects censored before the first or entering after the last
+        # failure time are not used
+        used = (t >= t[d == 1].min()) & (a <= t[d == 1].max())
+        score[rows[used]] = resid[used]
+        martingale[rows[used]] = (d - compensator)[used]
+    return score, martingale
+
+
+@pytest.mark.parametrize("ties", ["breslow", "efron"])
+@pytest.mark.parametrize(
+    "design", ["untied", "tied", "strata", "entry", "weights", "offset"]
+)
+def test_residuals_definition(design, ties):
+    # The risk sets and the compensators of the subjects are summed over
+    # all failure times at once, the residuals are those of the definition
+    rng = np.random.default_rng(10740)
+    nobs = 150
+    exog = rng.standard_normal((nobs, 3))
+    # a calendar year
+    exog[:, 2] = 2000.0 + rng.integers(0, 21, nobs)
+    time = rng.exponential(size=nobs)
+    status = (rng.uniform(size=nobs) < 0.8).astype(float)
+    data = {
+        "strata": rng.integers(0, 3, nobs),
+        "entry": np.floor(4 * time * rng.uniform(size=nobs)) / 4,
+        "weights": rng.uniform(0.5, 2.0, nobs),
+        "offset": 0.5 * rng.standard_normal(nobs),
+    }
+    if design != "untied":
+        time = np.ceil(4 * time) / 4
+    kwds = {design: data[design]} if design in data else {}
+    res = PHReg(time, exog, status, ties=ties, **kwds).fit(disp=0)
+    score, martingale = _residuals_by_definition(
+        time, status, exog, ties, res.params, **kwds
+    )
+    # A residual close to 0 is the difference of terms of the size of the
+    # largest residuals, and is only accurate relative to them: atol applies
+    # to the residuals divided by the largest one
+    assert_equal(np.isnan(res.score_residuals), np.isnan(score))
+    scale = np.nanmax(np.abs(score), 0)
+    assert_allclose(res.score_residuals / scale, score / scale, rtol=1e-12, atol=1e-12)
+    assert_equal(np.isnan(res.martingale_residuals), np.isnan(martingale))
+    scale = np.nanmax(np.abs(martingale))
+    assert_allclose(
+        res.martingale_residuals / scale, martingale / scale, rtol=1e-12, atol=1e-12
+    )
+
+
 @pytest.mark.parametrize(
     "kwds",
     [{"freq_weights": "w"}, {"event": "status"}, {"tie": "efron"}, {"groups": "g"}],
@@ -1056,6 +1138,30 @@ def test_predict_array_like(kind, pred_type):
         cumhaz = np.exp(lhr) * np.array(cumhaz)
         expected = cumhaz if pred_type == "cumhaz" else np.exp(-cumhaz)
     assert_allclose(pred.predicted_values, expected, rtol=1e-12)
+
+
+def test_model_predict_exog_dataframe_nan():
+    # PHReg.predict used a DataFrame exog as is: the standard errors were a
+    # Series, and the sum over the columns skipped NaN, which gave 0
+    time, status, exog, _, _, _ = _baseline_hazard_data()
+    res = PHReg(time, exog, status).fit(disp=0)
+    exog_nan = exog[:8].copy()
+    exog_nan[[2, 5], [0, 1]] = np.nan
+    frame = pd.DataFrame(exog_nan, columns=["x1", "x2"], index=np.arange(8) + 100)
+    kwds = {"cov_params": res.cov_params(), "pred_type": "lhr"}
+    pred = res.model.predict(res.params, exog=frame, **kwds)
+    se = np.sqrt(np.einsum("ij,jk,ik->i", exog_nan, res.cov_params(), exog_nan))
+    assert_equal(np.isnan(se), np.isin(np.arange(8), [2, 5]))
+    assert isinstance(pred.standard_errors, np.ndarray)
+    assert_allclose(pred.standard_errors, se, rtol=1e-12)
+    assert_allclose(pred.predicted_values, exog_nan @ res.params, rtol=1e-12)
+    # the ndarray exog and the results' predict
+    for expected in (
+        res.model.predict(res.params, exog=exog_nan, **kwds),
+        res.predict(exog=frame),
+    ):
+        assert_allclose(pred.standard_errors, expected.standard_errors, rtol=1e-12)
+        assert_allclose(pred.predicted_values, expected.predicted_values, rtol=1e-12)
 
 
 def test_predict_invalid_arguments():
@@ -1670,8 +1776,10 @@ def test_exact_conditional_logit():
     params = np.array([0.4, -0.3])
     assert_allclose(mod.loglike(params), mod_cl.loglike(params), rtol=1e-12)
     assert_allclose(mod.score(params), mod_cl.score(params), rtol=1e-10)
-    # ConditionalLogit has a numerical Hessian
-    assert_allclose(mod.hessian(params), mod_cl.hessian(params), rtol=1e-6)
+    # ConditionalLogit has a forward-difference Hessian of its score. atol:
+    # rounding errors of the score of a few 1e-15 divided by the step, about
+    # 6e-9, are about 1e-6, also in the small off-diagonal element
+    assert_allclose(mod.hessian(params), mod_cl.hessian(params), rtol=1e-6, atol=5e-6)
     res = mod.fit(disp=0)
     assert_allclose(mod_cl.score(res.params), np.zeros(2), atol=1e-8)
 

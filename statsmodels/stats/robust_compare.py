@@ -8,7 +8,12 @@ Author: Josef Perktold
 
 import numpy as np
 
-from statsmodels.tools.validation import is_float_like, string_like
+from statsmodels.tools.validation import (
+    array_like,
+    float_like,
+    is_float_like,
+    string_like,
+)
 
 # the trimboth and trim_mean are taken from scipy.stats.stats
 # and enhanced by axis
@@ -35,7 +40,9 @@ def trimboth(a, proportiontocut, axis=0):
         .. versionchanged:: 0.16.0
 
            A negative ``proportiontocut`` raises a ValueError. It
-           returned the largest observations.
+           returned the largest observations. nan raises a ValueError, a
+           value that is not a real number a TypeError, and a size-1 array
+           gives a FutureWarning.
     axis : int or None, optional
         Axis along which the observations are trimmed. The default is to trim
         along axis=0. If axis is None then the array will be flattened before
@@ -54,11 +61,12 @@ def trimboth(a, proportiontocut, axis=0):
     >>> b.shape
     (16,)
     """
-    a = np.asarray(a)
+    a = array_like(a, "a", dtype=None)
     if axis is None:
         a = a.ravel()
         axis = 0
-    if proportiontocut < 0:
+    proportiontocut = float_like(proportiontocut, "proportiontocut")
+    if not proportiontocut >= 0:
         raise ValueError("proportiontocut must be non-negative.")
     nobs = a.shape[axis]
     lowercut = int(proportiontocut * nobs)
@@ -90,7 +98,13 @@ def trim_mean(a, proportiontocut, axis=0):
         .. versionchanged:: 0.16.0
 
            A negative ``proportiontocut`` raises a ValueError. It
-           returned the mean of the largest observations.
+           returned the mean of the largest observations. nan raises a
+           ValueError, a value that is not a real number a TypeError, and a
+           size-1 array gives a FutureWarning.
+
+       Complex ``a`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     axis : int or None, optional
         Axis along which the trimmed means are computed. The default is axis=0.
         If axis is None then the trimmed mean will be computed for the
@@ -101,6 +115,7 @@ def trim_mean(a, proportiontocut, axis=0):
     trim_mean : ndarray
         Mean of trimmed array.
     """
+    a = array_like(a, "a", dtype=np.floating, allow_complex=False)
     newa = trimboth(np.sort(a, axis), proportiontocut, axis=axis)
     return np.mean(newa, axis=axis)
 
@@ -123,7 +138,12 @@ class TrimmedMean:
         .. versionchanged:: 0.16.0
 
            A negative ``fraction`` raises a ValueError instead of an
-           IndexError.
+           IndexError. nan raises a ValueError, a value that is not a real
+           number a TypeError, and a size-1 array gives a FutureWarning.
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     is_sorted : bool, optional
         Indicator if data is already sorted. By default the data is sorted
         along ``axis``.
@@ -133,12 +153,12 @@ class TrimmedMean:
     """
 
     def __init__(self, data, fraction, is_sorted=False, axis=0):
-        self.data = np.asarray(data)
+        self.data = array_like(data, "data", dtype=np.floating, allow_complex=False)
         # TODO: add pandas handling, maybe not if this stays internal
 
         self.axis = axis
-        self.fraction = fraction
-        if fraction < 0:
+        self.fraction = fraction = float_like(fraction, "fraction")
+        if not fraction >= 0:
             raise ValueError("fraction must be non-negative.")
         self.nobs = nobs = self.data.shape[axis]
         self.lowercut = lowercut = int(fraction * nobs)
@@ -310,8 +330,17 @@ def scale_transform(data, center="median", transform="abs", trim_frac=0.2, axis=
     -------
     res : ndarray
         Transformed data in the same shape as the original data.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
-    x = np.asarray(data)  # x is shorthand from earlier code
+    # x is shorthand from earlier code
+    x = array_like(data, "data", dtype=np.floating, allow_complex=False)
 
     if isinstance(transform, str):
         transform = string_like(

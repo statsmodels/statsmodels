@@ -24,6 +24,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tools.tools import Bunch
 from statsmodels.tools.validation import array_like, bool_like, string_like
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 
 def clip_evals(x, value=0):  # threshold=0, value=0):
@@ -89,7 +90,12 @@ def corr_nearest(corr, threshold=1e-15, n_fact=100):
        rounding prevents for most matrices with 10 or more columns. All
        iterations ran and an ``IterationLimitWarning`` was issued although
        the iterations had converged. Results change by 1e-12 or less.
+
+       Complex ``corr`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
+    corr = array_like(corr, "corr", dtype=np.floating, allow_complex=False)
     k_vars = corr.shape[0]
     if k_vars != corr.shape[1]:
         raise ValueError("matrix is not square")
@@ -170,7 +176,14 @@ def corr_clipped(corr, threshold=1e-15):
 
     ``cov_clipped`` is 40 or more times faster than ``cov_nearest`` in simple
     example, but has a slightly larger approximation error.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``corr`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
+    corr = _to_float(_check_complex(corr, "corr"))
     x_new, clipped = clip_evals(corr, value=threshold)
     if not clipped:
         return corr
@@ -291,13 +304,19 @@ def cov_nearest(
     range of -1e-16.
 
     Assumes input covariance matrix is symmetric.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``cov`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     from statsmodels.stats.moment_helpers import corr2cov, cov2corr
 
     method = string_like(method, "method", options=("clipped", "nearest"))
     result_object = bool_like(result_object, "result_object", optional=True)
-    cov = np.asarray(cov)
+    cov = array_like(cov, "cov", dtype=np.floating)
     if min_diag is not None:
         diag = np.diag(cov)
         if np.any(diag < min_diag):
@@ -606,16 +625,27 @@ class FactoredPSDMatrix:
            A 1d `root` gave wrong results instead of being used as a
            single column.
 
+       Complex ``diag`` and ``root`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
+
     Notes
     -----
     The matrix is represented internally in the form Diag^{1/2}(I +
     factor * scales * factor')Diag^{1/2}, where `Diag` and `scales`
     are diagonal matrices, and `factor` is an orthogonal matrix.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `diag` and `root` are converted to double. int8 and uint8
+       values raised a TypeError, and products of other small integer roots overflowed.
     """
 
     def __init__(self, diag, root):
-        self.diag = array_like(diag, "diag", dtype=None)
-        self.root = array_like(root, "root", dtype=None, ndim=2)
+        self.diag = array_like(diag, "diag", dtype=np.floating, allow_complex=False)
+        self.root = array_like(
+            root, "root", dtype=np.floating, ndim=2, allow_complex=False
+        )
         root = self.root / np.sqrt(self.diag)[:, None]
         u, s, vt = np.linalg.svd(root, 0)
         self.factor = u
@@ -774,6 +804,10 @@ def corr_nearest_factor(
        target with an exact one-factor structure, or stop at ``maxiter``.
        Results change; exact factor structures are now recovered.
 
+       Complex ``corr`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     This routine is useful when one has an approximate correlation
     matrix that is not positive semidefinite, and there is need to
     estimate the inverse, square root, or inverse square root of the
@@ -817,6 +851,7 @@ def corr_nearest_factor(
     >>> rslt = corr_nearest_factor(corr, 3)
     """
 
+    corr = _check_complex(corr, "corr")
     p, _ = corr.shape
 
     # Starting values (following the PCA method in BHR).
@@ -939,6 +974,12 @@ def cov_nearest_factor_homog(cov, rank, *, rng=None):
     The one-dimensional search for the optimal value of k is not
     convex, so a local minimum could be obtained.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``cov`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Examples
     --------
     Hard thresholding a covariance matrix may result in a matrix that
@@ -954,6 +995,7 @@ def cov_nearest_factor_homog(cov, rank, *, rng=None):
     >>> rslt = cov_nearest_factor_homog(cov, 3)
     """
 
+    cov = _check_complex(cov, "cov")
     m, n = cov.shape
     rng = check_random_state(rng)
     Q, Lambda, _ = svds(cov, rank, **{RANDOM_STATE_RNG: rng})
@@ -1033,6 +1075,12 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
     The thresholded matrix is returned in COO format, which can easily
     be converted to other sparse formats.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Examples
     --------
     Here X is a tall data matrix (e.g., with 100,000 rows and 50
@@ -1047,6 +1095,7 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
     >>> cmat = corr_thresholded(x, 0.3)
     """
 
+    data = array_like(data, "data", dtype=np.floating, allow_complex=False).copy()
     nrow, ncol = data.shape
 
     if minabs is None:
@@ -1061,11 +1110,7 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
         )
         minabs = 1.0 / float(ncol)
 
-    # Row-standardize the data, integer data in floating point
-    if data.dtype.kind in "biu":
-        data = data.astype(np.float64)
-    else:
-        data = data.copy()
+    # Row-standardize the data
     data -= data.mean(1)[:, None]
     sd = data.std(1, ddof=1)
     ii = np.flatnonzero(sd > 1e-5)
@@ -1143,9 +1188,16 @@ class MultivariateKernel:
         ----------
         bw : array_like
             A vector of non-negative bandwidth values.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Integer and boolean `bw` are converted to double. The squares of small
+           integer bandwidths, such as int8, overflowed.
         """
 
-        self.bw = array_like(bw, "bw", dtype=None)
+        self.bw = array_like(bw, "bw", dtype=np.floating)
         self._setup()
 
     def _setup(self):
@@ -1244,7 +1296,18 @@ class GaussianMultivariateKernel(MultivariateKernel):
 
            The univariate kernels were summed instead of multiplied, which
            gave wrong weights if `loc` has more than one column.
+
+           Complex ``x`` and ``loc`` with a nonzero imaginary part are deprecated and
+           give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+           0.18 is released.
+
+        .. versionchanged:: 0.16.0
+
+           Integer and boolean `loc` are converted to double. The squared distances of
+           small integer points and locations, such as int8, overflowed.
         """
+        x = _check_complex(x, "x")
+        loc = array_like(loc, "loc", dtype=np.floating, mindim=0, allow_complex=False)
         return np.exp(-(((x - loc) ** 2) / (2 * self.bw2)).sum(1)) / self.bwk
 
 
@@ -1294,6 +1357,13 @@ def kernel_covariance(exog, loc, groups, kernel=None, bw=None):
         A real-valued function C(x, y) that returns an estimate of the
         covariance between values of the process located at x and y.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `loc` and `bw` are converted to double. The kernel weights of
+       small integer locations and bandwidths, such as int8, overflowed.
+
     References
     ----------
     .. [1] Genton M, W Kleiber (2015).  Cross covariance functions for
@@ -1301,12 +1371,10 @@ def kernel_covariance(exog, loc, groups, kernel=None, bw=None):
         https://arxiv.org/pdf/1507.08017.pdf
     """
 
-    exog = np.asarray(exog)
-    loc = np.asarray(loc)
+    exog = array_like(exog, "exog", dtype=np.floating)
+    # 1-d loc is a single coordinate, a column
+    loc = array_like(loc, "loc", dtype=np.floating, mindim=2)
     groups = np.asarray(groups)
-
-    if loc.ndim == 1:
-        loc = loc[:, None]
 
     v = [exog.shape[0], loc.shape[0], len(groups)]
     if min(v) != max(v):

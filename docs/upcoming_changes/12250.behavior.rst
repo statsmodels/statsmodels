@@ -1,0 +1,7 @@
+- ``summary_table`` uses the intervals of ``get_prediction``: the confidence
+  interval of the predicted mean and the prediction interval use the normal
+  distribution when the results have ``use_t=False``, the default with a
+  robust covariance type, and the degrees of freedom of the covariance type
+  otherwise, so the table equals ``get_prediction().summary_frame()``. They
+  always used the t distribution with ``df_resid`` degrees of freedom.
+  Results with the default nonrobust covariance do not change. :pr:`12250`

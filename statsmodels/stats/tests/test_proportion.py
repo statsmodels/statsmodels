@@ -5,6 +5,8 @@ Created on Fri Mar 01 14:56:56 2013
 Author: Josef Perktold
 """
 
+import copy
+import pickle
 import warnings
 
 import numpy as np
@@ -230,6 +232,41 @@ def test_std_prop_array_like(convert):
         for low in [0.4, 0.3]
     ]
     assert_allclose(res[0], expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
+def test_std_prop_float_dtypes(dtype):
+    # float16 proportions are converted to double; their standard error was
+    # half precision
+    prop = np.array([0.15, 0.55], dtype=dtype)
+    p = prop.astype(np.float64)
+    expected = np.sqrt(p * (1 - p) / 40)
+    # float32 proportions keep their dtype, so p * (1 - p) is single precision
+    rtol = 1e-6 if dtype == np.float32 else 1e-13
+    assert_allclose(smprop.std_prop(prop, 40), expected, rtol=rtol)
+    assert_allclose(smprop.std_prop(prop[0], 40), expected[0], rtol=rtol)
+
+
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8, np.intp, np.float32, np.float64])
+def test_std_prop_nobs_dtypes(dtype):
+    nobs = np.array([10, 40]).astype(dtype)
+    expected = [np.sqrt(0.2 * 0.8 / 10), np.sqrt(0.2 * 0.8 / 40)]
+    rtol = 1e-6 if dtype == np.float32 else 1e-14
+    assert_allclose(smprop.std_prop(0.2, nobs), expected, rtol=rtol)
+
+
+def test_std_prop_nullable(nullable_dtype):
+    # a Series of a nullable dtype gives the result of the float64 Series, with
+    # nan for the missing value, as a Series of a NumPy dtype
+    nobs = pd.Series([10.0, np.nan, 40.0], index=["a", "b", "c"])
+    res = smprop.std_prop(0.2, nobs.astype(nullable_dtype))
+    assert isinstance(res, pd.Series)
+    assert isinstance(res.dtype, np.dtype)
+    assert list(res.index) == ["a", "b", "c"]
+    expected = [np.sqrt(0.2 * 0.8 / 10), np.nan, np.sqrt(0.2 * 0.8 / 40)]
+    # Float32 is single precision
+    rtol = 1e-6 if nullable_dtype == "Float32" else 1e-14
+    assert_allclose(res, expected, rtol=rtol)
 
 
 def test_confint_multinomial_proportions():
@@ -633,6 +670,17 @@ def test_binom_test():
     assert_almost_equal(ci_low, binom_test_greater.conf_int[0], decimal=13)
 
 
+@pytest.mark.parametrize(
+    "count, nobs",
+    [(51.0, 235), (51, 235.0), (np.float64(51.0), np.float64(235.0))],
+)
+def test_binom_test_two_sided_integral_float(count, nobs):
+    # binomtest in SciPy 1.15 and older raised a TypeError for a float k or n,
+    # also with an integral value. R binom.test(51, 235, 1/6), as in test_binom_test
+    pval = smprop.binom_test(count, nobs, prop=1.0 / 6)
+    assert_allclose(pval, 0.0437479701823997, rtol=1e-12)
+
+
 @pytest.mark.parametrize("convert", [list, tuple, np.asarray])
 def test_binom_test_one_sided_array_like(convert):
     # The one-sided tests broadcast over count; a list or tuple raised a
@@ -873,40 +921,114 @@ def test_power_ztost_prop_continuity(continuity):
     power = stats.norm.cdf(z_upp) - stats.norm.cdf(z_low)
 
     res = smprop.power_ztost_prop(
-        low, upp, nobs, p_alt, alpha=alpha, discrete=False, continuity=continuity
+        low,
+        upp,
+        nobs,
+        p_alt,
+        alpha=alpha,
+        discrete=False,
+        continuity=continuity,
+        nested_limits=False,
     )
     assert_allclose(res[0], power, rtol=1e-12)
-    # unpack the tuple of length one, indexing it warns
-    (limits,) = res[1]
-    assert_allclose(limits, (k_low, k_upp, z_low, z_upp), rtol=1e-12)
+    assert_allclose(res[1], (k_low, k_upp, z_low, z_upp), rtol=1e-12)
 
 
-def test_power_ztost_prop_crit_limits_deprecated():
-    # The second return value is a tuple of length one that contains the
-    # critical limits. It becomes the tuple of the limits in statsmodels
-    # 0.18.0, so that indexing it warns. Unpacking and iterating do not warn.
-    low, upp, nobs, p_alt, alpha = 0.4, 0.6, 100, 0.52, 0.05
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        power, crit = smprop.power_ztost_prop(
-            low, upp, nobs, p_alt, alpha=alpha, discrete=False
-        )
-        (limits,) = crit
-        assert len(crit) == 1
-        assert list(crit) == [limits]
-    with pytest.warns(FutureWarning, match=r"In statsmodels 0\.18\.0, it will be"):
-        limits_indexed = crit[0]
-    assert limits_indexed is limits
-    with pytest.warns(FutureWarning, match="tuple of length one"):
-        assert crit[:] == (limits,)
-    # closed form of the TOST rejection region and its z-values
+def _ztost_prop_closed_form(low, upp, nobs, p_alt, alpha):
+    # closed form of the TOST rejection region, its z-values and the power
     crit_z = stats.norm.isf(alpha)
     k_low = low + crit_z * np.sqrt(low * (1 - low) / nobs)
     k_upp = upp - crit_z * np.sqrt(upp * (1 - upp) / nobs)
     sd_alt = np.sqrt(p_alt * (1 - p_alt) / nobs)
-    expected = (k_low, k_upp, (k_low - p_alt) / sd_alt, (k_upp - p_alt) / sd_alt)
-    assert_allclose(limits, expected, rtol=1e-12)
-    assert_allclose(power, stats.norm.cdf(expected[3]) - stats.norm.cdf(expected[2]))
+    limits = (k_low, k_upp, (k_low - p_alt) / sd_alt, (k_upp - p_alt) / sd_alt)
+    power = stats.norm.cdf(limits[3]) - stats.norm.cdf(limits[2])
+    return power, limits
+
+
+@pytest.mark.parametrize("nested_limits", [True, False])
+def test_power_ztost_prop_nested_limits(nested_limits):
+    # True keeps the tuple of length one, False gives the tuple of the
+    # critical limits, both without a warning
+    low, upp, nobs, p_alt, alpha = 0.4, 0.6, 100, 0.52, 0.05
+    power_cf, limits_cf = _ztost_prop_closed_form(low, upp, nobs, p_alt, alpha)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        power, crit = smprop.power_ztost_prop(
+            low,
+            upp,
+            nobs,
+            p_alt,
+            alpha=alpha,
+            discrete=False,
+            nested_limits=nested_limits,
+        )
+        assert type(crit) is tuple
+        if nested_limits:
+            assert len(crit) == 1
+            (limits,) = crit
+        else:
+            limits = crit
+        assert len(limits) == 4
+        assert_allclose(limits, limits_cf, rtol=1e-12)
+        assert_allclose(power, power_cf, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "use, expected",
+    [
+        (lambda crit: crit[0], "limits"),
+        (lambda crit: crit[:1], "limits"),
+        (list, "limits"),
+        (lambda crit: next(iter(crit)), "limits"),
+        (np.asarray, "limits"),
+        (len, 1),
+        (bool, True),
+    ],
+    ids=["index", "slice", "list", "iterate", "asarray", "len", "bool"],
+)
+def test_power_ztost_prop_crit_limits_deprecated(use, expected):
+    # Without nested_limits, the second return value is a tuple of length
+    # one that contains the critical limits, and using it warns because the
+    # default of nested_limits changes to False after statsmodels 0.18
+    low, upp, nobs, p_alt, alpha = 0.4, 0.6, 100, 0.52, 0.05
+    power_cf, limits_cf = _ztost_prop_closed_form(low, upp, nobs, p_alt, alpha)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        # using only the power does not warn
+        power, crit = smprop.power_ztost_prop(
+            low, upp, nobs, p_alt, alpha=alpha, discrete=False
+        )
+        assert_allclose(power, power_cf, rtol=1e-12)
+        # neither do equality, repr, copies and pickling
+        nested = smprop.power_ztost_prop(
+            low, upp, nobs, p_alt, alpha=alpha, discrete=False, nested_limits=True
+        )[1]
+        assert crit == nested
+        assert repr(crit) == repr(nested)
+        assert copy.deepcopy(crit) == nested
+        assert pickle.loads(pickle.dumps(crit)) == nested
+    with pytest.warns(FutureWarning, match="nested_limits=False to get it now"):
+        value = use(crit)
+    if expected == "limits":
+        assert_allclose(np.squeeze(value), limits_cf, rtol=1e-12)
+    else:
+        # len and bool of the tuple of length one
+        assert value == expected
+
+
+def test_power_ztost_prop_crit_limits_unpack_deprecated():
+    low, upp, nobs, p_alt, alpha = 0.4, 0.6, 100, 0.52, 0.05
+    _, limits_cf = _ztost_prop_closed_form(low, upp, nobs, p_alt, alpha)
+    res = smprop.power_ztost_prop(low, upp, nobs, p_alt, alpha=alpha, discrete=False)
+    with pytest.warns(FutureWarning, match="nested_limits=True to keep"):
+        (limits,) = res[1]
+    assert_allclose(limits, limits_cf, rtol=1e-12)
+
+
+@pytest.mark.parametrize("nested_limits", ["False", 0, np.array([True])])
+def test_power_ztost_prop_nested_limits_invalid(nested_limits):
+    with pytest.raises(TypeError, match="nested_limits must be a bool"):
+        smprop.power_ztost_prop(0.4, 0.6, 100, 0.5, nested_limits=nested_limits)
 
 
 def test_ztost():
@@ -2118,6 +2240,71 @@ def test_power_2indep_array_like(convert):
     assert_allclose(n, expected, rtol=1e-13)
 
 
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8, np.intp, np.float32, np.float64])
+def test_power_2indep_nobs1_dtypes(dtype):
+    # Integer sample sizes are converted to double. nobs2 = ratio * nobs1
+    # overflowed for int8 nobs1.
+    nobs1 = np.array([50, 100]).astype(dtype)
+    res = power_proportions_2indep(-0.1, 0.3, nobs1, ratio=2)
+    assert_allclose(res.nobs1, [50, 100], rtol=1e-15)
+    assert_allclose(res.nobs2, [100, 200], rtol=1e-15)
+    expected_dtype = np.float32 if dtype == np.float32 else np.float64
+    assert res.nobs1.dtype == expected_dtype
+    assert res.nobs2.dtype == expected_dtype
+    # the square root of float32 nobs1 is single precision
+    rtol = 1e-6 if dtype == np.float32 else 1e-13
+    for i, n1 in enumerate([50.0, 100.0]):
+        expected = power_proportions_2indep(-0.1, 0.3, n1, ratio=2).power
+        assert_allclose(res.power[i], expected, rtol=rtol)
+
+
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
+def test_power_2indep_diff_float_dtypes(dtype):
+    # float16 values are converted to double; the standard errors and the
+    # sample size were computed in half precision
+    diff = np.array([-0.15, 0.15], dtype=dtype)
+    res = power_proportions_2indep(diff, 0.6, 80)
+    n = samplesize_proportions_2indep_onetail(diff, 0.6, 0.8)
+    rtol = 1e-6 if dtype == np.float32 else 1e-13
+    for i, d in enumerate(diff.astype(np.float64)):
+        expected = power_proportions_2indep(d, 0.6, 80)
+        for name in ["power", "p_pooled", "std_null", "std_alt"]:
+            assert_allclose(getattr(res, name)[i], getattr(expected, name), rtol=rtol)
+        expected = samplesize_proportions_2indep_onetail(d, 0.6, 0.8)
+        assert_allclose(n[i], expected, rtol=rtol)
+
+
+def test_power_2indep_results_types():
+    # scalars give scalar attributes, pandas input keeps its type and index
+    res = power_proportions_2indep(-0.1, 0.3, 50, ratio=2, alpha=0.1)
+    for name in ["power", "p_pooled", "nobs1", "nobs2", "alpha"]:
+        value = getattr(res, name)
+        assert np.ndim(value) == 0, name
+        assert not isinstance(value, np.ndarray), name
+    assert_allclose([res.nobs1, res.nobs2, res.alpha], [50, 100, 0.1], rtol=1e-15)
+
+    index = ["a", "b"]
+    nobs1 = pd.Series([50, 100], index=index)
+    alpha = pd.Series([0.05, 0.1], index=index)
+    res = power_proportions_2indep(-0.1, 0.3, nobs1, ratio=2, alpha=alpha)
+    for name, expected in [("nobs1", [50, 100]), ("nobs2", [100, 200])]:
+        value = getattr(res, name)
+        assert isinstance(value, pd.Series)
+        assert list(value.index) == index
+        assert_allclose(value, expected, rtol=1e-15)
+    assert isinstance(res.alpha, pd.Series)
+    assert list(res.alpha.index) == index
+
+    diff = pd.Series([-0.25, -0.15], index=index)
+    res = power_proportions_2indep(diff, 0.7, 80)
+    n = samplesize_proportions_2indep_onetail(diff, 0.7, 0.8)
+    for value in [res.p_pooled, res.std_null, res.std_alt, n]:
+        assert isinstance(value, pd.Series)
+        assert list(value.index) == index
+    expected = [samplesize_proportions_2indep_onetail(d, 0.7, 0.8) for d in diff]
+    assert_allclose(n, expected, rtol=1e-13)
+
+
 def test_power_2indep():
     # test against R
     pow_ = power_proportions_2indep(-0.25, 0.75, 76.70692)
@@ -2642,6 +2829,24 @@ def test_proportions_ztest_nonfinite_and_value_domain_raises():
         smprop.proportions_ztest(3, 10, value=1.5)
     with pytest.raises(ValueError, match=r"value must be finite and in \[-1\.0, 1\.0\] for a 2-sample"):
         smprop.proportions_ztest([3, 5], [10, 10], value=2.0)
+
+
+@pytest.mark.parametrize(
+    "dtype", [bool, np.int8, np.uint8, np.intp, np.float32, np.float64]
+)
+def test_proportions_chisquare_dtypes(dtype):
+    # The table and the expected counts are double. The 2 x 2 table
+    # [[1, 1], [0, 2]] has the expected counts [[0.5, 1.5], [0.5, 1.5]], so
+    # the statistic is 2 * 0.5**2 / 0.5 + 2 * 0.5**2 / 1.5.
+    count = np.array([1, 0]).astype(dtype)
+    nobs = np.array([2, 2]).astype(dtype if dtype is not bool else np.int8)
+    chi2stat, pvalue, (table, expected) = smprop.proportions_chisquare(count, nobs)
+    assert table.dtype == np.float64
+    assert expected.dtype == np.float64
+    assert_allclose(table, [[1, 1], [0, 2]], rtol=1e-15)
+    assert_allclose(expected, [[0.5, 1.5], [0.5, 1.5]], rtol=1e-15)
+    assert_allclose(chi2stat, 4 / 3, rtol=1e-14)
+    assert_allclose(pvalue, stats.chi2.sf(4 / 3, 1), rtol=1e-13)
 
 
 @pytest.mark.parametrize("count, nobs", [(15, 50), ([15], [50]), (15, [50])])

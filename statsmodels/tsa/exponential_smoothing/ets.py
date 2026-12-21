@@ -1192,6 +1192,31 @@ class ETSModel(base.StateSpaceMLEModel):
         results : ETSResults or ndarray
             The fitted model results, or the array of fitted parameters if
             `return_params` is True.
+
+        Notes
+        -----
+        The optimizer is L-BFGS-B with the bounds of the parameters (see
+        ``scipy.optimize.fmin_l_bfgs_b``). It approximates the gradient by
+        forward differences, with a step of ``epsilon=1e-8``, and it stops when
+        every element of the projected gradient of the average negative
+        loglikelihood is at most ``pgtol=1e-8``, or when an iteration reduces
+        it by a fraction of at most ``factr=10`` times the machine epsilon.
+        Each of them can be passed as a keyword argument. These defaults
+        assume parameters of order 1. The smoothing and damping parameters
+        are, but the initial level and trend, and additive initial seasonals,
+        are in the units of the data. The fit can then stop short of the
+        maximum of the loglikelihood, and often reports convergence when it
+        does. ``mle_retvals["message"]`` gives the reason why the optimizer
+        stopped. Smaller ``pgtol`` and ``factr``, or a fit that starts from
+        the estimate (``start_params`` set to the estimated ``params``), can
+        improve a fit.
+
+        .. versionchanged:: 0.16.0
+
+           The defaults of the optimizer are ``pgtol=1e-8`` and ``factr=10``.
+           They were ``pgtol=1e-5`` and ``factr=1e7``, the defaults of
+           ``scipy.optimize.fmin_l_bfgs_b``, with which fits stopped short of
+           the maximum more often.
         """
         param_index = self._check_param_index(param_index, not return_params)
 
@@ -1251,6 +1276,9 @@ class ETSModel(base.StateSpaceMLEModel):
             xhat = np.zeros((self.nobs, self._k_states_internal))
 
             kwargs["approx_grad"] = True
+            # Tighter than the defaults of SciPy (see the Notes)
+            kwargs.setdefault("pgtol", 1e-8)
+            kwargs.setdefault("factr", 10.0)
             with self.use_internal_loglike():
                 mlefit = super().fit(
                     params_without_fixed,

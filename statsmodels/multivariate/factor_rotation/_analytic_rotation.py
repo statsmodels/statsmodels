@@ -6,6 +6,7 @@ import numpy as np
 import scipy as sp
 
 from statsmodels.tools.validation import array_like, float_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 def target_rotation(A, H, full_rank=False):
@@ -48,6 +49,14 @@ def target_rotation(A, H, full_rank=False):
     ndarray
         The rotation matrix :math:`T`.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``A`` and ``H`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     [1] Green (1952, Psychometrika) - The orthogonal approximation of an
@@ -58,6 +67,8 @@ def target_rotation(A, H, full_rank=False):
 
     [3] Gower, Dijksterhuis (2004) - Procrustes problems
     """
+    A = _check_complex(A, "A")
+    H = _check_complex(H, "H")
     ATH = A.T.dot(H)
     if full_rank or np.linalg.matrix_rank(ATH) == A.shape[1]:
         T = sp.linalg.fractional_matrix_power(ATH.dot(ATH.T), -1/2).dot(ATH)
@@ -96,11 +107,21 @@ def procrustes(A, H):
     ndarray
         The rotation matrix :math:`T`.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``A`` and ``H`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     [1] Navarra, Simoncini (2010) - A guide to empirical orthogonal functions
     for climate data analysis
     """
+    A = _check_complex(A, "A")
+    H = _check_complex(H, "H")
     return np.linalg.inv(A.T.dot(A)).dot(A.T).dot(H)
 
 

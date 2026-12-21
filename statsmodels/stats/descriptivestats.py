@@ -21,6 +21,7 @@ from statsmodels.tools.validation import (
     float_like,
     int_like,
 )
+from statsmodels.tools.validation.validation import _check_complex
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -214,8 +215,14 @@ def sign_test(samp, mu0=0):
     and can be interpreted the same as for a t-test. The test-statistic
     is distributed Binom(min(N(+), N(-)), n_trials, .5) where n_trials
     equals N(+) + N(-).
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``samp`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
-    samp = np.asarray(samp)
+    samp = array_like(samp, "samp", dtype=np.floating, allow_complex=False)
     if samp.ndim == 2 and samp.shape[1] == 1:
         samp = samp[:, 0]
     elif samp.ndim > 1:
@@ -382,6 +389,15 @@ class Description:
        The statistics of integer columns are computed in double. The
        "range" of small integer data, such as int8, overflowed and was
        wrong.
+
+    .. versionchanged:: 0.16.0
+
+       Boolean columns are described as numeric 0/1 data. They were left out, and data
+       with only boolean columns raised a ValueError.
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     _int_fmt = ("nobs", "missing", "distinct")
@@ -401,6 +417,7 @@ class Description:
         percentiles: Sequence[int | float] = PERCENTILES,
         ntop: int = 5,
     ):
+        data = _check_complex(data, "data")
         data_arr = data
         if not isinstance(data, (pd.Series, pd.DataFrame)):
             # only the dimension is used, so keep the dtype (categories)
@@ -420,7 +437,15 @@ class Description:
             col_types += "categorical"
         if not numeric and not categorical:
             raise ValueError("At least one of numeric and categorical must be True")
-        self._data = pd.DataFrame(data).select_dtypes(include)
+        frame = pd.DataFrame(data)
+        # bool columns are numeric 0/1 data, which select_dtypes would drop.
+        # A categorical column with bool categories stays categorical.
+        bool_columns = [i for i, dt in enumerate(frame.dtypes) if dt.kind == "b"]
+        for i in bool_columns:
+            # isetitem inserts a new array, so data is not changed. By
+            # position, which also works with duplicate column labels.
+            frame.isetitem(i, frame.iloc[:, i].astype(np.float64))
+        self._data = frame.select_dtypes(include)
         if self._data.shape[1] == 0:
 
             raise ValueError(f"Selecting {col_types} results in an empty DataFrame")
@@ -508,7 +533,8 @@ class Description:
         count = df.count()
         mean = df.mean()
         mad = (df - mean).abs().mean()
-        std_err = std.copy()
+        # the division gives double, also for float32 data
+        std_err = std.astype(np.float64)
         std_err.loc[count > 0] /= count.loc[count > 0] ** 0.5
         if self._use_t:
             q = stats.t(count - 1).ppf(1.0 - self._alpha / 2)
@@ -766,27 +792,6 @@ def describe(
         percentiles=percentiles,
         ntop=ntop,
     ).frame
-
-
-class Describe:
-    """
-    Removed, use Description or describe
-
-    .. deprecated:: 0.16.0
-
-       Describe is deprecated and will be removed in statsmodels 0.18.0. It
-       raises NotImplementedError. Use :class:`Description` or
-       :func:`describe` instead.
-    """
-
-    def __init__(self, dataset):
-        warnings.warn(
-            "Describe is deprecated and will be removed in statsmodels 0.18.0. "
-            "Use Description or describe instead.",
-            FutureWarning,
-            stacklevel=2,
-        )
-        raise NotImplementedError("Describe has been removed")
 
 
 _DEPRECATED_CONSTANTS = {"MISSING": _MISSING, "QUANTILES": _QUANTILES}

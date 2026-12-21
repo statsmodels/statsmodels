@@ -26,11 +26,14 @@ from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval
 from statsmodels.iolib import summary2
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.numdiff import approx_fprime
+from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     MissingDataError,
     ValueWarning,
 )
+from statsmodels.tools.validation import array_like, bool_like, int_like
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 
 class ProcessCovariance:
@@ -368,6 +371,14 @@ class ProcessMLE(base.LikelihoodModel):
     **kwargs
         Additional keyword arguments passed to the model constructor.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``exog_scale``, ``exog_smooth``, ``exog_noise`` or ``time`` with a
+       nonzero imaginary part is deprecated and gives a ``FutureWarning``. It will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
+
     """
 
     def __init__(
@@ -383,6 +394,9 @@ class ProcessMLE(base.LikelihoodModel):
         **kwargs,
     ):
 
+        exog_scale = _check_complex(exog_scale, "exog_scale")
+        exog_smooth = _check_complex(exog_smooth, "exog_smooth")
+        exog_noise = _check_complex(exog_noise, "exog_noise")
         missing = kwargs.get("missing", "none")
         # Model.from_formula sets missing_idx for rows already dropped from endog/exog
         missing_idx = kwargs.pop("missing_idx", None)
@@ -398,6 +412,7 @@ class ProcessMLE(base.LikelihoodModel):
         exog_smooth = extra["exog_smooth"]
         exog_noise = extra["exog_noise"]
         time = extra["time"]
+        time = _check_complex(time, "time")
         groups = extra["groups"]
         # The rows with missing values are already dropped
         kwargs["missing"] = "none"
@@ -418,10 +433,14 @@ class ProcessMLE(base.LikelihoodModel):
         # The model keeps these as given; they are indexed by position below,
         # so pandas objects are converted
         self.time = np.asarray(self.time)
-        self.exog_scale = np.asarray(self.exog_scale)
-        self.exog_smooth = np.asarray(self.exog_smooth)
+        self.exog_scale = array_like(self.exog_scale, "exog_scale", dtype=np.floating)
+        self.exog_smooth = array_like(
+            self.exog_smooth, "exog_smooth", dtype=np.floating
+        )
         if self._has_noise:
-            self.exog_noise = np.asarray(self.exog_noise)
+            self.exog_noise = array_like(
+                self.exog_noise, "exog_noise", dtype=np.floating
+            )
 
         # Create parameter names
         xnames = []
@@ -1044,8 +1063,8 @@ class ProcessMLE(base.LikelihoodModel):
             # exp(), so it silently returned wrong (and sometimes
             # NaN-producing, via a negative "ds" in GaussianCovariance.
             # get_cov) results for any non-formula-constructed model.
-            sca = np.exp(np.dot(scale_data, scale_params))
-            smo = np.exp(np.dot(smooth_data, smooth_params))
+            sca = np.exp(np.dot(_to_float(scale_data), scale_params))
+            smo = np.exp(np.dot(_to_float(smooth_data), smooth_params))
         else:
             mgr = FormulaManager()
             sc = mgr.get_matrices(self.data.scale_model_spec, scale_data, pandas=False)
@@ -1089,7 +1108,7 @@ class ProcessMLE(base.LikelihoodModel):
         if len(params) > exog.shape[1]:
             params = params[0 : exog.shape[1]]
 
-        return np.dot(exog, params)
+        return np.dot(_to_float(exog), params)
 
 
 class ProcessMLEResults(base.GenericLikelihoodModelResults):
@@ -1227,6 +1246,91 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
         return self.model.covariance(
             time, self.scale_params, self.smooth_params, scale_data, smooth_data
         )
+
+    def bootstrap(self, nrep=100, method=None, disp=False, store=True, rng=None):
+        """
+        Group bootstrap to get mean and variance of the estimator
+
+        Parameters
+        ----------
+        nrep : int, optional
+            Number of bootstrap replications.
+        method : str or list of str, optional
+            The optimization method or methods of ``ProcessMLE.fit`` for the
+            replications. The default is the default of ``fit``.
+        disp : bool, optional
+            If true, then the log-likelihood and the norm of the score are
+            printed at each evaluation of the optimizations (``verbose`` in
+            ``fit``).
+        store : bool, optional
+            If true, then parameter estimates for all bootstrap iterations
+            are attached in self.bootstrap_results.
+        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            If `rng` is None, a new ``Generator`` is created using fresh
+            entropy from the operating system. If `rng` is an int or array
+            of ints, a new ``Generator`` is created, seeded with `rng`. If
+            `rng` is already a ``Generator`` or ``RandomState`` instance,
+            that instance is used.
+
+        Returns
+        -------
+        mean : ndarray
+            Mean of parameter estimates over bootstrap replications.
+        std : ndarray
+            Standard deviation of parameter estimates over bootstrap
+            replications.
+        results : ndarray
+            Parameter estimates for each bootstrap replication, one row per
+            replication.
+
+        Notes
+        -----
+        The observations of a group are dependent and the groups are
+        independent, so each replication resamples whole groups: it draws as
+        many groups as the model has, with replacement, and fits the model
+        to the observations of the drawn groups. A group that is drawn more
+        than once enters as that many groups. The replications use the
+        covariance model of this model and the default start values of
+        ``fit``.
+
+        .. versionchanged:: 0.16.0
+
+           The groups are resampled. Before, the observations were resampled
+           as if they were independent, which repeats time points within a
+           group, and the default method ``"nm"`` is not a method of ``fit``,
+           so that the bootstrap raised an exception.
+        """
+        nrep = int_like(nrep, "nrep")
+        if nrep < 1:
+            raise ValueError("nrep must be a positive integer")
+        disp = bool_like(disp, "disp")
+        store = bool_like(store, "store")
+        rng = check_random_state(rng)
+        model = self.model
+        codes, labels = pd.factorize(np.asarray(model.groups))
+        n_groups = len(labels)
+        group_rows = [np.flatnonzero(codes == k) for k in range(n_groups)]
+        results = []
+        for _ in range(nrep):
+            rows = [group_rows[k] for k in rng.choice(n_groups, size=n_groups)]
+            idx = np.concatenate(rows)
+            groups = np.repeat(np.arange(n_groups), [len(ix) for ix in rows])
+            exog_noise = model.exog_noise[idx] if model._has_noise else None
+            mod = type(model)(
+                model.endog[idx],
+                model.exog[idx],
+                model.exog_scale[idx],
+                model.exog_smooth[idx],
+                exog_noise,
+                model.time[idx],
+                groups,
+                cov=model.cov,
+            )
+            results.append(mod.fit(method=method, verbose=disp).params)
+        results = np.array(results)
+        if store:
+            self.bootstrap_results = results
+        return results.mean(0), results.std(0), results
 
     def summary(self, yname=None, xname=None, title=None, alpha=0.05):
         """

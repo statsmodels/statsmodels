@@ -24,6 +24,7 @@ from statsmodels.stats.weightstats import (
     _zstat_generic,
 )
 from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 def rankdata_2samp(x1, x2):
@@ -45,9 +46,17 @@ def rankdata_2samp(x1, x2):
         Internal midranks of the first sample.
     ranki2 : ndarray
         Internal midranks of the second sample.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``x1`` or ``x2`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
-    x1 = np.asarray(x1)
-    x2 = np.asarray(x2)
+    x1 = array_like(x1, "x1", dtype=np.floating, allow_complex=False)
+    x2 = array_like(x2, "x2", dtype=np.floating, allow_complex=False)
 
     nobs1 = len(x1)
     nobs2 = len(x2)
@@ -603,8 +612,8 @@ def rank_compare_2indep(x1, x2, use_t=True):
            https://doi.org/10.1080/00031305.2017.1305291.
 
     """
-    x1 = np.asarray(x1)
-    x2 = np.asarray(x2)
+    x1 = array_like(x1, "x1", dtype=np.floating)
+    x2 = array_like(x2, "x2", dtype=np.floating)
 
     nobs1 = len(x1)
     nobs2 = len(x2)
@@ -670,6 +679,12 @@ def rank_compare_2ordinal(count1, count2, ddof=1, use_t=True):
 
         p = P(x1 > x2) + 0.5 * P(x1 = x2)
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``count1`` and ``count2`` with a nonzero imaginary part are deprecated
+       and give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+       0.18 is released.
+
     Parameters
     ----------
     count1 : array_like
@@ -711,10 +726,9 @@ def rank_compare_2ordinal(count1, count2, ddof=1, use_t=True):
     function `rank_compare_2indep`.
 
     """
-
     # a column of counts is squeezed, the dtype is kept for nobs
-    count1 = array_like(count1, "count1", dtype=None, ndim=1)
-    count2 = array_like(count2, "count2", dtype=None, ndim=1)
+    count1 = array_like(count1, "count1", dtype=None, ndim=1, allow_complex=False)
+    count2 = array_like(count2, "count2", dtype=None, ndim=1, allow_complex=False)
     nobs1, nobs2 = count1.sum(), count2.sum()
     freq1 = count1 / nobs1
     freq2 = count2 / nobs2
@@ -852,6 +866,12 @@ def jonckheere_terpstra(samples, alternative="larger"):
     equivalent to the large-sample Kendall trend test applied to the pooled
     observations and their ordered group labels.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``samples`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Terpstra, T. J. "The asymptotic normality and consistency of
@@ -872,7 +892,7 @@ def jonckheere_terpstra(samples, alternative="larger"):
 
     arrays = []
     for idx, sample in enumerate(samples):
-        sample_arr = np.asarray(sample, dtype=float)
+        sample_arr = array_like(sample, "samples", mindim=0)
         if sample_arr.ndim != 1:
             raise ValueError(
                 f"sample at position {idx} must be one-dimensional, got "
@@ -1048,7 +1068,16 @@ def cohensd2problarger(d):
     -------
     prob : float or ndarray
         Prob(x1 > x2)
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``d`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
+    d = _check_complex(d, "d")
 
     return stats.norm.cdf(d / np.sqrt(2))
 
@@ -1254,6 +1283,13 @@ def samplesize_rank_compare_onetail(
     the reference group sample size is larger, equal to, or smaller
     than the treatment group sample size, respectively.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``synthetic_sample``, ``reference_sample``, ``alpha``, ``power`` and
+       ``nobs_ratio`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Examples
     --------
     The data for the placebo group of a clinical trial published in
@@ -1286,8 +1322,11 @@ def samplesize_rank_compare_onetail(
     .. [2] Thall, P. F., and Vail, S. C. "Some covariance models for longitudinal
         count data with overdispersion". Biometrics, pp. 657-671, 1990.
     """
-    synthetic_sample = np.asarray(synthetic_sample)
-    reference_sample = np.asarray(reference_sample)
+    synthetic_sample = array_like(synthetic_sample, "synthetic_sample")
+    reference_sample = array_like(reference_sample, "reference_sample")
+    alpha = _check_complex(alpha, "alpha")
+    power = _check_complex(power, "power")
+    nobs_ratio = _check_complex(nobs_ratio, "nobs_ratio")
 
     if not (len(synthetic_sample) > 0 and len(reference_sample) > 0):
         raise ValueError(

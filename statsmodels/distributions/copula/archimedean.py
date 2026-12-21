@@ -15,6 +15,7 @@ from scipy import integrate, optimize, stats
 
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _to_float
 
 from . import transforms
 from .copulas import Copula
@@ -67,8 +68,19 @@ def tau_frank(theta):
     -------
     tau : float
         Kendall's tau for given theta.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `theta` is converted to double. An int8 or uint8 `theta` between -1
+       and 1 raised an OverflowError, larger int8 and uint8 values were computed in
+       half precision, and larger int16 values in single precision.
     """
 
+    # an integer theta overflows in the expansion, and np.fabs of an int8
+    # is a float16
+    theta = _to_float(theta)
     if -1 <= theta <= 1:
         return _tau_frank_expansion(theta)
 
@@ -109,6 +121,13 @@ class ArchimedeanCopula(Copula):
         Dimension, number of components in the multivariate random variable.
         Currently only bivariate copulas are verified. Support for more than
         2 dimension is incomplete.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer parameters in `args` are converted to double. With small integer
+       types, such as int8, uint8 or int16, the results could be wrong.
     """
 
     def __init__(self, transform, args=(), k_dim=2):
@@ -128,11 +147,11 @@ class ArchimedeanCopula(Copula):
         if len(args) == 0 or args == (None,):
             # second condition because we converted None to tuple
             args = self.args
-
-        return args
+        # small integer types overflow or wrap around in the generators
+        return tuple(_to_float(arg) for arg in args)
 
     def _handle_u(self, u):
-        u = np.asarray(u)
+        u = array_like(u, "u", dtype=np.floating)
         if u.shape[-1] != self.k_dim:
             import warnings
 
@@ -301,6 +320,10 @@ class ClaytonCopula(ArchimedeanCopula):
     -----
     The method ``rvs`` requires ``theta > 0``.
 
+    .. versionchanged:: 0.16.0
+
+       An integer `theta`, and integer parameters in `args`, are converted to
+       double. With an int8, uint8 or int16 `theta` the results could be wrong.
     """
 
     def __init__(self, theta=None, k_dim=2):
@@ -528,6 +551,10 @@ class FrankCopula(ArchimedeanCopula):
     -----
     The method ``rvs`` requires ``theta > 0``.
 
+    .. versionchanged:: 0.16.0
+
+       An integer `theta`, and integer parameters in `args`, are converted to
+       double. With an int8, uint8 or int16 `theta` the results could be wrong.
     """
 
     def __init__(self, theta=None, k_dim=2):
@@ -818,6 +845,12 @@ class GumbelCopula(ArchimedeanCopula):
         Dimension, number of components in the multivariate random
         variable.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `theta`, and integer parameters in `args`, are converted to
+       double. With a uint8 `theta` the results could be wrong.
     """
 
     def __init__(self, theta=None, k_dim=2):

@@ -43,7 +43,7 @@ from functools import cache, partial
 import numpy as np
 from scipy import stats
 
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 from .tabledist import TableDist
 
@@ -286,10 +286,16 @@ def kstest_fit(x, dist="norm", pvalmethod="table"):
 
     For implementation details, see lilliefors_critical_value_simulation.py in
     the test directory.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
     dist = string_like(dist, "dist", options=("norm", "exp"))
     pvalmethod = string_like(pvalmethod, "pvalmethod", options=("approx", "table"))
-    x = np.asarray(x)
+    x = array_like(x, "x", dtype=np.floating, mindim=0, allow_complex=False)
     if x.ndim == 2 and x.shape[1] == 1:
         x = x[:, 0]
     elif x.ndim != 1:

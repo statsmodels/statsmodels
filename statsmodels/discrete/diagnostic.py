@@ -20,6 +20,7 @@ from statsmodels.discrete._diagnostics_count import (
 )
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.sm_exceptions import ModelWarning
+from statsmodels.tools.validation import array_like
 
 
 class CountDiagnostic:
@@ -47,12 +48,9 @@ class CountDiagnostic:
         """
         Predicted probabilities of the counts for each observation
 
-        Returns
-        -------
-        ndarray
-            Array with observations in rows and the counts 0, ..., `y_max`
-            in columns. The counts go up to the largest observed count if
-            `y_max` is None.
+        An ndarray with the observations in rows and the counts 0, ...,
+        `y_max` in columns. The counts go up to the largest observed count
+        if `y_max` is None.
         """
         if self.y_max is not None:
             kwds = {"y_values": np.arange(self.y_max + 1)}
@@ -274,6 +272,12 @@ class PoissonDiagnostic(CountDiagnostic):
         conditional means of the estimated Poisson distribution are large.
         In these cases, p-values will not be accurate.
 
+        .. versionchanged:: 0.16.0
+
+           Complex ``exog_infl`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
+
         References
         ----------
         .. [1] He, Hua, Hui Zhang, Peng Ye, and Wan Tang. 2019. “A Test of
@@ -309,7 +313,9 @@ class PoissonDiagnostic(CountDiagnostic):
             if exog_infl is None:
                 res = test_poisson_zeroinflation_broek(self.results)
             else:
-                exog_infl = np.asarray(exog_infl)
+                exog_infl = array_like(
+                    exog_infl, "exog_infl", dtype=np.floating, allow_complex=False
+                )
                 if exog_infl.ndim == 1:
                     exog_infl = exog_infl[:, None]
                 res = test_poisson_zeroinflation_jh(self.results, exog_infl=exog_infl)

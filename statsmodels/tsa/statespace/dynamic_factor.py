@@ -313,7 +313,7 @@ class DynamicFactor(MLEModel):
             self._initialize_error_cov_diagonal(scalar=True)
         elif self.error_cov_type == "diagonal":
             self._initialize_error_cov_diagonal(scalar=False)
-        elif self.error_cov_type == "unstructured":
+        else:
             self._initialize_error_cov_unstructured()
 
     def _initialize_error_cov_diagonal(self, scalar=False):
@@ -573,7 +573,7 @@ class DynamicFactor(MLEModel):
                 params[self._params_error_cov] = endog.var(axis=0).mean()
             elif self.error_cov_type == "diagonal":
                 params[self._params_error_cov] = endog.var(axis=0)
-            elif self.error_cov_type == "unstructured":
+            else:
                 cov_factor = np.diag(endog.std(axis=0))
                 params[self._params_error_cov] = (
                     cov_factor[self._idx_lower_error_cov].ravel())
@@ -605,7 +605,7 @@ class DynamicFactor(MLEModel):
                     res_errors.sigma_u.diagonal().mean())
             elif self.error_cov_type == "diagonal":
                 params[self._params_error_cov] = res_errors.sigma_u.diagonal()
-            elif self.error_cov_type == "unstructured":
+            else:
                 try:
                     cov_factor = np.linalg.cholesky(res_errors.sigma_u)
                 except np.linalg.LinAlgError:
@@ -670,7 +670,7 @@ class DynamicFactor(MLEModel):
                 f"sigma2.{endog_names[i]}"
                 for i in range(self.k_endog)
             ]
-        elif self.error_cov_type == "unstructured":
+        else:
             param_names += [
                 f"cov.chol[{i + 1:d},{j + 1:d}]"
                 for i in range(self.k_endog)
@@ -768,7 +768,7 @@ class DynamicFactor(MLEModel):
             constrained[self._params_error_cov] = (
                 unconstrained[self._params_error_cov]**2)
         # Otherwise, nothing needs to be done
-        elif self.error_cov_type == "unstructured":
+        else:
             constrained[self._params_error_cov] = (
                 unconstrained[self._params_error_cov])
 
@@ -861,7 +861,7 @@ class DynamicFactor(MLEModel):
             unconstrained[self._params_error_cov] = (
                 constrained[self._params_error_cov]**0.5)
         # Otherwise, nothing needs to be done
-        elif self.error_cov_type == "unstructured":
+        else:
             unconstrained[self._params_error_cov] = (
                 constrained[self._params_error_cov])
 
@@ -1022,7 +1022,7 @@ class DynamicFactor(MLEModel):
         if self.error_cov_type in ["scalar", "diagonal"]:
             self.ssm[self._idx_error_cov] = (
                 params[self._params_error_cov])
-        elif self.error_cov_type == "unstructured":
+        else:
             error_cov_lower = np.zeros((self.k_endog, self.k_endog),
                                        dtype=params.dtype)
             error_cov_lower[self._idx_lower_error_cov] = (
@@ -1332,9 +1332,7 @@ class DynamicFactorResults(MLEResults):
 
             # Add parameter tables for each endogenous variable
             loading_indices = indices[self.model._params_loadings]
-            loading_masks = []
             exog_indices = indices[self.model._params_exog]
-            exog_masks = []
             for i in range(k_endog):
                 # 1. Factor loadings
                 # Recall these are in the form:
@@ -1342,13 +1340,11 @@ class DynamicFactorResults(MLEResults):
 
                 loading_mask = (
                     loading_indices[i * k_factors:(i + 1) * k_factors])
-                loading_masks.append(loading_mask)
 
                 # 2. Exog
                 # Recall these are in the form:
                 # beta.x1.y1, beta.x2.y1, beta.x1.y2, ...
                 exog_mask = exog_indices[i * k_exog:(i + 1) * k_exog]
-                exog_masks.append(exog_mask)
 
                 # Create the table
                 mask = np.concatenate([loading_mask, exog_mask])
@@ -1358,12 +1354,10 @@ class DynamicFactorResults(MLEResults):
 
             # Add parameter tables for each factor
             factor_indices = indices[self.model._params_factor_transition]
-            factor_masks = []
             if factor_order > 0:
                 for i in range(k_factors):
                     start = i * _factor_order
                     factor_mask = factor_indices[start: start + _factor_order]
-                    factor_masks.append(factor_mask)
 
                     # Create the table
                     title = f"Results for factor equation f{i+1:d}"
@@ -1371,7 +1365,6 @@ class DynamicFactorResults(MLEResults):
                     summary.tables.append(table)
 
             # Add parameter tables for error transitions
-            error_masks = []
             if spec.error_order > 0:
                 error_indices = indices[self.model._params_error_transition]
                 for i in range(k_endog):
@@ -1383,7 +1376,6 @@ class DynamicFactorResults(MLEResults):
                         end = (i + 1) * spec.error_order
 
                     error_mask = error_indices[start:end]
-                    error_masks.append(error_mask)
 
                     # Create the table
                     title = (f"Results for error equation e({self.model.endog_names[i]})")
@@ -1395,20 +1387,6 @@ class DynamicFactorResults(MLEResults):
             table = make_table(self, error_cov_mask,
                                "Error covariance matrix", strip_end=False)
             summary.tables.append(table)
-
-            # Add a table for all other parameters
-            masks = []
-            for group in (loading_masks, exog_masks, factor_masks,
-                          error_masks, [error_cov_mask]):
-                flat_mask = np.array(group).flatten()
-                if len(flat_mask) > 0:
-                    masks.append(flat_mask)
-            masks = np.concatenate(masks)
-            inverse_mask = np.array(list(set(indices).difference(set(masks))))
-            if len(inverse_mask) > 0:
-                table = make_table(self, inverse_mask, "Other parameters",
-                                   strip_end=False)
-                summary.tables.append(table)
 
         return summary
 

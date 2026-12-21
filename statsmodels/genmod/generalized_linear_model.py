@@ -284,15 +284,34 @@ class GLM(base.LikelihoodModel):
 
     Both frequency and variance weights are verified for all basic results with
     nonrobust or heteroscedasticity robust ``cov_type``. Other robust
-    covariance types have not yet been verified. With frequency weights, the
-    small sample correction of ``cov_type="cluster"`` is based on the total
-    frequency count, the corrections of the other robust covariance types are
-    based on the number of rows.
+    covariance types have not yet been verified with variance weights, and
+    issue a ``SpecificationWarning``. With frequency weights, the robust
+    covariance types and their small sample corrections, which are based on
+    the total frequency count, are those of the data with each row repeated
+    by its weight, the copies in the cluster and the period of the row. The
+    HAC covariances take the rows of a time series as consecutive periods,
+    and a copy of a row cannot be a later period. Therefore
+    ``cov_type="HAC"`` with lags requires the same weight in all rows, and
+    ``cov_type="hac-panel"`` the same weight in all rows of a panel unit,
+    which then stands for as many identical units: the results are those of
+    the data with each unit repeated by its weight as new units. Other
+    frequency weights raise a ``ValueError`` there, for "hac-panel" only with
+    lags or the cluster correction; its df correction then counts the
+    distinct units with a ``FutureWarning``. Without lags, "HAC" is the White
+    covariance and accepts any frequency weights.
+    ``cov_type="hac-groupsum"``, which sums the scores within periods,
+    accepts any frequency weights.
 
     .. versionchanged:: 0.16.0
 
-       The small sample correction of ``cov_type="cluster"`` is based on the
-       total frequency count. It was based on the number of rows.
+       The small sample corrections of the robust covariance types are based
+       on the total frequency count. They were based on the number of rows,
+       except for ``cov_type="cluster"``. With frequency weights,
+       ``cov_type="hac-groupsum"`` gives the standard errors of the data with
+       repeated rows (they were too small), "HAC" with lags and "hac-panel"
+       raise a ``ValueError`` for weights that the time series cannot
+       repeat, and the robust covariance types no longer issue a
+       ``SpecificationWarning``.
 
     Currently, all residuals are not weighted by frequency, although they may
     incorporate ``n_trials`` for ``Binomial`` and ``var_weights``
@@ -331,10 +350,10 @@ class GLM(base.LikelihoodModel):
        computed in half precision, the products of the weights overflowed,
        and unsigned ``var_weights`` wrapped around in the log-likelihood.
 
-       Complex ``offset``, ``exposure``, ``freq_weights`` and ``var_weights``,
-       also the ``exposure`` of ``predict``, are deprecated and give a
-       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
-       0.18 is released.
+       Complex ``offset``, ``exposure``, ``freq_weights`` and ``var_weights``, also the
+       ``exposure`` of ``predict``, with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
 
     WARNING: Log-likelihood and deviance are not valid in models where
     scale is equal to 1 (i.e., ``Binomial``, ``NegativeBinomial``, and
@@ -1428,6 +1447,13 @@ class GLM(base.LikelihoodModel):
            ``df[["log_pop"]]``, is used as a 1d array. Before, the
            prediction was an array of shape (nobs, nobs), or a
            ``DataFrame`` offset raised a ``ValueError``.
+
+        .. versionchanged:: 0.16.0
+
+           With an ``offset`` Series, ``which="linear"`` returns an ndarray,
+           as the other values of ``which`` do. Before, it returned a Series
+           with the index of the offset, and the results' ``predict``
+           returned NaN where that index differed from the index of ``exog``.
         """
         # Use fit offset if appropriate
         if offset is None and exog is None and self._has_offset:
@@ -1435,7 +1461,13 @@ class GLM(base.LikelihoodModel):
         elif offset is None:
             offset = 0.0
         else:
-            offset = _one_column_as_1d(offset, "offset")
+            offset = array_like(
+                _one_column_as_1d(offset, "offset"),
+                "offset",
+                dtype=np.floating,
+                mindim=None,
+                allow_complex=False,
+            )
 
         if exposure is not None and not isinstance(
             self.family.link, families.links.Log
@@ -1467,6 +1499,8 @@ class GLM(base.LikelihoodModel):
         )
         if exog is None:
             exog = self.exog
+        else:
+            exog = array_like(exog, "exog", dtype=np.floating)
 
         linpred = np.dot(exog, params) + offset + exposure
 
@@ -2617,16 +2651,6 @@ class GLMResults(base.LikelihoodModelResults):
 
         # temporary warning
         ct = (cov_type == "nonrobust") or (cov_type.upper().startswith("HC"))
-        if self.model._has_freq_weights and not ct:
-
-            from statsmodels.tools.sm_exceptions import SpecificationWarning
-
-            warnings.warn(
-                "cov_type not fully supported with freq_weights",
-                SpecificationWarning,
-                stacklevel=2,
-            )
-
         if self.model._has_var_weights and not ct:
 
             from statsmodels.tools.sm_exceptions import SpecificationWarning
@@ -2663,9 +2687,11 @@ class GLMResults(base.LikelihoodModelResults):
     def resid_pearson(self):
         """
         Pearson residuals.  The Pearson residuals are defined as
-        (`endog` - `mu`)/sqrt(VAR(`mu`)) where VAR is the distribution
-        specific variance function.  See sm.families.family and
-        sm.families.varfuncs for more information.
+        sqrt(`n_trials` * `var_weights`) * (`endog` - `mu`)/sqrt(VAR(`mu`))
+        where VAR is the distribution specific variance function, `n_trials`
+        is the number of trials for the Binomial family and 1 for other
+        families, and `var_weights` are the variance weights.  See
+        sm.families.family and sm.families.varfuncs for more information.
         """
         return (
             np.sqrt(self._n_trials)
@@ -2678,13 +2704,18 @@ class GLMResults(base.LikelihoodModelResults):
     def resid_working(self):
         """
         Working residuals.  The working residuals are defined as
-        `resid_response`/link'(`mu`).  See sm.family.links for the
+        (`endog` - `mu`) * link'(`mu`).  See sm.family.links for the
         derivatives of the link functions.  They are defined analytically.
+
+        For the Binomial family `endog` is the proportion of successes, so
+        the working residuals do not depend on the number of trials.
+
+        .. versionchanged:: 0.16.0
+
+           The working residuals of a Binomial model with more than one trial
+           per observation were `n_trials` ** 2 times too large.
         """
-        # Isn't self.resid_response is already adjusted by _n_trials?
-        val = self.resid_response * self.family.link.deriv(self.mu)
-        val *= self._n_trials
-        return val
+        return (self._endog - self.mu) * self.family.link.deriv(self.mu)
 
     @cached_data
     def resid_anscombe(self):

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from statsmodels.compat.pandas import PD_LT_3
-
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 import os
@@ -13,6 +11,7 @@ import pandas as pd
 
 from statsmodels.tools.data import _to_pandas
 from statsmodels.tools.validation import is_int_like, string_like
+from statsmodels.tools.validation.validation import _check_complex
 
 HAVE_PATSY = False
 HAVE_FORMULAIC = False
@@ -43,6 +42,8 @@ except ImportError:
 try:
     import formulaic
     import formulaic.parser
+    import formulaic.parser.algos
+    import formulaic.parser.types
     import formulaic.utils.constraints
 
     HAVE_FORMULAIC = True
@@ -105,17 +106,53 @@ def _check_data(data):
         )
 
 
-def _maybe_convert_data(data):
-    if (
-        not isinstance(data, pd.DataFrame)
-        or PD_LT_3
-        or not any(isinstance(dt, pd.StringDtype) for dt in data.dtypes)
+def _maybe_convert_data(data, using_patsy):
+    """
+    Convert the columns of formula data that the formula engines mishandle.
+
+    The nullable and pyarrow numeric and boolean columns of a DataFrame, and
+    such Series in a dict, become columns of their NumPy dtype if they hold
+    no missing values (``pd.NA``). Otherwise they become float64 with NA as
+    NaN, except that boolean columns become object columns of bool with NA
+    as NaN for patsy, which treats NumPy bool data as categorical. String
+    columns become object columns with NA as NaN. Other data are returned
+    unchanged.
+    """
+
+    def is_nullable(dtype):
+        # the masked and pyarrow numeric and boolean dtypes, not SparseDtype
+        return dtype.kind in "biuf" and hasattr(dtype, "numpy_dtype")
+
+    def needs_conversion(dtype):
+        return is_nullable(dtype) or isinstance(dtype, pd.StringDtype)
+
+    def convert(col):
+        dtype = col.dtype
+        if isinstance(dtype, pd.StringDtype):
+            values = col.to_numpy(dtype=object, na_value=np.nan)
+        elif not col.hasnans:
+            values = col.to_numpy(dtype=dtype.numpy_dtype)
+        else:
+            to = object if dtype.kind == "b" and using_patsy else float
+            values = col.to_numpy(dtype=to, na_value=np.nan)
+        # The dtype keeps object strings, which pandas 3 would infer as str
+        return pd.Series(values, index=col.index, name=col.name, dtype=values.dtype)
+
+    if isinstance(data, dict):
+        converted = {
+            key: convert(val)
+            for key, val in data.items()
+            if isinstance(val, pd.Series) and needs_conversion(val.dtype)
+        }
+        return {**data, **converted} if converted else data
+    if not isinstance(data, pd.DataFrame) or not any(
+        needs_conversion(dt) for dt in data.dtypes
     ):
         return data
     data = data.copy()
     for col in data:
-        if isinstance(data[col].dtype, pd.StringDtype):
-            data[col] = data[col].astype(object)
+        if needs_conversion(data[col].dtype):
+            data[col] = convert(data[col])
     return data
 
 
@@ -142,6 +179,40 @@ def _restore_rows(matrix, index, pandas):
         return matrix
     spec = matrix.model_spec.update(output="numpy")
     return formulaic.ModelMatrix(matrix.to_numpy(), spec=spec)
+
+
+def _formulaic_unary_minus(constraints):
+    """
+    Rewrite a minus directly after "=" or "," so that formulaic can parse it.
+
+    formulaic reads "=" or "," followed by "-", also with spaces between
+    them, as one unknown operator. A 0 is inserted after the "=" or ",", so
+    that "x = -0.7" becomes "x = 0 -0.7" and "x = 1, -z = 2" becomes
+    "x = 1, 0 -z = 2", which formulaic parses to the same constraints as
+    patsy parses the original. formulaic's tokenizer finds the operators, so
+    names that contain a "=" or "," followed by "-", such as
+    "np.clip(x, -1, 1)", are left unchanged.
+
+    Parameters
+    ----------
+    constraints : str
+        The constraints, separated by commas.
+
+    Returns
+    -------
+    str
+        The constraints with "0" inserted after each "=" or "," that is
+        directly followed by a minus.
+    """
+    operator = formulaic.parser.types.Token.Kind.OPERATOR
+    positions = [
+        token.source_start + 1
+        for token in formulaic.parser.algos.tokenize(constraints)
+        if token.kind is operator and token.token in ("=-", ",-")
+    ]
+    for pos in reversed(positions):
+        constraints = constraints[:pos] + " 0" + constraints[pos:]
+    return constraints
 
 
 class _FormulaOption:
@@ -532,7 +603,8 @@ class FormulaManager:
         # Convert Polars objects to pandas
         data = _to_pandas(data)
         _check_data(data)
-        data = _maybe_convert_data(data)
+        data = _maybe_convert_data(data, self._using_patsy)
+        data = _check_complex(data, "data")
         if is_int_like(eval_env, strict=True):
             eval_env = int(eval_env) + 1
         if self._using_patsy:
@@ -692,6 +764,13 @@ class FormulaManager:
             array_like is the constraint matrix, with one row per constraint
             and one column per variable, and constrains each row to 0. A
             tuple holds the constraint matrix and the constraint values.
+
+            .. versionchanged:: 0.16.0
+
+               With formulaic, a minus sign directly after "=" or "," is
+               accepted and negates the term that follows, as with patsy,
+               for example "x = -0.7" or "x = 0.7, -z = 0.1". It raised a
+               FormulaSyntaxError.
         variable_names : sequence of str
             The ordered list of variable names.
 
@@ -733,6 +812,8 @@ class FormulaManager:
                     _constraints = np.array(constraints)
             else:
                 _constraints = constraints
+            if isinstance(_constraints, str):
+                _constraints = _formulaic_unary_minus(_constraints)
             if isinstance(_constraints, tuple):
                 _constraints = (
                     _constraints[0],

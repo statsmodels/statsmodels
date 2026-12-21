@@ -125,7 +125,7 @@ def aggregate_raters(data, n_cat=None):
     categories : ndarray, (n_category_levels,)
         Contains the category levels.
     """
-    data = np.asarray(data)
+    data = array_like(data, "data", dtype=None)
     n_rows = data.shape[0]
     if n_cat is None:
         # I could add int conversion (reverse_index) to np.unique
@@ -300,7 +300,7 @@ def fleiss_kappa(table, method="fleiss"):
     """
 
     method = string_like(method, "method")
-    table = 1.0 * np.asarray(table)
+    table = array_like(table, "table", dtype=np.floating, mindim=0)
     if table.ndim != 2:
         # without the 2-d check a 1-d table crashed with a bare
         # "not enough values to unpack" from the shape assignment

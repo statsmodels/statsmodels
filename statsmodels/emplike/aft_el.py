@@ -553,6 +553,8 @@ class emplikeAFT:
         """
         if exog is None:
             exog = self.exog
+        else:
+            exog = array_like(exog, "exog", dtype=np.floating, mindim=None)
         return np.dot(exog, params)
 
 
@@ -663,6 +665,18 @@ class AFTResults(OptAFT):
         parameters selects parameter values that yield a log-likelihood
         ratio close to infinity.
 
+        If every parameter is tested, the empirical likelihood ratio is 0
+        unless 0 is strictly inside the convex hull of the estimating
+        equations of the uncensored observations at `b0_vals`, since
+        otherwise no positive weights on them solve the equations.  The test
+        statistic is then infinite: it is ``inf`` and the p-value is 0.
+
+        .. versionchanged:: 0.16.0
+
+           Such `b0_vals` gave a large finite statistic, which depended on
+           the iteration limit of the Newton iteration for the Lagrange
+           multiplier.
+
         Examples
         --------
         >>> import statsmodels.api as sm
@@ -732,6 +746,11 @@ class AFTResults(OptAFT):
         survidx = survidx[0] - np.arange(len(survidx[0]))
         numcensbelow = np.int_(np.cumsum(1 - censors))
         if len(param_nums) == len(params):
+            if llr == np.inf and np.isnan(F).all():
+                # the test of the uncensored observations found b0_vals
+                # outside the convex hull of their estimating equations, which
+                # the estimating equations of the EM share
+                return np.inf, 0.0
             llr = self._EM_test(
                 [],
                 F=F,

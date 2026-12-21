@@ -27,11 +27,14 @@ class ProbPlot:
     Parameters
     ----------
     data : array_like
-        A 1d data array.
+        A 1d data array. NaN values are ignored: only the other values are
+        used, and `nobs` is their number.
 
         .. versionchanged:: 0.16.0
            A list is accepted and a single column is treated as a 1d array.
            Data with more than one column raise a ValueError.
+           NaN values are ignored; previously they were kept as the largest
+           values and counted in `nobs`.
     dist : callable, optional
         Compare x against dist. A scipy.stats or statsmodels distribution. The
         default is scipy.stats.distributions.norm (a standard normal). Can be
@@ -204,6 +207,8 @@ class ProbPlot:
     ):
 
         data = array_like(data, "data", ndim=1)
+        # missing values are ignored, as in R's qqnorm
+        data = data[~np.isnan(data)]
         self.data = data
         self.a = a
         self.nobs = data.shape[0]
@@ -637,11 +642,13 @@ def qqplot(
     Parameters
     ----------
     data : array_like
-        A 1d data array.
+        A 1d data array. NaN values are ignored.
 
         .. versionchanged:: 0.16.0
            A list is accepted and a single column is treated as a 1d array.
            Data with more than one column raise a ValueError.
+           NaN values are ignored; previously they were kept as the largest
+           values and counted in the number of observations.
     dist : callable, optional
         Comparison distribution. The default is
         scipy.stats.distributions.norm (a standard normal).
@@ -795,6 +802,9 @@ def qqplot_2samples(
        `ProbPlot` instance if fine-grained control is needed in the computation
        of the quantiles.
 
+    .. versionchanged:: 0.16.0
+       NaN values in `data1` and `data2` are ignored, as in `ProbPlot`.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -868,6 +878,12 @@ def qqline(ax, line, x=None, y=None, dist=None, fmt="r-", **lineoptions):
     Notes
     -----
     There is no return value. The line is plotted on the given `ax`.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` or ``y`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     Examples
     --------
@@ -943,8 +959,8 @@ def qqline(ax, line, x=None, y=None, dist=None, fmt="r-", **lineoptions):
         return  # does this have any side effects?
     if x is None or y is None:
         raise ValueError("If line is not 45, x and y cannot be None.")
-    x = np.array(x)
-    y = np.array(y)
+    x = array_like(x, "x")
+    y = array_like(y, "y")
     if line == "r":
         # could use ax.lines[0].get_xdata(), get_ydata(),
         # but don't know axes are "clean"

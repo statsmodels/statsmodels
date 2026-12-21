@@ -1,5 +1,9 @@
 import warnings
 
+import numpy as np
+
+from statsmodels.tools.validation import array_like
+
 from ._analytic_rotation import target_rotation
 from ._gpa_rotation import (
     GPA,
@@ -38,7 +42,7 @@ def rotate_factors(A, method, *method_args, **algorithm_kwargs):
 
     Parameters
     ----------
-    A : ndarray
+    A : array_like
         The non-rotated factors (loadings), a :math:`p\times k` array.
     method : str
         The rotation method, one of the methods listed in the Notes.
@@ -93,6 +97,14 @@ def rotate_factors(A, method, *method_args, **algorithm_kwargs):
        The methods quartimax, biquartimax, varimax, equamax, parsimax,
        parsimony, quartimin and biquartimin use the algorithm given. Before,
        they ignored it and always used the gpa algorithm.
+
+       Complex ``A`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
+       A DataFrame ``A`` is used as an ndarray, so that ``L`` and ``T`` are
+       ndarrays. Before, ``L`` was a DataFrame with the columns 0, ..., k - 1,
+       and so was ``T`` for oblique rotations.
 
     Below,
 
@@ -259,6 +271,7 @@ def rotate_factors(A, method, *method_args, **algorithm_kwargs):
     >>> np.allclose(L, A.dot(np.linalg.inv(T.T)))
     True
     """
+    A = array_like(A, "A", ndim=2, dtype=np.floating, allow_complex=False)
     if "algorithm" in algorithm_kwargs:
         algorithm = algorithm_kwargs["algorithm"]
         algorithm_kwargs.pop("algorithm")

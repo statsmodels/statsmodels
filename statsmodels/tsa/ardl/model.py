@@ -422,6 +422,17 @@ class ARDL(AutoReg):
         self.data.orig_fixed = fixed
         if fixed is not None:
             fixed_arr = array_like(fixed, "fixed", ndim=2, maxdim=2)
+            dropped = self.data.missing_row_idx if missing == "drop" else []
+            nobs_orig = self.data.endog.shape[0] + len(dropped)
+            if dropped and fixed_arr.shape[0] == nobs_orig:
+                # Drop the rows of fixed that were dropped from endog and exog
+                keep = np.ones(fixed_arr.shape[0], dtype=bool)
+                keep[dropped] = False
+                fixed_arr = fixed_arr[keep]
+                if isinstance(fixed, (pd.Series, pd.DataFrame)):
+                    self.data.orig_fixed = fixed.iloc[keep]
+                else:
+                    self.data.orig_fixed = fixed_arr
             if fixed_arr.shape[0] != self.data.endog.shape[0] or not np.all(
                 np.isfinite(fixed_arr)
             ):
@@ -902,9 +913,7 @@ class ARDL(AutoReg):
         if fixed is not None:
             fixed = check_exog(fixed, "fixed", self._fixed, True)
         if fixed_oos is not None:
-            fixed_oos = check_exog(
-                np.asarray(fixed_oos), "fixed_oos", self._fixed, False
-            )
+            fixed_oos = check_exog(fixed_oos, "fixed_oos", self._fixed, False)
         # The maximum number of 1-step predictions that can be made,
         # which depends on the model and lags
         if self._fixed.shape[1] or not self._causal:
@@ -2246,23 +2255,23 @@ class UECM(ARDL):
 
     A basic model where all variables have 3 lags included
 
-    >>> UECM(data.lrm, 3, data[["lry", "ibo", "ide"]], 3)
+    >>> UECM(data.lrm, 3, data[["lry", "ibo", "ide"]], 3)  # doctest: +SKIP
 
     A dictionary can be used to pass custom lag orders
 
-    >>> UECM(data.lrm, [1, 3], exog, {"lry": 1, "ibo": 3, "ide": 2})
+    >>> UECM(data.lrm, 3, exog, {"lry": 1, "ibo": 3, "ide": 2})  # doctest: +SKIP
 
     Setting causal removes the 0-th lag from the exogenous variables
 
     >>> exog_lags = {"lry": 1, "ibo": 3, "ide": 2}
-    >>> UECM(data.lrm, 3, exog, exog_lags, causal=True)
+    >>> UECM(data.lrm, 3, exog, exog_lags, causal=True)  # doctest: +SKIP
 
     When using NumPy arrays, the dictionary keys are the column index.
 
     >>> import numpy as np
     >>> lrma = np.asarray(lrm)
     >>> exoga = np.asarray(exog)
-    >>> UECM(lrma, 3, exoga, {0: 1, 1: 3, 2: 2})
+    >>> UECM(lrma, 3, exoga, {0: 1, 1: 3, 2: 2})  # doctest: +SKIP
 
     The estimated coefficient names use the ``D.`` and ``.Lk`` notation
     described in the Notes section

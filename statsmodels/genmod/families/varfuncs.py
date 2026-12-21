@@ -5,6 +5,7 @@ statsmodels.genmod.families.family
 import numpy as np
 
 from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _to_float
 
 FLOAT_EPS = np.finfo(float).eps
 
@@ -97,6 +98,11 @@ class Power:
     mu = Power()
     mu_squared = Power(power=2)
     mu_cubed = Power(power=3)
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `mu` is converted to double. The absolute value of int8 and
+       uint8 `mu` was half precision, and integer powers overflowed.
     """
 
     def __init__(self, power=1.):
@@ -116,6 +122,7 @@ class Power:
         variance : ndarray
             numpy.fabs(mu)**self.power
         """
+        mu = _to_float(mu)
         return np.power(np.fabs(mu), self.power)
 
     def deriv(self, mu):
@@ -140,7 +147,7 @@ class Power:
             The value of the derivative of the power variance function
         """
 
-        mu = array_like(mu, "mu", dtype=None, mindim=0)
+        mu = array_like(mu, "mu", dtype=np.floating, mindim=0)
         der = self.power * np.fabs(mu) ** (self.power - 1)
         return np.where(mu < 0, -der, der)
 

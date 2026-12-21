@@ -14,6 +14,7 @@ import numpy as np
 from statsmodels.base.gmm import GMM, GMMResults, _results_class_dict
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.numdiff import approx_fprime
+from statsmodels.tools.validation.validation import _to_float
 
 __all__ = ["IVGMM", "IVGMMResults", "NonlinearIVGMM"]
 
@@ -80,7 +81,7 @@ class IVGMM(GMM):
         if exog is None:
             exog = self.exog
 
-        return np.dot(exog, params)
+        return np.dot(_to_float(exog), params)
 
     def momcond(self, params):
         """Error times instrument"""

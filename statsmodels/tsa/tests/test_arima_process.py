@@ -1418,6 +1418,28 @@ def test_from_roots_empty_2d_deprecated():
     assert_allclose(process.ma, [1.0], rtol=1e-15)
 
 
+def test_from_roots_conjugate_pairs_real():
+    # Complex roots in conjugate pairs give a polynomial with real coefficients
+    ar = np.array([1.0, -0.5, 0.25])
+    ma = np.array([1.0, 0.4, 0.3])
+    expected = ArmaProcess(ar, ma)
+    assert np.iscomplexobj(expected.arroots)
+    assert np.iscomplexobj(expected.maroots)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        process = ArmaProcess.from_roots(expected.maroots, expected.arroots)
+    assert not np.iscomplexobj(process.ar)
+    assert_allclose(process.ar, ar, rtol=1e-12)
+    assert_allclose(process.ma, ma, rtol=1e-12)
+
+
+def test_from_roots_complex_polynomial_deprecated():
+    # A complex root without its conjugate gives complex coefficients, which
+    # are deprecated like other complex data
+    with pytest.warns(FutureWarning, match="^ar is complex"):
+        ArmaProcess.from_roots(arroots=[2.0 + 1.0j])
+
+
 @pytest.mark.parametrize("form", COEFFICIENT_FORMS)
 def test_lpol2index_deconvolve_input_forms(form):
     coeffs, index = lpol2index(_coefficient_form([1.0, 0.0, -0.5, 0.0, 0.2], form))

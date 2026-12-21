@@ -23,7 +23,5 @@
   returns nan only for the elements of an array ``df`` or ``nobs`` with ``df <=
   0``; the whole result was a scalar nan. :pr:`12169`
 - ``power_equivalence_poisson_2indep`` and ``power_equivalence_neginb_2indep``
-  raise ValueError for a negative or nan margin, and NotImplementedError for
-  ``low=0`` with ``method_var="score"`` or ``"ftotal"``; they returned nan or
-  raised ZeroDivisionError. ``low=0`` with ``method_var="alt"`` gives the power
-  of the one-sided test without a warning. :pr:`12169`
+  raise ValueError for a negative or nan margin; they returned nan or raised
+  ZeroDivisionError. :pr:`12169`

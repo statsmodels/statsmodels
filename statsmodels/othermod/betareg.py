@@ -398,6 +398,8 @@ class BetaModel(GenericLikelihoodModel):
         if which in ["mean", "linear"]:
             if exog is None:
                 exog = self.exog
+            else:
+                exog = array_like(exog, "exog", dtype=np.floating, mindim=None)
             params_mean = params[:k_mean]
             # Zparams = params[k_mean:]
             linpred = np.dot(exog, params_mean)

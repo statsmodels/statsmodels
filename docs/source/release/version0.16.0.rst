@@ -148,14 +148,15 @@ Behavior changes
 - The name of the column ``"Cont. Int. Hi."`` in the data frame returned by
   ``DiscreteMargins.summary_frame`` is corrected to ``"Conf. Int. Hi."``.
   :pr:`10506`
-- :func:`~statsmodels.stats.anova.anova_lm` raises a ``ValueError`` for a
-  single model with a rank-deficient design matrix, for example a duplicated
-  column, an empty cell of an interaction or more columns than observations.
-  The Type I, II and III tables of such a model assigned arbitrary sums of
-  squares, degrees of freedom and p-values to the redundant terms. The
-  weighted design matrix is checked, so a factor level that only appears in
-  observations with zero weight is also rejected. :issue:`5398`,
-  :issue:`8506`, :pr:`10340`, :pr:`10622`
+- :func:`~statsmodels.stats.anova.anova_lm` raises a ``ValueError`` for the
+  Type II and III tables of a single model with a rank-deficient design
+  matrix, for example a duplicated column, an empty cell of an interaction or
+  more columns than observations, and for the Type I table of such a WLS, GLS
+  or GLSAR model. These tables assigned arbitrary sums of squares, degrees of
+  freedom and p-values to the redundant terms. The weighted design matrix is
+  checked, so a factor level that only appears in observations with zero
+  weight is also rejected. :issue:`5398`, :issue:`8506`, :pr:`10340`,
+  :pr:`10622`
 - :meth:`~statsmodels.genmod.generalized_linear_model.GLM.information` returns
   the positive definite expected (Fisher) information matrix ``X' W X / scale``
   as documented for ``LikelihoodModel.information``. It previously returned the
@@ -1109,10 +1110,10 @@ Time series analysis
   This is now detected: ``filter`` raises a ``LinAlgError`` saying that the
   model is not stationary to numerical precision, and ``MLEModel.loglike``
   returns ``-inf``, as for the unit roots that already raised (:pr:`10611`).
-  Unit roots of this kind are rejected, and explosive roots farther from the
-  unit circle are not changed: for an AR(1) model the check applies up to a
-  coefficient of about ``1 + 6e-5``, while coefficients of ``1 + 1e-4`` or
-  ``1.2`` still give a negative initial variance and an ``llf`` of 0.0.
+  Unit roots of this kind are rejected: for an AR(1) model the check applies
+  up to a coefficient of about ``1 + 6e-5``. ``filter`` does not raise for
+  explosive roots farther from the unit circle, such as ``1 + 1e-4`` or
+  ``1.2``; the note of :pr:`11385` describes what they give.
   :issue:`5459`, :pr:`10747`
 - ``IRAnalysis.plot`` and ``IRAnalysis.plot_cum_effects`` ignored the
   argument ``plot_params``. It is now applied to the response curves, so that

@@ -1,0 +1,4 @@
+- The GAM example in the user guide passes ``rng`` to
+  ``GLMGam.select_penweight``, so the penalty weights it selects are the
+  same in every build. Without it, the search used NumPy's global random
+  state, and some builds ended at degenerate penalty weights. :pr:`12239`

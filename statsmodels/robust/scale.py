@@ -291,7 +291,7 @@ class Huber:
     ...        3.03, 3.10, 3.37, 3.4, 3.4, 3.4, 3.5, 3.6, 3.7, 3.7, 3.7, 3.7,
     ...        3.77, 5.28, 28.95])
     >>> sm.robust.scale.huber(chem_data)
-    (array(3.2054980819923693), array(0.67365260010478967))
+    (array(3.20549808), array(0.6736526))
     """
 
     def __init__(self, c=1.5, tol=1.0e-08, maxiter=1000, norm=None):
@@ -351,7 +351,7 @@ class Huber:
 
         psi(x) = np.clip(x, -self.c, self.c)
         """
-        a = np.asarray(a)
+        a = array_like(a, "a", dtype=np.floating, mindim=None)
         if mu is None:
             n = a.shape[axis] - 1
             mu = np.median(a, axis=axis)
@@ -489,10 +489,15 @@ class HuberScale:
 
     The iteration starts at the normalized median absolute deviation of the
     residuals, :func:`mad`.
+
+    .. versionchanged:: 0.16.0
+
+       `d` is stored as a float. With a uint8 `d` the scale was wrong.
     """
 
     def __init__(self, d=2.5, tol=1e-08, maxiter=30):
-        self.d = d
+        # small integer types wrap around in the Huber constant
+        self.d = float_like(d, "d")
         self.tol = tol
         self.maxiter = maxiter
 
@@ -728,6 +733,10 @@ def scale_trimmed(data, alpha, center="median", axis=0, distr=None, distargs=Non
        that of the full sample. The trimmed sample used to be empty and the
        scale 0.
 
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Examples
     --------
     for normal distribution
@@ -754,7 +763,8 @@ def scale_trimmed(data, alpha, center="median", axis=0, distr=None, distargs=Non
     if distargs is None:
         distargs = ()
 
-    x = np.array(data, copy=True)  # make copy for inplace sort
+    # make copy for inplace sort
+    x = array_like(data, "data", dtype=np.floating, allow_complex=False).copy()
     if axis is None:
         x = x.ravel()
         axis = 0
@@ -903,6 +913,12 @@ def scale_tau(
     The normalization has been added to match R robustbase.
     R robustbase uses by default ddof=0, with option to set it to 2.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Maronna, Ricardo A, and Ruben H Zamar. “Robust Estimates of Location
@@ -910,7 +926,7 @@ def scale_tau(
        (November 1, 2002): 307-17. https://doi.org/10.1198/004017002188618509.
     """
 
-    x = np.asarray(data)
+    x = array_like(data, "data", dtype=np.floating, mindim=None, allow_complex=False)
     nobs = x.shape[0]
 
     med_x = np.median(x, 0)

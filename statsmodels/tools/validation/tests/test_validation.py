@@ -22,7 +22,11 @@ from statsmodels.tools.validation import (
     required_int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _right_squeeze
+from statsmodels.tools.validation.validation import (
+    _check_complex,
+    _right_squeeze,
+    _to_float,
+)
 
 
 @pytest.fixture(params=[True, False])
@@ -234,6 +238,39 @@ class TestArrayLike:
         assert a.dtype == np.float64
         np.testing.assert_equal(a, np.asarray(x, dtype=np.float64))
 
+    @pytest.mark.parametrize(
+        "x, dtype",
+        [
+            (pd.Series([1, 2, 3], dtype="Int64"), np.int64),
+            (pd.Series([True, False], dtype="boolean"), np.bool_),
+            (pd.Series([1.5, 2.0], dtype="Float32"), np.float32),
+            (pd.DataFrame({"a": [1, 2], "b": [3, 4]}, dtype="UInt8"), np.uint8),
+            (
+                pd.DataFrame({"a": pd.array([1, 2], dtype="Int64"), "b": [3, 4]}),
+                np.int64,
+            ),
+        ],
+        ids=["int64", "boolean", "float32", "uint8-frame", "mixed-frame"],
+    )
+    def test_dtype_none_nullable_keeps_dtype(self, x, dtype):
+        # without missing values, nullable data keep the NumPy dtype of their
+        # values, so that integer labels stay integer
+        a = array_like(x, "a", dtype=None, maxdim=2)
+        assert a.dtype == dtype
+        np.testing.assert_equal(a, np.asarray(x, dtype=dtype))
+
+    def test_dtype_none_nullable_missing(self):
+        # missing values become NaN in double data
+        x = pd.DataFrame(
+            {
+                "a": pd.array([1, None], dtype="Int64"),
+                "b": pd.array([True, False], dtype="boolean"),
+            }
+        )
+        a = array_like(x, "a", dtype=None, maxdim=2)
+        assert a.dtype == np.float64
+        np.testing.assert_equal(a, [[1.0, 1.0], [np.nan, 0.0]])
+
     @pytest.mark.parametrize("dtype", [np.floating, None])
     @pytest.mark.parametrize("complex_dtype", [np.complex64, np.complex128])
     def test_allow_complex_false_warns(self, dtype, complex_dtype, use_pandas):
@@ -254,19 +291,77 @@ class TestArrayLike:
                 a = array_like(x, "a", allow_complex=False)
         np.testing.assert_equal(a, [1.0, 2.0, 3.0])
 
+    @pytest.mark.parametrize("dtype", [np.double, np.float32, np.int64, bool, "d"])
+    def test_real_dtype_complex_warns(self, dtype, use_pandas):
+        # a real dtype drops the imaginary part of complex input
+        x = np.array([1.0, 2.0 + 1.0j, 3.0])
+        if use_pandas:
+            x = pd.Series(x)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", np.exceptions.ComplexWarning)
+            with pytest.warns(FutureWarning, match="^a is complex"):
+                array_like(x, "a", dtype=dtype)
+
     @pytest.mark.parametrize(
-        "x, allow_complex",
+        "x, dtype, allow_complex",
         [
-            (np.array([1.0, 2.0 + 1.0j]), True),
-            (np.array([1.0, 2.0], dtype=np.float32), False),
-            ([1, 2], False),
+            (np.array([1.0, 2.0 + 1.0j]), np.floating, True),
+            (np.array([1.0, 2.0 + 1.0j]), None, True),
+            (np.array([1.0, 2.0 + 1.0j]), object, True),
+            (np.array([1.0, 2.0 + 1.0j]), np.complex64, True),
+            (np.array([1.0, 2.0], dtype=np.float32), np.floating, False),
+            ([1, 2], np.floating, False),
         ],
-        ids=["complex-allowed", "float32", "list"],
+        ids=["complex-floating", "complex-none", "complex-object", "complex64",
+             "float32", "list"],
     )
-    def test_allow_complex_no_warning(self, x, allow_complex):
+    def test_allow_complex_no_warning(self, x, dtype, allow_complex):
         with warnings.catch_warnings():
             warnings.simplefilter("error", FutureWarning)
-            array_like(x, "a", dtype=np.floating, allow_complex=allow_complex)
+            array_like(x, "a", dtype=dtype, allow_complex=allow_complex)
+
+    @pytest.mark.parametrize(
+        "complex_dtype, real_dtype",
+        [(np.complex64, np.float32), (np.complex128, np.float64)],
+    )
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"dtype": np.floating, "allow_complex": False},
+            {"dtype": None, "allow_complex": False},
+        ],
+        ids=["floating", "none"],
+    )
+    def test_complex_zero_imaginary_part_is_real(
+        self, kwargs, complex_dtype, real_dtype, use_pandas
+    ):
+        x = np.array([1.0, 2.0, 3.0], dtype=complex_dtype)
+        if use_pandas:
+            x = pd.Series(x)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)
+            warnings.simplefilter("error", np.exceptions.ComplexWarning)
+            a = array_like(x, "a", **kwargs)
+        assert a.dtype == real_dtype
+        np.testing.assert_equal(a, [1.0, 2.0, 3.0])
+
+    def test_complex_zero_imaginary_part_real_dtype(self, use_pandas):
+        x = np.array([1.0, 2.0, 3.0], dtype=complex)
+        if use_pandas:
+            x = pd.Series(x)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)
+            warnings.simplefilter("error", np.exceptions.ComplexWarning)
+            a = array_like(x, "a")
+        assert a.dtype == np.float64
+        np.testing.assert_equal(a, [1.0, 2.0, 3.0])
+
+    def test_complex_zero_imaginary_part_allowed(self):
+        # values that can be complex, such as parameters during complex step
+        # differentiation, stay complex
+        x = np.array([1.0, 2.0], dtype=complex)
+        a = array_like(x, "a", dtype=np.floating)
+        assert a.dtype == complex
 
     @pytest.mark.xfail(reason="Failing for now")
     def test_dot(self, use_pandas):
@@ -372,6 +467,156 @@ def test_wrap_pandas_append_non_string():
     wrapped = PandasWrapper(a).wrap(b, append="appended")
     expected = [f"{c}_appended" for c in a.columns]
     assert list(wrapped.columns) == expected
+
+
+@pytest.mark.parametrize(
+    "complex_dtype, real_dtype",
+    [(np.complex64, np.float32), (np.complex128, np.float64)],
+)
+def test_check_complex_zero_imaginary_part(complex_dtype, real_dtype):
+    x = np.array([[1.0, 2.0], [3.0, 4.0]], dtype=complex_dtype)
+    out = _check_complex(x, "x")
+    assert out.dtype == real_dtype
+    np.testing.assert_equal(out, x.real)
+    # a copy, so that the input is not changed through the result
+    out[0, 0] = 10.0
+    assert x[0, 0] == 1.0
+    out = _check_complex([1 + 0j, 2 + 0j], "x")
+    assert isinstance(out, np.ndarray)
+    assert out.dtype == np.float64
+
+
+@pytest.mark.parametrize(
+    "x, expected_type",
+    [
+        (2 + 0j, float),
+        (np.complex128(2), np.float64),
+        (np.complex64(2), np.float32),
+        (np.array(2 + 0j), np.ndarray),
+    ],
+    ids=["complex", "complex128", "complex64", "0-d array"],
+)
+def test_check_complex_zero_imaginary_part_scalar(x, expected_type):
+    # a scalar, such as a count, stays a scalar of the same kind
+    out = _check_complex(x, "x")
+    assert type(out) is expected_type
+    assert out == 2.0
+
+
+def test_check_complex_zero_imaginary_part_pandas():
+    index = pd.date_range("2000-01-01", periods=3, name="date")
+    s = pd.Series([1.0, 2.0, 3.0], index=index, name="y", dtype=complex)
+    out = _check_complex(s, "s")
+    assert isinstance(out, pd.Series)
+    assert out.dtype == np.float64
+    assert out.name == "y"
+    pd.testing.assert_index_equal(out.index, index)
+    # duplicate labels, and only the complex column is converted. A string
+    # column makes the frame an object array.
+    frame = pd.DataFrame(
+        [[1, 2.0, 3.0, "u"], [4, 5.0, 6.0, "v"]],
+        columns=["a", "b", "b", "c"],
+    ).astype({"a": np.int8})
+    frame.isetitem(2, frame.iloc[:, 2].astype(complex))
+    out = _check_complex(frame, "frame")
+    assert list(out.dtypes)[:3] == [np.int8, np.float64, np.float64]
+    assert list(out.columns) == ["a", "b", "b", "c"]
+    assert frame.dtypes.iloc[2].kind == "c"
+
+
+@pytest.mark.parametrize(
+    "x",
+    [
+        np.array([1.0, 2.0 + 1.0j]),
+        np.array([1.0, complex(2.0, np.nan)]),
+        pd.Series([1.0j, 2.0]),
+        pd.DataFrame({"a": [1.0, 2.0], "b": [1.0 + 1.0j, 2.0]}),
+        pd.DataFrame({"a": ["u", "v"], "b": [1.0 + 1.0j, 2.0]}),
+    ],
+    ids=["ndarray", "nan-imaginary", "Series", "DataFrame", "DataFrame-str"],
+)
+def test_check_complex_nonzero_imaginary_part(x):
+    with pytest.warns(FutureWarning, match="^x is complex with a nonzero"):
+        out = _check_complex(x, "x")
+    assert out is x
+
+
+@pytest.mark.parametrize(
+    "x",
+    [np.array([1.0, 2.0]), [1, 2], None, [np.zeros(2, complex), np.zeros(3, complex)]],
+    ids=["float", "list", "None", "ragged"],
+)
+def test_check_complex_unchanged(x):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        assert _check_complex(x, "x") is x
+
+
+@pytest.mark.parametrize("dtype", [np.bool_, np.int8, np.uint8, np.intp])
+def test_to_float(dtype):
+    x = np.array([[1, 0], [0, 1]], dtype=dtype)
+    out = _to_float(x)
+    assert out.dtype == np.float64
+    np.testing.assert_allclose(out, np.eye(2), rtol=1e-15)
+    # a NumPy scalar stays a scalar
+    out = _to_float(x[0, 0])
+    assert type(out) is np.float64
+
+
+def test_to_float_pandas():
+    index = pd.date_range("2000-01-01", periods=2, name="date")
+    s = pd.Series([1, 2], index=index, name="y", dtype=np.int8)
+    out = _to_float(s)
+    assert isinstance(out, pd.Series)
+    assert out.dtype == np.float64
+    assert out.name == "y"
+    pd.testing.assert_index_equal(out.index, index)
+    # a missing value of a nullable integer becomes NaN
+    out = _to_float(pd.Series([1, None], dtype="Int8"))
+    assert out.dtype == np.float64
+    assert np.isnan(out.iloc[1])
+    # duplicate labels, and only the integer and boolean columns are converted
+    frame = pd.DataFrame(
+        [[1, 2, 3.0, "u", True], [4, 5, 6.0, "v", False]],
+        columns=["a", "b", "b", "c", "d"],
+    ).astype({"a": np.uint8, "d": "boolean"})
+    frame.isetitem(2, frame.iloc[:, 2].astype(np.float32))
+    out = _to_float(frame)
+    converted = list(out.dtypes.iloc[[0, 1, 2, 4]])
+    assert converted == [np.float64, np.float64, np.float32, np.float64]
+    assert out.dtypes.iloc[3] == frame.dtypes.iloc[3]
+    assert list(out.columns) == ["a", "b", "b", "c", "d"]
+    assert frame.dtypes.iloc[0] == np.uint8
+
+
+@pytest.mark.parametrize(
+    "x",
+    [
+        3,
+        2.5,
+        np.float32(2.5),
+        np.array([1.5, 2.0], dtype=np.float32),
+        np.array([1.5, 2.0], dtype=np.float16),
+        np.array([1 + 1j]),
+        np.array(["a", "b"]),
+        pd.Series([1.5, 2.0]),
+        pd.DataFrame({"a": [1.5, 2.0]}),
+    ],
+    ids=[
+        "int",
+        "float",
+        "float32-scalar",
+        "float32",
+        "float16",
+        "complex",
+        "str",
+        "Series",
+        "DataFrame",
+    ],
+)
+def test_to_float_unchanged(x):
+    # only integer and boolean dtypes are converted, other input is returned
+    assert _to_float(x) is x
 
 
 class CustomDict(dict):

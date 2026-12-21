@@ -1,0 +1,11 @@
+- ``MLEModel.fit`` of the state space models (``SARIMAX``, ``ARIMA``,
+  ``UnobservedComponents``, ``VARMAX``, ``DynamicFactor`` and others) runs
+  up to 500 iterations of the default method ``"lbfgs"``, up from 50. Fits
+  that stopped at 50 iterations, with a ``ConvergenceWarning``, now
+  continue, and their estimates move closer to the maximum of the
+  loglikelihood. Fits that converged within 50 iterations, a ``maxiter``
+  that is given and the other methods are unchanged. :pr:`12383`
+- ``ETSModel.fit`` stops L-BFGS-B with ``pgtol=1e-8`` and ``factr=10`` by
+  default instead of SciPy's defaults ``pgtol=1e-5`` and ``factr=1e7``, which
+  often stopped short of the maximum of the loglikelihood. Estimates change,
+  most where the loglikelihood is flat. Values that are given are used. :pr:`12383`

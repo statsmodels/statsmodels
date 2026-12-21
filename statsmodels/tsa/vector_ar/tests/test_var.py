@@ -3045,6 +3045,31 @@ def test_forecast_needs_initial_values_and_steps(bivariate_var_data):
         forecast(y[-2:], res.coefs, res.intercept, -1)
 
 
+@pytest.mark.parametrize("form", ["DataFrame", "Float64", "list"])
+def test_forecast_y_array_like(bivariate_var_data, form):
+    # A DataFrame y raised KeyError: -1 and a list AttributeError. They give
+    # the forecasts of the same values as an ndarray
+    y = bivariate_var_data
+    res = VAR(pd.DataFrame(y, columns=["a", "b"])).fit(2)
+    process = VARProcess(res.coefs, res.coefs_exog, res.sigma_u)
+    last = y[-2:]
+    y_form = pd.DataFrame(last, columns=["a", "b"], index=[250, 251])
+    if form == "Float64":
+        y_form = y_form.astype("Float64")
+    elif form == "list":
+        y_form = last.tolist()
+    expected = res.forecast(last, 3)
+    # the first step is y_{T+1} = nu + A_1 y_T + A_2 y_{T-1}
+    first = res.intercept + res.coefs[0] @ last[-1] + res.coefs[1] @ last[-2]
+    assert_allclose(expected[0], first, rtol=1e-12)
+    assert_allclose(res.forecast(y_form, 3), expected, rtol=1e-12)
+    assert_allclose(process.forecast(y_form, 3), expected, rtol=1e-12)
+    interval = res.forecast_interval(y_form, 3)
+    expected_interval = res.forecast_interval(last, 3)
+    for actual, desired in zip(interval, expected_interval, strict=True):
+        assert_allclose(actual, desired, rtol=1e-12)
+
+
 @pytest.mark.parametrize("form", ["1d", "series", "column"])
 def test_var_single_variable_raises(form):
     y = np.random.default_rng(0).standard_normal(50)
@@ -3119,6 +3144,41 @@ def test_simulate_var_steps_must_match_offset(bivariate_var_result):
         bivariate_var_result.simulate_var(
             steps=10, offset=offset, rng=np.random.default_rng(0)
         )
+
+
+@pytest.mark.parametrize("nsimulations", [None, 2])
+@pytest.mark.parametrize("form", ["DataFrame", "Float64", "list"])
+def test_simulate_var_offset_array_like(bivariate_var_result, form, nsimulations):
+    # A DataFrame offset raised a pandas ValueError and a list
+    # AttributeError. They give the simulation of the same values as an
+    # ndarray
+    res = bivariate_var_result
+    offset = res.intercept + np.linspace(0.0, 1.0, 30)[:, None]
+    offset_form = pd.DataFrame(offset, columns=["a", "b"])
+    if form == "Float64":
+        offset_form = offset_form.astype("Float64")
+    elif form == "list":
+        offset_form = offset.tolist()
+    expected = res.simulate_var(
+        offset=offset, rng=np.random.default_rng(1), nsimulations=nsimulations
+    )
+    actual = res.simulate_var(
+        offset=offset_form, rng=np.random.default_rng(1), nsimulations=nsimulations
+    )
+    assert expected.shape == ((30, 2) if nsimulations is None else (2, 30, 2))
+    assert_allclose(actual, expected, rtol=1e-12)
+    # With the same shocks, the difference from a simulation with a zero
+    # offset follows d_t = offset_t + sum_i A_i d_{t-i}, from d_t = offset_t
+    zero = res.simulate_var(
+        offset=np.zeros_like(offset),
+        rng=np.random.default_rng(1),
+        nsimulations=nsimulations,
+    )
+    d = offset.copy()
+    for t in range(res.k_ar, 30):
+        d[t] += sum(res.coefs[i] @ d[t - i - 1] for i in range(res.k_ar))
+    for sim in (expected - zero).reshape(-1, 30, 2):
+        assert_allclose(sim, d, rtol=1e-10)
 
 
 def test_forecast_exog_future_checks(bivariate_var_data):

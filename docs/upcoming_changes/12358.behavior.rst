@@ -1,0 +1,7 @@
+- ``GLMResults.resid_working`` of a ``Binomial`` model with a two-column
+  ``endog`` and more than one trial per observation is
+  ``(endog - mu) * link'(mu)`` with ``endog`` the proportion of successes. It
+  was ``n_trials ** 2`` times larger. The working residuals of the other
+  families and of a ``Binomial`` model with one trial per observation do not
+  change. The partial residuals of ``GLMGamResults.plot_partial`` with
+  ``cpr=True`` change with them. :pr:`12358`
