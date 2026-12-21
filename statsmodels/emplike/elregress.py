@@ -95,8 +95,13 @@ class _ELRegOpts(_OptFuncts):
 
         wts = np.ones(int(nobs)) * (1.0 / nobs)
         x0 = np.zeros(est_vect.shape[1]).reshape(-1, 1)
+        # kept to check whether the hypothesis is inside the convex hull
+        self._est_vect = est_vect
+        self._converged = False
         try:
-            eta_star = self._modif_newton(x0, est_vect, wts)
+            eta_star, self._converged = self._modif_newton(
+                x0, est_vect, wts, return_converged=True
+            )
             denom = 1.0 + np.dot(eta_star, est_vect.T)
             self.new_weights = 1.0 / nobs * 1.0 / denom
             # the following commented out code is to verify weights

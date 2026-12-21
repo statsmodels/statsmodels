@@ -1,0 +1,3 @@
+- The ``fargs`` entry of ``LikelihoodModel.fit`` says that the results do
+  not receive ``fargs``, so ``llf`` and the robust covariances evaluate the
+  model without them. :pr:`12367`

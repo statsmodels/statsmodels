@@ -422,6 +422,17 @@ class ARDL(AutoReg):
         self.data.orig_fixed = fixed
         if fixed is not None:
             fixed_arr = array_like(fixed, "fixed", ndim=2, maxdim=2)
+            dropped = self.data.missing_row_idx if missing == "drop" else []
+            nobs_orig = self.data.endog.shape[0] + len(dropped)
+            if dropped and fixed_arr.shape[0] == nobs_orig:
+                # Drop the rows of fixed that were dropped from endog and exog
+                keep = np.ones(fixed_arr.shape[0], dtype=bool)
+                keep[dropped] = False
+                fixed_arr = fixed_arr[keep]
+                if isinstance(fixed, (pd.Series, pd.DataFrame)):
+                    self.data.orig_fixed = fixed.iloc[keep]
+                else:
+                    self.data.orig_fixed = fixed_arr
             if fixed_arr.shape[0] != self.data.endog.shape[0] or not np.all(
                 np.isfinite(fixed_arr)
             ):

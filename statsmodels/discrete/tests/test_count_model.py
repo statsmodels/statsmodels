@@ -1080,6 +1080,58 @@ def test_zi_predict_1d_exog_infl(model_class, p):
     assert_allclose(pred, expected, rtol=1e-12)
 
 
+@pytest.mark.parametrize("which", ["mean", "var", "prob-zero"])
+def test_zi_get_prediction_row_labels_transform(which):
+    # get_prediction ignored row_labels and transform, and transform=False
+    # raised with a formula
+    rng = np.random.default_rng(12267)
+    data = pd.DataFrame({"a": rng.integers(1, 6, 300).astype(float)})
+    mu = np.exp(0.3 * np.log(data["a"]))
+    data["y"] = rng.poisson(mu) * (rng.random(300) > 0.3)
+    mod = sm.ZeroInflatedPoisson.from_formula("y ~ np.log(a)", data)
+    res = mod.fit(disp=0, maxiter=200)
+    new = data.iloc[:3]
+    expected = res.get_prediction(new, which=which).summary_frame()
+
+    labels = ["r1", "r2", "r3"]
+    frame = res.get_prediction(new, which=which, row_labels=labels).summary_frame()
+    assert frame.index.tolist() == labels
+    assert_allclose(frame, expected, rtol=1e-13)
+
+    design = np.column_stack([np.ones(3), np.log(new["a"])])
+    pred = res.get_prediction(design, which=which, transform=False)
+    assert_allclose(pred.summary_frame(), expected, rtol=1e-13)
+    assert_allclose(
+        pred.predicted, res.predict(design, which=which, transform=False), rtol=1e-13
+    )
+
+    # the average is not labeled
+    expected = res.get_prediction(new, which=which, average=True).summary_frame()
+    pred = res.get_prediction(new, which=which, average=True, row_labels=labels)
+    assert_allclose(pred.summary_frame(), expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize("model_class, p", _ZI_MODELS)
+def test_zi_predict_error_keeps_model(model_class, p):
+    # predict replaces the data of the main model to compute P(y=0). If that
+    # raised, the main model kept the new data, and a later fit raised.
+    model, params = _zi_model(model_class, p)
+    expected = model.loglikeobs(params), model.score(params), model.predict(params)
+    with pytest.raises((ValueError, IndexError)):
+        # one observation with an offset of the wrong length
+        model.predict(
+            params,
+            exog=model.exog[0],
+            exog_infl=model.exog_infl[0],
+            offset=np.zeros(5),
+        )
+    assert_equal(model.model_main.exog, model.exog)
+    assert_equal(model.model_main.endog, model.endog)
+    result = model.loglikeobs(params), model.score(params), model.predict(params)
+    for res, exp in zip(result, expected, strict=True):
+        assert_allclose(res, exp, rtol=1e-13)
+
+
 def test_zi_predict_exog_without_exog_infl():
     # exog_infl has to be provided with exog unless the inflation model only
     # has a constant
@@ -1087,6 +1139,26 @@ def test_zi_predict_exog_without_exog_infl():
     _, exog, _ = _zi_simulated()
     with pytest.raises(ValueError):
         model.predict(params, exog=exog[:5])
+    # The exog_infl of the model was used. With one row or as many rows as the
+    # model, the predictions had a wrong shape or wrong values.
+    res = model.fit(start_params=params, disp=0)
+    msg = "exog_infl is required"
+    for exog_new in [exog[:1], exog[0], exog[::-1]]:
+        with pytest.raises(ValueError, match=msg):
+            model.predict(res.params, exog=exog_new)
+        with pytest.raises(ValueError, match=msg):
+            res.predict(exog=exog_new, which="prob-zero")
+        with pytest.raises(ValueError, match=msg):
+            res.get_prediction(exog=exog_new)
+
+    # the inflation model only has a constant
+    endog, exog, _ = _zi_simulated()
+    model = sm.ZeroInflatedPoisson(endog, exog)
+    res = model.fit(disp=0)
+    pred = res.predict(exog=exog[:3])
+    expected = res.predict(exog=exog[:3], exog_infl=np.ones((3, 1)))
+    assert_allclose(pred, expected, rtol=1e-13)
+    assert_allclose(pred, res.predict()[:3], rtol=1e-13)
 
 
 @pytest.mark.parametrize("model_class, p", _ZI_MODELS)
@@ -1590,3 +1662,59 @@ def test_zinb_start_params_poisson_data():
         res = mod.fit(maxiter=0, disp=False)
     assert np.isfinite(res.llf)
     assert res.params[-1] > 0
+
+
+def _term_test_data(seed=8, n=400):
+    rng = np.random.default_rng(seed)
+    df = pd.DataFrame(
+        {"x": rng.normal(size=n), "g": rng.choice(list("abc"), n)}
+    )
+    mu = np.exp(0.5 + 0.3 * df.x + 0.8 * (df.g == "b") + 1.5 * (df.g == "c"))
+    df["cnt"] = rng.poisson(mu) * (rng.random(n) > 0.3)
+    return df
+
+
+def _check_term_tests_use_formula_params(res):
+    # Reference values from the named params and their covariance, not from
+    # the positions of the formula's columns.
+    params = res.params
+    cov = res.cov_params()
+
+    def chi2(names):
+        b = params[names].to_numpy()
+        return b @ np.linalg.solve(cov.loc[names, names].to_numpy(), b)
+
+    wt = res.wald_test_terms(skip_single=False).summary_frame()
+    levels = ["C(g)[T.b]", "C(g)[T.c]"]
+    assert_allclose(wt.loc["C(g)", "chi2"], chi2(levels), rtol=1e-8)
+    assert_allclose(wt.loc["x", "chi2"], chi2(["x"]), rtol=1e-8)
+    # patsy names the intercept term "Intercept", formulaic names it "1"
+    icept = "Intercept" if "Intercept" in wt.index else "1"
+    assert_allclose(wt.loc[icept, "chi2"], chi2(["Intercept"]), rtol=1e-8)
+    by_name = res.wald_test("C(g)[T.b] = 0, C(g)[T.c] = 0", scalar=True)
+    assert_allclose(wt.loc["C(g)", "chi2"], by_name.statistic, rtol=1e-8)
+
+    pw = res.t_test_pairwise("C(g)", method="hs").result_frame
+    b = params["C(g)[T.b]"]
+    c = params["C(g)[T.c]"]
+    assert_allclose(pw["coef"], [b, c, c - b], rtol=1e-8)
+    var_b = cov.loc["C(g)[T.b]", "C(g)[T.b]"]
+    var_c = cov.loc["C(g)[T.c]", "C(g)[T.c]"]
+    var_cb = var_b + var_c - 2 * cov.loc["C(g)[T.b]", "C(g)[T.c]"]
+    assert_allclose(
+        pw["std err"], np.sqrt([var_b, var_c, var_cb]), rtol=1e-8
+    )
+
+
+@pytest.mark.parametrize("with_exog_infl", [False, True])
+def test_zi_formula_term_tests_use_count_params(with_exog_infl):
+    # The parameters start with the inflation parameters, the term slices of
+    # the formula start at the first column of the count model's exog.
+    df = _term_test_data()
+    kwds = {}
+    if with_exog_infl:
+        kwds["exog_infl"] = np.column_stack([np.ones(len(df)), df.x])
+    mod = sm.ZeroInflatedPoisson.from_formula("cnt ~ x + C(g)", df, **kwds)
+    res = mod.fit(disp=0, maxiter=500)
+    assert res.params.index[0].startswith("inflate_")
+    _check_term_tests_use_formula_params(res)

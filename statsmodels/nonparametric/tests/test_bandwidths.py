@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 from numpy.testing import assert_allclose
+import pandas as pd
 import pytest
 from scipy import optimize, stats
 
@@ -126,6 +127,48 @@ def test_rules_of_thumb_r(case):
     expected = 2 * (1 / 24) ** 0.2 * sigma * n ** (-0.2)
     assert_allclose(bw_normal_reference(x), expected, rtol=1e-13)
     assert_allclose(select_bandwidth(x, "normal_reference", kern), expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize("rule", ["scott", "silverman", "normal_reference"])
+def test_rules_of_thumb_2d(rule):
+    # each column of a 2-d x gets the bandwidth of the column alone. The IQR
+    # was computed from all values together, which gave the second column,
+    # whose spread is 10 times larger, a bandwidth that was much too small.
+    # More than half of the values of the third column are tied, so that its
+    # IQR is 0 and its std is used.
+    rng = np.random.default_rng(12267)
+    x = np.column_stack(
+        [
+            rng.standard_normal(50),
+            10 * rng.standard_normal(50),
+            np.r_[np.zeros(30), rng.standard_normal(20)],
+        ]
+    )
+    kern = kernels.Epanechnikov()
+    expected = [select_bandwidth(x[:, j], rule, kern) for j in range(3)]
+    for data in [x, pd.DataFrame(x)]:
+        bw = select_bandwidth(data, rule, kern)
+        assert isinstance(bw, np.ndarray)
+        assert_allclose(bw, expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize("rule", ["scott", "silverman", "normal_reference"])
+def test_rules_of_thumb_missing(rule, nullable_dtype):
+    # pandas input with a missing value gives NaN for its column, as NaN in
+    # an ndarray does. The std of a Series skipped the NaN, so that the
+    # bandwidth was finite and wrong, and pd.NA in a DataFrame raised.
+    rng = np.random.default_rng(12268)
+    x = pd.DataFrame(rng.integers(0, 10, size=(40, 2)).astype(float))
+    x.iloc[3, 0] = np.nan
+    kern = kernels.Gaussian()
+    expected = select_bandwidth(x.to_numpy(), rule, kern)
+    assert np.isnan(expected[0])
+    assert_allclose(
+        expected[1], select_bandwidth(x[1].to_numpy(), rule, kern), rtol=1e-13
+    )
+    for data in [x, x.astype(nullable_dtype)]:
+        assert_allclose(select_bandwidth(data, rule, kern), expected, rtol=1e-13)
+        assert np.isnan(select_bandwidth(data[0], rule, kern))
 
 
 def test_select_bandwidth_unknown():

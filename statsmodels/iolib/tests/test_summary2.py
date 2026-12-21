@@ -1,5 +1,6 @@
 from statsmodels.compat.scipy import SP_LT_116
 
+import re
 import warnings
 
 import numpy as np
@@ -1115,3 +1116,70 @@ def test_summarycol_fixed_effects_before_info_dict():
         "R-squared Adj.",
         "N",
     ]
+
+
+def _info_table(res):
+    # the model information table of summary2 as a dict of label to text
+    table = res.summary2().tables[0].values
+    left = dict(zip(table[:, 0], table[:, 1], strict=True))
+    right = dict(zip(table[:, 2], table[:, 3], strict=True))
+    return left | right
+
+
+def _penalized_results(model):
+    # results with effective degrees of freedom, which are not integers
+    from statsmodels.gam.api import BSplines, GLMGam
+    from statsmodels.regression.penalized import TheilGLS
+
+    rng = np.random.default_rng(20261221)
+    nobs = 60
+    if model == "GLMGam":
+        x = np.sort(rng.uniform(0, 1, nobs))
+        y = np.sin(4 * x) + rng.normal(0, 0.3, nobs)
+        smoother = BSplines(x, df=[8], degree=[3], constraints="center")
+        return GLMGam(y, np.ones((nobs, 1)), smoother=smoother, alpha=[0.5]).fit()
+    exog = add_constant(rng.standard_normal((nobs, 3)))
+    y = exog @ [1.0, 0.5, 0.5, 0.2] + rng.standard_normal(nobs)
+    return TheilGLS(y, exog, r_matrix=[[0, 1, -1, 0]]).fit(pen_weight=1.0)
+
+
+@pytest.mark.parametrize("model", ["GLMGam", "TheilGLS"])
+def test_summary2_fractional_df(model):
+    # summary2 shows degrees of freedom that are not integers with two
+    # decimals, as summary does. Before, they were truncated to integers.
+    from statsmodels.iolib.summary import d_or_f
+
+    res = _penalized_results(model)
+    info = _info_table(res)
+    for label, df in [("Df Model:", res.df_model), ("Df Residuals:", res.df_resid)]:
+        # not an integer, also when rounded to two decimals
+        assert 0.01 < df % 1 < 0.99
+        assert info[label] == f"{df:.2f}"
+        assert info[label] == d_or_f(df).strip()
+
+
+def test_summary2_fractional_df_as_summary():
+    # the same text as in GLMGam.summary (TheilGLS.summary has its own
+    # format with four significant digits)
+    res = _penalized_results("GLMGam")
+    info = _info_table(res)
+    text = res.summary().as_text()
+    for label in ["Df Model:", "Df Residuals:"]:
+        match = re.search(rf"{re.escape(label)}\s+(\S+)", text)
+        assert match.group(1) == info[label]
+
+
+def test_summary2_integer_df():
+    # integer degrees of freedom are shown as integers, as before
+    from statsmodels.iolib.summary2 import summary_model
+
+    rng = np.random.default_rng(20261221)
+    exog = add_constant(rng.standard_normal((40, 2)))
+    y = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(40)
+    res = OLS(y, exog).fit()
+    info = summary_model(res)
+    assert info["Df Model:"] == "     2"
+    assert info["Df Residuals:"] == "    37"
+    info = _info_table(res)
+    assert info["Df Model:"] == "2"
+    assert info["Df Residuals:"] == "37"

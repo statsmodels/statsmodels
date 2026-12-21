@@ -1,0 +1,5 @@
+- ``impute_ros`` raises a ``ValueError`` that says that missing values are not
+  supported when the observations hold NaN or ``pd.NA``. Regression on order
+  statistics raised an unclear ``IndexError``, and substitution and data
+  without censored observations returned NaN for them; these results now
+  raise. :pr:`12340`

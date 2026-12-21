@@ -686,6 +686,83 @@ def test_get_linear_constraints_empty_list(engine):
         mgr.get_linear_constraints([], ["Intercept", "x1"])
 
 
+@pytest.mark.parametrize(
+    "constraint, matrix, values",
+    [
+        ("x1 = -0.7", [[0, 1, 0]], [-0.7]),
+        ("x1 = - 0.7", [[0, 1, 0]], [-0.7]),
+        ("x1 = -x2", [[0, 1, 1]], [0]),
+        ("x1 + x2 = -1", [[0, 1, 1]], [-1]),
+        ("x1 = -2 * x2 + 1", [[0, 1, 2]], [1]),
+        ("x1 = 0.7, -x2 = 0.1", [[0, 1, 0], [0, 0, -1]], [0.7, 0.1]),
+        ("x1 = 0.7,-x2 = 0.1", [[0, 1, 0], [0, 0, -1]], [0.7, 0.1]),
+        (["x1 = -0.7", "-x2 = 0.1"], [[0, 1, 0], [0, 0, -1]], [-0.7, 0.1]),
+        # Accepted by both engines before
+        ("x1 - x2 = 0", [[0, 1, -1]], [0]),
+        ("x1 = 1 - x2", [[0, 1, 1]], [1]),
+        ("-x1 = 0.7", [[0, -1, 0]], [0.7]),
+        ("x1 = (-0.7)", [[0, 1, 0]], [-0.7]),
+    ],
+)
+def test_get_linear_constraints_unary_minus(engine, constraint, matrix, values):
+    # formulaic raised FormulaSyntaxError for a minus directly after "=" or ","
+    names = ["Intercept", "x1", "x2"]
+    lc = FormulaManager(engine=engine).get_linear_constraints(constraint, names)
+    np.testing.assert_allclose(lc.constraint_matrix, matrix)
+    np.testing.assert_allclose(
+        lc.constraint_values, np.asarray(values, dtype=float)[:, None]
+    )
+
+
+def test_get_linear_constraints_unary_minus_names(engine):
+    # A "," or "-" inside a name is part of the name, not an operator
+    names = ["Intercept", "C(g)[T.b]", "np.clip(x, -1, 1)", "x.1"]
+    lc = FormulaManager(engine=engine).get_linear_constraints(
+        "np.clip(x, -1, 1) = -C(g)[T.b], x.1 = -0.5", names
+    )
+    np.testing.assert_allclose(lc.constraint_matrix, [[0, 1, 1, 0], [0, 0, 0, 1]])
+    np.testing.assert_allclose(lc.constraint_values, [[0], [-0.5]])
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+def test_t_test_wald_test_unary_minus(engine, monkeypatch):
+    # String t_test and wald_test raised FormulaSyntaxError with formulaic
+    import statsmodels.formula.api as smf
+
+    monkeypatch.setattr(statsmodels.formula.options, "formula_engine", engine)
+    rng = np.random.default_rng(0)
+    data = pd.DataFrame(
+        {
+            "y": rng.standard_normal(50),
+            "x1": rng.standard_normal(50),
+            "x2": rng.standard_normal(50),
+            "g": rng.choice(["a", "b"], 50),
+        }
+    )
+    res = smf.ols("y ~ x1 + np.clip(x2, -1, 1) + C(g)", data).fit()
+    names = list(res.model.exog_names)
+    params = np.asarray(res.params)
+    cov = np.asarray(res.cov_params())
+    r_matrix = np.zeros((2, len(names)))
+    r_matrix[0, names.index("x1")] = 1
+    r_matrix[1, names.index("np.clip(x2, -1, 1)")] = 1
+    r_matrix[1, names.index("C(g)[T.b]")] = 1
+    q_matrix = np.array([-0.7, 0.0])
+    diff = r_matrix @ params - q_matrix
+    r_cov = r_matrix @ cov @ r_matrix.T
+
+    constraints = "x1 = -0.7, np.clip(x2, -1, 1) = -C(g)[T.b]"
+    tt = res.t_test(constraints)
+    np.testing.assert_allclose(tt.effect, r_matrix @ params, rtol=1e-12)
+    np.testing.assert_allclose(
+        np.ravel(tt.tvalue), diff / np.sqrt(np.diag(r_cov)), rtol=1e-10
+    )
+    wt = res.wald_test(constraints, use_f=False, scalar=True)
+    np.testing.assert_allclose(
+        wt.statistic, diff @ np.linalg.solve(r_cov, diff), rtol=1e-10
+    )
+
+
 @no_formulaic
 def test_formula_manager_no_formulaic():
     with pytest.raises(ImportError):
