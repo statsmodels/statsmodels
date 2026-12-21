@@ -2695,13 +2695,18 @@ class GLMResults(base.LikelihoodModelResults):
     def resid_working(self):
         """
         Working residuals.  The working residuals are defined as
-        `resid_response`/link'(`mu`).  See sm.family.links for the
+        (`endog` - `mu`) * link'(`mu`).  See sm.family.links for the
         derivatives of the link functions.  They are defined analytically.
+
+        For the Binomial family `endog` is the proportion of successes, so
+        the working residuals do not depend on the number of trials.
+
+        .. versionchanged:: 0.16.0
+
+           The working residuals of a Binomial model with more than one trial
+           per observation were `n_trials` ** 2 times too large.
         """
-        # Isn't self.resid_response is already adjusted by _n_trials?
-        val = self.resid_response * self.family.link.deriv(self.mu)
-        val *= self._n_trials
-        return val
+        return (self._endog - self.mu) * self.family.link.deriv(self.mu)
 
     @cached_data
     def resid_anscombe(self):

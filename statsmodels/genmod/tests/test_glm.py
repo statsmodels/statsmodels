@@ -90,6 +90,9 @@ class CheckModelResultsMixin:
         # new numpy would have copy method
         resid2 = copy.copy(self.res2.resids)
         resid2[:, 2] *= self.res1.family.link.deriv(self.res1.mu) ** 2
+        if isinstance(self.res1.model.family, sm.families.Binomial):
+            # the stored numbers of a model with counts also have n_trials ** 2
+            resid2[:, 2] /= self.res1.model.n_trials**2
 
         atol = float(10 ** (-self.decimal_resids))
         resid_a = self.res1.resid_anscombe_unscaled
@@ -631,6 +634,85 @@ class TestGlmBinomial(CheckModelResultsMixin):
         for k in distr2.kwds:
             assert_allclose(distr3.kwds[k], distr2.kwds[k], rtol=1e-13)
         assert_allclose(distr3.mean(), mu_prob * n, rtol=1e-13)
+
+
+X_BIN_COUNTS = np.array([-1.2, -0.8, -0.5, -0.1, 0.2, 0.4, 0.9, 1.3, 1.7, 2.1])
+N_BIN_COUNTS = np.array([5, 12, 8, 20, 15, 9, 30, 11, 7, 25])
+S_BIN_COUNTS = np.array([1, 3, 2, 8, 8, 5, 19, 8, 6, 22])
+# R 4.6.2, with glm.control(epsilon=1e-12):
+# fit <- glm(cbind(s, n - s) ~ x, family=binomial(link=<link>))
+# residuals(fit, type="working")
+RESID_WORKING_BIN_COUNTS = {
+    "logit": [
+        0.1754385201505778,
+        0.0316066173170285,
+        -0.2690135605706277,
+        -0.0151574416463294,
+        0.2068563164604505,
+        0.0847842081876113,
+        -0.1220657711095417,
+        -0.1111284271101976,
+        0.2554924064086891,
+        0.0567520892282787,
+    ],
+    "probit": [
+        0.10368523893859898,
+        0.01066943313302451,
+        -0.17229106349024684,
+        -0.01548680135676749,
+        0.12981158500508583,
+        0.05787905670504737,
+        -0.06116071258475842,
+        -0.05304205537546421,
+        0.14417901658761101,
+        0.00702190466566569,
+    ],
+    "cloglog": [
+        -0.09656459086163782,
+        -0.10993941570007311,
+        -0.28544286009485248,
+        -0.00925957800841888,
+        0.19579017012613423,
+        0.11953544885239635,
+        -0.00443435899147219,
+        -0.01401991901053623,
+        0.11614595786978010,
+        -0.06266064354727123,
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        ("logit", sm.families.links.Logit),
+        ("probit", sm.families.links.Probit),
+        ("cloglog", sm.families.links.CLogLog),
+    ],
+    ids=lambda x: x[0],
+)
+def test_resid_working_binomial_counts(link):
+    # the working residuals of a model with several trials per observation
+    # are (y - mu) * g'(mu) with y the proportion, they have no n_trials
+    name, link_class = link
+    exog = add_constant(X_BIN_COUNTS)
+    endog = np.column_stack((S_BIN_COUNTS, N_BIN_COUNTS - S_BIN_COUNTS))
+    family = sm.families.Binomial(link=link_class())
+    res = GLM(endog, exog, family=family).fit(tol=1e-12)
+    resid_working = np.asarray(res.resid_working)
+
+    # R's value; with tol=1e-12 here and epsilon=1e-12 in R the largest
+    # relative difference of the three links is 9e-8 (cloglog)
+    assert_allclose(resid_working, RESID_WORKING_BIN_COUNTS[name], rtol=1e-6)
+    # definition
+    prop = S_BIN_COUNTS / N_BIN_COUNTS
+    assert_allclose(
+        resid_working, (prop - res.mu) * family.link.deriv(res.mu), rtol=1e-12
+    )
+    # the same proportions with 3 times the counts have the same fit
+    res3 = GLM(3 * endog, exog, family=family).fit(tol=1e-12)
+    assert_allclose(res3.params, res.params, rtol=1e-8)
+    assert_allclose(np.asarray(res3.resid_working), resid_working, rtol=1e-8)
 
 
 # FIXME: enable/xfail/skip or delete
