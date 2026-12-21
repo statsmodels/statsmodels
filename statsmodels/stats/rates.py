@@ -2106,6 +2106,10 @@ def nonequivalence_poisson_2indep(
        with a nonzero imaginary part are deprecated and give a ``FutureWarning``. They
        will raise a ``TypeError`` after statsmodels 0.18 is released.
 
+       ``statistic`` is the statistic of the one-sided test with the smaller p-value,
+       the test that gives ``pvalue``. It was the statistic of the other one-sided
+       test.
+
     Parameters
     ----------
     count1 : int
@@ -2201,8 +2205,9 @@ def nonequivalence_poisson_2indep(
     stat1, stat2, pv1, pv2 = (
         np.asarray(x) for x in (tt1.statistic, tt2.statistic, tt1.pvalue, tt2.pvalue)
     )
-    # idx_min = 0 if tt1.pvalue < tt2.pvalue else 1
-    idx_min = np.asarray(pv1 < pv2, int)
+    # idx_min = 1 if tt2.pvalue < tt1.pvalue else 0: the statistic of the
+    # one-sided test with the smaller p-value
+    idx_min = np.asarray(pv2 < pv1, int)
     pvalue = 2 * np.minimum(pv1, pv2)
     statistic = np.choose(idx_min, [stat1, stat2])
     res = NonequivalencePoissonResult(
