@@ -831,20 +831,20 @@ def _invert_test_confint_2indep(
     alpha=0.05,
     method="score",
     compare="diff",
-    method_start="wald",
 ):
     """
     Invert hypothesis test to get confidence interval for 2indep
 
     Parameters
     ----------
-    count1 : int
-        Number of events in first sample, treatment group.
-    exposure1 : float
+    count1 : float or array_like
+        Number of events in first sample, treatment group. An array must
+        have a single element, as for the other counts and exposures.
+    exposure1 : float or array_like
         Total exposure (time * subjects) in first sample.
-    count2 : int
+    count2 : float or array_like
         Number of events in second sample, control group.
-    exposure2 : float
+    exposure2 : float or array_like
         Total exposure (time * subjects) in second sample.
     alpha : float in (0, 1), optional
         Significance level, nominal coverage of the confidence interval is
@@ -854,38 +854,99 @@ def _invert_test_confint_2indep(
     compare : {'diff', 'ratio'}, optional
         Whether the confidence interval is for the difference or the ratio
         of the two rates.
-    method_start : str, optional
-        Method used to compute the starting confidence interval for the
-        numerical inversion.
 
     Returns
     -------
     tuple
         Lower and upper confidence limits.
+
+    Notes
+    -----
+    The p-value of the score test is 1 at the estimate and decreases on both
+    sides of it, so the confidence interval is the set between the two roots
+    of ``pvalue - alpha`` next to the estimate. Each root is bracketed by
+    steps of doubling length away from the estimate, until the p-value is
+    below alpha, and then found with ``brentq``. The ratio is inverted on the
+    log scale, x = log(ratio * exposure1 / exposure2). With a zero count the
+    estimate of the ratio is 0 or inf, the p-value goes to 1 there, and that
+    limit is 0 or inf.
+
+    A local minimizer of (pvalue - alpha)**2 stops where the p-value is flat,
+    for example at 0 far from the estimate, which is not a limit.
     """
+    args = {
+        "count1": count1,
+        "exposure1": exposure1,
+        "count2": count2,
+        "exposure2": exposure2,
+    }
+    values = {name: array_like(x, name, dtype=np.double) for name, x in args.items()}
+    if any(x.size != 1 for x in values.values()):
+        sizes = ", ".join(f"{name}: {x.size}" for name, x in values.items())
+        raise ValueError(
+            "the numerical inversion is not vectorized, count1, exposure1, "
+            f"count2 and exposure2 must each have a single element, got sizes "
+            f"{sizes}"
+        )
+    y1, n1, y2, n2 = (x.item() for x in values.values())
 
-    def func(r):
-        v = (
-            test_poisson_2indep(
-                count1,
-                exposure1,
-                count2,
-                exposure2,
-                value=r,
-                method=method,
-                compare=compare,
-            )[1]
-            - alpha
-        ) ** 2
-        return v
+    if compare == "ratio":
+        if y1 == 0 and y2 == 0:
+            # the test statistic is 0 / 0 for all ratios
+            return np.float64(0), np.float64(np.inf)
+        with np.errstate(divide="ignore"):
+            x_est = np.log(y1) - np.log(y2)
+        step = 1.0
+    else:
+        x_est = y1 / n1 - y2 / n2
+        # standard error of the 'waldccv' interval, positive for zero counts
+        step = np.sqrt((y1 + 0.5) / n1**2 + (y2 + 0.5) / n2**2)
 
-    ci = confint_poisson_2indep(
-        count1, exposure1, count2, exposure2, method=method_start, compare=compare
-    )
-    low = optimize.fmin(func, ci[0], xtol=1e-8, disp=False)
-    upp = optimize.fmin(func, ci[1], xtol=1e-8, disp=False)
-    assert np.size(low) == 1
-    return low[0], upp[0]
+    def func(x):
+        if x == x_est:
+            # The p-value is 1 at the estimate. With two zero counts the
+            # score statistic of the difference is 0 / 0 there.
+            return 1 - alpha
+        value = np.exp(x) * n2 / n1 if compare == "ratio" else x
+        res = test_poisson_2indep(
+            y1, n1, y2, n2, value=value, method=method, compare=compare
+        )
+        return res.pvalue - alpha
+
+    def step_until(x, sign, inside):
+        # Step from x in direction sign with doubling steps until func(x) > 0
+        # is `inside`, return the last two points
+        x_prev, size = x, step
+        # x is finite unless alpha is not in (0, 1)
+        while np.isfinite(x) and (func(x) > 0) != inside:
+            x_prev, x = x, x + sign * size
+            size *= 2
+        return x_prev, x
+
+    if np.isfinite(x_est):
+        x_in = x_est
+    else:
+        # A zero count, start at the estimate with 0.5 added to the counts
+        # and step towards the estimate 0 or inf until the test does not
+        # reject.
+        x_start = np.log(y1 + 0.5) - np.log(y2 + 0.5)
+        x_in = step_until(x_start, np.sign(x_est), inside=True)[1]
+
+    limits = []
+    for sign in (-1, 1):
+        if x_est == sign * np.inf:
+            # the limit is the estimate, the ratio 0 or inf
+            limits.append(x_est)
+            continue
+        x_last, x_out = step_until(x_in, sign, inside=False)
+        limits.append(
+            optimize.brentq(
+                func, *sorted((x_last, x_out)), xtol=1e-14 * step, rtol=1e-14
+            )
+        )
+    if compare == "ratio":
+        limits = [np.exp(x) * n2 / n1 for x in limits]
+    return np.float64(limits[0]), np.float64(limits[1])
 
 
 def _confint_score_log_ratio(y1, n1, y2, n2, alpha):
@@ -2078,6 +2139,12 @@ def confint_poisson_2indep(
             collapsed to a point, or returned the starting interval if both
             counts are 0.
 
+            The 'score' limits, for the ratio and the difference, are the
+            roots of the p-value minus ``alpha`` next to the estimate. With
+            ``compare="diff"`` a limit could be a value that the test rejects
+            with p-value 0 when the exposures differ a lot, and small limits
+            of the ratio were inaccurate.
+
             The 'score-log' interval for the ratio is the set of not rejected
             ratios that contains the estimate. Previously the numerical
             inversion could return limits at which the p-value was not
@@ -2162,7 +2229,10 @@ def confint_poisson_2indep(
     if compare == "ratio":
 
         if method == "score":
-            low, upp = _invert_test_confint_2indep(
+            # The score statistic is -sqrt(count2 * r_d) for count1 = 0, so the
+            # p-value goes to 1 as the ratio goes to 0 and the lower limit is
+            # 0; for count2 = 0 the upper limit is inf.
+            ci = _invert_test_confint_2indep(
                 count1,
                 exposure1,
                 count2,
@@ -2170,17 +2240,7 @@ def confint_poisson_2indep(
                 alpha=alpha * 2,  # check how alpha is defined
                 method="score",
                 compare="ratio",
-                method_start="waldcc",
             )
-            # The score statistic is -sqrt(count2 * r_d) for count1 = 0, so the
-            # p-value goes to 1 as the ratio goes to 0 and there is no lower
-            # root; for count2 = 0 there is no upper root. The inversion then
-            # converges to the other root for both limits.
-            if y1 == 0:
-                low = np.float64(0)
-            if y2 == 0:
-                upp = np.float64(np.inf)
-            ci = (low, upp)
 
         elif method == "wald-log":
             # the interval is based on the log of the counts
@@ -2263,7 +2323,7 @@ def confint_poisson_2indep(
             ci = center - half, center + half
 
         elif method == "score":
-            low, upp = _invert_test_confint_2indep(
+            ci = _invert_test_confint_2indep(
                 count1,
                 exposure1,
                 count2,
@@ -2271,9 +2331,7 @@ def confint_poisson_2indep(
                 alpha=alpha * 2,  # check how alpha is defined
                 method="score",
                 compare="diff",
-                method_start="waldccv",
             )
-            ci = (low, upp)
 
         elif method == "mover":
             method_p = method_mover
