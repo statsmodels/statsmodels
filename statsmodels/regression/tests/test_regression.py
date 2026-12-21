@@ -935,7 +935,10 @@ class TestLM:
             "frame": pd.DataFrame({"g1": g1, "g2": g2}),
         }[form]
         res_full = self.res1_full.get_robustcov_results("cluster", groups=groups)
-        LMstat_OLS = res_full.compare_lm_test(self.res1_restricted, demean=demean)
+        # S has a negative eigenvalue here; fix_psd=False keeps S as it is
+        LMstat_OLS = res_full.compare_lm_test(
+            self.res1_restricted, demean=demean, fix_psd=False
+        )
         assert_allclose(LMstat_OLS[0], LMstat, rtol=1e-10)
         assert_allclose(LMstat_OLS[1], chi2.sf(LMstat, 2), rtol=1e-10)
         assert LMstat_OLS[2] == 2
@@ -1002,6 +1005,234 @@ def test_compare_lm_test_hac(nested_ols):
     assert_allclose(lm, expected, rtol=1e-10)
     assert_allclose(pval, chi2.sf(expected, 1), rtol=1e-10)
     assert df_diff == 1
+
+
+def _two_way_cluster_ols(k_exog, scale=1.0):
+    # 8 x 5 crossed clusters. The two-way cluster covariance S(g) + S(t) -
+    # S(g and t) of the demeaned scores of the restricted model, and that of
+    # the scores of the full model (use_lr), have negative eigenvalues, one
+    # for k_exog=3 and two for k_exog=5, and the statistic with this S is
+    # negative. For k_exog=3, S of the scores not demeaned is positive
+    # definite. scale changes the units of the first regressor.
+    nobs = 40
+    groups = np.column_stack([np.repeat(np.arange(8), 5), np.arange(nobs) % 5])
+    if k_exog == 3:
+        rng = np.random.default_rng(0)
+        x = np.column_stack(
+            [rng.integers(0, 10, (nobs, 2)).astype(float), np.ones(nobs)]
+        )
+        y = rng.integers(0, 10, nobs).astype(float)
+        cols = [2, 0]
+    else:
+        rng = np.random.default_rng(3)
+        x = np.column_stack([rng.standard_normal((nobs, 4)), np.ones(nobs)])
+        y = x[:, :2] @ [0.5, -0.5] + rng.standard_normal(nobs)
+        cols = [4, 0, 1]
+    x[:, 0] *= scale
+    full = OLS(y, x).fit(cov_type="cluster", cov_kwds={"groups": groups})
+    restricted = OLS(y, x[:, cols]).fit()
+    return full, restricted, groups
+
+
+def _cluster_score_cov(full, restricted, groups, demean, use_lr=False):
+    # mean score of the restricted model, and cluster covariance of the
+    # scores (those of the full model with use_lr) from their group sums,
+    # written out; two-way: S(g) + S(t) - S(g and t) (Cameron, Gelbach and
+    # Miller, 2011), and the diagonal of S(g) + S(t) + S(g and t)
+    s = (full.model.wexog * restricted.wresid[:, None]).mean(0)
+    resid = full.wresid if use_lr else restricted.wresid
+    scores = full.model.wexog * resid[:, None]
+    if demean:
+        scores = scores - scores.mean(0)
+
+    def one_way(codes):
+        sums = np.array([scores[codes == c].sum(0) for c in np.unique(codes)])
+        return sums.T @ sums
+
+    if groups.ndim == 1:
+        return s, one_way(groups), None
+    both = groups[:, 0] * (groups[:, 1].max() + 1) + groups[:, 1]
+    parts = [one_way(groups[:, 0]), one_way(groups[:, 1]), one_way(both)]
+    s_mat = parts[0] + parts[1] - parts[2]
+    return s, s_mat, np.diag(parts[0] + parts[1] + parts[2])
+
+
+def _lm_positive_part(s, s_mat, diag, nobs):
+    # n^2 t' R_+^+ t, with R = S / sqrt(d d') and t = s / sqrt(d) scaled by
+    # the diagonal d of S(g) + S(t) + S(g and t), and R_+ the positive part
+    # of R, from the SVD R = U diag(sv) V': the singular vectors u_j and v_j
+    # of a positive eigenvalue are equal, those of a negative one have
+    # opposite signs
+    scale = np.sqrt(diag)
+    u, sv, vt = np.linalg.svd(s_mat / np.outer(scale, scale))
+    positive = np.sum(u * vt.T, axis=0) > 0
+    return nobs**2 * np.sum((vt[positive] @ (s / scale)) ** 2 / sv[positive])
+
+
+@pytest.mark.thread_unsafe(reason="Checks warnings")
+@pytest.mark.parametrize("fix_psd", ["default", True, False])
+@pytest.mark.parametrize("use_lr", [False, True], ids=["lm", "lr"])
+@pytest.mark.parametrize("k_exog", [3, 5])
+def test_compare_lm_test_two_way_not_psd(k_exog, use_lr, fix_psd):
+    # S has negative eigenvalues. By default and with fix_psd=True the
+    # negative eigenvalues of S scaled to R = S / sqrt(d d') are set to zero
+    # (Cameron, Gelbach and Miller, 2011) and the pseudo-inverse is used, so
+    # the statistic is that of the scaled mean score projected on the space
+    # of the positive eigenvalues of R; fix_psd=False uses S as it is.
+    # compare_lr_test(large_sample=True) is compare_lm_test(use_lr=True).
+    full, restricted, groups = _two_way_cluster_ols(k_exog)
+    s, s_mat, diag = _cluster_score_cov(
+        full, restricted, groups, demean=not use_lr, use_lr=use_lr
+    )
+    eigval = np.linalg.eigvalsh(s_mat)
+    assert eigval.min() < -1e-6 * eigval.max()
+    nobs = full.nobs
+    as_is = nobs * s @ np.linalg.solve(s_mat / nobs, s)
+    assert as_is < 0
+    if fix_psd is False:
+        expected = as_is
+    else:
+        expected = _lm_positive_part(s, s_mat, diag, nobs)
+    kwargs = {} if fix_psd == "default" else {"fix_psd": fix_psd}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        if use_lr:
+            res = full.compare_lr_test(restricted, large_sample=True, **kwargs)
+        else:
+            res = full.compare_lm_test(restricted, **kwargs)
+    df_diff = k_exog - restricted.model.exog.shape[1]
+    assert_allclose(res[0], expected, rtol=1e-10)
+    assert_allclose(res[1], chi2.sf(expected, df_diff), rtol=1e-10)
+    assert res[2] == df_diff
+
+
+@pytest.mark.parametrize("fix_psd", [True, False])
+@pytest.mark.parametrize("demean", [True, False])
+def test_compare_lm_test_two_way_units(demean, fix_psd):
+    # The first regressor in units 1e6 times larger gives the same statistic,
+    # whether S is not positive semi-definite (demeaned scores) or positive
+    # definite. The smallest eigenvalue of S is then 3e-16 times the
+    # largest, at the level of rounding error, but that of the scaled S is
+    # not, so a positive definite S is used as it is.
+    # rtol: S is computed in other units and inverted with cond(S) = 3e15
+    full, restricted, _ = _two_way_cluster_ols(3)
+    expected = full.compare_lm_test(restricted, demean=demean, fix_psd=fix_psd)
+    full, restricted, _ = _two_way_cluster_ols(3, scale=1e6)
+    res = full.compare_lm_test(restricted, demean=demean, fix_psd=fix_psd)
+    assert_allclose(res, expected, rtol=1e-8)
+    assert (res[0] >= 0) == (fix_psd or not demean)
+
+
+def test_compare_lm_test_two_way_collinear_pd():
+    # A firm-by-year panel with year and year**2. The smallest eigenvalue of
+    # S is at the level of rounding error of the largest, but S scaled by
+    # the diagonal of S(g) + S(t) + S(g and t) is positive definite with a
+    # smallest eigenvalue well above its rounding error, so fix_psd=True
+    # uses S as it is.
+    rng = np.random.default_rng(2)
+    nobs = 20 * 31
+    year = np.tile(np.arange(1990, 2021), 20).astype(float)
+    x = np.column_stack([np.ones(nobs), year, year**2, rng.standard_normal(nobs)])
+    y = rng.standard_normal(nobs)
+    groups = np.column_stack([np.repeat(np.arange(20), 31), np.arange(nobs) % 31])
+    full = OLS(y, x).fit(cov_type="cluster", cov_kwds={"groups": groups})
+    restricted = OLS(y, x[:, :3]).fit()
+    _, s_mat, diag = _cluster_score_cov(full, restricted, groups, demean=True)
+    eigval = np.linalg.eigvalsh(s_mat)
+    assert abs(eigval[0]) < 1e-13 * eigval[-1]
+    scale = np.sqrt(diag)
+    eigval = np.linalg.eigvalsh(s_mat / np.outer(scale, scale))
+    assert 1e-13 < eigval[0] < 1e-10
+    res = full.compare_lm_test(restricted)
+    assert_equal(res, full.compare_lm_test(restricted, fix_psd=False))
+
+
+@pytest.mark.thread_unsafe(reason="Checks warnings")
+@pytest.mark.parametrize("use_lr", [False, True], ids=["lm", "lr"])
+def test_compare_lm_test_two_way_singular(use_lr):
+    # The clusters of the second grouping are nested in the three of the
+    # first, so that S(g) + S(t) - S(g and t) = S(g), positive semi-definite
+    # with rank 2 < 6 regressors, since the scores add to zero. The
+    # eigenvalues of the scaled S that are zero up to rounding are set to
+    # zero, and the statistic is n^2 t' R^+ t, with R = S(g) / sqrt(d d')
+    # and t = s / sqrt(d), d the diagonal of S(g) + 2 S(t), here from the
+    # SVD of the scaled group sums. It was inf, a huge number or a
+    # LinAlgError.
+    rng = np.random.default_rng(3)
+    nobs = 60
+    x = np.column_stack([rng.standard_normal((nobs, 5)), np.ones(nobs)])
+    y = x[:, :2] @ [0.5, -0.3] + rng.standard_normal(nobs)
+    groups = np.column_stack([np.repeat(np.arange(3), 20), np.repeat(np.arange(12), 5)])
+    full = OLS(y, x).fit(cov_type="cluster", cov_kwds={"groups": groups})
+    restricted = OLS(y, x[:, [5, 0, 1]]).fit()
+    s = x.T @ restricted.wresid / nobs
+    scores = x * (full.wresid if use_lr else restricted.wresid)[:, None]
+    if not use_lr:
+        scores = scores - s
+    sums_g = np.array([scores[groups[:, 0] == c].sum(0) for c in range(3)])
+    sums_t = np.array([scores[groups[:, 1] == c].sum(0) for c in range(12)])
+    scale = np.sqrt((sums_g**2).sum(0) + 2 * (sums_t**2).sum(0))
+    _, sv, vt = np.linalg.svd(sums_g / scale, full_matrices=False)
+    assert sv[2] < 1e-12 * sv[0]
+    expected = nobs**2 * np.sum((vt[:2] @ (s / scale)) ** 2 / sv[:2] ** 2)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        if use_lr:
+            res = full.compare_lr_test(restricted, large_sample=True)
+        else:
+            res = full.compare_lm_test(restricted)
+    assert_allclose(res[0], expected, rtol=1e-10)
+    assert_allclose(res[1], chi2.sf(expected, 3), rtol=1e-10)
+    assert res[2] == 3
+
+
+@pytest.mark.thread_unsafe(reason="Checks warnings")
+@pytest.mark.parametrize("fix_psd", [False, True])
+@pytest.mark.parametrize("two_way", [True, False])
+def test_compare_lm_test_cluster_psd_fix_psd(fix_psd, two_way):
+    # fix_psd changes nothing when the two-way covariance is positive
+    # definite (scores not demeaned) and with one-way clustering
+    full, restricted, groups = _two_way_cluster_ols(3)
+    demean = not two_way
+    if not two_way:
+        groups = groups[:, 0]
+        full = full.model.fit(cov_type="cluster", cov_kwds={"groups": groups})
+    s, s_mat, _ = _cluster_score_cov(full, restricted, groups, demean=demean)
+    assert np.linalg.eigvalsh(s_mat).min() > 0
+    nobs = full.nobs
+    expected = nobs * s @ np.linalg.solve(s_mat / nobs, s)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        default = full.compare_lm_test(restricted, demean=demean)
+        lm = full.compare_lm_test(restricted, demean=demean, fix_psd=fix_psd)
+    assert_allclose(default[0], expected, rtol=1e-10)
+    assert_allclose(default[1], chi2.sf(expected, 1), rtol=1e-10)
+    assert_equal(lm, default)
+
+
+@pytest.mark.thread_unsafe(reason="Issues and checks warnings")
+@pytest.mark.parametrize("fix_psd", [False, True])
+def test_compare_lr_test_small_sample_ignores_fix_psd(fix_psd):
+    # the exact LR test does not use the covariance of the scores
+    full, restricted, _ = _two_way_cluster_ols(3)
+    with pytest.warns(InvalidTestWarning, match="robust covariance"):
+        expected = full.compare_lr_test(restricted)
+    with pytest.warns(InvalidTestWarning, match="robust covariance") as record:
+        lr = full.compare_lr_test(restricted, fix_psd=fix_psd)
+    assert all(issubclass(w.category, InvalidTestWarning) for w in record)
+    assert_equal(tuple(lr), tuple(expected))
+
+
+@pytest.mark.parametrize("fix_psd", ["junk", 1, None])
+@pytest.mark.parametrize("method", ["lm", "lr-large-sample", "lr"])
+def test_compare_lm_lr_test_fix_psd_not_bool(method, fix_psd):
+    full, restricted, _ = _two_way_cluster_ols(3)
+    with pytest.raises(TypeError, match="fix_psd must be a bool"):
+        if method == "lm":
+            full.compare_lm_test(restricted, fix_psd=fix_psd)
+        else:
+            large_sample = method == "lr-large-sample"
+            full.compare_lr_test(restricted, large_sample=large_sample, fix_psd=fix_psd)
 
 
 @pytest.mark.parametrize(
@@ -3535,6 +3766,40 @@ def test_glshet_weights_and_link(use_link):
     assert_allclose(
         res.params, _lstsq_weighted(endog, exog, new_weights), rtol=1e-10
     )
+
+
+@pytest.mark.thread_unsafe(reason="Issues and checks warnings")
+@pytest.mark.parametrize("use_link", [False, True])
+@pytest.mark.parametrize("pandas_data", ["endog", "all"])
+def test_glshet_iterative_fit_pandas(use_link, pandas_data):
+    # with a pandas endog the updated weights were a Series, and whitening
+    # them raised "Multi-dimensional indexing ... is no longer supported"
+    from statsmodels.genmod.families import links
+    from statsmodels.regression.feasible_gls import GLSHet
+
+    rng = np.random.default_rng(0)
+    nobs = 100
+    z = rng.uniform(1, 3, nobs)
+    exog = add_constant(rng.standard_normal(nobs))
+    exog_var = add_constant(z)
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(nobs) * z
+    link = links.Log() if use_link else None
+    with pytest.warns(FutureWarning, match="GLSHet is deprecated"):
+        expected = GLSHet(endog, exog, exog_var=exog_var, link=link)
+    expected = expected.iterative_fit(maxiter=3)
+
+    index = pd.RangeIndex(10, 10 + nobs)
+    endog = pd.Series(endog, index=index, name="y")
+    if pandas_data == "all":
+        exog = pd.DataFrame(exog, index=index, columns=["const", "x"])
+        exog_var = pd.DataFrame(exog_var, index=index, columns=["const", "z"])
+    with pytest.warns(FutureWarning, match="GLSHet is deprecated"):
+        mod = GLSHet(endog, exog, exog_var=exog_var, link=link)
+    res = mod.iterative_fit(maxiter=3)
+    assert isinstance(res.model.weights, np.ndarray)
+    assert_allclose(res.model.weights, expected.model.weights, rtol=1e-10)
+    assert_allclose(np.asarray(res.params), expected.params, rtol=1e-10)
+    assert_allclose(np.asarray(res.bse), expected.bse, rtol=1e-10)
 
 
 @pytest.mark.parametrize("use_sigma", [False, True])

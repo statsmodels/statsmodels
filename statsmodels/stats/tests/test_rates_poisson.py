@@ -3352,6 +3352,78 @@ def test_rates_sequence_arguments(func, fixed, arg, values, convert):
         assert_allclose(np.broadcast_to(leaf, desired.shape), desired, rtol=1e-12)
 
 
+_DTYPES = [np.bool_, np.int8, np.uint8, np.intp, np.float32, np.float64]
+
+
+@pytest.mark.parametrize("dtype", _DTYPES, ids=lambda dt: np.dtype(dt).name)
+@pytest.mark.parametrize("method_var", ["score", "alt", "ftotal"])
+@pytest.mark.parametrize(
+    "func, kwds",
+    [
+        (power_negbin_ratio_2indep, {}),
+        (power_equivalence_neginb_2indep, {"low": 0.8, "upp": 1.25}),
+    ],
+    ids=["negbin_ratio", "equivalence_neginb"],
+)
+def test_power_negbin_dispersion_dtypes(func, kwds, method_var, dtype):
+    # integer and boolean dispersions are converted to double. The score
+    # variance negates the dispersion, which wrapped around for unsigned
+    # integers and raised a TypeError for booleans.
+    dispersion = np.array([0, 1])
+    kwds = {"rate1": 5.0, "rate2": 5.2, "nobs1": 200, "method_var": method_var, **kwds}
+    expected = func(**kwds, dispersion=dispersion.astype(np.float64))
+    res = func(**kwds, dispersion=dispersion.astype(dtype))
+    # float32 is kept, and the variance is computed at single precision
+    rtol = 1e-6 if dtype is np.float32 else 1e-12
+    assert_allclose(res, expected, rtol=rtol)
+
+
+@pytest.mark.parametrize(
+    "dtype",
+    [np.int8, np.uint8, np.intp, np.float32, np.float64],
+    ids=lambda dt: np.dtype(dt).name,
+)
+@pytest.mark.parametrize("method_var", ["score", "alt"])
+@pytest.mark.parametrize(
+    "func, dispersion",
+    [(power_equivalence_poisson_2indep, 1), (power_equivalence_neginb_2indep, 0.5)],
+)
+def test_power_equivalence_margin_dtypes(func, dispersion, method_var, dtype):
+    # integer margins are converted to double; the log of int8 and uint8
+    # margins was half precision, and changed the power by up to 3e-4
+    low, upp = np.array([0, 1]), np.array([2, 3])
+    kwds = {"rate1": 5.0, "rate2": 5.2, "nobs1": 20, "method_var": method_var}
+    kwds["dispersion"] = dispersion
+    expected = func(**kwds, low=low.astype(np.float64), upp=upp.astype(np.float64))
+    res = func(**kwds, low=low.astype(dtype), upp=upp.astype(dtype))
+    # the log of float32 margins is single precision
+    rtol = 1e-6 if dtype is np.float32 else 1e-12
+    assert_allclose(res, expected, rtol=rtol)
+
+
+@pytest.mark.parametrize(
+    "dtype",
+    [np.int8, np.intp, np.float32, np.float64],
+    ids=lambda dt: np.dtype(dt).name,
+)
+@pytest.mark.parametrize(
+    "func", [smr.tost_poisson_2indep, nonequivalence_poisson_2indep]
+)
+def test_equivalence_tests_margin_dtypes(func, dtype):
+    # integer margins are converted to double; the score test of the
+    # difference multiplies the margin by 4, which overflowed for int8
+    low, upp = np.array([-40, -3]), np.array([40, 3])
+    counts = {"count1": 6000, "exposure1": 100, "count2": 6400, "exposure2": 100}
+    kwds = {**counts, "method": "score", "compare": "diff"}
+    expected = func(**kwds, low=low.astype(np.float64), upp=upp.astype(np.float64))
+    res = func(**kwds, low=low.astype(dtype), upp=upp.astype(dtype))
+    assert_allclose(res.statistic, expected.statistic, rtol=1e-12)
+    assert_allclose(res.pvalue, expected.pvalue, rtol=1e-12)
+    # the one-sided tests use the margins as the null values
+    assert_allclose(res.results_larger.value, low, rtol=1e-15)
+    assert_allclose(res.results_smaller.value, upp, rtol=1e-15)
+
+
 @pytest.mark.parametrize(
     "count1, exposure1, count2, exposure2, alpha, expected",
     [

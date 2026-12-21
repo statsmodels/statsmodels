@@ -54,6 +54,11 @@ Depending on the properties of :math:`\Sigma`, we have currently four classes av
 * GLSAR : feasible generalized least squares with autocorrelated AR(p) errors
   :math:`\Sigma=\Sigma\left(\rho\right)`
 
+TheilGLS adds stochastic linear restrictions, :math:`r = R\beta + v` with
+:math:`v\sim N\left(0,\Psi\right)`, to GLS. These are prior information on
+the parameters, which TheilGLS combines with the sample by the mixed
+estimation of Theil and Goldberger, a penalized least squares estimator.
+
 All regression models define the same methods and follow the same structure,
 and can be used in a similar fashion. Some of them contain additional model
 specific methods and attributes.
@@ -84,6 +89,12 @@ Econometrics references for regression models:
 
 * R.Davidson and J.G. MacKinnon. "Econometric Theory and Methods," Oxford, 2004.
 * W.Green. "Econometric Analysis," 5th ed., Pearson, 2003.
+
+Mixed estimation with stochastic restrictions:
+
+* H. Theil and A.S. Goldberger. "On Pure and Mixed Statistical Estimation in
+  Economics." International Economic Review 2, 65-78, 1961.
+* H. Theil. "Principles of Econometrics." Wiley, 1971, chapter 7.
 
 .. toctree::
 ..   :maxdepth: 1
@@ -189,6 +200,16 @@ Model Classes
    GaussianCovariance
    ProcessMLE
 
+.. module:: statsmodels.regression.penalized
+   :synopsis: Mixed estimation with stochastic linear restrictions
+
+.. currentmodule:: statsmodels.regression.penalized
+
+.. autosummary::
+   :toctree: generated/
+
+   TheilGLS
+
 .. module:: statsmodels.regression.dimred
    :synopsis: Dimension reduction methods
 
@@ -256,6 +277,14 @@ results class of the other linear models.
    :toctree: generated/
 
    ProcessMLEResults
+
+.. currentmodule:: statsmodels.regression.penalized
+
+.. autosummary::
+   :toctree: generated/
+
+   TheilGLSResults
+   CompatibilityTestResult
 
 .. currentmodule:: statsmodels.regression.dimred
 

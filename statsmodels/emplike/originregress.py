@@ -116,17 +116,53 @@ class ELOriginRegress:
             as returned by `fit`.
         exog : array_like, optional
             Exogenous variables to use for the prediction.  If None,
-            the exog attached to the model is used.
+            the exog attached to the model is used.  The column of ones
+            of the intercept is prepended when exog has one column fewer
+            than params.  An exog with as many columns as params is used
+            as given when one of its columns has a single nonzero value,
+            such as the column of ones from ``add_constant`` or a single
+            row, as when the exog of the model includes a column of ones.
+            A 1-D exog is a single regressor.
+
+            .. versionchanged:: 0.16.0
+
+               The column of ones is prepended whatever the values in
+               exog.  A regressor with a single value, as in one new row,
+               was taken for the intercept, and the prediction raised a
+               ``ValueError`` or, for a scalar exog, returned params times
+               the scalar.
 
         Returns
         -------
         ndarray
             The predicted values, exog @ params.
         """
+        params = array_like(params, "params", dtype=np.floating, maxdim=2)
         if exog is None:
             exog = self.exog
-        exog = array_like(exog, "exog", dtype=np.floating, mindim=None)
-        return np.dot(add_constant(exog, prepend=True), params)
+        # a scalar is a single observation
+        exog = array_like(exog, "exog", dtype=np.floating, maxdim=2)
+        if exog.ndim == 1:
+            exog = exog[:, None]
+        nparams = params.shape[0]
+        ncols = exog.shape[1]
+        if ncols == nparams - 1:
+            # a regressor with a single value, as in one new row, is not the
+            # model's constant
+            exog = add_constant(exog, prepend=True, has_constant="add")
+            return np.dot(exog, params)
+        if ncols == nparams:
+            # the column of ones is in exog: as add_constant finds it, a
+            # column with a single nonzero value
+            const = (np.ptp(exog, axis=0) == 0) & np.all(exog != 0, axis=0)
+            if const.any():
+                return np.dot(exog, params)
+        missing = " and no constant column" if ncols == nparams else ""
+        raise ValueError(
+            f"exog must have {nparams - 1} columns, or {nparams} columns that "
+            f"include a constant column such as the column of ones, to match "
+            f"the {nparams} params; got {ncols} columns{missing}"
+        )
 
 
 class OriginResults(RegressionResults):
@@ -169,6 +205,12 @@ class OriginResults(RegressionResults):
     conducted via empirical likelihood.  Therefore, any methods that
     require an estimate of the covariance matrix will not function.  Instead
     use el_test and conf_int_el to conduct inference.
+
+    The results' model is the OLS model of endog on exog with a column of
+    ones prepended. The `exog` passed to `predict` needs this column too,
+    unlike the `exog` given to ELOriginRegress: use
+    ``fitted.predict(sm.add_constant(exog, prepend=True, has_constant="add"))``,
+    or ELOriginRegress.predict, which takes `exog` without the column.
 
     Examples
     --------
@@ -325,6 +367,21 @@ class OriginResults(RegressionResults):
 
             Otherwise (the deprecated default), the plain ``(llr, pvalue)``
             tuple.
+
+        Notes
+        -----
+        If every slope is tested, the empirical likelihood ratio is 0 unless
+        0 is strictly inside the convex hull of the estimating equations at
+        `b0_vals` and an intercept of 0, since otherwise no positive weights
+        on the observations solve them.  The test statistic is then
+        infinite: ``llr`` is ``inf``, the p-value is 0 and the weights are
+        nan.
+
+        .. versionchanged:: 0.16.0
+
+           Such `b0_vals` gave a large finite statistic, which depended on
+           the iteration limit of the Newton iteration for the Lagrange
+           multiplier.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         stochastic_exog = bool_like(stochastic_exog, "stochastic_exog")

@@ -627,8 +627,10 @@ class TestGAMMPGBS(CheckGAMMixin):
         calls = []
 
         def record(fun, start_params, **kwargs):
+            # like basinhopping, evaluate fun and return its value
             calls.append(kwargs)
-            return SimpleNamespace(x=np.asarray(start_params))
+            x = np.asarray(start_params)
+            return SimpleNamespace(x=x, fun=fun(x))
 
         monkeypatch.setattr(optimize, "basinhopping", record)
         mod = self.setup_model().model

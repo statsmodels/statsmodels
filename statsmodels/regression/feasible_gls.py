@@ -263,7 +263,7 @@ class GLSHet(WLS):
                 res_resid = OLS(self.link(results.resid**2), self.exog_var).fit()
                 self.history["ols_params"].append(res_resid.params)
                 # update weights
-                self.weights = 1./self.linkinv(res_resid.fittedvalues)
+                self.weights = 1.0 / np.asarray(self.linkinv(res_resid.fittedvalues))
                 self.weights /= self.weights.max()  # not required
                 self.weights[self.weights < 1e-14] = 1e-14  # clip
                 # print 'in iter', i, self.weights.var() # debug, do weights change

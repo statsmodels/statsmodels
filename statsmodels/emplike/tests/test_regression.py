@@ -251,3 +251,42 @@ class TestRegressionNM(GenRes):
     def test_ci_beta3(self):
         beta3ci = self.res1.conf_int_el(3, method="nm")
         assert_almost_equal(beta3ci, self.res2.test_ci_beta3, 6)
+
+
+@pytest.mark.parametrize(
+    "steps, stochastic_exog, inside",
+    [(3, True, True), (100, True, False), (2, False, True), (3, False, False)],
+)
+def test_el_test_all_params_hull(steps, stochastic_exog, inside):
+    # The empirical likelihood ratio is 0 unless 0 is strictly inside the
+    # convex hull of the estimating equations at b0, so -2 log of it is inf.
+    # The moment conditions on nonstochastic regressors leave a smaller hull.
+    # Outside it the statistic was 450 to 1600, set by the iteration limit.
+    data = stackloss.load()
+    endog = np.asarray(data.endog)
+    exog = add_constant(np.asarray(data.exog))
+    res = OLS(endog, exog).fit()
+    step = np.linalg.cholesky(res.cov_params()) @ [0.5, -0.4, 0.3, 0.6]
+    b0 = res.params + steps * step
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = res.el_test(
+            b0,
+            [0, 1, 2, 3],
+            return_weights=True,
+            stochastic_exog=stochastic_exog,
+            result_object=True,
+        )
+    if inside:
+        z = exog * (endog - exog @ b0)[:, None]
+        if not stochastic_exog:
+            x = exog[:, 1:]
+            z = np.column_stack([z, x - x.mean(0), x**2 - (x**2).mean(0)])
+        llr, weights = el_llr(z)
+        assert_allclose(out.statistic, llr, rtol=1e-9)
+        assert_allclose(out.weights, weights, rtol=1e-9)
+    else:
+        assert out.statistic == np.inf
+        assert out.pvalue == 0
+        assert out.weights.shape == endog.shape
+        assert np.all(np.isnan(out.weights))
