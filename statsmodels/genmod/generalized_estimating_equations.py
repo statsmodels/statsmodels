@@ -3548,9 +3548,7 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
         endog = np.asarray(endog)
         groups = np.asarray(groups)
         # One row per observation, as in GEE
-        time = array_like(time, "time", dtype=None, maxdim=2)
-        if time.ndim == 1:
-            time = time[:, None]
+        time = array_like(time, "time", dtype=None, mindim=2, maxdim=2)
         offset = np.asarray(offset)
 
         # The unique outcomes, except the greatest one.
@@ -4230,9 +4228,7 @@ class NominalGEE(_MulticategoryGEE, GEE):
         endog = np.asarray(endog)
         groups = np.asarray(groups)
         # One row per observation, as in GEE
-        time = array_like(time, "time", dtype=None, maxdim=2)
-        if time.ndim == 1:
-            time = time[:, None]
+        time = array_like(time, "time", dtype=None, mindim=2, maxdim=2)
         offset = np.asarray(offset)
 
         # The unique outcomes, except the greatest one.
