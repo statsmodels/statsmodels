@@ -221,6 +221,16 @@ def _checkargs(time, status, entry, freq_weights, exog):
         raise ValueError("the rows of exog should align with time")
 
 
+def _check_exog_finite(exog):
+    # The proportional hazards regressions drop the rows with NaN, but the
+    # kernel weights need every row, so missing values are not supported
+    if not np.isfinite(exog).all():
+        raise ValueError(
+            "exog contains NaN or infinite values. Missing values are not "
+            "supported; remove the observations with missing values first."
+        )
+
+
 class CumIncidenceRight:
     """
     Estimation and inference for a cumulative incidence function
@@ -257,7 +267,8 @@ class CumIncidenceRight:
        released.
     exog : array_like, optional
         Optional, if present used to account for violation of
-        independent censoring.
+        independent censoring.  Missing values are not supported: exog
+        must not contain NaN or infinite values.
 
         .. versionchanged:: 0.16.0
 
@@ -265,6 +276,14 @@ class CumIncidenceRight:
            risk and of failures at each time. Before, the number at risk at
            a tied time only included the last of the tied observations, so
            that the estimates were too large and could exceed 1.
+
+        .. versionchanged:: 0.16.0
+
+           NaN or infinite values (including ``pd.NA``) in exog raise a
+           ``ValueError``. Before, ``dimred=True`` raised an unclear
+           ``ValueError`` for NaN and a ``MissingDataError`` for infinite
+           values, and ``dimred=False`` returned cumulative incidences that
+           were NaN, or 0 with ``kernel="product"``.
     bw_factor : float, optional
         Band-width multiplier for kernel-based estimation.  Only
         used if exog is provided.  See Notes for the bandwidth of each
@@ -382,6 +401,7 @@ class CumIncidenceRight:
         if exog is not None:
             from ._kernel_estimates import _kernel_cumincidence
             exog = self.exog = array_like(exog, "exog", dtype=np.floating)
+            _check_exog_finite(exog)
             x = _kernel_cumincidence(time, status, exog, freq_weights, dimred,
                                      kernel, bw_factor)
             self.times = x[0]
@@ -430,7 +450,8 @@ class SurvfuncRight:
            time, which changed the estimate unless `time` was sorted.
     exog : array_like, optional
         Optional, if present used to account for violation of
-        independent censoring.
+        independent censoring.  Missing values are not supported: exog
+        must not contain NaN or infinite values.
 
         .. versionchanged:: 0.16.0
 
@@ -438,6 +459,12 @@ class SurvfuncRight:
            risk and of failures at each time. Before, each of the tied
            observations had its own number at risk, so that the estimates
            depended on the order of the tied observations.
+
+        .. versionchanged:: 0.16.0
+
+           NaN or infinite values (including ``pd.NA``) in exog raise a
+           ``ValueError``. Before, NaN raised an unclear ``IndexError``
+           and infinite values a ``MissingDataError``.
     bw_factor : float, optional
         Band-width multiplier for kernel-based estimation.  Only used
         if exog is provided.  See Notes for the bandwidth of each kernel.
@@ -573,6 +600,7 @@ class SurvfuncRight:
         if exog is not None:
             if entry is not None:
                 raise ValueError("exog and entry cannot both be present")
+            _check_exog_finite(exog)
             from ._kernel_estimates import _kernel_survfunc
             self.exog = exog
             x = _kernel_survfunc(time, status, exog, freq_weights, kernel,

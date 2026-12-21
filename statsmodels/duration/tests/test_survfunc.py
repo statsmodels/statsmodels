@@ -1733,3 +1733,35 @@ def test_kernel_cumincidence_integer_exog(dtype):
     assert len(result.cinc) == 2
     for k in range(2):
         assert_allclose(result.cinc[k], expected.cinc[k], rtol=1e-12)
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf])
+@pytest.mark.parametrize("container", [np.asarray, list, pd.DataFrame])
+@pytest.mark.parametrize(
+    "estimator, kwds",
+    [
+        ("cuminc", {"dimred": True}),
+        ("cuminc", {"dimred": True, "kernel": "product"}),
+        ("cuminc", {"dimred": False}),
+        ("cuminc", {"dimred": False, "kernel": "product"}),
+        ("survfunc", {}),
+        ("survfunc", {"kernel": "product"}),
+    ],
+)
+def test_kernel_exog_missing_raises(estimator, kwds, container, value):
+    # The proportional hazards regressions dropped the rows with NaN, so that
+    # their risk scores did not match the times: dimred=True raised an
+    # unclear ValueError and SurvfuncRight an IndexError. dimred=False
+    # returned NaN cumulative incidences, or 0 with the product kernel.
+    rng = np.random.default_rng(20261220)
+    n = 60
+    time = rng.exponential(1, n)
+    status = rng.integers(0, 3, n)
+    x = rng.standard_normal((n, 2))
+    x[5, 1] = value
+    exog = container(x.tolist() if container is list else x)
+    with pytest.raises(ValueError, match="exog contains NaN or infinite"):
+        if estimator == "cuminc":
+            CumIncidenceRight(time, status, exog=exog, **kwds)
+        else:
+            SurvfuncRight(time, (status > 0).astype(float), exog=exog, **kwds)
