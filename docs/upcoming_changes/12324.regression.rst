@@ -1,0 +1,3 @@
+- ``iterative_fit`` of the deprecated ``GLSHet`` with a pandas ``endog``
+  raised a ``ValueError`` (multi-dimensional indexing). It gives the results
+  of the same data as an ndarray. :pr:`12324`
