@@ -22,6 +22,7 @@ from statsmodels.stats.base import AllPairsResults, LimitedIterationMixin
 from statsmodels.stats.weightstats import _zstat_generic2
 from statsmodels.tools.sm_exceptions import HypothesisTestWarning
 from statsmodels.tools.validation import (
+    PandasWrapper,
     array_like,
     bool_like,
     float_like,
@@ -966,16 +967,6 @@ def proportion_effectsize(prop1, prop2, method="normal"):
     return es
 
 
-def _sequence_to_array(x):
-    """
-    Convert a list or tuple to an ndarray
-
-    Other values, including pandas objects and scalars, are returned
-    unchanged, so that the type of the results does not change for them.
-    """
-    return np.asarray(x) if isinstance(x, (list, tuple)) else x
-
-
 def std_prop(prop, nobs):
     """
     Standard error for the estimate of a proportion
@@ -1002,11 +993,18 @@ def std_prop(prop, nobs):
        Complex ``prop`` and ``nobs`` with a nonzero imaginary part are deprecated and
        give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
        is released.
+
+       ``prop`` and ``nobs`` are converted to a floating dtype: ``float16`` input is
+       computed in double precision, and a pandas nullable dtype gives a Series of
+       floats.
     """
-    prop = _check_complex(prop, "prop")
-    nobs = _check_complex(nobs, "nobs")
-    prop = _sequence_to_array(prop)
-    nobs = _sequence_to_array(nobs)
+    # pandas input keeps its type, so that the standard error has its index
+    prop, nobs = (
+        PandasWrapper(x).wrap(
+            array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        )
+        for x, name in ((prop, "prop"), (nobs, "nobs"))
+    )
     return np.sqrt(prop * (1.0 - prop) / nobs)
 
 
@@ -1641,12 +1639,9 @@ def _table_proportion(count, nobs):
     -----
     recent scipy has more elaborate contingency table functions
 
-    count and nobs are validated by the caller, proportions_chisquare.
+    count and nobs are validated and converted by the caller,
+    proportions_chisquare.
     """
-    count = np.asarray(count)
-    nobs = np.asarray(nobs)
-    dt = np.promote_types(count.dtype, np.float64)
-    count = np.asarray(count, dtype=dt)
     table = np.column_stack((count, nobs - count))
     expected = table.sum(0) * table.sum(1)[:, None] * 1.0 / table.sum()
     n_rows = table.shape[0]
@@ -1918,7 +1913,8 @@ def proportions_chisquare(count, nobs, value=None):
        deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
        statsmodels 0.18 is released.
     """
-    count = array_like(count, "count", dtype=np.floating, allow_complex=False)
+    # double count, so that the table is double also for float32 input
+    count = array_like(count, "count", allow_complex=False)
     nobs = array_like(nobs, "nobs", dtype=np.floating, allow_complex=False)
     value = _check_complex(value, "value")
     if not np.all(np.isfinite(count)):
@@ -3485,6 +3481,10 @@ def power_proportions_2indep(
        nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
        raise a ``TypeError`` after statsmodels 0.18 is released.
 
+       ``nobs1`` and ``nobs2`` of the results are floats also for an integer
+       ``nobs1``: ``nobs2`` overflowed for an int8 ``nobs1``. A ``float16`` argument
+       is computed in double precision.
+
     Parameters
     ----------
     diff : float or array_like
@@ -3518,11 +3518,19 @@ def power_proportions_2indep(
         If return_results is False, then only the power is returned as a
         float, or as an ndarray if an argument is array_like.
     """
-    diff = _check_complex(diff, "diff")
-    prop2 = _check_complex(prop2, "prop2")
-    nobs1 = _check_complex(nobs1, "nobs1")
+    converted = []
+    for x, name in (
+        (diff, "diff"),
+        (prop2, "prop2"),
+        (nobs1, "nobs1"),
+        (alpha, "alpha"),
+    ):
+        arr = array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        # pandas input keeps its type, and a scalar stays a scalar, since nobs1
+        # and alpha are attributes of the results
+        converted.append(PandasWrapper(x).wrap(arr) if arr.ndim else arr[()])
+    diff, prop2, nobs1, alpha = converted
     ratio = _check_complex(ratio, "ratio")
-    alpha = _check_complex(alpha, "alpha")
     value = _check_complex(value, "value")
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_power_het
@@ -3535,7 +3543,6 @@ def power_proportions_2indep(
             f"diff must keep prop1 = prop2 + diff inside [0, 1], got "
             f"prop2={prop2}, diff={diff}"
         )
-    diff, prop2, nobs1, alpha = map(_sequence_to_array, (diff, prop2, nobs1, alpha))
 
     p_pooled, std_null, std_alt = _std_2prop_power(
         diff, prop2, ratio=ratio, alpha=alpha, value=value
@@ -3613,8 +3620,21 @@ def samplesize_proportions_2indep_onetail(
        Complex ``diff``, ``prop2``, ``power``, ``ratio``, ``alpha`` and ``value`` with a
        nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
        raise a ``TypeError`` after statsmodels 0.18 is released.
+
+       A ``float16`` argument is computed in double precision.
     """
-    prop2 = _check_complex(prop2, "prop2")
+    # pandas input keeps its type, so that the sample size has its index
+    diff, prop2, power, alpha = (
+        PandasWrapper(x).wrap(
+            array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        )
+        for x, name in (
+            (diff, "diff"),
+            (prop2, "prop2"),
+            (power, "power"),
+            (alpha, "alpha"),
+        )
+    )
     ratio = _check_complex(ratio, "ratio")
     value = _check_complex(value, "value")
     # TODO: avoid possible circular import, check if needed
@@ -3640,7 +3660,6 @@ def samplesize_proportions_2indep_onetail(
             f"diff must keep prop1 = prop2 + diff inside [0, 1], got "
             f"prop2={prop2}, diff={diff}"
         )
-    diff, prop2, power, alpha = map(_sequence_to_array, (diff, prop2, power, alpha))
 
     if alternative == "two-sided":
         alpha = alpha / 2

@@ -71,6 +71,24 @@ def test_array_like_inputs(form):
     assert_allclose(pval, 2 * stats.norm.sf(statistic), rtol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "func",
+    [
+        ddm.distance_covariance_test,
+        ddm.distance_statistics,
+        ddm.distance_covariance,
+        ddm.distance_correlation,
+    ],
+)
+@pytest.mark.parametrize("shape", [(5,), (5, 2)])
+def test_nobs_mismatch_raises(func, shape):
+    # 5 observations of x, 1-d or 2-d, and 12 of y
+    x = np.arange(np.prod(shape), dtype=float).reshape(shape)
+    y = np.arange(12.0)
+    with pytest.raises(ValueError, match="same number of observations"):
+        func(x, y)
+
+
 class TestDistDependenceMeasures:
     @classmethod
     def setup_class(cls):
