@@ -45,7 +45,10 @@ def _make_df_square(table):
     Reindex a pandas DataFrame so that it becomes square
 
     The row and column indices contain the same values, in the same
-    order.  The row and column index are extended to achieve this.
+    order.  The row and column index are extended to achieve this. The
+    union of the labels is sorted, or, if the labels cannot be sorted, in
+    the order of first appearance: the row labels, then the column labels
+    that are not row labels.
 
     Parameters
     ----------
@@ -65,8 +68,13 @@ def _make_df_square(table):
 
     # If the table is not square, make it square
     if not table.index.equals(table.columns):
-        ix = list(set(table.index) | set(table.columns))
-        ix.sort()
+        # the order of first appearance does not depend on hashing
+        ix = list(dict.fromkeys([*table.index, *table.columns]))
+        try:
+            ix = sorted(ix)
+        except TypeError:
+            # for example strings and integers
+            pass
         table = table.reindex(index=ix, columns=ix, fill_value=0)
 
     # Ensures that the rows and columns are in the same order.
@@ -515,6 +523,16 @@ class SquareTable(Table):
     missing.  Otherwise the table should be provided in a square form,
     with the (implicit) row and column categories appearing in the
     same order.
+
+    If the row and column labels differ, the categories of the square
+    table are their union, sorted, or, if the labels cannot be sorted, in
+    the order of first appearance: the row labels, then the column labels
+    that are not row labels.
+
+    .. versionchanged:: 0.16.0
+
+       Labels that cannot be sorted, such as strings and integers, raised
+       a TypeError.
     """
 
     def __init__(self, table, shift_zeros=True):
