@@ -16,6 +16,7 @@ from numpy.testing import assert_allclose, assert_almost_equal
 import pandas as pd
 import pytest
 
+from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.regression.linear_model import GLS, GLSAR, OLS, WLS
 import statsmodels.stats.sandwich_covariance as sw
 from statsmodels.tools.tools import add_constant
@@ -151,6 +152,43 @@ def test_cov_cluster_2groups_object_labels(form):
         actual, expected = [fit.cov_params()], [fit_codes.cov_params()]
     for a, e in zip(actual, expected, strict=True):
         assert_allclose(a, e, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "form", ["array", "series", "two_groups", "ols", "ols_two_way", "glm"]
+)
+def test_cov_cluster_negative_labels(form):
+    # negative integer labels raised a ValueError in the bincount of the
+    # group sums, "'list' argument must have no negative elements"
+    rng = np.random.default_rng(0)
+    exog = add_constant(rng.standard_normal(60))
+    endog = exog @ [1, 0.5] + rng.standard_normal(60)
+    res = OLS(endog, exog).fit()
+    codes0 = np.repeat(np.arange(6), 10)
+    codes1 = np.tile(np.arange(5), 12)
+    # gapped labels, some negative, in the order of the codes
+    labels0 = 5 * codes0 - 12
+    labels1 = codes1 - 10
+    if form == "array":
+        actual = sw.cov_cluster(res, labels0)
+        expected = sw.cov_cluster(res, codes0)
+    elif form == "series":
+        actual = sw.cov_cluster(res, pd.Series(labels0))
+        expected = sw.cov_cluster(res, codes0)
+    elif form == "two_groups":
+        actual = sw.cov_cluster_2groups(res, labels0, labels1)[0]
+        expected = sw.cov_cluster_2groups(res, codes0, codes1)[0]
+    else:
+        model = GLM(endog, exog) if form == "glm" else OLS(endog, exog)
+        if form == "ols_two_way":
+            groups = np.column_stack([labels0, labels1])
+            codes = np.column_stack([codes0, codes1])
+        else:
+            groups, codes = labels0, codes0
+        fit = model.fit(cov_type="cluster", cov_kwds={"groups": groups})
+        fit_codes = model.fit(cov_type="cluster", cov_kwds={"groups": codes})
+        actual, expected = fit.cov_params(), fit_codes.cov_params()
+    assert_allclose(actual, expected, rtol=1e-13)
 
 
 def test_hac_simple():

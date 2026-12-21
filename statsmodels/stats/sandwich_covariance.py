@@ -994,6 +994,10 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
         Cluster or group label of each observation. Labels that are not
         integers, e.g. strings, are recoded to integers. A single column,
         with shape (nobs, 1), is used as the 1-d array of labels.
+
+        .. versionchanged:: 0.16.0
+           Negative integer labels are accepted with
+           ``crv_type="cluster"``. They raised a ValueError.
     use_correction : bool, optional
         If True (default), apply the small sample correction.
 
@@ -1045,6 +1049,10 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
         )
 
     if crv_type == "cluster":
+        if np.min(group) < 0:
+            # the group sums count labels with bincount, which needs labels
+            # that are not negative: use the codes of the sorted labels
+            group = np.unique(group, return_inverse=True)[1]
 
         scale = S_crosssection(xu, group)
         cov_c = _HCCM2(hessian_inv, scale)

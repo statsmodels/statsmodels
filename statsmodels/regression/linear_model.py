@@ -3902,6 +3902,10 @@ class RegressionResults(base.LikelihoodModelResults):
           ``groups`` : array_like of int, required
             Integer-valued index of clusters or groups.
 
+            .. versionchanged:: 0.16.0
+
+               Negative integers are accepted. They raised a ValueError.
+
           ``use_correction``: bool, optional
             If True the sandwich covariance is calculated with a small
             sample correction.
