@@ -3337,9 +3337,9 @@ class MLEModel(tsbase.TimeSeriesModel):
 
         # Standardize the dimensions of the initial state
         if initial_state is not None:
-            initial_state = np.array(initial_state)
-            if initial_state.ndim < 2:
-                initial_state = np.atleast_2d(initial_state).T
+            initial_state = array_like(
+                initial_state, "initial_state", dtype=None, mindim=2
+            )
 
         # Construct a model that represents the simulation period
         end = min(self.nobs, iloc + nsimulations)
@@ -5306,9 +5306,9 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             # initialization): mean + L z, with L the lower triangular Cholesky
             # factor, where a pivot that is not positive (a singular matrix,
             # e.g. with states known exactly) gives a zero column
-            initial_state = np.array(initial_state)
-            if initial_state.ndim < 2:
-                initial_state = np.atleast_2d(initial_state).T
+            initial_state = array_like(
+                initial_state, "initial_state", dtype=None, mindim=2
+            )
             cov = self.predicted_state_cov[:, :, iloc]
             chol = np.zeros_like(cov)
             for j in range(len(cov)):

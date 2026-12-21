@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation import PandasWrapper, array_like, string_like
 from statsmodels.tsa.arima.tools import standardize_lag_order, validate_basic
 from statsmodels.tsa.base.tsa_model import TimeSeriesModel
 from statsmodels.tsa.statespace.tools import (
@@ -474,8 +474,9 @@ class SARIMAXSpecification:
             if exog is None:
                 exog = trend_data
             elif exog_is_pandas:
-                trend_data = pd.DataFrame(trend_data, index=exog.index,
-                                          columns=self.construct_trend_names())
+                trend_data = PandasWrapper(exog).wrap(
+                    trend_data, columns=self.construct_trend_names()
+                )
                 exog = pd.concat([trend_data, exog], axis=1)
             else:
                 exog = np.c_[trend_data, exog]
