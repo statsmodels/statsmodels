@@ -910,9 +910,7 @@ class MixedLM(base.LikelihoodModel):
             # upstream
             # TODO: this is wrong and should be handled upstream wholly
             self.data.exog_re = exog_re
-            self.exog_re = array_like(exog_re, "exog_re")
-            if self.exog_re.ndim == 1:
-                self.exog_re = self.exog_re[:, None]
+            self.exog_re = array_like(exog_re, "exog_re", mindim=2)
             # Model dimensions
             # Number of random effect covariates
             self.k_re = self.exog_re.shape[1]

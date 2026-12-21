@@ -517,9 +517,9 @@ def score_test(
                 # redundant columns are replaced by a basis, GH#5364
                 exog_extra, k_extra = _full_rank_exog_extra(model.exog, exog_extra)
             else:
-                exog_extra = array_like(exog_extra, "exog_extra", dtype=np.floating)
-                if exog_extra.ndim == 1:
-                    exog_extra = exog_extra[:, None]
+                exog_extra = array_like(
+                    exog_extra, "exog_extra", dtype=np.floating, mindim=2
+                )
                 k_extra = exog_extra.shape[1]
             ex = np.column_stack((model.exog, exog_extra))
 

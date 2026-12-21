@@ -314,10 +314,12 @@ class PoissonDiagnostic(CountDiagnostic):
                 res = test_poisson_zeroinflation_broek(self.results)
             else:
                 exog_infl = array_like(
-                    exog_infl, "exog_infl", dtype=np.floating, allow_complex=False
+                    exog_infl,
+                    "exog_infl",
+                    dtype=np.floating,
+                    mindim=2,
+                    allow_complex=False,
                 )
-                if exog_infl.ndim == 1:
-                    exog_infl = exog_infl[:, None]
                 res = test_poisson_zeroinflation_jh(self.results, exog_infl=exog_infl)
 
         return res
