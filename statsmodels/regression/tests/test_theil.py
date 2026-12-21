@@ -17,6 +17,8 @@ import pytest
 from scipy import stats
 
 import statsmodels.api as sm
+import statsmodels.formula
+import statsmodels.formula.api as smf
 from statsmodels.regression.linear_model import GLS, OLS, WLS
 from statsmodels.regression.penalized import (
     CompatibilityTestResult,
@@ -558,6 +560,48 @@ def test_formula():
     assert_equal(mod_default.r_matrix, np.eye(3)[1:])
 
 
+@pytest.fixture(params=["patsy", "formulaic"])
+def formula_engine(request, monkeypatch):
+    pytest.importorskip(request.param)
+    monkeypatch.setattr(statsmodels.formula.options, "formula_engine", request.param)
+    return request.param
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+@pytest.mark.parametrize("restrictions", ["array", "str", "default"])
+def test_smf_theilgls(formula_engine, restrictions):
+    # the same fit as TheilGLS on the design built by hand, whose columns are
+    # in the order of the formula design: the intercept first
+    data = textile_frame()
+    endog = data["lconsump"].to_numpy()
+    exog = np.column_stack((np.ones(len(endog)), data[["lincome", "lprice"]]))
+    r_matrix = np.array([[0.0, 1, 0], [0, 0, 1]])
+    if restrictions == "default":
+        # shrink both slopes towards zero, not the intercept
+        kwds = {}
+        res = TheilGLS(endog, exog).fit(pen_weight=0.5)
+    else:
+        kwds = {"sigma_prior": TEXTILE_PSI}
+        if restrictions == "array":
+            kwds.update(r_matrix=r_matrix, q_matrix=TEXTILE_Q)
+        else:
+            kwds["r_matrix"] = "lincome = 1, lprice + 0.7 = 0"
+        mod = TheilGLS(endog, exog, r_matrix, TEXTILE_Q, TEXTILE_PSI)
+        res = mod.fit(pen_weight=0.5)
+
+    mod_f = smf.theilgls("lconsump ~ lincome + lprice", data, **kwds)
+    assert isinstance(mod_f, TheilGLS)
+    assert_equal(mod_f.exog_names, ["Intercept", "lincome", "lprice"])
+    assert_equal(mod_f.r_matrix, r_matrix)
+    res_f = mod_f.fit(pen_weight=0.5)
+    assert_allclose(res_f.params.to_numpy(), res.params, rtol=1e-12)
+    assert_allclose(res_f.bse.to_numpy(), res.bse, rtol=1e-12)
+    assert_allclose(res_f.hat_matrix_trace, res.hat_matrix_trace, rtol=1e-12)
+    assert res_f.params.index.equals(pd.Index(mod_f.exog_names))
+    predicted = res_f.predict(data.iloc[:3])
+    assert_allclose(predicted, res.fittedvalues[:3], rtol=1e-12)
+
+
 def test_missing_drop():
     endog, exog, r_mat, q_mat, psi, _, sigma_het = stack_data()
     res = TheilGLS(
@@ -701,6 +745,7 @@ def test_errors():
 
 def test_api():
     assert sm.TheilGLS is TheilGLS
+    assert "theilgls" in smf.__all__
 
 
 def test_pickle_remove_data():

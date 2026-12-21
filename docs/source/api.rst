@@ -258,6 +258,7 @@ details.
    ~statsmodels.formula.api.wls
    ~statsmodels.formula.api.ols
    ~statsmodels.formula.api.glsar
+   ~statsmodels.formula.api.theilgls
    ~statsmodels.formula.api.mixedlm
    ~statsmodels.formula.api.glm
    ~statsmodels.formula.api.gee
