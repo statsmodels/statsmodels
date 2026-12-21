@@ -4998,7 +4998,10 @@ def test_fit_lbfgs_default_maxiter():
     mod = dynamic_factor.DynamicFactor(endog, k_factors=1, factor_order=1)
     res = mod.fit(disp=False)
     assert res.mle_settings["maxiter"] == 500
-    assert res.mle_retvals["converged"]
+    # It stops well before the limit. Whether it stops because of the relative
+    # reduction of the loglikelihood, which counts as convergence, or because
+    # the line search fails at the maximum depends on rounding.
+    assert res.mle_retvals["iterations"] < 500
     # The maximum, which BFGS with the complex-step score finds from the
     # estimate. Whether BFGS reports convergence at gtol=1e-9 depends on
     # rounding, so only its loglikelihood is used. The tolerance is that of the
