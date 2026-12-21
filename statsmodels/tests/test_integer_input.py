@@ -718,6 +718,22 @@ def _ordinal_association(make):
     )
 
 
+def _gee_autoregressive(make):
+    # the distances of uint8 times wrapped around when the rows of a group
+    # were not in the order of the times
+    rng = np.random.default_rng(1221)
+    n_groups, days = 40, np.array([0, 7, 14, 28, 56])
+    groups = np.repeat(np.arange(n_groups), days.size)
+    time = np.concatenate([rng.permutation(days) for _ in range(n_groups)])
+    exog = sm.add_constant(rng.standard_normal((groups.size, 2)))
+    endog = exog @ [1.0, 0.5, -0.3] + np.repeat(rng.standard_normal(n_groups), 5)
+    endog += rng.standard_normal(groups.size)
+    cov_struct = sm.cov_struct.Autoregressive(grid=False)
+    mod = sm.GEE(endog, exog, groups, time=_fixed(make, time), cov_struct=cov_struct)
+    res = mod.fit()
+    return res.params, res.bse, res.cov_struct.dep_params
+
+
 CASES = {
     "ARIMA": _arima,
     "GLM exposure": _glm_exposure,
@@ -780,6 +796,7 @@ CASES = {
     ).start_params,
     "binom_test and binom_tost": _binom_test,
     "test_ordinal_association": _ordinal_association,
+    "GEE time with Autoregressive": _gee_autoregressive,
 }
 
 
