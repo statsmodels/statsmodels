@@ -12,6 +12,7 @@ License: BSD-3
 
 from statsmodels.compat.platform import PLATFORM_WIN32
 
+import copy
 import io
 
 import numpy as np
@@ -625,6 +626,71 @@ def test_cov_type_none():
     mod = ARIMA(endog[:50], trend="c")
     res = mod.fit(cov_type="none")
     assert_allclose(res.cov_params(), np.nan)
+
+
+@pytest.mark.parametrize(
+    "method, use_exog, nested",
+    [
+        ("innovations_mle", False, {"minimize_kwargs": {"method": "BFGS"}}),
+        ("innovations_mle", True, {"minimize_kwargs": {"method": "BFGS"}}),
+        ("statespace", True, {"fit_kwargs": {"maxiter": 100}}),
+    ],
+)
+def test_fit_nested_method_kwargs_unchanged(method, use_exog, nested):
+    # The estimators added options with maxiter, or disp=0, to the
+    # dictionaries in method_kwargs, directly or through GLS with exog. A new
+    # method_kwargs for each fit, so that only the nested dictionaries are
+    # reused
+    endog, exog = _arma11_data(100)
+    if not use_exog:
+        exog = None
+    else:
+        endog = endog + 2 * exog
+    mod = ARIMA(endog, exog=exog, order=(1, 0, 1), trend="n")
+    original = copy.deepcopy(nested)
+    res = mod.fit(method=method, gls=use_exog, method_kwargs=dict(nested))
+    assert nested == original
+    res2 = mod.fit(method=method, gls=use_exog, method_kwargs=dict(nested))
+    assert nested == original
+    assert_allclose(res2.params, res.params, rtol=1e-13)
+
+
+@pytest.mark.parametrize("method", ["append", "extend", "apply"])
+def test_append_extend_apply_fit_kwargs_unchanged(method):
+    # The covariance of the results was added to fit_kwargs, so that a second
+    # call with it raised a ValueError
+    endog, _ = _arma11_data(120)
+    res = ARIMA(endog[:100], order=(1, 0, 1), trend="n").fit()
+    fit_kwargs = {"transformed": True}
+    new = getattr(res, method)(endog[100:], fit_kwargs=fit_kwargs)
+    assert fit_kwargs == {"transformed": True}
+    new2 = getattr(res, method)(endog[100:], fit_kwargs=fit_kwargs)
+    assert fit_kwargs == {"transformed": True}
+    assert_allclose(new2.llf, new.llf, rtol=1e-13)
+    assert_allclose(new2.bse, new.bse, rtol=1e-13)
+
+
+@pytest.mark.parametrize("method", ["append", "apply"])
+def test_append_apply_refit_fit_kwargs_unchanged(method):
+    # A refit added the parameters of the results to fit_kwargs as
+    # start_params. After a call without refit, a refit with the same
+    # dictionary reported the covariance of the results instead of its own.
+    endog, _ = _arma11_data(140)
+    res = ARIMA(endog[:100], order=(1, 0, 1), trend="n").fit()
+    other = ARIMA(endog[40:], order=(1, 0, 1), trend="n").fit()
+    new_endog = endog[100:]
+    fit_kwargs = {"transformed": True}
+    getattr(res, method)(new_endog, fit_kwargs=fit_kwargs)
+    refit = getattr(res, method)(new_endog, refit=True, fit_kwargs=fit_kwargs)
+    assert fit_kwargs == {"transformed": True}
+    desired = getattr(res, method)(new_endog, refit=True)
+    assert_allclose(refit.params, desired.params, rtol=1e-13)
+    assert_allclose(refit.bse, desired.bse, rtol=1e-13)
+    # The start parameters are those of the results the method is called on
+    refit = getattr(other, method)(new_endog, refit=True, fit_kwargs=fit_kwargs)
+    assert fit_kwargs == {"transformed": True}
+    desired = getattr(other, method)(new_endog, refit=True)
+    assert_allclose(refit.params, desired.params, rtol=1e-13)
 
 
 def test_nonstationary_gls_error():
