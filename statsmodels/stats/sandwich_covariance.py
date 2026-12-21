@@ -1088,6 +1088,12 @@ def cov_cluster_2groups(
           A DataFrame with two columns is accepted. It raised an error.
     group2 : ndarray, optional
        Group/cluster indicator for the second cluster dimension.
+
+       .. versionchanged:: 0.16.0
+
+          Labels in object arrays, e.g. a Series of strings or a DataFrame
+          with a column of strings, are accepted in `group` and `group2`.
+          They raised a TypeError.
     use_correction : bool, optional
        If true (default), then the small sample correction factor is used.
     crv_type : {"cluster"}, optional
@@ -1153,10 +1159,17 @@ def cov_cluster_2groups(
     )
 
     # cov of cluster formed by intersection of two groups
+    # combine_indices cannot view object arrays, e.g. a Series of strings, as
+    # records: each group enters by its integer codes, in the order of its
+    # sorted labels, which form the same clusters
 
+    codes = tuple(
+        np.unique(np.asarray(g), return_inverse=True)[1].ravel()
+        for g in (group0, group1)
+    )
     cov01 = cov_cluster(
         results,
-        combine_indices(group)[0],
+        combine_indices(codes)[0],
         use_correction=use_correction,
         crv_type=crv_type,
     )

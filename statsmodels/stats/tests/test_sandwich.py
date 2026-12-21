@@ -118,6 +118,41 @@ def test_cov_cluster_2groups_dataframe():
             sw.cov_cluster_2groups(res, bad)
 
 
+@pytest.mark.parametrize(
+    "form", ["series", "series_both", "frame", "object_array", "fit"]
+)
+def test_cov_cluster_2groups_object_labels(form):
+    # labels in object arrays raised a TypeError in combine_indices, "Cannot
+    # change data-type for array of references"
+    rng = np.random.default_rng(0)
+    exog = add_constant(rng.standard_normal(60))
+    endog = exog @ [1, 0.5] + rng.standard_normal(60)
+    res = OLS(endog, exog).fit()
+    codes0 = np.repeat(np.arange(6), 10)
+    codes1 = np.tile(np.arange(5), 12)
+    labels0 = pd.Series(np.array(["f0", "f1", "f2", "f3", "f4", "f5"])[codes0])
+    labels1 = pd.Series(np.array(list("vwxyz"))[codes1])
+    expected = sw.cov_cluster_2groups(res, codes0, codes1)
+    frame = pd.DataFrame({"firm": codes0, "year": labels1})
+    if form == "series":
+        actual = sw.cov_cluster_2groups(res, pd.Series(codes0), labels1)
+    elif form == "series_both":
+        actual = sw.cov_cluster_2groups(res, labels0, labels1)
+    elif form == "frame":
+        actual = sw.cov_cluster_2groups(res, frame)
+    elif form == "object_array":
+        actual = sw.cov_cluster_2groups(res, frame.to_numpy())
+        assert frame.to_numpy().dtype == object
+    else:
+        model = OLS(endog, exog)
+        fit = model.fit(cov_type="cluster", cov_kwds={"groups": frame})
+        groups = np.column_stack([codes0, codes1])
+        fit_codes = model.fit(cov_type="cluster", cov_kwds={"groups": groups})
+        actual, expected = [fit.cov_params()], [fit_codes.cov_params()]
+    for a, e in zip(actual, expected, strict=True):
+        assert_allclose(a, e, rtol=1e-13)
+
+
 def test_hac_simple():
     from statsmodels.datasets import macrodata
     d2 = macrodata.load_pandas().data
