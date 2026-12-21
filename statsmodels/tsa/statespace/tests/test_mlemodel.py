@@ -2115,7 +2115,9 @@ def test_dynamic_factor_fit_explosive_region():
     )
     res = mod.fit(method="nm", maxiter=20000, disp=False)
     mod_stationary = dynamic_factor.DynamicFactor(endog, k_factors=1, factor_order=1)
-    res_stationary = mod_stationary.fit(disp=False)
+    # L-BFGS-B takes 49 or 50 iterations, depending on the SciPy version;
+    # with the default maxiter=50 it did not converge with SciPy 1.14
+    res_stationary = mod_stationary.fit(maxiter=200, disp=False)
     assert res_stationary.mle_retvals["converged"]
     assert res.mle_retvals["converged"]
     assert abs(res.params[-1]) < 1
@@ -4847,14 +4849,14 @@ def _nile_arma():
 def test_fit_converged_short_of_maximum_warns(fixed):
     # L-BFGS-B stops with its relative reduction test (factr) about 1 short of
     # the maximum of the loglikelihood of this model in the units of the data,
-    # and reports convergence. The fit is not polished.
+    # and reports convergence
     mod = _nile_arma()
     if fixed:
         with pytest.warns(ConvergenceWarning, match="reported convergence"):
-            res = mod.fit_constrained({"ma.L1": -0.2}, disp=False, polish=False)
+            res = mod.fit_constrained({"ma.L1": -0.2}, disp=False)
     else:
         with pytest.warns(ConvergenceWarning, match="reported convergence"):
-            res = mod.fit(disp=False, polish=False)
+            res = mod.fit(disp=False)
     retvals = res.mle_retvals
     assert retvals["converged"]
     assert "FACTR" in retvals["message"]
@@ -4910,13 +4912,9 @@ def test_fit_converged_at_boundary_does_not_warn():
 
 @pytest.mark.parametrize("method", ["lbfgs", "nm"])
 def test_fit_converged_check_skipped(method):
-    # Neither warn_convergence=False without the polish nor another method
-    # are checked
+    # Neither warn_convergence=False nor another method are checked
     mod = _nile_arma()
-    if method == "lbfgs":
-        kwargs = {"warn_convergence": False, "polish": False}
-    else:
-        kwargs = {"maxiter": 1000}
+    kwargs = {"warn_convergence": False} if method == "lbfgs" else {"maxiter": 1000}
     with warnings.catch_warnings():
         warnings.simplefilter("error", ConvergenceWarning)
         res = mod.fit(method=method, disp=False, **kwargs)
@@ -4930,7 +4928,7 @@ def test_fit_converged_check_skips_failed_points(error, monkeypatch):
     # A trial point of the check where the loglikelihood raises is skipped:
     # the first trial point fails, and a shorter step is tried
     mod = _nile_arma()
-    res = mod.fit(disp=False, warn_convergence=False, polish=False)
+    res = mod.fit(disp=False, warn_convergence=False)
     loglike = mod.loglike
     calls = []
 
@@ -4957,7 +4955,7 @@ def test_fit_converged_check_not_finite(where, monkeypatch):
     # transformation that is not finite no step, without an error or a
     # warning
     mod = _nile_arma()
-    res = mod.fit(disp=False, warn_convergence=False, polish=False)
+    res = mod.fit(disp=False, warn_convergence=False)
     if where == "score":
         score_obs = mod.score_obs
 
@@ -4987,227 +4985,3 @@ def test_fit_converged_check_not_finite(where, monkeypatch):
     assert np.isnan(found)
     # The model is left at the estimate
     assert_allclose(mod.ssm["state_cov"], [[res.params[-1]]], rtol=1e-12)
-
-
-def test_fit_lbfgs_default_maxiter():
-    # L-BFGS-B takes about 70 iterations for this dynamic factor model. With
-    # maxiter=50, the default before 0.16.0, it stopped about 7 short of the
-    # maximum, and with the default of 500 it reaches it.
-    dta = macrodata.load_pandas().data[["realgdp", "realcons", "realinv"]]
-    endog = np.diff(np.log(dta.to_numpy()), axis=0)
-    mod = dynamic_factor.DynamicFactor(endog, k_factors=1, factor_order=1)
-    res = mod.fit(disp=False)
-    assert res.mle_settings["maxiter"] == 500
-    assert res.mle_retvals["converged"]
-    # The maximum, which BFGS with the complex-step score finds from the
-    # estimate. The tolerance is that of the convergence check, well above the
-    # difference of about 7e-4 that is left.
-    desired = mod.fit(
-        start_params=res.params,
-        method="bfgs",
-        optim_score="approx",
-        gtol=1e-9,
-        maxiter=1000,
-        disp=False,
-    )
-    assert desired.mle_retvals["converged"]
-    assert_allclose(res.llf, desired.llf, rtol=0, atol=0.01)
-    # A maxiter that is given is used
-    with pytest.warns(ConvergenceWarning, match="failed to converge"):
-        short = mod.fit(disp=False, maxiter=50)
-    assert short.mle_settings["maxiter"] == 50
-    assert not short.mle_retvals["converged"]
-    assert desired.llf - short.llf > 1
-
-
-@pytest.mark.parametrize("method", ["bfgs", "nm"])
-def test_fit_default_maxiter_other_methods(method):
-    # The default maxiter of the other methods is still 50
-    res = _nile_arma().fit(method=method, disp=False, warn_convergence=False)
-    assert res.mle_settings["maxiter"] == 50
-
-
-def _lgdp_arima():
-    # L-BFGS-B stops with a failed line search about 0.018 short of the
-    # maximum of the loglikelihood of this model: the growth rates as
-    # fractions are in small units
-    endog = np.log(macrodata.load_pandas().data["realgdp"].to_numpy())
-    return sarimax.SARIMAX(endog, order=(1, 1, 0))
-
-
-@pytest.mark.parametrize("converged", [True, False])
-def test_fit_polish(converged):
-    # A fit that converged short of the maximum (Nile) and one that did not
-    # converge (log GDP) are polished to the maximum, without a warning
-    mod = _nile_arma() if converged else _lgdp_arima()
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", ConvergenceWarning)
-        res = mod.fit(disp=False)
-    # The results and settings of L-BFGS-B are kept
-    retvals = res.mle_retvals
-    assert retvals["converged"] is converged
-    assert ("FACTR" if converged else "ABNORMAL") in retvals["message"]
-    assert res.mle_settings["optimizer"] == "lbfgs"
-    # The maximum, which BFGS finds from the estimate. The tolerance is well
-    # above the difference of at most 6e-5 that is left, and well below the
-    # differences of 1.08 and 0.018 without the polish.
-    desired = mod.fit(
-        start_params=res.params,
-        method="bfgs",
-        gtol=1e-9,
-        maxiter=1000,
-        disp=False,
-        warn_convergence=False,
-    )
-    assert_allclose(res.llf, desired.llf, rtol=0, atol=1e-3)
-    # The check at the estimate finds nothing
-    assert retvals["predicted_gain"] < 0.01
-    assert np.isnan(retvals["found_gain"])
-    # The estimate is the point of the optimizer
-    params = mod.handle_params(res.mlefit.params, transformed=False)
-    assert_allclose(params, res.params, rtol=1e-13)
-    polish = retvals["polish"]
-    assert polish["ran"]
-    assert polish["converged"]
-    assert polish["steps"] > 0
-    assert polish["iterations"] > 0
-    assert isinstance(polish["message"], str)
-    assert_allclose(polish["llf_after"], res.llf, rtol=1e-13)
-    # Without the polish, the fit stops short and warns
-    match = "reported convergence" if converged else "failed to converge"
-    with pytest.warns(ConvergenceWarning, match=match):
-        unpolished = mod.fit(disp=False, polish=False)
-    assert "polish" not in unpolished.mle_retvals
-    assert_allclose(polish["llf_before"], unpolished.llf, rtol=1e-13)
-    assert desired.llf - unpolished.llf > 0.01
-
-
-def test_fit_polish_fixed_params():
-    # The polish of a fit with a fixed parameter keeps it fixed and reaches
-    # the maximum of the other parameters
-    mod = _nile_arma()
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", ConvergenceWarning)
-        res = mod.fit_constrained({"ma.L1": -0.2}, disp=False)
-    assert res.mle_retvals["polish"]["ran"]
-    assert res.params[2] == -0.2
-    free = res._free_params_index
-    desired = mod.fit_constrained(
-        {"ma.L1": -0.2},
-        start_params=res.params[free],
-        method="bfgs",
-        gtol=1e-9,
-        maxiter=1000,
-        disp=False,
-        warn_convergence=False,
-    )
-    assert_allclose(res.llf, desired.llf, rtol=0, atol=1e-3)
-    assert desired.llf - res.mle_retvals["polish"]["llf_before"] > 0.01
-
-
-def test_fit_polish_maxiter_given():
-    # A fit that did not converge with a maxiter that is given is not
-    # polished, and it warns as without the polish
-    mod = _lgdp_arima()
-    with pytest.warns(ConvergenceWarning, match="Maximum Likelihood"):
-        res = mod.fit(disp=False, maxiter=500)
-    assert res.mle_retvals["polish"] == {"ran": False}
-    assert "predicted_gain" not in res.mle_retvals
-    unpolished = mod.fit(disp=False, warn_convergence=False, polish=False)
-    assert_allclose(res.llf, unpolished.llf, rtol=1e-13)
-    # A converged fit is polished, also with warn_convergence=False
-    unpolished = _nile_arma().fit(disp=False, warn_convergence=False, polish=False)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", ConvergenceWarning)
-        res = _nile_arma().fit(disp=False, maxiter=500, warn_convergence=False)
-    assert res.mle_retvals["polish"]["ran"]
-    assert res.mle_retvals["polish"]["converged"]
-    assert res.llf - unpolished.llf > 1
-
-
-def test_fit_polish_not_needed():
-    # A fit that is at the maximum is not polished
-    endog = 10 * np.log(macrodata.load_pandas().data["realgdp"].to_numpy())
-    mod = structural.UnobservedComponents(endog, "lltrend")
-    res = mod.fit(disp=False)
-    assert res.mle_retvals["polish"] == {"ran": False}
-    unpolished = mod.fit(disp=False, polish=False)
-    assert_allclose(res.params, unpolished.params, rtol=1e-13)
-
-
-def test_fit_polish_still_short_warns(monkeypatch):
-    # If the polish does not reach the maximum, the fit warns as without it.
-    # Here BFGS cannot evaluate the score and only one step is taken.
-    mod = _nile_arma()
-
-    def failing_score(*args, **kwargs):
-        raise ValueError("cannot evaluate")
-
-    monkeypatch.setattr(mod, "score", failing_score)
-    monkeypatch.setattr("statsmodels.tsa.statespace.mlemodel._POLISH_STEPS", 1)
-    with pytest.warns(ConvergenceWarning, match="reported convergence"):
-        res = mod.fit(disp=False)
-    polish = res.mle_retvals["polish"]
-    assert polish["steps"] == 1
-    assert polish["iterations"] == 0
-    assert polish["message"] == "ValueError: cannot evaluate"
-    assert not polish["converged"]
-    assert polish["llf_after"] > polish["llf_before"]
-    assert_allclose(res.llf, polish["llf_after"], rtol=1e-13)
-    assert res.mle_retvals["found_gain"] > 0.01
-
-
-def test_fit_polish_steps_end_at_failed_point(monkeypatch):
-    # The steps of the polish end at a point where the scores cannot be
-    # evaluated, and BFGS starts from the last point reached
-    mod = _nile_arma()
-    opg_step = mod._opg_step
-    calls = []
-
-    def failing_step(*args, **kwargs):
-        calls.append(1)
-        # The first call is the check of the estimate of L-BFGS-B
-        if len(calls) == 2:
-            raise np.linalg.LinAlgError("cannot evaluate")
-        return opg_step(*args, **kwargs)
-
-    monkeypatch.setattr(mod, "_opg_step", failing_step)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", ConvergenceWarning)
-        res = mod.fit(disp=False)
-    polish = res.mle_retvals["polish"]
-    assert polish["steps"] == 0
-    assert polish["iterations"] > 0
-    assert polish["converged"]
-    assert polish["llf_after"] - polish["llf_before"] > 1
-
-
-def test_fit_polish_step_follows_transformation():
-    # Near the bound of the autoregressive coefficient, the step of the
-    # untransformed parameters, mapped from the step of the transformed ones,
-    # moves it from 1 to -1. There the loglikelihood of this model, with the
-    # regression coefficients in the state, is evaluated inaccurately and is
-    # far higher than at the maximum. The polish does not take such a step.
-    data = results_sarimax.friedman2_mle["data"]
-    exog = np.column_stack([np.ones(len(data["m2"])), data["m2"]]) / 10.0
-    mod = sarimax.SARIMAX(
-        np.asarray(data["consump"]),
-        exog=exog,
-        order=(1, 0, 1),
-        mle_regression=False,
-        simple_differencing=True,
-        hamilton_representation=True,
-    )
-    params = np.array([0.999999, 0.253246, 100.793527])
-    unconstrained = mod.untransform_params(params)
-    llf = mod.loglike(params)
-    _, point, value = mod._opg_step(params, unconstrained, llf, 1e-4)
-    assert mod.transform_params(point)[0] < -0.99
-    assert value - llf > 100
-    _, point, value = mod._opg_step(params, unconstrained, llf, 1e-4, linear=True)
-    assert point is None or mod.transform_params(point)[0] > 0.99
-    # The polished fit stays close to the maximum near 1
-    with warns_or_none(ConvergenceWarning, match="The optimizer reported"):
-        res = mod.fit(disp=False)
-    assert res.params[0] > 0.9
-    assert res.llf < -336
