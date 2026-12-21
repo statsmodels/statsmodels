@@ -146,7 +146,14 @@ class GLM(base.LikelihoodModel):
         degree of freedom.
     df_resid : float
         Residual degrees of freedom is equal to the number of observation n
-        minus the number of regressors p.
+        minus the number of regressors p. With frequency weights this uses
+        the sum of the weights in place of n.
+
+        .. versionchanged:: 0.16.0
+
+           Fitting raises a ``ValueError`` when frequency weights sum to
+           less than the number of parameters. ``df_resid`` was negative,
+           and a Pearson or deviance scale was negative.
     endog : ndarray
         See Notes.  Note that `endog` is a reference to the data so that if
         data is already an array and it is changed, then `endog` changes
@@ -341,6 +348,12 @@ class GLM(base.LikelihoodModel):
 
        The ``DomainWarning`` for ``endog`` outside of the support was added.
        Before, such data were fit without a warning.
+
+    .. versionchanged:: 0.16.0
+
+       Fitting raises a ``ValueError`` when frequency weights sum to less
+       than the number of parameters. The residual degrees of freedom were
+       negative, and a Pearson or deviance scale was negative.
 
     .. versionchanged:: 0.16.0
 
@@ -1783,7 +1796,21 @@ class GLM(base.LikelihoodModel):
            for a canonical link are halved, so that the fit of the Gamma
            family with its inverse power link no longer ends with negative
            fitted values.
+
+        .. versionchanged:: 0.16.0
+
+           Frequency weights whose sum is smaller than the number of
+           parameters raise a ``ValueError``. The residual degrees of
+           freedom were negative, and a Pearson or deviance scale was
+           negative.
         """
+        if self.df_resid < 0:
+            raise ValueError(
+                "The sum of freq_weights is smaller than the number of "
+                "parameters, so df_resid would be negative. Frequency "
+                "weights count repeated observations; use var_weights "
+                "when the weights are not frequencies."
+            )
         if isinstance(scale, str):
             scale = string_like(scale, "scale", options=("x2", "dev"))
         elif scale is not None:
