@@ -158,7 +158,7 @@ cdef void {{prefix}}seek_transition_matrices({{prefix}}Statespace model, int t):
 # ## Kalman filter
 cdef class {{prefix}}KalmanFilter(object):
     """
-    {{prefix}}KalmanFilter(model, filter_method=FILTER_CONVENTIONAL, inversion_method=INVERT_UNIVARIATE | SOLVE_CHOLESKY, stability_method=STABILITY_FORCE_SYMMETRY, filter_timing=TIMING_INIT_PREDICTED, tolerance=1e-19)
+    {{prefix}}KalmanFilter(model, filter_method=FILTER_CONVENTIONAL, inversion_method=INVERT_UNIVARIATE | SOLVE_CHOLESKY, stability_method=STABILITY_FORCE_SYMMETRY, filter_timing=TIMING_INIT_PREDICTED, tolerance=1e-26)
 
     A representation of the Kalman filter recursions.
 
@@ -386,7 +386,7 @@ cdef class {{prefix}}KalmanFilter(object):
                  int stability_method=STABILITY_FORCE_SYMMETRY,
                  int conserve_memory=MEMORY_STORE_ALL,
                  int filter_timing=TIMING_INIT_PREDICTED,
-                 np.float64_t tolerance=1e-19,
+                 np.float64_t tolerance=1e-26,
                  int loglikelihood_burn=0):
 
         # Save the model
@@ -1308,6 +1308,10 @@ cdef class {{prefix}}KalmanFilter(object):
             blas_int k_states2 = self.k_states2
             blas_int k_endog2 = self.k_endog2
             blas_int k_endogstates = self.k_endogstates
+            {{cython_type}} * state_cov
+            {{if combined_prefix != 'd'}}
+            np.float64_t scale
+            {{endif}}
         # Indices for arrays that may or may not be stored completely
         cdef:
             int forecast_cov_t = self.t
@@ -1332,23 +1336,34 @@ cdef class {{prefix}}KalmanFilter(object):
             #
             # `tmp0` array used here, dimension $(m \times m)$
             # `tmp00` array used here, dimension $(1 \times 1)$
+            #
+            # The filter has converged once the sum of the squared changes
+            # in the predicted state covariance matrix is less than
+            # `tolerance` times the sum of its squared elements. Relative to
+            # the size of the matrix, the period of convergence does not
+            # depend on the units of the data
             if self.filter_timing == TIMING_INIT_PREDICTED:
                 blas.{{prefix}}copy(&k_states2, self._input_state_cov, &inc, self._tmp0, &inc)
                 blas.{{prefix}}axpy(&k_states2, &gamma, self._predicted_state_cov, &inc, self._tmp0, &inc)
+                state_cov = self._predicted_state_cov
             else:
                 # t >= nobs_diffuse + 1 > 0 here
                 blas.{{prefix}}copy(&k_states2, &self.predicted_state_cov[0,0,predicted_cov_t], &inc, self._tmp0, &inc)
                 blas.{{prefix}}axpy(&k_states2, &gamma, &self.predicted_state_cov[0,0,predicted_cov_t-1], &inc, self._tmp0, &inc)
+                state_cov = &self.predicted_state_cov[0,0,predicted_cov_t]
 
 
             {{if combined_prefix == 'd'}}
-            if blas.{{prefix}}dot(&k_states2, self._tmp0, &inc, self._tmp0, &inc) < self.tolerance:
+            if (blas.{{prefix}}dot(&k_states2, self._tmp0, &inc, self._tmp0, &inc) <
+                    self.tolerance * blas.{{prefix}}dot(&k_states2, state_cov, &inc, state_cov, &inc)):
                 self.converged = 1
                 self.period_converged = self.t
 
             {{else}}
+            blas.{{prefix}}gemv("N", &inc, &k_states2, &alpha, state_cov, &inc, state_cov, &inc, &beta, self._tmp00, &inc)
+            scale = {{combined_prefix}}abs(self._tmp00[0])
             blas.{{prefix}}gemv("N", &inc, &k_states2, &alpha, self._tmp0, &inc, self._tmp0, &inc, &beta, self._tmp00, &inc)
-            if {{combined_prefix}}abs(self._tmp00[0]) < self.tolerance:
+            if {{combined_prefix}}abs(self._tmp00[0]) < self.tolerance * scale:
                 self.converged = 1
                 self.period_converged = self.t
             {{endif}}
