@@ -1067,6 +1067,21 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
     return cov_c
 
 
+def _combine_groups(*groups):
+    """
+    Integer codes of the clusters formed by the intersection of groups
+
+    combine_indices views the stacked groups as records, which fails for
+    object arrays, e.g. a Series of strings. Each group enters by its integer
+    codes, in the order of its sorted labels, which form the same clusters as
+    the labels, in the same order.
+    """
+    codes = tuple(
+        np.unique(np.asarray(g), return_inverse=True)[1].ravel() for g in groups
+    )
+    return combine_indices(codes)[0]
+
+
 def cov_cluster_2groups(
     results, group, group2=None, use_correction=True, crv_type="cluster"
 ):
@@ -1159,17 +1174,10 @@ def cov_cluster_2groups(
     )
 
     # cov of cluster formed by intersection of two groups
-    # combine_indices cannot view object arrays, e.g. a Series of strings, as
-    # records: each group enters by its integer codes, in the order of its
-    # sorted labels, which form the same clusters
 
-    codes = tuple(
-        np.unique(np.asarray(g), return_inverse=True)[1].ravel()
-        for g in (group0, group1)
-    )
     cov01 = cov_cluster(
         results,
-        combine_indices(codes)[0],
+        _combine_groups(group0, group1),
         use_correction=use_correction,
         crv_type=crv_type,
     )
