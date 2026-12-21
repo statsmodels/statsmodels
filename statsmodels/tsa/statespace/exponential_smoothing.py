@@ -7,6 +7,7 @@ License: BSD-3
 
 import numpy as np
 import pandas as pd
+from scipy.special import expit
 
 from statsmodels.base.data import PandasData
 import statsmodels.base.wrapper as wrap
@@ -439,7 +440,7 @@ class ExponentialSmoothing(MLEModel):
         # Alpha in (0, 1)
         low, high = self.bounds[0]
         constrained[0] = (
-            1 / (1 + np.exp(-unconstrained[0])) * (high - low) + low)
+            expit(unconstrained[0]) * (high - low) + low)
         i = 1
 
         # Beta in (0, alpha)
@@ -447,7 +448,7 @@ class ExponentialSmoothing(MLEModel):
             low, high = self.bounds[1]
             high = min(high, constrained[0])
             constrained[i] = (
-                1 / (1 + np.exp(-unconstrained[i])) * (high - low) + low)
+                expit(unconstrained[i]) * (high - low) + low)
             i += 1
 
         # Gamma in (0, 1 - alpha)
@@ -455,14 +456,14 @@ class ExponentialSmoothing(MLEModel):
             low, high = self.bounds[2]
             high = min(high, 1 - constrained[0])
             constrained[i] = (
-                1 / (1 + np.exp(-unconstrained[i])) * (high - low) + low)
+                expit(unconstrained[i]) * (high - low) + low)
             i += 1
 
         # Phi in bounds (e.g., default is [0.8, 0.98])
         if self.damped_trend:
             low, high = self.bounds[3]
             constrained[i] = (
-                1 / (1 + np.exp(-unconstrained[i])) * (high - low) + low)
+                expit(unconstrained[i]) * (high - low) + low)
             i += 1
 
         # sigma^2 positive

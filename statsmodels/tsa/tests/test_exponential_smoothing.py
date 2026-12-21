@@ -862,6 +862,30 @@ def test_prediction_results(austourists_model_fit):
     assert np.all(~np.isnan(summary["mean"]))
 
 
+def test_prediction_results_endog_out_of_sample(austourists, monkeypatch):
+    # The observed values of the predictions are NaN out of the sample. They
+    # were an uninitialized array times NaN, which warns if the memory holds
+    # a signaling NaN. Here np.empty fills its arrays with one
+    model = ETSModel(austourists, error="add", trend="add")
+    # alpha, beta, initial level and trend
+    res = model.smooth([0.3, 0.1, 30.0, 0.5], param_index="names")
+    empty = np.empty
+
+    def empty_signaling_nan(*args, **kwargs):
+        out = empty(*args, **kwargs)
+        if out.dtype == np.float64:
+            out.view(np.uint64)[...] = 0x7FF0000000000001
+        return out
+
+    monkeypatch.setattr(np, "empty", empty_signaling_nan)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        pred = res.get_prediction(start=64, end=71)
+    monkeypatch.undo()
+    assert_allclose(pred.endog[:4], austourists.iloc[-4:], rtol=1e-15)
+    assert np.isnan(pred.endog[4:]).all()
+
+
 @pytest.fixture
 def statespace_comparison(austourists):
     ets_model = ETSModel(
