@@ -18,6 +18,12 @@ def atleast_2dcols(x):
     """
     Return an array with at least two dimensions, a 1-d array as a column
 
+    .. deprecated:: 0.16.0
+
+       atleast_2dcols is deprecated and will be removed after statsmodels
+       0.18 is released. Use ``np.asarray(x)``, and ``x[:, None]`` for a
+       1-d ``x``, instead.
+
     Parameters
     ----------
     x : array_like
@@ -35,6 +41,13 @@ def atleast_2dcols(x):
        A scalar is returned as a ``(1, 1)`` array, where it was returned as
        a 0-d array, and None raises a ``TypeError``.
     """
+    warnings.warn(
+        "atleast_2dcols is deprecated and will be removed after statsmodels "
+        "0.18 is released. Use np.asarray(x), and x[:, None] for a 1-d x, "
+        "instead.",
+        FutureWarning,
+        stacklevel=2,
+    )
     return array_like(x, "x", dtype=None, mindim=2)
 
 

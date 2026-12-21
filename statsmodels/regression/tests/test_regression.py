@@ -3913,7 +3913,10 @@ def test_glshet_without_exog_var():
 def test_atleast_2dcols(value, expected):
     from statsmodels.regression.feasible_gls import atleast_2dcols
 
-    res = atleast_2dcols(value)
+    with pytest.warns(FutureWarning, match="atleast_2dcols is deprecated") as record:
+        res = atleast_2dcols(value)
+    # the warning points at the caller
+    assert record[0].filename == __file__
     expected = np.asarray(expected)
     assert isinstance(res, np.ndarray)
     assert res.shape == expected.shape
@@ -3924,7 +3927,10 @@ def test_atleast_2dcols(value, expected):
 def test_atleast_2dcols_none_raises():
     from statsmodels.regression.feasible_gls import atleast_2dcols
 
-    with pytest.raises(TypeError, match="x must be array_like, not None"):
+    with (
+        pytest.warns(FutureWarning, match="atleast_2dcols is deprecated"),
+        pytest.raises(TypeError, match="x must be array_like, not None"),
+    ):
         atleast_2dcols(None)
 
 
