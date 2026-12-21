@@ -260,7 +260,7 @@ def test_pooled_dependence_matches_gee(structure, family):
     assert_allclose(res.params, full.params, rtol=1e-9)
     assert_allclose(res.bse, full.bse, rtol=1e-8)
     for dep in res.dep_params:
-        assert_allclose(dep, full.cov_struct.dep_params, rtol=1e-8, atol=1e-12)
+        assert_allclose(dep, full.cov_struct.dep_params, rtol=1e-8)
 
 
 def test_autoregressive_nogrid_not_pooled():
