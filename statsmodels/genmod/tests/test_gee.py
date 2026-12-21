@@ -4150,14 +4150,41 @@ def test_fixed_poisson_estimating_equations():
         y, x, g, time=t, family=families.Poisson(), cov_struct=cov_struct.Fixed(corr)
     ).fit(ctol=1e-12)
 
-    score = 0
+    scores = []
     for i in np.unique(g):
         s = g == i
         mu = np.exp(x[s] @ r.params)
         vmat = corr[np.ix_(t[s], t[s])] * np.sqrt(np.outer(mu, mu))
-        score = score + (x[s] * mu[:, None]).T @ np.linalg.solve(vmat, y[s] - mu)
+        scores.append((x[s] * mu[:, None]).T @ np.linalg.solve(vmat, y[s] - mu))
 
-    assert_allclose(score, 0, atol=1e-8)
+    # the sum is 0 relative to the size of its terms
+    size = np.abs(scores).sum(0)
+    assert_allclose(np.sum(scores, 0) / size, 0, atol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "dtype", [bool, np.int8, np.uint8, np.intp, np.float32, np.float64]
+)
+def test_fixed_corr_dtypes(dtype):
+    # the identity is the only valid correlation matrix of integers
+    y, x, g, t, _ = _fixed_corr_data(families.Gaussian())
+    corr = np.eye(4)
+    r1 = gee.GEE(y, x, g, time=t, cov_struct=cov_struct.Fixed(corr.astype(dtype))).fit()
+    r2 = gee.GEE(y, x, g, time=t, cov_struct=cov_struct.Fixed(corr)).fit()
+    assert_allclose(r1.params, r2.params, rtol=1e-12)
+    assert_allclose(r1.bse, r2.bse, rtol=1e-12)
+
+
+def test_fixed_corr_float32():
+    # correlations that float32 holds exactly
+    y, x, g, t, _ = _fixed_corr_data(families.Gaussian())
+    corr = 0.5 ** np.abs(np.subtract.outer(np.arange(4), np.arange(4)))
+    r1 = gee.GEE(
+        y, x, g, time=t, cov_struct=cov_struct.Fixed(corr.astype(np.float32))
+    ).fit()
+    r2 = gee.GEE(y, x, g, time=t, cov_struct=cov_struct.Fixed(corr)).fit()
+    assert_allclose(r1.params, r2.params, rtol=1e-12)
+    assert_allclose(r1.bse, r2.bse, rtol=1e-12)
 
 
 @pytest.mark.parametrize(
@@ -4167,6 +4194,8 @@ def test_fixed_poisson_estimating_equations():
         ([[1, 0.5], [0.4, 1]], "symmetric"),
         ([[2, 0.5], [0.5, 1]], "diagonal"),
         ([[1, 1.5], [1.5, 1]], "positive definite"),
+        # singular, with a computed smallest eigenvalue slightly above 0
+        ([[1, 1, 0.6], [1, 1, 0.6], [0.6, 0.6, 1]], "positive definite"),
     ],
 )
 def test_fixed_invalid_corr(corr, msg):
