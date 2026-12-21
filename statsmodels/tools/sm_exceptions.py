@@ -141,6 +141,18 @@ class PerfectSeparationWarning(ModelWarning):
     """Perfect separation or prediction"""
 
 
+class LabelMatchingWarning(FutureWarning):
+    """
+    Labelled inputs paired by position will be matched by label
+
+    Issued where a function pairs pandas inputs by position although their
+    labels differ in a way that changes the result once the inputs are
+    matched by label, the default after statsmodels 0.18 is released.
+
+    .. versionadded:: 0.16.0
+    """
+
+
 class InfeasibleTestError(RuntimeError):
     """Test statistic cannot be computed"""
 

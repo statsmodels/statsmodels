@@ -436,6 +436,9 @@ filterwarnings = [
     "error:the 'seed' keyword is deprecated:FutureWarning:",
     "error:the 'center' keyword is deprecated:FutureWarning:",
     "error:Unpacking:FutureWarning:",
+    # From match_by_labels: a test passes arrays, sets the option
+    # future.match_labels or expects the warning
+    "error:.*pairs labelled inputs by position:FutureWarning:",
     # Never name a statsmodels warning class here. pytest imports the classes
     # in this list before coverage starts, so every line that runs on import
     # in statsmodels.tools would read as missed. The next three messages come
