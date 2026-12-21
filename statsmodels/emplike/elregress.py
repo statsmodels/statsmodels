@@ -57,6 +57,41 @@ def _subset_impossible(endog, exog, param_nums, b0_vals):
     return any(_concordance(exog[:, num], resid) != 0 for num in param_nums)
 
 
+def _param_units(endog, exog):
+    """
+    The scale of each regression coefficient in the units of the data
+
+    Parameters
+    ----------
+    endog : ndarray
+        The dependent variable.
+    exog : ndarray
+        The regressors, 2-d.
+
+    Returns
+    -------
+    ndarray
+        The standard errors of the least squares coefficients with the
+        residual variance ``mean(resid ** 2)``, or with ``mean(endog ** 2)``
+        if the fit is exact.  A unit that is 0, of a column of zeros, is 1.
+
+    Notes
+    -----
+    Multiplying `endog` by ``c`` and a column of `exog` by ``d`` multiplies
+    the coefficient of that column and its unit by ``c / d``.  The searches
+    over nuisance parameters are run in these units, so that their steps and
+    tolerances do not depend on the units of the data.
+    """
+    endog = np.ravel(endog)
+    pinv = np.linalg.pinv(exog)
+    resid = endog - exog @ (pinv @ endog)
+    var = np.mean(resid**2) or np.mean(endog**2)
+    # the diagonal of the inverse of exog.T @ exog
+    units = np.sqrt(var * np.sum(pinv**2, axis=1))
+    units[units == 0] = 1.0
+    return units
+
+
 class _ELRegOpts(_OptFuncts):
     """
     A class that holds functions to be optimized over when conducting

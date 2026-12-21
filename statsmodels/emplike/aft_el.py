@@ -43,6 +43,7 @@ from .descriptive import (
     _legacy_number,
     _OptFuncts,
 )
+from .elregress import _param_units
 
 
 def _legacy_float_array(value, kinds="biuf"):
@@ -687,6 +688,16 @@ class AFTResults(OptAFT):
            Such `b0_vals` gave a large finite statistic, which depended on
            the iteration limit of the Newton iteration.
 
+        The optimization over the parameters that are not tested is run in
+        units of their least squares standard errors in the uncensored
+        observations, so that the statistic does not depend on the units of
+        the data.
+
+        .. versionchanged:: 0.16.0
+
+           The optimization had absolute tolerances, so that it stopped far
+           from the minimum for data in small units.
+
         Examples
         --------
         >>> import statsmodels.api as sm
@@ -783,28 +794,31 @@ class AFTResults(OptAFT):
             )
             return llr, chi2.sf(llr, self.model.nvar)
         else:
-            x0 = np.delete(params, param_nums)
+            # The search is over the nuisance parameters in units of their
+            # standard errors, so that its steps and tolerances do not depend
+            # on the units of the data
+            units = np.delete(_param_units(uncens_endog, uncens_exog), param_nums)
+            x0 = np.delete(params, param_nums) / units
+            args = (
+                params,
+                param_nums,
+                b0_vals,
+                F,
+                survidx,
+                uncens_nobs,
+                numcensbelow,
+                km,
+                uncensored,
+                censored,
+                maxiter,
+                ftol,
+            )
+
+            def objective(scaled):
+                return self._EM_test(units * scaled, *args)
+
             try:
-                res = optimize.fmin(
-                    self._EM_test,
-                    x0,
-                    (
-                        params,
-                        param_nums,
-                        b0_vals,
-                        F,
-                        survidx,
-                        uncens_nobs,
-                        numcensbelow,
-                        km,
-                        uncensored,
-                        censored,
-                        maxiter,
-                        ftol,
-                    ),
-                    full_output=1,
-                    disp=0,
-                )
+                res = optimize.fmin(objective, x0, full_output=1, disp=0)
                 # the minimum and the warning flag, the last of the output
                 llr, warnflag = res[1], res[-1]
                 if warnflag:
@@ -863,13 +877,23 @@ class AFTResults(OptAFT):
 
         If the user desires to verify the success of the optimization,
         it is recommended to test the limits using test_beta.
+
+        .. versionchanged:: 0.16.0
+
+           The tolerance of the search for the limits is relative to the
+           standard error of the parameter in the uncensored observations.
+           It was absolute, so that the limits were imprecise for data in
+           small units.
         """
         params = np.asarray(self.params)
         self.r0 = chi2.ppf(1 - sig, 1)
+        # the default tolerance of brentq in units of the standard error
+        units = _param_units(self.model.uncens_endog, self.model.uncens_exog)
+        xtol = 2e-12 * units[param_num]
         ll = optimize.brentq(
-            self._ci_limits_beta, beta_low, params[param_num], (param_num)
+            self._ci_limits_beta, beta_low, params[param_num], (param_num), xtol=xtol
         )
         ul = optimize.brentq(
-            self._ci_limits_beta, params[param_num], beta_high, (param_num)
+            self._ci_limits_beta, params[param_num], beta_high, (param_num), xtol=xtol
         )
         return ll, ul

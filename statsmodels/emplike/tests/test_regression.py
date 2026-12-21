@@ -109,6 +109,88 @@ def test_el_test_all_params_scale(stochastic_exog, scale):
     assert_allclose(out.weights.sum(), 1, rtol=1e-10)
 
 
+def el_profile(endog, exog, param_nums, b0_vals):
+    """
+    Smallest el_llr over the parameters that are not tested
+
+    Written independently of OLSResults.el_test: Nelder-Mead with tight
+    tolerances over the untested parameters in units of their OLS standard
+    errors, from the OLS estimates.  Returns the statistic and the full
+    parameter vector at the minimum.
+    """
+    res = OLS(endog, exog).fit()
+    free = np.setdiff1d(np.arange(exog.shape[1]), param_nums)
+
+    def full(t):
+        params = np.empty(exog.shape[1])
+        params[param_nums] = b0_vals
+        params[free] = res.params[free] + res.bse[free] * t
+        return params
+
+    def llr(t):
+        return el_llr(exog * (endog - exog @ full(t))[:, None])[0]
+
+    opt = optimize.minimize(
+        llr,
+        np.zeros(free.size),
+        method="Nelder-Mead",
+        options={"xatol": 1e-9, "fatol": 1e-13, "maxiter": 20000},
+    )
+    return opt.fun, full(opt.x)
+
+
+@pytest.mark.parametrize("scale", [1e-6, 1e-3, 1e3])
+@pytest.mark.parametrize("units", ["endog", "all"])
+@pytest.mark.parametrize("method", ["nm", "powell"])
+def test_el_test_nuisance_scale(method, units, scale):
+    # The search over the parameters that are not tested had absolute
+    # tolerances. With the response in units of 1e-6 Nelder-Mead stopped at
+    # 1.932574 instead of 1.932529, and with the regressors in different
+    # units as well Powell stopped at 5.09.
+    data = stackloss.load()
+    endog = np.asarray(data.endog)
+    exog = add_constant(np.asarray(data.exog))
+    ref, ref_params = el_profile(endog, exog, [1], [0.5])
+    col = np.array([1.0, scale, 1 / scale, scale]) if units == "all" else np.ones(4)
+    # the parameters are in units of the response over those of the regressor
+    param_units = scale / col
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = OLS(scale * endog, exog * col).fit().el_test(
+            [0.5 * param_units[1]], [1], method=method, ret_params=True
+        )
+    params = np.ravel(out.nuisance_params) / param_units
+    assert_allclose(out.statistic, ref, rtol=1e-7)
+    assert_allclose(out.pvalue, stats.chi2.sf(out.statistic, 1), rtol=1e-12)
+    # within the tolerance of the search, 1e-4 standard errors; atol since
+    # the differences are measured in standard errors
+    bse = OLS(endog, exog).fit().bse
+    assert_allclose((params - ref_params) / bse, 0, atol=1e-3)
+    # the weights are the empirical likelihood weights of the estimating
+    # equations at the parameters found
+    z = (exog * col) * (scale * endog - (exog * col) @ (params * param_units))[:, None]
+    llr, weights = el_llr(z)
+    assert_allclose(out.statistic, llr, rtol=1e-9)
+    assert_allclose(out.weights, weights, rtol=1e-8)
+
+
+@pytest.mark.parametrize("scale", [1e-6, 1e3])
+def test_conf_int_el_scale(scale):
+    # The limits are scaled with the response. The searches over the
+    # intercept and for the limits had absolute tolerances.
+    exog = add_constant(SLOPE_X)
+    ref = OLS(SLOPE_Y, exog).fit().conf_int_el(1)
+    scaled = OLS(scale * SLOPE_Y, exog).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ci = scaled.conf_int_el(1)
+    assert_allclose(np.array(ci) / scale, ref, rtol=1e-8)
+    # the statistic at a limit is the critical value
+    for limit in ci:
+        out = scaled.el_test([limit], [1], result_object=True)
+        assert_allclose(out.statistic, stats.chi2.ppf(0.95, 1), rtol=1e-6)
+
+
 @pytest.mark.thread_unsafe(reason="Patches a scipy.optimize function")
 @pytest.mark.parametrize(
     ("method", "optimizer", "name"),

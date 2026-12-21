@@ -124,7 +124,7 @@ class Test_AFTModel(GenRes):
         outputs = []
 
         def one_iteration(func, *args, **kwargs):
-            if func.__name__ != "_EM_test":
+            if not func.__qualname__.startswith("AFTResults.test_beta"):
                 return real_fmin(func, *args, **kwargs)
             out = real_fmin(func, *args, **{**kwargs, "maxiter": 1})
             outputs.append(out)
@@ -483,3 +483,27 @@ def test_beta_slope_impossible(end):
         llr, pval = res.test_beta([slope], [1])
     assert llr == np.inf
     assert pval == 0
+
+
+@pytest.mark.parametrize("scale", [1e-6, 1e-3, 1e3])
+@pytest.mark.parametrize(
+    "b0_vals, param_nums, ref",
+    [([4.0], [0], "test_beta0"), ([-0.04], [1], "test_beta1")],
+)
+def test_beta_scale(scale, b0_vals, param_nums, ref):
+    # Multiplying the response by a scale multiplies the parameters by it and
+    # leaves the statistic unchanged. The search over the parameter that is
+    # not tested had absolute tolerances: test_beta([-0.04], [1]) was
+    # 0.2979554 instead of 0.2979519 for the response in units of 1e-6, and
+    # test_beta([4], [0]) 0.1325030 in the units of the data and 0.1325002
+    # in units of 1e3.
+    endog, exog, censors = heart_arrays()
+    expected = emplikeAFT(endog, exog, censors).fit().test_beta(b0_vals, param_nums)
+    res = emplikeAFT(scale * endog, exog, censors).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        llr, pval = res.test_beta(scale * np.array(b0_vals), param_nums)
+    assert_allclose([llr, pval], expected, rtol=1e-8)
+    # emplik, see AFTRes in results/el_results.py; the EM stops when the
+    # statistic changes by less than 1e-5
+    assert_allclose([llr, pval], getattr(AFTRes(), ref), rtol=1e-4)
