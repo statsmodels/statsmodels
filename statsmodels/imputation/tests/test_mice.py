@@ -241,12 +241,45 @@ class TestMICEData:
         params = np.linalg.lstsq(exog, before["z"].to_numpy(), rcond=None)[0]
         assert_allclose(imp_data.results["z"].params, params, rtol=1e-8)
 
-    def test_unknown_perturbation_method(self):
-        imp_data = mice.MICEData(
-            gendat(), perturbation_method="bootstrap", rng=np.random.default_rng(9)
+    @pytest.mark.parametrize("method", ["bootstrap", "Boot", "GAUSSIAN", "bogus"])
+    def test_unknown_perturbation_method(self, method):
+        # An unknown perturbation method raises when it is set; it raised at
+        # the first update
+        match = "perturbation_method must be one of: 'gaussian', 'boot'"
+        with pytest.raises(ValueError, match=match):
+            mice.MICEData(gendat(), perturbation_method=method)
+        imp_data = mice.MICEData(gendat(), rng=np.random.default_rng(9))
+        with pytest.raises(ValueError, match=match):
+            imp_data.set_imputer("x1", perturbation_method=method)
+        assert imp_data.perturbation_method["x1"] == "gaussian"
+
+    @pytest.mark.parametrize(
+        "default, method",
+        [("gaussian", None), ("gaussian", "gaussian"), ("boot", "gaussian")],
+    )
+    def test_set_imputer_regularized_gaussian(self, default, method):
+        # regularized=True needs the boot perturbation method: the gaussian
+        # method ignored it and fit the imputation model without
+        # regularization.  Nothing is changed.
+        imp_data = mice.MICEData(gendat(), perturbation_method=default)
+        formula = imp_data.conditional_formula["x1"]
+        with pytest.raises(ValueError, match="requires the 'boot' perturbation"):
+            imp_data.set_imputer(
+                "x1", "x2 + y", perturbation_method=method, regularized=True
+            )
+        assert imp_data.conditional_formula["x1"] == formula
+        assert not imp_data.regularized["x1"]
+        assert imp_data.perturbation_method["x1"] == default
+
+    @pytest.mark.parametrize("default, method", [("gaussian", "boot"), ("boot", None)])
+    def test_set_imputer_regularized_boot(self, default, method):
+        imp_data = mice.MICEData(gendat(), perturbation_method=default)
+        imp_data.set_imputer(
+            "x1", "x2 + y", perturbation_method=method, regularized=True
         )
-        with pytest.raises(ValueError, match="unknown perturbation method"):
-            imp_data.update_all()
+        assert imp_data.conditional_formula["x1"] == "x1 ~ x2 + y"
+        assert imp_data.regularized["x1"]
+        assert imp_data.perturbation_method["x1"] == "boot"
 
     def test_predict_without_predicted_values(self):
         class ListOLS(sm.OLS):
@@ -796,6 +829,35 @@ class TestMICEData:
             heights = [patch.get_height() for patch in container]
             assert_equal(heights, np.histogram(vals, bins=bins)[0])
         assert [t.get_text() for t in fig.legends[0].get_texts()] == labels
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    def test_plot_imputed_hist_args_not_modified(self, close_figures):
+        # The histograms are steps by default, and the caller's dicts do not
+        # get the histtype
+        from matplotlib.patches import Polygon
+
+        imp_data = mice.MICEData(gendat(), rng=np.random.default_rng(15))
+        imp_data.update_all()
+        args = [{"bins": 4}, {"bins": 5}, {"bins": 6}]
+        fig, ax = plt.subplots()
+        imp_data.plot_imputed_hist(
+            "x1",
+            ax=ax,
+            imp_hist_args=args[0],
+            obs_hist_args=args[1],
+            all_hist_args=args[2],
+        )
+        assert args == [{"bins": 4}, {"bins": 5}, {"bins": 6}]
+        assert len(ax.patches) == 3
+        for patch, bins in zip(ax.patches, [4, 5, 6], strict=True):
+            assert isinstance(patch, Polygon)
+            assert len(np.unique(patch.get_xy()[:, 0])) == bins + 1
+
+    def test_plot_imputed_hist_args_invalid(self):
+        imp_data = mice.MICEData(gendat(), rng=np.random.default_rng(15))
+        with pytest.raises(TypeError, match="obs_hist_args must be a dict"):
+            imp_data.plot_imputed_hist("x1", obs_hist_args=[("bins", 4)])
 
 
 class TestMICE:
