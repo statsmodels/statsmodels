@@ -1016,7 +1016,7 @@ class ConditionalMNLogit(_ConditionalModel):
                     "for producing random values will be a new instance of a "
                     "numpy.random.Generator. To control the generation of "
                     "start_param using random values, pass a Generator or "
-                    "RandomState using the ``generator`` keyword argument. ",
+                    "RandomState using the ``rng`` keyword argument. ",
                     FutureWarning,
                     stacklevel=2,
                 )

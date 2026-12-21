@@ -159,7 +159,7 @@ class DynamicFactorMQStates(dict):
         (global) factors, or a dictionary with:
 
         - keys : names of endogenous variables
-        - values : lists of factor names.
+        - values : lists of factor names, or a single factor name as a str.
 
         If this is an integer, then the factor names will be 0, 1, ....
     factor_orders : int or dict
@@ -367,6 +367,10 @@ class DynamicFactorMQStates(dict):
             else:
                 factor_names = [f"{i}" for i in range(int(factors))]
             factors = dict.fromkeys(endog_names, factor_names[:])
+        else:
+            # A single factor name may be given as a string
+            factors = {name: [value] if isinstance(value, str) else value
+                       for name, value in factors.items()}
         _factor_names = []
         for val in factors.values():
             _factor_names.extend(val)
@@ -381,6 +385,15 @@ class DynamicFactorMQStates(dict):
         # Apply the factor multiplicities
         factors, factor_orders = self._apply_factor_multiplicities(
             factors, factor_orders, factor_multiplicities)
+
+        # The keys of `factor_orders` are now tuples, and the only empty one
+        # is (): a block without factors, which adds nothing to the model
+        if () in factor_orders:
+            warn("The factor block () in `factor_orders` contains no factors"
+                 " and adds nothing to the model. An empty factor block is"
+                 " deprecated and will raise a ValueError after statsmodels"
+                 " 0.18 is released. Remove it from `factor_orders`.",
+                 FutureWarning, stacklevel=3)
 
         # Save the (potentially expanded) variables
         self.factors = factors
@@ -407,9 +420,11 @@ class DynamicFactorMQStates(dict):
                 .set_index("factor"))
         # `block_loading_counts`: block -> average of (# loading on factor)
         # across each factor in the block
+        # (NaN for an empty block, without the warnings of an empty mean)
         block_loading_counts = {
             block: np.atleast_1d(
                 self.loading_counts.loc[list(block), "count"]).mean(axis=0)
+            if block else np.nan
             for block in factor_orders}
         ix = pd.Index(block_loading_counts.keys(), tupleize_cols=False,
                       name="block")
@@ -614,10 +629,7 @@ class DynamicFactorMQStates(dict):
         # collect the keys, in order, without duplicates.)
         factor_names = {}
         for value in factors.values():
-            if isinstance(value, str):
-                factor_names[value] = 0
-            else:
-                factor_names.update(dict.fromkeys(value, 0))
+            factor_names.update(dict.fromkeys(value, 0))
         factor_names = list(factor_names.keys())
         k_factors = len(factor_names)
 
@@ -752,11 +764,18 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         the names of (global) factors, or a dictionary with:
 
         - keys : names of endogenous variables
-        - values : lists (or tuples) of factor names.
+        - values : lists (or tuples) of factor names, or a single factor name
+          as a str.
 
         If this is an integer, then the factor names will be 0, 1, .... The
         default is a single factor that loads on all variables. Note that there
         cannot be more factors specified than there are monthly variables.
+
+        .. versionchanged:: 0.16.0
+
+           A str value in the dictionary is the name of one factor. It was
+           split into its characters, so that "global" gave the factors "g",
+           "l", "o", "b" and "a".
     factor_orders : int or dict, optional
         Integer describing the order of the vector autoregression (VAR)
         governing all factor block dynamics or dictionary with:
@@ -775,6 +794,14 @@ class DynamicFactorMQ(mlemodel.MLEModel):
            A negative order, or an order of 0 with only monthly variables,
            raises a ValueError. Such models could not be used, and raised
            other errors when they were created or used.
+
+        .. deprecated:: 0.16.0
+
+           An empty factor block, the key (), contains no factors and adds
+           nothing to the model. It is deprecated and will raise a ValueError
+           after statsmodels 0.18 is released. With an empty block of a
+           nonzero order, computing the starting parameters raises a
+           ValueError that names the block; it failed with other errors.
     factor_multiplicities : int or dict, optional
         This argument provides a convenient way to specify multiple factors
         that load identically on variables. For example, one may want two
@@ -1740,9 +1767,6 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     def _get_endog_names(self, truncate=None, as_string=None):
         if truncate is None:
             truncate = False if as_string is False or self.k_endog == 1 else 24
-        if as_string is False and truncate is not False:
-            raise ValueError("Can only truncate endog names if they"
-                             " are returned as a string.")
         if as_string is None:
             as_string = truncate is not False
 
@@ -2040,6 +2064,11 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                     np.reshape(block_factor_ar,
                                (block.k_factors, block.k_factors,
                                 block.factor_order)), (2, 0, 1))
+            else:
+                # An empty block (deprecated) has no autoregression to start
+                raise ValueError("Starting parameters cannot be computed for"
+                                 " the factor block (), which contains no"
+                                 " factors. Remove it from `factor_orders`.")
 
             # Test for stationarity
             stationary = is_invertible([1] + list(-coefficient_matrices))
@@ -3501,7 +3530,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                 # pd.DataFrame (k_endog > 1, replications=None)
                 # [or]
                 # pd.DataFrame with MultiIndex (replications > 0)
-                elif len(shape) == 2:
+                else:
                     sim = (sim.multiply(self._endog_std, axis=1, level=0)
                               .add(self._endog_mean, axis=1, level=0))
             # 1-dim array (k_endog=1, replications=None)
@@ -3622,10 +3651,10 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                 # pd.DataFrame (k_endog > 1)
                 # [or]
                 # pd.DataFrame with MultiIndex (replications > 0)
-                elif len(shape) == 2:
+                else:
                     irfs = irfs.multiply(self._endog_std, axis=1, level=0)
-            # 1-dim array (k_endog=1)
-            elif len(shape) == 1 or len(shape) == 2:
+            # ndarray, 1-dim (k_endog=1) or 2-dim
+            else:
                 irfs = irfs * self._endog_std
 
         return irfs
@@ -3682,19 +3711,17 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
               covariance matrix of the factors, or None if the results do not
               include smoothed output
         """
-        out = None
-        if self.model.k_factors > 0:
-            iloc = self.model._s.factors_L1
-            ix = np.array(self.model.state_names)[iloc].tolist()
-            out = Bunch(
-                filtered=self.states.filtered.loc[:, ix],
-                filtered_cov=self.states.filtered_cov.loc[np.s_[ix, :], ix],
-                smoothed=None, smoothed_cov=None)
-            if self.smoothed_state is not None:
-                out.smoothed = self.states.smoothed.loc[:, ix]
-            if self.smoothed_state_cov is not None:
-                out.smoothed_cov = (
-                    self.states.smoothed_cov.loc[np.s_[ix, :], ix])
+        iloc = self.model._s.factors_L1
+        ix = np.array(self.model.state_names)[iloc].tolist()
+        out = Bunch(
+            filtered=self.states.filtered.loc[:, ix],
+            filtered_cov=self.states.filtered_cov.loc[np.s_[ix, :], ix],
+            smoothed=None, smoothed_cov=None)
+        if self.smoothed_state is not None:
+            out.smoothed = self.states.smoothed.loc[:, ix]
+        if self.smoothed_state_cov is not None:
+            out.smoothed_cov = (
+                self.states.smoothed_cov.loc[np.s_[ix, :], ix])
         return out
 
     def get_coefficients_of_determination(self, method="individual",
@@ -3771,7 +3798,7 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
                 coefficients[j] = (
                     OLS(endog, X, missing="drop").fit().rsquared)
             coefficients = pd.Series(coefficients, index=endog_names)
-        elif method == "cumulative":
+        else:
             coefficients = np.zeros((k_endog, k_factors))
             exog = add_constant(self.factors[which])
             for j in range(k_endog):
@@ -3890,7 +3917,7 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
                     ax.xaxis.set_ticklabels([])
 
                 plot_idx += 1
-        elif method == "joint":
+        else:
             ax = fig.add_subplot(1, 1, 1)
             ax.set_ylim((0, 1))
             ax.set(title=r"$R^2$ - regression on all loaded factors",
@@ -4150,15 +4177,12 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
                 news_results.total_impacts * endog_std)
             news_results.update_impacts = (
                 news_results.update_impacts * endog_std)
-            if news_results.revision_impacts is not None:
-                news_results.revision_impacts = (
-                    news_results.revision_impacts * endog_std)
-            if news_results.revision_detailed_impacts is not None:
-                news_results.revision_detailed_impacts = (
-                    news_results.revision_detailed_impacts * endog_std)
-            if news_results.revision_grouped_impacts is not None:
-                news_results.revision_grouped_impacts = (
-                    news_results.revision_grouped_impacts * endog_std)
+            news_results.revision_impacts = (
+                news_results.revision_impacts * endog_std)
+            news_results.revision_detailed_impacts = (
+                news_results.revision_detailed_impacts * endog_std)
+            news_results.revision_grouped_impacts = (
+                news_results.revision_grouped_impacts * endog_std)
 
             # Update forecasts
             for name in ["prev_impacted_forecasts", "news", "revisions",

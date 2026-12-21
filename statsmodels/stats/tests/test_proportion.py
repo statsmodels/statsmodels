@@ -234,6 +234,41 @@ def test_std_prop_array_like(convert):
     assert_allclose(res[0], expected, rtol=1e-13)
 
 
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
+def test_std_prop_float_dtypes(dtype):
+    # float16 proportions are converted to double; their standard error was
+    # half precision
+    prop = np.array([0.15, 0.55], dtype=dtype)
+    p = prop.astype(np.float64)
+    expected = np.sqrt(p * (1 - p) / 40)
+    # float32 proportions keep their dtype, so p * (1 - p) is single precision
+    rtol = 1e-6 if dtype == np.float32 else 1e-13
+    assert_allclose(smprop.std_prop(prop, 40), expected, rtol=rtol)
+    assert_allclose(smprop.std_prop(prop[0], 40), expected[0], rtol=rtol)
+
+
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8, np.intp, np.float32, np.float64])
+def test_std_prop_nobs_dtypes(dtype):
+    nobs = np.array([10, 40]).astype(dtype)
+    expected = [np.sqrt(0.2 * 0.8 / 10), np.sqrt(0.2 * 0.8 / 40)]
+    rtol = 1e-6 if dtype == np.float32 else 1e-14
+    assert_allclose(smprop.std_prop(0.2, nobs), expected, rtol=rtol)
+
+
+def test_std_prop_nullable(nullable_dtype):
+    # a Series of a nullable dtype gives the result of the float64 Series, with
+    # nan for the missing value, as a Series of a NumPy dtype
+    nobs = pd.Series([10.0, np.nan, 40.0], index=["a", "b", "c"])
+    res = smprop.std_prop(0.2, nobs.astype(nullable_dtype))
+    assert isinstance(res, pd.Series)
+    assert isinstance(res.dtype, np.dtype)
+    assert list(res.index) == ["a", "b", "c"]
+    expected = [np.sqrt(0.2 * 0.8 / 10), np.nan, np.sqrt(0.2 * 0.8 / 40)]
+    # Float32 is single precision
+    rtol = 1e-6 if nullable_dtype == "Float32" else 1e-14
+    assert_allclose(res, expected, rtol=rtol)
+
+
 def test_confint_multinomial_proportions():
     from .results.results_multinomial_proportions import res_multinomial
 
@@ -2205,6 +2240,71 @@ def test_power_2indep_array_like(convert):
     assert_allclose(n, expected, rtol=1e-13)
 
 
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8, np.intp, np.float32, np.float64])
+def test_power_2indep_nobs1_dtypes(dtype):
+    # Integer sample sizes are converted to double. nobs2 = ratio * nobs1
+    # overflowed for int8 nobs1.
+    nobs1 = np.array([50, 100]).astype(dtype)
+    res = power_proportions_2indep(-0.1, 0.3, nobs1, ratio=2)
+    assert_allclose(res.nobs1, [50, 100], rtol=1e-15)
+    assert_allclose(res.nobs2, [100, 200], rtol=1e-15)
+    expected_dtype = np.float32 if dtype == np.float32 else np.float64
+    assert res.nobs1.dtype == expected_dtype
+    assert res.nobs2.dtype == expected_dtype
+    # the square root of float32 nobs1 is single precision
+    rtol = 1e-6 if dtype == np.float32 else 1e-13
+    for i, n1 in enumerate([50.0, 100.0]):
+        expected = power_proportions_2indep(-0.1, 0.3, n1, ratio=2).power
+        assert_allclose(res.power[i], expected, rtol=rtol)
+
+
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
+def test_power_2indep_diff_float_dtypes(dtype):
+    # float16 values are converted to double; the standard errors and the
+    # sample size were computed in half precision
+    diff = np.array([-0.15, 0.15], dtype=dtype)
+    res = power_proportions_2indep(diff, 0.6, 80)
+    n = samplesize_proportions_2indep_onetail(diff, 0.6, 0.8)
+    rtol = 1e-6 if dtype == np.float32 else 1e-13
+    for i, d in enumerate(diff.astype(np.float64)):
+        expected = power_proportions_2indep(d, 0.6, 80)
+        for name in ["power", "p_pooled", "std_null", "std_alt"]:
+            assert_allclose(getattr(res, name)[i], getattr(expected, name), rtol=rtol)
+        expected = samplesize_proportions_2indep_onetail(d, 0.6, 0.8)
+        assert_allclose(n[i], expected, rtol=rtol)
+
+
+def test_power_2indep_results_types():
+    # scalars give scalar attributes, pandas input keeps its type and index
+    res = power_proportions_2indep(-0.1, 0.3, 50, ratio=2, alpha=0.1)
+    for name in ["power", "p_pooled", "nobs1", "nobs2", "alpha"]:
+        value = getattr(res, name)
+        assert np.ndim(value) == 0, name
+        assert not isinstance(value, np.ndarray), name
+    assert_allclose([res.nobs1, res.nobs2, res.alpha], [50, 100, 0.1], rtol=1e-15)
+
+    index = ["a", "b"]
+    nobs1 = pd.Series([50, 100], index=index)
+    alpha = pd.Series([0.05, 0.1], index=index)
+    res = power_proportions_2indep(-0.1, 0.3, nobs1, ratio=2, alpha=alpha)
+    for name, expected in [("nobs1", [50, 100]), ("nobs2", [100, 200])]:
+        value = getattr(res, name)
+        assert isinstance(value, pd.Series)
+        assert list(value.index) == index
+        assert_allclose(value, expected, rtol=1e-15)
+    assert isinstance(res.alpha, pd.Series)
+    assert list(res.alpha.index) == index
+
+    diff = pd.Series([-0.25, -0.15], index=index)
+    res = power_proportions_2indep(diff, 0.7, 80)
+    n = samplesize_proportions_2indep_onetail(diff, 0.7, 0.8)
+    for value in [res.p_pooled, res.std_null, res.std_alt, n]:
+        assert isinstance(value, pd.Series)
+        assert list(value.index) == index
+    expected = [samplesize_proportions_2indep_onetail(d, 0.7, 0.8) for d in diff]
+    assert_allclose(n, expected, rtol=1e-13)
+
+
 def test_power_2indep():
     # test against R
     pow_ = power_proportions_2indep(-0.25, 0.75, 76.70692)
@@ -2729,6 +2829,24 @@ def test_proportions_ztest_nonfinite_and_value_domain_raises():
         smprop.proportions_ztest(3, 10, value=1.5)
     with pytest.raises(ValueError, match=r"value must be finite and in \[-1\.0, 1\.0\] for a 2-sample"):
         smprop.proportions_ztest([3, 5], [10, 10], value=2.0)
+
+
+@pytest.mark.parametrize(
+    "dtype", [bool, np.int8, np.uint8, np.intp, np.float32, np.float64]
+)
+def test_proportions_chisquare_dtypes(dtype):
+    # The table and the expected counts are double. The 2 x 2 table
+    # [[1, 1], [0, 2]] has the expected counts [[0.5, 1.5], [0.5, 1.5]], so
+    # the statistic is 2 * 0.5**2 / 0.5 + 2 * 0.5**2 / 1.5.
+    count = np.array([1, 0]).astype(dtype)
+    nobs = np.array([2, 2]).astype(dtype if dtype is not bool else np.int8)
+    chi2stat, pvalue, (table, expected) = smprop.proportions_chisquare(count, nobs)
+    assert table.dtype == np.float64
+    assert expected.dtype == np.float64
+    assert_allclose(table, [[1, 1], [0, 2]], rtol=1e-15)
+    assert_allclose(expected, [[0.5, 1.5], [0.5, 1.5]], rtol=1e-15)
+    assert_allclose(chi2stat, 4 / 3, rtol=1e-14)
+    assert_allclose(pvalue, stats.chi2.sf(4 / 3, 1), rtol=1e-13)
 
 
 @pytest.mark.parametrize("count, nobs", [(15, 50), ([15], [50]), (15, [50])])

@@ -281,7 +281,8 @@ def get_knots_bsplines(x=None, df=None, knots=None, degree=3,
     ----------
     x : ndarray, optional
         Underlying explanatory variable used to compute quantile-based
-        interior knots. Required unless `all_knots` is provided.
+        interior knots. Required unless `all_knots` is provided. Missing
+        values, NaN, are left out.
     df : int, optional
         Number of basis functions or degrees of freedom, used together
         with `degree` to determine the number of interior knots. Either
@@ -328,9 +329,12 @@ def get_knots_bsplines(x=None, df=None, knots=None, degree=3,
        `lower_bound` to `upper_bound`. The bounds were ignored before, and
        the knots spanned the range of `x`. `knots` together with
        ``spacing="equal"`` raises a ValueError; it never worked.
+
+       Missing values (NaN) in `x` are left out, as in R's ``splines::bs``.
+       The bounds and knots computed from `x` were NaN.
     """
     # based on patsy memorize_finish
-    x = _check_complex(x, "x")
+    x = array_like(x, "x", dtype=np.floating, allow_complex=False, optional=True)
     if all_knots is not None:
         return all_knots
 
@@ -344,7 +348,8 @@ def get_knots_bsplines(x=None, df=None, knots=None, degree=3,
             "knots."
         )
 
-    x = _to_float(x)
+    # missing values are left out, as in R's splines::bs
+    x = x[~np.isnan(x)]
     lower_bound = float_like(lower_bound, "lower_bound", optional=True)
     upper_bound = float_like(upper_bound, "upper_bound", optional=True)
     if lower_bound is None:
@@ -1180,9 +1185,10 @@ class AdditiveGamSmoother(metaclass=ABCMeta):
 
         # get pandas names before using asarray
         if isinstance(x, pd.DataFrame):
-            data_names = x.columns.tolist()
+            data_names = [str(name) for name in x.columns]
         elif isinstance(x, pd.Series):
-            data_names = [x.name]
+            # an unnamed Series gets the names of an ndarray
+            data_names = None if x.name is None else [str(x.name)]
         else:
             data_names = None
 
@@ -1338,7 +1344,9 @@ class BSplines(AdditiveGamSmoother):
     x : array_like, 1-D or 2-D
         underlying explanatory variable for smooth terms.
         If 2-dimensional, then observations should be in rows and
-        explanatory variables in columns.
+        explanatory variables in columns. NaN is a missing value: the knots
+        of a variable are computed from its valid values, and its basis is
+        NaN in the rows where it is NaN, as in R's ``splines::bs``.
     df : int or sequence of int
         number of basis functions or degrees of freedom; should be equal
         in length to the number of columns of `x`; may be an integer if
@@ -1421,6 +1429,12 @@ class BSplines(AdditiveGamSmoother):
     support anymore. This is obtained ``constraints='center'``. In this case
     ``include_intercept`` will be automatically set to True to avoid
     dropping an additional column.
+
+    .. versionchanged:: 0.16.0
+
+       NaN in `x` is a missing value. The knots are computed from the valid
+       values, and the basis is NaN only in the rows where `x` is NaN. The
+       knots and the whole basis were NaN.
     """
     def __init__(self, x, df, degree, include_intercept=False,
                  constraints=None, variable_names=None, knot_kwds=None):

@@ -855,8 +855,8 @@ def get_prediction_delta(
         their original form. Otherwise, you'd need to log the data
         first.
     row_labels : list of str, optional
-        If row_labels are provided, then they will replace the generated
-        labels.
+        The labels of the predictions, which are the index of
+        ``summary_frame``. They are not used if average is True.
     pred_kwds : dict, optional
         Some models can take additional keyword arguments, such as offset or
         additional exog in multi-part models.
@@ -870,15 +870,10 @@ def get_prediction_delta(
         tables for the prediction of the mean and of new observations.
     """
 
-    # prepare exog and row_labels, based on base Results.predict
+    # prepare exog, based on base Results.predict
     # without exog, predict must use the model's offset and exposure
     use_model_exog = exog is None
-    exog, row_labels = _get_exog_predict(
-        self,
-        exog=exog,
-        transform=transform,
-        row_labels=row_labels,
-    )
+    exog, _ = _get_exog_predict(self, exog=exog, transform=transform)
     if agg_weights is None:
         agg_weights = np.array(1.0)
 
@@ -894,7 +889,8 @@ def get_prediction_delta(
 
     nlpm = self._get_wald_nonlinear(f_pred)
     # TODO: currently returns NonlinearDeltaCov
-    res = PredictionResultsDelta(nlpm)
+    # the average is not a prediction for each row
+    res = PredictionResultsDelta(nlpm, row_labels=None if average else row_labels)
     return res
 
 

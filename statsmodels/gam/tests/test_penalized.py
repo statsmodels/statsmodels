@@ -163,6 +163,11 @@ class TestGAM5Pirls(CheckGAMMixin):
         # edf is implemented
         cls.covp_corrfact = 1
 
+    def test_gcv(self):
+        # GCV score of mgcv, n * SSR / (n - edf)**2. Before, gcv was
+        # n / (n - edf) times larger, 1509.99.
+        assert_allclose(self.res1.gcv, self.res2.gcv_ubre, rtol=1e-10)
+
 
 class TestGAM5Bfgs(CheckGAMMixin):
 
@@ -588,6 +593,11 @@ class TestGAMMPGBS(CheckGAMMixin):
         hat = res1.get_hat_matrix_diag()
         assert_allclose(hat, res2.hat, rtol=1e-6)
 
+    def test_gcv(self):
+        # GCV score of mgcv, n * SSR / (n - edf)**2. Before, gcv was
+        # n / (n - edf) times larger, 5.6608.
+        assert_allclose(self.res1.gcv, self.res2.gcv_ubre, rtol=1e-8)
+
     def test_smooth(self):
         res1 = self.res1
         res2 = self.res2
@@ -627,8 +637,10 @@ class TestGAMMPGBS(CheckGAMMixin):
         calls = []
 
         def record(fun, start_params, **kwargs):
+            # like basinhopping, evaluate fun and return its value
             calls.append(kwargs)
-            return SimpleNamespace(x=np.asarray(start_params))
+            x = np.asarray(start_params)
+            return SimpleNamespace(x=x, fun=fun(x))
 
         monkeypatch.setattr(optimize, "basinhopping", record)
         mod = self.setup_model().model

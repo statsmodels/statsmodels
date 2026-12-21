@@ -32,7 +32,6 @@ from statsmodels.tools.validation import (
     int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex
 
 # ==============================================
 #

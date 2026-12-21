@@ -39,7 +39,12 @@ from scipy import optimize, special, stats
 
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.tools.rootfinding import brentq_expanding
-from statsmodels.tools.validation import array_like, float_like, string_like
+from statsmodels.tools.validation import (
+    PandasWrapper,
+    array_like,
+    float_like,
+    string_like,
+)
 from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 # Undocumented short form accepted for backwards compatibility by
@@ -52,32 +57,6 @@ _ALTERNATIVE_ALIASES = {"2s": "two-sided"}
 # accuracy of the CDFLIB functions in scipy.special, which are used to compute
 # the power, or valid roots are rejected.
 _POWER_ROOT_TOL = 1e-4
-
-
-def _asarray_sequence(*args):
-    """
-    Convert lists and tuples to arrays, and integer data to double
-
-    Scalars, arrays and pandas objects keep their type, so that the results of
-    the arithmetic have the types of the arguments. Python arithmetic with
-    lists and tuples fails or repeats the sequence. NumPy integer and boolean
-    values are converted to double, since ``np.sqrt`` of int8 data is half
-    precision and products of small integers overflow.
-
-    Parameters
-    ----------
-    *args
-        The arguments to convert.
-
-    Returns
-    -------
-    tuple
-        The arguments, lists and tuples converted with ``np.asarray``, and
-        integer and boolean values converted to double.
-    """
-    return tuple(
-        _to_float(np.asarray(x) if isinstance(x, (list, tuple)) else x) for x in args
-    )
 
 
 def nct_cdf(x, df, nc):
@@ -354,11 +333,17 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
     """
-    effect_size = _check_complex(effect_size, "effect_size")
-    nobs = _check_complex(nobs, "nobs")
-    alpha = _check_complex(alpha, "alpha")
-    df = _check_complex(df, "df")
-    effect_size, nobs, alpha, df = _asarray_sequence(effect_size, nobs, alpha, df)
+    # pandas input keeps its type, so that the power has its index
+    effect_size, nobs, alpha = (
+        PandasWrapper(x).wrap(
+            array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        )
+        for x, name in ((effect_size, "effect_size"), (nobs, "nobs"), (alpha, "alpha"))
+    )
+    if df is not None:
+        df = PandasWrapper(df).wrap(
+            array_like(df, "df", dtype=np.floating, mindim=0, allow_complex=False)
+        )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     d = effect_size
@@ -440,12 +425,14 @@ def normal_power(effect_size, nobs, alpha, alternative="two-sided", sigma=1.0):
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
     """
-    effect_size = _check_complex(effect_size, "effect_size")
-    nobs = _check_complex(nobs, "nobs")
-    alpha = _check_complex(alpha, "alpha")
-    sigma = _check_complex(sigma, "sigma")
-    effect_size, nobs, alpha, sigma = _asarray_sequence(
-        effect_size, nobs, alpha, sigma
+    effect_size, nobs, alpha, sigma = (
+        array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        for x, name in (
+            (effect_size, "effect_size"),
+            (nobs, "nobs"),
+            (alpha, "alpha"),
+            (sigma, "sigma"),
+        )
     )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -522,13 +509,22 @@ def normal_power_het(
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
     """
-    diff = _check_complex(diff, "diff")
-    nobs = _check_complex(nobs, "nobs")
-    alpha = _check_complex(alpha, "alpha")
-    std_null = _check_complex(std_null, "std_null")
-    std_alternative = _check_complex(std_alternative, "std_alternative")
-    diff, nobs, alpha, std_null, std_alternative = _asarray_sequence(
-        diff, nobs, alpha, std_null, std_alternative
+    diff, nobs, alpha, std_null = (
+        array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        for x, name in (
+            (diff, "diff"),
+            (nobs, "nobs"),
+            (alpha, "alpha"),
+            (std_null, "std_null"),
+        )
+    )
+    std_alternative = array_like(
+        std_alternative,
+        "std_alternative",
+        dtype=np.floating,
+        mindim=0,
+        optional=True,
+        allow_complex=False,
     )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -757,16 +753,30 @@ def normal_sample_size_one_tail(diff, power, alpha, std_null=1.0, std_alternativ
        a nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
        raise a ``TypeError`` after statsmodels 0.18 is released.
     """
-    diff = _check_complex(diff, "diff")
-    power = _check_complex(power, "power")
-    alpha = _check_complex(alpha, "alpha")
-    std_null = _check_complex(std_null, "std_null")
-    std_alternative = _check_complex(std_alternative, "std_alternative")
-    diff, power, alpha, std_null, std_alternative = _asarray_sequence(
-        diff, power, alpha, std_null, std_alternative
+    # pandas input keeps its type, so that the sample size has its index
+    diff, power, alpha, std_null = (
+        PandasWrapper(x).wrap(
+            array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        )
+        for x, name in (
+            (diff, "diff"),
+            (power, "power"),
+            (alpha, "alpha"),
+            (std_null, "std_null"),
+        )
     )
     if std_alternative is None:
         std_alternative = std_null
+    else:
+        std_alternative = PandasWrapper(std_alternative).wrap(
+            array_like(
+                std_alternative,
+                "std_alternative",
+                dtype=np.floating,
+                mindim=0,
+                allow_complex=False,
+            )
+        )
 
     crit_power = stats.norm.isf(power)
     crit = stats.norm.isf(alpha)
@@ -979,13 +989,18 @@ def ftest_anova_power(effect_size, nobs, alpha, k_groups=2, df=None):
        nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
        raise a ``TypeError`` after statsmodels 0.18 is released.
     """
-    effect_size = _check_complex(effect_size, "effect_size")
-    nobs = _check_complex(nobs, "nobs")
-    alpha = _check_complex(alpha, "alpha")
-    k_groups = _check_complex(k_groups, "k_groups")
     df = _check_complex(df, "df")
-    effect_size, nobs, alpha, k_groups = _asarray_sequence(
-        effect_size, nobs, alpha, k_groups
+    # pandas input keeps its type, so that the power has its index
+    effect_size, nobs, alpha, k_groups = (
+        PandasWrapper(x).wrap(
+            array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        )
+        for x, name in (
+            (effect_size, "effect_size"),
+            (nobs, "nobs"),
+            (alpha, "alpha"),
+            (k_groups, "k_groups"),
+        )
     )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -1047,12 +1062,19 @@ def ftest_power(effect_size, df2, df1, alpha, ncc=1):
        imaginary part are deprecated and give a ``FutureWarning``. They will raise a
        ``TypeError`` after statsmodels 0.18 is released.
     """
-    effect_size = _check_complex(effect_size, "effect_size")
-    df2 = _check_complex(df2, "df2")
-    df1 = _check_complex(df1, "df1")
-    alpha = _check_complex(alpha, "alpha")
     ncc = _check_complex(ncc, "ncc")
-    effect_size, df2, df1, alpha = _asarray_sequence(effect_size, df2, df1, alpha)
+    # pandas input keeps its type, so that the power has its index
+    effect_size, df2, df1, alpha = (
+        PandasWrapper(x).wrap(
+            array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        )
+        for x, name in (
+            (effect_size, "effect_size"),
+            (df2, "df2"),
+            (df1, "df1"),
+            (alpha, "alpha"),
+        )
+    )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     df_num, df_denom = df1, df2
@@ -1123,14 +1145,19 @@ def ftest_power_f2(effect_size, df_num, df_denom, alpha, ncc=1):
        nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
        raise a ``TypeError`` after statsmodels 0.18 is released.
     """
-    effect_size = _check_complex(effect_size, "effect_size")
-    df_num = _check_complex(df_num, "df_num")
-    df_denom = _check_complex(df_denom, "df_denom")
-    alpha = _check_complex(alpha, "alpha")
     ncc = _check_complex(ncc, "ncc")
-    # a list effect_size used to be repeated by the multiplication below
-    effect_size, df_num, df_denom, alpha = _asarray_sequence(
-        effect_size, df_num, df_denom, alpha
+    # a list effect_size used to be repeated by the multiplication below;
+    # pandas input keeps its type, so that the power has its index
+    effect_size, df_num, df_denom, alpha = (
+        PandasWrapper(x).wrap(
+            array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        )
+        for x, name in (
+            (effect_size, "effect_size"),
+            (df_num, "df_num"),
+            (df_denom, "df_denom"),
+            (alpha, "alpha"),
+        )
     )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -1811,7 +1838,6 @@ class TTestIndPower(Power):
            ``ValueError``.
 
         """
-        nobs1 = _check_complex(nobs1, "nobs1")
         ratio = _check_complex(ratio, "ratio")
 
         # negative ratios have no sample-size interpretation and used to
@@ -1819,8 +1845,13 @@ class TTestIndPower(Power):
         _validate_ratio(ratio)
         if isinstance(ratio, (list, tuple)):
             ratio = np.asarray(ratio, dtype=float)
-        # nobs2 and df of NumPy integer nobs1 overflow
-        (nobs1,) = _asarray_sequence(nobs1)
+        # nobs2 and df of NumPy integer nobs1 overflow; pandas input keeps its
+        # type, so that the power has its index
+        nobs1 = PandasWrapper(nobs1).wrap(
+            array_like(
+                nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False
+            )
+        )
 
         is_one_sample = np.equal(ratio, 0)
         if np.any(is_one_sample):
@@ -2036,14 +2067,15 @@ class NormalIndPower(Power):
         ValueError
             If ``ratio`` is negative or NaN.
         """
-        nobs1 = _check_complex(nobs1, "nobs1")
         ratio = _check_complex(ratio, "ratio")
         if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
         # a negative or NaN ratio used to fall into the one sample case below
         _validate_ratio(ratio)
         # nobs2 of NumPy integer nobs1 overflows
-        (nobs1,) = _asarray_sequence(nobs1)
+        nobs1 = array_like(
+            nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False
+        )
 
         ddof = self.ddof  # for correlation, ddof=3
 

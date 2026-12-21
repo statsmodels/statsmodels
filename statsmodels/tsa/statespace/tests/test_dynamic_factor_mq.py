@@ -4159,6 +4159,97 @@ def test_factor_orders_zero_quarterly(idiosyncratic_ar1):
 
 
 @pytest.mark.parametrize(
+    "values, factor_multiplicities, factor_names",
+    [
+        (["global"] * 3, None, ["global"]),
+        (["global"] * 6, None, ["global"]),
+        (["ab"] * 3, None, ["ab"]),
+        (["g"] * 3, None, ["g"]),
+        (
+            ["global", ["global", "local"], "global", ("global", "local")],
+            {"global": 2},
+            ["global.1", "global.2", "local"],
+        ),
+    ],
+    ids=["global-3", "global-6", "two-letters", "one-letter", "mixed"],
+)
+def test_factors_dict_str_value(values, factor_multiplicities, factor_names):
+    # A str value in a `factors` dictionary is the name of one factor, as a
+    # list with that name is. It was split into its characters: "global" for
+    # three variables raised "Number of factors (6) cannot be greater than",
+    # and for six variables gave the factors g, l, o, b, a and l
+    endog = _ar1_factor_data(nobs=30, k_endog=len(values))
+    factors = dict(zip(endog.columns, values, strict=True))
+    factors_list = {
+        name: [value] if isinstance(value, str) else value
+        for name, value in factors.items()
+    }
+    kwargs = {"factor_multiplicities": factor_multiplicities}
+    mod = dynamic_factor_mq.DynamicFactorMQ(endog, factors=factors, **kwargs)
+    mod_list = dynamic_factor_mq.DynamicFactorMQ(endog, factors=factors_list, **kwargs)
+    assert_equal(mod.factor_names, factor_names)
+    assert_equal(mod.k_factors, len(factor_names))
+    assert_equal(mod.param_names, mod_list.param_names)
+    assert_frame_equal(mod.endog_factor_map, mod_list.endog_factor_map)
+    assert_series_equal(mod.factor_block_orders, mod_list.factor_block_orders)
+    params = mod_list.start_params
+    assert_allclose(mod.start_params, params, rtol=1e-12)
+    res = mod.smooth(params)
+    res_list = mod_list.smooth(params)
+    assert_allclose(res.llf, res_list.llf, rtol=1e-12)
+    assert_allclose(res.smoothed_state, res_list.smoothed_state, rtol=1e-12)
+
+
+@pytest.mark.parametrize("position", ["first", "last"])
+def test_factor_orders_empty_block(position):
+    # An empty factor block, (), contains no factors and adds nothing to the
+    # model; it is deprecated. It gave two RuntimeWarnings when the model was
+    # created, and the starting parameters failed with an UnboundLocalError
+    # (first block) or a shape mismatch (last block)
+    endog = _ar1_factor_data(nobs=30, k_endog=3)
+    blocks = [((), 1), (("0",), 1)]
+    if position == "last":
+        blocks.reverse()
+    with pytest.warns(FutureWarning, match=r"The factor block \(\) in") as record:
+        mod = dynamic_factor_mq.DynamicFactorMQ(endog, factor_orders=dict(blocks))
+    assert_equal([warning.category for warning in record], [FutureWarning])
+    match = r"the factor block \(\), which contains no factors"
+    with pytest.raises(ValueError, match=match):
+        _ = mod.start_params
+    with pytest.raises(ValueError, match=match):
+        mod.fit(disp=False)
+
+    # With given parameters, it is the model without the empty block
+    mod1 = dynamic_factor_mq.DynamicFactorMQ(endog, factor_orders=1)
+    params = mod1.start_params
+    res = mod.smooth(params)
+    res1 = mod1.smooth(params)
+    assert_allclose(res.llf, res1.llf, rtol=1e-12)
+    assert_allclose(res.smoothed_state, res1.smoothed_state, rtol=1e-12)
+
+
+def test_factor_orders_empty_block_order_zero():
+    # With quarterly variables, an empty block of order 0 gives the starting
+    # parameters and the fit of the model without it (and the FutureWarning)
+    endog = _ar1_factor_data(nobs=30, k_endog=3)
+    quarterly = _quarterly_series(np.sin(np.arange(10.0)))
+    with pytest.warns(FutureWarning, match=r"The factor block \(\) in"):
+        mod = dynamic_factor_mq.DynamicFactorMQ(
+            endog, endog_quarterly=quarterly, factor_orders={(): 0, ("0",): 1}
+        )
+    mod1 = dynamic_factor_mq.DynamicFactorMQ(
+        endog, endog_quarterly=quarterly, factor_orders=1
+    )
+    assert_allclose(mod.start_params, mod1.start_params, rtol=1e-12)
+    with pytest.warns(ConvergenceWarning, match="EM reached maximum"):
+        res = mod.fit(maxiter=2, disp=False)
+    with pytest.warns(ConvergenceWarning, match="EM reached maximum"):
+        res1 = mod1.fit(maxiter=2, disp=False)
+    assert_allclose(res.params.to_numpy(), res1.params.to_numpy(), rtol=1e-10)
+    assert_allclose(res.llf, res1.llf, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
     "case",
     [
         "factor_blocks",

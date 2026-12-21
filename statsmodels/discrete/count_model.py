@@ -521,6 +521,12 @@ class GenericZeroInflated(CountModel):
             Explanatory variables for the zero-inflation model.
             ``exog_infl`` has to be provided if ``exog`` was provided unless
             ``exog_infl`` in the model is only a constant.
+
+            .. versionchanged:: 0.16.0
+
+               A ValueError is raised if ``exog_infl`` is required but not
+               provided. The ``exog_infl`` of the model was used, which gave
+               wrong predictions or raised.
         offset : array_like, optional
             Offset is added to the linear predictor of the mean function with
             coefficient equal to 1.
@@ -570,6 +576,11 @@ class GenericZeroInflated(CountModel):
                 exog_infl = self.exog_infl
             elif self._no_exog_infl:
                 exog_infl = np.ones((len(exog), 1))
+            else:
+                raise ValueError(
+                    "exog_infl is required if exog is given and the model has "
+                    "an exog_infl"
+                )
         else:
             exog_infl = array_like(exog_infl, "exog_infl", dtype=np.floating)
             if exog_infl.ndim == 1 and self.k_inflate == 1:
@@ -615,24 +626,27 @@ class GenericZeroInflated(CountModel):
         tmp_endog = self.model_main.endog
         tmp_offset = getattr(self.model_main, "offset", False)
         tmp_exposure = getattr(self.model_main, "exposure", False)
-        self.model_main.exog = exog
-        self.model_main.endog = np.zeros(exog.shape[0])
-        self.model_main.offset = offset
-        self.model_main.exposure = exposure
-        llf = self.model_main.loglikeobs(params_main)
-        self.model_main.exog = tmp_exog
-        self.model_main.endog = tmp_endog
-        # tmp_offset might be an array with elementwise equality testing
-        # if np.size(tmp_offset) == 1 and tmp_offset[0] == 'no':
-        if tmp_offset is False:
-            del self.model_main.offset
-        else:
-            self.model_main.offset = tmp_offset
-        # if np.size(tmp_exposure) == 1 and tmp_exposure[0] == 'no':
-        if tmp_exposure is False:
-            del self.model_main.exposure
-        else:
-            self.model_main.exposure = tmp_exposure
+        # restore the model also if loglikeobs raises
+        try:
+            self.model_main.exog = exog
+            self.model_main.endog = np.zeros(exog.shape[0])
+            self.model_main.offset = offset
+            self.model_main.exposure = exposure
+            llf = self.model_main.loglikeobs(params_main)
+        finally:
+            self.model_main.exog = tmp_exog
+            self.model_main.endog = tmp_endog
+            # tmp_offset might be an array with elementwise equality testing
+            # if np.size(tmp_offset) == 1 and tmp_offset[0] == 'no':
+            if tmp_offset is False:
+                del self.model_main.offset
+            else:
+                self.model_main.offset = tmp_offset
+            # if np.size(tmp_exposure) == 1 and tmp_exposure[0] == 'no':
+            if tmp_exposure is False:
+                del self.model_main.exposure
+            else:
+                self.model_main.exposure = tmp_exposure
         # end hack
 
         prob_zero = (1 - prob_main) + prob_main * np.exp(llf)
@@ -1352,7 +1366,12 @@ class ZeroInflatedResults(CountResults):
             first.
         row_labels : list of str, optional
             If row_labels are provided, then they will replace the
-            generated labels.
+            generated labels. They are not used if average is True.
+
+            .. versionchanged:: 0.16.0
+
+               row_labels are the index of ``summary_frame``. They were
+               ignored.
 
         Returns
         -------
@@ -1374,6 +1393,8 @@ class ZeroInflatedResults(CountResults):
         res = pred.get_prediction_delta(self, exog=exog, which=which,
                                         average=average,
                                         agg_weights=agg_weights,
+                                        transform=transform,
+                                        row_labels=row_labels,
                                         pred_kwds=pred_kwds)
         return res
 

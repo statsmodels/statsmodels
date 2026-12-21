@@ -1,0 +1,6 @@
+- ``GLM.predict`` with an ``offset`` Series and ``which="linear"`` returns
+  an ndarray, as documented and as for the other values of ``which``,
+  instead of a Series with the index of the offset. ``predict`` of GLM and
+  GEE results gave NaN for the linear predictions when that index differed
+  from the index of ``exog``; they now give those of the ndarray offset.
+  :pr:`12329`

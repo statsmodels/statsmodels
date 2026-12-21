@@ -538,7 +538,8 @@ def impute_ros(
     Parameters
     ----------
     observations : str or array_like
-        Label of the column or the float array of censored observations
+        Label of the column or the float array of censored observations.
+        Missing values (NaN or ``pd.NA``) are not supported.
 
     censorship : str or array_like
         Label of the column or the bool array of the censorship
@@ -616,6 +617,14 @@ def impute_ros(
        Complex observations give a ``FutureWarning`` before they fail as
        before. They will raise a ``TypeError`` where they enter after
        statsmodels 0.18 is released.
+
+    .. versionchanged:: 0.16.0
+
+       Missing values (NaN or ``pd.NA``) in the observations raise a
+       ``ValueError``. Before, ROS raised an unclear ``IndexError``, and
+       substitution and data without censored observations returned NaN
+       for them, although they counted as observations in the choice
+       between ROS and substitution.
     """
     # process arrays into a dataframe, if necessary
     if df is None:
@@ -628,6 +637,11 @@ def impute_ros(
     df[observations] = array_like(
         df[observations], "observations", dtype=np.floating, allow_complex=False
     )
+    if np.isnan(df[observations]).any():
+        raise ValueError(
+            "observations contains missing values (NaN or pd.NA), which are "
+            "not supported. Remove the observations with missing values first."
+        )
 
     # basic counts/metrics of the dataset
     N_observations = df.shape[0]

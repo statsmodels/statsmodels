@@ -42,6 +42,8 @@ except ImportError:
 try:
     import formulaic
     import formulaic.parser
+    import formulaic.parser.algos
+    import formulaic.parser.types
     import formulaic.utils.constraints
 
     HAVE_FORMULAIC = True
@@ -177,6 +179,40 @@ def _restore_rows(matrix, index, pandas):
         return matrix
     spec = matrix.model_spec.update(output="numpy")
     return formulaic.ModelMatrix(matrix.to_numpy(), spec=spec)
+
+
+def _formulaic_unary_minus(constraints):
+    """
+    Rewrite a minus directly after "=" or "," so that formulaic can parse it.
+
+    formulaic reads "=" or "," followed by "-", also with spaces between
+    them, as one unknown operator. A 0 is inserted after the "=" or ",", so
+    that "x = -0.7" becomes "x = 0 -0.7" and "x = 1, -z = 2" becomes
+    "x = 1, 0 -z = 2", which formulaic parses to the same constraints as
+    patsy parses the original. formulaic's tokenizer finds the operators, so
+    names that contain a "=" or "," followed by "-", such as
+    "np.clip(x, -1, 1)", are left unchanged.
+
+    Parameters
+    ----------
+    constraints : str
+        The constraints, separated by commas.
+
+    Returns
+    -------
+    str
+        The constraints with "0" inserted after each "=" or "," that is
+        directly followed by a minus.
+    """
+    operator = formulaic.parser.types.Token.Kind.OPERATOR
+    positions = [
+        token.source_start + 1
+        for token in formulaic.parser.algos.tokenize(constraints)
+        if token.kind is operator and token.token in ("=-", ",-")
+    ]
+    for pos in reversed(positions):
+        constraints = constraints[:pos] + " 0" + constraints[pos:]
+    return constraints
 
 
 class _FormulaOption:
@@ -728,6 +764,13 @@ class FormulaManager:
             array_like is the constraint matrix, with one row per constraint
             and one column per variable, and constrains each row to 0. A
             tuple holds the constraint matrix and the constraint values.
+
+            .. versionchanged:: 0.16.0
+
+               With formulaic, a minus sign directly after "=" or "," is
+               accepted and negates the term that follows, as with patsy,
+               for example "x = -0.7" or "x = 0.7, -z = 0.1". It raised a
+               FormulaSyntaxError.
         variable_names : sequence of str
             The ordered list of variable names.
 
@@ -769,6 +812,8 @@ class FormulaManager:
                     _constraints = np.array(constraints)
             else:
                 _constraints = constraints
+            if isinstance(_constraints, str):
+                _constraints = _formulaic_unary_minus(_constraints)
             if isinstance(_constraints, tuple):
                 _constraints = (
                     _constraints[0],

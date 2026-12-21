@@ -241,12 +241,45 @@ class TestMICEData:
         params = np.linalg.lstsq(exog, before["z"].to_numpy(), rcond=None)[0]
         assert_allclose(imp_data.results["z"].params, params, rtol=1e-8)
 
-    def test_unknown_perturbation_method(self):
-        imp_data = mice.MICEData(
-            gendat(), perturbation_method="bootstrap", rng=np.random.default_rng(9)
+    @pytest.mark.parametrize("method", ["bootstrap", "Boot", "GAUSSIAN", "bogus"])
+    def test_unknown_perturbation_method(self, method):
+        # An unknown perturbation method raises when it is set; it raised at
+        # the first update
+        match = "perturbation_method must be one of: 'gaussian', 'boot'"
+        with pytest.raises(ValueError, match=match):
+            mice.MICEData(gendat(), perturbation_method=method)
+        imp_data = mice.MICEData(gendat(), rng=np.random.default_rng(9))
+        with pytest.raises(ValueError, match=match):
+            imp_data.set_imputer("x1", perturbation_method=method)
+        assert imp_data.perturbation_method["x1"] == "gaussian"
+
+    @pytest.mark.parametrize(
+        "default, method",
+        [("gaussian", None), ("gaussian", "gaussian"), ("boot", "gaussian")],
+    )
+    def test_set_imputer_regularized_gaussian(self, default, method):
+        # regularized=True needs the boot perturbation method: the gaussian
+        # method ignored it and fit the imputation model without
+        # regularization.  Nothing is changed.
+        imp_data = mice.MICEData(gendat(), perturbation_method=default)
+        formula = imp_data.conditional_formula["x1"]
+        with pytest.raises(ValueError, match="requires the 'boot' perturbation"):
+            imp_data.set_imputer(
+                "x1", "x2 + y", perturbation_method=method, regularized=True
+            )
+        assert imp_data.conditional_formula["x1"] == formula
+        assert not imp_data.regularized["x1"]
+        assert imp_data.perturbation_method["x1"] == default
+
+    @pytest.mark.parametrize("default, method", [("gaussian", "boot"), ("boot", None)])
+    def test_set_imputer_regularized_boot(self, default, method):
+        imp_data = mice.MICEData(gendat(), perturbation_method=default)
+        imp_data.set_imputer(
+            "x1", "x2 + y", perturbation_method=method, regularized=True
         )
-        with pytest.raises(ValueError, match="unknown perturbation method"):
-            imp_data.update_all()
+        assert imp_data.conditional_formula["x1"] == "x1 ~ x2 + y"
+        assert imp_data.regularized["x1"]
+        assert imp_data.perturbation_method["x1"] == "boot"
 
     def test_predict_without_predicted_values(self):
         class ListOLS(sm.OLS):
@@ -797,6 +830,55 @@ class TestMICEData:
             assert_equal(heights, np.histogram(vals, bins=bins)[0])
         assert [t.get_text() for t in fig.legends[0].get_texts()] == labels
 
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    def test_plot_imputed_hist_args_not_modified(self, close_figures):
+        # The histograms are steps by default, and the caller's dicts do not
+        # get the histtype
+        from matplotlib.patches import Polygon
+
+        imp_data = mice.MICEData(gendat(), rng=np.random.default_rng(15))
+        imp_data.update_all()
+        args = [{"bins": 4}, {"bins": 5}, {"bins": 6}]
+        fig, ax = plt.subplots()
+        imp_data.plot_imputed_hist(
+            "x1",
+            ax=ax,
+            imp_hist_args=args[0],
+            obs_hist_args=args[1],
+            all_hist_args=args[2],
+        )
+        assert args == [{"bins": 4}, {"bins": 5}, {"bins": 6}]
+        assert len(ax.patches) == 3
+        for patch, bins in zip(ax.patches, [4, 5, 6], strict=True):
+            assert isinstance(patch, Polygon)
+            assert len(np.unique(patch.get_xy()[:, 0])) == bins + 1
+
+    def test_plot_imputed_hist_args_invalid(self):
+        imp_data = mice.MICEData(gendat(), rng=np.random.default_rng(15))
+        with pytest.raises(TypeError, match="obs_hist_args must be a dict"):
+            imp_data.plot_imputed_hist("x1", obs_hist_args=[("bins", 4)])
+
+
+def _pooled_ols(datasets, use_t, complete_df=True):
+    # MICE results of the OLS fits to fixed imputed data sets; without
+    # complete_df, the fits have no df_resid
+    fits = [sm.OLS.from_formula("y ~ x1 + x2", d).fit() for d in datasets]
+    if not complete_df:
+
+        def without_df_resid(fit):
+            cov = fit.cov_params().to_numpy()
+            return SimpleNamespace(
+                params=fit.params.to_numpy(), cov_params=lambda: cov, scale=fit.scale
+            )
+
+        fits = [without_df_resid(fit) for fit in fits]
+    mi = mice.MICE("y ~ x1 + x2", sm.OLS, None)
+    mi.results_list = fits
+    mi.endog_names = "y"
+    mi.exog_names = ["Intercept", "x1", "x2"]
+    return mi.combine(use_t=use_t)
+
 
 class TestMICE:
 
@@ -994,6 +1076,217 @@ class TestMICE:
         mi = mice.MICE("y ~ x1 + x2", sm.OLS, mice.MICEData(gendat(), rng=0))
         with pytest.raises(TypeError, match="use_t must be a bool"):
             getattr(mi, method)(use_t="yes")
+
+    @pytest.mark.parametrize("complete_df", [True, False])
+    @pytest.mark.parametrize("hypothesis", list(results_barnard_rubin.contrasts))
+    def test_MICE_t_test_rubin(self, hypothesis, complete_df):
+        # A t test of one restriction pools its estimates in the fits by
+        # Rubin's rules, with their Barnard-Rubin degrees of freedom
+        # (mice::pool.scalar); the F test of the restriction is the same test
+        expected = results_barnard_rubin.contrasts[hypothesis]
+        dfcom = "57" if complete_df else "inf"
+        datasets = results_barnard_rubin.imputed_datasets()
+        r = _pooled_ols(datasets, use_t=True, complete_df=complete_df)
+        t = r.t_test(hypothesis)
+        assert t.distribution == "t"
+        assert_allclose(t.effect, [expected["effect"]], rtol=1e-10)
+        assert_allclose(t.sd, [[expected["sd"]]], rtol=1e-10)
+        assert_allclose(t.tvalue, [[expected["tvalue"]]], rtol=1e-10)
+        assert_allclose(t.df_denom, [expected[f"df_{dfcom}"]], rtol=1e-10)
+        assert_allclose(t.pvalue, expected[f"pvalue_{dfcom}"], rtol=1e-9)
+        assert_allclose(t.conf_int(), [expected[f"conf_int_{dfcom}"]], rtol=1e-10)
+        for use_t in (True, False):
+            r = _pooled_ols(datasets, use_t=use_t, complete_df=complete_df)
+            for f in (r.f_test(hypothesis), r.wald_test(hypothesis, use_f=True)):
+                assert f.distribution == "F"
+                assert_allclose(f.fvalue, expected["tvalue"] ** 2, rtol=1e-10)
+                assert f.df_num == 1
+                assert_allclose(f.df_denom, expected[f"df_{dfcom}"], rtol=1e-10)
+                assert_allclose(f.pvalue, expected[f"pvalue_{dfcom}"], rtol=1e-9)
+
+    def test_MICE_t_test_rows(self):
+        # Each row of a t test has its own degrees of freedom: those of the
+        # parameters are df_resid_inference
+        res = results_barnard_rubin
+        r = _pooled_ols(res.imputed_datasets(), use_t=True)
+        t = r.t_test(np.eye(3))
+        assert_allclose(t.effect, res.params, rtol=1e-10)
+        assert_allclose(t.sd, res.bse, rtol=1e-10)
+        assert_allclose(t.df_denom, res.dfcom_57["df"], rtol=1e-10)
+        assert_allclose(t.pvalue, res.dfcom_57["pvalues"], rtol=1e-9)
+        assert_allclose(t.conf_int(), res.dfcom_57["conf_int_95"], rtol=1e-10)
+        expected = list(res.contrasts.values())
+        t = r.t_test(", ".join(res.contrasts))
+        assert_allclose(t.tvalue, [e["tvalue"] for e in expected], rtol=1e-10)
+        assert_allclose(t.df_denom, [e["df_57"] for e in expected], rtol=1e-10)
+        assert_allclose(t.pvalue, [e["pvalue_57"] for e in expected], rtol=1e-9)
+
+    @pytest.mark.parametrize("use_t", [True, False])
+    @pytest.mark.parametrize("complete_df", [True, False])
+    @pytest.mark.parametrize("hypothesis", list(results_barnard_rubin.d1))
+    def test_MICE_f_test_d1(self, hypothesis, complete_df, use_t):
+        # An F test of two or more restrictions is D1 with the degrees of
+        # freedom of Reiter (2007), or without df_resid of Li, Raghunathan
+        # and Rubin (1991), as mice::D1; f_test does not depend on use_t
+        expected = results_barnard_rubin.d1[hypothesis]
+        dfcom = "57" if complete_df else "inf"
+        datasets = results_barnard_rubin.imputed_datasets()
+        r = _pooled_ols(datasets, use_t=use_t, complete_df=complete_df)
+        tests = [r.f_test(hypothesis), r.wald_test(hypothesis, use_f=True)]
+        if use_t:
+            tests.append(r.wald_test(hypothesis))
+        for f in tests:
+            assert f.distribution == "F"
+            assert_allclose(f.fvalue, expected["F"], rtol=1e-10)
+            assert f.df_num == expected["df_num"]
+            assert_allclose(f.df_denom, expected[f"df_{dfcom}"], rtol=1e-10)
+            assert_allclose(f.pvalue, expected[f"pvalue_{dfcom}"], rtol=1e-9)
+
+    @pytest.mark.parametrize("complete_df", [True, False])
+    @pytest.mark.parametrize("m", [2, 3])
+    def test_MICE_f_test_few_imputations(self, m, complete_df):
+        # With k (m - 1) <= 4, where the formula of Reiter (2007) is not
+        # defined (mice::D1 gives the degrees of freedom NaN for m = 2 and 4
+        # for m = 3), the degrees of freedom are those of Li, Raghunathan and
+        # Rubin (1991) for few imputations, as mitml::testModels without
+        # df.com, but at most the complete-data df_resid 57: 377.63 is capped
+        # at 57 for m = 2, and 41.61 is kept for m = 3.  Without df_resid,
+        # there is no cap.
+        expected = results_barnard_rubin.d1_few[m]
+        dfcom = "57" if complete_df else "inf"
+        datasets = results_barnard_rubin.imputed_datasets()[:m]
+        r = _pooled_ols(datasets, use_t=True, complete_df=complete_df)
+        for f in (r.f_test("x1 = 0, x2 = 0"), r.wald_test("x1 = 0, x2 = 0")):
+            assert f.distribution == "F"
+            assert_allclose(f.fvalue, expected["F"], rtol=1e-10)
+            assert f.df_num == 2
+            assert_allclose(f.df_denom, expected[f"df_{dfcom}"], rtol=1e-10)
+            assert_allclose(f.pvalue, expected[f"pvalue_{dfcom}"], rtol=1e-9)
+
+    def test_MICE_tests_normal(self):
+        # With use_t=False, t_test and wald_test use the pooled covariance
+        # with the normal and the chi-square distribution, as use_t=False
+        # and use_f=False do with use_t=True
+        res = results_barnard_rubin
+        expected = res.contrasts["Intercept - x1 = 1"]
+        r = _pooled_ols(res.imputed_datasets(), use_t=False)
+        r_t = _pooled_ols(res.imputed_datasets(), use_t=True)
+        t = r.t_test(np.eye(3))
+        assert t.distribution == "norm"
+        assert_allclose(t.sd, res.bse, rtol=1e-10)
+        assert_allclose(t.pvalue, r.pvalues, rtol=1e-12)
+        z = expected["tvalue"]
+        for t in (
+            r.t_test("Intercept - x1 = 1"),
+            r_t.t_test("Intercept - x1 = 1", use_t=False),
+        ):
+            assert t.distribution == "norm"
+            assert_allclose(t.effect, [expected["effect"]], rtol=1e-10)
+            assert_allclose(t.sd, [[expected["sd"]]], rtol=1e-10)
+            assert_allclose(t.tvalue, [[z]], rtol=1e-10)
+            assert_allclose(t.pvalue, 2 * stats.norm.sf(abs(z)), rtol=1e-9)
+
+        # The Wald statistic of x1 = 0, x2 = 0 with the pooled covariance
+        b = np.asarray(res.params)[1:]
+        cov = np.asarray(r.cov_params())[1:, 1:]
+        stat = b @ np.linalg.solve(cov, b)
+        for w in (
+            r.wald_test("x1 = 0, x2 = 0"),
+            r_t.wald_test("x1 = 0, x2 = 0", use_f=False),
+        ):
+            assert w.distribution == "chi2"
+            assert_allclose(w.statistic, stat, rtol=1e-10)
+            assert w.df_denom == 2
+            assert_allclose(w.pvalue, stats.chi2.sf(stat, 2), rtol=1e-9)
+
+    def test_MICE_wald_test_options(self):
+        # cov_p, invcov, df_constraints and scalar with the chi-square
+        # distribution, cov_p of t_test with the normal distribution
+        res = results_barnard_rubin
+        r = _pooled_ols(res.imputed_datasets(), use_t=False)
+        r_matrix = np.eye(3)[1:]
+        b = np.asarray(res.params)[1:]
+        cov = np.asarray(r.cov_params())
+        stat = b @ np.linalg.solve(cov[1:, 1:], b)
+        w = r.wald_test(r_matrix, cov_p=2 * cov)
+        assert_allclose(w.statistic, stat / 2, rtol=1e-10)
+        w = r.wald_test(r_matrix, invcov=np.eye(2))
+        assert_allclose(w.statistic, b @ b, rtol=1e-10)
+        w = r.wald_test(r_matrix, df_constraints=3)
+        assert w.df_denom == 3
+        assert_allclose(w.pvalue, stats.chi2.sf(stat, 3), rtol=1e-9)
+        assert isinstance(r.wald_test(r_matrix).statistic, float)
+        assert isinstance(r.wald_test(r_matrix, use_f=True).fvalue, float)
+        w = r.wald_test(r_matrix, scalar=False)
+        assert w.statistic.shape == (1, 1)
+        assert_allclose(w.statistic, [[stat]], rtol=1e-10)
+        w = r.wald_test(r_matrix, use_f=True, scalar=False)
+        assert w.fvalue.shape == (1, 1)
+        assert_allclose(w.fvalue, [[res.d1["x1 = 0, x2 = 0"]["F"]]], rtol=1e-10)
+        t = r.t_test(r_matrix, cov_p=2 * cov)
+        assert_allclose(t.sd, np.sqrt(2) * np.asarray(res.bse)[1:], rtol=1e-10)
+
+    @pytest.mark.parametrize("use_f", [True, False])
+    def test_MICE_wald_test_redundant(self, use_f):
+        # A redundant restriction is dropped with a warning
+        r = _pooled_ols(results_barnard_rubin.imputed_datasets(), use_t=True)
+        expected = r.wald_test("x1 = 0, x2 = 0", use_f=use_f)
+        with pytest.warns(ValueWarning, match="rank is 2"):
+            w = r.wald_test("x1 = 0, x2 = 0, x1 + x2 = 0", use_f=use_f)
+        assert w.distribution == expected.distribution
+        assert_allclose(w.statistic, expected.statistic, rtol=1e-10)
+        assert_allclose(w.pvalue, expected.pvalue, rtol=1e-10)
+        assert_allclose(w.dist_args, expected.dist_args, rtol=1e-10)
+
+    @pytest.mark.parametrize(
+        "method, kwargs",
+        [
+            ("t_test", {"cov_p": np.eye(3)}),
+            ("f_test", {"cov_p": np.eye(3)}),
+            ("f_test", {"invcov": np.eye(2)}),
+            ("wald_test", {"df_constraints": 2, "use_f": True}),
+        ],
+    )
+    def test_MICE_tests_mi_df_options(self, method, kwargs):
+        # The t and F tests use the fits to the imputed data sets, so they
+        # cannot use another covariance
+        r = _pooled_ols(results_barnard_rubin.imputed_datasets(), use_t=True)
+        with pytest.raises(ValueError, match="cannot be used with the"):
+            getattr(r, method)("x1 = 0, x2 = 0", **kwargs)
+
+    @pytest.mark.parametrize("use_t", [True, False])
+    def test_MICE_fit_tests(self, use_t):
+        # t_test, f_test and wald_test of the results of MICE.fit raised an
+        # AttributeError
+        imp_data = mice.MICEData(gendat(), rng=np.random.default_rng(5310))
+        mi = mice.MICE("y ~ x1 + x2", sm.OLS, imp_data)
+        r = mi.fit(1, 4, use_t=use_t)
+        t = r.t_test("x1 = 0, x2 = 0")
+        assert_allclose(t.tvalue, r.tvalues[1:], rtol=1e-12)
+        assert_allclose(t.pvalue, r.pvalues[1:], rtol=1e-12)
+
+        # The Barnard-Rubin df of x2 by hand, with the df_resid 200 - 3 of OLS
+        m = 4
+        params = np.array([fit.params.iloc[2] for fit in mi.results_list])
+        within = np.mean([fit.bse.iloc[2] ** 2 for fit in mi.results_list])
+        between = (1 + 1 / m) * np.var(params, ddof=1)
+        lam = between / (within + between)
+        df_old = (m - 1) / lam**2
+        df_obs = 198 / 200 * 197 * (1 - lam)
+        df = df_old * df_obs / (df_old + df_obs)
+        pvalue = 2 * stats.t.sf(abs(r.tvalues[2]), df)
+        t = r.t_test("x2 = 0", use_t=True)
+        assert_allclose(t.df_denom, [df], rtol=1e-10)
+        assert_allclose(t.pvalue, pvalue, rtol=1e-10)
+        f = r.f_test("x2 = 0")
+        assert_allclose(f.fvalue, r.tvalues[2] ** 2, rtol=1e-12)
+        assert_allclose(f.pvalue, pvalue, rtol=1e-10)
+
+        b = r.params[1:]
+        stat = b @ np.linalg.solve(r.cov_params()[1:, 1:], b)
+        w = r.wald_test("x1 = 0, x2 = 0", use_f=False)
+        assert_allclose(w.statistic, stat, rtol=1e-10)
+        assert_allclose(w.pvalue, stats.chi2.sf(stat, 2), rtol=1e-9)
 
     def test_MICE_fit_kwds(self):
         # fit_kwds is not modified, its start_params is used for the first

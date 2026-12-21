@@ -127,8 +127,6 @@ class RLM(base.LikelihoodModel):
     def _initialize(self):
         """
         Initialize the model for the IRLS fit
-
-        Resets the history and number of iterations.
         """
         self.pinv_wexog = np.linalg.pinv(self.exog)
         self.normalized_cov_params = np.dot(

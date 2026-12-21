@@ -1,0 +1,8 @@
+- ``cov_type="hac-groupsum"`` without ``groups`` raises a ``ValueError`` when
+  two consecutive observations have the same ``time``, ``time`` never
+  decreases (data stacked by period), and the df correction is on (the
+  default). The units were counted from the decreases of ``time``, so such
+  data counted as one unit with 0 degrees of freedom, and the F test, and
+  with ``use_t=True`` the p-values and confidence intervals, were nan. Pass
+  ``groups``, sort the data by unit and time, or set
+  ``df_correction=False``. :pr:`12346`

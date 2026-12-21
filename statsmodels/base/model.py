@@ -19,6 +19,7 @@ from statsmodels.formula._manager import FormulaManager
 from statsmodels.stats.contrast import (
     ContrastResults,
     WaldTestResults,
+    _get_formula_param_offset,
     t_test_pairwise,
 )
 from statsmodels.tools._decorators import (
@@ -483,7 +484,17 @@ class LikelihoodModel(Model):
             Set to True to print convergence messages.
         fargs : tuple, optional
             Extra arguments passed to the likelihood function, i.e.,
-            loglike(x,*args)
+            loglike(x,*args), and to its score and Hessian, also to the
+            Hessian computed after the optimization. The results do not keep
+            `fargs`, so ``llf`` and the robust covariances chosen with
+            ``cov_type`` evaluate the model without them.
+
+            .. versionchanged:: 0.16.0
+
+               The Hessian computed after the optimization is evaluated with
+               `fargs`. Before, it was evaluated without them, so that the
+               covariance of the parameters was wrong when the Hessian
+               depends on them, or the fit raised when they are required.
         callback : callable callback(xk), optional
             Called after each iteration, as callback(xk), where xk is the
             current parameter vector.
@@ -719,7 +730,7 @@ class LikelihoodModel(Model):
         elif method == "newton" and full_output:
             Hinv = np.linalg.inv(retvals["Hessian"]) / nobs
         elif not skip_hessian:
-            H = -1 * self.hessian(xopt)
+            H = -1 * self.hessian(xopt, *fargs)
             invertible = False
             if np.all(np.isfinite(H)):
                 eigvals, eigvecs = np.linalg.eigh(H)
@@ -1548,6 +1559,15 @@ class LikelihoodModelResults(Results):
     -----
     The covariance of params is given by scale times normalized_cov_params.
 
+    Every solver returns ``message``, a str with the reason why it stopped.
+    For 'lbfgs' it is the task of L-BFGS-B, which also tells which test
+    stopped a converged run, the norm of the projected gradient (`pgtol`) or
+    the relative reduction of the objective (`factr`).
+
+    .. versionadded:: 0.16.0
+
+       ``message``.
+
     Return values by solver if full_output is True during fit:
 
         'newton'
@@ -2307,6 +2327,13 @@ class LikelihoodModelResults(Results):
            tests if the coefficients of exog were not the first parameters,
            and models without exog raised.
 
+        .. versionchanged:: 0.16.0
+
+           With a formula, zero-inflated and hurdle models test the
+           coefficients of the term's columns. Before, the positions of the
+           columns were taken as positions in the parameters, which start
+           with those of the inflation or zero model.
+
         Parameters
         ----------
         skip_single : bool, optional
@@ -2371,8 +2398,10 @@ class LikelihoodModelResults(Results):
         constraints = []
         combined = defaultdict(list)
         if model_spec is not None:
+            offset = _get_formula_param_offset(result, model_spec)
             for term in model_spec.terms:
                 cols = mgr.get_slice(model_spec, term)
+                cols = slice(cols.start + offset, cols.stop + offset)
                 name = mgr.get_term_name(term)
                 constraint_matrix = identity[cols]
 

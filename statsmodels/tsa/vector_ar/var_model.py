@@ -1285,13 +1285,17 @@ class VARProcess:
             observations to start the autoregressive process.
             If offset is not None, then exog of the model are used if they were
             provided in the model
-        offset : ndarray or None, optional
+        offset : array_like or None, optional
             If not None, then offset is added as an observation specific
             intercept to the autoregression. If it is None and either trend
             (including intercept) or exog were used in the VAR model, then
             the linear predictor of those components will be used as offset.
             This should have the same number of rows as steps, and the same
             number of columns as endogenous variables (neqs).
+
+            .. versionchanged:: 0.16.0
+
+               A DataFrame or a list is accepted. They raised an error.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             Source of random numbers used for the simulation. If `rng` is
             None, a new ``Generator`` is created using fresh entropy from
@@ -1338,6 +1342,7 @@ class VARProcess:
             else:
                 offset = self.intercept
         else:
+            offset = array_like(offset, "offset", dtype=np.floating)
             steps_ = offset.shape[0]
 
         # default, but over written if exog or offset are used
@@ -1513,7 +1518,13 @@ class VARProcess:
 
         Parameters
         ----------
-        y : ndarray (p x k)
+        y : array_like (p x k)
+            The observations before the forecast period, from the oldest to
+            the most recent. At least p rows; the last p are used.
+
+            .. versionchanged:: 0.16.0
+
+               A DataFrame or a list is accepted. They raised an error.
         steps : int
         exog_future : array_like, optional
             Future values of the exogenous variables, including any trend
@@ -1537,6 +1548,7 @@ class VARProcess:
            Forecasts of a VARProcess with at most an intercept work. They
            raised an AttributeError.
         """
+        y = array_like(y, "y", dtype=np.floating, ndim=2)
         if not isinstance(self, VARResults):
             if exog_future is not None or self.k_trend > 1 or self.k_exog_user:
                 raise ValueError(
@@ -1631,7 +1643,7 @@ steps ({steps}) observations.
 
         Parameters
         ----------
-        y : ndarray or None
+        y : array_like or None
             The initial values to use for the forecasts. If None,
             the last k_ar values of the original endogenous variables are
             used. A VARProcess that is not estimation results needs y.
@@ -1639,7 +1651,8 @@ steps ({steps}) observations.
             .. versionchanged:: 0.16.0
 
                None uses the last k_ar observations. It raised an
-               AttributeError.
+               AttributeError. A DataFrame or a list is accepted. They
+               raised an error.
         steps : int
             Number of steps ahead to forecast
         alpha : float, optional

@@ -2069,6 +2069,35 @@ def test_ardl_missing_values():
         ARDL(y_nan, 1, x, 1, missing="x")
 
 
+@pytest.mark.parametrize("fixed_type", ["ndarray", "dataframe"])
+@pytest.mark.parametrize("nan_in", ["endog", "exog"])
+def test_ardl_missing_drop_fixed(fixed_type, nan_in):
+    # missing="drop" drops the rows with NaN in endog or exog from fixed too
+    y, x = _contract_ardl_data()
+    z = np.random.default_rng(20261220).standard_normal((120, 2))
+    if fixed_type == "dataframe":
+        z = pd.DataFrame(z, columns=["z0", "z1"])
+    y, x = y.copy(), x.copy()
+    if nan_in == "endog":
+        y[[5, 60]] = np.nan
+    else:
+        x[[7, 60], [0, 1]] = np.nan
+    keep = np.isfinite(y) & np.isfinite(x).all(axis=1)
+    z_keep = z[keep]
+    mod = ARDL(y, 1, x, 1, fixed=z, missing="drop")
+    expected = ARDL(y[keep], 1, x[keep], 1, fixed=z_keep)
+    assert mod.exog_names == expected.exog_names
+    assert_allclose(mod.fit().params, expected.fit().params, rtol=1e-12)
+    # A fixed with only the kept rows works as before
+    res = ARDL(y, 1, x, 1, fixed=z_keep, missing="drop").fit()
+    assert_allclose(res.params, expected.fit().params, rtol=1e-12)
+    # UECM.from_ardl uses the model's endog, exog and fixed
+    uecm = UECM.from_ardl(mod)
+    uecm_expected = UECM.from_ardl(expected)
+    assert uecm.exog_names == uecm_expected.exog_names
+    assert_allclose(uecm.fit().params, uecm_expected.fit().params, rtol=1e-12)
+
+
 @pytest.mark.parametrize("form", ["ndarray", "list", "dataframe", "1d", "series"])
 def test_ardl_fixed_input_forms(form):
     # fixed is documented as array_like and is included without lags

@@ -703,8 +703,9 @@ def combine_effects(
         .. versionchanged:: 0.16.0
 
             The iteration no longer returns 0 when it starts above the
-            solution of the estimating equation, and a negative
-            ``tau2_start`` raises ``ValueError``.
+            solution of the estimating equation, a negative ``tau2_start``
+            raises ``ValueError``, and a ``tau2_start`` that is not a real
+            number raises ``TypeError``.
 
     Returns
     -------
@@ -895,6 +896,7 @@ def _fit_tau_iterative(eff, var_eff, tau2_start=0, atol=1e-5, maxiter=50):
     converged : bool
         True if iteration has converged.
     """
+    tau2_start = float_like(tau2_start, "tau2_start")
     if tau2_start < 0:
         raise ValueError(f"tau2_start must be non-negative, got {tau2_start}")
     tau2 = tau2_start

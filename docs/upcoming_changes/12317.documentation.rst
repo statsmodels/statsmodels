@@ -1,0 +1,2 @@
+- The docstring of ``GLMResults.resid_pearson`` gives the formula that is
+  used, including ``n_trials`` and ``var_weights``. :issue:`4495`, :pr:`12317`

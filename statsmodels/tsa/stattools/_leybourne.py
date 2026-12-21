@@ -209,6 +209,13 @@ class LeybourneMcCabeStationarity:
             ``leybourne.run(x)``, which warns that its default will change
             to 'ols' after statsmodels 0.18 is released.
 
+            .. versionchanged:: 0.16.0
+
+               With 'mle', the ARIMA model is fit by BFGS. The fit by
+               L-BFGS-B used before could stop short of the maximum of the
+               likelihood, at a saddle point or before it converged, and the
+               statistic of such data changes.
+
             .. deprecated:: 0.16.0
 
                The default 'mle' of ``leybourne.run`` is deprecated and will
@@ -243,7 +250,11 @@ class LeybourneMcCabeStationarity:
         effects from the series under test followed by an auxiliary regression
         similar to that of Kwiatkowski et al. (1992). The AR(p) coefficients
         are obtained by estimating an ARIMA(p, 1, 1) model. Two methods are
-        provided for ARIMA estimation: MLE and two-stage least squares.
+        provided for ARIMA estimation: MLE and two-stage least squares. The
+        MLE is computed by BFGS from the default starting values of
+        :class:`~statsmodels.tsa.arima.model.ARIMA`. The likelihood can have
+        more than one local maximum, and the fit can end at one that is not
+        the highest.
 
         Two methods are provided for residual variance estimation used in the
         calculation of the test statistic. The first method ('var94') is the
@@ -324,7 +335,10 @@ class LeybourneMcCabeStationarity:
             arima = ARIMA(
                 x, order=(arlags, 1, 1), trend=reg, enforce_invertibility=False
             )
-            arfit = arima.fit()
+            # BFGS, with the score by complex-step differentiation. The
+            # default L-BFGS-B fit, with a forward-difference score, can stop
+            # at a saddle point of the likelihood or before it converges
+            arfit = arima.fit(method_kwargs={"method": "bfgs", "maxiter": 500})
             resids = arfit.resid
             arcoeffs = []
             if arlags > 0:

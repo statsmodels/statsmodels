@@ -33,7 +33,7 @@ from math import comb
 import warnings
 
 import numpy as np
-from pandas import Categorical, DataFrame, Index, MultiIndex, Series, get_dummies
+from pandas import Categorical, DataFrame, Index, MultiIndex, Series, get_dummies, isna
 from scipy import special, stats
 from scipy.special import digamma, gammaln, loggamma, polygamma
 from scipy.stats import nbinom
@@ -137,13 +137,21 @@ _check_rank_doc = """
     """
 
 
+def _get_dummies(endog):
+    dummies = get_dummies(endog, drop_first=False, dtype=float)
+    # get_dummies codes a missing value as a row of zeros, nan in the row
+    # lets the missing option of the model drop it or raise
+    dummies.loc[np.asarray(isna(endog))] = np.nan
+    return dummies
+
+
 # helper for MNLogit (will be generally useful later)
 def _numpy_to_dummies(endog):
     if endog.ndim == 2 and endog.dtype.kind not in ["S", "O"]:
         endog_dummies = endog
         ynames = range(endog.shape[1])
     else:
-        dummies = get_dummies(endog, drop_first=False)
+        dummies = _get_dummies(endog)
         ynames = {i: dummies.columns[i] for i in range(dummies.shape[1])}
         endog_dummies = np.asarray(dummies, dtype=float)
 
@@ -156,7 +164,7 @@ def _pandas_to_dummies(endog):
     if endog.ndim == 2:
         if endog.shape[1] == 1:
             yname = endog.columns[0]
-            endog_dummies = get_dummies(endog.iloc[:, 0])
+            endog_dummies = _get_dummies(endog.iloc[:, 0])
         else:  # assume already dummies
             yname = "y"
             endog_dummies = endog
@@ -164,7 +172,7 @@ def _pandas_to_dummies(endog):
         yname = endog.name
         if yname is None:
             yname = "y"
-        endog_dummies = get_dummies(endog)
+        endog_dummies = _get_dummies(endog)
     ynames = endog_dummies.columns.tolist()
 
     return endog_dummies, ynames, yname
@@ -3640,6 +3648,14 @@ class MNLogit(MultinomialModel):
     treated like the corresponding `endog`, so that the categories label the
     equations. A response with more than one variable raises a ``ValueError``.
 
+    .. versionchanged:: 0.16.0
+
+       A missing value of the response (NaN, None or ``pd.NA``) is a
+       missing value for ``missing``, so that "drop" drops the observation
+       and "raise" raises a ``MissingDataError``. It was coded as an
+       observation in none of the categories, which changed the estimates.
+       With the default "none", the log-likelihood is now nan.
+
     .. deprecated:: 0.16.0
 
        MNLogit has no offset, and an ``offset`` keyword argument is ignored.
@@ -4588,6 +4604,101 @@ class NegativeBinomial(CountModel):
     def score_obs(self, params):
         sc = approx_fprime_cs(params, self.loglikeobs)
         return sc
+
+    @property
+    def parameterization(self):
+        """
+        The p of NegativeBinomialP, 2 for nb2, 1 for nb1 and None for geometric
+
+        nb2 and nb1 are NegativeBinomialP with ``p=2`` and ``p=1``, whose
+        variance is :math:`\\mu + \\alpha \\mu^p`. The variance of geometric
+        is :math:`\\mu + \\mu^2`, that of nb2 with :math:`\\alpha = 1`. It has
+        no :math:`\\alpha`, and its parameterization is None.
+
+        .. versionadded:: 0.16.0
+        """
+        return {"nb2": 2, "nb1": 1}.get(self.loglike_method)
+
+    def _get_exogs(self):
+        return (self.exog, None)
+
+    def score_factor(self, params, endog=None):
+        """
+        Score factors of the mean and of alpha for each observation
+
+        nb2 and nb1 are NegativeBinomialP with ``p=2`` and ``p=1``, and the
+        factors are those of ``NegativeBinomialP.score_factor``.
+
+        .. versionadded:: 0.16.0
+
+        Parameters
+        ----------
+        params : array_like
+            The parameters of the model, with alpha last.
+        endog : array_like, optional
+            Endogenous variable to use in place of the model's `endog`.
+            If None, the model's `endog` is used.
+
+        Returns
+        -------
+        dparams : ndarray
+            The derivative of the log-likelihood of each observation with
+            respect to the linear predictor of the mean.
+        dalpha : ndarray
+            The derivative of the log-likelihood of each observation with
+            respect to alpha.
+
+        Raises
+        ------
+        NotImplementedError
+            If ``loglike_method`` is "geometric".
+        """
+        if self.parameterization is None:
+            raise NotImplementedError(
+                'score_factor is not available for loglike_method="geometric", '
+                "and neither is score_test with exog_extra"
+            )
+        return NegativeBinomialP.score_factor(self, params, endog=endog)
+
+    def hessian_factor(self, params):
+        """
+        Hessian factors of the log-likelihood for each observation
+
+        nb2 and nb1 are NegativeBinomialP with ``p=2`` and ``p=1``, and the
+        factors are those of ``NegativeBinomialP.hessian_factor``.
+
+        .. versionadded:: 0.16.0
+
+        Parameters
+        ----------
+        params : array_like
+            The parameters of the model, with alpha last.
+
+        Returns
+        -------
+        hfbb : ndarray
+            The factor for the block of the regression parameters, one value
+            for each observation. The block of the Hessian is
+            ``(exog.T * hfbb) @ exog``.
+        hfba : ndarray
+            The factor for the cross derivatives of the regression parameters
+            and ``alpha``, one value for each observation. The cross block of
+            the Hessian is ``hfba @ exog``.
+        hfaa : ndarray
+            The second derivative with respect to ``alpha`` of the
+            log-likelihood of each observation.
+
+        Raises
+        ------
+        NotImplementedError
+            If ``loglike_method`` is "geometric".
+        """
+        if self.parameterization is None:
+            raise NotImplementedError(
+                'hessian_factor is not available for loglike_method="geometric", '
+                "and neither is score_test with exog_extra"
+            )
+        return NegativeBinomialP.hessian_factor(self, params)
 
     @Appender(Poisson.predict.__doc__)
     def predict(
@@ -6442,7 +6553,9 @@ class PoissonResults(CountResults):
             offset=offset,
             transform=transform,
             which="mean",
-        )[:, None]
+        )
+        # predict returns a Series if exog is a DataFrame
+        mu = np.asarray(mu)[:, None]
         # uses broadcasting
         return stats.poisson.pmf(counts, mu)
 

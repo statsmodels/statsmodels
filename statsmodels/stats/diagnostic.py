@@ -2252,8 +2252,10 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
 
     Notes
     -----
-    This test assumes residuals are homoskedastic and may reject a correct
-    linear specification if the residuals are heteroskedastic.
+    For results without weights or ``sigma`` (``OLS``, ``GLSAR`` and ``GLS``
+    with ``sigma=None``), this test assumes residuals are homoskedastic and
+    may reject a correct linear specification if the residuals are
+    heteroskedastic.
 
     The subset model of a ``WLS`` result is a ``WLS`` model with the weights
     of the observations in the subset, and that of a ``GLS`` result is a
@@ -2265,11 +2267,12 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
 
     .. versionchanged:: 0.16.0
 
-        The subset model of a ``WLS`` or ``GLS`` result was estimated by OLS,
-        which ignored the weights or ``sigma`` of the model, although the sum
-        of squared residuals of the full sample is weighted. The statistic and
-        the p-value change for results of ``WLS`` and ``GLS`` but not for those
-        of ``OLS`` and ``GLSAR``.
+        The subset model of a ``WLS`` result, or of a ``GLS`` result with a
+        ``sigma``, was estimated by OLS, which ignored the weights or
+        ``sigma``, although the sum of squared residuals of the full sample is
+        weighted. The statistic and the p-value of these results change in
+        general; those of ``OLS``, ``GLSAR`` and ``GLS`` without ``sigma`` do
+        not.
 
     When ``use_distance`` is True the observations are ordered by their
     Mahalanobis distance to the centroid of ``exog``. Using the centroid (the

@@ -394,6 +394,36 @@ def test_mosaic_input_forms(close_figures, form):
         assert_allclose(rects[key], tile, atol=1e-12)
 
 
+def _counts_with_missing():
+    index = pd.MultiIndex.from_product([["a", "b"], ["x", "y"]])
+    return pd.Series([1.0, np.nan, 3.0, 4.0], index=index)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("form", ["array", "dict", "series"])
+def test_mosaic_missing_count(close_figures, form):
+    # a missing count raises, as a negative count does, instead of giving
+    # every tile nan coordinates
+    counts = _counts_with_missing()
+    data = {
+        "array": counts.to_numpy().reshape(2, 2),
+        "dict": counts.to_dict(),
+        "series": counts,
+    }[form]
+    with pytest.raises(ValueError, match="counts must not be missing"):
+        mosaic(data)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_mosaic_missing_count_nullable(close_figures, nullable_dtype):
+    # NA raises the error of nan
+    counts = _counts_with_missing().astype(nullable_dtype)
+    with pytest.raises(ValueError, match="counts must not be missing"):
+        mosaic(counts)
+
+
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
 @pytest.mark.parametrize("horizontal", [True, False])

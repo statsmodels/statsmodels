@@ -38,9 +38,27 @@ from statsmodels.tools.validation import array_like, string_like
 from statsmodels.tsa.tsatools import lagmat
 
 
+def _deprecated(name, alternative=None):
+    # The helper functions of this module are not used by statsmodels. They
+    # are deprecated and kept until statsmodels 0.18 is released.
+    msg = (
+        f"{name} in statsmodels.tsa.varma_process is not used by statsmodels "
+        "and is deprecated. It will be removed after statsmodels 0.18 is "
+        "released."
+    )
+    if alternative is not None:
+        msg += f" Use {alternative} instead."
+    warnings.warn(msg, FutureWarning, stacklevel=3)
+
+
 def varfilter(x, a):
     """
     Apply an autoregressive filter to a series x
+
+    .. deprecated:: 0.16.0
+
+       varfilter is not used by statsmodels and will be removed after
+       statsmodels 0.18 is released.
 
     x can be 2d, a can be 1d, 2d, or 3d
 
@@ -106,6 +124,7 @@ def varfilter(x, a):
        with integer coefficients, such as int8, overflowed.
 
     """
+    _deprecated("varfilter")
     x = array_like(x, "x", dtype=np.floating, mindim=0, maxdim=2)
     a = np.asarray(a)
     if x.ndim == 1:
@@ -144,6 +163,13 @@ def varinversefilter(ar, nobs, version=1):
     """
     Creates inverse ar filter (MA representation) recursively
 
+    .. deprecated:: 0.16.0
+
+       varinversefilter is not used by statsmodels and will be removed after
+       statsmodels 0.18 is released. Use
+       ``VARProcess(-ar[1:], None, None).ma_rep(nobs)`` from
+       ``statsmodels.tsa.vector_ar.var_model`` instead.
+
     The VAR lag polynomial is defined by ::
 
         ar(L) y_t = u_t  or
@@ -172,6 +198,7 @@ def varinversefilter(ar, nobs, version=1):
         The inverse (MA representation) lag polynomial array, of shape
         (nobs + 1, nvars, nvars).
     """
+    _deprecated("varinversefilter", "VARProcess(-ar[1:], None, None).ma_rep(nobs)")
     nlags, nvars, nvarsex = ar.shape
     if nvars != nvarsex:
         print("exogenous variables not implemented not tested")
@@ -198,6 +225,11 @@ def varinversefilter(ar, nobs, version=1):
 def vargenerate(ar, u, initvalues=None):
     """
     Generate a VAR process with errors u
+
+    .. deprecated:: 0.16.0
+
+       vargenerate is not used by statsmodels and will be removed after
+       statsmodels 0.18 is released.
 
     similar to gauss
     uses loop
@@ -239,6 +271,12 @@ def vargenerate(ar, u, initvalues=None):
     vargenerate(a21,imp)
 
     """
+    _deprecated("vargenerate")
+    return _vargenerate(ar, u, initvalues)
+
+
+def _vargenerate(ar, u, initvalues=None):
+    # vargenerate without the deprecation warning, for _Var
     nlags, nvars, nvarsex = ar.shape
     nlagsm1 = nlags - 1
     nobs = u.shape[0]
@@ -266,6 +304,11 @@ def vargenerate(ar, u, initvalues=None):
 def padone(x, front=0, back=0, axis=0, fillvalue=0):
     """
     Pad with zeros along one axis
+
+    .. deprecated:: 0.16.0
+
+       padone is not used by statsmodels and will be removed after
+       statsmodels 0.18 is released. Use ``numpy.pad`` instead.
 
     Can be used sequentially to pad several axes.
 
@@ -306,6 +349,7 @@ def padone(x, front=0, back=0, axis=0, fillvalue=0):
            [  1.,   1.,   1.],
            [ NaN,  NaN,  NaN]])
     """
+    _deprecated("padone", "numpy.pad")
     # primitive version
     shape = np.array(x.shape)
     shape[axis] += front + back
@@ -327,6 +371,11 @@ def padone(x, front=0, back=0, axis=0, fillvalue=0):
 def trimone(x, front=0, back=0, axis=0):
     """
     Trim a number of array elements along one axis
+
+    .. deprecated:: 0.16.0
+
+       trimone is not used by statsmodels and will be removed after
+       statsmodels 0.18 is released. Use slicing instead.
 
     Parameters
     ----------
@@ -359,6 +408,7 @@ def trimone(x, front=0, back=0, axis=0):
     array([[ 1.,  1.,  1.],
            [ 1.,  1.,  1.]])
     """
+    _deprecated("trimone", "slicing")
     shape = np.array(x.shape)
     shape[axis] -= front + back
     # print(shape, front, back
@@ -377,6 +427,12 @@ def ar2full(ar):
     """
     Make reduced lagpolynomial into a right side lagpoly array
 
+    .. deprecated:: 0.16.0
+
+       ar2full is not used by statsmodels and will be removed after
+       statsmodels 0.18 is released. Use
+       ``np.concatenate((np.eye(nvar, nvarex)[None], -ar))`` instead.
+
     Parameters
     ----------
     ar : ndarray
@@ -388,6 +444,12 @@ def ar2full(ar):
         Full (right-hand side) lag polynomial array, of shape
         (nlags + 1, nvar, nvarex), with an identity matrix prepended.
     """
+    _deprecated("ar2full", "np.concatenate((np.eye(nvar, nvarex)[None], -ar))")
+    return _ar2full(ar)
+
+
+def _ar2full(ar):
+    # ar2full without the deprecation warning, for _Var
     nlags, nvar, nvarex = ar.shape
     return np.r_[np.eye(nvar, nvarex)[None, :, :], -ar]
 
@@ -395,6 +457,11 @@ def ar2full(ar):
 def ar2lhs(ar):
     """
     Convert full (rhs) lagpolynomial into a reduced, left side lagpoly array
+
+    .. deprecated:: 0.16.0
+
+       ar2lhs is not used by statsmodels and will be removed after
+       statsmodels 0.18 is released. Use ``-ar[1:]`` instead.
 
     This is mainly a reminder about the definition.
 
@@ -408,6 +475,7 @@ def ar2lhs(ar):
     ndarray
         Reduced, left-hand side lag polynomial array.
     """
+    _deprecated("ar2lhs", "-ar[1:]")
     return -ar[1:]
 
 
@@ -499,7 +567,7 @@ class _Var:
         res = np.linalg.lstsq(self.xred, self.yred, rcond=-1)
         self.estresults = res
         self.arlhs = res[0].reshape(nlags, nvars, nvars)
-        self.arhat = ar2full(self.arlhs)
+        self.arhat = _ar2full(self.arlhs)
         self.rss = res[1]
         self.xredrank = res[2]
         # Reset the fitted values cached by predict
@@ -598,7 +666,7 @@ class _Var:
         """
         if u is None:
             u = np.zeros((horiz, self.nvars))
-        return vargenerate(self.arhat, u, initvalues=self.y)
+        return _vargenerate(self.arhat, u, initvalues=self.y)
 
 
 class VarmaPoly:

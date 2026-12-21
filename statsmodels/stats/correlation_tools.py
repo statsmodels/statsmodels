@@ -1372,11 +1372,9 @@ def kernel_covariance(exog, loc, groups, kernel=None, bw=None):
     """
 
     exog = array_like(exog, "exog", dtype=np.floating)
-    loc = array_like(loc, "loc", dtype=np.floating)
+    # 1-d loc is a single coordinate, a column
+    loc = array_like(loc, "loc", dtype=np.floating, mindim=2)
     groups = np.asarray(groups)
-
-    if loc.ndim == 1:
-        loc = loc[:, None]
 
     v = [exog.shape[0], loc.shape[0], len(groups)]
     if min(v) != max(v):

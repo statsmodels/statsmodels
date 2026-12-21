@@ -1478,7 +1478,9 @@ def test_conditional_mnlogit_fit_warn():
     # canonical rng parameter does.
     df, _ = gen_mnlogit(60)
     model = ConditionalMNLogit.from_formula("y ~ 0 + x1 + x2", groups="g", data=df)
-    with pytest.warns(FutureWarning, match="When start_params is not specified,"):
+    # The warning names the rng keyword, not a nonexistent generator keyword
+    match = "When start_params is not specified,.* using the ``rng`` keyword"
+    with pytest.warns(FutureWarning, match=match):
         model.fit(rng=None, disp=False)
 
 

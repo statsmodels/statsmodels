@@ -5,3 +5,15 @@
   model, and the fraction of missing information includes the
   degrees-of-freedom term. The results have a new attribute ``lambda_``,
   the proportion of the variance due to the missing data. :pr:`12206`
+- ``t_test``, ``f_test`` and ``wald_test`` of ``MICEResults`` and
+  ``MIResults`` pool the fits to the imputed data sets. With the t
+  distribution, each restriction of ``t_test`` has the Barnard-Rubin
+  degrees of freedom of its estimates; ``f_test``, and ``wald_test`` with
+  the F distribution, use the D1 statistic of Li, Raghunathan and Rubin
+  (1991) with the degrees of freedom of Reiter (2007) for two or more
+  restrictions, or with too few imputations for these, those of Li,
+  Raghunathan and Rubin, at most the residual degrees of freedom of the
+  analysis model. With the normal and chi-square distributions they are Wald
+  tests with the pooled covariance. ``t_test`` and ``wald_test`` follow
+  ``use_t`` of the results by default. The tests raised an exception,
+  except the chi-square ``wald_test`` of ``MIResults``. :pr:`12206`, :pr:`12347`

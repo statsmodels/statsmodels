@@ -371,7 +371,7 @@ def mahalanobis(data, cov=None, cov_inv=None, sqrt=False):
     cov : array_like, optional
         Covariance matrix used in computing distance.
         This is only used if cov_inv is None.
-    cov_inv : ndarray, optional
+    cov_inv : array_like, optional
         Inverse covariance matrix used in computing distance.
         One of cov and cov_inv needs to be provided.
     sqrt : bool, optional
@@ -395,10 +395,15 @@ def mahalanobis(data, cov=None, cov_inv=None, sqrt=False):
        Integer and boolean `cov` is converted to double. An int8 or uint8 `cov` raised a
        TypeError, as did a half precision `cov`, an object array of numbers and a
        DataFrame with pandas nullable dtypes, which are also converted to double.
+
+       A DataFrame `cov_inv` is used as an ndarray, so that the distances are an
+       ndarray. Before, they were a Series, with an object dtype for pandas
+       nullable dtypes.
     """
     # another option would be to allow also cov^{-0.5) as keyword
     x = array_like(data, "data", dtype=np.floating, mindim=0)
     if cov_inv is not None:
+        cov_inv = array_like(cov_inv, "cov_inv", dtype=np.floating, mindim=0)
         # einsum might be a bit faster
         d = (x * cov_inv.dot(x.T).T).sum(1)
     elif cov is not None:

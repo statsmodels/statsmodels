@@ -443,3 +443,43 @@ class Test_AFTModel(GenRes):
         ul_pval = self.res1.test_beta([ul], [1])[1]
         assert_almost_equal(ul_pval, 0.050000, decimal=4)
         assert_almost_equal(ll_pval, 0.05000, decimal=4)
+
+
+def test_beta_outside_hull():
+    # With an intercept of 10 and a slope of 0 every residual of an uncensored
+    # observation is negative, as is the estimating equation of the
+    # intercept, so that 0 is outside the convex hull of the estimating
+    # equations and the empirical likelihood ratio is 0. The statistic was
+    # about 2400, set by the iteration limit.
+    endog, exog, censors = heart_arrays()
+    assert np.all(endog[censors == 1] < 10)
+    res = emplikeAFT(endog, exog, censors).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        llr, pval = res.test_beta([10.0, 0.0], [0, 1])
+    assert llr == np.inf
+    assert pval == 0
+    # a hypothesis inside the hull far from the estimate keeps its value
+    llr, pval = res.test_beta([3.0, 0.0], [0, 1])
+    assert_allclose(llr, 110.31014601242686, rtol=1e-8)
+    assert_allclose(pval, stats.chi2.sf(llr, 2), rtol=1e-10)
+
+
+@pytest.mark.parametrize("end", ["min", "max"])
+def test_beta_slope_impossible(end):
+    # With the intercept as the nuisance parameter, positive weights on the
+    # uncensored observations meet a slope only between the smallest and the
+    # largest slope of a pair of them, -31.3 and 16.7. The statistic was 1300
+    # to 1400, set by the iteration limit.
+    endog, exog, censors = heart_arrays()
+    uncens = censors == 1
+    dx = np.subtract.outer(exog[uncens, 1], exog[uncens, 1])
+    slopes = np.subtract.outer(endog[uncens], endog[uncens])[dx != 0] / dx[dx != 0]
+    # beyond the smallest, which is negative, or the largest
+    slope = 1.1 * getattr(slopes, end)()
+    res = emplikeAFT(endog, exog, censors).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        llr, pval = res.test_beta([slope], [1])
+    assert llr == np.inf
+    assert pval == 0

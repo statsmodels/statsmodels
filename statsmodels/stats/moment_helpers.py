@@ -21,17 +21,6 @@ from scipy.special import comb
 from statsmodels.tools.validation import array_like, bool_like
 
 
-def _convert_to_multidim(x):
-    if any([isinstance(x, list), isinstance(x, tuple)]):
-        return np.array(x)
-    elif isinstance(x, np.ndarray):
-        return x
-    else:
-        # something strange was passed and the function probably
-        # will fall, maybe insert an exception?
-        return x
-
-
 def _convert_from_multidim(x, totype=list):
     if len(x.shape) < 2:
         return totype(x)
@@ -54,7 +43,7 @@ def mc2mnc(mc):
     mnc : ndarray or list
         Non-central moments.
     """
-    x = _convert_to_multidim(mc)
+    x = array_like(mc, "mc", dtype=None, mindim=0)
 
     def _local_counts(mc):
         mean = mc[0]
@@ -92,7 +81,7 @@ def mnc2mc(mnc, wmean=True):
     mu : ndarray or list
         Central moments.
     """
-    X = _convert_to_multidim(mnc)
+    X = array_like(mnc, "mnc", dtype=None, mindim=0)
 
     def _local_counts(mnc):
         mean = mnc[0]
@@ -132,7 +121,7 @@ def cum2mc(kappa):
     ----------
     Kenneth Lange: Numerical Analysis for Statisticians, page 40
     """
-    X = _convert_to_multidim(kappa)
+    X = array_like(kappa, "kappa", dtype=None, mindim=0)
 
     def _local_counts(kappa):
         mc = [1, 0.0]  # _kappa[0]]  # insert 0-moment and mean
@@ -171,7 +160,7 @@ def mnc2cum(mnc):
     ----------
     https://en.wikipedia.org/wiki/Cumulant#Cumulants_and_moments
     """
-    X = _convert_to_multidim(mnc)
+    X = array_like(mnc, "mnc", dtype=None, mindim=0)
 
     def _local_counts(mnc):
         mnc = [1, *list(mnc)]
@@ -227,7 +216,7 @@ def mvsk2mc(args):
     mc : tuple or ndarray
         Central moments (mean, variance, 3rd and 4th central moments).
     """
-    X = _convert_to_multidim(args)
+    X = array_like(args, "args", dtype=None, mindim=0)
 
     def _local_counts(args):
         mu, sig2, sk, kur = args
@@ -258,7 +247,7 @@ def mvsk2mnc(args):
     mnc : tuple or ndarray
         Non-central moments.
     """
-    X = _convert_to_multidim(args)
+    X = array_like(args, "args", dtype=None, mindim=0)
 
     def _local_counts(args):
         mc, mc2, skew, kurt = args
@@ -290,7 +279,7 @@ def mc2mvsk(args):
     res : tuple or ndarray
         Mean, variance, skew, and kurtosis.
     """
-    X = _convert_to_multidim(args)
+    X = array_like(args, "args", dtype=None, mindim=0)
 
     def _local_counts(args):
         mc, mc2, mc3, mc4 = args
@@ -317,7 +306,7 @@ def mnc2mvsk(args):
     res : tuple or ndarray
         Mean, variance, skew, and kurtosis.
     """
-    X = _convert_to_multidim(args)
+    X = array_like(args, "args", dtype=None, mindim=0)
 
     def _local_counts(args):
         # convert four non-central moments to central moments

@@ -376,7 +376,18 @@ def summary_model(results):
         dependent variable and the number of observations. Keys that
         cannot be constructed for the given results instance (for example
         because the underlying attribute does not exist) are omitted.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       "Df Model:" and "Df Residuals:" show degrees of freedom that are not
+       integers, such as the effective degrees of freedom of a penalized
+       model, with two decimals, as ``summary`` does. Before, they were
+       truncated to an integer.
     """
+    # summary imports this module
+    from statsmodels.iolib.summary import d_or_f
 
     def time_now(*args, **kwds):
         now = dt.datetime.now()
@@ -389,8 +400,8 @@ def summary_model(results):
     info["Dependent Variable:"] = lambda x: x.model.endog_names
     info["Date:"] = time_now
     info["No. Observations:"] = lambda x: f"{int(x.nobs):#6d}"
-    info["Df Model:"] = lambda x: f"{int(x.df_model):#6d}"
-    info["Df Residuals:"] = lambda x: f"{int(x.df_resid):#6d}"
+    info["Df Model:"] = lambda x: d_or_f(x.df_model)
+    info["Df Residuals:"] = lambda x: d_or_f(x.df_resid)
     info["Converged:"] = lambda x: x.mle_retvals["converged"]
     info["No. Iterations:"] = lambda x: x.mle_retvals["iterations"]
     info["Method:"] = lambda x: x.method

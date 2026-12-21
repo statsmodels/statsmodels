@@ -1,0 +1,5 @@
+- ``combine_effects`` with ``method_re="pm"`` or ``"iterated"`` raises a
+  ``TypeError`` that names ``tau2_start`` if it is not a real number, for
+  example a string, a list or ``None``, and it now rejects a bool. A one-element
+  array or a complex number with a zero imaginary part gives a
+  ``FutureWarning``. :pr:`12318`

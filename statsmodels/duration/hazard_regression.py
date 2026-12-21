@@ -36,7 +36,7 @@ from statsmodels.tools.validation import (
     int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools.validation.validation import _check_complex
 
 _predict_docstring = """
     Returns predicted values from the proportional hazards
@@ -98,6 +98,12 @@ _predict_docstring = """
        pred_type 'surv' or 'cumhaz', a list of `endog` values or a pandas
        Series `endog` or `offset` with an index other than 0, ..., n - 1
        raised an error, and a list of `strata` values gave NaN.
+
+    .. versionchanged:: 0.16.0
+
+       A DataFrame `exog` is used as an ndarray. Before, ``PHReg.predict``
+       returned its `standard_errors` as a Series, with 0 instead of NaN in
+       the rows of `exog` that hold NaN.
 """
 
 _predict_params_doc = """
@@ -2116,7 +2122,7 @@ class PHReg(model.LikelihoodModel):
         endog = array_like(endog, "endog", ndim=1, optional=True)
         strata = array_like(strata, "strata", dtype=None, ndim=1, optional=True)
         offset = array_like(offset, "offset", ndim=1, optional=True)
-        exog = _to_float(exog)
+        exog = array_like(exog, "exog", optional=True)
 
         class bunch:
             predicted_values = None

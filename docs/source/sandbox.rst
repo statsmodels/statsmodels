@@ -39,7 +39,9 @@ The table shows where the parts of the sandbox went.
    * - ``sandbox.regression.predstd``
      - Deprecated. Use ``get_prediction`` of the regression results.
    * - ``sandbox.regression.penalized``
-     - Deprecated (``TheilGLS`` and its helpers are not used by statsmodels).
+     - ``TheilGLS`` moved to :mod:`statsmodels.regression.penalized`, with
+       ``TheilGLSResults`` for ``TheilRegressionResults``. The helpers
+       ``next_odd`` and ``coef_restriction_*`` are deprecated.
    * - ``sandbox.distributions``
      - ``ACSkewT_gen`` moved to :mod:`statsmodels.distributions.skewt`. The
        other distributions are deprecated for the distributions in

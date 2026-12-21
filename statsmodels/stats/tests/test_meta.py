@@ -1138,6 +1138,27 @@ def test_fit_tau_iterative_negative_tau2_start_raises():
         combine_effects(eff, var, method_re="pm", tau2_start=-0.1)
 
 
+@pytest.mark.parametrize("tau2_start", ["0.1", [0.1], [0.1, 0.2], None, True, 0.1j])
+def test_fit_tau_iterative_tau2_start_not_float_like(tau2_start):
+    eff = np.array([0.0, 1.0, 2.0])
+    var = np.array([0.1, 0.1, 0.1])
+    with pytest.raises(TypeError, match="tau2_start must be float_like"):
+        _fit_tau_iterative(eff, var, tau2_start=tau2_start)
+    with pytest.raises(TypeError, match="tau2_start must be float_like"):
+        combine_effects(eff, var, method_re="pm", tau2_start=tau2_start)
+
+
+@pytest.mark.parametrize("tau2_start", [np.float32(0.5), np.int64(2), 1])
+def test_fit_tau_iterative_tau2_start_real_types(tau2_start):
+    # NumPy and Python real numbers give the result of the same float start.
+    eff = np.array([0.0, 1.0, 2.0, 0.5])
+    var = np.array([0.1, 0.2, 0.1, 0.3])
+    expected, _ = _fit_tau_iterative(eff, var, tau2_start=float(tau2_start))
+    tau2, converged = _fit_tau_iterative(eff, var, tau2_start=tau2_start)
+    assert converged
+    assert_allclose(tau2, expected, rtol=1e-12)
+
+
 def test_fit_tau_iterative_loose_atol_positive_start():
     # With homogeneous effects and a loose atol, ee < 0 at a positive start
     # satisfies np.allclose(ee, 0, atol=atol), but Q(0) <= k - 1 so tau2 = 0.

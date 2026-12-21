@@ -612,7 +612,6 @@ def test_correction_without_results_df_resid():
 def test_cluster_freq_weights_scale():
     from statsmodels.genmod.families import Poisson
     from statsmodels.genmod.generalized_linear_model import GLM
-    from statsmodels.tools.sm_exceptions import SpecificationWarning
 
     rng = np.random.default_rng(9253)
     exog = add_constant(rng.standard_normal((80, 2)))
@@ -622,8 +621,7 @@ def test_cluster_freq_weights_scale():
     weighted = GLM(endog, exog, family=Poisson(), freq_weights=np.full(80, 0.5))
 
     res = model.fit(cov_type="cluster", cov_kwds={"groups": groups})
-    with pytest.warns(SpecificationWarning, match="freq_weights"):
-        res_w = weighted.fit(cov_type="cluster", cov_kwds={"groups": groups})
+    res_w = weighted.fit(cov_type="cluster", cov_kwds={"groups": groups})
 
     # Scaling all weights cancels between the scores and the inverse Hessian.
     # The small sample correction (nobs - 1) / (nobs - k_params) counts the

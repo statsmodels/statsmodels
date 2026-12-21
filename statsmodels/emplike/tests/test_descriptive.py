@@ -6,6 +6,7 @@ from numpy.testing import assert_allclose, assert_almost_equal
 import pandas as pd
 import pytest
 from scipy import optimize, stats
+from scipy.spatial import ConvexHull, Delaunay
 
 from statsmodels.datasets import star98
 from statsmodels.emplike.descriptive import (
@@ -424,6 +425,83 @@ def test_warns_without_convergence(monkeypatch, attr):
     assert stopped.llr > converged.llr
 
 
+# For each test of the skewness or the kurtosis: its arguments, the degrees of
+# freedom and the positions of the tested moments in weighted_moments
+SKEW_KURT_TESTS = {
+    "test_skew": ((0.0,), 1, [2]),
+    "test_kurt": ((1.0,), 1, [3]),
+    "test_joint_skew_kurt": ((0.0, 0.0), 2, [2, 3]),
+}
+
+
+@pytest.mark.parametrize("nobs, seed", [(20, 19), (40, 12345), (100, 0)])
+@pytest.mark.parametrize("attr", list(SKEW_KURT_TESTS))
+def test_skew_kurt_location_scale(attr, nobs, seed):
+    # The skewness and the kurtosis do not depend on the location and the
+    # scale of the data, and neither does the statistic. The search over the
+    # nuisance variance stepped to a negative variance for data with a
+    # variance of about 1 or less, so that the statistic was nan, and for
+    # nobs=20 the test of the kurtosis stopped at 8.15 instead of 3.82 for
+    # some scales.
+    args, df, moments = SKEW_KURT_TESTS[attr]
+    x = np.random.default_rng(seed).standard_normal(nobs)
+    results = []
+    for scale, shift in [(1, 0), (0.1, 0), (10, 0), (100, -50)]:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            res = getattr(DescStat(scale * x + shift), attr)(*args, return_weights=True)
+        results.append(res)
+    res = results[0]
+    assert np.isfinite(res.llr)
+    for other in results[1:]:
+        # the searches are the same up to rounding, which can change where
+        # they stop within their tolerance
+        assert_allclose(other.llr, res.llr, rtol=1e-6)
+    assert_allclose(res.pvalue, stats.chi2.sf(res.llr, df), rtol=1e-12)
+    # the weights sum to 1 and have the hypothesized moments, where the
+    # kurtosis is the excess kurtosis; atol since a hypothesized skewness is 0
+    assert_allclose(res.weights.sum(), 1, rtol=1e-8)
+    assert_allclose(
+        np.array(weighted_moments(x, res.weights))[moments], args, atol=1e-8
+    )
+
+
+@pytest.mark.parametrize(
+    "attr, args, expected",
+    [
+        ("test_skew", (0.0,), 0.8108562501435426),
+        ("test_kurt", (0.0,), 3.2817531391356773),
+        ("test_joint_skew_kurt", (0.0, 0.0), 5.051230884846228),
+    ],
+)
+def test_skew_kurt_unchanged(attr, args, expected):
+    # The statistics before the change for 10 times the data, where the
+    # search was finite. Both searches stop within their tolerance of the
+    # minimum.
+    x = np.random.default_rng(12345).standard_normal(40)
+    for data in (x, 10 * x):
+        res = getattr(DescStat(data), attr)(*args, result_object=True)
+        assert_allclose(res.llr, expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize("attr, moment", [("ci_skew", 2), ("ci_kurt", 3)])
+def test_ci_skew_kurt_unit_variance(attr, moment):
+    # ci_skew raised a ValueError for data with a variance of about 1, since
+    # the statistic was nan
+    x = np.random.default_rng(12345).standard_normal(40)
+    desc = DescStat(x)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ci = getattr(desc, attr)()
+    assert_allclose(ci, getattr(DescStat(10 * x), attr)(), rtol=1e-8)
+    test = "test_skew" if attr == "ci_skew" else "test_kurt"
+    for limit in ci:
+        res = getattr(desc, test)(limit, return_weights=True)
+        assert_allclose(res.llr, stats.chi2.ppf(0.95, 1), rtol=1e-6)
+        # the limit is the moment of the reweighted data
+        assert_allclose(weighted_moments(x, res.weights)[moment], limit, rtol=1e-6)
+
+
 @pytest.mark.thread_unsafe(reason="Uses matplotlib and monkeypatches Axes.contour")
 @pytest.mark.matplotlib
 def test_uv_plot_contour(close_figures, monkeypatch):
@@ -553,3 +631,471 @@ def test_mv_mean_contour(close_figures, monkeypatch):
     assert p0 > 0.99
     p_far = mv.mv_test_mean(mean_mv + 10, result_object=True).pvalue
     assert p_far < 1e-6
+
+
+@pytest.mark.parametrize("where", ["below", "min", "max", "above"])
+def test_test_mean_outside_range(where):
+    # The empirical likelihood ratio is 0 unless mu0 is strictly between the
+    # smallest and the largest observation, since no positive weights have
+    # the mean mu0 (Owen, 2001, ch. 2), so -2 log of it is inf
+    x = np.random.default_rng(12345).standard_normal(40)
+    mu0 = {
+        "below": x.min() - 1,
+        "min": x.min(),
+        "max": x.max(),
+        "above": x.max() + 1,
+    }[where]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(x).test_mean(mu0, return_weights=True)
+    assert res.llr == np.inf
+    assert res.pvalue == 0
+    assert res.weights.shape == (40,)
+    assert np.all(np.isnan(res.weights))
+
+
+@pytest.mark.parametrize("end", ["min", "max"])
+def test_test_mean_inside_range(end):
+    # just inside the range the statistic is finite
+    x = np.random.default_rng(12345).standard_normal(40)
+    span = x.max() - x.min()
+    mu0 = x.min() + 1e-3 * span if end == "min" else x.max() - 1e-3 * span
+    res = DescStat(x).test_mean(mu0, return_weights=True)
+    assert_allclose(res.llr, el_mean_llr(x, mu0), rtol=1e-10)
+    assert_allclose(res.weights.sum(), 1, rtol=1e-10)
+
+
+def _hull_data():
+    rng = np.random.default_rng(12345)
+    return rng.standard_normal((40, 2)) + np.array([1.0, 2.0])
+
+
+@pytest.mark.parametrize("where", ["near", "far", "vertex", "edge"])
+def test_mv_test_mean_outside_hull(where):
+    # The empirical likelihood ratio is 0 unless the mean is strictly inside
+    # the convex hull of the observations, so -2 log of it is inf
+    x = _hull_data()
+    hull = ConvexHull(x)
+    if where == "near":
+        mu = np.array([2.9, 0.4])
+        # inside the range of each variable, but not in the hull
+        assert np.all((x.min(0) < mu) & (mu < x.max(0)))
+    elif where == "far":
+        mu = np.array([30.0, 2.0])
+    elif where == "vertex":
+        mu = x[hull.vertices[0]]
+    else:
+        # the midpoint of an edge of the hull
+        mu = x[hull.simplices[0]].mean(0)
+    if where in ("near", "far"):
+        assert Delaunay(x).find_simplex(mu) < 0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(x).mv_test_mean(mu, return_weights=True)
+    assert res.llr == np.inf
+    assert res.pvalue == 0
+    assert res.weights.shape == (40,)
+    assert np.all(np.isnan(res.weights))
+
+
+def test_mv_test_mean_inside_hull_near_edge():
+    # So close to an edge of the hull that full Newton steps overshoot, but
+    # inside the hull: halved steps converge. Whether they converge that close
+    # depends on rounding for some edges (for the edge of observations 4 and
+    # 32 in about a fifth of fits of the data changed in the last digit); for
+    # the edge of observations 0 and 14 they do.
+    x = _hull_data()
+    edge = x[[0, 14]].mean(0)
+    mv = DescStat(x)
+
+    def mean_on_ray(t):
+        return x.mean(0) + t * (edge - x.mean(0))
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        farther = mv.mv_test_mean(mean_on_ray(1 - 1e-4), return_weights=True)
+        res = mv.mv_test_mean(mean_on_ray(1 - 1e-6), return_weights=True)
+    # the weights sum to 1 and have the hypothesized mean, up to 10 times the
+    # tolerance of the iteration, which stops when they sum to 1 within 1e-8
+    assert_allclose(res.weights.sum(), 1, rtol=1e-7)
+    assert_allclose(res.weights @ x, mean_on_ray(1 - 1e-6), rtol=1e-7)
+    assert_allclose(res.llr, -2 * np.log(len(x) * res.weights).sum(), rtol=1e-10)
+    # the statistic increases along a ray from the sample mean, since the
+    # confidence regions are convex and nested
+    assert res.llr > farther.llr
+    assert_allclose(res.pvalue, stats.chi2.sf(res.llr, 2), rtol=1e-12)
+
+
+MOMENT_DATA = 10 * np.random.default_rng(12345).standard_normal(40) + 5
+# the square of half the range, the largest variance of any weighting
+HALF_RANGE_SQ = ((MOMENT_DATA.max() - MOMENT_DATA.min()) / 2) ** 2
+
+
+@pytest.mark.parametrize(
+    "attr, args",
+    [
+        ("test_var", (-0.1 * HALF_RANGE_SQ,)),
+        ("test_var", (0.0,)),
+        ("test_var", (1.01 * HALF_RANGE_SQ,)),
+        ("test_var", (2 * HALF_RANGE_SQ,)),
+        ("test_kurt", (-2.01,)),
+        ("test_kurt", (-2.5,)),
+        ("test_joint_skew_kurt", (1.0, -1.1)),
+        ("test_joint_skew_kurt", (0.0, -2.5)),
+    ],
+)
+def test_uv_impossible_moments(attr, args):
+    # No positive weights give a variance that is not positive or larger than
+    # the square of half the range (Popoviciu's inequality), or an excess
+    # kurtosis below the squared skewness minus 2 (Pearson's inequality), so
+    # that the empirical likelihood ratio is 0 for every mean and variance.
+    # The statistic was 1000 to 1600, set by the iteration limit.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = getattr(DescStat(MOMENT_DATA), attr)(*args, return_weights=True)
+    assert res.llr == np.inf
+    assert res.pvalue == 0
+    assert res.weights.shape == MOMENT_DATA.shape
+    assert np.all(np.isnan(res.weights))
+
+
+@pytest.mark.parametrize(
+    "attr, args, moments, expected",
+    [
+        ("test_var", (0.9 * HALF_RANGE_SQ,), [1], 136.91696062434374),
+        ("test_kurt", (-1.8,), [3], 47.054401140087116),
+        ("test_joint_skew_kurt", (1.0, -0.7), [2, 3], 52.710228209003965),
+    ],
+)
+def test_uv_possible_moments_near_bound(attr, args, moments, expected):
+    # Inside the bounds the statistic is unchanged: the values before the
+    # change, which the searches over the nuisance parameters find within
+    # their tolerance
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = getattr(DescStat(MOMENT_DATA), attr)(*args, return_weights=True)
+    assert_allclose(res.llr, expected, rtol=1e-6)
+    # the weights sum to 1 and have the hypothesized moments
+    assert_allclose(res.weights.sum(), 1, rtol=1e-10)
+    assert_allclose(
+        np.array(weighted_moments(MOMENT_DATA, res.weights))[moments],
+        args,
+        rtol=1e-8,
+    )
+    assert_allclose(res.llr, -2 * np.log(40 * res.weights).sum(), rtol=1e-10)
+
+
+@pytest.mark.parametrize("frac", [0.95, 0.99, 0.999])
+def test_var_near_bound(frac):
+    # Just inside the bound full Newton steps for the Lagrange multiplier
+    # overshoot. The statistic was 1100 to 1140, with weights that summed to
+    # 1e-6.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(MOMENT_DATA).test_var(frac * HALF_RANGE_SQ, return_weights=True)
+    assert_allclose(res.weights.sum(), 1, rtol=1e-8)
+    assert_allclose(
+        weighted_moments(MOMENT_DATA, res.weights)[1], frac * HALF_RANGE_SQ, rtol=1e-8
+    )
+    assert_allclose(res.llr, -2 * np.log(40 * res.weights).sum(), rtol=1e-10)
+
+
+def test_var_constant_data():
+    # every weighting of constant data has the variance 0
+    desc = DescStat(np.full(10, 3.0))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        possible = desc.test_var(0.0, return_weights=True)
+        impossible = desc.test_var(1.0, return_weights=True)
+    assert possible.llr == 0
+    assert_allclose(possible.weights, np.full(10, 0.1), rtol=1e-12)
+    assert impossible.llr == np.inf
+    assert impossible.pvalue == 0
+    assert np.all(np.isnan(impossible.weights))
+
+
+CORR_DATA = (
+    10
+    * np.random.default_rng(12345).standard_normal((40, 2))
+    @ np.array([[1.0, 0.6], [0.0, 0.8]])
+    + 5
+)
+
+
+@pytest.mark.parametrize("corr0", [1.01, 1.5, -1.2])
+def test_corr_impossible(corr0):
+    # No weights give a correlation outside [-1, 1], so that the empirical
+    # likelihood ratio is 0 for every mean and variance
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(CORR_DATA).test_corr(corr0, return_weights=True)
+    assert res.llr == np.inf
+    assert res.pvalue == 0
+    assert res.weights.shape == (40,)
+    assert np.all(np.isnan(res.weights))
+
+
+def test_corr_possible_near_bound():
+    # the value before the change
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(CORR_DATA).test_corr(0.99, return_weights=True)
+    assert_allclose(res.llr, 131.34954144835098, rtol=1e-8)
+    assert_allclose(res.weights.sum(), 1, rtol=1e-10)
+    weighted_corr = np.cov(CORR_DATA.T, aweights=res.weights, bias=True)
+    weighted_corr /= np.sqrt(np.outer(np.diag(weighted_corr), np.diag(weighted_corr)))
+    assert_allclose(weighted_corr[0, 1], 0.99, rtol=1e-8)
+
+
+def corr_of_weights(xy, w):
+    """Correlation of the two columns of xy under the weights w"""
+    dev = xy - w @ xy
+    cov = (w * dev.T) @ dev
+    return cov[0, 1] / np.sqrt(cov[0, 0] * cov[1, 1])
+
+
+SCALE_DATA = np.random.default_rng(0).standard_normal(30)
+SCALE_XY = np.random.default_rng(1).standard_normal((30, 2)) @ np.array(
+    [[1.0, 0.6], [0.0, 0.8]]
+)
+
+# For each test: its arguments for data multiplied by a scale, and the
+# positions of the tested moments in weighted_moments
+UV_SCALE_TESTS = {
+    "test_var": (lambda scale: (0.7 * scale**2,), [1]),
+    "test_skew": (lambda scale: (0.5,), [2]),
+    "test_kurt": (lambda scale: (1.0,), [3]),
+    "test_joint_skew_kurt": (lambda scale: (0.3, 0.5), [2, 3]),
+}
+
+
+@pytest.mark.parametrize("scale", [1e-3, 1e-6, 1e3])
+@pytest.mark.parametrize("attr", list(UV_SCALE_TESTS))
+def test_uv_scale(attr, scale):
+    # The variance of scaled data is scaled by the square, and the skewness
+    # and the kurtosis do not change, so that the statistic and the weights
+    # do not depend on the units of the data. The tolerance of the Newton
+    # iteration for the Lagrange multiplier and of the search over the mean
+    # in test_var were absolute: at a scale of 1e-3, test_kurt(1) was 0.12
+    # instead of 1.22.
+    args, moments = UV_SCALE_TESTS[attr]
+    x = SCALE_DATA
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ref = getattr(DescStat(x), attr)(*args(1.0), return_weights=True)
+        res = getattr(DescStat(scale * x), attr)(*args(scale), return_weights=True)
+    assert_allclose(res.llr, ref.llr, rtol=1e-8)
+    assert_allclose(res.weights, ref.weights, rtol=1e-8)
+    # the weights sum to 1 and give the scaled data the hypothesized moments
+    assert_allclose(res.weights.sum(), 1, rtol=1e-10)
+    assert_allclose(
+        np.array(weighted_moments(scale * x, res.weights))[moments],
+        args(scale),
+        rtol=1e-8,
+    )
+
+
+@pytest.mark.parametrize("units", [(1e-3, 1e-3), (1e-6, 1.0), (1e3, 1e-6)])
+def test_mv_scale(units):
+    # The correlation does not depend on the units of either variable, and
+    # the mean of scaled data is scaled. With one variable in units of 1e-6,
+    # test_corr(0.3) was 1.2e-7 instead of 6.72.
+    xy = SCALE_XY
+    mu = np.array([0.2, 0.1])
+    scale = np.array(units)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ref_corr = DescStat(xy).test_corr(0.3, return_weights=True)
+        ref_mean = DescStat(xy).mv_test_mean(mu, return_weights=True)
+        corr = DescStat(scale * xy).test_corr(0.3, return_weights=True)
+        mean = DescStat(scale * xy).mv_test_mean(scale * mu, return_weights=True)
+    for res, ref in ((corr, ref_corr), (mean, ref_mean)):
+        assert_allclose(res.llr, ref.llr, rtol=1e-8)
+        assert_allclose(res.weights, ref.weights, rtol=1e-8)
+        assert_allclose(res.weights.sum(), 1, rtol=1e-10)
+    assert_allclose(corr_of_weights(scale * xy, corr.weights), 0.3, rtol=1e-8)
+    assert_allclose(mean.weights @ (scale * xy), scale * mu, rtol=1e-8)
+
+
+@pytest.fixture(scope="module")
+def unscaled_intervals():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        return {
+            "ci_var": DescStat(SCALE_DATA).ci_var(),
+            "ci_skew": DescStat(SCALE_DATA).ci_skew(),
+            "ci_kurt": DescStat(SCALE_DATA).ci_kurt(),
+            "ci_corr": DescStat(SCALE_XY).ci_corr(),
+        }
+
+
+@pytest.mark.parametrize("scale", [1e-6, 1e3])
+@pytest.mark.parametrize(
+    "attr, test, power",
+    [
+        ("ci_var", "test_var", 2),
+        ("ci_skew", "test_skew", 0),
+        ("ci_kurt", "test_kurt", 0),
+        ("ci_corr", "test_corr", 0),
+    ],
+)
+def test_ci_scale(unscaled_intervals, attr, test, power, scale):
+    # The limits for the variance are scaled by the square of the scale, and
+    # the others do not change. At a scale of 1e-6 every interval raised a
+    # ValueError, since the statistics at the default bounds had one sign.
+    if attr == "ci_corr":
+        # the scales of the two variables differ
+        desc = DescStat(SCALE_XY * np.array([scale, 1 / scale]))
+    else:
+        desc = DescStat(scale * SCALE_DATA)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ci = getattr(desc, attr)()
+    assert_allclose(np.array(ci) / scale**power, unscaled_intervals[attr], rtol=1e-8)
+    # the statistic at a limit is the critical value
+    for limit in ci:
+        res = getattr(desc, test)(limit, result_object=True)
+        assert_allclose(res.llr, stats.chi2.ppf(0.95, 1), rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "nobs, seed, corr0", [(8, 0, 0.5), (8, 2, 0.0), (15, 2, -0.5), (40, 1, -0.5)]
+)
+def test_corr_no_runtime_warning(nobs, seed, corr0):
+    # Nelder-Mead tried negative variances, whose square roots are nan with a
+    # RuntimeWarning, in a fifth to a third of small samples. Such values are
+    # rejected.
+    z = np.random.default_rng(seed).standard_normal((nobs, 2))
+    xy = np.column_stack([z[:, 0], 0.5 * z[:, 0] + z[:, 1]])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(xy).test_corr(corr0, return_weights=True)
+    assert np.isfinite(res.llr)
+    # the weights sum to 1 and have the hypothesized correlation
+    assert_allclose(res.weights.sum(), 1, rtol=1e-10)
+    # atol since a hypothesized correlation is 0
+    assert_allclose(corr_of_weights(xy, res.weights), corr0, atol=1e-8)
+
+
+@pytest.mark.parametrize("corr0", [-0.5, -0.9])
+def test_corr_against_sample(corr0):
+    # The sample correlation is 0.6. No weights give corr0 with the sample
+    # means and variances, and the search found none, with a statistic of
+    # about 1000 and a RuntimeWarning.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(CORR_DATA).test_corr(corr0, return_weights=True)
+    assert_allclose(res.weights.sum(), 1, rtol=1e-10)
+    assert_allclose(corr_of_weights(CORR_DATA, res.weights), corr0, rtol=1e-8)
+    assert_allclose(res.llr, -2 * np.log(40 * res.weights).sum(), rtol=1e-10)
+
+
+LINE_X = np.arange(10.0)
+# increasing, so that no pair of observations is discordant, but not on a line
+MONOTONE_XY = np.column_stack([LINE_X, LINE_X + 0.1 * LINE_X**2])
+
+
+@pytest.mark.parametrize(
+    "xy, corr0",
+    [
+        # on a line: every weighting has the correlation 1 or -1
+        (np.column_stack([LINE_X, 2 * LINE_X + 1]), -1.0),
+        (np.column_stack([LINE_X, 2 * LINE_X + 1]), 0.0),
+        (np.column_stack([LINE_X, 2 * LINE_X + 1]), 0.5),
+        (np.column_stack([LINE_X, 3 - LINE_X]), 0.9),
+        (np.column_stack([LINE_X, 3 - LINE_X]), 1.0),
+        # every weighting has a positive covariance
+        (MONOTONE_XY, 0.0),
+        (MONOTONE_XY, -0.5),
+        # every weighting has a negative covariance
+        (MONOTONE_XY * [1, -1], 0.0),
+        (MONOTONE_XY * [1, -1], 0.5),
+    ],
+)
+def test_corr_impossible_for_data(xy, corr0):
+    # The statistic was 280 to 320, set by the iteration limit
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(xy).test_corr(corr0, return_weights=True)
+    assert res.llr == np.inf
+    assert res.pvalue == 0
+    assert np.all(np.isnan(res.weights))
+
+
+@pytest.mark.parametrize("slope, corr0", [(2.0, 1.0), (-1.0, -1.0)])
+def test_corr_on_line(slope, corr0):
+    # every weighting of points on a line has the correlation of its slope
+    xy = np.column_stack([LINE_X, slope * LINE_X + 1])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(xy).test_corr(corr0, return_weights=True)
+    assert_allclose(res.llr, 0, atol=1e-10)
+    # the nuisance parameters are those Nelder-Mead ends at, close to the
+    # sample values
+    assert_allclose(res.weights, np.full(10, 0.1), rtol=1e-6)
+
+
+def test_corr_not_found_warns():
+    # Weights on points close to a line have a correlation close to 1. No
+    # weights with a correlation of 0.3 are found, which is not known to be
+    # impossible.
+    with pytest.warns(ConvergenceWarning, match="Newton iteration") as rec:
+        res = DescStat(MONOTONE_XY).test_corr(0.3, return_weights=True)
+    assert rec[0].filename == __file__
+    assert np.isfinite(res.llr)
+    assert res.weights.sum() < 0.5
+
+
+TWO_VALUES = np.r_[np.zeros(6), np.ones(4)]
+
+
+@pytest.mark.parametrize("args", [(0.5, 0.0), (1.0, 2.0), (0.0, -1.5)])
+def test_joint_skew_kurt_two_values_impossible(args):
+    # Every weighting of two values has an excess kurtosis of its squared
+    # skewness less 2. The statistic was 210 to 240, set by the iteration
+    # limit.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(TWO_VALUES).test_joint_skew_kurt(*args, return_weights=True)
+    assert res.llr == np.inf
+    assert res.pvalue == 0
+    assert np.all(np.isnan(res.weights))
+
+
+@pytest.mark.parametrize("skew0", [0.0, 1.0, -2.0])
+def test_joint_skew_kurt_two_values(skew0):
+    # The weight of the larger value is the only one with the skewness, and
+    # the equal weights of each value are the most likely
+    upper = (1 - skew0 / np.sqrt(skew0**2 + 4)) / 2
+    weights = np.r_[np.full(6, (1 - upper) / 6), np.full(4, upper / 4)]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(TWO_VALUES).test_joint_skew_kurt(
+            skew0, skew0**2 - 2, return_weights=True
+        )
+    assert_allclose(res.weights, weights, rtol=1e-6)
+    assert_allclose(res.llr, -2 * np.log(10 * weights).sum(), rtol=1e-6)
+    assert_allclose(res.pvalue, stats.chi2.sf(res.llr, 2), rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "attr, args, moments, expected",
+    [
+        ("test_kurt", (5.0,), [3], 0.5384438973449647),
+        ("test_skew", (-3.0,), [2], None),
+    ],
+)
+def test_skew_kurt_second_start(attr, args, moments, expected):
+    # No weights meet the hypothesis with the sample mean and variance, and
+    # the search from these found none
+    x = np.random.default_rng(6).standard_normal(8)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = getattr(DescStat(x), attr)(*args, return_weights=True)
+    assert_allclose(res.weights.sum(), 1, rtol=1e-8)
+    assert_allclose(
+        np.array(weighted_moments(x, res.weights))[moments], args, rtol=1e-6
+    )
+    assert_allclose(res.llr, -2 * np.log(8 * res.weights).sum(), rtol=1e-10)
+    if expected is not None:
+        assert_allclose(res.llr, expected, rtol=1e-6)

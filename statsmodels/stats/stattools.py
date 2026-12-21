@@ -347,6 +347,16 @@ def robust_kurtosis(y, axis=0, ab=(5.0, 50.0), dg=(2.5, 25.0), excess=True):
     axis : int or None, optional
         Axis along which the kurtosis are computed.  If `None`, the
         entire array is used.
+
+        .. versionchanged:: 0.16.0
+
+           `axis` is used for all input with more than one dimension, as in
+           :func:`robust_skewness`. Input with only one dimension longer
+           than 1, such as an (n, 1) column or a (1, n) row, was flattened
+           whatever `axis` was: ``axis=1`` on an (n, 1) column returned the
+           measures of the column instead of n NaN (each row is a single
+           observation), and ``axis=0`` returned scalars instead of arrays
+           of shape (1,).
     ab : iterable, optional
         Contains 100*(alpha, beta) in the kr3 measure where alpha is the tail
         quantile cut-off for measuring the extreme tail and beta is the central
@@ -401,8 +411,7 @@ def robust_kurtosis(y, axis=0, ab=(5.0, 50.0), dg=(2.5, 25.0), excess=True):
        March 2004.
     """
     y = array_like(y, "y")
-    if (axis is None or
-            (y.squeeze().ndim == 1 and y.ndim != 1)):
+    if axis is None:
         y = y.ravel()
         axis = 0
 

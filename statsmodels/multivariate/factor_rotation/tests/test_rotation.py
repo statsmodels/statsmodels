@@ -2,6 +2,7 @@ import unittest
 
 import numpy as np
 from numpy.testing import assert_allclose
+import pandas as pd
 import pytest
 from scipy.linalg import orthogonal_procrustes
 
@@ -550,6 +551,25 @@ def test_rotate_factors_unknown_algorithm(method, method_args):
     match = f"Algorithm gpa-der-free is not possible for {method} rotation"
     with pytest.raises(ValueError, match=match):
         rotate_factors(A_GPA, method, *method_args, algorithm="gpa-der-free")
+
+
+@pytest.mark.parametrize("form", ["DataFrame", "Float64", "list"])
+@pytest.mark.parametrize("method", ["varimax", "quartimin"])
+def test_rotate_factors_array_like(method, form):
+    # A DataFrame A gave a DataFrame L with the columns 0, ..., k - 1 (and a
+    # DataFrame T for oblique rotations); Float64 and a list raised
+    frame = pd.DataFrame(A_GPA, index=list("abcdefgh"), columns=["f1", "f2"])
+    A = {
+        "DataFrame": frame,
+        "Float64": frame.astype("Float64"),
+        "list": A_GPA.tolist(),
+    }[form]
+    expected_L, expected_T = rotate_factors(A_GPA, method)
+    L, T = rotate_factors(A, method)
+    assert type(L) is np.ndarray
+    assert type(T) is np.ndarray
+    assert_allclose(L, expected_L, rtol=1e-13)
+    assert_allclose(T, expected_T, rtol=1e-13)
 
 
 def test_rotate_factors_unknown_method():

@@ -37,11 +37,12 @@ from statsmodels.gam.smooth_basis import (
     UnivariateCubicSplines,
     UnivariatePolynomialSmoother,
 )
-from statsmodels.genmod.families.family import Gaussian
+from statsmodels.genmod.families.family import Gaussian, Poisson
 from statsmodels.genmod.generalized_linear_model import GLM, lm
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools.linalg import matrix_sqrt
 from statsmodels.tools.sm_exceptions import (
+    MissingDataError,
     PerfectSeparationWarning,
     SingularMatrixWarning,
 )
@@ -625,6 +626,129 @@ def test_select_penweight_invalid_method():
         model.select_penweight(method="bfgs")
 
 
+def test_select_penweight_basinhopping_smallest_criterion():
+    # basinhopping keeps the result of a local minimization only if it reports
+    # success. With at most 5 Nelder-Mead iterations none does, so fit_res is
+    # the first local minimization, and later fits have a smaller criterion.
+    # The alpha with the smallest criterion of all fits is returned.
+    y, exog, smoother = _gam_one_smooth_data()
+    model = GLMGam(y, exog, smoother=smoother, alpha=[1.0])
+    minimizer_kwargs = {"method": "Nelder-Mead", "options": {"maxiter": 5}}
+    alpha, fit_res, history = model.select_penweight(
+        criterion="gcv",
+        minimizer_kwargs=minimizer_kwargs,
+        niter=5,
+        rng=np.random.default_rng(20261220),
+    )
+    criterion = np.array(history["criterion"])
+    i_best = np.argmin(criterion)
+    assert criterion[i_best] < fit_res.fun
+    assert_allclose(alpha, history["alpha"][i_best], rtol=1e-12)
+    gcv = GLMGam(y, exog, smoother=smoother, alpha=alpha).fit().gcv
+    assert_allclose(gcv, criterion[i_best], rtol=1e-8)
+
+
+def _gam_autos(family):
+    # the GAM of the example in the documentation
+    path = Path(__file__).parent / "results" / "autos.csv"
+    data = pd.read_csv(path)[["city_mpg", "fuel", "drive", "weight", "hp"]].dropna()
+    smoother = BSplines(data[["weight", "hp"]], df=[12, 10], degree=[3, 3])
+    return GLMGam.from_formula(
+        "city_mpg ~ fuel + drive",
+        data=data,
+        smoother=smoother,
+        alpha=[1.0, 1.0],
+        family=family,
+    )
+
+
+def test_select_penweight_scale_start():
+    # The AIC of the Poisson GAM is flat around alpha = 1, and Nelder-Mead
+    # from there stops at once. The second search starts from the scale
+    # alpha and finds the weights that minimize the AIC, the weights from
+    # mgcv in TestGAMMPGBSPoisson of test_penalized.py.
+    model = _gam_autos(Poisson())
+    alpha, fit_res, history = model.select_penweight(method="nm", disp=False)
+    assert_allclose(alpha, [8283989284.5829611, 14628207.58927821], rtol=5e-4)
+    _, fit_res_one, _ = model.select_penweight(
+        start_params=np.ones(2), method="nm", disp=False
+    )
+    assert fit_res[1] < fit_res_one[1] - 20
+    # history has the fits of both searches
+    nfev_one = fit_res_one[3]
+    assert len(history["criterion"]) == nfev_one + fit_res[3]
+    # The second search starts at the scale alpha, where alpha times the mean
+    # diagonal of the penalty matrix is the mean diagonal of X'WX. For the
+    # Poisson log link W is mu, at the starting mu (y + mean(y)) / 2.
+    y = model.endog
+    mu = (y + y.mean()) / 2
+    alpha_scale = []
+    for smoother in model.smoother.smoothers:
+        xwx_diag = np.sum(mu[:, None] * smoother.basis**2, axis=0)
+        alpha_scale.append(xwx_diag.mean() / np.diag(smoother.cov_der2).mean())
+    assert_allclose(history["alpha"][nfev_one], alpha_scale, rtol=1e-10)
+
+
+def test_select_penweight_first_search_kept():
+    # In the Gaussian GAM the search from alpha = 1 ends with a smaller AIC
+    # than the search from the scale alpha, so its alpha is returned.
+    model = _gam_autos(Gaussian())
+    alpha, fit_res, history = model.select_penweight(method="nm", disp=False)
+    alpha_one, fit_res_one, _ = model.select_penweight(
+        start_params=np.ones(2), method="nm", disp=False
+    )
+    assert_allclose(alpha, alpha_one, rtol=1e-12)
+    assert_allclose(fit_res[1], fit_res_one[1], rtol=1e-12)
+    assert min(history["criterion"][fit_res_one[3] :]) > fit_res[1]
+
+
+def test_select_penweight_alpha_limit():
+    # alpha is limited to exp(20) times the scale alpha, at which alpha times
+    # the penalty matrix has the same mean diagonal as X'WX on the columns of
+    # the smooth, with W = 1 for the Gaussian family.
+    y, exog, smoother = _gam_one_smooth_data()
+    s_diag = np.diag(smoother.smoothers[0].cov_der2)
+    alpha_scale = np.mean(np.sum(smoother.basis**2, axis=0)) / np.mean(s_diag)
+    alpha_max = alpha_scale * np.exp(20)
+    model = GLMGam(y, exog, smoother=smoother, alpha=[1.0])
+    alpha, fit_res, history = model.select_penweight(
+        criterion="gcv", start_params=np.array([1e50]), method="nm", disp=False
+    )
+    assert_allclose(history["alpha"][0], [alpha_max], rtol=1e-12)
+    assert np.max(history["alpha"]) <= alpha_max * (1 + 1e-12)
+    assert_allclose(alpha, [alpha_max], rtol=1e-12)
+
+
+def test_select_penweight_scale_alpha_zero_penalty():
+    # The scale alpha uses the columns of a smooth with a nonzero penalty.
+    # The penalty matrix of a linear polynomial is zero, so its scale alpha
+    # is 1. The penalty of a quadratic polynomial is zero for x, so its scale
+    # alpha uses only the column of x**2. W is the frequency weights for the
+    # Gaussian family.
+    rng = np.random.default_rng(20261220)
+    nobs = 100
+    x = rng.uniform(0, 1, (nobs, 2))
+    y = 2 * x[:, 0] + x[:, 1] ** 2 + rng.normal(0, 0.3, nobs)
+    freq_weights = rng.integers(1, 4, nobs).astype(float)
+    smoother = PolynomialSmoother(x, degrees=[1, 2])
+    model = GLMGam(
+        y,
+        np.ones((nobs, 1)),
+        smoother=smoother,
+        alpha=[1.0, 1.0],
+        freq_weights=freq_weights,
+    )
+    _, fit_res_one, _ = model.select_penweight(
+        start_params=np.ones(2), method="nm", disp=False
+    )
+    _, _, history = model.select_penweight(method="nm", disp=False)
+    quadratic = smoother.smoothers[1]
+    xwx = np.sum(freq_weights * quadratic.basis[:, 1] ** 2)
+    alpha_scale = xwx / quadratic.cov_der2[1, 1]
+    assert_allclose(history["alpha"][0], [1.0, 1.0], rtol=1e-15)
+    assert_allclose(history["alpha"][fit_res_one[3]], [1.0, alpha_scale], rtol=1e-12)
+
+
 def test_select_penweight_kfold_cost_cv_iterator():
     # The cross-validation error of each alpha is the mean of the cost over
     # the folds of the penalized least squares fits on the training rows.
@@ -1009,6 +1133,9 @@ def test_glmgam_pirls_weights(kind):
     wnobs = weights.sum() if kind == "freq_weights" else nobs
     ssr = weights @ (y - design @ params) ** 2
     assert_allclose(res.scale, ssr / (wnobs - edf.sum()), rtol=1e-8)
+    # GCV is the usual wnobs * SSR / (wnobs - edf)**2, for frequency weights
+    # that of the repeated observations
+    assert_allclose(res.gcv, wnobs * ssr / (wnobs - edf.sum()) ** 2, rtol=1e-8)
     # without penalty, the fit is that of GLM with the same weights
     res0 = GLMGam(y, exog, smoother=smoother, alpha=[0.0], **{kind: weights}).fit()
     res_glm = GLM(y, design, **{kind: weights}).fit()
@@ -1044,8 +1171,9 @@ def test_select_penweight_history_criterion():
     exog = np.ones((nobs, 1))
     model = GLMGam(y, exog, smoother=smoother, alpha=[1.0])
     model.fit()
+    # with start_params, one search runs
     alpha, fit_res, history = model.select_penweight(
-        criterion="gcv", method="nm", disp=False
+        criterion="gcv", start_params=np.array([1.0]), method="nm", disp=False
     )
     nfev = fit_res[3]
     assert len(history["criterion"]) == nfev
@@ -1298,7 +1426,10 @@ def test_glmgam_results_hat_matrix_cv_gcv_test_significance():
     hd = res.get_hat_matrix_diag(observed=True)
     assert_allclose(res.hat_matrix_diag, hd)
     assert_allclose(res.hat_matrix_trace, hd.sum())
-    assert_allclose(res.gcv, res.scale / (1.0 - hd.sum() / res.nobs) ** 2)
+    # the usual GCV, n * SSR / (n - edf)**2. Before, it was n / (n - edf)
+    # times larger.
+    ssr = np.sum((y - res.fittedvalues) ** 2)
+    assert_allclose(res.gcv, n * ssr / (n - hd.sum()) ** 2, rtol=1e-12)
     expected_cv = ((res.resid_pearson / (1.0 - hd)) ** 2).sum() / res.nobs
     assert_allclose(res.cv, expected_cv)
 
@@ -1776,3 +1907,31 @@ def test_gam_fit_constrained_unsupported(model_class, alpha, constraint_format):
     msg = f"fit_constrained is not supported for {model_class.__name__}"
     with pytest.raises(NotImplementedError, match=msg):
         model.fit_constrained(constraints[constraint_format])
+
+
+def test_glmgam_missing_smooth_variable():
+    # NaN in the smooth variable gives NaN basis rows only where it is NaN, so
+    # that missing="drop" fits the complete cases, and the default raises
+    # MissingDataError. The whole basis was NaN, and missing="drop" raised
+    # that all observations were dropped.
+    rng = np.random.default_rng(12267)
+    nobs = 80
+    x = rng.uniform(0, 10, size=nobs)
+    exog = np.column_stack((np.ones(nobs), rng.standard_normal(nobs)))
+    endog = exog[:, 1] + np.sin(x) + 0.3 * rng.standard_normal(nobs)
+    x[[4, 9, 30]] = np.nan
+    valid = ~np.isnan(x)
+    smoother = BSplines(x, df=6, degree=3)
+    res = GLMGam(endog, exog, smoother=smoother, alpha=1.0, missing="drop").fit()
+    expected = GLMGam(
+        endog[valid],
+        exog[valid],
+        smoother=BSplines(x[valid], df=6, degree=3),
+        alpha=1.0,
+    ).fit()
+    assert res.nobs == valid.sum()
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.bse, expected.bse, rtol=1e-12)
+    assert_allclose(res.fittedvalues, expected.fittedvalues, rtol=1e-12)
+    with pytest.raises(MissingDataError, match="exog contains inf or nans"):
+        GLMGam(endog, exog, smoother=smoother, alpha=1.0)

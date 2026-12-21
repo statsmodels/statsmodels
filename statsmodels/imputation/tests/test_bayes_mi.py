@@ -429,6 +429,59 @@ def test_MI_use_t_normal(use_t):
     assert_allclose(r.conf_int(), expected, rtol=1e-10)
 
 
+@pytest.mark.parametrize("hypothesis", list(results_barnard_rubin.contrasts))
+def test_MI_t_test_rubin(hypothesis):
+    # With use_t=True, a t test of one restriction has the Barnard-Rubin
+    # degrees of freedom of its estimates in the fits (mice::pool.scalar).
+    # It returned one p-value for the degrees of freedom of each parameter.
+    expected = results_barnard_rubin.contrasts[hypothesis]
+    r = _mi_imputed_datasets(sm.OLS).fit(use_t=True)
+    t = r.t_test(hypothesis)
+    assert t.distribution == "t"
+    assert_allclose(t.effect, [expected["effect"]], rtol=1e-10)
+    assert_allclose(t.sd, [[expected["sd"]]], rtol=1e-10)
+    assert_allclose(t.df_denom, [expected["df_57"]], rtol=1e-10)
+    assert np.shape(t.pvalue) == ()
+    assert_allclose(t.pvalue, expected["pvalue_57"], rtol=1e-9)
+    assert_allclose(t.conf_int(), [expected["conf_int_57"]], rtol=1e-10)
+
+
+@pytest.mark.parametrize("use_t", [True, False])
+@pytest.mark.parametrize("hypothesis", list(results_barnard_rubin.d1))
+def test_MI_f_test_d1(hypothesis, use_t):
+    # An F test of two or more restrictions is D1 with the degrees of freedom
+    # of Reiter (2007), as mice::D1, whatever use_t
+    expected = results_barnard_rubin.d1[hypothesis]
+    r = _mi_imputed_datasets(sm.OLS).fit(use_t=use_t)
+    for f in (r.f_test(hypothesis), r.wald_test(hypothesis, use_f=True)):
+        assert f.distribution == "F"
+        assert_allclose(f.fvalue, expected["F"], rtol=1e-10)
+        assert f.df_num == expected["df_num"]
+        assert_allclose(f.df_denom, expected["df_57"], rtol=1e-10)
+        assert_allclose(f.pvalue, expected["pvalue_57"], rtol=1e-9)
+
+
+def test_MI_tests_normal():
+    # With use_t=False, t_test and wald_test use the pooled covariance with
+    # the normal and the chi-square distribution.  t_test raised an
+    # AttributeError.
+    res = results_barnard_rubin
+    expected = res.contrasts["Intercept - x1 = 1"]
+    r = _mi_imputed_datasets(sm.OLS).fit(use_t=False)
+    t = r.t_test("Intercept - x1 = 1")
+    z = expected["tvalue"]
+    assert t.distribution == "norm"
+    assert_allclose(t.effect, [expected["effect"]], rtol=1e-10)
+    assert_allclose(t.sd, [[expected["sd"]]], rtol=1e-10)
+    assert_allclose(t.pvalue, 2 * stats.norm.sf(abs(z)), rtol=1e-9)
+    b = np.asarray(res.params)[1:]
+    stat = b @ np.linalg.solve(r.cov_params()[1:, 1:], b)
+    w = r.wald_test("x1 = 0, x2 = 0")
+    assert w.distribution == "chi2"
+    assert_allclose(w.statistic, stat, rtol=1e-10)
+    assert_allclose(w.pvalue, stats.chi2.sf(stat, 2), rtol=1e-9)
+
+
 @pytest.mark.parametrize("how", ["fit_args", "fit_kwds"])
 def test_MI_fit_args_fit_kwds(how):
     # OLS.fit(method, cov_type) through fit_args, or cov_type through fit_kwds

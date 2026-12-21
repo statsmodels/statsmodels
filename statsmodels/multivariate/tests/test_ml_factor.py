@@ -1,3 +1,4 @@
+import itertools
 import warnings
 
 import numpy as np
@@ -5,8 +6,13 @@ from numpy.testing import assert_allclose, assert_equal
 import pytest
 from scipy.optimize import approx_fprime
 
+from statsmodels.datasets import anes96, longley
+from statsmodels.multivariate import factor as factor_module
 from statsmodels.multivariate.factor import Factor
-from statsmodels.tools.numdiff import approx_fprime as approx_fprime_num
+from statsmodels.tools.numdiff import (
+    approx_fprime as approx_fprime_num,
+    approx_fprime_cs,
+)
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, EstimationWarning
 from statsmodels.tools.testing import warns_or_none
 
@@ -57,6 +63,62 @@ def test_score_tuple_params():
     score = fa.score((load, uniq))
     assert_allclose(score, fa.score(par), rtol=1e-13)
     assert_allclose(score, approx_fprime_num(par, fa.loglike, centered=True), rtol=1e-6)
+
+
+def _small_uniqueness(uniq0):
+    # An exact two-factor structure (see _exact_two_factor) evaluated at
+    # parameters whose first uniqueness is uniq0.  Its loadings are not zero,
+    # so that L L' + diag(U) stays well conditioned as uniq0 goes to zero.
+    load, uniq, corr = _exact_two_factor()
+    uniq = uniq.copy()
+    uniq[0] = uniq0
+    # The packed parameters: the square roots of the uniquenesses, then the
+    # loadings one factor at a time
+    par = np.r_[np.sqrt(uniq), load.T.ravel()]
+    return load, uniq, corr, par
+
+
+SMALL_UNIQUENESSES = [1e-2, 1e-5, 1e-8, 1e-11, 1e-14, 1e-17]
+
+
+@pytest.mark.parametrize("uniq0", SMALL_UNIQUENESSES)
+def test_loglike_small_uniqueness(uniq0):
+    # loglike used the matrix determinant lemma and the Woodbury identity,
+    # which divide by the uniquenesses: the error was 4e-10 at uniq0 = 1e-8,
+    # 2e-3 at 1e-14, and at 1e-17 the value was +0.35 instead of -0.29
+    load, uniq, corr, par = _small_uniqueness(uniq0)
+    mod = Factor(corr=corr, n_factor=2, method="ml")
+    # The dense formula, computed from the eigenvalues of S = L L' + diag(U)
+    eigvals, eigvecs = np.linalg.eigh(load @ load.T + np.diag(uniq))
+    trace = np.sum(np.diag(eigvecs.T @ corr @ eigvecs) / eigvals)
+    expected = -(np.log(eigvals).sum() + trace) / (2 * corr.shape[0])
+    assert_allclose(mod.loglike((load, uniq)), expected, rtol=1e-12)
+    assert_allclose(mod.loglike(par), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("uniq0", SMALL_UNIQUENESSES)
+def test_score_small_uniqueness(uniq0):
+    # score used the Woodbury identity, which divides by the squares of the
+    # uniquenesses: the error was 1e-5 at uniq0 = 1e-6 and larger than the
+    # score itself from 1e-8
+    load, uniq, corr, par = _small_uniqueness(uniq0)
+    mod = Factor(corr=corr, n_factor=2, method="ml")
+    p = corr.shape[0]
+
+    def loglike(par):
+        # The dense formula for complex step derivatives: slogdet returns the
+        # phase of the determinant of a complex matrix in its sign
+        sigma = par[p:].reshape(2, p).T
+        sigma = sigma @ sigma.T + np.diag(par[:p] ** 2)
+        sign, logabsdet = np.linalg.slogdet(sigma)
+        logdet = np.log(sign) + logabsdet
+        return -(logdet + np.trace(np.linalg.solve(sigma, corr))) / (2 * p)
+
+    # The derivative with respect to the square root of uniq0 is proportional
+    # to it (8e-9 at 1e-17), and rtol holds for it too
+    expected = approx_fprime_cs(par, loglike)
+    assert_allclose(mod.score(par), expected, rtol=1e-10)
+    assert_allclose(mod.score((load, uniq)), expected, rtol=1e-10)
 
 
 def test_exact():
@@ -278,6 +340,186 @@ def test_fit_start_values_invalid(case, match):
         mod.fit(start=start)
 
 
+def _dense_llf(res):
+    # The log-likelihood of the fitted covariance, as in Factor.loglike
+    sigma, corr = res.fitted_cov, res.model.corr
+    logdet = np.linalg.slogdet(sigma)[1]
+    return -(logdet + np.trace(np.linalg.solve(sigma, corr))) / (2 * corr.shape[0])
+
+
+def test_ml_default_start_longley():
+    # The default start was random also with rng=None: 30 fits of these
+    # data gave 30 different log-likelihoods between 0.4 and 0.95.  The start
+    # is now the principal axis solution, so that two fits agree.
+    data = longley.load_pandas().data
+    mod = Factor(data, n_factor=2, method="ml")
+    # The maximum is on the boundary, where two uniquenesses are zero, and
+    # the optimizer stops near it without reporting convergence
+    with warns_or_none((ConvergenceWarning, EstimationWarning)):
+        res = mod.fit()
+        res2 = mod.fit()
+    # Not random: the two fits agree up to rounding.  Near the boundary,
+    # rounding moves where the optimizer stops: the loadings change by up to
+    # 1e-5 relative (between two fits in one process on macOS, or with the
+    # data changed in the last digit), while fits from random starts differ
+    # by more than 0.8.
+    assert_allclose(res.loadings, res2.loadings, rtol=1e-4)
+    assert_allclose(res.uniqueness, res2.uniqueness, rtol=1e-4)
+    # The supremum of the log-likelihood was found by maximizing the
+    # likelihood concentrated on the uniquenesses (the ML loadings given U
+    # from the eigenvectors of U^(-1/2) R U^(-1/2)) over log U with L-BFGS-B
+    # from 200 random starts, then Nelder-Mead.  The fit stops 5e-7 below
+    # it.  The best of 30 random starts was 0.9611 with restarts, and 0.946
+    # without them.
+    assert_allclose(_dense_llf(res), 0.96217526, rtol=1e-5)
+
+
+def _anes96():
+    data = anes96.load_pandas().data
+    return data.select_dtypes("number").iloc[:, :10]
+
+
+@pytest.mark.parametrize("rng", [None, 0])
+def test_ml_columns_sorted(rng):
+    # The columns of the ML loadings were in the order of an eigen
+    # decomposition: here their sums of squares were 2.36, 0.83 and 1.04
+    # for every random start.  They are ordered by decreasing sums of
+    # squares, as under the principal axis method.
+    mod = Factor(_anes96(), n_factor=3, method="ml")
+    res = mod.fit(rng=rng)
+    assert np.all(np.diff((res.loadings**2).sum(0)) < 0)
+    # The loadings that satisfy IC3 of Bai and Li, from the fitted covariance
+    # (which does not depend on the order): diag(U)^(1/2) W diag(lambda)^(1/2)
+    # with the largest eigenvalues lambda and their eigenvectors W of
+    # diag(U)^(-1/2) L L' diag(U)^(-1/2), sorted and signed
+    scale = np.sqrt(res.uniqueness)[:, None]
+    lam, vecs = np.linalg.eigh(
+        (res.fitted_cov - np.diag(res.uniqueness)) / scale / scale.T
+    )
+    ic3 = scale * vecs[:, -3:] * np.sqrt(lam[-3:])
+    ic3 = ic3[:, np.argsort(-(ic3**2).sum(0))]
+    ic3 *= np.where(ic3.sum(0) < 0, -1, 1)
+    assert_allclose(res.loadings, ic3, rtol=1e-7)
+
+
+def test_ml_start_principal_axis():
+    # The default start is the principal axis solution, with the
+    # uniquenesses clipped to [0.005, 1]
+    mod = Factor(_anes96(), n_factor=3, method="ml")
+    res = mod.fit()
+    pa = Factor(_anes96(), n_factor=3).fit()
+    start = (pa.loadings, np.clip(pa.uniqueness, 0.005, 1))
+    res_pa = mod.fit(start=start)
+    # The starts differ by rounding (the squared multiple correlations are
+    # computed differently), which the optimizer does not amplify here
+    assert_equal(res.mle_retvals.nit, res_pa.mle_retvals.nit)
+    assert_allclose(res.loadings, res_pa.loadings, rtol=1e-8)
+    assert_allclose(res.uniqueness, res_pa.uniqueness, rtol=1e-8)
+
+
+def test_ml_start_singular_corr():
+    # A variable that appears twice makes the correlation matrix singular, so
+    # that it cannot be inverted for the squared multiple correlations of the
+    # principal axis start (method 'pa' raises).  The default start computes
+    # them from its eigenvalues instead.
+    data = longley.load_pandas().data
+    data = data.assign(GNPDEFL2=data["GNPDEFL"])
+    mod = Factor(data, n_factor=1, method="ml")
+    with warns_or_none(ConvergenceWarning):
+        res = mod.fit()
+        res_rng = mod.fit(rng=0)
+    # The likelihood is symmetric in the two copies, and so is its maximum
+    assert_allclose(res.loadings[-1], res.loadings[1], rtol=1e-6)
+    assert_allclose(res.uniqueness[-1], res.uniqueness[1], rtol=1e-6)
+    # A random start reaches the same maximum
+    assert_allclose(res.fitted_cov, res_rng.fitted_cov, rtol=1e-5)
+
+
+@pytest.mark.parametrize("seed", [0, 1])
+def test_ml_rng_random_start(seed):
+    # A given rng still draws the start: loadings 0.1 times standard normal
+    # draws and uniquenesses 0.5, followed by em_iter EM iterations
+    load, uniq, corr = _exact_two_factor()
+    mod = Factor(corr=corr, n_factor=2, method="ml")
+    res = mod.fit(rng=seed, em_iter=0)
+    draws = 0.1 * np.random.default_rng(seed).standard_normal((6, 2))
+    expected = mod.fit(start=(draws, np.full(6, 0.5)))
+    # The same computation from the same start
+    assert_allclose(res.loadings, expected.loadings, rtol=1e-12)
+    assert_allclose(res.uniqueness, expected.uniqueness, rtol=1e-12)
+    # A Generator is used as it is
+    res = mod.fit(rng=np.random.default_rng(seed), em_iter=0)
+    assert_allclose(res.loadings, expected.loadings, rtol=1e-12)
+    # Both reach the exact structure (up to the optimizer's tolerance)
+    assert_allclose(res.fitted_cov, corr, rtol=1e-5)
+
+
+def test_ml_restarts(monkeypatch):
+    # If the optimizer stops without convergence, it is restarted from where
+    # it stopped, at most three times
+    calls = []
+    minimize = factor_module.minimize
+
+    def counting_minimize(fun, x0, **kwargs):
+        res = minimize(fun, x0, **kwargs)
+        calls.append((x0, fun(x0), res.fun))
+        return res
+
+    monkeypatch.setattr(factor_module, "minimize", counting_minimize)
+    load, uniq, corr = _exact_two_factor()
+    mod = Factor(corr=corr, n_factor=2, method="ml")
+    # One iteration per run never converges
+    with pytest.warns(ConvergenceWarning, match="Fitting did not converge"):
+        res = mod.fit(opt={"maxiter": 1, "gtol": 1e-10})
+    assert len(calls) == 4
+    assert not res.mle_retvals.success
+    assert_equal(res.mle_retvals.nit, 1)
+    # Each run starts with the value at which the previous one stopped
+    for (_, _, end), (_, begin, _) in itertools.pairwise(calls):
+        assert_allclose(begin, end, rtol=1e-12)
+    assert_allclose(-calls[-1][2], _dense_llf(res), rtol=1e-12)
+    # with the loadings rotated as in the results, so that
+    # L' diag(U)^(-1) L is diagonal (IC3 of Bai and Li).  atol: the
+    # off-diagonal element is zero up to rounding in the largest elements
+    for x0, _, _ in calls[1:]:
+        lul = x0[6:].reshape(2, 6) @ (x0[6:].reshape(2, 6) / x0[:6] ** 2).T
+        assert_allclose(lul[0, 1], 0, atol=1e-12 * np.abs(lul).max())
+    # A fit that converges runs once
+    calls.clear()
+    res = mod.fit()
+    assert res.mle_retvals.success
+    assert len(calls) == 1
+
+
+def test_signs_do_not_depend_on_start():
+    # The sign of each factor is not identified, and fits from different
+    # random starting values returned loadings with different signs.  The
+    # columns are signed so that their sums are nonnegative, so that all fits
+    # give the same loadings.
+    load, uniq = _stderr_structure(3)
+    corr = load @ load.T + np.diag(uniq)
+    # The loadings that satisfy IC3 of Bai and Li are
+    # diag(U)^(1/2) W diag(lambda)^(1/2), with the largest eigenvalues lambda
+    # and their eigenvectors W of diag(U)^(-1/2) load load' diag(U)^(-1/2)
+    scale = np.sqrt(uniq)[:, None]
+    lam, vecs = np.linalg.eigh((load / scale) @ (load / scale).T)
+    ic3 = scale * vecs[:, -3:] * np.sqrt(lam[-3:])
+    ic3 *= np.where(ic3.sum(0) < 0, -1, 1)
+    mod = Factor(corr=corr, n_factor=3, method="ml")
+    for seed in range(6):
+        res = mod.fit(rng=seed)
+        # L L' + U is not affected by the signs.  atol from the optimizer's
+        # tolerance, which leaves the correlations within about 2e-6
+        assert_allclose(res.fitted_cov, corr, rtol=1e-5, atol=1e-5)
+        # The diagonal of L' diag(U)^(-1) L holds the eigenvalues: match the
+        # order of the columns with them
+        order = np.argsort(np.diag(res.loadings.T @ (res.loadings / uniq[:, None])))
+        # atol from the optimizer's tolerance, which leaves the loadings within
+        # about 2e-6 of the maximum; a column of the opposite sign differs by
+        # twice its loadings
+        assert_allclose(res.loadings[:, order], ic3, rtol=1e-5, atol=1e-4)
+
+
 def test_near_zero_uniqueness_warns():
     # The factor explains the first variable almost perfectly: the maximum of
     # the likelihood has a uniqueness of 1e-12 (a Heywood case)
@@ -295,6 +537,14 @@ def test_near_zero_uniqueness_warns():
         res = mod.fit(start=(load[:, None], uniq))
     assert res.uniqueness[0] < 1e-10
     assert_allclose(res.uniqueness[1:], uniq[1:], rtol=1e-6)
+    # The fit starts at the maximum and stays there.  The log-likelihood and
+    # score lost precision for small uniquenesses, so that the optimizer
+    # moved to a uniqueness of 2e-16, where loglike was 0.05 too high.  The
+    # maximum is within 1e-16 of uniq[0] = 1e-12 (rounding in uniq).
+    assert_allclose(res.uniqueness[0], uniq[0], rtol=1e-3)
+    sigma = res.fitted_cov
+    llf = -(np.linalg.slogdet(sigma)[1] + np.trace(np.linalg.solve(sigma, corr))) / 10
+    assert_allclose(-res.mle_retvals.fun, llf, rtol=1e-12)
 
 
 def test_1factor():
@@ -317,9 +567,6 @@ def test_1factor():
     fa = Factor(corr=cm, n_factor=1, method="ml")
     rs = np.random.RandomState(3427)
     rslt = fa.fit(rng=rs)
-
-    if rslt.loadings[0, 0] < 0:
-        rslt.loadings[:, 0] *= -1
 
     # R solution, but our likelihood is higher
     # uniq = np.r_[0.8392472054, 0.5820958187, 0.5820958187, 0.8392472054]
@@ -375,21 +622,20 @@ def test_2factor():
     fa = Factor(corr=cm, n_factor=2, nobs=100, method="ml")
     rslt = fa.fit(rng=rs)
 
-    for j in 0, 1:
-        if rslt.loadings[0, j] < 0:
-            rslt.loadings[:, j] *= -1
-
     uniq = np.r_[0.782, 0.367, 0.696, 0.696, 0.367, 0.782]
     assert_allclose(uniq, rslt.uniqueness, rtol=1e-3, atol=1e-3)
 
-    loads = [
-        np.r_[0.323, 0.586, 0.519, 0.519, 0.586, 0.323],
-        np.r_[0.337, 0.538, 0.187, -0.187, -0.538, -0.337],
-    ]
-    for k in 0, 1:
-        if np.dot(loads[k], rslt.loadings[:, k]) < 0:
-            loads[k] *= -1
-        assert_allclose(loads[k], rslt.loadings[:, k], rtol=1e-3, atol=1e-3)
+    loads = np.array(
+        [
+            [0.323, 0.586, 0.519, 0.519, 0.586, 0.323],
+            [0.337, 0.538, 0.187, -0.187, -0.538, -0.337],
+        ]
+    ).T
+    # The loadings of the second factor are antisymmetric and sum to zero, so
+    # that the sign rule (nonnegative sums) leaves its sign to the starting
+    # values: compare with its first loading positive
+    sign = np.sign(rslt.loadings[0, 1])
+    assert_allclose(rslt.loadings * [1, sign], loads, rtol=1e-3, atol=1e-3)
 
     assert_equal(rslt.df, 4)
 

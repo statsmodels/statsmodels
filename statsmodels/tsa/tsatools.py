@@ -315,6 +315,11 @@ def detrend(x, order=1, axis=0):
        data used to detrend along axis 0. An `axis` that is out of range
        for `x` warns and is used as axis 0, as before. It will raise after
        statsmodels 0.18 is released.
+
+    .. versionchanged:: 0.16.0
+       With ``order=0``, a NaN in a Series or DataFrame makes every value of
+       the series that holds it NaN, as for an ndarray and for ``order >= 1``.
+       The mean of the other values was subtracted.
     """
     order = int_like(order, "order")
     axis = int_like(axis, "axis")
@@ -341,8 +346,9 @@ def detrend(x, order=1, axis=0):
     if order < 0:
         raise ValueError(f"order must be non-negative, got {order}")
     if order == 0:
-        # Special case demean
-        resid = x - x.mean(axis=0)
+        # Special case demean. The NumPy mean propagates NaN, as the
+        # regression of order >= 1 does, also for pandas input
+        resid = x - np.asarray(x).mean(axis=0)
     else:
         trends = np.vander(np.arange(float(nobs)), N=order + 1)
         beta = np.linalg.pinv(trends).dot(x)

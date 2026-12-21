@@ -665,6 +665,28 @@ class AFTResults(OptAFT):
         parameters selects parameter values that yield a log-likelihood
         ratio close to infinity.
 
+        If every parameter is tested, the empirical likelihood ratio is 0
+        unless 0 is strictly inside the convex hull of the estimating
+        equations of the uncensored observations at `b0_vals`, since
+        otherwise no positive weights on them solve the equations.  The test
+        statistic is then infinite: it is ``inf`` and the p-value is 0.
+
+        .. versionchanged:: 0.16.0
+
+           Such `b0_vals` gave a large finite statistic, which depended on
+           the iteration limit of the Newton iteration for the Lagrange
+           multiplier.
+
+        The statistic is also infinite if only the intercept is not tested
+        and ``OLSResults.el_test`` of the uncensored observations finds that
+        no weights meet `b0_vals` for any intercept, for example a single
+        slope outside the range of the slopes between pairs of them.
+
+        .. versionchanged:: 0.16.0
+
+           Such `b0_vals` gave a large finite statistic, which depended on
+           the iteration limit of the Newton iteration.
+
         Examples
         --------
         >>> import statsmodels.api as sm
@@ -722,9 +744,14 @@ class AFTResults(OptAFT):
         uncens_endog = endog[uncensored]
         uncens_exog = exog[uncensored, :]
         reg_model = OLS(uncens_endog, uncens_exog).fit()
-        llr, pval, new_weights = reg_model.el_test(
-            b0_vals, param_nums, return_weights=True, result_object=False
-        )  # Needs to be changed
+        with warnings.catch_warnings():
+            # the weights only start the EM, whose result is checked
+            warnings.filterwarnings(
+                "ignore", "The Newton iteration", category=ConvergenceWarning
+            )
+            llr, pval, new_weights = reg_model.el_test(
+                b0_vals, param_nums, return_weights=True, result_object=False
+            )  # Needs to be changed
         km = self.model._make_km(endog, censors).flatten()  # when merged
         uncens_nobs = self.model.uncens_nobs
         F = np.asarray(new_weights).reshape(uncens_nobs)
@@ -733,6 +760,11 @@ class AFTResults(OptAFT):
         survidx = np.where(censors == 0)
         survidx = survidx[0] - np.arange(len(survidx[0]))
         numcensbelow = np.int_(np.cumsum(1 - censors))
+        if llr == np.inf and np.isnan(F).all():
+            # The test of the uncensored observations found that no weights
+            # meet b0_vals, with any nuisance parameters, and the EM has the
+            # same estimating equations
+            return np.inf, 0.0
         if len(param_nums) == len(params):
             llr = self._EM_test(
                 [],
