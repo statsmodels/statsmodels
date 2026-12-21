@@ -1114,7 +1114,7 @@ def test_steady_state_units(scale):
 
 @pytest.mark.parametrize("dtype", [np.float64, np.complex128])
 @pytest.mark.parametrize("timing_init_filtered", [False, True])
-@pytest.mark.parametrize("tolerance", [1e-8, 1e-19])
+@pytest.mark.parametrize("tolerance", [1e-8, 1e-26])
 def test_steady_state_relative_tolerance(tolerance, timing_init_filtered, dtype):
     # The filter converges in the first period in which the sum of the
     # squared changes in the predicted state covariance matrix is less than

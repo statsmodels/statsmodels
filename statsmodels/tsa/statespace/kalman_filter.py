@@ -136,7 +136,7 @@ class KalmanFilter(Representation):
         recorded. Default is 0.
     tolerance : float, optional
         The tolerance at which the Kalman filter determines convergence to
-        steady-state. Default is 1e-19. The filter has converged once the sum
+        steady-state. Default is 1e-26. The filter has converged once the sum
         of the squared changes in the predicted state covariance matrix is
         less than `tolerance` times the sum of its squared elements. A
         tolerance of 0 turns off the check.
@@ -146,7 +146,7 @@ class KalmanFilter(Representation):
            The tolerance is relative to the size of the predicted state
            covariance matrix, so that the period of convergence does not
            depend on the units of the data. It was an absolute bound on the
-           sum of the squared changes.
+           sum of the squared changes, with a default of 1e-19.
     results_class : type, optional
         Default results class to use to save filtering output. Default is
         `FilterResults`. If specified, class must extend from `FilterResults`.
@@ -371,7 +371,7 @@ class KalmanFilter(Representation):
     """(int) Filter timing"""
 
     def __init__(self, k_endog, k_states, k_posdef=None,
-                 loglikelihood_burn=0, tolerance=1e-19, results_class=None,
+                 loglikelihood_burn=0, tolerance=1e-26, results_class=None,
                  kalman_filter_classes=None, **kwargs):
         # Extract keyword arguments to-be-used later
         keys = ["filter_method"] + KalmanFilter.filter_methods

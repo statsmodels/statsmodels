@@ -158,7 +158,7 @@ cdef void {{prefix}}seek_transition_matrices({{prefix}}Statespace model, int t):
 # ## Kalman filter
 cdef class {{prefix}}KalmanFilter(object):
     """
-    {{prefix}}KalmanFilter(model, filter_method=FILTER_CONVENTIONAL, inversion_method=INVERT_UNIVARIATE | SOLVE_CHOLESKY, stability_method=STABILITY_FORCE_SYMMETRY, filter_timing=TIMING_INIT_PREDICTED, tolerance=1e-19)
+    {{prefix}}KalmanFilter(model, filter_method=FILTER_CONVENTIONAL, inversion_method=INVERT_UNIVARIATE | SOLVE_CHOLESKY, stability_method=STABILITY_FORCE_SYMMETRY, filter_timing=TIMING_INIT_PREDICTED, tolerance=1e-26)
 
     A representation of the Kalman filter recursions.
 
@@ -386,7 +386,7 @@ cdef class {{prefix}}KalmanFilter(object):
                  int stability_method=STABILITY_FORCE_SYMMETRY,
                  int conserve_memory=MEMORY_STORE_ALL,
                  int filter_timing=TIMING_INIT_PREDICTED,
-                 np.float64_t tolerance=1e-19,
+                 np.float64_t tolerance=1e-26,
                  int loglikelihood_burn=0):
 
         # Save the model
