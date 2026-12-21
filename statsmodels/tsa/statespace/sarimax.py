@@ -114,6 +114,23 @@ class SARIMAX(MLEModel):
            regression. Before, a model without autoregressive or moving
            average terms, such as ``order=(0, 1, 0)``, had no error term,
            no parameters and a log-likelihood of 0.
+
+        .. versionchanged:: 0.16.0
+
+           Without autoregressive or moving average terms, the error of the
+           transition equation is replaced by a measurement error only if
+           there is no trend and no differencing in the state vector.
+           Otherwise the model keeps it (``sigma2``), as without
+           time-varying regression: a trend is its state intercept, and
+           differencing integrates it. Before, a trend entered the state
+           intercept of the first regression coefficient, which then
+           drifted, and `start_params` had one value more than
+           `param_names`. A model with differencing in the state vector and
+           no trend, such as ``order=(0, 1, 0)``, was a constant level plus
+           noise, not an integrated process, and had the parameter
+           ``var.measurement_error``, now ``sigma2``. With differencing in
+           the state vector, the error of the transition equation now
+           enters the first ARMA state, not the first differencing state.
     mle_regression : bool, optional
         Whether or not to use estimate the regression coefficients for the
         exogenous variables as part of maximum likelihood estimation or through
@@ -490,8 +507,18 @@ class SARIMAX(MLEModel):
         self._k_order = max(self.k_ar + self.k_seasonal_ar,
                             self.k_ma + self.k_seasonal_ma + 1)
         if self._k_order == 1 and self.k_ar + self.k_seasonal_ar == 0:
-            # Handle time-varying regression
-            if self.time_varying_regression:
+            # Handle time-varying regression: without AR or MA terms, the
+            # white noise state is replaced by a measurement error. This is
+            # the same model only if nothing else enters or depends on that
+            # state: not a trend, which is its state intercept, and not
+            # differencing states, which integrate it.
+            k_states_diff = 0
+            if not self.simple_differencing:
+                k_states_diff = (
+                    self._k_diff + self.seasonal_periods * self._k_seasonal_diff
+                )
+            if (self.time_varying_regression and self._k_trend == 0 and
+                    k_states_diff == 0):
                 self._k_order = 0
 
         # Exogenous data
@@ -914,9 +941,10 @@ class SARIMAX(MLEModel):
             ][:, None]
         else:
             selection = np.zeros((self.k_states, self.k_posdef))
-            # Typical state variance
+            # Typical state variance (for the first ARMA state, which follows
+            # the differencing states)
             if self._k_order > 0:
-                selection[0, 0] = 1
+                selection[self._k_states_diff, 0] = 1
             # Time-varying regression coefficient variances
             for i in range(self._k_exog, 0, -1):
                 selection[-i, -i] = 1
@@ -1825,7 +1853,13 @@ class SARIMAX(MLEModel):
                     reduced_polynomial_ma[1:]
                 )
             else:
-                self.ssm[self.design_ma_params_idx] = reduced_polynomial_ma[1:]
+                params_design_ma = reduced_polynomial_ma[1:]
+                # With state regression the design matrix is time-varying
+                # (it holds the exogenous data), so the MA coefficients are
+                # the same in every period
+                if self.ssm["design"].ndim == 3:
+                    params_design_ma = params_design_ma[:, None]
+                self.ssm[self.design_ma_params_idx] = params_design_ma
 
         # State covariance matrix
         if not self.concentrate_scale:

@@ -2059,9 +2059,12 @@ def test_invalid_time_varying():
 
 def test_time_varying_regression_differencing():
     # GH 8725: with time-varying regression and differencing integrated in
-    # the state vector (so that there are no ARMA states), the design matrix
-    # was missing the differencing-state columns and the differencing states
-    # were incorrectly coupled into the regression state
+    # the state vector, the design matrix was missing the differencing-state
+    # columns and the differencing states were incorrectly coupled into the
+    # regression state. The model keeps its white noise state (sigma2), which
+    # the differencing state integrates. Before 0.16.0 it was replaced by a
+    # measurement error, so the differencing state never had a shock and the
+    # model was a constant level plus noise, not ARIMA(0, 1, 0).
     nobs = 100
     rng = np.random.default_rng(1234)
     exog = rng.normal(size=nobs)
@@ -2074,16 +2077,23 @@ def test_time_varying_regression_differencing():
         time_varying_regression=True,
         mle_regression=False,
     )
+    assert_equal(mod.param_names, ["var.x1", "sigma2"])
+    assert_equal(len(mod.start_params), 2)
 
-    # The design matrix must contain the differencing state column along
-    # with the time-varying exogenous column
+    # The design matrix must contain the differencing state and white noise
+    # state columns along with the time-varying exogenous column
     design = mod.ssm["design"]
-    assert_equal(design.shape, (1, 2, nobs))
+    assert_equal(design.shape, (1, 3, nobs))
     assert_almost_equal(design[0, 0], np.ones(nobs))
-    assert_almost_equal(design[0, 1], exog)
+    assert_almost_equal(design[0, 1], np.ones(nobs))
+    assert_almost_equal(design[0, 2], exog)
 
-    # The differencing state must not feed into the regression state
-    assert_almost_equal(mod.ssm["transition"], np.eye(2))
+    # The differencing state integrates the white noise state and does not
+    # feed into the regression state
+    assert_almost_equal(
+        mod.ssm["transition"], [[1, 1, 0], [0, 0, 0], [0, 0, 1]]
+    )
+    assert_almost_equal(mod.ssm["selection"], [[0, 0], [1, 0], [0, 1]])
 
     # The model can now be fit, and the time-varying coefficient should
     # estimate the static regression slope of the differenced data
@@ -2093,12 +2103,13 @@ def test_time_varying_regression_differencing():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         res = mod.fit(disp=-1)
-    assert_allclose(res.smoothed_state[1].mean(), slope, atol=0.2)
+    assert_allclose(res.smoothed_state[2].mean(), slope, atol=0.2)
 
 
 def test_time_varying_regression_seasonal_differencing():
     # GH 8725: same failure mode as test_time_varying_regression_differencing
-    # but with seasonal differencing states
+    # but with seasonal differencing states. As there, the model keeps its
+    # white noise state (sigma2) since 0.16.0.
     nobs = 80
     rng = np.random.default_rng(1234)
     exog = rng.normal(size=nobs)
@@ -2112,16 +2123,19 @@ def test_time_varying_regression_seasonal_differencing():
         time_varying_regression=True,
         mle_regression=False,
     )
+    assert_equal(mod.param_names, ["var.x1", "sigma2"])
 
     design = mod.ssm["design"]
-    assert_equal(design.shape, (1, 5, nobs))
+    assert_equal(design.shape, (1, 6, nobs))
+    assert_almost_equal(design[0, 4], np.ones(nobs))
     assert_almost_equal(design[0, -1], exog)
 
-    # The seasonal differencing states must not feed into the regression
-    # state
+    # The seasonal differencing states integrate the white noise state and
+    # do not feed into the regression state
     transition = mod.ssm["transition"]
-    assert_almost_equal(transition[-1], [0, 0, 0, 0, 1])
-    assert_(np.all(transition[:4, 4] == 0))
+    assert_almost_equal(transition[0], [0, 0, 0, 1, 1, 0])
+    assert_almost_equal(transition[-1], [0, 0, 0, 0, 0, 1])
+    assert_(np.all(transition[:5, 5] == 0))
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -3763,3 +3777,214 @@ def test_sarimax_tz_aware_subdaily_dst_warns_append():
     dst = _dst_warnings(record)
     assert len(dst) == 1
     assert_equal(Path(dst[0].filename).name, Path(__file__).name)
+
+
+def _time_varying_regression_trend_data():
+    rng = np.random.default_rng(20261221)
+    nobs = 60
+    exog = rng.standard_normal((nobs, 1))
+    beta = 0.5 + 0.1 * rng.standard_normal(nobs).cumsum()
+    endog = 1.0 + exog[:, 0] * beta + rng.standard_normal(nobs)
+    return endog, exog
+
+
+@pytest.mark.parametrize("hamilton_representation", [False, True])
+def test_time_varying_regression_trend_start_params(hamilton_representation):
+    # Time-varying regression without ARMA terms replaces the error of the
+    # transition equation by a measurement error, but a trend is the
+    # intercept of the transition equation, so with a trend the model keeps
+    # that error (sigma2). start_params had a fourth value for the three
+    # parameters 'intercept', 'var.x1' and 'var.measurement_error', which made
+    # the fitted params longer than param_names: summary and pandas input
+    # raised.
+    endog, exog = _time_varying_regression_trend_data()
+    kwargs = dict(
+        order=(0, 0, 0),
+        trend="c",
+        mle_regression=False,
+        time_varying_regression=True,
+        hamilton_representation=hamilton_representation,
+    )
+    mod = sarimax.SARIMAX(endog, exog=exog, **kwargs)
+    names = ["intercept", "var.x1", "sigma2"]
+    assert_equal(mod.param_names, names)
+    assert_equal(len(mod.start_params), len(names))
+    res = mod.fit(disp=False)
+    assert_equal(len(res.params), len(names))
+    params_table = str(res.summary().tables[1])
+    for name in names:
+        assert name in params_table
+
+    index = pd.date_range("2000-01-01", periods=len(endog), freq="MS")
+    mod_pd = sarimax.SARIMAX(
+        pd.Series(endog, index=index),
+        exog=pd.DataFrame(exog, index=index, columns=["x1"]),
+        **kwargs,
+    )
+    res_pd = mod_pd.fit(disp=False)
+    assert_equal(list(res_pd.params.index), names)
+    # The same model as with arrays
+    assert_allclose(res_pd.params.to_numpy(), res.params, rtol=1e-8)
+    assert_allclose(res_pd.llf, res.llf, rtol=1e-10)
+
+
+@pytest.mark.parametrize("hamilton_representation", [False, True])
+def test_time_varying_regression_trend_loglike(hamilton_representation):
+    # Without ARMA terms the model with intercept mu is the model without a
+    # trend for endog - mu. In the default representation the trend was the
+    # state intercept of the regression coefficient, so a drift of the
+    # coefficient instead of an intercept (loglikelihood -393.45 instead of
+    # -89.56 below), and the fitted intercept was 0.016.
+    endog, exog = _time_varying_regression_trend_data()
+    kwargs = dict(
+        order=(0, 0, 0),
+        mle_regression=False,
+        time_varying_regression=True,
+        hamilton_representation=hamilton_representation,
+    )
+    mod = sarimax.SARIMAX(endog, exog=exog, trend="c", **kwargs)
+    mod_demeaned = sarimax.SARIMAX(endog - 0.8, exog=exog, **kwargs)
+    assert_allclose(
+        mod.loglike([0.8, 0.05, 1.1]),
+        mod_demeaned.loglike([0.05, 1.1]),
+        rtol=1e-10,
+    )
+
+    # The variance of the coefficient is estimated near zero, so the
+    # intercept is that of the regression with a fixed coefficient (0.866,
+    # standard error 0.134; the true value is 1). rtol: the coefficient
+    # variance is not exactly zero.
+    res = mod.fit(disp=False)
+    const = np.ones((len(endog), 1))
+    params_ols = np.linalg.lstsq(np.c_[const, exog], endog, rcond=None)[0]
+    assert_allclose(res.params[0], params_ols[0], rtol=1e-2)
+
+
+@pytest.mark.parametrize(
+    "trend, params_trend", [("c", [0.8]), ("t", [0.02]), ("ct", [0.8, 0.02])]
+)
+@pytest.mark.parametrize(
+    "order, seasonal_order, params_arma, hamilton_representation",
+    [
+        ((0, 0, 0), (0, 0, 0, 0), [], False),
+        ((0, 0, 0), (0, 0, 0, 0), [], True),
+        ((0, 1, 0), (0, 0, 0, 0), [], False),
+        ((0, 2, 0), (0, 0, 0, 0), [], False),
+        ((0, 0, 0), (0, 1, 0, 4), [], False),
+        ((1, 1, 0), (0, 0, 0, 0), [0.3], False),
+    ],
+    ids=["harvey", "hamilton", "harvey-d1", "harvey-d2", "harvey-sd1", "ar1-d1"],
+)
+def test_time_varying_regression_trend_fixed_coefficient(
+    order, seasonal_order, params_arma, hamilton_representation, trend, params_trend
+):
+    # With a zero variance of the coefficient, time-varying regression is
+    # the regression with a fixed coefficient in the state vector, also with
+    # a trend: the trend is the intercept of the transition equation, which
+    # with differencing is that of the differenced series.
+    endog, exog = _time_varying_regression_trend_data()
+    kwargs = dict(
+        order=order,
+        seasonal_order=seasonal_order,
+        trend=trend,
+        mle_regression=False,
+        hamilton_representation=hamilton_representation,
+    )
+    mod = sarimax.SARIMAX(
+        endog, exog=exog, time_varying_regression=True, **kwargs
+    )
+    mod_fixed = sarimax.SARIMAX(endog, exog=exog, **kwargs)
+    assert_allclose(
+        mod.loglike(np.r_[params_trend, params_arma, 0.0, 1.1]),
+        mod_fixed.loglike(np.r_[params_trend, params_arma, 1.1]),
+        rtol=1e-10,
+    )
+
+
+@pytest.mark.parametrize(
+    "order, seasonal_order, params_arma",
+    [
+        ((0, 1, 0), (0, 0, 0, 0), []),
+        ((0, 2, 0), (0, 0, 0, 0), []),
+        ((0, 0, 0), (0, 1, 0, 4), []),
+        ((0, 1, 0), (0, 1, 0, 4), []),
+        ((1, 1, 0), (0, 0, 0, 0), [0.3]),
+        ((0, 1, 1), (0, 0, 0, 0), [0.3]),
+        ((1, 2, 1), (0, 0, 0, 0), [0.3, 0.2]),
+        ((1, 0, 0), (0, 1, 0, 4), [0.3]),
+    ],
+    ids=["d1", "d2", "sd1", "d1-sd1", "ar1-d1", "ma1-d1", "arma11-d2", "ar1-sd1"],
+)
+def test_time_varying_regression_differencing_fixed_coefficient(
+    order, seasonal_order, params_arma
+):
+    # With a zero variance of the coefficient, time-varying regression with
+    # differencing in the state vector is the regression with a fixed
+    # coefficient in the state vector. Without ARMA terms the white noise
+    # state was replaced by a measurement error, which the differencing
+    # states do not integrate, and with ARMA terms the state error went into
+    # the first differencing state instead of the first ARMA state.
+    endog, exog = _time_varying_regression_trend_data()
+    kwargs = dict(order=order, seasonal_order=seasonal_order, mle_regression=False)
+    mod = sarimax.SARIMAX(
+        endog, exog=exog, time_varying_regression=True, **kwargs
+    )
+    mod_fixed = sarimax.SARIMAX(endog, exog=exog, **kwargs)
+    assert_equal(mod.param_names[-2:], ["var.x1", "sigma2"])
+    with warnings.catch_warnings():
+        # The conditional sum of squares start values of the MA term of the
+        # ARIMA(1, 2, 1) case are not invertible for these data
+        warnings.simplefilter("ignore", EstimationWarning)
+        start_params = mod.start_params
+    assert_equal(len(start_params), len(mod.param_names))
+    assert_allclose(
+        mod.loglike(np.r_[params_arma, 0.0, 1.1]),
+        mod_fixed.loglike(np.r_[params_arma, 1.1]),
+        rtol=1e-10,
+    )
+
+
+@pytest.mark.parametrize("time_varying_regression", [False, True])
+@pytest.mark.parametrize(
+    "order, seasonal_order, params_arma",
+    [
+        ((0, 0, 2), (0, 0, 0, 0), [0.3, 0.2]),
+        ((1, 0, 3), (0, 0, 0, 0), [0.4, 0.3, 0.2, -0.1]),
+        ((0, 0, 1), (0, 0, 1, 4), [0.3, 0.25]),
+    ],
+    ids=["ma2", "arma13", "seasonal-ma"],
+)
+def test_hamilton_representation_state_regression_ma(
+    order, seasonal_order, params_arma, time_varying_regression
+):
+    # With state regression the design matrix holds the exogenous data and
+    # is time-varying, and setting the MA coefficients in it raised for more
+    # than one MA lag. The Hamilton and Harvey representations are the same
+    # model, with the same loglikelihood and forecasts.
+    rng = np.random.default_rng(20261222)
+    nobs = 60
+    exog = rng.standard_normal((nobs, 2))
+    endog = 1.0 + exog @ [0.5, -0.3] + rng.standard_normal(nobs)
+    kwargs = dict(
+        order=order,
+        seasonal_order=seasonal_order,
+        trend="c",
+        mle_regression=False,
+        time_varying_regression=time_varying_regression,
+    )
+    mod = sarimax.SARIMAX(endog, exog=exog, hamilton_representation=True, **kwargs)
+    mod_harvey = sarimax.SARIMAX(endog, exog=exog, **kwargs)
+    params = np.r_[0.3, params_arma, [0.05, 0.1] * time_varying_regression, 1.2]
+    assert_equal(len(params), len(mod.param_names))
+    res = mod.smooth(params)
+    res_harvey = mod_harvey.smooth(params)
+    assert_allclose(res.llf, res_harvey.llf, rtol=1e-10)
+    # The one-step forecast has a time-invariant design, the longer one a
+    # time-varying design
+    for steps in (1, 3):
+        new_exog = rng.standard_normal((steps, 2))
+        assert_allclose(
+            res.forecast(steps, exog=new_exog),
+            res_harvey.forecast(steps, exog=new_exog),
+            rtol=1e-10,
+        )
