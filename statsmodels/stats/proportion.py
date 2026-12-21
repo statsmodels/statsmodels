@@ -1913,8 +1913,11 @@ def proportions_chisquare(count, nobs, value=None):
        deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
        statsmodels 0.18 is released.
     """
-    # double count, so that the table is double also for float32 input
-    count = array_like(count, "count", allow_complex=False)
+    # double count, so that the table is double also for float32 input. The
+    # real part of a complex count is used: the FutureWarning of its
+    # deprecation is the only warning, without NumPy's ComplexWarning
+    count = array_like(count, "count", dtype=np.floating, allow_complex=False)
+    count = np.asarray(count.real, dtype=np.double)
     nobs = array_like(nobs, "nobs", dtype=np.floating, allow_complex=False)
     value = _check_complex(value, "value")
     if not np.all(np.isfinite(count)):

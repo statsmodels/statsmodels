@@ -2865,6 +2865,42 @@ def test_proportions_chisquare_one_sample(count, nobs):
     assert_allclose(pvalue, pvalue_z, rtol=1e-12)
 
 
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+@pytest.mark.parametrize(
+    "func",
+    [
+        smprop.proportions_chisquare,
+        smprop.proportions_chisquare_allpairs,
+        smprop.proportions_chisquare_pairscontrol,
+    ],
+)
+def test_proportions_chisquare_complex_count_warns_once(func, dtype):
+    # The real part of a complex count is used, with the FutureWarning of the
+    # deprecation of complex data. The conversion to double also gave NumPy's
+    # ComplexWarning.
+    count = np.array([10 + 1j, 20, 35], dtype=dtype)
+    nobs = np.array([50.0, 50.0, 70.0])
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        res = func(count, nobs)
+    categories = {w.category for w in record}
+    assert categories == {FutureWarning}
+    assert all(str(w.message).startswith("count is complex") for w in record)
+    # the chi-square test of the table of the real counts, or of the pairs of
+    # its rows
+    table = np.column_stack((count.real, nobs - count.real)).astype(np.float64)
+    if func is smprop.proportions_chisquare:
+        chi2_ref = stats.chi2_contingency(table, correction=False)
+        assert_allclose(res[0], chi2_ref.statistic, rtol=1e-13)
+        assert_allclose(res[1], chi2_ref.pvalue, rtol=1e-13)
+    else:
+        pvals_ref = [
+            stats.chi2_contingency(table[list(pair)], correction=False).pvalue
+            for pair in res.all_pairs
+        ]
+        assert_allclose(res.pvals_raw, pvals_ref, rtol=1e-13)
+
+
 def test_proportions_chisquare_nonfinite_and_value_domain_raises():
     with pytest.raises(ValueError, match="count must be finite"):
         smprop.proportions_chisquare(np.nan, 10, value=0.5)
