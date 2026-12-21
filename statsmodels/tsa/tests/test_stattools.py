@@ -5233,36 +5233,70 @@ class TestLeybourneMcCabe:
         assert "method='mle'," in signature
 
     # the following tests use data sets from Schwert (1987)
-    # and were verified against Matlab 9.13
+    # and were verified against Matlab 9.13. The values of method="mle" are
+    # at the maximum of the likelihood of the ARIMA model, which BFGS and
+    # Nelder-Mead fits from several starts reach. The earlier references
+    # matched fits that stopped short of it: for BAA with "ct" at a saddle
+    # point (loglikelihood 203.0723 instead of 206.1903, statistic 5.4438),
+    # for DBAA with "ct" before convergence (188.8305 instead of 199.6216,
+    # statistic 0.047924) and for SP500 just short of it (1.8761).
     def test_baa_results(self):
         mdl_file = Path(self.run_dir).joinpath("BAA.csv")
         mdl = np.asarray(pd.read_csv(mdl_file))
         res = leybourne(mdl, regression="ct", method="mle")
-        assert_allclose(res[0:3], [5.4438, 0.0000, 3], rtol=1e-4, atol=1e-4)
+        assert_allclose(res[0:3], [1.67762, 0.0000, 3], rtol=1e-4, atol=1e-4)
         res = leybourne(mdl, regression="ct")
         assert_allclose(res[0:3], [5.4757, 0.0000, 3], rtol=1e-4, atol=1e-4)
 
     def test_dbaa_results(self):
         mdl_file = Path(self.run_dir).joinpath("DBAA.csv")
         mdl = np.asarray(pd.read_csv(mdl_file))
-        # The default ML fit may stop short of convergence on some platforms,
-        # and it may stop short of the maximum while reporting convergence,
-        # which MLEModel.fit checks (with regression="ct", by about 4.5)
-        match = "Maximum Likelihood|The optimizer reported convergence"
-        with warns_or_none(ConvergenceWarning, match=match):
-            res = leybourne(mdl, method="mle")
-        assert_allclose(res[0:3], [0.096534, 0.602535, 2], rtol=1e-4, atol=1e-4)
-        with warns_or_none(ConvergenceWarning, match=match):
-            res = leybourne(mdl, regression="ct", method="mle")
-        assert_allclose(res[0:3], [0.047924, 0.601817, 2], rtol=1e-4, atol=1e-4)
+        res = leybourne(mdl, method="mle")
+        assert_allclose(res[0:3], [0.096537, 0.602520, 2], rtol=1e-4, atol=1e-4)
+        res = leybourne(mdl, regression="ct", method="mle")
+        assert_allclose(res[0:3], [0.097723, 0.170909, 2], rtol=1e-4, atol=1e-4)
 
     def test_dsp500_results(self):
         mdl_file = Path(self.run_dir).joinpath("DSP500.csv")
         mdl = np.asarray(pd.read_csv(mdl_file))
         res = leybourne(mdl, method="mle")
         assert_allclose(res[0:3], [0.3118, 0.1256, 0], rtol=1e-4, atol=1e-4)
+        # The likelihood has the same maximum at the MA coefficient
+        # theta = -0.98779 and at 1 / theta, with the variance scaled by
+        # theta ** 2. var99 uses |theta|, and the fit ends at the invertible
+        # root. The earlier reference, 0.306886, was at the other one.
         res = leybourne(mdl, varest="var99", method="mle")
-        assert_allclose(res[0:3], [0.306886, 0.129934, 0], rtol=1e-4, atol=1e-4)
+        assert_allclose(res[0:3], [0.314522, 0.123480, 0], rtol=1e-4, atol=1e-4)
+
+    @pytest.mark.parametrize(
+        "name, arlags, regression, llf",
+        [
+            ("BAA", None, "ct", 206.190344),
+            ("DBAA", None, "c", 199.621308),
+            ("DBAA", None, "ct", 199.621603),
+            ("DSP500", None, "c", -1241.073177),
+            ("SP500", 4, "ct", -1235.434922),
+        ],
+    )
+    def test_mle_reaches_maximum(self, monkeypatch, name, arlags, regression, llf):
+        # The ARIMA fit of method="mle" reaches the maximum of the likelihood,
+        # which BFGS and Nelder-Mead fits from several starts reach. The
+        # L-BFGS-B fit used before stopped short for BAA and DBAA with "ct"
+        # (see above).
+        from statsmodels.tsa.arima.model import ARIMA
+
+        fits = []
+        fit = ARIMA.fit
+
+        def recording_fit(self, *args, **kwargs):
+            res = fit(self, *args, **kwargs)
+            fits.append(res)
+            return res
+
+        monkeypatch.setattr(ARIMA, "fit", recording_fit)
+        mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath(f"{name}.csv")))
+        leybourne(mdl, arlags=arlags, regression=regression, method="mle")
+        assert_allclose(fits[-1].llf, llf, rtol=1e-8)
 
     def test_dun_results(self):
         mdl_file = Path(self.run_dir).joinpath("DUN.csv")
@@ -5283,7 +5317,7 @@ class TestLeybourneMcCabe:
         mdl_file = Path(self.run_dir).joinpath("SP500.csv")
         mdl = np.asarray(pd.read_csv(mdl_file))
         res = leybourne(mdl, arlags=4, regression="ct", method="mle")
-        assert_allclose(res[0:2], [1.8761, 0.0000], rtol=1e-4, atol=1e-4)
+        assert_allclose(res[0:2], [1.87628, 0.0000], rtol=1e-4, atol=1e-4)
         res = leybourne(mdl, arlags=4, regression="ct")
         assert_allclose(res[0:2], [1.9053, 0.0000], rtol=1e-4, atol=1e-4)
 
