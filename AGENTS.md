@@ -301,6 +301,13 @@ in review. Check before submitting:
   - Pass `always=True` only where today's result is wrong (partial pandas
     alignment, NaN from alignment, a raw pandas error), so there is nothing
     to keep. Label array results with `wrap` only when `matched` is True.
+  - Functions that compute elementwise with their inputs (NumPy
+    broadcasting or pandas arithmetic) use the private `_match_elementwise`
+    and `_wrap_results` in `statsmodels/tools/validation/labels.py` instead
+    of their own copy of these steps: they pair labels on the axes that
+    broadcasting pairs, use a single value as a scalar, prepare the inputs
+    so that pandas arithmetic pairs them by position, and point the warning
+    at the first caller outside statsmodels.
   - Tests cover the same labels reordered, different labels and a default
     index, with the option off (the warning and the old result) and on (the
     matched result, or the `ValueError`), set with

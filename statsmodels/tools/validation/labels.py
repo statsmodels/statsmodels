@@ -7,6 +7,10 @@ in the user guide, ``docs/source/labelled_inputs.rst``.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+import dataclasses
+import math
 from typing import TYPE_CHECKING, Any, NamedTuple
 import warnings
 
@@ -15,18 +19,25 @@ import pandas as pd
 from pandas.api.types import is_integer_dtype
 
 from statsmodels._options import get_option
-from statsmodels.tools.sm_exceptions import LabelMatchingWarning
+from statsmodels.tools.sm_exceptions import (
+    LabelMatchingWarning,
+    _stacklevel_outside_statsmodels,
+)
 
-from .validation import bool_like, int_like, is_int_like, string_like
+from .validation import _to_float, bool_like, int_like, is_int_like, string_like
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
 __all__ = ["LabelMatch", "is_default_index", "match_by_labels"]
 
 _OPTION = "future.match_labels"
 _AXIS_ERROR = "axis must be 0, 1, (0, 1) or a list with one of these for each array"
 _TO_POSITION = "pass arrays (for example with .to_numpy())"
+_PANDAS = (pd.Series, pd.DataFrame)
+# True while a function calls another one with inputs that it paired by
+# position already, see _inputs_paired
+_PAIRED: ContextVar[bool] = ContextVar("_PAIRED", default=False)
 
 
 class LabelMatch(NamedTuple):
@@ -226,7 +237,7 @@ def match_by_labels(
     reference_name: str | None = None,
     axis: int | tuple[int, int] | list = 0,
     always: bool = False,
-    stacklevel: int = 2,
+    stacklevel: int | None = 2,
 ) -> LabelMatch:
     """
     Pair inputs that carry pandas labels by label or by position
@@ -268,9 +279,12 @@ def match_by_labels(
         says. Use it where today's result is wrong, for example where pandas
         aligns the inputs partly or fails, so that there is no result to
         keep.
-    stacklevel : int, optional
+    stacklevel : int or None, optional
         The stack level of the warning, counted from the calling function:
-        the default, 2, points at the line that calls it.
+        the default, 2, points at the line that calls it. None points at the
+        first caller outside statsmodels, where modules in a ``tests``
+        package count as user code; use it in statsmodels functions that
+        other statsmodels functions call.
 
     Returns
     -------
@@ -377,8 +391,8 @@ def match_by_labels(
         reference_name, "reference_name", optional=True, lower=False
     )
     always = bool_like(always, "always", strict=True)
-    stacklevel = int_like(stacklevel, "stacklevel", strict=True)
-    if stacklevel < 1:
+    stacklevel = int_like(stacklevel, "stacklevel", optional=True, strict=True)
+    if stacklevel is not None and stacklevel < 1:
         raise ValueError("stacklevel must be 1 or larger")
     specs = _axes(axis, len(arrays))
 
@@ -437,6 +451,10 @@ def match_by_labels(
                     f"{lab} and {target_name} have different labels ({detail}), "
                     "which will raise a ValueError"
                 )
+        if stacklevel is None:
+            level = _stacklevel_outside_statsmodels()
+        else:
+            level = stacklevel + 1
         warnings.warn(
             f"{func} pairs labelled inputs by position. After statsmodels 0.18 "
             "is released it will match them by label, and here the result "
@@ -444,7 +462,7 @@ def match_by_labels(
             f"{_TO_POSITION}; to match by label now, call "
             'statsmodels.set_option("future.match_labels", True).',
             LabelMatchingWarning,
-            stacklevel=stacklevel + 1,
+            stacklevel=level,
         )
     elif issues:
         reordered = list(arrays)
@@ -466,3 +484,261 @@ def match_by_labels(
             reordered[pos] = reordered[pos].take(indexer, axis=ax)
         arrays = tuple(reordered)
     return LabelMatch(arrays, target, _make_wrap(arrays, specs, target), matched)
+
+
+def _unchanged(result: Any) -> Any:
+    return result
+
+
+@contextmanager
+def _inputs_paired(paired: bool = True) -> Iterator[None]:
+    """
+    Use the inputs as given in the elementwise functions called inside
+
+    A function that paired its inputs by position, with the warning, and
+    passes them on to another function enters this context, so that
+    :func:`_match_elementwise` in the function called returns them as given
+    and does not warn again. ``paired=False`` leaves the pairing on, for
+    example ``_inputs_paired(not m.matched)``.
+    """
+    token = _PAIRED.set(bool(paired))
+    try:
+        yield
+    finally:
+        _PAIRED.reset(token)
+
+
+def _to_array(x: pd.Series | pd.DataFrame) -> np.ndarray:
+    """The values of a Series or DataFrame, with pd.NA as nan"""
+    dtypes = x.dtypes if isinstance(x, pd.DataFrame) else [x.dtype]
+    if any(not isinstance(dt, np.dtype) and dt.kind in "biuf" for dt in dtypes):
+        # nullable dtypes, whose to_numpy is an object array with pd.NA
+        x = _to_float(x)
+    return x.to_numpy()
+
+
+def _broadcast_shape(arrays: Sequence[Any]) -> tuple[int, ...] | None:
+    try:
+        return np.broadcast_shapes(*(np.shape(x) for x in arrays))
+    except ValueError:
+        # inputs that do not broadcast raise later, as before
+        return None
+
+
+def _wrap_2d(rows: pd.Index | None, columns: pd.Index | None) -> Callable[[Any], Any]:
+    def wrap(result: Any) -> Any:
+        if isinstance(result, tuple):
+            return tuple(wrap(item) for item in result)
+        if isinstance(result, (pd.Series, pd.DataFrame)) or np.ndim(result) != 2:
+            return result
+        nrows, ncols = np.shape(result)
+        index = rows if rows is not None and len(rows) == nrows else None
+        cols = columns if columns is not None and len(columns) == ncols else None
+        if index is None and cols is None:
+            return result
+        return pd.DataFrame(np.asarray(result), index=index, columns=cols)
+
+    return wrap
+
+
+def _match_elementwise(
+    *arrays: Any,
+    names: Sequence[str],
+    func: str,
+    reference: Any = None,
+    reference_name: str | None = None,
+    always: bool = False,
+    scalars: bool = False,
+    stacklevel: int | None = None,
+) -> LabelMatch:
+    """
+    Pair the inputs of an elementwise function by label or by position
+
+    For functions that compute elementwise with their inputs, by NumPy
+    broadcasting or pandas arithmetic, such as the power functions. The
+    labels are paired on the axes that broadcasting pairs: the index of a
+    Series and the columns of a DataFrame on the last axis, and the index of
+    a DataFrame on the axis before it, so that a Series next to a DataFrame
+    is paired with its columns. :func:`match_by_labels` is applied to the
+    last axis and then to the one before.
+
+    Parameters
+    ----------
+    *arrays : object
+        The inputs that the function pairs elementwise, as given.
+    names : sequence of str
+        The argument names of `arrays`, used in messages.
+    func : str
+        The name of the function that users call, used in messages.
+    reference, reference_name : optional
+        The reference labels of the first axis of the result (the index of a
+        Series, or of a DataFrame) and their description, see
+        :func:`match_by_labels`.
+    always : bool, optional
+        Match by label whatever the option ``future.match_labels`` says.
+    scalars : bool, optional
+        Use a single value next to larger inputs as a scalar also if the
+        inputs are not matched by label, for functions that raise or align
+        with a union for such an input otherwise.
+    stacklevel : int or None, optional
+        The stack level of the warning, counted from the calling function.
+        The default, None, points at the first caller outside statsmodels.
+
+    Returns
+    -------
+    LabelMatch
+        If ``matched`` is False, ``arrays`` holds the inputs as given (the
+        same objects, except for single values with ``scalars=True``), so
+        that results stay as in earlier releases. If it is
+        True, the inputs to compute with, which pandas arithmetic and NumPy
+        pair alike, by position:
+
+        * Series and DataFrames are reordered to the reference labels, and
+          one that is paired by position (a default index next to other
+          labels) gets the reference labels, or becomes an ndarray if its
+          length differs, so that NumPy raises for the shapes where pandas
+          would align;
+        * a Series next to a two-dimensional input, and a pandas input with
+          an axis of length one that broadcasts against a longer one, become
+          ndarrays after matching, as pandas cannot apply a ufunc to a
+          DataFrame and a Series together and aligns an axis of length one
+          with a union.
+
+        ``labels`` are the reference labels of the first axis of the result,
+        if the result has one or two dimensions. ``wrap`` labels results:
+        with one dimension as :func:`match_by_labels` does, and with two
+        dimensions as a DataFrame with the labels of the rows and the
+        columns. Without pandas inputs the inputs are returned as given,
+        ``labels`` is None and ``wrap`` returns results unchanged.
+
+    Notes
+    -----
+    A Series or DataFrame with a single value next to larger inputs is used
+    as a scalar, whatever its label, as an array with one value broadcasts.
+    The same holds for an axis of length one next to a longer one, whose
+    labels are not matched. The warnings are those of
+    :func:`match_by_labels`, one for each axis. Inside :func:`_inputs_paired`
+    the inputs are returned as given, unmatched and without a warning.
+
+    Label results with :func:`_wrap_results`, so that their type changes only
+    with the option on.
+    """
+    if _PAIRED.get():
+        return LabelMatch(arrays, None, _unchanged, False)
+    matched = always or bool(get_option(_OPTION))
+    if not any(isinstance(x, _PANDAS) for x in arrays):
+        # nothing to match, for example in a root finding
+        return LabelMatch(arrays, None, _unchanged, matched)
+    inputs = list(arrays)
+    shape = _broadcast_shape(inputs)
+    if shape is not None and math.prod(shape) > 1:
+        inputs = [
+            _to_array(x).ravel()[0] if isinstance(x, _PANDAS) and x.size == 1 else x
+            for x in inputs
+        ]
+        # without the dimensions of the single values
+        shape = _broadcast_shape(inputs)
+    singles = list(inputs)
+    if shape is not None:
+        ndim = len(shape)
+    else:
+        ndim = max(getattr(x, "ndim", 0) for x in inputs)
+
+    def own_axis(x: Any, axis: int) -> int | None:
+        # the axis of x that is paired on the axis of the result, None if x
+        # has no labels there or broadcasts an axis of length one
+        if not isinstance(x, _PANDAS):
+            return None
+        own = axis - (ndim - x.ndim)
+        if own < 0 or (shape is not None and x.shape[own] == 1 and shape[axis] > 1):
+            return None
+        return own
+
+    kwargs = {"names": names, "func": func, "always": always, "stacklevel": stacklevel}
+    targets: dict[int, tuple[pd.Index, list]] = {}
+    # the last axis first, so that the columns of DataFrames are matched
+    # before their rows
+    for axis in range(ndim - 1, max(ndim - 3, -1), -1):
+        owns = [own_axis(x, axis) for x in inputs]
+        if all(own is None for own in owns):
+            continue
+        first = axis == 0
+        match = match_by_labels(
+            *(None if own is None else x for x, own in zip(inputs, owns, strict=True)),
+            axis=[0 if own is None else own for own in owns],
+            reference=reference if first else None,
+            reference_name=reference_name if first else None,
+            **kwargs,
+        )
+        matched = match.matched
+        targets[axis] = (match.labels, owns)
+        if matched:
+            inputs = [
+                x if own is None else y
+                for x, y, own in zip(inputs, match.arrays, owns, strict=True)
+            ]
+    rows = targets[0][0] if 0 in targets and ndim <= 2 else None
+    columns = targets[1][0] if 1 in targets and ndim == 2 else None
+    if not matched:
+        inputs = singles if scalars else list(arrays)
+    else:
+        for target, owns in targets.values():
+            for i, (x, own) in enumerate(zip(inputs, owns, strict=True)):
+                if own is None or not isinstance(x, _PANDAS):
+                    continue
+                if x.axes[own].equals(target):
+                    continue
+                # paired by position: a default index next to other labels
+                if len(x.axes[own]) == len(target):
+                    inputs[i] = x.set_axis(target, axis=own)
+                else:
+                    # NumPy raises for the lengths, where pandas would align
+                    inputs[i] = _to_array(x)
+        for i, x in enumerate(inputs):
+            if isinstance(x, _PANDAS) and (
+                x.ndim < ndim
+                or any(own_axis(x, ax + ndim - x.ndim) is None for ax in range(x.ndim))
+            ):
+                inputs[i] = _to_array(x)
+    inputs = tuple(inputs)
+    if ndim == 1:
+        wrap = _make_wrap(inputs, [(0,)] * len(inputs), rows)
+    elif ndim == 2:
+        wrap = _wrap_2d(rows, columns)
+    else:
+        wrap = _unchanged
+    return LabelMatch(inputs, rows, wrap, matched)
+
+
+def _wrap_results(
+    match: LabelMatch, result: Any, fields: Sequence[str] | None = None
+) -> Any:
+    """
+    Label the array results of an elementwise function if the option is on
+
+    Parameters
+    ----------
+    match : LabelMatch
+        The result of :func:`_match_elementwise` (or :func:`match_by_labels`).
+    result : object
+        The result: an array, a tuple of results, or with `fields` a
+        dataclass instance.
+    fields : sequence of str, optional
+        The names of the attributes of a dataclass `result` that are
+        labelled; a copy of `result` with the labelled attributes is
+        returned.
+
+    Returns
+    -------
+    object
+        ``match.wrap(result)`` if the inputs were matched by label and the
+        option ``future.match_labels`` is True, otherwise `result`, so that
+        the type of the results does not change with ``always=True`` and the
+        option off.
+    """
+    if not match.matched or not get_option(_OPTION):
+        return result
+    if fields is None:
+        return match.wrap(result)
+    values = {name: match.wrap(getattr(result, name)) for name in fields}
+    return dataclasses.replace(result, **values)

@@ -11,7 +11,31 @@ warning_name_doc that serves as a generic message to use when the warning is
 raised.
 """
 
+import sys
 import warnings
+
+
+def _stacklevel_outside_statsmodels():
+    """
+    Stack level of the first caller that is not statsmodels library code
+
+    The result is meant for the ``stacklevel`` argument of ``warnings.warn`` in
+    the function that calls this helper, so that the warning is attributed to
+    user code and not to one of the many statsmodels frames between the user
+    and the warning. Modules in a ``tests`` package are treated as user code.
+    """
+    level = 1
+    frame = sys._getframe(1)  # the function that issues the warning
+    while frame.f_back is not None:
+        name = frame.f_globals.get("__name__", "")
+        in_library = (
+            name == "statsmodels" or name.startswith("statsmodels.")
+        ) and ".tests." not in name
+        if not in_library:
+            break
+        frame = frame.f_back
+        level += 1
+    return level
 
 
 # Errors
