@@ -43,7 +43,8 @@ hypotheses : list of tuple, optional
         (1 by k_exog, the number of independent variables) is required.
         If a str or a sequence of str, the linear constraints written in
         terms of exog_names, for example ``"x1 = x2"``, which the formula
-        engine converts to a contrast matrix.
+        engine converts to a contrast matrix. The columns of a DataFrame are
+        matched to exog_names, see :ref:`labelled_inputs`.
 
     transform_M : ndarray, str or sequence of str, optional
         Left hand side transform matrix.
@@ -405,7 +406,10 @@ def _multivariate_test(hypotheses, exog_names, endog_names, fn):
                              f" len(hypotheses)={len(hypo):d}")
         mgr = FormulaManager()
         if any(isinstance(j, str) for j in L):
-            L = mgr.get_linear_constraints(L, variable_names=exog_names).constraint_matrix
+            # the columns of a DataFrame L are matched to exog_names
+            L = mgr.get_linear_constraints(
+                L, variable_names=exog_names, func="mv_test", names="contrast_L"
+            ).constraint_matrix
         else:
             if not isinstance(L, np.ndarray) or len(L.shape) != 2:
                 raise ValueError("Contrast matrix L must be a 2-d array!")
@@ -415,6 +419,9 @@ def _multivariate_test(hypotheses, exog_names, endog_names, fn):
         if M is None:
             M = np.eye(k_yvar)
         elif any(isinstance(j, str) for j in M):
+            if isinstance(M, pd.DataFrame):
+                # The rows of M, not its columns, belong to endog_names
+                M = M.to_numpy()
             M = mgr.get_linear_constraints(M, variable_names=endog_names).constraint_matrix.T
         else:
             if not isinstance(M, np.ndarray) or len(M.shape) != 2:

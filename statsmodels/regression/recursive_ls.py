@@ -117,7 +117,9 @@ class RecursiveLS(MLEModel):
             from statsmodels.formula._manager import FormulaManager
             data = handle_data(endog, exog, **kwargs)
             names = data.param_names
-            lc = FormulaManager().get_linear_constraints(constraints, names)
+            lc = FormulaManager().get_linear_constraints(
+                constraints, names, func="RecursiveLS", names="constraints"
+            )
             self._r_matrix, self._q_matrix = lc.constraint_matrix, lc.constraint_values
             self.k_constraints = self._r_matrix.shape[0]
 

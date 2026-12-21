@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 
 from statsmodels.tools.data import _to_pandas
-from statsmodels.tools.validation import is_int_like, string_like
+from statsmodels.tools.validation import is_int_like, match_by_labels, string_like
 from statsmodels.tools.validation.validation import _check_complex
 
 HAVE_PATSY = False
@@ -287,6 +287,86 @@ class _Default:
 
 
 _NoDefault = _Default("<no default value>")
+
+
+def _match_constraint_labels(
+    constraints, variable_names, func, names=("r_matrix", "q_matrix"), to_numpy=True
+):
+    """
+    Match a labelled constraint matrix and constraint values by label
+
+    Parameters
+    ----------
+    constraints : array_like, tuple, str, list or dict
+        The constraints as passed to ``get_linear_constraints``.
+    variable_names : sequence of str
+        The names of the variables, the reference for the columns of a
+        DataFrame constraint matrix and for the index of a Series that holds
+        one constraint.
+    func : str
+        The name of the function that the user called, for the messages.
+    names : tuple of str or str
+        The names of the constraint matrix and of the constraint values in
+        `func`, for the messages. A str is the name of the argument that
+        holds the constraint matrix or a tuple of the matrix and the values.
+    to_numpy : bool
+        Whether to return pandas inputs as arrays.
+
+    Returns
+    -------
+    constraints
+        `constraints` with a pandas constraint matrix and constraint values
+        replaced by arrays if `to_numpy`, reordered if they were matched. The
+        constraint
+        values are matched to the index of a DataFrame constraint matrix, or
+        to the rows 0, 1, ..., r - 1 of a constraint matrix without row
+        labels. Strings, lists of strings and dicts, which use the names, and
+        inputs without pandas labels are returned unchanged.
+
+    Notes
+    -----
+    The rule is that of ``match_by_labels``: with the option
+    ``future.match_labels`` off, the inputs are used by position as before,
+    with a ``LabelMatchingWarning`` where matching would change them.
+    """
+    pandas_types = (pd.Series, pd.DataFrame)
+    is_tuple = isinstance(constraints, tuple) and len(constraints) == 2
+    r_matrix, q_matrix = constraints if is_tuple else (constraints, None)
+    if isinstance(r_matrix, (str, dict, list)) or not (
+        isinstance(r_matrix, pandas_types) or isinstance(q_matrix, pandas_types)
+    ):
+        return constraints
+    if isinstance(names, str):
+        names = (f"{names}[0]", f"{names}[1]") if is_tuple else (names, "")
+    if isinstance(r_matrix, pandas_types):
+        r_matrix = match_by_labels(
+            r_matrix,
+            names=[names[0]],
+            func=func,
+            reference=pd.Index(list(variable_names)),
+            reference_name="the parameter names",
+            axis=1 if isinstance(r_matrix, pd.DataFrame) else 0,
+            stacklevel=None,
+        ).arrays[0]
+    if isinstance(q_matrix, pandas_types):
+        if isinstance(r_matrix, pd.DataFrame):
+            rows, rows_name = r_matrix.index, f"{names[0]}.index"
+        else:
+            n_rows = np.shape(r_matrix)[0] if np.ndim(r_matrix) == 2 else 1
+            rows, rows_name = pd.RangeIndex(n_rows), f"the rows of {names[0]}"
+        q_matrix = match_by_labels(
+            q_matrix,
+            names=[names[1]],
+            func=func,
+            reference=rows,
+            reference_name=rows_name,
+            stacklevel=None,
+        ).arrays[0]
+    if to_numpy and isinstance(r_matrix, pandas_types):
+        r_matrix = r_matrix.to_numpy()
+    if to_numpy and isinstance(q_matrix, pandas_types):
+        q_matrix = q_matrix.to_numpy()
+    return (r_matrix, q_matrix) if is_tuple else r_matrix
 
 
 class LinearConstraintValues(NamedTuple):
@@ -750,7 +830,12 @@ class FormulaManager:
             return output
 
     def get_linear_constraints(
-        self, constraints: np.ndarray | str | Sequence[str], variable_names: list[str]
+        self,
+        constraints: np.ndarray | str | Sequence[str],
+        variable_names: list[str],
+        *,
+        func: str | None = None,
+        names: tuple[str, str] | str = ("r_matrix", "q_matrix"),
     ):
         """
         Get the linear constraints from the constraints and variable names.
@@ -765,6 +850,12 @@ class FormulaManager:
             and one column per variable, and constrains each row to 0. A
             tuple holds the constraint matrix and the constraint values.
 
+            The columns of a DataFrame constraint matrix, or the index of a
+            Series that holds one constraint, are matched to
+            `variable_names`, and the index of pandas constraint values to the
+            index of a DataFrame constraint matrix, see
+            :ref:`labelled_inputs`.
+
             .. versionchanged:: 0.16.0
 
                With formulaic, a minus sign directly after "=" or "," is
@@ -773,6 +864,14 @@ class FormulaManager:
                FormulaSyntaxError.
         variable_names : sequence of str
             The ordered list of variable names.
+        func : str, optional
+            The name of the function that the user called, used in the
+            messages about labelled inputs. The default is
+            "FormulaManager.get_linear_constraints".
+        names : tuple of str or str, optional
+            The names of the constraint matrix and of the constraint values
+            in `func`, used in the messages about labelled inputs. A str is
+            the name of the argument that holds the constraints.
 
         Returns
         -------
@@ -790,6 +889,11 @@ class FormulaManager:
         """
         if isinstance(constraints, list) and len(constraints) == 0:
             raise ValueError("Constraints must be non-empty")
+        if func is None:
+            func = "FormulaManager.get_linear_constraints"
+        constraints = _match_constraint_labels(
+            constraints, variable_names, func, names
+        )
         if self._using_patsy:
             from patsy.design_info import DesignInfo
 

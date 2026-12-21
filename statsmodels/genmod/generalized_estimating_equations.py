@@ -60,7 +60,7 @@ from statsmodels.discrete.discrete_margins import (
     _transform_names,
     margeff_cov_with_se,
 )
-from statsmodels.formula._manager import FormulaManager
+from statsmodels.formula._manager import FormulaManager, _match_constraint_labels
 from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval_env
 from statsmodels.genmod import cov_struct as cov_structs, families
 from statsmodels.genmod.families import varfuncs
@@ -260,7 +260,9 @@ _gee_init_doc = """
         param = R, where L is a q x p matrix and R is a
         q-dimensional vector.  If constraint is provided, a score
         test is performed to compare the constrained model to the
-        unconstrained model.
+        unconstrained model. The columns of a DataFrame L are matched to
+        the names of exog, and the index of a pandas R to the index of a
+        DataFrame L, see :ref:`labelled_inputs`.
 
         .. versionchanged:: 0.16.0
            With an offset, the fitted values and residuals no longer count
@@ -843,6 +845,13 @@ class GEE(GLM):
         if constraint is not None:
             if len(constraint) != 2:
                 raise ValueError("GEE: `constraint` must be a 2-tuple.")
+            constraint = _match_constraint_labels(
+                tuple(constraint),
+                self.exog_names,
+                type(self).__name__,
+                "constraint",
+                to_numpy=False,
+            )
             if constraint[0].shape[1] != self.exog.shape[1]:
                 raise ValueError(
                     "GEE: the left hand side of the constraint must have "
