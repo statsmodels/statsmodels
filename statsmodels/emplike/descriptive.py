@@ -2823,10 +2823,43 @@ class DescStatMV(_OptFuncts):
         Returns
         -------
         Interval : tuple of float
-            Confidence interval for the correlation
+            Confidence interval for the correlation.  For points on a line,
+            ``(1.0, 1.0)`` if its slope is positive and ``(-1.0, -1.0)`` if
+            it is negative: every weighting has that correlation, so that
+            ``test_corr`` is finite only there.
+
+            .. versionchanged:: 0.16.0
+
+               Points on a line raised a ``ValueError`` from the root finder.
+
+        Raises
+        ------
+        ValueError
+            If a column is constant.  Every weighting of it has a variance of
+            0, so that no weights give a correlation, ``test_corr`` is
+            ``inf`` for every value and the interval is empty.
+
+            .. versionchanged:: 0.16.0
+
+               The root finder raised a ``ValueError`` about a function
+               value of nan, after a ``RuntimeWarning`` about the sample
+               correlation.
         """
         endog = self.endog
         nobs = self.nobs
+        if np.any(np.all(endog == endog[0], axis=0)):
+            raise ValueError(
+                "The confidence interval for the correlation is empty when a "
+                "column is constant: no weights give a correlation, and "
+                "test_corr is inf for every value."
+            )
+        # the rank of the standardized data does not depend on the units
+        mean = endog.mean(0)
+        if np.linalg.matrix_rank((endog - mean) / endog.std(0)) < 2:
+            # every weighting of points on a line has the correlation of the
+            # sign of its slope, the only value in the interval
+            sign = float(np.sign(np.sum((endog[:, 0] - mean[0]) * endog[:, 1])))
+            return sign, sign
         self.r0 = chi2.ppf(1 - sig, 1)
         point_est = np.corrcoef(endog[:, 0], endog[:, 1])[0, 1]
         if upper_bound is None:

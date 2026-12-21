@@ -1150,6 +1150,66 @@ def test_corr_constant_column(column, corr0):
     assert np.all(np.isnan(res.weights))
 
 
+@pytest.mark.parametrize("column", [0, 1])
+def test_ci_corr_constant_column(column):
+    # No weights give a constant column a variance other than 0, so that
+    # test_corr is inf for every value and the interval is empty.  The root
+    # finder raised a ValueError about a function value of nan, after a
+    # RuntimeWarning about the sample correlation.
+    xy = np.random.default_rng(3).standard_normal((20, 2))
+    xy[:, column] = 2.0
+    desc = DescStat(xy)
+    for corr0 in (-0.5, 0.0, 0.5):
+        assert desc.test_corr(corr0, result_object=True).llr == np.inf
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="column is constant"):
+            desc.ci_corr()
+
+
+@pytest.mark.parametrize("slope", [2.0, -2.0])
+def test_ci_corr_line(slope):
+    # Every weighting of points on a line has the correlation of the sign of
+    # its slope, so that test_corr is finite only there and the interval is
+    # that point.  The root finder raised that f(a) and f(b) must have
+    # different signs.
+    x = np.random.default_rng(3).standard_normal(20)
+    xy = np.column_stack([x, slope * x + 1])
+    sign = np.sign(slope)
+    weights = np.random.default_rng(5).dirichlet(np.ones(20), size=5)
+    for w in weights:
+        assert_allclose(corr_of_weights(xy, w), sign, rtol=1e-12)
+    desc = DescStat(xy)
+    assert abs(desc.test_corr(sign, result_object=True).llr) < 1e-10
+    for corr0 in (-sign, 0.5 * sign, 0.999 * sign):
+        assert desc.test_corr(corr0, result_object=True).llr == np.inf
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ci = desc.ci_corr()
+    assert ci == (sign, sign)
+    assert all(isinstance(limit, float) for limit in ci)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("slope", [2.0, -2.0])
+def test_ci_corr_nearly_collinear(slope):
+    # Points near a line, with a sample correlation of 0.991 in absolute
+    # value, still have an interval around it
+    x = np.random.default_rng(3).standard_normal(20)
+    noise = np.random.default_rng(4).standard_normal(20)
+    xy = np.column_stack([x, slope * x + 1 + 0.3 * noise])
+    desc = DescStat(xy)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        low, high = desc.ci_corr()
+    sample = np.corrcoef(xy.T)[0, 1]
+    assert -1 < low < sample < high < 1
+    # the statistic at a limit is the critical value
+    for limit in (low, high):
+        res = desc.test_corr(limit, result_object=True)
+        assert_allclose(res.llr, stats.chi2.ppf(0.95, 1), rtol=1e-6)
+
+
 def corr_brute_force(xy, corr0, starts=40):
     """
     -2 log empirical likelihood ratio of a correlation, by brute force
