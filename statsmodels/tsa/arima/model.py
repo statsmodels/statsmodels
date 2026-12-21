@@ -317,6 +317,12 @@ class ARIMA(sarimax.SARIMAX):
         method_kwargs : dict, optional
             Arguments to pass to the fit function for the parameter estimator
             described by the `method` argument.
+
+            .. versionchanged:: 0.16.0
+
+               The dictionary is not changed. Arguments of the model, such as
+               ``enforce_stationarity``, were added to it, so that a fit with
+               the same dictionary raised a ValueError.
         gls : bool, optional
             Whether or not to use generalized least squares (GLS) to estimate
             regression effects. The default is False if `method='statespace'`
@@ -397,9 +403,9 @@ class ARIMA(sarimax.SARIMAX):
                 f"{methods_with_fixed_params} can be used; got '{method}'."
             )
 
-        # Handle kwargs related to the fit method
-        if method_kwargs is None:
-            method_kwargs = {}
+        # Handle kwargs related to the fit method. A copy, so that the
+        # dictionary of the caller is not changed by the arguments added below
+        method_kwargs = {} if method_kwargs is None else dict(method_kwargs)
         required_kwargs = []
         if method == "statespace":
             required_kwargs = ["enforce_stationarity", "enforce_invertibility",

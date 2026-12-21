@@ -1205,3 +1205,48 @@ def test_append_copy_initialization_integrated():
     assert_allclose(res.smoothed_state, expected.smoothed_state, rtol=1e-10)
     expected = ref.append(endog[100:], copy_initialization=True, loglikelihood_burn=1)
     assert_allclose(res.llf, expected.llf, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "method, method_kwargs, start_params",
+    [
+        ("statespace", {"maxiter": 100}, None),
+        ("statespace", {"maxiter": 100}, [0.5, 0.2, 1.0]),
+        ("innovations_mle", {}, None),
+    ],
+    ids=["statespace", "statespace-start_params", "innovations_mle"],
+)
+def test_fit_method_kwargs_unchanged(method, method_kwargs, start_params):
+    # fit added arguments of the model, such as enforce_stationarity, to the
+    # dictionary of the caller, so that a second fit with it raised "Cannot
+    # override model level value"
+    endog, _ = _arma11_data(100)
+    mod = ARIMA(endog, order=(1, 0, 1), trend="n")
+    original = dict(method_kwargs)
+    kwargs = {"method": method, "method_kwargs": method_kwargs}
+    if start_params is not None:
+        kwargs["start_params"] = start_params
+    res = mod.fit(**kwargs)
+    assert method_kwargs == original
+    desired = mod.fit(**{**kwargs, "method_kwargs": dict(original)})
+    assert_allclose(res.params, desired.params, rtol=1e-13)
+    res = mod.fit(**kwargs)
+    assert_allclose(res.params, desired.params, rtol=1e-13)
+
+
+def test_fit_method_kwargs_fixed_params_not_kept():
+    # With fixed parameters, fit added them to the dictionary of the caller,
+    # so that a later fit with it, without fixed parameters, fixed them too
+    endog, _ = _arma11_data(100)
+    mod = ARIMA(endog, order=(1, 0, 1), trend="n")
+    method_kwargs = {"unbiased": False}
+    with mod.fix_params({"ar.L1": 0.5}):
+        res_fixed = mod.fit(method="hannan_rissanen", method_kwargs=method_kwargs)
+    assert method_kwargs == {"unbiased": False}
+    assert_allclose(res_fixed.params[0], 0.5)
+    res = mod.fit(method="hannan_rissanen", method_kwargs=method_kwargs)
+    desired = hannan_rissanen(
+        endog, ar_order=1, ma_order=1, demean=False, unbiased=False
+    ).parameters
+    assert_allclose(res.params, desired.params, rtol=1e-13)
+    assert abs(res.params[0] - 0.5) > 0.01

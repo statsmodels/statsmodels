@@ -3390,6 +3390,35 @@ def test_arma_order_select_ic_error_without_message(monkeypatch):
     assert np.isnan(res.aic[1]).all()
 
 
+def test_arma_order_select_ic_method_kwargs():
+    # ARIMA.fit added arguments of the model to the method_kwargs in fit_kw,
+    # so that the fits of all models after the first raised "Cannot override
+    # model level value" and their criteria were NaN
+    from statsmodels.tsa.arima.model import ARIMA
+
+    y = np.random.default_rng(20261119).standard_normal(100)
+    method_kwargs = {"maxiter": 100}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", EstimationWarning)
+        res = arma_order_select_ic(
+            y,
+            max_ar=1,
+            max_ma=1,
+            ic="aic",
+            trend="n",
+            fit_kw={"method_kwargs": method_kwargs},
+        )
+    assert method_kwargs == {"maxiter": 100}
+    expected = [
+        [
+            ARIMA(y, order=(p, 0, q), trend="n").fit(method_kwargs={"maxiter": 100}).aic
+            for q in range(2)
+        ]
+        for p in range(2)
+    ]
+    assert_allclose(res.aic, expected, rtol=1e-12)
+
+
 def test_acf_fft_dataframe():
     # regression test #322
 
