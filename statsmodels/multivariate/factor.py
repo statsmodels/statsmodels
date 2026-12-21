@@ -449,6 +449,14 @@ class Factor(Model):
         ``nobs * k_endog``, ``-(log|S| + tr(S^{-1} C)) / (2 * k_endog)``,
         where ``S = L L' + diag(U)`` with loadings ``L`` and uniquenesses
         ``U``.
+
+        .. versionchanged:: 0.16.0
+
+           The value is computed from ``S`` itself.  Before, the matrix
+           determinant lemma and the Woodbury identity were used, which
+           divide by the uniquenesses and lost precision as a uniqueness
+           approached zero: the error could exceed 1e-6 for a uniqueness
+           below 1e-12, and the value itself below 1e-16.
         """
 
         if type(par) is np.ndarray:
@@ -456,26 +464,22 @@ class Factor(Model):
         else:
             load, uniq = par[0], par[1]
 
-        loadu = load / uniq[:, None]
-        lul = np.dot(load.T, loadu)
-
-        # log|GG' + S|
-        # Using matrix determinant lemma:
-        # |GG' + S| = |I + G'S^{-1}G|*|S|
-        lul.flat[:: lul.shape[0] + 1] += 1
-        _, ld = np.linalg.slogdet(lul)
-        v = np.sum(np.log(uniq)) + ld
-
-        # tr((GG' + S)^{-1}C)
-        # Using Sherman-Morrison-Woodbury
-        w = np.sum(1 / uniq)
-        b = np.dot(load.T, self.corr / uniq[:, None])
-        b = np.linalg.solve(lul, b)
-        b = np.dot(loadu, b)
-        w -= np.trace(b)
+        # S = L L' + diag(U) stays well conditioned as a uniqueness goes to
+        # zero (if its loadings are not all zero), while the matrix
+        # determinant lemma and the Woodbury identity divide by it
+        sigma = self._sigma(load, uniq)
+        _, logdet = np.linalg.slogdet(sigma)
+        trace = np.trace(np.linalg.solve(sigma, self.corr))
 
         # Scaled log-likelihood
-        return -(v + w) / (2 * self.k_endog)
+        return -(logdet + trace) / (2 * self.k_endog)
+
+    @staticmethod
+    def _sigma(load, uniq):
+        # The covariance matrix of the factor model, L L' + diag(U)
+        sigma = load @ load.T
+        sigma.flat[:: sigma.shape[0] + 1] += uniq
+        return sigma
 
     def score(self, par):
         """
@@ -497,6 +501,16 @@ class Factor(Model):
             The score function evaluated at par, with shape
             ``(k_endog * (n_factor + 1),)``.  It is the derivative with
             respect to the packed parameters, also when `par` is a tuple.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The score is computed from ``S = L L' + diag(U)`` itself.
+           Before, the Woodbury identity was used, which divides by the
+           squares of the uniquenesses and lost precision as a uniqueness
+           approached zero: the error could exceed 1e-5 for a uniqueness
+           below 1e-6, and the score itself below 1e-8.
         """
 
         if type(par) is np.ndarray:
@@ -504,31 +518,15 @@ class Factor(Model):
         else:
             load, uniq = par[0], par[1]
 
-        # Center term of SMW
-        loadu = load / uniq[:, None]
-        c = np.dot(load.T, loadu)
-        c.flat[:: c.shape[0] + 1] += 1
-        d = np.linalg.solve(c, load.T)
+        # The derivative of -(log|S| + tr(S^{-1} C)) with respect to S is
+        # -(W - W C W) with W = S^{-1}.  Computed from S, see loglike.
+        w = np.linalg.inv(self._sigma(load, uniq))
+        g = w - w @ self.corr @ w
 
-        # Precompute these terms
-        lud = np.dot(loadu, d)
-        cu = (self.corr / uniq) / uniq[:, None]
-        r = np.dot(cu, load)
-        lul = np.dot(lud.T, load)
-        luz = np.dot(cu, lul)
-
-        # First term
-        du = 2 * np.sqrt(uniq) * (1 / uniq - (d * load.T).sum(0) / uniq**2)
-        dl = 2 * (loadu - np.dot(lud, loadu))
-
-        # Second term
-        h = np.dot(lud, cu)
-        f = np.dot(h, lud.T)
-        du -= 2 * np.sqrt(uniq) * (np.diag(cu) - 2 * np.diag(h) + np.diag(f))
-        dl -= 2 * r
-        dl += 2 * np.dot(lud, r)
-        dl += 2 * luz
-        dl -= 2 * np.dot(lud, luz)
+        # The chain rule for S = L L' + diag(U), with U the squares of the
+        # packed parameters
+        du = 2 * np.sqrt(uniq) * np.diag(g)
+        dl = 2 * g @ load
 
         # Cannot use _pack because we are working with the square root
         # uniquenesses directly.

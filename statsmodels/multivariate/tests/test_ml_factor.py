@@ -6,7 +6,10 @@ import pytest
 from scipy.optimize import approx_fprime
 
 from statsmodels.multivariate.factor import Factor
-from statsmodels.tools.numdiff import approx_fprime as approx_fprime_num
+from statsmodels.tools.numdiff import (
+    approx_fprime as approx_fprime_num,
+    approx_fprime_cs,
+)
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, EstimationWarning
 from statsmodels.tools.testing import warns_or_none
 
@@ -57,6 +60,62 @@ def test_score_tuple_params():
     score = fa.score((load, uniq))
     assert_allclose(score, fa.score(par), rtol=1e-13)
     assert_allclose(score, approx_fprime_num(par, fa.loglike, centered=True), rtol=1e-6)
+
+
+def _small_uniqueness(uniq0):
+    # An exact two-factor structure (see _exact_two_factor) evaluated at
+    # parameters whose first uniqueness is uniq0.  Its loadings are not zero,
+    # so that L L' + diag(U) stays well conditioned as uniq0 goes to zero.
+    load, uniq, corr = _exact_two_factor()
+    uniq = uniq.copy()
+    uniq[0] = uniq0
+    # The packed parameters: the square roots of the uniquenesses, then the
+    # loadings one factor at a time
+    par = np.r_[np.sqrt(uniq), load.T.ravel()]
+    return load, uniq, corr, par
+
+
+SMALL_UNIQUENESSES = [1e-2, 1e-5, 1e-8, 1e-11, 1e-14, 1e-17]
+
+
+@pytest.mark.parametrize("uniq0", SMALL_UNIQUENESSES)
+def test_loglike_small_uniqueness(uniq0):
+    # loglike used the matrix determinant lemma and the Woodbury identity,
+    # which divide by the uniquenesses: the error was 4e-10 at uniq0 = 1e-8,
+    # 2e-3 at 1e-14, and at 1e-17 the value was +0.35 instead of -0.29
+    load, uniq, corr, par = _small_uniqueness(uniq0)
+    mod = Factor(corr=corr, n_factor=2, method="ml")
+    # The dense formula, computed from the eigenvalues of S = L L' + diag(U)
+    eigvals, eigvecs = np.linalg.eigh(load @ load.T + np.diag(uniq))
+    trace = np.sum(np.diag(eigvecs.T @ corr @ eigvecs) / eigvals)
+    expected = -(np.log(eigvals).sum() + trace) / (2 * corr.shape[0])
+    assert_allclose(mod.loglike((load, uniq)), expected, rtol=1e-12)
+    assert_allclose(mod.loglike(par), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("uniq0", SMALL_UNIQUENESSES)
+def test_score_small_uniqueness(uniq0):
+    # score used the Woodbury identity, which divides by the squares of the
+    # uniquenesses: the error was 1e-5 at uniq0 = 1e-6 and larger than the
+    # score itself from 1e-8
+    load, uniq, corr, par = _small_uniqueness(uniq0)
+    mod = Factor(corr=corr, n_factor=2, method="ml")
+    p = corr.shape[0]
+
+    def loglike(par):
+        # The dense formula for complex step derivatives: slogdet returns the
+        # phase of the determinant of a complex matrix in its sign
+        sigma = par[p:].reshape(2, p).T
+        sigma = sigma @ sigma.T + np.diag(par[:p] ** 2)
+        sign, logabsdet = np.linalg.slogdet(sigma)
+        logdet = np.log(sign) + logabsdet
+        return -(logdet + np.trace(np.linalg.solve(sigma, corr))) / (2 * p)
+
+    # The derivative with respect to the square root of uniq0 is proportional
+    # to it (8e-9 at 1e-17), and rtol holds for it too
+    expected = approx_fprime_cs(par, loglike)
+    assert_allclose(mod.score(par), expected, rtol=1e-10)
+    assert_allclose(mod.score((load, uniq)), expected, rtol=1e-10)
 
 
 def test_exact():
@@ -324,6 +383,14 @@ def test_near_zero_uniqueness_warns():
         res = mod.fit(start=(load[:, None], uniq))
     assert res.uniqueness[0] < 1e-10
     assert_allclose(res.uniqueness[1:], uniq[1:], rtol=1e-6)
+    # The fit starts at the maximum and stays there.  The log-likelihood and
+    # score lost precision for small uniquenesses, so that the optimizer
+    # moved to a uniqueness of 2e-16, where loglike was 0.05 too high.  The
+    # maximum is within 1e-16 of uniq[0] = 1e-12 (rounding in uniq).
+    assert_allclose(res.uniqueness[0], uniq[0], rtol=1e-3)
+    sigma = res.fitted_cov
+    llf = -(np.linalg.slogdet(sigma)[1] + np.trace(np.linalg.solve(sigma, corr))) / 10
+    assert_allclose(-res.mle_retvals.fun, llf, rtol=1e-12)
 
 
 def test_1factor():
