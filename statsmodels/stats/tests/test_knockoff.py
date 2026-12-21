@@ -238,6 +238,8 @@ def test_exog_one_dimensional():
     "kwargs, error, match",
     [
         ({"design_method": "equivariant"}, ValueError, "design_method must be"),
+        ({"design_method": "EQUI"}, ValueError, "design_method must be"),
+        ({"design_method": 1}, TypeError, "design_method must be a string"),
         ({"method": "fdr"}, ValueError, "method must be 'knockoff'"),
         ({"design_methd": "sdp"}, TypeError, "unexpected keyword arguments"),
     ],

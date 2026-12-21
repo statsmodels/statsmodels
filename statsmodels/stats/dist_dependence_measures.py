@@ -23,7 +23,6 @@ from scipy.stats import norm
 
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.validation import _check_complex
 
 
 class DistDependStat(NamedTuple):
@@ -179,7 +178,11 @@ def distance_covariance_test(x, y, B=None, method="auto", rng=None):
     # (test_statistic, pval, chosen_method)
 
     """
-    x, y = _validate_and_tranform_x_and_y(x, y)
+    # a 1-d x or y is a single variable, a column
+    x = array_like(x, "x", dtype=np.floating, mindim=2)
+    y = array_like(y, "y", dtype=np.floating, mindim=2)
+    if x.shape[0] != y.shape[0]:
+        raise ValueError("x and y must have the same number of observations (rows).")
 
     method = string_like(
         method, "method", options=("auto", "emp", "asym"), lower=False
@@ -205,50 +208,6 @@ def distance_covariance_test(x, y, B=None, method="auto", rng=None):
         test_statistic, pval = _asymptotic_pvalue(stats)
 
     return test_statistic, pval, chosen_method
-
-
-def _validate_and_tranform_x_and_y(x, y):
-    r"""
-    Ensure `x` and `y` have proper shape and transform/reshape them if required
-
-    Parameters
-    ----------
-    x : array_like, 1-D or 2-D
-        If `x` is 1-D than it is assumed to be a vector of observations of a
-        single random variable. If `x` is 2-D than the rows should be
-        observations and the columns are treated as the components of a
-        random vector, i.e., each column represents a different component of
-        the random vector `x`.
-    y : array_like, 1-D or 2-D
-        Same as `x`, but only the number of observation has to match that of
-        `x`. If `y` is 2-D note that the number of columns of `y` (i.e., the
-        number of components in the random vector) does not need to match
-        the number of columns in `x`.
-
-    Returns
-    -------
-    x : ndarray, 2-D
-    y : ndarray, 2-D
-
-    Raises
-    ------
-    ValueError
-        If `x` and `y` have a different number of observations.
-
-    """
-    x = array_like(x, "x", dtype=np.floating)
-    y = array_like(y, "y", dtype=np.floating)
-
-    if x.shape[0] != y.shape[0]:
-        raise ValueError("x and y must have the same number of observations (rows).")
-
-    if len(x.shape) == 1:
-        x = x.reshape((x.shape[0], 1))
-
-    if len(y.shape) == 1:
-        y = y.reshape((y.shape[0], 1))
-
-    return x, y
 
 
 def _empirical_pvalue(x, y, B, n, stats, rng):
@@ -426,9 +385,11 @@ def distance_statistics(x, y, x_dist=None, y_dist=None):
     S=0.10892061635588891)
 
     """
-    x = _check_complex(x, "x")
-    y = _check_complex(y, "y")
-    x, y = _validate_and_tranform_x_and_y(x, y)
+    # a 1-d x or y is a single variable, a column
+    x = array_like(x, "x", dtype=np.floating, mindim=2, allow_complex=False)
+    y = array_like(y, "y", dtype=np.floating, mindim=2, allow_complex=False)
+    if x.shape[0] != y.shape[0]:
+        raise ValueError("x and y must have the same number of observations (rows).")
 
     n = x.shape[0]
 
