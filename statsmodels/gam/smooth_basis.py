@@ -7,7 +7,6 @@ Author: Josef Perktold
 Created on Fri Jun  5 16:32:00 2015
 """
 
-from statsmodels.compat.numpy import inplace_reshape
 from statsmodels.compat.patsy import get_all_sorted_knots
 
 # import useful only for development
@@ -1192,13 +1191,7 @@ class AdditiveGamSmoother(metaclass=ABCMeta):
         else:
             data_names = None
 
-        x = array_like(x, "x", dtype=np.floating, allow_complex=False)
-
-        if x.ndim == 1:
-            self.x = x.copy()
-            self.x = inplace_reshape(self.x, (len(x), 1))
-        else:
-            self.x = x
+        self.x = array_like(x, "x", dtype=np.floating, mindim=2, allow_complex=False)
 
         self.nobs, self.k_variables = self.x.shape
         if is_bool_like(include_intercept, strict=True):

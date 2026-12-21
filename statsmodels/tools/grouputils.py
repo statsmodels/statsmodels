@@ -165,11 +165,9 @@ def group_sums(x, group, use_bincount=True):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
     """
-    x = array_like(x, "x", dtype=np.floating, allow_complex=False)
+    x = array_like(x, "x", dtype=np.floating, mindim=2, allow_complex=False)
     group = np.asarray(group).squeeze()
-    if x.ndim == 1:
-        x = x[:, None]
-    elif x.ndim > 2 and use_bincount:
+    if x.ndim > 2 and use_bincount:
         raise ValueError("not implemented yet")
 
     if use_bincount:

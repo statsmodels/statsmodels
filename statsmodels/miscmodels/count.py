@@ -292,8 +292,6 @@ class PoissonOffsetGMLE(GenericLikelihoodModel):
         # let them be none in case user wants to use inheritance
         offset = array_like(offset, "offset", optional=True)
         if offset is not None:
-            if offset.ndim == 1:
-                offset = offset[:, None]  # need column
             # passed to the data handling so that rows with missing values
             # are also dropped from the offset
             kwds["offset"] = offset.ravel()
