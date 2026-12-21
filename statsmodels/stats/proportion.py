@@ -154,6 +154,7 @@ def _bisection_search_accepted(
             rejected = mp
     return accepted
 
+
 # The two-sided p-value of scipy.stats.binomtest adds the probabilities of the
 # outcomes that are at most this factor times the probability of the count.
 _BINOMTEST_RELERR = 1 + 1e-7
@@ -323,7 +324,11 @@ def proportion_confint(
     .. versionchanged:: 0.16.0
 
        Before, a limit could be the inner edge of such a gap, so that the
-       interval left out proportions that the test does not reject.
+       interval left out proportions that the test does not reject. Both
+       limits are now the first rejected proportions bordering the accepted
+       set, so limits can move where the p-value jumps: for example
+       ``proportion_confint(1, 1000, method="binom_test")`` has an upper
+       limit of 0.0057545 instead of 0.0058718.
 
     TODO: binom_test intervals raise an exception in small samples if one
        interval bound is close to zero or one.
@@ -421,8 +426,6 @@ def proportion_confint(
                 val, _z = optimize.brentq(func, _q, upper_bnd, full_output=True)
                 if func(val) > 0:
                     val = _bisection_search_accepted(func, upper_bnd, val)
-                elif func(val) < 0:
-                    val = _bisection_search_accepted(func, val, _q)
                 # The set of accepted proportions can have gaps above
                 # c_work / n, on the side away from 0 (a scan of all
                 # nobs <= 120 found none below it). If proportions above val
