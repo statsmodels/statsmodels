@@ -4193,3 +4193,28 @@ def test_trend_offset_numpy_int_scalar(int_type):
     expected = expected.append(endog[:5])
     assert_allclose(res.llf, expected.llf, rtol=1e-12)
     assert_allclose(res.forecast(3), expected.forecast(3), rtol=1e-12)
+
+
+@pytest.mark.parametrize("freq", [None, "D"])
+def test_ndarray_endog_with_dates(freq):
+    # GH#8747: the `dates` and `freq` arguments were ignored for ndarray endog
+    rng = np.random.default_rng(20261221)
+    endog = rng.standard_normal(20).cumsum()
+    dates = pd.date_range("2000-01-01", periods=20, freq="D")
+    given = dates if freq is None else list(dates)
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0), dates=given, freq=freq)
+    assert mod._index.equals(dates)
+    assert mod._index_freq == dates.freq
+    res = mod.smooth([0.5, 1.0])
+    fcast = res.forecast(3)
+    expected_index = pd.date_range("2000-01-21", periods=3, freq="D")
+    assert isinstance(fcast, pd.Series)
+    assert fcast.index.equals(expected_index)
+
+    # Same results as for a Series with the same dates as its index
+    mod_pd = sarimax.SARIMAX(pd.Series(endog, index=dates), order=(1, 0, 0))
+    res_pd = mod_pd.smooth([0.5, 1.0])
+    assert_allclose(res.llf, res_pd.llf)
+    fcast_pd = res_pd.forecast(3)
+    assert fcast_pd.index.equals(expected_index)
+    assert_allclose(fcast.to_numpy(), fcast_pd.to_numpy())

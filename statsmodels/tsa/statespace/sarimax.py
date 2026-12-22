@@ -180,9 +180,18 @@ class SARIMAX(MLEModel):
     dates : array_like of datetime, optional
         If no index is given by `endog` or `exog`, an array-like object of
         datetime objects can be provided.
+
+        .. versionchanged:: 0.16.0
+
+           `dates` is used as the index of the model, so that predictions and
+           forecasts have date indexes. Before, it was ignored.
     freq : str, optional
         If no index is given by `endog` or `exog`, the frequency of the
         time-series may be specified here as a Pandas offset or offset string.
+
+        .. versionchanged:: 0.16.0
+
+           `freq` is used by the model. Before, it was ignored.
     missing : {'none', 'drop', 'raise'}, optional
         If 'none', no nan checking is done. If 'drop', any observations with
         nans are dropped. If 'raise', an error is raised. Default is 'none'.
@@ -641,7 +650,8 @@ class SARIMAX(MLEModel):
 
         # Initialize the statespace
         super().__init__(
-            endog, exog=exog, k_states=k_states, k_posdef=k_posdef, **kwargs
+            endog, exog=exog, k_states=k_states, k_posdef=k_posdef,
+            dates=dates, freq=freq, **kwargs
         )
 
         # Warn if a seasonal model is given a sub-daily DatetimeIndex with DST
