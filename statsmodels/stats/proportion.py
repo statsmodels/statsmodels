@@ -29,6 +29,11 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
+from statsmodels.tools.validation.labels import (
+    _inputs_paired,
+    _match_elementwise,
+    _wrap_results,
+)
 from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 FLOAT_INFO = np.finfo(float)
@@ -302,6 +307,10 @@ def proportion_confint(
        "Interval Estimation for a Binomial Proportion", Statistical
        Science 16 (2): 101-133. doi:10.1214/ss/1009213286.
     """
+    match = _match_elementwise(
+        count, nobs, names=["count", "nobs"], func="proportion_confint"
+    )
+    count, nobs = match.arrays
     alpha = _check_complex(alpha, "alpha")
     is_scalar = np.isscalar(count) and np.isscalar(nobs)
     is_pandas = isinstance(count, (pd.Series, pd.DataFrame))
@@ -458,7 +467,7 @@ def proportion_confint(
         ci_upp = container(ci_upp, **kwargs)
     if is_scalar:
         return float(ci_low), float(ci_upp)
-    return ci_low, ci_upp
+    return _wrap_results(match, (ci_low, ci_upp))
 
 
 def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
@@ -867,6 +876,12 @@ def samplesize_confint_proportion(proportion, half_length, alpha=0.05, method="n
        ``inf``, ``nan`` or a meaningless, possibly negative, sample size.
        Lists are accepted for the three arguments.
 
+       pandas inputs are matched by label, see :ref:`labelled_inputs`. ``proportion``
+       and ``half_length`` used to be aligned by label, with nan for labels that only
+       one of them has, and ``alpha`` was paired with them by position. A Series next to
+       a DataFrame is paired with its columns, as NumPy pairs a 1-d array with the last
+       axis. This used to raise or give nan for some of the arguments.
+
     References
     ----------
     .. [1] Brown, Lawrence D.; Cai, T. Tony; DasGupta, Anirban (2001).
@@ -877,6 +892,15 @@ def samplesize_confint_proportion(proportion, half_length, alpha=0.05, method="n
        Popular Sample Size Formulas?" The American Statistician 43 (2):
        101-105.
     """
+    match = _match_elementwise(
+        proportion,
+        half_length,
+        alpha,
+        names=["proportion", "half_length", "alpha"],
+        func="samplesize_confint_proportion",
+        always=True,
+    )
+    proportion, half_length, alpha = match.arrays
     # array_like converts lists and raises a TypeError for None
     proportion_a = array_like(proportion, "proportion", mindim=None)
     half_length_a = array_like(half_length, "half_length", mindim=None)
@@ -900,7 +924,7 @@ def samplesize_confint_proportion(proportion, half_length, alpha=0.05, method="n
     else:
         raise NotImplementedError('only "normal" is available')
 
-    return n
+    return _wrap_results(match, n)
 
 
 def proportion_effectsize(prop1, prop2, method="normal"):
@@ -942,6 +966,12 @@ def proportion_effectsize(prop1, prop2, method="normal"):
        give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
        is released.
 
+       pandas inputs are matched by label, see :ref:`labelled_inputs`. They used to be
+       aligned by label, with nan for labels that only some of them have and the labels
+       sorted if they are in another order. A Series next to a DataFrame is paired with
+       its columns, as NumPy pairs a 1-d array with the last axis. This used to give nan
+       for some of the arguments.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -950,6 +980,14 @@ def proportion_effectsize(prop1, prop2, method="normal"):
     >>> sm.stats.proportion_effectsize([0.3, 0.4, 0.5], 0.4)
     array([-0.21015893,  0.        ,  0.20135792])
     """
+    match = _match_elementwise(
+        prop1,
+        prop2,
+        names=["prop1", "prop2"],
+        func="proportion_effectsize",
+        always=True,
+    )
+    prop1, prop2 = match.arrays
     prop1 = _check_complex(prop1, "prop1")
     prop2 = _check_complex(prop2, "prop2")
     if method != "normal":
@@ -964,7 +1002,7 @@ def proportion_effectsize(prop1, prop2, method="normal"):
         for p in (prop1, prop2)
     )
     es = 2 * (np.arcsin(np.sqrt(prop1)) - np.arcsin(np.sqrt(prop2)))
-    return es
+    return _wrap_results(match, es)
 
 
 def std_prop(prop, nobs):
@@ -997,7 +1035,17 @@ def std_prop(prop, nobs):
        ``prop`` and ``nobs`` are converted to a floating dtype: ``float16`` input is
        computed in double precision, and a pandas nullable dtype gives a Series of
        floats.
+
+       pandas inputs are matched by label, see :ref:`labelled_inputs`. They used to be
+       aligned by label, with nan for labels that only some of them have and the labels
+       sorted if they are in another order. A Series next to a DataFrame is paired with
+       its columns, as NumPy pairs a 1-d array with the last axis. This used to give nan
+       for some of the arguments.
     """
+    match = _match_elementwise(
+        prop, nobs, names=["prop", "nobs"], func="std_prop", always=True
+    )
+    prop, nobs = match.arrays
     # pandas input keeps its type, so that the standard error has its index
     prop, nobs = (
         PandasWrapper(x).wrap(
@@ -1005,7 +1053,7 @@ def std_prop(prop, nobs):
         )
         for x, name in ((prop, "prop"), (nobs, "nobs"))
     )
-    return np.sqrt(prop * (1.0 - prop) / nobs)
+    return _wrap_results(match, np.sqrt(prop * (1.0 - prop) / nobs))
 
 
 def _std_diff_prop(p1, p2, ratio=1):
@@ -1097,7 +1145,23 @@ def binom_tost(count, nobs, low, upp):
        Complex ``count``, ``nobs``, ``low`` and ``upp`` with a nonzero imaginary part
        are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
        after statsmodels 0.18 is released.
+
+       pandas inputs are matched by label, see :ref:`labelled_inputs`. ``count`` and
+       ``nobs`` with different labels used to raise, and ``low`` and ``upp`` were paired
+       with them by position. A Series next to a DataFrame is paired with its columns,
+       as NumPy pairs a 1-d array with the last axis. This used to raise for some of the
+       arguments.
     """
+    match = _match_elementwise(
+        count,
+        nobs,
+        low,
+        upp,
+        names=["count", "nobs", "low", "upp"],
+        func="binom_tost",
+        always=True,
+    )
+    count, nobs, low, upp = match.arrays
     low = _check_complex(low, "low")
     upp = _check_complex(upp, "upp")
     if np.any(np.asarray(low) >= np.asarray(upp)):
@@ -1107,11 +1171,7 @@ def binom_tost(count, nobs, low, upp):
     # binom_test_stat only returns pval
     tt1 = binom_test(count, nobs, alternative="larger", prop=low)
     tt2 = binom_test(count, nobs, alternative="smaller", prop=upp)
-    return (
-        np.maximum(tt1, tt2),
-        tt1,
-        tt2,
-    )
+    return _wrap_results(match, (np.maximum(tt1, tt2), tt1, tt2))
 
 
 def binom_tost_reject_interval(low, upp, nobs, alpha=0.05):
@@ -1146,7 +1206,23 @@ def binom_tost_reject_interval(low, upp, nobs, alpha=0.05):
        Complex ``low``, ``upp``, ``nobs`` and ``alpha`` with a nonzero imaginary part
        are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
        after statsmodels 0.18 is released.
+
+       pandas inputs are matched by label, see :ref:`labelled_inputs`. ``low`` and
+       ``upp`` with different labels used to raise, and ``nobs`` and ``alpha`` were
+       paired with them by position. A Series next to a DataFrame is paired with its
+       columns, as NumPy pairs a 1-d array with the last axis. This used to raise for
+       some of the arguments.
     """
+    match = _match_elementwise(
+        low,
+        upp,
+        nobs,
+        alpha,
+        names=["low", "upp", "nobs", "alpha"],
+        func="binom_tost_reject_interval",
+        always=True,
+    )
+    low, upp, nobs, alpha = match.arrays
     low = _check_complex(low, "low")
     upp = _check_complex(upp, "upp")
     nobs = _check_complex(nobs, "nobs")
@@ -1161,7 +1237,7 @@ def binom_tost_reject_interval(low, upp, nobs, alpha=0.05):
         raise ValueError(f"nobs must be positive, got {nobs}")
     x_low = stats.binom.isf(alpha, nobs, low) + 1
     x_upp = stats.binom.ppf(alpha, nobs, upp) - 1
-    return x_low, x_upp
+    return _wrap_results(match, (x_low, x_upp))
 
 
 def binom_test_reject_interval(value, nobs, alpha=0.05, alternative="two-sided"):
@@ -1226,6 +1302,14 @@ def binom_test_reject_interval(value, nobs, alpha=0.05, alternative="two-sided")
         deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
         statsmodels 0.18 is released.
     """
+    match = _match_elementwise(
+        value,
+        nobs,
+        alpha,
+        names=["value", "nobs", "alpha"],
+        func="binom_test_reject_interval",
+    )
+    value, nobs, alpha = match.arrays
     value = _check_complex(value, "value")
     nobs = _check_complex(nobs, "nobs")
     alpha = _check_complex(alpha, "alpha")
@@ -1267,7 +1351,7 @@ def binom_test_reject_interval(value, nobs, alpha=0.05, alternative="two-sided")
     x_upp = np.broadcast_to(x_upp, shape).astype(np.int64)
     if shape == ():
         return int(x_low), int(x_upp)
-    return x_low, x_upp
+    return _wrap_results(match, (x_low, x_upp))
 
 
 def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
@@ -1311,7 +1395,22 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
        Complex ``count``, ``nobs`` and ``prop`` with a nonzero imaginary part are
        deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
        statsmodels 0.18 is released.
+
+       pandas inputs are matched by label, see :ref:`labelled_inputs`. ``count`` and
+       ``nobs`` with different labels used to raise, and ``prop`` was paired with them
+       by position. A Series next to a DataFrame is paired with its columns, as NumPy
+       pairs a 1-d array with the last axis. This used to raise for some of the
+       arguments.
     """
+    match = _match_elementwise(
+        count,
+        nobs,
+        prop,
+        names=["count", "nobs", "prop"],
+        func="binom_test",
+        always=True,
+    )
+    count, nobs, prop = match.arrays
     count = _check_complex(count, "count")
     nobs = _check_complex(nobs, "nobs")
     prop = _check_complex(prop, "prop")
@@ -1345,7 +1444,7 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
         pval = stats.binom.sf(np.subtract(count, 1), nobs, prop)
     elif alternative == "smaller":
         pval = stats.binom.cdf(count, nobs, prop)
-    return pval
+    return _wrap_results(match, pval)
 
 
 def power_binom_tost(low, upp, nobs, p_alt=None, alpha=0.05):
@@ -1395,7 +1494,24 @@ def power_binom_tost(low, upp, nobs, p_alt=None, alpha=0.05):
        Complex ``low``, ``upp``, ``nobs``, ``p_alt`` and ``alpha`` with a nonzero
        imaginary part are deprecated and give a ``FutureWarning``. They will raise a
        ``TypeError`` after statsmodels 0.18 is released.
+
+       pandas inputs are matched by label, see :ref:`labelled_inputs`. ``low`` and
+       ``upp`` with different labels used to raise, and the other inputs were paired
+       with them by position. A Series next to a DataFrame is paired with its columns,
+       as NumPy pairs a 1-d array with the last axis. This used to raise for some of the
+       arguments.
     """
+    match = _match_elementwise(
+        low,
+        upp,
+        nobs,
+        p_alt,
+        alpha,
+        names=["low", "upp", "nobs", "p_alt", "alpha"],
+        func="power_binom_tost",
+        always=True,
+    )
+    low, upp, nobs, p_alt, alpha = match.arrays
     nobs = _check_complex(nobs, "nobs")
     p_alt = _check_complex(p_alt, "p_alt")
     if p_alt is None:
@@ -1408,7 +1524,7 @@ def power_binom_tost(low, upp, nobs, p_alt=None, alpha=0.05):
     )
     # the rejection region is empty if x_low > x_upp, then the difference of
     # the cdfs is negative and the power is zero
-    return np.maximum(power, 0)
+    return _wrap_results(match, np.maximum(power, 0))
 
 
 class _ZtostCritLimits(tuple):
@@ -1559,11 +1675,29 @@ def power_ztost_prop(
        with a nonzero imaginary part are deprecated and give a ``FutureWarning``. They
        will raise a ``TypeError`` after statsmodels 0.18 is released.
 
+       pandas inputs are matched by label, see :ref:`labelled_inputs`. They used to be
+       aligned partly by label and partly by position, and ``low`` and ``upp`` with
+       different labels raised. A Series next to a DataFrame is paired with its columns,
+       as NumPy pairs a 1-d array with the last axis. This used to raise or give nan for
+       some of the arguments.
+
     References
     ----------
     SAS Manual: Chapter 68: The Power Procedure, Computational Resources
     PASS Chapter 110: Equivalence Tests for One Proportion.
     """
+    match = _match_elementwise(
+        low,
+        upp,
+        nobs,
+        p_alt,
+        alpha,
+        variance_prop,
+        names=["low", "upp", "nobs", "p_alt", "alpha", "variance_prop"],
+        func="power_ztost_prop",
+        always=True,
+    )
+    low, upp, nobs, p_alt, alpha, variance_prop = match.arrays
     low = _check_complex(low, "low")
     upp = _check_complex(upp, "upp")
     nobs = _check_complex(nobs, "nobs")
@@ -1609,7 +1743,7 @@ def power_ztost_prop(
         continuity=continuity,
         critval_continuity=critval_continuity,
     )
-    power = np.maximum(power, 0)
+    power, limits = _wrap_results(match, (np.maximum(power, 0), limits))
     if nested_limits is None:
         return power, _ZtostCritLimits((limits,))
     if nested_limits:
@@ -1646,6 +1780,21 @@ def _table_proportion(count, nobs):
     expected = table.sum(0) * table.sum(1)[:, None] * 1.0 / table.sum()
     n_rows = table.shape[0]
     return table, expected, n_rows
+
+
+def _more_than_two_samples(count, nobs):
+    """
+    Whether proportions_ztest raises NotImplementedError for count and nobs
+
+    The labels of such inputs are not paired, so that the error does not come
+    after a LabelMatchingWarning or instead of it a ValueError for the labels.
+    """
+    try:
+        shape = np.broadcast_shapes(np.shape(count), np.shape(nobs))
+    except ValueError:
+        # inputs that do not broadcast raise later
+        return False
+    return np.prod(shape) > 2
 
 
 def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var=False):
@@ -1722,6 +1871,10 @@ def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var
        deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
        statsmodels 0.18 is released.
     """
+    if not _more_than_two_samples(count, nobs):
+        count, nobs = _match_elementwise(
+            count, nobs, names=["count", "nobs"], func="proportions_ztest"
+        ).arrays
     count = array_like(count, "count", dtype=np.floating, allow_complex=False, mindim=0)
     nobs = array_like(nobs, "nobs", dtype=np.floating, allow_complex=False, mindim=0)
     value = _check_complex(value, "value")
@@ -1827,6 +1980,15 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
        are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
        after statsmodels 0.18 is released.
     """
+    # more than two samples raise NotImplementedError in proportions_ztest,
+    # without pairing the labels first
+    matched = False
+    if not _more_than_two_samples(count, nobs):
+        match = _match_elementwise(
+            count, nobs, names=["count", "nobs"], func="proportions_ztost"
+        )
+        count, nobs = match.arrays
+        matched = match.matched
     low = _check_complex(low, "low")
     upp = _check_complex(upp, "upp")
     if np.any(np.asarray(low) >= np.asarray(upp)):
@@ -1848,12 +2010,15 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
             f"got {prop_var!r}"
         )
 
-    tt1 = proportions_ztest(
-        count, nobs, alternative="larger", prop_var=prop_var_low, value=low
-    )
-    tt2 = proportions_ztest(
-        count, nobs, alternative="smaller", prop_var=prop_var_upp, value=upp
-    )
+    # the inputs are paired already, so that proportions_ztest does not pair
+    # them again or warn
+    with _inputs_paired(not matched):
+        tt1 = proportions_ztest(
+            count, nobs, alternative="larger", prop_var=prop_var_low, value=low
+        )
+        tt2 = proportions_ztest(
+            count, nobs, alternative="smaller", prop_var=prop_var_upp, value=upp
+        )
     return (
         np.maximum(tt1[1], tt2[1]),
         tt1,
@@ -1913,6 +2078,13 @@ def proportions_chisquare(count, nobs, value=None):
        deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
        statsmodels 0.18 is released.
     """
+    count, nobs, value = _match_elementwise(
+        count,
+        nobs,
+        value,
+        names=["count", "nobs", "value"],
+        func="proportions_chisquare",
+    ).arrays
     # double count, so that the table is double also for float32 input. The
     # real part of a complex count is used: the FutureWarning of its
     # deprecation is the only warning, without NumPy's ComplexWarning
@@ -1993,6 +2165,9 @@ def proportions_chisquare_allpairs(count, nobs, multitest_method="hs"):
        give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
        is released.
     """
+    count, nobs = _match_elementwise(
+        count, nobs, names=["count", "nobs"], func="proportions_chisquare_allpairs"
+    ).arrays
     count = np.asarray(count)
     nobs = np.broadcast_to(np.asarray(nobs), count.shape)
     # all_pairs = lmap(list, lzip(*np.triu_indices(4, 1)))
@@ -2063,6 +2238,9 @@ def proportions_chisquare_pairscontrol(
     )
     if value is not None:
         raise NotImplementedError
+    count, nobs = _match_elementwise(
+        count, nobs, names=["count", "nobs"], func="proportions_chisquare_pairscontrol"
+    ).arrays
     count = np.asarray(count)
     nobs = np.broadcast_to(np.asarray(nobs), count.shape)
     # all_pairs = lmap(list, lzip(*np.triu_indices(4, 1)))
@@ -2103,6 +2281,13 @@ def confint_proportions_2indep(
        Complex ``count1``, ``nobs1``, ``count2``, ``nobs2`` and ``alpha`` with a nonzero
        imaginary part are deprecated and give a ``FutureWarning``. They will raise a
        ``TypeError`` after statsmodels 0.18 is released.
+
+       pandas inputs are matched by label, see :ref:`labelled_inputs`. They used to be
+       aligned by label, with nan for labels that only some of them have, and with the
+       default method of ``compare="diff"``, "newcomb", partly by label and partly by
+       position. A Series next to a DataFrame is paired with its columns, as NumPy pairs
+       a 1-d array with the last axis. This used to raise or give nan for some of the
+       arguments.
 
     Parameters
     ----------
@@ -2203,6 +2388,16 @@ def confint_proportions_2indep(
        in Statistics - Theory and Methods 40 (7): 1271-82.
        https://doi.org/10.1080/03610920903576580.
     """
+    match = _match_elementwise(
+        count1,
+        nobs1,
+        count2,
+        nobs2,
+        names=["count1", "nobs1", "count2", "nobs2"],
+        func="confint_proportions_2indep",
+        always=True,
+    )
+    count1, nobs1, count2, nobs2 = match.arrays
     count1 = _check_complex(count1, "count1")
     nobs1 = _check_complex(nobs1, "nobs1")
     count2 = _check_complex(count2, "count2")
@@ -2384,7 +2579,7 @@ def confint_proportions_2indep(
     else:
         raise ValueError("compare not recognized")
 
-    return low, upp
+    return _wrap_results(match, (low, upp))
 
 
 def confint_proportions_paired(table, method="newcomb", alpha=0.05):
@@ -2641,6 +2836,12 @@ def score_test_proportions_2indep(
        NumPy integer and boolean counts and sample sizes are converted to double. The
        products of int8 and boolean counts overflowed and gave a wrong statistic.
 
+       pandas inputs are matched by label, see :ref:`labelled_inputs`. They used to be
+       aligned by label, with nan for labels that only some of them have and the labels
+       sorted if they are in another order. A Series next to a DataFrame is paired with
+       its columns, as NumPy pairs a 1-d array with the last axis. This used to give nan
+       for some of the arguments.
+
        Complex ``count1``, ``nobs1``, ``count2``, ``nobs2`` and ``value`` with a nonzero
        imaginary part are deprecated and give a ``FutureWarning``. They will raise a
        ``TypeError`` after statsmodels 0.18 is released.
@@ -2685,6 +2886,16 @@ def score_test_proportions_2indep(
     Status: experimental, the type or extra information in the return might
     change.
     """
+    match = _match_elementwise(
+        count1,
+        nobs1,
+        count2,
+        nobs2,
+        names=["count1", "nobs1", "count2", "nobs2"],
+        func="score_test_proportions_2indep",
+        always=True,
+    )
+    count1, nobs1, count2, nobs2 = match.arrays
     count1 = _check_complex(count1, "count1")
     nobs1 = _check_complex(nobs1, "nobs1")
     count2 = _check_complex(count2, "count2")
@@ -2790,6 +3001,9 @@ def score_test_proportions_2indep(
 
     statistic, pvalue = _zstat_generic2(
         diff_stat, np.sqrt(var), alternative=alternative
+    )
+    statistic, pvalue, var, prop1, prop0 = _wrap_results(
+        match, (statistic, pvalue, var, prop1, prop0)
     )
 
     if return_results:
@@ -3007,6 +3221,16 @@ def test_proportions_2indep(
     - 'ratio': 'log-adjusted',
     - 'odds-ratio': 'logit-adjusted'
     """
+    match = _match_elementwise(
+        count1,
+        nobs1,
+        count2,
+        nobs2,
+        value,
+        names=["count1", "nobs1", "count2", "nobs2", "value"],
+        func="test_proportions_2indep",
+    )
+    count1, nobs1, count2, nobs2, value = match.arrays
     value = _check_complex(value, "value")
     method_default = {
         "diff": "agresti-caffo",
@@ -3205,9 +3429,12 @@ def test_proportions_2indep(
                 prop1_null=res.prop1_null,
                 prop2_null=res.prop2_null,
             )
-        return res
+        fields = ["statistic", "pvalue", "diff", "ratio", "odds_ratio", "variance"]
+        if res.prop1_null is not None:
+            fields += ["prop1_null", "prop2_null"]
+        return _wrap_results(match, res, fields)
     else:
-        return statistic, pvalue
+        return _wrap_results(match, (statistic, pvalue))
 
 
 @dataclass(frozen=True, slots=True)
@@ -3352,33 +3579,47 @@ def tost_proportions_2indep(
        nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
        raise a ``TypeError`` after statsmodels 0.18 is released.
     """
+    match = _match_elementwise(
+        count1,
+        nobs1,
+        count2,
+        nobs2,
+        low,
+        upp,
+        names=["count1", "nobs1", "count2", "nobs2", "low", "upp"],
+        func="tost_proportions_2indep",
+    )
+    count1, nobs1, count2, nobs2, low, upp = match.arrays
     low = _check_complex(low, "low")
     upp = _check_complex(upp, "upp")
 
-    tt1 = test_proportions_2indep(
-        count1,
-        nobs1,
-        count2,
-        nobs2,
-        value=low,
-        method=method,
-        compare=compare,
-        alternative="larger",
-        correction=correction,
-        return_results=True,
-    )
-    tt2 = test_proportions_2indep(
-        count1,
-        nobs1,
-        count2,
-        nobs2,
-        value=upp,
-        method=method,
-        compare=compare,
-        alternative="smaller",
-        correction=correction,
-        return_results=True,
-    )
+    # the inputs are paired already, so that test_proportions_2indep does not
+    # pair them again or warn
+    with _inputs_paired(not match.matched):
+        tt1 = test_proportions_2indep(
+            count1,
+            nobs1,
+            count2,
+            nobs2,
+            value=low,
+            method=method,
+            compare=compare,
+            alternative="larger",
+            correction=correction,
+            return_results=True,
+        )
+        tt2 = test_proportions_2indep(
+            count1,
+            nobs1,
+            count2,
+            nobs2,
+            value=upp,
+            method=method,
+            compare=compare,
+            alternative="smaller",
+            correction=correction,
+            return_results=True,
+        )
 
     # idx_max = 1 if t1.pvalue < t2.pvalue else 0
     idx_max = np.asarray(tt1.pvalue < tt2.pvalue, int)
@@ -3395,7 +3636,7 @@ def tost_proportions_2indep(
         title="Equivalence test for 2 independent proportions",
     )
 
-    return res
+    return _wrap_results(match, res, ["statistic", "pvalue"])
 
 
 def _std_2prop_power(diff, p2, ratio=1, alpha=0.05, value=0):
@@ -3488,6 +3729,12 @@ def power_proportions_2indep(
        ``nobs1``: ``nobs2`` overflowed for an int8 ``nobs1``. A ``float16`` argument
        is computed in double precision.
 
+       pandas inputs are matched by label, see :ref:`labelled_inputs`. ``diff`` and
+       ``prop2`` used to be aligned by label in some steps and paired by position in
+       others, and ``nobs1``, ``ratio`` and ``alpha`` were paired with them by position.
+       A Series next to a DataFrame is paired with its columns, as NumPy pairs a 1-d
+       array with the last axis. This used to raise for some of the arguments.
+
     Parameters
     ----------
     diff : float or array_like
@@ -3521,6 +3768,17 @@ def power_proportions_2indep(
         If return_results is False, then only the power is returned as a
         float, or as an ndarray if an argument is array_like.
     """
+    match = _match_elementwise(
+        diff,
+        prop2,
+        nobs1,
+        ratio,
+        alpha,
+        names=["diff", "prop2", "nobs1", "ratio", "alpha"],
+        func="power_proportions_2indep",
+        always=True,
+    )
+    diff, prop2, nobs1, ratio, alpha = match.arrays
     converted = []
     for x, name in (
         (diff, "diff"),
@@ -3571,9 +3829,9 @@ def power_proportions_2indep(
             nobs_ratio=ratio,
             alpha=alpha,
         )
-        return res
+        return PowerProportionsResult(*_wrap_results(match, tuple(res)))
     else:
-        return pow_
+        return _wrap_results(match, pow_)
 
 
 def samplesize_proportions_2indep_onetail(
@@ -3625,7 +3883,24 @@ def samplesize_proportions_2indep_onetail(
        raise a ``TypeError`` after statsmodels 0.18 is released.
 
        A ``float16`` argument is computed in double precision.
+
+       pandas inputs are matched by label, see :ref:`labelled_inputs`. ``diff`` and
+       ``prop2`` used to be aligned by label, with nan for labels that only one of them
+       has, and ``power``, ``ratio`` and ``alpha`` were paired with them by position. A
+       Series next to a DataFrame is paired with its columns, as NumPy pairs a 1-d array
+       with the last axis. This used to raise for some of the arguments.
     """
+    match = _match_elementwise(
+        diff,
+        prop2,
+        power,
+        ratio,
+        alpha,
+        names=["diff", "prop2", "power", "ratio", "alpha"],
+        func="samplesize_proportions_2indep_onetail",
+        always=True,
+    )
+    diff, prop2, power, ratio, alpha = match.arrays
     # pandas input keeps its type, so that the sample size has its index
     diff, prop2, power, alpha = (
         PandasWrapper(x).wrap(
@@ -3674,7 +3949,7 @@ def samplesize_proportions_2indep_onetail(
     nobs = normal_sample_size_one_tail(
         diff, power, alpha, std_null=std_null, std_alternative=std_alt
     )
-    return nobs
+    return _wrap_results(match, nobs)
 
 
 def _score_confint_inversion(
