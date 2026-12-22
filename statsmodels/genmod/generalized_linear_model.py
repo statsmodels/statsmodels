@@ -150,7 +150,16 @@ class GLM(base.LikelihoodModel):
         degree of freedom.
     df_resid : float
         Residual degrees of freedom is equal to the number of observation n
-        minus the number of regressors p.
+        minus the number of regressors p. With frequency weights this uses
+        the sum of the weights in place of n.
+
+        .. versionchanged:: 0.16.0
+
+           A Pearson or deviance scale raises a ``ValueError`` when
+           ``df_resid`` is negative. Frequency weights that sum to less
+           than the number of parameters did that, and the standard errors
+           were NaN. A numeric ``scale``, and the default scale of 1 for
+           Poisson, Binomial and Negative Binomial, are unchanged.
     endog : ndarray
         See Notes.  Note that `endog` is a reference to the data so that if
         data is already an array and it is changed, then `endog` changes
@@ -345,6 +354,14 @@ class GLM(base.LikelihoodModel):
 
        The ``DomainWarning`` for ``endog`` outside of the support was added.
        Before, such data were fit without a warning.
+
+    .. versionchanged:: 0.16.0
+
+       A Pearson or deviance scale raises a ``ValueError`` when
+       ``df_resid`` is negative. Frequency weights that sum to less than
+       the number of parameters did that, and the standard errors were
+       NaN. A numeric ``scale``, and the default scale of 1 for Poisson,
+       Binomial and Negative Binomial, are unchanged.
 
     .. versionchanged:: 0.16.0
 
@@ -1346,6 +1363,13 @@ class GLM(base.LikelihoodModel):
         The default scale for Binomial, Poisson and Negative Binomial
         families is 1.  The default for the other families is Pearson's
         Chi-Square estimate divided by ``df_resid``.
+
+        .. versionchanged:: 0.16.0
+
+           The Pearson (``X2``) and deviance (``dev``) estimates raise a
+           ``ValueError`` when ``df_resid`` is negative. They were negative,
+           and the standard errors were NaN. A numeric scale and the default
+           scale of 1 are unchanged.
         """
         if not self.scaletype:
             if isinstance(
@@ -1364,6 +1388,7 @@ class GLM(base.LikelihoodModel):
             if scaletype == "x2":
                 return self._estimate_x2_scale(mu)
             else:  # scaletype == "dev"
+                self._check_df_resid_for_scale()
                 return self.family.deviance(
                     self.endog, mu, self.var_weights, self.freq_weights, 1.0
                 ) / (self.df_resid)
@@ -1372,10 +1397,22 @@ class GLM(base.LikelihoodModel):
                 f"Scale {self.scaletype} with type {type(self.scaletype)} not understood"
             )
 
+    def _check_df_resid_for_scale(self):
+        # Pearson and deviance scales divide by df_resid. A negative value
+        # makes the scale negative and the standard errors NaN.
+        if self.df_resid < 0:
+            raise ValueError(
+                "df_resid is negative, so the Pearson or deviance scale "
+                "cannot be estimated. This happens when freq_weights sum to "
+                "less than the number of parameters. Use var_weights when "
+                "the weights are not frequencies, or pass a numeric scale."
+            )
+
     def _estimate_x2_scale(self, mu):
         # endog of a Binomial model with (successes, failures) columns is the
         # proportion of successes, so the squared residuals are weighted by
         # the number of trials, as in pearson_chi2
+        self._check_df_resid_for_scale()
         resid = np.power(self.endog - mu, 2) * self.iweights * self.n_trials
         return np.sum(resid / self.family.variance(mu)) / self.df_resid
 

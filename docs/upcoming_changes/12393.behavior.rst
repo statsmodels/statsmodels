@@ -1,0 +1,6 @@
+- ``GLM.fit`` with frequency weights that sum to less than the number of
+  parameters returned a negative Pearson scale and NaN standard errors when
+  the scale is estimated. The Pearson (``X2``) and deviance (``dev``)
+  estimates now raise a ``ValueError``. Poisson, Binomial and Negative
+  Binomial keep their default scale of 1, and a numeric ``scale`` is
+  unchanged. :issue:`8891`, :pr:`12393`
