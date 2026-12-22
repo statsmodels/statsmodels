@@ -1,4 +1,5 @@
 import gc
+import types
 import warnings
 import weakref
 
@@ -689,6 +690,93 @@ def test_one_partition_in_memory(monkeypatch):
             gc.enable()
     # the first pass and at least one refinement pass
     assert len(models) >= 2 * N_PARTS
+
+
+FREED = {
+    "independence": (cs.Independence, {}),
+    "exchangeable": (cs.Exchangeable, {}),
+    "unstructured": (cs.Unstructured, {"time": True}),
+    "stationary": (lambda: cs.Stationary(max_lag=2, grid=True), {"time": True}),
+    "autoregressive": (lambda: cs.Autoregressive(grid=True), {"time": True}),
+    "nested": (cs.Nested, {"dep_data": True}),
+}
+
+
+def _spy_and_count(monkeypatch):
+    # weak references to the partition models, and the number of full
+    # garbage collections of distributed_gee
+    models, collections = [], []
+
+    def spy_gee(*args, **kwargs):
+        # the previous partition's GEE must be freed before the next is built
+        assert all(ref() is None for ref in models)
+        model = GEE(*args, **kwargs)
+        models.append(weakref.ref(model))
+        return model
+
+    def collect():
+        collections.append(1)
+        return gc.collect()
+
+    monkeypatch.setattr(distributed_gee, "GEE", spy_gee)
+    monkeypatch.setattr(distributed_gee, "gc", types.SimpleNamespace(collect=collect))
+    return models, collections
+
+
+@pytest.mark.parametrize("structure", list(FREED))
+def test_partitions_freed_without_full_collection(monkeypatch, structure):
+    # Breaking the cycle of GEE and its cov_struct frees each partition by
+    # reference counting. A full collection, which takes longer the more
+    # objects the process holds, made each fit slow in a long test run.
+    make, extra = FREED[structure]
+    endog, exog, groups = make_data("poisson")
+    data = {}
+    if "time" in extra:
+        data["time"] = np.tile(np.arange(GROUP_SIZE), N_GROUPS)
+    if "dep_data" in extra:
+        data["dep_data"] = np.tile([0, 0, 1, 1], N_GROUPS)
+    parts = split(endog, exog, groups, **data)
+    models, collections = _spy_and_count(monkeypatch)
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        DistributedGEE(parts, family=families.Poisson(), cov_struct=make()).fit()
+    finally:
+        if enabled:
+            gc.enable()
+    assert len(models) >= 2 * N_PARTS
+    assert collections == []
+
+
+def test_partition_in_another_cycle_is_collected(monkeypatch):
+    # A cov_struct that keeps its model in another attribute forms a cycle
+    # that unlinking does not break: the partition is then collected
+    class Keeping(cs.Exchangeable):
+        def initialize(self, model):
+            super().initialize(model)
+            self.kept = model
+
+    endog, exog, groups = make_data("poisson")
+    models, collections = _spy_and_count(monkeypatch)
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        res = DistributedGEE(
+            as_tuples(split(endog, exog, groups)),
+            family=families.Poisson(),
+            cov_struct=Keeping(),
+        ).fit()
+    finally:
+        if enabled:
+            gc.enable()
+    assert len(models) >= 2 * N_PARTS
+    assert len(collections) == len(models)
+    full = DistributedGEE(
+        as_tuples(split(endog, exog, groups)),
+        family=families.Poisson(),
+        cov_struct=cs.Exchangeable(),
+    ).fit()
+    assert_allclose(res.params, full.params, rtol=1e-12)
 
 
 @pytest.mark.parametrize("ctol", [-1.0, np.nan, np.inf])
