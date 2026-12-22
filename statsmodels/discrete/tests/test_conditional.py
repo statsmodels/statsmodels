@@ -1400,6 +1400,38 @@ def test_conditional_mnlogit_3d():
     result.summary()
 
 
+def test_conditional_df_and_k_params(conditional_model):
+    # The groups are conditioned out, so k_params and df_model count only the
+    # coefficients of exog, (k_cat - 1) times for ConditionalMNLogit
+    model = conditional_model
+    k_params = _conditional_start_params(model).size
+    assert model.k_params == k_params
+    assert model.df_model == k_params
+    assert model.df_resid == model.nobs - k_params
+
+
+@pytest.mark.parametrize("formula", ["y ~ 0 + x1 + x2", "y ~ 0 + x1 + x2 + x3"])
+def test_conditional_mnlogit_information_criteria(formula):
+    # The model has no intercepts, so the information criteria count the
+    # exog.shape[1] * (k_cat - 1) estimated parameters
+    df, rs = gen_mnlogit(90)
+    df["x3"] = rs.normal(size=df.shape[0])
+    model = ConditionalMNLogit.from_formula(formula, groups="g", data=df)
+    result = model.fit(rng=rs)
+
+    k_params = result.params.size
+    assert k_params == model.exog.shape[1] * (model.k_cat - 1)
+    assert result.df_model == k_params
+    assert result.df_resid == result.nobs - k_params
+    aic = -2 * result.llf + 2 * k_params
+    bic = -2 * result.llf + k_params * np.log(result.nobs)
+    assert_allclose(result.aic, aic, rtol=1e-13)
+    assert_allclose(result.bic, bic, rtol=1e-13)
+    assert_allclose(result.info_criteria("aic"), aic, rtol=1e-13)
+    assert_allclose(result.info_criteria("bic"), bic, rtol=1e-13)
+    assert_allclose(result.info_criteria("aic", dk_params=1), aic + 2, rtol=1e-13)
+
+
 def test_conditional_mnlogit_pairs():
     # In a pair of members with different categories a and b, the conditional
     # probability of the observed assignment is

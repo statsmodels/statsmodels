@@ -17,6 +17,7 @@ from statsmodels.discrete.discrete_model import (
 )
 from statsmodels.formula.formulatools import advance_eval_env
 import statsmodels.regression.linear_model as lm
+from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import ModelWarning
 from statsmodels.tools.validation import array_like, string_like
@@ -898,6 +899,13 @@ class ConditionalMNLogit(_ConditionalModel):
     -----
     Equivalent to femlogit in Stata.
 
+    .. versionchanged:: 0.16.0
+
+       ``aic``, ``bic`` and ``info_criteria`` of the results count the
+       ``exog.shape[1] * (k_cat - 1)`` estimated parameters. They also counted
+       ``k_cat - 1`` intercepts, which the conditional model does not have.
+       ``k_params`` is the number of parameters; it was ``exog.shape[1]``.
+
     References
     ----------
     Gary Chamberlain (1980).  Analysis of covariance with qualitative
@@ -914,6 +922,8 @@ class ConditionalMNLogit(_ConditionalModel):
         self.k_cat = self.endog.max() + 1
         self.df_model = (self.k_cat - 1) * self.exog.shape[1]
         self.df_resid = self.nobs - self.df_model
+        # one parameter for each column of exog and category but the first
+        self.k_params = self.df_model
         self._ynames_map = {j: str(j) for j in range(self.k_cat)}
         self.J = self.k_cat  # Unfortunate name, needed for results
         self.K = self.exog.shape[1]  # for compatibility with MNLogit
@@ -1056,7 +1066,7 @@ class ConditionalMNLogit(_ConditionalModel):
         )
 
         rslt.params = rslt.params.reshape((self.exog.shape[1], -1))
-        rslt = MultinomialResults(self, rslt)
+        rslt = _ConditionalMNLogitResults(self, rslt)
 
         # Not clear what the null likelihood should be, there is no intercept
         # so the null model is not clearly defined.  This is needed for summary
@@ -1168,3 +1178,18 @@ class ConditionalResultsWrapper(lm.RegressionResultsWrapper):
 
 
 wrap.populate_wrapper(ConditionalResultsWrapper, ConditionalResults)
+
+
+class _ConditionalMNLogitResults(MultinomialResults):
+    """
+    Results of a conditional multinomial logit model.
+
+    The model has no intercepts, so ``df_model`` is the number of estimated
+    parameters, which ``aic``, ``bic`` and ``info_criteria`` count.
+    """
+
+    @cache_readonly
+    def _k_params_ic(self):
+        # MultinomialResults adds the J - 1 intercepts that df_model of MNLogit
+        # excludes
+        return self.df_model
