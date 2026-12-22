@@ -393,6 +393,8 @@ class GLM(base.LikelihoodModel):
         # the glm function of R.
         return endog.iloc[:, 1]
 
+    _fit_collinear_supported = True
+
     def __init__(
         self,
         endog,

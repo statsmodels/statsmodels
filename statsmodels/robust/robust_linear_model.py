@@ -107,6 +107,8 @@ class RLM(base.LikelihoodModel):
     array([  0.73175452,   1.25082038,  -0.14794399, -40.27122257])
     """
 
+    _fit_collinear_supported = True
+
     def __init__(self, endog, exog, M=None, missing="none", **kwargs):
         self._check_kwargs(kwargs)
         self.M = M if M is not None else norms.HuberT()

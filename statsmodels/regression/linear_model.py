@@ -382,6 +382,13 @@ class RegressionModel(base.LikelihoodModel):
     weights: Float64Array | None = None
     sigma: Float64Array | None = None
 
+    _fit_collinear_supported = True
+
+    def _collinear_exog(self):
+        # collinear columns are those of the whitened design, which can have
+        # more of them than exog if weights are zero
+        return self.wexog
+
     def __init__(self, endog, exog, **kwargs):
         # set via kwargs by WLS/GLS in _handle_data, None otherwise
         self.weights: Float64Array | None = None
@@ -848,12 +855,20 @@ class RegressionModel(base.LikelihoodModel):
             beta = fact.solve(self.wendog, rcond)
 
         if self.rank < self.wexog.shape[1]:
-            warnings.warn(
+            msg = (
                 "The design matrix is rank-deficient. "
-                "The model parameters are not uniquely determined.",
-                SingularMatrixWarning,
-                stacklevel=2,
+                "The model parameters are not uniquely determined."
             )
+            # lazy import, the stats package imports this module
+            from statsmodels.stats.multicollinearity import collinear_index
+
+            names = [self.exog_names[i] for i in collinear_index(self.wexog)[0]]
+            if names:
+                msg += (
+                    f" The columns {', '.join(names)} are collinear with "
+                    "preceding columns, fit_collinear drops them."
+                )
+            warnings.warn(msg, SingularMatrixWarning, stacklevel=2)
 
         if self._df_model is None:
             self._df_model = float(self.rank - self.k_constant)
@@ -1182,6 +1197,9 @@ class GLS(RegressionModel):
             **kwargs,
         )
 
+        # cholsigmainv is derived from sigma and not an init keyword
+        if "cholsigmainv" in self._init_keys:
+            self._init_keys.remove("cholsigmainv")
         # store attribute names for data arrays
         self._data_attr.extend(["sigma", "cholsigmainv"])
         if (
@@ -2227,6 +2245,9 @@ class GLSAR(GLS):
     """
     # TODO: Complete docstring
 
+    # the whitening depends on the parameters through rho
+    _fit_collinear_supported = False
+
     def __init__(
         self, endog, exog=None, rho=1, missing="none", hasconst=None, **kwargs
     ):
@@ -3142,6 +3163,12 @@ class RegressionResults(base.LikelihoodModelResults):
                 idx.pop(const_idx)
                 mat = mat[idx]  # remove constant
                 if mat.size == 0:  # see  #3642
+                    return np.nan
+            aliased = getattr(self, "aliased", None)
+            if aliased is not None and aliased.any():
+                # the dropped columns of fit_collinear are not in the model
+                mat = mat[~(mat[:, aliased] != 0).any(axis=1)]
+                if mat.size == 0:
                     return np.nan
             if np.isnan(self.cov_params(r_matrix=mat)).any():
                 # not identified, e.g. HC2/HC3 with leverage one, see #10659

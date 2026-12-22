@@ -113,7 +113,7 @@ class CheckGenericMixinBase:
         return res
 
     @pytest.mark.thread_unsafe(reason="Model is mutable including using del")
-    def test_zero_collinear(self):
+    def test_fit_collinear(self):
         # not completely generic yet
         if isinstance(self.results.model, (sm.GEE)):
             pytest.skip("Not completely generic yet")
@@ -121,35 +121,24 @@ class CheckGenericMixinBase:
         use_start_params = not isinstance(
             self.results.model, (sm.RLM, sm.OLS, sm.WLS, sm.GLM)
         )
-        self.use_start_params = use_start_params  # attach for _get_constrained
-        keep_index = list(range(self.results.model.exog.shape[1]))
-        # index for params might include extra params
-        keep_index_p = list(range(self.results.params.shape[0]))
-        drop_index = []
-        for i in drop_index:
-            del keep_index[i]
-            del keep_index_p[i]
 
-        keep_index_p = list(range(self.results.params.shape[0]))
-
-        # create collinear model
+        # create collinear model, the second copy of exog is dropped
         mod2 = self.results.model
         mod_cls = mod2.__class__
         init_kwds = mod2._get_init_kwds()
         ex = np.column_stack((mod2.exog, mod2.exog))
         mod = mod_cls(mod2.endog, ex, **init_kwds)
 
-        keep_index = list(range(self.results.model.exog.shape[1]))
-        keep_index_p = list(range(self.results.model.exog.shape[1]))
+        k_exog = mod2.exog.shape[1]
+        keep_index = list(range(k_exog))
+        keep_index_p = list(range(k_exog))
+        drop_index = list(range(k_exog, 2 * k_exog))
         k_vars = ex.shape[1]
         k_extra = 0
         if hasattr(mod, "k_extra") and mod.k_extra > 0:
             keep_index_p += list(range(k_vars, k_vars + mod.k_extra))
             k_extra = mod.k_extra
 
-        # TODO: Can we choose a test case without this issue?
-        # If not, should we be getting this warning for all
-        # model subclasses?
         # TODO: Investigate how to resolve unseen warnings for Pyodide
         # Most likely coming from NumPy.linalg + lack of fp exceptions
         # support under WASM
@@ -162,8 +151,6 @@ class CheckGenericMixinBase:
             # LinAlgError for the singular Hessian. This depends on the
             # LAPACK library, for example it is not raised on Windows ARM64.
             warns = warns_or_none
-        elif isinstance(mod, (sm.WLS, sm.GLS, sm.RLM)):
-            warn_cls = SingularMatrixWarning
         else:
             warn_cls = None
 
@@ -186,7 +173,7 @@ class CheckGenericMixinBase:
 
                 start_params[keep_index_p] = sp
                 with warns(warn_cls):
-                    res1 = mod._fit_collinear(
+                    res1 = mod.fit_collinear(
                         cov_type=cov_type,
                         start_params=start_params,
                         method=method,
@@ -194,20 +181,16 @@ class CheckGenericMixinBase:
                     )
                 if cov_type != "nonrobust":
                     # reestimate original model to get robust cov
-                    with warns(warn_cls):
-                        res2 = self.results.model.fit(
-                            cov_type=cov_type, start_params=sp, method=method, disp=0
-                        )
+                    res2 = self.results.model.fit(
+                        cov_type=cov_type, start_params=sp, method=method, disp=0
+                    )
             else:
-                # TODO: _fit_collinear is clearly broken with OLS/WLS/GLS/RLM
-                #  Should be fixed in one of these classes.
-                #  For now just skip the test for these classes
                 with warns(warn_cls):
                     # more special casing RLM
                     if isinstance(self.results.model, (sm.RLM)):
-                        res1 = mod._fit_collinear()
+                        res1 = mod.fit_collinear()
                     else:
-                        res1 = mod._fit_collinear(cov_type=cov_type)
+                        res1 = mod.fit_collinear(cov_type=cov_type)
                 if cov_type != "nonrobust":
                     # reestimate original model to get robust cov
                     res2 = self.results.model.fit(cov_type=cov_type)
@@ -236,11 +219,19 @@ class CheckGenericMixinBase:
                         atol=1e-20,
                     )
 
+            # The dropped columns are reported as NaN
+            assert_array_equal(np.flatnonzero(res1.aliased), drop_index)
+            assert_equal(res1.aliased_names, [mod.exog_names[i] for i in drop_index])
+            assert_array_equal(res1.keep_index, keep_index_p)
+            assert_equal(np.isnan(np.asarray(res1.params)[drop_index]), True)
+            assert_equal(np.isnan(np.asarray(res1.bse)[drop_index]), True)
+            assert_equal(np.isnan(np.asarray(res1.tvalues)[drop_index]), True)
+            assert_equal(np.isnan(np.asarray(res1.pvalues)[drop_index]), True)
+            assert_equal(np.isnan(np.asarray(res1.conf_int())[drop_index]), True)
+
             # Poisson has reduced precision in params, difficult optimization?
             assert_allclose(res1.params[keep_index_p], res2.params, rtol=1e-6)
-            assert_allclose(res1.params[drop_index], 0, rtol=1e-10)
             assert_allclose(res1.bse[keep_index_p], res2.bse, rtol=1e-8)
-            assert_allclose(res1.bse[drop_index], 0, rtol=1e-10)
             tvals1 = res1.tvalues[keep_index_p]
             assert_allclose(tvals1, res2.tvalues, rtol=5e-8)
 
@@ -995,8 +986,8 @@ class TestWaldAnovaRankDeficient:
         })
         mod = ols("y ~ C(fertilizer) * C(tech0)", data)
         with pytest.warns(SingularMatrixWarning, match="rank-deficient"):
-            # Intentionally singular, _fit_collinear doesn't even work
-            self.res = mod._fit_collinear()
+            # Intentionally singular, the columns are not dropped
+            self.res = mod.fit()
 
     def test_df_rank_adjusted(self):
         # The interaction term has 4 columns but only 1 is non-redundant
