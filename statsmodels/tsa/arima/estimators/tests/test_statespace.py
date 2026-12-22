@@ -104,4 +104,8 @@ def test_fit_kwargs_unchanged():
         endog, order=(1, 0, 0), include_constant=False, fit_kwargs=fit_kwargs
     )
     assert fit_kwargs == {"maxiter": 100}
-    assert_allclose(p2.params, p.params, rtol=1e-13)
+    # The two fits are identical on x86-64 Linux. The optimizer stops when
+    # the gradient is small, so a difference of one unit in the last place in
+    # the data moves the parameters by up to 5e-11, and the two fits differed
+    # by 3e-11 on macOS.
+    assert_allclose(p2.params, p.params, rtol=1e-8)

@@ -1568,5 +1568,11 @@ def test_fit_error_var():
     params[mod_updated._params_error_cov] *= 3
     mod_updated.update(params)
     res_updated = mod_updated.fit(disp=False)
-    assert_allclose(res_updated.params, res.params, rtol=1e-12)
-    assert_allclose(res_updated.llf, res.llf, rtol=1e-12)
+    # The two fits start from the same parameters, so they are identical on
+    # x86-64 Linux. The optimizer stops when the gradient is small, which
+    # leaves the parameters flat to about 1e-5 in relative terms: moving the
+    # data by one unit in the last place changes the fitted parameters by up
+    # to 2e-5 and the loglikelihood by 3e-11, and the two fits differed by
+    # 8e-6 on macOS.
+    assert_allclose(res_updated.params, res.params, rtol=1e-3)
+    assert_allclose(res_updated.llf, res.llf, rtol=1e-8)
