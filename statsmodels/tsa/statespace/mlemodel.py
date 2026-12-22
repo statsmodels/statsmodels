@@ -8,20 +8,17 @@ License: Simplified-BSD
 from statsmodels.compat.numpy import inplace_reshape
 from statsmodels.compat.pandas import deprecate_kwarg, is_int_index
 
-import contextlib
 import datetime as dt
 from types import SimpleNamespace
 import warnings
 
 import numpy as np
 import pandas as pd
-from scipy.stats import norm
 
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.base.data import PandasData
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.eval_measures import aic, aicc, bic, hqic
 from statsmodels.tools.numdiff import (
     approx_fprime,
     approx_fprime_cs,
@@ -36,16 +33,20 @@ from statsmodels.tools.sm_exceptions import (
     PrecisionWarning,
     ValueWarning,
 )
-from statsmodels.tools.tools import Bunch, pinv_extended
+from statsmodels.tools.tools import Bunch, _pinv_rank
 from statsmodels.tools.validation import (
     array_like,
     bool_like,
     is_int_like,
     string_like,
 )
+from statsmodels.tsa.base.mlemodel import (
+    _MLEModelBase,
+    _MLEResultsBase,
+    _relative_epsilon,
+)
 import statsmodels.tsa.base.prediction as pred
 import statsmodels.tsa.base.tsa_model as tsbase
-from statsmodels.tsa.stattools._stattools import breakvar_heteroskedasticity_test
 
 from .initialization import Initialization, _StationaryInitializationError
 from .kalman_filter import INVERT_UNIVARIATE, MEMORY_CONSERVE, SOLVE_LU
@@ -96,31 +97,6 @@ def _handle_args(names, defaults, *args, **kwargs):
     return tuple(output_args) + (kwargs,)
 
 
-def _relative_epsilon(params, s, floor=None):
-    """
-    Steps of numerical derivatives, relative to the parameters
-
-    Parameters
-    ----------
-    params : ndarray
-        Parameters at which the derivatives are evaluated.
-    s : float
-        Exponent of the steps, which are ``EPS**(1/s) * max(|params|, floor)``.
-    floor : ndarray, optional
-        Smallest scale of each step. The default, 0.1 for a parameter that is
-        zero and 0 for the others, makes the steps relative to the parameters.
-
-    Returns
-    -------
-    ndarray
-        The step of each parameter.
-    """
-    abs_params = np.abs(params)
-    if floor is None:
-        floor = np.where(abs_params > 0, 0.0, 0.1)
-    return np.finfo(float).eps ** (1.0 / s) * np.maximum(abs_params, floor)
-
-
 def _check_index(desired_index, dta, title="data"):
     given_index = None
     if isinstance(dta, (pd.Series, pd.DataFrame)):
@@ -143,24 +119,6 @@ def _check_index(desired_index, dta, title="data"):
                 " that extends the index of the"
                 " model."
             )
-
-
-def _pinv_rank(matrix):
-    # The pseudo-inverse of a matrix and its rank. The matrix of the free
-    # parameters is empty if every parameter is fixed (pinv_extended raises
-    # for it): its pseudo-inverse is empty and its rank 0.
-    if matrix.size == 0:
-        return np.zeros_like(matrix), 0
-    # Both are computed for the matrix scaled to a unit diagonal, so that they
-    # do not depend on the units of the parameters. Small singular values are
-    # cut off relative to the largest, which a parameter in large units would
-    # dominate. A parameter without information (a zero on the diagonal) is
-    # not scaled.
-    scale = np.sqrt(np.abs(np.diag(matrix)))
-    scale = np.where(scale > 0, scale, 1.0)
-    scale = np.outer(scale, scale)
-    pinv, singular_values = pinv_extended(matrix / scale)
-    return pinv / scale, np.linalg.matrix_rank(np.diag(singular_values))
 
 
 # The increase of the loglikelihood beyond an estimate that `fit` warns about
@@ -189,7 +147,7 @@ _POLISH_TOLERANCE = 1e-4
 _POLISH_MAXITER = 50
 
 
-class MLEModel(tsbase.TimeSeriesModel):
+class MLEModel(_MLEModelBase):
     r"""
     State space model for maximum likelihood estimation
 
@@ -243,10 +201,10 @@ class MLEModel(tsbase.TimeSeriesModel):
     _allow_complex_data = True
 
     def __init__(self, endog, k_states, exog=None, dates=None, freq=None, **kwargs):
-        # Initialize the model base
+        # Initialize the model base. The keyword arguments, stored to recreate
+        # the model, are for the state space representation, so that a
+        # "missing" among them is not the argument of the base class.
         super().__init__(endog=endog, exog=exog, dates=dates, freq=freq, missing="none")
-
-        # Store kwargs to recreate model
         self._init_kwargs = kwargs
 
         # Prepared the endog array: C-ordered, shape=(nobs x k_endog)
@@ -258,13 +216,6 @@ class MLEModel(tsbase.TimeSeriesModel):
 
         # Initialize the state-space representation
         self.initialize_statespace(**kwargs)
-
-        # Setup holder for fixed parameters
-        self._has_fixed_params = False
-        self._fixed_params = None
-        self._params_index = None
-        self._fixed_params_index = None
-        self._free_params_index = None
 
     def prepare_data(self):
         """
@@ -366,35 +317,6 @@ class MLEModel(tsbase.TimeSeriesModel):
                 kwds[key] = getattr(self.ssm, key)
 
         return kwds
-
-    def clone(self, endog, exog=None, **kwargs):
-        """
-        Clone state space model with new data and optionally new specification
-
-        Parameters
-        ----------
-        endog : array_like
-            The observed time-series process :math:`y`
-        exog : array_like, optional
-            Array of exogenous regressors, shaped nobs x k. Default is no
-            exogenous regressors.
-        **kwargs
-            Keyword arguments to pass to the new model class to change the
-            model specification.
-
-        Returns
-        -------
-        model : MLEModel subclass
-
-        Notes
-        -----
-        This method must be implemented
-        """
-        raise NotImplementedError(
-            "This method is not implemented in the base"
-            " class and must be set up by each specific"
-            " model."
-        )
 
     def _clone_from_init_kwds(self, endog, **kwargs):
         # Cannot make this the default, because there is extra work required
@@ -591,73 +513,6 @@ class MLEModel(tsbase.TimeSeriesModel):
     @tolerance.setter
     def tolerance(self, value):
         self.ssm.tolerance = value
-
-    def _validate_can_fix_params(self, param_names):
-        for param_name in param_names:
-            if param_name not in self.param_names:
-                raise ValueError(f'Invalid parameter name passed: "{param_name}".')
-
-    @contextlib.contextmanager
-    def fix_params(self, params):
-        """
-        Fix parameters to specific values (context manager)
-
-        Parameters
-        ----------
-        params : dict
-            Dictionary describing the fixed parameter values, of the form
-            `param_name: fixed_value`. See the `param_names` property for valid
-            parameter names.
-
-        Examples
-        --------
-        >>> mod = sm.tsa.SARIMAX(endog, order=(1, 0, 1))
-        >>> with mod.fix_params({'ar.L1': 0.5}):
-                res = mod.fit()
-        """
-        k_params = len(self.param_names)
-        # Initialization (this is done here rather than in the constructor
-        # because param_names may not be available at that point)
-        if self._fixed_params is None:
-            self._fixed_params = {}
-            self._params_index = dict(zip(self.param_names, np.arange(k_params), strict=True))
-
-        # Cache the current fixed parameters
-        cache_fixed_params = self._fixed_params.copy()
-        cache_has_fixed_params = self._has_fixed_params
-        cache_fixed_params_index = self._fixed_params_index
-        cache_free_params_index = self._free_params_index
-
-        # Validate parameter names and values
-        all_fixed_param_names = set(params.keys()) | set(self._fixed_params.keys())
-        self._validate_can_fix_params(all_fixed_param_names)
-
-        # Set the new fixed parameters, keeping the order as given by
-        # param_names
-        self._fixed_params.update(params)
-        self._fixed_params = {
-            name: self._fixed_params[name]
-            for name in self.param_names
-            if name in self._fixed_params
-        }
-
-        # Update associated values
-        self._has_fixed_params = True
-        self._fixed_params_index = [
-            self._params_index[key] for key in self._fixed_params
-        ]
-        self._free_params_index = list(
-            set(np.arange(k_params)).difference(self._fixed_params_index)
-        )
-
-        try:
-            yield
-        finally:
-            # Reset the fixed parameters
-            self._has_fixed_params = cache_has_fixed_params
-            self._fixed_params = cache_fixed_params
-            self._fixed_params_index = cache_fixed_params_index
-            self._free_params_index = cache_free_params_index
 
     def fit(
         self,
@@ -1373,64 +1228,9 @@ class MLEModel(tsbase.TimeSeriesModel):
         info["llf_after"] = float(llf)
         return unconstrained, info
 
-    def fit_constrained(self, constraints, start_params=None, **fit_kwds):
-        """
-        Fit the model with some parameters subject to equality constraints.
-
-        Parameters
-        ----------
-        constraints : dict
-            Dictionary of constraints, of the form `param_name: fixed_value`.
-            See the `param_names` property for valid parameter names.
-        start_params : array_like, optional
-            Initial guess of the solution for the loglikelihood maximization.
-            If None, the default is given by Model.start_params.
-        **fit_kwds : keyword arguments
-            fit_kwds are used in the optimization of the remaining parameters.
-
-        Returns
-        -------
-        results : Results instance
-
-        Examples
-        --------
-        >>> mod = sm.tsa.SARIMAX(endog, order=(1, 0, 1))
-        >>> res = mod.fit_constrained({'ar.L1': 0.5})
-        """
-        with self.fix_params(constraints):
-            res = self.fit(start_params, **fit_kwds)
-        return res
-
     @property
     def _res_classes(self):
         return {"fit": (MLEResults, MLEResultsWrapper)}
-
-    def _wrap_results(
-        self,
-        params,
-        result,
-        return_raw,
-        cov_type=None,
-        cov_kwds=None,
-        results_class=None,
-        wrapper_class=None,
-    ):
-        if not return_raw:
-            # Wrap in a results object
-            result_kwargs = {}
-            if cov_type is not None:
-                result_kwargs["cov_type"] = cov_type
-            if cov_kwds is not None:
-                result_kwargs["cov_kwds"] = cov_kwds
-
-            if results_class is None:
-                results_class = self._res_classes["fit"][0]
-            if wrapper_class is None:
-                wrapper_class = self._res_classes["fit"][1]
-
-            res = results_class(self, params, result, **result_kwargs)
-            result = wrapper_class(res)
-        return result
 
     def filter(
         self,
@@ -2151,14 +1951,6 @@ class MLEModel(tsbase.TimeSeriesModel):
             self.nobs - self.ssm.loglikelihood_burn
         )
 
-    def _score_complex_step(self, params, **kwargs):
-        # the default epsilon can be too small
-        # inversion_method = INVERT_UNIVARIATE | SOLVE_LU
-        epsilon = _relative_epsilon(params, 2)
-        kwargs["transformed"] = True
-        kwargs["complex_step"] = True
-        return approx_fprime_cs(params, self.loglike, epsilon=epsilon, kwargs=kwargs)
-
     def _finite_difference_epsilon(self, params, s, centered=False, **kwargs):
         """
         Steps of finite-difference derivatives of the loglikelihood
@@ -2874,29 +2666,6 @@ class MLEModel(tsbase.TimeSeriesModel):
         hessian = approx_hess_cs(params, self.loglike, epsilon=epsilon, kwargs=kwargs)
 
         return hessian / nobs
-
-    @property
-    def start_params(self):
-        """(array) Starting parameters for maximum likelihood estimation"""
-        if hasattr(self, "_start_params"):
-            return self._start_params
-        else:
-            raise NotImplementedError
-
-    @property
-    def param_names(self):
-        """
-        (list of str) List of human readable parameter names (for parameters
-        actually included in the model)
-        """
-        if hasattr(self, "_param_names"):
-            return self._param_names
-        else:
-            try:
-                names = [f"param.{i:d}" for i in range(len(self.start_params))]
-            except NotImplementedError:
-                names = []
-            return names
 
     @property
     def state_names(self):
@@ -3711,13 +3480,8 @@ class MLEModel(tsbase.TimeSeriesModel):
                 irfs = pd.DataFrame(irfs, columns=self.endog_names)
         return irfs
 
-    @classmethod
-    def from_formula(cls, formula, data, subset=None):
-        """Not implemented for state space models"""
-        raise NotImplementedError
 
-
-class MLEResults(tsbase.TimeSeriesModelResults):
+class MLEResults(_MLEResultsBase):
     r"""
     Class to hold results from fitting a state space model
 
@@ -3779,29 +3543,7 @@ class MLEResults(tsbase.TimeSeriesModelResults):
     """
 
     def __init__(self, model, params, results, cov_type=None, cov_kwds=None, **kwargs):
-        self.data = model.data
-        scale = results.scale
-
-        tsbase.TimeSeriesModelResults.__init__(
-            self, model, params, normalized_cov_params=None, scale=scale
-        )
-
-        # Save the fixed parameters
-        self._has_fixed_params = self.model._has_fixed_params
-        self._fixed_params_index = self.model._fixed_params_index
-        self._free_params_index = self.model._free_params_index
-        # TODO: seems like maybe self.fixed_params should be the dictionary
-        # itself, not just the keys?
-        if self._has_fixed_params:
-            self._fixed_params = self.model._fixed_params.copy()
-            self.fixed_params = list(self._fixed_params.keys())
-        else:
-            self._fixed_params = None
-            self.fixed_params = []
-        self.param_names = [
-            f"{name} (fixed)" if name in self.fixed_params else name
-            for name in (self.data.param_names or [])
-        ]
+        super().__init__(model, params, scale=results.scale)
 
         # Save the state space representation output
         self.filter_results = results
@@ -4132,62 +3874,6 @@ class MLEResults(tsbase.TimeSeriesModelResults):
 
         return res
 
-    @cache_readonly
-    def aic(self):
-        """
-        (float) Akaike Information Criterion
-        """
-        return aic(self.llf, self.nobs_effective, self.df_model)
-
-    @cache_readonly
-    def aicc(self):
-        """
-        (float) Akaike Information Criterion with small sample correction
-        """
-        return aicc(self.llf, self.nobs_effective, self.df_model)
-
-    @cache_readonly
-    def bic(self):
-        """
-        (float) Bayes Information Criterion
-        """
-        return bic(self.llf, self.nobs_effective, self.df_model)
-
-    def _cov_params_approx(self, approx_complex_step=True, approx_centered=False):
-        evaluated_hessian = self.nobs_effective * self.model.hessian(
-            params=self.params,
-            transformed=True,
-            includes_fixed=True,
-            method="approx",
-            approx_complex_step=approx_complex_step,
-            approx_centered=approx_centered,
-        )
-        # TODO: Case with "not approx_complex_step" is not hit in
-        # tests as of 2017-05-19
-
-        if len(self.fixed_params) > 0:
-            mask = np.ix_(self._free_params_index, self._free_params_index)
-            (tmp, rank) = _pinv_rank(evaluated_hessian[mask])
-            neg_cov = np.zeros_like(evaluated_hessian) * np.nan
-            neg_cov[mask] = tmp
-        else:
-            (neg_cov, rank) = _pinv_rank(evaluated_hessian)
-
-        self.model.update(self.params, transformed=True, includes_fixed=True)
-        if self._rank is None:
-            self._rank = rank
-        return -neg_cov
-
-    @cache_readonly
-    def cov_params_approx(self):
-        """
-        (array) The variance / covariance matrix. Computed using the numerical
-        Hessian approximated by complex step or finite differences methods.
-        """
-        return self._cov_params_approx(
-            self._cov_approx_complex_step, self._cov_approx_centered
-        )
-
     def _cov_params_oim(self, approx_complex_step=True, approx_centered=False):
         evaluated_hessian = self.nobs_effective * self.model.hessian(
             self.params,
@@ -4488,15 +4174,6 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         return fittedvalues
 
     @cache_readonly
-    def hqic(self):
-        """
-        (float) Hannan-Quinn Information Criterion
-        """
-        # return (-2 * self.llf +
-        #         2 * np.log(np.log(self.nobs_effective)) * self.df_model)
-        return hqic(self.llf, self.nobs_effective, self.df_model)
-
-    @cache_readonly
     def llf_obs(self):
         """(float) The value of the log-likelihood function evaluated at `params`"""
         return self.filter_results.llf_obs
@@ -4513,34 +4190,6 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         evaluated
         """
         return self.filter_results.loglikelihood_burn
-
-    @cache_readonly
-    def mae(self):
-        """
-        (float) Mean absolute error
-        """
-        return np.mean(np.abs(self.resid))
-
-    @cache_readonly
-    def mse(self):
-        """
-        (float) Mean squared error
-        """
-        return self.sse / self.nobs
-
-    @cache_readonly
-    def pvalues(self):
-        """
-        (array) The p-values associated with the z-statistics of the
-        coefficients. Note that the coefficients are assumed to have a Normal
-        distribution
-        """
-        pvalues = np.zeros_like(self.zvalues) * np.nan
-        mask = np.ones_like(pvalues, dtype=bool)
-        mask[self._free_params_index] = True
-        mask &= ~np.isnan(self.zvalues)
-        pvalues[mask] = norm.sf(np.abs(self.zvalues[mask])) * 2
-        return pvalues
 
     @cache_readonly
     def resid(self):
@@ -4569,274 +4218,6 @@ class MLEResults(tsbase.TimeSeriesModelResults):
                 stacklevel=2,
             )
         return self._states
-
-    @cache_readonly
-    def sse(self):
-        """
-        (float) Sum of squared errors
-        """
-        return np.sum(self.resid**2)
-
-    @cache_readonly
-    def zvalues(self):
-        """
-        (array) The z-statistics for the coefficients
-        """
-        return self.params / self.bse
-
-    def test_normality(self, method):
-        """
-        Test for normality of standardized residuals.
-
-        Null hypothesis is normality.
-
-        Parameters
-        ----------
-        method : {'jarquebera', None}
-            The statistical test for normality. Must be 'jarquebera' for
-            Jarque-Bera normality test. If None, an attempt is made to select
-            an appropriate test.
-
-        Returns
-        -------
-        output : ndarray
-            An array with `(test_statistic, pvalue, skew, kurtosis)` for each
-            endogenous variable, sized `(k_endog, 4)`.
-
-        See Also
-        --------
-        statsmodels.stats.stattools.jarque_bera
-            The Jarque-Bera test of normality.
-
-        Notes
-        -----
-        Let `d` = max(loglikelihood_burn, nobs_diffuse); this test is
-        calculated ignoring the first `d` residuals.
-
-        In the case of missing data, the maintained hypothesis is that the
-        data are missing completely at random. This test is then run on the
-        standardized residuals excluding those corresponding to missing
-        observations.
-        """
-        if method is None:
-            method = "jarquebera"
-        _ = string_like(method, "method", options=("jarquebera",))
-
-        if self.standardized_forecasts_error is None:
-            raise ValueError(
-                "Cannot compute test statistic when standardized"
-                " forecast errors have not been computed."
-            )
-
-        from statsmodels.stats.stattools import jarque_bera
-
-        d = np.maximum(self.loglikelihood_burn, self.nobs_diffuse)
-        output = []
-        for i in range(self.model.k_endog):
-            resid = self.filter_results.standardized_forecasts_error[i, d:]
-            mask = ~np.isnan(resid)
-            output.append(jarque_bera(resid[mask]))
-
-        return np.array(output)
-
-    def test_heteroskedasticity(self, method, alternative="two-sided", use_f=True):
-        r"""
-        Test for heteroskedasticity of standardized residuals
-
-        Tests whether the sum-of-squares in the first third of the sample is
-        significantly different than the sum-of-squares in the last third
-        of the sample. Analogous to a Goldfeld-Quandt test. The null hypothesis
-        is of no heteroskedasticity.
-
-        Parameters
-        ----------
-        method : {'breakvar', None}
-            The statistical test for heteroskedasticity. Must be 'breakvar'
-            for test of a break in the variance. If None, an attempt is
-            made to select an appropriate test.
-        alternative : {'increasing', 'decreasing', 'two-sided'}, optional
-            This specifies the alternative for the p-value calculation. Default
-            is two-sided.
-        use_f : bool, optional
-            Whether or not to compare against the asymptotic distribution
-            (chi-squared) or the approximate small-sample distribution (F).
-            Default is True (i.e., default is to compare against an F
-            distribution).
-
-        Returns
-        -------
-        output : ndarray
-            An array with `(test_statistic, pvalue)` for each endogenous
-            variable. The array is then sized `(k_endog, 2)`. If the method is
-            called as `het = res.test_heteroskedasticity()`, then `het[0]` is
-            an array of size 2 corresponding to the first endogenous variable,
-            where `het[0][0]` is the test statistic, and `het[0][1]` is the
-            p-value.
-
-        See Also
-        --------
-        statsmodels.tsa.stattools.breakvar_heteroskedasticity_test
-
-        Notes
-        -----
-        The null hypothesis is of no heteroskedasticity.
-
-        For :math:`h = [T/3]`, the test statistic is:
-
-        .. math::
-
-            H(h) = \sum_{t=T-h+1}^T  \tilde v_t^2
-            \Bigg / \sum_{t=d+1}^{d+1+h} \tilde v_t^2
-
-        where :math:`d` = max(loglikelihood_burn, nobs_diffuse) (usually
-        corresponding to diffuse initialization under either the approximate
-        or exact approach).
-
-        This statistic can be tested against an :math:`F(h,h)` distribution.
-        Alternatively, :math:`h H(h)` is asymptotically distributed according
-        to :math:`\chi_h^2`; this second test can be applied by passing
-        `use_f=False` as an argument.
-
-        See section 5.4 of [1]_ for the above formula and discussion, as well
-        as additional details.
-
-        TODO
-
-        - Allow specification of :math:`h`
-
-        References
-        ----------
-        .. [1] Harvey, Andrew C. 1990. *Forecasting, Structural Time Series*
-               *Models and the Kalman Filter.* Cambridge University Press.
-        """
-        method = "breakvar" if method is None else method
-        _ = string_like(method, "method", options=("breakvar",))
-
-        if self.standardized_forecasts_error is None:
-            raise ValueError(
-                "Cannot compute test statistic when standardized"
-                " forecast errors have not been computed."
-            )
-
-        # Store some values
-        resid = self.filter_results.standardized_forecasts_error
-        d = np.maximum(self.loglikelihood_burn, self.nobs_diffuse)
-        # This differs from self.nobs_effective because here we want to
-        # exclude exact diffuse periods, whereas self.nobs_effective only
-        # excludes explicitly burned (usually approximate diffuse) periods.
-        nobs_effective = self.nobs - d
-        h = int(np.round(nobs_effective / 3))
-
-        test_statistics = []
-        p_values = []
-        for i in range(self.model.k_endog):
-            _het_result = breakvar_heteroskedasticity_test(
-                resid[i, d:], subset_length=h, alternative=alternative, use_f=use_f
-            )
-            test_statistics.append(_het_result.statistic)
-            p_values.append(_het_result.pvalue)
-
-        output = np.c_[test_statistics, p_values]
-        return output
-
-    def test_serial_correlation(self, method, df_adjust=False, lags=None):
-        """
-        Ljung-Box test for no serial correlation of standardized residuals
-
-        Null hypothesis is no serial correlation.
-
-        Parameters
-        ----------
-        method : {'ljungbox', 'boxpierce', None}
-            The statistical test for serial correlation. If None, an attempt is
-            made to select an appropriate test.
-        df_adjust : bool, optional
-            If True, the degrees of freedom consumed by the model is subtracted
-            from the degrees-of-freedom used in the test so that the adjusted
-            dof for the statistics are lags - model_df. In an ARMA model, this
-            value is usually p+q where p is the AR order and q is the MA order.
-            When using df_adjust, it is not possible to use tests based on
-            fewer than model_df lags.
-        lags : int, array_like, or None, optional
-            If lags is an integer then this is taken to be the largest lag
-            that is included, the test result is reported for all smaller lag
-            length.
-            If lags is a list or array, then all lags are included up to the
-            largest lag in the list, however only the tests for the lags in the
-            list are reported.
-            If lags is None, then the default maxlag is min(10, nobs // 5) for
-            non-seasonal models and min(2*m, nobs // 5) for seasonal time
-            series where m is the seasonal period.
-
-        Returns
-        -------
-        output : ndarray
-            An array with `(test_statistic, pvalue)` for each endogenous
-            variable and each lag. The array is then sized
-            `(k_endog, 2, lags)`. If the method is called as
-            `ljungbox = res.test_serial_correlation()`, then `ljungbox[i]`
-            holds the results of the Ljung-Box test (as would be returned by
-            `statsmodels.stats.diagnostic.acorr_ljungbox`) for the `i` th
-            endogenous variable.
-
-        See Also
-        --------
-        statsmodels.stats.diagnostic.acorr_ljungbox
-            Ljung-Box test for serial correlation.
-
-        Notes
-        -----
-        Let `d` = max(loglikelihood_burn, nobs_diffuse); this test is
-        calculated ignoring the first `d` residuals.
-
-        Output is nan for any endogenous variable which has missing values.
-        """
-        if method is None:
-            method = "ljungbox"
-        method = string_like(
-            method, "method", options=("ljungbox", "boxpierce")
-        )
-
-        if self.standardized_forecasts_error is None:
-            raise ValueError(
-                "Cannot compute test statistic when standardized"
-                " forecast errors have not been computed."
-            )
-
-        from statsmodels.stats.diagnostic import acorr_ljungbox
-
-        d = np.maximum(self.loglikelihood_burn, self.nobs_diffuse)
-        # This differs from self.nobs_effective because here we want to
-        # exclude exact diffuse periods, whereas self.nobs_effective only
-        # excludes explicitly burned (usually approximate diffuse) periods.
-        nobs_effective = self.nobs - d
-        output = []
-
-        # Default lags for acorr_ljungbox is 40, but may not always have
-        # that many observations
-        if lags is None:
-            seasonal_periods = getattr(self.model, "seasonal_periods", 0)
-            if seasonal_periods:
-                lags = min(2 * seasonal_periods, nobs_effective // 5)
-            else:
-                lags = min(10, nobs_effective // 5)
-
-        model_df = 0
-        if df_adjust:
-            model_df = max(0, self.df_model - self.k_diffuse_states - 1)
-
-        cols = [2, 3] if method == "boxpierce" else [0, 1]
-        for i in range(self.model.k_endog):
-            results = acorr_ljungbox(
-                self.filter_results.standardized_forecasts_error[i][d:],
-                lags=lags,
-                boxpierce=(method == "boxpierce"),
-                model_df=model_df,
-            )
-            output.append(np.asarray(results)[:, cols].T)
-
-        output = np.c_[output]
-        return output
 
     def get_prediction(
         self,
