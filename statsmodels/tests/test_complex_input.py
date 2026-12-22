@@ -1802,6 +1802,10 @@ if FORMULAIC:
 
     del RAISES["OLS.from_formula data"]
     RAISES["UnivariateCubicCyclicSplines x"] = FactorEvaluationError
+# The objective stays complex after the warning, as before. Whether the line
+# search of SciPy then raises depends on its version and on rounding, so it is
+# not tested; the warning is given before.
+MAY_RAISE = {"arima gls exog": ValueError}
 # Converted to double after the warning, which drops the imaginary part with a
 # ComplexWarning, as before
 DROPS_IMAGINARY = {
@@ -1865,7 +1869,12 @@ def _check_warnings(record, name, drops):
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_complex_input_warns(case, dtype):
     name, func = CASES[case]
-    raises = pytest.raises(RAISES[case]) if case in RAISES else nullcontext()
+    if case in RAISES:
+        raises = pytest.raises(RAISES[case])
+    elif case in MAY_RAISE:
+        raises = suppress(MAY_RAISE[case])
+    else:
+        raises = nullcontext()
     with warnings.catch_warnings(record=True) as record, raises:
         warnings.simplefilter("always")
         func(_nonzero_imaginary(dtype))
