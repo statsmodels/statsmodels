@@ -3579,3 +3579,27 @@ def test_forecast_cov_auto_unsupported_deprecated(trend, k_exog, const_first):
         [sigma, a1 @ sigma @ a1.T, phi2 @ sigma @ phi2.T], axis=0
     )
     assert_allclose(fc_cov, mse, rtol=1e-10)
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+def test_maxlags_numpy_int_scalar(int_type):
+    # A NumPy integer maxlags kept its dtype in the lag arithmetic. With 202
+    # observations int8 overflowed and uint8 wrapped around (wrong llf)
+    data = macrodata.load_pandas().data[["realgdp", "realcons", "realinv"]]
+    y = np.diff(np.log(data.to_numpy()), axis=0)
+    expected = VAR(y).fit(maxlags=3)
+    res = VAR(y).fit(maxlags=int_type(3))
+    assert_equal(res.k_ar, 3)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+    assert_allclose(res.hqic, expected.hqic, rtol=1e-12)
+
+    expected = VAR(y).select_order(maxlags=4)
+    res = VAR(y).select_order(maxlags=int_type(4))
+    assert_equal(res.selected_orders, expected.selected_orders)
+    for ic in expected.ics:
+        assert_allclose(res.ics[ic], expected.ics[ic], rtol=1e-12)
+
+    expected = VAR(y).fit(maxlags=4, ic="aic")
+    res = VAR(y).fit(maxlags=int_type(4), ic="aic")
+    assert_allclose(res.params, expected.params, rtol=1e-12)

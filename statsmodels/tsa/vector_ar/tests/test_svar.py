@@ -1564,3 +1564,19 @@ def test_err_band_sz_svar_int_seed():
         band = irf.err_band_sz2(svar=True, repl=10, signif=0.2, rng=0, burn=10)
     # identical replications would give lower == upper
     assert not np.allclose(band.lower[1:], band.upper[1:])
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+def test_maxlags_numpy_int_scalar(int_type):
+    # A NumPy integer maxlags kept its dtype in the lag arithmetic. With 202
+    # observations int8 overflowed and uint8 wrapped around (wrong A)
+    mdata = statsmodels.datasets.macrodata.load_pandas().data
+    levels = mdata[["realgdp", "realcons", "realinv"]].to_numpy()
+    data = np.diff(np.log(levels), axis=0)
+    a = np.asarray([[1, 0, 0], ["E", 1, 0], ["E", "E", 1]], dtype="U")
+    expected = SVAR(data, svar_type="A", A=a).fit(maxlags=3)
+    res = SVAR(data, svar_type="A", A=a).fit(maxlags=int_type(3))
+    assert_equal(res.k_ar, 3)
+    assert_allclose(res.A, expected.A, rtol=1e-12)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)

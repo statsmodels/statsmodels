@@ -22,7 +22,7 @@ from statsmodels.tools.sm_exceptions import (
     ValueWarning,
 )
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation import array_like, is_int_like
 from statsmodels.tsa.arima.params import SARIMAXParams
 from statsmodels.tsa.arima.specification import SARIMAXSpecification
 from statsmodels.tsa.tsatools import lagmat
@@ -481,6 +481,10 @@ class SARIMAX(MLEModel):
 
         # Deterministic trend polynomial
         self.trend = trend
+        # A NumPy integer such as int8 keeps its dtype in the time trend
+        # arithmetic and overflows there
+        if is_int_like(trend_offset, strict=True):
+            trend_offset = int(trend_offset)
         self.trend_offset = trend_offset
         self.polynomial_trend, self.k_trend = prepare_trend_spec(self.trend)
         self._polynomial_trend = self.polynomial_trend.copy()

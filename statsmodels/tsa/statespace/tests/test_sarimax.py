@@ -4162,3 +4162,23 @@ def test_time_varying_regression_concentrate_scale_fit(order, trend):
     assert_allclose(res_conc.llf, res.llf, rtol=1e-10)
     # The concentrated scale counts as a parameter
     assert_allclose(res_conc.aic, res.aic, rtol=1e-10)
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+def test_trend_offset_numpy_int_scalar(int_type):
+    # A NumPy integer trend_offset kept its dtype in the time trend. With 300
+    # observations int8 and uint8 overflowed
+    rng = np.random.default_rng(4)
+    endog = 0.05 * np.arange(300) + 0.1 * np.cumsum(rng.standard_normal(300))
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0), trend="ct", trend_offset=3)
+    params = mod.start_params
+    expected = mod.smooth(params)
+    res = sarimax.SARIMAX(
+        endog, order=(1, 0, 0), trend="ct", trend_offset=int_type(3)
+    ).smooth(params)
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+    assert_allclose(res.forecast(3), expected.forecast(3), rtol=1e-12)
+    res = res.append(endog[:5])
+    expected = expected.append(endog[:5])
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+    assert_allclose(res.forecast(3), expected.forecast(3), rtol=1e-12)
