@@ -4846,18 +4846,27 @@ def _nile_arma():
     return sarimax.SARIMAX(endog, order=(1, 0, 1), trend="c")
 
 
+# The tolerances of L-BFGS-B before 0.16.0, those of SciPy. With them, the
+# fit of _nile_arma stops about 1 short of the maximum and reports
+# convergence. With the default tolerances it reaches the maximum.
+_SCIPY_LBFGS = {"pgtol": 1e-5, "factr": 1e7}
+
+
 @pytest.mark.parametrize("fixed", [False, True])
 def test_fit_converged_short_of_maximum_warns(fixed):
-    # L-BFGS-B stops with its relative reduction test (factr) about 1 short of
-    # the maximum of the loglikelihood of this model in the units of the data,
-    # and reports convergence. The fit is not polished.
+    # With SciPy's tolerances, L-BFGS-B stops with its relative reduction test
+    # (factr) about 1 short of the maximum of the loglikelihood of this model
+    # in the units of the data, and reports convergence. The fit is not
+    # polished.
     mod = _nile_arma()
     if fixed:
         with pytest.warns(ConvergenceWarning, match="reported convergence"):
-            res = mod.fit_constrained({"ma.L1": -0.2}, disp=False, polish=False)
+            res = mod.fit_constrained(
+                {"ma.L1": -0.2}, disp=False, polish=False, **_SCIPY_LBFGS
+            )
     else:
         with pytest.warns(ConvergenceWarning, match="reported convergence"):
-            res = mod.fit(disp=False, polish=False)
+            res = mod.fit(disp=False, polish=False, **_SCIPY_LBFGS)
     retvals = res.mle_retvals
     assert retvals["converged"]
     assert "FACTR" in retvals["message"]
@@ -4933,7 +4942,7 @@ def test_fit_converged_check_skips_failed_points(error, monkeypatch):
     # A trial point of the check where the loglikelihood raises is skipped:
     # the first trial point fails, and a shorter step is tried
     mod = _nile_arma()
-    res = mod.fit(disp=False, warn_convergence=False, polish=False)
+    res = mod.fit(disp=False, warn_convergence=False, polish=False, **_SCIPY_LBFGS)
     loglike = mod.loglike
     calls = []
 
@@ -4960,7 +4969,7 @@ def test_fit_converged_check_not_finite(where, monkeypatch):
     # transformation that is not finite no step, without an error or a
     # warning
     mod = _nile_arma()
-    res = mod.fit(disp=False, warn_convergence=False, polish=False)
+    res = mod.fit(disp=False, warn_convergence=False, polish=False, **_SCIPY_LBFGS)
     if where == "score":
         score_obs = mod.score_obs
 
@@ -5027,11 +5036,46 @@ def test_fit_lbfgs_default_maxiter():
     assert desired.llf - short.llf > 1
 
 
+def test_fit_lbfgs_default_tolerances():
+    # With pgtol=1e-6 and factr=1e5, L-BFGS-B reaches the maximum of the
+    # loglikelihood of this model in the units of the data, so that the fit is
+    # not polished. With SciPy's tolerances, the defaults before 0.16.0, it
+    # stopped about 1 short and reported convergence.
+    mod = _nile_arma()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res = mod.fit(disp=False)
+    assert res.mle_settings["pgtol"] == 1e-6
+    assert res.mle_settings["factr"] == 1e5
+    assert res.mle_retvals["converged"]
+    assert res.mle_retvals["polish"] == {"ran": False}
+    # The maximum, which BFGS finds from the estimate
+    desired = mod.fit(
+        start_params=res.params,
+        method="bfgs",
+        gtol=1e-9,
+        maxiter=1000,
+        disp=False,
+        warn_convergence=False,
+    )
+    assert_allclose(res.llf, desired.llf, rtol=0, atol=1e-3)
+    # Tolerances that are given are used
+    previous = mod.fit(
+        disp=False, polish=False, warn_convergence=False, **_SCIPY_LBFGS
+    )
+    assert previous.mle_settings["pgtol"] == 1e-5
+    assert previous.mle_settings["factr"] == 1e7
+    assert desired.llf - previous.llf > 1
+
+
 @pytest.mark.parametrize("method", ["bfgs", "nm"])
 def test_fit_default_maxiter_other_methods(method):
-    # The default maxiter of the other methods is still 50
+    # The default maxiter of the other methods is still 50,
     res = _nile_arma().fit(method=method, disp=False, warn_convergence=False)
     assert res.mle_settings["maxiter"] == 50
+    # and they have no tolerances of L-BFGS-B
+    assert "pgtol" not in res.mle_settings
+    assert "factr" not in res.mle_settings
 
 
 def _lgdp_arima():
@@ -5049,7 +5093,7 @@ def test_fit_polish(converged):
     mod = _nile_arma() if converged else _lgdp_arima()
     with warnings.catch_warnings():
         warnings.simplefilter("error", ConvergenceWarning)
-        res = mod.fit(disp=False)
+        res = mod.fit(disp=False, **_SCIPY_LBFGS)
     # The results and settings of L-BFGS-B are kept
     retvals = res.mle_retvals
     assert retvals["converged"] is converged
@@ -5083,7 +5127,7 @@ def test_fit_polish(converged):
     # Without the polish, the fit stops short and warns
     match = "reported convergence" if converged else "failed to converge"
     with pytest.warns(ConvergenceWarning, match=match):
-        unpolished = mod.fit(disp=False, polish=False)
+        unpolished = mod.fit(disp=False, polish=False, **_SCIPY_LBFGS)
     assert "polish" not in unpolished.mle_retvals
     assert_allclose(polish["llf_before"], unpolished.llf, rtol=1e-13)
     assert desired.llf - unpolished.llf > 0.01
@@ -5095,7 +5139,7 @@ def test_fit_polish_fixed_params():
     mod = _nile_arma()
     with warnings.catch_warnings():
         warnings.simplefilter("error", ConvergenceWarning)
-        res = mod.fit_constrained({"ma.L1": -0.2}, disp=False)
+        res = mod.fit_constrained({"ma.L1": -0.2}, disp=False, **_SCIPY_LBFGS)
     assert res.mle_retvals["polish"]["ran"]
     assert res.params[2] == -0.2
     free = res._free_params_index
@@ -5123,10 +5167,14 @@ def test_fit_polish_maxiter_given():
     unpolished = mod.fit(disp=False, warn_convergence=False, polish=False)
     assert_allclose(res.llf, unpolished.llf, rtol=1e-13)
     # A converged fit is polished, also with warn_convergence=False
-    unpolished = _nile_arma().fit(disp=False, warn_convergence=False, polish=False)
+    unpolished = _nile_arma().fit(
+        disp=False, warn_convergence=False, polish=False, **_SCIPY_LBFGS
+    )
     with warnings.catch_warnings():
         warnings.simplefilter("error", ConvergenceWarning)
-        res = _nile_arma().fit(disp=False, maxiter=500, warn_convergence=False)
+        res = _nile_arma().fit(
+            disp=False, maxiter=500, warn_convergence=False, **_SCIPY_LBFGS
+        )
     assert res.mle_retvals["polish"]["ran"]
     assert res.mle_retvals["polish"]["converged"]
     assert res.llf - unpolished.llf > 1
@@ -5153,7 +5201,7 @@ def test_fit_polish_still_short_warns(monkeypatch):
     monkeypatch.setattr(mod, "score", failing_score)
     monkeypatch.setattr("statsmodels.tsa.statespace.mlemodel._POLISH_STEPS", 1)
     with pytest.warns(ConvergenceWarning, match="reported convergence"):
-        res = mod.fit(disp=False)
+        res = mod.fit(disp=False, **_SCIPY_LBFGS)
     polish = res.mle_retvals["polish"]
     assert polish["steps"] == 1
     assert polish["iterations"] == 0
@@ -5181,7 +5229,7 @@ def test_fit_polish_steps_end_at_failed_point(monkeypatch):
     monkeypatch.setattr(mod, "_opg_step", failing_step)
     with warnings.catch_warnings():
         warnings.simplefilter("error", ConvergenceWarning)
-        res = mod.fit(disp=False)
+        res = mod.fit(disp=False, **_SCIPY_LBFGS)
     polish = res.mle_retvals["polish"]
     assert polish["steps"] == 0
     assert polish["iterations"] > 0
