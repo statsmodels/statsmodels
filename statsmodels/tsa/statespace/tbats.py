@@ -643,6 +643,15 @@ class TBATSModel(InnovationsMLEModel):
             self["w", 0, i] = 1.0
             self["F", i - 1 : i + 1, i] = 1.0
         if self.seasonal:
+            # The index of gamma1 or gamma2 of its period for each seasonal
+            # state, in the gamma parameters
+            self._gamma_index = np.concatenate(
+                [
+                    np.full(k, 2 * period + which)
+                    for period, k in enumerate(self.harmonics)
+                    for which in (0, 1)
+                ]
+            )
             design, transition = _trigonometric_seasonal(self.periods, self.harmonics)
             s = slice(self._seasonal_state_offset, self._ar_state_offset)
             self["w", 0, s] = design
@@ -835,43 +844,44 @@ class TBATSModel(InnovationsMLEModel):
             phi = params[i]
             i += 1
         if self.seasonal:
-            gammas = params[i : i + 2 * self.k_periods].reshape(-1, 2)
+            # gamma1 and gamma2 of each period, for each of its harmonics
+            gamma = params[i : i + 2 * self.k_periods][self._gamma_index]
             i += 2 * self.k_periods
-            gamma = np.concatenate(
-                [
-                    np.repeat(g, k)
-                    for pair, k in zip(gammas, self.harmonics, strict=True)
-                    for g in pair
-                ]
-            )
         p, q = self.order
         arma = params[i : i + p + q]
         i += p + q
 
+        # Write into views of the system matrices, in place of model["g", ...]
+        # etc., which translate the index on every call
+        design, transition = self._system_matrices(np.result_type(params, float))
+        w = design[0, :-1]
+        F = transition[:-1, :-1]
+        g = transition[:-1, -1]
+
         # Smoothing and damping parameters
-        self["g", self._level_state_offset, 0] = alpha
+        g[self._level_state_offset] = alpha
         if self.trend:
             j = self._trend_state_offset
-            self["g", j, 0] = beta
+            g[j] = beta
             if self.damped_trend:
-                self["w", 0, j] = phi
-                self["F", j - 1 : j + 1, j] = phi
+                w[j] = phi
+                F[j - 1 : j + 1, j] = phi
         if self.seasonal:
             seasonal = slice(self._seasonal_state_offset, self._ar_state_offset)
-            self["g", seasonal, 0] = gamma
+            g[seasonal] = gamma
 
         # The ARMA error d_t enters the measurement equation, the AR state and,
         # through the smoothing parameters, the level, trend and seasonal states
         if p + q:
             s = slice(self._ar_state_offset, self._ma_state_offset + q)
-            self["w", 0, s] = arma
-            self["F", self._level_state_offset, s] = alpha * arma
+            w[s] = arma
+            F[self._level_state_offset, s] = alpha * arma
             if self.trend:
-                self["F", self._trend_state_offset, s] = beta * arma
+                F[self._trend_state_offset, s] = beta * arma
             if self.seasonal:
-                self["F", seasonal, s] = gamma[:, None] * arma[None, :]
+                F[seasonal, s] = gamma[:, None] * arma[None, :]
             if p:
-                self["F", self._ar_state_offset, s] = arma
+                F[self._ar_state_offset, s] = arma
 
         # The variance of the innovation, the only random part of the
         # initial state

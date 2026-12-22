@@ -120,6 +120,16 @@ class InnovationsMLEModel(MLEModel):
         transition = self.ssm["transition"]
         return design[0, :-1], transition[:-1, :-1], transition[:-1, -1]
 
+    def _system_matrices(self, dtype):
+        # The design and transition matrices as views to write w, F and g
+        # into, converted to dtype when it changes (complex-step
+        # differentiation), as Representation.__setitem__ does
+        for name in ("design", "transition"):
+            matrix = getattr(self.ssm, "_" + name)
+            if matrix.dtype != dtype:
+                setattr(self.ssm, name, matrix.real.astype(dtype))
+        return self.ssm["design"], self.ssm["transition"]
+
     @property
     def D(self):
         r"""
