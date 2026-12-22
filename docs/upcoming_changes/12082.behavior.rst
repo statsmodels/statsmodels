@@ -1,0 +1,3 @@
+- ``score_test`` with the undocumented ``cov_type="V"`` raises a
+  ``NotImplementedError``, as other unsupported values do. It raised other
+  errors or returned rounding noise before. :pr:`12082`

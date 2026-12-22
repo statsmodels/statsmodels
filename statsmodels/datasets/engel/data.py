@@ -1,4 +1,6 @@
 """Engel (1857) food expenditure data"""
+import warnings
+
 from statsmodels.datasets import utils as du
 
 __docformat__ = "restructuredtext"
@@ -28,12 +30,51 @@ NOTE = """::
     Variable name definitions:
         income - annual household income (Belgian francs)
         foodexp - annual household food expenditure (Belgian francs)
+
+.. deprecated:: 0.16.0
+
+   ``endog`` is income and ``exog`` is foodexp, the reverse of the Engel
+   curve. Reading them warns. After statsmodels 0.18 is released, ``endog``
+   will be foodexp and ``exog`` income. Use ``data["foodexp"]`` and
+   ``data[["income"]]`` to get them now.
 """
+
+_SWAP_MESSAGE = (
+    "The endog of the engel dataset is income and its exog is foodexp. After "
+    "statsmodels 0.18 is released, endog will be foodexp and exog income, "
+    "the Engel curve of food expenditure on income, and endog_name and "
+    'exog_name will change to match. Use dataset.data["foodexp"] and '
+    'dataset.data[["income"]] to get them now.'
+)
+_SWAPPED = frozenset({"endog", "exog", "endog_name", "exog_name"})
+
+
+class _EngelDataset(du.Dataset):
+    # Warns when endog, exog, endog_name or exog_name is read, as an
+    # attribute or a key, since they will be swapped
+
+    def __getattribute__(self, name):
+        if name in _SWAPPED:
+            warnings.warn(_SWAP_MESSAGE, FutureWarning, stacklevel=2)
+        return super().__getattribute__(name)
+
+    def __getitem__(self, key):
+        if key in _SWAPPED:
+            warnings.warn(_SWAP_MESSAGE, FutureWarning, stacklevel=2)
+        return super().__getitem__(key)
 
 
 def load():
     """
     Load the data and return a Dataset class instance.
+
+    .. deprecated:: 0.16.0
+
+       ``endog`` is income and ``exog`` is foodexp, the reverse of the Engel
+       curve. Reading ``endog``, ``exog``, ``endog_name`` or ``exog_name``
+       warns. After statsmodels 0.18 is released, ``endog`` will be foodexp
+       and ``exog`` income. Use ``data["foodexp"]`` and ``data[["income"]]``
+       to get them now.
 
     Returns
     -------
@@ -48,6 +89,14 @@ def load_pandas():
     """
     Load the data and return a Dataset class instance.
 
+    .. deprecated:: 0.16.0
+
+       ``endog`` is income and ``exog`` is foodexp, the reverse of the Engel
+       curve. Reading ``endog``, ``exog``, ``endog_name`` or ``exog_name``
+       warns. After statsmodels 0.18 is released, ``endog`` will be foodexp
+       and ``exog`` income. Use ``data["foodexp"]`` and ``data[["income"]]``
+       to get them now.
+
     Returns
     -------
     Dataset
@@ -55,7 +104,8 @@ def load_pandas():
         ``endog_name`` and ``exog_name`` attributes.
     """
     data = _get_data()
-    return du.process_pandas(data, endog_idx=0, exog_idx=None)
+    dataset = du.process_pandas(data, endog_idx=0, exog_idx=None)
+    return _EngelDataset(**dataset)
 
 
 def _get_data():

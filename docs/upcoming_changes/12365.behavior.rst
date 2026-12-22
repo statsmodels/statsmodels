@@ -1,0 +1,6 @@
+- ``GLMGamResults.gcv`` is the usual generalized cross-validation criterion,
+  ``n * SSR / (n - edf)**2`` for the Gaussian family, with ``n`` counting
+  frequency weights. Before, it was ``n / (n - edf)`` times larger and
+  penalized the effective degrees of freedom more, so
+  ``GLMGam.select_penweight(criterion="gcv")`` now selects less smoothing
+  than before, or the same. :pr:`12365`

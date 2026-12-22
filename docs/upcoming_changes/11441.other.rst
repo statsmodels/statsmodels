@@ -1,0 +1,4 @@
+- A row of data inserted with ``SimpleTable.insert`` gets the
+  formats of the data columns, so that the table can be
+  printed. Printing it raised
+  ``ValueError("Unknown cell datatype")``. :pr:`11441`

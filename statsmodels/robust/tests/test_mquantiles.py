@@ -70,7 +70,7 @@ class TestMQuantiles:
         for q in [0.25, 0.75]:
             # Note HuberT does not agree very closely with quantreg for g=0.5
 
-            res1 = mod1.fit(q=q)
+            res1 = mod1.fit(q=q, bandwidth_scale="resid")
 
             mq_norm = norms.MQuantileNorm(q, norms.HuberT(t=t_eps))
             mod_rlm = RLM(y, xx, M=mq_norm)

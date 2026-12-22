@@ -3,12 +3,15 @@
 import numpy as np
 from packaging.version import Version, parse
 
-__all__ = [
-    "NP_LT_24",
-    "inplace_reshape",
-]
+NP_VERSION = parse(np.__version__)
+NP_LT_22 = NP_VERSION < Version("2.1.99")
 
-NP_LT_24 = parse(np.__version__) < Version("2.3.99")
+__all__ = [
+    "NP_LT_22",
+    "NP_VERSION",
+    "inplace_reshape",
+    "np_matrix_rank",
+]
 
 
 def inplace_reshape(arr: np.ndarray, shape: tuple[int, ...]) -> np.ndarray:
@@ -19,7 +22,7 @@ def inplace_reshape(arr: np.ndarray, shape: tuple[int, ...]) -> np.ndarray:
     ----------
     arr : ndarray
         The array to reshape. It is not changed.
-    shape : tuple[int, ...]
+    shape : tuple of int
         The new shape.
 
     Returns
@@ -41,3 +44,32 @@ def inplace_reshape(arr: np.ndarray, shape: tuple[int, ...]) -> np.ndarray:
         view = arr.view()
         view.shape = shape
         return view
+
+
+def np_matrix_rank(m, tol=None, hermitian=False) -> int:
+    """
+    numpy.linalg.matrix_rank that also accepts a matrix without columns
+
+    Parameters
+    ----------
+    m : array_like
+        The matrix.
+    tol : float, optional
+        Passed to numpy.linalg.matrix_rank.
+    hermitian : bool, optional
+        Passed to numpy.linalg.matrix_rank.
+
+    Returns
+    -------
+    int
+        The rank of `m`, 0 if it has no rows or no columns.
+
+    Notes
+    -----
+    numpy.linalg.matrix_rank raises a ValueError for a matrix without rows
+    or columns on NumPy < 2.3.
+    """
+    m = np.asarray(m)
+    if m.ndim == 2 and 0 in m.shape:
+        return 0
+    return int(np.linalg.matrix_rank(m, tol=tol, hermitian=hermitian))

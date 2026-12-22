@@ -1,0 +1,8 @@
+- ``cov_tyler_pairs_regularized`` in ``statsmodels.robust.covariance``, an
+  experimental estimator whose default start covariance and shrinkage
+  factor do not work and which nothing in statsmodels uses, is deprecated
+  and will be removed after statsmodels 0.18 is released. :pr:`11630`
+- The ``normalize`` argument of ``cov_tyler_regularized``, which has never
+  had an effect, is deprecated. Passing any value gives a
+  ``FutureWarning``, and the argument will be removed after statsmodels
+  0.18 is released. The estimate does not change. :pr:`11630`

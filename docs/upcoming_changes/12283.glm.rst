@@ -1,0 +1,7 @@
+- ``TruncatedLFGeneralizedPoisson.fit`` without ``start_params`` starts at
+  the estimates of the truncated Poisson model and the ``alpha`` that
+  maximizes the log-likelihood given these estimates. It started at an
+  untruncated generalized Poisson fit with ``p=1``, so that the default fit
+  could fail to converge, or stop at a negative ``alpha`` outside of the
+  parameter space with or without a warning, for example for counts that
+  are not overdispersed. Results of the default fit can change. :pr:`12283`

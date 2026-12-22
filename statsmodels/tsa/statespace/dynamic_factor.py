@@ -11,9 +11,10 @@ import statsmodels.base.wrapper as wrap
 from statsmodels.multivariate.pca import PCA
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._lstsq import default_rcond
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.tools import Bunch
+from statsmodels.tools.tools import Bunch, pinv_extended
 from statsmodels.tools.validation import string_like
 from statsmodels.tsa.arima.model import ARIMA
 from statsmodels.tsa.tsatools import lagmat
@@ -28,6 +29,13 @@ from .tools import (
     unconstrain_stationary_multivariate,
     unconstrain_stationary_univariate,
 )
+
+
+def _ols_params(exog, endog):
+    # The OLS coefficients of each column of a 2-d endog, computed as OLS
+    # does, which deprecates endog with more than one column
+    pinv_exog, _ = pinv_extended(exog, rcond=default_rcond(*exog.shape))
+    return np.dot(pinv_exog, endog)
 
 
 class DynamicFactor(MLEModel):
@@ -305,7 +313,7 @@ class DynamicFactor(MLEModel):
             self._initialize_error_cov_diagonal(scalar=True)
         elif self.error_cov_type == "diagonal":
             self._initialize_error_cov_diagonal(scalar=False)
-        elif self.error_cov_type == "unstructured":
+        else:
             self._initialize_error_cov_unstructured()
 
     def _initialize_error_cov_diagonal(self, scalar=False):
@@ -507,12 +515,11 @@ class DynamicFactor(MLEModel):
         if self.k_factors > 0:
             # Use principal components + OLS as starting values
             res_pca = PCA(endog, ncomp=self.k_factors)
-            mod_ols = OLS(endog, res_pca.factors)
-            res_ols = mod_ols.fit()
+            loadings = _ols_params(res_pca.factors, endog)
 
             # Using OLS params for the loadings tends to gives higher starting
             # log-likelihood.
-            params[self._params_loadings] = res_ols.params.T.ravel()
+            params[self._params_loadings] = loadings.T.ravel()
             # params[self._params_loadings] = res_pca.loadings.ravel()
 
             # However, using res_ols.resid tends to causes non-invertible
@@ -522,11 +529,10 @@ class DynamicFactor(MLEModel):
 
         # 2. Exog (OLS on residuals)
         if self.k_exog > 0:
-            mod_ols = OLS(endog, exog=exog)
-            res_ols = mod_ols.fit()
+            beta = _ols_params(exog, endog)
             # In the form: beta.x1.y1, beta.x2.y1, beta.x1.y2, ...
-            params[self._params_exog] = res_ols.params.T.ravel()
-            endog = res_ols.resid
+            params[self._params_exog] = beta.T.ravel()
+            endog = endog - np.dot(exog, beta)
 
         # 3. Factors (VAR on res_pca.factors)
         stationary = True
@@ -567,7 +573,7 @@ class DynamicFactor(MLEModel):
                 params[self._params_error_cov] = endog.var(axis=0).mean()
             elif self.error_cov_type == "diagonal":
                 params[self._params_error_cov] = endog.var(axis=0)
-            elif self.error_cov_type == "unstructured":
+            else:
                 cov_factor = np.diag(endog.std(axis=0))
                 params[self._params_error_cov] = (
                     cov_factor[self._idx_lower_error_cov].ravel())
@@ -599,7 +605,7 @@ class DynamicFactor(MLEModel):
                     res_errors.sigma_u.diagonal().mean())
             elif self.error_cov_type == "diagonal":
                 params[self._params_error_cov] = res_errors.sigma_u.diagonal()
-            elif self.error_cov_type == "unstructured":
+            else:
                 try:
                     cov_factor = np.linalg.cholesky(res_errors.sigma_u)
                 except np.linalg.LinAlgError:
@@ -621,7 +627,18 @@ class DynamicFactor(MLEModel):
                 error_cov_params += res_error.params[-1:].tolist()
 
             params[self._params_error_transition] = np.r_[error_ar_params]
-            params[self._params_error_cov] = np.r_[error_cov_params]
+            # The innovation variances of the autoregressions, as in the
+            # other cases: their mean ("scalar"), themselves ("diagonal") or
+            # the Cholesky factor of their diagonal matrix ("unstructured")
+            error_cov_params = np.r_[error_cov_params]
+            if self.error_cov_type == "scalar":
+                params[self._params_error_cov] = error_cov_params.mean()
+            elif self.error_cov_type == "diagonal":
+                params[self._params_error_cov] = error_cov_params
+            else:
+                cov_factor = np.diag(error_cov_params**0.5)
+                params[self._params_error_cov] = (
+                    cov_factor[self._idx_lower_error_cov].ravel())
 
         return params
 
@@ -653,7 +670,7 @@ class DynamicFactor(MLEModel):
                 f"sigma2.{endog_names[i]}"
                 for i in range(self.k_endog)
             ]
-        elif self.error_cov_type == "unstructured":
+        else:
             param_names += [
                 f"cov.chol[{i + 1:d},{j + 1:d}]"
                 for i in range(self.k_endog)
@@ -708,6 +725,19 @@ class DynamicFactor(MLEModel):
 
         return names
 
+    def _error_cov_from_params(self, params_error_cov):
+        # The error covariance matrix given by the (constrained) error
+        # covariance parameters, as set in update
+        if self.error_cov_type == "scalar":
+            return params_error_cov[0] * np.eye(
+                self.k_endog, dtype=params_error_cov.dtype)
+        elif self.error_cov_type == "diagonal":
+            return np.diag(params_error_cov)
+        error_cov_lower = np.zeros((self.k_endog, self.k_endog),
+                                   dtype=params_error_cov.dtype)
+        error_cov_lower[self._idx_lower_error_cov] = params_error_cov
+        return np.dot(error_cov_lower, error_cov_lower.T)
+
     def transform_params(self, unconstrained):
         """
         Transform unconstrained parameters used by the optimizer to constrained
@@ -730,6 +760,15 @@ class DynamicFactor(MLEModel):
         Constrains the factor transition and the error transition to be
         stationary if `enforce_stationarity` is True, and the variances (with
         scalar or diagonal error covariance) to be positive.
+
+        .. versionchanged:: 0.16.0
+
+           With `error_var` True, the transformation of the error transition
+           uses the error covariance matrix given by the error covariance
+           parameters in `unconstrained`. Before, it used the error
+           covariance of the last update of the model, so the result
+           depended on earlier calls, and `fit` raised for a model that had
+           not been updated.
         """
         unconstrained = np.array(unconstrained, ndmin=1)
         dtype = unconstrained.dtype
@@ -751,7 +790,7 @@ class DynamicFactor(MLEModel):
             constrained[self._params_error_cov] = (
                 unconstrained[self._params_error_cov]**2)
         # Otherwise, nothing needs to be done
-        elif self.error_cov_type == "unstructured":
+        else:
             constrained[self._params_error_cov] = (
                 unconstrained[self._params_error_cov])
 
@@ -783,9 +822,9 @@ class DynamicFactor(MLEModel):
                 unconstrained_matrices = (
                     unconstrained[self._params_error_transition].reshape(
                         self.k_endog, self._error_order))
-                start = self.k_factors
-                end = self.k_factors + self.k_endog
-                cov = self.ssm["state_cov", start:end, start:end].real
+                # The error covariance given by these parameters
+                cov = self._error_cov_from_params(
+                    constrained[self._params_error_cov])
                 coefficient_matrices, variance = (
                     constrain_stationary_multivariate(
                         unconstrained_matrices, cov))
@@ -823,6 +862,17 @@ class DynamicFactor(MLEModel):
         -------
         unconstrained : ndarray
             Array of unconstrained parameters used by the optimizer.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           With `error_var` True, the transformation of the error transition
+           uses the error covariance matrix given by the error covariance
+           parameters in `constrained`. Before, it used the error covariance
+           of the last update of the model, so the result depended on
+           earlier calls, and it raised for a model that had not been
+           updated.
         """
         constrained = np.array(constrained, ndmin=1)
         dtype = constrained.dtype
@@ -844,7 +894,7 @@ class DynamicFactor(MLEModel):
             unconstrained[self._params_error_cov] = (
                 constrained[self._params_error_cov]**0.5)
         # Otherwise, nothing needs to be done
-        elif self.error_cov_type == "unstructured":
+        else:
             unconstrained[self._params_error_cov] = (
                 constrained[self._params_error_cov])
 
@@ -874,9 +924,9 @@ class DynamicFactor(MLEModel):
                 constrained_matrices = (
                     constrained[self._params_error_transition].reshape(
                         self.k_endog, self._error_order))
-                start = self.k_factors
-                end = self.k_factors + self.k_endog
-                cov = self.ssm["state_cov", start:end, start:end].real
+                # The error covariance given by these parameters
+                cov = self._error_cov_from_params(
+                    constrained[self._params_error_cov])
                 coefficient_matrices, variance = (
                     unconstrain_stationary_multivariate(
                         constrained_matrices, cov))
@@ -1005,7 +1055,7 @@ class DynamicFactor(MLEModel):
         if self.error_cov_type in ["scalar", "diagonal"]:
             self.ssm[self._idx_error_cov] = (
                 params[self._params_error_cov])
-        elif self.error_cov_type == "unstructured":
+        else:
             error_cov_lower = np.zeros((self.k_endog, self.k_endog),
                                        dtype=params.dtype)
             error_cov_lower[self._idx_lower_error_cov] = (
@@ -1303,7 +1353,7 @@ class DynamicFactorResults(MLEResults):
                     np.array(self.data.param_names)[mask].tolist()
                 ]
 
-                return summary_params(res, yname=None, xname=param_names,
+                return summary_params(res, xname=param_names,
                                       alpha=alpha, use_t=False, title=title)
 
             k_endog = self.model.k_endog
@@ -1315,9 +1365,7 @@ class DynamicFactorResults(MLEResults):
 
             # Add parameter tables for each endogenous variable
             loading_indices = indices[self.model._params_loadings]
-            loading_masks = []
             exog_indices = indices[self.model._params_exog]
-            exog_masks = []
             for i in range(k_endog):
                 # 1. Factor loadings
                 # Recall these are in the form:
@@ -1325,13 +1373,11 @@ class DynamicFactorResults(MLEResults):
 
                 loading_mask = (
                     loading_indices[i * k_factors:(i + 1) * k_factors])
-                loading_masks.append(loading_mask)
 
                 # 2. Exog
                 # Recall these are in the form:
                 # beta.x1.y1, beta.x2.y1, beta.x1.y2, ...
                 exog_mask = exog_indices[i * k_exog:(i + 1) * k_exog]
-                exog_masks.append(exog_mask)
 
                 # Create the table
                 mask = np.concatenate([loading_mask, exog_mask])
@@ -1341,12 +1387,10 @@ class DynamicFactorResults(MLEResults):
 
             # Add parameter tables for each factor
             factor_indices = indices[self.model._params_factor_transition]
-            factor_masks = []
             if factor_order > 0:
                 for i in range(k_factors):
                     start = i * _factor_order
                     factor_mask = factor_indices[start: start + _factor_order]
-                    factor_masks.append(factor_mask)
 
                     # Create the table
                     title = f"Results for factor equation f{i+1:d}"
@@ -1354,7 +1398,6 @@ class DynamicFactorResults(MLEResults):
                     summary.tables.append(table)
 
             # Add parameter tables for error transitions
-            error_masks = []
             if spec.error_order > 0:
                 error_indices = indices[self.model._params_error_transition]
                 for i in range(k_endog):
@@ -1366,7 +1409,6 @@ class DynamicFactorResults(MLEResults):
                         end = (i + 1) * spec.error_order
 
                     error_mask = error_indices[start:end]
-                    error_masks.append(error_mask)
 
                     # Create the table
                     title = (f"Results for error equation e({self.model.endog_names[i]})")
@@ -1378,20 +1420,6 @@ class DynamicFactorResults(MLEResults):
             table = make_table(self, error_cov_mask,
                                "Error covariance matrix", strip_end=False)
             summary.tables.append(table)
-
-            # Add a table for all other parameters
-            masks = []
-            for group in (loading_masks, exog_masks, factor_masks,
-                          error_masks, [error_cov_mask]):
-                flat_mask = np.array(group).flatten()
-                if len(flat_mask) > 0:
-                    masks.append(flat_mask)
-            masks = np.concatenate(masks)
-            inverse_mask = np.array(list(set(indices).difference(set(masks))))
-            if len(inverse_mask) > 0:
-                table = make_table(self, inverse_mask, "Other parameters",
-                                   strip_end=False)
-                summary.tables.append(table)
 
         return summary
 

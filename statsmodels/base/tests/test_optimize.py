@@ -3,9 +3,11 @@ import warnings
 import numpy as np
 from numpy.testing import assert_, assert_allclose, assert_almost_equal
 import pytest
+from scipy.optimize import minimize, rosen, rosen_der, rosen_hess
 
 from statsmodels.base.model import GenericLikelihoodModel
 from statsmodels.base.optimizer import (
+    _basinhopping_rng,
     _fit_basinhopping,
     _fit_bfgs,
     _fit_cg,
@@ -130,7 +132,45 @@ def test_full_output(method):
 
     assert_(retvals is not None)
     assert_("converged" in retvals)
+    assert isinstance(retvals["message"], str)
     assert_(len(xopt) == 1)
+
+
+# The method of scipy.optimize.minimize that each solver uses, with the
+# options that give the defaults of the solver
+_MINIMIZE_METHODS = {
+    "nm": ("Nelder-Mead", {"xatol": 1e-4, "fatol": 1e-4}),
+    "bfgs": ("BFGS", {"gtol": 1e-5, "norm": np.inf}),
+    "lbfgs": ("L-BFGS-B", {}),
+    "cg": ("CG", {"gtol": 1e-5, "norm": np.inf}),
+    "ncg": ("Newton-CG", {"xtol": 1e-5}),
+    "powell": ("Powell", {"xtol": 1e-4, "ftol": 1e-4}),
+}
+
+
+@pytest.mark.parametrize("maxiter", [2, 1000])
+@pytest.mark.parametrize("method", list(_MINIMIZE_METHODS))
+def test_message_is_that_of_scipy(method, maxiter):
+    # The solvers keep the reason why they stopped, which the fmin_*
+    # functions of scipy.optimize do not return, as scipy.optimize.minimize
+    # gives it: convergence, and a stop at maxiter
+    name, options = _MINIMIZE_METHODS[method]
+    start = np.array([-1.2, 1.0])
+    _, retvals = fit_funcs[method](
+        rosen, rosen_der, start, (), {}, maxiter=maxiter, disp=0, hess=rosen_hess
+    )
+    desired = minimize(
+        rosen,
+        start,
+        jac=None if method in ("nm", "powell") else rosen_der,
+        hess=rosen_hess if method == "ncg" else None,
+        method=name,
+        options={"maxiter": maxiter, **options},
+    )
+    # Newton-CG prefixes some of its messages with "Warning: "
+    assert retvals["message"] == desired.message.removeprefix("Warning: ")
+    assert retvals["converged"] == desired.success
+    assert retvals["converged"] == (maxiter == 1000)
 
 
 def test_minimize_scipy_slsqp():
@@ -212,6 +252,47 @@ def test_minimize_no_hess_method(min_method):
     assert_allclose(res.params, res_default.params, rtol=1e-4)
 
 
+@pytest.mark.parametrize("min_method", ["BFGS", "Nelder-Mead", "trust-ncg"])
+def test_minimize_retall(min_method):
+    # minimize returned the values of the optimizer result as allvecs instead
+    # of the parameters at each iteration
+    rng = np.random.default_rng(12345)
+    exog = np.column_stack((np.ones(50), rng.standard_normal(50)))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(50)
+    shift = 3.0
+    desired = np.linalg.lstsq(exog, endog - shift, rcond=None)[0]
+    calls = []
+    # Nelder-Mead checks the fit without a callback of the user
+    use_callback = min_method != "Nelder-Mead"
+
+    def callback(xk, *args):
+        calls.append(np.copy(xk))
+
+    model = _ShiftedLeastSquares(endog, exog)
+    res = model.fit(
+        method="minimize",
+        min_method=min_method,
+        fargs=(shift,),
+        disp=0,
+        retall=True,
+        skip_hessian=True,
+        callback=callback if use_callback else None,
+        maxiter=1000,
+        **({"xatol": 1e-10, "fatol": 1e-12} if min_method == "Nelder-Mead" else {}),
+    )
+    allvecs = res.mle_retvals["allvecs"]
+    assert isinstance(allvecs, list)
+    # the iterations start at the default start_params, 0.1 for each
+    # parameter, and end at the estimate
+    assert len(allvecs) > 2
+    assert_allclose(allvecs[0], [0.1, 0.1], rtol=1e-15)
+    assert_allclose(allvecs[-1], res.params, rtol=1e-15)
+    assert_allclose(res.params, desired, rtol=1e-6)
+    if use_callback:
+        # the callback of the user is still called at each iteration
+        assert_allclose(np.array(calls), np.array(allvecs[1:]), rtol=1e-15)
+
+
 def test_fit_invalid_method_raises():
     from statsmodels.discrete.discrete_model import Poisson
 
@@ -249,6 +330,36 @@ def test_fit_unsupported_optimizer_kwargs_raise(method, kwargs, unsupported):
     # A keyword argument that the optimizer uses is accepted
     res = mod.fit(method="bfgs", disp=0, gtol=1e-8)
     assert res.mle_retvals["converged"]
+
+
+class _PoissonGeneric(GenericLikelihoodModel):
+    def loglikeobs(self, params):
+        xb = self.exog @ params
+        return self.endog * xb - np.exp(xb)
+
+
+@pytest.mark.parametrize("cov_kwds", [None, {}])
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0"])
+@pytest.mark.parametrize("model", ["poisson", "logit", "generic"])
+def test_fit_cov_kwds_none_or_empty(model, cov_type, cov_kwds):
+    # cov_kwds=None, the default of the results classes, and an empty dict
+    # were passed on to the optimizer, which raised a TypeError
+    from statsmodels.discrete.discrete_model import Logit, Poisson
+
+    exog = np.column_stack((np.ones(10), np.arange(10) / 10.0))
+    endog = np.array([1, 2, 1, 3, 2, 4, 3, 5, 4, 6], dtype=float)
+    fit_kwds = {"method": "newton", "disp": 0}
+    if model == "poisson":
+        mod = Poisson(endog, exog)
+    elif model == "logit":
+        mod = Logit((endog > 2.5).astype(float), exog)
+    else:
+        mod = _PoissonGeneric(endog, exog)
+    expected = mod.fit(cov_type=cov_type, **fit_kwds)
+    res = mod.fit(cov_type=cov_type, cov_kwds=cov_kwds, **fit_kwds)
+    assert res.cov_type == cov_type
+    assert_allclose(res.params, expected.params, rtol=1e-13)
+    assert_allclose(res.bse, expected.bse, rtol=1e-13)
 
 
 @pytest.fixture
@@ -332,8 +443,7 @@ def test_lbfgs_disp_false_no_output(capsys):
 class _ShiftedLeastSquares(GenericLikelihoodModel):
     # The Gaussian loglikelihood of endog - shift, up to a constant. The shift
     # is a required argument of the loglikelihood, the score and the Hessian,
-    # so that a solver that calls one of them without fargs raises. The fits
-    # skip the Hessian after the optimization, which is computed without fargs.
+    # so that a solver that calls one of them without fargs raises.
     def loglike(self, params, shift):
         resid = self.endog - shift - self.exog @ params
         return -0.5 * (resid @ resid)
@@ -372,6 +482,234 @@ def test_fit_fargs(method):
     )
     assert res.mle_retvals["converged"]
     assert_allclose(res.params, desired, rtol=1e-6)
+
+
+class _KnownVarianceRegression(GenericLikelihoodModel):
+    # Gaussian regression with a known error variance, passed in fargs. The
+    # default of sigma2 lets a call without fargs return a value, for the
+    # wrong variance.
+    def loglike(self, params, sigma2=1.0):
+        resid = self.endog - self.exog @ params
+        nobs = self.endog.shape[0]
+        return -0.5 * (resid @ resid) / sigma2 - 0.5 * nobs * np.log(
+            2 * np.pi * sigma2
+        )
+
+    def score(self, params, sigma2=1.0):
+        return self.exog.T @ (self.endog - self.exog @ params) / sigma2
+
+    def hessian(self, params, sigma2=1.0):
+        return -self.exog.T @ self.exog / sigma2
+
+
+@pytest.mark.parametrize("method", ["nm", "bfgs", "newton"])
+def test_fit_fargs_hessian(method):
+    # The Hessian after the optimization was computed without fargs, here at
+    # sigma2 = 1, so that the standard errors were too small by a factor of
+    # 2. Newton's own Hessian used fargs.
+    rng = np.random.default_rng(12345)
+    exog = np.column_stack((np.ones(50), rng.standard_normal(50)))
+    endog = exog @ [1.0, 0.5] + 2 * rng.standard_normal(50)
+    sigma2 = 4.0
+    options = {"nm": {"xtol": 1e-8, "ftol": 1e-10}}
+    res = _KnownVarianceRegression(endog, exog).fit(
+        method=method, fargs=(sigma2,), disp=0, **options.get(method, {})
+    )
+    assert res.mle_retvals["converged"]
+    # The covariance of the estimator with known variance, sigma2 (X'X)^-1.
+    # The Hessian does not depend on the parameters, so this holds wherever
+    # the optimizer stops.
+    desired = sigma2 * np.linalg.inv(exog.T @ exog)
+    assert_allclose(res.cov_params(), desired, rtol=1e-10)
+    assert_allclose(res.bse, np.sqrt(np.diag(desired)), rtol=1e-10)
+
+
+def test_fit_fargs_hessian_required(shifted_poisson):
+    # A required argument of the Hessian raised a TypeError after the
+    # optimization
+    from statsmodels.tools.numdiff import approx_hess
+
+    model, poisson = shifted_poisson
+    shift = np.array([0.25, -0.5])
+    res = model.fit(start_params=shift, method="bfgs", fargs=(shift,), disp=0)
+    assert res.mle_retvals["converged"]
+    # The covariance is the inverse of the negative Hessian of Poisson at
+    # params - shift
+    desired = np.linalg.inv(-poisson.hessian(res.params - shift))
+    assert_allclose(res.cov_params(), desired, rtol=1e-12)
+    # and agrees with the numerical Hessian of the loglikelihood with fargs,
+    # to the precision of the finite differences
+    numerical = approx_hess(res.params, model.loglike, args=(shift,))
+    assert_allclose(res.cov_params(), np.linalg.inv(-numerical), rtol=1e-5)
+
+
+def _basinhopping_steps(**options):
+    # The points that basinhopping evaluates are set by its random numbers
+    evaluated = []
+
+    def func(x):
+        evaluated.append(np.array(x))
+        return float(np.sum(x**2) + 3 * np.sum(np.sin(5 * x)))
+
+    xopt, _ = _fit_basinhopping(
+        func,
+        None,
+        np.array([2.0, -1.5]),
+        (),
+        {"niter": 15, **options},
+        disp=0,
+    )
+    return xopt, np.array(evaluated)
+
+
+@pytest.mark.parametrize("seed", [5, 12345])
+def test_basinhopping_integer_seed(seed):
+    # An integer seed has always seeded a RandomState. SciPy 1.15 and later
+    # seed a Generator from an integer rng, which takes other steps.
+    xopt, steps = _basinhopping_steps(seed=seed)
+    xopt_rs, steps_rs = _basinhopping_steps(seed=np.random.RandomState(seed))
+    assert_allclose(steps, steps_rs, rtol=1e-12)
+    assert_allclose(xopt, xopt_rs, rtol=1e-12)
+    xopt_g, steps_g = _basinhopping_steps(seed=np.random.default_rng(seed))
+    assert steps_g.shape != steps.shape or not np.allclose(steps_g, steps)
+
+
+@pytest.mark.parametrize("seed", [5, 12345])
+def test_basinhopping_rng_keyword(seed):
+    # rng was allowed but ignored, so that the steps came from the global state
+    expected = _basinhopping_steps(rng=np.random.default_rng(seed))
+    for rng in (seed, np.random.default_rng(seed)):
+        xopt, steps = _basinhopping_steps(rng=rng)
+        assert_allclose(steps, expected[1], rtol=1e-12)
+        assert_allclose(xopt, expected[0], rtol=1e-12)
+    # an integer rng and an integer seed are not the same steps
+    steps_seed = _basinhopping_steps(seed=seed)[1]
+    assert steps_seed.shape != expected[1].shape or not np.allclose(
+        steps_seed, expected[1]
+    )
+    with pytest.raises(ValueError, match="seed and rng cannot both be given"):
+        _basinhopping_steps(seed=seed, rng=seed)
+
+
+@pytest.mark.singleton_randomstate
+@pytest.mark.thread_unsafe(reason="Uses the global random state")
+def test_basinhopping_default_global_state():
+    # Without seed and rng the steps follow numpy.random.seed in every
+    # version of SciPy, as they did until SciPy 2.4 changes the default
+    np.random.seed(2345)
+    first = _basinhopping_steps()[1]
+    np.random.seed(2345)
+    second = _basinhopping_steps()[1]
+    assert_allclose(second, first, rtol=1e-12)
+    third = _basinhopping_steps()[1]
+    assert third.shape != first.shape or not np.allclose(third, first)
+
+
+def test_basinhopping_rng_helper():
+    assert _basinhopping_rng() is np.random.mtrand._rand
+    state = np.random.RandomState(1)
+    generator = np.random.default_rng(1)
+    for value in (state, generator):
+        assert _basinhopping_rng(seed=value) is value
+        assert _basinhopping_rng(rng=value) is value
+    assert_allclose(
+        _basinhopping_rng(seed=5).random_sample(3),
+        np.random.RandomState(5).random_sample(3),
+        rtol=1e-15,
+    )
+    assert_allclose(
+        _basinhopping_rng(rng=5).random(3),
+        np.random.default_rng(5).random(3),
+        rtol=1e-15,
+    )
+    with pytest.raises(ValueError, match="seed and rng cannot both be given"):
+        _basinhopping_rng(seed=1, rng=1)
+
+
+@pytest.mark.parametrize("method", ["nm", "bfgs", "powell", "cg"])
+def test_generic_fit_retall(method):
+    # GenericLikelihoodModel.fit did not pass retall to the solver
+    rng = np.random.default_rng(12345)
+    exog = np.column_stack((np.ones(50), rng.standard_normal(50)))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(50)
+    shift = 3.0
+    desired = np.linalg.lstsq(exog, endog - shift, rcond=None)[0]
+    options = {"nm": {"xtol": 1e-8, "ftol": 1e-10}}
+    model = _ShiftedLeastSquares(endog, exog)
+    fit_kwds = {"fargs": (shift,), "disp": 0, "skip_hessian": True}
+    fit_kwds.update(options.get(method, {}))
+    res = model.fit(method=method, **fit_kwds)
+    assert res.mle_settings["retall"] is False
+    assert "allvecs" not in res.mle_retvals
+
+    res = model.fit(method=method, retall=True, **fit_kwds)
+    assert res.mle_settings["retall"] is True
+    allvecs = res.mle_retvals["allvecs"]
+    # the iterations start at the default start_params, 0.1 for each
+    # parameter, and end at the estimate
+    assert len(allvecs) > 2
+    assert_allclose(allvecs[0], [0.1, 0.1], rtol=1e-15)
+    assert_allclose(allvecs[-1], res.params, rtol=1e-15)
+    assert_allclose(res.params, desired, rtol=1e-6)
+
+
+@pytest.fixture(scope="module")
+def poisson_model():
+    from statsmodels.discrete.discrete_model import Poisson
+
+    rng = np.random.default_rng(2468)
+    exog = np.column_stack((np.ones(100), rng.standard_normal((100, 2))))
+    endog = rng.poisson(np.exp(exog @ [0.2, 0.3, -0.2])).astype(float)
+    mod = Poisson(endog, exog)
+    return mod, mod.fit(method="newton", disp=0)
+
+
+def test_lbfgs_loglike_and_score(poisson_model):
+    mod, res_newton = poisson_model
+
+    def loglike_and_score(params):
+        return mod.loglike(params), mod.score(params)
+
+    res = mod.fit(
+        method="lbfgs",
+        disp=0,
+        loglike_and_score=loglike_and_score,
+        pgtol=1e-10,
+        factr=10,
+    )
+    # the interior optimum is the same, lbfgs stops at a small gradient
+    assert_allclose(res.params, res_newton.params, rtol=1e-6)
+    with pytest.raises(ValueError, match="epsilon was provided"):
+        mod.fit(method="lbfgs", disp=0, epsilon=1e-6)
+    with pytest.raises(ValueError, match="gradient approximation was requested"):
+        mod.fit(
+            method="lbfgs",
+            disp=0,
+            approx_grad=True,
+            loglike_and_score=loglike_and_score,
+        )
+
+
+def test_ncg_retall(poisson_model):
+    mod, res_newton = poisson_model
+    res = mod.fit(method="ncg", disp=0, retall=True)
+    allvecs = res.mle_retvals["allvecs"]
+    assert len(allvecs) > 1
+    assert_allclose(allvecs[-1], res.params, rtol=1e-15)
+    assert_allclose(res.params, res_newton.params, rtol=1e-6)
+
+
+def test_basinhopping_minimizer_with_hessian(poisson_model):
+    # minimizers that use the Hessian receive it
+    mod, res_newton = poisson_model
+    res = mod.fit(
+        method="basinhopping",
+        disp=0,
+        niter=2,
+        minimizer={"method": "trust-ncg"},
+        seed=np.random.default_rng(13),
+    )
+    assert_allclose(res.params, res_newton.params, rtol=1e-6)
 
 
 def _newton_funcs(region, curvature):
@@ -714,3 +1052,31 @@ def test_newton_nonfinite_start_is_not_converged():
     assert np.all(np.isfinite(params))
     assert not retvals["converged"]
     assert retvals["warnflag"] == 2
+
+
+@pytest.mark.parametrize(
+    "case, message",
+    [
+        ("converged", "Optimization terminated successfully."),
+        ("maxiter", "Maximum number of iterations has been exceeded."),
+        ("no step", "No acceptable step was found."),
+        ("not finite", "The parameters or the function value are not finite."),
+    ],
+)
+def test_newton_message(case, message, capsys):
+    # The message is the one that disp prints, for each way to stop
+    f, score, hess = _newton_funcs(1.0, 0.01 if case == "not finite" else 1.0)
+    start = np.array([0.5, 0.25])
+    kwargs = {"step_halving": False} if case == "not finite" else {}
+    if case == "no step":
+
+        def f(x, *args):
+            return 1.0 if np.all(np.asarray(x) == start) else np.nan
+
+    maxiter = 1 if case == "maxiter" else 100
+    _, retvals = _fit_newton(
+        f, score, start, (), kwargs, hess=hess, maxiter=maxiter, disp=True
+    )
+    assert retvals["message"] == message
+    assert retvals["converged"] == (case == "converged")
+    assert message in capsys.readouterr().out

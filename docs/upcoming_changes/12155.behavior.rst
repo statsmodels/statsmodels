@@ -1,0 +1,3 @@
+- The methods of the GLM families return an ndarray for a pandas ``Series``
+  argument, and no longer align several ``Series`` arguments on their index.
+  :pr:`12155`

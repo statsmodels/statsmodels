@@ -7,7 +7,7 @@ def plot_scree(eigenvals, total_var, ncomp=None, x_label="factor"):
 
     Parameters
     ----------
-    eigenvals : array_like
+    eigenvals : ndarray
         The eigenvalues.
     total_var : float
         The total variance (for plotting percent variance explained).
@@ -86,24 +86,25 @@ def plot_loadings(loadings, col_names=None, row_names=None,
 
     Parameters
     ----------
-    loadings : array_like
+    loadings : ndarray
         Each column is a component (or factor).
-    col_names : list[str], optional
-        Column names of `loadings`.
-    row_names : list[str], optional
-        Row names of `loadings`.
-    loading_pairs : None or list[tuple], optional
+    col_names : sequence of str, optional
+        Column names of `loadings`.  If None, "factor 0", "factor 1", ...
+    row_names : sequence of str, optional
+        Row names of `loadings`.  If None, "var 0", "var 1", ...
+    loading_pairs : sequence of tuple of int, optional
         Specify plots. Each tuple (i, j) represents one figure, where i and
         j are the loading numbers for the x-axis and y-axis, respectively.
         If `None`, all combinations of the loadings will be plotted.
-    percent_variance : array_like, optional
-        The percent variance explained by each factor.
+    percent_variance : sequence of float, optional
+        The percent variance explained by each factor, shown in the axis
+        labels.
     title : str, optional
         The title of each figure.
 
     Returns
     -------
-    figs : list[Figure]
+    figs : list of Figure
         A list of figure handles.
     """
     # deferred import: matplotlib is only needed when this function is

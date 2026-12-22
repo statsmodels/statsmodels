@@ -7,7 +7,6 @@ stub, and the errors raised when no binary is found, so they live here and run
 everywhere.
 """
 
-from statsmodels.compat.pandas import MONTH_END, QUARTER_END, YEAR_END
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import json
@@ -952,7 +951,7 @@ ENDOG_FORMS = {
     ),
     "datetime_quarter_end": (
         lambda: _quarterly_endog().set_axis(
-            pd.date_range("1959-09-30", periods=8, freq=QUARTER_END)
+            pd.date_range("1959-09-30", periods=8, freq="QE")
         ),
         {},
         4,
@@ -979,7 +978,7 @@ ENDOG_FORMS = {
     ),
     "datetime_month_end": (
         lambda: _quarterly_endog().set_axis(
-            pd.date_range("1959-07-31", periods=8, freq=MONTH_END)
+            pd.date_range("1959-07-31", periods=8, freq="ME")
         ),
         {},
         12,
@@ -1062,7 +1061,7 @@ def test_spec_endog_int_and_long_name(no_x12):
         pd.date_range("2000-01-02", periods=8, freq="W"),
         pd.period_range("2000-01-02", periods=8, freq="W"),
         pd.date_range("2000-01-01", periods=8, freq="D"),
-        pd.date_range("2000-12-31", periods=8, freq=YEAR_END),
+        pd.date_range("2000-12-31", periods=8, freq="YE"),
         pd.period_range("2000", periods=8, freq="Y"),
     ],
     ids=["weekly", "weekly_period", "daily", "annual", "annual_period"],

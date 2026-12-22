@@ -15,7 +15,10 @@ import pytest
 
 import statsmodels.iolib.summary
 from statsmodels.iolib.summary import forg
-from statsmodels.tools.sm_exceptions import EstimationWarning
+from statsmodels.tools.sm_exceptions import (
+    EstimationWarning,
+    HessianInversionWarning,
+)
 from statsmodels.tsa.statespace import sarimax, varmax
 from statsmodels.tsa.statespace.kalman_filter import FilterResults
 
@@ -326,13 +329,18 @@ class TestVAR_measurement_error(CheckLutkepohl):
         true["dynamic_predict"] = var_results.iloc[1:][
             ["dyn_predict_diag1", "dyn_predict_diag2", "dyn_predict_diag3"]
         ]
-        super().setup_class(
-            true,
-            order=(1, 0),
-            trend="n",
-            error_cov_type="diagonal",
-            measurement_error=True,
-        )
+        # The measurement error variances are zero, on the bound of their
+        # range, where the covariance matrix is not positive semidefinite
+        with pytest.warns(
+            HessianInversionWarning, match="Covariance matrix is not positive"
+        ):
+            super().setup_class(
+                true,
+                order=(1, 0),
+                trend="n",
+                error_cov_type="diagonal",
+                measurement_error=True,
+            )
 
         # Create another filter results with positive measurement errors
         cls.true_measurement_error_variances = [1.0, 2.0, 3.0]
@@ -405,7 +413,8 @@ class TestVAR_measurement_error(CheckLutkepohl):
             assert re.search(f"L1.dln_inv +{params[offset + 0]:.4f}", table)
             assert re.search(f"L1.dln_inc +{params[offset + 1]:.4f}", table)
             assert re.search(f"L1.dln_consump +{params[offset + 2]:.4f}", table)
-            assert re.search(f"measurement_variance +{params[-(i + 1)]:.4g}", table)
+            meas_var = params[i - self.model.k_endog]
+            assert re.search(f"measurement_variance +{meas_var:.4g}", table)
 
         # Test the error covariance matrix table
         table = tables[-1]
@@ -1102,6 +1111,70 @@ def test_append_after_extend_trend_offset():
     assert_allclose(restarted.forecast(2), [[7, 14], [8, 16]], rtol=1e-12)
 
 
+@pytest.mark.filterwarnings(
+    "ignore:Estimation of VARMA:statsmodels.tools.sm_exceptions.EstimationWarning"
+)
+@pytest.mark.parametrize("trend", ["t", "ct"])
+def test_clone_trend_offset_exog_ma(trend):
+    # The trend offset must survive append and apply when the model also has
+    # an exog regressor and a moving average term. The expected values come
+    # from models that are built with the offset directly or that filter the
+    # whole sample, all at the same parameters, so clone is not used for them.
+    rng = np.random.default_rng(20261128)
+    endog = rng.standard_normal((12, 2))
+    exog = rng.standard_normal((14, 1))
+    values = {
+        "intercept.y1": 0.5,
+        "drift.y1": 0.4,
+        "intercept.y2": -0.3,
+        "drift.y2": -0.2,
+        "L1.y1.y1": 0.4,
+        "L1.y2.y1": 0.1,
+        "L1.y1.y2": 0.0,
+        "L1.y2.y2": 0.3,
+        "L1.e(y1).y1": 0.2,
+        "L1.e(y2).y1": 0.0,
+        "L1.e(y1).y2": 0.1,
+        "L1.e(y2).y2": 0.3,
+        "beta.x1.y1": 0.7,
+        "beta.x1.y2": -0.4,
+        "sigma2.y1": 1.0,
+        "sigma2.y2": 0.5,
+    }
+    kwargs = {"order": (1, 1), "trend": trend, "error_cov_type": "diagonal"}
+
+    def make(stop, start=0, **extra):
+        return varmax.VARMAX(
+            endog[start:stop], exog=exog[start:stop], **kwargs, **extra
+        )
+
+    mod = make(6)
+    params = [values[name] for name in mod.param_names]
+    future = exog[12:]
+
+    # Filtering the first twelve periods in one go is the benchmark for
+    # extend followed by append, which continue from the filtered state.
+    expected = make(12).filter(params).forecast(2, exog=future)
+    extended = mod.filter(params).extend(endog[6:9], exog=exog[6:9])
+    appended = extended.append(endog[9:12], exog=exog[9:12])
+    assert appended.model.trend_offset == 7
+    assert_allclose(appended.forecast(2, exog=future), expected, rtol=1e-10)
+
+    # apply restarts the filter with the stationary initial state (a clone of
+    # extended would otherwise keep its known state), so the benchmark is a
+    # model of the last six periods whose trend starts at t=7.
+    applied = extended.apply(
+        endog[6:12], exog=exog[6:12], initialization="stationary"
+    )
+    expected = make(12, start=6, trend_offset=7).filter(params)
+    assert applied.model.trend_offset == 7
+    assert_allclose(
+        applied.forecast(2, exog=future),
+        expected.forecast(2, exog=future),
+        rtol=1e-10,
+    )
+
+
 def test_append_results():
     endog = np.arange(200).reshape(100, 2)
     exog = np.ones(100)
@@ -1672,6 +1745,80 @@ def test_summary_combined_params():
         assert f"{name} " in params_table
 
 
+@pytest.mark.parametrize("k_endog", [2, 3])
+def test_summary_measurement_variance_equation(k_endog):
+    # Each equation table shows the measurement variance of its own equation,
+    # the parameter measurement_variance.<name> (the last k_endog parameters).
+    # The variances differ and are exact at the four decimals of the table.
+    rng = np.random.default_rng(20261201)
+    names = ["inv", "inc", "consump"][:k_endog]
+    endog = pd.DataFrame(rng.standard_normal((40, k_endog)), columns=names)
+    mod = varmax.VARMAX(endog, order=(1, 0), trend="c", measurement_error=True)
+    meas = np.array([0.125, 0.25, 0.5])[:k_endog]
+    params = np.r_[
+        np.zeros(k_endog),
+        0.2 * np.eye(k_endog).ravel(),
+        np.ones(k_endog * (k_endog + 1) // 2),
+        meas,
+    ]
+    res = mod.smooth(params)
+    tables = {str(table.title): table for table in res.summary().tables}
+    for name in names:
+        table = tables[f"Results for equation {name}"]
+        rows = [row for row in table.data if row[0].strip() == "measurement_variance"]
+        assert len(rows) == 1
+        expected = res.params[f"measurement_variance.{name}"]
+        assert_allclose(float(rows[0][1]), expected, rtol=1e-12)
+    assert_allclose(res.params.iloc[-k_endog:], meas, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "trend, trend_names",
+    [
+        ("c", ["intercept"]),
+        ("t", ["drift"]),
+        ("ct", ["intercept", "drift"]),
+        ([1, 0, 1], ["intercept", "trend.2"]),
+    ],
+    ids=["c", "t", "ct", "polynomial"],
+)
+def test_summary_trend_equation(trend, trend_names):
+    # Each equation table shows the trend terms of its own equation. The
+    # trend parameters are ordered by equation (intercept.inv, drift.inv,
+    # intercept.inc, ...), and with more than one trend term the tables
+    # showed the intercepts of all equations in the first table, the drifts
+    # in the second, and so on. The parameter values differ and are exact at
+    # the four decimals of the table.
+    rng = np.random.default_rng(20261223)
+    names = ["inv", "inc", "consump"]
+    endog = pd.DataFrame(rng.standard_normal((40, 3)), columns=names)
+    mod = varmax.VARMAX(endog, order=(1, 0), trend=trend)
+    k_trend = len(trend_names)
+    expected_names = [f"{term}.{name}" for name in names for term in trend_names]
+    assert_equal(mod.param_names[: 3 * k_trend], expected_names)
+    params = np.r_[
+        0.0625 * np.arange(1, 3 * k_trend + 1),
+        0.25 * np.eye(3).ravel(),
+        [1.0, 0.0, 1.0, 0.0, 0.0, 1.0],
+    ]
+    res = mod.smooth(params)
+    tables = {str(table.title): table for table in res.summary().tables}
+    for name in names:
+        table = tables[f"Results for equation {name}"]
+        # The trend and AR parameters of the equation
+        eq_names = [
+            param_name
+            for param_name in mod.param_names[: 3 * k_trend + 9]
+            if param_name.endswith(f".{name}")
+        ]
+        assert_equal(len(eq_names), k_trend + 3)
+        rows = table.data[1:]
+        labels = [row[0].strip() for row in rows]
+        assert_equal(labels, [param_name.rsplit(".", 1)[0] for param_name in eq_names])
+        values = [float(row[1]) for row in rows]
+        assert_allclose(values, res.params[eq_names].to_numpy(), rtol=1e-12)
+
+
 def test_univariate():
     # A univariate VAR(1) with a constant is the SARIMAX AR(1) with a constant
     # (the VARMAX parameter is the standard deviation of the error)
@@ -1686,3 +1833,150 @@ def test_univariate():
     assert_allclose(res.llf, res_sarimax.llf, rtol=1e-12)
     titles = [table.title for table in res.summary().tables]
     assert "Results for equation inv" in titles
+
+
+@pytest.mark.parametrize("measurement_error", [False, True])
+@pytest.mark.parametrize("spec", ["exog", "ct"])
+def test_filtered_timing_exog_trend(spec, measurement_error):
+    # VARMAX puts the exog and trend terms of period t + 1 in column t of the
+    # state intercept (the transition from period t to t + 1). With the
+    # filtered timing (timing_init_filtered), the compiled filter predicted
+    # period t with column t: with exog it raised ("array must not contain
+    # infs or NaNs", from the NaN last column), and with a time trend it
+    # silently used the trend of the next period. Without measurement error,
+    # the one-step-ahead predictions and the forecasts are those of the VAR
+    # recursion. With it, the results equal those of the model with the
+    # predicted timing whose initial state is the initialization pushed
+    # through period 0's transition (forecasts with exog also need the
+    # predicted state of the period after the sample, set by a model with the
+    # predicted timing).
+    rng = np.random.default_rng(1729)
+    nobs = 30
+    endog = rng.standard_normal((nobs, 2))
+    exog = rng.standard_normal((nobs + 3, 1))
+    ar = np.array([[0.5, 0.1], [-0.2, 0.3]])
+    if spec == "exog":
+        kwargs = {"exog": exog[:nobs], "trend": "n"}
+        beta = np.array([1.0, -0.5])
+        params = np.r_[ar.ravel(), beta]
+        forecast_kwargs = {"exog": exog[nobs:]}
+        # The exog term of each period
+        terms = exog * beta
+    else:
+        kwargs = {"trend": "ct"}
+        const, drift = np.array([0.2, -0.1]), np.array([0.05, 0.02])
+        params = np.r_[np.c_[const, drift].ravel(), ar.ravel()]
+        forecast_kwargs = {}
+        # The trend term of each period (the time trend is 1 in period 0)
+        terms = const + drift * np.arange(1, nobs + 4)[:, None]
+    chol = np.array([[1.0, 0.0], [0.2, 0.8]])
+    params = np.r_[params, chol[0, 0], chol[1, 0], chol[1, 1]]
+    if measurement_error:
+        params = np.r_[params, 0.3, 0.4]
+
+    def model(filtered_timing):
+        return varmax.VARMAX(
+            endog,
+            order=(1, 0),
+            measurement_error=measurement_error,
+            timing_init_filtered=filtered_timing,
+            **kwargs,
+        )
+
+    if not measurement_error:
+        res = model(True).smooth(params)
+        desired = endog[:-1] @ ar.T + terms[1:nobs]
+        assert_allclose(res.fittedvalues[1:], desired, rtol=1e-10)
+        desired = [ar @ endog[-1] + terms[nobs]]
+        for h in range(1, 3):
+            desired.append(ar @ desired[-1] + terms[nobs + h])
+        assert_allclose(res.forecast(3, **forecast_kwargs), desired, rtol=1e-10)
+        return
+
+    initial_state = np.array([0.5, -0.5])
+    initial_state_cov = np.array([[2.0, 0.3], [0.3, 1.0]])
+    mod = model(True)
+    mod.ssm.initialize_known(initial_state, initial_state_cov)
+    res = mod.smooth(params)
+    mod = model(False)
+    mod.ssm.initialize_known(
+        ar @ initial_state + terms[1],
+        ar @ initial_state_cov @ ar.T + chol @ chol.T,
+    )
+    desired = mod.smooth(params)
+    assert_allclose(res.llf, desired.llf, rtol=1e-10)
+    assert_allclose(res.fittedvalues, desired.fittedvalues, rtol=1e-10)
+    assert_allclose(res.smoothed_state, desired.smoothed_state, rtol=1e-10)
+    assert_allclose(res.smoothed_state_cov, desired.smoothed_state_cov, rtol=1e-10)
+    fcast = res.get_forecast(3, **forecast_kwargs)
+    desired = desired.get_forecast(3, **forecast_kwargs)
+    assert_allclose(fcast.predicted_mean, desired.predicted_mean, rtol=1e-10)
+    assert_allclose(fcast.var_pred_mean, desired.var_pred_mean, rtol=1e-10)
+
+
+@pytest.mark.parametrize("use_pandas", [True, False])
+def test_start_params_variable_without_observations(use_pandas):
+    # Without an observed value of a variable, the starting parameters cannot
+    # be computed: a clear error, instead of the error of the VAR fitted to no
+    # observations ("maxlags must be smaller than the number of observations")
+    endog = np.random.default_rng(20261221).standard_normal((40, 3))
+    endog[:, 1] = np.nan
+    name = "y2"
+    if use_pandas:
+        endog = pd.DataFrame(endog, columns=["a", "b", "c"])
+        name = "b"
+    mod = varmax.VARMAX(endog, order=(1, 0))
+    match = rf"the variable\(s\) \['{name}'\] have no observed values"
+    with pytest.raises(ValueError, match=match):
+        _ = mod.start_params
+    with pytest.raises(ValueError, match=match):
+        mod.fit(disp=False)
+
+
+def test_variable_without_observations_given_params():
+    # With given parameters, a model with a variable without observations
+    # still filters and smooths. When the variable's error is uncorrelated
+    # with the others and it does not enter their equations, the model of the
+    # observed variables is the VAR of those variables alone
+    rng = np.random.default_rng(20261222)
+    data = rng.standard_normal((40, 3))
+    data[1:] += 0.5 * data[:-1]
+    data[:, 1] = np.nan
+    # A missing value of an observed variable, which the filter predicts
+    data[10, 0] = np.nan
+    endog = pd.DataFrame(data, columns=["a", "b", "c"])
+    mod = varmax.VARMAX(endog, order=(1, 0))
+    mod_ac = varmax.VARMAX(endog[["a", "c"]], order=(1, 0))
+    params_ac = pd.Series(
+        [0.1, -0.2, 0.5, 0.1, -0.2, 0.4, 1.2, 0.3, 0.9], index=mod_ac.param_names
+    )
+    params = pd.Series(0.0, index=mod.param_names)
+    params[params_ac.index] = params_ac
+    params[["intercept.b", "L1.b.b", "sqrt.var.b"]] = [0.3, 0.6, 1.5]
+
+    res = mod.smooth(params.to_numpy())
+    res_ac = mod_ac.smooth(params_ac.to_numpy())
+    assert np.isfinite(res_ac.llf)
+    assert_allclose(res.llf, res_ac.llf, rtol=1e-12)
+    assert_allclose(res.filtered_state[[0, 2]], res_ac.filtered_state, rtol=1e-10)
+    assert_allclose(res.smoothed_state[[0, 2]], res_ac.smoothed_state, rtol=1e-10)
+    # The smoothed missing variable is its unconditional mean, 0.3 / (1 - 0.6)
+    assert_allclose(res.smoothed_state[1], 0.75, rtol=1e-10)
+
+
+def test_start_params_partially_missing():
+    # Missing values of a variable with observed values are interpolated
+    # (linearly inside the sample, the nearest observed value at either end),
+    # so the starting parameters are those of the filled data
+    rng = np.random.default_rng(20261223)
+    filled = rng.standard_normal((40, 2))
+    filled[1:] += 0.5 * filled[:-1]
+    endog = filled.copy()
+    endog[:3, 0] = endog[-2:, 0] = endog[20:22, 1] = np.nan
+    filled[:3, 0] = filled[3, 0]
+    filled[-2:, 0] = filled[-3, 0]
+    step = (filled[22, 1] - filled[19, 1]) / 3
+    filled[20:22, 1] = filled[19, 1] + step * np.array([1.0, 2.0])
+    start_params = varmax.VARMAX(endog, order=(1, 0)).start_params
+    desired = varmax.VARMAX(filled, order=(1, 0)).start_params
+    assert_allclose(start_params, desired, rtol=1e-12)

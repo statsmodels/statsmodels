@@ -1,0 +1,8 @@
+- :meth:`~statsmodels.iolib.table.SimpleTable.as_text` made the title
+  and the rules above and below a table without data rows, such as the
+  empty impacts table of
+  :meth:`~statsmodels.tsa.statespace.news.NewsResults.summary_impacts`,
+  twice as wide as the header plus one character; they are as wide as
+  the header. The same happened when the last data row had a
+  decoration line (``row_dec_below``). Other tables are unchanged.
+  :pr:`11391`

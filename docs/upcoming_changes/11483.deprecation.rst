@@ -1,0 +1,6 @@
+- ``summary_params_2d`` of ``statsmodels.iolib.summary``, which
+  expects the equations in the rows of params while the results
+  of statsmodels have them in the columns, is deprecated;
+  ``summary_params_2dflat`` replaces it. It gives a
+  ``FutureWarning``, and will be removed after statsmodels 0.18
+  is released. :pr:`11483`

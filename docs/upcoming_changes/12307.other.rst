@@ -1,0 +1,8 @@
+- ``rainbowplot``, ``hdrboxplot``, ``scatter_ellipse``, ``dot_plot``
+  (``intervals``), ``ceres_resids`` and ``plot_ceres_residuals``
+  (``cond_means``), ``month_plot`` and ``quarter_plot`` accept pandas data with
+  nullable dtypes (such as ``Float64``, ``Int64`` and pyarrow dtypes) and treat
+  missing values (``pd.NA``) like NaN; they raised ``TypeError`` or
+  ``AttributeError`` before, ``hdrboxplot`` returned object arrays, and
+  ``month_plot`` and ``quarter_plot`` drew the mean of a season with missing
+  values from its other values. :issue:`12267`, :pr:`12307`

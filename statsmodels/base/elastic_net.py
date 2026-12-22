@@ -1,10 +1,17 @@
 import numpy as np
+import pandas as pd
+from pandas.api.types import is_integer_dtype
 
 from statsmodels.base.l1_slsqp import fit_l1_slsqp
 from statsmodels.base.model import Results
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import (
+    array_like,
+    is_default_index,
+    match_by_labels,
+    string_like,
+)
 
 """
 Elastic net regularization.
@@ -18,12 +25,12 @@ regularization.  The elastic net minimizes the objective function
 where nobs is the number of observations, or the sum of the frequency
 weights if the model has a ``wnobs`` attribute (GLM).
 
-The algorithm implemented here closely follows the implementation in
-the R glmnet package, documented here:
+The algorithm implemented here closely follows the coordinate descent
+algorithm of
 
-http://cran.r-project.org/web/packages/glmnet/index.html
-
-and here:
+Friedman, J., Hastie, T. and Tibshirani, R. (2010). Regularization paths
+for generalized linear models via coordinate descent. Journal of
+Statistical Software, 33(1), 1-22.
 
 http://www.jstatsoft.org/v33/i01/paper
 
@@ -41,6 +48,64 @@ def _nobs(model):
     expanded data.
     """
     return getattr(model, "wnobs", model.nobs)
+
+
+def _match_alpha(alpha, names, func, lookup=False):
+    """
+    Match the labels of a Series of penalty weights to the parameter names
+
+    Parameters
+    ----------
+    alpha : object
+        The penalty weight as given to ``fit_regularized``. Only a Series is
+        changed.
+    names : list
+        The names of the parameters that the weights belong to.
+    func : str
+        The name of the method, used in messages.
+    lookup : bool, optional
+        True if the fit reads the weights with ``alpha[k]``, which looks up
+        the label ``k`` of a Series. Such a Series with labels that are not
+        integers raised a ``KeyError``, and one with integer labels was read
+        by label, which is matching by label if the names are 0, 1, ...,
+        k - 1. In these cases it is matched by label regardless of the
+        option ``future.match_labels``. Otherwise a Series with integer
+        labels is returned unchanged unless it is matched, so that it is
+        read by label as before.
+
+    Returns
+    -------
+    object
+        `alpha` if it is not a Series. A Series with one value is the weight
+        of every parameter if there is more than one parameter, returned as
+        an array, or as a scalar if `lookup` is True. Other Series are paired
+        with the parameters by label or by position (see
+        ``match_by_labels``) and returned as an ndarray, except as described
+        under `lookup`.
+    """
+    if not isinstance(alpha, pd.Series):
+        return alpha
+    names = pd.Index(names)
+    if len(alpha) == 1 and len(names) != 1:
+        # one weight for all of the parameters, as an array of length 1 is,
+        # or as a scalar where alpha[k] is read
+        return alpha.iloc[0] if lookup else alpha.to_numpy()
+    # alpha[k] raises for labels that are not integers, and is the same as
+    # matching by label for the names 0, 1, ..., k - 1
+    integer_labels = is_integer_dtype(alpha.index.dtype)
+    match = match_by_labels(
+        alpha,
+        names=["alpha"],
+        func=func,
+        reference=names,
+        reference_name="the parameter names",
+        always=lookup and (not integer_labels or is_default_index(names)),
+        stacklevel=None,
+    )
+    alpha = match.arrays[0]
+    if lookup and integer_labels and not match.matched:
+        return alpha
+    return alpha.to_numpy()
 
 
 def _gen_npfuncs(k, L1_wt, alpha, loglike_kwds, score_kwds, hess_kwds):
@@ -132,7 +197,8 @@ def _coord_descent(model, alpha, L1_wt, start_params, maxiter, cnvrg_tol,
         if model_offset is None:
             model_offset = np.log(init_args.pop("exposure"))
         else:
-            model_offset += np.log(init_args.pop("exposure"))
+            # not in place, the offset is the array of the model
+            model_offset = model_offset + np.log(init_args.pop("exposure"))
 
     fgh_list = [
         _gen_npfuncs(k, L1_wt, alpha, loglike_kwds, score_kwds, hess_kwds)
@@ -144,11 +210,11 @@ def _coord_descent(model, alpha, L1_wt, start_params, maxiter, cnvrg_tol,
 
         # Sweep through the parameters
         params_save = params.copy()
+        full_sweep = not params_zero.any()
         for k in range(k_exog):
 
-            # Under the active set method, if a parameter becomes
-            # zero we do not try to change it again.
-            # TODO : give the user the option to switch this off
+            # Under the active set method, a parameter that becomes zero
+            # is skipped until the other parameters converge.
             if params_zero[k]:
                 continue
 
@@ -179,8 +245,13 @@ def _coord_descent(model, alpha, L1_wt, start_params, maxiter, cnvrg_tol,
         # Check for convergence
         pchange = np.max(np.abs(params - params_save))
         if pchange < cnvrg_tol:
-            converged = True
-            break
+            if full_sweep:
+                converged = True
+                break
+            # The parameters that are zero were skipped, so the next sweep
+            # goes through all parameters, and a parameter that does not
+            # stay zero is in the active set again.
+            params_zero[:] = False
 
     # Set approximate zero coefficients to be exactly zero
     params[np.abs(params) < zero_tol] = 0
@@ -262,28 +333,54 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
     maxiter : int, optional
         The maximum number of iteration cycles (an iteration cycle
         involves running coordinate descent on all variables).
-    alpha : scalar or array_like, optional
+    alpha : float or array_like, optional
         The penalty weight.  If a scalar, the same penalty weight
         applies to all variables in the model.  If a vector, it
         must have the same length as `params`, and contains a
-        penalty weight for each coefficient.
-    L1_wt : scalar, optional
+        penalty weight for each coefficient.  The index of a Series is
+        matched to the parameter names, see :ref:`labelled_inputs`.
+
+        .. versionchanged:: 0.16.0
+
+           For coordinate descent, a Series whose labels are not integers
+           is matched to the parameter names, and a Series with one value
+           is the weight of every parameter. Before, both raised an
+           exception.
+
+        .. versionchanged:: 0.16.0
+
+           An array with one value is the weight of every parameter, as a
+           scalar is. Before, it raised an IndexError with coordinate
+           descent.
+    L1_wt : float, optional
         The fraction of the penalty given to the L1 penalty term.
         Must be between 0 and 1 (inclusive).  If 0, the fit is
         a ridge fit, if 1 it is a lasso fit.
     start_params : array_like, optional
-        Starting values for `params`.
-    cnvrg_tol : scalar, optional
+        Starting values for `params`, one for each column of ``exog``.
+
+        .. versionchanged:: 0.16.0
+
+           A list or tuple is accepted, and integer values are converted to
+           float. Before, a list or tuple raised, and integer starting values
+           truncated the estimates of the coordinate descent to integers.
+    cnvrg_tol : float, optional
         If `params` changes by less than this amount (in sup-norm)
         in one iteration cycle, the algorithm terminates with
         convergence.
-    zero_tol : scalar, optional
+    zero_tol : float, optional
         Any estimated coefficient smaller than this value is
         replaced with zero.
     refit : bool, optional
         If True, the model is refit using only the variables that have
         non-zero coefficients in the regularized fit.  The refitted
         model is not regularized.
+
+        .. versionchanged:: 0.16.0
+
+           If the model's ``fit`` returns a results wrapper, the refit
+           results are wrapped in the same class, so that they use the
+           names of pandas data. Before, they were not wrapped.
     check_step : bool, optional
         If True, confirm that the first step is an improvement and search
         further if it is not.
@@ -319,8 +416,11 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
 
     Returns
     -------
-    Results
-        A results object.
+    RegularizedResultsWrapper or Results
+        If `refit` is False, the penalized estimates in a wrapped
+        RegularizedResults instance. If `refit` is True, an instance of the
+        results class of the model's fit with the estimates and covariance
+        of the refit, and zeros for the coefficients that are not selected.
 
     Notes
     -----
@@ -337,32 +437,32 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
     The ``var_weights`` of GLM are not part of ``n``.
 
     Every element of ``params`` is penalized, including the coefficient of
-    the constant, and the columns of ``exog`` are used as they are. R's
-    ``glmnet`` does not penalize the intercept and standardizes the columns by
-    default (``standardize=TRUE``). With a vector ``alpha`` the fit has the
-    estimates of ``glmnet``, where ``alpha`` is its ``lambda`` and ``L1_wt`` is
-    its ``alpha``:
+    the constant, and the columns of ``exog`` are used as they are. Elastic
+    net fits often leave the intercept unpenalized and standardize the
+    columns. A vector ``alpha`` gives the estimates of such a fit, with the
+    same penalty weight ``alpha`` and share ``L1_wt`` of the L1 penalty:
 
-    * To leave the constant unpenalized, as ``glmnet`` with
-      ``intercept=TRUE`` and ``standardize=FALSE`` does, give it the penalty
-      weight 0. If the constant is the first of the ``k`` columns of
-      ``exog``, use ``alpha * np.r_[0.0, np.ones(k - 1)]``.
-    * To standardize the columns, as ``standardize=TRUE`` does, let ``sd`` be
-      the standard deviations of the columns other than the constant, with the
-      divisor ``n`` (and the ``freq_weights`` as weights, if the model has
-      them). Use the weights ``alpha * np.r_[0.0, sd]`` for the lasso
-      (``L1_wt=1``). For other values of ``L1_wt``, divide the columns of
+    * To leave the constant unpenalized, give it the penalty weight 0. If the
+      constant is the first of the ``k`` columns of ``exog``, use
+      ``alpha * np.r_[0.0, np.ones(k - 1)]``.
+    * To standardize the columns, let ``sd`` be the standard deviations of
+      the columns other than the constant, with the divisor ``n`` (and the
+      ``freq_weights`` as weights, if the model has them). Use the weights
+      ``alpha * np.r_[0.0, sd]`` for the lasso (``L1_wt=1``). For other
+      values of ``L1_wt``, divide the columns of
       ``exog`` by ``sd``, fit with the weights
       ``alpha * np.r_[0.0, np.ones(k - 1)]`` and divide the estimated
       coefficients other than the constant by ``sd``. For the ridge penalty
       (``L1_wt=0``) the weights ``alpha * np.r_[0.0, sd**2]`` are the same fit
       as the standardized columns.
 
-    The estimates agree with those of ``glmnet`` up to the convergence
-    tolerances of the two algorithms. In R, use a family object such as
-    ``gaussian()``: the default ``family="gaussian"`` standardizes ``y`` and so
-    divides the weight of the L2 penalty, ``(1 - L1_wt) * alpha``, by the
-    standard deviation of ``y`` (with the divisor ``n``).
+    The estimates agree with those of such a fit up to the convergence
+    tolerances of the two algorithms. Fits of the Gaussian family that also
+    standardize the response, fitting ``endog / sd_y`` with the penalty
+    weight ``alpha / sd_y`` and multiplying the coefficients by ``sd_y``,
+    where ``sd_y`` is the standard deviation of ``endog`` computed as ``sd``
+    above, divide the weight of the L2 penalty, ``(1 - L1_wt) * alpha``, by
+    ``sd_y`` and leave that of the L1 penalty unchanged.
 
     When ``method`` is 'coord_descent', the computational approach
     used is to obtain a quadratic approximation to the smooth part of
@@ -371,7 +471,25 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
     -loglike/n + alpha*(1-L1_wt)*|params|_2^2/2
 
     then repeatedly optimize the L1 penalized version of this function
-    along coordinate axes.
+    along coordinate axes. A coefficient that becomes zero is skipped until
+    the other coefficients converge, and the fit converges only in a sweep
+    through all coefficients.
+
+    .. versionchanged:: 0.16.0
+
+       A coefficient that became zero is updated again once the other
+       coefficients converge. Before, it stayed zero, and the fit could
+       stop, with ``converged`` true and no warning, at estimates that do
+       not minimize the objective function, for example with an unpenalized
+       constant and regressors whose mean is not zero.
+
+    .. versionchanged:: 0.16.0
+
+       A model with both an offset and an exposure, such as a Poisson GLM,
+       is no longer changed by the fit. Before, the log of the exposure was
+       added to the offset of the model, so that later fits and predictions
+       used the wrong offset, or the fit raised a ValueError if the offset
+       was read-only.
 
     When ``method`` is 'l1_slsqp', the L1 penalized problem (L1_wt
     must be 1) is reformulated as a smooth constrained problem in
@@ -379,13 +497,13 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
     """
 
     k_exog = model.exog.shape[1]
+    start_params = array_like(
+        start_params, "start_params", optional=True, ndim=1, shape=(k_exog,)
+    )
 
     loglike_kwds = {} if loglike_kwds is None else loglike_kwds
     score_kwds = {} if score_kwds is None else score_kwds
     hess_kwds = {} if hess_kwds is None else hess_kwds
-
-    if np.isscalar(alpha):
-        alpha = alpha * np.ones(k_exog)
 
     method = string_like(
         method,
@@ -393,7 +511,26 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
         options=("coord_descent", "elastic_net", "l1_slsqp"),
         lower=False,
     )
-    if method in ("coord_descent", "elastic_net"):
+    coord_descent = method in ("coord_descent", "elastic_net")
+    alpha = _match_alpha(
+        alpha,
+        model.exog_names,
+        f"{type(model).__name__}.fit_regularized",
+        lookup=coord_descent,
+    )
+    if (
+        not np.isscalar(alpha)
+        and not isinstance(alpha, pd.Series)
+        and np.size(alpha) == 1
+        and k_exog != 1
+    ):
+        # an array with one value is the weight of every parameter, as a
+        # scalar and a Series with one value are
+        alpha = np.asarray(alpha).ravel()[0]
+    if np.isscalar(alpha):
+        alpha = alpha * np.ones(k_exog)
+
+    if coord_descent:
         params, itr, converged = _coord_descent(
             model, alpha, L1_wt, start_params, maxiter, cnvrg_tol,
             zero_tol, check_step, loglike_kwds, score_kwds, hess_kwds)
@@ -429,8 +566,11 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
         model1 = model.__class__(model.endog, model.exog[:, 0], **init_args)
         rslt = model1.fit(maxiter=0)
 
-    # fit may return a results or a results wrapper
+    # fit may return a results or a results wrapper; the refit results
+    # get the same wrapper, which uses the names of the model's data
+    wrapper = None
     if issubclass(rslt.__class__, wrap.ResultsWrapper):
+        wrapper = rslt.__class__
         klass = rslt._results.__class__
     else:
         klass = rslt.__class__
@@ -460,6 +600,8 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
     # Restore df in model class, see issue #1723 for discussion.
     model.df_model, model.df_resid = p, q
 
+    if wrapper is not None:
+        refit = wrapper(refit)
     return refit
 
 

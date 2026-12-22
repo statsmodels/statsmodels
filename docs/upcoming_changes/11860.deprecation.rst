@@ -1,0 +1,4 @@
+- ``d_gaussian`` in ``statsmodels.nonparametric.kernels`` is deprecated and
+  will be removed after statsmodels 0.18 is released. Nothing in statsmodels
+  uses it. It returns the derivative of the Gaussian kernel with respect to
+  ``x``; it returned twice that value. :pr:`11860`

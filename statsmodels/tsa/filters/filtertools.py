@@ -357,8 +357,8 @@ def recursive_filter(x, ar_coeff, init=None):
 
     where n_coeff = len(ar_coeff). The values before the first observation
     are ``init`` in reverse time order, ``y[-1] = init[0]``, ...,
-    ``y[-n_coeff] = init[n_coeff - 1]``, or zero if ``init`` is None. This is
-    the recursive filter of ``stats::filter`` in R. For example, with
+    ``y[-n_coeff] = init[n_coeff - 1]``, or zero if ``init`` is None. For
+    example, with
     ``ar_coeff=[0.5, 0.25]``, ``init=[1, 2]`` and ``x`` zero, y starts
     ``1, 0.75, 0.625``.
     """
@@ -478,8 +478,6 @@ def convolution_filter(x, filt, nsides=2):
 
     Notes
     -----
-    The filters are the convolution filters of ``stats::filter`` in R.
-
     If nsides == 1, x is filtered with its current and past values ::
 
         y[n] = filt[0]*x[n] + filt[1]*x[n-1] + ...

@@ -1,0 +1,5 @@
+- ``statsmodels.base.data.handle_data`` with ``missing="drop"`` and the rows
+  that a formula dropped (``missing_idx``) no longer raises a broadcast
+  error when a 1-d extra array, such as ``weights``, and a square 2-d extra
+  array, such as ``sigma``, are both given and the 1-d array has missing
+  values. :pr:`11619`

@@ -140,6 +140,8 @@ References
    Australia. OTexts.com/fpp3. Accessed on April 19th 2020.
 """
 
+from statsmodels.compat.pandas import deprecate_kwarg
+
 from collections import OrderedDict
 import contextlib
 import datetime as dt
@@ -159,7 +161,8 @@ from statsmodels.iolib.tableformatting import fmt_params
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.tools import Bunch, pinv_extended
+from statsmodels.tools.sm_exceptions import HessianInversionWarning
+from statsmodels.tools.tools import Bunch, _pinv_extended_scaled
 from statsmodels.tools.validation import (
     array_like,
     bool_like,
@@ -174,6 +177,10 @@ import statsmodels.tsa.exponential_smoothing._ets_smooth as smooth
 from statsmodels.tsa.exponential_smoothing.initialization import (
     _initialization_heuristic,
     _initialization_simple,
+)
+from statsmodels.tsa.statespace.tools import (
+    _COV_NOT_PSD_MESSAGE,
+    _cov_params_not_psd,
 )
 from statsmodels.tsa.tsatools import freq_to_period
 
@@ -276,7 +283,7 @@ class ETSModel(base.StateSpaceMLEModel):
 
         With 'estimated', the initial seasonal states are normalized to sum
         to 0 (additive seasonality) or to ``seasonal_periods``
-        (multiplicative seasonality), as in R's ``forecast::ets``: the first
+        (multiplicative seasonality): the first
         ``seasonal_periods - 1`` initial seasonal states are estimated and
         the last one, ``initial_seasonal.<m-1>``, is computed from them.
         If ``initial_seasonal.<m-1>`` is fixed or bounded, this does not
@@ -776,14 +783,14 @@ class ETSModel(base.StateSpaceMLEModel):
         exog : None
             ETS models have no exogenous variables.
         """
-        endog = np.require(data.orig_endog, requirements="WC")
+        endog = np.require(data.orig_endog, requirements=["W", "C"])
         if endog.ndim == 2 and endog.shape[1] == 1:
             # a single column: an (nobs, 1) array or a one-column DataFrame
-            endog = np.require(endog[:, 0], requirements="WC")
+            endog = np.require(endog[:, 0], requirements=["W", "C"])
         if endog.ndim != 1:
             raise ValueError("endog must be 1-dimensional")
         if endog.dtype != np.double:
-            endog = np.require(endog, requirements="WC", dtype=float)
+            endog = np.require(endog, requirements=["W", "C"], dtype=float)
         return endog, None
 
     @property
@@ -1185,6 +1192,31 @@ class ETSModel(base.StateSpaceMLEModel):
         results : ETSResults or ndarray
             The fitted model results, or the array of fitted parameters if
             `return_params` is True.
+
+        Notes
+        -----
+        The optimizer is L-BFGS-B with the bounds of the parameters (see
+        ``scipy.optimize.fmin_l_bfgs_b``). It approximates the gradient by
+        forward differences, with a step of ``epsilon=1e-8``, and it stops when
+        every element of the projected gradient of the average negative
+        loglikelihood is at most ``pgtol=1e-8``, or when an iteration reduces
+        it by a fraction of at most ``factr=10`` times the machine epsilon.
+        Each of them can be passed as a keyword argument. These defaults
+        assume parameters of order 1. The smoothing and damping parameters
+        are, but the initial level and trend, and additive initial seasonals,
+        are in the units of the data. The fit can then stop short of the
+        maximum of the loglikelihood, and often reports convergence when it
+        does. ``mle_retvals["message"]`` gives the reason why the optimizer
+        stopped. Smaller ``pgtol`` and ``factr``, or a fit that starts from
+        the estimate (``start_params`` set to the estimated ``params``), can
+        improve a fit.
+
+        .. versionchanged:: 0.16.0
+
+           The defaults of the optimizer are ``pgtol=1e-8`` and ``factr=10``.
+           They were ``pgtol=1e-5`` and ``factr=1e7``, the defaults of
+           ``scipy.optimize.fmin_l_bfgs_b``, with which fits stopped short of
+           the maximum more often.
         """
         param_index = self._check_param_index(param_index, not return_params)
 
@@ -1244,6 +1276,9 @@ class ETSModel(base.StateSpaceMLEModel):
             xhat = np.zeros((self.nobs, self._k_states_internal))
 
             kwargs["approx_grad"] = True
+            # Tighter than the defaults of SciPy (see the Notes)
+            kwargs.setdefault("pgtol", 1e-8)
+            kwargs.setdefault("factr", 10.0)
             with self.use_internal_loglike():
                 mlefit = super().fit(
                     params_without_fixed,
@@ -1679,6 +1714,21 @@ class ETSResults(base.StateSpaceMLEResults):
     results : tuple
         The fitted values and the states of the model at `params`, as
         returned by ``model.smooth(params, return_raw=True)``.
+
+    Notes
+    -----
+    The covariance matrix is a pseudo-inverse, and its rank decides whether
+    `summary` warns that the covariance matrix is singular. Both are computed
+    for the matrices scaled to a unit diagonal, so that they do not depend on
+    the units of the parameters.
+
+    .. versionchanged:: 0.16.0
+
+       The pseudo-inverse and the rank were computed for the unscaled
+       matrices, which cut off the directions of parameters with much less
+       information than others, such as the initial states of data in large
+       units: for an ETS model of data scaled by 1e6, the covariance matrix
+       could be wrong and `summary` warned that it was singular.
     """
 
     def __init__(self, model, params, results):
@@ -1774,13 +1824,20 @@ class ETSResults(base.StateSpaceMLEResults):
             self.cov_kwds["description"] = descriptions["approx"].format(
                 approx_type=approx_type_str
             )
+            if _cov_params_not_psd(self):
+                warnings.warn(
+                    _COV_NOT_PSD_MESSAGE,
+                    HessianInversionWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
         except np.linalg.LinAlgError:
-            self._rank = 0
+            # As for cov_type="none": no note on the rank in the summary
+            self._rank = np.nan
             k_params = len(self.params)
             self.cov_params_default = np.zeros((k_params, k_params)) * np.nan
-            self.cov_kwds["cov_type"] = (
-                "Covariance matrix could not be calculated: singular."
-                " information matrix."
+            self.cov_kwds["description"] = (
+                "Covariance matrix could not be calculated: the information"
+                " matrix is not finite or is singular."
             )
 
     def _cov_params_approx(self, approx_complex_step=True, approx_centered=False):
@@ -1819,7 +1876,7 @@ class ETSResults(base.StateSpaceMLEResults):
         for j, i in enumerate(reduced):
             if i in others:
                 jac[last, j] = -1
-        neg_cov_reduced, singular_values = pinv_extended(
+        neg_cov_reduced, singular_values = _pinv_extended_scaled(
             jac.T @ evaluated_hessian @ jac
         )
         neg_cov = np.zeros_like(evaluated_hessian) * np.nan
@@ -1937,29 +1994,12 @@ class ETSResults(base.StateSpaceMLEResults):
             gamma = self.smoothing_seasonal
             m = self.seasonal_periods
             k = np.asarray((h - 1) / m, dtype=int)
-        if self.damped_trend:
-            phi = self.damping_trend
         model = self.model.short_name
         if model == "ANN":
             return 1 + alpha**2 * (h - 1)
         elif model == "AAN":
             return 1 + (h - 1) * (
                 alpha**2 + alpha * beta * h + beta**2 * h / 6 * (2 * h - 1)
-            )
-        elif model == "AAdN":
-            return (
-                1
-                + alpha**2 * (h - 1)
-                + (
-                    (beta * phi * h)
-                    / ((1 - phi) ** 2)
-                    * (2 * alpha * (1 - phi) + beta * phi)
-                )
-                - (
-                    (beta * phi * (1 - phi**h))
-                    / ((1 - phi) ** 2 * (1 - phi**2))
-                    * (2 * alpha * (1 - phi**2) + beta * phi * (1 + 2 * phi - phi**h))
-                )
             )
         elif model == "ANA":
             return 1 + alpha**2 * (h - 1) + gamma * k * (2 * alpha + gamma)
@@ -1970,28 +2010,19 @@ class ETSResults(base.StateSpaceMLEResults):
                 * (alpha**2 + alpha * beta * h + (beta**2) / 6 * h * (2 * h - 1))
                 + gamma * k * (2 * alpha + gamma + beta * m * (k + 1))
             )
-        elif model == "AAdA":
-            return (
-                1
-                + alpha**2 * (h - 1)
-                + gamma * k * (2 * alpha + gamma)
-                + (beta * phi * h)
-                / ((1 - phi) ** 2)
-                * (2 * alpha * (1 - phi) + beta * phi)
-                - (
-                    (beta * phi * (1 - phi**h))
-                    / ((1 - phi) ** 2 * (1 - phi**2))
-                    * (2 * alpha * (1 - phi**2) + beta * phi * (1 + 2 * phi - phi**h))
-                )
-                + (
-                    (2 * beta * gamma * phi)
-                    / ((1 - phi) * (1 - phi**m))
-                    * (k * (1 - phi**m) - phi**m * (1 - phi ** (m * k)))
-                )
-            )
+        elif model in ("AAdN", "AAdA"):
+            # Sum the squared innovation weights (Hyndman et al., 2008,
+            # Table 6.2) to avoid cancellation as the damping tends to one.
+            h = np.asarray(steps, dtype=np.intp)
+            lags = np.arange(1, h.max(initial=1))
+            weights = alpha + beta * np.cumsum(self.damping_trend ** lags)
+            if model == "AAdA":
+                weights[m - 1 :: m] += gamma
+            return np.cumsum(np.r_[1.0, weights**2])[h - 1]
         else:
             raise NotImplementedError
 
+    @deprecate_kwarg("random_state", "rng")
     def simulate(
         self,
         nsimulations,
@@ -2058,6 +2089,11 @@ class ETSResults(base.StateSpaceMLEResults):
             creating a ``Generator`` in a future release. If `rng` is
             already a ``Generator`` or ``RandomState`` instance, that
             instance is used. Only used if `random_errors` is ``None``.
+
+            .. deprecated:: 0.15
+
+               random_state has been deprecated. In-line with SPEC-007, use
+               rng for passing a random number generator or seed.
 
         Returns
         -------
@@ -2563,6 +2599,12 @@ class ETSResults(base.StateSpaceMLEResults):
             for the models with additive errors and no multiplicative
             components, "ANN", "AAN", "AAdN", "ANA", "AAA" and "AAdA".
 
+            .. versionchanged:: 0.16.0
+
+               Exact prediction intervals for additive damped trends use a
+               stable forecast variance when the damping parameter is near or
+               equal to 1.
+
             .. deprecated:: 0.16.0
 
                Other values are treated as "exact". This is deprecated and
@@ -2806,7 +2848,7 @@ class PredictionResults:
         self.row_labels = getattr(self.predicted_mean, "index", None)
         # one value per prediction: with a start after the sample, the
         # forecasts before start are not predictions
-        self.endog = np.empty(end_dynamic - start + 1) * np.nan
+        self.endog = np.full(end_dynamic - start + 1, np.nan)
         # the observed values of the in-sample periods, also of those that
         # are predicted dynamically
         if start <= end:

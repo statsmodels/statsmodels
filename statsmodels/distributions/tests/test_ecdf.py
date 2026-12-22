@@ -104,6 +104,31 @@ class TestDistributions:
         npt.assert_array_equal(f.y, x[::-1])
         npt.assert_array_equal(f.x, y[::-1])
 
+    @pytest.mark.parametrize("vectorized", [True, False])
+    @pytest.mark.parametrize("power", [3.0, -2.0])
+    def test_monotone_fn_inverter_keywords(self, power, vectorized):
+        # fn only accepts a scalar if vectorized is False: float() of an
+        # array with more than one element raises.
+        def fn_scalar(x, power):
+            return float(x) ** power
+
+        def fn_array(x, power):
+            return x**power
+
+        grid = np.linspace(1.0, 4.0, 13)
+        fn = fn_array if vectorized else fn_scalar
+        inverse = monotone_fn_inverter(fn, grid, vectorized=vectorized, power=power)
+        values = grid**power
+        # exact at the grid, whether fn is increasing or decreasing
+        npt.assert_allclose(inverse(values), grid, rtol=1e-12)
+        # linear interpolation between the grid points: in the middle of two
+        # neighbouring values the inverse is the middle of the grid points
+        mid = (values[1:] + values[:-1]) / 2
+        npt.assert_allclose(inverse(mid), (grid[1:] + grid[:-1]) / 2, rtol=1e-12)
+        # a coarse inverse of x**power is close to the true inverse
+        probe = np.linspace(values.min(), values.max(), 7)
+        npt.assert_allclose(inverse(probe), probe ** (1 / power), rtol=2e-2)
+
     def test_ecdf_discrete(self):
         x = [3, 3, 1, 4]
         e = ECDFDiscrete(x)
@@ -113,6 +138,72 @@ class TestDistributions:
         e2 = ECDFDiscrete([3.5, 1.5, 1, 4], freq_weights=[2, 1, 1, 1])
         npt.assert_array_equal(e1.x, e2.x)
         npt.assert_array_equal(e1.y, e2.y)
+
+    @pytest.mark.parametrize("side", ["up", "", "middle", "leftright"])
+    @pytest.mark.parametrize(
+        "make",
+        [
+            lambda side: StepFunction([1, 2], [3, 4], side=side),
+            lambda side: ECDF([1, 2], side=side),
+            lambda side: ECDFDiscrete([1, 2], side=side),
+        ],
+        ids=["StepFunction", "ECDF", "ECDFDiscrete"],
+    )
+    def test_invalid_side(self, make, side):
+        with pytest.raises(ValueError, match="side can take the values"):
+            make(side)
+
+    @pytest.mark.parametrize("side", ["left", "right"])
+    def test_ecdf_matches_count(self, side):
+        # F(t) is the share of the observations with x <= t for the "right"
+        # (right-continuous) ecdf and with x < t for the "left" one. The
+        # data have many ties and the grid contains the data points.
+        rng = np.random.default_rng(8765)
+        x = rng.integers(0, 12, size=60) / 2
+        grid = np.r_[-np.inf, np.arange(-1, 7.25, 0.25), np.inf]
+        if side == "right":
+            expected = (x[None, :] <= grid[:, None]).mean(axis=1)
+        else:
+            expected = (x[None, :] < grid[:, None]).mean(axis=1)
+        ecdf = ECDF(x, side=side)
+        # the weights are k / nobs, computed by linspace
+        npt.assert_allclose(ecdf(grid), expected, rtol=1e-12)
+        # a list or a Series of the data, a 2-d grid and a scalar
+        npt.assert_allclose(ECDF(list(x), side=side)(grid), expected, rtol=1e-12)
+        npt.assert_allclose(ECDF(pd.Series(x), side=side)(grid), expected, rtol=1e-12)
+        npt.assert_allclose(
+            ecdf(grid[1:-1].reshape(-1, 3)),
+            expected[1:-1].reshape(-1, 3),
+            rtol=1e-12,
+        )
+        npt.assert_allclose(ecdf(2.5), expected[grid == 2.5][0], rtol=1e-12)
+
+    @pytest.mark.parametrize("side", ["left", "right"])
+    def test_ecdf_discrete_weighted_matches_count(self, side):
+        rng = np.random.default_rng(4321)
+        support = np.array([3.5, -1.0, 0.0, 7.25, 2.0, 5.0])  # not sorted
+        weights = rng.uniform(0.5, 4.0, size=support.shape[0])
+        grid = np.r_[-np.inf, np.arange(-2, 9, 0.5), np.inf]
+        # share of the weight on the support points <= t (or < t)
+        if side == "right":
+            reached = support[None, :] <= grid[:, None]
+        else:
+            reached = support[None, :] < grid[:, None]
+        expected = (reached * weights).sum(axis=1) / weights.sum()
+        ecdf = ECDFDiscrete(support, freq_weights=weights, side=side)
+        npt.assert_allclose(ecdf(grid), expected, rtol=1e-12)
+
+        # integer counts are the same as repeating the observations
+        counts = rng.integers(1, 5, size=support.shape[0], dtype=np.intp)
+        data = np.repeat(support, counts)
+        e_counts = ECDFDiscrete(support, freq_weights=counts, side=side)
+        e_data = ECDFDiscrete(data, side=side)
+        npt.assert_allclose(e_counts(grid), e_data(grid), rtol=1e-12)
+        if side == "right":
+            direct = (data[None, :] <= grid[:, None]).mean(axis=1)
+        else:
+            direct = (data[None, :] < grid[:, None]).mean(axis=1)
+        npt.assert_allclose(e_data(grid), direct, rtol=1e-12)
 
     def test_ecdf_data_modification(self):
         # GH9383

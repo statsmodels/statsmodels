@@ -1,0 +1,16 @@
+- ``TheilGLS`` and ``TheilRegressionResults`` of
+  ``statsmodels.sandbox.regression.penalized`` are now deprecated subclasses
+  of the classes in ``statsmodels.regression.penalized`` and give different
+  results. Their hat matrix used the sandwich covariance instead of the
+  inverse of the penalized cross-product, so ``hatmatrix_diag``,
+  ``hatmatrix_trace``, ``df_model``, ``df_resid``, ``share_data``, ``gcv``,
+  ``cv``, ``aicc`` and the weights of ``select_pen_weight`` were wrong. The
+  scale is now the error variance of the GLS fit without the restrictions,
+  which the estimator uses, so ``bse`` changes. ``gcv`` is
+  ``nobs * ssr / (nobs - edf)**2``, ``cv`` uses the whitened residuals and
+  ``aicc`` is on the scale of ``aic``. ``test_compatibility`` uses the GLS
+  estimate and the penalization weight and returns a named tuple of floats.
+  The model no longer stores ``res_gls``, ``sigma2_e``, ``xpxi`` and
+  ``normalized_cov_params`` of the last fit. ``compare_f_test``,
+  ``compare_lm_test``, ``compare_lr_test``, ``get_robustcov_results`` and the
+  HC covariances raise ``NotImplementedError``. :pr:`12352`

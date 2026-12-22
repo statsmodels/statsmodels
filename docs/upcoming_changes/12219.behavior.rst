@@ -1,0 +1,8 @@
+- With ``freq_weights``, the small sample correction of the cluster robust
+  covariance now counts the sum of the weights as the number of
+  observations, instead of the number of rows. This affects
+  ``cov_type="cluster"`` in ``GLM.fit`` and ``cov_cluster`` and
+  ``cov_cluster_2groups`` in ``statsmodels.stats.sandwich_covariance``. The
+  cluster robust standard errors of a model with ``freq_weights`` now equal
+  those of the data with each row repeated by its weight. Results of fits
+  with ``freq_weights`` and ``cov_type="cluster"`` change. :issue:`2827`, :pr:`12219`

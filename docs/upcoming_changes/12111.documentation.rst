@@ -1,0 +1,3 @@
+- Correct the parameter types of the GAM smoothers: ``include_intercept`` of
+  ``BSplines`` accepts one value per smooth term, and ``transform`` of the
+  univariate splines accepts any array_like. :pr:`12111`

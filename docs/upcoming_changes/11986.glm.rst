@@ -1,0 +1,3 @@
+- ``predict(which="prob")`` of ``TruncatedLFGeneralizedPoisson`` returns the
+  probabilities of the truncated distribution. It raised an
+  ``AttributeError``. :pr:`11986`

@@ -11,6 +11,8 @@ License: BSD-3
 import numpy as np
 
 from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.labels import _match_elementwise
+from statsmodels.tools.validation.validation import _to_float
 
 
 def _nan_reduction_result(arr, axis):
@@ -60,13 +62,34 @@ def mse(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass, for example
-    numpy matrices will silently produce an incorrect result.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame ``x2`` is paired with ``x1`` by position, with
+       a ``LabelMatchingWarning`` where matching it by label would change
+       the result. After statsmodels 0.18 is released, its index and the
+       columns of a DataFrame are matched to those of ``x1``, as they are
+       now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
 
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1, x2 = _match_elementwise(
+        x1, x2, names=["x1", "x2"], func="mse", same_shape=True
+    ).arrays
+    return _mse(x1, x2, axis)
+
+
+def _mse(x1, x2, axis):
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     return np.mean((x1 - x2) ** 2, axis=axis)
 
 
@@ -90,14 +113,29 @@ def rmse(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass, for example
-    numpy matrices will silently produce an incorrect result.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame ``x2`` is paired with ``x1`` by position, with
+       a ``LabelMatchingWarning`` where matching it by label would change
+       the result. After statsmodels 0.18 is released, its index and the
+       columns of a DataFrame are matched to those of ``x1``, as they are
+       now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
 
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
-    return np.sqrt(mse(x1, x2, axis=axis))
+    x1, x2 = _match_elementwise(
+        x1, x2, names=["x1", "x2"], func="rmse", same_shape=True
+    ).arrays
+    return np.sqrt(_mse(x1, x2, axis))
 
 
 def rmspe(y, y_hat, axis=0, zeros=np.nan):
@@ -118,19 +156,47 @@ def rmspe(y, y_hat, axis=0, zeros=np.nan):
     Returns
     -------
     rmspe : ndarray or float
-       Root Mean Squared Percentage Error along given axis.
+       Root Mean Squared Percentage Error along given axis, in percent.
+       Computed as ``100 * sqrt(mean(((y - y_hat) / y) ** 2))``.
+
+    Notes
+    -----
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
+    .. versionchanged:: 0.16.0
+
+       The factor of 100 was incorrectly applied inside the square root,
+       producing results that were ``sqrt(100)`` times too small.  Results
+       are now 10 times larger than in previous versions.
+
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame ``y_hat`` is paired with ``y`` by position, with a
+       ``LabelMatchingWarning`` where matching it by label would change
+       the result. After statsmodels 0.18 is released, its index and the
+       columns of a DataFrame are matched to those of ``y``, as they are
+       now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
 
     """
-    y_hat = np.asarray(y_hat)
-    y = np.asarray(y)
+    y, y_hat = _match_elementwise(
+        y, y_hat, names=["y", "y_hat"], func="rmspe", same_shape=True
+    ).arrays
+    y_hat = array_like(y_hat, "y_hat", mindim=None)
+    y = array_like(y, "y", mindim=None)
     error = y - y_hat
     loc = y != 0
     loc = loc.ravel()
-    # an integer error would truncate the percentage errors and cannot hold nan
-    percentage_error = np.full_like(error, zeros, dtype=np.result_type(error, 1.0))
+    percentage_error = np.full_like(error, zeros)
     percentage_error.flat[loc] = error.flat[loc] / y.flat[loc]
-    mspe = np.nanmean(percentage_error ** 2, axis=axis) * 100
-    return np.sqrt(mspe)
+    return np.sqrt(np.nanmean(percentage_error ** 2, axis=axis)) * 100
 
 
 def maxabs(x1, x2, axis=0):
@@ -153,12 +219,30 @@ def maxabs(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame ``x2`` is paired with ``x1`` by position, with
+       a ``LabelMatchingWarning`` where matching it by label would change
+       the result. After statsmodels 0.18 is released, its index and the
+       columns of a DataFrame are matched to those of ``x1``, as they are
+       now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
 
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1, x2 = _match_elementwise(
+        x1, x2, names=["x1", "x2"], func="maxabs", same_shape=True
+    ).arrays
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     absdiff = np.abs(x1 - x2)
     if absdiff.size == 0:
         # np.max has no identity element for an empty input
@@ -186,12 +270,30 @@ def meanabs(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame ``x2`` is paired with ``x1`` by position, with
+       a ``LabelMatchingWarning`` where matching it by label would change
+       the result. After statsmodels 0.18 is released, its index and the
+       columns of a DataFrame are matched to those of ``x1``, as they are
+       now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
 
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1, x2 = _match_elementwise(
+        x1, x2, names=["x1", "x2"], func="meanabs", same_shape=True
+    ).arrays
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     return np.mean(np.abs(x1 - x2), axis=axis)
 
 
@@ -215,12 +317,30 @@ def medianabs(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame ``x2`` is paired with ``x1`` by position, with
+       a ``LabelMatchingWarning`` where matching it by label would change
+       the result. After statsmodels 0.18 is released, its index and the
+       columns of a DataFrame are matched to those of ``x1``, as they are
+       now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
 
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1, x2 = _match_elementwise(
+        x1, x2, names=["x1", "x2"], func="medianabs", same_shape=True
+    ).arrays
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     return np.median(np.abs(x1 - x2), axis=axis)
 
 
@@ -244,12 +364,30 @@ def bias(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame ``x2`` is paired with ``x1`` by position, with
+       a ``LabelMatchingWarning`` where matching it by label would change
+       the result. After statsmodels 0.18 is released, its index and the
+       columns of a DataFrame are matched to those of ``x1``, as they are
+       now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
 
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1, x2 = _match_elementwise(
+        x1, x2, names=["x1", "x2"], func="bias", same_shape=True
+    ).arrays
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     return np.mean(x1 - x2, axis=axis)
 
 
@@ -273,12 +411,30 @@ def medianbias(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame ``x2`` is paired with ``x1`` by position, with
+       a ``LabelMatchingWarning`` where matching it by label would change
+       the result. After statsmodels 0.18 is released, its index and the
+       columns of a DataFrame are matched to those of ``x1``, as they are
+       now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
 
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1, x2 = _match_elementwise(
+        x1, x2, names=["x1", "x2"], func="medianbias", same_shape=True
+    ).arrays
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     return np.median(x1 - x2, axis=axis)
 
 
@@ -304,12 +460,30 @@ def vare(x1, x2, ddof=0, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame ``x2`` is paired with ``x1`` by position, with
+       a ``LabelMatchingWarning`` where matching it by label would change
+       the result. After statsmodels 0.18 is released, its index and the
+       columns of a DataFrame are matched to those of ``x1``, as they are
+       now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
 
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1, x2 = _match_elementwise(
+        x1, x2, names=["x1", "x2"], func="vare", same_shape=True
+    ).arrays
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     return np.var(x1 - x2, ddof=ddof, axis=axis)
 
 
@@ -335,12 +509,30 @@ def stde(x1, x2, ddof=0, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame ``x2`` is paired with ``x1`` by position, with
+       a ``LabelMatchingWarning`` where matching it by label would change
+       the result. After statsmodels 0.18 is released, its index and the
+       columns of a DataFrame are matched to those of ``x1``, as they are
+       now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
 
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1, x2 = _match_elementwise(
+        x1, x2, names=["x1", "x2"], func="stde", same_shape=True
+    ).arrays
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     return np.std(x1 - x2, ddof=ddof, axis=axis)
 
 
@@ -384,10 +576,26 @@ def iqr(x1, x2, axis=0):
        and ``axis=None`` with ``x1`` and ``x2`` of different shapes, now use
        the broadcast difference. They used to return 0 (length 1), or raise
        an error (scalar, and different shapes with ``axis=None``).
+       Singleton dimensions that are not reduced are preserved.
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame ``x2`` is paired with ``x1`` by position, with
+       a ``LabelMatchingWarning`` where matching it by label would change
+       the result. After statsmodels 0.18 is released, its index and the
+       columns of a DataFrame are matched to those of ``x1``, as they are
+       now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
 
     """
-    x1 = array_like(x1, "x1", dtype=None, mindim=None)
-    x2 = array_like(x2, "x2", dtype=None, mindim=None)
+    x1, x2 = _match_elementwise(
+        x1, x2, names=["x1", "x2"], func="iqr", same_shape=True
+    ).arrays
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     xdiff = x1 - x2
     if axis is None:
         xdiff = xdiff.ravel()
@@ -402,7 +610,7 @@ def iqr(x1, x2, axis=0):
     sl = [slice(None)] * xdiff.ndim
     sl[axis] = idx
     iqr = np.diff(xdiff[tuple(sl)], axis=axis)
-    iqr = np.squeeze(iqr)  # drop reduced dimension
+    iqr = np.squeeze(iqr, axis=axis)  # drop the reduced dimension only
     return iqr
 
 
@@ -416,7 +624,7 @@ def aic(llf, nobs, df_modelwc):
 
     Parameters
     ----------
-    llf : float or array_like of float
+    llf : float, ndarray or Series
         value of the loglikelihood
     nobs : int
         number of observations
@@ -425,7 +633,7 @@ def aic(llf, nobs, df_modelwc):
 
     Returns
     -------
-    aic : float
+    aic : float, ndarray or Series
         information criterion
 
     References
@@ -442,7 +650,7 @@ def aicc(llf, nobs, df_modelwc):
 
     Parameters
     ----------
-    llf : float or array_like of float
+    llf : float, ndarray or Series
         value of the loglikelihood
     nobs : int
         number of observations
@@ -451,13 +659,20 @@ def aicc(llf, nobs, df_modelwc):
 
     Returns
     -------
-    aicc : float
+    aicc : float, ndarray or Series
         information criterion
 
     Notes
     -----
     Returns +inf if the effective degrees of freedom, defined as
-    ``nobs - df_modelwc - 1.0``, is <= 0.
+    ``nobs - df_modelwc - 1.0``, is <= 0, with the type and shape of `llf`.
+
+    .. versionchanged:: 0.16.0
+
+       An ndarray or Series `llf` gives an ndarray or Series of +inf when
+       the effective degrees of freedom are <= 0. A float +inf was
+       returned. A nan `llf` gives nan, as when the degrees of freedom are
+       positive.
 
     References
     ----------
@@ -468,7 +683,8 @@ def aicc(llf, nobs, df_modelwc):
     if dof_eff > 0:
         return -2.0 * llf + 2.0 * df_modelwc * nobs / dof_eff
     else:
-        return np.inf
+        # the correction is +inf; adding it keeps the type and shape of llf
+        return -2.0 * llf + np.inf
 
 
 def bic(llf, nobs, df_modelwc):
@@ -477,7 +693,7 @@ def bic(llf, nobs, df_modelwc):
 
     Parameters
     ----------
-    llf : float or array_like of float
+    llf : float, ndarray or Series
         value of the loglikelihood
     nobs : int
         number of observations
@@ -486,14 +702,22 @@ def bic(llf, nobs, df_modelwc):
 
     Returns
     -------
-    bic : float
+    bic : float, ndarray or Series
         information criterion
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `nobs`, such as an int8 or uint8 NumPy integer, is converted to
+       double. Its log was half precision.
 
     References
     ----------
     https://en.wikipedia.org/wiki/Bayesian_information_criterion
 
     """
+    nobs = _to_float(nobs)
     return -2.0 * llf + np.log(nobs) * df_modelwc
 
 
@@ -503,7 +727,7 @@ def hqic(llf, nobs, df_modelwc):
 
     Parameters
     ----------
-    llf : float or array_like of float
+    llf : float, ndarray or Series
         value of the loglikelihood
     nobs : int
         number of observations
@@ -512,14 +736,22 @@ def hqic(llf, nobs, df_modelwc):
 
     Returns
     -------
-    hqic : float
+    hqic : float, ndarray or Series
         information criterion
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `nobs`, such as an int8 or uint8 NumPy integer, is converted to
+       double. Its log was half precision.
 
     References
     ----------
     Wikipedia does not say much
 
     """
+    nobs = _to_float(nobs)
     return -2.0 * llf + 2 * np.log(np.log(nobs)) * df_modelwc
 
 
@@ -532,7 +764,7 @@ def aic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Parameters
     ----------
-    sigma2 : float
+    sigma2 : float, ndarray or Series
         estimate of the residual variance or determinant of Sigma_hat in the
         multivariate case. If islog is true, then it is assumed that sigma
         is already log-ed, for example logdetSigma.
@@ -545,7 +777,7 @@ def aic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Returns
     -------
-    aic : float
+    aic : float, ndarray or Series
         information criterion
 
     Notes
@@ -571,13 +803,18 @@ def aic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     See, for example, lecture notes by Herman Bierens.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `sigma2` is converted to double. Its log was half precision
+       for int8 and uint8 values.
+
     References
     ----------
     https://en.wikipedia.org/wiki/Akaike_information_criterion
 
     """
     if not islog:
-        sigma2 = np.log(sigma2)
+        sigma2 = np.log(_to_float(sigma2))
     return sigma2 + aic(0, nobs, df_modelwc) / nobs
 
 
@@ -587,7 +824,7 @@ def aicc_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Parameters
     ----------
-    sigma2 : float
+    sigma2 : float, ndarray or Series
         estimate of the residual variance or determinant of Sigma_hat in the
         multivariate case. If islog is true, then it is assumed that sigma
         is already log-ed, for example logdetSigma.
@@ -600,7 +837,7 @@ def aicc_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Returns
     -------
-    aicc : float
+    aicc : float, ndarray or Series
         information criterion
 
     Notes
@@ -609,13 +846,18 @@ def aicc_sigma(sigma2, nobs, df_modelwc, islog=False):
     information criteria. These should be used to compare for comparable
     models.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `sigma2` is converted to double. Its log was half precision
+       for int8 and uint8 values.
+
     References
     ----------
     https://en.wikipedia.org/wiki/Akaike_information_criterion#AICc
 
     """
     if not islog:
-        sigma2 = np.log(sigma2)
+        sigma2 = np.log(_to_float(sigma2))
     return sigma2 + aicc(0, nobs, df_modelwc) / nobs
 
 
@@ -625,7 +867,7 @@ def bic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Parameters
     ----------
-    sigma2 : float
+    sigma2 : float, ndarray or Series
         estimate of the residual variance or determinant of Sigma_hat in the
         multivariate case. If islog is true, then it is assumed that sigma
         is already log-ed, for example logdetSigma.
@@ -638,7 +880,7 @@ def bic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Returns
     -------
-    bic : float
+    bic : float, ndarray or Series
         information criterion
 
     Notes
@@ -647,13 +889,19 @@ def bic_sigma(sigma2, nobs, df_modelwc, islog=False):
     information criteria. These should be used to compare for comparable
     models.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `sigma2` and an integer `nobs`, such as an int8 or uint8
+       NumPy integer, are converted to double. Their log was half precision for int8 and
+       uint8 values.
+
     References
     ----------
     https://en.wikipedia.org/wiki/Bayesian_information_criterion
 
     """
     if not islog:
-        sigma2 = np.log(sigma2)
+        sigma2 = np.log(_to_float(sigma2))
     return sigma2 + bic(0, nobs, df_modelwc) / nobs
 
 
@@ -663,7 +911,7 @@ def hqic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Parameters
     ----------
-    sigma2 : float
+    sigma2 : float, ndarray or Series
         estimate of the residual variance or determinant of Sigma_hat in the
         multivariate case. If islog is true, then it is assumed that sigma
         is already log-ed, for example logdetSigma.
@@ -676,7 +924,7 @@ def hqic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Returns
     -------
-    hqic : float
+    hqic : float, ndarray or Series
         information criterion
 
     Notes
@@ -685,13 +933,19 @@ def hqic_sigma(sigma2, nobs, df_modelwc, islog=False):
     information criteria. These should be used to compare for comparable
     models.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `sigma2` and an integer `nobs`, such as an int8 or uint8
+       NumPy integer, are converted to double. Their log was half precision for int8 and
+       uint8 values.
+
     References
     ----------
     xxx
 
     """
     if not islog:
-        sigma2 = np.log(sigma2)
+        sigma2 = np.log(_to_float(sigma2))
     return sigma2 + hqic(0, nobs, df_modelwc) / nobs
 
 

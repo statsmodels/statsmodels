@@ -7,6 +7,7 @@ License: BSD-3
 """
 
 from io import StringIO
+import re
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
@@ -15,7 +16,7 @@ import pytest
 
 from statsmodels import datasets
 from statsmodels.base._constraints import fit_constrained
-from statsmodels.discrete.discrete_model import Logit, Poisson
+from statsmodels.discrete.discrete_model import Logit, Poisson, Probit
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
@@ -226,6 +227,43 @@ class TestPoissonConstrained1c(CheckPoissonConstrainedMixin):
         cls.res1m = mod.fit_constrained(constr, method="newton", disp=0)
 
 
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0", "cluster"])
+def test_poisson_fit_constrained_cov_type(cov_type):
+    # The constraint x1 = x2 is the same as a model with the sum of x1 and
+    # x2 as one regressor. The covariance of the parameters is the covariance
+    # of the restricted model, mapped to the original parameters.
+    rng = np.random.default_rng(20261212)
+    nobs = 200
+    x = rng.normal(size=(nobs, 3))
+    exog = add_constant(x)
+    exposure = rng.uniform(1, 2, size=nobs)
+    mu = exposure * np.exp(0.2 + 0.3 * x[:, 0] + 0.3 * x[:, 1] - 0.2 * x[:, 2])
+    endog = rng.poisson(mu)
+    kwds = {}
+    if cov_type == "cluster":
+        kwds["cov_kwds"] = {"groups": np.repeat(np.arange(40), 5)}
+
+    mod = Poisson(endog, exog, exposure=exposure)
+    res = mod.fit_constrained("x1 = x2", cov_type=cov_type, disp=0, **kwds)
+
+    exog_r = np.column_stack((exog[:, 0], exog[:, 1] + exog[:, 2], exog[:, 3]))
+    mod_r = Poisson(endog, exog_r, exposure=exposure)
+    res_r = mod_r.fit(cov_type=cov_type, disp=0, **kwds)
+    # parameters of the model = transformation of those of the restricted model
+    transf = np.array([[1, 0, 0], [0, 1, 0], [0, 1, 0], [0, 0, 1]])
+    assert_allclose(res.params, transf @ res_r.params, rtol=1e-6)
+    assert_allclose(
+        res.cov_params(), transf @ res_r.cov_params() @ transf.T, rtol=1e-5, atol=1e-12
+    )
+    assert_allclose(res.llf, res_r.llf, rtol=1e-10)
+    # the covariance type changes the standard errors
+    res_nr = mod.fit_constrained("x1 = x2", disp=0)
+    if cov_type == "nonrobust":
+        assert_allclose(res.bse, res_nr.bse, rtol=1e-12)
+    else:
+        assert np.abs(res.bse / res_nr.bse - 1).max() > 0.01
+
+
 class TestPoissonNoConstrained(CheckPoissonConstrainedMixin):
 
     @classmethod
@@ -343,6 +381,39 @@ class TestPoissonConstrained2c(CheckPoissonConstrainedMixin):
         cls.res1m = mod.fit_constrained(
             constr, method="bfgs", disp=0, start_params=cls.res1[0]
         )
+
+
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0", "cluster"])
+def test_poisson_fit_constrained_cov_type_attributes(cov_type):
+    # The results of fit_constrained have the cov_type of the fit, the
+    # summary and cov_kwds were those of a nonrobust covariance
+    rng = np.random.default_rng(20261212)
+    nobs = 100
+    x = rng.normal(size=(nobs, 2))
+    exog = add_constant(x)
+    endog = rng.poisson(np.exp(0.2 + 0.3 * x[:, 0] + 0.3 * x[:, 1]))
+    groups = np.repeat(np.arange(20), 5)
+    kwds = {}
+    if cov_type == "cluster":
+        kwds["cov_kwds"] = {"groups": groups}
+
+    mod = Poisson(endog, exog)
+    res = mod.fit_constrained("x1 = x2", cov_type=cov_type, disp=0, **kwds)
+    res_r = res.results_constrained
+    assert res.cov_type == cov_type
+    assert res.cov_kwds["description"] == res_r.cov_kwds["description"]
+    assert re.search(rf"Covariance Type:\s+{cov_type}\b", str(res.summary()))
+    if cov_type == "cluster":
+        assert_equal(res.cov_kwds["groups"], groups)
+    else:
+        assert "groups" not in res.cov_kwds
+    # the constrained parameters have the same standard error
+    assert_allclose(res.bse[1], res.bse[2], rtol=1e-12)
+    # the reported covariance is the one of the cov_type
+    res_nr = mod.fit_constrained("x1 = x2", disp=0)
+    assert_allclose(res.params, res_nr.params, rtol=1e-8)
+    if cov_type != "nonrobust":
+        assert np.abs(res.bse / res_nr.bse - 1).max() > 0.01
 
 
 class TestGLMPoissonConstrained1a(CheckPoissonConstrainedMixin):
@@ -556,6 +627,44 @@ class TestGLMLogitConstrained2(CheckGLMConstrainedMixin):
         assert_allclose(res_wrap.params, res2.params, rtol=1e-6)
 
 
+@pytest.mark.parametrize("model_class", [Logit, Probit])
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0", "cluster"])
+def test_binary_fit_constrained_cov_type_attributes(model_class, cov_type):
+    # The results of fit_constrained have the cov_type of the fit, the
+    # summary and cov_kwds were those of a nonrobust covariance
+    rng = np.random.default_rng(20261213)
+    nobs = 200
+    x = rng.normal(size=(nobs, 2))
+    exog = add_constant(x)
+    prob = 1 / (1 + np.exp(-(0.2 + 0.4 * x[:, 0] + 0.4 * x[:, 1])))
+    endog = (rng.uniform(size=nobs) < prob).astype(int)
+    groups = np.repeat(np.arange(40), 5)
+    kwds = {}
+    if cov_type == "cluster":
+        kwds["cov_kwds"] = {"groups": groups}
+
+    mod = model_class(endog, exog)
+    res = mod.fit_constrained(
+        "x1 = x2", cov_type=cov_type, disp=0, **kwds
+    )
+    res_r = res.results_constrained
+    assert res.cov_type == cov_type
+    assert res.cov_kwds["description"] == res_r.cov_kwds["description"]
+    assert re.search(rf"Covariance Type:\s+{cov_type}\b", str(res.summary()))
+    if cov_type == "cluster":
+        assert_equal(res.cov_kwds["groups"], groups)
+    else:
+        assert "groups" not in res.cov_kwds
+    # the constrained parameters have the same standard error
+    assert_allclose(res.bse[1], res.bse[2], rtol=1e-12)
+    # the reported covariance is the robust one, which is close to the
+    # nonrobust one in a correctly specified model
+    res_nr = mod.fit_constrained("x1 = x2", disp=0)
+    assert_allclose(res.params, res_nr.params, rtol=1e-8)
+    if cov_type != "nonrobust":
+        assert np.abs(res.bse / res_nr.bse - 1).max() > 1e-3
+
+
 class TestGLMLogitConstrained2HC(CheckGLMConstrainedMixin):
 
     @classmethod
@@ -624,29 +733,36 @@ class TestLogitConstrained2HC(CheckGLMConstrainedMixin):
         return
 
 
-def junk():  # FIXME: make this into a test, or move/remove
-    # Singular Matrix in mod1a.fit()
+def test_poisson_constrained_interaction():
+    """Check a shared smoking effect in a Poisson model with person-years as exposure.
 
-    # same as Stata default
-    formula2 = "deaths ~ C(agecat) + C(smokes) : C(agecat)"
+    Age groups 3 and 4 share a smoking rate ratio. The constrained fit is
+    compared with an unconstrained fit of an equivalent design that has a
+    single smoking column for age groups 3 and 4. The shared coefficient
+    depends on the exposure, so the comparison fails if the exposure is
+    dropped or changed in either fit.
+    """
+    model = Poisson.from_formula(
+        "deaths ~ C(agecat) + smokes:C(agecat)", data=data, exposure=data["pyears"]
+    )
+    effect3 = "smokes:C(agecat)[3]"
+    effect4 = "smokes:C(agecat)[4]"
+    names = list(model.exog_names)
+    R = np.zeros((1, len(names)))
+    R[0, names.index(effect3)] = 1
+    R[0, names.index(effect4)] = -1
+    result = model.fit_constrained((R, np.zeros(1)), disp=False)
+    assert_allclose(result.params[effect3], result.params[effect4], rtol=1e-10)
 
-    mod = Poisson.from_formula(formula2, data=data, exposure=data["pyears"].values)
-
-    mod.fit()
-
-    constraints = "C(smokes)[T.1]:C(agecat)[3] = C(smokes)[T.1]:C(agec`at)[4]"
-
-    mgr = FormulaManager()
-    lc = mgr.get_linear_constraints(mod.exog_names).linear_constraint(constraints)
-    R, q = lc.coefs, lc.constants
-
-    mod.fit_constrained(R, q, fit_kwds={"method": "bfgs"})
-
-    # example without offset
-    formula1a = "deaths ~ logpyears + smokes + C(agecat)"
-    mod1a = Poisson.from_formula(formula1a, data=data)
-
-    mod1a.fit()
-    constr = "C(agecat)[T.4] = C(agecat)[T.5]"
-    lc_1a = mgr.get_linear_constraints(constr, mod1a.exog_names)
-    mod1a.fit_constrained(lc_1a.coefs, lc_1a.constants, fit_kwds={"method": "newton"})
+    agecat = data["agecat"]
+    smokes = data["smokes"].astype(float)
+    exog = pd.DataFrame({f"age{a}": (agecat == a).astype(float) for a in range(1, 6)})
+    for a in (1, 2, 5):
+        exog[f"smokes_age{a}"] = smokes * (agecat == a)
+    exog["smokes_age34"] = smokes * agecat.isin([3, 4])
+    result_pooled = Poisson(data["deaths"], exog, exposure=data["pyears"]).fit(
+        disp=False
+    )
+    assert_allclose(
+        result.params[effect3], result_pooled.params["smokes_age34"], rtol=1e-8
+    )

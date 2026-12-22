@@ -1,0 +1,16 @@
+- With counts that are not overdispersed, the fits of ``NegativeBinomial``
+  (nb1, nb2), ``NegativeBinomialP`` and ``ZeroInflatedNegativeBinomialP``
+  return the Poisson (zero-inflated Poisson) estimate with alpha = 0 when it
+  is the maximum of the log-likelihood over alpha >= 0, with every
+  ``method``. They stopped at a small alpha below the maximum,
+  ``method="newton"`` with a ConvergenceWarning, and ``method="ncg"`` at a
+  negative alpha with a log-likelihood of nan. The estimate of the
+  optimizer is kept if its log-likelihood is higher, if the Poisson
+  (zero-inflated Poisson) fit does not converge, and with ``maxiter=0``,
+  which returns the results at ``start_params``. The fits over log(alpha)
+  accept ``start_params`` with alpha = 0, such as the ``params`` of a fit at
+  the limit, and start the optimizer at alpha = 0.05. At alpha = 0,
+  ``mle_retvals`` holds only ``converged`` and ``warnflag``,
+  ``get_distribution`` and ``predict(which="prob")`` give the Poisson
+  (zero-inflated Poisson) distribution, and ``lnalpha`` is -inf. Results for
+  overdispersed counts do not change. :issue:`3863`, :pr:`12293`

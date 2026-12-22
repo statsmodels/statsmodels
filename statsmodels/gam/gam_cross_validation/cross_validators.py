@@ -5,8 +5,6 @@ Author: Luca Puggini
 
 """
 
-from statsmodels.compat.python import with_metaclass
-
 from abc import ABCMeta, abstractmethod
 
 import numpy as np
@@ -14,7 +12,7 @@ import numpy as np
 from statsmodels.tools.rng_qrng import check_random_state
 
 
-class BaseCrossValidator(with_metaclass(ABCMeta)):
+class BaseCrossValidator(metaclass=ABCMeta):
     """
     Base class for cross-validation iterators
 
@@ -22,7 +20,7 @@ class BaseCrossValidator(with_metaclass(ABCMeta)):
     ``KFold`` or ``LeavePOut``.
     """
 
-    def __init__(self):
+    def __init__(self):  # noqa: B027
         pass
 
     @abstractmethod
@@ -68,7 +66,7 @@ class KFold(BaseCrossValidator):
 
         Parameters
         ----------
-        X : array_like
+        X : ndarray
             Data used only to determine the number of observations.
         y : array_like, optional
             Unused, present for signature compatibility.

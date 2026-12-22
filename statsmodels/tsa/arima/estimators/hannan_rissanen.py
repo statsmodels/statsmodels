@@ -12,6 +12,7 @@ from scipy.signal import lfilter
 from statsmodels.regression.linear_model import OLS, yule_walker
 from statsmodels.tools.sm_exceptions import EstimationWarning
 from statsmodels.tools.tools import Bunch
+from statsmodels.tools.validation.validation import _check_complex
 from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
 from statsmodels.tsa.arima.params import SARIMAXParams
 from statsmodels.tsa.arima.specification import SARIMAXSpecification
@@ -129,6 +130,12 @@ def hannan_rissanen(endog, ar_order=0, ma_order=0,
     non-stationary / non-invertible parameters in the second stage will throw
     an exception.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Brockwell, Peter J., and Richard A. Davis. 2016.
@@ -137,6 +144,7 @@ def hannan_rissanen(endog, ar_order=0, ma_order=0,
        "Automatic Modeling Methods for Univariate Series."
        A Course in Time Series Analysis, 171-201.
     """
+    endog = _check_complex(endog, "endog")
     spec = SARIMAXSpecification(endog, ar_order=ar_order, ma_order=ma_order, seasonal_order=seasonal_order)
 
     if spec.max_seasonal_ar_order > 0 or spec.max_seasonal_ma_order > 0:

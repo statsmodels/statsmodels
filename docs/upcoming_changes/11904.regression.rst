@@ -1,0 +1,4 @@
+- ``GMM`` models without ``exog``,
+  ``GMM(endog, None, None, k_moms=..., k_params=...)``, can be fitted; ``fit``
+  raised a ``TypeError``, and with an instrument and no ``k_params`` the model
+  raised an ``AttributeError``. :issue:`2633`, :pr:`11904`

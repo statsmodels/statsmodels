@@ -1,0 +1,3 @@
+- ``test_mvmean`` supports a single-variable ``(nobs, 1)`` sample, where it
+  previously raised ``LinAlgError`` from a zero-dimensional covariance. The
+  statistic and p-value agree with the square of a one-sample t-test. :pr:`11303`

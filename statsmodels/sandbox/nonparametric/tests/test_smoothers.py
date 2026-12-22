@@ -6,11 +6,62 @@ License: BSD-3
 """
 
 import numpy as np
+from numpy.polynomial import Polynomial
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pytest
 
+from statsmodels.nonparametric.kernel_regression import KernelReg
 from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.sandbox.nonparametric import kernels, smoothers
+
+pytestmark = [
+    pytest.mark.filterwarnings(
+        r"ignore:statsmodels\.sandbox\.nonparametric\.smoothers\."
+        "(KernelSmoother|PolySmoother) is deprecated:FutureWarning"
+    ),
+    # KernelSmoother uses the kernels at their old location, which have the
+    # smoothing methods
+    pytest.mark.filterwarnings(
+        r"ignore:statsmodels\.sandbox\.nonparametric\.kernels\.\w+ has moved "
+        "to:FutureWarning"
+    ),
+]
+
+
+def test_kernelsmoother_deprecated():
+    rs = np.random.RandomState(12345)
+    x = np.linspace(-2, 2, 200)
+    y = x**2 + rs.normal(scale=0.2, size=200)
+    with pytest.warns(
+        FutureWarning,
+        match=r"statsmodels\.sandbox\.nonparametric\.smoothers\.KernelSmoother is",
+    ) as rec:
+        ks = smoothers.KernelSmoother(x, y)
+    assert rec[0].filename == __file__
+    # the replacement named in the message gives the same values; the
+    # default kernel is Gaussian with bandwidth 1
+    xg = np.array([-1.0, 0.0, 0.5, 1.0])
+    kr = KernelReg(
+        y, x, var_type="c", reg_type="lc", bw=[1.0], rng=np.random.default_rng(0)
+    )
+    assert_allclose(ks.predict(xg), kr.fit(xg)[0], rtol=1e-12)
+
+
+def test_polysmoother_deprecated():
+    rs = np.random.RandomState(987567)
+    x = np.linspace(-1, 2, 100)
+    y = 1 + x + x**2 + x**3 + 0.5 * rs.randn(100)
+    with pytest.warns(
+        FutureWarning,
+        match=r"statsmodels\.sandbox\.nonparametric\.smoothers\.PolySmoother is",
+    ) as rec:
+        ps = smoothers.PolySmoother(2, x)
+    assert rec[0].filename == __file__
+    ps.fit(y)
+    # the replacement named in the message gives the same values
+    poly = Polynomial.fit(x, y, 2)
+    assert_allclose(ps.coef.ravel(), poly.convert().coef, rtol=1e-12)
+    assert_allclose(ps.predict(x), poly(x), rtol=1e-12)
 
 
 class CheckSmoother:
@@ -205,7 +256,8 @@ class TestKernelSmoother:
 
     def test_predict_scalar_matches_kernel_smooth(self):
         result = self.ks.predict(0.5)
-        expected = self.ks.Kernel.smooth(self.x, self.y, 0.5)
+        with pytest.warns(FutureWarning, match=r"CustomKernel\.smooth is not used"):
+            expected = self.ks.Kernel.smooth(self.x, self.y, 0.5)
         assert_allclose(result, expected)
 
     def test_predict_array_matches_elementwise_scalar_predict(self):

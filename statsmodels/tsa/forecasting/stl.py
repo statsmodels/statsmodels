@@ -399,7 +399,8 @@ class STLForecastResults:
             # If `dynamic=False`, then no dynamic predictions
             dynamic = None
         nobs = self._nobs
-        dynamic, _ = _check_dynamic(dynamic, start, end, nobs)
+        # _check_dynamic takes the location after the last prediction
+        dynamic, _ = _check_dynamic(dynamic, start, end + out_of_sample + 1, nobs)
         in_sample_end = end + 1 if dynamic is None else dynamic
         seasonal = np.asarray(self._result.seasonal)
         predictions = seasonal[start:in_sample_end]
@@ -439,6 +440,15 @@ class STLForecastResults:
         period = self.period
         seasonal = np.asarray(self._result.seasonal)
         offset = self._nobs if offset is None else offset
+        if offset < period:
+            # Only dynamic prediction passes an offset before the end
+            raise ValueError(
+                "Dynamic prediction cannot begin before observation "
+                f"{period}, one seasonal period after the start of the "
+                "sample: the seasonal component is forecast by repeating "
+                "its values in the period before the dynamic prediction "
+                "begins."
+            )
         seasonal = seasonal[offset - period : offset]
         seasonal = np.tile(seasonal, steps // period + ((steps % period) != 0))
         seasonal = seasonal[:steps]
@@ -514,7 +524,15 @@ class STLForecastResults:
             Prior to this observation, true endogenous values will be used for
             prediction; starting with this observation and continuing through
             the end of prediction, forecasted endogenous values will be used
-            instead.
+            instead. Dynamic prediction must begin one seasonal period or
+            more after the start of the sample.
+
+            .. versionchanged:: 0.16.0
+
+               Dynamic prediction that begins in the first seasonal period
+               raises a ``ValueError``. When it began right after `start`,
+               the seasonal component at `start` was used in every period;
+               otherwise a ``ValueError`` from broadcasting was raised.
         **kwargs
             Additional arguments may be required for forecasting beyond the
             end of the sample. These arguments are passed into the time

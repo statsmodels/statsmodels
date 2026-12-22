@@ -1,0 +1,3 @@
+- ``WLS.fit`` returns ``WLSResults``, which has ``get_influence``, so that
+  ``outlier_test``, ``influence_plot`` and ``plot_leverage_resid2`` work for
+  WLS results. :issue:`9486`, :pr:`12172`

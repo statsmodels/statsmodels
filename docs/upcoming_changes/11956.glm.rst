@@ -1,0 +1,3 @@
+- ``PoissonDiagnostic.test_poisson_zeroinflation`` raises a ``ValueError`` for
+  a ``method`` other than ``"prob"`` or ``"broek"``. It raised an
+  ``UnboundLocalError``. :pr:`11956`

@@ -7,8 +7,6 @@ for continuous integration. However, this file can be used to re-run (slow)
 large-sample Monte Carlo tests.
 """
 
-from statsmodels.compat.pandas import QUARTER_END
-
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
@@ -51,7 +49,7 @@ def simulate_k_factor1(nobs=1000, rng=None):
     # Recast to datetime and then back to period to resample
     log_levels_Q = np.log(levels_M)
     log_levels_Q.index = log_levels_Q.index.to_timestamp()
-    log_levels_Q = log_levels_Q.resample(QUARTER_END).sum().iloc[:-1] * 100
+    log_levels_Q = log_levels_Q.resample("QE").sum().iloc[:-1] * 100
     log_levels_Q.index = log_levels_Q.index.to_period()
 
     # This is an alternative way to compute the quarterly levels
@@ -137,7 +135,7 @@ def simulate_k_factors3_blocks2(nobs=1000, idiosyncratic_ar1=False):
 
     log_levels_Q = np.log(levels_M)
     log_levels_Q.index = log_levels_Q.index.to_timestamp()
-    log_levels_Q = log_levels_Q.resample(QUARTER_END).sum().iloc[:-1] * 100
+    log_levels_Q = log_levels_Q.resample("QE").sum().iloc[:-1] * 100
     log_levels_Q.index = log_levels_Q.index.to_period()
 
     # Compute the growth rate series that we'll actually run the model on
@@ -234,7 +232,7 @@ def gen_k_factor1_nonstationary(
 
     log_levels_Q = np.log(levels_M)
     log_levels_Q.index = log_levels_Q.index.to_timestamp()
-    log_levels_Q = log_levels_Q.resample(QUARTER_END).sum().iloc[:-1] * 100
+    log_levels_Q = log_levels_Q.resample("QE").sum().iloc[:-1] * 100
     log_levels_Q.index = log_levels_Q.index.to_period()
 
     # Compute the growth rate series that we'll actually run the model on
@@ -320,7 +318,7 @@ def gen_k_factor1(
 
     log_levels_Q = np.log(levels_M)
     log_levels_Q.index = log_levels_Q.index.to_timestamp()
-    log_levels_Q = log_levels_Q.resample(QUARTER_END).sum().iloc[:-1] * 100
+    log_levels_Q = log_levels_Q.resample("QE").sum().iloc[:-1] * 100
     log_levels_Q.index = log_levels_Q.index.to_period()
 
     # Compute the growth rate series that we'll actually run the model on
@@ -437,7 +435,7 @@ def gen_k_factor2(
     # log_levels_M = np.log(levels_M) * 100
     log_levels_Q = np.log(levels_M)
     log_levels_Q.index = log_levels_Q.index.to_timestamp()
-    log_levels_Q = log_levels_Q.resample(QUARTER_END).sum().iloc[:-1] * 100
+    log_levels_Q = log_levels_Q.resample("QE").sum().iloc[:-1] * 100
     log_levels_Q.index = log_levels_Q.index.to_period()
 
     # Compute the quarterly growth rate series

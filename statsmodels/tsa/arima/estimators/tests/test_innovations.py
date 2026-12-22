@@ -1,3 +1,4 @@
+import copy
 import warnings
 
 import numpy as np
@@ -716,3 +717,27 @@ def test_innovations_mle_minimize_options():
     _, converged = innovations_mle(x, order=(0, 0, 1))
     assert converged.minimize_results.nit > 2
     assert converged.minimize_results.fun <= other.minimize_results.fun
+
+
+@pytest.mark.parametrize(
+    "minimize_kwargs",
+    [
+        {"method": "BFGS"},
+        {"options": {"gtol": 1e-6}},
+        {"options": {"maxiter": 3}},
+        {"options": None},
+    ],
+)
+def test_innovations_mle_minimize_kwargs_unchanged(minimize_kwargs):
+    # The default maxiter was added to the dictionary of the caller, or to its
+    # options
+    x = np.random.default_rng(20261221).standard_normal(201)
+    x = x[1:] + 0.5 * x[:-1]
+    original = copy.deepcopy(minimize_kwargs)
+    p, other = innovations_mle(x, order=(0, 0, 1), minimize_kwargs=minimize_kwargs)
+    assert minimize_kwargs == original
+    options = original.get("options") or {}
+    assert other.minimize_kwargs["options"] == {"maxiter": 100, **options}
+    p2, _ = innovations_mle(x, order=(0, 0, 1), minimize_kwargs=minimize_kwargs)
+    assert minimize_kwargs == original
+    assert_allclose(p2.params, p.params, rtol=1e-13)

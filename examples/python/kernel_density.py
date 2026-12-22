@@ -320,7 +320,7 @@ ax.grid(True, zorder=-5)
 # - `entropy`
 # - `evaluate`
 # - `cdf`
-# - `icdf`
+# - `ppf`
 # - `sf`
 # - `cumhazard`
 
@@ -348,7 +348,8 @@ fig = plt.figure(figsize=(12, 5))
 ax = fig.add_subplot(111)
 
 ax.plot(kde.support, kde.cdf, lw=3, label="CDF")
-ax.plot(np.linspace(0, 1, num=kde.icdf.size), kde.icdf, lw=3, label="Inverse CDF")
+prob = np.linspace(0, 1, num=kde.density.size)
+ax.plot(prob, kde.ppf(prob), lw=3, label="Inverse CDF")
 ax.plot(kde.support, kde.sf, lw=3, label="Survival function")
 ax.legend(loc="best")
 ax.grid(True, zorder=-5)

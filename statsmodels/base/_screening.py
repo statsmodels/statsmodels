@@ -100,6 +100,9 @@ class VariableScreening:
         the ranking of exog to include. The availability of attributes depends
         on the model.
         Default is 'resid_pearson', 'model.score_factor' can be used in GLM.
+        'predicted_poisson' uses the Pearson residuals of a Poisson model at
+        the parameters of the penalized fit with the trimmed parameters set
+        to zero.
     ranking_project : bool, optional
         If ranking_project is True, then the exog candidates for inclusion are
         first projected on the already included exog before the computation
@@ -179,7 +182,7 @@ class VariableScreening:
         self.ranking_attr = ranking_attr
         self.ranking_project = ranking_project
 
-    def _get_penal(self, weights=None):
+    def _get_penal(self, weights=1.0):
         """Create new Penalty instance"""
         return SCADSmoothed(0.1, c0=0.0001, weights=weights)
 
@@ -210,11 +213,10 @@ class VariableScreening:
             if resid_factor.ndim == 2:
                 # for score_factor when extra params are in model
                 resid_factor = resid_factor[:, 0]
-            mom_cond = np.abs(resid_factor.dot(exog))**2
         else:
             # use results attribute
             resid_factor = getattr(res_pen, self.ranking_attr)
-            mom_cond = np.abs(resid_factor.dot(exog))**2
+        mom_cond = np.abs(resid_factor.dot(exog))**2
         return mom_cond
 
     def screen_exog(self, exog, endog=None, maxiter=100, method="bfgs",

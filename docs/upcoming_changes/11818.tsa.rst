@@ -1,0 +1,4 @@
+- :meth:`~statsmodels.tsa.holtwinters.HoltWintersResults.simulate`
+  with ``anchor=0`` or ``anchor="start"`` raised a ``ValueError``
+  ("could not broadcast input array") for every model without a
+  seasonal component. :pr:`11818`

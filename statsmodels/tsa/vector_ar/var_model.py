@@ -924,6 +924,10 @@ class VAR(TimeSeriesModel):
            the model's ``exog_names`` wrong and pandas results raise an
            error.
         """
+        # A NumPy integer such as int8 keeps its dtype in the lag arithmetic
+        # and overflows there
+        if is_int_like(maxlags, strict=True):
+            maxlags = int(maxlags)
         lags = maxlags
         trend = string_like(
             trend, "trend", options=("c", "ct", "ctt", "n"), lower=False
@@ -1121,6 +1125,10 @@ class VAR(TimeSeriesModel):
             lag orders considered, at most one warning is raised for the
             whole call, rather than one per affected lag order.
         """
+        # A NumPy integer such as int8 keeps its dtype in the lag arithmetic
+        # and overflows there
+        if is_int_like(maxlags, strict=True):
+            maxlags = int(maxlags)
         ntrend = len(trend) if trend.startswith("c") else 0
         max_estimable = (self.n_totobs - self.neqs - ntrend) // (1 + self.neqs)
         if maxlags is None:
@@ -1285,13 +1293,17 @@ class VARProcess:
             observations to start the autoregressive process.
             If offset is not None, then exog of the model are used if they were
             provided in the model
-        offset : ndarray or None, optional
+        offset : array_like or None, optional
             If not None, then offset is added as an observation specific
             intercept to the autoregression. If it is None and either trend
             (including intercept) or exog were used in the VAR model, then
             the linear predictor of those components will be used as offset.
             This should have the same number of rows as steps, and the same
             number of columns as endogenous variables (neqs).
+
+            .. versionchanged:: 0.16.0
+
+               A DataFrame or a list is accepted. They raised an error.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             Source of random numbers used for the simulation. If `rng` is
             None, a new ``Generator`` is created using fresh entropy from
@@ -1338,6 +1350,7 @@ class VARProcess:
             else:
                 offset = self.intercept
         else:
+            offset = array_like(offset, "offset", dtype=np.floating)
             steps_ = offset.shape[0]
 
         # default, but over written if exog or offset are used
@@ -1513,12 +1526,29 @@ class VARProcess:
 
         Parameters
         ----------
-        y : ndarray (p x k)
+        y : array_like (p x k)
+            The observations before the forecast period, from the oldest to
+            the most recent. At least p rows; the last p are used.
+
+            .. versionchanged:: 0.16.0
+
+               A DataFrame or a list is accepted. They raised an error.
         steps : int
         exog_future : array_like, optional
             Future values of the exogenous variables, including any trend
             and constant terms, needed to produce forecasts of `steps`
             periods ahead.
+
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the forecasts. After statsmodels 0.18 is released, its index
+               is matched to the index of these periods (if the model has a
+               date or range index) and the columns of a DataFrame to the
+               exog names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
 
         Returns
         -------
@@ -1537,6 +1567,7 @@ class VARProcess:
            Forecasts of a VARProcess with at most an intercept work. They
            raised an AttributeError.
         """
+        y = array_like(y, "y", dtype=np.floating, ndim=2)
         if not isinstance(self, VARResults):
             if exog_future is not None or self.k_trend > 1 or self.k_exog_user:
                 raise ValueError(
@@ -1557,6 +1588,11 @@ class VARProcess:
                 "Please provide an exog_future argument to the forecast method."
             )
 
+        if exog_future is not None and steps > 0:
+            # The rows of exog_future are the periods after the sample
+            exog_future = self.model._match_new_exog(
+                exog_future, steps, "exog_future", self.k_exog_user
+            )
         exog_future = array_like(exog_future, "exog_future", optional=True, ndim=2)
         if exog_future is not None:
             if exog_future.shape[0] != steps:
@@ -1631,7 +1667,7 @@ steps ({steps}) observations.
 
         Parameters
         ----------
-        y : ndarray or None
+        y : array_like or None
             The initial values to use for the forecasts. If None,
             the last k_ar values of the original endogenous variables are
             used. A VARProcess that is not estimation results needs y.
@@ -1639,7 +1675,8 @@ steps ({steps}) observations.
             .. versionchanged:: 0.16.0
 
                None uses the last k_ar observations. It raised an
-               AttributeError.
+               AttributeError. A DataFrame or a list is accepted. They
+               raised an error.
         steps : int
             Number of steps ahead to forecast
         alpha : float, optional
@@ -1648,6 +1685,17 @@ steps ({steps}) observations.
             Forecast values of the exogenous variables. Should include
             constant, trend, etc. as needed, including extrapolating out
             of sample.
+
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the forecasts. After statsmodels 0.18 is released, its index
+               is matched to the index of these periods (if the model has a
+               date or range index) and the columns of a DataFrame to the
+               exog names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
 
         Returns
         -------
@@ -2212,7 +2260,16 @@ class VARResults(VARProcess):
             is False.
         repl : int, optional
             number of Monte Carlo replications to perform. The default is
-            1000.
+            1000. If ``round(signif / 2 * repl)`` is 0, the lower band is the
+            smallest of the simulated values. For ``signif=0.05`` this is the
+            case for 20 or fewer replications, and the band is then the range
+            of the simulated values.
+
+            .. versionchanged:: 0.16.0
+
+               The lower band of so few replications was the largest of the
+               simulated values, so that for ``signif=0.05`` the band had
+               zero width.
         steps : int, optional
             number of impulse response periods. The default is 10.
         signif : float, optional
@@ -2253,8 +2310,9 @@ class VARResults(VARProcess):
         )
 
         ma_sort = np.sort(ma_coll, axis=0)  # sort to get quantiles
-        # python 2: round returns float
-        low_idx = int(round(signif / 2 * repl) - 1)
+        # With few replications, round(signif / 2 * repl) is 0 and the lower
+        # band is the smallest value (-1 would select the largest)
+        low_idx = max(int(round(signif / 2 * repl) - 1), 0)
         upp_idx = int(round((1 - signif / 2) * repl) - 1)
         lower = ma_sort[low_idx, :, :, :]
         upper = ma_sort[upp_idx, :, :, :]

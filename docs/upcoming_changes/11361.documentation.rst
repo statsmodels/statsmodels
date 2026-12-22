@@ -1,0 +1,3 @@
+- The docstrings of ``statsmodels.tools.testing``,
+  ``parallel_func`` and the test runner behind ``statsmodels.test``
+  describe their arguments and return values. :pr:`11361`

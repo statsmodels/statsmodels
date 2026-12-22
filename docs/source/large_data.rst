@@ -7,7 +7,7 @@ Working with Large Data Sets
 Big data is something of a buzzword in the modern world. While statsmodels
 works well with small and moderately-sized data sets that can be loaded in
 memory--perhaps tens of thousands of observations--use cases exist with
-millions of observations or more. Depending your use case, statsmodels may or
+millions of observations or more. Depending on your use case, statsmodels may or
 may not be a sufficient tool.
 
 statsmodels and most of the software stack it is written on operates in

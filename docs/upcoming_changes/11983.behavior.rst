@@ -1,0 +1,3 @@
+- ``HurdleCountModel`` with ``zerodist="negbin"`` uses ``pzero``, which it
+  ignored, so the zero model was always the NB-2 model. Results with the
+  default ``pzero=2`` are unchanged. :pr:`11983`

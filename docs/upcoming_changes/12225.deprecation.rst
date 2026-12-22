@@ -1,0 +1,4 @@
+- Plotting needs matplotlib 3.8.4 or later, the first release that
+  supports NumPy 2 (stated as 3.0 or later before). NumPy 2 is
+  required, so no installation that worked before is affected. The
+  minimum is now tested in CI. :pr:`12225`

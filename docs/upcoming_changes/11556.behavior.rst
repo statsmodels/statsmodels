@@ -1,0 +1,6 @@
+- :class:`~statsmodels.stats.oaxaca.OaxacaBlinder` with ``swap=True``, the
+  default, weights the group coefficients of
+  ``two_fold(two_fold_type="cotton")`` by the sample shares of the groups after
+  the swap. It used the shares of the groups before the swap, so the explained
+  and unexplained effects were wrong whenever the groups differ in size and
+  the swap happens. Bootstrap standard errors are unchanged. :pr:`11556`

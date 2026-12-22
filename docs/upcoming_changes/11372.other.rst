@@ -1,0 +1,4 @@
+- ``Grouping`` with a ``pandas.CategoricalIndex`` counts the
+  categories and builds their dummies in the order of the
+  categories; ``count_categories`` and ``dummy_sparse`` raised.
+  :pr:`11372`

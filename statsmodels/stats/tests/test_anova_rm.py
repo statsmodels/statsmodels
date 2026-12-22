@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 
 from statsmodels.stats.anova import AnovaRM
+from statsmodels.tools.sm_exceptions import SingularMatrixWarning
 
 CURRENT_PATH = Path(__file__).resolve().parent
 ANOVA_RM_DATA = Path(CURRENT_PATH).joinpath("results", "anova-rm-test-data.csv")
@@ -75,6 +76,18 @@ def test_repeated_measures_invalid_factor_name():
         AnovaRM(data.iloc[:16, :], "DV", "id", within=["C"])
 
 
+@pytest.mark.parametrize("within", [None, [], ()], ids=["None", "list", "tuple"])
+def test_repeated_measures_no_within_factor(within):
+    # None raised TypeError from the check for the factor name "C", and an
+    # empty list the misleading error about more than one observation per
+    # subject and cell
+    match = "within must be a list of the within-subject factors"
+    with pytest.raises(ValueError, match=match):
+        AnovaRM(data.iloc[:16, :], "DV", "id", within=within)
+    with pytest.raises(ValueError, match=match):
+        AnovaRM(data.iloc[:16, :], "DV", "id")
+
+
 def test_repeated_measures_collinearity():
     data1 = data.iloc[:48, :].copy()
     data1["E"] = data1["A"]
@@ -85,6 +98,34 @@ def test_repeated_measures_collinearity():
 def test_repeated_measures_unbalanced_data():
     with pytest.raises(ValueError):
         AnovaRM(data.iloc[1:48, :], "DV", "id", within=["A", "B"])
+
+
+def test_repeated_measures_missing_cell():
+    # Every subject lacks the same cell, so all observed cells have the same
+    # count, but one combination of the levels of A and B has no data
+    sub = data.iloc[:48, :]
+    keep = ~((sub["A"] == sub["A"].iloc[0]) & (sub["B"] == sub["B"].iloc[0]))
+    sub = sub.loc[keep]
+    sub = sub.loc[~sub.duplicated(subset=["id", "A", "B"])]
+    with pytest.raises(ValueError, match="Data is unbalanced"):
+        AnovaRM(sub, "DV", "id", within=["A", "B"])
+
+
+def test_repeated_measures_between_subject_factor_collinear():
+    # Each subject is observed at only one level of A, so A is a between
+    # subject factor and the subject dummies span its column. The design has
+    # 5 columns (intercept, A and 3 subject columns) and rank 4.
+    df = pd.DataFrame(
+        {
+            "id": [1, 2, 3, 4],
+            "A": ["a1", "a1", "a2", "a2"],
+            "DV": [1.0, 2.0, 4.0, 3.5],
+        }
+    )
+    model = AnovaRM(df, "DV", "id", within=["A"])
+    with pytest.warns(SingularMatrixWarning):
+        with pytest.raises(ValueError, match="Independent variables are collinear"):
+            model.fit()
 
 
 def test_repeated_measures_aggregation():

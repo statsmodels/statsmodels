@@ -1056,6 +1056,21 @@ _generate_sample_doc.replace_block("Notes", [])
 _generate_sample_doc.replace_block("Examples", [])
 
 
+def _poly_from_roots(roots):
+    """
+    Coefficients 1 to p of the polynomial with constant 1 and the given roots
+
+    Complex roots in conjugate pairs give a polynomial with real coefficients,
+    so the imaginary parts that rounding leaves are dropped.
+    """
+    poly = np.polynomial.polynomial.Polynomial.fromroots(roots)
+    coefs = poly.coef[1:] / poly.coef[0]
+    roots = np.asarray(roots)
+    if np.array_equal(np.sort_complex(roots), np.sort_complex(np.conj(roots))):
+        coefs = coefs.real
+    return coefs
+
+
 class ArmaProcess:
     r"""
     Theoretical properties of an ARMA process for specified lag-polynomials
@@ -1182,14 +1197,12 @@ class ArmaProcess:
         True
         """
         if arroots is not None and len(arroots):
-            arpoly = np.polynomial.polynomial.Polynomial.fromroots(arroots)
-            arcoefs = arpoly.coef[1:] / arpoly.coef[0]
+            arcoefs = _poly_from_roots(arroots)
         else:
             arcoefs = []
 
         if maroots is not None and len(maroots):
-            mapoly = np.polynomial.polynomial.Polynomial.fromroots(maroots)
-            macoefs = mapoly.coef[1:] / mapoly.coef[0]
+            macoefs = _poly_from_roots(maroots)
         else:
             macoefs = []
 

@@ -116,7 +116,7 @@ def create_mpl_fig(fig=None, figsize=None):
     fig : Figure, optional
         If given, this figure is simply returned.  Otherwise a new figure is
         created.
-    figsize : tuple[float, float], optional
+    figsize : tuple of float, optional
         A ``(width, height)`` tuple in inches passed to ``plt.figure`` when
         a new figure is created.  Ignored if `fig` is given.
 
@@ -161,9 +161,9 @@ def maybe_name_or_idx(idx, model):
 
     Returns
     -------
-    exog_name : str or list[str]
+    exog_name : str or list of str
         The name(s) of the column(s) corresponding to `idx`.
-    exog_idx : int or list[int]
+    exog_idx : int or list of int
         The integer location(s) of the column(s) corresponding to `idx`.
     """
     if idx is None:
@@ -187,52 +187,22 @@ def maybe_name_or_idx(idx, model):
     return exog_name, exog_idx
 
 
-def get_data_names(series_or_dataframe):
-    """
-    Return the name(s) of a 1d array-like or pandas-like object
-
-    Parameters
-    ----------
-    series_or_dataframe : array_like, Series, or DataFrame
-        Input can be an array or pandas-like.  Will handle 1d array-like but
-        not 2d.
-
-    Returns
-    -------
-    str or list[str]
-        A str for 1d data or a list of strings for 2d data.
-    """
-    names = getattr(series_or_dataframe, "name", None)
-    if not names:
-        names = getattr(series_or_dataframe, "columns", None)
-    if not names:
-        shape = getattr(series_or_dataframe, "shape", [1])
-        nvars = 1 if len(shape) == 1 else series_or_dataframe.shape[1]
-        names = ["X%d" for _ in range(nvars)]
-        if nvars == 1:
-            names = names[0]
-    else:
-        names = names.tolist()
-    return names
-
-
 def annotate_axes(index, labels, points, offset_points, size, ax, **kwargs):
     """
     Annotate Axes with labels, points, offset_points according to the given index
 
     Parameters
     ----------
-    index : array_like
-        Sequence of integer positions selecting which entries of `labels`,
-        `points`, and `offset_points` to annotate.
-    labels : array_like
-        Sequence of annotation text, one entry per position in `points`.
-    points : array_like
-        Sequence of ``(x, y)`` coordinates to annotate, one per entry in
-        `labels`.
-    offset_points : array_like
-        Sequence of ``(x, y)`` offsets, in points, used as `textcoords` for
-        each annotation.
+    index : sequence of int
+        Integer positions selecting which entries of `labels`, `points`, and
+        `offset_points` to annotate.
+    labels : sequence of str
+        Annotation text, one entry per position in `points`.
+    points : sequence of array_like
+        ``(x, y)`` coordinates to annotate, one per entry in `labels`.
+    offset_points : sequence of array_like
+        ``(x, y)`` offsets, in points, used as `textcoords` for each
+        annotation.
     size : float
         Font size, in points, used for the annotation text.
     ax : AxesSubplot

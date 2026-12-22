@@ -1,0 +1,4 @@
+- :class:`~statsmodels.genmod.generalized_estimating_equations.GEE` accepts
+  the documented array_like ``time`` and ``weights``. A list as ``time`` or
+  ``weights``, and a Series or a one-column DataFrame as ``time``, raised an
+  error. :pr:`11703`

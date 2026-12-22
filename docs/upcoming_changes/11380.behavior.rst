@@ -1,0 +1,4 @@
+- ``proportion_confint`` now keeps DataFrame column names on the returned
+  interval bounds. Callers that relied on positional integer column labels may
+  see changed behavior: for example ``lower[0]`` raises ``KeyError`` when the
+  input has custom integer labels. :pr:`11380`

@@ -1,11 +1,7 @@
 """
 Test VAR Model
 """
-from statsmodels.compat.pandas import (
-    QUARTER_END,
-    _infer_freq_returns_offset,
-    assert_index_equal,
-)
+from statsmodels.compat.pandas import _infer_freq_returns_offset, assert_index_equal
 from statsmodels.compat.python import lrange
 
 from contextlib import nullcontext
@@ -19,9 +15,11 @@ import pandas as pd
 import pytest
 from scipy import linalg, stats
 
+from statsmodels import option_context
 from statsmodels.datasets import macrodata
 import statsmodels.tools.data as data_util
 from statsmodels.tools.sm_exceptions import (
+    LabelMatchingWarning,
     MissingDataError,
     SingularMatrixWarning,
     ValueWarning,
@@ -758,7 +756,7 @@ class TestVARResultsLutkepohl:
         adj_data = np.diff(np.log(data), axis=0)
         # est = VAR(adj_data, p=2, dates=dates[1:], names=names)
 
-        cls.model = VAR(adj_data[:-16], dates=dates[1:-16], freq=f"B{QUARTER_END}-MAR")
+        cls.model = VAR(adj_data[:-16], dates=dates[1:-16], freq="BQE-MAR")
         cls.res = cls.model.fit(maxlags=cls.p)
         cls.irf = cls.res.irf(10)
         cls.lut = E1_Results()
@@ -3049,6 +3047,31 @@ def test_forecast_needs_initial_values_and_steps(bivariate_var_data):
         forecast(y[-2:], res.coefs, res.intercept, -1)
 
 
+@pytest.mark.parametrize("form", ["DataFrame", "Float64", "list"])
+def test_forecast_y_array_like(bivariate_var_data, form):
+    # A DataFrame y raised KeyError: -1 and a list AttributeError. They give
+    # the forecasts of the same values as an ndarray
+    y = bivariate_var_data
+    res = VAR(pd.DataFrame(y, columns=["a", "b"])).fit(2)
+    process = VARProcess(res.coefs, res.coefs_exog, res.sigma_u)
+    last = y[-2:]
+    y_form = pd.DataFrame(last, columns=["a", "b"], index=[250, 251])
+    if form == "Float64":
+        y_form = y_form.astype("Float64")
+    elif form == "list":
+        y_form = last.tolist()
+    expected = res.forecast(last, 3)
+    # the first step is y_{T+1} = nu + A_1 y_T + A_2 y_{T-1}
+    first = res.intercept + res.coefs[0] @ last[-1] + res.coefs[1] @ last[-2]
+    assert_allclose(expected[0], first, rtol=1e-12)
+    assert_allclose(res.forecast(y_form, 3), expected, rtol=1e-12)
+    assert_allclose(process.forecast(y_form, 3), expected, rtol=1e-12)
+    interval = res.forecast_interval(y_form, 3)
+    expected_interval = res.forecast_interval(last, 3)
+    for actual, desired in zip(interval, expected_interval, strict=True):
+        assert_allclose(actual, desired, rtol=1e-12)
+
+
 @pytest.mark.parametrize("form", ["1d", "series", "column"])
 def test_var_single_variable_raises(form):
     y = np.random.default_rng(0).standard_normal(50)
@@ -3123,6 +3146,41 @@ def test_simulate_var_steps_must_match_offset(bivariate_var_result):
         bivariate_var_result.simulate_var(
             steps=10, offset=offset, rng=np.random.default_rng(0)
         )
+
+
+@pytest.mark.parametrize("nsimulations", [None, 2])
+@pytest.mark.parametrize("form", ["DataFrame", "Float64", "list"])
+def test_simulate_var_offset_array_like(bivariate_var_result, form, nsimulations):
+    # A DataFrame offset raised a pandas ValueError and a list
+    # AttributeError. They give the simulation of the same values as an
+    # ndarray
+    res = bivariate_var_result
+    offset = res.intercept + np.linspace(0.0, 1.0, 30)[:, None]
+    offset_form = pd.DataFrame(offset, columns=["a", "b"])
+    if form == "Float64":
+        offset_form = offset_form.astype("Float64")
+    elif form == "list":
+        offset_form = offset.tolist()
+    expected = res.simulate_var(
+        offset=offset, rng=np.random.default_rng(1), nsimulations=nsimulations
+    )
+    actual = res.simulate_var(
+        offset=offset_form, rng=np.random.default_rng(1), nsimulations=nsimulations
+    )
+    assert expected.shape == ((30, 2) if nsimulations is None else (2, 30, 2))
+    assert_allclose(actual, expected, rtol=1e-12)
+    # With the same shocks, the difference from a simulation with a zero
+    # offset follows d_t = offset_t + sum_i A_i d_{t-i}, from d_t = offset_t
+    zero = res.simulate_var(
+        offset=np.zeros_like(offset),
+        rng=np.random.default_rng(1),
+        nsimulations=nsimulations,
+    )
+    d = offset.copy()
+    for t in range(res.k_ar, 30):
+        d[t] += sum(res.coefs[i] @ d[t - i - 1] for i in range(res.k_ar))
+    for sim in (expected - zero).reshape(-1, 30, 2):
+        assert_allclose(sim, d, rtol=1e-10)
 
 
 def test_forecast_exog_future_checks(bivariate_var_data):
@@ -3243,7 +3301,7 @@ def test_plot_acorr_endog(bivariate_var_result, close_figures):
 def _var_forms_data(form, y):
     index = None
     if form == "datetime":
-        index = pd.date_range("2000-01-01", periods=y.shape[0], freq=QUARTER_END)
+        index = pd.date_range("2000-01-01", periods=y.shape[0], freq="QE")
     elif form == "period":
         index = pd.period_range("2000Q1", periods=y.shape[0], freq="Q")
     elif form == "range":
@@ -3285,11 +3343,11 @@ def test_var_int_endog():
 
 def test_var_dates_and_freq(bivariate_var_data):
     y = bivariate_var_data
-    index = pd.date_range("2000-01-01", periods=y.shape[0], freq=QUARTER_END)
+    index = pd.date_range("2000-01-01", periods=y.shape[0], freq="QE")
     res = VAR(y, dates=index).fit(2)
     assert_index_equal(res.model._index, index)
     # dates without a frequency take it from freq
-    res = VAR(y, dates=list(index), freq=QUARTER_END).fit(2)
+    res = VAR(y, dates=list(index), freq="QE").fit(2)
     assert_index_equal(res.model._index, index)
     assert res.model._index.freq == index.freq
 
@@ -3523,3 +3581,74 @@ def test_forecast_cov_auto_unsupported_deprecated(trend, k_exog, const_first):
         [sigma, a1 @ sigma @ a1.T, phi2 @ sigma @ phi2.T], axis=0
     )
     assert_allclose(fc_cov, mse, rtol=1e-10)
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+def test_maxlags_numpy_int_scalar(int_type):
+    # A NumPy integer maxlags kept its dtype in the lag arithmetic. With 202
+    # observations int8 overflowed and uint8 wrapped around (wrong llf)
+    data = macrodata.load_pandas().data[["realgdp", "realcons", "realinv"]]
+    y = np.diff(np.log(data.to_numpy()), axis=0)
+    expected = VAR(y).fit(maxlags=3)
+    res = VAR(y).fit(maxlags=int_type(3))
+    assert_equal(res.k_ar, 3)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+    assert_allclose(res.hqic, expected.hqic, rtol=1e-12)
+
+    expected = VAR(y).select_order(maxlags=4)
+    res = VAR(y).select_order(maxlags=int_type(4))
+    assert_equal(res.selected_orders, expected.selected_orders)
+    for ic in expected.ics:
+        assert_allclose(res.ics[ic], expected.ics[ic], rtol=1e-12)
+
+    expected = VAR(y).fit(maxlags=4, ic="aic")
+    res = VAR(y).fit(maxlags=int_type(4), ic="aic")
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+
+
+@pytest.mark.parametrize("how", ["rows", "columns"])
+@pytest.mark.parametrize("call", ["forecast", "forecast_interval"])
+def test_exog_future_labels(call, how):
+    # The rows of a labelled exog_future are paired with the forecast periods
+    # and its columns with the exog of the model by position, with a warning
+    # where matching them by label changes the forecasts
+    rng = np.random.default_rng(20261221)
+    index = pd.date_range("2000-01-01", periods=80, freq="QS")
+    exog = pd.DataFrame(
+        rng.standard_normal((80, 2)), index=index, columns=["a", "b"]
+    )
+    endog = pd.DataFrame(rng.standard_normal((80, 2)), index=index)
+    endog += np.outer(exog["a"] - 0.5 * exog["b"], [1.0, 0.5])
+    res = VAR(endog, exog=exog).fit(1)
+    future = pd.date_range(index[-1], periods=4, freq="QS")[1:]
+    new = pd.DataFrame(
+        [[1.0, 0.5], [2.0, -1.0], [3.0, 0.2]], index=future, columns=["a", "b"]
+    )
+    reordered = new.iloc[::-1] if how == "rows" else new[["b", "a"]]
+
+    def forecast(exog_future):
+        if call == "forecast":
+            return res.forecast(res.endog[-1:], 3, exog_future=exog_future)
+        return np.stack(res.forecast_interval(None, 3, exog_future=exog_future))
+
+    with pytest.warns(LabelMatchingWarning, match=f"VARResults.{call}") as rec:
+        actual = forecast(reordered)
+    found = [w for w in rec if issubclass(w.category, LabelMatchingWarning)]
+    assert [w.filename for w in found] == [__file__]
+    positional = forecast(reordered.to_numpy())
+    assert_allclose(actual, positional, rtol=1e-12)
+    expected = forecast(new)
+    with option_context("future.match_labels", True):
+        assert_allclose(forecast(reordered), expected, rtol=1e-12)
+        if how == "rows":
+            other = new.set_axis(pd.date_range("1990-01-01", periods=3, freq="QS"))
+        else:
+            other = new.set_axis(["c", "d"], axis=1)
+        with pytest.raises(ValueError, match="different labels"):
+            forecast(other)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            actual = forecast(reordered.to_numpy())
+    assert_allclose(actual, positional, rtol=1e-12)
+    assert not np.allclose(positional, expected)

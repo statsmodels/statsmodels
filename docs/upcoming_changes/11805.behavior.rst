@@ -1,0 +1,3 @@
+- ``GEE.qic`` evaluates the quasi-likelihood and the QIC penalty at the
+  ``params`` it is given. It used the means of the last fit of the model,
+  whatever ``params`` was. ``GEEResults.qic`` is unchanged. :pr:`11805`

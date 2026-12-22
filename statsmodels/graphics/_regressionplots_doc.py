@@ -147,7 +147,13 @@ _plot_influence_doc = """
     ax : AxesSubplot, optional
         An instance of a matplotlib Axes.
     **kwargs
-        Additional parameters passed through to `plot`.
+        Ignored.
+
+        .. deprecated:: 0.16.0
+
+           Additional keyword arguments are ignored. Passing any is
+           deprecated and will raise a TypeError after statsmodels 0.18 is
+           released.
 
     Returns
     -------

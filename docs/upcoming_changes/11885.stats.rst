@@ -1,0 +1,3 @@
+- ``runstest_2samp`` warns with a ``HypothesisTestWarning`` instead of
+  printing "ties detected" when the pooled observations have ties. The result
+  does not change. :pr:`11885`

@@ -14,6 +14,8 @@ Author: Terence L van Zyl
 Modified: Kevin Sheppard
 """
 
+from statsmodels.compat.scipy import BASINHOPPING_RNG
+
 from collections.abc import Hashable, Sequence
 import contextlib
 from typing import Any
@@ -25,6 +27,7 @@ from scipy.optimize import basinhopping, least_squares, minimize
 from scipy.special import inv_boxcox
 from scipy.stats import boxcox
 
+from statsmodels.base.optimizer import _basinhopping_rng
 from statsmodels.tools.validation import (
     array_like,
     bool_like,
@@ -41,12 +44,10 @@ from statsmodels.tsa.exponential_smoothing.ets import (
     _initialization_heuristic,
     _initialization_simple,
 )
-from statsmodels.tsa.holtwinters import (
-    _exponential_smoothers as smoothers,
-    _smoothers as py_smoothers,
-)
+from statsmodels.tsa.holtwinters import _exponential_smoothers as smoothers
 from statsmodels.tsa.holtwinters._exponential_smoothers import HoltWintersArgs
-from statsmodels.tsa.holtwinters._smoothers import (
+from statsmodels.tsa.holtwinters._smoothers import PY_SMOOTHERS as _PY_SMOOTHERS
+from statsmodels.tsa.holtwinters._transform import (
     to_restricted,
     to_unrestricted,
 )
@@ -68,17 +69,27 @@ SMOOTHERS = {
     (None, None): smoothers.holt__,
 }
 
-PY_SMOOTHERS = {
-    ("mul", "add"): py_smoothers.holt_win_add_mul_dam,
-    ("mul", "mul"): py_smoothers.holt_win_mul_mul_dam,
-    ("mul", None): py_smoothers.holt_win__mul,
-    ("add", "add"): py_smoothers.holt_win_add_add_dam,
-    ("add", "mul"): py_smoothers.holt_win_mul_add_dam,
-    ("add", None): py_smoothers.holt_win__add,
-    (None, "add"): py_smoothers.holt_add_dam,
-    (None, "mul"): py_smoothers.holt_mul_dam,
-    (None, None): py_smoothers.holt__,
+# Names that ExponentialSmoothing does not use. They are deprecated and kept
+# until statsmodels 0.18 is released. PY_SMOOTHERS is the pure-Python twin of
+# SMOOTHERS, kept in _smoothers as the reference for testing the Cython
+# smoothers.
+_DEPRECATED = {
+    "PY_SMOOTHERS": _PY_SMOOTHERS,
 }
+
+
+def __getattr__(name):
+    if name in _DEPRECATED:
+        warnings.warn(
+            f"statsmodels.tsa.holtwinters.model.{name} is not used by "
+            "ExponentialSmoothing and is deprecated. It will be removed after "
+            "statsmodels 0.18 is released. ExponentialSmoothing uses the "
+            "smoothers in SMOOTHERS.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        return _DEPRECATED[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def opt_wrapper(func):
@@ -985,6 +996,9 @@ class ExponentialSmoothing(TimeSeriesModel):
                 "stepsize": 0.01,
             }
             default_kwargs.update(kwargs)
+            default_kwargs[BASINHOPPING_RNG] = _basinhopping_rng(
+                default_kwargs.pop("seed", None), default_kwargs.pop("rng", None)
+            )
             obj = opt_wrapper(func)
             res = basinhopping(obj, initial_p, **default_kwargs)
             success = res.lowest_optimization_result.success
@@ -1082,7 +1096,8 @@ class ExponentialSmoothing(TimeSeriesModel):
             "SLSQP", "Powell", or "trust-constr", or SciPy's basinhopping
             or least_squares functions. The valid keywords are optimizer
             specific. Consult SciPy's documentation for the full set of
-            options.
+            options. basinhopping uses the global ``RandomState`` of NumPy
+            unless `rng` or `seed` is given.
         use_brute : bool, optional
             Search for good starting values using a brute force (grid)
             optimizer. If False, a naive set of starting values is used.
@@ -1678,6 +1693,8 @@ class SimpleExpSmoothing(ExponentialSmoothing):
             "SLSQP", "Powell", or "trust-constr", or SciPy's basinhopping
             or least_squares. The valid keywords are optimizer specific.
             Consult SciPy's documentation for the full set of options.
+            basinhopping uses the global ``RandomState`` of NumPy unless `rng`
+            or `seed` is given.
 
         Returns
         -------
@@ -1835,6 +1852,8 @@ class Holt(ExponentialSmoothing):
             "SLSQP", "Powell", or "trust-constr", or SciPy's basinhopping
             or least_squares. The valid keywords are optimizer specific.
             Consult SciPy's documentation for the full set of options.
+            basinhopping uses the global ``RandomState`` of NumPy unless `rng`
+            or `seed` is given.
 
         Returns
         -------

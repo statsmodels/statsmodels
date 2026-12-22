@@ -1,0 +1,2 @@
+- MixedLM results have ``mle_retvals`` and ``mle_settings``.
+  :issue:`4508`, :pr:`11568`

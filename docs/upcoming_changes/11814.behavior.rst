@@ -1,0 +1,3 @@
+- ``QIFResults.bic`` uses the log of the number of groups, the sample size of
+  the QIF statistic, instead of the log of the number of observations. The BIC
+  of QIF fits changes. :pr:`11814`

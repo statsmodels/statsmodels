@@ -1,0 +1,6 @@
+- ``DescrStatsW.quantile`` now keeps the labels of pandas input: the columns
+  of the returned DataFrame are the input DataFrame's columns (including
+  ``MultiIndex`` columns and a named columns index), and a named input Series
+  gives a named output Series. Previously the pandas output always used
+  generic ``col1, col2, ...`` columns and an unnamed ``Series``.
+  :issue:`771`, :pr:`11453`

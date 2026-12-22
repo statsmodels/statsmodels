@@ -10,7 +10,7 @@ import warnings
 import numpy as np
 
 from statsmodels.tools.sm_exceptions import SpecificationWarning
-from statsmodels.tools.validation import is_int_like
+from statsmodels.tools.validation import array_like, is_int_like
 
 from . import tools
 
@@ -21,8 +21,14 @@ class _StationaryInitializationError(np.linalg.LinAlgError):
 
     The initial state covariance of a stationary component solves a discrete
     Lyapunov equation, which is singular if the transition matrix has a unit
-    root. This is a subclass of LinAlgError, so existing code that catches
-    that error is not affected.
+    root; filtering raises this error then. If the transition matrix is
+    explosive, the equation has a solution, but it is not a covariance matrix
+    if it has a negative eigenvalue. Filtering starts from it (the
+    loglikelihood is NaN where a forecast error variance is not positive),
+    MLEModel.loglike turns this error into -inf as at a unit root, and a
+    simulation that draws the initial state from it raises this error.
+    This is a subclass of LinAlgError, so existing code that catches that
+    error is not affected.
     """
 
 
@@ -325,9 +331,19 @@ class Initialization:
            Time Series Analysis by State Space Methods: Second Edition.
            Oxford University Press.
         """
-        # Standardize the input
-        a = tools._atleast_1d(a)
-        Pstar, Pinf, A, R0, Q0 = tools._atleast_2d(Pstar, Pinf, A, R0, Q0)
+        # Standardize the input: a is at least 1-d, the matrices at least 2-d,
+        # a 1-d matrix is a column
+        a = array_like(a, "a", dtype=None, optional=True)
+        Pstar, Pinf, A, R0, Q0 = (
+            array_like(x, name, dtype=None, mindim=2, optional=True)
+            for x, name in (
+                (Pstar, "Pstar"),
+                (Pinf, "Pinf"),
+                (A, "A"),
+                (R0, "R0"),
+                (Q0, "Q0"),
+            )
+        )
 
         # Validate the diffuse component
         if Pstar is not None and (R0 is not None or Q0 is not None):

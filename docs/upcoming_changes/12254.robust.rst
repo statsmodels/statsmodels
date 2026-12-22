@@ -1,0 +1,5 @@
+- ``mv_test`` (``MANOVA``, ``_MultivariateOLS``, ``CanCorr.corr_test``) no
+  longer emits divide-by-zero RuntimeWarnings when the residual degrees of
+  freedom are exactly the number of responses plus 3, and the
+  Hotelling-Lawley denominator degrees of freedom of a single-row hypothesis
+  are an exact integer (for example 54 instead of 53.99999999999996). :pr:`12254`

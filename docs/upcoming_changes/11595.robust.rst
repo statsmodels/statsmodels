@@ -1,0 +1,4 @@
+- :class:`~statsmodels.multivariate.manova.MANOVA`,
+  :class:`~statsmodels.multivariate.multivariate_ols.MultivariateLS` and
+  ``_MultivariateOLS`` accept an ``endog`` given as a list, for example a
+  list of rows, which raised ``AttributeError``. :pr:`11595`
