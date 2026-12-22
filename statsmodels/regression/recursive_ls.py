@@ -5,6 +5,7 @@ Author: Chad Fulton
 License: Simplified-BSD
 """
 
+from statsmodels.compat.pandas import deprecate_kwarg
 
 import datetime as dt
 
@@ -391,6 +392,28 @@ class RecursiveLS(MLEModel):
         **kwargs
             Additional keyword arguments. Not used.
         """
+
+    @deprecate_kwarg("random_state", "rng")
+    @Appender(MLEModel.simulate.__doc__)
+    def simulate(self, params, nsimulations, *args, **kwargs):
+        if self._r_matrix is None:
+            return super().simulate(params, nsimulations, *args, **kwargs)
+        return self._simulation_model().simulate(params, nsimulations, *args, **kwargs)
+
+    def _simulation_model(self):
+        # The constraints enter the state space form as further observations
+        # without noise, through which the filter imposes them on the
+        # coefficients. A simulation draws the dependent variable from given
+        # coefficients, so it uses the model without them, with the variance
+        # of the dependent variable of this model (scaled within fixed_scale)
+        endog = self.data.orig_endog
+        if isinstance(endog, pd.DataFrame):
+            endog = endog.iloc[:, 0]
+        else:
+            endog = np.asarray(endog)[:, 0]
+        mod = self.clone(endog, exog=self.data.orig_exog, constraints=None)
+        mod.ssm["obs_cov"] = self.ssm["obs_cov"][:1, :1]
+        return mod
 
 
 _get_prediction_doc = Docstring(MLEResults.get_prediction.__doc__)

@@ -1364,3 +1364,50 @@ def test_append_extend_constraints():
         res.append(endog[60:], exog=exog[60:])
     with pytest.raises(NotImplementedError, match="extend the results"):
         res.extend(endog[60:], exog=exog[60:])
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+@pytest.mark.parametrize("constraints", [None, "x1 = 0.4"])
+@pytest.mark.parametrize("anchor", ["start", 30, 57, "end"])
+def test_simulate_moments(use_pandas, constraints, anchor):
+    # From the anchor on, the coefficients are those predicted there, so the
+    # simulations have the mean x_t' a and the variance scale + x_t' P x_t,
+    # where a and P are the predicted state and its covariance at the anchor.
+    # Without constraints these are the moments of the dynamic predictions
+    # and of the forecasts. Simulations that go past the end of the sample
+    # use the exog of the new periods.
+    endog, exog = _clone_data(use_pandas)
+    res = RecursiveLS(endog[:60], exog[:60], constraints=constraints).fit()
+    iloc = {"start": 0, "end": 60}.get(anchor, anchor)
+    nsim = 6
+    new = exog[60 : iloc + nsim] if iloc + nsim > 60 else None
+    sims = res.simulate(
+        nsim, anchor=anchor, exog=new, repetitions=5000, rng=np.random.default_rng(0)
+    )
+    if use_pandas:
+        index = endog.index[iloc : iloc + nsim]
+        pd.testing.assert_index_equal(sims.index, index)
+    sims = np.asarray(sims).reshape(nsim, -1)
+    x = np.asarray(exog)[iloc : iloc + nsim]
+    a = res.predicted_state[:, iloc]
+    cov = res.predicted_state_cov[:, :, iloc]
+    mean = x @ a
+    var = res.scale + np.einsum("ti,ij,tj->t", x, cov, x)
+    assert_allclose(sims.mean(axis=1), mean, atol=0.05 * np.sqrt(var.max()))
+    assert_allclose(sims.var(axis=1), var, rtol=0.07)
+    if constraints is not None:
+        # The coefficient of x1 is 0.4 in all simulations after the start
+        if iloc > 0:
+            assert_allclose(cov[1], 0, atol=1e-10)
+            assert_allclose(a[1], 0.4, rtol=1e-10)
+        return
+    if iloc == 60:
+        pred = res.get_forecast(nsim, exog=new)
+    elif iloc > 0:
+        pred = res.get_prediction(
+            start=iloc, end=iloc + nsim - 1, dynamic=0, exog=new
+        )
+    else:
+        return
+    assert_allclose(np.asarray(pred.predicted_mean), mean, rtol=1e-10)
+    assert_allclose(np.asarray(pred.var_pred_mean), var, rtol=1e-10)
