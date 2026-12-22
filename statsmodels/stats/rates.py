@@ -17,6 +17,7 @@ from statsmodels.stats._inference_tools import _mover_confint
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.stats.weightstats import _zstat_generic2
 from statsmodels.tools.validation import PandasWrapper, array_like, string_like
+from statsmodels.tools.validation.labels import _inputs_paired, _match_elementwise
 from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 # shorthand
@@ -75,6 +76,18 @@ def _pandas_result_wrapper(*args):
         return wrapper.wrap(result, columns=columns)
 
     return wrap
+
+
+def _result_wrapper(match):
+    """
+    The function that labels the array results of a rates function
+
+    With the inputs matched by label (the option future.match_labels), the
+    ``wrap`` of the match, which labels them with the reference labels.
+    Otherwise as in earlier releases: with the index of the pandas arguments
+    if they all have the same index, see _pandas_result_wrapper.
+    """
+    return match.wrap if match.matched else _pandas_result_wrapper(*match.arrays)
 
 
 method_names_poisson_1samp = {
@@ -228,9 +241,17 @@ def test_poisson(
     --------
     confint_poisson
     """
-    # pandas arguments are used by position, as arrays, and the results get
-    # their index
-    wrap = _pandas_result_wrapper(count, nobs, value)
+    # pandas arguments are paired by position, as arrays, and the results
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        count,
+        nobs,
+        value,
+        names=["count", "nobs", "value"],
+        func="test_poisson",
+    )
+    count, nobs, value = match.arrays
+    wrap = _result_wrapper(match)
     # Lists, tuples and pandas objects are converted to arrays. Scalars and
     # arrays are used as they are, so that the results have their types. The
     # square roots of NumPy integer counts are half or single precision, and
@@ -462,9 +483,17 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
        https://doi.org/10.1080/03610920802255856.
 
     """
-    # pandas arguments are used by position, as arrays, and the limits get
-    # their index
-    wrap = _pandas_result_wrapper(count, exposure, alpha)
+    # pandas arguments are paired by position, as arrays, and the limits
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        count,
+        exposure,
+        alpha,
+        names=["count", "exposure", "alpha"],
+        func="confint_poisson",
+    )
+    count, exposure, alpha = match.arrays
+    wrap = _result_wrapper(match)
     count = array_like(count, "count", dtype=np.floating, mindim=0, allow_complex=False)
     exposure = array_like(
         exposure, "exposure", dtype=np.floating, mindim=0, allow_complex=False
@@ -677,9 +706,18 @@ def tolerance_int_poisson(
        Poisson and Binomial Variables.” Journal of Quality Technology 13 (2):
        100-110. https://doi.org/10.1080/00224065.1981.11980998.
     """
-    # pandas arguments are used by position, as arrays, and the limits get
-    # their index
-    wrap = _pandas_result_wrapper(count, exposure, prob, alpha)
+    # pandas arguments are paired by position, as arrays, and the limits
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        count,
+        exposure,
+        prob,
+        alpha,
+        names=["count", "exposure", "prob", "alpha"],
+        func="tolerance_int_poisson",
+    )
+    count, exposure, prob, alpha = match.arrays
+    wrap = _result_wrapper(match)
     exposure_new = _check_complex(exposure_new, "exposure_new")
     count, exposure, prob, alpha = (
         array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)[()]
@@ -795,9 +833,18 @@ def confint_quantile_poisson(
     Hahn, Gerald J, and William Q Meeker. 2010. Statistical Intervals: A Guide
     for Practitioners.
     """
-    # pandas arguments are used by position, as arrays, and the limits get
-    # their index
-    wrap = _pandas_result_wrapper(count, exposure, prob, alpha)
+    # pandas arguments are paired by position, as arrays, and the limits
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        count,
+        exposure,
+        prob,
+        alpha,
+        names=["count", "exposure", "prob", "alpha"],
+        func="confint_quantile_poisson",
+    )
+    count, exposure, prob, alpha = match.arrays
+    wrap = _result_wrapper(match)
     exposure_new = _check_complex(exposure_new, "exposure_new")
     count, exposure, prob, alpha = (
         array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)[()]
@@ -1370,9 +1417,19 @@ def test_poisson_2indep(
        https://doi.org/10.1016/j.csda.2006.02.004.
 
     """
-    # pandas arguments are used by position, as arrays, and the results get
-    # their index
-    wrap = _pandas_result_wrapper(count1, exposure1, count2, exposure2, value)
+    # pandas arguments are paired by position, as arrays, and the results
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        count1,
+        exposure1,
+        count2,
+        exposure2,
+        value,
+        names=["count1", "exposure1", "count2", "exposure2", "value"],
+        func="test_poisson_2indep",
+    )
+    count1, exposure1, count2, exposure2, value = match.arrays
+    wrap = _result_wrapper(match)
     # NumPy integer counts and exposures, such as the sum of a uint8 column,
     # overflow or wrap around in the products and differences below
     y1, n1, y2, n2 = (
@@ -1964,9 +2021,20 @@ def tost_poisson_2indep(
     test_poisson_2indep
     confint_poisson_2indep
     """
-    # pandas arguments are used by position, as arrays, and the results get
-    # their index
-    wrap = _pandas_result_wrapper(count1, exposure1, count2, exposure2, low, upp)
+    # pandas arguments are paired by position, as arrays, and the results
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        count1,
+        exposure1,
+        count2,
+        exposure2,
+        low,
+        upp,
+        names=["count1", "exposure1", "count2", "exposure2", "low", "upp"],
+        func="tost_poisson_2indep",
+    )
+    count1, exposure1, count2, exposure2, low, upp = match.arrays
+    wrap = _result_wrapper(match)
     margins = tuple(
         array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)[()]
         for x, name in ((low, "low"), (upp, "upp"))
@@ -1983,26 +2051,29 @@ def tost_poisson_2indep(
         _pandas_result_wrapper(x)(margin)
         for x, margin in zip((low, upp), margins, strict=True)
     )
-    tt1 = test_poisson_2indep(
-        count1,
-        exposure1,
-        count2,
-        exposure2,
-        value=value_low,
-        method=method,
-        compare=compare,
-        alternative="larger",
-    )
-    tt2 = test_poisson_2indep(
-        count1,
-        exposure1,
-        count2,
-        exposure2,
-        value=value_upp,
-        method=method,
-        compare=compare,
-        alternative="smaller",
-    )
+    # With the option future.match_labels off, the inputs are paired by
+    # position, and test_poisson_2indep does not warn again
+    with _inputs_paired(not match.matched):
+        tt1 = test_poisson_2indep(
+            count1,
+            exposure1,
+            count2,
+            exposure2,
+            value=value_low,
+            method=method,
+            compare=compare,
+            alternative="larger",
+        )
+        tt2 = test_poisson_2indep(
+            count1,
+            exposure1,
+            count2,
+            exposure2,
+            value=value_upp,
+            method=method,
+            compare=compare,
+            alternative="smaller",
+        )
 
     # by position, also for pandas results with different indexes
     stat1, stat2, pv1, pv2 = (
@@ -2158,9 +2229,20 @@ def nonequivalence_poisson_2indep(
        Econometrics 7 (2): 21. https://doi.org/10.3390/econometrics7020021.
 
     """
-    # pandas arguments are used by position, as arrays, and the results get
-    # their index
-    wrap = _pandas_result_wrapper(count1, exposure1, count2, exposure2, low, upp)
+    # pandas arguments are paired by position, as arrays, and the results
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        count1,
+        exposure1,
+        count2,
+        exposure2,
+        low,
+        upp,
+        names=["count1", "exposure1", "count2", "exposure2", "low", "upp"],
+        func="nonequivalence_poisson_2indep",
+    )
+    count1, exposure1, count2, exposure2, low, upp = match.arrays
+    wrap = _result_wrapper(match)
     margins = tuple(
         array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)[()]
         for x, name in ((low, "low"), (upp, "upp"))
@@ -2176,26 +2258,29 @@ def nonequivalence_poisson_2indep(
         _pandas_result_wrapper(x)(margin)
         for x, margin in zip((low, upp), margins, strict=True)
     )
-    tt1 = test_poisson_2indep(
-        count1,
-        exposure1,
-        count2,
-        exposure2,
-        value=value_low,
-        method=method,
-        compare=compare,
-        alternative="smaller",
-    )
-    tt2 = test_poisson_2indep(
-        count1,
-        exposure1,
-        count2,
-        exposure2,
-        value=value_upp,
-        method=method,
-        compare=compare,
-        alternative="larger",
-    )
+    # With the option future.match_labels off, the inputs are paired by
+    # position, and test_poisson_2indep does not warn again
+    with _inputs_paired(not match.matched):
+        tt1 = test_poisson_2indep(
+            count1,
+            exposure1,
+            count2,
+            exposure2,
+            value=value_low,
+            method=method,
+            compare=compare,
+            alternative="smaller",
+        )
+        tt2 = test_poisson_2indep(
+            count1,
+            exposure1,
+            count2,
+            exposure2,
+            value=value_upp,
+            method=method,
+            compare=compare,
+            alternative="larger",
+        )
 
     # by position, also for pandas results with different indexes
     stat1, stat2, pv1, pv2 = (
@@ -2374,9 +2459,19 @@ def confint_poisson_2indep(
        Ratio of Two Poisson Rates." Computational Statistics & Data Analysis
        34 (3): 345-356. https://doi.org/10.1016/S0167-9473(99)00100-0.
     """
-    # pandas arguments are used by position, as arrays, and the limits get
-    # their index
-    wrap = _pandas_result_wrapper(count1, exposure1, count2, exposure2, alpha)
+    # pandas arguments are paired by position, as arrays, and the limits
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        count1,
+        exposure1,
+        count2,
+        exposure2,
+        alpha,
+        names=["count1", "exposure1", "count2", "exposure2", "alpha"],
+        func="confint_poisson_2indep",
+    )
+    count1, exposure1, count2, exposure2, alpha = match.arrays
+    wrap = _result_wrapper(match)
     # NumPy integer counts and exposures, such as the sum of a uint8 column,
     # overflow or wrap around in the products and differences below
     y1, n1, y2, n2, alpha = (
@@ -2745,11 +2840,32 @@ def power_poisson_ratio_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
-    # pandas arguments are used by position, as arrays, and the results get
-    # their index
-    wrap = _pandas_result_wrapper(
-        rate1, rate2, nobs1, nobs_ratio, exposure, value, alpha, dispersion
+    # pandas arguments are paired by position, as arrays, and the results
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        rate1,
+        rate2,
+        nobs1,
+        nobs_ratio,
+        exposure,
+        value,
+        alpha,
+        dispersion,
+        names=[
+            "rate1",
+            "rate2",
+            "nobs1",
+            "nobs_ratio",
+            "exposure",
+            "value",
+            "alpha",
+            "dispersion",
+        ],
+        func="power_poisson_ratio_2indep",
     )
+    paired = match.arrays
+    wrap = _result_wrapper(match)
+    rate1, rate2, nobs1, nobs_ratio, exposure, value, alpha, dispersion = paired
     rate1 = array_like(rate1, "rate1", dtype=np.floating, mindim=0, allow_complex=False)
     rate2 = array_like(rate2, "rate2", dtype=np.floating, mindim=0, allow_complex=False)
     nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False)
@@ -3107,11 +3223,34 @@ def power_equivalence_poisson_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
-    # pandas arguments are used by position, as arrays, and the results get
-    # their index
-    wrap = _pandas_result_wrapper(
-        rate1, rate2, nobs1, low, upp, nobs_ratio, exposure, alpha, dispersion
+    # pandas arguments are paired by position, as arrays, and the results
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        rate1,
+        rate2,
+        nobs1,
+        low,
+        upp,
+        nobs_ratio,
+        exposure,
+        alpha,
+        dispersion,
+        names=[
+            "rate1",
+            "rate2",
+            "nobs1",
+            "low",
+            "upp",
+            "nobs_ratio",
+            "exposure",
+            "alpha",
+            "dispersion",
+        ],
+        func="power_equivalence_poisson_2indep",
     )
+    paired = match.arrays
+    wrap = _result_wrapper(match)
+    rate1, rate2, nobs1, low, upp, nobs_ratio, exposure, alpha, dispersion = paired
     rate1 = array_like(rate1, "rate1", dtype=np.floating, mindim=0, allow_complex=False)
     rate2 = array_like(rate2, "rate2", dtype=np.floating, mindim=0, allow_complex=False)
     # np.sqrt of int8 and uint8 sample sizes is half precision
@@ -3430,9 +3569,20 @@ def power_poisson_diff_2indep(
     .. [2] PASS manual chapter 436
 
     """
-    # pandas arguments are used by position, as arrays, and the results get
-    # their index
-    wrap = _pandas_result_wrapper(rate1, rate2, nobs1, nobs_ratio, alpha, value)
+    # pandas arguments are paired by position, as arrays, and the results
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        rate1,
+        rate2,
+        nobs1,
+        nobs_ratio,
+        alpha,
+        value,
+        names=["rate1", "rate2", "nobs1", "nobs_ratio", "alpha", "value"],
+        func="power_poisson_diff_2indep",
+    )
+    rate1, rate2, nobs1, nobs_ratio, alpha, value = match.arrays
+    wrap = _result_wrapper(match)
     rate1 = array_like(rate1, "rate1", dtype=np.floating, mindim=0, allow_complex=False)
     rate2 = array_like(rate2, "rate2", dtype=np.floating, mindim=0, allow_complex=False)
     nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False)
@@ -3711,11 +3861,32 @@ def power_negbin_ratio_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
-    # pandas arguments are used by position, as arrays, and the results get
-    # their index
-    wrap = _pandas_result_wrapper(
-        rate1, rate2, nobs1, nobs_ratio, exposure, value, alpha, dispersion
+    # pandas arguments are paired by position, as arrays, and the results
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        rate1,
+        rate2,
+        nobs1,
+        nobs_ratio,
+        exposure,
+        value,
+        alpha,
+        dispersion,
+        names=[
+            "rate1",
+            "rate2",
+            "nobs1",
+            "nobs_ratio",
+            "exposure",
+            "value",
+            "alpha",
+            "dispersion",
+        ],
+        func="power_negbin_ratio_2indep",
     )
+    paired = match.arrays
+    wrap = _result_wrapper(match)
+    rate1, rate2, nobs1, nobs_ratio, exposure, value, alpha, dispersion = paired
     rate1 = array_like(rate1, "rate1", dtype=np.floating, mindim=0, allow_complex=False)
     rate2 = array_like(rate2, "rate2", dtype=np.floating, mindim=0, allow_complex=False)
     nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False)
@@ -3938,11 +4109,34 @@ def power_equivalence_neginb_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
-    # pandas arguments are used by position, as arrays, and the results get
-    # their index
-    wrap = _pandas_result_wrapper(
-        rate1, rate2, nobs1, low, upp, nobs_ratio, exposure, alpha, dispersion
+    # pandas arguments are paired by position, as arrays, and the results
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        rate1,
+        rate2,
+        nobs1,
+        low,
+        upp,
+        nobs_ratio,
+        exposure,
+        alpha,
+        dispersion,
+        names=[
+            "rate1",
+            "rate2",
+            "nobs1",
+            "low",
+            "upp",
+            "nobs_ratio",
+            "exposure",
+            "alpha",
+            "dispersion",
+        ],
+        func="power_equivalence_neginb_2indep",
     )
+    paired = match.arrays
+    wrap = _result_wrapper(match)
+    rate1, rate2, nobs1, low, upp, nobs_ratio, exposure, alpha, dispersion = paired
     rate1 = array_like(rate1, "rate1", dtype=np.floating, mindim=0, allow_complex=False)
     rate2 = array_like(rate2, "rate2", dtype=np.floating, mindim=0, allow_complex=False)
     # np.sqrt of int8 and uint8 sample sizes is half precision
