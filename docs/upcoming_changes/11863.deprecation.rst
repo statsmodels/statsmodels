@@ -1,0 +1,7 @@
+- The ``weights`` of
+  :func:`~statsmodels.nonparametric.kernels_asymmetric.pdf_kernel_asym` and
+  :func:`~statsmodels.nonparametric.kernels_asymmetric.cdf_kernel_asym` are
+  used as given, so that weights that do not sum to 1 scale the estimate. Such
+  weights now give a ``FutureWarning``: after statsmodels 0.18 is released,
+  the weights will be divided by their sum. The estimates do not change until
+  then. :pr:`11863`

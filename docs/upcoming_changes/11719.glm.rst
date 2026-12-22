@@ -1,0 +1,4 @@
+- GEE with the ``GlobalOddsRatio`` dependence structure leaves the 2x2 tables
+  with a zero cell out of the pooled odds ratio. Such tables occur in ordinal
+  data with a rare category and made the fit raise a ``ValueError``. Results
+  without such tables are unchanged. :pr:`11719`

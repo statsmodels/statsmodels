@@ -699,7 +699,14 @@ def test_invalid():
             None,
             None,
             None,
-            ["yule_walker", "burg", "hannan_rissanen", "innovations_mle", "statespace"],
+            [
+                "yule_walker",
+                "burg",
+                "innovations",
+                "hannan_rissanen",
+                "innovations_mle",
+                "statespace",
+            ],
         ),
         (
             (0, 0, 1),
@@ -715,6 +722,14 @@ def test_invalid():
             None,
             None,
             None,
+            ["innovations", "hannan_rissanen", "innovations_mle", "statespace"],
+        ),
+        (
+            ([1, 3], 0, 1),
+            (0, 0, 0, 0),
+            None,
+            None,
+            None,
             ["hannan_rissanen", "innovations_mle", "statespace"],
         ),
         ((0, 0, 0), (1, 0, 0, 4), None, None, None, ["innovations_mle", "statespace"]),
@@ -726,7 +741,7 @@ def test_invalid():
             False,
             None,
             None,
-            ["yule_walker", "burg", "hannan_rissanen", "statespace"],
+            ["yule_walker", "burg", "innovations", "hannan_rissanen", "statespace"],
         ),
         (
             (1, 0, 0),
@@ -734,7 +749,14 @@ def test_invalid():
             None,
             True,
             None,
-            ["yule_walker", "burg", "hannan_rissanen", "innovations_mle", "statespace"],
+            [
+                "yule_walker",
+                "burg",
+                "innovations",
+                "hannan_rissanen",
+                "innovations_mle",
+                "statespace",
+            ],
         ),
         (
             (1, 0, 0),
@@ -742,7 +764,14 @@ def test_invalid():
             None,
             False,
             None,
-            ["yule_walker", "burg", "hannan_rissanen", "innovations_mle", "statespace"],
+            [
+                "yule_walker",
+                "burg",
+                "innovations",
+                "hannan_rissanen",
+                "innovations_mle",
+                "statespace",
+            ],
         ),
         (
             (1, 0, 0),
@@ -750,7 +779,7 @@ def test_invalid():
             None,
             None,
             True,
-            ["yule_walker", "burg", "hannan_rissanen", "statespace"],
+            ["yule_walker", "burg", "innovations", "hannan_rissanen", "statespace"],
         ),
     ],
 )
@@ -819,9 +848,9 @@ def test_duplicate_seasonal_lags(component):
         kwargs = {"ar_order": [1, 4], "seasonal_ar_order": 1}
     else:
         kwargs = {"ma_order": [1, 4], "seasonal_ma_order": 1}
-    # NumPy 2 shows the lag as np.int64(4), or np.int32(4) where the default
-    # integer has 32 bits (Pyodide); older NumPy shows 4
-    match = rf"{component} lag\(s\) \{{(np\.int(32|64)\()?4\)?\}} are in both"
+    # NumPy shows the lag as np.int64(4), or np.int32(4) where the default
+    # integer has 32 bits (Pyodide)
+    match = rf"{component} lag\(s\) \{{np\.int(32|64)\(4\)\}} are in both"
     with pytest.raises(ValueError, match=match):
         specification.SARIMAXSpecification(seasonal_periods=4, **kwargs)
     spec = specification.SARIMAXSpecification(

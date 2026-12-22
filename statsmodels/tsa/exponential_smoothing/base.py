@@ -16,10 +16,14 @@ from statsmodels.tools.numdiff import (
     approx_hess_cs,
 )
 from statsmodels.tools.sm_exceptions import PrecisionWarning
-from statsmodels.tools.tools import pinv_extended
+from statsmodels.tools.tools import _pinv_extended_scaled
 from statsmodels.tools.validation import string_like
 import statsmodels.tsa.base.tsa_model as tsbase
-from statsmodels.tsa.statespace.tools import _safe_cond
+from statsmodels.tsa.statespace.tools import (
+    _COV_NOT_PSD_MESSAGE,
+    _cov_params_not_psd,
+    _safe_cond,
+)
 from statsmodels.tsa.stattools._stattools import (
     breakvar_heteroskedasticity_test,
 )
@@ -224,7 +228,7 @@ class StateSpaceMLEModel(tsbase.TimeSeriesModel):
         """Not implemented for state space models"""
         raise NotImplementedError
 
-    def _wrap_data(self, data, start_idx, end_idx, names=None):
+    def _wrap_data(self, data, start_idx, end_idx, names=None, index=None):
         # TODO: check if this is reasonable for statespace
         # squeezing data: data may be:
         # - m x n: m dates, n simulations -> squeeze does nothing
@@ -234,7 +238,7 @@ class StateSpaceMLEModel(tsbase.TimeSeriesModel):
         if data.ndim > 1 and data.shape[1] == 1:
             data = np.squeeze(data, axis=1)
         if self.use_pandas:
-            _, _, _, index = self._get_prediction_index(start_idx, end_idx)
+            _, _, _, index = self._get_prediction_index(start_idx, end_idx, index)
             if data.ndim < 2:
                 data = pd.Series(data, index=index, name=names)
             else:
@@ -467,13 +471,13 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
         if len(self.fixed_params) > 0:
             mask = np.ix_(self._free_params_index, self._free_params_index)
             if len(self.fixed_params) < self.k_params:
-                (tmp, singular_values) = pinv_extended(evaluated_hessian[mask])
+                (tmp, singular_values) = _pinv_extended_scaled(evaluated_hessian[mask])
             else:
                 tmp, singular_values = np.nan, [np.nan]
             neg_cov = np.zeros_like(evaluated_hessian) * np.nan
             neg_cov[mask] = tmp
         else:
-            (neg_cov, singular_values) = pinv_extended(evaluated_hessian)
+            (neg_cov, singular_values) = _pinv_extended_scaled(evaluated_hessian)
 
         self.model.update(self.params, transformed=True, includes_fixed=True)
         self._rank = np.linalg.matrix_rank(np.diag(singular_values))
@@ -510,6 +514,11 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
             If lags is None, then the default maxlag is min(10, nobs//5) for
             non-seasonal time series and min (2*m, nobs//5) for seasonal time
             series.
+
+            .. versionchanged:: 0.16.0
+
+               The default for non-seasonal models is min(10, nobs//5). It
+               was min(2, nobs//5), as if they had a season of length 1.
 
         Returns
         -------
@@ -560,7 +569,8 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
         # that many observations
         if lags is None:
             seasonal_periods = getattr(self.model, "seasonal_periods", 0)
-            if seasonal_periods:
+            # non-seasonal ETS models have seasonal_periods = 1
+            if seasonal_periods > 1:
                 lags = min(2 * seasonal_periods, nobs_effective // 5)
             else:
                 lags = min(10, nobs_effective // 5)
@@ -919,6 +929,8 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
                 f" with condition number {_safe_cond(cov_params):6.3g}. Standard errors may be"
                 " unstable."
             )
+        if _cov_params_not_psd(self):
+            etext.append(_COV_NOT_PSD_MESSAGE)
 
         if etext:
             etext = [

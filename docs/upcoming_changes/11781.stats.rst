@@ -1,0 +1,11 @@
+- ``NonlinearDeltaCov.wald_test`` accepts a function that returns a scalar; it
+  raised LinAlgError. ``conf_int`` and ``summary`` raise a ValueError that says
+  that the function must return a scalar or a 1-D array, instead of a
+  RuntimeError or a confusing ValueError. :pr:`11781`
+- ``MLEInfluence`` works for models without the derivative that the leverage
+  needs, such as NegativeBinomial and MNLogit, without the leverage; it raised
+  AttributeError. :pr:`11781`
+- ``MLEInfluence`` accepts ``hat_matrix_diag`` and the ``index`` of
+  ``resid_score`` as lists; they raised TypeError. :pr:`11781`
+- The column labels of ``summary_table`` show the confidence level 1 -
+  ``alpha``; they said 95% for every alpha. :pr:`11781`

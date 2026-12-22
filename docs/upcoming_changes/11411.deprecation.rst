@@ -1,0 +1,6 @@
+- A ``correction`` of ``runstest_2samp``, a ``return_results`` of
+  ``test_mvmean`` and an ``is_sorted`` or ``returnsorted`` of
+  ``multipletests`` that is not a bool (for example the string ``"no"``, which
+  counted as ``True``) is deprecated. It is converted as before and gives a
+  ``FutureWarning``, and will raise a ``TypeError`` in statsmodels 0.18.
+  :pr:`11411`

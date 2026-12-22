@@ -9,6 +9,7 @@ from statsmodels.compat.pandas import (
 )
 
 import re
+from types import SimpleNamespace
 import warnings
 
 import numpy as np
@@ -26,12 +27,18 @@ from pandas import (
     to_datetime,
 )
 from pandas.tseries.frequencies import to_offset
+from pandas.tseries.offsets import Tick
 
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.base.data import PandasData
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.tools.validation import (
+    is_default_index,
+    is_int_like,
+    match_by_labels,
+)
 
 _tsa_doc = """
     %(model)s
@@ -68,7 +75,7 @@ def get_index_loc(key, index):
     """
     Get the location of a specific key in an index
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        A key within one period of a PeriodIndex, such as a day of quarterly
        periods, is the location of that period in the sample, as it already
@@ -81,26 +88,34 @@ def get_index_loc(key, index):
         a DateIndex or a location if the underlying index is a RangeIndex
         or an Index with an integer dtype.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            A partial date string that matches no date of the index but lies
            between two of its dates, such as "2000-02" for quarterly dates
            starting on 2000-01-01, gives an empty slice, so that prediction
            starts at the next date or ends at the previous one. This is
-           deprecated and will raise a KeyError after statsmodels 0.17 is
+           deprecated and will raise a KeyError after statsmodels 0.18 is
            released.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A quarter string such as "2001Q2" matches all dates of the
-           quarter in a DatetimeIndex, and all periods of the quarter in a
-           PeriodIndex with a finer frequency, as pandas' partial-string
-           indexing does for e.g. "2001-03". Previously it was taken as the
-           last day of the quarter, or did not match periods.
+           quarter in a DatetimeIndex (in its time zone if it is tz-aware),
+           and all periods of the quarter in a PeriodIndex with a finer
+           frequency, as pandas' partial-string indexing does for e.g.
+           "2001-03". Previously it was taken as the last day of the quarter,
+           or did not match periods.
+
+        .. versionchanged:: 0.16.0
+
+           A 0-d integer array is a location, as an int is, so that it can
+           be the `start` or `end` of prediction with a date index, where it
+           raised a TypeError. A bool or a ``np.timedelta64`` is not a
+           location; a ``np.timedelta64`` was one.
     index : pd.Index
         The index to search.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            An Index with dtype uint64 is extended with uint64 labels
            instead of float labels.
@@ -135,9 +150,12 @@ def get_index_loc(key, index):
     range_index = isinstance(base_index, RangeIndex)
     index_class = type(base_index)
     nobs = len(index)
+    # strict: a float can be the label of an index with a float dtype
+    if is_int_like(key, strict=True):
+        key = int(key)
 
     # Special handling for RangeIndex
-    if range_index and isinstance(key, (int, np.integer)):
+    if range_index and is_int_like(key, strict=True):
         # Negative indices (that lie in the Index)
         if key < 0 and -key <= nobs:
             key = nobs + key
@@ -153,7 +171,7 @@ def get_index_loc(key, index):
         not range_index
         and int_index
         and not date_index
-        and isinstance(key, (int, np.integer))
+        and is_int_like(key, strict=True)
     ):
         # Negative indices (that lie in the Index)
         if key < 0 and -key <= nobs:
@@ -175,7 +193,7 @@ def get_index_loc(key, index):
         else:
             index_fn = period_range
         # Integer key (i.e., already given a location)
-        if isinstance(key, (int, np.integer)):
+        if is_int_like(key, strict=True):
             # Negative indices (that lie in the Index)
             if key < 0 and -key < nobs:
                 key = index[nobs + key]
@@ -256,9 +274,13 @@ def get_index_loc(key, index):
         ):
             # pandas deprecates parsing quarter strings as dates, so select
             # the dates in the quarter as its partial-string indexing does,
-            # e.g. for "2001-03" on a daily index
+            # e.g. for "2001-03" on a daily index (in local time if the index
+            # is tz-aware)
             period = Period(key)
-            loc = index.slice_indexer(period.start_time, period.end_time)
+            loc = index.slice_indexer(
+                period.start_time.tz_localize(index.tz),
+                period.end_time.tz_localize(index.tz),
+            )
             if loc.start == loc.stop:
                 raise KeyError(key)
             if loc.stop - loc.start == 1:
@@ -298,7 +320,7 @@ def get_index_loc(key, index):
             warnings.warn(
                 f"No date of the index matches the key {key!r}. Keys that "
                 "match no date are deprecated and will raise a KeyError "
-                "after statsmodels 0.17 is released.",
+                "after statsmodels 0.18 is released.",
                 FutureWarning,
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
@@ -320,19 +342,28 @@ def get_index_label_loc(key, index, row_labels):
         a DateIndex or is only being used as row labels, or a location if
         the underlying index is a RangeIndex or a NumericIndex.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A quarter string such as "2001Q2" for which a DatetimeIndex
            `index` has no date raises a KeyError. Previously it was looked
            up in `row_labels` with pandas' quarter parsing, which could
            match a date of another quarter, such as 2000-07-01 for
            semiannual dates starting on 2000-01-01.
+
+        .. deprecated:: 0.16.0
+
+           A partial date string that matches no row label but lies between
+           two of them, such as "2000-02" for dates without a frequency on
+           2000-01-24 and 2000-03-06, gives an empty slice, so that
+           prediction starts at the next date or ends at the previous one.
+           This is deprecated and will raise a KeyError after statsmodels
+           0.18 is released.
     index : pd.Index
         The index to search.
     row_labels : pd.Index
         Row labels to search if key not found in index
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A key that matches several consecutive row labels, such as
            "2000-01" for dates without a frequency, gives the slice of all of
@@ -375,7 +406,7 @@ def get_index_label_loc(key, index, row_labels):
             if not in_quarter.any():
                 raise
         # Without row labels (e.g. numpy data) there is nothing else to search
-        if not isinstance(key, (int, np.integer)) and row_labels is not None:
+        if not is_int_like(key, strict=True) and row_labels is not None:
             loc = row_labels.get_loc(key)
         else:
             raise
@@ -385,6 +416,16 @@ def get_index_label_loc(key, index, row_labels):
         # as get_index_loc does, so that a key such as "2000-01" covers all
         # of its dates as the end of prediction.
         if isinstance(loc, slice):
+            if loc.start == loc.stop:
+                # pandas gives an empty slice for a partial date string that
+                # lies between two dates of the row labels
+                warnings.warn(
+                    f"No date of the index matches the key {key!r}. Keys that "
+                    "match no date are deprecated and will raise a KeyError "
+                    "after statsmodels 0.18 is released.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
             return loc, row_labels[: loc.stop], False
         if isinstance(loc, np.ndarray):
             # Pandas may return a mask (boolean array), for e.g.:
@@ -442,13 +483,22 @@ def get_prediction_index(
         period is after the sample, at the last date of the period in the
         frequency of the index.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A date string whose period is after the sample, such as "2002Q2"
            for monthly data that end in 2001, ends prediction at the last
            date of the period in the frequency of the index (2002-06).
            Previously prediction ended at the first date of the period
            (2002-04).
+
+        .. versionchanged:: 0.16.0
+
+           A date string with a UTC offset after the end of a tz-aware
+           index is taken at its time in the time zone of the index, as a
+           pd.Timestamp is. For monthly data in US/Eastern,
+           "2002-03-01T00:00:00-08:00" (03:00 in US/Eastern) ends prediction
+           at 2002-04-01, the first date after that time. Previously the
+           offset was dropped and prediction ended at 2002-03-01.
     nobs : int
         The number of observations in the model.
     base_index : pd.Index
@@ -504,7 +554,7 @@ def get_prediction_index(
     or to index locations in an ambiguous way (while for `NumericIndex`,
     since we have required them to be full indexes, there is no ambiguity).
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        A quarter string such as "2001Q2" as `start` or `end` covers the
        whole quarter of a date index, so that prediction starts at its first
@@ -609,9 +659,10 @@ def _period_end(key, index):
     A date string such as "2002Q2" covers several dates of a monthly index.
     In the sample, partial-string indexing selects all of them. If the
     period starts after the index, this returns its last date in the
-    frequency of the index, so that prediction can end there. Other keys,
-    keys whose period starts in the index, and keys of a period without a
-    date of the frequency are returned unchanged.
+    frequency of the index, so that prediction can end there. A key with a
+    UTC offset is taken at its time in the time zone of a tz-aware index.
+    Other keys, keys whose period starts in the index, and keys of a period
+    without a date of the frequency are returned unchanged.
     """
     if not (
         isinstance(key, str)
@@ -619,14 +670,31 @@ def _period_end(key, index):
         and index.freq is not None
     ):
         return key
+    aware = isinstance(index, DatetimeIndex) and index.tz is not None
     try:
-        # The period of the resolution of the string, e.g. a quarter
-        period = Period(key)
-    except ValueError:
+        with warnings.catch_warnings():
+            if aware:
+                # pandas >= 3.2 warns that the period of a key with a UTC
+                # offset drops the offset; it is applied below
+                warnings.filterwarnings(
+                    "ignore", "Converting to Period representation", UserWarning
+                )
+            # The period of the resolution of the string, e.g. a quarter
+            period = Period(key)
+    except (ValueError, KeyError):
+        # pandas < 2.2 raises KeyError for a UTC offset without seconds
         period = None
     if not isinstance(period, Period):
         # Not a date of pandas' parser, e.g. "now", or NaT, e.g. ""
         return key
+    if aware and isinstance(period.freq, Tick):
+        # Only a key with a time of day can have a UTC offset
+        stamp = Timestamp(key)
+        if stamp.tz is not None:
+            # The period of the key's time in the time zone of the index,
+            # not of its local time in its own UTC offset
+            local = stamp.tz_convert(index.tz).tz_localize(None)
+            period = Period(local, freq=period.freq)
     if isinstance(index, PeriodIndex):
         if period.asfreq(index.freq, how="start") <= index[-1]:
             return key
@@ -841,6 +909,26 @@ class TimeSeriesModel(base.LikelihoodModel):
                 raise ValueError(
                     "Given index could not be coerced to dates"
                     " but `freq` argument was provided."
+                )
+
+        # An integer index with step 1 that does not start at zero is
+        # converted to the equivalent RangeIndex, so that forecasts and
+        # simulations can extend it (GH#8487)
+        if (
+            isinstance(index, Index)
+            and not isinstance(index, RangeIndex)
+            and is_int_index(index)
+            and len(index) > 0
+            and index[0] != 0
+        ):
+            _index = RangeIndex(index[0], index[-1] + 1)
+            if _index.equals(index):
+                index = _index
+                warnings.warn(
+                    "An unsupported integer index was provided and will be"
+                    " converted to a range index with the same values.",
+                    ValueWarning,
+                    stacklevel=2,
                 )
 
         # Get attributes of the index
@@ -1061,6 +1149,113 @@ class TimeSeriesModel(base.LikelihoodModel):
             index_generated=self._index_generated,
             data=self.data,
         )
+
+    def _match_new_exog(self, exog, nrows, name="exog", k_exog=None):
+        """
+        Match the labels of out-of-sample exog to the periods and the exog
+
+        Parameters
+        ----------
+        exog : array_like
+            Values of the exogenous variables in the periods after the end
+            of the sample, one row per period, as the user passed them.
+        nrows : int
+            The number of periods after the sample that `exog` must cover.
+            Its rows are matched only if it has this many.
+        name : str, optional
+            The name of the argument, used in messages.
+        k_exog : int, optional
+            The number of columns of `exog`, which are the last `k_exog`
+            columns of the exog of the model (before them, ARIMA holds its
+            trend). `exog` with another number of columns is returned
+            unchanged. None to leave the columns alone.
+
+        Returns
+        -------
+        exog
+            `exog` reordered to the periods and the exog of the model if its
+            labels are matched (see :func:`match_by_labels`), otherwise
+            `exog` itself.
+
+        Notes
+        -----
+        The rows are matched to the index of the forecasts, if the model
+        has a date index or a range index. A model whose index is the
+        default index (0, 1, ..., nobs - 1) has no labels: its forecast
+        index is then used only for `exog` whose index has its labels in
+        another order, so that other labels are paired by position. The
+        columns of a DataFrame are matched to the column names of the exog
+        of the model, if it had any.
+        """
+        if not isinstance(exog, (pd.Series, pd.DataFrame)):
+            return exog
+        if k_exog is not None and (exog.shape[1] if exog.ndim == 2 else 1) != k_exog:
+            # The check of the shape that follows raises
+            return exog
+        orig = self.data.orig_exog
+        columns = None
+        if k_exog is not None and isinstance(orig, pd.DataFrame):
+            columns = orig.columns[orig.shape[1] - k_exog :]
+        elif k_exog == 1 and isinstance(orig, pd.Series) and orig.name is not None:
+            columns = pd.Index([orig.name])
+        if (
+            columns is not None
+            and isinstance(exog, pd.DataFrame)
+            and exog.shape[1] == len(columns)
+        ):
+            exog = match_by_labels(
+                exog,
+                names=[name],
+                reference=columns,
+                reference_name="the exog names of the model",
+                axis=1,
+                stacklevel=None,
+            ).arrays[0]
+        if self._index_none or self._index_generated or len(exog) != nrows:
+            return exog
+        row_labels = self.data.row_labels
+        if row_labels is not None and not (
+            len(row_labels) == len(self._index) and row_labels.equals(self._index)
+        ):
+            # The index of the model is not the labels of its data (SARIMAX
+            # with simple differencing and an integer index), so the labels
+            # of its forecasts are not those of the periods after the sample
+            return exog
+        nobs = len(self.endog)
+        # get_prediction_index sets the predict_* attributes of the data it
+        # is given, which the results use, so it gets a stand-in. Without a
+        # forecast index, the rows are paired by position.
+        try:
+            index = get_prediction_index(
+                nobs,
+                nobs + nrows - 1,
+                nobs,
+                base_index=self._index,
+                silent=True,
+                index_none=self._index_none,
+                index_generated=self._index_generated,
+                data=SimpleNamespace(row_labels=self.data.row_labels),
+            )[3]
+        except (KeyError, TypeError, ValueError):
+            return exog
+        if index is None or len(index) != nrows:
+            return exog
+        if is_default_index(self._index):
+            labels = exog.index
+            same = (
+                labels.nlevels == 1
+                and labels.isin(index).all()
+                and index.isin(labels).all()
+            )
+            if not same:
+                return exog
+        return match_by_labels(
+            exog,
+            names=[name],
+            reference=index,
+            reference_name="the forecast index",
+            stacklevel=None,
+        ).arrays[0]
 
     def _get_exog_names(self):
         return self.data.xnames

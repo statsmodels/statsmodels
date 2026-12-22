@@ -14,6 +14,8 @@ Author: Terence L van Zyl
 Modified: Kevin Sheppard
 """
 
+from statsmodels.compat.scipy import BASINHOPPING_RNG
+
 from collections.abc import Hashable, Sequence
 import contextlib
 from typing import Any
@@ -25,12 +27,16 @@ from scipy.optimize import basinhopping, least_squares, minimize
 from scipy.special import inv_boxcox
 from scipy.stats import boxcox
 
+from statsmodels.base.optimizer import _basinhopping_rng
 from statsmodels.tools.validation import (
     array_like,
     bool_like,
     dict_like,
     float_like,
     int_like,
+    is_bool_like,
+    is_float_like,
+    is_int_like,
     string_like,
 )
 from statsmodels.tsa.base.tsa_model import TimeSeriesModel
@@ -38,12 +44,10 @@ from statsmodels.tsa.exponential_smoothing.ets import (
     _initialization_heuristic,
     _initialization_simple,
 )
-from statsmodels.tsa.holtwinters import (
-    _exponential_smoothers as smoothers,
-    _smoothers as py_smoothers,
-)
+from statsmodels.tsa.holtwinters import _exponential_smoothers as smoothers
 from statsmodels.tsa.holtwinters._exponential_smoothers import HoltWintersArgs
-from statsmodels.tsa.holtwinters._smoothers import (
+from statsmodels.tsa.holtwinters._smoothers import PY_SMOOTHERS as _PY_SMOOTHERS
+from statsmodels.tsa.holtwinters._transform import (
     to_restricted,
     to_unrestricted,
 )
@@ -65,17 +69,27 @@ SMOOTHERS = {
     (None, None): smoothers.holt__,
 }
 
-PY_SMOOTHERS = {
-    ("mul", "add"): py_smoothers.holt_win_add_mul_dam,
-    ("mul", "mul"): py_smoothers.holt_win_mul_mul_dam,
-    ("mul", None): py_smoothers.holt_win__mul,
-    ("add", "add"): py_smoothers.holt_win_add_add_dam,
-    ("add", "mul"): py_smoothers.holt_win_mul_add_dam,
-    ("add", None): py_smoothers.holt_win__add,
-    (None, "add"): py_smoothers.holt_add_dam,
-    (None, "mul"): py_smoothers.holt_mul_dam,
-    (None, None): py_smoothers.holt__,
+# Names that ExponentialSmoothing does not use. They are deprecated and kept
+# until statsmodels 0.18 is released. PY_SMOOTHERS is the pure-Python twin of
+# SMOOTHERS, kept in _smoothers as the reference for testing the Cython
+# smoothers.
+_DEPRECATED = {
+    "PY_SMOOTHERS": _PY_SMOOTHERS,
 }
+
+
+def __getattr__(name):
+    if name in _DEPRECATED:
+        warnings.warn(
+            f"statsmodels.tsa.holtwinters.model.{name} is not used by "
+            "ExponentialSmoothing and is deprecated. It will be removed after "
+            "statsmodels 0.18 is released. ExponentialSmoothing uses the "
+            "smoothers in SMOOTHERS.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        return _DEPRECATED[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def opt_wrapper(func):
@@ -166,7 +180,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         :meth:`fix_params` to fix some initial values and estimate the other
         parameters.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            An array of length ``seasonal_periods - 1`` is completed with the
            value that makes the average effect zero: minus the sum of the
@@ -174,7 +188,7 @@ class ExponentialSmoothing(TimeSeriesModel):
            minus their sum, so that the mean is 1, for a multiplicative one.
            It raised before. With ``seasonal_periods=2``, a single value is
            still used for both seasons, with a FutureWarning; after
-           statsmodels 0.17 it will be completed too.
+           statsmodels 0.18 it will be completed too.
     use_boxcox : {True, False, 'log', float}, optional
         Should the Box-Cox transform be applied to the data first? If True,
         lambda is estimated by maximum likelihood. If 'log' then apply the
@@ -182,7 +196,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         transform. An int is used as a bool: 0 applies no transform and any
         other int estimates lambda. Pass a float, such as 1.0, to fix lambda.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            With an int `use_boxcox`, the initial values are computed from
            the same transform as the fit. They were computed with the int as
@@ -207,6 +221,14 @@ class ExponentialSmoothing(TimeSeriesModel):
         Available options are 'none', 'drop', and 'raise'. If 'none', no nan
         checking is done. If 'drop', any observations with nans are dropped.
         If 'raise', an error is raised. Default is 'none'.
+
+        .. versionchanged:: 0.16.0
+
+           With 'drop', the initial values, the Box-Cox transformation, the
+           parameter estimates and ``simulate`` use the data with the nans
+           dropped. They previously used the data including the nans, which
+           made the estimates wrong, and a model with a multiplicative
+           component raised.
 
     Notes
     -----
@@ -244,8 +266,9 @@ class ExponentialSmoothing(TimeSeriesModel):
         missing="none",
     ):
         super().__init__(endog, None, dates, freq, missing=missing)
+        # self.endog holds the data after missing values are handled
         self._y = self._data = array_like(
-            endog, "endog", ndim=1, contiguous=True, order="C"
+            self.endog, "endog", ndim=1, contiguous=True, order="C"
         )
         options = ("add", "mul", "additive", "multiplicative")
         trend = string_like(trend, "trend", options=options, optional=True)
@@ -304,6 +327,12 @@ class ExponentialSmoothing(TimeSeriesModel):
         self._estimate_trend = estimated and self.trend is not None
         self._estimate_seasonal = estimated and self.seasonal is not None
         self._bounds = self._check_bounds(bounds)
+        if is_bool_like(use_boxcox, strict=True):
+            use_boxcox = bool(use_boxcox)
+        elif is_int_like(use_boxcox, strict=True):
+            use_boxcox = int(use_boxcox)
+        elif is_float_like(use_boxcox):
+            use_boxcox = float(use_boxcox)
         self._use_boxcox = use_boxcox
         self._lambda = np.nan
         self._y = self._boxcox()
@@ -334,10 +363,11 @@ class ExponentialSmoothing(TimeSeriesModel):
             ub = bound[1] if bound[1] is not None else np.inf
             if len(bound) != 2 or lb >= ub:
                 raise ValueError(msg)
-            if ("smoothing" in key or "damp" in key) and (
-                bound[0] < 0.0 or bound[1] > 1.0
-            ):
-                raise ValueError(f"{key} must have a lower bound >= 0.0 and <= 1.0")
+            if ("smoothing" in key or "damp" in key) and (lb < 0.0 or ub > 1.0):
+                raise ValueError(
+                    f"{key} must have a lower bound >= 0.0 and an upper bound "
+                    f"<= 1.0. None is not a valid bound for {key}."
+                )
         return bounds
 
     def _boxcox(self):
@@ -377,6 +407,12 @@ class ExponentialSmoothing(TimeSeriesModel):
             "initial_trend" and "initial_seasonal.<j>" for
             j=0,...,m-1, where m is `seasonal_periods`, can be fixed too.
 
+            .. versionchanged:: 0.16.0
+
+               A fit with a fixed ``initial_seasonal.<j>`` no longer changes
+               the initial values stored on the model. It previously did,
+               which changed the results of later fits of the same model.
+
         Yields
         ------
         None
@@ -384,15 +420,15 @@ class ExponentialSmoothing(TimeSeriesModel):
 
         Notes
         -----
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A fit with ``optimized=False`` uses fixed ``initial_seasonal.<j>``
            values. It previously ignored them.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            The key ``"initial_seasonal"`` is deprecated and will raise a
-           KeyError after statsmodels 0.17 is released. Optimized fits ignore
+           KeyError after statsmodels 0.18 is released. Optimized fits ignore
            it. Use ``"initial_seasonal.<j>"`` to fix the initial seasonal
            values.
 
@@ -434,7 +470,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         if "initial_seasonal" in values:
             warnings.warn(
                 'The key "initial_seasonal" is deprecated and will raise a '
-                "KeyError after statsmodels 0.17 is released. It is ignored "
+                "KeyError after statsmodels 0.18 is released. It is ignored "
                 "when the parameters are optimized. Use "
                 '"initial_seasonal.<j>" for j=0,...,m-1, where m is '
                 "seasonal_periods, to fix the initial seasonal values.",
@@ -529,7 +565,7 @@ class ExponentialSmoothing(TimeSeriesModel):
                 warnings.warn(
                     "initial_seasonal has one value and seasonal_periods is "
                     "2, so the value is used for both seasons. After "
-                    "statsmodels 0.17, the second value will be computed to "
+                    "statsmodels 0.18, the second value will be computed to "
                     "make the average effect zero, as for longer seasons. "
                     "Pass both values to keep the current result.",
                     FutureWarning,
@@ -571,7 +607,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         """
         if start is None:
             freq = getattr(self._index, "freq", 1)
-            if isinstance(freq, int):
+            if is_int_like(freq):
                 start = self._index.shape[0]
             else:
                 start = self._index[-1] + freq
@@ -731,8 +767,12 @@ class ExponentialSmoothing(TimeSeriesModel):
             phi = fixed.get("damping_trend", phi)
             l0 = fixed.get("initial_level", l0)
             b0 = fixed.get("initial_trend", b0)
-            for i in range(self.seasonal_periods):
-                s0[i] = fixed.get(f"initial_seasonal.{i}", s0[i])
+            # A new list, since s0 is the array of initial values stored on
+            # the model, which must not change
+            s0 = [
+                fixed.get(f"initial_seasonal.{i}", s0[i])
+                for i in range(self.seasonal_periods)
+            ]
         return sel, alpha, beta, gamma, phi, l0, b0, s0
 
     def _construct_bounds(self):
@@ -956,6 +996,9 @@ class ExponentialSmoothing(TimeSeriesModel):
                 "stepsize": 0.01,
             }
             default_kwargs.update(kwargs)
+            default_kwargs[BASINHOPPING_RNG] = _basinhopping_rng(
+                default_kwargs.pop("seed", None), default_kwargs.pop("rng", None)
+            )
             obj = opt_wrapper(func)
             res = basinhopping(obj, initial_p, **default_kwargs)
             success = res.lowest_optimization_result.success
@@ -1026,6 +1069,13 @@ class ExponentialSmoothing(TimeSeriesModel):
             set then this value will be used as the value.
         optimized : bool, optional
             Estimate model parameters by maximizing the log-likelihood.
+
+            .. versionchanged:: 0.16.0
+
+               If False, a ValueError is raised unless `smoothing_level`, and
+               `smoothing_trend`, `smoothing_seasonal` and `damping_trend` if
+               the model has these components, are given or fixed using
+               ``fix_params``. A TypeError was raised previously.
         remove_bias : bool, optional
             Remove bias from forecast values and fitted values by enforcing
             that the average residual is equal to zero.
@@ -1046,7 +1096,8 @@ class ExponentialSmoothing(TimeSeriesModel):
             "SLSQP", "Powell", or "trust-constr", or SciPy's basinhopping
             or least_squares functions. The valid keywords are optimizer
             specific. Consult SciPy's documentation for the full set of
-            options.
+            options. basinhopping uses the global ``RandomState`` of NumPy
+            unless `rng` or `seed` is given.
         use_brute : bool, optional
             Search for good starting values using a brute force (grid)
             optimizer. If False, a naive set of starting values is used.
@@ -1102,6 +1153,23 @@ class ExponentialSmoothing(TimeSeriesModel):
                 continue
             if not 0 <= value <= 1:
                 raise ValueError(f"{name} must be in [0, 1], got {value}")
+        if not optimized:
+            required = (
+                ("smoothing_level", alpha, True),
+                ("smoothing_trend", beta, self.has_trend),
+                ("smoothing_seasonal", gamma, self.has_seasonal),
+                ("damping_trend", phi, self.damped_trend),
+            )
+            missing = [
+                name
+                for name, value, needed in required
+                if needed and value is None and name not in self._fixed_parameters
+            ]
+            if missing:
+                raise ValueError(
+                    f"{', '.join(missing)} must be given when optimized is "
+                    "False, either as an argument of fit or using fix_params."
+                )
         start_params = array_like(start_params, "start_params", optional=True)
         minimize_kwargs = dict_like(minimize_kwargs, "minimize_kwargs", optional=True)
         minimize_kwargs = {} if minimize_kwargs is None else minimize_kwargs
@@ -1625,6 +1693,8 @@ class SimpleExpSmoothing(ExponentialSmoothing):
             "SLSQP", "Powell", or "trust-constr", or SciPy's basinhopping
             or least_squares. The valid keywords are optimizer specific.
             Consult SciPy's documentation for the full set of options.
+            basinhopping uses the global ``RandomState`` of NumPy unless `rng`
+            or `seed` is given.
 
         Returns
         -------
@@ -1782,6 +1852,8 @@ class Holt(ExponentialSmoothing):
             "SLSQP", "Powell", or "trust-constr", or SciPy's basinhopping
             or least_squares. The valid keywords are optimizer specific.
             Consult SciPy's documentation for the full set of options.
+            basinhopping uses the global ``RandomState`` of NumPy unless `rng`
+            or `seed` is given.
 
         Returns
         -------

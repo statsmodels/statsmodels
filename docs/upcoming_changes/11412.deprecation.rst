@@ -1,0 +1,3 @@
+- A ``q`` of ``QuantReg.fit`` that is a size-1 array or Series is deprecated.
+  It gives the same result as before with a ``FutureWarning``, and will raise
+  a ``TypeError`` in statsmodels 0.18. :pr:`11412`

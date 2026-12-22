@@ -1,0 +1,8 @@
+- ``RollingRegressionResults`` returns pandas objects for ``pvalues``,
+  ``centered_tss``, ``uncentered_tss`` and ``fvalue`` for pandas input.
+  :pr:`11571`
+- :class:`~statsmodels.regression.recursive_ls.RecursiveLS` with missing
+  values in ``endog`` computes its statistics from the observed periods
+  (``df_resid`` and the p-values change), the CUSUM plot lines move by one
+  period, and ``llf_recursive`` is finite for very large residuals.
+  :pr:`11571`

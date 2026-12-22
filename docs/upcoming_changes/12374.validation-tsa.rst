@@ -1,0 +1,3 @@
+- ``MSTL`` raises a ``TypeError`` for ``endog=None``, and
+  ``arma_innovations``, ``arma_loglike`` and ``arma_loglikeobs`` raise a
+  ``TypeError`` for a ``prefix`` that is not a string. :pr:`12374`

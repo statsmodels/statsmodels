@@ -1,10 +1,14 @@
 """Compatibility tools for various data structure inputs"""
 
-from statsmodels.compat.numpy import NP_LT_2
 from statsmodels.compat.pandas import infer_freq
 
+import warnings
+
 import numpy as np
+from numpy.lib.recfunctions import structured_to_unstructured
 import pandas as pd
+
+from statsmodels.tools.validation import array_like
 
 try:
     import polars as pl
@@ -23,9 +27,8 @@ def _check_period_index(x, freq="M"):
         inferred_freq = x.index.freqstr
     else:
         inferred_freq = infer_freq(x.index)
-        if isinstance(inferred_freq, pd.tseries.offsets.BaseOffset):
-            inferred_freq = inferred_freq.freqstr
-    if not inferred_freq.startswith(freq):
+    # None if the dates have no regular frequency
+    if inferred_freq is None or not inferred_freq.startswith(freq):
         raise ValueError(f"Expected frequency {freq}. Got {inferred_freq}")
 
 
@@ -67,14 +70,23 @@ def interpret_data(data, colnames=None, rownames=None):
     """
     Convert a data structure to the form required by estimation classes
 
+    .. deprecated:: 0.16.0
+
+       ``interpret_data`` is not used by statsmodels and will be removed
+       after statsmodels 0.18 is released. Use the values, columns and
+       index of the DataFrame directly.
+
     Parameters
     ----------
-    data : array_like
-        Data to convert.
-    colnames : sequence or None, optional
-        Column names. May be part of the data structure.
-    rownames : sequence or None, optional
-        Row names. May be part of the data structure.
+    data : ndarray or DataFrame
+        Data to convert, 2-dimensional. The rows of a DataFrame that
+        contain missing values are dropped.
+    colnames : sequence, optional
+        Column names of an ndarray. The default is ``Y_0``, ``Y_1``, ....
+        Ignored if `data` is a DataFrame, whose columns are used.
+    rownames : sequence, optional
+        Row names of an ndarray. Ignored if `data` is a DataFrame, whose
+        index is used.
 
     Returns
     -------
@@ -82,10 +94,18 @@ def interpret_data(data, colnames=None, rownames=None):
         Converted, homogeneous data values.
     colnames : list
         Column names.
-    rownames : sequence or None
-        Row names, if available.
+    rownames : Index, sequence or None
+        The index of the rows that are kept if `data` is a DataFrame,
+        otherwise `rownames`.
 
     """
+    warnings.warn(
+        "interpret_data is deprecated and will be removed after statsmodels "
+        "0.18 is released. Use the values, columns and index of the "
+        "DataFrame directly.",
+        FutureWarning,
+        stacklevel=2,
+    )
     if isinstance(data, np.ndarray):
         values = np.asarray(data)
 
@@ -118,8 +138,29 @@ def interpret_data(data, colnames=None, rownames=None):
 
 
 def struct_to_ndarray(arr):
-    """Convert a structured ndarray to a homogeneous ndarray view"""
-    return arr.view((float, (len(arr.dtype.names),)), type=np.ndarray)
+    """
+    Convert a structured ndarray to a homogeneous ndarray view
+
+    Parameters
+    ----------
+    arr : ndarray
+        A 1-dimensional structured array with numeric fields.
+
+    Returns
+    -------
+    ndarray
+        A float64 array with one column per field. It is a view of `arr`
+        if every field is float64, otherwise a converted copy.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Fields that are not float64 are converted to float64. Their bytes
+       were reinterpreted as float64, so integer fields gave wrong values
+       without an error, and float32 fields raised.
+    """
+    return structured_to_unstructured(arr, dtype=np.float64)
 
 
 def _is_using_ndarray_type(endog, exog):
@@ -158,15 +199,12 @@ def _is_using_formulaic(endog, exog):
 
 def _is_recarray(data):
     """Return whether data is a recarray"""
-    if NP_LT_2:
-        return isinstance(data, np.core.recarray)
-    else:
-        return isinstance(data, np.rec.recarray)
+    return isinstance(data, np.rec.recarray)
 
 
 def _as_array_with_name(obj, default_name):
     """
-    Call np.asarray() on obj and attempt to get the name if it is a Series
+    Convert obj to a floating point array and get the name if it is a Series
 
     Parameters
     ----------
@@ -179,12 +217,15 @@ def _as_array_with_name(obj, default_name):
     Returns
     -------
     array_and_name : tuple (ndarray, str)
-        The data cast to an ndarray and the series name or None.
-
+        The data as a floating point ndarray, and the series name or None.
+        Integer and boolean data are converted to double.
     """
+    arr = array_like(
+        obj, default_name, dtype=np.floating, mindim=None, allow_complex=False
+    )
     if is_series(obj):
-        return (np.asarray(obj), obj.name)
-    return (np.asarray(obj), default_name)
+        return (arr, obj.name)
+    return (arr, default_name)
 
 
 def _to_pandas(obj):

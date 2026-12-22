@@ -1,0 +1,3 @@
+- The outlier indices returned by ``fboxplot`` are an integer array also when
+  no curve is an outlier. The empty result was a float array, and using it to
+  index the data raised ``IndexError``. :pr:`11509`

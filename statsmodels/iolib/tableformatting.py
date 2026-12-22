@@ -5,6 +5,7 @@ This is here to help keep the formatting consistent across the different
 models.
 """
 import copy
+import warnings
 
 gen_fmt = {
     "data_fmts": ["%s", "%s", "%s", "%s", "%s"],
@@ -27,7 +28,7 @@ gen_fmt = {
 
 # Note table_1l_fmt over rides the below formating unless it is not
 # appended to table_1l
-fmt_1_right = {
+_fmt_1_right = {
     "data_fmts": ["%s", "%s", "%s", "%s", "%s"],
     "empty_cell": "",
     "colwidths": 16,
@@ -88,20 +89,20 @@ fmt_base = {
 
 fmt_2cols = copy.deepcopy(fmt_base)
 
-fmt2 = {
+_fmt2 = {
     "data_fmts": ["%18s", "-%19s", "%18s", "%19s"],  # TODO: TODO: what?
     "colsep": " ",
     "colwidths": 18,
     "stub_fmt": "-%21s",
 }
-fmt_2cols.update(fmt2)
+fmt_2cols.update(_fmt2)
 
 fmt_params = copy.deepcopy(fmt_base)
 
-fmt3 = {
+_fmt3 = {
     "data_fmts": ["%s", "%s", "%8s", "%s", "%11s", "%11s"],
 }
-fmt_params.update(fmt3)
+fmt_params.update(_fmt3)
 
 """
 Summary Table formating
@@ -152,3 +153,25 @@ fmt_txt = {
     "table_dec_above": "-",
     "table_dec_below": None,
     "title_align": "c"}
+
+
+# Names that nothing in statsmodels uses. They are deprecated and kept
+# until statsmodels 0.18 is released.
+_DEPRECATED = {
+    "fmt_1_right": _fmt_1_right,
+    "fmt2": _fmt2,
+    "fmt3": _fmt3,
+}
+
+
+def __getattr__(name):
+    if name in _DEPRECATED:
+        warnings.warn(
+            f"statsmodels.iolib.tableformatting.{name} is not used by "
+            "statsmodels and is deprecated. It will be removed after "
+            "statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        return _DEPRECATED[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -3,6 +3,8 @@ from statsmodels.compat.python import lrange
 
 import sys
 
+from statsmodels.tools.validation import is_int_like
+
 __all__ = ["create_mpl_ax", "create_mpl_fig"]
 
 
@@ -40,16 +42,8 @@ def _import_mpl(stacklevel=1):
         # immediate caller rather than raising here.
         frame = sys._getframe(1)
     module = frame.f_globals.get("__name__", "")
-    # co_qualname (Python >= 3.11) already includes the enclosing class,
-    # e.g. "ProbPlot.qqplot"; on 3.10 fall back to the bare function name,
-    # adding the class name when called as a bound or class method.
-    qualname = getattr(frame.f_code, "co_qualname", None)
-    if qualname is None:
-        qualname = frame.f_code.co_name
-        caller = frame.f_locals.get("self", frame.f_locals.get("cls"))
-        if caller is not None:
-            cls = caller if isinstance(caller, type) else type(caller)
-            qualname = f"{cls.__name__}.{qualname}"
+    # co_qualname includes the enclosing class, e.g. "ProbPlot.qqplot"
+    qualname = frame.f_code.co_qualname
     fn = f"{module}.{qualname}" if module else qualname
 
     try:
@@ -122,7 +116,7 @@ def create_mpl_fig(fig=None, figsize=None):
     fig : Figure, optional
         If given, this figure is simply returned.  Otherwise a new figure is
         created.
-    figsize : tuple[float, float], optional
+    figsize : tuple of float, optional
         A ``(width, height)`` tuple in inches passed to ``plt.figure`` when
         a new figure is created.  Ignored if `fig` is given.
 
@@ -156,20 +150,26 @@ def maybe_name_or_idx(idx, model):
         location.  If a str, it is treated as a column name.  If a list or
         tuple, each element is resolved recursively and the results are
         collected into lists.
+
+        .. versionchanged:: 0.16.0
+
+           A NumPy integer or a 0-d integer array is an integer location, as
+           an int is. A bool is not: True was the location 1.
     model : Model
         A fitted or unfitted model instance exposing ``exog`` (the design
         matrix) and ``exog_names`` (the corresponding column names).
 
     Returns
     -------
-    exog_name : str or list[str]
+    exog_name : str or list of str
         The name(s) of the column(s) corresponding to `idx`.
-    exog_idx : int or list[int]
+    exog_idx : int or list of int
         The integer location(s) of the column(s) corresponding to `idx`.
     """
     if idx is None:
         idx = lrange(model.exog.shape[1])
-    if isinstance(idx, int):
+    if is_int_like(idx, strict=True):
+        idx = int(idx)
         exog_name = model.exog_names[idx]
         exog_idx = idx
     # anticipate index as list and recurse
@@ -187,52 +187,22 @@ def maybe_name_or_idx(idx, model):
     return exog_name, exog_idx
 
 
-def get_data_names(series_or_dataframe):
-    """
-    Return the name(s) of a 1d array-like or pandas-like object
-
-    Parameters
-    ----------
-    series_or_dataframe : array_like, Series, or DataFrame
-        Input can be an array or pandas-like.  Will handle 1d array-like but
-        not 2d.
-
-    Returns
-    -------
-    str or list[str]
-        A str for 1d data or a list of strings for 2d data.
-    """
-    names = getattr(series_or_dataframe, "name", None)
-    if not names:
-        names = getattr(series_or_dataframe, "columns", None)
-    if not names:
-        shape = getattr(series_or_dataframe, "shape", [1])
-        nvars = 1 if len(shape) == 1 else series_or_dataframe.shape[1]
-        names = ["X%d" for _ in range(nvars)]
-        if nvars == 1:
-            names = names[0]
-    else:
-        names = names.tolist()
-    return names
-
-
 def annotate_axes(index, labels, points, offset_points, size, ax, **kwargs):
     """
     Annotate Axes with labels, points, offset_points according to the given index
 
     Parameters
     ----------
-    index : array_like
-        Sequence of integer positions selecting which entries of `labels`,
-        `points`, and `offset_points` to annotate.
-    labels : array_like
-        Sequence of annotation text, one entry per position in `points`.
-    points : array_like
-        Sequence of ``(x, y)`` coordinates to annotate, one per entry in
-        `labels`.
-    offset_points : array_like
-        Sequence of ``(x, y)`` offsets, in points, used as `textcoords` for
-        each annotation.
+    index : sequence of int
+        Integer positions selecting which entries of `labels`, `points`, and
+        `offset_points` to annotate.
+    labels : sequence of str
+        Annotation text, one entry per position in `points`.
+    points : sequence of array_like
+        ``(x, y)`` coordinates to annotate, one per entry in `labels`.
+    offset_points : sequence of array_like
+        ``(x, y)`` offsets, in points, used as `textcoords` for each
+        annotation.
     size : float
         Font size, in points, used for the annotation text.
     ax : AxesSubplot

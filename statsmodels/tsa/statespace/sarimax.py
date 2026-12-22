@@ -9,13 +9,20 @@ from warnings import warn
 
 import numpy as np
 import pandas as pd
+from pandas.tseries.offsets import Tick
 
+from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.sm_exceptions import EstimationWarning
+from statsmodels.tools.sm_exceptions import (
+    EstimationWarning,
+    SpecificationWarning,
+    ValueWarning,
+)
 from statsmodels.tools.tools import Bunch
+from statsmodels.tools.validation import array_like, is_int_like
 from statsmodels.tsa.arima.params import SARIMAXParams
 from statsmodels.tsa.arima.specification import SARIMAXSpecification
 from statsmodels.tsa.tsatools import lagmat
@@ -32,6 +39,18 @@ from .tools import (
     prepare_trend_spec,
     unconstrain_stationary_univariate,
 )
+
+
+def _has_dst_transitions(index):
+    tz = index.tz
+    if tz is None or len(index) == 0:
+        return False
+    year = index[0].year
+    jan = pd.Timestamp(year, 1, 1, 12, tz=tz).utcoffset()
+    jul = pd.Timestamp(year, 7, 1, 12, tz=tz).utcoffset()
+    if jan != jul:
+        return True
+    return index[0].utcoffset() != index[-1].utcoffset()
 
 
 class SARIMAX(MLEModel):
@@ -63,6 +82,15 @@ class SARIMAX(MLEModel):
         integer giving the periodicity (number of periods in season), often it
         is 4 for quarterly data or 12 for monthly data. Default is no seasonal
         effect.
+
+        .. versionchanged:: 0.16.0
+
+           A ``ValueWarning`` is raised if the model has a seasonal component
+           and the index is a timezone-aware ``DatetimeIndex`` with a
+           sub-daily frequency in a time zone with daylight saving time
+           transitions. The seasonal lags count observations, not hours of
+           the local clock, so across a transition a seasonal lag refers to
+           a different local time of day.
     trend : {'n', 'c', 't', 'ct'} or iterable, optional
         Parameter controlling the deterministic trend polynomial :math:`A(t)`.
         Can be specified as a string where 'c' indicates a constant (i.e., a
@@ -77,7 +105,32 @@ class SARIMAX(MLEModel):
     time_varying_regression : bool, optional
         Used when an explanatory variables, `exog`, are provided
         to select whether or not coefficients on the exogenous regressors are
-        allowed to vary over time. Default is False.
+        allowed to vary over time. Default is False. Without `exog` it has no
+        effect: it is set to False, with a ``SpecificationWarning``.
+
+        .. versionchanged:: 0.16.0
+
+           Without `exog`, the model is the one without time-varying
+           regression. Before, a model without autoregressive or moving
+           average terms, such as ``order=(0, 1, 0)``, had no error term,
+           no parameters and a log-likelihood of 0.
+
+        .. versionchanged:: 0.16.0
+
+           Without autoregressive or moving average terms, the error of the
+           transition equation is replaced by a measurement error only if
+           there is no trend and no differencing in the state vector.
+           Otherwise the model keeps it (``sigma2``), as without
+           time-varying regression: a trend is its state intercept, and
+           differencing integrates it. Before, a trend entered the state
+           intercept of the first regression coefficient, which then
+           drifted, and `start_params` had one value more than
+           `param_names`. A model with differencing in the state vector and
+           no trend, such as ``order=(0, 1, 0)``, was a constant level plus
+           noise, not an integrated process, and had the parameter
+           ``var.measurement_error``, now ``sigma2``. With differencing in
+           the state vector, the error of the transition equation now
+           enters the first ARMA state, not the first differencing state.
     mle_regression : bool, optional
         Whether or not to use estimate the regression coefficients for the
         exogenous variables as part of maximum likelihood estimation or through
@@ -105,7 +158,17 @@ class SARIMAX(MLEModel):
         Whether or not to concentrate the scale (variance of the error term)
         out of the likelihood. This reduces the number of parameters estimated
         by maximum likelihood by one, but standard errors will then not
-        be available for the scale parameter.
+        be available for the scale parameter. Default is False.
+
+        .. versionchanged:: 0.16.0
+
+           In a model without a state error (time-varying regression without
+           autoregressive or moving average terms, trend or differencing in
+           the state vector), the scale is the variance of the measurement
+           error, so ``snr.measurement_error`` is no longer a parameter.
+           Before, it was a ratio to the scale as well, so the likelihood
+           did not change when all variances were scaled together and the
+           model was not identified.
     trend_offset : int, optional
         The offset at which to start time trend values. Default is 1, so that
         if `trend='t'` the trend is equal to 1, 2, ..., nobs. Typically is only
@@ -117,13 +180,21 @@ class SARIMAX(MLEModel):
     dates : array_like of datetime, optional
         If no index is given by `endog` or `exog`, an array-like object of
         datetime objects can be provided.
+
+        .. versionchanged:: 0.16.0
+
+           `dates` is used as the index of the model, so that predictions and
+           forecasts have date indexes. Before, it was ignored.
     freq : str, optional
         If no index is given by `endog` or `exog`, the frequency of the
         time-series may be specified here as a Pandas offset or offset string.
-    missing : str, optional
-        Available options are 'none', 'drop', and 'raise'. If 'none', no nan
-        checking is done. If 'drop', any observations with nans are dropped.
-        If 'raise', an error is raised. Default is 'none'.
+
+        .. versionchanged:: 0.16.0
+
+           `freq` is used by the model. Before, it was ignored.
+    missing : {'none', 'drop', 'raise'}, optional
+        If 'none', no nan checking is done. If 'drop', any observations with
+        nans are dropped. If 'raise', an error is raised. Default is 'none'.
     validate_specification : bool, optional
         Whether or not to validate the model specification. Default is True.
     validate_exog : bool, optional
@@ -181,7 +252,7 @@ class SARIMAX(MLEModel):
         lowest degree to highest. Initialized with ones, unless a coefficient
         is constrained to be zero (in which case it is zero).
     polynomial_seasonal_ar : ndarray
-        Array containing seasonal moving average lag
+        Array containing seasonal autoregressive lag
         polynomial lags, ordered from lowest degree
         to highest. Initialized with ones, unless a
         coefficient is constrained to be zero (in which
@@ -287,8 +358,8 @@ class SARIMAX(MLEModel):
     `simple_differencing` (which performs differencing prior to estimation so
     that the first d + sD observations are lost) must be used.
 
-    Many other packages use the Hamilton representation, so that tests against
-    Stata and R require using it along with simple differencing (as Stata
+    Many other packages use the Hamilton representation, so that comparisons
+    with them require using it along with simple differencing (as Stata
     does).
 
     If `filter_concentrated = True` is used, then the scale of the model is
@@ -300,7 +371,12 @@ class SARIMAX(MLEModel):
     scale, and is named "snr.measurement_error" instead of
     "var.measurement_error". To compute the variance of the measurement error
     in this case one would multiply `snr.measurement_error` parameter by the
-    scale.
+    scale. The variances of time-varying regression coefficients are relative
+    to the scale in the same way ("snr.x1" instead of "var.x1"). A model with
+    time-varying regression and without autoregressive or moving average
+    terms, trend or differencing in the state vector has no state error, so
+    there the scale is the variance of the measurement error, which then has
+    no parameter.
 
     If `simple_differencing = True` is used, then the `endog` and `exog` data
     are differenced prior to putting the model in state-space form. This has
@@ -310,9 +386,16 @@ class SARIMAX(MLEModel):
     - Forecasts and predictions will be about the *differenced* data, not about
       the original data. (while if `simple_differencing = False` is used, then
       forecasts and predictions will be about the original data).
-    - If the original data has an Int64Index, a new RangeIndex will be created
-      for the differenced data that starts from one, and forecasts and
-      predictions will use this new index.
+    - The differenced data keep the labels of their observations. With an
+      integer index 0, 1, ..., nobs - 1 or a RangeIndex, the labels of
+      forecasts continue from the last label of the data.
+
+    .. versionchanged:: 0.16.0
+
+       The labels of the differenced data with an integer index (not a
+       RangeIndex) started at one whatever the number of differences, so
+       that with more than one difference, for example a seasonal
+       difference, predictions and forecasts had labels that were too small.
 
     Detailed information about state space models can be found in [1]_. Some
     specific references are:
@@ -381,6 +464,12 @@ class SARIMAX(MLEModel):
                              " must integrate the coefficients as part of the"
                              " state vector, so that `mle_regression` must"
                              " be set to False.")
+        # Without exogenous regressors there are no coefficients to vary, so
+        # the model is the one without time-varying regression
+        if self.time_varying_regression and self._spec.k_exog == 0:
+            warn("time_varying_regression has no effect without exog and is"
+                 " set to False.", SpecificationWarning, stacklevel=2)
+            self.time_varying_regression = False
 
         # Lag polynomials
         self._params.ar_params = -1
@@ -401,6 +490,10 @@ class SARIMAX(MLEModel):
 
         # Deterministic trend polynomial
         self.trend = trend
+        # A NumPy integer such as int8 keeps its dtype in the time trend
+        # arithmetic and overflows there
+        if is_int_like(trend_offset, strict=True):
+            trend_offset = int(trend_offset)
         self.trend_offset = trend_offset
         self.polynomial_trend, self.k_trend = prepare_trend_spec(self.trend)
         self._polynomial_trend = self.polynomial_trend.copy()
@@ -449,8 +542,18 @@ class SARIMAX(MLEModel):
         self._k_order = max(self.k_ar + self.k_seasonal_ar,
                             self.k_ma + self.k_seasonal_ma + 1)
         if self._k_order == 1 and self.k_ar + self.k_seasonal_ar == 0:
-            # Handle time-varying regression
-            if self.time_varying_regression:
+            # Handle time-varying regression: without AR or MA terms, the
+            # white noise state is replaced by a measurement error. This is
+            # the same model only if nothing else enters or depends on that
+            # state: not a trend, which is its state intercept, and not
+            # differencing states, which integrate it.
+            k_states_diff = 0
+            if not self.simple_differencing:
+                k_states_diff = (
+                    self._k_diff + self.seasonal_periods * self._k_seasonal_diff
+                )
+            if (self.time_varying_regression and self._k_trend == 0 and
+                    k_states_diff == 0):
                 self._k_order = 0
 
         # Exogenous data
@@ -498,15 +601,26 @@ class SARIMAX(MLEModel):
         # Handle non-default loglikelihood burn
         self._loglikelihood_burn = kwargs.get("loglikelihood_burn")
 
+        # If the scale is concentrated out, it is the variance of the state
+        # error, and the other variances are ratios to it. Without a state
+        # error (time-varying regression without ARMA terms), it is the
+        # variance of the measurement error, which then is not a parameter.
+        self._measurement_variance_param = self.measurement_error and not (
+            self.concentrate_scale and not self.state_error
+        )
+
         # Number of parameters
         self.k_params = (
             self.k_ar_params + self.k_ma_params +
             self.k_seasonal_ar_params + self.k_seasonal_ma_params +
             self._k_trend +
-            self.measurement_error +
-            int(not self.concentrate_scale)
+            int(self._measurement_variance_param) +
+            int(self.state_error and not self.concentrate_scale)
         )
         if self.mle_regression:
+            self.k_params += self._k_exog
+        if self.state_regression and self.time_varying_regression:
+            # Variances of the time-varying coefficients
             self.k_params += self._k_exog
 
         # We need to have an array or pandas at this point
@@ -536,8 +650,35 @@ class SARIMAX(MLEModel):
 
         # Initialize the statespace
         super().__init__(
-            endog, exog=exog, k_states=k_states, k_posdef=k_posdef, **kwargs
+            endog, exog=exog, k_states=k_states, k_posdef=k_posdef,
+            dates=dates, freq=freq, **kwargs
         )
+
+        # Warn if a seasonal model is given a sub-daily DatetimeIndex with DST
+        # transitions, since seasonal lags count fixed observations rather than
+        # local clock time (GH#6667)
+        has_seasonal = (
+            self.k_seasonal_ar > 0
+            or self.k_seasonal_diff > 0
+            or self.k_seasonal_ma > 0
+        )
+        if (
+            has_seasonal
+            and isinstance(self._index, pd.DatetimeIndex)
+            and isinstance(self._index.freq, Tick)
+            and pd.Timedelta(self._index.freq) < pd.Timedelta(days=1)
+            and _has_dst_transitions(self._index)
+        ):
+            warn(
+                "A timezone-aware DatetimeIndex with daylight saving time "
+                "transitions and a sub-daily frequency was provided to a "
+                "seasonal model. Seasonal lags are indexed by fixed "
+                "observation counts rather than local clock time, so "
+                "forecasts across DST transitions may be misaligned with "
+                "time-of-day seasonality.",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         # Set the filter to concentrate out the scale if requested
         if self.concentrate_scale:
@@ -552,8 +693,11 @@ class SARIMAX(MLEModel):
         self.ssm["state_intercept"] = self.initial_state_intercept
         self.ssm["transition"] = self.initial_transition
         self.ssm["selection"] = self.initial_selection
-        if self.concentrate_scale:
+        if self.concentrate_scale and self.state_error:
             self.ssm["state_cov", 0, 0] = 1.
+        if self.measurement_error and not self._measurement_variance_param:
+            # The concentrated scale is the measurement error variance
+            self.ssm["obs_cov", 0, 0] = 1.
 
         # update _init_keys attached by super
         self._init_keys += ["order", "seasonal_order", "trend",
@@ -592,13 +736,16 @@ class SARIMAX(MLEModel):
             if self.data.row_labels is not None:
                 self.data._cache["row_labels"] = (
                     self.data.row_labels[orig_length - new_length:])
-            if self._index is not None:
-                if self._index_int64:
-                    self._index = pd.RangeIndex(start=1, stop=new_length + 1)
-                elif self._index_generated:
-                    self._index = self._index[:-(orig_length - new_length)]
-                else:
-                    self._index = self._index[orig_length - new_length:]
+            if self._index_generated:
+                self._index = self._index[:-(orig_length - new_length)]
+            elif self._index_int64:
+                # The integer index 0, ..., nobs - 1 as a RangeIndex, which
+                # forecasts can extend, keeping the labels of the observations
+                self._index = pd.RangeIndex(orig_length, name=self._index.name)[
+                    orig_length - new_length:
+                ]
+            else:
+                self._index = self._index[orig_length - new_length:]
 
         # Reset the nobs
         self.nobs = endog.shape[0]
@@ -667,7 +814,23 @@ class SARIMAX(MLEModel):
                                        idx[1][-self._k_exog:])
 
     def initialize_default(self, approximate_diffuse_variance=None):
-        """Initialize default"""
+        """
+        Initialize the state vector with the default initialization
+
+        The differencing and state regression states have a diffuse
+        initialization and, if `enforce_stationarity` is True, the ARMA states
+        have the stationary initialization (otherwise all states are
+        diffuse). With approximate diffuse initialization, the
+        `loglikelihood_burn` is set to the number of diffuse states unless it
+        was given to the constructor.
+
+        Parameters
+        ----------
+        approximate_diffuse_variance : float, optional
+            The initial variance of the diffuse states if `use_exact_diffuse`
+            is False. Default is the `initial_variance` of the state space
+            representation.
+        """
         if approximate_diffuse_variance is None:
             approximate_diffuse_variance = self.ssm.initial_variance
         if self.use_exact_diffuse:
@@ -825,28 +988,41 @@ class SARIMAX(MLEModel):
     def initial_selection(self):
         """Initial selection matrix"""
         if not (self.state_regression and self.time_varying_regression):
-            if self.k_posdef > 0:
-                selection = np.r_[
-                    [0] * (self._k_states_diff),
-                    [1] * (self._k_order > 0), [0] * (self._k_order - 1),
-                    [0] * ((1 - self.mle_regression) * self._k_exog)
-                ][:, None]
-
-                if len(selection) == 0:
-                    selection = np.zeros((self.k_states, self.k_posdef))
-            else:
-                selection = np.zeros((self.k_states, 0))
+            selection = np.r_[
+                [0] * (self._k_states_diff),
+                [1] * (self._k_order > 0), [0] * (self._k_order - 1),
+                [0] * ((1 - self.mle_regression) * self._k_exog)
+            ][:, None]
         else:
             selection = np.zeros((self.k_states, self.k_posdef))
-            # Typical state variance
+            # Typical state variance (for the first ARMA state, which follows
+            # the differencing states)
             if self._k_order > 0:
-                selection[0, 0] = 1
+                selection[self._k_states_diff, 0] = 1
             # Time-varying regression coefficient variances
             for i in range(self._k_exog, 0, -1):
                 selection[-i, -i] = 1
         return selection
 
     def clone(self, endog, exog=None, **kwargs):
+        """
+        Clone state space model with new data and optionally new specification
+
+        Parameters
+        ----------
+        endog : array_like
+            The observed time-series process :math:`y`.
+        exog : array_like, optional
+            Array of exogenous regressors, shaped nobs x k.
+        **kwargs
+            Keyword arguments to pass to the new model constructor. Those
+            that are not specified are copied from the specification of the
+            current model.
+
+        Returns
+        -------
+        SARIMAX
+        """
         return self._clone_from_init_kwds(endog, exog=exog, **kwargs)
 
     @property
@@ -855,8 +1031,8 @@ class SARIMAX(MLEModel):
 
     @staticmethod
     def _conditional_sum_squares(endog, k_ar, polynomial_ar, k_ma,
-                                 polynomial_ma, k_trend=0, trend_data=None,
-                                 warning_description=None):
+                                 polynomial_ma, k_trend=0, trend_data=None, *,
+                                 warning_description):
         k = 2 * k_ma
         r = max(k + k_ma, k_ar)
 
@@ -881,9 +1057,6 @@ class SARIMAX(MLEModel):
 
                 X = np.empty((Y.shape[0], 0))
                 if k_trend > 0:
-                    if trend_data is None:
-                        raise ValueError("Trend data must be provided if"
-                                         " `k_trend` > 0.")
                     X = np.c_[X, trend_data[:(-r if r > 0 else None), :]]
                 if k_ar > 0:
                     cols = polynomial_ar.nonzero()[0][1:] - 1
@@ -896,11 +1069,8 @@ class SARIMAX(MLEModel):
                 params = np.linalg.pinv(X).dot(Y)
                 residuals = Y - np.dot(X, params)
             except ValueError:
-                if warning_description is not None:
-                    warning_description = f" for {warning_description}"
-                else:
-                    warning_description = ""
-                warn(f"Too few observations to estimate starting parameters{warning_description}."
+                warn("Too few observations to estimate starting parameters"
+                     f" for {warning_description}."
                      " All parameters except for variances will be set to"
                      " zeros.", EstimationWarning,
                      stacklevel=2)
@@ -975,8 +1145,7 @@ class SARIMAX(MLEModel):
             endog = endog[mask]
             if exog is not None:
                 exog = exog[mask]
-            if trend_data is not None:
-                trend_data = trend_data[mask]
+            trend_data = trend_data[mask]
 
         # Regression effects via OLS
         params_exog = []
@@ -1066,7 +1235,8 @@ class SARIMAX(MLEModel):
                 params_variance = np.inner(endog, endog)
             else:
                 params_variance = np.inner(endog, endog) / self.nobs
-        params_measurement_variance = 1 if self.measurement_error else []
+        params_measurement_variance = (
+            1 if self._measurement_variance_param else [])
 
         # We want to bound the starting variance away from zero
         params_variance = np.atleast_1d(np.array(params_variance))
@@ -1191,7 +1361,7 @@ class SARIMAX(MLEModel):
             "reduced_ma": self.k_ma + self.k_seasonal_ma,
             "exog_variance": self._k_exog if (
                 self.state_regression and self.time_varying_regression) else 0,
-            "measurement_variance": int(self.measurement_error),
+            "measurement_variance": int(self._measurement_variance_param),
             "variance": int(self.state_error and not self.concentrate_scale),
         }
 
@@ -1294,15 +1464,18 @@ class SARIMAX(MLEModel):
                 exog_var_template = ("$\\sigma_\\text{%s}^2$" if latex
                                      else "var.%s")
             else:
+                # Ratio to the scale, the measurement error variance if there
+                # is no state error
+                scale_tpl = "\\zeta" if self.state_error else "\\eta"
                 exog_var_template = (
-                    "$\\sigma_\\text{%s}^2 / \\sigma_\\zeta^2$" if latex
-                    else "snr.%s")
+                    "$\\sigma_\\text{%s}^2 / \\sigma_" + scale_tpl + "^2$"
+                    if latex else "snr.%s")
             names["exog_variance"] = [
                 exog_var_template % exog_name for exog_name in self.exog_names
             ]
 
         # Measurement error variance
-        if self.measurement_error:
+        if self._measurement_variance_param:
             if not self.concentrate_scale:
                 meas_var_tpl = (
                     "$\\sigma_\\eta^2$" if latex else "var.measurement_error")
@@ -1335,7 +1508,7 @@ class SARIMAX(MLEModel):
 
         Returns
         -------
-        constrained : array_like
+        constrained : ndarray
             Constrained parameters used in likelihood evaluation.
 
         Notes
@@ -1412,7 +1585,7 @@ class SARIMAX(MLEModel):
             end += self._k_exog
             constrained[start:end] = unconstrained[start:end]**2
             start += self._k_exog
-        if self.measurement_error:
+        if self._measurement_variance_param:
             constrained[start] = unconstrained[start]**2
             start += 1
             end += 1
@@ -1439,7 +1612,7 @@ class SARIMAX(MLEModel):
 
         Returns
         -------
-        unconstrained : array_like
+        unconstrained : ndarray
             Unconstrained parameters used by the optimizer.
 
         Notes
@@ -1516,7 +1689,7 @@ class SARIMAX(MLEModel):
             end += self._k_exog
             unconstrained[start:end] = constrained[start:end]**0.5
             start += self._k_exog
-        if self.measurement_error:
+        if self._measurement_variance_param:
             unconstrained[start] = constrained[start]**0.5
             start += 1
             end += 1
@@ -1576,8 +1749,9 @@ class SARIMAX(MLEModel):
 
         Returns
         -------
-        params : array_like
-            Array of parameters.
+        params : ndarray
+            Array of parameters (transformed, if `transformed` is False, and
+            including any fixed parameters).
         """
         params = self.handle_params(params, transformed=transformed,
                                     includes_fixed=includes_fixed)
@@ -1617,7 +1791,7 @@ class SARIMAX(MLEModel):
             end += self._k_exog
             params_exog_variance = params[start:end]
             start += self._k_exog
-        if self.measurement_error:
+        if self._measurement_variance_param:
             params_measurement_variance = params[start]
             start += 1
             end += 1
@@ -1706,8 +1880,7 @@ class SARIMAX(MLEModel):
                 # mean of the process. The trend values in `data` are meant for
                 # an intercept, and so must be transformed to represent the
                 # mean instead
-                if self.hamilton_representation:
-                    data /= np.sum(-reduced_polynomial_ar)
+                data /= np.sum(-reduced_polynomial_ar)
 
                 # If we already set the observation intercept for MLE
                 # regression, just add to it
@@ -1718,7 +1891,7 @@ class SARIMAX(MLEModel):
                     self.ssm["obs_intercept"] = data[None, :]
 
         # Observation covariance matrix
-        if self.measurement_error:
+        if self._measurement_variance_param:
             self.ssm["obs_cov", 0, 0] = params_measurement_variance
 
         # Transition matrix
@@ -1738,14 +1911,19 @@ class SARIMAX(MLEModel):
                     reduced_polynomial_ma[1:]
                 )
             else:
-                self.ssm[self.design_ma_params_idx] = reduced_polynomial_ma[1:]
+                params_design_ma = reduced_polynomial_ma[1:]
+                # With state regression the design matrix is time-varying
+                # (it holds the exogenous data), so the MA coefficients are
+                # the same in every period
+                if self.ssm["design"].ndim == 3:
+                    params_design_ma = params_design_ma[:, None]
+                self.ssm[self.design_ma_params_idx] = params_design_ma
 
         # State covariance matrix
-        if self.k_posdef > 0:
-            if not self.concentrate_scale:
-                self["state_cov", 0, 0] = params_variance
-            if self.state_regression and self.time_varying_regression:
-                self.ssm[self._exog_variance_idx] = params_exog_variance
+        if not self.concentrate_scale:
+            self["state_cov", 0, 0] = params_variance
+        if self.state_regression and self.time_varying_regression:
+            self.ssm[self._exog_variance_idx] = params_exog_variance
 
         return params
 
@@ -1793,16 +1971,17 @@ class SARIMAX(MLEModel):
             nobs = self.data.orig_endog.shape[0] + out_of_sample
             tmp_endog = np.zeros((nobs, self.k_endog))
             if exog is not None:
-                tmp_exog = np.c_[self.data.orig_exog.T, exog.T].T
+                orig_exog = array_like(self.data.orig_exog, "exog", dtype=np.floating)
+                tmp_exog = np.c_[orig_exog.T, exog.T].T
             else:
                 tmp_exog = None
         else:
             tmp_endog = np.zeros((out_of_sample, self.k_endog))
             tmp_exog = exog
 
-        # Create extended model
-        if extend_kwargs is None:
-            extend_kwargs = {}
+        # Create extended model (from a copy of `extend_kwargs`, so that the
+        # defaults set below do not change the caller's dict)
+        extend_kwargs = {} if extend_kwargs is None else dict(extend_kwargs)
         if not self.simple_differencing and self.k_trend > 0:
             extend_kwargs.setdefault(
                 "trend_offset", self.trend_offset + self.nobs)
@@ -1837,10 +2016,21 @@ class SARIMAXResults(MLEResults):
     ----------
     model : SARIMAX instance
         The fitted model instance
+    params : ndarray
+        Fitted parameters
+    filter_results : FilterResults or SmootherResults
+        The underlying state space model and Kalman filter (and smoother)
+        output
+    cov_type : str, optional
+        The method for calculating the covariance matrix of parameter
+        estimates. See `MLEModel.fit` for a description of available options.
+    **kwargs
+        Additional keyword arguments used to initialize the results object,
+        for example `cov_kwds`.
 
     Attributes
     ----------
-    specification : dictionary
+    specification : Bunch
         Dictionary including all attributes from the SARIMAX model instance.
     polynomial_ar : ndarray
         Array containing autoregressive lag polynomial coefficients,
@@ -1953,7 +2143,51 @@ class SARIMAXResults(MLEResults):
         # Handle removing data
         self._data_attr_model.extend(["orig_endog", "orig_exog"])
 
+    def _get_append_model(self, endog, exog, history_start, clone_kwargs):
+        model = self.model
+        if not model.simple_differencing:
+            return super()._get_append_model(endog, exog, history_start, clone_kwargs)
+
+        # The specification retains the raw index and name from before differencing.
+        endog, exog = self._get_append_data(
+            endog, exog, history_start, model._spec._model)
+        return model.clone(endog, exog=exog, **clone_kwargs)
+
     def extend(self, endog, exog=None, **kwargs):
+        """
+        Recreate the results object for new data that extends the original data
+
+        Parameters
+        ----------
+        endog : array_like
+            New observations from the modeled time-series process.
+        exog : array_like, optional
+            New observations of exogenous regressors, if applicable.
+        **kwargs
+            Keyword arguments passed to `MLEResults.extend` (for example,
+            `fit_kwargs`) or used to modify model specification arguments
+            when creating the new model object. By default, the time trend
+            continues from the end of the sample (`trend_offset`) and the
+            check that `exog` does not duplicate a constant trend is not
+            repeated (`validate_exog=False`).
+
+        Returns
+        -------
+        results
+            Updated Results object, that includes results only for the new
+            dataset.
+
+        See Also
+        --------
+        statsmodels.tsa.statespace.mlemodel.MLEResults.extend
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           With simple differencing, differences across the sample boundary
+           are included when extending the results.
+        """
         # The time trend continues from the end of this sample, which starts
         # at the model's trend_offset (itself shifted if the results were
         # extended before)
@@ -1965,6 +2199,16 @@ class SARIMAXResults(MLEResults):
         # sample would raise as though it collided with a constant trend.
         # Disable just that check and leave the rest of the validation active.
         kwargs.setdefault("validate_exog", False)
+        model = self.model
+        if model.simple_differencing:
+            history = model.k_diff + model.k_seasonal_diff * model.seasonal_periods
+            if history:
+                # The clone differences these raw observations together with
+                # the new data, leaving only new periods for the filter.
+                start = max(0, len(model.data.orig_endog) - history)
+                fit_kwargs = kwargs.pop("fit_kwargs", None)
+                mod = self._get_append_model(endog, exog, start, kwargs)
+                return self._extend(mod, fit_kwargs)
         return super().extend(endog, exog=exog, **kwargs)
 
     @cache_readonly
@@ -1981,7 +2225,7 @@ class SARIMAXResults(MLEResults):
     def arfreq(self):
         """
         (array) Frequency of the roots of the reduced form autoregressive
-        lag polynomial
+        lag polynomial, or None if the model has no autoregressive roots
         """
         z = self.arroots
         if not z.size:
@@ -1992,7 +2236,7 @@ class SARIMAXResults(MLEResults):
     def mafreq(self):
         """
         (array) Frequency of the roots of the reduced form moving average
-        lag polynomial
+        lag polynomial, or None if the model has no moving average roots
         """
         z = self.maroots
         if not z.size:

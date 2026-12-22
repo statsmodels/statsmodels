@@ -1,0 +1,6 @@
+- ``get_margeff`` of ``NominalGEE`` results returns the marginal effects on
+  the probability of each response category for a response with more than
+  two categories, with one column per category, as ``MNLogit.get_margeff``
+  does. ``summary`` and ``summary_frame`` show one block per category. The
+  effects are not available for such a model with an offset.
+  :issue:`12138`, :pr:`12139`

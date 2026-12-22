@@ -25,7 +25,7 @@ compared to that reported in Cameron and Trivedi.
 
 DESCRSHORT = """The RAND Co. Health Insurance Experiment Data"""
 
-DESCRLONG = """"""
+DESCRLONG = DESCRSHORT
 
 NOTE = """::
 
@@ -34,7 +34,7 @@ NOTE = """::
     Variable name definitions::
 
         mdvis   - Number of outpatient visits to an MD
-        lncoins - ln(coinsurance + 1), 0 <= coninsurance <= 100
+        lncoins - ln(coinsurance + 1), 0 <= coinsurance <= 100
         idp     - 1 if individual deductible plan, 0 otherwise
         lpi     - ln(max(1, annual participation incentive payment))
         fmde    - 0 if idp = 1; ln(max(1, MDE/(0.01 coinsurance))) otherwise
@@ -44,6 +44,10 @@ NOTE = """::
         hlthf   - 1 if self-rated health is fair
         hlthp   - 1 if self-rated health is poor
         (Omitted category is excellent self-rated health)
+
+    lncoins is computed from the coinsurance rate (coins) of the source
+    data. For 4,855 of the 5,249 observations in an individual deductible
+    plan (idp = 1) it differs from the source's own log coinsurance (logc).
 """
 
 

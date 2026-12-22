@@ -1,0 +1,7 @@
+- The ``CLogLog`` link, its inverse and its derivatives were inaccurate for
+  very small probabilities and very negative linear predictors.
+  ``CLogLog().inverse(-40)`` returned exactly 0.0 and now returns 4.2e-18, and
+  ``CLogLog()(1e-10)`` was -23.02585085 and is now -23.02585093, so that
+  ``inverse`` of the link now recovers 1e-10 instead of 1.00000008e-10.
+  Results for such inputs change; results for moderate probabilities agree
+  to rounding. :issue:`826`, :pr:`11382`

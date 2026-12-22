@@ -1,0 +1,6 @@
+- ``OrderedModel.predict`` and ``TLinearModel.predict`` with a new ``exog``
+  accept pandas data with nullable dtypes (such as ``Float64``, ``Int64`` and
+  pyarrow dtypes) and treat missing values (``pd.NA``) like NaN; before,
+  ``OrderedModel.predict`` raised ``TypeError`` (or returned an object array
+  with ``which="linpred"``) and ``TLinearModel.predict`` returned an object
+  array. :issue:`12267`, :pr:`12310`

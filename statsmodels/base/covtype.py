@@ -8,12 +8,17 @@ License: BSD-3
 
 from statsmodels.compat.python import lzip
 
-import sys
 import warnings
 
 import numpy as np
+import pandas as pd
 
-from statsmodels.tools.sm_exceptions import SpecificationWarning
+# _stacklevel_outside_statsmodels is also imported from here by other modules
+from statsmodels.tools.sm_exceptions import (
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
+)
+from statsmodels.tools.validation import array_like
 
 descriptions = {
     "HC0": "Standard Errors are heteroscedasticity robust (HC0)",
@@ -72,27 +77,248 @@ def normalize_cov_type(cov_type):
     return cov_type
 
 
-def _stacklevel_outside_statsmodels():
+def _model_row_labels(model, nrows):
     """
-    Stack level of the first caller that is not statsmodels library code
+    The labels of the rows of the data of a model that an input refers to
 
-    The result is meant for the ``stacklevel`` argument of ``warnings.warn`` in
-    the function that calls this helper, so that the warning is attributed to
-    user code and not to one of the many statsmodels frames between the user
-    and the warning. Modules in a ``tests`` package are treated as user code.
+    Parameters
+    ----------
+    model : Model
+        The model.
+    nrows : int
+        The number of rows of the input.
+
+    Returns
+    -------
+    Index or None
+        The row labels of the observations used by the model if there are
+        `nrows` of them, else those of the rows before the rows with missing
+        values were dropped if there are `nrows` of them, else None. None
+        also if the data of the model have no labels.
     """
-    level = 1
-    frame = sys._getframe(1)  # the function that issues the warning
-    while frame.f_back is not None:
-        name = frame.f_globals.get("__name__", "")
-        in_library = (
-            name == "statsmodels" or name.startswith("statsmodels.")
-        ) and ".tests." not in name
-        if not in_library:
-            break
-        frame = frame.f_back
-        level += 1
-    return level
+    data = getattr(model, "data", None)
+    candidates = (
+        getattr(data, "row_labels", None),
+        # the data of a formula, before rows with missing values are dropped
+        getattr(getattr(data, "frame", None), "index", None),
+        # endog before rows with missing values are dropped
+        getattr(data, "_row_labels_all", None),
+    )
+    for labels in candidates:
+        if isinstance(labels, pd.Index) and len(labels) == nrows:
+            return labels
+    return None
+
+
+def _match_model_rows(model, values, func):
+    """
+    Match pandas inputs with one row for each observation to a model
+
+    Parameters
+    ----------
+    model : Model
+        The model whose rows are the reference, see ``_model_row_labels``.
+    values : dict
+        The inputs by name. Inputs that are not pandas objects, that have one
+        row or whose number of rows has no labels in the model are not
+        changed.
+    func : str
+        The name of the function, for the messages.
+
+    Returns
+    -------
+    dict
+        A copy of `values` with the inputs matched by ``match_by_labels``.
+    """
+    from statsmodels.base.data import _match_extra_rows
+
+    # the inputs with the same number of rows are matched together
+    by_nrows = {}
+    for name, value in values.items():
+        if isinstance(value, (pd.Series, pd.DataFrame)):
+            by_nrows.setdefault(len(value), []).append(name)
+    out = dict(values)
+    for nrows, names in by_nrows.items():
+        reference = _model_row_labels(model, nrows)
+        if reference is None:
+            continue
+        out.update(
+            _match_extra_rows(
+                func,
+                reference,
+                {name: values[name] for name in names},
+                reference_name="the row labels of the model",
+            )
+        )
+    return out
+
+
+def _match_cov_kwds_rows(model, kwds):
+    """
+    Match pandas ``groups`` and ``time`` in the keywords of a covariance type
+
+    They are matched to the row labels of the observations used by the
+    model, or, if they have one row for each row before the rows with
+    missing values were dropped, to the labels of those rows.
+    """
+    names = [key for key in ("groups", "time") if key in kwds]
+    if not names:
+        return kwds
+    kwds = dict(kwds)
+    func = f"{type(model).__name__}.fit"
+    kwds.update(_match_model_rows(model, {key: kwds[key] for key in names}, func))
+    return kwds
+
+
+def _drop_missing_rows_cov_kwds(model, kwds):
+    """
+    Drop the rows removed by ``missing="drop"`` from ``groups`` and ``time``
+
+    Parameters
+    ----------
+    model : Model
+        The model of the results. The positions of the dropped rows are in
+        ``model.data.missing_row_idx``.
+    kwds : dict
+        The keywords of the covariance type.
+
+    Returns
+    -------
+    dict
+        A copy of ``kwds`` in which ``groups`` and ``time`` have one row for
+        each observation used by the model. An array that has this length
+        already is not changed.
+
+    Raises
+    ------
+    ValueError
+        If rows were dropped and ``groups`` or ``time`` has neither the
+        number of observations used by the model nor the number of rows
+        before the missing values were dropped.
+    """
+    dropped = getattr(getattr(model, "data", None), "missing_row_idx", None)
+    if dropped is None or len(dropped) == 0:
+        return kwds
+    # endog, since exog can be None in GenericLikelihoodModel
+    nobs = model.endog.shape[0]
+    nobs_all = nobs + len(dropped)
+    keep = np.ones(nobs_all, dtype=bool)
+    keep[dropped] = False
+    kwds = dict(kwds)
+    for key in ("groups", "time"):
+        value = kwds.get(key)
+        if value is None:
+            continue
+        if key == "groups" and not hasattr(value, "shape"):
+            # a list with one array of group labels for each way
+            value = np.asarray([np.squeeze(np.asarray(group)) for group in value]).T
+        arr = array_like(value, key, dtype=None, maxdim=2)
+        if arr.shape[0] == nobs_all:
+            kwds[key] = arr[keep]
+        elif arr.shape[0] != nobs:
+            raise ValueError(
+                f"{key} has {arr.shape[0]} rows. Missing values were dropped "
+                f"from the data, so it needs {nobs} rows, one for each "
+                f"observation used, or {nobs_all} rows, one for each row of "
+                "the data before they were dropped."
+            )
+    return kwds
+
+
+def _hac_groupsum_groups(kwds, nobs):
+    """
+    Return the optional panel units of cov_type "hac-groupsum"
+
+    Parameters
+    ----------
+    kwds : dict
+        The keywords of the covariance type, with the rows that the model
+        dropped already removed.
+    nobs : int
+        The number of observations used by the model.
+
+    Returns
+    -------
+    ndarray or None
+        The ``groups`` keyword as a 1-d array, or None if it is not given.
+
+    Raises
+    ------
+    ValueError
+        If ``groups`` does not have one value for each observation.
+    """
+    groups = kwds.get("groups")
+    if groups is None:
+        return None
+    groups = array_like(groups, "groups", dtype=None, ndim=1)
+    if groups.shape[0] != nobs:
+        raise ValueError(
+            f"groups must have one value for each of the {nobs} observations, "
+            f"got {groups.shape[0]} values."
+        )
+    return groups
+
+
+def _hac_groupsum_n_groups(time, groups):
+    """
+    Return the number of panel units of cov_type "hac-groupsum"
+
+    Parameters
+    ----------
+    time : array_like
+        The time period of each observation.
+    groups : ndarray or None
+        The panel unit of each observation, or None.
+
+    Returns
+    -------
+    int
+        The number of distinct values of `groups` if it is given. Otherwise,
+        one plus the number of times `time` decreases from one observation to
+        the next, which is the number of units if the data are stacked by unit
+        with `time` increasing within each unit.
+
+    Raises
+    ------
+    ValueError
+        If `groups` is None, two consecutive observations have the same time
+        period and `time` never decreases, so that the data are stacked by
+        period and the count above is one unit.
+
+    Warns
+    -----
+    FutureWarning
+        If `groups` is None, two consecutive observations have the same time
+        period and `time` also decreases. The count above is then right for
+        data stacked by unit with several observations in a period, but not
+        for data in another order.
+    """
+    if groups is not None:
+        return len(np.unique(groups))
+    time = np.asarray(time)
+    n_decreases = int(np.count_nonzero(time[1:] < time[:-1]))
+    if np.any(time[1:] == time[:-1]):
+        if n_decreases == 0:
+            raise ValueError(
+                "time has the same value in two consecutive observations and "
+                "never decreases, so the data are stacked by period, not by "
+                "panel unit with time increasing within each unit, and the "
+                "number of units for the degrees of freedom cannot be found "
+                "from time. Pass the unit of each observation in groups, sort "
+                "the data by unit and time, or set df_correction=False."
+            )
+        warnings.warn(
+            "time has the same value in two consecutive observations, so the "
+            "number of panel units for the degrees of freedom, one plus the "
+            "number of times time decreases from one observation to the "
+            "next, is only right if the data are stacked by unit. Pass the "
+            "unit of each observation in groups, or set df_correction=False. "
+            "Without groups, this will raise a ValueError after statsmodels "
+            "0.18 is released.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    return n_decreases + 1
 
 
 def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
@@ -147,7 +373,7 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
       ``scaling_factor=nobs / (nobs - 1.)`` reproduces the robust standard
       errors of Stata for Poisson and GLM.
 
-      .. versionchanged:: 0.15.1
+      .. versionchanged:: 0.16.0
 
          Requesting HC1, HC2 or HC3 in a model without these options now
          issues a ``SpecificationWarning`` and reports ``cov_type`` 'HC0'.
@@ -167,16 +393,41 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
       ``use_correction``: bool, optional
         If true, use small sample correction
 
+      The rows are the consecutive periods of one time series. With
+      frequency weights, such as ``freq_weights`` of GLM, a copy of a row is
+      not a later period, so ``maxlags`` other than 0 requires the same
+      weight in all rows, and different weights raise a ``ValueError``. Use
+      'hac-groupsum' with the period of each row as ``time`` for several
+      observations in one period. The small sample correction counts the
+      sum of the weights.
+
+      .. versionchanged:: 0.16.0
+
+         With frequency weights, ``maxlags`` other than 0 and weights that
+         are not all equal raise a ``ValueError``, and the small sample
+         correction counts the sum of the weights instead of the rows.
+
     - 'cluster': clustered covariance estimator (CRV1)
 
-      ``groups`` : array_like of int, required
-        Integer-valued index of clusters or groups.
+      ``groups`` : array_like, required
+        Labels of the clusters. One column, or a 1-d array, for one-way
+        clustering. Two columns, or a list of two 1-d arrays, for two-way
+        clustering, in which case the degrees of freedom are based on the
+        smaller number of clusters.
+
+        .. versionchanged:: 0.16.0
+           Negative integer labels are accepted. They raised a ValueError.
 
       ``use_correction``: bool, optional
         If True the sandwich covariance is calculated with a small
         sample correction.
         If False the sandwich covariance is calculated without
         small sample correction.
+
+        .. versionchanged:: 0.16.0
+           With frequency weights, the number of observations in the
+           small sample correction is the sum of the weights. It was the
+           number of rows.
 
       ``df_correction``: bool, optional
         If True (default), then the degrees of freedom for the
@@ -259,6 +510,13 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
 
       ``time`` : array_like, required
         index of time periods
+      ``groups`` : array_like, optional
+        The panel unit of each observation. It is only used for the degrees
+        of freedom of ``df_correction``, and the observations can be in any
+        order.
+
+        .. versionadded:: 0.16.0
+
       ``maxlags`` : int, required
         number of lags to use
       ``kernel`` : callable or str, optional
@@ -268,9 +526,42 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         If False the sandwich covariance is calculated without small
         sample correction. If `use_correction = 'cluster'` (default),
         then the same small sample correction as in the case of
-        `covtype='cluster'` is used.
+        `covtype='cluster'` is used, with the time periods, the distinct
+        values of ``time``, as the clusters, not the panel units.
       ``df_correction`` : bool, optional
-        The adjustment to df_resid, see cov_type 'cluster' above
+        The adjustment to df_resid, see cov_type 'cluster' above. The
+        degrees of freedom are the number of panel units minus one, as in
+        Stata's ``xtscc``. The units are the distinct values of ``groups`` if
+        it is given. Otherwise, the number of units is one plus the number of
+        times ``time`` decreases from one observation to the next, so the
+        data have to be stacked by unit with ``time`` increasing within each
+        unit. Without ``groups``, two consecutive observations with the same
+        ``time`` raise a ``ValueError`` if ``time`` never decreases (data
+        stacked by period), and issue a ``FutureWarning`` otherwise.
+
+        .. versionchanged:: 0.16.0
+
+           Without ``groups``, two consecutive observations with the same
+           ``time`` raise a ``ValueError`` if ``time`` never decreases. Such
+           data, stacked by period, were counted as one unit, so that the
+           degrees of freedom were 0 and the F test, and with ``use_t=True``
+           the p-values and confidence intervals, were nan. If ``time`` also
+           decreases, the number of units is counted as before, with a
+           ``FutureWarning``: this count is right only for data stacked by
+           unit, and such data without ``groups`` will raise a
+           ``ValueError`` after statsmodels 0.18 is released.
+
+      With frequency weights, such as ``freq_weights`` of GLM, the results
+      are the ones of the data with each row repeated by its weight, the
+      copies in the period and the unit of the row.
+
+      .. versionchanged:: 0.16.0
+
+         With frequency weights, the sum of a period adds the score of a row
+         times its weight, not times the square root of the weight, and the
+         small sample corrections count the sum of the weights instead of the
+         rows. The standard errors differed from those of the data with
+         repeated rows, also without lags and without correction.
 
     - 'hac-panel': heteroscedasticity and autocorrelation robust standard
       errors in panel data. The data needs to be sorted in this case, the
@@ -279,8 +570,8 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
       specified by group indicators or by increasing time periods. One of
       ``groups`` or ``time`` is required. # TODO: we need more options here
 
-      ``groups`` : array_like of int
-        indicator for groups
+      ``groups`` : array_like
+        Labels of the panel units
       ``time`` : array_like
         index of time periods
       ``maxlags`` : int, required
@@ -294,11 +585,53 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
       ``df_correction`` : bool, optional
         Adjustment to df_resid, see cov_type 'cluster' above
 
+      The rows of a unit are its consecutive periods. With frequency
+      weights, such as ``freq_weights`` of GLM, a copy of a row is not a
+      later period, so a unit with weight ``w`` stands for ``w`` identical
+      units, and the weights have to be the same in all rows of a unit. The
+      results, also the number of units of ``use_correction='cluster'`` and
+      of ``df_correction``, are the ones of the data with each unit repeated
+      by its weight as new units. Weights that differ within a unit raise a
+      ``ValueError`` with ``maxlags`` other than 0 or with
+      ``use_correction='cluster'``. Otherwise the covariance is the White
+      covariance of the data with each row repeated by its weight, and
+      ``df_correction`` counts the distinct units.
+
+      .. versionchanged:: 0.16.0
+
+         With frequency weights, the small sample corrections and the
+         degrees of freedom count the sum of the weights and the units
+         repeated by their weights instead of the rows and the units. With
+         weights that are the same in all rows of each unit,
+         ``df_resid_inference`` is the sum of the weights of the units minus
+         one instead of the number of units minus one. Weights that differ
+         within a unit raise a ``ValueError`` with lags or with the cluster
+         correction.
+
+      .. deprecated:: 0.16.0
+
+         Frequency weights that differ within a unit with ``df_correction``,
+         which then counts the distinct units, issue a ``FutureWarning``.
+         They will raise a ``ValueError`` after statsmodels 0.18 is released.
+         Give every row of a unit the same weight, use 'hac-groupsum', or
+         pass ``df_correction=False``.
+
     **Reminder**: ``use_correction`` in "hac-groupsum" and "hac-panel" is
     not bool, needs to be in {False, 'hac', 'cluster'}.
 
     .. todo:: Currently there is no check for extra or misspelled keywords,
          except in the case of cov_type `HCx`
+
+    .. versionchanged:: 0.16.0
+
+       If the model dropped rows with missing values (``missing="drop"``),
+       ``groups`` and ``time`` can have one row for each row of the data
+       before they were dropped. The rows that the model dropped are then
+       dropped from them too. Before, they needed one row for each
+       observation that the model used, so that an array aligned with the
+       original data raised an exception. An array that has one row for each
+       observation used is still accepted. Any other length raises a
+       ``ValueError``.
     """
 
     import statsmodels.stats.sandwich_covariance as sw
@@ -312,6 +645,8 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
     # pop because HCx raises if any kwds
 
     sc_factor = kwds.pop("scaling_factor", None)
+    kwds = _match_cov_kwds_rows(self.model, kwds)
+    kwds = _drop_missing_rows_cov_kwds(self.model, kwds)
 
     # TODO: make separate function that returns a robust cov plus info
 
@@ -416,12 +751,16 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
                 # duplicate work
 
                 self.n_groups = n_groups = len(np.unique(groups))
+            # groups has been matched to the rows already
             res.cov_params_default = sw.cov_cluster(
-                self, groups, use_correction=use_correction, crv_type=crv_type
+                self,
+                np.asarray(groups),
+                use_correction=use_correction,
+                crv_type=crv_type,
             )
         elif groups.ndim == 2:
             if hasattr(groups, "values"):
-                groups = groups.values
+                groups = array_like(groups, "groups", dtype=None)
             if adjust_df:
                 # need to find number of groups
                 # duplicate work
@@ -468,7 +807,8 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         else:
             raise ValueError("either time or groups needs to be given")
         groupidx = lzip([0] + tt, tt + [nobs_])
-        self.n_groups = n_groups = len(groupidx)
+        # raises for frequency weights that differ within a unit with lags or
+        # the cluster correction
         res.cov_params_default = sw.cov_nw_panel(
             self,
             maxlags,
@@ -476,11 +816,31 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
             weights_func=weights_func,
             use_correction=use_correction,
         )
+        # with frequency weights, each unit repeated by its weight
+        n_groups = sw._hac_n_series(self, groupidx)
+        if n_groups is None:
+            # The weights differ within a unit, so the number of units is not
+            # defined. Without lags and without the cluster correction, the
+            # distinct units are counted, deprecated for df_correction.
+            n_groups = len(groupidx)
+            if adjust_df:
+                warnings.warn(
+                    "freq_weights differ within a panel unit, so the number of "
+                    "units of df_correction is not defined: a frequency weight "
+                    "of a unit stands for identical copies of the whole unit. "
+                    "The distinct units are counted. This is deprecated and "
+                    "will raise a ValueError after statsmodels 0.18 is "
+                    "released. Give every row of a unit the same weight, use "
+                    "cov_type='hac-groupsum', or pass df_correction=False.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+        self.n_groups = n_groups
         res.cov_kwds["description"] = descriptions["HAC-Panel"]
     elif cov_type.lower() == "hac-groupsum":
         # Driscoll-Kraay standard errors
 
-        res.cov_kwds["time"] = time = kwds["time"]
+        res.cov_kwds["time"] = time = np.asarray(kwds["time"])
         # TODO: nlags is currently required
         # nlags = kwds.get('nlags', True)
         # res.cov_kwds['nlags'] = nlags
@@ -491,11 +851,11 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         res.cov_kwds["use_correction"] = use_correction
         weights_func = kwds.get("weights_func", sw.weights_bartlett)
         res.cov_kwds["weights_func"] = weights_func
+        groups = _hac_groupsum_groups(kwds, self.model.endog.shape[0])
+        res.cov_kwds["groups"] = groups
         if adjust_df:
-            # need to find number of groups
-
-            tt = np.nonzero(time[1:] < time[:-1])[0] + 1
-            self.n_groups = n_groups = len(tt) + 1
+            # the number of panel units for the degrees of freedom
+            self.n_groups = n_groups = _hac_groupsum_n_groups(time, groups)
         res.cov_params_default = sw.cov_nw_groupsum(
             self,
             maxlags,

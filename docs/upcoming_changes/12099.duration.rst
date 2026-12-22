@@ -1,0 +1,4 @@
+- ``PHRegResults.predict`` with ``pred_type`` "surv" or "cumhaz" raised a
+  ``KeyError`` when a stratum of the model has no failures. The predicted
+  cumulative hazard in such a stratum is now 0 and the survival function 1.
+  :pr:`12099`

@@ -1,0 +1,4 @@
+- Keyword arguments of ``fit`` that the optimizer of the method does not use,
+  for example ``tol`` with ``method="bfgs"``, raise a ``TypeError``. They
+  issued a ``FutureWarning`` since 0.14.0. ``TSMLEModel.fit`` passes ``tol``
+  only to ``method="newton"``, so that the other methods work. :pr:`11330`

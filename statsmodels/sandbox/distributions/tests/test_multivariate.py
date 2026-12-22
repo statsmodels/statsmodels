@@ -22,6 +22,12 @@ from statsmodels.sandbox.distributions.multivariate import (
 )
 from statsmodels.sandbox.distributions.mv_normal import MVT, MVNormal
 
+pytestmark = pytest.mark.filterwarnings(
+    r"ignore:statsmodels\.sandbox\.distributions\."
+    r"(extras|multivariate|mv_normal)\.\w+ is "
+    "(deprecated|not used by statsmodels):FutureWarning"
+)
+
 
 class Test_MVN_MVT_prob:
     # test for block integratal, cdf, of multivariate t and normal

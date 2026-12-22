@@ -1,0 +1,4 @@
+- ``get_margeff`` of discrete models and GEE raises a ``TypeError`` for an
+  ``at`` or ``method`` that is not a string, where it raised an
+  ``AttributeError``, and a ``ValueError`` that lists the options for an
+  unknown one. :pr:`12375`

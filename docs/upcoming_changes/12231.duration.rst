@@ -1,0 +1,2 @@
+- ``survdiff`` with both ``strata`` and ``entry`` uses the entry times of
+  the subjects in each stratum instead of raising ``IndexError``. :pr:`12231`

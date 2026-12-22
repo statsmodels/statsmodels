@@ -1,0 +1,4 @@
+- List :func:`~statsmodels.graphics.tsaplots.plot_predict`, which plots the
+  predictions and forecasts of results such as those of
+  :class:`~statsmodels.tsa.arima.model.ARIMA`, among the time series plots
+  in the graphics documentation. :issue:`8965`, :pr:`11857`

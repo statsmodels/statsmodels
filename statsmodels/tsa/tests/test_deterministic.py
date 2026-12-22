@@ -1,11 +1,4 @@
-from statsmodels.compat.pandas import (
-    MONTH_END,
-    PD_LT_2_2_0,
-    PD_LT_3,
-    QUARTER_END,
-    YEAR_END,
-    is_int_index,
-)
+from statsmodels.compat.pandas import PD_LT_3, is_int_index
 from statsmodels.compat.pytest import pytest_warns
 
 from collections.abc import Hashable
@@ -36,7 +29,7 @@ def time_index(request):
 def index(request):
     param = request.param
     if param in ("period", "datetime"):
-        idx = pd.date_range("2000-01-01", periods=137, freq=MONTH_END)
+        idx = pd.date_range("2000-01-01", periods=137, freq="ME")
         if param == "period":
             idx = idx.to_period("M")
     elif param == "range":
@@ -133,7 +126,7 @@ def test_fourier_smoke(index, forecast_index):
 
 @pytest.mark.smoke
 def test_calendar_time_trend_smoke(time_index, forecast_index):
-    ct = CalendarTimeTrend(YEAR_END, order=2)
+    ct = CalendarTimeTrend("YE", order=2)
     ct.in_sample(time_index)
     steps = 83 if forecast_index is None else len(forecast_index)
     ct.out_of_sample(steps, time_index, forecast_index)
@@ -147,7 +140,7 @@ def test_calendar_time_trend_smoke(time_index, forecast_index):
 
 @pytest.mark.smoke
 def test_calendar_fourier_smoke(time_index, forecast_index):
-    cf = CalendarFourier(YEAR_END, 2)
+    cf = CalendarFourier("YE", 2)
     cf.in_sample(time_index)
     steps = 83 if forecast_index is None else len(forecast_index)
     cf.out_of_sample(steps, time_index, forecast_index)
@@ -180,14 +173,14 @@ def test_calendar_seasonality(time_index, forecast_index, freq_period):
 
 def test_forbidden_index():
     index = pd.RangeIndex(0, 10)
-    ct = CalendarTimeTrend(YEAR_END, order=2)
+    ct = CalendarTimeTrend("YE", order=2)
     with pytest.raises(TypeError, match="CalendarTimeTrend terms can only"):
         ct.in_sample(index)
 
 
 def test_calendar_time_trend_base(time_index):
-    ct = CalendarTimeTrend(MONTH_END, True, order=3, base_period="1960-1-1")
-    ct2 = CalendarTimeTrend(MONTH_END, True, order=3)
+    ct = CalendarTimeTrend("ME", True, order=3, base_period="1960-1-1")
+    ct2 = CalendarTimeTrend("ME", True, order=3)
     assert ct != ct2
     str(ct)
     str(ct2)
@@ -197,14 +190,14 @@ def test_calendar_time_trend_base(time_index):
 
 def test_invalid_freq_period(time_index):
     with pytest.raises(ValueError, match="The combination of freq="):
-        CalendarSeasonality("h", YEAR_END)
+        CalendarSeasonality("h", "YE")
     cs = CalendarSeasonality("B", "W")
     with pytest.raises(ValueError, match="freq is B but index contains"):
         cs.in_sample(pd.date_range("2000-1-1", periods=10, freq="D"))
 
 
 def test_check_index_type():
-    ct = CalendarTimeTrend(YEAR_END, True, order=3)
+    ct = CalendarTimeTrend("YE", True, order=3)
     idx = pd.RangeIndex(0, 20)
     with pytest.raises(TypeError, match="CalendarTimeTrend terms can only"):
         ct._check_index_type(idx, pd.DatetimeIndex)
@@ -224,17 +217,14 @@ def test_unknown_freq():
 
 
 # pandas 2.2 and 2.3 make periods of start-anchored freqs, as the end-anchored
-# freqs anchored in December ("QS-FEB" as "QE-DEC"). Earlier and later
-# versions have none.
-PD_START_ANCHORED_PERIODS = not PD_LT_2_2_0 and PD_LT_3
+# freqs anchored in December ("QS-FEB" as "QE-DEC"). pandas 3 has none.
+PD_START_ANCHORED_PERIODS = PD_LT_3
 _START_ANCHORED_SKIP = pytest.mark.skipif(
     PD_START_ANCHORED_PERIODS, reason="pandas has periods for start-anchored freqs"
 )
-# "YS-JUL", "BYS-JUL" and "YE-JUN" are "AS-JUL", "BAS-JUL" and "A-JUN" before
-# pandas 2.2
-YEAR_START_JUL = "AS-JUL" if PD_LT_2_2_0 else "YS-JUL"
-BUSINESS_YEAR_START_JUL = "BAS-JUL" if PD_LT_2_2_0 else "BYS-JUL"
-YEAR_END_JUN = "A-JUN" if PD_LT_2_2_0 else "YE-JUN"
+YEAR_START_JUL = "YS-JUL"
+BUSINESS_YEAR_START_JUL = "BYS-JUL"
+YEAR_END_JUN = "YE-JUN"
 CALENDAR_TERMS = [
     (CalendarFourier, {"order": 2}),
     (CalendarTimeTrend, {"order": 1}),
@@ -254,10 +244,7 @@ def _calendar_term_id(param):
     [
         "SMS",
         "WOM-1MON",
-        pytest.param(
-            "C",
-            marks=pytest.mark.skipif(PD_LT_2_2_0, reason="pandas has C periods"),
-        ),
+        "C",
     ],
 )
 @pytest.mark.parametrize("map_start_anchored", [True, False])
@@ -273,24 +260,24 @@ def test_calendar_term_freq_without_periods(freq, map_start_anchored, term, kwar
 @pytest.mark.parametrize(
     "freq, end_freq",
     [
-        ("MS", MONTH_END),
-        ("2MS", f"2{MONTH_END}"),
-        ("QS", f"{QUARTER_END}-DEC"),
-        ("QS-JAN", f"{QUARTER_END}-DEC"),
-        ("QS-FEB", f"{QUARTER_END}-JAN"),
-        ("QS-DEC", f"{QUARTER_END}-NOV"),
-        ("QS-APR", f"{QUARTER_END}-DEC"),
-        ("QS-JUL", f"{QUARTER_END}-DEC"),
-        ("QS-OCT", f"{QUARTER_END}-DEC"),
-        ("2QS-APR", f"2{QUARTER_END}-DEC"),
-        ("YS", YEAR_END),
+        ("MS", "ME"),
+        ("2MS", "2ME"),
+        ("QS", "QE-DEC"),
+        ("QS-JAN", "QE-DEC"),
+        ("QS-FEB", "QE-JAN"),
+        ("QS-DEC", "QE-NOV"),
+        ("QS-APR", "QE-DEC"),
+        ("QS-JUL", "QE-DEC"),
+        ("QS-OCT", "QE-DEC"),
+        ("2QS-APR", "2QE-DEC"),
+        ("YS", "YE"),
         (YEAR_START_JUL, YEAR_END_JUN),
-        ("BMS", MONTH_END),
-        ("2BMS", f"2{MONTH_END}"),
-        ("BQS", f"{QUARTER_END}-DEC"),
-        ("BQS-APR", f"{QUARTER_END}-DEC"),
-        ("BQS-FEB", f"{QUARTER_END}-JAN"),
-        ("BYS", YEAR_END),
+        ("BMS", "ME"),
+        ("2BMS", "2ME"),
+        ("BQS", "QE-DEC"),
+        ("BQS-APR", "QE-DEC"),
+        ("BQS-FEB", "QE-JAN"),
+        ("BYS", "YE"),
         (BUSINESS_YEAR_START_JUL, YEAR_END_JUN),
     ],
 )
@@ -379,14 +366,14 @@ def test_calendar_term_start_anchored_not_mapped_raises(freq, term, kwargs):
 @pytest.mark.parametrize(
     "freq, pandas_freq",
     [
-        ("MS", MONTH_END),
-        ("QS", QUARTER_END),
-        ("QS-FEB", QUARTER_END),
-        ("YS", YEAR_END),
-        ("YS-JUL", YEAR_END),
-        ("BQS", QUARTER_END),
-        ("BQS-FEB", QUARTER_END),
-        ("BYS-JUL", YEAR_END),
+        ("MS", "ME"),
+        ("QS", "QE"),
+        ("QS-FEB", "QE"),
+        ("YS", "YE"),
+        ("YS-JUL", "YE"),
+        ("BQS", "QE"),
+        ("BQS-FEB", "QE"),
+        ("BYS-JUL", "YE"),
     ],
 )
 @pytest.mark.parametrize(
@@ -448,10 +435,10 @@ def test_calendar_time_trend_start_anchored_not_mapped_base_period(freq):
 def test_calendar_term_map_start_anchored_other_freq(term, kwargs):
     # The map does not change other freqs
     index = pd.date_range("1999-12-01", "2002-03-31", freq="D")
-    created = term(MONTH_END, map_start_anchored=False, **kwargs)
-    assert created == term(MONTH_END, **kwargs)
+    created = term("ME", map_start_anchored=False, **kwargs)
+    assert created == term("ME", **kwargs)
     terms = created.in_sample(index)
-    expected = term(MONTH_END, **kwargs).in_sample(index)
+    expected = term("ME", **kwargs).in_sample(index)
     np.testing.assert_allclose(np.asarray(terms), np.asarray(expected), rtol=1e-15)
 
 
@@ -469,7 +456,7 @@ def test_calendar_seasonality_month_start():
     # The dummies are computed without periods, so "MS" is supported
     index = pd.date_range("2000-01-01", periods=24, freq="MS")
     terms = CalendarSeasonality("MS", "Y").in_sample(index)
-    expected = CalendarSeasonality(MONTH_END, "Y").in_sample(index)
+    expected = CalendarSeasonality("ME", "Y").in_sample(index)
     np.testing.assert_allclose(terms, expected, rtol=1e-15)
     np.testing.assert_allclose(terms, np.tile(np.eye(12), (2, 1)), rtol=1e-15)
 
@@ -744,8 +731,8 @@ def test_calendar_seasonal_period_d():
 
 def test_calendar_seasonal_period_q():
     period = "Q"
-    index = pd.date_range("2000-01-01", freq=MONTH_END, periods=600)
-    cs = CalendarSeasonality(MONTH_END, period=period)
+    index = pd.date_range("2000-01-01", freq="ME", periods=600)
+    cs = CalendarSeasonality("ME", period=period)
     terms = cs.in_sample(index)
     assert np.all(terms.sum(axis=1) == 1.0)
     for i in range(index.shape[0]):
@@ -754,14 +741,14 @@ def test_calendar_seasonal_period_q():
 
 def test_calendar_seasonal_period_a():
     period = "Y"
-    index = pd.date_range("2000-01-01", freq=MONTH_END, periods=600)
-    cs = CalendarSeasonality(MONTH_END, period=period)
+    index = pd.date_range("2000-01-01", freq="ME", periods=600)
+    cs = CalendarSeasonality("ME", period=period)
     terms = cs.in_sample(index)
     assert np.all(terms.sum(axis=1) == 1.0)
     for i in range(index.shape[0]):
         assert terms.iloc[i, i % 12] == 1.0
 
-    cs = CalendarSeasonality(QUARTER_END, period=period)
+    cs = CalendarSeasonality("QE", period=period)
     terms = cs.in_sample(index)
     assert np.all(terms.sum(axis=1) == 1.0)
     for i in range(index.shape[0]):
@@ -886,7 +873,7 @@ def test_range_error():
 
 
 def test_range_index_basic():
-    idx = pd.date_range("2000-1-1", freq=MONTH_END, periods=120)
+    idx = pd.date_range("2000-1-1", freq="ME", periods=120)
     dp = DeterministicProcess(idx, constant=True, order=1, seasonal=True)
     dp.range("2001-1-1", "2008-1-1")
     dp.range("2001-1-1", "2015-1-1")
@@ -1178,7 +1165,7 @@ def test_calendar_time_trend_period_index():
     # For periods, the time trend counts the periods since base_period, which
     # is 1, and no part of a period has elapsed at its start
     index = pd.period_range("2000-01", periods=24, freq="M")
-    ct = CalendarTimeTrend(MONTH_END, True, order=2, base_period="2000-01-01")
+    ct = CalendarTimeTrend("ME", True, order=2, base_period="2000-01-01")
     terms = ct.in_sample(index)
     t = np.arange(1.0, 25.0)
     np.testing.assert_allclose(terms, np.column_stack([t**0, t, t**2]), rtol=1e-15)
@@ -1193,12 +1180,12 @@ def test_calendar_time_trend_period_index():
 def test_calendar_time_trend_datetime_index():
     # A DatetimeIndex was converted to a PeriodIndex, so the terms did not
     # align with the other terms of a DeterministicProcess
-    index = pd.date_range("2000-01-31", periods=27, freq=MONTH_END)
+    index = pd.date_range("2000-01-31", periods=27, freq="ME")
     # The months since base_period plus the part of the month elapsed at the
     # time stamp, which is the start of the last day
     trend = np.arange(1.0, 28.0) + (index.day - 1) / index.days_in_month
     trend = np.asarray(trend)
-    ct = CalendarTimeTrend(MONTH_END, True, order=1, base_period="2000-01-01")
+    ct = CalendarTimeTrend("ME", True, order=1, base_period="2000-01-01")
     terms = ct.in_sample(index[:24])
     pd.testing.assert_index_equal(terms.index, index[:24])
     np.testing.assert_allclose(terms["trend"], trend[:24], rtol=1e-15)
@@ -1220,13 +1207,13 @@ def test_calendar_time_trend_datetime_index():
     "freq, term_freq, trend",
     [
         # Each quarter has three months
-        ("Q", MONTH_END, [1, 4, 7, 10, 13, 16]),
+        ("Q", "ME", [1, 4, 7, 10, 13, 16]),
         # The first two quarters of 2000 have 91 days each
-        ("M", QUARTER_END, [1, 1 + 31 / 91, 1 + 60 / 91, 2, 2 + 30 / 91, 2 + 61 / 91]),
+        ("M", "QE", [1, 1 + 31 / 91, 1 + 60 / 91, 2, 2 + 30 / 91, 2 + 61 / 91]),
         # The days from Jan 29, 2000; January has 31 days, February 29
         (
             "D",
-            MONTH_END,
+            "ME",
             [1 + 28 / 31, 1 + 29 / 31, 1 + 30 / 31, 2, 2 + 1 / 29, 2 + 2 / 29],
         ),
     ],
@@ -1249,7 +1236,7 @@ def test_calendar_fourier_period_index():
     # tau is the fraction of the year that has elapsed at the start of each
     # month
     index = pd.period_range("2000-01", periods=24, freq="M")
-    cf = CalendarFourier(YEAR_END, 2)
+    cf = CalendarFourier("YE", 2)
     terms = cf.in_sample(index)
     tau = []
     for ts in index.to_timestamp():
@@ -1318,14 +1305,14 @@ INDEX_FORMS = {
         TimeTrend(True, 2),
         Seasonality(12),
         Fourier(12, 2),
-        CalendarFourier(YEAR_END, 2),
-        CalendarSeasonality(MONTH_END, "Y"),
+        CalendarFourier("YE", 2),
+        CalendarSeasonality("ME", "Y"),
     ],
     ids=str,
 )
 def test_term_index_forms(term, form):
     # An index_like is converted to an index
-    index = pd.date_range("2000-01-31", periods=30, freq=MONTH_END)
+    index = pd.date_range("2000-01-31", periods=30, freq="ME")
     terms = term.in_sample(INDEX_FORMS[form](index))
     np.testing.assert_allclose(terms, term.in_sample(index), rtol=1e-15)
     assert terms.index.equals(index)
@@ -1333,7 +1320,7 @@ def test_term_index_forms(term, form):
 
 @pytest.mark.parametrize("form", list(INDEX_FORMS))
 def test_deterministic_process_index_forms(form):
-    index = pd.date_range("2000-01-31", periods=30, freq=MONTH_END)
+    index = pd.date_range("2000-01-31", periods=30, freq="ME")
     kwargs = {"constant": True, "order": 1, "seasonal": True}
     expected = DeterministicProcess(index, **kwargs)
     dp = DeterministicProcess(INDEX_FORMS[form](index), **kwargs)
@@ -1349,7 +1336,7 @@ def test_deterministic_process_index_forms(form):
 def test_deterministic_process_out_of_sample_inferred_freq(form):
     # range used the inferred freq, but out_of_sample warned and gave the
     # forecasts integer labels, and calendar terms raised
-    index = pd.date_range("2000-01-31", periods=30, freq=MONTH_END)
+    index = pd.date_range("2000-01-31", periods=30, freq="ME")
     if form == "no-freq":
         value = pd.DatetimeIndex(list(index))
     else:
@@ -1358,13 +1345,13 @@ def test_deterministic_process_out_of_sample_inferred_freq(form):
         "constant": True,
         "order": 1,
         "seasonal": True,
-        "additional_terms": [CalendarFourier(YEAR_END, 1)],
+        "additional_terms": [CalendarFourier("YE", 1)],
     }
     dp = DeterministicProcess(value, **kwargs)
     assert dp.index.freq is None
     with pytest_warns(None):
         fcast = dp.out_of_sample(3)
-    fcast_index = pd.date_range("2002-07-31", periods=3, freq=MONTH_END)
+    fcast_index = pd.date_range("2002-07-31", periods=3, freq="ME")
     pd.testing.assert_index_equal(fcast.index, fcast_index)
     expected = DeterministicProcess(index, **kwargs).out_of_sample(3)
     pd.testing.assert_frame_equal(fcast, expected)
@@ -1378,7 +1365,7 @@ def test_deterministic_process_out_of_sample_inferred_freq(form):
 
 def test_deterministic_process_out_of_sample_irregular_dates():
     # No freq can be inferred, so the forecasts have integer labels
-    index = pd.date_range("2000-01-31", periods=30, freq=MONTH_END).delete(5)
+    index = pd.date_range("2000-01-31", periods=30, freq="ME").delete(5)
     dp = DeterministicProcess(index, constant=True, order=1)
     with pytest_warns(UserWarning):
         fcast = dp.out_of_sample(3)
@@ -1393,16 +1380,16 @@ NO_FREQ_FORMS = {
 
 
 @pytest.mark.parametrize("form", list(NO_FREQ_FORMS))
-@pytest.mark.parametrize("freq", [MONTH_END, "D", "B", "W-WED"])
+@pytest.mark.parametrize("freq", ["ME", "D", "B", "W-WED"])
 @pytest.mark.parametrize(
     "term",
     [
         TimeTrend(True, 2),
         Seasonality(12),
         Fourier(12, 2),
-        CalendarTimeTrend(MONTH_END, True, 2),
-        CalendarFourier(YEAR_END, 2),
-        CalendarSeasonality(MONTH_END, "Y"),
+        CalendarTimeTrend("ME", True, 2),
+        CalendarFourier("YE", 2),
+        CalendarSeasonality("ME", "Y"),
     ],
     ids=str,
 )
@@ -1427,7 +1414,7 @@ def test_term_out_of_sample_inferred_freq(term, freq, form):
 )
 def test_term_out_of_sample_irregular_dates(term):
     # No freq can be inferred, so the forecasts have integer labels
-    index = pd.date_range("2000-01-31", periods=30, freq=MONTH_END).delete(5)
+    index = pd.date_range("2000-01-31", periods=30, freq="ME").delete(5)
     with pytest.warns(UserWarning, match="with a frequency set or inferred"):
         fcast = term.out_of_sample(3, index)
     pd.testing.assert_index_equal(fcast.index, pd.RangeIndex(30, 33))
@@ -1445,3 +1432,35 @@ def test_apply():
     terms = applied.in_sample()
     pd.testing.assert_index_equal(terms.index, new_index)
     np.testing.assert_allclose(terms, dp.in_sample().iloc[:12], rtol=1e-15)
+
+
+@pytest.mark.parametrize(
+    "index",
+    [
+        pd.date_range("2000-01-01", periods=12, freq="MS"),
+        pd.period_range("2000-01", periods=12, freq="M"),
+    ],
+    ids=["datetime", "period"],
+)
+@pytest.mark.parametrize(
+    "to_loc", [int, np.int64, np.array], ids=["int", "int64", "0d-array"]
+)
+def test_range_date_index_int_like_locations(index, to_loc):
+    # A 0-d integer array is the location of an observation, as an int is.
+    # It raised a TypeError.
+    dp = DeterministicProcess(index, constant=True, order=1)
+    terms = dp.range(to_loc(10), to_loc(14))
+    # The trend counts the observations from 1
+    expected = np.column_stack([np.ones(5), np.arange(11.0, 16.0)])
+    np.testing.assert_allclose(np.asarray(terms), expected, rtol=1e-15)
+
+
+@pytest.mark.parametrize("value", [True, np.True_], ids=["True", "np.True_"])
+@pytest.mark.parametrize("arg", ["start", "stop"])
+def test_range_date_index_bool_location(value, arg):
+    # A bool is not the location of an observation
+    index = pd.date_range("2000-01-01", periods=12, freq="MS")
+    dp = DeterministicProcess(index, constant=True, order=1)
+    kwargs = {"start": 0, "stop": 5, arg: value}
+    with pytest.raises(TypeError):
+        dp.range(**kwargs)

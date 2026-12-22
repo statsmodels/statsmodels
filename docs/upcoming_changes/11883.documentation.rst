@@ -1,0 +1,4 @@
+- ``Runs`` is in the API documentation, with its attributes, and the docstring
+  of ``Runs.runs_test`` gives the mean and variance of the number of runs. The
+  See Also section of ``runstest_2samp`` named a function that does not exist.
+  :pr:`11883`

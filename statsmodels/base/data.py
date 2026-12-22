@@ -7,17 +7,20 @@ from __future__ import annotations
 
 from statsmodels.compat.python import lmap
 
+import sys
+
 import numpy as np
 from pandas import DataFrame, MultiIndex, Series, isnull
 
 from statsmodels.tools._decorators import cache_readonly, cache_writable
 import statsmodels.tools.data as data_util
 from statsmodels.tools.sm_exceptions import MissingDataError
+from statsmodels.tools.validation import match_by_labels
+from statsmodels.tools.validation.validation import _to_float
 
-
-def _asarray_2dcolumns(x):
-    if np.asarray(x).ndim > 1 and np.asarray(x).squeeze().ndim == 1:
-        return
+# The start of the error for endog and exog with different labels, which was
+# the whole message before they were matched by label
+_NOT_ALIGNED = "The indices for endog and exog are not aligned"
 
 
 def _asarray_2d_null_rows(x):
@@ -31,6 +34,42 @@ def _asarray_2d_null_rows(x):
     if x.ndim == 1:
         x = x[:, None]
     return np.any(isnull(x), axis=1)[:, None]
+
+
+def _match_endog_exog(endog, exog):
+    """
+    Match the rows of pandas endog and exog by their index
+
+    The rows are paired by the rule of ``match_by_labels``, always: exog with
+    the labels of endog in another order is reordered to endog, and other
+    labels raise a ValueError. A default index is paired by position and
+    gets the labels of the other, so that endog and exog have the same index.
+    Inputs that are not pandas objects are returned unchanged.
+    """
+    pandas_types = (Series, DataFrame)
+    if not (isinstance(endog, pandas_types) and isinstance(exog, pandas_types)):
+        return endog, exog
+    if endog.index.equals(exog.index):
+        return endog, exog
+    # endog is the reference, so that the rows of the results follow endog
+    match = match_by_labels(
+        exog,
+        names=["exog"],
+        func=_NOT_ALIGNED,
+        reference=endog.index,
+        reference_name="endog.index",
+        always=True,
+    )
+    exog = match.arrays[0]
+    labels = match.labels
+    # the sizes are checked later
+    if len(endog) == len(labels) and not endog.index.equals(labels):
+        endog = endog.set_axis(labels, axis=0)
+    # also when the labels are equal: reordered rows have the labels of endog
+    # without its freq, which a time series model reads from exog
+    if len(exog) == len(labels) and exog.index is not labels:
+        exog = exog.set_axis(labels, axis=0)
+    return endog, exog
 
 
 def _nan_rows(*arrs):
@@ -63,6 +102,7 @@ class ModelData:
             from statsmodels.tools.sm_exceptions import recarray_exception
 
             raise NotImplementedError(recarray_exception)
+        endog, exog = _match_endog_exog(endog, exog)
         if "model_spec" in kwargs:
             self.model_spec = kwargs.pop("model_spec")
         if "formula" in kwargs:
@@ -96,10 +136,15 @@ class ModelData:
         return d
 
     def __setstate__(self, d):
+        # Pickles written by statsmodels 0.14 mark the design to build again
+        # with restore_design_info
+        if d.pop("restore_design_info", False):
+            d["restore_model_spec"] = True
         if "restore_model_spec" in d:
             # NOTE: there may be a more performant way to do this
 
             from statsmodels.formula._manager import FormulaManager
+
             mgr = FormulaManager()
             exc = []
             try:
@@ -108,6 +153,12 @@ class ModelData:
                 data = d["orig_endog"].join(d["orig_exog"])
 
             for depth in [2, 3, 1, 0, 4]:  # sequence is a guess where to likely find it
+                try:
+                    sys._getframe(depth)
+                except ValueError:
+                    # The call stack is shorter than depth, for example when
+                    # the pickle is loaded at the top level of a script
+                    continue
                 try:
                     _, design = mgr.get_matrices(
                         d["formula"], data, eval_env=depth, pandas=True
@@ -118,7 +169,34 @@ class ModelData:
             else:
                 raise exc[-1]
 
-            self.model_spec = mgr.spec
+            # A design with other columns, from another formula engine or other
+            # functions in the frame, would make predict silently wrong
+            spec = mgr.spec
+            columns = getattr(d.get("orig_exog"), "columns", None)
+            design_columns = list(design.columns)
+            if columns is not None and design_columns != list(columns):
+                # from_formula removes the drop_cols terms, for example the
+                # intercept of PHReg and OrderedModel; remove them again
+                kept = set(columns)
+                spec_cols = list(mgr.get_term_names(spec))
+                for col in design_columns:
+                    if col in kept:
+                        continue
+                    if mgr.engine == "formulaic" and col == "Intercept":
+                        col = "1"
+                    if col in spec_cols:
+                        spec_cols.remove(col)
+                spec = spec.subset(spec_cols)
+                design_columns = list(mgr.get_column_names(spec))
+            if columns is not None and design_columns != list(columns):
+                raise ValueError(
+                    f"The formula {d['formula']!r} gives the columns "
+                    f"{list(design.columns)} when the pickle is loaded, but the "
+                    f"model was estimated with {list(columns)}. The formula "
+                    "engine, or a function that the formula uses, differs from "
+                    "the one that estimated the model."
+                )
+            self.model_spec = spec
             del d["restore_model_spec"]
         self.__dict__.update(d)
 
@@ -170,7 +248,12 @@ class ModelData:
                 # should not be here
                 pass
 
-            if check_implicit and not hasconst:
+            if check_implicit and not hasconst and self.exog.shape[1] == 0:
+                # An exog without columns cannot span a constant. matrix_rank
+                # raises on it for older NumPy, so skip the rank check.
+                self.k_constant = 0
+                self.const_idx = None
+            elif check_implicit and not hasconst:
                 # look for implicit constant
                 # Compute rank of augmented matrix
                 augmented_exog = np.column_stack(
@@ -211,7 +294,9 @@ class ModelData:
             How to handle missing data, either "raise" or "drop".
         **kwargs
             Extra arrays to be checked for missing data alongside endog
-            and exog.
+            and exog. A square 2-d array is an nobs x nobs matrix, such as
+            the `sigma` of GLS, whose rows and columns are dropped. The other
+            arrays have one row for each observation, whose rows are dropped.
 
         Returns
         -------
@@ -221,6 +306,15 @@ class ModelData:
         missing_idx : list of str
             The row indices that contained missing values and were
             dropped, or an empty list if there was no missing data.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Only the rows of a 2-d array that is not square are dropped. Before,
+           every 2-d array was treated as an nobs x nobs matrix, so that an
+           array with two or more columns, such as the `exog_precision` of
+           ``BetaModel``, raised an exception if there were missing values.
         """
         none_array_names = []
 
@@ -256,8 +350,16 @@ class ModelData:
                 elif value_array.squeeze().ndim == 1:
                     combined += (np.asarray(value_array),)
                     combined_names += [key]
+                # 2d arrays with one row for each observation, such as
+                # additional regressors, of which only rows are dropped
+                elif value_array.ndim == 2 and (
+                    value_array.shape[0] != value_array.shape[1]
+                ):
+                    combined += (np.asarray(value_array),)
+                    combined_names += [key]
 
-                # grab 2d arrays that are _assumed_ to be symmetric
+                # square 2d arrays are _assumed_ to be nobs x nobs matrices,
+                # such as sigma of GLS, of which rows and columns are dropped
                 elif value_array.ndim == 2:
                     combined_2d += (np.asarray(value_array),)
                     combined_2d_names += [key]
@@ -268,6 +370,8 @@ class ModelData:
 
         if missing_idx is not None:
             nan_mask = missing_idx
+            # the rows that the formula kept, which endog and exog have
+            formula_rows = ~missing_idx
             updated_row_mask = None
             if combined:  # there were extra arrays not handled by patsy
                 combined_nans = _nan_rows(*combined)
@@ -277,19 +381,19 @@ class ModelData:
                         "and extra arrays given to model."
                     )
                 # for going back and updated endog/exog
-                updated_row_mask = combined_nans[~nan_mask]
+                updated_row_mask = combined_nans[formula_rows]
                 nan_mask |= combined_nans  # for updating extra arrays only
             if combined_2d:
-                combined_2d_nans = _nan_rows(combined_2d)
+                combined_2d_nans = _nan_rows(*combined_2d)
                 if combined_2d_nans.shape[0] != nan_mask.shape[0]:
                     raise ValueError(
                         "Shape mismatch between endog/exog "
                         "and extra 2d arrays given to model."
                     )
                 if updated_row_mask is not None:
-                    updated_row_mask |= combined_2d_nans[~nan_mask]
+                    updated_row_mask |= combined_2d_nans[formula_rows]
                 else:
-                    updated_row_mask = combined_2d_nans[~nan_mask]
+                    updated_row_mask = combined_2d_nans[formula_rows]
                 nan_mask |= combined_2d_nans
 
         else:
@@ -357,10 +461,13 @@ class ModelData:
         # for consistent outputs if endog is (n,1)
         # We call __array__() to convert to an array if the object is array-like
         # but not yet an array. For actual ndarrays, this does nothing.
-        yarr = self._get_yarr(endog.__array__())
+        # nullable dtypes convert before __array__(), which raises on pd.NA
+        endog = _to_float(endog)
+        yarr = _to_float(self._get_yarr(endog.__array__()))
         xarr = None
         if exog is not None:
-            xarr = self._get_xarr(exog.__array__())
+            exog = _to_float(exog)
+            xarr = _to_float(self._get_xarr(exog.__array__()))
             if xarr.ndim == 1:
                 xarr = xarr[:, None]
             if xarr.ndim != 2:
@@ -546,9 +653,11 @@ class PandasData(ModelData):
     """
 
     def _convert_endog_exog(self, endog, exog=None):
-        # TODO: remove this when we handle dtype systematically
-        endog = np.asarray(endog)
-        exog = exog if exog is None else np.asarray(exog, dtype=float)
+        # A DataFrame with nullable columns is an object array, and one with NA
+        # cannot be converted to float: convert the columns, NA becomes NaN
+        endog = np.asarray(_to_float(endog))
+        if exog is not None:
+            exog = np.asarray(_to_float(exog), dtype=float)
         if endog.dtype == object:
             raise ValueError(
                 "Pandas data cast to numpy dtype of object. "
@@ -578,7 +687,7 @@ class PandasData(ModelData):
             and (hasattr(endog, "index") and hasattr(exog, "index"))
             and not self.orig_endog.index.equals(self.orig_exog.index)
         ):
-            raise ValueError("The indices for endog and exog are not aligned")
+            raise ValueError(_NOT_ALIGNED)
         super()._check_integrity()
 
     def _get_row_labels(self, arr):
@@ -613,7 +722,17 @@ class PandasData(ModelData):
         return DataFrame(result, index=self.xnames, columns=self.ynames)
 
     def attach_cov(self, result):
-        return DataFrame(result, index=self.cov_names, columns=self.cov_names)
+        names = self.cov_names
+        # cov_params(r_matrix=..., other=... or column=...) returns the
+        # covariance of linear combinations or of a subset of the parameters,
+        # which the parameter names do not label
+        if (
+            result is not None
+            and names is not None
+            and np.shape(result) != (len(names), len(names))
+        ):
+            return result
+        return DataFrame(result, index=names, columns=names)
 
     def attach_cov_eq(self, result):
         return DataFrame(result, index=self.ynames, columns=self.ynames)
@@ -754,3 +873,74 @@ def handle_data(endog, exog, missing="none", hasconst=None, **kwargs):
 
     klass = handle_data_class_factory(endog, exog)
     return klass(endog, exog=exog, missing=missing, hasconst=hasconst, **kwargs)
+
+
+def _match_extra_rows(
+    func, endog, extras, kwargs=None, square=(), reference_name="endog.index"
+):
+    """
+    Match the rows of pandas inputs of a model to the index of endog
+
+    The one place where the inputs with one row for each observation are
+    matched to row labels, also by ``covtype._match_model_rows``.
+
+    Parameters
+    ----------
+    func : str
+        The name of the model or function, for the messages.
+    endog : array_like or Index
+        The endog given to the model. Its index, before missing values are
+        handled, is the reference; extras of models whose endog is not a
+        pandas object are returned unchanged. An Index is the reference
+        itself.
+    extras : dict
+        The inputs with one row for each observation, by name.
+    kwargs : dict, optional
+        The keyword arguments of the model. Models created from a formula,
+        whose extras ``from_formula`` matches to the rows of the data, are
+        returned unchanged.
+    square : tuple of str
+        The names of the inputs whose columns belong to the observations as
+        well, such as a 2-d ``sigma``.
+    reference_name : str
+        The name of the reference, for the messages.
+
+    Returns
+    -------
+    dict
+        `extras`, with the pandas inputs reordered to the rows of `endog` if
+        they are matched. With the option ``future.match_labels`` off they
+        are unchanged, with a ``LabelMatchingWarning`` where matching would
+        change them. Inputs with one row, which some models broadcast, are
+        returned unchanged.
+    """
+    from pandas import Index
+
+    index = endog if isinstance(endog, Index) else getattr(endog, "index", None)
+    if not isinstance(index, Index) or (kwargs and "formula" in kwargs):
+        return extras
+    names = [
+        name
+        for name, value in extras.items()
+        if isinstance(value, (Series, DataFrame)) and len(value) != 1
+    ]
+    if not names:
+        return extras
+    from statsmodels.tools.validation import match_by_labels
+
+    axes = [
+        (0, 1) if name in square and np.ndim(extras[name]) == 2 else 0
+        for name in names
+    ]
+    match = match_by_labels(
+        *[extras[name] for name in names],
+        names=names,
+        func=func,
+        reference=index,
+        reference_name=reference_name,
+        axis=axes,
+        stacklevel=None,
+    )
+    out = dict(extras)
+    out.update(zip(names, match.arrays, strict=True))
+    return out

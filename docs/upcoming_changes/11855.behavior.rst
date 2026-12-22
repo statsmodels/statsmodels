@@ -1,0 +1,9 @@
+- The robustness iterations of
+  :func:`~statsmodels.nonparametric.smoothers_lowess.lowess` stop when six
+  times the median absolute residual is less than 1e-7 times the mean absolute
+  residual, and the fit of the last iteration is returned. When the fit was
+  exact up to rounding for at least half of the points, for example for step
+  data, the robustness weights were computed from a median that was a rounding
+  error, and each further iteration moved the fit away from the data. Fits
+  with ``it > 0`` change in these cases and do not change otherwise.
+  :issue:`2108`, :pr:`11855`

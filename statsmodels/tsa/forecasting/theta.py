@@ -277,7 +277,7 @@ class ThetaModel:
             sigma2 = params[-1]
             one_step = res.forecast(1) - b0
         else:
-            ct = add_trend(y, "ct", prepend=True)[:, :2]
+            ct = add_trend(y, "ct", prepend=True, has_constant="add")[:, :2]
             ct[:, 1] -= 1
             _, b0 = np.linalg.lstsq(ct, y, rcond=None)[0]
             res = ExponentialSmoothing(
@@ -373,7 +373,7 @@ class ThetaModelResults:
         estimated from an ARIMA(0,1,1) with drift fit to the deseasonalized
         data.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The ARIMA(0,1,1) is fit to the deseasonalized data, which the
            forecasts and the MLE estimates use. It used to be fit to the
@@ -582,13 +582,13 @@ class ThetaModelResults:
         smry.add_table_2cols(
             self, gleft=top_left, gright=top_right, title=title
         )
-        table_fmt = {"data_fmts": ["%s", "%#0.4g"], "data_aligns": "r"}
+        table_fmt = {"data_fmts": ["%#0.4g"], "data_aligns": "r"}
 
         data = np.asarray(self.params)[:, None]
         st = SimpleTable(
             data,
             ["Estimate"],
-            ["Parameters"] + list(self.params.index),
+            list(self.params.index),
             title="Parameter Estimates",
             txt_fmt=table_fmt,
         )
@@ -619,22 +619,33 @@ class ThetaModelResults:
 
         Notes
         -----
-        The variance of the h-step forecast is assumed to follow from the
+        On the deseasonalized scale, the h-step forecast variance follows from the
         integrated Moving Average structure of the Theta model, an IMA(1,1)
         with moving average coefficient :math:`\alpha-1`, and so is
         :math:`\sigma^2(1 + (h-1)\alpha^2)`. The prediction interval
         assumes that innovations are normally distributed.
 
-        .. versionchanged:: 0.15.1
+        With multiplicative seasonal adjustment, the half-width is the
+        half-width of the deseasonalized series times the seasonal factor of
+        each forecast period. This treats the seasonal factors as known and
+        assumes that the noise of the adjusted series is the same size in
+        every season, as in :math:`y = s x` with additive IMA noise in
+        :math:`x`.
+
+        .. versionchanged:: 0.16.0
 
            The variance is :math:`\sigma^2(1 + (h-1)\alpha^2)`. It used to
            be :math:`\sigma^2(1 + (h-1)(1 + (\alpha-1)^2))`, which is larger
            whenever :math:`\alpha < 1`, so the intervals were too wide after
-           the first step.
+           the first step. Multiplicative seasonal adjustment also scales the
+           interval half-width by the forecast period's seasonal factor.
         """
         model_alpha = self.params.iloc[1]
         sigma2_h = (1 + np.arange(steps) * model_alpha**2) * self.sigma2
         sigma_h = np.sqrt(sigma2_h)
+        if self._seasonal.size and self.model.method.startswith("mul"):
+            locs = (self._nobs + np.arange(steps)) % self._seasonal.size
+            sigma_h *= self._seasonal[locs]
         quantile = stats.norm.ppf(alpha / 2)
         predictions = self.forecast(steps, theta)
         return pd.DataFrame(
@@ -684,18 +695,26 @@ class ThetaModelResults:
 
         Notes
         -----
-        The variance of the h-step forecast is assumed to follow from the
+        On the deseasonalized scale, the h-step forecast variance follows from the
         integrated Moving Average structure of the Theta model, an IMA(1,1)
         with moving average coefficient :math:`\alpha-1`, and so is
         :math:`\sigma^2(1 + (h-1)\alpha^2)`. The prediction interval
         assumes that innovations are normally distributed.
 
-        .. versionchanged:: 0.15.1
+        With multiplicative seasonal adjustment, the half-width is the
+        half-width of the deseasonalized series times the seasonal factor of
+        each forecast period. This treats the seasonal factors as known and
+        assumes that the noise of the adjusted series is the same size in
+        every season, as in :math:`y = s x` with additive IMA noise in
+        :math:`x`.
+
+        .. versionchanged:: 0.16.0
 
            The variance is :math:`\sigma^2(1 + (h-1)\alpha^2)`. It used to
            be :math:`\sigma^2(1 + (h-1)(1 + (\alpha-1)^2))`, which is larger
            whenever :math:`\alpha < 1`, so the intervals were too wide after
-           the first step.
+           the first step. Multiplicative seasonal adjustment also scales the
+           interval half-width by the forecast period's seasonal factor.
         """
         from statsmodels.graphics.utils import _import_mpl, create_mpl_fig
 

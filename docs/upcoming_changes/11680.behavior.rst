@@ -1,0 +1,6 @@
+- :class:`~statsmodels.duration.survfunc.SurvfuncRight` with fractional
+  ``freq_weights`` and ``entry`` times: at a time when everyone at risk
+  fails, ``surv_prob`` is now 0 and ``surv_prob_se`` is NaN, as for integer
+  weights and without weights. Before, rounding of the weighted number at
+  risk left a probability of about 1e-16 and a standard error of about 1e-9
+  or 0, which also changed the limits of ``quantile_ci``. :pr:`11680`

@@ -1,0 +1,5 @@
+- ``ncf_ppf`` computes the quantiles for ``q > 0.5`` from the survival function,
+  so that they keep their accuracy when ``q`` is close to 1. They were too small
+  (by 8e-8 relative at ``q = 1 - 1e-10`` and by 5e-2 at the largest double below
+  1), and ``1e100`` in SciPy 1.14. ``ncf_ppf`` with ``q = 1`` returns ``inf``
+  instead of ``nan`` in SciPy 1.14. :issue:`11491`, :pr:`12450`

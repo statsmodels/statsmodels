@@ -1,0 +1,6 @@
+- :class:`~statsmodels.nonparametric.kernel_regression.KernelReg` and
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelCensoredReg`
+  raise a ``ValueError`` that names the valid values for a ``reg_type`` other
+  than ``"ll"`` and ``"lc"`` and for a ``var_type`` with characters other than
+  ``"c"``, ``"o"`` and ``"u"``. A ``KeyError`` was raised, at construction or
+  later in ``fit``. :pr:`11920`

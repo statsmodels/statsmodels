@@ -1,0 +1,13 @@
+- The lowercase link aliases of ``statsmodels.genmod.families.links``
+  (``logit``, ``inverse_power``, ``sqrt``, ``inverse_squared``, ``identity``,
+  ``log``, ``logc``, ``probit``, ``cauchy``, ``cloglog``, ``loglog`` and
+  ``nbinom``), deprecated since 0.14.0, are removed. Use ``Logit``,
+  ``InversePower``, ``Sqrt``, ``InverseSquared``, ``Identity``, ``Log``, ``LogC``,
+  ``Probit``, ``Cauchy``, ``CLogLog``, ``LogLog`` and ``NegativeBinomial``.
+  :pr:`11330`
+- ``cochrans_q``, ``mcnemar`` and ``symmetry_bowker`` of
+  ``statsmodels.sandbox.stats.runs``, deprecated since 0.14.0, are removed. Use
+  :func:`~statsmodels.stats.contingency_tables.cochrans_q`,
+  :func:`~statsmodels.stats.contingency_tables.mcnemar` and
+  :meth:`~statsmodels.stats.contingency_tables.SquareTable.symmetry`.
+  :pr:`11330`

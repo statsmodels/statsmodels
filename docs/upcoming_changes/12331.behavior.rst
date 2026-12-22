@@ -1,0 +1,4 @@
+- ``rotate_factors`` with a DataFrame ``A`` returns the rotated loadings
+  ``L`` and the rotation ``T`` as ndarrays, as documented. ``L`` was a
+  DataFrame with the columns 0, ..., k - 1, and so was ``T`` for the
+  oblique rotations. :pr:`12331`

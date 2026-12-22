@@ -1,0 +1,3 @@
+- ``plot_corr_grid`` shows the variable names on the y axis of the left column
+  also for ``ncols=1`` and for a single matrix. They were not shown.
+  :pr:`11536`

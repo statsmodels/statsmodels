@@ -140,9 +140,10 @@ python -m pip install -i https://pypi.anaconda.org/scientific-python-nightly-whe
 
 ## Installing from sources
 
-See INSTALL.txt for requirements or see the documentation
+See the installation guide, which lists the dependencies and describes how
+to build statsmodels and install the dependencies for its development
 
-<https://statsmodels.github.io/dev/install.html>
+<https://www.statsmodels.org/devel/install.html>
 
 # Contributing
 
@@ -163,12 +164,17 @@ Modified BSD (3-clause)
 
 # Discussion and Development
 
-Discussions take place on the mailing list
+Development discussion takes place in the issue tracker
 
-<https://groups.google.com/group/pystatsmodels>
+<https://github.com/statsmodels/statsmodels/issues>
 
-and in the issue tracker. We are very interested in feedback about
-usability and suggestions for improvements.
+and in pull requests. Questions about using statsmodels can be asked on
+Stack Overflow with the `statsmodels` tag, and the mailing list
+
+<https://groups.google.com/g/pystatsmodels>
+
+is also available for general discussion. We are very interested in
+feedback about usability and suggestions for improvements.
 
 # Bug Reports
 

@@ -484,3 +484,34 @@ def test_score_prefix_deprecated(func, prefix):
     assert res.dtype == np.float64
     expected = _kalman_filter_reference(func, endog, [0.5], [0.3], 1.7)
     assert_allclose(res, expected, rtol=RTOL[func])
+
+
+@pytest.mark.parametrize("sigma2", [0, -1.0, np.nan])
+def test_innovations_sigma2_not_positive(sigma2):
+    # sigma2 = 0 or NaN gave a RuntimeWarning and the misleading error that
+    # the autoregressive parameters are non-stationary
+    rng = np.random.default_rng(20261121)
+    endog = rng.standard_normal(20)
+    match = "sigma2 must be a positive innovation variance"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match=match):
+            arma_innovations.arma_innovations(endog, [0.5], [0.3], sigma2=sigma2)
+
+
+# The score functions do not use prefix
+@pytest.mark.parametrize("func", FUNCTIONS[:3])
+@pytest.mark.parametrize(
+    "prefix, error, match",
+    [
+        ("x", ValueError, "prefix must be one of: 's', 'd', 'c', 'z'"),
+        ("D", ValueError, "prefix must be one of: 's', 'd', 'c', 'z'"),
+        (1, TypeError, "prefix must be a string"),
+        (b"d", TypeError, "prefix must be a string"),
+    ],
+)
+def test_unknown_prefix(func, prefix, error, match):
+    # An unknown prefix raised a bare KeyError; a prefix that is not a string
+    # raises a TypeError
+    with pytest.raises(error, match=match):
+        getattr(arma_innovations, func)(np.zeros(10), [0.5], [0.3], prefix=prefix)

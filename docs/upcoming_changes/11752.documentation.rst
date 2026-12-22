@@ -1,0 +1,5 @@
+- Correct docstrings in ``statsmodels.stats.diagnostic_gen`` and
+  ``statsmodels.stats._diagnostic_other``: ``lm_robust_subset`` takes the
+  Hessian as ``score_deriv_inv``, not its inverse; the shape of
+  ``mom_test_deriv`` in ``conditional_moment_test_generic``; and the residual
+  of ``prob_larger_ordinal_choice`` is P(x < y) - P(x > y). :pr:`11752`

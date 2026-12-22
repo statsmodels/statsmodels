@@ -1,0 +1,4 @@
+- ``endog_cols`` of ``summary_params_2dflat`` in
+  ``statsmodels.iolib.summary``, which has no effect, is
+  deprecated. Passing it gives a ``FutureWarning``, and it will
+  be removed after statsmodels 0.18 is released. :pr:`11478`

@@ -94,7 +94,12 @@ def webdoc(func=None, stable=None):
 
     Uses the default system browser.
 
+    .. versionchanged:: 0.16.0
+
+       `stable` is used for a release too. A release always opened the
+       stable documentation, even with ``stable=False``.
     """
-    stable = __version__ if "dev" not in __version__ else stable
+    if stable is None:
+        stable = "dev" not in __version__
     url_or_error = _generate_url(func, stable)
     webbrowser.open(url_or_error)

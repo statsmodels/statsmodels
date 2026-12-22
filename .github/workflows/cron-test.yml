@@ -8,6 +8,11 @@ on:
   schedule:
     - cron: '37 0 * * 2' # 2/weekly
 
+# Cancel the running build of a pull request when a new commit is pushed
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   build_wheels:
     name: ${{ matrix.os }}, Python ${{ matrix.python }}
@@ -24,7 +29,7 @@ jobs:
       BUILD_COMMIT: "main"
       MKL_NUM_THREADS: 1
       OMP_NUM_THREADS: 1
-      OPENLAS_NUM_THREADS: 1
+      OPENBLAS_NUM_THREADS: 1
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -36,7 +41,7 @@ jobs:
         with:
           python-version: '3.x'
 
-      - uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e #v4.3.5
+      - uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 #v4.4.0
         env:
           CIBW_BUILD: ${{ matrix.python }}-*
           CIBW_BEFORE_BUILD: python -m pip install pip --upgrade
@@ -68,7 +73,7 @@ jobs:
         with:
           python-version: '3.x'
 
-      - uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e #v4.3.5
+      - uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 #v4.4.0
         env:
           CIBW_BUILD: cp314-*
           CIBW_BEFORE_BUILD: python -m pip install pip --upgrade

@@ -1,0 +1,5 @@
+- A bool as ``idx`` of ``SimpleTable.insert``, and a
+  ``datatype`` that is not a str, an int or None, are deprecated.
+  They are used as before and give a ``FutureWarning``, and will
+  raise a ``TypeError`` after statsmodels 0.18 is released.
+  :pr:`11441`

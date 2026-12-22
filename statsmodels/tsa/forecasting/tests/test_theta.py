@@ -1,4 +1,3 @@
-from statsmodels.compat.pandas import MONTH_END
 from statsmodels.compat.pytest import pytest_warns
 
 from itertools import product
@@ -10,6 +9,7 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tsa.forecasting.theta import ThetaModel
 from statsmodels.tsa.seasonal import seasonal_decompose
 from statsmodels.tsa.statespace.sarimax import SARIMAX
@@ -234,13 +234,13 @@ def test_forecast_inferred_freq():
     # integer labels, with a warning.
     rng = np.random.default_rng(20261121)
     y = np.exp(np.cumsum(0.01 + 0.01 * rng.standard_normal(120)))
-    index = pd.date_range("2000-01-31", periods=120, freq=MONTH_END)
+    index = pd.date_range("2000-01-31", periods=120, freq="ME")
     no_freq = pd.DatetimeIndex(list(index))
     assert no_freq.freq is None
     res = ThetaModel(pd.Series(y, index=no_freq)).fit()
     expected = ThetaModel(pd.Series(y, index=index)).fit()
     assert res.model.period == 12
-    fcast_index = pd.date_range(index[-1], periods=8, freq=MONTH_END)[1:]
+    fcast_index = pd.date_range(index[-1], periods=8, freq="ME")[1:]
     with pytest_warns(None):
         fcast = res.forecast(7)
         components = res.forecast_components(7)
@@ -321,6 +321,35 @@ def test_forecast_closed_form_short_series():
     assert (1 - alpha) ** nobs / alpha > 1e-3
     expected, _ = _theta_closed_form(y, res.params, 6, theta=3.0)
     assert_allclose(res.forecast(6, theta=3.0), expected, rtol=1e-9)
+
+
+@pytest.mark.parametrize("value", [7.0, -3.0, 250.0])
+def test_constant_series_has_no_drift(value):
+    # A constant series has no drift. R forecast 9.0.2 returns the constant:
+    # thetaf(ts(rep(7, 48), frequency = 1), h = 6)
+    y = np.full(48, value)
+    with warnings.catch_warnings():
+        # The SES has no variance to estimate in a constant series
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        warnings.simplefilter("ignore", RuntimeWarning)
+        res = ThetaModel(y, deseasonalize=False).fit()
+    # The slope is 0 up to the rounding of the least squares fit, 1.6e-17 of
+    # the level or less, so atol is relative to the level
+    assert_allclose(res.params["b0"], 0.0, atol=1e-12 * abs(value))
+    assert_allclose(res.forecast(6), np.full(6, value), rtol=1e-10)
+
+
+def test_constant_after_deseasonalizing_has_no_drift():
+    # The default deseasonalize=True reaches the same line: after the additive
+    # adjustment the series is the constant 7. R forecast 9.0.2:
+    # thetaf(ts(7 + rep(c(-2, 1, 3, -2), 12), frequency = 4), h = 4)
+    y = 7 + np.tile([-2.0, 1.0, 3.0, -2.0], 12)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        warnings.simplefilter("ignore", RuntimeWarning)
+        res = ThetaModel(y, period=4, method="additive").fit()
+    assert_allclose(res.params["b0"], 0.0, atol=1e-12 * 7)
+    assert_allclose(res.forecast(4), [5.0, 8.0, 10.0, 5.0], rtol=1e-10)
 
 
 @pytest.mark.parametrize("method", ["additive", "add", "multiplicative", "mul"])
@@ -417,14 +446,51 @@ def test_invalid_method(seasonal_y):
 
 @pytest.mark.parametrize("use_mle", [True, False])
 def test_prediction_interval_one_step(seasonal_y, use_mle):
-    res = ThetaModel(seasonal_y, period=PERIOD, use_test=False).fit(use_mle=use_mle)
+    model = ThetaModel(
+        seasonal_y, period=PERIOD, use_test=False, method="multiplicative"
+    )
+    res = model.fit(use_mle=use_mle)
     fcast = res.forecast(12, theta=3)
     pi = res.prediction_intervals(12, theta=3, alpha=0.1)
     assert list(pi.columns) == ["lower", "upper"]
-    # Symmetric about the forecast, and the one-step variance is sigma2
+    # The one-step variance on the deseasonalized scale is sigma2.
     assert_allclose((pi["lower"] + pi["upper"]) / 2, fcast, rtol=1e-12)
     half_width = stats.norm.ppf(0.95) * np.sqrt(res.sigma2)
+    season = seasonal_decompose(seasonal_y, model="mul", period=PERIOD).seasonal
+    half_width *= season[len(seasonal_y) % PERIOD]
     assert_allclose(pi["upper"].iloc[0] - fcast.iloc[0], half_width, rtol=1e-10)
+
+
+@pytest.mark.parametrize("use_mle", [True, False])
+@pytest.mark.parametrize(
+    "method,deseasonalize",
+    [("multiplicative", True), ("additive", True), ("auto", False)],
+    ids=["multiplicative", "additive", "not-deseasonalized"],
+)
+def test_prediction_interval_seasonal_ratio(seasonal_y, method, deseasonalize, use_mle):
+    # Only multiplicative adjustment scales the half-width, by the seasonal
+    # factor of each forecast period. The unscaled half-width of the
+    # deseasonalized series is z * sqrt(sigma2 * (1 + (h - 1) * alpha**2)).
+    # 91 observations do not end at a full cycle, and 14 steps wrap it.
+    y = seasonal_y[:91]
+    model = ThetaModel(
+        y, period=PERIOD, use_test=False, method=method, deseasonalize=deseasonalize
+    )
+    res = model.fit(use_mle=use_mle)
+    steps = 14
+    alpha = res.params.iloc[1]
+    unscaled = stats.norm.ppf(0.95) * np.sqrt(
+        res.sigma2 * (1 + np.arange(steps) * alpha**2)
+    )
+    pi = res.prediction_intervals(steps, alpha=0.1)
+    ratio = (pi["upper"] - pi["lower"]) / 2 / unscaled
+    if method == "multiplicative" and deseasonalize:
+        expected = res.forecast_components(steps)["seasonal"]
+        # The factors differ from one, so that the test can detect no scaling.
+        assert np.ptp(expected) > 0.1
+    else:
+        expected = np.ones(steps)
+    assert_allclose(ratio, expected, rtol=1e-12)
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
@@ -497,31 +563,42 @@ def test_sigma2_deseasonalized(method):
 
 
 @pytest.mark.parametrize("use_mle", [True, False])
-@pytest.mark.parametrize("deseasonalize", [True, False])
-def test_prediction_intervals_ima_variance(use_mle, deseasonalize):
+@pytest.mark.parametrize("method", ["additive", "multiplicative", None])
+def test_prediction_intervals_ima_variance(use_mle, method):
     # The Theta model is an IMA(1,1) with drift whose moving average
     # coefficient is alpha - 1, so the psi weights after the first are alpha
     # and the h-step forecast variance is sigma2 * (1 + (h - 1) * alpha**2).
     # The drift does not change the variance. The reference is the forecast
     # variance of SARIMAX at the parameters of the Theta model, which has
-    # reached its steady state after 300 observations
+    # reached its steady state after the training sample
     rng = np.random.default_rng(1129)
     e = rng.standard_normal(301)
-    y = 10 + np.cumsum(0.1 + e[1:] - 0.6 * e[:-1])
-    res = ThetaModel(
-        y, period=4, deseasonalize=deseasonalize, use_test=False
-    ).fit(use_mle=use_mle)
+    y = 50 + np.cumsum(0.1 + e[1:] - 0.6 * e[:-1])[:-1]
+    if method is None:
+        model = ThetaModel(y, deseasonalize=False)
+        adjusted = y
+    else:
+        y *= np.resize([0.7, 1.1, 1.4, 0.8], len(y))
+        model = ThetaModel(y, period=4, method=method, use_test=False)
+        season = seasonal_decompose(y, model=method, period=4).seasonal
+        adjusted = y / season if method == "multiplicative" else y - season
+    res = model.fit(use_mle=use_mle)
     b0, alpha = res.params
     steps = 6
     pi = res.prediction_intervals(steps)
     half_width = (pi["upper"] - pi["lower"]) / 2
     variance = (half_width / stats.norm.ppf(0.975)) ** 2
 
-    ima = SARIMAX(y, order=(0, 1, 1), trend="c")
+    ima = SARIMAX(adjusted, order=(0, 1, 1), trend="c")
     ima_res = ima.filter([b0, alpha - 1, res.sigma2])
     expected = ima_res.get_forecast(steps).var_pred_mean
-    np.testing.assert_allclose(variance, expected, rtol=1e-8)
     closed_form = res.sigma2 * (1 + np.arange(steps) * alpha**2)
+    if method == "multiplicative":
+        # Var(s * X) = s**2 * Var(X) conditional on the seasonal factors.
+        factors = season[(len(y) + np.arange(steps)) % 4]
+        expected *= factors**2
+        closed_form *= factors**2
+    np.testing.assert_allclose(variance, expected, rtol=1e-8)
     np.testing.assert_allclose(variance, closed_form, rtol=1e-8)
     # The intervals are centered on the forecast
     center = (pi["upper"] + pi["lower"]) / 2
@@ -586,3 +663,25 @@ def test_invalid_method_message(method, error, match):
     y = np.arange(1.0, 49.0)
     with pytest.raises(error, match=match):
         ThetaModel(y, period=12, method=method)
+
+
+@pytest.mark.parametrize("use_mle", [False, True])
+def test_summary_parameter_table(use_mle):
+    # Each estimate is in the row of its own parameter (0.15.0 showed the
+    # first value in a row labelled "Parameters", the second in the row of
+    # the first parameter, and dropped the label of the last), with four
+    # significant digits
+    rng = np.random.default_rng(20261124)
+    index = pd.date_range("2000-01-01", periods=60, freq="MS")
+    y = pd.Series(50 + np.cumsum(rng.standard_normal(60)), index=index)
+    res = ThetaModel(y, deseasonalize=False).fit(use_mle=use_mle)
+    lines = res.summary().tables[1].as_text().splitlines()
+    # title, ====, header, ----, one row per parameter, ----
+    assert lines[2].split() == ["Estimate"]
+    rows = [line.split() for line in lines[4:-1]]
+    assert [row[0] for row in rows] == list(res.params.index)
+    values = np.array([float(row[1]) for row in rows])
+    # four significant digits: relative rounding error below 5e-4
+    assert_allclose(values, res.params.to_numpy(), rtol=5e-4)
+    digits = [len(row[1].replace("-", "").replace(".", "").lstrip("0")) for row in rows]
+    assert max(digits) <= 4

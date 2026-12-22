@@ -76,6 +76,7 @@ Author: Chad Fulton
 License: BSD-3
 """
 from pathlib import Path
+import warnings
 
 import numpy as np
 from numpy.testing import assert_, assert_allclose, assert_equal
@@ -461,8 +462,9 @@ class TestHoltWintersDampedETSEstimated(CheckExponentialSmoothing):
     @pytest.mark.thread_unsafe(reason="statespace cython code is not thread safe")
     def test_mle_estimates(self):
         # Test that our fitted coefficients are at least as good as those from
-        # `ets`
-        mle_res = self.res.model.fit(disp=0, maxiter=100)
+        # `ets`. L-BFGS-B takes about 100 iterations, so that a maxiter of
+        # 100 could stop it, depending on rounding.
+        mle_res = self.res.model.fit(disp=0)
         assert_(self.res.llf <= mle_res.llf)
 
 
@@ -927,7 +929,8 @@ def test_invalid():
         TypeError,
         match=(
             "seasonal must be integer_like"
-            r" \(int or np.integer, but not bool or timedelta64\) or None"
+            r" \(an int, a NumPy integer or a float with an integral value,"
+            r" but not a bool\) or None"
         ),
     ):
         ExponentialSmoothing(aust, seasonal=True)
@@ -1016,3 +1019,144 @@ def test_summary_after_remove_data():
     assert isinstance(res.summary(), Summary)
     res.remove_data()
     assert isinstance(res.summary(), Summary)
+
+
+# - Known initial states in the results ---------------------------------------
+
+
+def known_initial_state_results(endog):
+    mod = ExponentialSmoothing(
+        endog,
+        trend=True,
+        initialization_method="known",
+        initial_level=1.5,
+        initial_trend=0.25,
+    )
+    return mod.filter([0.5, 0.1])
+
+
+@pytest.mark.parametrize("method", ["append", "extend", "apply"])
+@pytest.mark.parametrize("seasonals", [[2, -1, 3], [2, -1, 3, -4]])
+def test_known_initialization_new_data(method, seasonals):
+    y = [8, 13, 9, 12, 7, 16, 13, 18, 11]
+    new = [15, 17, 19]
+    mod = ExponentialSmoothing(
+        y, trend=True, seasonal=4, initialization_method="known",
+        initial_level=10, initial_trend=0.5, initial_seasonal=seasonals,
+    )
+    res = mod.filter([0.4, 0.2, 0.1])
+    result = getattr(res, method)(new)
+
+    # Additive Holt-Winters innovations recursion, with seasons in time order.
+    level, slope = 10, 0.5
+    factors = [-4, 3, -1, 2]
+    observations = new if method == "apply" else y + new
+    for t, obs in enumerate(observations):
+        j = t % 4
+        error = obs - (level + slope + factors[j])
+        level += slope + 0.4 * error
+        slope += 0.2 * error
+        factors[j] += 0.1 * error
+    h = np.arange(1, 5)
+    expected = level + h * slope + np.take(factors, (len(observations) + h - 1) % 4)
+    assert_allclose(result.forecast(4), expected, rtol=1e-12)
+
+
+def test_clone_known_override():
+    mod = ExponentialSmoothing([8, 5, 7], initialization_method="known",
+                               initial_level=6)
+    clone = mod.clone([9, 10], initial_level=20)
+    assert_allclose(clone.filter([0.4]).fittedvalues, [20, 15.6])
+    estimated = mod.clone([9, 10], initialization_method="estimated")
+    assert_allclose(estimated.filter([0.4, 10]).fittedvalues, [10, 9.6])
+
+    # Trend and seasonal: explicit overrides win, and the method name is
+    # matched regardless of case.
+    y = [8, 13, 9, 12, 7, 16, 13, 18, 11]
+    new = [15, 17, 19]
+    params = [0.4, 0.2, 0.1]
+    states = dict(initial_level=10, initial_trend=0.5,
+                  initial_seasonal=[2, -1, 3, -4])
+    mod = ExponentialSmoothing(y, trend=True, seasonal=4,
+                               initialization_method="known", **states)
+
+    overrides = dict(initial_trend=-1, initial_seasonal=[1, 2, 3, -6])
+    expected = ExponentialSmoothing(
+        new, trend=True, seasonal=4, initialization_method="known",
+        **{**states, **overrides}).filter(params).fittedvalues
+    clone = mod.clone(new, **overrides)
+    assert_allclose(clone.filter(params).fittedvalues, expected)
+
+    expected = ExponentialSmoothing(
+        new, trend=True, seasonal=4, initialization_method="known",
+        **states).filter(params).fittedvalues
+    clone = mod.clone(new, initialization_method="KNOWN")
+    assert_allclose(clone.filter(params).fittedvalues, expected)
+
+    # A model without known initialization has no initial states to keep.
+    simple = ExponentialSmoothing(y, trend=True, seasonal=4,
+                                  initialization_method="simple")
+    with pytest.raises(ValueError, match="initial_trend"):
+        simple.clone(new, initialization_method="known", initial_level=10)
+
+
+def test_initial_state_pandas_without_dates():
+    # With pandas data without dates, the initial state is a DataFrame with
+    # the default index (with dates it is labelled by the preceding date)
+    res = known_initial_state_results(pd.Series(np.arange(1.0, 21.0)))
+    expected = pd.DataFrame([[1.5, 0.25]], columns=["level", "trend"])
+    pd.testing.assert_frame_equal(res.initial_state, expected)
+
+
+def test_summary_initial_state_numpy():
+    # With numpy data the initial state is an array, shown in the summary
+    res = known_initial_state_results(np.arange(1.0, 21.0))
+    assert_allclose(res.initial_state, [1.5, 0.25], rtol=1e-12)
+    table = str(res.summary().tables[-2])
+    assert "initialization method: known" in table
+    rows = [line.split() for line in table.splitlines()]
+    assert ["level", "1.5000"] in rows
+    assert ["trend", "0.2500"] in rows
+
+
+# - Transformation of the parameters ------------------------------------------
+
+
+def _logistic(x):
+    # 1 / (1 + exp(-x)), written so that exp does not overflow
+    if x >= 0:
+        return 1 / (1 + np.exp(-x))
+    return np.exp(x) / (1 + np.exp(x))
+
+
+@pytest.mark.parametrize("concentrate_scale", [True, False])
+@pytest.mark.parametrize("value", [-800.0, -30.0, 0.5, 30.0, 800.0])
+def test_transform_params_logistic(value, concentrate_scale):
+    # The smoothing and damping parameters are the logistic function of the
+    # unconstrained parameters, scaled to their bounds: beta is below alpha
+    # and gamma below 1 - alpha. Far towards a bound, where an optimizer can
+    # step, the logistic function overflowed with a RuntimeWarning; its value
+    # there, the bound, is unchanged
+    mod = ExponentialSmoothing(
+        aust,
+        trend=True,
+        damped_trend=True,
+        seasonal=4,
+        initialization_method="simple",
+        concentrate_scale=concentrate_scale,
+    )
+    unconstrained = np.full(mod.k_params, value)
+    if not concentrate_scale:
+        unconstrained[-1] = 2.0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        actual = mod.transform_params(unconstrained)
+
+    low, high = 1e-4, 1 - 1e-4
+    alpha = low + (high - low) * _logistic(value)
+    beta = low + (min(high, alpha) - low) * _logistic(value)
+    gamma = low + (min(high, 1 - alpha) - low) * _logistic(value)
+    phi = 0.8 + (0.98 - 0.8) * _logistic(value)
+    desired = [alpha, beta, gamma, phi] + [4.0] * (not concentrate_scale)
+    # At +-800, these are the bounds
+    assert_allclose(actual, desired, rtol=1e-14)

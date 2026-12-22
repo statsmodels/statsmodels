@@ -26,7 +26,7 @@ NOTE = """::
 
     Variable name definitions::
 
-        Grade - binary variable indicating whether or not a student's grade
+        GRADE - binary variable indicating whether or not a student's grade
                 improved.  1 indicates an improvement.
         TUCE  - Test score on economics test
         PSI   - participation in program

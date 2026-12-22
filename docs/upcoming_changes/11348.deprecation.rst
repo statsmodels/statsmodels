@@ -1,0 +1,4 @@
+- ``statsmodels.tools.tools.asstr2`` and
+  ``statsmodels.tools.data.interpret_data`` are deprecated and will
+  be removed after statsmodels 0.18 is released. Neither is used by
+  statsmodels. :pr:`11348`

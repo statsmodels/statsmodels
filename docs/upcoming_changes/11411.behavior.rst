@@ -1,0 +1,3 @@
+- ``multipletests`` with ``method="holm"`` returns floating point corrected
+  p-values for integer ``pvals``, as every other method does. It returned an
+  integer array with the same values. :pr:`11411`

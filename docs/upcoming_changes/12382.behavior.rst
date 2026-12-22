@@ -1,0 +1,9 @@
+- ``leybourne`` with ``method="mle"``, the default of ``leybourne.run``, fits
+  its ARIMA(p, 1, 1) model by BFGS. The fit by L-BFGS-B used before could
+  stop short of the maximum of the likelihood, at a saddle point or before it
+  converged, with or without a ``ConvergenceWarning``: for the BAA series of
+  Schwert (1987) with ``regression="ct"`` the statistic was 5.44 instead of
+  1.68. Statistics and p-values of ``method="mle"`` change where the fit
+  stopped short. With ``varest="var99"`` they can also change where the fit
+  now ends at 1 / theta instead of the MA coefficient theta, which have the
+  same likelihood. :pr:`12382`

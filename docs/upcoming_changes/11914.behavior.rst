@@ -1,0 +1,4 @@
+- ``KDEUnivariate.kernel`` no longer has the deprecated ``smooth``,
+  ``smoothvar``, ``smoothconf``, ``in_domain`` and ``Biweight.smoothconf_``,
+  and ``KernelSmoother`` no longer accepts it; use ``KernelReg`` with
+  ``reg_type="lc"`` or a kernel from the old location. :pr:`11914`

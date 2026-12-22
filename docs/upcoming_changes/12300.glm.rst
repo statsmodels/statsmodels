@@ -1,0 +1,16 @@
+- The model method ``predict`` of ``Logit``, ``Probit``, ``Poisson``,
+  ``NegativeBinomial``, ``NegativeBinomialP``, ``GeneralizedPoisson``,
+  ``TruncatedLFPoisson``, ``TruncatedLFNegativeBinomialP``,
+  ``TruncatedLFGeneralizedPoisson``, ``HurdleCountModel`` and the zero-inflated
+  models with a new ``exog``, ``predict`` and ``get_prediction`` of the
+  zero-inflated models with a new ``exog_infl`` or ``offset``, and
+  ``PoissonDiagnostic.test_poisson_zeroinflation`` with ``exog_infl`` accept
+  pandas data with nullable dtypes (such as ``Float64``, ``Int64`` and pyarrow
+  dtypes) and treat missing values (``pd.NA``) like NaN; they raised
+  ``TypeError`` before, and a nullable ``offset`` of the zero-inflated models
+  gave predictions that hold ``pd.NA`` or raised ``IndexError``.
+  :issue:`12267`, :pr:`12300`
+- ``predict`` of the zero-inflated models returned NaN for a pandas ``offset``
+  whose index differs from that of ``exog``, and ``get_prediction`` raised
+  ``AttributeError`` for a pandas ``offset``; the offset is now used by
+  position as in the other count models. :issue:`12267`, :pr:`12300`

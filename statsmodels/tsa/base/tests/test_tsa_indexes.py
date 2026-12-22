@@ -10,14 +10,7 @@ Author: Chad Fulton
 License: BSD-3
 """
 
-from statsmodels.compat.pandas import (
-    MONTH_END,
-    PD_LT_2,
-    PD_LT_2_2_0,
-    QUARTER_END,
-    YEAR_END,
-    is_int_index,
-)
+from statsmodels.compat.pandas import is_int_index
 
 import contextlib
 import datetime as dt
@@ -28,7 +21,7 @@ from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
 
-from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.tools.sm_exceptions import HessianInversionWarning, ValueWarning
 from statsmodels.tools.testing import warns_or_none
 from statsmodels.tsa.ar_model import AutoReg
 from statsmodels.tsa.arima.model import ARIMA
@@ -44,14 +37,14 @@ dta = [
     pd.DataFrame(base_dta),
 ]
 
-TWO_QE_DEC = "2Q-DEC" if PD_LT_2_2_0 else "2QE-DEC"
+TWO_QE_DEC = "2QE-DEC"
 base_date_indexes = [
     # (usual candidates)
     pd.date_range(start="1950-01-01", periods=nobs, freq="D"),
     pd.date_range(start="1950-01-01", periods=nobs, freq="W"),
     pd.date_range(start="1950-01-01", periods=nobs, freq="MS"),
     pd.date_range(start="1950-01-01", periods=nobs, freq="QS"),
-    pd.date_range(start="1950-01-01", periods=nobs, freq=YEAR_END),
+    pd.date_range(start="1950-01-01", periods=nobs, freq="YE"),
     # (some more complicated frequencies)
     pd.date_range(start="1950-01-01", periods=nobs, freq=TWO_QE_DEC),
     pd.date_range(start="1950-01-01", periods=nobs, freq="2QS"),
@@ -117,11 +110,17 @@ supported_date_indexes = (
     + series_timestamp_indexes
 )
 
-# Unsupported (but still valid) indexes
-unsupported_indexes = [
-    # Non-incrementing-from-zero indexes
+# Non-incrementing-from-zero indexes in increasing order with step 1.
+not_starting_from_zero_int_indexes = [
     (np.arange(1, nobs + 1), None),
+]
+
+# Unsupported (but still valid) indexes
+other_unsupported_indexes = [
+    # Reverse order index
     (np.arange(nobs)[::-1], None),
+    # Integer index with a step other than 1
+    (np.arange(1, 2 * nobs + 1, 2), None),
     # Float indexes, even if they increment from zero
     (np.arange(nobs) * 1.0, None),
     # Non-date-string indexes
@@ -129,6 +128,10 @@ unsupported_indexes = [
     # Non-date-object indexes
     ([str, 1, "a", -30.1, {}], None),
 ]
+
+unsupported_indexes = (
+    not_starting_from_zero_int_indexes + other_unsupported_indexes
+)
 
 # Unsupported date indexes (i.e., those without inferrable frequency)
 unsupported_date_indexes = [
@@ -448,6 +451,30 @@ def test_instantiation_valid():
 
         # Unsupported (but valid) indexes, should all give warnings
         message = (
+            "An unsupported integer index was provided and will be "
+            "converted to a range index with the same values."
+        )
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+
+            for ix, _ in not_starting_from_zero_int_indexes:
+                endog = base_endog.copy()
+                endog.index = ix
+                mod = tsa_model.TimeSeriesModel(endog)
+                assert_equal(
+                    isinstance(mod._index, (pd.Index, pd.RangeIndex)), True
+                )
+                assert_equal(mod._index_none, False)
+                assert_equal(mod._index_dates, False)
+                assert_equal(mod._index_generated, False)
+                assert_equal(mod._index_freq, None)
+                assert_equal(mod.data.dates, None)
+                assert_equal(mod.data.freq, None)
+
+                assert_equal(str(w[0].message), message)
+
+        # Unsupported (but valid) indexes, should all give warnings
+        message = (
             "An unsupported index was provided. As a result, forecasts "
             "cannot be generated. To use the model for forecasting, use "
             "on the supported classes of index."
@@ -455,7 +482,7 @@ def test_instantiation_valid():
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
 
-            for ix, _ in unsupported_indexes:
+            for ix, _ in other_unsupported_indexes:
                 endog = base_endog.copy()
                 endog.index = ix
                 mod = tsa_model.TimeSeriesModel(endog)
@@ -1194,7 +1221,7 @@ B_PERIOD_DEPRECATION = pytest.mark.filterwarnings(
     "ignore:Period with BDay freq is deprecated:FutureWarning",
     r"ignore:PeriodDtype\[B\] is deprecated:FutureWarning",
 )
-HOUR = "H" if PD_LT_2_2_0 else "h"
+HOUR = "h"
 # Starts on a Monday, so that business day periods skip a weekend in the sample
 PERIOD_START = "2000-01-03"
 PERIOD_FREQS = [
@@ -1431,6 +1458,13 @@ SUPPORTED_INDEXES = {
         pd.Index(np.arange(4, 8, dtype=np.int64)),
         None,
     ),
+    # An integer index with step 1 is converted to a RangeIndex (GH#8487)
+    "integer-from-one": (
+        pd.Index(np.arange(1, 7, dtype=np.int64)),
+        "converted to a range index",
+        pd.RangeIndex(start=5, stop=9),
+        None,
+    ),
 }
 # index of 6 observations and the expected ValueWarning
 UNSUPPORTED_INDEXES = {
@@ -1446,10 +1480,6 @@ UNSUPPORTED_INDEXES = {
             ]
         ),
         "A date index has been provided, but it has no associated frequency",
-    ),
-    "integer-from-one": (
-        pd.Index(np.arange(1, 7, dtype=np.int64)),
-        "An unsupported index was provided",
     ),
     "integer-with-step": (
         pd.Index(np.arange(0, 12, 2, dtype=np.int64)),
@@ -1527,7 +1557,7 @@ def test_autoreg_prediction_labels(case):
     assert res.forecast(2).index.equals(expected[2:])
 
 
-ME_INDEX = pd.date_range("2000-01-31", periods=6, freq=MONTH_END)
+ME_INDEX = pd.date_range("2000-01-31", periods=6, freq="ME")
 
 
 @pytest.mark.parametrize(
@@ -1553,23 +1583,23 @@ ME_INDEX = pd.date_range("2000-01-31", periods=6, freq=MONTH_END)
             pd.period_range("2001Q2", "2002Q2", freq="Q"),
         ),
         (
-            pd.date_range("2000-03-31", periods=8, freq=QUARTER_END),
+            pd.date_range("2000-03-31", periods=8, freq="QE"),
             "2001Q2",
             "2001Q4",
-            pd.date_range("2001-06-30", periods=3, freq=QUARTER_END),
+            pd.date_range("2001-06-30", periods=3, freq="QE"),
         ),
         (
             ME_INDEX,
             dt.datetime(2000, 2, 29),
             pd.Timestamp("2000-07-31"),
-            pd.date_range("2000-02-29", "2000-07-31", freq=MONTH_END),
+            pd.date_range("2000-02-29", "2000-07-31", freq="ME"),
         ),
         # The index is extended until it reaches a date between two dates
         (
             ME_INDEX,
             "2000-02-29",
             "2000-08-15",
-            pd.date_range("2000-02-29", "2000-08-31", freq=MONTH_END),
+            pd.date_range("2000-02-29", "2000-08-31", freq="ME"),
         ),
     ],
 )
@@ -1643,17 +1673,17 @@ def test_prediction_key_errors(index, start, end, error, match):
             True,
         ),
         (
-            pd.date_range("2000-01-31", periods=5, freq=MONTH_END),
+            pd.date_range("2000-01-31", periods=5, freq="ME"),
             "2000-08-15",
             7,
-            pd.date_range("2000-01-31", periods=8, freq=MONTH_END),
+            pd.date_range("2000-01-31", periods=8, freq="ME"),
             True,
         ),
         (
-            pd.date_range("2000-03-31", periods=8, freq=QUARTER_END),
+            pd.date_range("2000-03-31", periods=8, freq="QE"),
             "2001Q2",
             5,
-            pd.date_range("2000-03-31", periods=6, freq=QUARTER_END),
+            pd.date_range("2000-03-31", periods=6, freq="QE"),
             False,
         ),
     ],
@@ -1827,9 +1857,8 @@ def test_dates_list_with_freq(freq, dates, expected):
         ("Q", "Q-DEC"),
         ("2Q", "2Q"),
         ("Y", "Y"),
-        # Offset aliases and offsets, which were already accepted. YEAR_END
-        # is "Y" before pandas 2.2, which would repeat the ID of the case above
-        pytest.param("Y", YEAR_END, id="Y-YEAR_END"),
+        # Offset aliases and offsets, which were already accepted
+        ("Y", "YE"),
         ("M", pd.offsets.MonthEnd()),
         ("D", "D"),
         ("W", "W"),
@@ -2065,8 +2094,8 @@ OOS_END_KEYS = [
     ("date", "MS", "2000-01-01", 24, "2002Q2", "2002-06-01"),
     ("date", "MS", "2000-01-01", 24, "2002", "2002-12-01"),
     ("date", "MS", "2000-01-01", 24, "2002-03", "2002-03-01"),
-    ("date", MONTH_END, "2000-01-31", 24, "2002Q2", "2002-06-30"),
-    ("date", MONTH_END, "2000-01-31", 24, "2002-03", "2002-03-31"),
+    ("date", "ME", "2000-01-31", 24, "2002Q2", "2002-06-30"),
+    ("date", "ME", "2000-01-31", 24, "2002-03", "2002-03-31"),
     # daily data that end on 2002-09-26
     ("date", "D", "2000-01-01", 1000, "2003-06", "2003-06-30"),
     ("date", "D", "2000-01-01", 1000, "2002Q4", "2002-12-31"),
@@ -2080,8 +2109,8 @@ OOS_END_KEYS = [
     ("date", "QS", "2000-01-01", 12, "2003", "2003-10-01"),
     ("date", "QS", "2000-01-01", 12, "2003Q2", "2003-04-01"),
     ("date", "QS", "2000-01-01", 12, "2003-05", "2003-07-01"),
-    ("date", QUARTER_END, "2000-03-31", 12, "2003", "2003-12-31"),
-    ("date", QUARTER_END, "2000-03-31", 12, "2003Q2", "2003-06-30"),
+    ("date", "QE", "2000-03-31", 12, "2003", "2003-12-31"),
+    ("date", "QE", "2000-03-31", 12, "2003Q2", "2003-06-30"),
     # periods: a finer key is the period that contains it
     ("period", "M", "2000-01", 24, "2002Q2", "2002-06"),
     ("period", "M", "2000-01", 24, "2002", "2002-12"),
@@ -2165,10 +2194,6 @@ def test_oos_end_key_no_date(kind, key):
         index = pd.period_range("2000-01", periods=24, freq="M")
     res = constant_mean_results(pd.Series(np.zeros(24), index=index))
     error, match = KeyError, "The `end` argument could not be"
-    if PD_LT_2 and kind == "period" and key == "":
-        # pandas < 2 cannot parse "" as a period (pandas >= 2 gives NaT), so
-        # its DateParseError, a ValueError, is raised there, as before
-        error, match = ValueError, "Unable to parse datetime string"
     with pytest.raises(error, match=match):
         res.predict(start=0, end=key)
 
@@ -2224,8 +2249,13 @@ def test_oos_end_key_models(model):
     elif model == "ARIMA":
         res = ARIMA(y, order=(1, 0, 0)).smooth([10.0, 0.5, 1.0])
     else:
-        # ndarray data with dates; predictions are ndarrays
-        res = ETSModel(y.to_numpy(), dates=index).smooth([0.3, 10.0])
+        # ndarray data with dates; predictions are ndarrays. The parameters
+        # are not estimates, the covariance matrix is not positive
+        # semidefinite there
+        with pytest.warns(
+            HessianInversionWarning, match="Covariance matrix is not positive"
+        ):
+            res = ETSModel(y.to_numpy(), dates=index).smooth([0.3, 10.0])
     pred = res.predict(start="2002-11", end="2003Q2")
     expected_index = pd.date_range("2002-11-01", "2003-06-01", freq="MS")
     assert res.model.data.predict_dates.equals(expected_index)
@@ -2249,8 +2279,6 @@ ROW_LABEL_DATES = pd.DatetimeIndex(
         (1, "2000-01", 1, 2),
         ("2000-01", "2000-03", 0, 4),
         ("2000-01", "2000", 0, 4),
-        # No date in February: the end is the last date before it
-        (0, "2000-02", 0, 2),
         # Without an end, prediction runs from the first date of the start key
         ("2000-03", None, 3, 4),
     ],
@@ -2457,7 +2485,7 @@ def test_quarter_string_key_single_date(index, loc):
         (pd.date_range("2000-01-01", periods=800, freq="D"), "1999Q4"),
         (pd.date_range("2000-01-01", periods=12, freq="QS"), "1999Q4"),
         # Year-end dates have no date in the second quarter
-        (pd.date_range("1999-12-31", periods=6, freq=YEAR_END), "2001Q2"),
+        (pd.date_range("1999-12-31", periods=6, freq="YE"), "2001Q2"),
     ],
 )
 def test_quarter_string_key_without_dates(index, key):
@@ -2615,9 +2643,6 @@ def test_period_index_nat_key_raises_key_error(key, which):
     # of an unmatched key, not an AttributeError from NaT
     from statsmodels.tsa.ar_model import AutoReg
 
-    if key == "" and PD_LT_2:
-        # pandas < 2 raises a parse error for "" instead of returning NaT
-        pytest.skip('pandas < 2 does not parse "" as NaT')
     index = pd.period_range("2000-01", periods=24, freq="M")
     y = pd.Series(np.arange(24.0) + np.sin(np.arange(24.0)), index=index)
     res = AutoReg(y, 1).fit()
@@ -2630,8 +2655,10 @@ def test_period_index_nat_key_raises_key_error(key, which):
 @pytest.mark.parametrize(
     "key, loc",
     [
-        ("2002-03-01T00:00-05:00", 26),
-        ("2002-03-01T05:00Z", 26),
+        # The strings give the seconds since pandas < 2.2 cannot parse a date
+        # string with a UTC offset without them (KeyError: 14)
+        ("2002-03-01T00:00:00-05:00", 26),
+        ("2002-03-01T05:00:00Z", 26),
         (pd.Timestamp("2002-03-01T05:00", tz="UTC"), 26),
         (pd.Timestamp("2002-03-01T14:00", tz="Asia/Tokyo"), 26),
         # Not a date of the index: extended through the next one
@@ -2661,3 +2688,214 @@ def test_get_index_loc_tz_aware_key_after_sample(key, loc):
     )
     assert (start, end, out_of_sample) == (20, 23, loc - 23)
     assert prediction_index.equals(expected[20:])
+
+
+@pytest.mark.parametrize(
+    "freq, key, last, out_of_sample",
+    [
+        # 03:00 in US/Eastern, not a date: through the next one
+        ("MS", "2002-03-01T00:00:00-08:00", "2002-04-01", 4),
+        ("MS", "2002-03-01T05:00:00Z", "2002-03-01", 3),
+        # A date of the index whose local date in its offset is the day before
+        ("MS", "2002-02-28T21:00:00-08:00", "2002-03-01", 3),
+        ("h", "2000-01-02T05:00:00Z", "2000-01-02 00:00", 1),
+        ("h", "2000-01-02T00:00:00-08:00", "2000-01-02 03:00", 4),
+        # A minute (00:01 in US/Eastern) covers 60 dates: through the last
+        # one.
+        (
+            "s",
+            "2000-01-01T05:01Z",
+            "2000-01-01 00:01:59",
+            96,
+        ),
+        # No offset: the period in the time zone of the index
+        ("MS", "2002Q1", "2002-03-01", 3),
+    ],
+)
+def test_get_prediction_index_utc_offset_key_after_sample(
+    freq, key, last, out_of_sample
+):
+    # A date string with a UTC offset after the end of a tz-aware index is
+    # taken at its time in the time zone of the index. The offset was
+    # dropped, so that prediction ended at the key's local time instead
+    tz = "US/Eastern"
+    index = pd.date_range("2000-01-01", periods=24, freq=freq, tz=tz)
+    expected = pd.date_range(index[20], pd.Timestamp(last, tz=tz), freq=freq)
+    endog = pd.Series(np.zeros(24), index=index)
+    mod = tsa_model.TimeSeriesModel(endog)
+    with warnings.catch_warnings():
+        # pandas >= 3.2 warned that the period of the key drops its offset
+        warnings.simplefilter("error")
+        result = tsa_model.get_prediction_index(
+            20, key, 24, mod._index, data=mod.data
+        )
+    assert result[:3] == (20, 23, out_of_sample)
+    assert result[3].equals(expected)
+    assert len(expected) == 4 + out_of_sample
+
+
+@pytest.mark.parametrize("tz", ["UTC", "US/Eastern", "Asia/Tokyo"])
+@pytest.mark.parametrize(
+    "freq, nobs", [("D", 500), ("MS", 24), ("QS", 12), ("h", 24 * 200)]
+)
+def test_quarter_string_key_tz_aware_index(tz, freq, nobs):
+    # The bounds of the quarter of a key such as "2000Q2" are local times of
+    # a tz-aware index; comparing them with it as naive timestamps raised a
+    # TypeError
+    index = pd.date_range("2000-01-01", periods=nobs, freq=freq, tz=tz)
+    loc, new_index, expanded = tsa_model.get_index_loc("2000Q2", index)
+    # The dates of the second quarter of 2000 in local time (the hourly
+    # US/Eastern dates skip the hour lost to daylight saving time on April 2)
+    expected = index[(index.year == 2000) & (index.quarter == 2)]
+    if len(expected) == 1:
+        # A single date is an exact match
+        assert loc == index.get_loc(expected[0])
+    else:
+        assert index[loc].equals(expected)
+    assert not expanded
+    assert new_index.equals(index[: index.get_loc(expected[-1]) + 1])
+
+
+def test_quarter_string_keys_tz_aware_prediction():
+    index = pd.date_range("2000-01-01", periods=500, freq="D", tz="US/Eastern")
+    res = constant_mean_results(pd.Series(np.zeros(500), index=index))
+    pred = res.predict(start="2000Q2", end="2000Q3")
+    expected = pd.date_range("2000-04-01", "2000-09-30", freq="D", tz="US/Eastern")
+    assert pred.index.equals(expected)
+
+
+@pytest.mark.parametrize(
+    "start, end, expected_start, expected_end",
+    [
+        # No date in February: the end is the last date before it
+        (0, "2000-02", 0, 2),
+        # and the start is the first date after it
+        ("2000-02", None, 3, 4),
+    ],
+)
+def test_row_label_empty_partial_date_key_deprecated(
+    start, end, expected_start, expected_end
+):
+    # Dates without a frequency are only row labels. pandas gives an empty
+    # slice for a partial date string between two of them, which was used
+    # silently, as for dates with a frequency
+    endog = pd.Series(np.zeros(5), index=ROW_LABEL_DATES)
+    with pytest.warns(ValueWarning, match="no associated frequency"):
+        mod = tsa_model.TimeSeriesModel(endog)
+    with pytest.warns(FutureWarning, match="No date of the index matches") as rec:
+        start_loc, end_loc, out_of_sample, prediction_index = (
+            tsa_model.get_prediction_index(
+                start,
+                end,
+                5,
+                mod._index,
+                index_generated=mod._index_generated,
+                data=mod.data,
+            )
+        )
+    # The warning points at the caller outside statsmodels
+    assert rec[0].filename == __file__
+    assert (start_loc, end_loc, out_of_sample) == (expected_start, expected_end, 0)
+    expected = ROW_LABEL_DATES[expected_start : expected_end + 1]
+    assert prediction_index.equals(expected)
+
+
+def test_row_label_empty_partial_date_key_deprecated_prediction():
+    y = pd.Series([0.3, 1.2, 1.9, 3.4, 3.8], index=ROW_LABEL_DATES)
+    with pytest.warns(ValueWarning, match="no associated frequency"):
+        res = AutoReg(y, 1).fit()
+    with pytest.warns(FutureWarning, match="No date of the index matches"):
+        pred = res.predict(start="2000-02")
+    # The first date after February
+    expected = res.predict(start=3)
+    assert pred.index.equals(expected.index)
+    assert_allclose(pred, expected, rtol=1e-12)
+
+
+def test_row_label_partial_date_key_with_dates_not_deprecated():
+    # A partial date string that matches row labels gives a non-empty slice
+    endog = pd.Series(np.zeros(5), index=ROW_LABEL_DATES)
+    with pytest.warns(ValueWarning, match="no associated frequency"):
+        mod = tsa_model.TimeSeriesModel(endog)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        loc, index, _ = tsa_model.get_index_label_loc(
+            "2000-03", mod._index, mod.data.row_labels
+        )
+    assert loc == slice(3, 5)
+    assert index.equals(ROW_LABEL_DATES)
+
+
+INT_LIKE_KEY_INDEXES = {
+    "range": pd.RangeIndex(8),
+    "int": pd.Index(np.arange(8, dtype=np.int64)),
+    "datetime": pd.date_range("2000-01-01", periods=8, freq="MS"),
+    "period": pd.period_range("2000-01", periods=8, freq="M"),
+}
+
+
+@pytest.mark.parametrize("kind", list(INT_LIKE_KEY_INDEXES))
+@pytest.mark.parametrize(
+    "key, loc, length",
+    [(5, 5, 6), (10, 10, 11), (-2, 6, 7)],
+    ids=["in-sample", "out-of-sample", "negative"],
+)
+@pytest.mark.parametrize(
+    "to_key", [int, np.int64, np.int32, np.array], ids=["int", "int64", "int32", "0d"]
+)
+def test_get_index_loc_int_like_key(kind, key, loc, length, to_key):
+    # NumPy integers and 0-d integer arrays are locations, as an int is. A
+    # 0-d array raised a TypeError for a date index and a KeyError out of
+    # the sample.
+    index = INT_LIKE_KEY_INDEXES[kind]
+    result, new_index, expanded = tsa_model.get_index_loc(to_key(key), index)
+    assert result == loc
+    assert len(new_index) == length
+    assert expanded == (length > 8)
+    assert new_index[: min(length, 8)].equals(index[: min(length, 8)])
+
+
+@pytest.mark.parametrize("kind", list(INT_LIKE_KEY_INDEXES))
+@pytest.mark.parametrize(
+    "key",
+    [True, np.True_, np.timedelta64(3, "D")],
+    ids=["True", "np.True_", "timedelta64"],
+)
+def test_get_index_loc_bool_timedelta_key(kind, key):
+    # A bool or a timedelta64 is not a location. A timedelta64 was one, and
+    # True raised a ValueError for a date index. pandas cannot convert them
+    # to a date.
+    index = INT_LIKE_KEY_INDEXES[kind]
+    error = {"datetime": TypeError, "period": ValueError}.get(kind, KeyError)
+    with pytest.raises(error):
+        tsa_model.get_index_loc(key, index)
+
+
+@pytest.mark.parametrize("to_key", [np.int64, np.array], ids=["int64", "0d"])
+def test_predict_int_like_start_end_date_index(to_key):
+    # A 0-d integer array start or end is a location of a date index, as an
+    # int is. It raised a TypeError.
+    rng = np.random.default_rng(20261126)
+    index = pd.date_range("2000-01-01", periods=100, freq="MS")
+    y = rng.standard_normal(100)
+    res = AutoReg(pd.Series(y, index=index), 1).fit()
+    expected = res.predict(start=95, end=102)
+    pred = res.predict(start=to_key(95), end=to_key(102))
+    assert pred.index.equals(pd.date_range("2007-12-01", periods=8, freq="MS"))
+    assert_allclose(pred, expected, rtol=1e-12)
+    # In sample, the fitted values of the AR(1)
+    const, phi = np.asarray(res.params)
+    assert_allclose(pred.iloc[:5], const + phi * y[94:99], rtol=1e-10)
+
+
+def test_float_key_is_row_label():
+    # A float is not a location (keys are strict), so it is looked up in the
+    # row labels, here a float index where 15.0 is the label of location 5
+    endog = pd.Series(np.arange(20.0), index=np.arange(20.0) + 10.0)
+    with pytest.warns(ValueWarning, match="An unsupported index was provided"):
+        mod = tsa_model.TimeSeriesModel(endog)
+    row_labels = mod.data.row_labels
+    loc, _, _ = tsa_model.get_index_label_loc(15.0, mod._index, row_labels)
+    assert loc == 5
+    with pytest.raises(KeyError):
+        tsa_model.get_index_label_loc(5.0, mod._index, row_labels)

@@ -11,7 +11,7 @@ import pandas as pd
 from scipy import stats
 
 from statsmodels.formula._manager import FormulaManager
-from statsmodels.tools.validation import float_like
+from statsmodels.tools.validation import array_like, float_like
 
 
 # this is similar to ContrastResults after t_test, copied and adjusted
@@ -27,12 +27,13 @@ class PredictionResults:
         The array of the variance of the prediction means.
     var_resid : float or ndarray
         The array of residual variances.
-    df : None or int, optional
+    df : int, optional
         The degree of freedom used if dist is 't'.
-    dist : {None, 'norm', 't', object}, optional
+    dist : {"norm", "t"} or object, optional
         Either a string for the normal or t distribution or another object
-        that exposes a `ppf` method.
-    row_labels : None or array_like, optional
+        that exposes a `ppf` method, such as a scipy distribution. The
+        default, None, is the normal distribution.
+    row_labels : array_like, optional
         Row labels used in summary frame.
 
     """
@@ -57,24 +58,33 @@ class PredictionResults:
 
     @property
     def se_obs(self):
+        """
+        Standard error of the prediction of a new observation.
+
+        The square root of ``var_pred_mean + var_resid``.
+        """
         return np.sqrt(self.var_pred_mean + self.var_resid)
 
     @property
     def se_mean(self):
+        """Standard error of the predicted mean, the square root of var_pred_mean."""
         return self.se
 
     @property
     def predicted_mean(self):
+        """The predicted mean."""
         # alias for backwards compatibility
         return self.predicted
 
     @property
     def var_pred_mean(self):
+        """The variance of the predicted mean."""
         # alias for backwards compatibility
         return self.var_pred
 
     @property
     def se(self):
+        """Standard error of the predicted mean, an alias of se_mean."""
         # alias for backwards compatibility
         return np.sqrt(self.var_pred_mean)
 
@@ -117,6 +127,24 @@ class PredictionResults:
         return np.column_stack((lower, upper))
 
     def summary_frame(self, alpha=0.05):
+        """
+        Summary frame of the predictions and their intervals.
+
+        Parameters
+        ----------
+        alpha : float, optional
+            The significance level of the intervals. The default, 0.05,
+            gives 95% intervals.
+
+        Returns
+        -------
+        DataFrame
+            The columns are the predicted mean ("mean"), its standard error
+            ("mean_se"), the confidence interval of the mean
+            ("mean_ci_lower", "mean_ci_upper") and the prediction interval of
+            a new observation ("obs_ci_lower", "obs_ci_upper"). The index is
+            ``row_labels`` if given.
+        """
         # TODO: finish and cleanup
         ci_obs = self.conf_int(alpha=alpha, obs=True)  # need to split
         ci_mean = self.conf_int(alpha=alpha, obs=False)
@@ -146,17 +174,25 @@ def get_prediction(self, exog=None, transform=True, weights=None,
     ----------
     exog : array_like, optional
         The values for which you want to predict. If the model was not fit
-        using a formula, the columns are matched by position and not by name,
-        so a DataFrame must have its columns in the same order as the exog
-        used to fit the model.
+        using a formula, the columns of a DataFrame are matched to the
+        columns of the exog of the model, see :ref:`labelled_inputs`; with
+        the option ``future.match_labels`` off they are used by position.
         If None, then the model's exog together with the offset and exposure
         stored in the model are used, as in ``predict``. If exog is given,
         then the stored offset and exposure are not used unless they are
         passed explicitly in ``pred_kwds``.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Without exog, the stored offset and exposure are now used.
+
+        .. versionchanged:: 0.16.0
+
+           A Series that is one row of exog, with the names of the
+           explanatory variables as its index, gives one prediction, labelled
+           by the name of the Series or by position. Before, the prediction
+           was labelled with the index of the Series, so that
+           ``summary_frame`` had one row per explanatory variable.
     transform : bool, optional
         If the model was fit via a formula, do you want to pass
         exog through the formula. Default is True. E.g., if you fit
@@ -164,19 +200,23 @@ def get_prediction(self, exog=None, transform=True, weights=None,
         you can pass a data structure that contains x1 and x2 in
         their original form. Otherwise, you'd need to log the data
         first.
-    weights : None or array_like, optional
+    weights : array_like, optional
         Weights interpreted as in WLS, used for the variance of the predicted
-        residual.
-    row_labels : None or array_like, optional
-        A list of row labels to use.  If not provided, read `exog` is
-        available.
+        residual, ``scale / weights``: a scalar or one weight per row of
+        `exog`. If exog is None, the default is the weights of the model:
+        ``weights`` for WLS, ``1 / sigma`` for GLS with a scalar or 1-d
+        `sigma` and ``1 / diag(sigma)`` for GLS with a 2-d `sigma`.
+    row_labels : array_like, optional
+        A list of row labels to use.  If not provided, the index of `exog`
+        is used if it has one, and the row labels of the model's data if
+        exog is None.
     pred_kwds : dict, optional
         Some models can take additional keyword arguments, see the predict
         method of the model for details.
 
     Returns
     -------
-    linear_model.PredictionResults
+    PredictionResults
         The prediction results instance contains prediction and prediction
         variance and can on demand calculate confidence intervals and summary
         tables for the prediction of the mean and of new observations.
@@ -189,14 +229,28 @@ def get_prediction(self, exog=None, transform=True, weights=None,
     results have it (``n_groups - 1`` with ``cov_type="cluster"``, for
     example) and ``df_resid`` otherwise.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        The t distribution uses ``df_resid_inference`` instead of ``df_resid``
        if the results have it.
+
+    .. versionchanged:: 0.16.0
+
+       For GLS without exog, the variance of the predicted residual is
+       ``scale * sigma`` (the diagonal of a 2-d `sigma`). Before, it was
+       ``scale`` for every observation, ignoring `sigma`.
     """
     # prepare exog and row_labels, based on base Results.predict
     # without exog, predict must use the model's offset and exposure
     use_model_exog = exog is None
+    exog_given = exog
+    if not (transform and hasattr(self.model, "formula")):
+        # the formula matches the columns by name
+        from statsmodels.base.model import _match_predict_exog
+
+        exog = _match_predict_exog(
+            self.model, exog, f"{type(self).__name__}.get_prediction"
+        )
     if transform and hasattr(self.model, "formula") and exog is not None:
         if isinstance(exog, pd.Series):
             # GH-6509
@@ -205,11 +259,12 @@ def get_prediction(self, exog=None, transform=True, weights=None,
 
     if exog is not None:
         if row_labels is None:
-            row_labels = getattr(exog, "index", None)
-            if callable(row_labels):
-                row_labels = None
+            from statsmodels.base.model import _exog_row_labels
 
-        exog = np.asarray(exog)
+            # Params informs whether a 1-d exog is a row or column vector
+            row_labels = _exog_row_labels(exog, one_row=self.params.shape[0] > 1)
+
+        exog = array_like(exog, "exog", dtype=np.floating)
         if exog.ndim == 1:
             # Params informs whether a row or column vector
             if self.params.shape[0] > 1:
@@ -220,9 +275,15 @@ def get_prediction(self, exog=None, transform=True, weights=None,
     else:
         exog = self.model.exog
         if weights is None:
-            # GLMResults.get_prediction shares this helper, and GLM only
-            # defines ``weights`` (the IRLS working weights) after an IRLS fit.
-            weights = getattr(self.model, "weights", None)
+            obs_var_weights = getattr(self.model, "_obs_var_weights", None)
+            if obs_var_weights is not None:
+                # regression models: WLS weights or 1 / sigma of GLS
+                weights = obs_var_weights()
+            else:
+                # GLMResults.get_prediction shares this helper, and GLM only
+                # defines ``weights`` (the IRLS working weights) after an
+                # IRLS fit.
+                weights = getattr(self.model, "weights", None)
 
         if row_labels is None:
             row_labels = self.model.data.row_labels
@@ -236,6 +297,15 @@ def get_prediction(self, exog=None, transform=True, weights=None,
 
     if pred_kwds is None:
         pred_kwds = {}
+    if not hasattr(self.model, "formula"):
+        # offset and exposure are matched to the rows of the prediction
+        from statsmodels.base.model import _match_predict_rows, _predict_row_labels
+
+        pred_kwds = _match_predict_rows(
+            pred_kwds,
+            _predict_row_labels(self.model, exog_given),
+            f"{type(self).__name__}.get_prediction",
+        )
     predicted_mean = self.model.predict(
         self.params, None if use_model_exog else exog, **pred_kwds)
 

@@ -1,0 +1,4 @@
+- ``ANOVA.compute_ANOVA`` with ``mu`` used one degree of freedom less than the
+  number of groups, so its p-values were too small. It now uses the number of
+  groups. The default test, with the common mean estimated, is unchanged.
+  :pr:`12107`

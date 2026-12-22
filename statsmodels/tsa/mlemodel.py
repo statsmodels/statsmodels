@@ -42,7 +42,7 @@ class TSMLEModel(LikelihoodModel):
             "statsmodels API; it has had no test coverage, its docstring "
             "says \"This is not working yet\", and it has been superseded "
             "by statsmodels.tsa.statespace. It will be removed after "
-            "statsmodels 0.16 is released. If you rely on this class, "
+            "statsmodels 0.17 is released. If you rely on this class, "
             "please open an issue at "
             "https://github.com/statsmodels/statsmodels/issues.",
             FutureWarning,
@@ -125,7 +125,8 @@ class TSMLEModel(LikelihoodModel):
         method : str, optional
             The optimizer to use.  The default is "fmin".
         tol : float, optional
-            The convergence tolerance.
+            The convergence tolerance of ``method="newton"``. The other
+            methods do not take it.
 
         Returns
         -------
@@ -135,7 +136,9 @@ class TSMLEModel(LikelihoodModel):
         if start_params is None and hasattr(self, "_start_params"):
             start_params = self._start_params
         # start_params = np.concatenate((0.05*np.ones(self.nar + self.nma), [1]))
+        # Only method="newton" has a tol argument
+        kwargs = {"tol": tol} if method == "newton" else {}
         mlefit = super().fit(
-            start_params=start_params, maxiter=maxiter, method=method, tol=tol
+            start_params=start_params, maxiter=maxiter, method=method, **kwargs
         )
         return mlefit

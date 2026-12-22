@@ -1,0 +1,7 @@
+- ``confint_mvmean`` accepts 1-d data, one variable; it raised ValueError.
+  :pr:`11767`
+- ``effectsize_smd`` accepts lists and tuples; they raised TypeError.
+  :pr:`11767`
+- ``test_cov_blockdiagonal`` with a single block and ``test_cov_oneway`` with a
+  single sample raise a ValueError that says what is needed; they raised
+  ZeroDivisionError. :pr:`11767`

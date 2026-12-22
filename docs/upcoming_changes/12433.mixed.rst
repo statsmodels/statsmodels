@@ -1,0 +1,3 @@
+- ``MixedLM.fit_regularized`` with L1 regularization accepts ``alpha`` as a
+  Series labelled by the parameter names, in any order, or as a Series or an
+  array with one value; it raised ``KeyError`` or ``IndexError``. :pr:`12433`

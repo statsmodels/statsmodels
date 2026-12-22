@@ -18,6 +18,8 @@ from statsmodels.stats.effect_size import (
     _noncentrality_chisquare,
 )
 from statsmodels.tools.sm_exceptions import ModelWarning
+from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _check_complex
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,9 +86,9 @@ def test_chisquare_binning(
 
     Parameters
     ----------
-    counts : array_like
+    counts : array_like, 2-D (nobs, k_choices)
         Observed frequency, i.e., counts for all choices
-    expected : array_like
+    expected : array_like, 2-D (nobs, k_choices)
         Expected counts or probability. If expected are counts, then they
         need to sum to the same total count as the sum of observed.
         If those sums are unequal and all expected values are smaller or equal
@@ -99,7 +101,13 @@ def test_chisquare_binning(
         ``counts`` and ``expected`` is used for binning instead.
     bins : int, optional
         Number of bins or groups to use for binning the data based on
-        ``sort_var``. Default is 10.
+        ``sort_var``. Default is 10. It must not be larger than the number
+        of observations.
+
+        .. versionchanged:: 0.16.0
+
+           A ``bins`` larger than the number of observations raises
+           ValueError. Before, the empty bins gave a nan statistic.
     df : int, optional
         Degrees of freedom of the chisquare distribution used to compute
         the p-value of the test. If None, then the degrees of freedom are
@@ -109,6 +117,11 @@ def test_chisquare_binning(
         If True, the degrees of freedom for the ordinal case are used when
         ``df`` is not provided. Default is False, i.e., the multinomial
         (unordered) case.
+
+        .. versionchanged:: 0.16.0
+
+           Any true value, for example ``numpy.True_``, selects the ordinal
+           case. Before, only ``True`` did.
     sort_method : str, optional
         Sorting method used by ``numpy.argsort`` when binning by
         ``sort_var``. Default is "quicksort".
@@ -137,10 +150,24 @@ def test_chisquare_binning(
 
     Note: If there are ties in the ``sort_var`` array, then the split of
     observations into groups will depend on the sort algorithm.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``counts`` or ``expected`` with a nonzero imaginary part is deprecated
+       and gives a ``FutureWarning``. It will raise a ``TypeError`` after statsmodels
+       0.18 is released.
     """
 
-    observed = np.asarray(counts)
-    expected = np.asarray(expected)
+    observed = array_like(counts, "counts", dtype=np.floating, allow_complex=False)
+    expected = array_like(expected, "expected", dtype=np.floating, allow_complex=False)
+    nobs = observed.shape[0]
+    # a scalar is the number of bins, an array the indices that split the
+    # observations as in np.array_split
+    if np.ndim(bins) == 0 and bins > nobs:
+        raise ValueError(
+            f"bins={bins} is larger than the number of observations, {nobs}. "
+            "bins must be at most nobs, so that no bin is empty."
+        )
     n_observed = observed.sum()
     n_expected = expected.sum()
     if not np.allclose(n_observed, n_expected, atol=1e-13):
@@ -160,6 +187,9 @@ def test_chisquare_binning(
 
     # k = 1 if observed.ndim == 1 else observed.shape[1]
     if sort_var is not None:
+        # an (nobs, 1) sort_var is one variable, argsort of a 2-dim array
+        # would sort each row
+        sort_var = array_like(sort_var, "sort_var", dtype=None, ndim=1)
         argsort = np.argsort(sort_var, kind=sort_method)
     else:
         argsort = np.arange(observed.shape[0])
@@ -178,7 +208,7 @@ def test_chisquare_binning(
     chi2_stat = chi2_stat_groups.sum()
     if df is None:
         g, c = freqs.shape
-        if ordered is True:
+        if ordered:
             df = (g - 2) * (c - 1) + (c - 2)
         else:
             df = (g - 2) * (c - 1)
@@ -212,18 +242,29 @@ def prob_larger_ordinal_choice(prob):
     prob : array_like
         Expected probabilities for ordinal choices, e.g., from prediction of
         an ordinal model with observations in rows and choices in columns.
+        The choices are along the last axis.
 
     Returns
     -------
     cdf_mid : ndarray
-        mid cdf, i.e., ``P(x < y) + 0.5 P(x=y)``
+        mid cdf, i.e., ``P(x < y) + 0.5 P(x=y)``, where ``x`` is a random
+        variable with distribution ``prob`` and ``y`` is the observed choice,
+        for all possible choices ``y``.
     r : ndarray
-        Probability residual ``P(x > y) - P(x < y)`` for all possible choices.
+        Probability residual ``P(x < y) - P(x > y)`` for all possible choices.
         Computed as ``r = cdf_mid * 2 - 1``
 
     See Also
     --------
     statsmodels.stats.nonparametric.rank_compare_2ordinal
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``prob`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------
@@ -232,12 +273,10 @@ def prob_larger_ordinal_choice(prob):
     """
     # similar to `nonparametric rank_compare_2ordinal`
 
-    prob = np.asarray(prob)
+    prob = array_like(prob, "prob", dtype=np.floating, allow_complex=False)
     cdf = prob.cumsum(-1)
-    if cdf.ndim == 1:
-        cdf_ = np.concatenate(([0], cdf))
-    elif cdf.ndim == 2:
-        cdf_ = np.concatenate((np.zeros((len(cdf), 1)), cdf), axis=1)
+    # cdf of zero before the first choice
+    cdf_ = np.concatenate((np.zeros((*cdf.shape[:-1], 1)), cdf), axis=-1)
     # r_1 = cdf_[..., 1:] + cdf_[..., :-1] - 1
     cdf_mid = (cdf_[..., 1:] + cdf_[..., :-1]) / 2
     r = cdf_mid * 2 - 1
@@ -265,11 +304,21 @@ def prob_larger_2ordinal(probs1, probs2):
 
     Returns
     -------
-    prob1 : float
+    prob1 : float or ndarray
         Probability that random draw from distribution 1 is larger than a
         random draw from distribution 2. Pr(x1 > x2) + 0.5 * Pr(x1 = x2)
-    prob2 : float
+        An ndarray with the broadcast shape of the inputs without the last
+        axis if either input has more than one dimension.
+    prob2 : float or ndarray
         prob2 = 1 - prob1 = Pr(x1 < x2) + 0.5 * Pr(x1 = x2)
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``probs1`` and ``probs2`` with a nonzero imaginary part are deprecated
+       and give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+       0.18 is released.
     """
     #    count1 = np.asarray(count1)
     #    count2 = np.asarray(count2)
@@ -287,8 +336,8 @@ def prob_larger_2ordinal(probs1, probs2):
     #     elif freq2.ndim == 2:
     #         freq2_ = np.concatenate((np.zeros((len(freq2), 1)), freq2), axis=1)
 
-    freq1 = np.asarray(probs1)
-    freq2 = np.asarray(probs2)
+    freq1 = array_like(probs1, "probs1", dtype=np.floating, allow_complex=False)
+    freq2 = array_like(probs2, "probs2", dtype=np.floating, allow_complex=False)
     # add zero at beginning of choices for cdf computation
     freq1_ = np.concatenate((np.zeros((*freq1.shape[:-1], 1)), freq1), axis=-1)
     freq2_ = np.concatenate((np.zeros((*freq2.shape[:-1], 1)), freq2), axis=-1)
@@ -322,8 +371,20 @@ def cov_multinomial(probs):
     ndarray
         Covariance matrix of the multinomial distribution, with choices
         along the last two axes.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `probs` are converted to double. Unsigned integer
+       probabilities raised an OverflowError.
+
+       Complex ``probs`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
+    probs = array_like(probs, "probs", dtype=np.floating, mindim=0, allow_complex=False)
     k = probs.shape[-1]
     di = np.diag_indices(k, 2)
     cov = probs[..., None] * probs[..., None, :]
@@ -345,8 +406,19 @@ def var_multinomial(probs):
 
     Returns
     -------
-    ndarray
-        Variance of the multinomial distribution for each choice.
+    ndarray, Series or DataFrame
+        Variance of the multinomial distribution for each choice, a Series
+        or DataFrame if `probs` is one.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``probs`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
-    var = probs * (1 - probs)
+    probs = _check_complex(probs, "probs")
+    # the ufuncs convert a list and keep a pandas input as pandas
+    var = np.multiply(probs, np.subtract(1, probs))
     return var

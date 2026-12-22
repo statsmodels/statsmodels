@@ -9,9 +9,9 @@ to search the code for TODO notes::
 
     grin -i -I "*.py*" todo
 
-This shows almost 700 TODOs in the code base right now. Feel free to inquire on
-the `mailing list <https://groups.google.com/forum/#!forum/pystatsmodels>`_
-about any of these.
+This shows almost 700 TODOs in the code base right now. Feel free to ask
+about any of these in the
+`issue tracker <https://github.com/statsmodels/statsmodels/issues>`__.
 
 Sandbox
 -------

@@ -54,11 +54,50 @@ We can load a dataframe with selected columns from the unit test module.
     # Optimal penalization weights alpha can be obtained through generalized
     # cross-validation or k-fold cross-validation.
     # The alpha above are from the unit tests against the R mgcv package.
-    # The rng provided ensures reproducibility of the k-fold cross-validation results.
+    # The rng provided to each method ensures reproducibility: the
+    # generalized cross-validation search takes random steps and the
+    # k-fold cross-validation assigns observations to folds at random.
 
-    gam_bs.select_penweight()[0]
+    gam_bs.select_penweight(rng=np.random.default_rng(20260709))[0]
     rng = np.random.default_rng(20260709)
     gam_bs.select_penweight_kfold(rng=rng)[0]
+
+To predict for one car, pass its weight and horsepower in the same order
+used to build the splines. Both ``predict`` and ``get_prediction`` accept
+a 1-D array for this single observation. With only one smooth variable,
+a 1-D array instead supplies one value per observation.
+
+.. ipython:: python
+
+    car = df_autos.iloc[[0]]
+    smooth = car[['weight', 'hp']].iloc[0].to_numpy()
+    res_bs.predict(exog=car, exog_smooth=smooth)
+
+Predicting outside the observed range
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+With the default knot spacing, ``BSplines`` places the boundary knots at
+the minimum and maximum of each variable. The heaviest car in the sample
+weighs 4066 pounds. To predict for a 4200-pound car, set a wider range
+for weight **before fitting**. Pass one dictionary per column of
+``x_spline`` in column order. The empty dictionary keeps the defaults
+for horsepower.
+
+.. ipython:: python
+
+    bounds = [{'lower_bound': 1400, 'upper_bound': 4500}, {}]
+    bs_wide = BSplines(x_spline, df=[12, 10], degree=[3, 3], knot_kwds=bounds)
+    model = GLMGam.from_formula('city_mpg ~ fuel + drive', data=df_autos,
+                                smoother=bs_wide, alpha=[21833888.8, 6460.38479])
+    result = model.fit()
+    result.predict(exog=car, exog_smooth=[[4200, 120]])
+
+This uses the first car's fuel and drive categories and assumes 120 hp.
+The prediction is inside the new knots but beyond the observed weights,
+so the data provide little guidance about the shape of the curve there.
+Changing the knots can also change the fit within the observed range.
+Neither ``predict`` nor ``get_prediction`` evaluates the spline beyond
+its outermost knots, for example at 4501 pounds.
 
 
 References
@@ -84,6 +123,9 @@ Model Class
 
    GLMGam
    LogitGam
+
+Constrained fitting with ``fit_constrained`` is unavailable for
+`GLMGam` and `LogitGam`, including when all smoothing weights are zero.
 
 Results Classes
 ^^^^^^^^^^^^^^^

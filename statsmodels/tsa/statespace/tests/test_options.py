@@ -8,6 +8,8 @@ Author: Chad Fulton
 License: Simplified-BSD
 """
 
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pytest
@@ -42,6 +44,8 @@ from statsmodels.tsa.statespace.kalman_filter import (
     TIMING_INIT_PREDICTED,
 )
 from statsmodels.tsa.statespace.kalman_smoother import (
+    SMOOTH_ALTERNATIVE,
+    SMOOTH_UNIVARIATE,
     SMOOTHER_ALL,
     SMOOTHER_DISTURBANCE,
     SMOOTHER_DISTURBANCE_COV,
@@ -414,3 +418,159 @@ def test_filter_arguments(name, value):
         # Univariate filtering and the symmetry step change the output only by
         # rounding
         assert_allclose(actual.llf, default.llf, rtol=1e-10)
+
+
+def test_smooth_univariate_option():
+    # set_smooth_method(smooth_univariate=True) and the constructor argument
+    # set the univariate smoothing flag if univariate filtering is used, as
+    # setting the attribute does (the former had no effect and the latter
+    # raised a TypeError)
+    attribute = setup_model(filter_univariate=True)
+    attribute.smooth_univariate = True
+    assert_equal(attribute.smooth_method, SMOOTH_UNIVARIATE)
+
+    model = setup_model(filter_univariate=True)
+    model.set_smooth_method(smooth_univariate=True)
+    assert_equal(model.smooth_method, SMOOTH_UNIVARIATE)
+    assert model.smooth_univariate
+    model.set_smooth_method(smooth_univariate=False)
+    assert_equal(model.smooth_method, 0)
+
+    model = setup_model(filter_univariate=True, smooth_univariate=True)
+    assert_equal(model.smooth_method, SMOOTH_UNIVARIATE)
+
+    # Without univariate filtering, the flag is still ignored (smoothing runs
+    # with the default method), with a FutureWarning
+    with pytest.warns(FutureWarning, match="smooth_univariate=True has no"):
+        model = setup_model(smooth_univariate=True)
+    assert_equal(model.smooth_method, 0)
+    model = setup_model()
+    with pytest.warns(FutureWarning, match="smooth_univariate=True has no"):
+        model.set_smooth_method(smooth_univariate=True)
+    assert_equal(model.smooth_method, 0)
+    assert not model.smooth_univariate
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        model.set_smooth_method(smooth_univariate=False)
+        model.set_smooth_method(smooth_alternative=True)
+    assert_equal(model.smooth_method, SMOOTH_ALTERNATIVE)
+
+    # The univariate smoother is used: it requires the univariate filter, and
+    # with it gives the output of the default (univariate) smoothing method
+    def get_model(**kwargs):
+        model = setup_model(**kwargs)
+        model["design"] = [[1.0]]
+        model["obs_cov"] = [[0.5]]
+        model["transition"] = [[0.8]]
+        model["selection"] = [[1.0]]
+        model["state_cov"] = [[1.2]]
+        model.initialize_known(np.array([0.3]), np.array([[2.0]]))
+        return model
+
+    model = get_model()
+    with pytest.warns(FutureWarning, match="smooth_univariate=True has no"):
+        model.set_smooth_method(smooth_univariate=True)
+    res = model.smooth()
+    desired = get_model().smooth()
+    assert_allclose(res.smoothed_state, desired.smoothed_state, rtol=1e-14)
+    model = get_model()
+    model.smooth_univariate = True
+    with pytest.raises(ValueError, match="Invalid smoothing method"):
+        model.smooth()
+    model = get_model(filter_univariate=True)
+    model.set_smooth_method(smooth_univariate=True)
+    assert model.smooth_univariate
+    res = model.smooth()
+    desired = get_model(filter_univariate=True).smooth()
+    assert_allclose(res.smoothed_state, desired.smoothed_state, rtol=1e-14)
+    assert_allclose(res.smoothed_state_cov, desired.smoothed_state_cov, rtol=1e-14)
+
+
+def _option_flags_model(k_endog=2, diffuse=False, concentrated=False):
+    # Two states and up to three observed series (three for the collapsed
+    # filter, which needs k_endog > k_states)
+    rng = np.random.default_rng(97531)
+    endog = rng.standard_normal((50, 3)).cumsum(0) * 0.1
+    endog += rng.standard_normal((50, 3))
+    model = KalmanSmoother(np.ascontiguousarray(endog[:, :k_endog]), k_states=2)
+    model["design"] = np.array([[1.0, 0.2], [0.3, 1.0], [0.5, 0.5]])[:k_endog]
+    model["transition"] = np.array([[0.5, 0.1], [0.0, 0.3]])
+    model["selection"] = np.eye(2)
+    model["state_cov"] = np.array([[1.0, 0.2], [0.2, 0.5]])
+    model["obs_cov"] = np.diag([1.0, 2.0, 1.5])[:k_endog, :k_endog]
+    if diffuse:
+        # A random walk first state, initialized as diffuse
+        model["transition", 0, 0] = 1.0
+        model.initialize_diffuse()
+    else:
+        model.initialize_known(np.zeros(2), np.eye(2))
+    model.filter_concentrated = concentrated
+    return model
+
+
+# The scale is concentrated out by the call, also with a diffuse
+# initialization, or no longer concentrated out
+CONCENTRATED_CASES = [
+    ("filter_method", FILTER_CONVENTIONAL | FILTER_CONCENTRATED, {}),
+    ("filter_method", FILTER_CONVENTIONAL | FILTER_CONCENTRATED, {"diffuse": True}),
+    ("filter_method", FILTER_CONVENTIONAL, {"concentrated": True}),
+]
+OPTION_FLAG_CASES = [
+    ("inversion_method", INVERT_LU, {}),
+    ("inversion_method", SOLVE_LU, {}),
+    *CONCENTRATED_CASES,
+    ("filter_method", FILTER_CONVENTIONAL | FILTER_COLLAPSED, {"k_endog": 3}),
+]
+
+
+def _set_option(model, name, value):
+    setattr(model, name, value)
+    return model
+
+
+# `smooth(filter_method=...)` raises TypeError (filter_method is also passed
+# positionally to `_initialize_filter`), so `smooth` is checked only for the
+# inversion method
+@pytest.mark.parametrize(
+    "method, name, value, model_kwargs",
+    [("filter", *case) for case in OPTION_FLAG_CASES]
+    + [("smooth", *case) for case in OPTION_FLAG_CASES if case[0] != "filter_method"],
+)
+def test_filter_option_arguments_results(method, name, value, model_kwargs):
+    # The results of an option given for one call match those of the option
+    # set on the model, also for output that depends on the boolean option
+    # flags: the concentrated scale (FILTER_CONCENTRATED), the standardized
+    # forecast errors (computed in Python for LU) and the forecasts of the
+    # observed series (rebuilt from the collapsed ones)
+    actual = getattr(_option_flags_model(**model_kwargs), method)(**{name: value})
+    model = _set_option(_option_flags_model(**model_kwargs), name, value)
+    desired = getattr(model, method)()
+
+    for flag in desired._filter_options:
+        assert getattr(actual, flag) == getattr(desired, flag), flag
+    assert_allclose(actual.llf, desired.llf, rtol=1e-12)
+    assert_allclose(actual.scale, desired.scale, rtol=1e-12)
+    for attr in [
+        "filtered_state",
+        "filtered_state_cov",
+        "forecasts",
+        "forecasts_error",
+        "forecasts_error_cov",
+        "standardized_forecasts_error",
+    ]:
+        assert_allclose(getattr(actual, attr), getattr(desired, attr), rtol=1e-12)
+    if method == "smooth":
+        assert_allclose(actual.smoothed_state_cov, desired.smoothed_state_cov, rtol=1e-12)
+
+
+@pytest.mark.parametrize("method", ["loglike", "loglikeobs"])
+@pytest.mark.parametrize("name, value, model_kwargs", CONCENTRATED_CASES)
+def test_filter_option_arguments_loglike(method, name, value, model_kwargs):
+    actual = getattr(_option_flags_model(**model_kwargs), method)(**{name: value})
+    model = _set_option(_option_flags_model(**model_kwargs), name, value)
+    desired = getattr(model, method)()
+    assert_allclose(actual, desired, rtol=1e-12)
+    # The loglikelihood of the filter output, as an independent check of the
+    # concentrated scale adjustment
+    llf_obs = model.filter().llf_obs
+    assert_allclose(desired, llf_obs.sum() if method == "loglike" else llf_obs, rtol=1e-12)

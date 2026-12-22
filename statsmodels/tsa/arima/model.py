@@ -58,6 +58,15 @@ class ARIMA(sarimax.SARIMAX):
         negative integer, and s is an integer strictly greater than one. P and
         Q may either be integers or lists of positive integers specifying
         exactly which lag orders are included. The default is (0, 0, 0, 0).
+
+        .. versionchanged:: 0.16.0
+
+           A ``ValueWarning`` is raised if the model has a seasonal component
+           and the index is a timezone-aware ``DatetimeIndex`` with a
+           sub-daily frequency in a time zone with daylight saving time
+           transitions. The seasonal lags count observations, not hours of
+           the local clock, so across a transition a seasonal lag refers to
+           a different local time of day.
     trend : {'n', 'c', 't', 'ct', 'ctt'} or array_like, optional
         Parameter controlling the deterministic trend. Can be specified as a
         string where 'n' indicates no trend, 'c' indicates a constant term,
@@ -236,6 +245,35 @@ class ARIMA(sarimax.SARIMAX):
     def _res_classes(self):
         return {"fit": (ARIMAResults, ARIMAResultsWrapper)}
 
+    def clone(self, endog, exog=None, **kwargs):
+        """
+        Clone the model with new data and optionally a new specification
+
+        Parameters
+        ----------
+        endog : array_like
+            The observed time-series process :math:`y`.
+        exog : array_like, optional
+            Array of exogenous regressors, without the trend terms.
+        **kwargs
+            Keyword arguments to pass to the new model to change the model
+            specification. An ``initialization`` is set on the state space
+            representation of the new model.
+
+        Returns
+        -------
+        ARIMA
+            The new model.
+        """
+        # ARIMA does not accept the state space keyword arguments of SARIMAX,
+        # so an initialization, which append passes when
+        # copy_initialization=True, is set on the new model instead
+        initialization = kwargs.pop("initialization", None)
+        mod = super().clone(endog, exog=exog, **kwargs)
+        if initialization is not None:
+            mod.ssm.initialization = initialization
+        return mod
+
     def fit(self, start_params=None, transformed=True, includes_fixed=False,
             method=None, method_kwargs=None, gls=None, gls_kwargs=None,
             cov_type=None, cov_kwds=None, return_params=False,
@@ -251,17 +289,17 @@ class ARIMA(sarimax.SARIMAX):
             element for each parameter of the model, or for each free
             parameter if parameters were fixed and `includes_fixed` is False.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                A `start_params` with the wrong number of elements raises a
                ValueError where it previously raised another error.
 
-            .. deprecated:: 0.15.1
+            .. deprecated:: 0.16.0
 
                A `start_params` with too many elements, or with a single
                element for several free parameters, returned a result. This
                is deprecated and will raise a ValueError after statsmodels
-               0.17 is released.
+               0.18 is released.
         transformed : bool, optional
             Whether or not `start_params` is already transformed. Default is
             True.
@@ -279,6 +317,12 @@ class ARIMA(sarimax.SARIMAX):
         method_kwargs : dict, optional
             Arguments to pass to the fit function for the parameter estimator
             described by the `method` argument.
+
+            .. versionchanged:: 0.16.0
+
+               The dictionary is not changed. Arguments of the model, such as
+               ``enforce_stationarity``, were added to it, so that a fit with
+               the same dictionary raised a ValueError.
         gls : bool, optional
             Whether or not to use generalized least squares (GLS) to estimate
             regression effects. The default is False if `method='statespace'`
@@ -359,9 +403,9 @@ class ARIMA(sarimax.SARIMAX):
                 f"{methods_with_fixed_params} can be used; got '{method}'."
             )
 
-        # Handle kwargs related to the fit method
-        if method_kwargs is None:
-            method_kwargs = {}
+        # Handle kwargs related to the fit method. A copy, so that the
+        # dictionary of the caller is not changed by the arguments added below
+        method_kwargs = {} if method_kwargs is None else dict(method_kwargs)
         required_kwargs = []
         if method == "statespace":
             required_kwargs = ["enforce_stationarity", "enforce_invertibility",
@@ -411,7 +455,7 @@ class ARIMA(sarimax.SARIMAX):
                     raise ValueError(msg)
                 warnings.warn(
                     f"{msg} This is deprecated and will raise a ValueError"
-                    " after statsmodels 0.17 is released.",
+                    " after statsmodels 0.18 is released.",
                     FutureWarning,
                     stacklevel=2,
                 )
@@ -492,7 +536,8 @@ class ARIMA(sarimax.SARIMAX):
                     )
             elif method == "innovations":
                 p, fit_details = innovations(
-                    endog, ma_order=order[2], demean=False, **method_kwargs
+                    endog, ar_order=order[0], ma_order=order[2], demean=False,
+                    **method_kwargs
                     )
                 # innovations computes estimates through the given order, so
                 # we want to take the estimate associated with the given order

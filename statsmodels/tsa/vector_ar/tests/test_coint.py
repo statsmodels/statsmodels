@@ -4,7 +4,6 @@ Created on Thu Aug 30 21:51:08 2012
 Author: Josef Perktold
 
 """
-from statsmodels.compat.numpy import ComplexWarning
 
 from pathlib import Path
 import warnings
@@ -569,7 +568,7 @@ def test_johansen_result_aliases_and_rkt_meth():
 def test_johansen_real_eigenvalues():
     # NumPy 2.5 and later return complex arrays from eig for real eigenvalues
     with warnings.catch_warnings():
-        warnings.simplefilter("error", ComplexWarning)
+        warnings.simplefilter("error", np.exceptions.ComplexWarning)
         res = coint_johansen(dta, 1, 2)
     assert not np.iscomplexobj(res.eig)
     assert not np.iscomplexobj(res.evec)

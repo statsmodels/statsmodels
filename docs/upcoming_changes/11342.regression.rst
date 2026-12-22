@@ -1,0 +1,5 @@
+- Models given a structured NumPy array whose fields are not all
+  float64 use the field values. ``statsmodels.tools.data.struct_to_ndarray``
+  reinterpreted their bytes as float64, which silently gave wrong
+  results for integer fields and raised for float32 fields.
+  :pr:`11342`

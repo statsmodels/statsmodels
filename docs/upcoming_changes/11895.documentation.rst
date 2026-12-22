@@ -1,0 +1,4 @@
+- The docstring of ``ACSkewT_gen`` gives the density of the skew t
+  distribution of Azzalini and Capitanio, its parameters, special cases and
+  computation, how it differs from ``scipy.stats.jf_skew_t``, references and
+  examples. :pr:`11895`

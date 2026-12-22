@@ -14,11 +14,14 @@ from pandas.tseries.frequencies import to_offset
 from statsmodels.tools.data import _is_recarray, _is_using_pandas
 from statsmodels.tools.sm_exceptions import ValueWarning
 from statsmodels.tools.validation import (
+    PandasWrapper,
     array_like,
     bool_like,
     int_like,
+    is_int_like,
     string_like,
 )
+from statsmodels.tools.validation.validation import _to_float
 
 if TYPE_CHECKING:
     from statsmodels.tools.typing import NDArray
@@ -70,7 +73,7 @@ def add_trend(x, trend="c", prepend=False, has_constant="skip"):
         'trend' and 'trend_squared'.  A Series is only returned when
         ``trend='n'`` and x is a Series, since no columns are added.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            With ``trend='n'``, a list or a tuple is returned as an ndarray,
            as with the other trends. A list was returned as a list, and a
@@ -171,7 +174,8 @@ def add_trend(x, trend="c", prepend=False, has_constant="skip"):
     order = 1 if prepend else -1
     if is_pandas:
         trendarr = pd.DataFrame(trendarr, index=x.index, columns=columns)
-        x = [trendarr, x]
+        # Concatenating an empty frame is deprecated in pandas
+        x = [trendarr, x] if trendarr.shape[1] else [x]
         x = pd.concat(x[::order], axis=1)
     else:
         x = [trendarr, x]
@@ -193,6 +197,13 @@ def add_lag(x, col=None, lags=1, drop=False, insert=True):
         `col` can be an int of the zero-based column index, or the label of
         a column (e.g., a string) when `x` is a pandas DataFrame. If it's a
         1d array `col` can be None.
+
+        .. versionchanged:: 0.16.0
+
+           A 0-d integer array is a column index, as an int is. It raised a
+           TypeError or was looked up as a label. A bool is a label, so it
+           raises a TypeError, or a KeyError for a DataFrame without such a
+           column. True raised a ValueError after adding an axis.
     lags : int, optional
         The number of lags desired.
     drop : bool, optional
@@ -221,7 +232,7 @@ def add_lag(x, col=None, lags=1, drop=False, insert=True):
     """
     lags = int_like(lags, "lags")
     drop = bool_like(drop, "drop")
-    if col is not None and not isinstance(col, (int, np.integer)):
+    if col is not None and not is_int_like(col, strict=True):
         # Resolve a pandas column label to its position before the
         # conversion below drops the labels; the docstring example passes a
         # column name.
@@ -230,12 +241,14 @@ def add_lag(x, col=None, lags=1, drop=False, insert=True):
                 "col can only be a label when x is a pandas DataFrame"
             )
         loc = x.columns.get_loc(col)
-        if not isinstance(loc, (int, np.integer)):
+        if not is_int_like(loc, strict=True):
             raise ValueError(f"col={col!r} does not uniquely identify a column")
         col = int(loc)
     x = array_like(x, "x", ndim=2)
     if col is None:
         col = 0
+    else:
+        col = int(col)
 
     # handle negative index
     if col < 0:
@@ -286,7 +299,8 @@ def detrend(x, order=1, axis=0):
         linear trend, two is quadratic trend.
     axis : int, optional
         Axis can be either 0, observations by rows, or 1, observations by
-        columns.
+        columns. A negative value counts from the last axis, so that -1 is
+        the last axis.
 
     Returns
     -------
@@ -294,27 +308,54 @@ def detrend(x, order=1, axis=0):
         The detrended series is the residual of the linear regression of the
         data on the trend of given order. It has the type, and for pandas
         input the index and columns, of `x`.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       A negative `axis` counts from the last axis. ``axis=-1`` with 2d
+       data used to detrend along axis 0. An `axis` that is out of range
+       for `x` warns and is used as axis 0, as before. It will raise after
+       statsmodels 0.18 is released.
+
+    .. versionchanged:: 0.16.0
+       With ``order=0``, a NaN in a Series or DataFrame makes every value of
+       the series that holds it NaN, as for an ndarray and for ``order >= 1``.
+       The mean of the other values was subtracted.
     """
     order = int_like(order, "order")
     axis = int_like(axis, "axis")
-
-    if x.ndim == 2 and int(axis) == 1:
-        x = x.T
-    elif x.ndim > 2:
+    x = _to_float(x)
+    if x.ndim > 2:
         raise NotImplementedError("x.ndim > 2 is not implemented until it is needed")
+    ndim = max(x.ndim, 1)
+    if -ndim <= axis < ndim:
+        axis %= ndim
+    else:
+        warnings.warn(
+            f"axis {axis} is out of bounds for data with {x.ndim} dimension(s) "
+            "and is used as axis 0. It will raise after statsmodels 0.18 is "
+            "released.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        axis = 0
+
+    if x.ndim == 2 and axis == 1:
+        x = x.T
 
     nobs = x.shape[0]
     if order < 0:
         raise ValueError(f"order must be non-negative, got {order}")
     if order == 0:
-        # Special case demean
-        resid = x - x.mean(axis=0)
+        # Special case demean. The NumPy mean propagates NaN, as the
+        # regression of order >= 1 does, also for pandas input
+        resid = x - np.asarray(x).mean(axis=0)
     else:
         trends = np.vander(np.arange(float(nobs)), N=order + 1)
         beta = np.linalg.pinv(trends).dot(x)
         resid = x - np.dot(trends, beta)
 
-    if x.ndim == 2 and int(axis) == 1:
+    if x.ndim == 2 and axis == 1:
         resid = resid.T
 
     return resid
@@ -409,6 +450,12 @@ def lagmat(
     be 'forward' or 'both' since it is not possible to consistently extend
     index values.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Examples
     --------
     >>> from statsmodels.tsa.tsatools import lagmat
@@ -475,10 +522,9 @@ def lagmat(
     original = string_like(original, "original", options=("ex", "sep", "in"))
 
     orig = x
-    x = array_like(x, "x", ndim=2, dtype=None)
+    x = array_like(x, "x", ndim=2, dtype=None, allow_complex=False)
     is_pandas = _is_using_pandas(orig, None) and use_pandas
     trim = "none" if trim is None else trim
-    trim = trim.lower()
     if is_pandas and trim in ("none", "backward"):
         raise ValueError(
             "trim cannot be 'none' or 'backward' when used on Series or DataFrames"
@@ -522,7 +568,7 @@ def lagmat(
         for lag in lag_indices:
             lag_str = str(lag)
             columns.extend([str(col) + ".L." + lag_str for col in x_columns])
-        lm = DataFrame(lm[:stopobs], index=x.index, columns=columns)
+        lm = PandasWrapper(x).wrap(lm[:stopobs], columns=columns)
         lags = lm.iloc[startobs:]
         if original in ("sep", "ex"):
             leads = lags[x_columns]
@@ -613,7 +659,7 @@ def lagmat2ds(x, maxlag0, maxlagex=None, dropex=0, trim="forward", use_pandas=Fa
             lagsli.append(lags.iloc[:, dropex : maxlagex + 1])
         return pd.concat(lagsli, axis=1)
     elif is_pandas:
-        x = np.asanyarray(x)
+        x = array_like(x, "x", dtype=np.floating)
 
     lagsli = [lagmat(x[:, 0], maxlag, trim=trim, original="in")[:, : maxlag0 + 1]]
     for k in range(1, nvar):
@@ -811,9 +857,9 @@ def unintegrate_levels(x, d):
     """
     Returns the successive differences needed to unintegrate the series
 
-    .. deprecated:: 0.15.1
+    .. deprecated:: 0.16.0
         ``unintegrate_levels`` has no callers in statsmodels. It will be
-        removed after statsmodels 0.17 is released.
+        removed after statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -835,7 +881,7 @@ def unintegrate_levels(x, d):
     warnings.warn(
         "statsmodels.tsa.tsatools.unintegrate_levels is deprecated and is not "
         "exported from any public statsmodels API; it has no callers in "
-        "statsmodels. It will be removed after statsmodels 0.17 is released. "
+        "statsmodels. It will be removed after statsmodels 0.18 is released. "
         "If you rely on this function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,
@@ -850,9 +896,9 @@ def unintegrate(x, levels):
     """
     After taking n-differences of a series, return the original series
 
-    .. deprecated:: 0.15.1
+    .. deprecated:: 0.16.0
         ``unintegrate`` has no callers in statsmodels. It will be removed
-        after statsmodels 0.17 is released.
+        after statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -880,7 +926,7 @@ def unintegrate(x, levels):
     warnings.warn(
         "statsmodels.tsa.tsatools.unintegrate is deprecated and is not "
         "exported from any public statsmodels API; it has no callers in "
-        "statsmodels. It will be removed after statsmodels 0.17 is released. "
+        "statsmodels. It will be removed after statsmodels 0.18 is released. "
         "If you rely on this function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,

@@ -12,7 +12,7 @@ import pandas as pd
 from statsmodels.base.data import PandasData
 from statsmodels.iolib.summary import SimpleTable, Summary
 from statsmodels.tools.docstring import Docstring, Parameter, indent
-from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation import array_like, is_bool_like, is_int_like
 from statsmodels.tsa.base.prediction import PredictionResults
 from statsmodels.tsa.base.tsa_model import get_index_loc, get_prediction_index
 from statsmodels.tsa.seasonal import STL, DecomposeResult
@@ -385,8 +385,13 @@ class STLForecastResults:
             start, end, self._nobs, self._index, data=data
         )
 
+        if is_bool_like(dynamic, strict=True):
+            dynamic = bool(dynamic)
         if isinstance(dynamic, (str, dt.datetime, pd.Timestamp)):
             dynamic, _, _ = get_index_loc(dynamic, self._index)
+            # A key that covers several dates gives a slice of locations
+            if isinstance(dynamic, slice):
+                dynamic = dynamic.start
             dynamic = dynamic - start
         elif dynamic is True:
             dynamic = 0
@@ -394,7 +399,8 @@ class STLForecastResults:
             # If `dynamic=False`, then no dynamic predictions
             dynamic = None
         nobs = self._nobs
-        dynamic, _ = _check_dynamic(dynamic, start, end, nobs)
+        # _check_dynamic takes the location after the last prediction
+        dynamic, _ = _check_dynamic(dynamic, start, end + out_of_sample + 1, nobs)
         in_sample_end = end + 1 if dynamic is None else dynamic
         seasonal = np.asarray(self._result.seasonal)
         predictions = seasonal[start:in_sample_end]
@@ -434,6 +440,15 @@ class STLForecastResults:
         period = self.period
         seasonal = np.asarray(self._result.seasonal)
         offset = self._nobs if offset is None else offset
+        if offset < period:
+            # Only dynamic prediction passes an offset before the end
+            raise ValueError(
+                "Dynamic prediction cannot begin before observation "
+                f"{period}, one seasonal period after the start of the "
+                "sample: the seasonal component is forecast by repeating "
+                "its values in the period before the dynamic prediction "
+                "begins."
+            )
         seasonal = seasonal[offset - period : offset]
         seasonal = np.tile(seasonal, steps // period + ((steps % period) != 0))
         seasonal = seasonal[:steps]
@@ -454,6 +469,12 @@ class STLForecastResults:
             sample. Can also be a date string to parse or a datetime type.
             However, if the dates index does not have a fixed frequency, steps
             must be an integer. Default is 1.
+
+            .. versionchanged:: 0.16.0
+
+               A float with an integral value, such as 3.0, and a 0-d integer
+               array are a number of steps, as an int is. They are passed to
+               the model as an int. A bool is not a number of steps.
         **kwargs
             Additional arguments may be required for forecasting beyond the
             end of the sample. These arguments are passed into the time
@@ -464,9 +485,11 @@ class STLForecastResults:
         forecast : ndarray or Series
             Out of sample forecasts
         """
+        if is_int_like(steps):
+            steps = int(steps)
         forecast = self._model_result.forecast(steps=steps, **kwargs)
         index = forecast.index if isinstance(forecast, pd.Series) else None
-        if not isinstance(steps, (int, np.integer)):
+        if not is_int_like(steps):
             # A date: the model has forecast up to and including it
             steps = len(forecast)
         return forecast + self._seasonal_forecast(steps, index)
@@ -501,7 +524,15 @@ class STLForecastResults:
             Prior to this observation, true endogenous values will be used for
             prediction; starting with this observation and continuing through
             the end of prediction, forecasted endogenous values will be used
-            instead.
+            instead. Dynamic prediction must begin one seasonal period or
+            more after the start of the sample.
+
+            .. versionchanged:: 0.16.0
+
+               Dynamic prediction that begins in the first seasonal period
+               raises a ``ValueError``. When it began right after `start`,
+               the seasonal component at `start` was used in every period;
+               otherwise a ``ValueError`` from broadcasting was raised.
         **kwargs
             Additional arguments may be required for forecasting beyond the
             end of the sample. These arguments are passed into the time

@@ -108,11 +108,7 @@ def make_wrapper(func, how):
     def wrapper(self, *args, **kwargs):
         results = object.__getattribute__(self, "_results")
         data = results.model.data
-        if how and isinstance(how, tuple):
-            obj = data.wrap_output(func(results, *args, **kwargs), how[0], how[1:])
-        elif how:
-            obj = data.wrap_output(func(results, *args, **kwargs), how)
-        return obj
+        return data.wrap_output(func(results, *args, **kwargs), how)
 
     sig = inspect.signature(func)
     formatted = str(sig)

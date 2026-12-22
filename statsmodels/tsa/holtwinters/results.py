@@ -14,7 +14,7 @@ from statsmodels.base.wrapper import (
     union_dicts,
 )
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import int_like, is_int_like, string_like
 
 
 class HoltWintersResults(Results):
@@ -232,6 +232,13 @@ class HoltWintersResults(Results):
             The number of out of sample forecasts from the end of the
             sample.
 
+            .. versionchanged:: 0.16.0
+
+               A float with an integral value, such as 3.0, is a number of
+               steps, as an int is, and so is a 0-d integer array with a date
+               index. They raised a KeyError or a TypeError. A bool raises a
+               TypeError: True was one step without a date index.
+
         Returns
         -------
         forecast : ndarray or Series
@@ -239,8 +246,9 @@ class HoltWintersResults(Results):
             past the sample if `endog` is a pandas object, otherwise an
             ndarray.
         """
+        steps = int_like(steps, "steps")
         freq = getattr(self.model._index, "freq", 1)
-        if not isinstance(freq, int) and isinstance(
+        if not is_int_like(freq) and isinstance(
             self.model._index, (pd.DatetimeIndex, pd.PeriodIndex)
         ):
             start = self.model._index[-1] + freq
@@ -473,6 +481,15 @@ class HoltWintersResults(Results):
         is multiplicative), and :math:`\circ_s` is the operation linking
         seasonality to the rest.
 
+        In the equations below, :math:`\alpha`, :math:`\gamma` and
+        :math:`\phi` are the fitted ``smoothing_level``,
+        ``smoothing_seasonal`` and ``damping_trend``, and :math:`\beta` is the
+        coefficient of the innovation in the trend equation,
+        ``smoothing_level * smoothing_trend``. This :math:`\beta` is not the
+        ``smoothing_trend`` parameter, which is also called beta in the
+        Holt-Winters recursion. :math:`\beta` is zero if the model has no
+        trend, and :math:`\gamma` is zero if it has no seasonal component.
+
         The state space equations can then be formulated as
 
         .. math::
@@ -533,6 +550,11 @@ class HoltWintersResults(Results):
                        0\quad\text{if seasonality is multiplicative}\\
                        L_t\quad\text{else}
                    \end{cases}
+
+        .. versionchanged:: 0.16.0
+
+           :math:`\beta` in the equations above was ``smoothing_trend``, so
+           simulated paths of models with a trend were too wide.
 
         References
         ----------
@@ -612,7 +634,9 @@ class HoltWintersResults(Results):
         else:
             lvl[-1, :] = level[start_idx - 1]
             b[-1, :] = _trend[start_idx - 1]
-        if 0 <= start_idx <= m:
+        if seasonal is None:
+            pass  # without seasonality, s is set to its neutral value below
+        elif 0 <= start_idx <= m:
             initial_seasons = self.params["initial_seasons"]
             _s = np.concatenate((initial_seasons[start_idx:], season[:start_idx]))
             s[-m:, :] = np.tile(_s, (repetitions, 1)).T
@@ -699,7 +723,7 @@ class HoltWintersResults(Results):
 
             y[t, :] = y0 + eta * eps[t, :]
             lvl[t, :] = l0 + alpha * (mul_error * l0 + kappa_l) * eps[t, :]
-            b[t, :] = b0 + beta * (mul_error * b0 + kappa_b) * eps[t, :]
+            b[t, :] = b0 + alpha * beta * (mul_error * b0 + kappa_b) * eps[t, :]
             s[t, :] = s0 + gamma * (mul_error * s0 + kappa_s) * eps[t, :]
 
         if use_boxcox:

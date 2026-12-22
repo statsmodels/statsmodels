@@ -1,0 +1,5 @@
+- A negative ``maxiter`` in ``cov_tyler`` in
+  ``statsmodels.robust.covariance``, which is treated as ``maxiter=0``, is
+  deprecated. It gives the same result as before with a ``FutureWarning``,
+  and will raise a ``ValueError`` after statsmodels 0.18 is released, as in
+  :meth:`~statsmodels.robust.covariance.CovM.fit`. :pr:`11668`

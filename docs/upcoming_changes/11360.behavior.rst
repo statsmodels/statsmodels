@@ -1,0 +1,10 @@
+- :meth:`~statsmodels.tsa.vector_ar.irf.IRAnalysis.err_band_sz2` raises a ``ValueError``
+  when ``repl`` is less than ``periods``, and
+  :meth:`~statsmodels.tsa.vector_ar.irf.IRAnalysis.err_band_sz3` when ``repl`` is less
+  than ``neqs * periods``, the length of the simulated vectors whose
+  covariance matrix they decompose, and so
+  :meth:`~statsmodels.tsa.vector_ar.irf.IRAnalysis.plot` with ``stderr_type="sz2"`` or
+  ``"sz3"``. With fewer replications the covariance matrix has a
+  repeated zero eigenvalue, and the bands were built from elements of
+  its eigenvectors, which are not determined; complex ones were cast to
+  real numbers with a ``ComplexWarning``. :pr:`11360`

@@ -5,6 +5,7 @@ Author: Chad Fulton
 License: Simplified-BSD
 """
 from pathlib import Path
+import pickle
 import re
 import warnings
 
@@ -14,7 +15,9 @@ import pandas as pd
 import pytest
 
 from statsmodels.iolib.summary import Summary, forg
-from statsmodels.tsa.statespace import dynamic_factor
+from statsmodels.multivariate.pca import PCA
+from statsmodels.tools.sm_exceptions import HessianInversionWarning
+from statsmodels.tsa.statespace import dynamic_factor, varmax
 
 from .results import results_dynamic_factor, results_varmax
 
@@ -211,7 +214,12 @@ class TestDynamicFactor2(CheckDynamicFactor):
         true["dynamic_predict"] = output_results.iloc[1:][
             ["dyn_predict_dfm2_1", "dyn_predict_dfm2_2", "dyn_predict_dfm2_3"]
         ]
-        return super().setup_model(true, k_factors=2, factor_order=1)
+        # Stata's MLE on this model does not converge (see test_mle): the
+        # covariance matrix at its parameters is not positive semidefinite
+        with pytest.warns(
+            HessianInversionWarning, match="Covariance matrix is not positive"
+        ):
+            return super().setup_model(true, k_factors=2, factor_order=1)
 
     def test_mle(self):
         # Stata's MLE on this model does not converge, so no reason to check
@@ -332,7 +340,10 @@ class TestDynamicFactor_exog1(CheckDynamicFactor):
     def test_bse_approx(self):
         model, results = self.construct_model()
         bse = results._cov_params_approx().diagonal() ** 0.5
-        assert_allclose(bse**2, self.true["var_oim"], atol=1e-5)
+        # The variances of Stata are accurate to about 2e-4: they differ by
+        # that much from variances computed from a Hessian obtained by
+        # Richardson extrapolation of differences of complex-step scores
+        assert_allclose(bse**2, self.true["var_oim"], rtol=3e-4)
 
 
 class TestDynamicFactor_exog2(CheckDynamicFactor):
@@ -1069,6 +1080,39 @@ def test_start_params_nans():
     assert_allclose(mod2.start_params, mod1.start_params)
 
 
+def test_start_params_loadings_exog_ols():
+    # The starting loadings are the OLS coefficients of each series on the
+    # principal components, and the starting exog coefficients those of the
+    # series less the principal component fit on exog, one OLS per series
+    from statsmodels.regression.linear_model import OLS
+
+    rng = np.random.default_rng(20261214)
+    nobs = 80
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal(nobs)])
+    factor = np.cumsum(rng.standard_normal(nobs)) / 5
+    endog = (
+        np.outer(factor, [1.0, 0.5, -0.8])
+        + exog @ np.array([[0.2, -0.1, 0.3], [0.5, 0.0, -0.4]])
+        + rng.standard_normal((nobs, 3))
+    )
+    mod = dynamic_factor.DynamicFactor(endog, k_factors=2, factor_order=1, exog=exog)
+    start_params = mod.start_params
+
+    res_pca = PCA(endog, ncomp=2)
+    loadings = np.array(
+        [OLS(endog[:, j], res_pca.factors).fit().params for j in range(3)]
+    )
+    assert_allclose(start_params[mod._params_loadings], loadings.ravel(),
+                    rtol=1e-10)
+    resid = endog - res_pca.factors @ res_pca.loadings.T
+    beta = np.array([OLS(resid[:, j], exog).fit().params for j in range(3)])
+    assert_allclose(start_params[mod._params_exog], beta.ravel(), rtol=1e-10)
+    # the error variances are those of the residuals of the exog regressions
+    resid_exog = resid - exog @ beta.T
+    assert_allclose(start_params[mod._params_error_cov], resid_exog.var(axis=0),
+                    rtol=1e-10)
+
+
 def test_summary_after_remove_data():
     # summary() must still work after remove_data() has been called
     dta = pd.DataFrame(
@@ -1090,3 +1134,445 @@ def test_summary_after_remove_data():
     assert isinstance(res.summary(), Summary)
     res.remove_data()
     assert isinstance(res.summary(), Summary)
+
+
+# - Options and results of DynamicFactor --------------------------------------
+
+
+def explosive_endog(nobs=40, k_endog=3):
+    # Every series grows by 10% each period
+    rng = np.random.default_rng(20261123)
+    endog = np.zeros((nobs, k_endog))
+    endog[0] = np.arange(1, k_endog + 1)
+    for t in range(1, nobs):
+        endog[t] = 1.1 * endog[t - 1] + 0.1 * rng.standard_normal(k_endog)
+    return endog
+
+
+@pytest.mark.parametrize("k_factors", [1, 2])
+def test_start_params_nonstationary_factors(k_factors):
+    # The AR(1) (one factor) or VAR(1) (two factors) fitted to the principal
+    # components of growing series is explosive: an error if stationarity is
+    # enforced, otherwise the starting parameters
+    endog = explosive_endog()
+    mod = dynamic_factor.DynamicFactor(endog, k_factors=k_factors, factor_order=1)
+    with pytest.raises(ValueError, match="Non-stationary starting autoregressive"):
+        _ = mod.start_params
+    mod = dynamic_factor.DynamicFactor(
+        endog, k_factors=k_factors, factor_order=1, enforce_stationarity=False
+    )
+    coefficients = mod.start_params[mod._params_factor_transition]
+    eigenvalues = np.linalg.eigvals(coefficients.reshape(k_factors, k_factors))
+    assert np.max(np.abs(eigenvalues)) > 1
+
+
+def test_start_params_nonstationary_error_var():
+    endog = explosive_endog()
+    kwargs = dict(k_factors=0, factor_order=0, error_order=1, error_var=True)
+    mod = dynamic_factor.DynamicFactor(endog, **kwargs)
+    with pytest.raises(ValueError, match="Non-stationary starting error autoregr"):
+        _ = mod.start_params
+    mod = dynamic_factor.DynamicFactor(endog, enforce_stationarity=False, **kwargs)
+    coefficients = mod.start_params[mod._params_error_transition]
+    assert np.max(np.abs(np.linalg.eigvals(coefficients.reshape(3, 3)))) > 1
+
+
+def test_start_params_error_var_scalar():
+    # With VAR errors, the scalar error variance starts at the mean of the
+    # diagonal variances, and the other starting parameters are the same
+    rng = np.random.default_rng(20261124)
+    endog = rng.standard_normal((50, 3))
+    kwargs = dict(k_factors=1, factor_order=1, error_order=1, error_var=True)
+    mod_scalar = dynamic_factor.DynamicFactor(endog, error_cov_type="scalar", **kwargs)
+    mod_diag = dynamic_factor.DynamicFactor(endog, error_cov_type="diagonal", **kwargs)
+    scalar = mod_scalar.start_params
+    diag = mod_diag.start_params
+    assert_allclose(
+        scalar[mod_scalar._params_error_cov],
+        diag[mod_diag._params_error_cov].mean(),
+        rtol=1e-12,
+    )
+    others = np.r_[0:3, 4:len(scalar)]
+    assert_allclose(scalar[others], np.r_[diag[0:3], diag[6:]], rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "error_var, error_order, error_params, partial_allowed",
+    [
+        (True, 1, (0.2 * np.eye(3) + 0.05).ravel(), False),
+        (False, 2, [0.2, 0.1, 0.3, -0.1, 0.1, 0.1], False),
+        (False, 1, [0.2, 0.3, 0.4], True),
+    ],
+    ids=["var1", "ar2", "ar1"],
+)
+def test_fix_params_error_transition(
+    error_var, error_order, error_params, partial_allowed
+):
+    # With enforce_stationarity, the error transition parameters are fixed all
+    # or none, unless each error is a separate AR(1); fixing parameters gives
+    # the likelihood at the full parameter vector
+    rng = np.random.default_rng(20261125)
+    endog = rng.standard_normal((50, 3))
+    mod = dynamic_factor.DynamicFactor(
+        endog,
+        k_factors=1,
+        factor_order=1,
+        error_order=error_order,
+        error_var=error_var,
+    )
+    params = np.r_[0.5, 0.3, 0.2, 1.0, 1.0, 1.0, 0.5, error_params]
+    res = mod.smooth(params)
+    names = mod.param_names[7:]
+    if partial_allowed:
+        with mod.fix_params({names[0]: params[7]}):
+            res_fixed = mod.smooth(np.r_[params[:7], params[8:]])
+        assert_allclose(res_fixed.llf, res.llf, rtol=1e-12)
+    else:
+        with pytest.raises(ValueError, match="Cannot fix individual error"):
+            with mod.fix_params({names[0]: params[7]}):
+                pass
+    with mod.fix_params(dict(zip(names, params[7:], strict=True))):
+        res_fixed = mod.smooth(params[:7])
+    assert_allclose(res_fixed.llf, res.llf, rtol=1e-12)
+
+
+def test_factors():
+    # The factors are the first states; they have no smoothed estimates in
+    # filter results, and there are none in a model without factors
+    rng = np.random.default_rng(20261126)
+    endog = rng.standard_normal((50, 3))
+    mod = dynamic_factor.DynamicFactor(endog, k_factors=1, factor_order=1)
+    params = np.r_[0.5, 0.3, 0.2, 1.0, 1.0, 1.0, 0.5]
+    res = mod.filter(params)
+    factors = res.factors
+    assert factors.smoothed is None
+    assert factors.smoothed_cov is None
+    assert_allclose(factors.filtered, res.filtered_state[:1], rtol=1e-12)
+    res = mod.smooth(params)
+    assert_allclose(res.factors.smoothed, res.smoothed_state[:1], rtol=1e-12)
+    assert_allclose(
+        res.factors.smoothed_cov, res.smoothed_state_cov[:1, :1], rtol=1e-12
+    )
+    exog = rng.standard_normal((50, 1))
+    mod = dynamic_factor.DynamicFactor(endog, k_factors=0, factor_order=0, exog=exog)
+    res = mod.smooth(np.r_[0.1, 0.2, 0.3, 1.0, 1.0, 1.0])
+    assert res.factors is None
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("endog_labels", [True, False])
+def test_plot_coefficients_of_determination(close_figures, endog_labels):
+    # The R^2 of the regression of a series on a constant and a factor is the
+    # squared correlation of the two; the bars show them, labelled by the
+    # series or not
+    rng = np.random.default_rng(20261127)
+    endog = rng.standard_normal((50, 3))
+    endog[:, 1:] += endog[:, :1]
+    mod = dynamic_factor.DynamicFactor(endog, k_factors=1, factor_order=1)
+    res = mod.smooth(np.r_[0.5, 0.3, 0.2, 1.0, 1.0, 1.0, 0.5])
+    factor = res.factors.smoothed[0]
+    expected = [np.corrcoef(endog[:, i], factor)[0, 1] ** 2 for i in range(3)]
+    assert_allclose(res.coefficients_of_determination[:, 0], expected, rtol=1e-10)
+    fig = res.plot_coefficients_of_determination(endog_labels=endog_labels)
+    ax = fig.axes[0]
+    heights = [patch.get_height() for patch in ax.patches]
+    assert_allclose(heights, expected, rtol=1e-10)
+    if endog_labels:
+        labels = [label.get_text() for label in ax.get_xticklabels()]
+        assert_equal(labels, ["y1", "y2", "y3"])
+    else:
+        assert_equal(ax.get_xlabel(), "Endogenous variables")
+        assert_equal(len(ax.get_xticks()), 0)
+
+
+def test_summary_combined_params():
+    # separate_params=False shows a single table of all parameters
+    rng = np.random.default_rng(20261128)
+    mod = dynamic_factor.DynamicFactor(
+        rng.standard_normal((50, 3)), k_factors=1, factor_order=1
+    )
+    res = mod.smooth(np.r_[0.5, 0.3, 0.2, 1.0, 1.0, 1.0, 0.5])
+    summary = res.summary(separate_params=False)
+    titles = [str(table.title) for table in summary.tables]
+    assert not any(title.startswith("Results for") for title in titles)
+    params_table = str(summary.tables[1])
+    for name in mod.param_names:
+        assert f"{name} " in params_table
+
+
+def error_var_data():
+    rng = np.random.default_rng(20261205)
+    endog = rng.standard_normal((60, 3))
+    endog[:, 1] += 0.6 * endog[:, 0]
+    endog[:, 2] -= 0.4 * endog[:, 1]
+    return endog
+
+
+def var_residual_cov(endog, k_factors, error_order):
+    # The residual covariance of a VAR without trend (nobs - lags - k_endog *
+    # lags degrees of freedom) fitted to the data, or to the residuals of the
+    # principal components with factors
+    resid = endog
+    if k_factors > 0:
+        res_pca = PCA(endog, ncomp=k_factors)
+        resid = endog - res_pca.factors @ res_pca.loadings.T
+    nobs = resid.shape[0] - error_order
+    lags = np.hstack(
+        [resid[error_order - j : -j] for j in range(1, error_order + 1)]
+    )
+    coef = np.linalg.lstsq(lags, resid[error_order:], rcond=None)[0]
+    u = resid[error_order:] - lags @ coef
+    return u.T @ u / (nobs - 3 * error_order)
+
+
+@pytest.mark.parametrize("error_cov_start", [None, "scaled_identity", "cholesky"])
+@pytest.mark.parametrize(
+    "k_factors, error_order",
+    [(0, 1), (0, 2), (1, 1)],
+    ids=["no-factor-var1", "no-factor-var2", "one-factor-var1"],
+)
+def test_start_params_error_var_unstructured(
+    k_factors, error_order, error_cov_start
+):
+    # With VAR errors, the unstructured error covariance starts at the
+    # identity matrix times the square root of the mean residual variance of
+    # the VAR (the default), or at the Cholesky factor of its residual
+    # covariance
+    endog = error_var_data()
+    kwargs = {}
+    if error_cov_start is not None:
+        kwargs["error_cov_start"] = error_cov_start
+    mod = dynamic_factor.DynamicFactor(
+        endog,
+        k_factors=k_factors,
+        factor_order=k_factors,
+        error_order=error_order,
+        error_var=True,
+        error_cov_type="unstructured",
+        **kwargs,
+    )
+    sigma_u = var_residual_cov(endog, k_factors, error_order)
+    if error_cov_start == "cholesky":
+        cov_factor = np.linalg.cholesky(sigma_u)
+    else:
+        cov_factor = np.eye(3) * np.diag(sigma_u).mean() ** 0.5
+    start_params = mod.start_params
+    assert_allclose(
+        start_params[mod._params_error_cov],
+        cov_factor[np.tril_indices(3)],
+        rtol=1e-10,
+    )
+    assert_equal(mod.error_cov_start, error_cov_start or "scaled_identity")
+    # The other starting parameters do not depend on error_cov_start
+    other = dynamic_factor.DynamicFactor(
+        endog,
+        k_factors=k_factors,
+        factor_order=k_factors,
+        error_order=error_order,
+        error_var=True,
+        error_cov_type="unstructured",
+        error_cov_start="cholesky",
+    ).start_params
+    mask = np.ones(mod.k_params, dtype=bool)
+    mask[mod._params_error_cov] = False
+    assert_allclose(start_params[mask], other[mask], rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"error_order": 0, "error_cov_type": "unstructured"},
+        {"error_order": 1, "error_var": True, "error_cov_type": "diagonal"},
+        {"error_order": 1, "error_var": True, "error_cov_type": "scalar"},
+    ],
+    ids=["white-noise-unstructured", "var-diagonal", "var-scalar"],
+)
+def test_start_params_error_cov_start_no_effect(kwargs):
+    # Without VAR errors or with a diagonal or scalar covariance, the start
+    # does not depend on error_cov_start
+    endog = error_var_data()
+    params = [
+        dynamic_factor.DynamicFactor(
+            endog, k_factors=1, factor_order=1, error_cov_start=value, **kwargs
+        ).start_params
+        for value in ["scaled_identity", "cholesky"]
+    ]
+    assert_allclose(params[0], params[1], rtol=1e-12)
+
+
+def test_error_cov_start_clone_pickle():
+    # The option is kept by clone and pickling
+    endog = error_var_data()
+    mod = dynamic_factor.DynamicFactor(
+        endog,
+        k_factors=1,
+        factor_order=1,
+        error_order=1,
+        error_var=True,
+        error_cov_type="unstructured",
+        error_cov_start="cholesky",
+    )
+    desired = mod.start_params
+    for other in [mod.clone(endog), pickle.loads(pickle.dumps(mod))]:
+        assert_equal(other.error_cov_start, "cholesky")
+        assert_allclose(other.start_params, desired, rtol=1e-12)
+    # It can be changed when cloning
+    clone = mod.clone(endog, error_cov_start="scaled_identity")
+    assert_equal(clone.error_cov_start, "scaled_identity")
+
+
+def test_error_cov_start_invalid():
+    endog = error_var_data()
+    # Only the exact options are accepted (as for error_cov_type)
+    for value in ["Cholesky", "identity"]:
+        with pytest.raises(ValueError, match="error_cov_start"):
+            dynamic_factor.DynamicFactor(
+                endog, k_factors=1, factor_order=1, error_cov_start=value
+            )
+    # It is keyword only: a ninth positional argument raises
+    args = [endog, 1, 1, None, 1, True, "unstructured", True, "cholesky"]
+    with pytest.raises(TypeError, match="positional argument"):
+        dynamic_factor.DynamicFactor(*args)
+
+
+@pytest.mark.parametrize("error_cov_type", ["scalar", "unstructured"])
+@pytest.mark.parametrize(
+    "k_factors, error_order", [(0, 1), (1, 1), (1, 2)]
+)
+def test_start_params_error_ar_cov_type(k_factors, error_order, error_cov_type):
+    # With autoregressive errors (error_var=False), the start of the error
+    # covariance was the innovation variance of each series' autoregression
+    # for every error_cov_type, so with "scalar" and "unstructured" it raised
+    # "could not broadcast input array". As in the other cases, it is their
+    # mean ("scalar") or the Cholesky factor of their diagonal matrix
+    # ("unstructured"); the other starting parameters are those with
+    # "diagonal".
+    endog = error_var_data()
+    kwargs = dict(
+        k_factors=k_factors,
+        factor_order=k_factors,
+        error_order=error_order,
+        error_var=False,
+    )
+    mod = dynamic_factor.DynamicFactor(endog, error_cov_type=error_cov_type, **kwargs)
+    diagonal = dynamic_factor.DynamicFactor(
+        endog, error_cov_type="diagonal", **kwargs
+    )
+    start_params = mod.start_params
+    desired = diagonal.start_params
+    variances = desired[diagonal._params_error_cov]
+    if error_cov_type == "scalar":
+        error_cov = [variances.mean()]
+    else:
+        error_cov = np.diag(variances**0.5)[np.tril_indices(3)]
+    assert_allclose(start_params[mod._params_error_cov], error_cov, rtol=1e-12)
+    other = np.ones(mod.k_params, dtype=bool)
+    other[mod._params_error_cov] = False
+    other_desired = np.ones(diagonal.k_params, dtype=bool)
+    other_desired[diagonal._params_error_cov] = False
+    assert_allclose(start_params[other], desired[other_desired], rtol=1e-12)
+    if error_cov_type == "unstructured":
+        # The same error covariance matrix as the diagonal start
+        assert_allclose(
+            mod.loglike(start_params), diagonal.loglike(desired), rtol=1e-12
+        )
+
+
+def _error_var_unconstrained(error_cov_type):
+    # Unconstrained parameters of a model with one AR(1) factor and VAR(1)
+    # errors (loadings, error covariance, factor transition, error
+    # transition), with error variances that differ
+    rng = np.random.default_rng(20261221)
+    error_cov = {
+        "scalar": [1.1],
+        "diagonal": [0.8, 1.3, 0.6],
+        "unstructured": [0.8, 0.3, 1.3, -0.2, 0.4, 0.6],
+    }[error_cov_type]
+    return np.r_[[0.5, 0.3, -0.2], error_cov, 0.4, 0.5 * rng.standard_normal(9)]
+
+
+@pytest.mark.parametrize("error_cov_type", ["scalar", "diagonal", "unstructured"])
+def test_transform_params_error_var(error_cov_type):
+    # With VAR errors, the transformation of the error transition uses the
+    # error covariance given by the parameters being transformed, as the
+    # transformation of the VAR coefficients of VARMAX does. It used the
+    # error covariance of the last update, so it depended on earlier calls,
+    # and a model that had not been updated used a zero covariance
+    endog = error_var_data()
+    kwargs = dict(
+        k_factors=1,
+        factor_order=1,
+        error_order=1,
+        error_var=True,
+        error_cov_type=error_cov_type,
+    )
+    mod = dynamic_factor.DynamicFactor(endog, **kwargs)
+    unconstrained = _error_var_unconstrained(error_cov_type)
+    constrained = mod.transform_params(unconstrained)
+
+    # A VAR(1) with the same coefficients and error covariance (a scalar
+    # covariance is a diagonal one with equal variances)
+    params_error_cov = unconstrained[mod._params_error_cov]
+    if error_cov_type == "scalar":
+        params_error_cov = np.repeat(params_error_cov, 3)
+    var_cov_type = "unstructured" if error_cov_type == "unstructured" else "diagonal"
+    mod_var = varmax.VARMAX(endog, order=(1, 0), trend="n", error_cov_type=var_cov_type)
+    unconstrained_var = np.r_[
+        unconstrained[mod._params_error_transition], params_error_cov
+    ]
+    constrained_var = mod_var.transform_params(unconstrained_var)
+    assert_allclose(
+        constrained[mod._params_error_transition],
+        constrained_var[mod_var._params_ar],
+        rtol=1e-10,
+    )
+    # The error transition is stationary
+    coefficients = constrained[mod._params_error_transition].reshape(3, 3)
+    assert np.max(np.abs(np.linalg.eigvals(coefficients))) < 1
+
+    # The round trip gives the unconstrained parameters back (a scalar or
+    # diagonal variance is the square of its unconstrained parameter, which
+    # is positive here)
+    assert_allclose(mod.untransform_params(constrained), unconstrained, rtol=1e-10)
+
+    # An update with other error variances does not change either transform
+    other = constrained.copy()
+    other[mod._params_error_cov] = {
+        "scalar": [2.5],
+        "diagonal": [2.0, 0.3, 1.0],
+        "unstructured": [1.5, -0.7, 0.4, 0.9, 0.2, 2.0],
+    }[error_cov_type]
+    mod.update(other)
+    assert_allclose(mod.transform_params(unconstrained), constrained, rtol=1e-12)
+    assert_allclose(mod.untransform_params(constrained), unconstrained, rtol=1e-10)
+
+
+def test_fit_error_var():
+    # A model with VAR errors could not be fit unless it had been updated
+    # before (the start parameters were untransformed with a zero error
+    # covariance, which raised), and the fit then depended on that update
+    endog = error_var_data()
+    kwargs = dict(
+        k_factors=1,
+        factor_order=1,
+        error_order=1,
+        error_var=True,
+        error_cov_type="scalar",
+    )
+    mod = dynamic_factor.DynamicFactor(endog, **kwargs)
+    res = mod.fit(disp=False)
+    assert res.llf > mod.loglike(mod.start_params)
+    mod_updated = dynamic_factor.DynamicFactor(endog, **kwargs)
+    params = mod_updated.start_params
+    params[mod_updated._params_error_cov] *= 3
+    mod_updated.update(params)
+    res_updated = mod_updated.fit(disp=False)
+    # The two fits start from the same parameters, so they are identical on
+    # x86-64 Linux. The optimizer stops when the gradient is small, which
+    # leaves the parameters flat to about 1e-5 in relative terms: moving the
+    # data by one unit in the last place changes the fitted parameters by up
+    # to 2e-5 and the loglikelihood by 3e-11, and the two fits differed by
+    # 8e-6 on macOS.
+    assert_allclose(res_updated.params, res.params, rtol=1e-3)
+    assert_allclose(res_updated.llf, res.llf, rtol=1e-8)

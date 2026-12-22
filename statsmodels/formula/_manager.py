@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from statsmodels.compat.pandas import PD_LT_3
-from statsmodels.compat.patsy import ensure_patsy_compat
-
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
+from decimal import Decimal
+import itertools
+import math
 import os
+import re
 from typing import Any, Literal, NamedTuple
 import warnings
 
@@ -13,12 +14,11 @@ import numpy as np
 import pandas as pd
 
 from statsmodels.tools.data import _to_pandas
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import is_int_like, match_by_labels, string_like
+from statsmodels.tools.validation.validation import _check_complex
 
 HAVE_PATSY = False
 HAVE_FORMULAIC = False
-
-ensure_patsy_compat()
 
 try:
     import patsy
@@ -46,6 +46,8 @@ except ImportError:
 try:
     import formulaic
     import formulaic.parser
+    import formulaic.parser.algos
+    import formulaic.parser.types
     import formulaic.utils.constraints
 
     HAVE_FORMULAIC = True
@@ -108,36 +110,266 @@ def _check_data(data):
         )
 
 
-def _maybe_convert_data(data):
-    if (
-        not isinstance(data, pd.DataFrame)
-        or PD_LT_3
-        or not any(isinstance(dt, pd.StringDtype) for dt in data.dtypes)
+def _maybe_convert_data(data, using_patsy):
+    """
+    Convert the columns of formula data that the formula engines mishandle.
+
+    The nullable and pyarrow numeric and boolean columns of a DataFrame, and
+    such Series in a dict, become columns of their NumPy dtype if they hold
+    no missing values (``pd.NA``). Otherwise they become float64 with NA as
+    NaN, except that boolean columns become object columns of bool with NA
+    as NaN for patsy, which treats NumPy bool data as categorical. String
+    columns become object columns with NA as NaN. Other data are returned
+    unchanged.
+    """
+
+    def is_nullable(dtype):
+        # the masked and pyarrow numeric and boolean dtypes, not SparseDtype
+        return dtype.kind in "biuf" and hasattr(dtype, "numpy_dtype")
+
+    def needs_conversion(dtype):
+        return is_nullable(dtype) or isinstance(dtype, pd.StringDtype)
+
+    def convert(col):
+        dtype = col.dtype
+        if isinstance(dtype, pd.StringDtype):
+            values = col.to_numpy(dtype=object, na_value=np.nan)
+        elif not col.hasnans:
+            values = col.to_numpy(dtype=dtype.numpy_dtype)
+        else:
+            to = object if dtype.kind == "b" and using_patsy else float
+            values = col.to_numpy(dtype=to, na_value=np.nan)
+        # The dtype keeps object strings, which pandas 3 would infer as str
+        return pd.Series(values, index=col.index, name=col.name, dtype=values.dtype)
+
+    if isinstance(data, dict):
+        converted = {
+            key: convert(val)
+            for key, val in data.items()
+            if isinstance(val, pd.Series) and needs_conversion(val.dtype)
+        }
+        return {**data, **converted} if converted else data
+    if not isinstance(data, pd.DataFrame) or not any(
+        needs_conversion(dt) for dt in data.dtypes
     ):
         return data
     data = data.copy()
     for col in data:
-        if isinstance(data[col].dtype, pd.StringDtype):
-            data[col] = data[col].astype(object)
+        if needs_conversion(data[col].dtype):
+            data[col] = convert(data[col])
     return data
+
+
+def _restore_rows(matrix, index, pandas):
+    """
+    Label the rows of a formulaic pandas ModelMatrix, or convert it to NumPy.
+
+    Parameters
+    ----------
+    matrix : ModelMatrix
+        A model matrix with pandas output.
+    index : Index
+        The labels of its rows.
+    pandas : bool
+        Keep pandas output if True, otherwise convert to NumPy.
+
+    Returns
+    -------
+    ModelMatrix
+        The relabeled pandas matrix, or a NumPy matrix with the same spec.
+    """
+    if pandas:
+        matrix.index = index
+        return matrix
+    spec = matrix.model_spec.update(output="numpy")
+    return formulaic.ModelMatrix(matrix.to_numpy(), spec=spec)
+
+
+# A number in scientific notation, as Python writes it
+_SCIENTIFIC_NUMBER = re.compile(r"(?:\d+\.?\d*|\.\d+)[eE][+-]?\d+")
+
+
+def _formulaic_tokens(constraints):
+    """
+    Return formulaic's tokens of the constraints and the span of each.
+
+    The span of a token, ``(start, end)`` with ``end`` excluded, runs from
+    its start to the start of the next token, without the whitespace between
+    them. formulaic's ``source_end`` of a quoted name, such as "`a b`",
+    misses the closing backtick.
+    """
+    tokens = list(formulaic.parser.algos.tokenize(constraints))
+    starts = [token.source_start for token in tokens] + [len(constraints)]
+    spans = [
+        (start, start + len(constraints[start:stop].rstrip()))
+        for start, stop in itertools.pairwise(starts)
+    ]
+    return tokens, spans
+
+
+def _formulaic_numbers(constraints):
+    """
+    Write the numbers in scientific notation in decimal notation for formulaic.
+
+    formulaic's tokenizer splits "1e-3" into the name "1e", the operator "-"
+    and the value 3, and reads "1e3" as a name. Each such number is written
+    in decimal notation with the digits of the shortest representation of its
+    float, so that "x = 1e-3" becomes "x = 0.001" and "x = 1.5E+2" becomes
+    "x = 150", which formulaic reads as the same float. formulaic's tokenizer
+    finds the names, so a number in a name, such as "np.clip(x, 1e-3, 1)", or
+    a quoted name, such as "`1e3`", is left unchanged, and so is a number too
+    large for a float.
+
+    Parameters
+    ----------
+    constraints : str
+        The constraints, separated by commas.
+
+    Returns
+    -------
+    str
+        The constraints with the numbers in decimal notation.
+    """
+    tokens, spans = _formulaic_tokens(constraints)
+    token_ends = {end for _, end in spans}
+    name = formulaic.parser.types.Token.Kind.NAME
+    pieces = []
+    last = 0
+    for token, (start, _) in zip(tokens, spans, strict=True):
+        if token.kind is not name or start < last:
+            continue
+        match = _SCIENTIFIC_NUMBER.match(constraints, start)
+        # The number must end where a token ends, so that "1e-3x" is not read
+        # as the number 1e-3 followed by x
+        if match is None or match.end() not in token_ends:
+            continue
+        value = float(match.group())
+        if not math.isfinite(value):
+            continue
+        pieces.append(constraints[last : match.start()])
+        pieces.append(format(Decimal(repr(value)), "f"))
+        last = match.end()
+    return "".join(pieces) + constraints[last:]
+
+
+def _formulaic_paren(token):
+    """Return 1 for an opening parenthesis, -1 for a closing one, else 0."""
+    if token.kind is not formulaic.parser.types.Token.Kind.CONTEXT:
+        return 0
+    return {"(": 1, ")": -1}.get(token.token, 0)
+
+
+def _formulaic_operand_end(tokens, start):
+    """
+    Return the index of the last token of the operand that starts at start.
+
+    The operand is a name, a value or a term in parentheses. None if there is
+    no operand at start.
+    """
+    kind = formulaic.parser.types.Token.Kind
+    if start >= len(tokens):
+        return None
+    if tokens[start].kind in (kind.NAME, kind.VALUE, kind.PYTHON):
+        return start
+    if _formulaic_paren(tokens[start]) != 1:
+        return None
+    depth = 0
+    for k in range(start, len(tokens)):
+        depth += _formulaic_paren(tokens[k])
+        if depth == 0:
+            return k
+    return None
+
+
+def _formulaic_signs(constraints):
+    """
+    Rewrite the signs after an operator so that formulaic can parse them.
+
+    formulaic's tokenizer joins an operator and the signs that follow it,
+    also with spaces between them, into one operator that it does not know,
+    such as "=-" in "x = -0.7", "+-" in "x + -z", "*-" in "2 * -z" or "=+"
+    in "x = +0.7". The signs that follow the operator are combined into one
+    and put in parentheses with the term that they apply to, a minus kept
+    and a plus dropped, so that "x = -0.7" becomes "x = (-0.7)", "x + -z"
+    becomes "x + (-z)", "x = 1, -z = 2" becomes "x = 1, (-z) = 2" and
+    "x = +0.7" becomes "x = (0.7)". As with patsy, the term includes the
+    products and quotients that follow it, so that "z / -2 * 3 = x" becomes
+    "z / (-2 * 3) = x" and "z / +2 * 3 = x" becomes "z / (2 * 3) = x".
+    formulaic parses the result to the same constraints as patsy parses the
+    original. Signs at the start of a term without an operator before it are
+    combined into one, which formulaic parses. formulaic's tokenizer finds
+    the operators, so names that contain operators and signs, such as
+    "np.clip(x, -1, 1)", are left unchanged.
+
+    Parameters
+    ----------
+    constraints : str
+        The constraints, separated by commas.
+
+    Returns
+    -------
+    str
+        The constraints with the signs rewritten.
+    """
+    kind = formulaic.parser.types.Token.Kind
+    tokens, spans = _formulaic_tokens(constraints)
+    replace = {}
+    close = defaultdict(int)
+    for i, token in enumerate(tokens):
+        if token.kind is not kind.OPERATOR or len(token.token) < 2:
+            continue
+        prev = tokens[i - 1] if i > 0 else None
+        # The first operator is binary if it follows an operand
+        binary = prev is not None and (
+            prev.kind in (kind.NAME, kind.VALUE, kind.PYTHON)
+            or _formulaic_paren(prev) == -1
+        )
+        operator = token.token[0] if binary else ""
+        signs = token.token[len(operator) :]
+        if set(signs) - {"+", "-"}:
+            # Operators such as "==" are left for formulaic to report
+            continue
+        sign = "-" if signs.count("-") % 2 == 1 else ""
+        if not binary:
+            # formulaic parses a single sign at the start of a term
+            replace[i] = sign
+            continue
+        # The signs apply to the operand and the products and quotients that
+        # follow it, as with patsy, which matters after a division
+        end = _formulaic_operand_end(tokens, i + 1)
+        while end is not None and end + 1 < len(tokens):
+            following = tokens[end + 1]
+            if following.kind is not kind.OPERATOR or following.token[0] not in "*/":
+                break
+            end = _formulaic_operand_end(tokens, end + 2)
+        if end is None:
+            continue
+        replace[i] = f"{operator} ({sign}"
+        close[end] += 1
+    if not replace:
+        return constraints
+    # Each token is followed by its closing parentheses and the whitespace
+    # before the next token
+    pieces = [constraints[: spans[0][0]]]
+    for k, (start, end) in enumerate(spans):
+        stop = spans[k + 1][0] if k + 1 < len(spans) else len(constraints)
+        pieces.append(replace.get(k, constraints[start:end]) + ")" * close[k])
+        pieces.append(constraints[end:stop])
+    return "".join(pieces)
 
 
 class _FormulaOption:
     """
     Container for the global formula-related options.
 
-    Parameters
-    ----------
-    default_engine : {"patsy", "formulaic"}, optional
-        The initial formula engine to use. If None, the best available
-        engine is selected automatically.
+    The formula engine starts as the one selected when
+    ``statsmodels.formula`` is imported: the ``SM_FORMULA_ENGINE``
+    environment variable if it is set, otherwise patsy if it is installed,
+    otherwise formulaic.
     """
 
-    def __init__(self, default_engine: Literal["patsy", "formulaic"] | None = None):
-        if default_engine is None:
-            default_engine = DEFAULT_FORMULA_ENGINE
-
-        self._formula_engine = default_engine
+    def __init__(self):
+        self._formula_engine = DEFAULT_FORMULA_ENGINE
         self._allowed_options = tuple()
         if HAVE_PATSY:
             self._allowed_options += ("patsy",)
@@ -160,17 +392,8 @@ class _FormulaOption:
     @formula_engine.setter
     def formula_engine(self, value: Literal["patsy", "formulaic"]) -> None:
         if value not in self._allowed_options:
-            msg = "Invalid formula engine option. Must be "
-            if len(self._allowed_options) == 1:
-                msg += f"{self._allowed_options[0]}"
-            else:
-                allowed = list(self._allowed_options)
-                allowed[-1] = f"or {allowed[-1]}"
-                if len(allowed) > 2:
-                    msg += ", ".join(allowed)
-                else:
-                    msg += " ".join(allowed)
-            raise ValueError(f"{msg}.")
+            allowed = " or ".join(self._allowed_options)
+            raise ValueError(f"Invalid formula engine option. Must be {allowed}.")
 
         self._formula_engine = value
 
@@ -190,7 +413,7 @@ class _FormulaOption:
     def ordering(self, value: str):
         if value not in ("degree", "sort", "none", "legacy"):
             raise ValueError(
-                "Invalid ordering option. Must be 'degree', 'sort', 'none', or 'legacy."
+                "Invalid ordering option. Must be 'degree', 'sort', 'none', or 'legacy'."
             )
         self._ordering = value
 
@@ -209,6 +432,86 @@ class _Default:
 _NoDefault = _Default("<no default value>")
 
 
+def _match_constraint_labels(
+    constraints, variable_names, func, names=("r_matrix", "q_matrix"), to_numpy=True
+):
+    """
+    Match a labelled constraint matrix and constraint values by label
+
+    Parameters
+    ----------
+    constraints : array_like, tuple, str, list or dict
+        The constraints as passed to ``get_linear_constraints``.
+    variable_names : sequence of str
+        The names of the variables, the reference for the columns of a
+        DataFrame constraint matrix and for the index of a Series that holds
+        one constraint.
+    func : str
+        The name of the function that the user called, for the messages.
+    names : tuple of str or str
+        The names of the constraint matrix and of the constraint values in
+        `func`, for the messages. A str is the name of the argument that
+        holds the constraint matrix or a tuple of the matrix and the values.
+    to_numpy : bool
+        Whether to return pandas inputs as arrays.
+
+    Returns
+    -------
+    constraints
+        `constraints` with a pandas constraint matrix and constraint values
+        replaced by arrays if `to_numpy`, reordered if they were matched. The
+        constraint
+        values are matched to the index of a DataFrame constraint matrix, or
+        to the rows 0, 1, ..., r - 1 of a constraint matrix without row
+        labels. Strings, lists of strings and dicts, which use the names, and
+        inputs without pandas labels are returned unchanged.
+
+    Notes
+    -----
+    The rule is that of ``match_by_labels``: with the option
+    ``future.match_labels`` off, the inputs are used by position as before,
+    with a ``LabelMatchingWarning`` where matching would change them.
+    """
+    pandas_types = (pd.Series, pd.DataFrame)
+    is_tuple = isinstance(constraints, tuple) and len(constraints) == 2
+    r_matrix, q_matrix = constraints if is_tuple else (constraints, None)
+    if isinstance(r_matrix, (str, dict, list)) or not (
+        isinstance(r_matrix, pandas_types) or isinstance(q_matrix, pandas_types)
+    ):
+        return constraints
+    if isinstance(names, str):
+        names = (f"{names}[0]", f"{names}[1]") if is_tuple else (names, "")
+    if isinstance(r_matrix, pandas_types):
+        r_matrix = match_by_labels(
+            r_matrix,
+            names=[names[0]],
+            func=func,
+            reference=pd.Index(list(variable_names)),
+            reference_name="the parameter names",
+            axis=1 if isinstance(r_matrix, pd.DataFrame) else 0,
+            stacklevel=None,
+        ).arrays[0]
+    if isinstance(q_matrix, pandas_types):
+        if isinstance(r_matrix, pd.DataFrame):
+            rows, rows_name = r_matrix.index, f"{names[0]}.index"
+        else:
+            n_rows = np.shape(r_matrix)[0] if np.ndim(r_matrix) == 2 else 1
+            rows, rows_name = pd.RangeIndex(n_rows), f"the rows of {names[0]}"
+        q_matrix = match_by_labels(
+            q_matrix,
+            names=[names[1]],
+            func=func,
+            reference=rows,
+            reference_name=rows_name,
+            stacklevel=None,
+        ).arrays[0]
+    if to_numpy and isinstance(r_matrix, pandas_types):
+        r_matrix = r_matrix.to_numpy()
+    if to_numpy and isinstance(q_matrix, pandas_types):
+        q_matrix = q_matrix.to_numpy()
+    return (r_matrix, q_matrix) if is_tuple else r_matrix
+
+
 class LinearConstraintValues(NamedTuple):
     """
     Container for the result of parsing a linear constraint.
@@ -219,7 +522,7 @@ class LinearConstraintValues(NamedTuple):
         The constraint coefficient matrix.
     constraint_values : ndarray
         The constraint constant values.
-    variable_names : list[str]
+    variable_names : list of str
         The names of the variables in the constraint matrix.
     """
 
@@ -406,20 +709,20 @@ class FormulaManager:
         """
         if isinstance(formula, (formulaic.Formula, formulaic.ModelSpec)):
             return formula
-        if isinstance(context, int):
-            context += 1
-        mm = formulaic.model_matrix(formula, data, context=context)
+        if is_int_like(context, strict=True):
+            context = int(context) + 1
         feature_flags = formulaic.parser.DefaultFormulaParser.FeatureFlags.TWOSIDED
         parser = formulaic.parser.DefaultFormulaParser(feature_flags=feature_flags)
         _formula = formulaic.Formula(formula, _parser=parser, _ordering="none")
-        if isinstance(mm, formulaic.ModelMatrices):
-            rhs = mm.rhs
+        if hasattr(_formula, "rhs"):
             rhs_formula = _formula.rhs
             lhs_formula = _formula.lhs
         else:
-            rhs = mm
             rhs_formula = _formula
             lhs_formula = None
+        # Only the right-hand side is materialized: the left-hand side does not
+        # affect the order, and it is not in the data when predicting
+        rhs = formulaic.model_matrix(rhs_formula, data, context=context)
         include_intercept = any(
             (term.degree == 0 and str(term) == "1") for term in rhs_formula
         )
@@ -480,31 +783,52 @@ class FormulaManager:
 
         Parameters
         ----------
-        formula : str, Formula
-            The formula to use.
-        data : DataFrame, dict, list, recarray
-            The data to use when evaluating the formula.
+        formula : str, Formula, ModelDesc, ModelSpec or DesignInfo
+            The formula, as a string or an engine-specific formula object, or
+            the model specification of an existing design (a formulaic
+            ``ModelSpec`` or a patsy ``DesignInfo``), which is applied to data.
+        data : DataFrame, dict or recarray
+            The data to use when evaluating the formula. A Polars DataFrame is
+            converted to pandas. Data structures other than a DataFrame are
+            deprecated.
         eval_env : int or dict, optional
-            Additional context to use when evaluating the formula.
+            Additional context to use when evaluating the formula: the number
+            of stack frames above the caller in which variables are looked
+            up, or a dict that maps names to values. A patsy
+            ``EvalEnvironment`` is accepted but deprecated.
         pandas : bool, optional
             Return a DataFrame if true, otherwise return a numpy array.
         na_action : NAAction or str, optional
             The action to take on missing values.
         prediction : bool, optional
             True if using the formula for prediction. In this case, only the
-            rhs is evaluated using data.
+            right-hand side is evaluated using data, and only its design
+            matrix is returned.
+
+            .. versionchanged:: 0.16.0
+
+               The left-hand side of a formula is no longer evaluated, so it
+               need not be in data. Previously, patsy evaluated it and
+               returned both matrices, and formulaic raised when it was
+               missing.
 
         Returns
         -------
-        tuple[DataFrame, ...], tuple[ndarray, ...], tuple[DesignMatrix, ...]
-            If pandas is True, returns one or more DataFrames. If False,
-            returns a NumPy ndarray (formulaic) or a DesignMatrix (patsy).
+        DataFrame, ndarray, or tuple of DataFrame or ndarray
+            The design matrix of a one-sided formula or of a model
+            specification, or a tuple of the left-hand-side and
+            right-hand-side matrices of a two-sided formula (only the
+            right-hand side if prediction is True). DataFrames if pandas is
+            True, otherwise NumPy arrays: patsy returns a ``DesignMatrix``
+            (an ndarray subclass), and formulaic wraps either type in a
+            ``ModelMatrix``.
         """
         # Convert Polars objects to pandas
         data = _to_pandas(data)
         _check_data(data)
-        data = _maybe_convert_data(data)
-        if isinstance(eval_env, (int, np.integer)):
+        data = _maybe_convert_data(data, self._using_patsy)
+        data = _check_complex(data, "data")
+        if is_int_like(eval_env, strict=True):
             eval_env = int(eval_env) + 1
         if self._using_patsy:
             return_type = "dataframe" if pandas else "matrix"
@@ -519,6 +843,13 @@ class FormulaManager:
                 _eval_env = eval_env
                 if isinstance(eval_env, patsy.eval.EvalEnvironment):
                     warnings.warn(EVAL_ENV_WARNING, FutureWarning, stacklevel=2)
+                elif not is_int_like(eval_env, strict=True):
+                    raise TypeError("context (eval_env) must be an int or a dict.")
+            if prediction and not isinstance(formula, patsy.design_info.DesignInfo):
+                # Only the right-hand side is evaluated when predicting
+                if not isinstance(formula, patsy.desc.ModelDesc):
+                    formula = patsy.ModelDesc.from_formula(formula)
+                formula = patsy.ModelDesc([], formula.rhs_termlist)
             if (
                 isinstance(
                     formula, (patsy.design_info.DesignInfo, patsy.desc.ModelDesc)
@@ -575,13 +906,13 @@ class FormulaManager:
                     _eval_env = {}
                     for val in ns:
                         _eval_env.update(val)
-            if not isinstance(_eval_env, (int, dict)):
+            if not (isinstance(_eval_env, dict) or is_int_like(_eval_env, strict=True)):
                 raise TypeError("context (eval_env) must be an int or a dict.")
 
             _ordering = statsmodels.formula.options.ordering
             if isinstance(formula, self.model_spec_type):
                 _formula = formula
-            if _ordering == "legacy":
+            elif _ordering == "legacy":
                 _formula = self._legacy_orderer(formula, _data, context=_eval_env)
             else:
                 feature_flags = (
@@ -601,32 +932,29 @@ class FormulaManager:
             if na_drop:
                 _data = _data.copy(deep=False)
                 _data.index = pd.RangeIndex(_data.shape[0])
+                # The rows kept are read from the index of pandas output,
+                # which is converted to NumPy afterwards if requested
+                kwargs["output"] = "pandas"
 
             output = formulaic.model_matrix(
                 _formula, _data, context=_eval_env, **kwargs
             )
             if na_drop:
-                if isinstance(output, formulaic.ModelMatrices):
-                    rhs = output.rhs
-                else:
-                    rhs = output
-                if rhs.shape[0] == _data.shape[0]:
-                    replacement_index = original_index
-                    empty_mask = np.full(rhs.shape[0], False)
-                    self._missing_mask = pd.Series(
-                        empty_mask, index=original_index, name=None
+                single = isinstance(output, formulaic.ModelMatrix)
+                rhs = output if single else output.rhs
+                kept = np.asarray(rhs.index)
+                is_missing = np.ones(_data.shape[0], dtype=bool)
+                is_missing[kept] = False
+                self._missing_mask = pd.Series(is_missing, index=original_index)
+                # Selecting rows would drop the freq of a DatetimeIndex
+                index = original_index[kept] if is_missing.any() else original_index
+                if single:
+                    output = _restore_rows(output, index, pandas)
+                elif hasattr(output, "lhs") and len(output) == 2:
+                    output = formulaic.ModelMatrices(
+                        lhs=_restore_rows(output.lhs, index, pandas),
+                        rhs=_restore_rows(output.rhs, index, pandas),
                     )
-                else:
-                    replacement_index = original_index[rhs.index]
-                    self._missing_mask = (
-                        pd.Series(rhs.index, index=rhs.index)
-                        .reindex(pd.RangeIndex(_data.shape[0]))
-                        .isna()
-                    )
-                for key in ("lhs", "rhs", "root"):
-                    if hasattr(output, key):
-                        df = getattr(output, key)
-                        df.index = replacement_index
             if not isinstance(output, formulaic.ModelMatrix):
                 if (
                     len(output) == 2
@@ -645,25 +973,72 @@ class FormulaManager:
             return output
 
     def get_linear_constraints(
-        self, constraints: np.ndarray | str | Sequence[str], variable_names: list[str]
+        self,
+        constraints: np.ndarray | str | Sequence[str],
+        variable_names: list[str],
+        *,
+        func: str | None = None,
+        names: tuple[str, str] | str = ("r_matrix", "q_matrix"),
     ):
         """
         Get the linear constraints from the constraints and variable names.
 
         Parameters
         ----------
-        constraints : ndarray, str, list[str]
-            The constraints either as an array, a string, or a list of strings.
-            Single strings can be comma-separated so that multiple constraints
-            can be passed in this format.
-        variable_names : list[str]
+        constraints : str, list of str, dict, array_like or tuple
+            The constraints. A string can hold several constraints separated
+            by commas, and a list can hold one constraint per string. A dict
+            maps variable names to the values they are constrained to. An
+            array_like is the constraint matrix, with one row per constraint
+            and one column per variable, and constrains each row to 0. A
+            tuple holds the constraint matrix and the constraint values.
+
+            The columns of a DataFrame constraint matrix, or the index of a
+            Series that holds one constraint, are matched to
+            `variable_names`, and the index of pandas constraint values to the
+            index of a DataFrame constraint matrix, see
+            :ref:`labelled_inputs`.
+
+            .. versionchanged:: 0.16.0
+
+               With formulaic, a sign directly after an operator, "=" or ","
+               is accepted, for example "x = -0.7", "x = 0.7, -z = 0.1",
+               "x + -z = 0", "x = 2 * -z" or "x = +0.7", and so are numbers
+               in scientific notation, such as "x = 1e-3". They give the same
+               constraints as with patsy. They raised a FormulaSyntaxError or
+               a KeyError.
+        variable_names : sequence of str
             The ordered list of variable names.
+        func : str, optional
+            The name of the function that the user called, used in the
+            messages about labelled inputs. The default is
+            "FormulaManager.get_linear_constraints".
+        names : tuple of str or str, optional
+            The names of the constraint matrix and of the constraint values
+            in `func`, used in the messages about labelled inputs. A str is
+            the name of the argument that holds the constraints.
 
         Returns
         -------
         LinearConstraintValues
-            The constraint matrix, constraint values, and variable names.
+            The constraint matrix, constraint values, and variable names. The
+            matrix is a float array with one row per constraint, and the
+            values are a float array with one row and one column per
+            constraint.
+
+            .. versionchanged:: 0.16.0
+
+               With formulaic, the matrix and the values are always float
+               arrays, as with patsy. They were integer arrays when the
+               input was integer.
         """
+        if isinstance(constraints, list) and len(constraints) == 0:
+            raise ValueError("Constraints must be non-empty")
+        if func is None:
+            func = "FormulaManager.get_linear_constraints"
+        constraints = _match_constraint_labels(
+            constraints, variable_names, func, names
+        )
         if self._using_patsy:
             from patsy.design_info import DesignInfo
 
@@ -676,9 +1051,6 @@ class FormulaManager:
         else:  # self._engine == "formulaic"
             # Handle list of constraints, which is not supported by formulaic
             if isinstance(constraints, list):
-                if len(constraints) == 0:
-                    raise ValueError("Constraints must be non-empty")
-
                 if isinstance(constraints[0], str):
                     if not all(isinstance(c, str) for c in constraints):
                         raise ValueError(
@@ -689,6 +1061,8 @@ class FormulaManager:
                     _constraints = np.array(constraints)
             else:
                 _constraints = constraints
+            if isinstance(_constraints, str):
+                _constraints = _formulaic_signs(_formulaic_numbers(_constraints))
             if isinstance(_constraints, tuple):
                 _constraints = (
                     _constraints[0],
@@ -697,9 +1071,10 @@ class FormulaManager:
             lc_f = formulaic.utils.constraints.LinearConstraints.from_spec(
                 _constraints, variable_names=list(variable_names)
             )
+            values = np.asarray(lc_f.constraint_values, dtype=float)
             return LinearConstraintValues(
-                constraint_matrix=lc_f.constraint_matrix,
-                constraint_values=np.atleast_2d(lc_f.constraint_values).T,
+                constraint_matrix=np.asarray(lc_f.constraint_matrix, dtype=float),
+                constraint_values=np.atleast_2d(values).T,
                 variable_names=lc_f.variable_names,
             )
 
@@ -709,29 +1084,32 @@ class FormulaManager:
 
         Returns
         -------
-        EvalEnvironment or dict
-            A formula-engine-dependent empty evaluation environment.
-        """
-        if self._using_patsy:
-            from patsy.eval import EvalEnvironment
+        dict
+            An empty dict, which ``get_matrices`` uses as an evaluation
+            environment that holds no variables.
 
-            return EvalEnvironment({})
-        else:
-            return {}
+            .. versionchanged:: 0.16.0
+
+               Also a dict with patsy. It was a patsy ``EvalEnvironment``,
+               which is deprecated as an evaluation environment, so using it
+               raised a FutureWarning.
+        """
+        return {}
 
     def remove_intercept(self, terms):
         """
-        Remove intercept from Patsy terms.
+        Remove the intercept from a list of terms.
 
         Parameters
         ----------
-        terms : list[Term]
-            A list of terms that might have an intercept
+        terms : list of Term
+            Terms of the formula engine in use, which might include the
+            intercept. The list is changed in place.
 
         Returns
         -------
-        list[Term]
-            The terms with the intercept removed, if present.
+        list of Term
+            The same list, without the intercept.
         """
         intercept = self.intercept_term
         if intercept in terms:
@@ -757,7 +1135,7 @@ class FormulaManager:
 
     def intercept_idx(self, spec):
         """
-        Returns boolean array index indicating which column holds the intercept.
+        Returns boolean array index indicating which term is the intercept.
 
         Parameters
         ----------
@@ -767,7 +1145,9 @@ class FormulaManager:
         Returns
         -------
         ndarray
-            Boolean array index indicating which column holds the intercept.
+            Boolean array with one element per term of the specification, in
+            the order of its terms, that is True for the intercept. A term
+            can have several columns, so this indexes terms, not columns.
         """
         from numpy import array
 
@@ -781,10 +1161,11 @@ class FormulaManager:
         Parameters
         ----------
         action : str, optional
-            The action to take on missing values, e.g., "drop" or "raise".
-        types : Sequence[Any], optional
-            The types of missing values to consider, e.g., "None" or "NaN".
-            Only used when using patsy.
+            The action to take on missing values: "drop" or "raise", and with
+            formulaic also "ignore".
+        types : sequence of str, optional
+            The types of missing values to consider, e.g., "None" or "NaN"
+            (the default is both). Only used when using patsy.
 
         Returns
         -------
@@ -821,15 +1202,16 @@ class FormulaManager:
             return formulaic.Formula(formula)
 
     def _ensure_spec(self, spec_or_frame):
-        if not isinstance(spec_or_frame, self.model_spec_type):
-            return self.get_model_spec(spec_or_frame)
-        if not isinstance(spec_or_frame, self.model_spec_type):
+        if isinstance(spec_or_frame, self.model_spec_type):
+            return spec_or_frame
+        spec = self.get_model_spec(spec_or_frame, optional=True)
+        if not isinstance(spec, self.model_spec_type):
+            name = self.model_spec_type.__name__
             raise TypeError(
-                "spec_or_frame must be a ModelSpec or a DesignInfo when not a "
-                f"DataFrame. Expected a {self.model_spec_type.__name__}, got a "
-                f"{type(spec_or_frame).__name__}."
+                f"spec_or_frame must be a {name} or a DataFrame with a {name} "
+                f"attached, got a {type(spec_or_frame).__name__}."
             )
-        return spec_or_frame
+        return spec
 
     def get_term_names(self, spec_or_frame):
         """
@@ -843,7 +1225,7 @@ class FormulaManager:
 
         Returns
         -------
-        list[str]
+        list of str
             The list of term names.
         """
         spec = self._ensure_spec(spec_or_frame)
@@ -864,7 +1246,7 @@ class FormulaManager:
 
         Returns
         -------
-        list[str]
+        list of str
             The column names.
         """
         spec = self._ensure_spec(spec_or_frame)
@@ -882,7 +1264,7 @@ class FormulaManager:
 
         Returns
         -------
-        dict[str, slice]
+        dict of str to slice
             A dictionary mapping term names to location in the materialized formula.
         """
         spec = self._ensure_spec(spec_or_frame)
@@ -893,12 +1275,14 @@ class FormulaManager:
 
     def get_model_spec(self, frame, optional=False):
         """
-        Get the model specification attached to a DataFrame.
+        Get the model specification attached to a design matrix.
 
         Parameters
         ----------
-        frame : DataFrame
-            The frame to get the model specification from.
+        frame : DataFrame or ndarray
+            The design matrix to get the model specification from: a
+            DataFrame, or a NumPy design matrix (a patsy ``DesignMatrix`` or a
+            formulaic ``ModelMatrix``).
         optional : bool, optional
             Whether to return None if the frame does not have a model specification.
 
@@ -925,8 +1309,8 @@ class FormulaManager:
         ----------
         model_spec : ModelSpec or DesignInfo
             The model specification.
-        term : Term
-            The model term.
+        term : Term or str
+            The model term, or its name.
 
         Returns
         -------

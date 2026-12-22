@@ -4,11 +4,10 @@ Test AR Model
 
 from __future__ import annotations
 
-from statsmodels.compat.pandas import MONTH_END
-
 import datetime as dt
 from itertools import product
 from typing import NamedTuple
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal
@@ -16,12 +15,16 @@ import pandas as pd
 from pandas import Index, Series, date_range, period_range
 from pandas.testing import assert_series_equal
 import pytest
+from scipy import stats
 
+from statsmodels import option_context
 from statsmodels.datasets import macrodata, sunspots
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import OLS
+from statsmodels.stats.diagnostic import acorr_ljungbox
 from statsmodels.tools.sm_exceptions import (
     EstimationWarning,
+    LabelMatchingWarning,
     SpecificationWarning,
     ValueWarning,
 )
@@ -33,6 +36,7 @@ from statsmodels.tsa.ar_model import (
     InformationCriteria,
     ar_select_order,
 )
+from statsmodels.tsa.ardl import ARDL
 from statsmodels.tsa.arima_process import arma_generate_sample
 from statsmodels.tsa.deterministic import (
     DeterministicProcess,
@@ -51,7 +55,7 @@ SUNSPOTS_DATA = sunspots.load()
 
 def gen_ar_data(nobs):
     rs = np.random.RandomState(982739)
-    idx = pd.date_range(dt.datetime(1900, 1, 1), freq=MONTH_END, periods=nobs)
+    idx = pd.date_range(dt.datetime(1900, 1, 1), freq="ME", periods=nobs)
     return pd.Series(rs.standard_normal(nobs), index=idx), rs
 
 
@@ -301,7 +305,7 @@ def gen_data(nobs, nexog, pandas, seed=92874765):
     endog = rs.standard_normal(nobs)
     exog = rs.standard_normal((nobs, nexog)) if nexog else None
     if pandas:
-        index = pd.date_range(dt.datetime(1999, 12, 31), periods=nobs, freq=MONTH_END)
+        index = pd.date_range(dt.datetime(1999, 12, 31), periods=nobs, freq="ME")
         endog = pd.Series(endog, name="endog", index=index)
         if nexog:
             cols = [f"exog.{i}" for i in range(exog.shape[1])]
@@ -477,11 +481,16 @@ def test_parameterless_autoreg(close_figures):
             "append",
         ):
             continue
-        attr = getattr(res, attr)
-        if callable(attr):
-            attr()
+        value = getattr(res, attr)
+        if callable(value):
+            if attr == "test_serial_correlation":
+                # The default model_df will change
+                with pytest.warns(FutureWarning, match="default model_df"):
+                    value()
+            else:
+                value()
         else:
-            assert isinstance(attr, object)
+            assert isinstance(value, object)
 
 
 def test_predict_errors():
@@ -737,7 +746,7 @@ def test_ar_order_select():
     y = arma_generate_sample([1, -0.75, 0.3], [1], 100, distrvs=rs.standard_normal)
     ts = Series(
         y,
-        index=date_range(start=dt.datetime(1990, 1, 1), periods=100, freq=MONTH_END),
+        index=date_range(start=dt.datetime(1990, 1, 1), periods=100, freq="ME"),
     )
     res = ar_select_order(ts, maxlag=12, ic="aic")
     assert tuple(res.ar_lags) == (1, 2)
@@ -824,7 +833,7 @@ def test_equiv_dynamic():
     res = mod.fit()
     pred0 = res.predict(500, 800, dynamic=0)
     pred1 = res.predict(500, 800, dynamic=True)
-    idx = pd.date_range(dt.datetime(2000, 1, 30), periods=1001, freq=MONTH_END)
+    idx = pd.date_range(dt.datetime(2000, 1, 30), periods=1001, freq="ME")
     y = pd.Series(y, index=idx)
     mod = AutoReg(y, 1)
     res = mod.fit()
@@ -873,7 +882,7 @@ def test_predict_seasonal():
         y[i] = 10 + 0.9 * y[i - 1] + e[i] + effects[i % 12]
     ys = pd.Series(
         y,
-        index=pd.date_range(dt.datetime(1950, 1, 1), periods=1001, freq=MONTH_END),
+        index=pd.date_range(dt.datetime(1950, 1, 1), periods=1001, freq="ME"),
     )
 
     mod = AutoReg(ys, 1, seasonal=True)
@@ -888,14 +897,14 @@ def test_predict_seasonal():
     for i in range(1, 201):
         direct[i] = direct[i - 1] * ar + c + seasons[(900 + i) % 12]
     direct = pd.Series(
-        direct, index=pd.date_range(ys.index[900], periods=201, freq=MONTH_END)
+        direct, index=pd.date_range(ys.index[900], periods=201, freq="ME")
     )
     assert_series_equal(pred, direct)
 
     pred = res.predict(900, dynamic=False)
     direct = y[899:-1] * ar + c + seasons[np.arange(900, 1001) % 12]
     direct = pd.Series(
-        direct, index=pd.date_range(ys.index[900], periods=101, freq=MONTH_END)
+        direct, index=pd.date_range(ys.index[900], periods=101, freq="ME")
     )
     assert_series_equal(pred, direct)
 
@@ -910,7 +919,7 @@ def test_predict_exog():
         y[i] = 10 + 0.9 * y[i - 1] - 0.5 * y[i - 3] + e[i] + x[i].sum()
     ys = pd.Series(
         y,
-        index=pd.date_range(dt.datetime(1950, 1, 1), periods=1001, freq=MONTH_END),
+        index=pd.date_range(dt.datetime(1950, 1, 1), periods=1001, freq="ME"),
     )
     xdf = pd.DataFrame(x, columns=["x0", "x1"], index=ys.index)
     mod = AutoReg(ys, [1, 3], trend="c", exog=xdf)
@@ -925,7 +934,7 @@ def test_predict_exog():
     phi_2 = ar.iloc[1]
     direct = c + phi_1 * y[899:-1] + phi_2 * y[897:-3]
     direct += ex[0] * x[900:, 0] + ex[1] * x[900:, 1]
-    idx = pd.date_range(ys.index[900], periods=101, freq=MONTH_END)
+    idx = pd.date_range(ys.index[900], periods=101, freq="ME")
     direct = pd.Series(direct, index=idx)
     assert_series_equal(pred, direct)
     exog_oos = rs.standard_normal((100, 2))
@@ -945,7 +954,7 @@ def test_predict_exog():
             direct[i] += exog_oos[i - 101] @ ex
 
     direct = pd.Series(
-        direct, index=pd.date_range(ys.index[900], periods=201, freq=MONTH_END)
+        direct, index=pd.date_range(ys.index[900], periods=201, freq="ME")
     )
     assert_series_equal(pred, direct)
 
@@ -958,7 +967,7 @@ def test_predict_irregular_ar():
     for i in range(3, 1001):
         y[i] = 10 + 0.9 * y[i - 1] - 0.5 * y[i - 3] + e[i]
     ys = pd.Series(
-        y, index=pd.date_range(dt.datetime(1950, 1, 1), periods=1001, freq=MONTH_END)
+        y, index=pd.date_range(dt.datetime(1950, 1, 1), periods=1001, freq="ME")
     )
     mod = AutoReg(ys, [1, 3], trend="ct")
     res = mod.fit()
@@ -974,13 +983,13 @@ def test_predict_irregular_ar():
     for i in range(3, 201):
         direct[i] = c + t * (901 + i) + ar[0] * direct[i - 1] + ar[1] * direct[i - 3]
     direct = pd.Series(
-        direct, index=pd.date_range(ys.index[900], periods=201, freq=MONTH_END)
+        direct, index=pd.date_range(ys.index[900], periods=201, freq="ME")
     )
     assert_series_equal(pred, direct)
 
     pred = res.predict(900)
     direct = c + t * np.arange(901, 901 + 101) + ar[0] * y[899:-1] + ar[1] * y[897:-3]
-    idx = pd.date_range(ys.index[900], periods=101, freq=MONTH_END)
+    idx = pd.date_range(ys.index[900], periods=101, freq="ME")
     direct = pd.Series(direct, index=idx)
     assert_series_equal(pred, direct)
 
@@ -995,12 +1004,12 @@ def test_forecast_start_end_equiv(dynamic):
     for i in range(1, 1001):
         y[i] = 10 + 0.9 * y[i - 1] + e[i] + effects[i % 12]
     ys = pd.Series(
-        y, index=pd.date_range(dt.datetime(1950, 1, 1), periods=1001, freq=MONTH_END)
+        y, index=pd.date_range(dt.datetime(1950, 1, 1), periods=1001, freq="ME")
     )
     mod = AutoReg(ys, 1, seasonal=True)
     res = mod.fit()
     pred_int = res.predict(1000, 1020, dynamic=dynamic)
-    dates = pd.date_range(dt.datetime(1950, 1, 1), periods=1021, freq=MONTH_END)
+    dates = pd.date_range(dt.datetime(1950, 1, 1), periods=1021, freq="ME")
     pred_dates = res.predict(dates[1000], dates[1020], dynamic=dynamic)
     assert_series_equal(pred_int, pred_dates)
 
@@ -1076,7 +1085,7 @@ def test_autoreg_plot_err(close_figures):
 
 
 def test_autoreg_resids():
-    idx = pd.date_range(dt.datetime(1900, 1, 1), periods=250, freq=MONTH_END)
+    idx = pd.date_range(dt.datetime(1900, 1, 1), periods=250, freq="ME")
     rs = np.random.RandomState(982733)
     idx_dates = sorted(rs.choice(idx, size=100, replace=False))
     e = rs.standard_normal(250)
@@ -1222,6 +1231,92 @@ def test_get_prediction_oos_start(start):
     pd.testing.assert_index_equal(prediction.predicted_mean.index, index[start:13])
 
 
+@pytest.mark.parametrize("model", [AutoReg, ARDL])
+@pytest.mark.parametrize(
+    "start,end,dynamic,first_recursive",
+    [
+        (4, 7, True, 4),
+        (4, 10, 2, 6),
+        (4, 10, "2000-07", 6),
+        (0, 8, np.bool_(True), 3),  # predictions start after hold_back
+        (4, 10, 0, 4),  # offset zero is distinct from False
+        (4, 10, np.bool_(False), 8),
+        (4, 10, 12, 8),  # there are no actual observations beyond the sample
+        (10, 12, True, 8),
+    ],
+)
+def test_dynamic_prediction_variance(model, start, end, dynamic, first_recursive):
+    y = [2.0, 7.0, 1.0, 3.0, -1.0, 5.0, 2.0, 4.0]
+    index = pd.date_range("2000-01-01", periods=len(y), freq="MS")
+    res = model(pd.Series(y, index=index), 1, hold_back=3).fit()
+    pred = res.get_prediction(start, end, dynamic=dynamic)
+    phi = res.params.iloc[1]
+
+    # For an AR(1), each recursive step adds a new innovation and carries
+    # forward phi times the preceding forecast error.
+    variance = res.sigma2
+    expected = []
+    for t in range(min(start, first_recursive), end + 1):
+        if t > first_recursive:
+            variance = res.sigma2 + phi**2 * variance
+        if t >= start:
+            expected.append(variance if t >= 3 else np.nan)
+    assert_allclose(pred.var_pred_mean, expected)
+
+
+@pytest.mark.parametrize("model", [AutoReg, ARDL])
+@pytest.mark.parametrize(
+    "lags",
+    [2, [1, 3], [2]],
+    ids=["lags-2", "lags-1-3", "lag-2-only"],
+)
+@pytest.mark.parametrize(
+    "start,end,dynamic,first_recursive",
+    [
+        (10, 20, True, 10),
+        (10, 20, 3, 13),
+        (0, 12, True, 4),  # predictions start after hold_back
+        (30, 45, True, 30),  # recursive steps cross into the out-of-sample period
+        (45, 50, True, 40),  # the window starts after the first recursive step
+        (10, 45, False, 40),
+    ],
+)
+def test_dynamic_prediction_variance_ar_polynomial(
+    model, lags, start, end, dynamic, first_recursive
+):
+    nobs, hold_back = 40, 4
+    rng = np.random.default_rng(20261128)
+    y = arma_generate_sample(
+        [1, -0.5, -0.2, 0.3], [1], nobs, distrvs=rng.standard_normal
+    )
+    index = pd.date_range("2000-01-01", periods=nobs, freq="MS")
+    res = model(pd.Series(y, index=index), lags, hold_back=hold_back).fit()
+    pred = res.get_prediction(start, end, dynamic=dynamic)
+
+    ar_lags = [1, 2] if lags == 2 else lags
+    phi = dict(zip(ar_lags, res.params.iloc[1 : 1 + len(ar_lags)], strict=True))
+    # The test is only informative if every AR coefficient is clearly non-zero.
+    assert min(abs(value) for value in phi.values()) > 0.1
+
+    # The psi-weights of the AR polynomial: psi_0 = 1 and
+    # psi_j = sum_i phi_i psi_{j-i}. Variances accumulate from the first
+    # recursive prediction.
+    n_steps = end - first_recursive + 1
+    psi = [1.0]
+    for j in range(1, max(n_steps, 1)):
+        psi.append(sum(value * psi[j - lag] for lag, value in phi.items() if j >= lag))
+    cumulative = res.sigma2 * np.cumsum(np.square(psi))
+    expected = []
+    for t in range(start, end + 1):
+        if t < hold_back:
+            expected.append(np.nan)
+        elif t < first_recursive:
+            expected.append(res.sigma2)
+        else:
+            expected.append(cumulative[t - first_recursive])
+    assert_allclose(pred.var_pred_mean, expected)
+
+
 def test_invalid_dynamic(ar2):
     mod = AutoReg(ar2, 2, trend="c")
     res = mod.fit()
@@ -1351,7 +1446,7 @@ def append_data():
     x_oos = rs.standard_normal((10, 3))
     y_oos = rs.standard_normal(10)
     index = pd.date_range(
-        "2020-1-1", periods=y.shape[0] + y_oos.shape[0], freq=MONTH_END
+        "2020-1-1", periods=y.shape[0] + y_oos.shape[0], freq="ME"
     )
     y = pd.Series(y, index=index[: y.shape[0]], name="y")
     x = pd.DataFrame(
@@ -1458,6 +1553,25 @@ def test_autoreg_append_deterministic(append_data):
         deterministic=dp.apply(y_both.index),
     ).fit()
     assert_allclose(res_append.params, res_direct.params)
+
+
+@pytest.mark.parametrize("refit", [True, False])
+def test_autoreg_append_1d_exog(append_data, refit):
+    # A 1-D ndarray exog is accepted by the model, so append must accept it too
+    y = np.asarray(append_data.y)
+    y_oos = np.asarray(append_data.y_oos)
+    x = np.asarray(append_data.x)[:, 0]
+    x_oos = np.asarray(append_data.x_oos)[:, 0]
+    res = AutoReg(y, lags=2, exog=x).fit()
+    res_append = res.append(y_oos, exog=x_oos, refit=refit)
+    res_direct = AutoReg(
+        np.concatenate([y, y_oos]), lags=2, exog=np.concatenate([x, x_oos])
+    )
+    params = res_direct.fit().params if refit else res.params
+    assert_allclose(res_append.params, params, rtol=1e-12)
+    assert_allclose(
+        res_append.fittedvalues, res_direct.predict(params)[2:], rtol=1e-12
+    )
 
 
 def test_no_obs_for_adjustment():
@@ -1600,6 +1714,38 @@ def test_autoreg_lags_sequence_forms(lags):
     expected = np.linalg.lstsq(reg, y[3:], rcond=None)[0]
     assert_allclose(np.asarray(res.params), expected, rtol=1e-10)
     assert res.ar_lags == [1, 3]
+
+
+@pytest.mark.parametrize(
+    "lags",
+    [np.array(2), np.array(2, dtype=np.int32), np.array(2.0)],
+    ids=["0d-int64", "0d-int32", "0d-float"],
+)
+def test_autoreg_lags_0d_array(lags):
+    # A 0-d array is a number of lags, as the number it holds is. It is
+    # iterable, so it raised "iteration over a 0-d array"
+    y, _ = _contract_ar_data()
+    res = AutoReg(y, lags).fit()
+    reg = np.column_stack([np.ones(118), y[1:-1], y[:-2]])
+    expected = np.linalg.lstsq(reg, y[2:], rcond=None)[0]
+    assert_allclose(np.asarray(res.params), expected, rtol=1e-10)
+    assert res.ar_lags == [1, 2]
+
+
+@pytest.mark.parametrize(
+    "lags, exception, match",
+    [
+        (np.array(True), TypeError, "lags must be integer_like"),
+        (np.array(2.5), TypeError, "lags must be integer_like"),
+        (np.array(-1), ValueError, "lags must be a non-negative scalar"),
+    ],
+    ids=["0d-bool", "0d-non-integral", "0d-negative"],
+)
+def test_autoreg_lags_0d_array_invalid(lags, exception, match):
+    # A 0-d array is checked as the number it holds
+    y, _ = _contract_ar_data()
+    with pytest.raises(exception, match=match):
+        AutoReg(y, lags)
 
 
 @pytest.mark.parametrize(
@@ -1754,3 +1900,288 @@ def test_autoreg_range_index_plot_predict(index, close_figures):
     assert len(ax.collections) == 0
     with pytest.raises(ValueError, match="in_sample is False but there are no"):
         res.plot_predict(in_sample=False)
+
+
+def test_predict_dynamic_key_covers_several_dates():
+    # A dynamic date key that covers several dates (all of April 2001 in daily
+    # data) gives a slice of locations, which raised a TypeError. Dynamic
+    # prediction begins at the first date of the key.
+    rng = np.random.default_rng(20261121)
+    index = pd.date_range("2000-01-01", periods=500, freq="D")
+    y = pd.Series(rng.standard_normal(500).cumsum(), index=index)
+    res = AutoReg(y, 1).fit()
+    loc = 366 + 31 + 28 + 31
+    assert index[loc] == pd.Timestamp("2001-04-01")
+    pred = res.predict(start=10, dynamic="2001-04")
+    expected = res.predict(start=10, dynamic=loc - 10)
+    assert_allclose(pred, expected, rtol=1e-12)
+    pd.testing.assert_index_equal(pred.index, index[10:])
+
+
+def _ljung_box_reference(resid, nlags, model_df):
+    # The Ljung-Box statistic, its test degree of freedom and p-value
+    lb = acorr_ljungbox(resid, lags=nlags, model_df=model_df)
+    df = np.maximum(np.arange(1, nlags + 1) - model_df, 0)
+    pvalue = np.full(nlags, np.nan)
+    pvalue[df > 0] = stats.chi2.sf(lb["lb_stat"].to_numpy()[df > 0], df[df > 0])
+    return lb["lb_stat"].to_numpy(), pvalue, df
+
+
+@pytest.mark.parametrize("lags", [None, 1, 6])
+@pytest.mark.parametrize("model_df", [None, "regressors", "ar", 0, 2])
+def test_test_serial_correlation_ljung_box(lags, model_df):
+    # The statistics were all NaN since 0.14.0
+    rng = np.random.default_rng(20261121)
+    nobs = 250
+    y = np.zeros(nobs)
+    e = rng.standard_normal(nobs)
+    for t in range(2, nobs):
+        y[t] = 0.4 * y[t - 1] - 0.3 * y[t - 2] + e[t]
+    res = AutoReg(y, 2, trend="c").fit()
+    if model_df is None:
+        with pytest.warns(FutureWarning, match="default model_df will change"):
+            sc = res.test_serial_correlation(lags=lags)
+    else:
+        sc = res.test_serial_correlation(lags=lags, model_df=model_df)
+
+    # The residuals of the regression on a constant and two lags
+    x = np.column_stack([np.ones(nobs - 2), y[1:-1], y[:-2]])
+    resid = OLS(y[2:], x).fit().resid
+    # Default lags: min(10, nobs // 5) of the 248 residuals. The default
+    # model_df, "regressors", is df_model, the three parameters; "ar" is the
+    # two autoregressive lags.
+    nlags = 10 if lags is None else lags
+    mdf = {None: 3, "regressors": 3, "ar": 2}.get(model_df, model_df)
+    stat, pvalue, df = _ljung_box_reference(resid, nlags, mdf)
+
+    assert list(sc.columns) == ["Ljung-Box", "LB P-value", "DF"]
+    assert sc.index.name == "Lag"
+    assert_allclose(sc.index, np.arange(1, nlags + 1))
+    assert_allclose(sc["Ljung-Box"], stat, rtol=1e-8)
+    assert_allclose(sc["LB P-value"], pvalue, rtol=1e-8)
+    assert_allclose(sc["DF"], df)
+    assert np.isfinite(sc["LB P-value"]).sum() == np.sum(df > 0)
+
+
+def test_test_serial_correlation_model_df_options():
+    # The FutureWarning for the default points at the caller, "ar" without
+    # autoregressive lags is 0, and other strings raise
+    rng = np.random.default_rng(20261124)
+    y = rng.standard_normal(120)
+    res = AutoReg(y, [1, 3], trend="c").fit()
+    with pytest.warns(FutureWarning, match="default model_df will change") as rec:
+        res.test_serial_correlation(lags=6)
+    assert rec[0].filename == __file__
+    resid = res.resid
+    lb = acorr_ljungbox(resid, lags=6, model_df=2)
+    assert_allclose(
+        res.test_serial_correlation(lags=6, model_df="ar")["Ljung-Box"],
+        lb["lb_stat"],
+        rtol=1e-12,
+    )
+    assert_allclose(
+        res.test_serial_correlation(lags=6, model_df="ar")["DF"],
+        np.maximum(np.arange(1, 7) - 2, 0),
+    )
+    res0 = AutoReg(y, 0, trend="c").fit()
+    sc_ar = res0.test_serial_correlation(lags=6, model_df="ar")
+    sc_zero = res0.test_serial_correlation(lags=6, model_df=0)
+    pd.testing.assert_frame_equal(sc_ar, sc_zero)
+    with pytest.raises(ValueError, match="model_df"):
+        res.test_serial_correlation(model_df="lags")
+
+
+def test_diagnostic_summary_serial_correlation():
+    # The serial correlation table was missing since 0.14.0; its rows are
+    # the lags with a positive test degree of freedom
+    rng = np.random.default_rng(20261122)
+    nobs = 300
+    y = np.zeros(nobs)
+    e = rng.standard_normal(nobs)
+    for t in range(1, nobs):
+        y[t] = 0.6 * y[t - 1] + e[t]
+    res = AutoReg(y, 1, trend="ct").fit()
+    tab = res.diagnostic_summary().tables[0]
+    assert tab.title == "Test of No Serial Correlation"
+    rows = np.array([[cell.data for cell in row] for row in tab[1:]], dtype=float)
+
+    x = np.column_stack([np.ones(nobs - 1), np.arange(2, nobs + 1), y[:-1]])
+    resid = OLS(y[1:], x).fit().resid
+    # Ten lags (299 // 5 > 10) and three parameters: lags 4, ..., 10
+    stat, pvalue, df = _ljung_box_reference(resid, 10, 3)
+    assert_allclose(rows[:, 0], np.arange(4, 11))
+    assert_allclose(rows[:, 1], stat[3:], rtol=1e-8)
+    assert_allclose(rows[:, 2], pvalue[3:], rtol=1e-8)
+    assert_allclose(rows[:, 3], df[3:])
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [np.int64(3), np.int32(3), np.array(3), 3.0],
+    ids=["int64", "int32", "0d-array", "float"],
+)
+@pytest.mark.parametrize("use_pandas", [False, True])
+def test_autoreg_forecast_int_like_steps(steps, use_pandas):
+    # A 0-d integer array and an integral float are a number of steps, as an
+    # int is. They were the location of the last forecast, which raised.
+    rng = np.random.default_rng(20261126)
+    y = rng.standard_normal(100)
+    if use_pandas:
+        y = pd.Series(y, index=pd.date_range("2000-01-01", periods=100, freq="MS"))
+    res = AutoReg(y, 2).fit()
+    fcast = res.forecast(steps)
+    # The AR(2) recursion by hand
+    const, phi1, phi2 = np.asarray(res.params)
+    path = list(np.asarray(y)[-2:])
+    for _ in range(3):
+        path.append(const + phi1 * path[-1] + phi2 * path[-2])
+    assert_allclose(np.asarray(fcast), path[2:], rtol=1e-10)
+    if use_pandas:
+        expected = pd.date_range("2008-05-01", periods=3, freq="MS")
+        pd.testing.assert_index_equal(fcast.index, expected)
+
+
+@pytest.mark.parametrize("steps", [True, np.True_], ids=["True", "np.True_"])
+@pytest.mark.parametrize("use_pandas", [False, True])
+def test_autoreg_forecast_bool_steps(steps, use_pandas):
+    # A bool is not a number of steps: True was one step. It is the location
+    # of the last forecast, which raises.
+    rng = np.random.default_rng(20261126)
+    y = rng.standard_normal(100)
+    if use_pandas:
+        y = pd.Series(y, index=pd.date_range("2000-01-01", periods=100, freq="MS"))
+    res = AutoReg(y, 2).fit()
+    with pytest.raises(TypeError if use_pandas else KeyError):
+        res.forecast(steps)
+
+
+NUMPY_BOOLS = [
+    (np.True_, True),
+    (np.False_, False),
+    (np.array(True), True),
+    (np.array(False), False),
+]
+NUMPY_BOOL_IDS = ["np.True_", "np.False_", "0-d True", "0-d False"]
+
+
+@pytest.mark.parametrize("dynamic, expected", NUMPY_BOOLS, ids=NUMPY_BOOL_IDS)
+def test_predict_dynamic_numpy_bool(ar2, dynamic, expected):
+    # A NumPy bool was taken as an integer offset: np.False_ as 0 (all
+    # predictions dynamic) and np.True_ as 1 (dynamic from the second one)
+    res = AutoReg(ar2, 2, trend="c").fit()
+    pred = res.predict(start=10, dynamic=dynamic)
+    assert_allclose(pred, res.predict(start=10, dynamic=expected), rtol=1e-12)
+    other = res.predict(start=10, dynamic=not expected)
+    assert np.max(np.abs(pred - other)) > 1e-3
+
+
+# Labelled exog_oos. Its rows are the periods after the sample and its columns
+# the exog of the model. They are paired by position, with a
+# LabelMatchingWarning where matching them to the index of these periods and
+# to the exog names of the model changes the forecasts, and matched with the
+# option future.match_labels on.
+AR_LABEL_CALLS = {
+    "forecast": lambda res, exog: res.forecast(3, exog=exog),
+    "predict": lambda res, exog: res.predict(start=60, end=62, exog_oos=exog),
+    "get_prediction": lambda res, exog: res.get_prediction(
+        start=58, end=62, exog_oos=exog
+    ).predicted_mean,
+}
+
+
+def _ar_label_data():
+    rng = np.random.default_rng(20261221)
+    index = date_range("2000-01-01", periods=60, freq="MS")
+    exog = pd.DataFrame(
+        rng.standard_normal((60, 2)), index=index, columns=["a", "b"]
+    )
+    endog = exog["a"] - 0.5 * exog["b"] + rng.standard_normal(60)
+    future = date_range(index[-1], periods=6, freq="MS")[1:]
+    new = pd.DataFrame(
+        rng.standard_normal((5, 2)), index=future, columns=["a", "b"]
+    )
+    return endog, exog, new
+
+
+def _check_label_warnings(record):
+    found = [w for w in record if issubclass(w.category, LabelMatchingWarning)]
+    assert [w.filename for w in found] == [__file__]
+
+
+@pytest.mark.parametrize("rows", [3, 5])
+@pytest.mark.parametrize("how", ["rows", "columns"])
+@pytest.mark.parametrize("call", list(AR_LABEL_CALLS))
+def test_exog_oos_labels_reordered(call, how, rows):
+    endog, exog, new = _ar_label_data()
+    res = AutoReg(endog, 2, exog=exog).fit()
+    new = new.iloc[:rows]
+    reordered = new.iloc[::-1] if how == "rows" else new[["b", "a"]]
+    positional = AR_LABEL_CALLS[call](res, reordered.to_numpy())
+    pattern = rf"AutoRegResults\.{call} pairs"
+    with pytest.warns(LabelMatchingWarning, match=pattern) as record:
+        actual = AR_LABEL_CALLS[call](res, reordered)
+    _check_label_warnings(record)
+    assert_allclose(actual, positional, rtol=1e-12)
+    expected = AR_LABEL_CALLS[call](res, new)
+    with option_context("future.match_labels", True):
+        actual = AR_LABEL_CALLS[call](res, reordered)
+    assert_allclose(actual, expected, rtol=1e-12)
+    assert not np.allclose(positional, expected)
+
+
+@pytest.mark.parametrize("how", ["rows", "columns"])
+def test_exog_oos_labels_different(how):
+    endog, exog, new = _ar_label_data()
+    res = AutoReg(endog, 2, exog=exog).fit()
+    new = new.iloc[:3]
+    if how == "rows":
+        other = new.set_axis(date_range("1990-01-01", periods=3, freq="MS"))
+    else:
+        other = new.set_axis(["c", "d"], axis=1)
+    with pytest.warns(LabelMatchingWarning, match="different labels") as record:
+        actual = res.forecast(3, exog=other)
+    _check_label_warnings(record)
+    assert_allclose(actual, res.forecast(3, exog=new), rtol=1e-12)
+    with option_context("future.match_labels", True):
+        with pytest.raises(ValueError, match="different labels"):
+            res.forecast(3, exog=other)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("case", ["identical", "default index", "array", "in sample"])
+def test_exog_oos_labels_unchanged(case, option):
+    endog, exog, new = _ar_label_data()
+    res = AutoReg(endog, 2, exog=exog).fit()
+    new = new.iloc[:3]
+    expected = res.forecast(3, exog=new.to_numpy())
+    exog_oos = {
+        "identical": new,
+        "default index": new.reset_index(drop=True),
+        "array": new.to_numpy(),
+        "in sample": new.iloc[::-1],
+    }[case]
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        if case == "in sample":
+            # exog_oos is not used without out-of-sample forecasts
+            actual = res.predict(start=50, end=59, exog_oos=exog_oos)
+            expected = res.predict(start=50, end=59)
+        else:
+            actual = res.forecast(3, exog=exog_oos)
+    assert_allclose(actual, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_exog_oos_labels_series(option):
+    endog, exog, new = _ar_label_data()
+    res = AutoReg(endog, 1, exog=exog["a"]).fit()
+    reordered = new["a"].iloc[:3].iloc[::-1]
+    with option_context("future.match_labels", option):
+        if option:
+            actual = res.forecast(3, exog=reordered)
+            expected = res.forecast(3, exog=new["a"].iloc[:3])
+        else:
+            with pytest.warns(LabelMatchingWarning, match="forecast pairs"):
+                actual = res.forecast(3, exog=reordered)
+            expected = res.forecast(3, exog=reordered.to_numpy())
+    assert_allclose(actual, expected, rtol=1e-12)

@@ -27,6 +27,8 @@ import numpy as np
 import pandas as pd
 from scipy.stats import boxcox
 
+from statsmodels.tools.validation import array_like, is_int_like
+from statsmodels.tools.validation.validation import _check_complex
 from statsmodels.tsa.seasonal._seasonal import DecomposeResult
 from statsmodels.tsa.stl._stl import STL
 from statsmodels.tsa.tsatools import freq_to_period
@@ -49,7 +51,13 @@ class MSTL:
     Parameters
     ----------
     endog : array_like
-        Data to be decomposed. Must be squeezable to 1-d.
+        Data to be decomposed, 1-d or a single column.
+
+        .. deprecated:: 0.16.0
+
+           An endog with a leading dimension of size 1, such as a
+           ``(1, nobs)`` row, gives a ``FutureWarning`` and will raise a
+           ``ValueError`` after statsmodels 0.18 is released.
     periods : int or sequence of int, optional
         Periodicity of the seasonal components. If None and endog is a pandas
         Series or DataFrame, attempts to determine from endog. If endog is a
@@ -59,6 +67,13 @@ class MSTL:
         Must be an odd integer, and should normally be >= 7 (default). If None
         then default values determined using 7 + 4 * np.arange(1, n + 1, 1)
         where n is number of seasonal components.
+
+        .. versionchanged:: 0.16.0
+
+           A float with an integral value, such as 7.0, or a 0-d integer
+           array is a single period or window, as an int is, for both
+           `periods` and `windows`. They raised a TypeError. A bool raises
+           a TypeError.
     lmbda : float or "auto", optional
         The lambda parameter for the Box-Cox transform to be applied to `endog`
         prior to decomposition. If None, no transform is applied. If "auto", a
@@ -74,11 +89,17 @@ class MSTL:
 
     Notes
     -----
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        Without ``periods``, a pandas endog with a PeriodIndex has the period
        of the frequency of its index, for example 12 for monthly periods,
        where it raised a ValueError.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------
@@ -127,8 +148,19 @@ class MSTL:
         iterate: int = 2,
         stl_kwargs: dict[str, int | bool | None] | None = None,
     ):
+        endog = _check_complex(endog, "endog")
         self.endog = endog
-        self._y = self._to_1d_array(endog)
+        shape = np.shape(endog)
+        if len(shape) > 1 and shape[0] == 1 and sum(s != 1 for s in shape) == 1:
+            warnings.warn(
+                "endog with a leading dimension of size 1, such as a (1, nobs) "
+                "row, is deprecated and will raise a ValueError after "
+                "statsmodels 0.18 is released. Pass a 1-d array or a column.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            endog = np.squeeze(np.asarray(endog))
+        self._y = array_like(endog, "endog", ndim=1, contiguous=True)
         self.nobs = self._y.shape[0]
         self.lmbda = lmbda
         self.est_lmbda = None
@@ -244,8 +276,8 @@ class MSTL:
     ) -> Sequence[int]:
         if periods is None:
             periods = (self._infer_period(),)
-        elif isinstance(periods, int):
-            periods = (periods,)
+        elif is_int_like(periods):
+            periods = (int(periods),)
         else:
             pass
         return periods
@@ -257,8 +289,8 @@ class MSTL:
     ) -> Sequence[int]:
         if windows is None:
             windows = self._default_seasonal_windows(num_seasons)
-        elif isinstance(windows, int):
-            windows = (windows,)
+        elif is_int_like(windows):
+            windows = (int(windows),)
         else:
             pass
         return windows
@@ -296,10 +328,3 @@ class MSTL:
     @staticmethod
     def _default_seasonal_windows(n: int) -> Sequence[int]:
         return tuple(7 + 4 * i for i in range(1, n + 1))  # See [1]
-
-    @staticmethod
-    def _to_1d_array(x):
-        y = np.ascontiguousarray(np.squeeze(np.asarray(x)), dtype=np.double)
-        if y.ndim != 1:
-            raise ValueError("y must be a 1d array")
-        return y

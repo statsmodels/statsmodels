@@ -1,5 +1,4 @@
-from statsmodels.compat.pandas import MONTH_END
-
+from contextlib import nullcontext
 import datetime as dt
 import re
 import warnings
@@ -30,7 +29,7 @@ from statsmodels.tsa.tests._contract import series_forms
 def data(request):
     rs = np.random.RandomState(987654321)
     err = rs.standard_normal(500)
-    index = pd.date_range("1980-1-1", freq=MONTH_END, periods=500)
+    index = pd.date_range("1980-1-1", freq="ME", periods=500)
     fourier = Fourier(12, 1)
     terms = fourier.in_sample(index)
     det = np.squeeze(np.asarray(terms @ np.array([[2], [1]])))
@@ -301,6 +300,30 @@ def test_get_prediction_assembled_by_hand(monthly, form, dynamic):
         pd.testing.assert_index_equal(pred.predicted_mean.index, expected_index)
 
 
+# (2, 1) and (10, 1) begin right after start: they used the seasonal at start
+# in every period; the others raised a ValueError from broadcasting
+@pytest.mark.parametrize("start, dynamic", [(2, 0), (2, 1), (2, 5), (10, 1)])
+def test_get_prediction_dynamic_first_period_raises(monthly, start, dynamic):
+    # The seasonal forecast repeats the period before the dynamic origin,
+    # which does not exist before observation PERIOD
+    res = STLForecast(monthly, AutoReg, model_kwargs=AR_KWARGS, period=PERIOD).fit()
+    with pytest.raises(ValueError, match="Dynamic prediction cannot begin before"):
+        res.get_prediction(start, NOBS + 5, dynamic=dynamic)
+
+
+def test_get_prediction_dynamic_after_first_period(monthly):
+    # The earliest dynamic origin, observation PERIOD, repeats the seasonal of
+    # the first period
+    res = STLForecast(monthly, AutoReg, model_kwargs=AR_KWARGS, period=PERIOD).fit()
+    seasonal, ar_res = _stl_ar_by_hand(monthly)
+    start, end, dynamic = PERIOD - 2, NOBS + 5, 2
+    pred = res.get_prediction(start, end, dynamic=dynamic)
+    ar_pred = ar_res.get_prediction(start, end, dynamic=dynamic)
+    locs = np.arange(start, end + 1)
+    expected = ar_pred.predicted_mean + _seasonal_by_hand(seasonal, PERIOD, locs)
+    assert_allclose(np.asarray(pred.predicted_mean), expected, rtol=1e-10)
+
+
 def test_date_string_index(monthly):
     # An index of date strings is read as dates, so that dates can locate
     # the seasonal part of the prediction
@@ -547,3 +570,113 @@ def test_forecast_date_steps(index_type, date_type):
         assert forecast.index[-1] == pd.Period("2010-03", freq="M")
     else:
         assert forecast.index[-1] == pd.Timestamp("2010-03-01")
+
+
+def test_get_prediction_dynamic_key_covers_several_dates():
+    # A dynamic date key that covers several dates (all of April 2001 in daily
+    # data) gives a slice of locations, which raised a TypeError. Dynamic
+    # prediction begins at the first date of the key.
+    rng = np.random.default_rng(20261121)
+    index = pd.date_range("2000-01-01", periods=500, freq="D")
+    seasonal = np.tile([1.0, 2.0, 0.0, -1.0, -2.0, 0.5, -0.5], 72)[:500]
+    y = pd.Series(seasonal + rng.standard_normal(500).cumsum(), index=index)
+    mod = STLForecast(y, ARIMA, model_kwargs={"order": (1, 0, 0)}, period=7)
+    res = mod.fit(fit_kwargs={"method": "yule_walker"})
+    loc = 366 + 31 + 28 + 31
+    assert index[loc] == pd.Timestamp("2001-04-01")
+    pred = res.get_prediction(start=10, dynamic="2001-04")
+    expected = res.get_prediction(start=10, dynamic=loc - 10)
+    assert_allclose(pred.predicted_mean, expected.predicted_mean, rtol=1e-12)
+    assert_allclose(pred.var_pred_mean, expected.var_pred_mean, rtol=1e-12)
+    pd.testing.assert_index_equal(pred.predicted_mean.index, index[10:])
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [np.int64(17), np.array(17), 17.0],
+    ids=["int64", "0d-array", "float"],
+)
+@pytest.mark.parametrize("form", ["ndarray", "series"])
+def test_forecast_int_like_steps(monthly, form, steps):
+    # A 0-d integer array and an integral float are a number of steps, as an
+    # int is. They are passed to the model as an int.
+    x = _stl_form(monthly, form)
+    res = STLForecast(x, AutoReg, model_kwargs=AR_KWARGS, period=PERIOD).fit()
+    seasonal, ar_res = _stl_ar_by_hand(monthly)
+    locs = np.arange(NOBS, NOBS + 17)
+    expected = ar_res.forecast(17) + _seasonal_by_hand(seasonal, NOBS, locs)
+    assert_allclose(np.asarray(res.forecast(steps)), expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("steps", [True, np.True_], ids=["True", "np.True_"])
+def test_forecast_bool_steps(monthly, steps):
+    # A bool is not a number of steps: True was one step. It is the location
+    # of the last forecast, which raises for a date index.
+    x = _stl_form(monthly, "series")
+    res = STLForecast(x, AutoReg, model_kwargs=AR_KWARGS, period=PERIOD).fit()
+    with pytest.raises(TypeError):
+        res.forecast(steps)
+
+
+@pytest.mark.parametrize(
+    "dynamic, expected",
+    [(np.True_, True), (np.False_, False), (np.array(True), True)],
+    ids=["np.True_", "np.False_", "0-d True"],
+)
+def test_get_prediction_dynamic_numpy_bool(dynamic, expected):
+    # A NumPy bool reached the integer checks: np.True_ was an offset of 1
+    # and np.False_ an offset of 0 (dynamic from the start)
+    rng = np.random.default_rng(20261126)
+    t = np.arange(96)
+    y = pd.Series(
+        10 + np.sin(2 * np.pi * t / 12) + np.cumsum(0.3 * rng.standard_normal(96)),
+        index=pd.date_range("2000-01-01", periods=96, freq="ME"),
+    )
+    res = STLForecast(y, AutoReg, model_kwargs={"lags": 2}, period=12).fit()
+    pred = res.get_prediction(start=40, end=80, dynamic=dynamic).predicted_mean
+    ref = res.get_prediction(start=40, end=80, dynamic=expected).predicted_mean
+    assert_allclose(pred, ref, rtol=1e-12)
+    other = res.get_prediction(start=40, end=80, dynamic=not expected)
+    assert np.max(np.abs(pred - other.predicted_mean)) > 1e-3
+
+
+AFTER_END = "Dynamic prediction specified to begin after the end of prediction"
+OUT_OF_SAMPLE = "Dynamic prediction specified to begin during out-of-sample"
+
+
+@pytest.mark.parametrize(
+    "start, end, dynamic, message",
+    [
+        # In-sample prediction of observations 100 to 110 (end is included).
+        # Dynamic prediction from 110, the last one; from 111
+        pytest.param(100, 110, 10, None, id="in-sample-last"),
+        pytest.param(100, 110, 11, AFTER_END, id="in-sample-after-end"),
+        # Prediction of observations 100 to NOBS + 5. Dynamic prediction from
+        # NOBS - 1, the last observation; from NOBS; from NOBS + 5, the last
+        # one; from NOBS + 6
+        pytest.param(100, NOBS + 5, 19, None, id="last-observation"),
+        pytest.param(100, NOBS + 5, 20, OUT_OF_SAMPLE, id="nobs"),
+        pytest.param(100, NOBS + 5, 25, OUT_OF_SAMPLE, id="last"),
+        pytest.param(100, NOBS + 5, 26, AFTER_END, id="after-end"),
+    ],
+)
+def test_get_prediction_dynamic_without_effect_warns(
+    monthly, start, end, dynamic, message
+):
+    # STL passed its in-sample end to the check of dynamic, so dynamic
+    # prediction from an out-of-sample period warned that it began after the
+    # end of prediction, also when it began before it
+    res = STLForecast(monthly, AutoReg, model_kwargs=AR_KWARGS, period=PERIOD).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ValueWarning)
+        with pytest.warns(ValueWarning, match=message) if message else nullcontext():
+            pred = res.get_prediction(start, end, dynamic=dynamic)
+
+    # Without effect, the predictions are those without dynamic prediction
+    seasonal, ar_res = _stl_ar_by_hand(monthly)
+    effective = dynamic if message is None else False
+    ar_pred = ar_res.get_prediction(start, end, dynamic=effective)
+    origin = NOBS if message else start + dynamic
+    locs = np.arange(start, end + 1)
+    expected = ar_pred.predicted_mean + _seasonal_by_hand(seasonal, origin, locs)
+    assert_allclose(np.asarray(pred.predicted_mean), expected, rtol=1e-10)

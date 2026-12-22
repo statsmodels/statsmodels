@@ -67,6 +67,15 @@ class _Grid:
         self.x_flat = x_flat
 
 
+def _warn_deprecated(name):
+    warnings.warn(
+        f"{name} is deprecated and will be removed after statsmodels 0.18 "
+        "is released. Nothing in statsmodels uses it.",
+        FutureWarning,
+        stacklevel=3,
+    )
+
+
 def prob2cdf_grid(probs):
     """Cumulative probabilities from cell probabilities on a grid
 
@@ -94,7 +103,7 @@ def cdf2prob_grid(cdf, prepend=0):
     Parameters
     ----------
     cdf : array_like
-        Grid of cumulative probabilities with same shape as probs.
+        Rectangular grid of cumulative probabilities.
     prepend : int, float, or None, optional
         Value to prepend to the difference along each axis before taking
         ``np.diff``. If None, then no value is prepended (i.e., the length
@@ -102,8 +111,9 @@ def cdf2prob_grid(cdf, prepend=0):
 
     Returns
     -------
-    probs : ndarray
-        Rectangular grid of cell probabilities.
+    ndarray
+        Rectangular grid of cell probabilities. It has the same shape as
+        `cdf` unless `prepend` is None.
 
     """
     if prepend is None:
@@ -119,6 +129,12 @@ def cdf2prob_grid(cdf, prepend=0):
 def average_grid(values, coords=None, _method="slicing"):
     """Compute average for each cell in grid using endpoints
 
+    .. deprecated:: 0.16.0
+
+       ``average_grid`` is deprecated and will be removed after
+       statsmodels 0.18 is released. Nothing in statsmodels uses it except
+       the deprecated ``approx_copula_pdf``.
+
     Parameters
     ----------
     values : ndarray
@@ -133,8 +149,15 @@ def average_grid(values, coords=None, _method="slicing"):
     Returns
     -------
     ndarray
-        Grid with averaged cell values.
+        Grid with averaged cell values. It has one element less than
+        `values` along each axis.
     """
+    _warn_deprecated("average_grid")
+    return _average_grid(values, coords, _method)
+
+
+def _average_grid(values, coords=None, _method="slicing"):
+    """Compute average for each cell in grid using endpoints, no warning"""
     _method = string_like(
         _method, "_method", options=("slicing", "convolve"), lower=False
     )
@@ -171,10 +194,17 @@ def average_grid(values, coords=None, _method="slicing"):
 def nearest_matrix_margins(mat, maxiter=100, tol=1e-8):
     """nearest matrix with uniform margins
 
+    .. deprecated:: 0.16.0
+
+       ``nearest_matrix_margins`` is deprecated and will be removed after
+       statsmodels 0.18 is released. Nothing in statsmodels uses it except
+       the deprecated ``approx_copula_pdf``.
+
     Parameters
     ----------
     mat : array_like
-        Matrix that will be converted to have uniform margins.
+        Array of positive floating point numbers that will be converted to
+        have uniform margins. It can have more than two dimensions.
     maxiter : int, optional
         Maximum number of iterations.
     tol : float, optional
@@ -184,7 +214,14 @@ def nearest_matrix_margins(mat, maxiter=100, tol=1e-8):
     Returns
     -------
     ndarray
-        Nearest matrix with uniform margins.
+        Nearest matrix with uniform margins. The elements sum to one and the
+        sum over all other axes is 1 / n for an axis with n elements.
+
+    Warns
+    -----
+    ConvergenceWarning
+        If the margins are not uniform within `tol` after `maxiter`
+        iterations. The array of the last iteration is returned.
 
     Notes
     -----
@@ -195,6 +232,12 @@ def nearest_matrix_margins(mat, maxiter=100, tol=1e-8):
 
 
     """
+    _warn_deprecated("nearest_matrix_margins")
+    return _nearest_matrix_margins(mat, maxiter=maxiter, tol=tol)
+
+
+def _nearest_matrix_margins(mat, maxiter=100, tol=1e-8):
+    """nearest matrix with uniform margins, no warning"""
     pc = np.asarray(mat)
     converged = False
 
@@ -258,31 +301,37 @@ def _rankdata_no_ties(x):
 def frequencies_fromdata(data, k_bins, use_ranks=True):
     """count of observations in bins (histogram)
 
-    currently only for bivariate data
+    .. deprecated:: 0.16.0
+
+       ``frequencies_fromdata`` is deprecated and will be removed after
+       statsmodels 0.18 is released. Nothing in statsmodels uses it.
 
     Parameters
     ----------
     data : array_like
-        Bivariate data with observations in rows and two columns. Binning is
-        in unit rectangle [0, 1]^2. If use_rank is False, then data should be
-        in unit interval.
+        Data with observations in rows and variables in columns. Binning is
+        in the unit hypercube [0, 1]^k_dim, where k_dim is the number of
+        columns. If use_ranks is False, then data should be in the unit
+        interval.
     k_bins : int
         Number of bins along each dimension in the histogram
     use_ranks : bool, optional
-        If use_rank is True, then data will be converted to ranks without
+        If use_ranks is True, then data will be converted to ranks without
         tie handling.
 
     Returns
     -------
-    bin counts : ndarray
+    ndarray
         Frequencies are the number of observations in a given bin.
-        Bin counts are a 2-dim array with k_bins rows and k_bins columns.
+        Bin counts are a k_dim-dimensional array with k_bins elements along
+        each axis.
 
     Notes
     -----
     This function is intended for internal use and will be generalized in
     future. API will change.
     """
+    _warn_deprecated("frequencies_fromdata")
     data = np.asarray(data)
     k_dim = data.shape[-1]
     k = k_bins + 1
@@ -300,15 +349,22 @@ def frequencies_fromdata(data, k_bins, use_ranks=True):
 def approx_copula_pdf(copula, k_bins=10, force_uniform=True, use_pdf=False, rng=None):
     """Histogram probabilities as approximation to a copula density.
 
+    .. deprecated:: 0.16.0
+
+       ``approx_copula_pdf`` is deprecated and will be removed after
+       statsmodels 0.18 is released. Nothing in statsmodels uses it.
+
     Parameters
     ----------
     copula : instance
-        Instance of a copula class. Only the ``pdf`` method is used.
+        Instance of a copula class. It needs the attribute ``k_dim`` and the
+        method ``cdf``, or the method ``pdf`` if `use_pdf` is true.
     k_bins : int, optional
         Number of bins along each dimension in the approximating histogram.
     force_uniform : bool, optional
+        Only used if `use_pdf` is true.
         If true, then the pdf grid will be adjusted to have uniform margins
-        using `nearest_matrix_margin`.
+        using `nearest_matrix_margins`.
         If false, then no adjustment is done and the margins may not be exactly
         uniform.
     use_pdf : bool, optional
@@ -339,6 +395,7 @@ def approx_copula_pdf(copula, k_bins=10, force_uniform=True, use_pdf=False, rng=
     This function is intended for internal use and will be generalized in
     future. API will change.
     """
+    _warn_deprecated("approx_copula_pdf")
     k_dim = copula.k_dim
     k = k_bins + 1
     ks = tuple([k] * k_dim)
@@ -348,9 +405,9 @@ def approx_copula_pdf(copula, k_bins=10, force_uniform=True, use_pdf=False, rng=
         pdfg = copula.pdf(g.x_flat).reshape(*ks)
         # correct for bin size
         pdfg *= 1 / k**k_dim
-        ag = average_grid(pdfg)
+        ag = _average_grid(pdfg)
         if force_uniform:
-            pdf_grid = nearest_matrix_margins(ag, maxiter=100, tol=1e-8)
+            pdf_grid = _nearest_matrix_margins(ag, maxiter=100, tol=1e-8)
         else:
             pdf_grid = ag / ag.sum()
     else:
@@ -493,7 +550,7 @@ def _eval_bernstein_dd(x, fvals):
     # we add terms for each x and expand dimension of poly base in each
     # iteration using broadcasting
 
-    poly_base = np.zeros(x.shape[0])
+    poly_base = np.zeros(xx.shape[0])
     for i in range(k_dim):
         ki = np.arange(k_terms[i]).astype(float)
         for _ in range(i + 1):
@@ -509,61 +566,3 @@ def _eval_bernstein_dd(x, fvals):
         bp_values = bp_values.sum(0)
 
     return bp_values
-
-
-def _ecdf_mv(data, method="seq", use_ranks=True):
-    """
-    Multivariate empirical distribution function, empirical copula
-
-    Parameters
-    ----------
-    data : array_like
-        Multivariate data with observations in rows and variables in
-        columns.
-    method : {"seq", "brute"}, optional
-        Method used to compute the empirical distribution function.
-    use_ranks : bool, optional
-        If True, then data is converted to ranks, without tie handling,
-        before computing the empirical distribution function.
-
-    Returns
-    -------
-    count : ndarray
-        Empirical distribution function counts for each observation.
-    x : ndarray
-        Data converted to ranks if `use_ranks` is True, otherwise the
-        original data as an array.
-
-    Notes
-    -----
-    Method "seq" is faster than method "brute", but supports mainly bivariate
-    case. Speed advantage of "seq" is increasing in number of observations
-    and decreasing in number of variables.
-    (see Segers ...)
-
-    Warning: This does not handle ties. The ecdf is based on univariate ranks
-    without ties. The assignment of ranks to ties depends on the sorting
-    algorithm and the initial ordering of the data.
-
-    When the original data is used instead of ranks, then method "brute"
-    computes the correct ecdf counts even in the case of ties.
-
-    """
-    x = np.asarray(data)
-    n = x.shape[0]
-    if use_ranks:
-        x = _rankdata_no_ties(x) / n
-    if method == "brute":
-        count = [((x <= x[i]).all(1)).sum() for i in range(n)]
-        count = np.asarray(count)
-    elif method.startswith("seq"):
-        sort_idx0 = np.argsort(x[:, 0])
-        x_s0 = x[sort_idx0]
-        x1 = x_s0[:, 1:]
-        count_smaller = [(x1[:i] <= x1[i]).all(1).sum() + 1 for i in range(n)]
-        count = np.empty(x.shape[0])
-        count[sort_idx0] = count_smaller
-    else:
-        raise ValueError("method not available")
-
-    return count, x

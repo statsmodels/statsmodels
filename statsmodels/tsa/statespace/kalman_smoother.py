@@ -13,7 +13,11 @@ import numpy as np
 from statsmodels.tools.sm_exceptions import OutputWarning
 from statsmodels.tools.validation import string_like
 from statsmodels.tsa.statespace import initialization, tools
-from statsmodels.tsa.statespace.kalman_filter import FilterResults, KalmanFilter
+from statsmodels.tsa.statespace.kalman_filter import (
+    FILTER_UNIVARIATE,
+    FilterResults,
+    KalmanFilter,
+)
 from statsmodels.tsa.statespace.representation import OptionWrapper
 from statsmodels.tsa.statespace.tools import (
     copy_index_matrix,
@@ -35,6 +39,25 @@ SMOOTH_CONVENTIONAL = 0x01
 SMOOTH_CLASSICAL = 0x02
 SMOOTH_ALTERNATIVE = 0x04
 SMOOTH_UNIVARIATE = 0x08
+
+
+def _add_smoother_output_dependencies(smoother_output, smooth_method):
+    # The smoother computes some output from other output, which it only
+    # computes if that is requested as well
+    # - the state autocovariances need N_t, computed with the state covariances
+    # - the disturbance covariances are computed with the disturbances
+    if smoother_output & SMOOTHER_STATE_AUTOCOV:
+        smoother_output |= SMOOTHER_STATE_COV
+    if smoother_output & SMOOTHER_DISTURBANCE_COV:
+        smoother_output |= SMOOTHER_DISTURBANCE
+    # The classical smoother computes r_t (N_t) from the smoothed state (state
+    # covariance) of the next period
+    if smooth_method & SMOOTH_CLASSICAL:
+        if smoother_output & SMOOTHER_DISTURBANCE:
+            smoother_output |= SMOOTHER_STATE
+        if smoother_output & SMOOTHER_DISTURBANCE_COV:
+            smoother_output |= SMOOTHER_STATE_COV
+    return smoother_output
 
 
 class KalmanSmoother(KalmanFilter):
@@ -85,7 +108,8 @@ class KalmanSmoother(KalmanFilter):
     smoother_all = OptionWrapper("smoother_output", SMOOTHER_ALL)
 
     smooth_methods = [
-        "smooth_conventional", "smooth_alternative", "smooth_classical"
+        "smooth_conventional", "smooth_alternative", "smooth_classical",
+        "smooth_univariate"
     ]
 
     smooth_conventional = OptionWrapper("smooth_method", SMOOTH_CONVENTIONAL)
@@ -151,15 +175,18 @@ class KalmanSmoother(KalmanFilter):
         return None
 
     def _initialize_smoother(self, smoother_output=None, smooth_method=None,
-                             prefix=None, **kwargs):
+                             **kwargs):
         if smoother_output is None:
             smoother_output = self.smoother_output
         if smooth_method is None:
             smooth_method = self.smooth_method
+        smoother_output = _add_smoother_output_dependencies(
+            smoother_output, smooth_method)
 
-        # Make sure we have the required Kalman filter
+        # Make sure we have the required Kalman filter (for the prefix of the
+        # current representation matrices)
         prefix, dtype, create_filter, create_statespace = (
-            self._initialize_filter(prefix, **kwargs)
+            self._initialize_filter(**kwargs)
         )
 
         # Determine if we need to (re-)create the smoother
@@ -242,14 +269,18 @@ class KalmanSmoother(KalmanFilter):
         be specified as any results that are not specified will not be
         calculated. For example, if the smoother output is set to only include
         SMOOTHER_STATE, the smoother operates much more quickly than if all
-        output is required.
+        output is required. Output that the requested output is computed from
+        is calculated as well: the smoothed state autocovariances need the
+        smoothed state covariances, the disturbance covariances need the
+        disturbances, and the classical smoother computes the disturbances
+        (disturbance covariances) from the smoothed state (state covariances).
 
         Examples
         --------
         >>> import statsmodels.tsa.statespace.kalman_smoother as ks
         >>> mod = ks.KalmanSmoother(1,1)
         >>> mod.smoother_output
-        15
+        31
         >>> mod.set_smoother_output(smoother_output=0)
         >>> mod.smoother_state = True
         >>> mod.smoother_output
@@ -274,10 +305,18 @@ class KalmanSmoother(KalmanFilter):
         Parameters
         ----------
         smooth_method : int, optional
-            Bitmask value to set the filter method to. See notes for details.
+            Bitmask value to set the smoothing method to. See notes for
+            details.
         **kwargs
-            Keyword arguments may be used to influence the filter method by
+            Keyword arguments may be used to influence the smoothing method by
             setting individual boolean flags. See notes for details.
+
+            .. versionchanged:: 0.16.0
+
+               `smooth_univariate` sets the univariate smoothing flag if
+               univariate filtering is used. Before, it was ignored. Without
+               univariate filtering, it is still ignored and raises a
+               FutureWarning.
 
         Notes
         -----
@@ -302,9 +341,6 @@ class KalmanSmoother(KalmanFilter):
         but different computational implications, numerical stability
         implications, or internal timing assumptions.
 
-        Note that only the first method is available if using a Scipy version
-        older than 0.16.
-
         If the bitmask is set directly via the `smooth_method` argument, then
         the full method must be provided.
 
@@ -312,56 +348,62 @@ class KalmanSmoother(KalmanFilter):
         the lowercase of the method must be used as an argument name, and the
         value is the desired value of the boolean flag (True or False).
 
-        Note that the filter method may also be specified by directly modifying
-        the class attributes which are defined similarly to the keyword
-        arguments.
+        Note that the smoothing method may also be specified by directly
+        modifying the class attributes which are defined similarly to the
+        keyword arguments.
 
-        The default filtering method is SMOOTH_CONVENTIONAL.
+        The default smoothing method is 0, which selects the smoother from the
+        filter method: SMOOTH_UNIVARIATE if the univariate filter is used and
+        SMOOTH_CONVENTIONAL otherwise.
 
         Examples
         --------
-        >>> mod = sm.tsa.statespace.SARIMAX(range(10))
+        >>> import statsmodels.tsa.statespace.kalman_smoother as ks
+        >>> mod = ks.KalmanSmoother(1,1)
         >>> mod.smooth_method
-        1
-        >>> mod.filter_conventional
+        0
+        >>> mod.set_smooth_method(smooth_alternative=True)
+        >>> mod.smooth_method
+        4
+        >>> mod.smooth_alternative
         True
-        >>> mod.filter_univariate = True
-        >>> mod.smooth_method
-        17
-        >>> mod.set_smooth_method(filter_univariate=False,
-        ...                       filter_collapsed=True)
-        >>> mod.smooth_method
-        33
-        >>> mod.set_smooth_method(smooth_method=1)
-        >>> mod.filter_conventional
+        >>> mod.set_smooth_method(smooth_method=ks.SMOOTH_CONVENTIONAL)
+        >>> mod.smooth_conventional
         True
-        >>> mod.filter_univariate
+        >>> mod.smooth_alternative
         False
-        >>> mod.filter_collapsed
-        False
-        >>> mod.filter_univariate = True
-        >>> mod.smooth_method
-        17
         """
         if smooth_method is not None:
             self.smooth_method = smooth_method
         for name in KalmanSmoother.smooth_methods:
             if name in kwargs:
+                # smooth_univariate was ignored here, so smoothing ran with
+                # the conventional filter; the univariate smoother needs the
+                # univariate filter
+                if (
+                    name == "smooth_univariate"
+                    and kwargs[name]
+                    and not self.filter_univariate
+                ):
+                    warnings.warn(
+                        "smooth_univariate=True has no effect unless univariate "
+                        "filtering is used (filter_univariate=True), and it is "
+                        "ignored. After statsmodels 0.18 is released, the flag "
+                        "will be set, and smoothing without univariate "
+                        "filtering will raise a ValueError, as it does when "
+                        "the smooth_univariate attribute is set.",
+                        FutureWarning,
+                        stacklevel=2,
+                    )
+                    continue
                 setattr(self, name, kwargs[name])
 
-    def _smooth(self, smoother_output=None, smooth_method=None, prefix=None,
-                complex_step=False, results=None, **kwargs):
+    def _smooth(self, smoother_output=None, smooth_method=None, **kwargs):
         # Initialize the smoother
         prefix, dtype, create_smoother, create_filter, create_statespace = (
             self._initialize_smoother(
-                smoother_output, smooth_method, prefix=prefix, **kwargs
+                smoother_output, smooth_method, **kwargs
             ))
-
-        # Check that the filter and statespace weren't just recreated
-        if create_filter or create_statespace:
-            raise ValueError("Passed settings forced re-creation of the"
-                             " Kalman filter. Please run `_filter` before"
-                             " running `_smooth`.")
 
         # Get the appropriate smoother
         smoother = self._kalman_smoothers[prefix]
@@ -372,7 +414,7 @@ class KalmanSmoother(KalmanFilter):
         return smoother
 
     def smooth(self, smoother_output=None, smooth_method=None, results=None,
-               run_filter=True, prefix=None, complex_step=False,
+               run_filter=None, prefix=None, complex_step=False,
                update_representation=True, update_filter=True,
                update_smoother=True, **kwargs):
         """
@@ -382,25 +424,67 @@ class KalmanSmoother(KalmanFilter):
         ----------
         smoother_output : int, optional
             Determines which Kalman smoother output to calculate. Default is
-            all (including state, disturbances, and all covariances).
+            all (including state, disturbances, and all covariances). The
+            output that the requested output is computed from is calculated
+            as well, and the results contain None for output that is not
+            calculated.
+
+            .. versionchanged:: 0.16.0
+
+               The output that the requested output depends on is calculated
+               and the results report the calculated output. Before, some
+               subsets gave wrong values (for example the state
+               autocovariances without the state covariances), and the
+               results took the output from the options of the model, so that
+               output that was not calculated had stale values.
         smooth_method : int, optional
             Determines which Kalman smoothing approach to use. Default is
             the smoother method specified by `smooth_method` in the current
             state space model.
+
+            .. versionchanged:: 0.16.0
+
+               `smooth_method` is used. Before, it was ignored and the
+               smoothing method of the model was always used. A method that
+               cannot be used with the filter method (univariate smoothing
+               without univariate filtering, or the reverse) is still
+               ignored, with a FutureWarning.
         results : type or object, optional
-            If a type, then that type is instantiated and returned with the
-            result of both filtering and smoothing.
-            If an object, then that object is updated with the smoothing data.
-            If None, then a SmootherResults object is returned with both
-            filtering and smoothing results.
+            Not used. A new object of the model's results class is always
+            returned.
+
+            .. deprecated:: 0.16.0
+
+               `results` has no effect. It is deprecated and will be removed
+               after statsmodels 0.18 is released.
         run_filter : bool, optional
-            Whether or not to run the Kalman filter prior to smoothing. Default
-            is True.
-        prefix : str
-            The prefix of the datatype. Usually only used internally.
+            Not used. The Kalman filter is always run before smoothing.
+
+            .. deprecated:: 0.16.0
+
+               `run_filter` has no effect. It is deprecated and will be
+               removed after statsmodels 0.18 is released.
+        prefix : str, optional
+            Not used. The prefix of the current representation matrices is
+            always used.
+
+            .. deprecated:: 0.16.0
+
+               `prefix` has no effect. It is deprecated and will be removed
+               after statsmodels 0.18 is released.
         complex_step : bool, optional
             Whether or not to compute the complex-step derivative. Default is
             False.
+
+            .. versionchanged:: 0.16.0
+
+               `complex_step` is passed to the Kalman filter. Before, it was
+               ignored, so that a stationary initialization of the state was
+               computed as for real parameters, which gave a wrong
+               complex-step derivative. The results no longer initialize the
+               state again, without complex step, after the filter has run,
+               which made the derivatives of the first period of the smoothed
+               state and of `initial_state_cov` wrong.
         update_representation : bool, optional
             Whether or not to update the state space representation with the
             current model's parameters. Default is True.
@@ -417,10 +501,50 @@ class KalmanSmoother(KalmanFilter):
         Returns
         -------
         SmootherResults object
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           With an exact diffuse initialization and a time-varying transition
+           matrix, the backward recursion in the diffuse periods uses the
+           transition matrix of the previous period, :math:`T_{t-1}`, as it
+           does in the other periods. It used :math:`T_t`, so the smoothed
+           state, its covariance matrix and the smoothed disturbances were
+           wrong in every diffuse period but the last.
         """
+        unused = {"results": results, "run_filter": run_filter,
+                  "prefix": prefix}
+        for name, value in unused.items():
+            if value is not None:
+                warnings.warn(
+                    f"{name} has no effect in KalmanSmoother.smooth and is"
+                    " deprecated. It will be removed after statsmodels 0.18"
+                    " is released.",
+                    FutureWarning,
+                    stacklevel=2,
+                )
 
         # Run the filter
-        kfilter = self._filter(**kwargs)
+        kfilter = self._filter(complex_step=complex_step, **kwargs)
+
+        # smooth_method was ignored, so smoothing used the model's method. A
+        # method that cannot smooth the output of this filter (the univariate
+        # smoother needs the univariate filter, and the univariate filter
+        # needs it) is still ignored.
+        if smooth_method:
+            univariate_filter = bool(kfilter.filter_method & FILTER_UNIVARIATE)
+            if bool(smooth_method & SMOOTH_UNIVARIATE) != univariate_filter:
+                warnings.warn(
+                    "smooth_method cannot be used with the filter method of "
+                    "this model (univariate smoothing requires univariate "
+                    "filtering, and univariate filtering requires univariate "
+                    "smoothing), and it is ignored. After statsmodels 0.18 "
+                    "is released, this will raise a ValueError.",
+                    FutureWarning,
+                    stacklevel=2,
+                )
+                smooth_method = None
 
         # Create the results object
         results = self.results_class(self)
@@ -436,7 +560,7 @@ class KalmanSmoother(KalmanFilter):
         # Run the smoother
         if smoother_output is None:
             smoother_output = self.smoother_output
-        smoother = self._smooth(smoother_output, results=results, **kwargs)
+        smoother = self._smooth(smoother_output, smooth_method, **kwargs)
 
         # Update the results
         if update_smoother:
@@ -561,14 +685,27 @@ class SmootherResults(FilterResults):
     scaled_smoothed_estimator_cov : ndarray
         The scaled smoothed estimator covariance matrices at each time period.
     smoothing_error : ndarray
-        The smoothing error covariance matrices at each time period.
+        The smoothing error :math:`u_t` (Durbin and Koopman, 2012, chapter
+        4.5) at each time period, shaped `(k_endog, nobs)`.
     smoothed_state : ndarray
         The smoothed state at each time period.
+
+        .. versionchanged:: 0.16.0
+
+           In the periods of an exact diffuse initialization, the smoothed
+           state, its covariance matrix and its autocovariance no longer
+           depend on earlier smoothing runs of the same model. After a run
+           with NaN values in the state space matrices, they were NaN.
     smoothed_state_cov : ndarray
         The smoothed state covariance matrices at each time period.
     smoothed_state_autocov : ndarray
         The smoothed state lag-one autocovariance matrices at each time
         period: :math:`Cov(\alpha_{t+1}, \alpha_t)`.
+
+        .. versionchanged:: 0.16.0
+
+           It is computed in the periods of an exact diffuse initialization,
+           where it was left at zero or at the values of an earlier run.
     smoothed_measurement_disturbance : ndarray
         The smoothed measurement disturbance at each time period.
     smoothed_state_disturbance : ndarray
@@ -659,9 +796,21 @@ class SmootherResults(FilterResults):
         # Copy the appropriate output
         attributes = []
 
-        # Since update_representation will already have been called, we can
-        # use the boolean options smoother_* and know they match the smoother
-        # itself
+        # The output computed by the smoother can differ from the options of
+        # the model (it is set by smooth(smoother_output=...), and includes the
+        # output that the requested output depends on), so take it from the
+        # smoother
+        self.smoother_output = smoother.smoother_output
+        self.smoother_state = bool(self.smoother_output & SMOOTHER_STATE)
+        self.smoother_state_cov = bool(self.smoother_output & SMOOTHER_STATE_COV)
+        self.smoother_state_autocov = bool(
+            self.smoother_output & SMOOTHER_STATE_AUTOCOV)
+        self.smoother_disturbance = bool(
+            self.smoother_output & SMOOTHER_DISTURBANCE)
+        self.smoother_disturbance_cov = bool(
+            self.smoother_output & SMOOTHER_DISTURBANCE_COV)
+        self.smoother_all = bool(self.smoother_output & SMOOTHER_ALL)
+
         if self.smoother_state or self.smoother_disturbance:
             attributes.append("scaled_smoothed_estimator")
         if self.smoother_state_cov or self.smoother_disturbance_cov:
@@ -775,22 +924,28 @@ class SmootherResults(FilterResults):
         # Note: if we concentrated out the scale, need to adjust the
         # loglikelihood values and all of the covariance matrices and the
         # values that depend on the covariance matrices
+        # (in place; output that was not computed is None, and the presample
+        # estimators are then not set)
         if self.filter_concentrated and self.model._scale is None:
-            self.smoothed_state_cov *= self.scale
-            self.smoothed_state_autocov *= self.scale
-            self.smoothed_state_disturbance_cov *= self.scale
-            self.smoothed_measurement_disturbance_cov *= self.scale
-            self.scaled_smoothed_estimator_presample /= self.scale
-            self.scaled_smoothed_estimator /= self.scale
-            self.scaled_smoothed_estimator_cov_presample /= self.scale
-            self.scaled_smoothed_estimator_cov /= self.scale
-            self.smoothing_error /= self.scale
+            for name in ["smoothed_state_cov", "smoothed_state_autocov",
+                         "smoothed_state_disturbance_cov",
+                         "smoothed_measurement_disturbance_cov"]:
+                value = getattr(self, name)
+                if value is not None:
+                    value *= self.scale
+            for name in ["scaled_smoothed_estimator_presample",
+                         "scaled_smoothed_estimator",
+                         "scaled_smoothed_estimator_cov_presample",
+                         "scaled_smoothed_estimator_cov", "smoothing_error"]:
+                value = getattr(self, name, None)
+                if value is not None:
+                    value /= self.scale
 
         # Cache
         self.__smoothed_state_autocovariance = {}
 
     def _smoothed_state_autocovariance(self, shift, start, end,
-                                       extend_kwargs=None):
+                                       extend_kwargs):
         """
         Compute "forward" autocovariances, Cov(t, t+j)
 
@@ -807,7 +962,7 @@ class SmootherResults(FilterResults):
             The end of the interval (exclusive) autocovariances to compute and
             return. Note that since it is an exclusive endpoint, the returned
             autocovariances do not include the value at this index.
-        extend_kwargs : dict, optional
+        extend_kwargs : dict
             Keyword arguments containing updated state space system matrices
             for handling out-of-sample autocovariance computations in
             time-varying state space models.
@@ -818,9 +973,6 @@ class SmootherResults(FilterResults):
             Array of autocovariance matrices, shaped `(n, k_states, k_states)`
             where `n = end - start`.
         """
-        if extend_kwargs is None:
-            extend_kwargs = {}
-
         # Size of returned array in the time dimension
         n = end - start
 
@@ -934,6 +1086,13 @@ class SmootherResults(FilterResults):
             for handling out-of-sample autocovariance computations in
             time-varying state space models.
 
+            .. versionchanged:: 0.16.0
+
+               The result does not depend on earlier calls. Before, a cached
+               result computed without `extend_kwargs` was returned for
+               `extend_kwargs={}`, and the reverse, although their default
+               `end` differs if `lag < -1`.
+
         Returns
         -------
         acov : ndarray
@@ -954,20 +1113,19 @@ class SmootherResults(FilterResults):
               Cov(2, 2-lag), ..., Cov(lag, 0). Thus the first `lag` entries
               have all values set to NaN.
 
-            - If the model is time-invariant and `lag < -1` or if `lag` is
-              0 or -1, and the model is either time-invariant or time-varying,
-              then the returned array is shaped `(*, *, nobs)` and each
-              entry [:, :, t] contains Cov(t, t+j). Moreover, all entries are
-              available (i.e., there are no NaNs).
+            - If `lag` is 0 or -1 (and the model is either time-varying or
+              time-invariant), then the returned array is shaped
+              `(*, *, nobs)` and each entry [:, :, t] contains Cov(t, t+j).
+              Moreover, all entries are available (i.e., there are no NaNs).
 
-            - If the model is time-varying and `lag < -1` and `extend_kwargs`
-              is not provided, then the returned array is shaped
-              `(*, *, nobs - lag + 1)`.
+            - If `lag < -1` and `extend_kwargs` is not provided (and the
+              model is either time-varying or time-invariant), then the
+              returned array is shaped `(*, *, nobs + lag + 1)`.
 
-            - However, if the model is time-varying and `lag < -1`, then
-              `extend_kwargs` can be provided with `lag - 1` additional
-              matrices so that the returned array is shaped `(*, *, nobs)` as
-              usual.
+            - If `lag < -1` and `extend_kwargs` is provided, then the returned
+              array is shaped `(*, *, nobs)` as usual. For a time-invariant
+              model, `extend_kwargs={}` is enough, while a time-varying model
+              needs `-lag - 1` additional matrices.
 
             More generally, the dimension of the last axis will be
             `end - start`.
@@ -990,13 +1148,13 @@ class SmootherResults(FilterResults):
 
         Based only on the "current" results object (i.e., the Kalman smoother
         applied to the sample), there is not enough information to compute
-        Cov(t, t+j) for the last `lag - 1` observations of the sample. However,
-        the values can be computed for these time points using the transition
-        equation of the state space representation, and so for time-invariant
-        state space models we do compute these values. For time-varying models,
-        this can also be done, but updated state space matrices for the
-        out-of-sample time points must be provided via the `extend_kwargs`
-        argument.
+        Cov(t, t+j) for the last `-lag - 1` observations of the sample.
+        However, the values can be computed for these time points using the
+        transition equation of the state space representation, which is done
+        if `extend_kwargs` is provided. For time-invariant state space models
+        an empty dictionary is enough, while for time-varying models updated
+        state space matrices for the out-of-sample time points must be
+        provided.
 
         See [1]_, Chapter 4.7, for all details about how these autocovariances
         are computed.
@@ -1013,10 +1171,11 @@ class SmootherResults(FilterResults):
                Time Series Analysis by State Space Methods: Second Edition.
                Oxford University Press.
         """
-        # We can cache the results for time-invariant models
+        # We can cache the results for time-invariant models (the default end
+        # depends on whether extend_kwargs is None)
         cache_key = None
         if extend_kwargs is None or len(extend_kwargs) == 0:
-            cache_key = (lag, t, start, end)
+            cache_key = (lag, t, start, end, extend_kwargs is None)
 
         # Short-circuit for a cache-hit
         if (cache_key is not None and
@@ -1150,16 +1309,26 @@ class SmootherResults(FilterResults):
             large models, setting this to be near the beginning of the sample
             can cause this function to be slow.
         design : ndarray, optional
-            Design matrix for the period `t` in time-varying models. If this
-            model has a time-varying design matrix, and the argument `t` is out
-            of this model's sample, then a new design matrix for period `t`
-            must be provided. Unused otherwise.
+            Not used. The impacts on periods outside of the sample of a
+            time-varying model cannot be computed (they raise a
+            RuntimeError), and otherwise the design matrix of this results
+            object is used.
+
+            .. deprecated:: 0.16.0
+
+               `design` has no effect. It is deprecated and will be removed
+               after statsmodels 0.18 is released.
         state_index : array_like, optional
             An optional index specifying a subset of states to use when
             constructing the impacts of revisions and news. For example, if
             `state_index=[0, 1]` is passed, then only the impacts to the
             observed variables arising from the impacts to the first two
             states will be returned.
+
+            .. versionchanged:: 0.16.0
+
+               `revision_impacts` is restricted to these states as well. It
+               was the impact of the revisions through all states.
 
         Returns
         -------
@@ -1210,7 +1379,8 @@ class SmootherResults(FilterResults):
             - `revision_results`: results object that updates the `previous`
               results to take into account data revisions
             - `revision_impacts`: total impacts from all revisions (both
-              grouped and detailed)
+              grouped and detailed), through the states of `state_index` if
+              it is given
             - `revisions_ix`: list of `(t, i)` positions of revisions in endog
             - `revisions_details`: list of `(t, i)` positions of revisions to
               endog for which details of impacts were computed
@@ -1241,6 +1411,15 @@ class SmootherResults(FilterResults):
                Journal of Applied Econometrics 29, no. 1 (2014): 133-160.
 
         """
+        if design is not None:
+            warnings.warn(
+                "design has no effect in SmootherResults.news and is"
+                " deprecated. It will be removed after statsmodels 0.18 is"
+                " released.",
+                FutureWarning,
+                stacklevel=2,
+            )
+
         # Handle `t`
         if t is not None and (start is not None or end is not None):
             raise ValueError("Cannot specify both `t` and `start` or `end`.")
@@ -1489,18 +1668,28 @@ class SmootherResults(FilterResults):
                     revision_weights = revision_weights[0]
                     revision_detailed_impacts = revision_detailed_impacts[0]
 
-            # Get total revision impacts
+            # Get total revision impacts (the revision model extends through
+            # `end`)
             revised_impact_forecasts = (
                 revision_results.smoothed_forecasts[..., start:end])
-            if end > revision_results.nobs:
-                predict_start = max(start, revision_results.nobs)
-                p = revision_results.predict(
-                    start=predict_start, end=end, **extend_kwargs)
-                revised_impact_forecasts = np.concatenate(
-                    (revised_impact_forecasts, p.forecasts), axis=1)
 
             revision_impacts = (revised_impact_forecasts -
                                 prev_impacted_forecasts).T
+
+            # Subset the states used for the impacts if applicable: the
+            # design matrix times the revisions of those smoothed states
+            if state_index is not None:
+                prev_state = previous.predict(
+                    start=start, end=end, **extend_kwargs).smoothed_state
+                state_revisions = (
+                    revision_results.smoothed_state[:, start:end] - prev_state)
+                ZT = rev_mod.design.T
+                if ZT.shape[0] > 1:
+                    ZT = ZT[start:end]
+                revision_impacts = np.sum(
+                    ZT[:, state_index, :]
+                    * state_revisions[state_index].T[:, :, None], axis=1)
+
             if t is not None:
                 revision_impacts = revision_impacts[0]
 
@@ -1538,21 +1727,13 @@ class SmootherResults(FilterResults):
             update_forecasts = forecasts[ix_t, update_k]
             update_forecasts_error = forecasts_error[ix_t, update_k]
 
-            # Get the gains associated with each of the periods
+            # Get the gains associated with each of the periods (with a
+            # time-varying design matrix, end <= nobs, since periods outside
+            # of the sample raise above)
             if self.design.shape[2] == 1:
                 design = self.design[..., 0][None, ...]
-            elif end <= self.nobs:
-                design = self.design[..., start:end].transpose(2, 0, 1)
-            # Note: this case is no longer possible, since above we raise
-            # ValueError for time-varying case with end > self.nobs
-            elif design is None:
-                raise ValueError("Model has time-varying design matrix, so"
-                                 " an updated time-varying matrix for"
-                                 " period `t` is required.")
-            elif design.ndim == 2:
-                design = design[None, ...]
             else:
-                design = design.transpose(2, 0, 1)
+                design = self.design[..., start:end].transpose(2, 0, 1)
 
             state_gain = previous.smoothed_state_gain(
                 updates_ix, start=start, end=end, extend_kwargs=extend_kwargs)
@@ -1652,8 +1833,8 @@ class SmootherResults(FilterResults):
 
         Parameters
         ----------
-        updates_ix : list of tuple
-            List of indices `(t, i)`, where `t` denotes a zero-indexed time
+        updates_ix : sequence of tuple of int
+            Sequence of indices `(t, i)`, where `t` denotes a zero-indexed time
             location and `i` denotes a zero-indexed endog variable.
         t : int, optional
             A specific period for which to compute the gain. Cannot be used
@@ -1845,6 +2026,13 @@ class SmootherResults(FilterResults):
             states are used, the contributions will not sum to the smoothed
             signal. Default is to use all states.
 
+            .. versionchanged:: 0.16.0
+
+               The state intercept contributions use only the states in
+               `state_index`, as the other contributions do. Before, their
+               weights were not subset, which gave wrong values or raised a
+               broadcasting error.
+
         Returns
         -------
         data_contributions : ndarray
@@ -1918,6 +2106,7 @@ class SmootherResults(FilterResults):
         if decomposition_of == "smoothed_signal" and state_index is not None:
             ZT = ZT[:, state_index, :]
             weights = weights[:, :, state_index]
+            state_intercept_weights = state_intercept_weights[:, :, state_index]
             prior_weights = prior_weights[:, state_index, :]
 
         # Convert the weights in terms of smoothed signal

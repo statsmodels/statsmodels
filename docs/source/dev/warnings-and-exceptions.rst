@@ -56,3 +56,4 @@ warning is raised.
    SpecificationWarning
    HessianInversionWarning
    CollinearityWarning
+   LabelMatchingWarning

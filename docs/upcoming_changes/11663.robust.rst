@@ -1,0 +1,5 @@
+- :meth:`~statsmodels.multivariate.factor.FactorResults.plot_scree` after a
+  maximum likelihood fit plots the eigenvalues of the correlation matrix,
+  the classical scree plot, and the proportions of the variance they
+  explain. It raised ``AttributeError``. After a principal axis fit it still
+  plots the eigenvalues of the reduced correlation matrix. :pr:`11663`
