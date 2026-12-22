@@ -1409,7 +1409,9 @@ class ETSModel(base.StateSpaceMLEModel):
             # multiplicative error models see:
             # https://openforecast.org/adam/ADAMETSEstimationLikelihood.html
             yhat[yhat == 0] = 1e-32
-            logL -= np.sum(np.log(np.abs(yhat)))
+            # log|yhat|, written so that it keeps the imaginary part of a
+            # complex step, which np.abs drops
+            logL -= np.sum(np.log(yhat * np.sign(yhat.real)))
         return logL
 
     @contextlib.contextmanager
@@ -1640,6 +1642,12 @@ class ETSModel(base.StateSpaceMLEModel):
         This is a numerical approximation. The finite difference
         approximation (``approx_complex_step=False``) warns that it can have
         a large approximation error.
+
+        .. versionchanged:: 0.16.0
+
+           For models with multiplicative errors, the complex-step Hessian
+           missed the derivatives of the term ``sum(log|yhat|)`` of the
+           loglikelihood, which gave wrong standard errors.
         """
         method = kwargs.get("method", "approx")
 
@@ -1681,6 +1689,12 @@ class ETSModel(base.StateSpaceMLEModel):
         Notes
         -----
         This is a numerical approximation.
+
+        .. versionchanged:: 0.16.0
+
+           For models with multiplicative errors, the complex-step score
+           missed the derivatives of the term ``sum(log|yhat|)`` of the
+           loglikelihood, which gave wrong standard errors.
         """
         method = kwargs.get("method", "approx")
 

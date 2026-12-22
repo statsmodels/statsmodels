@@ -1722,6 +1722,45 @@ def test_cov_params_large_units(
     assert "singular" not in str(res.summary())
 
 
+@pytest.mark.parametrize(
+    "trend, seasonal, damped",
+    [("add", None, False), ("add", "mul", False), ("add", "mul", True)],
+)
+def test_hessian_multiplicative_error(
+    austourists,
+    oildata,
+    ets_austourists_fit_results_R,
+    ets_oildata_fit_results_R,
+    trend,
+    seasonal,
+    damped,
+):
+    # The loglikelihood of multiplicative errors has the term sum(log|yhat|).
+    # Its absolute value dropped the imaginary part of complex steps, so the
+    # complex-step score and Hessian, and the default covariance matrix, missed
+    # the derivatives of this term. The Hessian is compared at R's estimates
+    # with one from centered finite differences of loglike.
+    if seasonal:
+        data, results_R, seasonal_periods = austourists, ets_austourists_fit_results_R, 4
+    else:
+        data, results_R, seasonal_periods = oildata, ets_oildata_fit_results_R, None
+    results_R = results_R[damped][short_model_name("mul", trend, seasonal)]
+    params = np.array(get_params_from_R(results_R))
+    model = ETSModel(
+        data,
+        error="mul",
+        trend=trend,
+        damped_trend=damped,
+        seasonal=seasonal,
+        seasonal_periods=seasonal_periods,
+    )
+    hessian = model.hessian(params) * model.nobs
+    expected = approx_hess3(params, model.loglike)
+    # Here finite differences are accurate to 2e-5 of the largest element
+    atol = 1e-4 * np.max(np.abs(expected))
+    assert_allclose(hessian, expected, rtol=0, atol=atol)
+
+
 @pytest.mark.parametrize("dtype", [np.float32, ">f8", "<f8"])
 def test_params_dtype(austourists_model, dtype):
     # GH 10770: params that are not native float64 failed in the smoother
