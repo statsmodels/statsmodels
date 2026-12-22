@@ -7470,3 +7470,28 @@ def test_newton_step_halving_invalid(value):
         Poisson(large_exog.y_large, exog).fit(
             method="newton", disp=0, step_halving=value
         )
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+@pytest.mark.parametrize(
+    "model_class, p",
+    [
+        (NegativeBinomialP, 1),
+        (NegativeBinomialP, 2),
+        (GeneralizedPoisson, 1),
+        (GeneralizedPoisson, 2),
+    ],
+)
+def test_p_numpy_int_scalar(model_class, p, int_type):
+    # A NumPy integer p kept its dtype in the parameterization. uint8 wrapped
+    # around in 2 - p, so that NB-2 had no standard errors and GP-2 gave
+    # wrong estimates
+    rng = np.random.default_rng(6)
+    exog = np.column_stack([np.ones(200), rng.standard_normal(200)])
+    mu = np.exp(0.5 + 0.3 * exog[:, 1])
+    endog = rng.negative_binomial(2, 2 / (2 + mu))
+    expected = model_class(endog, exog, p=p).fit(disp=0)
+    res = model_class(endog, exog, p=int_type(p)).fit(disp=0)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.bse, expected.bse, rtol=1e-12)
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
