@@ -3416,11 +3416,10 @@ def test_hamilton_representation_differencing_raises():
 
 @pytest.mark.parametrize("index_type", ["int64", "range"])
 def test_simple_differencing_integer_index(index_type):
-    # Simple differencing drops the first observation. An int64 index
-    # 0, ..., nobs - 1 is replaced by a RangeIndex that starts from one (see
-    # the Notes of SARIMAX) and a RangeIndex keeps its remaining labels, so
-    # the forecasts continue at nobs. They are the forecasts of the AR(1) of
-    # the differences: phi**h times the last difference.
+    # Simple differencing drops the first observation, and the differenced
+    # data keep the labels of the remaining observations, so the forecasts
+    # continue at nobs. They are the forecasts of the AR(1) of the
+    # differences: phi**h times the last difference.
     nobs = 20
     if index_type == "int64":
         index = pd.Index(np.arange(nobs, dtype=np.int64))
@@ -3435,6 +3434,59 @@ def test_simple_differencing_integer_index(index_type):
     assert_equal(fcast.index.to_numpy(), np.array([nobs, nobs + 1]))
     last_diff = endog.iloc[-1] - endog.iloc[-2]
     assert_allclose(fcast, last_diff * np.array([0.5, 0.25]), rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "order, seasonal_order",
+    [((1, 1, 0), (0, 0, 0, 0)), ((1, 0, 0), (0, 1, 0, 4)), ((1, 2, 0), (0, 1, 0, 4))],
+)
+def test_simple_differencing_int64_index_labels(order, seasonal_order):
+    # An integer index 0, ..., nobs - 1 gives the labels of a RangeIndex: the
+    # differenced data keep the labels of their observations and forecasts
+    # continue after the last one, whatever the number of differences
+    nobs = 24
+    rng = np.random.default_rng(20261221)
+    values = rng.standard_normal(nobs + 3).cumsum()
+    x = rng.standard_normal((nobs + 5, 1))
+    spec = dict(order=order, seasonal_order=seasonal_order, simple_differencing=True)
+    params = [0.3, 0.5, 1.0]
+    out = {}
+    for name, index in [
+        ("int64", pd.Index(np.arange(nobs + 3, dtype=np.int64), name="t")),
+        ("range", pd.RangeIndex(nobs + 3, name="t")),
+    ]:
+        endog = pd.Series(values, index=index, name="y")
+        exog = pd.DataFrame(x[: nobs + 3], index=index, columns=["x"])
+        mod = sarimax.SARIMAX(endog.iloc[:nobs], exog=exog.iloc[:nobs], **spec)
+        res = mod.filter(params)
+        new = x[nobs : nobs + 2]
+        out[name] = {
+            "index": mod._index,
+            "fitted": res.fittedvalues,
+            "predict": res.predict(start=0, end=mod.nobs + 1, exog=new),
+            "forecast": res.get_forecast(2, exog=new).summary_frame(),
+            "simulate": res.simulate(
+                2, anchor="end", exog=new, rng=np.random.default_rng(0)
+            ),
+            "append": res.append(endog.iloc[nobs:], exog=exog.iloc[nobs:]).forecast(
+                2, exog=x[nobs + 3 :]
+            ),
+            "extend": res.extend(endog.iloc[nobs:], exog=exog.iloc[nobs:]).forecast(
+                2, exog=x[nobs + 3 :]
+            ),
+        }
+    k = nobs - out["range"]["fitted"].shape[0]
+    pd.testing.assert_index_equal(
+        out["int64"]["index"], pd.RangeIndex(k, nobs, name="t")
+    )
+    pd.testing.assert_index_equal(
+        out["range"]["index"], pd.RangeIndex(k, nobs, name="t")
+    )
+    assert_equal(out["int64"]["forecast"].index.to_numpy(), [nobs, nobs + 1])
+    assert_equal(out["int64"]["append"].index.to_numpy(), [nobs + 3, nobs + 4])
+    for key in ["fitted", "predict", "simulate", "append", "extend"]:
+        pd.testing.assert_series_equal(out["int64"][key], out["range"][key])
+    pd.testing.assert_frame_equal(out["int64"]["forecast"], out["range"]["forecast"])
 
 
 def test_initialize_default_approximate_diffuse_variance():

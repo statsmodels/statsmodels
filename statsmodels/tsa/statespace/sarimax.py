@@ -345,9 +345,16 @@ class SARIMAX(MLEModel):
     - Forecasts and predictions will be about the *differenced* data, not about
       the original data. (while if `simple_differencing = False` is used, then
       forecasts and predictions will be about the original data).
-    - If the original data has an Int64Index, a new RangeIndex will be created
-      for the differenced data that starts from one, and forecasts and
-      predictions will use this new index.
+    - The differenced data keep the labels of their observations. With an
+      integer index 0, 1, ..., nobs - 1 or a RangeIndex, the labels of
+      forecasts continue from the last label of the data.
+
+    .. versionchanged:: 0.16.0
+
+       The labels of the differenced data with an integer index (not a
+       RangeIndex) started at one whatever the number of differences, so
+       that with more than one difference, for example a seasonal
+       difference, predictions and forecasts had labels that were too small.
 
     Detailed information about state space models can be found in [1]_. Some
     specific references are:
@@ -659,10 +666,14 @@ class SARIMAX(MLEModel):
             if self.data.row_labels is not None:
                 self.data._cache["row_labels"] = (
                     self.data.row_labels[orig_length - new_length:])
-            if self._index_int64:
-                self._index = pd.RangeIndex(start=1, stop=new_length + 1)
-            elif self._index_generated:
+            if self._index_generated:
                 self._index = self._index[:-(orig_length - new_length)]
+            elif self._index_int64:
+                # The integer index 0, ..., nobs - 1 as a RangeIndex, which
+                # forecasts can extend, keeping the labels of the observations
+                self._index = pd.RangeIndex(orig_length, name=self._index.name)[
+                    orig_length - new_length:
+                ]
             else:
                 self._index = self._index[orig_length - new_length:]
 
@@ -2057,15 +2068,9 @@ class SARIMAXResults(MLEResults):
             return super()._get_append_model(endog, exog, history_start, clone_kwargs)
 
         # The specification retains the raw index and name from before differencing.
-        end = self.nobs + len(endog) - 1
         endog, exog = self._get_append_data(
             endog, exog, history_start, model._spec._model)
-        mod = model.clone(endog, exog=exog, **clone_kwargs)
-        if isinstance(model._index, pd.RangeIndex) and not model._index_generated:
-            # Integer labels on the differenced scale may start at 1,
-            # independently of the labels of the raw observations.
-            _, _, _, mod._index = model._get_prediction_index(end - mod.nobs + 1, end)
-        return mod
+        return model.clone(endog, exog=exog, **clone_kwargs)
 
     def extend(self, endog, exog=None, **kwargs):
         """
