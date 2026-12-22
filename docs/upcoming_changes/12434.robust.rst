@@ -1,0 +1,6 @@
+- ``mv_test`` uses a DataFrame ``transform_M`` as the matrix M. A DataFrame
+  whose column labels are strings was read as linear combinations of the
+  dependent variables and used transposed, so that one that is not square
+  raised, and other DataFrames raised. A DataFrame ``contrast_L`` whose column
+  labels are not strings, such as the default labels, is accepted; it raised
+  ``ValueError``. :pr:`12434`

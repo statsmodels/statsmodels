@@ -15,7 +15,7 @@ from statsmodels.base.data import handle_data
 from statsmodels.base.optimizer import Optimizer
 import statsmodels.base.wrapper as wrap
 from statsmodels.formula import handle_formula_data
-from statsmodels.formula._manager import FormulaManager
+from statsmodels.formula._manager import FormulaManager, _match_constraint_labels
 from statsmodels.stats.contrast import (
     ContrastResults,
     WaldTestResults,
@@ -64,6 +64,14 @@ _extra_param_doc = """
     **kwargs
         Extra arguments that are used to set model properties when using the
         formula interface."""
+
+
+def _constraint_names(results):
+    # The names of the parameters that constraints refer to in t_test,
+    # wald_test and cov_params
+    if results.params.ndim == 2:
+        return [f"y{i[0]}_{i[1]}" for i in results.model.data.cov_names]
+    return results.model.data.cov_names
 
 
 def _exog_is_one_column(model):
@@ -1807,7 +1815,9 @@ class LikelihoodModelResults(Results):
         Parameters
         ----------
         r_matrix : array_like, optional
-            Can be 1d, or 2d.  Can be used alone or with other.
+            Can be 1d, or 2d.  Can be used alone or with other. The columns
+            of a DataFrame, or the index of a Series, are matched to the
+            parameter names, see :ref:`labelled_inputs`.
         column : array_like, optional
             Must be used on its own.  Can be 0d or 1d see below.
         scale : float, optional
@@ -1818,7 +1828,9 @@ class LikelihoodModelResults(Results):
             read from `self.normalized_cov_params` or
             `self.cov_params_default`.
         other : array_like, optional
-            Can be used when r_matrix is specified.
+            Can be used when r_matrix is specified. The columns of a
+            DataFrame, or the index of a Series, are matched to the parameter
+            names.
 
         Returns
         -------
@@ -1883,6 +1895,12 @@ class LikelihoodModelResults(Results):
             else:
                 return cov_p[column[:, None], column]
         elif r_matrix is not None:
+            labelled = (pd.Series, pd.DataFrame)
+            if isinstance(r_matrix, labelled) or isinstance(other, labelled):
+                names = _constraint_names(self)
+                func = f"{type(self).__name__}.cov_params"
+                r_matrix = _match_constraint_labels(r_matrix, names, func, "r_matrix")
+                other = _match_constraint_labels(other, names, func, "other")
             r_matrix = np.asarray(r_matrix)
             if r_matrix.shape == ():
                 raise ValueError("r_matrix should be 1d or 2d")
@@ -1924,6 +1942,10 @@ class LikelihoodModelResults(Results):
               See the examples.
             - tuple : A tuple of arrays in the form (R, q). If q is given,
               can be either a scalar or a length p row vector.
+
+            The columns of a DataFrame R, or the index of a Series R, are
+            matched to the parameter names, and the index of a pandas q to the
+            index of a DataFrame R, see :ref:`labelled_inputs`.
 
         cov_p : array_like, optional
             An alternative estimate for the parameter covariance matrix.
@@ -1998,12 +2020,11 @@ class LikelihoodModelResults(Results):
         ==============================================================================
         """
         use_t = bool_like(use_t, "use_t", strict=True, optional=True)
-        if self.params.ndim == 2:
-            names = [f"y{i[0]}_{i[1]}" for i in self.model.data.cov_names]
-        else:
-            names = self.model.data.cov_names
+        names = _constraint_names(self)
         mgr = FormulaManager()
-        lc = mgr.get_linear_constraints(r_matrix, names)
+        lc = mgr.get_linear_constraints(
+            r_matrix, names, func=f"{type(self).__name__}.t_test"
+        )
         r_matrix, q_matrix = lc.constraint_matrix, lc.constraint_values
         num_ttests = r_matrix.shape[0]
         num_params = r_matrix.shape[1]
@@ -2073,6 +2094,10 @@ class LikelihoodModelResults(Results):
               See the examples.
             - tuple : A tuple of arrays in the form (R, q), ``q`` can be
               either a scalar or a length k row vector.
+
+            The columns of a DataFrame R, or the index of a Series R, are
+            matched to the parameter names, and the index of a pandas q to the
+            index of a DataFrame R, see :ref:`labelled_inputs`.
 
         cov_p : array_like, optional
             An alternative estimate for the parameter covariance matrix.
@@ -2147,6 +2172,12 @@ class LikelihoodModelResults(Results):
         >>> print(f_test)
         <F test: F=array([[ 144.17976065]]), p=6.322026217355609e-08, df_denom=9, df_num=3>
         """
+        parts = r_matrix if isinstance(r_matrix, tuple) else (r_matrix,)
+        if any(isinstance(part, (pd.Series, pd.DataFrame)) for part in parts):
+            # matched here, so that the messages name f_test
+            r_matrix = _match_constraint_labels(
+                r_matrix, _constraint_names(self), f"{type(self).__name__}.f_test"
+            )
         res = self.wald_test(
             r_matrix, cov_p=cov_p, invcov=invcov, use_f=True, scalar=True
         )
@@ -2177,6 +2208,10 @@ class LikelihoodModelResults(Results):
               See the examples.
             - tuple : A tuple of arrays in the form (R, q), ``q`` can be
               either a scalar or a length p row vector.
+
+            The columns of a DataFrame R, or the index of a Series R, are
+            matched to the parameter names, and the index of a pandas q to the
+            index of a DataFrame R, see :ref:`labelled_inputs`.
 
         cov_p : array_like, optional
             An alternative estimate for the parameter covariance matrix.
@@ -2225,14 +2260,13 @@ class LikelihoodModelResults(Results):
             # switch to use_t false if undefined
             use_f = hasattr(self, "use_t") and self.use_t
 
-        if self.params.ndim == 2:
-            names = [f"y{i[0]}_{i[1]}" for i in self.model.data.cov_names]
-        else:
-            names = self.model.data.cov_names
+        names = _constraint_names(self)
         params = self.params.ravel(order="F")
 
         mgr = FormulaManager()
-        lc = mgr.get_linear_constraints(r_matrix, names)
+        lc = mgr.get_linear_constraints(
+            r_matrix, names, func=f"{type(self).__name__}.wald_test"
+        )
         r_matrix, q_matrix = lc.constraint_matrix, lc.constraint_values
 
         if (

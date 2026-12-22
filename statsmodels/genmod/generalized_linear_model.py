@@ -2490,7 +2490,12 @@ class GLM(base.LikelihoodModel):
         from statsmodels.formula._manager import FormulaManager
 
         # same pattern as in base.LikelihoodModel.t_test
-        lc = FormulaManager().get_linear_constraints(constraints, self.exog_names)
+        lc = FormulaManager().get_linear_constraints(
+            constraints,
+            self.exog_names,
+            func=f"{type(self).__name__}.fit_constrained",
+            names="constraints",
+        )
         R, q = lc.constraint_matrix, lc.constraint_values
 
         # TODO: add start_params option, need access to tranformation

@@ -163,7 +163,7 @@ from scipy.stats.distributions import norm
 
 from statsmodels.base._penalties import Penalty
 import statsmodels.base.model as base
-from statsmodels.formula._manager import FormulaManager
+from statsmodels.formula._manager import FormulaManager, _match_constraint_labels
 from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval_env
 from statsmodels.tools import data as data_tools
 from statsmodels.tools._decorators import cache_readonly
@@ -3673,7 +3673,9 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             A restriction matrix with one column per fixed effect, tested
             against zero, or linear restrictions on named fixed effects given
             as a comma-separated string or a list of strings. A
-            one-dimensional array is a single restriction.
+            one-dimensional array is a single restriction. The columns of a
+            DataFrame, or the index of a Series, are matched to the names of
+            the fixed effects, see :ref:`labelled_inputs`.
 
             .. versionchanged:: 0.16.0
                Accept string expressions for fixed-effect restrictions.
@@ -3719,6 +3721,10 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             r_matrix = constraints.constraint_matrix
             q_matrix = constraints.constraint_values
         else:
+            # the columns of a DataFrame are matched to the fixed effects
+            r_matrix = _match_constraint_labels(
+                r_matrix, self.model.exog_names, f"{type(self).__name__}.t_test"
+            )
             r_matrix = np.atleast_2d(array_like(r_matrix, "r_matrix", maxdim=2))
             if r_matrix.size == 0:
                 raise ValueError("r_matrix must not be empty")

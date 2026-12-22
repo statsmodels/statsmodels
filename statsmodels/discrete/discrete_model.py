@@ -1870,7 +1870,12 @@ class Poisson(CountModel):
         from statsmodels.formula._manager import FormulaManager
 
         mgr = FormulaManager()
-        lc = mgr.get_linear_constraints(constraints, self.exog_names)
+        lc = mgr.get_linear_constraints(
+            constraints,
+            self.exog_names,
+            func=f"{type(self).__name__}.fit_constrained",
+            names="constraints",
+        )
 
         R, q = lc.constraint_matrix, lc.constraint_values
 
