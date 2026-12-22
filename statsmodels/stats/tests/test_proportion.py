@@ -88,6 +88,44 @@ def test_confint_proportion(method, case):
     assert_almost_equal(ci, [res_low, res_upp], decimal=6, err_msg=repr(case) + method)
 
 
+@pytest.mark.parametrize("nobs", [1, 10, 30, 200])
+def test_confint_proportion_jeffreys_boundary(nobs):
+    # When count is 0 or nobs, the Jeffreys interval contains the estimate,
+    # as in DescTools::BinomCI and astropy.stats.binom_conf_interval. The
+    # other limit still uses alpha / 2.
+    alpha = 0.05
+    upp0 = stats.beta.isf(alpha / 2, 0.5, nobs + 0.5)
+    low1 = stats.beta.ppf(alpha / 2, nobs + 0.5, 0.5)
+
+    low, upp = proportion_confint(0, nobs, alpha=alpha, method="jeffreys")
+    assert low == 0
+    assert_allclose(upp, upp0, rtol=1e-13)
+    low, upp = proportion_confint(nobs, nobs, alpha=alpha, method="jeffreys")
+    assert upp == 1
+    assert_allclose(low, low1, rtol=1e-13)
+
+    count = np.array([0, nobs // 2, nobs])
+    mid = count[1] + 0.5, nobs - count[1] + 0.5
+    expected_low = [0, stats.beta.ppf(alpha / 2, *mid), low1]
+    expected_upp = [upp0, stats.beta.isf(alpha / 2, *mid), 1]
+    if nobs == 1:
+        # count[1] is 0
+        expected_low[1] = 0
+    for cnt in (count, pd.Series(count)):
+        low, upp = proportion_confint(cnt, nobs, alpha=alpha, method="jeffreys")
+        assert_allclose(low, expected_low, rtol=1e-13)
+        assert_allclose(upp, expected_upp, rtol=1e-13)
+
+    ci = proportion_confint(
+        0, nobs, alpha=alpha, method="jeffreys", alternative="smaller"
+    )
+    assert_allclose(ci, [0, 1])
+    ci = proportion_confint(
+        nobs, nobs, alpha=alpha, method="jeffreys", alternative="larger"
+    )
+    assert_allclose(ci, [0, 1])
+
+
 @pytest.mark.parametrize("method", probci_methods)
 def test_confint_proportion_ndim(method):
     # check that it works with 1-D, 2-D and pandas

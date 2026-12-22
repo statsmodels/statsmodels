@@ -272,8 +272,14 @@ def proportion_confint(
 
     The "beta" and "jeffreys" interval are central, they use alpha/2 in each
     tail, and alpha is not adjusted at the boundaries. In the extreme case
-    when `count` is zero or equal to `nobs`, then the coverage will be only
-    1 - alpha/2 in the case of "beta".
+    when `count` is zero or equal to `nobs`, the lower limit is 0 or the
+    upper limit is 1, and the coverage will be only 1 - alpha/2 in the case
+    of "beta".
+
+    .. versionchanged:: 0.16.0
+
+       Before, the "jeffreys" interval did not reach 0 when `count` is zero
+       or 1 when `count` equals `nobs`, so it did not contain the estimate.
 
     The confidence intervals are clipped to be in the [0, 1] interval in the
     case of "normal", "agresti_coull" and "wilson". The "wilson" interval is
@@ -437,6 +443,15 @@ def proportion_confint(
     elif method[:4] == "jeff":
         ci_low = stats.beta.ppf(alpha, count_a + 0.5, nobs_a - count_a + 0.5)
         ci_upp = stats.beta.isf(alpha, count_a + 0.5, nobs_a - count_a + 0.5)
+
+        # As for "beta", the interval contains the estimate when count is
+        # zero or equal to nobs.
+        if np.ndim(ci_low) > 0:
+            ci_low.flat[q_.flat == 0] = 0
+            ci_upp.flat[q_.flat == 1] = 1
+        else:
+            ci_low = 0 if q_ == 0 else ci_low
+            ci_upp = 1 if q_ == 1 else ci_upp
     else:
         raise NotImplementedError(f"method {method} is not available")
     if method in ["normal", "agresti_coull", "wilson"]:
