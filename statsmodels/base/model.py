@@ -246,6 +246,11 @@ class Model:
     will change as well.
     """
 
+    # The names of the inputs other than endog and exog that have one row for
+    # each observation, whose labels from_formula matches to the rows of the
+    # data
+    _row_inputs = ()
+
     # Maximum number of endogenous variables when using a formula
     # Default is 1, which is more common. Override in models when needed
     # Set to None to skip check
@@ -314,6 +319,12 @@ class Model:
 
     def _handle_data(self, endog, exog, missing, hasconst, **kwargs):
         data = handle_data(endog, exog, missing, hasconst, **kwargs)
+        index = getattr(endog, "index", None)
+        nobs = getattr(data.endog, "shape", (None,))[0]
+        if isinstance(index, pd.Index) and len(index) != nobs:
+            # the labels of the rows before the rows with missing values were
+            # dropped, which groups for the covariance can refer to
+            data._row_labels_all = index
         # kwargs arrays could have changed, easier to just attach here
         for key in kwargs:
             if key in ["model_spec", "formula"]:  # leave attached to data
@@ -452,6 +463,20 @@ class Model:
                 "model_spec": model_spec,
             }
         )
+        row_inputs = [name for name in cls._row_inputs if name in kwargs]
+        if row_inputs:
+            # The inputs with a row for each observation are matched to the
+            # rows of the data, before rows with missing values are dropped
+            from statsmodels.base.data import _match_extra_rows
+
+            kwargs.update(
+                _match_extra_rows(
+                    f"{cls.__name__}.from_formula",
+                    data,
+                    {name: kwargs[name] for name in row_inputs},
+                    square=("sigma",),
+                )
+            )
         mod = cls(endog, exog, *args, **kwargs)
         mod.formula = formula
         # since we got a dataframe, attach the original

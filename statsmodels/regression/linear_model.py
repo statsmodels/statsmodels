@@ -1098,6 +1098,9 @@ class GLS(RegressionModel):
     >>> print(gls_results.summary())
     """
 
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("sigma",)
+
     def __init__(
         self, endog, exog, sigma=None, missing="none", hasconst=None, **kwargs
     ):
@@ -1105,6 +1108,11 @@ class GLS(RegressionModel):
             self._check_kwargs(kwargs)
         # TODO: add options igls, for iterative fgls if sigma is None
         # TODO: default if sigma is none should be two-step GLS
+        from statsmodels.base.data import _match_extra_rows
+
+        sigma = _match_extra_rows(
+            type(self).__name__, endog, {"sigma": sigma}, kwargs, square=("sigma",)
+        )["sigma"]
         # The formula interface removes the rows with missing values from
         # endog and exog before the model is created, and missing_idx marks
         # them in the data that sigma refers to
@@ -1407,11 +1415,19 @@ class WLS(RegressionModel):
     <F test: F=array([[ 0.12733784]]), p=[[ 0.73577409]], df_denom=5, df_num=1>
     """
 
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("weights",)
+
     def __init__(
         self, endog, exog, weights=1.0, missing="none", hasconst=None, **kwargs
     ):
         if type(self) is WLS:
             self._check_kwargs(kwargs)
+        from statsmodels.base.data import _match_extra_rows
+
+        weights = _match_extra_rows(
+            type(self).__name__, endog, {"weights": weights}, kwargs
+        )["weights"]
         weights = array_like(
             weights, "weights", dtype=np.floating, mindim=None, allow_complex=False
         )
@@ -4101,6 +4117,7 @@ class RegressionResults(base.LikelihoodModelResults):
             _drop_missing_rows_cov_kwds,
             _hac_groupsum_groups,
             _hac_groupsum_n_groups,
+            _match_cov_kwds_rows,
             descriptions,
             normalize_cov_type,
         )
@@ -4108,6 +4125,7 @@ class RegressionResults(base.LikelihoodModelResults):
 
         cov_type = normalize_cov_type(cov_type)
 
+        kwargs = _match_cov_kwds_rows(self.model, kwargs)
         kwargs = _drop_missing_rows_cov_kwds(self.model, kwargs)
         if "kernel" in kwargs:
             kwargs["weights_func"] = kwargs.pop("kernel")
@@ -4212,8 +4230,12 @@ class RegressionResults(base.LikelihoodModelResults):
                     # duplicate work
 
                     res.n_groups = n_groups = len(np.unique(groups))
+                # groups has been matched to the rows already
                 res.cov_params_default = sw.cov_cluster(
-                    self, groups, use_correction=use_correction, crv_type=crv_type
+                    self,
+                    np.asarray(groups),
+                    use_correction=use_correction,
+                    crv_type=crv_type,
                 )
             elif groups.ndim == 2:
                 if hasattr(groups, "values"):

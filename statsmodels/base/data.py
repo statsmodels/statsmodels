@@ -831,3 +831,74 @@ def handle_data(endog, exog, missing="none", hasconst=None, **kwargs):
 
     klass = handle_data_class_factory(endog, exog)
     return klass(endog, exog=exog, missing=missing, hasconst=hasconst, **kwargs)
+
+
+def _match_extra_rows(
+    func, endog, extras, kwargs=None, square=(), reference_name="endog.index"
+):
+    """
+    Match the rows of pandas inputs of a model to the index of endog
+
+    The one place where the inputs with one row for each observation are
+    matched to row labels, also by ``covtype._match_model_rows``.
+
+    Parameters
+    ----------
+    func : str
+        The name of the model or function, for the messages.
+    endog : array_like or Index
+        The endog given to the model. Its index, before missing values are
+        handled, is the reference; extras of models whose endog is not a
+        pandas object are returned unchanged. An Index is the reference
+        itself.
+    extras : dict
+        The inputs with one row for each observation, by name.
+    kwargs : dict, optional
+        The keyword arguments of the model. Models created from a formula,
+        whose extras ``from_formula`` matches to the rows of the data, are
+        returned unchanged.
+    square : tuple of str
+        The names of the inputs whose columns belong to the observations as
+        well, such as a 2-d ``sigma``.
+    reference_name : str
+        The name of the reference, for the messages.
+
+    Returns
+    -------
+    dict
+        `extras`, with the pandas inputs reordered to the rows of `endog` if
+        they are matched. With the option ``future.match_labels`` off they
+        are unchanged, with a ``LabelMatchingWarning`` where matching would
+        change them. Inputs with one row, which some models broadcast, are
+        returned unchanged.
+    """
+    from pandas import Index
+
+    index = endog if isinstance(endog, Index) else getattr(endog, "index", None)
+    if not isinstance(index, Index) or (kwargs and "formula" in kwargs):
+        return extras
+    names = [
+        name
+        for name, value in extras.items()
+        if isinstance(value, (Series, DataFrame)) and len(value) != 1
+    ]
+    if not names:
+        return extras
+    from statsmodels.tools.validation import match_by_labels
+
+    axes = [
+        (0, 1) if name in square and np.ndim(extras[name]) == 2 else 0
+        for name in names
+    ]
+    match = match_by_labels(
+        *[extras[name] for name in names],
+        names=names,
+        func=func,
+        reference=index,
+        reference_name=reference_name,
+        axis=axes,
+        stacklevel=None,
+    )
+    out = dict(extras)
+    out.update(zip(names, match.arrays, strict=True))
+    return out

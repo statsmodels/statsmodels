@@ -39,6 +39,9 @@ def _check_cov_type(kwargs):
 
 class _ConditionalModel(base.LikelihoodModel):
 
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("groups", "offset")
+
     _drop_reason = "having no within-group variance"
 
     def _drop_group(self, y):
@@ -50,6 +53,14 @@ class _ConditionalModel(base.LikelihoodModel):
 
         if "groups" not in kwargs:
             raise ValueError("'groups' is a required argument")
+        from statsmodels.base.data import _match_extra_rows
+
+        names = [name for name in ("groups", "offset") if name in kwargs]
+        kwargs.update(
+            _match_extra_rows(
+                type(self).__name__, endog, {k: kwargs[k] for k in names}, kwargs
+            )
+        )
         groups = array_like(kwargs["groups"], "groups", ndim=1, dtype=None)
         kwargs["groups"] = groups
         if kwargs.get("offset") is None:

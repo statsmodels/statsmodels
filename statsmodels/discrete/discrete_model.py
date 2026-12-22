@@ -1164,6 +1164,9 @@ class MultinomialModel(BinaryModel):
 
 
 class CountModel(DiscreteModel):
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("offset", "exposure")
+
     def __init__(
         self,
         endog,
@@ -1175,6 +1178,15 @@ class CountModel(DiscreteModel):
         **kwargs,
     ):
         self._check_kwargs(kwargs)
+        from statsmodels.base.data import _match_extra_rows
+
+        extras = _match_extra_rows(
+            type(self).__name__,
+            endog,
+            {"offset": offset, "exposure": exposure},
+            kwargs,
+        )
+        offset, exposure = extras["offset"], extras["exposure"]
         super().__init__(
             endog,
             exog,

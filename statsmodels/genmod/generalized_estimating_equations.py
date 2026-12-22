@@ -678,6 +678,9 @@ def _check_args(endog, exog, groups, time, offset, exposure):
 
 class GEE(GLM):
 
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("groups", "time", "offset", "exposure", "weights")
+
     __doc__ = (
         "    Marginal Regression Model using Generalized Estimating "
         "Equations.\n"
@@ -724,6 +727,23 @@ class GEE(GLM):
 
         if type(self) is GEE:
             self._check_kwargs(kwargs)
+        from statsmodels.base.data import _match_extra_rows
+
+        extras = _match_extra_rows(
+            type(self).__name__,
+            endog,
+            {
+                "groups": groups,
+                "time": time,
+                "offset": offset,
+                "exposure": exposure,
+                "weights": weights,
+            },
+            kwargs,
+        )
+        groups, time = extras["groups"], extras["time"]
+        offset, exposure = extras["offset"], extras["exposure"]
+        weights = extras["weights"]
         if family is not None:
             if not isinstance(family.link, tuple(family.safe_links)):
                 msg = (
@@ -3456,6 +3476,17 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
         **kwargs,
     ):
         update_dep = bool_like(update_dep, "update_dep")
+        from statsmodels.base.data import _match_extra_rows
+
+        # before endog is expanded to one row for each category
+        extras = _match_extra_rows(
+            type(self).__name__,
+            endog,
+            {"groups": groups, "time": time, "offset": offset, "weights": weights},
+            kwargs,
+        )
+        groups, time = extras["groups"], extras["time"]
+        offset, weights = extras["offset"], extras["weights"]
         weights = array_like(weights, "weights", ndim=1, optional=True)
         dep_data = array_like(dep_data, "dep_data", dtype=None, maxdim=2, optional=True)
         # An offset with one column, such as df[["off"]], is used as a 1d
@@ -4125,6 +4156,17 @@ class NominalGEE(_MulticategoryGEE, GEE):
         **kwargs,
     ):
         update_dep = bool_like(update_dep, "update_dep")
+        from statsmodels.base.data import _match_extra_rows
+
+        # before endog is expanded to one row for each category
+        extras = _match_extra_rows(
+            type(self).__name__,
+            endog,
+            {"groups": groups, "time": time, "offset": offset, "weights": weights},
+            kwargs,
+        )
+        groups, time = extras["groups"], extras["time"]
+        offset, weights = extras["offset"], extras["weights"]
         weights = array_like(weights, "weights", ndim=1, optional=True)
         dep_data = array_like(dep_data, "dep_data", dtype=None, maxdim=2, optional=True)
         # An offset with one column, such as df[["off"]], is used as a 1d
