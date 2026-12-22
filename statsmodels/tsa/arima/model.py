@@ -320,10 +320,10 @@ class ARIMA(sarimax.SARIMAX):
 
             .. versionchanged:: 0.16.0
 
-               Parameters can be fixed with 'innovations_mle', and with
-               'statespace', 'innovations_mle' and 'hannan_rissanen' if the
-               model has regression effects (``exog`` or a trend) and GLS is
-               used.
+               Fixed parameters can be used with 'innovations_mle', and with
+               GLS, which estimates models with ``exog`` or a trend unless
+               the method is 'statespace' and `gls` is not True. This raised
+               a ``NotImplementedError``.
         method_kwargs : dict, optional
             Arguments to pass to the fit function for the parameter estimator
             described by the `method` argument.

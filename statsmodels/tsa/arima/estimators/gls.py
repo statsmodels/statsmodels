@@ -163,8 +163,8 @@ def gls(
     estimators do not depend on it, and the variance in the result is
     replaced by the fixed value. When the ARMA parameters are estimated with
     'innovations_mle', the stationarity of the fixed AR parameters together
-    with the free ones is not enforced during the optimization (see
-    :func:`~statsmodels.tsa.arima.estimators.innovations.innovations_mle`).
+    with the free ones is not enforced during the optimization (see the Notes
+    of ``innovations_mle``).
 
     .. versionchanged:: 0.16.0
 
