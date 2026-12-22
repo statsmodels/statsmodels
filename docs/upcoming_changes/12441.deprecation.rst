@@ -1,0 +1,5 @@
+- The case weights of ``DescrStatsW``, ``DescrStatsW.get_compare``,
+  ``CompareMeans.from_data``, ``ttest_ind``, ``ttost_ind`` and ``ttost_paired``
+  give a ``LabelMatchingWarning`` where they are paired by position with data
+  whose index has other labels or the same labels in another order; they will
+  be matched with the index of the data after statsmodels 0.18 is released. :pr:`12441`

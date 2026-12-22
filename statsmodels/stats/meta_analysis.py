@@ -16,6 +16,7 @@ from scipy import stats
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.tools.sm_exceptions import InvalidTestWarning
 from statsmodels.tools.validation import float_like, string_like
+from statsmodels.tools.validation.labels import _match_elementwise
 from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 
@@ -405,9 +406,17 @@ def effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2):
     It uses standardized mean difference with bias correction as effect size.
 
     Lists and tuples are converted to arrays, arrays and pandas objects are used
-    as they are and the results have the same type.
+    as they are and the results have the same type. Series and DataFrames are
+    matched by label (see :ref:`labelled_inputs`).
 
     .. versionchanged:: 0.16.0
+
+       Series and DataFrames are matched by their index: the same labels in
+       another order are reordered to the first labels that are not a default
+       index, other labels raise a ``ValueError``, and a default index is paired
+       by position. pandas aligned them, so that the results were in sorted
+       label order for labels in another order and nan for other labels or a
+       default index next to labels.
 
        NumPy integer and boolean sample sizes are converted to double. The bias
        correction of int8 and uint8 sample sizes overflowed, which gave wrong effect
@@ -450,6 +459,18 @@ def effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2):
         Chapman & Hall/CRC Biostatistics Series.
         Boca Raton: CRC Press/Taylor & Francis Group.
     """
+    m = _match_elementwise(
+        mean1,
+        sd1,
+        nobs1,
+        mean2,
+        sd2,
+        nobs2,
+        names=["mean1", "sd1", "nobs1", "mean2", "sd2", "nobs2"],
+        func="effectsize_smd",
+        always=True,
+    )
+    mean1, sd1, nobs1, mean2, sd2, nobs2 = m.arrays
     mean1 = _check_complex(mean1, "mean1")
     sd1 = _check_complex(sd1, "sd1")
     nobs1 = _check_complex(nobs1, "nobs1")
@@ -486,7 +507,16 @@ def effectsize_2proportions(
     Parameters
     ----------
     count1, nobs1, count2, nobs2 : array_like
-        Data for two samples.
+        Data for two samples. Series and DataFrames are matched by label (see
+        :ref:`labelled_inputs`).
+
+        .. versionchanged:: 0.16.0
+
+           Series and DataFrames are matched by their index: the same labels
+           in another order are reordered to the first labels that are not a
+           default index, other labels raise a ``ValueError``, and a default
+           index is paired by position. Labels in another order, other labels
+           and a default index next to labels raised a pandas ``ValueError``.
     statistic : {"diff", "odds-ratio", "risk-ratio", "arcsin"}, optional
         Statistic for the comparison of two proportions.
         Effect sizes for "odds-ratio" and "risk-ratio" are in logarithm.
@@ -557,6 +587,16 @@ def effectsize_2proportions(
         Treatment Effect in Meta-Analysis with Zero Cells. Statistics in
         Medicine 28 (5): 721-38.
     """
+    m = _match_elementwise(
+        count1,
+        nobs1,
+        count2,
+        nobs2,
+        names=["count1", "nobs1", "count2", "nobs2"],
+        func="effectsize_2proportions",
+        always=True,
+    )
+    count1, nobs1, count2, nobs2 = m.arrays
     count1 = _check_complex(count1, "count1")
     nobs1 = _check_complex(nobs1, "nobs1")
     count2 = _check_complex(count2, "count2")
@@ -675,6 +715,18 @@ def combine_effects(
             gave results that were arrays or wrong.
     variance : array_like
         Variance of mean or effect size measure for all samples.
+
+        .. versionchanged:: 0.16.0
+
+            Series and DataFrames `effect` and `variance` are matched by their
+            index: the same labels in another order are reordered to the
+            labels of `effect`, other labels raise a ``ValueError``, and a
+            default index is paired by position (see :ref:`labelled_inputs`).
+            pandas aligned them, so that other labels or a default index next
+            to labels gave a mean effect of 0 with ``method_re="dl"`` or
+            ``"chi2"`` and raised a ``ValueError`` otherwise, and the rows of
+            ``summary_frame`` mixed the two orders for labels in another
+            order.
     method_re : {"iterated", "pm", "chi2", "dl"}, optional
         Method that is used to compute the between random effects variance.
         "iterated" or "pm" uses Paule and Mandel method to iteratively
@@ -786,6 +838,21 @@ def combine_effects(
         Boca Raton: CRC Press/Taylor & Francis Group.
     """
 
+    # no new local variable, since the results hold all local variables. A
+    # one-column DataFrame is a 1-d sample, also for the matching
+    effect, variance = _match_elementwise(
+        *(
+            v.iloc[:, 0] if isinstance(v, pd.DataFrame) and v.shape[1] == 1 else v
+            for v in (effect, variance)
+        ),
+        names=["effect", "variance"],
+        func="combine_effects",
+        reference=(
+            effect.index if isinstance(effect, (pd.Series, pd.DataFrame)) else None
+        ),
+        reference_name="effect.index",
+        always=True,
+    ).arrays
     # lists and tuples are converted so that the computations below work, arrays
     # and pandas objects are used as they are
     effect = _check_complex(effect, "effect")
