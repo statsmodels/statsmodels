@@ -2141,9 +2141,11 @@ def proportions_chisquare(count, nobs, value=None):
         # would be 0 and the p-value nan
         raise ValueError("value must be provided for a 1-sample test")
     if value is not None:
-        if isinstance(value, (pd.Series, pd.DataFrame)):
-            # a pandas value broadcasts against nobs as in NumPy
-            value = value.to_numpy()
+        if not np.isscalar(value):
+            # an array, so that a list or a tuple value works and a pandas value
+            # broadcasts against nobs as in NumPy. A scalar is kept, as an array
+            # would make expected double for a float32 nobs
+            value = np.asarray(value)
         expected = np.column_stack((nobs * value, nobs * (1 - value)))
         ddof = n_rows - 1
     else:

@@ -4350,6 +4350,27 @@ def test_labels_chisquare_value_broadcast(value):
     _assert_same(res_array, expected)
 
 
+@pytest.mark.parametrize("kind", [list, tuple])
+@pytest.mark.parametrize(
+    "count, nobs, value",
+    [
+        (3.0, 10.0, [0.3]),
+        ([3.0], [10.0], [0.3]),
+        ([3.0, 8.0], [10.0, 20.0], [0.3, 0.2]),
+        ([3.0, 8.0], [10.0, 20.0], [0.3]),
+    ],
+    ids=["one-scalar", "one", "two", "two-one-value"],
+)
+def test_chisquare_value_sequence(count, nobs, value, kind):
+    # value is array_like: a list or a tuple used to raise a TypeError
+    res = smprop.proportions_chisquare(count, nobs, value=kind(value))
+    _assert_same(res, smprop.proportions_chisquare(count, nobs, value=np.array(value)))
+    if len(value) == 2:
+        # observed 3, 7 and 8, 12 against expected 3, 7 and 4, 16: 4 cells less
+        # 1, and ddof 1 for the 2 samples, leave 2 degrees of freedom
+        assert_allclose(res[:2], [5.0, stats.chi2.sf(5.0, 2)], rtol=1e-12)
+
+
 _ZTESTS = {
     "proportions_ztest": smprop.proportions_ztest,
     "proportions_ztost": _partial(smprop.proportions_ztost, low=-0.1, upp=0.1),
