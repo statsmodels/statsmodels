@@ -274,7 +274,7 @@ def proportion_confint(
     tail, and alpha is not adjusted at the boundaries. In the extreme case
     when `count` is zero or equal to `nobs`, the lower limit is 0 or the
     upper limit is 1, and the coverage will be only 1 - alpha/2 in the case
-    of "beta".
+    of "beta" and "jeffreys".
 
     .. versionchanged:: 0.16.0
 
