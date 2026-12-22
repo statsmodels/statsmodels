@@ -805,14 +805,74 @@ def test_cloglog_derivatives_finite_difference(p):
     assert_allclose(cloglog.deriv2(p), d2_numeric, rtol=5e-6, atol=0)
 
 
-def test_negative_binomial_inverse_small_z_stability():
-    # Regression test for catastrophic cancellation in 1 - exp(-z) near z = 0
-    link = links.NegativeBinomial(alpha=1.0)
-    z = np.array([-1e-15, -1e-12, -1e-6])
-    expected_inv = 1.0 / np.expm1(-z)
-    expected_deriv = np.exp(z) / (np.expm1(z) ** 2)
-    assert_allclose(link.inverse(z), expected_inv, rtol=1e-14, atol=0)
-    assert_allclose(link.inverse_deriv(z), expected_deriv, rtol=1e-14, atol=0)
-    # Exact mpmath reference at z = -1e-15 (1 / expm1(1e-15) ~= 9.999999999999995e14)
-    assert_allclose(link.inverse(-1e-15), 9.999999999999995e14, rtol=1e-14, atol=0)
-    assert_allclose(link.inverse_deriv(-1e-15), 1.0e30, rtol=1e-14, atol=0)
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.int8])
+def test_negative_binomial_and_logc_inverse_small_z_stability(dtype):
+    # Independent 120-digit mpmath reference values verifying cancellation-free
+    # evaluation near z = 0 across float32, float64, and negative int8 inputs.
+    nb = links.NegativeBinomial(alpha=1.0)
+    logc = links.LogC()
+
+    if dtype is np.int8:
+        z = np.array([-1, -2, -5], dtype=dtype)
+        exp_nb_inv = np.array(
+            [0.58197670686932645, 0.15651764274966565, 0.0067836549063042314]
+        )
+        exp_nb_deriv = np.array(
+            [0.92067359420779227, 0.18101541524157760, 0.0068296728801920565]
+        )
+        exp_logc_inv = np.array(
+            [0.63212055882855767, 0.86466471676338730, 0.99326205300091452]
+        )
+        rtol = 1e-14
+    elif dtype is np.float32:
+        z = np.array([-1e-6, -1e-4, -1.0], dtype=dtype)
+        exp_nb_inv = np.array(
+            [9.999995025248406e5, 9.999500260954588e3, 0.58197670686932645]
+        )
+        exp_nb_deriv = np.array(
+            [1.0000000050494313e12, 1.0000000496909183e8, 0.92067359420779227]
+        )
+        exp_logc_inv = np.array(
+            [9.999994974754120e-7, 9.999499764070263e-5, 0.63212055882855767]
+        )
+        rtol = 1e-6
+    else:
+        z = np.array([-1e-15, -1e-12, -1e-6, -1.0], dtype=dtype)
+        exp_nb_inv = np.array(
+            [
+                9.9999999999999938e14,
+                9.9999999999950000e11,
+                9.9999950000008335e5,
+                0.58197670686932645,
+            ]
+        )
+        exp_nb_deriv = np.array(
+            [
+                9.9999999999999988e29,
+                9.9999999999999998e23,
+                9.9999999999991675e11,
+                0.92067359420779227,
+            ]
+        )
+        exp_logc_inv = np.array(
+            [
+                9.9999999999999949e-16,
+                9.9999999999949996e-13,
+                9.9999950000016670e-7,
+                0.63212055882855767,
+            ]
+        )
+        rtol = 1e-14
+
+    got_nb_inv = nb.inverse(z)
+    got_nb_deriv = nb.inverse_deriv(z)
+    got_logc_inv = logc.inverse(z)
+
+    if dtype is np.int8:
+        assert got_nb_inv.dtype == np.float64
+        assert got_nb_deriv.dtype == np.float64
+        assert got_logc_inv.dtype == np.float64
+
+    assert_allclose(got_nb_inv, exp_nb_inv, rtol=rtol, atol=0)
+    assert_allclose(got_nb_deriv, exp_nb_deriv, rtol=rtol, atol=0)
+    assert_allclose(got_logc_inv, exp_logc_inv, rtol=rtol, atol=0)

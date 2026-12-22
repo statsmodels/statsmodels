@@ -721,7 +721,7 @@ class LogC(Link):
         g^{-1}(z) = 1 - exp(z)
         """
         z = _to_float(z)
-        return 1 - np.exp(z)
+        return -np.expm1(z)
 
     def deriv(self, p):
         """
