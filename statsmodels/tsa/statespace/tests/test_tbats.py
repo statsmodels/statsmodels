@@ -19,6 +19,7 @@ from scipy.stats import norm
 
 from statsmodels import datasets
 from statsmodels.tools.numdiff import approx_fprime, approx_fprime_cs
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tsa.statespace._tbats import innovations_errors
 from statsmodels.tsa.statespace.mlemodel import MLEModel, MLEResults
 from statsmodels.tsa.statespace.tbats import (
@@ -549,6 +550,42 @@ def test_fit_invalid():
         mod.fit(restarts=-1, disp=False)
     with pytest.raises(ValueError, match="return_params"):
         mod.fit(return_params=True, disp=False)
+    with pytest.raises(ValueError, match="method_kwargs"):
+        mod.fit(method_kwargs={"bfgs": {"gtol": 1e-6}}, disp=False)
+    with pytest.raises(ValueError, match="maxiter"):
+        mod.fit(maxiter={"powell": 10}, disp=False)
+    with pytest.raises(TypeError, match="method"):
+        mod.fit(method=(), disp=False)
+
+
+def test_fit_stages():
+    endog, kwargs, params, _ = _spec("macro_damped")
+    mod = TBATSModel(endog, **kwargs)
+    # The default is L-BFGS followed by Nelder-Mead
+    res = mod.fit(disp=False)
+    stages = res.mle_retvals["stages"]
+    assert [stage["method"] for stage in stages] == ["lbfgs"]
+    assert res.mle_settings["optimizer"] == "nm"
+    lbfgs = mod.fit(method="lbfgs", restarts=0, disp=False)
+    assert "stages" not in lbfgs.mle_retvals
+    assert res.llf >= lbfgs.llf
+    # The options of each optimizer go only to it
+    with pytest.warns(ConvergenceWarning):
+        res = mod.fit(
+            method_kwargs={"nm": {"xtol": 1.0, "maxfun": 7}},
+            maxiter={"lbfgs": 3},
+            restarts=0,
+            disp=False,
+        )
+    assert res.mle_retvals["stages"][0]["iterations"] <= 3
+    assert res.mle_retvals["fcalls"] <= 8
+    assert res.mle_settings["xtol"] == 1.0
+    # One optimizer takes its options in kwargs too
+    with pytest.warns(ConvergenceWarning):
+        res = mod.fit(method="nm", xtol=1.0, maxfun=7, restarts=0, disp=False)
+    assert res.mle_retvals["fcalls"] <= 8
+    # The covariance is computed after the last optimizer
+    assert np.all(np.isfinite(res.bse))
 
 
 def test_pandas():

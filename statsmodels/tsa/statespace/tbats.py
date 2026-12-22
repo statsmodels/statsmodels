@@ -1028,7 +1028,15 @@ class TBATSModel(InnovationsMLEModel):
             llf_obs = llf_obs + self._box_cox_jacobian(params)
         return llf_obs
 
-    def fit(self, start_params=None, method="nm", maxiter=None, restarts=1, **kwargs):
+    def fit(
+        self,
+        start_params=None,
+        method=("lbfgs", "nm"),
+        maxiter=None,
+        restarts=1,
+        method_kwargs=None,
+        **kwargs,
+    ):
         """
         Fit the model by maximum likelihood
 
@@ -1036,24 +1044,39 @@ class TBATSModel(InnovationsMLEModel):
         ----------
         start_params : array_like, optional
             Initial guess of the parameters. Default is `start_params`.
-        method : str, optional
-            The optimizer, see `MLEModel.fit`. Default is "nm" (Nelder-Mead),
-            since the likelihood is -inf at parameters that are not
-            admissible.
-        maxiter : int, optional
-            The maximum number of iterations. Default is 1000 times the
+        method : str or sequence of str, optional
+            The optimizer, see `MLEModel.fit`, or a sequence of optimizers
+            that run in turn, each from the solution of the one before. The
+            default, ("lbfgs", "nm"), is L-BFGS followed by Nelder-Mead:
+            Nelder-Mead can stall in the narrow valleys of the likelihood of
+            models with ARMA errors, and L-BFGS can stop early where the
+            likelihood is flat.
+        maxiter : int or dict, optional
+            The maximum number of iterations of each optimizer, or a dict of
+            them keyed by the names in `method`. Default is 1000 times the
             number of parameters.
         restarts : int, optional
-            The largest number of times the optimizer restarts from its
+            The largest number of times the last optimizer restarts from its
             solution, while the loglikelihood improves. Nelder-Mead can stop
             early when its simplex collapses. Default is 1.
+        method_kwargs : dict, optional
+            Options of the optimizers in `method`, keyed by their names, for
+            example ``{"nm": {"xtol": 1e-6}}``. Optimizers without an entry
+            use their default options. With one optimizer, its options can
+            also be given in `kwargs`.
         **kwargs
-            Passed to `MLEModel.fit`. ``return_params=True`` is not supported.
+            Passed to `MLEModel.fit` for each optimizer. ``return_params=True``
+            is not supported. ``optim_complex_step`` is False unless given, so
+            that numerical derivatives of the optimizers use finite
+            differences of the fast loglikelihood; the covariance of the
+            estimates is set by `cov_type` and `cov_kwds`.
 
         Returns
         -------
         TBATSResults
-            The results of the fit.
+            The results of the fit. ``mle_retvals`` are those of the last
+            optimizer; with more than one optimizer, its "stages" entry has
+            the method and returned values of each optimizer before.
 
         Raises
         ------
@@ -1065,42 +1088,97 @@ class TBATSModel(InnovationsMLEModel):
         --------
         statsmodels.tsa.statespace.mlemodel.MLEModel.fit
         """
-        if maxiter is None:
-            maxiter = 1000 * len(self.param_names)
+        methods = (method,) if isinstance(method, str) else tuple(method)
+        if not methods or not all(isinstance(m, str) for m in methods):
+            raise TypeError("method must be a str or a sequence of str.")
+        method_kwargs = dict_like(method_kwargs, "method_kwargs", optional=True)
+        method_kwargs = {} if method_kwargs is None else method_kwargs
+        unknown = set(method_kwargs) - set(methods)
+        if unknown:
+            raise ValueError(
+                f"method_kwargs has options for {sorted(unknown)}, which are not "
+                f"in method {list(methods)}."
+            )
+        default_maxiter = 1000 * len(self.param_names)
+        if isinstance(maxiter, dict):
+            unknown = set(maxiter) - set(methods)
+            if unknown:
+                raise ValueError(
+                    f"maxiter has values for {sorted(unknown)}, which are not "
+                    f"in method {list(methods)}."
+                )
+            maxiters = {m: maxiter.get(m, default_maxiter) for m in methods}
+        else:
+            value = default_maxiter if maxiter is None else maxiter
+            maxiters = dict.fromkeys(methods, value)
         restarts = int_like(restarts, "restarts")
         if restarts < 0:
             raise ValueError("restarts must be non-negative.")
         if kwargs.get("return_params", False):
             raise ValueError("return_params=True is not supported.")
+        kwargs.setdefault("optim_complex_step", False)
         if start_params is None:
             # As in MLEModel.fit, the default includes any fixed parameters
             start_params = self.start_params
             kwargs.update(transformed=True, includes_fixed=True)
-        llf = self.loglike(
+        # The start parameters, transformed and with any fixed parameters,
+        # like the estimates of each optimizer
+        start_params = self.handle_params(
             start_params,
             transformed=kwargs.get("transformed", True),
             includes_fixed=kwargs.get("includes_fixed", False),
         )
+        kwargs.update(transformed=True, includes_fixed=True)
+        llf = self.loglike(start_params, transformed=True, includes_fixed=True)
         if not np.isfinite(llf):
             raise ValueError(
                 "The loglikelihood is not finite at start_params, which are "
                 "not admissible (see check_admissible)."
             )
-        res = super().fit(
-            start_params=start_params, method=method, maxiter=maxiter, **kwargs
-        )
-        # The estimates are transformed and include any fixed parameters
-        kwargs.update(transformed=True, includes_fixed=True)
+
+        def run(name, params, last, **extra):
+            options = {**kwargs, **method_kwargs.get(name, {}), **extra}
+            if not last:
+                # The covariance of the estimates is only needed at the end,
+                # and whether an optimizer before the last converged does not
+                # matter, since the next one starts from its solution
+                options["cov_type"] = "none"
+                options["warn_convergence"] = False
+            # The loglikelihood is -inf at parameters that are not admissible,
+            # where the finite differences of the gradient of SciPy's
+            # optimizers are inf - inf; their line searches reject these
+            # points
+            invalid = "warn" if name in ("nm", "powell") else "ignore"
+            with np.errstate(invalid=invalid):
+                return MLEModel.fit(
+                    self,
+                    start_params=params,
+                    method=name,
+                    maxiter=maxiters[name],
+                    **options,
+                )
+
+        # Each optimizer starts from the best parameters so far: L-BFGS can
+        # stop at parameters that are not admissible, after a step of its
+        # line search to them
+        stages = []
+        best, best_llf = start_params, llf
+        for name in methods[:-1]:
+            new = run(name, best, False)
+            stages.append({"method": name, **(new.mle_retvals or {})})
+            if new.llf > best_llf:
+                best, best_llf = new.params, new.llf
+        res = run(methods[-1], best, True)
         for _ in range(restarts):
-            new = super().fit(
-                start_params=res.params, method=method, maxiter=maxiter, **kwargs
-            )
+            new = run(methods[-1], res.params, True)
             # Stop when the restart does not improve the fit
             improved = new.llf > res.llf + 1e-6 * abs(res.llf)
             if new.llf > res.llf:
                 res = new
             if not improved:
                 break
+        if stages and isinstance(res.mle_retvals, dict):
+            res.mle_retvals["stages"] = stages
         return res
 
 
