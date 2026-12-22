@@ -1238,6 +1238,81 @@ def near_line(slope, scale=0.1):
     return np.column_stack([x, slope * x + 1 + scale * noise])
 
 
+@pytest.mark.thread_unsafe(reason="Patches DescStatMV._ci_limits_corr")
+@pytest.mark.parametrize("slope", [2.0, -2.0])
+def test_ci_corr_default_bounds_bracket(monkeypatch, slope):
+    # A statistic quadratic in atanh(corr) around the sample correlation has
+    # the limits tanh(atanh(r) - 2) and tanh(atanh(r) + 2), one of which is
+    # beyond 0.999 or -0.999, where the default bounds were capped, so that
+    # the root finder raised that f(a) and f(b) must have different signs.
+    # The default bounds, 0.62 from atanh(r) for 20 observations, are moved
+    # outward on that scale until they bracket the limits.
+    xy = near_line(slope)
+    center = np.arctanh(np.corrcoef(xy.T)[0, 1])
+
+    def statistic_less_critical(self, corr):
+        return self.r0 * (((np.arctanh(corr) - center) / 2) ** 2 - 1)
+
+    monkeypatch.setattr(DescStatMV, "_ci_limits_corr", statistic_less_critical)
+    ci = DescStat(xy).ci_corr()
+    expected = np.tanh([center - 2, center + 2])
+    assert np.max(np.abs(expected)) > 0.999
+    assert_allclose(ci, expected, rtol=1e-10)
+    # bounds that are passed are used as they are
+    with pytest.raises(ValueError, match="different signs"):
+        DescStat(xy).ci_corr(upper_bound=0.999, lower_bound=-0.999)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("slope", [2.0, -2.0])
+def test_ci_corr_limit_beyond_default_bound(slope):
+    # With a sample correlation of 0.99897 in absolute value the statistic at
+    # the default bound, 0.999 or -0.999, is below the critical value, so that
+    # the bound is inside the interval.  It is moved toward 1 or -1 until it
+    # brackets the limit; the root finder raised that f(a) and f(b) must have
+    # different signs.
+    xy = near_line(slope)
+    desc = DescStat(xy)
+    critical = stats.chi2.ppf(0.95, 1)
+    sign = np.sign(slope)
+    assert desc.test_corr(0.999 * sign, result_object=True).llr < critical
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        low, high = desc.ci_corr()
+    sample = np.corrcoef(xy.T)[0, 1]
+    assert -1 < low < sample < high < 1
+    assert abs(high if slope > 0 else low) > 0.999
+    # the statistic at a limit is the critical value
+    for limit in (low, high):
+        res = desc.test_corr(limit, result_object=True)
+        assert_allclose(res.llr, critical, rtol=1e-6)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("slope", [2.0, -2.0])
+def test_ci_corr_near_line(slope):
+    # One less the absolute value of the sample correlation is 1.04e-7.  The
+    # default bound on the side away from 1 or -1 was 2600 times as far from
+    # 1 or -1 as the sample correlation, far outside the interval, where the
+    # Newton iteration failed with a ConvergenceWarning.  The bounds of
+    # Fisher's z transformation are about 3.4 and 0.3 times as far.
+    scale = 1e-3
+    xy = near_line(slope, scale)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        low, high = DescStat(xy).ci_corr()
+    sample = np.corrcoef(xy.T)[0, 1]
+    assert -1 < low < sample < high < 1
+    # The statistic at a limit is the critical value, by brute force over the
+    # weights.  The tolerance of the root finder, 2e-12 in the correlation,
+    # moves the statistic by up to 1e-4 this close to 1 or -1.
+    one_minus_abs_corr = near_line_corr(slope, scale)
+    for limit in (low, high):
+        target = 1 - abs(limit)
+        brute = near_line_brute_force(one_minus_abs_corr, target, len(xy))
+        assert_allclose(brute, stats.chi2.ppf(0.95, 1), rtol=1e-4)
+
+
 def near_line_corr(slope, scale):
     """
     One less the absolute value of the correlation of points near a line

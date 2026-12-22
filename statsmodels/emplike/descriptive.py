@@ -22,7 +22,7 @@ import warnings
 
 import numpy as np
 from scipy import optimize
-from scipy.stats import chi2, kurtosis, skew
+from scipy.stats import chi2, kurtosis, norm, skew
 
 from statsmodels.graphics import utils
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
@@ -2928,12 +2928,25 @@ class DescStatMV(_OptFuncts):
             The significance level.  Default is .05
 
         upper_bound : float, optional
-            Maximum value the upper confidence limit can be.
-            Default is  99% confidence limit assuming normality.
+            Maximum value the upper confidence limit can be.  Default is the
+            99% confidence limit of Fisher's z transformation assuming
+            normality, moved outward on that scale until the statistic there
+            is above the critical value.
 
         lower_bound : float, optional
-            Minimum value the lower confidence limit can be.
-            Default is 99% confidence limit assuming normality.
+            Minimum value the lower confidence limit can be.  Default is the
+            99% confidence limit of Fisher's z transformation assuming
+            normality, moved outward on that scale until the statistic there
+            is above the critical value.
+
+            .. versionchanged:: 0.16.0
+
+               The default bounds are those of Fisher's z transformation,
+               moved outward until they bracket the limits.  They were
+               ``r +- 2.5 * sqrt((1 - r**2) / (nobs - 2))``, with ``r`` the
+               sample correlation, capped at 0.999 and -0.999.  A limit
+               beyond the cap, for a sample correlation near 1 or -1, raised
+               a ``ValueError`` from the root finder.
 
         Returns
         -------
@@ -2975,17 +2988,37 @@ class DescStatMV(_OptFuncts):
             return line_sign, line_sign
         self.r0 = chi2.ppf(1 - sig, 1)
         point_est = np.corrcoef(endog[:, 0], endog[:, 1])[0, 1]
+        # the statistic less the critical value at each correlation tried,
+        # which the two root finders and the bounds share
+        values = {}
+
+        def limit_stat(corr):
+            if corr not in values:
+                values[corr] = self._ci_limits_corr(corr)
+            return values[corr]
+
+        def bracket(direction):
+            # The 99% limit of Fisher's z transformation of the sample
+            # correlation under normality, moved outward on the z scale, to
+            # twice its distance from the sample correlation each time, until
+            # the statistic there is above the critical value, so that it
+            # brackets the limit.  Near 1 or -1 the interval has a width
+            # proportional to 1 - r**2, and the normal limit of the
+            # correlation itself, proportional to sqrt(1 - r**2), is far
+            # outside it.
+            step = norm.ppf(0.995) / np.sqrt(max(nobs - 3, 1))
+            for _ in range(10):
+                bound = np.tanh(np.arctanh(point_est) + direction * step)
+                if limit_stat(bound) > 0:
+                    break
+                step *= 2
+            return bound
+
         if upper_bound is None:
-            upper_bound = min(
-                0.999, point_est + 2.5 * ((1.0 - point_est**2.0) / (nobs - 2.0)) ** 0.5
-            )
-
+            upper_bound = bracket(1.0)
         if lower_bound is None:
-            lower_bound = max(
-                -0.999,
-                point_est - 2.5 * (np.sqrt((1.0 - point_est**2.0) / (nobs - 2.0))),
-            )
+            lower_bound = bracket(-1.0)
 
-        llim = optimize.brenth(self._ci_limits_corr, lower_bound, point_est)
-        ulim = optimize.brenth(self._ci_limits_corr, point_est, upper_bound)
+        llim = optimize.brenth(limit_stat, lower_bound, point_est)
+        ulim = optimize.brenth(limit_stat, point_est, upper_bound)
         return llim, ulim
