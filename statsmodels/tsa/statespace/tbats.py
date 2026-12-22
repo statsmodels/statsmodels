@@ -123,7 +123,7 @@ class PeriodWrapper(object):
         return getattr(obj, self._attribute, None)
 
 
-def _tbats_seasonal_matrix(periods, k, dtype=np.float32):
+def _tbats_seasonal_matrix(periods, k, dtype=np.float64):
     n_period = len(periods)
     n_k = len(k)
     tau = 2 * np.sum(k)
@@ -373,7 +373,7 @@ class TBATSModel(InnnovationsMLEModel, BoxCox):
        MONASH University.
     """
 
-    periods = PeriodWrapper("Seasonal Periods", "periods", np.float32, multiple=True)
+    periods = PeriodWrapper("Seasonal Periods", "periods", np.float64, multiple=True)
 
     def __init__(
         self,
@@ -684,9 +684,6 @@ class TBATSModel(InnnovationsMLEModel, BoxCox):
                 self["g", start, 0] = 1
                 # self["state_cov", start, start] = 1
                 self.parameters["ma_coef"] = q
-
-                # reuse cached residual
-                self["F", start, 0] = 1
 
         if self.regression:
             if self.mle_regression:
@@ -1221,7 +1218,8 @@ class TBATSModel(InnnovationsMLEModel, BoxCox):
                 self["F", self._seasonal_state_offset:self._arma_state_offset, s] = (
                     gamma_selection[:, None] * ma
                 )
-            self["F", self._arma_state_offset, s] = ma
+            if p:
+                self["F", self._ar_state_offset, s] = ma
 
             # # the change apply into internal design
             # self["g", state_offset, 0] = 1
