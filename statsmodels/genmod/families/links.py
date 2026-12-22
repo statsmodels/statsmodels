@@ -1461,7 +1461,7 @@ class NegativeBinomial(Link):
         g^(-1)(z) = exp(z)/(alpha*(1-exp(z)))
         """
         z = array_like(z, "z", dtype=np.floating, mindim=0)
-        return -1 / (self.alpha * (1 - np.exp(-z)))
+        return 1 / (self.alpha * np.expm1(-z))
 
     def deriv(self, p):
         """
@@ -1534,5 +1534,4 @@ class NegativeBinomial(Link):
             binomial link
         """
         z = _to_float(z)
-        t = np.exp(z)
-        return t / (self.alpha * (1 - t) ** 2)
+        return np.exp(z) / (self.alpha * np.expm1(z) ** 2)

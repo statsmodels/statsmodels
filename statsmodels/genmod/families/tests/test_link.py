@@ -803,3 +803,16 @@ def test_cloglog_derivatives_finite_difference(p):
     # deliberately looser than the high-precision and complex-step controls.
     assert_allclose(cloglog.deriv(p), d1_numeric, rtol=2e-8, atol=0)
     assert_allclose(cloglog.deriv2(p), d2_numeric, rtol=5e-6, atol=0)
+
+
+def test_negative_binomial_inverse_small_z_stability():
+    # Regression test for catastrophic cancellation in 1 - exp(-z) near z = 0
+    link = links.NegativeBinomial(alpha=1.0)
+    z = np.array([-1e-15, -1e-12, -1e-6])
+    expected_inv = 1.0 / np.expm1(-z)
+    expected_deriv = np.exp(z) / (np.expm1(z) ** 2)
+    assert_allclose(link.inverse(z), expected_inv, rtol=1e-14, atol=0)
+    assert_allclose(link.inverse_deriv(z), expected_deriv, rtol=1e-14, atol=0)
+    # Exact mpmath reference at z = -1e-15 (1 / expm1(1e-15) ~= 9.999999999999995e14)
+    assert_allclose(link.inverse(-1e-15), 9.999999999999995e14, rtol=1e-14, atol=0)
+    assert_allclose(link.inverse_deriv(-1e-15), 1.0e30, rtol=1e-14, atol=0)
