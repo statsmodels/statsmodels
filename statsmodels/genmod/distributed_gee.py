@@ -11,6 +11,7 @@ from collections.abc import Mapping
 import copy
 import gc
 import warnings
+import weakref
 
 import numpy as np
 
@@ -27,6 +28,32 @@ from statsmodels.tools.validation import (
 
 _UNSUPPORTED = ("weights", "constraint")
 _RESERVED = ("family", "cov_struct", "missing", "update_dep")
+
+
+def _unlink(model):
+    """
+    Break the reference cycle of a partition's GEE and its cov_struct
+
+    GEE and its cov_struct refer to each other, so that reference counting
+    alone would not free the model and the data of a partition. Returns a
+    weak reference to the model for ``_free``.
+    """
+    cov_struct = getattr(model, "cov_struct", None)
+    if getattr(cov_struct, "model", None) is model:
+        cov_struct.model = None
+    return weakref.ref(model)
+
+
+def _free(ref):
+    """
+    Collect the model of ``ref`` if another reference cycle keeps it
+
+    A full garbage collection takes longer the more objects the process
+    holds, so it runs only for a model that is still alive once its last
+    reference is deleted, for example one held by a custom cov_struct.
+    """
+    if ref() is not None:
+        gc.collect()
 
 
 class _NamesData:
@@ -343,9 +370,10 @@ class DistributedGEE:
                 stats_k = model.cov_struct._dep_stats()
                 pooled = stats_k is not None
                 dep_stats = _add_dep_stats(dep_stats, stats_k) if pooled else None
-            # GEE and its cov_struct form a cycle
+            # free the partition before the next one is built
+            ref = _unlink(model)
             del model, rslt
-            gc.collect()
+            _free(ref)
 
         if self.exog_names is None:
             raise ValueError("partitions is empty.")
@@ -379,8 +407,9 @@ class DistributedGEE:
             cmat = cmat + cmat_k
             pearson = pearson + pearson_k
             dep_params.append(copy.deepcopy(model.cov_struct.dep_params))
+            ref = _unlink(model)
             del model
-            gc.collect()
+            _free(ref)
         if len(dep_params) != self.n_partitions:
             raise ValueError(
                 f"partitions returned {len(dep_params)} partitions, but "

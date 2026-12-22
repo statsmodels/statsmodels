@@ -402,6 +402,15 @@ addopts = "--strict --durations=30 --randomly-dont-reset-seed"
 testpaths = "statsmodels"
 xfail_strict = true
 empty_parameter_set_mark = "fail_at_collect"
+# pytest-run-parallel runs a test in several threads at once. The options of
+# statsmodels are global, so that a test that changes them would change them
+# for the other threads: such a test runs in one thread.
+thread_unsafe_functions = [
+    "statsmodels.option_context",
+    "statsmodels.set_option",
+    "statsmodels._options.option_context",
+    "statsmodels._options.set_option",
+]
 filterwarnings = [
     "ignore:`formatargspec`:DeprecationWarning:statsmodels",
     "ignore:Using or importing:DeprecationWarning",

@@ -3947,12 +3947,17 @@ def test_time_varying_regression_trend_fixed_coefficient(
     # a trend: the trend is the intercept of the transition equation, which
     # with differencing is that of the differenced series.
     endog, exog = _time_varying_regression_trend_data()
+    # Compared under the exact diffuse initialization: with the approximate
+    # one (a large initial variance of the diffuse states), equivalent
+    # computations of the filter give loglikelihoods that differ by up to
+    # 4e-7 relative, so that the result depends on the platform's BLAS
     kwargs = dict(
         order=order,
         seasonal_order=seasonal_order,
         trend=trend,
         mle_regression=False,
         hamilton_representation=hamilton_representation,
+        use_exact_diffuse=True,
     )
     mod = sarimax.SARIMAX(
         endog, exog=exog, time_varying_regression=True, **kwargs
@@ -3989,7 +3994,16 @@ def test_time_varying_regression_differencing_fixed_coefficient(
     # states do not integrate, and with ARMA terms the state error went into
     # the first differencing state instead of the first ARMA state.
     endog, exog = _time_varying_regression_trend_data()
-    kwargs = dict(order=order, seasonal_order=seasonal_order, mle_regression=False)
+    # Compared under the exact diffuse initialization: with the approximate
+    # one (a large initial variance of the diffuse states), equivalent
+    # computations of the filter give loglikelihoods that differ by up to
+    # 1e-6 relative, so that the result depends on the platform's BLAS
+    kwargs = dict(
+        order=order,
+        seasonal_order=seasonal_order,
+        mle_regression=False,
+        use_exact_diffuse=True,
+    )
     mod = sarimax.SARIMAX(
         endog, exog=exog, time_varying_regression=True, **kwargs
     )
@@ -4029,12 +4043,17 @@ def test_hamilton_representation_state_regression_ma(
     nobs = 60
     exog = rng.standard_normal((nobs, 2))
     endog = 1.0 + exog @ [0.5, -0.3] + rng.standard_normal(nobs)
+    # Compared under the exact diffuse initialization: with the approximate
+    # one (a large initial variance of the diffuse states), equivalent
+    # computations of the filter give loglikelihoods that differ by up to
+    # 2e-8 relative, so that the result depends on the platform's BLAS
     kwargs = dict(
         order=order,
         seasonal_order=seasonal_order,
         trend="c",
         mle_regression=False,
         time_varying_regression=time_varying_regression,
+        use_exact_diffuse=True,
     )
     mod = sarimax.SARIMAX(endog, exog=exog, hamilton_representation=True, **kwargs)
     mod_harvey = sarimax.SARIMAX(endog, exog=exog, **kwargs)
