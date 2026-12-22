@@ -156,10 +156,11 @@ class GLM(base.LikelihoodModel):
         .. versionchanged:: 0.16.0
 
            A Pearson or deviance scale raises a ``ValueError`` when
-           ``df_resid`` is negative. Frequency weights that sum to less
-           than the number of parameters did that, and the standard errors
-           were NaN. A numeric ``scale``, and the default scale of 1 for
-           Poisson, Binomial and Negative Binomial, are unchanged.
+           ``df_resid`` is zero or negative. Frequency weights that sum to
+           no more than the number of parameters gave an infinite or
+           negative scale, and the standard errors were infinite or NaN. A
+           numeric ``scale``, and the default scale of 1 for Poisson,
+           Binomial and Negative Binomial, are unchanged.
     endog : ndarray
         See Notes.  Note that `endog` is a reference to the data so that if
         data is already an array and it is changed, then `endog` changes
@@ -358,10 +359,11 @@ class GLM(base.LikelihoodModel):
     .. versionchanged:: 0.16.0
 
        A Pearson or deviance scale raises a ``ValueError`` when
-       ``df_resid`` is negative. Frequency weights that sum to less than
-       the number of parameters did that, and the standard errors were
-       NaN. A numeric ``scale``, and the default scale of 1 for Poisson,
-       Binomial and Negative Binomial, are unchanged.
+       ``df_resid`` is zero or negative. Frequency weights that sum to no
+       more than the number of parameters gave an infinite or negative
+       scale, and the standard errors were infinite or NaN. A numeric
+       ``scale``, and the default scale of 1 for Poisson, Binomial and
+       Negative Binomial, are unchanged.
 
     .. versionchanged:: 0.16.0
 
@@ -1367,9 +1369,9 @@ class GLM(base.LikelihoodModel):
         .. versionchanged:: 0.16.0
 
            The Pearson (``X2``) and deviance (``dev``) estimates raise a
-           ``ValueError`` when ``df_resid`` is negative. They were negative,
-           and the standard errors were NaN. A numeric scale and the default
-           scale of 1 are unchanged.
+           ``ValueError`` when ``df_resid`` is zero or negative. They were
+           infinite or negative, and the standard errors were infinite or
+           NaN. A numeric scale and the default scale of 1 are unchanged.
         """
         if not self.scaletype:
             if isinstance(
@@ -1399,13 +1401,15 @@ class GLM(base.LikelihoodModel):
 
     def _check_df_resid_for_scale(self):
         # Pearson and deviance scales divide by df_resid. A negative value
-        # makes the scale negative and the standard errors NaN.
-        if self.df_resid < 0:
+        # makes the scale negative and the standard errors NaN, and zero
+        # makes both infinite.
+        if self.df_resid <= 0:
             raise ValueError(
-                "df_resid is negative, so the Pearson or deviance scale "
-                "cannot be estimated. This happens when freq_weights sum to "
-                "less than the number of parameters. Use var_weights when "
-                "the weights are not frequencies, or pass a numeric scale."
+                "df_resid is not positive, so the Pearson or deviance scale "
+                "cannot be estimated. This happens when the observations, "
+                "or the freq_weights, sum to no more than the number of "
+                "parameters. Use var_weights when the weights are not "
+                "frequencies, or pass a numeric scale."
             )
 
     def _estimate_x2_scale(self, mu):

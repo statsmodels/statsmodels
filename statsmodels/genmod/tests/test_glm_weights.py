@@ -1537,6 +1537,32 @@ def test_freq_weights_sum_below_nparams_raises():
     assert np.all(np.isfinite(res_ok.bse))
 
 
+@pytest.mark.parametrize("scale", [None, "x2", "dev"])
+def test_zero_df_resid_raises(scale):
+    # df_resid is zero when the frequency weights sum to the number of
+    # parameters, or with as many observations as parameters. The scale and
+    # the standard errors were infinite, with only a RuntimeWarning.
+    endog, exog = _small_freq_weight_data()
+    freq_weights = np.zeros(12)
+    freq_weights[:8] = 0.25  # sums to 2.0, exactly
+    model = GLM(
+        endog, exog, family=sm.families.Gaussian(), freq_weights=freq_weights
+    )
+    assert model.df_resid == 0
+    with pytest.raises(ValueError, match="df_resid"):
+        model.fit(scale=scale)
+
+    saturated = GLM(endog[:2], exog[:2], family=sm.families.Gaussian())
+    assert saturated.df_resid == 0
+    with pytest.raises(ValueError, match="df_resid"):
+        saturated.fit(scale=scale)
+
+    # A numeric scale is not estimated, so the fit stays valid.
+    res = model.fit(scale=1.0)
+    assert res.scale == 1.0
+    assert np.all(np.isfinite(res.bse))
+
+
 def test_poisson_small_freq_weights_fits():
     # The default Poisson scale is 1, so a negative df_resid is not used.
     endog, exog = _small_freq_weight_data()
