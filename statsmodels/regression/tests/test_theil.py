@@ -539,6 +539,257 @@ def test_pandas():
         TheilGLS(data["lconsump"], data[names], r_matrix="lincome = 1", q_matrix=[1])
 
 
+TEXTILE_NAMES = ["lincome", "lprice", "const"]
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [
+        ["const", "lprice", "lincome"],
+        ["lprice", "lincome", "const"],
+        TEXTILE_NAMES,
+        "positions",
+    ],
+)
+def test_pandas_r_matrix_labels(columns):
+    # The columns of a DataFrame r_matrix are matched to the names of exog and
+    # reordered, and the default columns 0, 1, 2 are positions. The columns
+    # were used by position, so that reordered columns restricted other
+    # parameters.
+    endog, exog = textile_data()
+    res = TheilGLS(endog, exog, TEXTILE_R, TEXTILE_Q, TEXTILE_PSI).fit()
+    data = textile_frame()
+    if columns == "positions":
+        r_frame = pd.DataFrame(TEXTILE_R)
+    else:
+        r_frame = pd.DataFrame(TEXTILE_R, columns=TEXTILE_NAMES)[columns]
+    mod = TheilGLS(
+        data["lconsump"], data[TEXTILE_NAMES], r_frame, TEXTILE_Q, TEXTILE_PSI
+    )
+    assert_equal(mod.r_matrix, TEXTILE_R)
+    assert_allclose(mod.fit().params, res.params, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "index", [["const", "lincome", "lprice"], TEXTILE_NAMES, "positions"]
+)
+def test_pandas_r_matrix_series_labels(index):
+    # a Series is a single restriction, whose index is matched to the names
+    endog, exog = textile_data()
+    res = TheilGLS(endog, exog, [1.0, 0, 0], 1.0, 0.01).fit()
+    data = textile_frame()
+    if index == "positions":
+        r_series = pd.Series([1.0, 0, 0])
+    else:
+        r_series = pd.Series([1.0, 0, 0], index=TEXTILE_NAMES)[index]
+    mod = TheilGLS(data["lconsump"], data[TEXTILE_NAMES], r_series, 1.0, 0.01)
+    assert_equal(mod.r_matrix, [[1.0, 0, 0]])
+    assert_allclose(mod.fit().params, res.params, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "labels",
+    [
+        ["lincome", "lprice", "other"],
+        ["lincome", "lprice", "lincome"],
+        ["lincome", "lprice"],
+        [1, 2, 3],
+    ],
+)
+@pytest.mark.parametrize("kind", ["DataFrame", "Series"])
+def test_pandas_r_matrix_labels_raise(labels, kind):
+    # other labels than the names of exog, in any order, raise
+    data = textile_frame()
+    values = TEXTILE_R[:, : len(labels)]
+    if kind == "DataFrame":
+        r_matrix = pd.DataFrame(values, columns=labels)
+    else:
+        r_matrix = pd.Series(values[0], index=labels)
+    with pytest.raises(ValueError, match="names of exog in any order"):
+        TheilGLS(data["lconsump"], data[TEXTILE_NAMES], r_matrix)
+    # also with the generated names of array exog, x1, x2 and const
+    endog, exog = textile_data()
+    with pytest.raises(ValueError, match="names of exog in any order"):
+        TheilGLS(endog, exog, r_matrix)
+
+
+def test_pandas_r_matrix_duplicate_names():
+    # columns that are the names of exog in their order are used also when the
+    # names are not unique, but other orders cannot be matched to them
+    endog, exog = textile_data()
+    res = TheilGLS(endog, exog, TEXTILE_R, TEXTILE_Q, TEXTILE_PSI).fit()
+    names = ["x", "x", "const"]
+    x = pd.DataFrame(exog, columns=names)
+    r_frame = pd.DataFrame(TEXTILE_R, columns=names)
+    mod = TheilGLS(endog, x, r_frame, TEXTILE_Q, TEXTILE_PSI)
+    assert_allclose(mod.fit().params, res.params, rtol=1e-13)
+    for columns in [["const", "x", "x"], ["x", "const", "other"]]:
+        r_other = r_frame.set_axis(columns, axis=1)
+        with pytest.raises(ValueError, match="names of exog in any order"):
+            TheilGLS(endog, x, r_other, TEXTILE_Q, TEXTILE_PSI)
+
+
+def test_pandas_q_matrix_labels():
+    # With a DataFrame r_matrix whose index labels the restrictions, the index
+    # of a Series or one-column DataFrame q_matrix is matched to it
+    endog, exog = textile_data()
+    res = TheilGLS(endog, exog, TEXTILE_R, TEXTILE_Q, TEXTILE_PSI).fit()
+    data = textile_frame()
+    y, x = data["lconsump"], data[TEXTILE_NAMES]
+    rows = ["income", "price"]
+    r_frame = pd.DataFrame(TEXTILE_R, index=rows, columns=TEXTILE_NAMES)
+    q_series = pd.Series(TEXTILE_Q, index=rows)
+    for q_matrix in [
+        q_series,
+        q_series.iloc[::-1],
+        q_series.iloc[::-1].to_frame(),
+        pd.Series(TEXTILE_Q),
+        TEXTILE_Q,
+    ]:
+        mod = TheilGLS(y, x, r_frame, q_matrix, TEXTILE_PSI)
+        assert_equal(mod.q_matrix, TEXTILE_Q)
+        assert_allclose(mod.fit().params, res.params, rtol=1e-13)
+
+    # q_matrix follows the reversed rows of r_matrix; reversing the
+    # restrictions does not change TEXTILE_PSI
+    mod = TheilGLS(y, x, r_frame.iloc[::-1], q_series, TEXTILE_PSI)
+    assert_equal(mod.q_matrix, TEXTILE_Q[::-1])
+    assert_allclose(mod.fit().params, res.params, rtol=1e-13)
+
+    # labels of q_matrix that are not the rows of r_matrix raise
+    for index in [["income", "other"], ["price", "price"], [1, 2]]:
+        with pytest.raises(ValueError, match="rows of r_matrix in any order"):
+            TheilGLS(y, x, r_frame, pd.Series(TEXTILE_Q, index=index), TEXTILE_PSI)
+
+    # without labels of the restrictions, q_matrix is used by position
+    q_other = pd.Series(TEXTILE_Q, index=["b", "a"])
+    for r_matrix in [r_frame.reset_index(drop=True), TEXTILE_R]:
+        mod = TheilGLS(y, x, r_matrix, q_other, TEXTILE_PSI)
+        assert_equal(mod.q_matrix, TEXTILE_Q)
+
+
+# prior covariance with different variances, so that the order matters
+TEXTILE_PSI2 = np.array([[0.15**2, -0.01], [-0.01, 0.3**2]])
+
+
+def test_pandas_sigma_prior_labels():
+    # The index and the columns of a DataFrame sigma_prior, and the index of a
+    # Series, are matched to the labels of the restrictions. They were used
+    # by position, so that reordered labels gave the variances of the other
+    # restrictions.
+    endog, exog = textile_data()
+    res = TheilGLS(endog, exog, TEXTILE_R, TEXTILE_Q, TEXTILE_PSI2).fit()
+    variances = np.diag(TEXTILE_PSI2)
+    res_diag = TheilGLS(endog, exog, TEXTILE_R, TEXTILE_Q, variances).fit()
+    data = textile_frame()
+    y, x = data["lconsump"], data[TEXTILE_NAMES]
+    rows = ["income", "price"]
+    r_frame = pd.DataFrame(TEXTILE_R, index=rows, columns=TEXTILE_NAMES)
+    psi_frame = pd.DataFrame(TEXTILE_PSI2, index=rows, columns=rows)
+    for sigma_prior in [
+        psi_frame,
+        psi_frame.iloc[::-1, ::-1],
+        pd.DataFrame(TEXTILE_PSI2),
+        pd.DataFrame(TEXTILE_PSI2, columns=rows),
+        TEXTILE_PSI2,
+    ]:
+        mod = TheilGLS(y, x, r_frame, TEXTILE_Q, sigma_prior)
+        assert_equal(mod.sigma_prior, TEXTILE_PSI2)
+        assert_allclose(mod.fit().params, res.params, rtol=1e-13)
+    var_series = pd.Series(variances, index=rows)
+    for sigma_prior in [var_series, var_series.iloc[::-1], pd.Series(variances)]:
+        mod = TheilGLS(y, x, r_frame, TEXTILE_Q, sigma_prior)
+        assert_equal(mod.sigma_prior, np.diag(variances))
+        assert_allclose(mod.fit().params, res_diag.params, rtol=1e-13)
+
+    # sigma_prior follows the reversed rows of r_matrix
+    mod = TheilGLS(y, x, r_frame.iloc[::-1], TEXTILE_Q[::-1], psi_frame)
+    assert_equal(mod.sigma_prior, TEXTILE_PSI2[::-1, ::-1])
+    assert_allclose(mod.fit().params, res.params, rtol=1e-13)
+
+    # labels that are not the rows of r_matrix raise
+    for index in [["income", "other"], ["price", "price"], [1, 2]]:
+        psi_other = pd.DataFrame(TEXTILE_PSI2, index=index, columns=rows)
+        with pytest.raises(ValueError, match="rows of r_matrix in any order"):
+            TheilGLS(y, x, r_frame, TEXTILE_Q, psi_other)
+        with pytest.raises(ValueError, match="rows of r_matrix in any order"):
+            TheilGLS(y, x, r_frame, TEXTILE_Q, psi_other.T)
+        with pytest.raises(ValueError, match="rows of r_matrix in any order"):
+            TheilGLS(y, x, r_frame, TEXTILE_Q, pd.Series(variances, index=index))
+    # the index and the columns in different orders raise
+    for psi_other in [
+        psi_frame.iloc[::-1],
+        pd.DataFrame(TEXTILE_PSI2, columns=rows[::-1]),
+    ]:
+        with pytest.raises(ValueError, match="must be in the same order"):
+            TheilGLS(y, x, r_frame, TEXTILE_Q, psi_other)
+
+    # without labels of the restrictions, other labels are positions
+    psi_other = pd.DataFrame(TEXTILE_PSI2, index=["b", "a"], columns=["b", "a"])
+    for r_matrix in [r_frame.reset_index(drop=True), TEXTILE_R]:
+        mod = TheilGLS(y, x, r_matrix, TEXTILE_Q, psi_other)
+        assert_equal(mod.sigma_prior, TEXTILE_PSI2)
+
+
+def test_pandas_restriction_labels_default_r_matrix():
+    # The restrictions of the default r_matrix, beta_j = 0 for the regressors
+    # that are not the constant, are labelled by the names of these regressors
+    endog, exog = textile_data()
+    q = np.array([1, -0.7])
+    res = TheilGLS(endog, exog, None, q, TEXTILE_PSI2).fit()
+    data = textile_frame()
+    y, x = data["lconsump"], data[TEXTILE_NAMES]
+    names = ["lincome", "lprice"]
+    q_series = pd.Series(q, index=names)
+    psi_frame = pd.DataFrame(TEXTILE_PSI2, index=names, columns=names)
+    for q_matrix, sigma_prior in [
+        (q_series, psi_frame),
+        (q_series.iloc[::-1], psi_frame.iloc[::-1, ::-1]),
+        (pd.Series(q), pd.DataFrame(TEXTILE_PSI2)),
+    ]:
+        mod = TheilGLS(y, x, q_matrix=q_matrix, sigma_prior=sigma_prior)
+        assert_equal(mod.q_matrix, q)
+        assert_equal(mod.sigma_prior, TEXTILE_PSI2)
+        assert_allclose(mod.fit().params, res.params, rtol=1e-13)
+    # the generated names of array exog
+    mod = TheilGLS(endog, exog, q_matrix=pd.Series(q, index=["x1", "x2"])[::-1])
+    assert_equal(mod.q_matrix, q)
+
+    for index in [["lincome", "const"], ["lprice", "other"]]:
+        with pytest.raises(ValueError, match="names of the restricted regressors"):
+            TheilGLS(y, x, q_matrix=pd.Series(q, index=index))
+        with pytest.raises(ValueError, match="names of the restricted regressors"):
+            TheilGLS(y, x, sigma_prior=pd.Series(np.diag(TEXTILE_PSI2), index=index))
+
+
+def test_pandas_restriction_labels_shuffled_positions():
+    # Restrictions without labels have the labels 0, 1, ..., and q_matrix and
+    # sigma_prior with these labels in another order, as after sort_values,
+    # are matched by label
+    endog, exog = textile_data()
+    res = TheilGLS(endog, exog, TEXTILE_R, TEXTILE_Q, TEXTILE_PSI2).fit()
+    q_matrix = pd.Series(TEXTILE_Q).iloc[::-1]
+    sigma_prior = pd.DataFrame(TEXTILE_PSI2).iloc[::-1, ::-1]
+    for r_matrix in [TEXTILE_R, pd.DataFrame(TEXTILE_R)]:
+        mod = TheilGLS(endog, exog, r_matrix, q_matrix, sigma_prior)
+        assert_equal(mod.q_matrix, TEXTILE_Q)
+        assert_equal(mod.sigma_prior, TEXTILE_PSI2)
+        assert_allclose(mod.fit().params, res.params, rtol=1e-13)
+    # and restrictions labelled 1, 0 match q_matrix with the default index
+    r_frame = pd.DataFrame(TEXTILE_R).iloc[::-1]
+    mod = TheilGLS(endog, exog, r_frame, pd.Series(TEXTILE_Q), TEXTILE_PSI2)
+    assert_equal(mod.q_matrix, TEXTILE_Q[::-1])
+
+    # the columns 0, 1, 2 of a DataFrame exog are not labels, so that other
+    # labels of r_matrix are positions, and 0, 1, 2 in another order are
+    # matched by label
+    x = pd.DataFrame(exog)
+    r_frame = pd.DataFrame(TEXTILE_R)
+    for r_other in [r_frame.set_axis(["a", "b", "c"], axis=1), r_frame[[2, 0, 1]]]:
+        mod = TheilGLS(endog, x, r_other, TEXTILE_Q, TEXTILE_PSI2)
+        assert_equal(mod.r_matrix, TEXTILE_R)
+
+
 def test_formula():
     endog, exog = textile_data()
     res = TheilGLS(endog, exog, TEXTILE_R, TEXTILE_Q, TEXTILE_PSI).fit()
