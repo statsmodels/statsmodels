@@ -229,13 +229,13 @@ class OriginResults(RegressionResults):
     >>> model = sm.emplike.ELOriginRegress(data.endog, data.exog)
     >>> fitted = model.fit()
     >>> fitted.params #  0 is the intercept term.
-    array([0.        , 0.00351813])
+    array([0.        , 0.0035185...])
 
-    >>> fitted.el_test(np.array([.0034]), np.array([1]), result_object=True)
-    EmpLikeTestResult(llr=np.float64(3.66965032979...),
-                      pvalue=np.float64(0.05541180812...), weights=None)
+    >>> res = fitted.el_test(np.array([.0034]), np.array([1]), result_object=True)
+    >>> res.llr, res.pvalue
+    (np.float64(3.66966...), np.float64(0.0554112...))
     >>> fitted.conf_int_el(1)
-    (0.00339718711176..., 0.00363731501748...)
+    (0.0033971873..., 0.0036373147...)
 
     # No covariance matrix so normal inference is not valid
     >>> fitted.conf_int()

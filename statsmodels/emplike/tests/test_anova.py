@@ -53,11 +53,13 @@ def test_anova_warns_without_convergence(monkeypatch):
     # the optimizer reported that it reached the iteration limit
     assert len(outputs) == 1
     assert outputs[0][-1] == 2
-    # the statistic and the mean are those where the optimizer stopped
+    # the statistic and the mean are those where the optimizer stopped, which
+    # searches over the change from its start
     llr = outputs[0][1]
     assert_allclose(stopped.statistic, llr, rtol=1e-15)
     assert_allclose(stopped.pvalue, stats.chi2.sf(llr, 1), rtol=1e-15)
-    assert_allclose(stopped.mu, np.squeeze(outputs[0][0]), rtol=1e-15)
+    at_mu = anova.compute_ANOVA(mu=stopped.mu, result_object=True)
+    assert_allclose(at_mu.statistic, llr, rtol=1e-12)
 
 
 GROUP_FORMS = {
@@ -109,6 +111,64 @@ def test_anova_fixed_mu_pvalue(num_groups):
     llr = sum(DescStat(g).test_mean(mu, result_object=True).llr for g in groups)
     assert_allclose(res.statistic, llr, rtol=1e-10)
     assert_allclose(res.pvalue, stats.chi2.sf(llr, num_groups), rtol=1e-10)
+
+
+def common_mean_brute_force(groups):
+    # the statistic of a common mean is the sum of the statistics of the
+    # group means, minimized over the possible common means
+    low = max(group.min() for group in groups)
+    high = min(group.max() for group in groups)
+
+    def llr(mu):
+        return sum(
+            DescStat(group).test_mean(mu, result_object=True).llr for group in groups
+        )
+
+    res = optimize.minimize_scalar(
+        llr, bounds=(low, high), method="bounded", options={"xatol": 1e-12}
+    )
+    return res.fun, res.x
+
+
+@pytest.mark.parametrize(
+    "scale, shift", [(1e-6, 0.0), (1e-3, 5.0), (1e3, 0.0), (1.0, 1e6), (1.0, -1e6)]
+)
+def test_anova_units(scale, shift):
+    # The search over the common mean starts at the mean of all observations
+    # and runs in units of its standard error, so that the statistic and the
+    # weights do not change and the common mean is scaled and shifted with
+    # the data.  It started at 0 with steps and tolerances in the units of
+    # the data: for data shifted by -1e6 it stopped at 0, with a statistic of
+    # 4158.9 and a ConvergenceWarning.
+    groups = [DATA[:, 0], DATA[:, 1]]
+    ref = ANOVA(groups).compute_ANOVA(return_weights=True)
+    moved = ANOVA([scale * group + shift for group in groups])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = moved.compute_ANOVA(return_weights=True)
+    assert_allclose(res.statistic, ref.statistic, rtol=1e-9)
+    assert_allclose((res.mu - shift) / scale, ref.mu, rtol=1e-9)
+    assert_allclose(res.weights, ref.weights, rtol=1e-8)
+    # the search stops within 1e-4 standard errors of the minimum
+    llr, mu = common_mean_brute_force(groups)
+    assert_allclose(ref.statistic, llr, rtol=1e-9)
+    assert_allclose(ref.mu, mu, rtol=1e-5)
+
+
+def test_anova_start_between_group_ranges():
+    # The mean of all observations, 1.67, is not a possible common mean,
+    # which is between the smallest observation of the second group and the
+    # largest of the first, 5, so that the search starts at the midpoint.
+    # From 0 it stopped at 1.57 with a statistic of 170.86 and a
+    # ConvergenceWarning.
+    rng = np.random.default_rng(4)
+    groups = [np.r_[rng.uniform(0, 1, 20), 5.0], rng.uniform(4, 6, 5)]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = ANOVA(groups).compute_ANOVA(result_object=True)
+    llr, mu = common_mean_brute_force(groups)
+    assert_allclose(res.statistic, llr, rtol=1e-9)
+    assert_allclose(res.mu, mu, rtol=1e-5)
 
 
 # Forms of the number 10.5 that worked before mu and mu_start were validated
@@ -191,7 +251,6 @@ def test_anova_legacy_form_warns_at_caller(name, value):
         {"mu": ["10.5"]},
         {"mu": [10.5 + 0j]},
         {"mu": pd.Series([True])},
-        {"mu_start": None},
         {"return_weights": np.array([1, 0])},
     ],
 )

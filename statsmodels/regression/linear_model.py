@@ -50,6 +50,7 @@ from statsmodels.emplike.elregress import (
     _ELRegOpts,
     _param_units,
     _subset_impossible,
+    _subset_starts,
 )
 
 # need import in module instead of lazily to copy `__doc__`
@@ -5000,6 +5001,31 @@ class OLSResults(RegressionResults):
            Such `b0_vals` gave a large finite statistic, which depended on
            the iteration limit of the Newton iteration.
 
+        If no weights meet the hypothesis at the least squares estimates in
+        this case, the search also starts from the value of the constant
+        with the smallest statistic among values at which some weights do,
+        and the smaller minimum at which the Newton iteration converges is
+        used.  With stochastic regressors, whether weights meet the
+        hypothesis does not change between two consecutive values of the
+        differences above divided by the constant, and a linear program
+        checks a value between each pair, or between 64 pairs evenly spread
+        over them if there are more.  If every pair is checked and none
+        meets the hypothesis, the statistic is ``inf``.  For a single tested
+        slope, a value is added from weights that mix equal weights with the
+        pair of observations whose slope is the steepest of the needed sign.
+        With ``stochastic_exog=False`` and the constant column first, the
+        restrictions on the moments of the regressors make the equations
+        linear in the weights and the constant, and a linear program finds
+        a value, or shows that the statistic is ``inf``.
+
+        .. versionchanged:: 0.16.0
+
+           The search started from the least squares estimates only, and a
+           hypothesis that weights meet, such as a slope between the
+           smallest and the largest slope between pairs of observations,
+           could give a large statistic with a warning that the Newton
+           iteration did not converge.
+
         The optimization over the nuisance parameters is run in units of
         their least squares standard errors, so that the statistic does not
         depend on the units of the data.
@@ -5081,24 +5107,63 @@ class OLSResults(RegressionResults):
             def objective(scaled):
                 return opt_fun_inst._opt_nuis_regress(units * scaled, *args)
 
-            if method == "nm":
-                opt = optimize.fmin(
-                    objective,
-                    x0,
-                    maxfun=10000,
-                    maxiter=10000,
-                    full_output=1,
-                    disp=0,
+            def search(start):
+                if method == "nm":
+                    opt = optimize.fmin(
+                        objective,
+                        start,
+                        maxfun=10000,
+                        maxiter=10000,
+                        full_output=1,
+                        disp=0,
+                    )
+                else:
+                    opt = optimize.fmin_powell(
+                        objective, start, full_output=1, disp=0
+                    )
+                # whether the Newton iteration converges at the minimum
+                objective(opt[0])
+                return opt, opt_fun_inst._converged
+
+            objective(x0)
+            start_converged = opt_fun_inst._converged
+            opt, converged = search(x0)
+            impossible = False
+            if not start_converged:
+                # No weights meet the hypothesis at the least squares
+                # estimates.  The search also starts from the best of the
+                # values of the constant at which some weights do, if this
+                # finds any, and the smaller minimum at which the Newton
+                # iteration converges is kept.
+                values, impossible = _subset_starts(
+                    self.model.endog,
+                    self.model.exog,
+                    param_nums,
+                    b0_vals,
+                    stochastic_exog,
                 )
-            else:
-                opt = optimize.fmin_powell(objective, x0, full_output=1, disp=0)
+                best = None
+                for value in values:
+                    value = np.atleast_1d(value / units)
+                    llr_value = objective(value)
+                    if opt_fun_inst._converged and (
+                        best is None or llr_value < best[1]
+                    ):
+                        best = (value, llr_value)
+                if best is not None:
+                    other, other_converged = search(best[0])
+                    if (other_converged, -other[1]) > (converged, -opt[1]):
+                        opt = other
             # the minimum and the warning flag, the last of the full output
             llr, warnflag = opt[1], opt[-1]
             # the weights and the parameters at the minimum, not at the last
             # point that was tried
             objective(opt[0])
-            if not opt_fun_inst._converged and _subset_impossible(
-                self.model.endog, self.model.exog, param_nums, b0_vals
+            if not opt_fun_inst._converged and (
+                impossible
+                or _subset_impossible(
+                    self.model.endog, self.model.exog, param_nums, b0_vals
+                )
             ):
                 # the Newton iteration fails for every value of the constant
                 llr = np.inf
