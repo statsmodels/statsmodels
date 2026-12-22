@@ -26,6 +26,7 @@ import warnings
 
 import numpy as np
 from numpy.linalg import LinAlgError
+import pandas as pd
 
 from statsmodels.base import _prediction_inference as pred
 import statsmodels.base._parameter_inference as pinfer
@@ -52,6 +53,7 @@ from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     DomainWarning,
     HessianInversionWarning,
+    LabelMatchingWarning,
     PerfectSeparationWarning,
     SpecificationWarning,
 )
@@ -59,6 +61,7 @@ from statsmodels.tools.validation import (
     array_like,
     float_like,
     is_float_like,
+    match_by_labels,
     string_like,
 )
 
@@ -1646,6 +1649,8 @@ class GLM(base.LikelihoodModel):
         ----------
         start_params : array_like, optional
             Initial guess of the solution for the log-likelihood maximization.
+            The index of a Series is matched to the parameter names, see
+            :ref:`labelled_inputs`.
             The default is family-specific and is given by the
             ``family.starting_mu(endog)``. If start_params is given then the
             initial mean will be calculated as ``np.dot(exog, start_params)``.
@@ -1793,6 +1798,9 @@ class GLM(base.LikelihoodModel):
             if not scale > 0:
                 raise ValueError(f"scale must be positive, got {scale}")
         self.scaletype = scale
+        start_params = base._match_params(
+            self, start_params, f"{type(self).__name__}.fit"
+        )
 
         if method.lower() == "irls":
             if cov_type.lower() == "eim":
@@ -2574,6 +2582,16 @@ class GLM(base.LikelihoodModel):
 # (it is None under python -OO).
 _score_test_doc = Docstring(inspect.cleandoc(pinfer.score_test.__doc__ or ""))
 _score_test_doc.remove_parameters(["r_matrix", "scale"])
+if _score_test_doc._ds is not None:
+    # GLMResults.score_test matches the rows of a pandas exog_extra
+    for _param in _score_test_doc._ds["Parameters"]:
+        if _param.name == "exog_extra":
+            # at the end of the first paragraph
+            _end = _param.desc.index("") if "" in _param.desc else len(_param.desc)
+            _param.desc[_end:_end] = [
+                "The index of a pandas exog_extra is matched to the row labels",
+                "of the model, see :ref:`labelled_inputs`.",
+            ]
 
 
 class GLMResults(base.LikelihoodModelResults):
@@ -3107,6 +3125,14 @@ class GLMResults(base.LikelihoodModelResults):
             .. versionchanged:: 0.16.0
 
                Without exog, the stored offset and exposure are now used.
+
+            .. versionchanged:: 0.16.0
+
+               A Series that is one row of exog, with the names of the
+               explanatory variables as its index, gives one prediction,
+               labelled by the name of the Series or by position. Before, the
+               prediction was labelled with the index of the Series, so that
+               ``summary_frame`` had one row per explanatory variable.
         exposure : array_like, optional
             Exposure time values, only can be used with the log link
             function.
@@ -3203,15 +3229,18 @@ class GLMResults(base.LikelihoodModelResults):
             )
 
             pred_kwds["which"] = "mean"
-            res = pred.get_prediction_glm(
-                self,
-                exog=exog,
-                transform=transform,
-                row_labels=row_labels,
-                linpred=res_linpred,
-                link=self.model.family.link,
-                pred_kwds=pred_kwds,
-            )
+            with warnings.catch_warnings():
+                # the linear prediction warned about the labels of the inputs
+                warnings.simplefilter("ignore", LabelMatchingWarning)
+                res = pred.get_prediction_glm(
+                    self,
+                    exog=exog,
+                    transform=transform,
+                    row_labels=row_labels,
+                    linpred=res_linpred,
+                    link=self.model.family.link,
+                    pred_kwds=pred_kwds,
+                )
         else:
             # new generic version, if 'which' is specified
 
@@ -3261,6 +3290,16 @@ class GLMResults(base.LikelihoodModelResults):
                 UserWarning,
                 stacklevel=2,
             )
+
+        if isinstance(exog_extra, (pd.Series, pd.DataFrame)):
+            exog_extra = match_by_labels(
+                exog_extra,
+                names=["exog_extra"],
+                func=f"{type(self).__name__}.score_test",
+                reference=self.model.data.row_labels,
+                reference_name="the rows of the model",
+                stacklevel=None,
+            ).arrays[0]
 
         # We need to temporarily change model.df_resid for scale computation
         # TODO: find a nicer way. gh #7840

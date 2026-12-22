@@ -370,6 +370,8 @@ _gee_fit_doc = """
         A vector of starting values for the regression
         coefficients.  If None, a default is chosen.  With a
         constraint, the values are projected onto the constraint.
+        The index of a Series is matched to the parameter names, see
+        :ref:`labelled_inputs`.
 
         .. versionchanged:: 0.16.0
            With a constraint, the starting values of all regression
@@ -1755,6 +1757,9 @@ class GEE(GLM):
         if start_params is None:
             mean_params = self._starting_params()
         else:
+            start_params = base._match_params(
+                self, start_params, f"{type(self).__name__}.fit"
+            )
             start_params = array_like(start_params, "start_params", ndim=1)
             if (
                 self.constraint is not None
