@@ -3527,7 +3527,8 @@ class RegressionResults(base.LikelihoodModelResults):
 
         .. versionchanged:: 0.16.0
 
-           Two-way clustering is supported; before, it raised.
+           Two-way clustering is supported, also with labels that are not
+           numbers, such as strings; before, it raised.
 
         The LM test examines whether the scores from the restricted model are
         0. If the null is true, and the restrictions are valid, then the
@@ -3594,8 +3595,14 @@ class RegressionResults(base.LikelihoodModelResults):
                 # two-way: S(groups 0) + S(groups 1) - S(intersection),
                 # Cameron, Gelbach and Miller (2011)
                 s_parts = [
-                    sw.S_crosssection(scores, combine_indices(codes)[0])
-                    for codes in (groups[:, 0], groups[:, 1], groups)
+                    sw.S_crosssection(scores, codes)
+                    for codes in (
+                        combine_indices(groups[:, 0])[0],
+                        combine_indices(groups[:, 1])[0],
+                        # from the codes of the groupings, as combine_indices
+                        # cannot combine object arrays such as strings
+                        sw._combine_groups(groups[:, 0], groups[:, 1]),
+                    )
                 ]
                 s_cluster = s_parts[0] + s_parts[1] - s_parts[2]
                 if fix_psd:
@@ -3894,6 +3901,10 @@ class RegressionResults(base.LikelihoodModelResults):
 
           ``groups`` : array_like of int, required
             Integer-valued index of clusters or groups.
+
+            .. versionchanged:: 0.16.0
+
+               Negative integers are accepted. They raised a ValueError.
 
           ``use_correction``: bool, optional
             If True the sandwich covariance is calculated with a small

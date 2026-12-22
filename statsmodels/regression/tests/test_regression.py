@@ -1223,6 +1223,32 @@ def test_compare_lr_test_small_sample_ignores_fix_psd(fix_psd):
     assert_equal(tuple(lr), tuple(expected))
 
 
+@pytest.mark.parametrize("labels", ["year", "both", "object_array"])
+@pytest.mark.parametrize("use_lr", [False, True], ids=["lm", "lr"])
+def test_compare_lm_test_two_way_object_labels(labels, use_lr):
+    # Groups with strings raised a TypeError in combine_indices, "Cannot
+    # change data-type for array of references". The integer codes of the
+    # labels, in sorted order, give the same statistic.
+    full, restricted, groups = _two_way_cluster_ols(3)
+    firms = np.array([f"f{i}" for i in range(8)])[groups[:, 0]]
+    years = np.array(list("vwxyz"))[groups[:, 1]]
+    frame = pd.DataFrame({"firm": groups[:, 0], "year": years})
+    if labels == "both":
+        frame["firm"] = firms
+    elif labels == "object_array":
+        frame = frame.to_numpy()
+        assert frame.dtype == object
+    full_labels = full.model.fit(cov_type="cluster", cov_kwds={"groups": frame})
+    if use_lr:
+        expected = full.compare_lr_test(restricted, large_sample=True)
+        res = full_labels.compare_lr_test(restricted, large_sample=True)
+    else:
+        expected = full.compare_lm_test(restricted)
+        res = full_labels.compare_lm_test(restricted)
+    assert_equal(tuple(res), tuple(expected))
+    assert_equal(full_labels.cov_params(), full.cov_params())
+
+
 @pytest.mark.parametrize("fix_psd", ["junk", 1, None])
 @pytest.mark.parametrize("method", ["lm", "lr-large-sample", "lr"])
 def test_compare_lm_lr_test_fix_psd_not_bool(method, fix_psd):

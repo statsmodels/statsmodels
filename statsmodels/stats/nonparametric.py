@@ -729,6 +729,11 @@ def rank_compare_2ordinal(count1, count2, ddof=1, use_t=True):
     # a column of counts is squeezed, the dtype is kept for nobs
     count1 = array_like(count1, "count1", dtype=None, ndim=1, allow_complex=False)
     count2 = array_like(count2, "count2", dtype=None, ndim=1, allow_complex=False)
+    if count1.shape[0] != count2.shape[0]:
+        raise ValueError(
+            "count1 and count2 must have the same number of categories, got "
+            f"{count1.shape[0]} and {count2.shape[0]}"
+        )
     nobs1, nobs2 = count1.sum(), count2.sum()
     freq1 = count1 / nobs1
     freq2 = count2 / nobs2

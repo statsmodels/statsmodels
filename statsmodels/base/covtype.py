@@ -321,6 +321,9 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         clustering, in which case the degrees of freedom are based on the
         smaller number of clusters.
 
+        .. versionchanged:: 0.16.0
+           Negative integer labels are accepted. They raised a ValueError.
+
       ``use_correction``: bool, optional
         If True the sandwich covariance is calculated with a small
         sample correction.

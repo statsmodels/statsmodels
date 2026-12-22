@@ -16,6 +16,7 @@ from numpy.testing import assert_allclose, assert_almost_equal
 import pandas as pd
 import pytest
 
+from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.regression.linear_model import GLS, GLSAR, OLS, WLS
 import statsmodels.stats.sandwich_covariance as sw
 from statsmodels.tools.tools import add_constant
@@ -95,6 +96,99 @@ def test_cov_cluster_2groups_two_column_group():
     for bad in (groups[:, 0], np.column_stack([groups, groups[:, :1]])):
         with pytest.raises(ValueError, match="two columns"):
             sw.cov_cluster_2groups(res, bad)
+
+
+def test_cov_cluster_2groups_dataframe():
+    # a DataFrame with two columns raised an InvalidIndexError from group[:, 0]
+    cur_dir = Path(__file__).parent.resolve()
+    pet = pd.read_csv(cur_dir / "test_data.txt", delimiter=r"\s+", header=None)
+    pet = pet.values
+    res = OLS(pet[:, -1], add_constant(pet[:, 2])).fit()
+    groups = pet[:, :2].astype(int)
+    expected = sw.cov_cluster_2groups(res, groups)
+    frame = pd.DataFrame(groups, columns=["firm", "year"])
+    actual = sw.cov_cluster_2groups(res, frame)
+    for a, e in zip(actual, expected, strict=True):
+        assert_allclose(a, e, rtol=1e-13)
+    # the same as the columns given as group and group2
+    expected = sw.cov_cluster_2groups(res, frame["firm"], group2=frame["year"])
+    for a, e in zip(actual, expected, strict=True):
+        assert_allclose(a, e, rtol=1e-13)
+    for bad in (frame[["firm"]], frame.assign(other=1)):
+        with pytest.raises(ValueError, match="two columns"):
+            sw.cov_cluster_2groups(res, bad)
+
+
+@pytest.mark.parametrize(
+    "form", ["series", "series_both", "frame", "object_array", "fit"]
+)
+def test_cov_cluster_2groups_object_labels(form):
+    # labels in object arrays raised a TypeError in combine_indices, "Cannot
+    # change data-type for array of references"
+    rng = np.random.default_rng(0)
+    exog = add_constant(rng.standard_normal(60))
+    endog = exog @ [1, 0.5] + rng.standard_normal(60)
+    res = OLS(endog, exog).fit()
+    codes0 = np.repeat(np.arange(6), 10)
+    codes1 = np.tile(np.arange(5), 12)
+    labels0 = pd.Series(np.array(["f0", "f1", "f2", "f3", "f4", "f5"])[codes0])
+    labels1 = pd.Series(np.array(list("vwxyz"))[codes1])
+    expected = sw.cov_cluster_2groups(res, codes0, codes1)
+    frame = pd.DataFrame({"firm": codes0, "year": labels1})
+    if form == "series":
+        actual = sw.cov_cluster_2groups(res, pd.Series(codes0), labels1)
+    elif form == "series_both":
+        actual = sw.cov_cluster_2groups(res, labels0, labels1)
+    elif form == "frame":
+        actual = sw.cov_cluster_2groups(res, frame)
+    elif form == "object_array":
+        actual = sw.cov_cluster_2groups(res, frame.to_numpy())
+        assert frame.to_numpy().dtype == object
+    else:
+        model = OLS(endog, exog)
+        fit = model.fit(cov_type="cluster", cov_kwds={"groups": frame})
+        groups = np.column_stack([codes0, codes1])
+        fit_codes = model.fit(cov_type="cluster", cov_kwds={"groups": groups})
+        actual, expected = [fit.cov_params()], [fit_codes.cov_params()]
+    for a, e in zip(actual, expected, strict=True):
+        assert_allclose(a, e, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "form", ["array", "series", "two_groups", "ols", "ols_two_way", "glm"]
+)
+def test_cov_cluster_negative_labels(form):
+    # negative integer labels raised a ValueError in the bincount of the
+    # group sums, "'list' argument must have no negative elements"
+    rng = np.random.default_rng(0)
+    exog = add_constant(rng.standard_normal(60))
+    endog = exog @ [1, 0.5] + rng.standard_normal(60)
+    res = OLS(endog, exog).fit()
+    codes0 = np.repeat(np.arange(6), 10)
+    codes1 = np.tile(np.arange(5), 12)
+    # gapped labels, some negative, in the order of the codes
+    labels0 = 5 * codes0 - 12
+    labels1 = codes1 - 10
+    if form == "array":
+        actual = sw.cov_cluster(res, labels0)
+        expected = sw.cov_cluster(res, codes0)
+    elif form == "series":
+        actual = sw.cov_cluster(res, pd.Series(labels0))
+        expected = sw.cov_cluster(res, codes0)
+    elif form == "two_groups":
+        actual = sw.cov_cluster_2groups(res, labels0, labels1)[0]
+        expected = sw.cov_cluster_2groups(res, codes0, codes1)[0]
+    else:
+        model = GLM(endog, exog) if form == "glm" else OLS(endog, exog)
+        if form == "ols_two_way":
+            groups = np.column_stack([labels0, labels1])
+            codes = np.column_stack([codes0, codes1])
+        else:
+            groups, codes = labels0, codes0
+        fit = model.fit(cov_type="cluster", cov_kwds={"groups": groups})
+        fit_codes = model.fit(cov_type="cluster", cov_kwds={"groups": codes})
+        actual, expected = fit.cov_params(), fit_codes.cov_params()
+    assert_allclose(actual, expected, rtol=1e-13)
 
 
 def test_hac_simple():
