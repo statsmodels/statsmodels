@@ -462,8 +462,9 @@ class TestHoltWintersDampedETSEstimated(CheckExponentialSmoothing):
     @pytest.mark.thread_unsafe(reason="statespace cython code is not thread safe")
     def test_mle_estimates(self):
         # Test that our fitted coefficients are at least as good as those from
-        # `ets`
-        mle_res = self.res.model.fit(disp=0, maxiter=100)
+        # `ets`. L-BFGS-B takes about 100 iterations, so that a maxiter of
+        # 100 could stop it, depending on rounding.
+        mle_res = self.res.model.fit(disp=0)
         assert_(self.res.llf <= mle_res.llf)
 
 

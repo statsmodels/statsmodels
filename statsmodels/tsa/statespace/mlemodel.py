@@ -836,13 +836,14 @@ class MLEModel(tsbase.TimeSeriesModel):
         (see `untransform_params`). Unless `optim_score` is given, it
         approximates the gradient by forward differences with a step of
         ``epsilon=1e-5``, and it stops when every element of the gradient of
-        the average negative loglikelihood is at most ``pgtol=1e-5``, when an
-        iteration reduces it by a fraction of at most ``factr=1e7`` times the
+        the average negative loglikelihood is at most ``pgtol=1e-6``, when an
+        iteration reduces it by a fraction of at most ``factr=1e5`` times the
         machine epsilon (see ``scipy.optimize.fmin_l_bfgs_b``), or after
-        ``maxiter=500`` iterations. These defaults assume parameters of
-        order 1. Variances, intercepts, regression coefficients, factor
-        loadings and initial states are in the units of the data, so that the
-        fit can stop short of the maximum of the loglikelihood if the
+        ``maxiter=500`` iterations. These tolerances are smaller than those of
+        SciPy, ``pgtol=1e-5`` and ``factr=1e7``, but they also assume
+        parameters of order 1. Variances, intercepts, regression coefficients,
+        factor loadings and initial states are in the units of the data, so
+        that the fit can stop short of the maximum of the loglikelihood if the
         innovations have a standard deviation far from 1, for example about
         0.01 for growth rates as fractions, or 1000 for a series in large
         units. It then often reports convergence. In small units the forward
@@ -918,6 +919,13 @@ class MLEModel(tsbase.TimeSeriesModel):
            "found_gain". A fit with "lbfgs" that is short of the maximum or
            did not converge is polished, and ``mle_retvals`` has the entry
            "polish".
+
+           The tolerances of "lbfgs" are ``pgtol=1e-6`` and ``factr=1e5``.
+           They were the defaults of ``scipy.optimize.fmin_l_bfgs_b``,
+           ``pgtol=1e-5`` and ``factr=1e7``, with which fits stopped short
+           of the maximum more often, mostly for data in large units.
+           Estimates of such fits change. Pass ``pgtol=1e-5, factr=1e7`` to
+           use the previous tolerances.
         """
         # Passed on to LikelihoodModel.fit, which also uses it
         warn_convergence = bool_like(
@@ -935,6 +943,10 @@ class MLEModel(tsbase.TimeSeriesModel):
 
         if maxiter is None:
             maxiter = 500 if method == "lbfgs" else 50
+        # The stopping tolerances of L-BFGS-B (see the Notes)
+        if method == "lbfgs":
+            kwargs.setdefault("pgtol", 1e-6)
+            kwargs.setdefault("factr", 1e5)
 
         # Update the score method
         if optim_score is None and method == "lbfgs":
