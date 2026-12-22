@@ -5333,13 +5333,38 @@ class TestLeybourneMcCabe:
         res = leybourne(mdl, regression="ct", method="ols")
         assert_allclose(res[0:3], [0.0938, 0.1890, 3], rtol=1e-4, atol=1e-4)
 
-    @pytest.mark.xfail(reason="Fails due to numerical issues", strict=False)
-    def test_dun_results_arima(self):
-        mdl_file = Path(self.run_dir).joinpath("DUN.csv")
-        mdl = np.asarray(pd.read_csv(mdl_file))
-        res = leybourne(mdl, regression="ct")
-        assert_allclose(res[0], 0.024083, rtol=1e-4, atol=1e-4)
-        assert_allclose(res[1], 0.943151, rtol=1e-4, atol=1e-4)
+    @staticmethod
+    def _record_arima_fits(monkeypatch):
+        # Record the ARIMA fits of method="mle"
+        from statsmodels.tsa.arima.model import ARIMA
+
+        fits = []
+        fit = ARIMA.fit
+
+        def recording_fit(self, *args, **kwargs):
+            res = fit(self, *args, **kwargs)
+            fits.append(res)
+            return res
+
+        monkeypatch.setattr(ARIMA, "fit", recording_fit)
+        return fits
+
+    def test_dun_results_arima(self, monkeypatch):
+        # The statistic at the maximum of the likelihood of the ARIMA(3, 1, 1)
+        # model, loglikelihood 21.9926605, which BFGS and Nelder-Mead fits
+        # from many starts reach. The MA coefficient is -1 there, where BFGS
+        # can end with a loss of precision and a ConvergenceWarning. The
+        # earlier reference, 0.024083 (p-value 0.943151), is not at this
+        # maximum. Since the default of leybourne(x) became method="ols", the
+        # test ran two-stage least squares against it and always failed (it
+        # was marked xfail).
+        fits = self._record_arima_fits(monkeypatch)
+        mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath("DUN.csv")))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", ConvergenceWarning)
+            res = leybourne(mdl, regression="ct", method="mle")
+        assert_allclose(fits[-1].llf, 21.9926605, rtol=1e-8)
+        assert_allclose(res[0:2], [0.025114, 0.932499], rtol=1e-4)
         assert res[2] == 3
 
     def test_sp500_results(self):
@@ -5356,13 +5381,26 @@ class TestLeybourneMcCabe:
         res = leybourne(mdl, method="ols", varest="var99")
         assert_allclose(res[0:3], [556.0444, 0.0000, 4], rtol=1e-4, atol=1e-4)
 
-    @pytest.mark.xfail(reason="Fails due to numerical issues", strict=False)
-    def test_un_results_arima(self):
-        mdl_file = Path(self.run_dir).joinpath("UN.csv")
-        mdl = np.asarray(pd.read_csv(mdl_file))
-        res = leybourne(mdl, varest="var99")
-        assert_allclose(res[0], 285.5181, rtol=1e-4, atol=1e-4)
-        assert_allclose(res[1], 0.0000, rtol=1e-4, atol=1e-4)
+    def test_un_results_arima(self, monkeypatch):
+        # The fit of the ARIMA(4, 1, 1) model from the default start ends at
+        # a local maximum of the likelihood, loglikelihood 26.3459807, as did
+        # the fit of the earlier reference 285.5181. The maximum, 28.294956
+        # (MA coefficient 1, statistic 816.58), is reached by BFGS from other
+        # starts. Near the local maximum the likelihood is flat in a
+        # direction along which the statistic changes: Nelder-Mead from the
+        # fit ends at 285.8215 with a loglikelihood higher by 1.3e-7, and the
+        # fit stops at 285.605, so the statistic is compared at rtol=2e-3.
+        # Since the default of leybourne(x) became method="ols", the test ran
+        # two-stage least squares against the reference and always failed
+        # (it was marked xfail).
+        fits = self._record_arima_fits(monkeypatch)
+        mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath("UN.csv")))
+        res = leybourne(mdl, method="mle", varest="var99")
+        assert_allclose(fits[-1].llf, 26.3459807, rtol=1e-7)
+        assert_allclose(res[0], 285.8215, rtol=2e-3)
+        # atol: the statistic is beyond the table of critical values, and
+        # the p-value is its smallest value, 1e-6
+        assert_allclose(res[1], 0.0, atol=1e-4)
         assert res[2] == 4
 
     def test_lm_whitenoise(self):
