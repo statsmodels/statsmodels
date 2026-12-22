@@ -280,9 +280,15 @@ def ncf_ppf(q, dfn, dfd, nc):
 
     Notes
     -----
-    This uses ``scipy.special.ncfdtri``.
+    This uses ``scipy.special.ncfdtri`` for ``q <= 0.5``. For ``q > 0.5`` the
+    survival function is inverted with ``scipy.stats.ncf.isf``, because
+    ``ncfdtri`` cannot resolve quantiles when ``q`` is close to 1.
 
     .. versionchanged:: 0.16.0
+
+       The quantiles for ``q > 0.5`` keep their accuracy when ``q`` is close to
+       1. ``ncfdtri`` returned a quantile that was too small, or a very large
+       number in old versions of SciPy, for ``q`` above about ``1 - 1e-10``.
 
        Complex ``q``, ``dfn``, ``dfd`` and ``nc`` with a nonzero imaginary part are
        deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
@@ -292,7 +298,18 @@ def ncf_ppf(q, dfn, dfd, nc):
     dfn = _check_complex(dfn, "dfn")
     dfd = _check_complex(dfd, "dfd")
     nc = _check_complex(nc, "nc")
-    return special.ncfdtri(dfn, dfd, nc, q)
+    res = special.ncfdtri(dfn, dfd, nc, q)
+    q_, dfn_, dfd_, nc_ = np.broadcast_arrays(q, dfn, dfd, nc)
+    upper = q_ > 0.5
+    if not upper.any():
+        return res
+    ppf = np.array(res, dtype=float)
+    ppf[upper] = stats.ncf.isf(1 - q_[upper], dfn_[upper], dfd_[upper], nc_[upper])
+    if np.ndim(res) == 0:
+        return ppf[()]
+    # assign in place to keep the type of the input, e.g. a pandas Series
+    res[:] = ppf
+    return res
 
 
 def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
