@@ -3886,8 +3886,14 @@ def test_time_varying_regression_trend_loglike(hamilton_representation):
     # Without ARMA terms the model with intercept mu is the model without a
     # trend for endog - mu. In the default representation the trend was the
     # state intercept of the regression coefficient, so a drift of the
-    # coefficient instead of an intercept (loglikelihood -393.45 instead of
-    # -89.56 below), and the fitted intercept was 0.016.
+    # coefficient instead of an intercept (loglikelihood -433.50 instead of
+    # -91.18 below), and the fitted intercept was 0.016.
+    # The two models write the error differently: with the trend it is a
+    # state with variance sigma2, without it a measurement error. They are
+    # compared under the exact diffuse initialization because the default
+    # approximate diffuse variance of 1e10 leaves about 6 significant digits
+    # in the first update of the state variance, so the two forms need not
+    # agree beyond about 8 significant digits (3e-8 apart on Windows on ARM).
     endog, exog = _time_varying_regression_trend_data()
     kwargs = dict(
         order=(0, 0, 0),
@@ -3895,10 +3901,14 @@ def test_time_varying_regression_trend_loglike(hamilton_representation):
         time_varying_regression=True,
         hamilton_representation=hamilton_representation,
     )
-    mod = sarimax.SARIMAX(endog, exog=exog, trend="c", **kwargs)
-    mod_demeaned = sarimax.SARIMAX(endog - 0.8, exog=exog, **kwargs)
+    mod_exact = sarimax.SARIMAX(
+        endog, exog=exog, trend="c", use_exact_diffuse=True, **kwargs
+    )
+    mod_demeaned = sarimax.SARIMAX(
+        endog - 0.8, exog=exog, use_exact_diffuse=True, **kwargs
+    )
     assert_allclose(
-        mod.loglike([0.8, 0.05, 1.1]),
+        mod_exact.loglike([0.8, 0.05, 1.1]),
         mod_demeaned.loglike([0.05, 1.1]),
         rtol=1e-10,
     )
@@ -3907,6 +3917,7 @@ def test_time_varying_regression_trend_loglike(hamilton_representation):
     # intercept is that of the regression with a fixed coefficient (0.866,
     # standard error 0.134; the true value is 1). rtol: the coefficient
     # variance is not exactly zero.
+    mod = sarimax.SARIMAX(endog, exog=exog, trend="c", **kwargs)
     res = mod.fit(disp=False)
     const = np.ones((len(endog), 1))
     params_ols = np.linalg.lstsq(np.c_[const, exog], endog, rcond=None)[0]
