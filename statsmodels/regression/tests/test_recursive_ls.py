@@ -1299,9 +1299,12 @@ def test_append_extend(use_pandas):
     assert_allclose(
         extended.resid_recursive, full.resid_recursive[60:], rtol=1e-10, atol=1e-12
     )
+    # The exog of the forecast periods are the values of the last two
+    # observations, whose labels are not those of the forecast periods
+    new_exog = np.asarray(exog[-2:])
     assert_allclose(
-        extended.forecast(2, exog=exog[-2:]),
-        full.forecast(2, exog=exog[-2:]),
+        extended.forecast(2, exog=new_exog),
+        full.forecast(2, exog=new_exog),
         rtol=1e-12,
     )
     if use_pandas:
