@@ -543,7 +543,12 @@ def is_bool_like(value: Any, strict: bool = False) -> bool:
 
 
 def bool_like(
-    value: Any, name: str, optional: bool = False, strict: bool = False
+    value: Any,
+    name: str,
+    optional: bool = False,
+    strict: bool = False,
+    *,
+    stacklevel: int = 2,
 ) -> bool | None:
     """
     Convert to bool or raise if not bool_like
@@ -559,6 +564,11 @@ def bool_like(
     strict : bool, optional
         If True, only ``bool`` and ``np.bool_`` are accepted. If False, the
         integers 0 and 1 are also accepted.
+    stacklevel : int, optional
+        Keyword only. The stack level of the ``FutureWarning``, as in
+        :func:`warnings.warn`. The default, 2, points at the caller of
+        ``bool_like``. A function that checks its own argument passes 3 so
+        that the warning points at the code that called it.
 
     Returns
     -------
@@ -590,6 +600,7 @@ def bool_like(
 
        With ``strict=True``, ``np.bool_`` and 0-d boolean arrays are
        accepted. Values that are only convertible to a bool are deprecated.
+       The keyword ``stacklevel`` was added.
     """
     if optional and value is None:
         return None
@@ -612,7 +623,7 @@ def bool_like(
             f"will raise a TypeError in statsmodels 0.18. Pass {name}={legacy} "
             "as a bool instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=stacklevel,
         )
         return legacy
     raise TypeError(f"{name} must be a bool (True, False or a NumPy bool){extra_text}")
