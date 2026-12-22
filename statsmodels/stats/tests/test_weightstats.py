@@ -1488,7 +1488,9 @@ OTHER = ["u", "v", "w", "x", "y", "z"]
 LX1 = np.array([1.2, 0.4, 2.5, 1.9, 0.7, 1.4])
 LX2 = np.array([0.3, 1.1, 0.8, -0.2, 0.9, 0.5])
 LW = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
-PERM = np.array([2, 0, 5, 1, 4, 3])
+# positions and, in the case "shuffled default", labels: int64 as pandas
+# creates integer labels, also where the default integer of NumPy is int32
+PERM = np.array([2, 0, 5, 1, 4, 3], dtype=np.int64)
 
 
 def _flat(res):
