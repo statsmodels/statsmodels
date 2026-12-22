@@ -1,0 +1,14 @@
+- ``OLS``, ``WLS``, ``GLS`` and ``GLSAR`` decide the rank of the design on the design with its
+  columns scaled to unit norm, so that it does not depend on the units of the
+  regressors. With the cutoff ``max(nobs, k) * eps`` of :pr:`10714` applied to the
+  unscaled design, a full-rank design with regressors of very different magnitudes,
+  for example GDP in dollars next to a constant, was treated as rank-deficient, with a
+  ``SingularMatrixWarning`` and wrong parameters, and ``het_white`` returned a wrong
+  statistic and degrees of freedom. The parameters, their covariance and
+  ``pinv_wexog`` are computed from the scaled design, and are still the minimum-norm
+  solution of a rank-deficient design. ``df_model`` and ``df_resid`` read before
+  ``fit`` use the same rank of the whitened design and no longer fix the values used
+  by ``fit``, and the check that two models are nested in ``compare_f_test``,
+  ``compare_lr_test`` and ``compare_lm_test`` uses the same rule. ``anova_lm`` of such a
+  model no longer raises a ``ValueError`` that its rank is inconsistent with the fitted
+  model. :issue:`9465`, :pr:`12454`
