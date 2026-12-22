@@ -910,8 +910,10 @@ class TestFilardoPandas(MarkovAutoregression):
             "llf_fit_em": -586.5718
         }
         endog = cls.mar_filardo["dlip"].iloc[1:]
+        # The leading indicator of the previous month, labelled with the
+        # months of endog
         exog_tvtp = add_constant(
-            cls.mar_filardo["dmdlleading"].iloc[:-1])
+            cls.mar_filardo["dmdlleading"].iloc[:-1]).set_axis(endog.index)
         super().setup_class(
             true, endog, k_regimes=2, order=4, switching_ar=False,
             exog_tvtp=exog_tvtp)

@@ -15,9 +15,11 @@ import pandas as pd
 import pytest
 from scipy import linalg, stats
 
+from statsmodels import option_context
 from statsmodels.datasets import macrodata
 import statsmodels.tools.data as data_util
 from statsmodels.tools.sm_exceptions import (
+    LabelMatchingWarning,
     MissingDataError,
     SingularMatrixWarning,
     ValueWarning,
@@ -3603,3 +3605,50 @@ def test_maxlags_numpy_int_scalar(int_type):
     expected = VAR(y).fit(maxlags=4, ic="aic")
     res = VAR(y).fit(maxlags=int_type(4), ic="aic")
     assert_allclose(res.params, expected.params, rtol=1e-12)
+
+
+@pytest.mark.parametrize("how", ["rows", "columns"])
+@pytest.mark.parametrize("call", ["forecast", "forecast_interval"])
+def test_exog_future_labels(call, how):
+    # The rows of a labelled exog_future are paired with the forecast periods
+    # and its columns with the exog of the model by position, with a warning
+    # where matching them by label changes the forecasts
+    rng = np.random.default_rng(20261221)
+    index = pd.date_range("2000-01-01", periods=80, freq="QS")
+    exog = pd.DataFrame(
+        rng.standard_normal((80, 2)), index=index, columns=["a", "b"]
+    )
+    endog = pd.DataFrame(rng.standard_normal((80, 2)), index=index)
+    endog += np.outer(exog["a"] - 0.5 * exog["b"], [1.0, 0.5])
+    res = VAR(endog, exog=exog).fit(1)
+    future = pd.date_range(index[-1], periods=4, freq="QS")[1:]
+    new = pd.DataFrame(
+        [[1.0, 0.5], [2.0, -1.0], [3.0, 0.2]], index=future, columns=["a", "b"]
+    )
+    reordered = new.iloc[::-1] if how == "rows" else new[["b", "a"]]
+
+    def forecast(exog_future):
+        if call == "forecast":
+            return res.forecast(res.endog[-1:], 3, exog_future=exog_future)
+        return np.stack(res.forecast_interval(None, 3, exog_future=exog_future))
+
+    with pytest.warns(LabelMatchingWarning, match=f"VARResults.{call}") as rec:
+        actual = forecast(reordered)
+    found = [w for w in rec if issubclass(w.category, LabelMatchingWarning)]
+    assert [w.filename for w in found] == [__file__]
+    positional = forecast(reordered.to_numpy())
+    assert_allclose(actual, positional, rtol=1e-12)
+    expected = forecast(new)
+    with option_context("future.match_labels", True):
+        assert_allclose(forecast(reordered), expected, rtol=1e-12)
+        if how == "rows":
+            other = new.set_axis(pd.date_range("1990-01-01", periods=3, freq="QS"))
+        else:
+            other = new.set_axis(["c", "d"], axis=1)
+        with pytest.raises(ValueError, match="different labels"):
+            forecast(other)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            actual = forecast(reordered.to_numpy())
+    assert_allclose(actual, positional, rtol=1e-12)
+    assert not np.allclose(positional, expected)

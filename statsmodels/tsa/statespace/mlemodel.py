@@ -3087,6 +3087,12 @@ class MLEModel(tsbase.TimeSeriesModel):
         exog : array or None
             A numpy array of shape (out_of_sample, k_exog) if the model
             contains an `exog` component, or None if it does not.
+
+        Notes
+        -----
+        The labels of a Series or DataFrame `exog` are matched to the dates
+        of the periods after the sample and to the exog names of the model
+        (see ``TimeSeriesModel._match_new_exog``).
         """
         k_exog = getattr(self, "k_exog", 0)
         if out_of_sample and k_exog > 0:
@@ -3097,6 +3103,7 @@ class MLEModel(tsbase.TimeSeriesModel):
                     " additional exogenous values via the"
                     " `exog` argument."
                 )
+            exog = self._match_new_exog(exog, out_of_sample, k_exog=k_exog)
             exog = array_like(exog, "exog", dtype=np.floating)
             required_exog_shape = (out_of_sample, self.k_exog)
             try:
@@ -3263,6 +3270,17 @@ class MLEModel(tsbase.TimeSeriesModel):
             Number of simulated paths to generate. Default is 1 simulated path.
         exog : array_like, optional
             New observations of exogenous regressors, if applicable.
+
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the result. After statsmodels 0.18 is released, its index is
+               matched to the index of these periods (if the model has a date
+               or range index) and the columns of a DataFrame to the exog
+               names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
         extend_model : bool, optional
             Whether or not to extend the model to accommodate simulating
             periods outside of the sample. Default is to extend the model if
@@ -3503,6 +3521,17 @@ class MLEModel(tsbase.TimeSeriesModel):
         exog : array_like, optional
             New observations of exogenous regressors for out-of-sample periods,
             if applicable.
+
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the result. After statsmodels 0.18 is released, its index is
+               matched to the index of these periods (if the model has a date
+               or range index) and the columns of a DataFrame to the exog
+               names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
         extend_model : bool, optional
             Whether or not to extend the model to accommodate calculating
             impulse responses in periods outside of the sample. Default is to
@@ -4857,6 +4886,17 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             Optional index to use for the new results object.
         exog : array_like, optional
             New observations of exogenous regressors, if applicable.
+
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the forecasts. After statsmodels 0.18 is released, its index
+               is matched to the index of the forecasts (if the model has a
+               date or range index) and the columns of a DataFrame to the
+               exog names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
         extend_model : bool, optional
             Whether or not to extend the model to accommodate out-of-sample
             forecasting. Default is to extend the model if a new `exog` array
@@ -5223,6 +5263,17 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             Number of simulated paths to generate. Default is 1 simulated path.
         exog : array_like, optional
             New observations of exogenous regressors, if applicable.
+
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the result. After statsmodels 0.18 is released, its index is
+               matched to the index of these periods (if the model has a date
+               or range index) and the columns of a DataFrame to the exog
+               names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
         extend_model : bool, optional
             Whether or not to extend the model to accommodate simulating
             periods outside of the sample. Default is to extend the model if

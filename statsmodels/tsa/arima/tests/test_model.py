@@ -14,6 +14,7 @@ from statsmodels.compat.platform import PLATFORM_WIN32
 
 import copy
 import io
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
@@ -21,10 +22,14 @@ import pandas as pd
 import pytest
 from scipy.linalg import toeplitz
 
+from statsmodels import option_context
 from statsmodels.datasets import macrodata
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import GLS
-from statsmodels.tools.sm_exceptions import HessianInversionWarning
+from statsmodels.tools.sm_exceptions import (
+    HessianInversionWarning,
+    LabelMatchingWarning,
+)
 from statsmodels.tsa.arima.estimators.burg import burg
 from statsmodels.tsa.arima.estimators.hannan_rissanen import hannan_rissanen
 from statsmodels.tsa.arima.estimators.innovations import innovations, innovations_mle
@@ -1336,3 +1341,36 @@ def test_trend_offset_numpy_int_scalar(int_type):
     expected = expected.append(endog[:5])
     assert_allclose(res.llf, expected.llf, rtol=1e-12)
     assert_allclose(res.forecast(3), expected.forecast(3), rtol=1e-12)
+
+
+@pytest.mark.parametrize("trend", ["n", "c", "ct"])
+@pytest.mark.parametrize("how", ["rows", "columns"])
+def test_oos_exog_labels(trend, how):
+    # The rows of a labelled exog are paired with the forecast periods and its
+    # columns with the exog of the model by position, with a warning where
+    # matching them by label changes the forecasts. The trend columns that
+    # ARIMA adds to the exog are not part of it.
+    rng = np.random.default_rng(20261221)
+    index = pd.date_range("2000-01-01", periods=40, freq="QS")
+    exog = pd.DataFrame(
+        rng.standard_normal((40, 2)), index=index, columns=["a", "b"]
+    )
+    endog = exog["a"] - 0.5 * exog["b"] + rng.standard_normal(40)
+    mod = ARIMA(endog, exog=exog, order=(1, 0, 0), trend=trend)
+    res = mod.filter(mod.start_params)
+    future = pd.date_range(index[-1], periods=4, freq="QS")[1:]
+    new = pd.DataFrame(
+        [[1.0, 0.5], [2.0, -1.0], [3.0, 0.2]], index=future, columns=["a", "b"]
+    )
+    reordered = new.iloc[::-1] if how == "rows" else new[["b", "a"]]
+    with pytest.warns(LabelMatchingWarning, match="ARIMAResults.forecast") as rec:
+        actual = res.forecast(3, exog=reordered)
+    found = [w for w in rec if issubclass(w.category, LabelMatchingWarning)]
+    assert [w.filename for w in found] == [__file__]
+    assert_allclose(actual, res.forecast(3, exog=reordered.to_numpy()))
+    with option_context("future.match_labels", True):
+        actual = res.forecast(3, exog=reordered)
+        assert_allclose(actual, res.forecast(3, exog=new))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            res.forecast(3, exog=new.reset_index(drop=True))

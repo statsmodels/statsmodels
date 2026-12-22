@@ -26,6 +26,7 @@ from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import EstimationWarning, MissingDataError
 from statsmodels.tools.tools import Bunch, _pinv_extended_scaled
 from statsmodels.tools.validation import array_like, is_int_like
+from statsmodels.tools.validation.labels import _match_to_first
 from statsmodels.tools.validation.validation import _to_float
 import statsmodels.tsa.base.tsa_model as tsbase
 from statsmodels.tsa.regime_switching._hamilton_filter import (
@@ -516,6 +517,15 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
 
            Raises ``MissingDataError`` if ``exog_tvtp`` contains NaN or inf.
            The ``missing`` option does not apply to ``exog_tvtp``.
+
+        .. deprecated:: 0.16.0
+
+           A Series or DataFrame is paired with the observations of `endog`
+           by position, with a ``LabelMatchingWarning`` where matching by
+           label would change the result. After statsmodels 0.18 is
+           released, its index is matched to the index of `endog`, as it is
+           now with the option ``future.match_labels`` (see
+           :ref:`labelled_inputs`).
     exog : array_like, optional
         Array of exogenous regressors, shaped nobs x k.
     dates : array_like, optional
@@ -564,8 +574,14 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         # The order of the model may be overridden in subclasses
         self.order = order
 
-        # Exogenous data
-        # TODO: check that the index of a pandas exog_tvtp matches endog
+        # Exogenous data, whose rows are the observations of endog
+        if exog_tvtp is not None:
+            (exog_tvtp,) = _match_to_first(
+                endog,
+                exog_tvtp,
+                names=["endog", "exog_tvtp"],
+                func=type(self).__name__,
+            ).arrays
         self.k_tvtp, self.exog_tvtp = prepare_exog(_to_float(exog_tvtp))
 
         # Initialize the base model
