@@ -101,18 +101,20 @@ Standard errors in parentheses.
         assert_equal(desired, actual)
 
     def test_summarycol_float_format(self):
-        # Test for latex output of summary_col object
+        # Test for latex output of summary_col object. Two decimals: the
+        # parameters of y I are exactly 7.75 and -0.75, which one decimal
+        # rounds up or down depending on the rounding error of the fit.
         desired = r"""
-==========================
-                y I   y II
---------------------------
-const          7.7   12.4
-               (1.1) (3.2)
-x1             -0.7  -1.6
-               (0.2) (0.7)
-R-squared      0.8   0.6
-R-squared Adj. 0.7   0.5
-==========================
+============================
+                y I    y II
+----------------------------
+const          7.75   12.42
+               (1.11) (3.19)
+x1             -0.75  -1.58
+               (0.24) (0.68)
+R-squared      0.77   0.64
+R-squared Adj. 0.69   0.52
+============================
 Standard errors in
 parentheses.
 """
@@ -122,13 +124,13 @@ parentheses.
         y2 = [8, 5, 0, 12, 4]
         reg1 = OLS(y1, x).fit()
         reg2 = OLS(y2, x).fit()
-        actual = summary_col([reg1, reg2], float_format="%0.1f").as_text()
+        actual = summary_col([reg1, reg2], float_format="%0.2f").as_text()
         actual = f"{actual}\n"
 
-        starred = summary_col([reg1, reg2], stars=True, float_format="%0.1f")
-        assert "7.7***" in str(starred)
-        assert "12.4**" in str(starred)
-        assert "12.4***" not in str(starred)
+        starred = summary_col([reg1, reg2], stars=True, float_format="%0.2f")
+        assert "7.75***" in str(starred)
+        assert "12.42**" in str(starred)
+        assert "12.42***" not in str(starred)
 
         assert_equal(_rstrip_txt(actual), desired)
 

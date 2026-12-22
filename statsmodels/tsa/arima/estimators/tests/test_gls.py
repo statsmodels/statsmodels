@@ -1,5 +1,6 @@
 from contextlib import nullcontext
 import copy
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
@@ -7,7 +8,7 @@ import pytest
 from scipy.linalg import toeplitz
 from scipy.signal import lfilter
 
-from statsmodels.tools.sm_exceptions import SpecificationWarning
+from statsmodels.tools.sm_exceptions import ConvergenceWarning, SpecificationWarning
 from statsmodels.tsa.arima.datasets.brockwell_davis_2002 import lake, oshorts
 from statsmodels.tsa.arima.estimators.gls import gls
 from statsmodels.tsa.arima.estimators.innovations import innovations
@@ -519,8 +520,13 @@ def test_arma_estimator_kwargs_unchanged(arma_estimator, arma_estimator_kwargs):
         "arma_estimator": arma_estimator,
         "arma_estimator_kwargs": arma_estimator_kwargs,
     }
-    p, _ = gls(endog, **kwargs)
-    assert arma_estimator_kwargs == original
-    p2, _ = gls(endog, **kwargs)
+    # The fits of the later iterations start at the optimum of the earlier
+    # ones, where the line search of L-BFGS-B can fail depending on rounding
+    # (on Pyodide), with a ConvergenceWarning. The test is about the options.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        p, _ = gls(endog, **kwargs)
+        assert arma_estimator_kwargs == original
+        p2, _ = gls(endog, **kwargs)
     assert arma_estimator_kwargs == original
     assert_allclose(p2.params, p.params, rtol=1e-13)

@@ -31,7 +31,7 @@ W. Green.  "Econometric Analysis," 5th ed., Pearson, 2003.
 """
 from __future__ import annotations
 
-from statsmodels.compat.numpy import inplace_reshape, np_matrix_rank
+from statsmodels.compat.numpy import inplace_reshape
 from statsmodels.compat.python import lrange, lzip
 
 from typing import TYPE_CHECKING, Literal, NamedTuple
@@ -56,7 +56,11 @@ from statsmodels.emplike.elregress import (
 # need import in module instead of lazily to copy `__doc__`
 from statsmodels.regression._prediction import PredictionResults
 from statsmodels.tools._decorators import cache_readonly, cache_writable
-from statsmodels.tools._lstsq import QRSVD, default_rcond, numerical_rank
+from statsmodels.tools._lstsq import (
+    ScaledLstsq,
+    column_scaled_rank,
+    default_rcond,
+)
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
@@ -64,7 +68,6 @@ from statsmodels.tools.sm_exceptions import (
     MissingDataError,
     SingularMatrixWarning,
 )
-from statsmodels.tools.tools import pinv_extended
 from statsmodels.tools.validation import (
     array_like,
     bool_like,
@@ -469,12 +472,18 @@ class RegressionModel(base.LikelihoodModel):
         The model degree of freedom.
 
         The dof is defined as the rank of the regressor matrix minus 1 if a
-        constant is included.
+        constant is included. Before the model is fit, the rank is computed
+        from the whitened regressors by the rule used in ``fit``, and it does
+        not fix the value used by ``fit``.
+
+        .. versionchanged:: 0.16.0
+
+           Before the model is fit, the rank is decided on the whitened
+           regressors with columns scaled to unit norm, as in ``fit``, and
+           reading this property no longer sets the value used by ``fit``.
         """
         if self._df_model is None:
-            if self.rank is None:
-                self.rank = np_matrix_rank(self.exog)
-            self._df_model = float(self.rank - self.k_constant)
+            return float(self._rank_before_fit() - self.k_constant)
         return self._df_model
 
     @df_model.setter
@@ -487,17 +496,29 @@ class RegressionModel(base.LikelihoodModel):
         The residual degree of freedom.
 
         The dof is defined as the number of observations minus the rank of
-        the regressor matrix.
+        the regressor matrix. Before the model is fit, the rank is computed
+        from the whitened regressors by the rule used in ``fit``, and it does
+        not fix the value used by ``fit``.
+
+        .. versionchanged:: 0.16.0
+
+           Before the model is fit, the rank is decided on the whitened
+           regressors with columns scaled to unit norm, as in ``fit``, and
+           reading this property no longer sets the value used by ``fit``.
         """
         if self._df_resid is None:
-            if self.rank is None:
-                self.rank = np_matrix_rank(self.exog)
-            self._df_resid = self.nobs - self.rank
+            return self.nobs - self._rank_before_fit()
         return self._df_resid
 
     @df_resid.setter
     def df_resid(self, value):
         self._df_resid = value
+
+    def _rank_before_fit(self):
+        # The rank by the rule of fit, set by fit and cached here until then
+        if self.rank is None:
+            self.rank = column_scaled_rank(self.wexog)
+        return self.rank
 
     def whiten(self, x):
         """
@@ -656,22 +677,34 @@ class RegressionModel(base.LikelihoodModel):
         design/exogenous variables to solve the least squares minimization.
 
         ``method="pinv"`` computes the pseudoinverse of the n x k whitened
-        design matrix from its singular value decomposition. It supports a
-        rank-deficient design, with a ``SingularMatrixWarning`` that the
-        parameters are not uniquely determined.
+        design matrix from the singular value decomposition of the design
+        with its columns scaled to unit norm. It supports a rank-deficient
+        design, with a ``SingularMatrixWarning`` that the parameters are not
+        uniquely determined.
 
         ``method="qr"`` computes the QR factorization of the n x k whitened
-        design matrix followed by the SVD of the k x k R factor. It returns
-        the same minimum-norm solution, covariance and pseudoinverse as
-        "pinv", and also stores the ``effects`` used by ``anova_lm``.
+        design matrix with its columns scaled to unit norm, followed by the
+        SVD of the k x k R factor. It returns the same minimum-norm solution,
+        covariance and pseudoinverse as "pinv", and also stores the
+        ``effects`` used by ``anova_lm``.
 
-        For "pinv" and "qr", a singular value of the design is treated as
-        zero if it is at most ``max(nobs, k) * eps`` times the largest
-        singular value, where ``eps`` is the machine precision. This is the
-        rule of ``numpy.linalg.matrix_rank``. The rank, ``rank``, is the
-        number of singular values above the cutoff and a
+        For "pinv" and "qr", a singular value of the design with its columns
+        scaled to unit norm is treated as zero if it is at most
+        ``max(nobs, k) * eps`` times the largest singular value, where ``eps``
+        is the machine precision. This is the rule of
+        ``numpy.linalg.matrix_rank`` applied to the scaled design, so the rank
+        does not depend on the units of the regressors. The rank, ``rank``,
+        is the number of singular values above the cutoff and a
         ``SingularMatrixWarning`` is issued if it is less than the number of
-        columns of the design.
+        columns of the design. The parameters, their covariance and
+        ``pinv_wexog`` are those of the unscaled design: the minimum-norm
+        solution if the design is rank-deficient.
+
+        .. versionchanged:: 0.16.0
+
+           The rank is decided on the design with its columns scaled to unit
+           norm, and the parameters are computed from the scaled design, so a
+           change of the units of a regressor does not change the rank.
 
         ``method="chol"`` forms the k x k cross product matrix of the whitened
         regressors and solves the normal equations ``X'X b = X'y`` with its
@@ -774,7 +807,8 @@ class RegressionModel(base.LikelihoodModel):
                 FutureWarning,
                 stacklevel=2,
             )
-        # One rank rule for "pinv" and "qr": singular values at or below
+        # One rank rule for "pinv" and "qr": singular values of the design
+        # with columns scaled to unit norm at or below
         # rcond * max(singular values) are zero, see tools._lstsq
         rcond = default_rcond(*self.wexog.shape)
         self._pinv_wexog_lazy = False
@@ -786,28 +820,32 @@ class RegressionModel(base.LikelihoodModel):
                 method = "pinv"
 
         if method == "pinv":
-            pinv_wexog, singular_values = pinv_extended(self.wexog, rcond=rcond)
+            # SVD of the design with its columns scaled to unit norm, so that
+            # the rank does not depend on the units of the regressors
+            fact = ScaledLstsq(self.wexog, method="svd")
+            pinv_wexog = fact.pinv(rcond)
             self.pinv_wexog = pinv_wexog
             self.normalized_cov_params = np.dot(
                 pinv_wexog, np.transpose(pinv_wexog)
             )
-            self.wexog_singular_values = singular_values
-            self.rank = numerical_rank(singular_values, self.wexog.shape, rcond)
+            self.wexog_singular_values = fact.singular_values
+            self.rank = fact.rank(rcond)
 
             beta = np.dot(self.pinv_wexog, self.wendog)
 
         elif method == "qr":
-            # QR of the design, then the SVD of R. The covariance comes from
-            # the SVD and not from inv(R'R), which squares the condition number
-            qr_svd = QRSVD(self.wexog)
-            self.normalized_cov_params = qr_svd.cov_unscaled(rcond)
-            self.wexog_singular_values = qr_svd.singular_values
-            self.rank = qr_svd.rank(rcond)
+            # QR of the scaled design, then the SVD of R. The covariance comes
+            # from the SVD and not from inv(R'R), which squares the condition
+            # number
+            fact = ScaledLstsq(self.wexog, method="qr")
+            self.normalized_cov_params = fact.cov_unscaled(rcond)
+            self.wexog_singular_values = fact.singular_values
+            self.rank = fact.rank(rcond)
             # Needed for some covariance estimators, see GH #8157
-            self.pinv_wexog = qr_svd.pinv(rcond)
+            self.pinv_wexog = fact.pinv(rcond)
             # used in ANOVA
-            self.effects = qr_svd.effects(self.wendog)
-            beta = qr_svd.solve(self.wendog, rcond)
+            self.effects = fact.effects(self.wendog)
+            beta = fact.solve(self.wendog, rcond)
 
         if self.rank < self.wexog.shape[1]:
             warnings.warn(
@@ -3444,9 +3482,9 @@ class RegressionResults(base.LikelihoodModelResults):
         design must span a proper subspace of the full model's whitened design.
 
         Appending the restricted design must not change the numerical rank
-        of the full design. For nonzero designs, each block is divided by its
-        Frobenius norm before applying the same relative singular-value
-        cutoff rule as in OLS to the combined matrix.
+        of the full design. The rank of the combined matrix is decided by the
+        rule of ``fit``, on its columns scaled to unit norm, so that the units
+        of the regressors of either model do not matter.
 
         """
         if self.model.nobs != restricted.model.nobs or not np.array_equal(
@@ -3461,14 +3499,9 @@ class RegressionResults(base.LikelihoodModelResults):
         if restricted_rank == 0:
             return True
 
-        # Scale each design as a whole so that a change of units in one
-        # model cannot swamp the other at the shared relative rank cutoff.
         full = np.asarray(self.model.wexog, dtype=float)
         small = np.asarray(restricted.model.wexog, dtype=float)
-        combined = np.column_stack(
-            (full / np.linalg.norm(full), small / np.linalg.norm(small))
-        )
-        return QRSVD(combined).rank() == full_rank
+        return column_scaled_rank(np.column_stack((full, small))) == full_rank
 
     def _warn_if_not_nested(self, restricted):
         # F and LR comparisons also accept summaries without a design matrix.
