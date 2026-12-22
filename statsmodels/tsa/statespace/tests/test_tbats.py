@@ -1013,7 +1013,7 @@ def test_full_initial_state():
 
 def test_tbats_select():
     endog = DATA["macro"]
-    sel = tbats_select(endog, box_cox=False, max_order=(1, 1))
+    sel = tbats_select(endog, box_cox=False, max_order=(1, 1), fast=False)
     candidates = sel.candidates
     # No trend, a trend, a damped trend, and one with ARMA errors at most
     assert_equal(
@@ -1031,6 +1031,57 @@ def test_tbats_select():
     assert_allclose(candidates["aic"][1], expected.aic, rtol=1e-10)
 
 
+def test_tbats_select_fast():
+    endog = DATA["macro"]
+    sel = tbats_select(endog, box_cox=False, max_order=(1, 1))
+    candidates = sel.candidates
+    # The candidates are quick fits with the seed states at the start
+    # parameters
+    mod = TBATSModel(endog, trend=True, initialization_method="start")
+    expected = mod.fit(
+        method="nm",
+        method_kwargs={"nm": {"xtol": 1.0}},
+        restarts=3,
+        cov_type="none",
+        disp=False,
+    )
+    assert_allclose(candidates["aic"][1], expected.aic, rtol=1e-10)
+    # The selected model is refit with concentrated seed states, which are
+    # the best seed states at the same parameters, by the default optimizer
+    res = sel.results
+    assert res.model.initialization_method == "concentrated"
+    assert [stage["method"] for stage in res.mle_retvals["stages"]] == ["lbfgs"]
+    assert res.aic <= candidates["aic"].min() + 1e-8
+    best = candidates.iloc[int(np.argmin(candidates["aic"]))]
+    assert (res.model.trend, res.model.damped_trend, res.model.order) == (
+        best["trend"],
+        best["damped_trend"],
+        best["order"],
+    )
+    assert np.all(np.isfinite(res.bse))
+
+
+def test_tbats_select_fast_fit_kwargs():
+    endog = DATA["macro"]
+    # With an optimizer given, the candidates use it
+    fit_kwargs = {"method": "nm", "maxiter": 2000}
+    sel = tbats_select(
+        endog,
+        box_cox=False,
+        trend=True,
+        damped_trend=False,
+        max_order=(0, 0),
+        initialization_method="start",
+        fit_kwargs=fit_kwargs,
+    )
+    assert fit_kwargs == {"method": "nm", "maxiter": 2000}
+    mod = TBATSModel(endog, trend=True, initialization_method="start")
+    expected = mod.fit(disp=False, **fit_kwargs)
+    assert_allclose(sel.candidates["aic"][0], expected.aic, rtol=1e-10)
+    assert sel.model.initialization_method == "start"
+    assert_allclose(sel.results.aic, expected.aic, rtol=1e-10)
+
+
 def test_tbats_select_start_initialization():
     endog = DATA["macro"]
     sel = tbats_select(
@@ -1039,11 +1090,23 @@ def test_tbats_select_start_initialization():
         trend=True,
         max_order=(0, 0),
         initialization_method="start",
+        fast=False,
     )
     assert sel.model.initialization_method == "start"
     expected = TBATSModel(endog, trend=True, initialization_method="start")
     expected = expected.fit(disp=False)
     assert_allclose(sel.candidates["aic"][0], expected.aic, rtol=1e-10)
+    # With fast, the candidates are quick fits and the selected model is
+    # refit by the default optimizer
+    sel = tbats_select(
+        endog,
+        box_cox=False,
+        trend=True,
+        max_order=(0, 0),
+        initialization_method="start",
+    )
+    assert sel.model.initialization_method == "start"
+    assert sel.results.aic <= sel.candidates["aic"].min() + 1e-8
 
 
 @pytest.mark.slow
@@ -1062,7 +1125,8 @@ def test_tbats_select_harmonics():
     harmonics = list(candidates["harmonics"])
     assert harmonics[:3] == [(1, 1), (2, 1), (2, 2)]
     assert all(k <= 2 for pair in harmonics for k in pair)
-    assert_allclose(sel.results.aic, candidates["aic"].min())
+    # The selected model is refit, which can only improve its fit
+    assert sel.results.aic <= candidates["aic"].min() + 1e-8
     # A model with ARMA errors starts from the selected model, which it
     # nests, so it is worse by at most the penalty of its parameters
     last = candidates.iloc[-1]
@@ -1087,3 +1151,25 @@ def test_tbats_select_harmonics():
 def test_tbats_select_invalid(kwargs, match):
     with pytest.raises(ValueError, match=match):
         tbats_select(DATA["elec"], **kwargs)
+
+
+def test_keyword_only_options():
+    endog = DATA["macro"][:60]
+    with pytest.raises(TypeError):
+        TBATSModel(endog, None, None, (1, 0))
+    mod = TBATSModel(endog, trend=True)
+    with pytest.raises(TypeError):
+        mod.fit(None, "nm")
+    res = mod.fit(method="nm", disp=False)
+    with pytest.raises(TypeError):
+        res.forecast(5, False, True)
+    with pytest.raises(TypeError):
+        res.get_forecast(5, False, "simulated")
+    with pytest.raises(TypeError):
+        res.get_prediction(0, 10, False, "predicted", False, None, "simulated")
+    with pytest.raises(TypeError):
+        res.predict(0, 10, False, "predicted", False, True)
+    with pytest.raises(TypeError):
+        tbats_select(endog, None, False)
+    # The options shared with MLEResults keep their positions
+    assert_allclose(res.forecast(5, False), res.forecast(steps=5))

@@ -433,6 +433,7 @@ class TBATSModel(InnovationsMLEModel):
         endog,
         periods=None,
         harmonics=None,
+        *,
         order=(0, 0),
         trend=False,
         damped_trend=False,
@@ -1031,6 +1032,7 @@ class TBATSModel(InnovationsMLEModel):
     def fit(
         self,
         start_params=None,
+        *,
         method=("lbfgs", "nm"),
         maxiter=None,
         restarts=1,
@@ -1388,6 +1390,7 @@ class TBATSResults(MLEResults):
         dynamic=False,
         information_set="predicted",
         signal_only=False,
+        *,
         bias_adjust=False,
         **kwargs,
     ):
@@ -1442,7 +1445,7 @@ class TBATSResults(MLEResults):
         )
         return prediction.predicted_mean
 
-    def forecast(self, steps=1, signal_only=False, bias_adjust=False, **kwargs):
+    def forecast(self, steps=1, signal_only=False, *, bias_adjust=False, **kwargs):
         r"""
         Out-of-sample forecasts
 
@@ -1484,6 +1487,7 @@ class TBATSResults(MLEResults):
         information_set="predicted",
         signal_only=False,
         index=None,
+        *,
         method="exact",
         bias_adjust=False,
         simulate_repetitions=1000,
@@ -1610,7 +1614,7 @@ class TBATSResults(MLEResults):
         )
 
     def get_forecast(
-        self, steps=1, signal_only=False, method="exact", bias_adjust=False, **kwargs
+        self, steps=1, signal_only=False, *, method="exact", bias_adjust=False, **kwargs
     ):
         r"""
         Out-of-sample forecasts and prediction intervals
@@ -1882,7 +1886,7 @@ class TBATSResults(MLEResults):
         summary.tables.append(SimpleTable(data, header, names, txt_fmt=fmt_params))
         return summary
 
-    def plot_components(self, observed=True, resid=False, figsize=None):
+    def plot_components(self, *, observed=True, resid=False, figsize=None):
         """
         Plot the decomposition of the model into its components
 
@@ -1933,6 +1937,7 @@ class TBATSResults(MLEResults):
     def plot_forecast(
         self,
         steps=1,
+        *,
         alpha=(0.2, 0.05),
         history=None,
         ax=None,
@@ -2219,6 +2224,7 @@ def tbats_select(
     max_order=(4, 2),
     ic="aic",
     initialization_method="concentrated",
+    fast=True,
     period_names=None,
     fit_kwargs=None,
     dates=None,
@@ -2257,13 +2263,22 @@ def tbats_select(
     ic : {"aic", "aicc", "bic", "hqic"}, optional
         The information criterion that selects the model. Default is "aic".
     initialization_method : {"concentrated", "start"}, optional
-        How the seed states of each model are set, see `TBATSModel`. Default
-        is "concentrated".
+        How the seed states of the selected model are set, see `TBATSModel`.
+        Default is "concentrated".
+    fast : bool, optional
+        Whether to fit the candidate models quickly, with the seed states set
+        at the start parameters (``initialization_method="start"``) and by one
+        Nelder-Mead optimizer with a loose tolerance, and refit only the
+        selected model with `initialization_method` and `fit_kwargs`. If
+        False, every candidate is fit as the selected model, which takes
+        several times longer and can select another model. Default is True.
     period_names : sequence of str, optional
         The names of the seasonal periods, see `TBATSModel`.
     fit_kwargs : dict, optional
         Keyword arguments passed to `TBATSModel.fit`. ``disp`` is False
-        unless given.
+        unless given. With `fast`, they apply to the fits of the candidates
+        too, except that the optimizer is Nelder-Mead unless ``method`` is
+        given.
     dates : array_like of datetime, optional
         An array-like object of datetime objects. If a pandas object is given
         for `endog`, it is assumed to have a DateIndex.
@@ -2292,10 +2307,16 @@ def tbats_select(
     `arma_order_select_ic` on its residuals, and the model with ARMA errors
     replaces it if its information criterion is smaller.
 
-    Each candidate is a full maximum likelihood estimation, so the selection
-    can take long for long series or many periods. Restricting `box_cox`,
-    `trend`, `damped_trend` and `max_harmonics` reduces the number of
-    candidates.
+    Each candidate is a maximum likelihood estimation, so the selection can
+    take long for long series or many periods. With `fast`, as in the
+    implementation of De Livera, Hyndman and Snyder in the R package
+    forecast, the seed states of each candidate are fixed at its start
+    parameters, which makes its likelihood easier to maximize, and only the
+    selected model is fit with `initialization_method` and `fit_kwargs`. The
+    information criteria in `candidates` are then those of the quick fits,
+    and the one of `results` is that of the final fit. Restricting
+    `box_cox`, `trend`, `damped_trend` and `max_harmonics` reduces the number
+    of candidates.
 
     References
     ----------
@@ -2313,6 +2334,49 @@ def tbats_select(
     >>> sel.candidates
     >>> fcast = sel.results.forecast(12)
     """
+    fast = bool_like(fast, "fast")
+    return _tbats_select(
+        endog,
+        periods,
+        box_cox=box_cox,
+        trend=trend,
+        damped_trend=damped_trend,
+        arma_errors=arma_errors,
+        max_harmonics=max_harmonics,
+        max_order=max_order,
+        ic=ic,
+        initialization_method=initialization_method,
+        period_names=period_names,
+        fit_kwargs=fit_kwargs,
+        dates=dates,
+        freq=freq,
+        fast_initialization=fast,
+        fast_fit=fast,
+    )
+
+
+def _tbats_select(
+    endog,
+    periods,
+    *,
+    box_cox,
+    trend,
+    damped_trend,
+    arma_errors,
+    max_harmonics,
+    max_order,
+    ic,
+    initialization_method,
+    period_names,
+    fit_kwargs,
+    dates,
+    freq,
+    fast_initialization,
+    fast_fit,
+):
+    # The selection of tbats_select. fast_initialization fits the candidates
+    # with the seed states at the start parameters, and fast_fit by one loose
+    # Nelder-Mead optimizer; either refits the selected model.
     from statsmodels.tsa.arima.model import ARIMA
     from statsmodels.tsa.stattools import arma_order_select_ic
 
@@ -2335,6 +2399,21 @@ def tbats_select(
     fit_kwargs.setdefault("disp", False)
     if damped_trend and trend is False:
         raise ValueError("damped_trend requires trend.")
+    screen_initialization = "start" if fast_initialization else initialization_method
+    screen_kwargs = dict(fit_kwargs)
+    screen_fit = fast_fit and "method" not in fit_kwargs
+    if screen_fit:
+        method_kwargs = dict_like(
+            fit_kwargs.get("method_kwargs"), "method_kwargs", optional=True
+        )
+        nm_kwargs = {} if method_kwargs is None else method_kwargs.get("nm", {})
+        screen_kwargs["method"] = "nm"
+        screen_kwargs["method_kwargs"] = {"nm": {"xtol": 1.0, **nm_kwargs}}
+        screen_kwargs.setdefault("restarts", 3)
+    refit = screen_fit or screen_initialization != initialization_method
+    if refit:
+        # The covariance of the candidates is not used
+        screen_kwargs["cov_type"] = "none"
 
     # The largest number of harmonics of each period, with 2k < m
     if periods is not None:
@@ -2381,7 +2460,7 @@ def tbats_select(
         mod = TBATSModel(
             endog,
             periods=periods,
-            initialization_method=initialization_method,
+            initialization_method=screen_initialization,
             period_names=period_names,
             dates=dates,
             freq=freq,
@@ -2391,7 +2470,7 @@ def tbats_select(
         # admissible with more
         if start_params is not None and not np.isfinite(mod.loglike(start_params)):
             start_params = None
-        res = mod.fit(start_params=start_params, **fit_kwargs)
+        res = mod.fit(start_params=start_params, **screen_kwargs)
         value = getattr(res, ic)
         harmonics = None if periods is None else tuple(int(k) for k in mod.harmonics)
         candidates.append(
@@ -2469,6 +2548,7 @@ def tbats_select(
             arma_mod = TBATSModel(
                 endog,
                 periods=periods,
+                initialization_method=screen_initialization,
                 period_names=period_names,
                 dates=dates,
                 freq=freq,
@@ -2494,6 +2574,28 @@ def tbats_select(
             res, value = fit(start_params=starts[int(np.argmax(llfs))], **spec)
             if value < best_value:
                 best, best_value = res, value
+
+    if refit:
+        # The parameters are admissible whatever the seed states
+        mod = best.model
+        spec = {
+            "box_cox": mod.box_cox,
+            "trend": mod.trend,
+            "damped_trend": mod.damped_trend,
+            "order": mod.order,
+        }
+        if periods is not None:
+            spec["harmonics"] = list(mod.harmonics)
+        final = TBATSModel(
+            endog,
+            periods=periods,
+            initialization_method=initialization_method,
+            period_names=period_names,
+            dates=dates,
+            freq=freq,
+            **spec,
+        )
+        best = final.fit(start_params=best.params, **fit_kwargs)
 
     candidates = pd.DataFrame(candidates)
     return TBATSSelectionResults(best, candidates, ic)
