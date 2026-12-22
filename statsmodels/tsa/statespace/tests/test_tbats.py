@@ -20,7 +20,14 @@ from scipy.stats import norm
 from statsmodels import datasets
 from statsmodels.tools.numdiff import approx_fprime, approx_fprime_cs
 from statsmodels.tsa.statespace.mlemodel import MLEResults
-from statsmodels.tsa.statespace.tbats import TBATSModel, TBATSResults, tbats_select
+from statsmodels.tsa.statespace.tbats import (
+    TBATSModel,
+    TBATSResults,
+    _innovations_errors,
+    _innovations_errors_loop,
+    _innovations_loglike,
+    tbats_select,
+)
 
 RESULTS_PATH = Path(__file__).resolve().parent / "results"
 
@@ -353,6 +360,53 @@ def test_transform_params_roundtrip():
     assert_allclose(mod.transform_params(mod.untransform_params(params)), params)
     start = mod.start_params
     assert_allclose(mod.transform_params(mod.untransform_params(start)), start)
+
+
+@pytest.mark.parametrize("name", CASES)
+@pytest.mark.parametrize("initialization", ["concentrated", "known"])
+@pytest.mark.parametrize("concentrate_scale", [True, False])
+@pytest.mark.parametrize("errors", [_innovations_errors, _innovations_errors_loop])
+def test_innovations_loglike(name, initialization, concentrate_scale, errors):
+    # The recursion of the errors gives the loglikelihood of the Kalman filter
+    endog, kwargs, params, seeds = _spec(name)
+    if initialization == "known":
+        kwargs.update(initialization_method="known", initial_state=seeds)
+    mod = TBATSModel(endog, concentrate_scale=concentrate_scale, **kwargs)
+    if not concentrate_scale:
+        params = np.r_[params, RESULTS_R[name]["variance"]]
+    jacobian = np.sum(mod._box_cox_jacobian(params)) if mod.box_cox else 0.0
+    expected = mod.loglike(params)
+    actual = _innovations_loglike(mod, params, errors=errors) + jacobian
+    assert_allclose(actual, expected, rtol=1e-12)
+    # The errors, from the seed states of the Kalman filter
+    res = mod.filter(params)
+    w, F, g = mod["w"][0], mod["F"], mod["g"][:, 0]
+    x0 = res.predicted_state[:-1, 0]
+    assert_allclose(
+        errors(mod.ssm.endog[0], w, F, g, x0),
+        res.forecasts_error[0],
+        rtol=1e-10,
+        atol=1e-10,
+    )
+    # Complex-step derivative of the loglikelihood with respect to alpha
+    index = mod.param_names.index("alpha")
+    step = np.zeros(params.shape[0], dtype=complex)
+    step[index] = 1e-20j
+    expected = mod.loglike(params + step, complex_step=True)
+    actual = _innovations_loglike(mod, params + step, errors=errors)
+    # The derivative is small relative to the terms of the loglikelihood,
+    # so that its relative rounding error is larger
+    assert_allclose(actual.imag, expected.imag, rtol=1e-8)
+
+
+def test_innovations_loglike_not_admissible():
+    endog, kwargs, params, _ = _spec("macro_damped")
+    mod = TBATSModel(endog, **kwargs)
+    # alpha large enough that D has an eigenvalue outside of the unit circle
+    params = params.copy()
+    params[mod.param_names.index("alpha")] = 3.0
+    assert mod.loglike(params) == -np.inf
+    assert _innovations_loglike(mod, params) == -np.inf
 
 
 @pytest.mark.parametrize("bound", ["lambda", "phi"])

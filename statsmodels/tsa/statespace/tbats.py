@@ -94,6 +94,149 @@ def _seed_regressors(w, D, nobs):
     return out[:nobs]
 
 
+def _innovations_errors(y, w, F, g, x0):
+    r"""
+    One-step errors of an innovations state space model
+
+    Reference implementation of the recursion
+
+    .. math::
+
+        e_t & = y_t - w' x_{t-1} \\
+        x_t & = F x_{t-1} + g e_t
+
+    Parameters
+    ----------
+    y : ndarray
+        The observations, without missing values, shape (nobs,).
+    w : ndarray
+        The measurement vector, shape (k,).
+    F : ndarray
+        The transition matrix, shape (k, k).
+    g : ndarray
+        The persistence vector, shape (k,).
+    x0 : ndarray
+        The initial state, shape (k,).
+
+    Returns
+    -------
+    ndarray
+        The errors e_1, ..., e_n, complex if any input is.
+
+    See Also
+    --------
+    _innovations_errors_loop
+        The same recursion with scalar loops in place of the matrix-vector
+        products.
+    """
+    dtype = np.result_type(y, w, F, g, x0)
+    errors = np.empty(y.shape[0], dtype=dtype)
+    x = np.array(x0, dtype=dtype)
+    for t in range(y.shape[0]):
+        e = y[t] - w @ x
+        errors[t] = e
+        x = F @ x + g * e
+    return errors
+
+
+def _innovations_errors_loop(y, w, F, g, x0):
+    """
+    One-step errors of an innovations state space model, with scalar loops
+
+    The recursion of `_innovations_errors` written element by element, as a
+    reference for a compiled implementation. The parameters and the result
+    are those of `_innovations_errors`.
+    """
+    dtype = np.result_type(y, w, F, g, x0)
+    nobs = y.shape[0]
+    k = x0.shape[0]
+    errors = np.empty(nobs, dtype=dtype)
+    x = np.array(x0, dtype=dtype)
+    x_new = np.empty(k, dtype=dtype)
+    for t in range(nobs):
+        forecast = 0.0
+        for j in range(k):
+            forecast += w[j] * x[j]
+        e = y[t] - forecast
+        errors[t] = e
+        for i in range(k):
+            value = g[i] * e
+            for j in range(k):
+                value += F[i, j] * x[j]
+            x_new[i] = value
+        x, x_new = x_new, x
+    return errors
+
+
+def _innovations_loglike(model, params, errors=_innovations_errors):
+    r"""
+    Loglikelihood of a TBATS model from the recursion of the errors
+
+    Reference implementation of ``TBATSModel.loglike`` without the Kalman
+    filter, for endog without missing values.
+
+    Parameters
+    ----------
+    model : TBATSModel
+        The model.
+    params : ndarray
+        The transformed parameters, including any fixed ones.
+    errors : callable, optional
+        The recursion of the errors, `_innovations_errors` (default) or
+        `_innovations_errors_loop`.
+
+    Returns
+    -------
+    float
+        The loglikelihood, without the Jacobian of the Box-Cox
+        transformation. -inf if the model is not admissible.
+
+    Notes
+    -----
+    The errors are linear in the initial state, :math:`e_t = \tilde{y}_t -
+    w' D^{t-1} x_0`, where :math:`\tilde{y}_t` are the errors of the
+    recursion from :math:`x_0 = 0` and :math:`D = F - g w'`. One pass of the
+    recursion gives :math:`\tilde{y}_t`, the concentrated seed states are
+    the least squares coefficients of :math:`\\tilde{y}_t` on the rows
+    :math:`w' D^{t-1}`, and the errors follow without a second pass.
+    """
+    model._update_matrices(params)
+    if model.check_admissible and not model._check_admissible():
+        return -np.inf
+    y = model.ssm.endog[0]
+    if np.any(np.isnan(y)):
+        raise ValueError("The recursion does not allow missing values in endog.")
+    w = model["w"][0]
+    F = model["F"]
+    g = model["g"][:, 0]
+    k = w.shape[0]
+    # The errors of the recursion from a zero initial state
+    y_tilde = errors(y, w, F, g, np.zeros(k))
+    # The rows w' D^(t-1)
+    regressors = _seed_regressors(w, model.D, model.nobs)
+    if model.initialization_method == "known":
+        x0 = np.asarray(model.initial_state)
+        regressors = regressors[:, : x0.shape[0]]
+    else:
+        regressors = regressors[:, : model.k_seed_states]
+        if np.iscomplexobj(regressors) or np.iscomplexobj(y_tilde):
+            # Without conjugation, so that the seed states are analytic
+            x0 = np.linalg.solve(regressors.T @ regressors, regressors.T @ y_tilde)
+        else:
+            x0 = QRSVD(regressors).solve(y_tilde)
+    resid = y_tilde - regressors @ x0
+
+    burn = model.ssm.loglikelihood_burn
+    resid = resid[burn:]
+    nobs = resid.shape[0]
+    sse = np.sum(resid**2)
+    if model.concentrate_scale:
+        scale = sse / nobs
+        return -0.5 * nobs * (np.log(2 * np.pi) + np.log(scale) + 1)
+    scale = params[-1]
+    return -0.5 * nobs * np.log(2 * np.pi * scale) - 0.5 * sse / scale
+
+
 def _plot_index(index):
     # matplotlib plots dates, not periods
     if isinstance(index, pd.PeriodIndex):
