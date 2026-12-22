@@ -8,9 +8,11 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels import option_context
 import statsmodels.api as sm
 from statsmodels.imputation.bayes_mi import MI, BayesGaussMI
 from statsmodels.imputation.tests.results import results_barnard_rubin
+from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 
 
 def test_pat_all_patterns():
@@ -594,3 +596,118 @@ def test_mi_formula():
     assert_allclose(r.cov_params(), c, 0.3, 0)
 
     assert_equal(len(r.results), 20)
+
+
+# Labelled priors. The rows and columns of mean_prior and cov_prior are paired
+# with the columns of data by position, with a LabelMatchingWarning where
+# matching them by label changes the result, and matched with the option
+# future.match_labels on.
+LABEL_COLUMNS = ["a", "b", "c"]
+LABEL_ORDER = ["c", "a", "b"]
+
+
+def _bayes_label_data():
+    rng = np.random.default_rng(20261221)
+    data = rng.standard_normal((40, 3)) @ np.array(
+        [[1.0, 0.5, 0.2], [0.0, 1.0, 0.4], [0.0, 0.0, 1.0]]
+    )
+    data[rng.uniform(size=(40, 3)) < 0.15] = np.nan
+    mean_prior = np.array([[2.0, 0.3, 0.1], [0.3, 1.0, 0.2], [0.1, 0.2, 3.0]])
+    cov_prior = np.array([[1.0, 0.1, 0.0], [0.1, 2.0, 0.4], [0.0, 0.4, 1.5]])
+    return data, mean_prior, cov_prior
+
+
+def _bayes_label_update(data, mean_prior, cov_prior):
+    imp = BayesGaussMI(
+        data, mean_prior=mean_prior, cov_prior=cov_prior, rng=np.random.default_rng(1)
+    )
+    imp.update()
+    return np.r_[
+        np.asarray(imp.mean_prior).ravel(),
+        np.asarray(imp.cov_prior).ravel(),
+        imp.mean,
+        imp.cov.ravel(),
+    ]
+
+
+def _frame(values, labels=LABEL_COLUMNS):
+    return pd.DataFrame(values, index=labels, columns=labels)
+
+
+@pytest.mark.parametrize("data_type", ["DataFrame", "default columns", "ndarray"])
+def test_priors_labels_reordered(data_type):
+    data, mean_prior, cov_prior = _bayes_label_data()
+    labels, order = LABEL_COLUMNS, LABEL_ORDER
+    if data_type == "default columns":
+        labels, order = [0, 1, 2], [2, 0, 1]
+    frame = pd.DataFrame(data, columns=labels)
+    if data_type == "ndarray":
+        # Without columns, the priors are matched to each other
+        frame = data
+        mean_prior_l = _frame(mean_prior)
+    else:
+        mean_prior_l = _frame(mean_prior, labels).loc[order, order]
+    cov_prior_l = _frame(cov_prior, labels).loc[order, order]
+    positional = _bayes_label_update(
+        data, mean_prior_l.to_numpy(), cov_prior_l.to_numpy()
+    )
+    with pytest.warns(LabelMatchingWarning, match="BayesGaussMI pairs") as rec:
+        actual = _bayes_label_update(frame, mean_prior_l, cov_prior_l)
+    found = [w for w in rec if issubclass(w.category, LabelMatchingWarning)]
+    assert [w.filename for w in found] == [__file__]
+    assert_allclose(actual, positional, rtol=1e-12)
+    expected = _bayes_label_update(data, mean_prior, cov_prior)
+    with option_context("future.match_labels", True):
+        actual = _bayes_label_update(frame, mean_prior_l, cov_prior_l)
+    assert_allclose(actual, expected, rtol=1e-12)
+    assert not np.allclose(positional, expected)
+
+
+def test_priors_labels_different():
+    data, mean_prior, cov_prior = _bayes_label_data()
+    frame = pd.DataFrame(data, columns=LABEL_COLUMNS)
+    other = _frame(mean_prior, ["x", "y", "z"])
+    with pytest.warns(LabelMatchingWarning, match="different labels"):
+        actual = _bayes_label_update(frame, other, cov_prior)
+    assert_allclose(actual, _bayes_label_update(data, mean_prior, cov_prior))
+    with option_context("future.match_labels", True):
+        with pytest.raises(ValueError, match="different labels"):
+            _bayes_label_update(frame, other, cov_prior)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("case", ["identical", "default index", "arrays", "none"])
+def test_priors_labels_unchanged(case, option):
+    data, mean_prior, cov_prior = _bayes_label_data()
+    frame = pd.DataFrame(data, columns=LABEL_COLUMNS)
+    if case == "identical":
+        priors = _frame(mean_prior), _frame(cov_prior)
+    elif case == "default index":
+        priors = pd.DataFrame(mean_prior), pd.DataFrame(cov_prior)
+    elif case == "arrays":
+        priors = mean_prior, cov_prior
+    else:
+        priors = None, None
+        mean_prior = cov_prior = np.eye(3)
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        actual = _bayes_label_update(frame, *priors)
+    assert_allclose(actual, _bayes_label_update(data, mean_prior, cov_prior))
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+def test_cov_prior_df_numpy_int_scalar(int_type):
+    # A NumPy integer cov_prior_df kept its dtype when the number of
+    # observations was added. With 300 observations int8 and uint8 overflowed
+    rng = np.random.default_rng(9)
+    x = rng.standard_normal((300, 3))
+    x[:, 1] += x[:, 0]
+    x[rng.uniform(size=300) < 0.2, 1] = np.nan
+    expected = BayesGaussMI(x, cov_prior_df=3, rng=np.random.default_rng(12))
+    imp = BayesGaussMI(x, cov_prior_df=int_type(3), rng=np.random.default_rng(12))
+    for _ in range(3):
+        expected.update()
+        imp.update()
+    assert_allclose(imp.mean, expected.mean, rtol=1e-12)
+    assert_allclose(imp.cov, expected.cov, rtol=1e-12)
+    assert_allclose(imp.data, expected.data, rtol=1e-12)

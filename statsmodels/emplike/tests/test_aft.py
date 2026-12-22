@@ -16,6 +16,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 
 from .results.el_results import AFTRes
+from .test_regression import intercept_profile
 
 
 def heart_arrays():
@@ -124,7 +125,7 @@ class Test_AFTModel(GenRes):
         outputs = []
 
         def one_iteration(func, *args, **kwargs):
-            if func.__name__ != "_EM_test":
+            if not func.__qualname__.startswith("AFTResults.test_beta"):
                 return real_fmin(func, *args, **kwargs)
             out = real_fmin(func, *args, **{**kwargs, "maxiter": 1})
             outputs.append(out)
@@ -483,3 +484,71 @@ def test_beta_slope_impossible(end):
         llr, pval = res.test_beta([slope], [1])
     assert llr == np.inf
     assert pval == 0
+
+
+@pytest.mark.parametrize("scale", [1e-6, 1e-3, 1e3])
+@pytest.mark.parametrize(
+    "b0_vals, param_nums, ref",
+    [([4.0], [0], "test_beta0"), ([-0.04], [1], "test_beta1")],
+)
+def test_beta_scale(scale, b0_vals, param_nums, ref):
+    # Multiplying the response by a scale multiplies the parameters by it and
+    # leaves the statistic unchanged. The search over the parameter that is
+    # not tested had absolute tolerances: test_beta([-0.04], [1]) was
+    # 0.2979554 instead of 0.2979519 for the response in units of 1e-6, and
+    # test_beta([4], [0]) 0.1325030 in the units of the data and 0.1325002
+    # in units of 1e3.
+    endog, exog, censors = heart_arrays()
+    expected = emplikeAFT(endog, exog, censors).fit().test_beta(b0_vals, param_nums)
+    res = emplikeAFT(scale * endog, exog, censors).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        llr, pval = res.test_beta(scale * np.array(b0_vals), param_nums)
+    assert_allclose([llr, pval], expected, rtol=1e-8)
+    # emplik, see AFTRes in results/el_results.py; the EM stops when the
+    # statistic changes by less than 1e-5
+    assert_allclose([llr, pval], getattr(AFTRes(), ref), rtol=1e-4)
+
+
+AFT_RNG = np.random.default_rng(1)
+AFT_X = add_constant(AFT_RNG.uniform(0, 1, (40, 2)))
+AFT_Y = AFT_X @ [1.0, 1.0, -1.0] + 0.3 * AFT_RNG.standard_normal(40)
+AFT_CENSORS = (AFT_RNG.uniform(size=40) > 0.25).astype(float)
+AFT_CENSORS[np.argmax(AFT_Y)] = 1
+
+
+@pytest.mark.parametrize("end", ["min", "max"])
+def test_beta_uncensored_slope_start(end):
+    # Without censoring the statistic is that of OLSResults.el_test, the
+    # smallest over the intercept.  Weights meet half the smallest and the
+    # largest slope of a pair, -587 and 170, but not with the least squares
+    # intercept, and the search did not find them: the statistic was 2678
+    # and 1921 instead of 1111 and 674, without a warning.
+    exog = AFT_X[:, :2]
+    dx = np.subtract.outer(exog[:, 1], exog[:, 1])
+    slopes = np.subtract.outer(AFT_Y, AFT_Y)[dx != 0] / dx[dx != 0]
+    slope = 0.5 * getattr(slopes, end)()
+    res = emplikeAFT(AFT_Y, exog, np.ones(40)).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        llr, pval = res.test_beta([slope], [1])
+        expected = OLS(AFT_Y, exog).fit().el_test([slope], [1], result_object=True)
+    assert_allclose(llr, intercept_profile(AFT_Y, exog, [1], [slope]), rtol=1e-7)
+    assert_allclose([llr, pval], expected[:2], rtol=1e-8)
+
+
+@pytest.mark.slow
+def test_beta_warns_without_newton_convergence():
+    # No weights meet the slope with the other parameters of the uncensored
+    # observations that the search finds, so that the start of the EM was
+    # not a set of weights, and the statistic, 2314, was returned without a
+    # warning.
+    uncensored = OLS(AFT_Y[AFT_CENSORS == 1], AFT_X[AFT_CENSORS == 1]).fit()
+    with pytest.warns(ConvergenceWarning, match="Newton iteration"):
+        uncensored.el_test([20.0], [1], result_object=True)
+    res = emplikeAFT(AFT_Y, AFT_X, AFT_CENSORS).fit()
+    with pytest.warns(ConvergenceWarning, match="Newton iteration") as rec:
+        llr, pval = res.test_beta([20.0], [1])
+    assert all(w.filename == __file__ for w in rec)
+    assert np.isfinite(llr)
+    assert_allclose(pval, stats.chi2.sf(llr, 1), rtol=1e-12)

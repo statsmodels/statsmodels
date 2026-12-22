@@ -8,12 +8,16 @@ License: BSD-3
 
 from statsmodels.compat.python import lzip
 
-import sys
 import warnings
 
 import numpy as np
+import pandas as pd
 
-from statsmodels.tools.sm_exceptions import SpecificationWarning
+# _stacklevel_outside_statsmodels is also imported from here by other modules
+from statsmodels.tools.sm_exceptions import (
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.validation import array_like
 
 descriptions = {
@@ -73,27 +77,97 @@ def normalize_cov_type(cov_type):
     return cov_type
 
 
-def _stacklevel_outside_statsmodels():
+def _model_row_labels(model, nrows):
     """
-    Stack level of the first caller that is not statsmodels library code
+    The labels of the rows of the data of a model that an input refers to
 
-    The result is meant for the ``stacklevel`` argument of ``warnings.warn`` in
-    the function that calls this helper, so that the warning is attributed to
-    user code and not to one of the many statsmodels frames between the user
-    and the warning. Modules in a ``tests`` package are treated as user code.
+    Parameters
+    ----------
+    model : Model
+        The model.
+    nrows : int
+        The number of rows of the input.
+
+    Returns
+    -------
+    Index or None
+        The row labels of the observations used by the model if there are
+        `nrows` of them, else those of the rows before the rows with missing
+        values were dropped if there are `nrows` of them, else None. None
+        also if the data of the model have no labels.
     """
-    level = 1
-    frame = sys._getframe(1)  # the function that issues the warning
-    while frame.f_back is not None:
-        name = frame.f_globals.get("__name__", "")
-        in_library = (
-            name == "statsmodels" or name.startswith("statsmodels.")
-        ) and ".tests." not in name
-        if not in_library:
-            break
-        frame = frame.f_back
-        level += 1
-    return level
+    data = getattr(model, "data", None)
+    candidates = (
+        getattr(data, "row_labels", None),
+        # the data of a formula, before rows with missing values are dropped
+        getattr(getattr(data, "frame", None), "index", None),
+        # endog before rows with missing values are dropped
+        getattr(data, "_row_labels_all", None),
+    )
+    for labels in candidates:
+        if isinstance(labels, pd.Index) and len(labels) == nrows:
+            return labels
+    return None
+
+
+def _match_model_rows(model, values, func):
+    """
+    Match pandas inputs with one row for each observation to a model
+
+    Parameters
+    ----------
+    model : Model
+        The model whose rows are the reference, see ``_model_row_labels``.
+    values : dict
+        The inputs by name. Inputs that are not pandas objects, that have one
+        row or whose number of rows has no labels in the model are not
+        changed.
+    func : str
+        The name of the function, for the messages.
+
+    Returns
+    -------
+    dict
+        A copy of `values` with the inputs matched by ``match_by_labels``.
+    """
+    from statsmodels.base.data import _match_extra_rows
+
+    # the inputs with the same number of rows are matched together
+    by_nrows = {}
+    for name, value in values.items():
+        if isinstance(value, (pd.Series, pd.DataFrame)):
+            by_nrows.setdefault(len(value), []).append(name)
+    out = dict(values)
+    for nrows, names in by_nrows.items():
+        reference = _model_row_labels(model, nrows)
+        if reference is None:
+            continue
+        out.update(
+            _match_extra_rows(
+                func,
+                reference,
+                {name: values[name] for name in names},
+                reference_name="the row labels of the model",
+            )
+        )
+    return out
+
+
+def _match_cov_kwds_rows(model, kwds):
+    """
+    Match pandas ``groups`` and ``time`` in the keywords of a covariance type
+
+    They are matched to the row labels of the observations used by the
+    model, or, if they have one row for each row before the rows with
+    missing values were dropped, to the labels of those rows.
+    """
+    names = [key for key in ("groups", "time") if key in kwds]
+    if not names:
+        return kwds
+    kwds = dict(kwds)
+    func = f"{type(model).__name__}.fit"
+    kwds.update(_match_model_rows(model, {key: kwds[key] for key in names}, func))
+    return kwds
 
 
 def _drop_missing_rows_cov_kwds(model, kwds):
@@ -341,6 +415,9 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         clustering, in which case the degrees of freedom are based on the
         smaller number of clusters.
 
+        .. versionchanged:: 0.16.0
+           Negative integer labels are accepted. They raised a ValueError.
+
       ``use_correction``: bool, optional
         If True the sandwich covariance is calculated with a small
         sample correction.
@@ -568,6 +645,7 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
     # pop because HCx raises if any kwds
 
     sc_factor = kwds.pop("scaling_factor", None)
+    kwds = _match_cov_kwds_rows(self.model, kwds)
     kwds = _drop_missing_rows_cov_kwds(self.model, kwds)
 
     # TODO: make separate function that returns a robust cov plus info
@@ -673,8 +751,12 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
                 # duplicate work
 
                 self.n_groups = n_groups = len(np.unique(groups))
+            # groups has been matched to the rows already
             res.cov_params_default = sw.cov_cluster(
-                self, groups, use_correction=use_correction, crv_type=crv_type
+                self,
+                np.asarray(groups),
+                use_correction=use_correction,
+                crv_type=crv_type,
             )
         elif groups.ndim == 2:
             if hasattr(groups, "values"):

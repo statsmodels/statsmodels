@@ -32,7 +32,7 @@ import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import SpecificationWarning
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation import PandasWrapper, array_like, string_like
 
 
 class OrderedModel(GenericLikelihoodModel):
@@ -280,7 +280,7 @@ class OrderedModel(GenericLikelihoodModel):
                         "Missing values need to be removed."
                     )
                 labels, codes = np.unique(endog.to_numpy(), return_inverse=True)
-                endog = pd.Series(codes, index=endog.index, name=endog.name)
+                endog = PandasWrapper(endog).wrap(codes)
                 is_pandas = True
 
         return endog, labels, is_pandas

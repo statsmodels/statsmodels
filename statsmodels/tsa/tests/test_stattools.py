@@ -3390,6 +3390,35 @@ def test_arma_order_select_ic_error_without_message(monkeypatch):
     assert np.isnan(res.aic[1]).all()
 
 
+def test_arma_order_select_ic_method_kwargs():
+    # ARIMA.fit added arguments of the model to the method_kwargs in fit_kw,
+    # so that the fits of all models after the first raised "Cannot override
+    # model level value" and their criteria were NaN
+    from statsmodels.tsa.arima.model import ARIMA
+
+    y = np.random.default_rng(20261119).standard_normal(100)
+    method_kwargs = {"maxiter": 100}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", EstimationWarning)
+        res = arma_order_select_ic(
+            y,
+            max_ar=1,
+            max_ma=1,
+            ic="aic",
+            trend="n",
+            fit_kw={"method_kwargs": method_kwargs},
+        )
+    assert method_kwargs == {"maxiter": 100}
+    expected = [
+        [
+            ARIMA(y, order=(p, 0, q), trend="n").fit(method_kwargs={"maxiter": 100}).aic
+            for q in range(2)
+        ]
+        for p in range(2)
+    ]
+    assert_allclose(res.aic, expected, rtol=1e-12)
+
+
 def test_acf_fft_dataframe():
     # regression test #322
 
@@ -5298,19 +5327,94 @@ class TestLeybourneMcCabe:
         leybourne(mdl, arlags=arlags, regression=regression, method="mle")
         assert_allclose(fits[-1].llf, llf, rtol=1e-8)
 
+    @pytest.mark.parametrize(
+        "name, arlags, regression",
+        [("SP500", None, "c"), ("BAA", None, "ct"), ("DSP500", 4, "c")],
+    )
+    def test_mle_var99_other_root(self, monkeypatch, name, arlags, regression):
+        # The ARIMA fit of method="mle" does not enforce invertibility, and
+        # the likelihood has the same maximum at the MA coefficient theta and
+        # at 1 / theta (with the variance scaled by theta ** 2), with the
+        # same residuals. var99 uses the invertible root, so a fit that ends
+        # at the other one gives the same statistic. var99 used |theta|, and
+        # the statistic changed by a factor theta ** 2 (from 59836 to 669 for
+        # SP500). The fits of SP500 and BAA end at the invertible root, that
+        # of DSP500 with four lags at the other one.
+        from statsmodels.tsa.arima.model import ARIMA
+
+        mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath(f"{name}.csv")))
+        kwargs = dict(arlags=arlags, regression=regression, method="mle")
+        fits = []
+        fit = ARIMA.fit
+
+        def other_root_fit(self, *args, method_kwargs=None, **kwargs):
+            # fit adds keys to method_kwargs, so each fit gets a copy
+            res = fit(self, *args, method_kwargs=dict(method_kwargs), **kwargs)
+            start_params = np.array(res.params, copy=True)
+            loc = self.param_names.index("ma.L1")
+            theta = start_params[loc]
+            start_params[loc] = 1 / theta
+            start_params[-1] *= theta**2
+            res_other = fit(
+                self,
+                *args,
+                start_params=start_params,
+                method_kwargs=dict(method_kwargs),
+                **kwargs,
+            )
+            fits.append((res, res_other))
+            return res_other
+
+        expected = leybourne(mdl, varest="var99", **kwargs)
+        monkeypatch.setattr(ARIMA, "fit", other_root_fit)
+        res = leybourne(mdl, varest="var99", **kwargs)
+        res_fit, res_other = fits[-1]
+        # The fit from the other root ends there, at the same maximum
+        theta, theta_other = res_fit.maparams[0], res_other.maparams[0]
+        assert_allclose(theta * theta_other, 1.0, rtol=1e-4)
+        assert_allclose(res_other.llf, res_fit.llf, rtol=1e-10)
+        # Both fits stop at the optimizer's tolerance
+        assert_allclose(res[0], expected[0], rtol=1e-6)
+        assert res[2] == expected[2]
+
     def test_dun_results(self):
         mdl_file = Path(self.run_dir).joinpath("DUN.csv")
         mdl = np.asarray(pd.read_csv(mdl_file))
         res = leybourne(mdl, regression="ct", method="ols")
         assert_allclose(res[0:3], [0.0938, 0.1890, 3], rtol=1e-4, atol=1e-4)
 
-    @pytest.mark.xfail(reason="Fails due to numerical issues", strict=False)
-    def test_dun_results_arima(self):
-        mdl_file = Path(self.run_dir).joinpath("DUN.csv")
-        mdl = np.asarray(pd.read_csv(mdl_file))
-        res = leybourne(mdl, regression="ct")
-        assert_allclose(res[0], 0.024083, rtol=1e-4, atol=1e-4)
-        assert_allclose(res[1], 0.943151, rtol=1e-4, atol=1e-4)
+    @staticmethod
+    def _record_arima_fits(monkeypatch):
+        # Record the ARIMA fits of method="mle"
+        from statsmodels.tsa.arima.model import ARIMA
+
+        fits = []
+        fit = ARIMA.fit
+
+        def recording_fit(self, *args, **kwargs):
+            res = fit(self, *args, **kwargs)
+            fits.append(res)
+            return res
+
+        monkeypatch.setattr(ARIMA, "fit", recording_fit)
+        return fits
+
+    def test_dun_results_arima(self, monkeypatch):
+        # The statistic at the maximum of the likelihood of the ARIMA(3, 1, 1)
+        # model, loglikelihood 21.9926605, which BFGS and Nelder-Mead fits
+        # from many starts reach. The MA coefficient is -1 there, where BFGS
+        # can end with a loss of precision and a ConvergenceWarning. The
+        # earlier reference, 0.024083 (p-value 0.943151), is not at this
+        # maximum. Since the default of leybourne(x) became method="ols", the
+        # test ran two-stage least squares against it and always failed (it
+        # was marked xfail).
+        fits = self._record_arima_fits(monkeypatch)
+        mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath("DUN.csv")))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", ConvergenceWarning)
+            res = leybourne(mdl, regression="ct", method="mle")
+        assert_allclose(fits[-1].llf, 21.9926605, rtol=1e-8)
+        assert_allclose(res[0:2], [0.025114, 0.932499], rtol=1e-4)
         assert res[2] == 3
 
     def test_sp500_results(self):
@@ -5327,13 +5431,26 @@ class TestLeybourneMcCabe:
         res = leybourne(mdl, method="ols", varest="var99")
         assert_allclose(res[0:3], [556.0444, 0.0000, 4], rtol=1e-4, atol=1e-4)
 
-    @pytest.mark.xfail(reason="Fails due to numerical issues", strict=False)
-    def test_un_results_arima(self):
-        mdl_file = Path(self.run_dir).joinpath("UN.csv")
-        mdl = np.asarray(pd.read_csv(mdl_file))
-        res = leybourne(mdl, varest="var99")
-        assert_allclose(res[0], 285.5181, rtol=1e-4, atol=1e-4)
-        assert_allclose(res[1], 0.0000, rtol=1e-4, atol=1e-4)
+    def test_un_results_arima(self, monkeypatch):
+        # The fit of the ARIMA(4, 1, 1) model from the default start ends at
+        # a local maximum of the likelihood, loglikelihood 26.3459807, as did
+        # the fit of the earlier reference 285.5181. The maximum, 28.294956
+        # (MA coefficient 1, statistic 816.58), is reached by BFGS from other
+        # starts. Near the local maximum the likelihood is flat in a
+        # direction along which the statistic changes: Nelder-Mead from the
+        # fit ends at 285.8215 with a loglikelihood higher by 1.3e-7, and the
+        # fit stops at 285.605, so the statistic is compared at rtol=2e-3.
+        # Since the default of leybourne(x) became method="ols", the test ran
+        # two-stage least squares against the reference and always failed
+        # (it was marked xfail).
+        fits = self._record_arima_fits(monkeypatch)
+        mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath("UN.csv")))
+        res = leybourne(mdl, method="mle", varest="var99")
+        assert_allclose(fits[-1].llf, 26.3459807, rtol=1e-7)
+        assert_allclose(res[0], 285.8215, rtol=2e-3)
+        # atol: the statistic is beyond the table of critical values, and
+        # the p-value is its smallest value, 1e-6
+        assert_allclose(res[1], 0.0, atol=1e-4)
         assert res[2] == 4
 
     def test_lm_whitenoise(self):

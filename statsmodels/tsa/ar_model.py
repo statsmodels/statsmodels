@@ -21,6 +21,7 @@ from statsmodels.tools.docstring import Docstring, remove_parameters
 from statsmodels.tools.docstring_helpers import Appender, Substitution
 from statsmodels.tools.sm_exceptions import EstimationWarning, SpecificationWarning
 from statsmodels.tools.validation import (
+    PandasWrapper,
     array_like,
     bool_like,
     int_like,
@@ -1598,8 +1599,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
             # The requested window can start after the first recursive prediction.
             mean_var[-steps:] = variances[-len(mean_var) :]
         mean_var[np.isnan(mean)] = np.nan
-        if isinstance(mean, pd.Series):
-            mean_var = pd.Series(mean_var, index=mean.index)
+        mean_var = PandasWrapper(mean).wrap(mean_var)
         return PredictionResults(mean, mean_var)
 
     def forecast(self, steps=1, exog=None):

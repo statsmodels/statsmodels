@@ -1,3 +1,4 @@
+import itertools
 import warnings
 
 import numpy as np
@@ -107,6 +108,88 @@ def test_el_test_all_params_scale(stochastic_exog, scale):
     assert_allclose(out.statistic, ref.statistic, rtol=1e-8)
     assert_allclose(out.weights, ref.weights, rtol=1e-8)
     assert_allclose(out.weights.sum(), 1, rtol=1e-10)
+
+
+def el_profile(endog, exog, param_nums, b0_vals):
+    """
+    Smallest el_llr over the parameters that are not tested
+
+    Written independently of OLSResults.el_test: Nelder-Mead with tight
+    tolerances over the untested parameters in units of their OLS standard
+    errors, from the OLS estimates.  Returns the statistic and the full
+    parameter vector at the minimum.
+    """
+    res = OLS(endog, exog).fit()
+    free = np.setdiff1d(np.arange(exog.shape[1]), param_nums)
+
+    def full(t):
+        params = np.empty(exog.shape[1])
+        params[param_nums] = b0_vals
+        params[free] = res.params[free] + res.bse[free] * t
+        return params
+
+    def llr(t):
+        return el_llr(exog * (endog - exog @ full(t))[:, None])[0]
+
+    opt = optimize.minimize(
+        llr,
+        np.zeros(free.size),
+        method="Nelder-Mead",
+        options={"xatol": 1e-9, "fatol": 1e-13, "maxiter": 20000},
+    )
+    return opt.fun, full(opt.x)
+
+
+@pytest.mark.parametrize("scale", [1e-6, 1e-3, 1e3])
+@pytest.mark.parametrize("units", ["endog", "all"])
+@pytest.mark.parametrize("method", ["nm", "powell"])
+def test_el_test_nuisance_scale(method, units, scale):
+    # The search over the parameters that are not tested had absolute
+    # tolerances. With the response in units of 1e-6 Nelder-Mead stopped at
+    # 1.932574 instead of 1.932529, and with the regressors in different
+    # units as well Powell stopped at 5.09.
+    data = stackloss.load()
+    endog = np.asarray(data.endog)
+    exog = add_constant(np.asarray(data.exog))
+    ref, ref_params = el_profile(endog, exog, [1], [0.5])
+    col = np.array([1.0, scale, 1 / scale, scale]) if units == "all" else np.ones(4)
+    # the parameters are in units of the response over those of the regressor
+    param_units = scale / col
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = OLS(scale * endog, exog * col).fit().el_test(
+            [0.5 * param_units[1]], [1], method=method, ret_params=True
+        )
+    params = np.ravel(out.nuisance_params) / param_units
+    assert_allclose(out.statistic, ref, rtol=1e-7)
+    assert_allclose(out.pvalue, stats.chi2.sf(out.statistic, 1), rtol=1e-12)
+    # within the tolerance of the search, 1e-4 standard errors; atol since
+    # the differences are measured in standard errors
+    bse = OLS(endog, exog).fit().bse
+    assert_allclose((params - ref_params) / bse, 0, atol=1e-3)
+    # the weights are the empirical likelihood weights of the estimating
+    # equations at the parameters found
+    z = (exog * col) * (scale * endog - (exog * col) @ (params * param_units))[:, None]
+    llr, weights = el_llr(z)
+    assert_allclose(out.statistic, llr, rtol=1e-9)
+    assert_allclose(out.weights, weights, rtol=1e-8)
+
+
+@pytest.mark.parametrize("scale", [1e-6, 1e3])
+def test_conf_int_el_scale(scale):
+    # The limits are scaled with the response. The searches over the
+    # intercept and for the limits had absolute tolerances.
+    exog = add_constant(SLOPE_X)
+    ref = OLS(SLOPE_Y, exog).fit().conf_int_el(1)
+    scaled = OLS(scale * SLOPE_Y, exog).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ci = scaled.conf_int_el(1)
+    assert_allclose(np.array(ci) / scale, ref, rtol=1e-8)
+    # the statistic at a limit is the critical value
+    for limit in ci:
+        out = scaled.el_test([limit], [1], result_object=True)
+        assert_allclose(out.statistic, stats.chi2.ppf(0.95, 1), rtol=1e-6)
 
 
 @pytest.mark.thread_unsafe(reason="Patches a scipy.optimize function")
@@ -355,11 +438,153 @@ def test_el_test_slope_impossible(stochastic_exog, slope):
     assert nuisance[1] == slope
 
 
-def test_el_test_slope_not_found_warns():
-    # Weights meet the slope, between the smallest and the largest slope of a
-    # pair, but the search over the intercept does not find them
-    res = OLS(SLOPE_Y, add_constant(SLOPE_X)).fit()
-    with pytest.warns(ConvergenceWarning, match="Newton iteration") as rec:
-        out = res.el_test([0.95 * PAIR_SLOPES.max()], [1], result_object=True)
-    assert rec[0].filename == __file__
-    assert np.isfinite(out.statistic)
+def hull_margin(z):
+    """
+    The largest smallest weight times nobs of weights that average z to 0
+
+    Positive if 0 is inside the convex hull of the rows of z, from a linear
+    program written here.
+    """
+    nobs, k = z.shape
+    z = z / np.abs(z).max(0)
+    a_eq = np.vstack(
+        [np.r_[np.ones(nobs), nobs], np.column_stack([z.T, z.sum(0)])]
+    )
+    b_eq = np.r_[nobs, np.zeros(k)]
+    cost = np.r_[np.zeros(nobs), -1.0]
+    bounds = [(0, None)] * nobs + [(None, 1)]
+    res = optimize.linprog(
+        cost, A_eq=a_eq, b_eq=b_eq, bounds=bounds, method="highs"
+    )
+    return -res.fun if res.status == 0 else -np.inf
+
+
+def intercept_profile(endog, exog, param_nums, b0_vals):
+    """
+    The statistic minimized over the intercept, with stochastic regressors
+
+    The estimating equations of an observation are its regressors times
+    r - a, with r = endog - exog[:, param_nums] @ b0_vals and the intercept
+    a, the coefficient of the column of ones exog[:, 0].  Whether positive
+    weights solve them depends on their directions only, which do not
+    change between consecutive values of r.  Each interval between them is
+    checked at its midpoint, and the statistic is minimized over a grid and
+    then a bounded search inside each interval where weights exist.
+    """
+    resid = endog - exog[:, param_nums] @ np.asarray(b0_vals, dtype=float)
+    ordered = np.unique(resid)
+    best = np.inf
+    for low, high in itertools.pairwise(ordered):
+        if not hull_margin(exog * (resid - (low + high) / 2)[:, None]) > 0:
+            continue
+
+        def llr(a):
+            return el_llr(exog * (resid - a)[:, None])[0]
+
+        grid = np.linspace(low, high, 27)[1:-1]
+        values = np.array([llr(a) for a in grid])
+        k = np.argmin(values)
+        bounds = (grid[k - 1] if k > 0 else low, grid[k + 1] if k < 24 else high)
+        res = optimize.minimize_scalar(
+            llr,
+            bounds=bounds,
+            method="bounded",
+            options={"xatol": 1e-12 * max(abs(low), abs(high))},
+        )
+        best = min(best, res.fun, values[k])
+    return best
+
+
+def assert_el_solution(endog, exog, out):
+    # the weights are positive, sum to 1, solve the estimating equations at
+    # the parameters and give the statistic
+    weights = out.weights
+    assert np.all(weights > 0)
+    assert_allclose(weights.sum(), 1, rtol=1e-10)
+    params = np.ravel(out.nuisance_params)
+    z = exog * (endog - exog @ params)[:, None]
+    assert_allclose(weights @ z / np.abs(z).max(0), 0, atol=1e-10)
+    assert_allclose(
+        -2 * np.sum(np.log(len(endog) * weights)), out.statistic, rtol=1e-10
+    )
+
+
+@pytest.mark.parametrize("fraction", [0.5, 0.95, 0.99])
+@pytest.mark.parametrize("end", ["min", "max"])
+def test_el_test_slope_start(end, fraction):
+    # Weights meet a slope between the smallest and the largest slope of a
+    # pair, -8.0 and 54.9, but not with the least squares intercept.  The
+    # search did not find them: the statistic was 1256 to 1259 for half the
+    # extreme slopes, set by the iteration limit, with a warning.
+    slope = fraction * getattr(PAIR_SLOPES, end)()
+    exog = add_constant(SLOPE_X)
+    res = OLS(SLOPE_Y, exog).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = res.el_test([slope], [1], ret_params=True)
+    expected = intercept_profile(SLOPE_Y, exog, [1], [slope])
+    assert_allclose(out.statistic, expected, rtol=1e-7)
+    assert_allclose(out.pvalue, stats.chi2.sf(out.statistic, 1), rtol=1e-12)
+    assert_el_solution(SLOPE_Y, exog, out)
+
+
+TWO_RNG = np.random.default_rng(2)
+TWO_X = add_constant(TWO_RNG.standard_normal((20, 2)))
+TWO_Y = TWO_X @ [1.0, 0.6, -0.3] + 0.3 * TWO_RNG.standard_normal(20)
+
+
+@pytest.mark.parametrize(
+    "b0_vals", [[2.0, -0.3], [0.5, 2.0], [-1.5, -2.0], [3.0, 1.0], [5.0, 5.0]]
+)
+def test_el_test_two_slopes_start(b0_vals):
+    # As for one slope, with two tested slopes.  The statistic was 1256 to
+    # 1263 with a warning, or 211 instead of 106 without one for [2, -0.3],
+    # where the search from the least squares intercept stopped at a local
+    # minimum.  No weights meet [5, 5], which gave 1247 with a warning.
+    res = OLS(TWO_Y, TWO_X).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = res.el_test(b0_vals, [1, 2], ret_params=True)
+    expected = intercept_profile(TWO_Y, TWO_X, [1, 2], b0_vals)
+    if np.isfinite(expected):
+        assert_allclose(out.statistic, expected, rtol=1e-7)
+        assert_el_solution(TWO_Y, TWO_X, out)
+    else:
+        assert out.statistic == np.inf
+        assert out.pvalue == 0
+        assert np.all(np.isnan(out.weights))
+
+
+@pytest.mark.parametrize("slope", [0.6, 0.8, 1.0, 2.0])
+def test_el_test_slope_nonstochastic(slope):
+    # With regressors that are not stochastic, the weighted means of x and
+    # x**2 are their sample means, so that the intercept is the weighted
+    # mean of r = y - slope * x, and the hypothesis is that the weighted
+    # means of (x - mean(x)) * r, x - mean(x) and x**2 - mean(x**2) are 0,
+    # which do not depend on the intercept.  No weights meet slopes of 1 and
+    # 2, which gave 1375 and 1385 with a warning.
+    x = SLOPE_X
+    exog = add_constant(x)
+    resid = SLOPE_Y - slope * x
+    z = np.column_stack(
+        [(x - x.mean()) * resid, x - x.mean(), x**2 - np.mean(x**2)]
+    )
+    res = OLS(SLOPE_Y, exog).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = res.el_test([slope], [1], stochastic_exog=False, ret_params=True)
+    if hull_margin(z) > 0:
+        llr, weights = el_llr(z)
+        assert_allclose(out.statistic, llr, rtol=1e-7)
+        # Nelder-Mead stops within about 1e-4 standard errors of the
+        # intercept, which moves the weights at first order and the statistic
+        # at second order
+        assert_allclose(out.weights, weights, rtol=1e-4)
+        assert_allclose(
+            np.ravel(out.nuisance_params)[0], weights @ resid, rtol=1e-4
+        )
+    else:
+        assert slope >= 1.0
+        assert out.statistic == np.inf
+        assert out.pvalue == 0
+        assert np.all(np.isnan(out.weights))

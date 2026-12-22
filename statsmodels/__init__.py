@@ -1,3 +1,4 @@
+from statsmodels._options import get_option, option_context, set_option
 from statsmodels._version import __version__, __version_tuple__
 
 __version_info__ = __version_tuple__
@@ -28,4 +29,12 @@ def test(extra_args=None, exit=False):
     return tst(extra_args=extra_args, exit=exit)
 
 
-__all__ = ["__version__", "__version_info__", "__version_tuple__", "test"]
+__all__ = [
+    "__version__",
+    "__version_info__",
+    "__version_tuple__",
+    "get_option",
+    "option_context",
+    "set_option",
+    "test",
+]

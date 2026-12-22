@@ -12,6 +12,7 @@ License: BSD-3
 
 from statsmodels.compat.platform import PLATFORM_WIN32
 
+import copy
 import io
 
 import numpy as np
@@ -627,6 +628,71 @@ def test_cov_type_none():
     assert_allclose(res.cov_params(), np.nan)
 
 
+@pytest.mark.parametrize(
+    "method, use_exog, nested",
+    [
+        ("innovations_mle", False, {"minimize_kwargs": {"method": "BFGS"}}),
+        ("innovations_mle", True, {"minimize_kwargs": {"method": "BFGS"}}),
+        ("statespace", True, {"fit_kwargs": {"maxiter": 100}}),
+    ],
+)
+def test_fit_nested_method_kwargs_unchanged(method, use_exog, nested):
+    # The estimators added options with maxiter, or disp=0, to the
+    # dictionaries in method_kwargs, directly or through GLS with exog. A new
+    # method_kwargs for each fit, so that only the nested dictionaries are
+    # reused
+    endog, exog = _arma11_data(100)
+    if not use_exog:
+        exog = None
+    else:
+        endog = endog + 2 * exog
+    mod = ARIMA(endog, exog=exog, order=(1, 0, 1), trend="n")
+    original = copy.deepcopy(nested)
+    res = mod.fit(method=method, gls=use_exog, method_kwargs=dict(nested))
+    assert nested == original
+    res2 = mod.fit(method=method, gls=use_exog, method_kwargs=dict(nested))
+    assert nested == original
+    assert_allclose(res2.params, res.params, rtol=1e-13)
+
+
+@pytest.mark.parametrize("method", ["append", "extend", "apply"])
+def test_append_extend_apply_fit_kwargs_unchanged(method):
+    # The covariance of the results was added to fit_kwargs, so that a second
+    # call with it raised a ValueError
+    endog, _ = _arma11_data(120)
+    res = ARIMA(endog[:100], order=(1, 0, 1), trend="n").fit()
+    fit_kwargs = {"transformed": True}
+    new = getattr(res, method)(endog[100:], fit_kwargs=fit_kwargs)
+    assert fit_kwargs == {"transformed": True}
+    new2 = getattr(res, method)(endog[100:], fit_kwargs=fit_kwargs)
+    assert fit_kwargs == {"transformed": True}
+    assert_allclose(new2.llf, new.llf, rtol=1e-13)
+    assert_allclose(new2.bse, new.bse, rtol=1e-13)
+
+
+@pytest.mark.parametrize("method", ["append", "apply"])
+def test_append_apply_refit_fit_kwargs_unchanged(method):
+    # A refit added the parameters of the results to fit_kwargs as
+    # start_params. After a call without refit, a refit with the same
+    # dictionary reported the covariance of the results instead of its own.
+    endog, _ = _arma11_data(140)
+    res = ARIMA(endog[:100], order=(1, 0, 1), trend="n").fit()
+    other = ARIMA(endog[40:], order=(1, 0, 1), trend="n").fit()
+    new_endog = endog[100:]
+    fit_kwargs = {"transformed": True}
+    getattr(res, method)(new_endog, fit_kwargs=fit_kwargs)
+    refit = getattr(res, method)(new_endog, refit=True, fit_kwargs=fit_kwargs)
+    assert fit_kwargs == {"transformed": True}
+    desired = getattr(res, method)(new_endog, refit=True)
+    assert_allclose(refit.params, desired.params, rtol=1e-13)
+    assert_allclose(refit.bse, desired.bse, rtol=1e-13)
+    # The start parameters are those of the results the method is called on
+    refit = getattr(other, method)(new_endog, refit=True, fit_kwargs=fit_kwargs)
+    assert fit_kwargs == {"transformed": True}
+    desired = getattr(other, method)(new_endog, refit=True)
+    assert_allclose(refit.params, desired.params, rtol=1e-13)
+
+
 def test_nonstationary_gls_error():
     # GH-6540
     endog = pd.read_csv(
@@ -1205,3 +1271,68 @@ def test_append_copy_initialization_integrated():
     assert_allclose(res.smoothed_state, expected.smoothed_state, rtol=1e-10)
     expected = ref.append(endog[100:], copy_initialization=True, loglikelihood_burn=1)
     assert_allclose(res.llf, expected.llf, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "method, method_kwargs, start_params",
+    [
+        ("statespace", {"maxiter": 100}, None),
+        ("statespace", {"maxiter": 100}, [0.5, 0.2, 1.0]),
+        ("innovations_mle", {}, None),
+    ],
+    ids=["statespace", "statespace-start_params", "innovations_mle"],
+)
+def test_fit_method_kwargs_unchanged(method, method_kwargs, start_params):
+    # fit added arguments of the model, such as enforce_stationarity, to the
+    # dictionary of the caller, so that a second fit with it raised "Cannot
+    # override model level value"
+    endog, _ = _arma11_data(100)
+    mod = ARIMA(endog, order=(1, 0, 1), trend="n")
+    original = dict(method_kwargs)
+    kwargs = {"method": method, "method_kwargs": method_kwargs}
+    if start_params is not None:
+        kwargs["start_params"] = start_params
+    res = mod.fit(**kwargs)
+    assert method_kwargs == original
+    desired = mod.fit(**{**kwargs, "method_kwargs": dict(original)})
+    assert_allclose(res.params, desired.params, rtol=1e-13)
+    res = mod.fit(**kwargs)
+    assert_allclose(res.params, desired.params, rtol=1e-13)
+
+
+def test_fit_method_kwargs_fixed_params_not_kept():
+    # With fixed parameters, fit added them to the dictionary of the caller,
+    # so that a later fit with it, without fixed parameters, fixed them too
+    endog, _ = _arma11_data(100)
+    mod = ARIMA(endog, order=(1, 0, 1), trend="n")
+    method_kwargs = {"unbiased": False}
+    with mod.fix_params({"ar.L1": 0.5}):
+        res_fixed = mod.fit(method="hannan_rissanen", method_kwargs=method_kwargs)
+    assert method_kwargs == {"unbiased": False}
+    assert_allclose(res_fixed.params[0], 0.5)
+    res = mod.fit(method="hannan_rissanen", method_kwargs=method_kwargs)
+    desired = hannan_rissanen(
+        endog, ar_order=1, ma_order=1, demean=False, unbiased=False
+    ).parameters
+    assert_allclose(res.params, desired.params, rtol=1e-13)
+    assert abs(res.params[0] - 0.5) > 0.01
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+def test_trend_offset_numpy_int_scalar(int_type):
+    # A NumPy integer trend_offset kept its dtype in the time trend. With 300
+    # observations int8 and uint8 overflowed
+    rng = np.random.default_rng(4)
+    endog = 0.05 * np.arange(300) + 0.1 * np.cumsum(rng.standard_normal(300))
+    expected_mod = ARIMA(endog, order=(1, 0, 0), trend="ct", trend_offset=3)
+    params = expected_mod.start_params
+    expected = expected_mod.smooth(params)
+    mod = ARIMA(endog, order=(1, 0, 0), trend="ct", trend_offset=int_type(3))
+    res = mod.smooth(params)
+    assert_allclose(mod.exog, expected_mod.exog, rtol=1e-12)
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+    assert_allclose(res.forecast(3), expected.forecast(3), rtol=1e-12)
+    res = res.append(endog[:5])
+    expected = expected.append(endog[:5])
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+    assert_allclose(res.forecast(3), expected.forecast(3), rtol=1e-12)

@@ -174,9 +174,9 @@ def get_prediction(self, exog=None, transform=True, weights=None,
     ----------
     exog : array_like, optional
         The values for which you want to predict. If the model was not fit
-        using a formula, the columns are matched by position and not by name,
-        so a DataFrame must have its columns in the same order as the exog
-        used to fit the model.
+        using a formula, the columns of a DataFrame are matched to the
+        columns of the exog of the model, see :ref:`labelled_inputs`; with
+        the option ``future.match_labels`` off they are used by position.
         If None, then the model's exog together with the offset and exposure
         stored in the model are used, as in ``predict``. If exog is given,
         then the stored offset and exposure are not used unless they are
@@ -185,6 +185,14 @@ def get_prediction(self, exog=None, transform=True, weights=None,
         .. versionchanged:: 0.16.0
 
            Without exog, the stored offset and exposure are now used.
+
+        .. versionchanged:: 0.16.0
+
+           A Series that is one row of exog, with the names of the
+           explanatory variables as its index, gives one prediction, labelled
+           by the name of the Series or by position. Before, the prediction
+           was labelled with the index of the Series, so that
+           ``summary_frame`` had one row per explanatory variable.
     transform : bool, optional
         If the model was fit via a formula, do you want to pass
         exog through the formula. Default is True. E.g., if you fit
@@ -235,6 +243,14 @@ def get_prediction(self, exog=None, transform=True, weights=None,
     # prepare exog and row_labels, based on base Results.predict
     # without exog, predict must use the model's offset and exposure
     use_model_exog = exog is None
+    exog_given = exog
+    if not (transform and hasattr(self.model, "formula")):
+        # the formula matches the columns by name
+        from statsmodels.base.model import _match_predict_exog
+
+        exog = _match_predict_exog(
+            self.model, exog, f"{type(self).__name__}.get_prediction"
+        )
     if transform and hasattr(self.model, "formula") and exog is not None:
         if isinstance(exog, pd.Series):
             # GH-6509
@@ -243,9 +259,10 @@ def get_prediction(self, exog=None, transform=True, weights=None,
 
     if exog is not None:
         if row_labels is None:
-            row_labels = getattr(exog, "index", None)
-            if callable(row_labels):
-                row_labels = None
+            from statsmodels.base.model import _exog_row_labels
+
+            # Params informs whether a 1-d exog is a row or column vector
+            row_labels = _exog_row_labels(exog, one_row=self.params.shape[0] > 1)
 
         exog = array_like(exog, "exog", dtype=np.floating)
         if exog.ndim == 1:
@@ -280,6 +297,15 @@ def get_prediction(self, exog=None, transform=True, weights=None,
 
     if pred_kwds is None:
         pred_kwds = {}
+    if not hasattr(self.model, "formula"):
+        # offset and exposure are matched to the rows of the prediction
+        from statsmodels.base.model import _match_predict_rows, _predict_row_labels
+
+        pred_kwds = _match_predict_rows(
+            pred_kwds,
+            _predict_row_labels(self.model, exog_given),
+            f"{type(self).__name__}.get_prediction",
+        )
     predicted_mean = self.model.predict(
         self.params, None if use_model_exog else exog, **pred_kwds)
 

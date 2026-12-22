@@ -4580,3 +4580,24 @@ def test_summary_singular_warning_follows_cov_type(nobs, cov_type, expected_rank
     assert rank_robust == (4 if nobs == 4 else 5)
     singular = "Covariance matrix is singular or near-singular" in summary
     assert singular is bool(rank < len(params))
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+def test_order_numpy_int_scalar(int_type):
+    # A NumPy integer order kept its dtype in the index arithmetic. With 300
+    # observations int8 and uint8 overflowed
+    rng = np.random.default_rng(3)
+    endog = 1.0 + 2.0 * ((np.arange(300) // 25) % 2) + rng.standard_normal(300)
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2)
+    params = mod.start_params
+    expected = mod.smooth(params)
+    res = markov_regression.MarkovRegression(
+        endog, k_regimes=2, order=int_type(0)
+    ).smooth(params)
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+    assert_allclose(
+        res.smoothed_marginal_probabilities,
+        expected.smoothed_marginal_probabilities,
+        rtol=1e-12,
+    )
+    assert_allclose(res.fittedvalues, expected.fittedvalues, rtol=1e-12)

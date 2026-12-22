@@ -42,10 +42,16 @@ from scipy import optimize, stats
 from scipy.linalg import cho_solve, cholesky, toeplitz
 from scipy.linalg.lapack import get_lapack_funcs
 
+from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
 from statsmodels.emplike.descriptive import _inside_hull
-from statsmodels.emplike.elregress import _ELRegOpts, _subset_impossible
+from statsmodels.emplike.elregress import (
+    _ELRegOpts,
+    _param_units,
+    _subset_impossible,
+    _subset_starts,
+)
 
 # need import in module instead of lazily to copy `__doc__`
 from statsmodels.regression._prediction import PredictionResults
@@ -104,7 +110,18 @@ _fit_regularized_doc = r"""
             The penalty weight.  If a scalar, the same penalty weight
             applies to all variables in the model.  If a vector, it
             must have the same length as `params`, and contains a
-            penalty weight for each coefficient.
+            penalty weight for each coefficient.  The index of a Series
+            is matched to the parameter names, see :ref:`labelled_inputs`.
+
+            .. versionchanged:: 0.16.0
+
+               For the elastic net of OLS with ``L1_wt`` greater than 0, a
+               Series whose labels are not integers is matched to the
+               parameter names, and a Series with one value is the weight
+               of every parameter. Before, both raised an exception.
+               For the elastic net with ``L1_wt`` greater than 0, an array
+               with one value is the weight of every parameter, as a scalar
+               is. Before, it raised an IndexError.
         L1_wt : float, optional
             The fraction of the penalty given to the L1 penalty term.
             Must be between 0 and 1 (inclusive).  If 0, the fit is a
@@ -1086,6 +1103,9 @@ class GLS(RegressionModel):
     >>> print(gls_results.summary())
     """
 
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("sigma",)
+
     def __init__(
         self, endog, exog, sigma=None, missing="none", hasconst=None, **kwargs
     ):
@@ -1093,6 +1113,11 @@ class GLS(RegressionModel):
             self._check_kwargs(kwargs)
         # TODO: add options igls, for iterative fgls if sigma is None
         # TODO: default if sigma is none should be two-step GLS
+        from statsmodels.base.data import _match_extra_rows
+
+        sigma = _match_extra_rows(
+            type(self).__name__, endog, {"sigma": sigma}, kwargs, square=("sigma",)
+        )["sigma"]
         # The formula interface removes the rows with missing values from
         # endog and exog before the model is created, and missing_idx marks
         # them in the data that sigma refers to
@@ -1282,6 +1307,9 @@ class GLS(RegressionModel):
         refit=False,
         **kwargs,
     ):
+        alpha = _match_alpha(
+            alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+        )
         if not np.isscalar(alpha):
             alpha = np.asarray(alpha)
         # Need to adjust since RSS/n term in elastic net uses nominal
@@ -1392,11 +1420,19 @@ class WLS(RegressionModel):
     <F test: F=array([[ 0.12733784]]), p=[[ 0.73577409]], df_denom=5, df_num=1>
     """
 
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("weights",)
+
     def __init__(
         self, endog, exog, weights=1.0, missing="none", hasconst=None, **kwargs
     ):
         if type(self) is WLS:
             self._check_kwargs(kwargs)
+        from statsmodels.base.data import _match_extra_rows
+
+        weights = _match_extra_rows(
+            type(self).__name__, endog, {"weights": weights}, kwargs
+        )["weights"]
         weights = array_like(
             weights, "weights", dtype=np.floating, mindim=None, allow_complex=False
         )
@@ -1527,6 +1563,9 @@ class WLS(RegressionModel):
         **kwargs,
     ):
         # Docstring attached below
+        alpha = _match_alpha(
+            alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+        )
         if not np.isscalar(alpha):
             alpha = np.asarray(alpha)
         # Need to adjust since RSS/n in elastic net uses nominal n in
@@ -1920,6 +1959,12 @@ class OLS(WLS):
         # Set default parameters.
         defaults = {"maxiter": 50, "cnvrg_tol": 1e-10, "zero_tol": 1e-8}
         defaults.update(kwargs)
+
+        if method == "sqrt_lasso" or L1_wt == 0:
+            # fit_elasticnet matches the labels of alpha for the elastic net
+            alpha = _match_alpha(
+                alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+            )
 
         if method == "sqrt_lasso":
             from statsmodels.base.elastic_net import (
@@ -3527,7 +3572,8 @@ class RegressionResults(base.LikelihoodModelResults):
 
         .. versionchanged:: 0.16.0
 
-           Two-way clustering is supported; before, it raised.
+           Two-way clustering is supported, also with labels that are not
+           numbers, such as strings; before, it raised.
 
         The LM test examines whether the scores from the restricted model are
         0. If the null is true, and the restrictions are valid, then the
@@ -3594,8 +3640,14 @@ class RegressionResults(base.LikelihoodModelResults):
                 # two-way: S(groups 0) + S(groups 1) - S(intersection),
                 # Cameron, Gelbach and Miller (2011)
                 s_parts = [
-                    sw.S_crosssection(scores, combine_indices(codes)[0])
-                    for codes in (groups[:, 0], groups[:, 1], groups)
+                    sw.S_crosssection(scores, codes)
+                    for codes in (
+                        combine_indices(groups[:, 0])[0],
+                        combine_indices(groups[:, 1])[0],
+                        # from the codes of the groupings, as combine_indices
+                        # cannot combine object arrays such as strings
+                        sw._combine_groups(groups[:, 0], groups[:, 1]),
+                    )
                 ]
                 s_cluster = s_parts[0] + s_parts[1] - s_parts[2]
                 if fix_psd:
@@ -3895,6 +3947,10 @@ class RegressionResults(base.LikelihoodModelResults):
           ``groups`` : array_like of int, required
             Integer-valued index of clusters or groups.
 
+            .. versionchanged:: 0.16.0
+
+               Negative integers are accepted. They raised a ValueError.
+
           ``use_correction``: bool, optional
             If True the sandwich covariance is calculated with a small
             sample correction.
@@ -4066,6 +4122,7 @@ class RegressionResults(base.LikelihoodModelResults):
             _drop_missing_rows_cov_kwds,
             _hac_groupsum_groups,
             _hac_groupsum_n_groups,
+            _match_cov_kwds_rows,
             descriptions,
             normalize_cov_type,
         )
@@ -4073,6 +4130,7 @@ class RegressionResults(base.LikelihoodModelResults):
 
         cov_type = normalize_cov_type(cov_type)
 
+        kwargs = _match_cov_kwds_rows(self.model, kwargs)
         kwargs = _drop_missing_rows_cov_kwds(self.model, kwargs)
         if "kernel" in kwargs:
             kwargs["weights_func"] = kwargs.pop("kernel")
@@ -4177,8 +4235,12 @@ class RegressionResults(base.LikelihoodModelResults):
                     # duplicate work
 
                     res.n_groups = n_groups = len(np.unique(groups))
+                # groups has been matched to the rows already
                 res.cov_params_default = sw.cov_cluster(
-                    self, groups, use_correction=use_correction, crv_type=crv_type
+                    self,
+                    np.asarray(groups),
+                    use_correction=use_correction,
+                    crv_type=crv_type,
                 )
             elif groups.ndim == 2:
                 if hasattr(groups, "values"):
@@ -4939,6 +5001,41 @@ class OLSResults(RegressionResults):
            Such `b0_vals` gave a large finite statistic, which depended on
            the iteration limit of the Newton iteration.
 
+        If no weights meet the hypothesis at the least squares estimates in
+        this case, the search also starts from the value of the constant
+        with the smallest statistic among values at which some weights do,
+        and the smaller minimum at which the Newton iteration converges is
+        used.  With stochastic regressors, whether weights meet the
+        hypothesis does not change between two consecutive values of the
+        differences above divided by the constant, and a linear program
+        checks a value between each pair, or between 64 pairs evenly spread
+        over them if there are more.  If every pair is checked and none
+        meets the hypothesis, the statistic is ``inf``.  For a single tested
+        slope, a value is added from weights that mix equal weights with the
+        pair of observations whose slope is the steepest of the needed sign.
+        With ``stochastic_exog=False`` and the constant column first, the
+        restrictions on the moments of the regressors make the equations
+        linear in the weights and the constant, and a linear program finds
+        a value, or shows that the statistic is ``inf``.
+
+        .. versionchanged:: 0.16.0
+
+           The search started from the least squares estimates only, and a
+           hypothesis that weights meet, such as a slope between the
+           smallest and the largest slope between pairs of observations,
+           could give a large statistic with a warning that the Newton
+           iteration did not converge.
+
+        The optimization over the nuisance parameters is run in units of
+        their least squares standard errors, so that the statistic does not
+        depend on the units of the data.
+
+        .. versionchanged:: 0.16.0
+
+           The optimization had absolute tolerances, so that it stopped far
+           from the minimum for data in small units and took steps of the
+           size of the parameters.
+
         Examples
         --------
         >>> import statsmodels.api as sm
@@ -4989,7 +5086,13 @@ class OLSResults(RegressionResults):
             pval = stats.chi2.sf(llr, len(param_nums))
             weights = opt_fun_inst.new_weights if return_weights else None
         else:
-            x0 = np.delete(params, param_nums)
+            # The search is over the nuisance parameters in units of their
+            # standard errors, so that its steps and tolerances do not depend
+            # on the units of the data
+            units = np.delete(
+                _param_units(self.model.endog, self.model.exog), param_nums
+            )
+            x0 = np.delete(params, param_nums) / units
             args = (
                 param_nums,
                 self.model.endog,
@@ -5000,28 +5103,67 @@ class OLSResults(RegressionResults):
                 b0_vals,
                 stochastic_exog,
             )
-            if method == "nm":
-                opt = optimize.fmin(
-                    opt_fun_inst._opt_nuis_regress,
-                    x0,
-                    maxfun=10000,
-                    maxiter=10000,
-                    full_output=1,
-                    disp=0,
-                    args=args,
+
+            def objective(scaled):
+                return opt_fun_inst._opt_nuis_regress(units * scaled, *args)
+
+            def search(start):
+                if method == "nm":
+                    opt = optimize.fmin(
+                        objective,
+                        start,
+                        maxfun=10000,
+                        maxiter=10000,
+                        full_output=1,
+                        disp=0,
+                    )
+                else:
+                    opt = optimize.fmin_powell(
+                        objective, start, full_output=1, disp=0
+                    )
+                # whether the Newton iteration converges at the minimum
+                objective(opt[0])
+                return opt, opt_fun_inst._converged
+
+            objective(x0)
+            start_converged = opt_fun_inst._converged
+            opt, converged = search(x0)
+            impossible = False
+            if not start_converged:
+                # No weights meet the hypothesis at the least squares
+                # estimates.  The search also starts from the best of the
+                # values of the constant at which some weights do, if this
+                # finds any, and the smaller minimum at which the Newton
+                # iteration converges is kept.
+                values, impossible = _subset_starts(
+                    self.model.endog,
+                    self.model.exog,
+                    param_nums,
+                    b0_vals,
+                    stochastic_exog,
                 )
-            else:
-                opt = optimize.fmin_powell(
-                    opt_fun_inst._opt_nuis_regress, x0, full_output=1, disp=0,
-                    args=args,
-                )
+                best = None
+                for value in values:
+                    value = np.atleast_1d(value / units)
+                    llr_value = objective(value)
+                    if opt_fun_inst._converged and (
+                        best is None or llr_value < best[1]
+                    ):
+                        best = (value, llr_value)
+                if best is not None:
+                    other, other_converged = search(best[0])
+                    if (other_converged, -other[1]) > (converged, -opt[1]):
+                        opt = other
             # the minimum and the warning flag, the last of the full output
             llr, warnflag = opt[1], opt[-1]
             # the weights and the parameters at the minimum, not at the last
             # point that was tried
-            opt_fun_inst._opt_nuis_regress(opt[0], *args)
-            if not opt_fun_inst._converged and _subset_impossible(
-                self.model.endog, self.model.exog, param_nums, b0_vals
+            objective(opt[0])
+            if not opt_fun_inst._converged and (
+                impossible
+                or _subset_impossible(
+                    self.model.endog, self.model.exog, param_nums, b0_vals
+                )
             ):
                 # the Newton iteration fails for every value of the constant
                 llr = np.inf
@@ -5151,12 +5293,19 @@ class OLSResults(RegressionResults):
         (>50), the starting parameters of the interior minimization need
         to be changed.
 
+        .. versionchanged:: 0.16.0
+
+           The tolerance of the search for the limits is relative to the
+           standard error of the parameter.  It was absolute, so that the
+           limits were imprecise for data in small units.
         """
         r0 = stats.chi2.ppf(1 - sig, 1)
         if upper_bound is None:
             upper_bound = self.conf_int(0.01)[param_num][1]
         if lower_bound is None:
             lower_bound = self.conf_int(0.01)[param_num][0]
+        # the default tolerance of brenth in units of the standard error
+        xtol = 2e-12 * _param_units(self.model.endog, self.model.exog)[param_num]
 
         def f(b0):
             return (
@@ -5170,8 +5319,8 @@ class OLSResults(RegressionResults):
                 - r0
             )
 
-        lowerl = optimize.brenth(f, lower_bound, self.params[param_num])
-        upperl = optimize.brenth(f, self.params[param_num], upper_bound)
+        lowerl = optimize.brenth(f, lower_bound, self.params[param_num], xtol=xtol)
+        upperl = optimize.brenth(f, self.params[param_num], upper_bound, xtol=xtol)
         #  ^ Seems to be faster than brentq in most cases
         return (lowerl, upperl)
 

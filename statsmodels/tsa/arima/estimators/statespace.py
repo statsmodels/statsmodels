@@ -58,6 +58,10 @@ def statespace(endog, exog=None, order=(0, 0, 0),
     fit_kwargs : dict, optional
         Arguments to pass to the state space model's `fit` method.
 
+        .. versionchanged:: 0.16.0
+
+           The dictionary is not changed. ``disp=0`` was added to it.
+
     Returns
     -------
     ARMAEstimationResult
@@ -123,8 +127,9 @@ def statespace(endog, exog=None, order=(0, 0, 0),
                   enforce_stationarity=spec.enforce_stationarity,
                   enforce_invertibility=spec.enforce_invertibility,
                   concentrate_scale=spec.concentrate_scale)
-    if fit_kwargs is None:
-        fit_kwargs = {}
+    # A copy, so that the default disp does not change the dictionary of the
+    # caller
+    fit_kwargs = {} if fit_kwargs is None else dict(fit_kwargs)
     fit_kwargs.setdefault("disp", 0)
     res_ss = mod.fit(start_params=start_params, **fit_kwargs)
 

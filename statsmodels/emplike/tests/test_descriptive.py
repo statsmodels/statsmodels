@@ -1,3 +1,4 @@
+import functools
 import itertools
 import warnings
 
@@ -14,10 +15,12 @@ from statsmodels.emplike.descriptive import (
     DescStatMV,
     DescStatUV,
     EmpLikeTestResult,
+    _OptFuncts,
 )
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 from .results.el_results import DescStatRes
+from .test_regression import el_llr
 
 
 def el_mean_llr(x, mu):
@@ -415,11 +418,13 @@ def test_warns_without_convergence(monkeypatch, attr):
     # only this warning, attributed to the caller
     assert [w.category for w in rec] == [ConvergenceWarning]
     assert rec[0].filename == __file__
-    # the optimizer reported that it stopped before it converged
-    assert len(outputs) == 1
-    assert outputs[0][flag_pos] != 0
-    # the statistic is the value where the optimizer stopped, above the minimum
-    llr = outputs[0][1]
+    # the optimizer reported that it stopped before it converged; test_corr
+    # searches from several starts and restarts the best
+    assert len(outputs) == 1 or attr == "test_corr"
+    assert all(out[flag_pos] != 0 for out in outputs)
+    # the statistic is the smallest value where the optimizer stopped, above
+    # the minimum
+    llr = min(out[1] for out in outputs)
     assert_allclose(stopped.llr, llr, rtol=1e-15)
     assert_allclose(stopped.pvalue, stats.chi2.sf(llr, df), rtol=1e-15)
     assert stopped.llr > converged.llr
@@ -919,14 +924,16 @@ def test_mv_scale(units):
 
 @pytest.fixture(scope="module")
 def unscaled_intervals():
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        return {
-            "ci_var": DescStat(SCALE_DATA).ci_var(),
-            "ci_skew": DescStat(SCALE_DATA).ci_skew(),
-            "ci_kurt": DescStat(SCALE_DATA).ci_kurt(),
-            "ci_corr": DescStat(SCALE_XY).ci_corr(),
-        }
+    # each interval is computed once, when a test first asks for it, so that
+    # skipping the slow ci_corr cases skips its unscaled interval as well
+    @functools.cache
+    def interval(attr):
+        data = SCALE_XY if attr == "ci_corr" else SCALE_DATA
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            return getattr(DescStat(data), attr)()
+
+    return interval
 
 
 @pytest.mark.parametrize("scale", [1e-6, 1e3])
@@ -936,7 +943,7 @@ def unscaled_intervals():
         ("ci_var", "test_var", 2),
         ("ci_skew", "test_skew", 0),
         ("ci_kurt", "test_kurt", 0),
-        ("ci_corr", "test_corr", 0),
+        pytest.param("ci_corr", "test_corr", 0, marks=pytest.mark.slow),
     ],
 )
 def test_ci_scale(unscaled_intervals, attr, test, power, scale):
@@ -951,11 +958,37 @@ def test_ci_scale(unscaled_intervals, attr, test, power, scale):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         ci = getattr(desc, attr)()
-    assert_allclose(np.array(ci) / scale**power, unscaled_intervals[attr], rtol=1e-8)
+    expected = unscaled_intervals(attr)
+    assert_allclose(np.array(ci) / scale**power, expected, rtol=1e-8)
     # the statistic at a limit is the critical value
     for limit in ci:
         res = getattr(desc, test)(limit, result_object=True)
         assert_allclose(res.llr, stats.chi2.ppf(0.95, 1), rtol=1e-6)
+
+
+@pytest.mark.parametrize("scale", [1e-9, 1e-6, 1e-3, 1e3, 1e9])
+@pytest.mark.parametrize("method", ["gamma", "nested-brent"])
+def test_ci_mean_scale(method, scale):
+    # The limits are scaled with the data. The tolerances of the root finders
+    # and the default epsilon and bounds of the multiplier for "gamma" were
+    # absolute: at a scale of 1e-6 the "gamma" limits were 3.4e-7 off, at
+    # 1e-9 and 1e9 they raised a ValueError, and at 1e-9 the "nested-brent"
+    # limits were 2e-3 off.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ci = DescStat(scale * SCALE_DATA).ci_mean(method=method)
+    assert_allclose(np.array(ci) / scale, el_mean_ci(SCALE_DATA, 0.05), rtol=1e-10)
+
+
+@pytest.mark.parametrize("scale", [1e-6, 1e3, 1e6])
+def test_test_mean_scale(scale):
+    # The tolerance of the root finder for the multiplier was absolute, so
+    # that at a scale of 1e3 the weights were 2e-9 off
+    ref = DescStat(SCALE_DATA).test_mean(0.3, return_weights=True)
+    res = DescStat(scale * SCALE_DATA).test_mean(0.3 * scale, return_weights=True)
+    assert_allclose(res.llr, el_mean_llr(SCALE_DATA, 0.3), rtol=1e-12)
+    assert_allclose(res.weights, ref.weights, rtol=1e-12)
+    assert_allclose(res.weights @ (scale * SCALE_DATA), 0.3 * scale, rtol=1e-12)
 
 
 @pytest.mark.parametrize(
@@ -1030,9 +1063,29 @@ def test_corr_on_line(slope, corr0):
         warnings.simplefilter("error")
         res = DescStat(xy).test_corr(corr0, return_weights=True)
     assert_allclose(res.llr, 0, atol=1e-10)
-    # the nuisance parameters are those Nelder-Mead ends at, close to the
-    # sample values
+    # so that equal weights maximize the likelihood
     assert_allclose(res.weights, np.full(10, 0.1), rtol=1e-6)
+
+
+@pytest.mark.parametrize("scale", [1.0, 1e-3])
+@pytest.mark.parametrize("slope", [2.0, -2.0])
+def test_corr_one_not_on_line(slope, scale):
+    # The Cauchy-Schwarz inequality is an equality only for proportional
+    # deviations, so that positive weights give a correlation of 1 or -1 only
+    # to points on a line, and the statistic is inf.  It was large with a
+    # ConvergenceWarning for a scale of 1, 1275 for the positive slope, and
+    # 0.37 and 0.49 without a warning for 1e-3.
+    xy = near_line(slope, scale)
+    one_minus_abs_corr = near_line_corr(slope, scale)
+    rng = np.random.default_rng(0)
+    for _ in range(5):
+        assert one_minus_abs_corr(rng.dirichlet(np.ones(len(xy)))) > 0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(xy).test_corr(np.sign(slope), return_weights=True)
+    assert res.llr == np.inf
+    assert res.pvalue == 0
+    assert np.all(np.isnan(res.weights))
 
 
 def test_corr_not_found_warns():
@@ -1099,3 +1152,396 @@ def test_skew_kurt_second_start(attr, args, moments, expected):
     assert_allclose(res.llr, -2 * np.log(8 * res.weights).sum(), rtol=1e-10)
     if expected is not None:
         assert_allclose(res.llr, expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize("corr0", [0.0, 0.5, -0.9, 1.5])
+@pytest.mark.parametrize("column", [0, 1])
+def test_corr_constant_column(column, corr0):
+    # Every weighting of a constant column has a variance of 0, so that no
+    # weights have a correlation, and the statistic is inf.  It was about 0,
+    # with a p-value of 1 and equal weights, for every corr0.
+    xy = np.random.default_rng(3).standard_normal((20, 2))
+    xy[:, column] = 2.0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(xy).test_corr(corr0, return_weights=True)
+    assert res.llr == np.inf
+    assert res.pvalue == 0
+    assert np.all(np.isnan(res.weights))
+
+
+@pytest.mark.parametrize("column", [0, 1])
+def test_ci_corr_constant_column(column):
+    # No weights give a constant column a variance other than 0, so that
+    # test_corr is inf for every value and the interval is empty.  The root
+    # finder raised a ValueError about a function value of nan, after a
+    # RuntimeWarning about the sample correlation.
+    xy = np.random.default_rng(3).standard_normal((20, 2))
+    xy[:, column] = 2.0
+    desc = DescStat(xy)
+    for corr0 in (-0.5, 0.0, 0.5):
+        assert desc.test_corr(corr0, result_object=True).llr == np.inf
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="column is constant"):
+            desc.ci_corr()
+
+
+@pytest.mark.parametrize("slope", [2.0, -2.0])
+def test_ci_corr_line(slope):
+    # Every weighting of points on a line has the correlation of the sign of
+    # its slope, so that test_corr is finite only there and the interval is
+    # that point.  The root finder raised that f(a) and f(b) must have
+    # different signs.
+    x = np.random.default_rng(3).standard_normal(20)
+    xy = np.column_stack([x, slope * x + 1])
+    sign = np.sign(slope)
+    weights = np.random.default_rng(5).dirichlet(np.ones(20), size=5)
+    for w in weights:
+        assert_allclose(corr_of_weights(xy, w), sign, rtol=1e-12)
+    desc = DescStat(xy)
+    assert abs(desc.test_corr(sign, result_object=True).llr) < 1e-10
+    for corr0 in (-sign, 0.5 * sign, 0.999 * sign):
+        assert desc.test_corr(corr0, result_object=True).llr == np.inf
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ci = desc.ci_corr()
+    assert ci == (sign, sign)
+    assert all(isinstance(limit, float) for limit in ci)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("slope", [2.0, -2.0])
+def test_ci_corr_nearly_collinear(slope):
+    # Points near a line, with a sample correlation of 0.991 in absolute
+    # value, still have an interval around it
+    x = np.random.default_rng(3).standard_normal(20)
+    noise = np.random.default_rng(4).standard_normal(20)
+    xy = np.column_stack([x, slope * x + 1 + 0.3 * noise])
+    desc = DescStat(xy)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        low, high = desc.ci_corr()
+    sample = np.corrcoef(xy.T)[0, 1]
+    assert -1 < low < sample < high < 1
+    # the statistic at a limit is the critical value
+    for limit in (low, high):
+        res = desc.test_corr(limit, result_object=True)
+        assert_allclose(res.llr, stats.chi2.ppf(0.95, 1), rtol=1e-6)
+
+
+def near_line(slope, scale=0.1):
+    # 20 points near a line, with a sample correlation of 0.99897 in absolute
+    # value for a scale of 0.1
+    x = np.random.default_rng(3).standard_normal(20)
+    noise = np.random.default_rng(4).standard_normal(20)
+    return np.column_stack([x, slope * x + 1 + scale * noise])
+
+
+@pytest.mark.thread_unsafe(reason="Patches DescStatMV._ci_limits_corr")
+@pytest.mark.parametrize("slope", [2.0, -2.0])
+def test_ci_corr_default_bounds_bracket(monkeypatch, slope):
+    # A statistic quadratic in atanh(corr) around the sample correlation has
+    # the limits tanh(atanh(r) - 2) and tanh(atanh(r) + 2), one of which is
+    # beyond 0.999 or -0.999, where the default bounds were capped, so that
+    # the root finder raised that f(a) and f(b) must have different signs.
+    # The default bounds, 0.62 from atanh(r) for 20 observations, are moved
+    # outward on that scale until they bracket the limits.
+    xy = near_line(slope)
+    center = np.arctanh(np.corrcoef(xy.T)[0, 1])
+
+    def statistic_less_critical(self, corr):
+        return self.r0 * (((np.arctanh(corr) - center) / 2) ** 2 - 1)
+
+    monkeypatch.setattr(DescStatMV, "_ci_limits_corr", statistic_less_critical)
+    ci = DescStat(xy).ci_corr()
+    expected = np.tanh([center - 2, center + 2])
+    assert np.max(np.abs(expected)) > 0.999
+    assert_allclose(ci, expected, rtol=1e-10)
+    # bounds that are passed are used as they are
+    with pytest.raises(ValueError, match="different signs"):
+        DescStat(xy).ci_corr(upper_bound=0.999, lower_bound=-0.999)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("slope", [2.0, -2.0])
+def test_ci_corr_limit_beyond_default_bound(slope):
+    # With a sample correlation of 0.99897 in absolute value the statistic at
+    # the default bound, 0.999 or -0.999, is below the critical value, so that
+    # the bound is inside the interval.  It is moved toward 1 or -1 until it
+    # brackets the limit; the root finder raised that f(a) and f(b) must have
+    # different signs.
+    xy = near_line(slope)
+    desc = DescStat(xy)
+    critical = stats.chi2.ppf(0.95, 1)
+    sign = np.sign(slope)
+    assert desc.test_corr(0.999 * sign, result_object=True).llr < critical
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        low, high = desc.ci_corr()
+    sample = np.corrcoef(xy.T)[0, 1]
+    assert -1 < low < sample < high < 1
+    assert abs(high if slope > 0 else low) > 0.999
+    # the statistic at a limit is the critical value
+    for limit in (low, high):
+        res = desc.test_corr(limit, result_object=True)
+        assert_allclose(res.llr, critical, rtol=1e-6)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("slope", [2.0, -2.0])
+def test_ci_corr_near_line(slope):
+    # One less the absolute value of the sample correlation is 1.04e-7.  The
+    # default bound on the side away from 1 or -1 was 2600 times as far from
+    # 1 or -1 as the sample correlation, far outside the interval, where the
+    # Newton iteration failed with a ConvergenceWarning.  The bounds of
+    # Fisher's z transformation are about 3.4 and 0.3 times as far.
+    scale = 1e-3
+    xy = near_line(slope, scale)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        low, high = DescStat(xy).ci_corr()
+    sample = np.corrcoef(xy.T)[0, 1]
+    assert -1 < low < sample < high < 1
+    # The statistic at a limit is the critical value, by brute force over the
+    # weights.  The tolerance of the root finder, 2e-12 in the correlation,
+    # moves the statistic by up to 1e-4 this close to 1 or -1.
+    one_minus_abs_corr = near_line_corr(slope, scale)
+    for limit in (low, high):
+        target = 1 - abs(limit)
+        brute = near_line_brute_force(one_minus_abs_corr, target, len(xy))
+        assert_allclose(brute, stats.chi2.ppf(0.95, 1), rtol=1e-4)
+
+
+def near_line_corr(slope, scale):
+    """
+    One less the absolute value of the correlation of points near a line
+
+    Returns a function of the weights, computed from the residual variance of
+    the noise on x, which keeps its precision near the line.
+    """
+    xy = near_line(slope, scale)
+    x = xy[:, 0]
+    noise = (xy[:, 1] - slope * x - 1) / scale
+
+    def one_minus_abs_corr(w):
+        x_dev = x - w @ x
+        noise_dev = noise - w @ noise
+        var_x = w @ x_dev**2
+        var_noise = w @ noise_dev**2
+        cov = w @ (x_dev * noise_dev)
+        var_y = slope**2 * var_x + 2 * slope * scale * cov + scale**2 * var_noise
+        q = scale**2 * (var_x * var_noise - cov**2) / (var_x * var_y)
+        # 1 - sqrt(1 - q)
+        return q / (1 + np.sqrt(1 - q))
+
+    return one_minus_abs_corr
+
+
+def near_line_brute_force(one_minus_abs_corr, target, nobs):
+    # -2 log empirical likelihood ratio by brute force over the weights, from
+    # equal weights; random starts give the same minimum.  Before 1.16 SciPy's
+    # SLSQP warns when a step leaves the bounds and clips it; the constraints
+    # are checked below.
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore", "Values in x were outside bounds", RuntimeWarning
+        )
+        res = optimize.minimize(
+            lambda w: -2 * np.sum(np.log(nobs * w)),
+            np.full(nobs, 1.0 / nobs),
+            method="SLSQP",
+            bounds=[(1e-12, 1)] * nobs,
+            constraints=[
+                {"type": "eq", "fun": lambda w: w.sum() - 1},
+                {"type": "eq", "fun": lambda w: one_minus_abs_corr(w) / target - 1},
+            ],
+            options={"ftol": 1e-15, "maxiter": 2000},
+        )
+    assert_allclose(res.x.sum(), 1, rtol=1e-10)
+    assert_allclose(one_minus_abs_corr(res.x), target, rtol=1e-10)
+    return res.fun
+
+
+@pytest.mark.parametrize("factor", [0.5, 2.0, 3.0])
+@pytest.mark.parametrize("slope", [2.0, -2.0])
+@pytest.mark.parametrize("scale", [1e-3, 1e-4])
+def test_corr_near_line(scale, slope, factor):
+    # Points with one less the absolute value of the sample correlation of
+    # 1.04e-7 for a scale of 1e-3 and 1.04e-9 for 1e-4.  Written with the
+    # variances and the covariance, the estimating equations lost their
+    # precision, so that the weights did not have the correlation corr0 and
+    # the statistic was about 0 for a factor of 0.5.  With the equations
+    # fixed, the search over the means and the variances, stretched along the
+    # line, still stopped 2% to 5% above the minimum for a scale of 1e-4.
+    xy = near_line(slope, scale)
+    nobs = len(xy)
+    one_minus_abs_corr = near_line_corr(slope, scale)
+    sample = np.corrcoef(xy.T)[0, 1]
+    equal = np.full(nobs, 1.0 / nobs)
+    assert_allclose(one_minus_abs_corr(equal), 1 - abs(sample), rtol=1e-5)
+    assert 0.104 < one_minus_abs_corr(equal) / scale**2 < 0.105
+    corr0 = np.sign(slope) * (1 - factor * one_minus_abs_corr(equal))
+    # exact, so that corr0 is the correlation tested
+    target = 1 - abs(corr0)
+    res = DescStat(xy).test_corr(corr0, result_object=True)
+    # the reweighted data have the correlation corr0
+    assert_allclose(res.weights.sum(), 1, rtol=1e-12)
+    assert_allclose(one_minus_abs_corr(res.weights), target, rtol=1e-8)
+    brute = near_line_brute_force(one_minus_abs_corr, target, nobs)
+    assert_allclose(res.llr, brute, rtol=1e-6)
+
+
+def corr_brute_force(xy, corr0, starts=40):
+    """
+    -2 log empirical likelihood ratio of a correlation, by brute force
+
+    Maximizes sum(log(nobs * w)) over the weights directly, with SLSQP from
+    many starts, subject to the weighted correlation.
+    """
+    nobs = len(xy)
+    rng = np.random.default_rng(0)
+
+    def weights(z):
+        e = np.exp(z - z.max())
+        return e / e.sum()
+
+    def objective(z):
+        return -2 * np.sum(np.log(nobs * weights(z)))
+
+    constraint = {
+        "type": "eq",
+        "fun": lambda z: corr_of_weights(xy, weights(z)) - corr0,
+    }
+    best = np.inf
+    for k in range(starts):
+        z0 = rng.normal(scale=1.0 + k / 10, size=nobs) if k else np.zeros(nobs)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            res = optimize.minimize(
+                objective,
+                z0,
+                constraints=[constraint],
+                method="SLSQP",
+                options={"maxiter": 2000, "ftol": 1e-14},
+            )
+        if abs(corr_of_weights(xy, weights(res.x)) - corr0) < 1e-9:
+            best = min(best, res.fun)
+    return best
+
+
+@pytest.mark.parametrize("seed", [7, 14, 38])
+def test_corr_local_minima(seed):
+    # The statistic has local minima in the means and the variances, and the
+    # search from the sample values stopped at one: 27.53, 11.39 and 22.51
+    # instead of 22.84, 9.73 and 17.59.
+    z = np.random.default_rng(seed).standard_normal((8, 2))
+    xy = np.column_stack([z[:, 0], 0.5 * z[:, 0] + z[:, 1]])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(xy).test_corr(-0.5, return_weights=True)
+    assert_allclose(res.llr, corr_brute_force(xy, -0.5), rtol=1e-6)
+    assert_allclose(corr_of_weights(xy, res.weights), -0.5, rtol=1e-8)
+    assert_allclose(res.weights.sum(), 1, rtol=1e-10)
+    assert_allclose(res.llr, -2 * np.log(8 * res.weights).sum(), rtol=1e-10)
+
+
+def three_values_brute_force(values, counts, skew0, kurt0, starts=200):
+    """
+    -2 log empirical likelihood ratio of a skewness and an excess kurtosis
+    for data with three distinct values
+
+    The weights of equal observations are equal at the maximum, as the log is
+    strictly concave and the moments depend on the share of each value only.
+    The three shares meet the two moments, so that the solutions are
+    isolated points, which root finding from many starts finds; the
+    statistic is the smallest of -2 * sum(counts * log(nobs * share /
+    counts)) over them.
+    """
+    rng = np.random.default_rng(0)
+
+    def shares(z):
+        e = np.exp(np.r_[z, 0.0] - max(z.max(), 0.0))
+        return e / e.sum()
+
+    def moments(p):
+        dev = values - p @ values
+        var = p @ dev**2
+        return [
+            p @ dev**3 / var**1.5 - skew0,
+            p @ dev**4 / var**2 - 3 - kurt0,
+        ]
+
+    best = np.inf
+    for _ in range(starts):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            res = optimize.root(
+                lambda z: moments(shares(z)), rng.normal(scale=3.0, size=2)
+            )
+        p = shares(res.x)
+        if np.max(np.abs(moments(p))) < 1e-10:
+            best = min(best, -2 * np.sum(counts * np.log(counts.sum() * p / counts)))
+    return best
+
+
+@pytest.mark.parametrize(
+    "values, args, shares",
+    [
+        ([0.0, 1.0, 10.0], (0.0, 10.0), None),
+        ([0.0, 1.0, 10.0], (0.0, -1.9), None),
+        ([0.0, 1.0, 10.0], (1.0, 5.0), None),
+        ([0.0, 1.0, 10.0], (0.0, 0.0), None),
+        ([0.0, 1.0, 10.0], (2.5, 4.4), None),
+        ([0.0, 1.0, 2.0], (0.5, 0.0), None),
+        # With d = x - 1 and m its mean, the third central moment is
+        # m * (1 - 3 * q + 2 * m**2), q the share of 0 and 2, and the excess
+        # kurtosis is 0 only for m = 0 and q = 1 / 3.  The skewness is of
+        # third order in the difference of the shares of 0 and 2, so that
+        # root finding cannot find them precisely.
+        ([0.0, 1.0, 2.0], (0.0, 0.0), [1 / 6, 2 / 3, 1 / 6]),
+    ],
+)
+def test_joint_skew_kurt_three_values(values, args, shares):
+    # The mean, the variance, the skewness and the kurtosis are four
+    # equations for the three shares of the values and the two nuisance
+    # parameters, whose solutions are found exactly.  The search did not
+    # meet them: for 0, 1 and 10 the excess kurtosis was 10.0001 instead of
+    # 10, -1.89983 with a warning instead of -1.9, and 1.7e-4 instead of 0,
+    # and for 0, 1 and 2 the statistic was 5.73844 instead of 5.73942.
+    values = np.array(values)
+    counts = np.array([4, 3, 3])
+    x = np.repeat(values, counts)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(x).test_joint_skew_kurt(*args, return_weights=True)
+    if shares is None:
+        expected = three_values_brute_force(values, counts, *args)
+        rtol = 1e-8
+    else:
+        expected = -2 * np.sum(counts * np.log(10 * np.array(shares) / counts))
+        rtol = 1e-12
+    assert_allclose(res.llr, expected, rtol=rtol)
+    assert_allclose(res.weights.sum(), 1, rtol=1e-12)
+    # atol for a skewness of 0
+    assert_allclose(
+        weighted_moments(x, res.weights)[2:], args, rtol=1e-10, atol=1e-12
+    )
+    assert_allclose(res.llr, -2 * np.log(10 * res.weights).sum(), rtol=1e-12)
+
+
+@pytest.mark.parametrize("power", [6, 8, 10])
+def test_newton_small_weights(power):
+    # A mean close to the largest observation needs weights as small as
+    # 1e-power times those of the others, and a multiplier too large for a
+    # Newton step below 1e-8.  The iteration found the weights but did not
+    # report convergence, which gave a ConvergenceWarning.
+    x = np.random.default_rng(0).standard_normal(20)
+    ordered = np.sort(x)
+    mu = ordered[-2] + (1 - 10.0**-power) * (ordered[-1] - ordered[-2])
+    z = (x - mu)[:, None]
+    eta, converged = _OptFuncts(x)._modif_newton(
+        np.zeros(1), z, np.ones(20), return_converged=True
+    )
+    assert converged
+    assert_allclose(1 / (20 + z @ eta), el_llr(z)[1], rtol=1e-8)

@@ -1,0 +1,6 @@
+- ``impute_ros`` uses censorship coded as numbers that are all 0 or 1 as
+  bools, with 1 for censored, and accepts bools of object dtype. With 0/1
+  numbers, substitution halved the observations labelled 0 and 1 instead of
+  the censored ones, without an error, and ROS raised a ``KeyError``, as it
+  did for bools of object dtype. Other numbers and missing values in the
+  censorship raise a ``ValueError``. :pr:`12445`

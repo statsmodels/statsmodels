@@ -731,6 +731,9 @@ class PHReg(model.LikelihoodModel):
        released.
     """
 
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("status", "entry", "strata", "offset", "weights")
+
     def __init__(
         self,
         endog,
@@ -748,6 +751,22 @@ class PHReg(model.LikelihoodModel):
         # Unknown keywords would otherwise be swallowed silently, e.g.
         # ``event`` (a typo for ``status``), see GH 7741
         self._check_kwargs(kwargs)
+        from statsmodels.base.data import _match_extra_rows
+
+        extras = _match_extra_rows(
+            type(self).__name__,
+            endog,
+            {
+                "status": status,
+                "entry": entry,
+                "strata": strata,
+                "offset": offset,
+                "weights": weights,
+            },
+            kwargs,
+        )
+        status, entry, strata = extras["status"], extras["entry"], extras["strata"]
+        offset, weights = extras["offset"], extras["weights"]
 
         # With a formula, endog has already lost the rows with missing values
         # and missing_idx has one entry per original row.

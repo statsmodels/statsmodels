@@ -1,0 +1,3 @@
+- ``SARIMAX.k_params`` now counts the variances of time-varying regression
+  coefficients, and ``sigma2`` only when there is a state error, so it agrees
+  with ``param_names``. :pr:`12417`

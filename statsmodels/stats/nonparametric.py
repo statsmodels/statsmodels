@@ -23,7 +23,7 @@ from statsmodels.stats.weightstats import (
     _zconfint_generic,
     _zstat_generic,
 )
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation import array_like, match_by_labels, string_like
 from statsmodels.tools.validation.validation import _check_complex
 
 
@@ -726,9 +726,18 @@ def rank_compare_2ordinal(count1, count2, ddof=1, use_t=True):
     function `rank_compare_2indep`.
 
     """
+    m = match_by_labels(
+        count1, count2, names=["count1", "count2"], func="rank_compare_2ordinal"
+    )
+    count1, count2 = m.arrays
     # a column of counts is squeezed, the dtype is kept for nobs
     count1 = array_like(count1, "count1", dtype=None, ndim=1, allow_complex=False)
     count2 = array_like(count2, "count2", dtype=None, ndim=1, allow_complex=False)
+    if count1.shape[0] != count2.shape[0]:
+        raise ValueError(
+            "count1 and count2 must have the same number of categories, got "
+            f"{count1.shape[0]} and {count2.shape[0]}"
+        )
     nobs1, nobs2 = count1.sum(), count2.sum()
     freq1 = count1 / nobs1
     freq2 = count2 / nobs2

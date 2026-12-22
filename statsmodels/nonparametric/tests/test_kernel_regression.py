@@ -1,5 +1,6 @@
 from pathlib import Path
 import pickle
+import warnings
 
 import numpy as np
 import numpy.testing as npt
@@ -7,9 +8,11 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels import option_context
 import statsmodels.api as sm
 from statsmodels.nonparametric import kernel_regression
 from statsmodels.nonparametric.kernel_regression import KernelReg
+from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 from statsmodels.tools.testing import warns_or_none
 
 nparam = sm.nonparametric
@@ -3201,3 +3204,77 @@ def test_endog_is_1d(shape):
     mean, mfx = censored.fit()
     assert mean.shape == (30,)
     assert mfx.shape == (30, 2)
+
+
+# Labelled inputs. exog is paired with endog by position, with a
+# LabelMatchingWarning where matching its index to the index of endog changes
+# the result, and matched with the option future.match_labels on.
+LABEL_INDEX = pd.Index([f"r{i}" for i in range(30)])
+LABEL_PERM = np.random.default_rng(1221).permutation(30)
+
+
+def _kernel_label_fit(model, endog, exog):
+    if model == "KernelReg":
+        mod = KernelReg(endog, exog, "cc", bw=[0.6, 0.6])
+    else:
+        mod = kernel_regression.KernelCensoredReg(
+            endog, exog, "cc", "ll", bw=[0.6, 0.6], censor_val=-0.5
+        )
+    return mod.fit()[0]
+
+
+def _kernel_label_data():
+    rng = np.random.default_rng(20261221)
+    exog = rng.standard_normal((30, 2))
+    endog = np.maximum(np.sin(exog[:, 0]) + 0.3 * exog[:, 1], -0.5)
+    return endog, exog
+
+
+@pytest.mark.parametrize("default", [False, True], ids=["labels", "default index"])
+@pytest.mark.parametrize("model", ["KernelReg", "KernelCensoredReg"])
+def test_labels_reordered(model, default):
+    endog, exog = _kernel_label_data()
+    index = None if default else LABEL_INDEX
+    s_endog = pd.Series(endog, index=index)
+    df_exog = pd.DataFrame(exog, index=index).iloc[LABEL_PERM]
+    positional = _kernel_label_fit(model, endog, exog[LABEL_PERM])
+    with pytest.warns(LabelMatchingWarning, match=f"{model} pairs") as rec:
+        actual = _kernel_label_fit(model, s_endog, df_exog)
+    found = [w for w in rec if issubclass(w.category, LabelMatchingWarning)]
+    assert [w.filename for w in found] == [__file__]
+    npt.assert_allclose(actual, positional, rtol=1e-12)
+    expected = _kernel_label_fit(model, endog, exog)
+    with option_context("future.match_labels", True):
+        actual = _kernel_label_fit(model, s_endog, df_exog)
+    npt.assert_allclose(actual, expected, rtol=1e-12)
+    assert not np.allclose(positional, expected)
+
+
+@pytest.mark.parametrize("model", ["KernelReg", "KernelCensoredReg"])
+def test_labels_different(model):
+    endog, exog = _kernel_label_data()
+    s_endog = pd.Series(endog, index=LABEL_INDEX)
+    df_exog = pd.DataFrame(exog, index=[f"s{i}" for i in range(30)])
+    with pytest.warns(LabelMatchingWarning, match="different labels"):
+        actual = _kernel_label_fit(model, s_endog, df_exog)
+    npt.assert_allclose(actual, _kernel_label_fit(model, endog, exog), rtol=1e-12)
+    with option_context("future.match_labels", True):
+        with pytest.raises(ValueError, match="different labels"):
+            _kernel_label_fit(model, s_endog, df_exog)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("case", ["identical", "default index", "array"])
+def test_labels_unchanged(case, option):
+    endog, exog = _kernel_label_data()
+    s_endog = pd.Series(endog, index=LABEL_INDEX)
+    new = {
+        "identical": pd.DataFrame(exog, index=LABEL_INDEX),
+        "default index": pd.DataFrame(exog),
+        "array": exog,
+    }[case]
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        actual = _kernel_label_fit("KernelReg", s_endog, new)
+    expected = _kernel_label_fit("KernelReg", endog, exog)
+    npt.assert_allclose(actual, expected, rtol=1e-12)

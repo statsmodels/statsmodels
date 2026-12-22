@@ -1,0 +1,4 @@
+- ``VARMAXResults.summary`` shows the trend terms of each equation in that
+  equation's table when the trend has more than one term; it showed the
+  intercepts of all equations in the first table, the drifts in the second, and
+  so on. :pr:`12394`

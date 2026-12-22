@@ -1,0 +1,4 @@
+- ``leybourne`` with ``method="mle"`` and ``varest="var99"`` uses the
+  invertible MA(1) coefficient. The ARIMA fit can end at theta or at 1 / theta,
+  which have the same likelihood, and the statistic depended on which; it
+  changes for data whose fit ends at the non-invertible one. :pr:`12396`

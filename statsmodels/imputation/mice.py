@@ -120,14 +120,20 @@ import numpy as np
 import pandas as pd
 
 from statsmodels.base.model import LikelihoodModelResults
-from statsmodels.formula._manager import FormulaManager
+from statsmodels.formula._manager import FormulaManager, _match_constraint_labels
 from statsmodels.graphics import utils as gutils
 from statsmodels.regression.linear_model import OLS
 from statsmodels.stats.contrast import ContrastResults
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import ValueWarning
 from statsmodels.tools.tools import maybe_unwrap_results
-from statsmodels.tools.validation import bool_like, dict_like, int_like, string_like
+from statsmodels.tools.validation import (
+    bool_like,
+    dict_like,
+    int_like,
+    is_int_like,
+    string_like,
+)
 
 _mice_data_example_1 = """
     >>> imp = mice.MICEData(data)
@@ -278,6 +284,10 @@ class MICEData:
 
         self.rng = check_random_state(rng)
         self.regularized = {}
+        # A NumPy integer such as uint8 keeps its dtype in the donor
+        # arithmetic and wraps around there
+        if is_int_like(k_pmm, strict=True):
+            k_pmm = int(k_pmm)
         # The default number of PMM donors, and the numbers set for single
         # variables with set_imputer
         self.k_pmm = k_pmm
@@ -1437,8 +1447,10 @@ class _MIInferenceMixin:
     # (m, k_params, k_params), the degrees of freedom of the analysis model
     # with complete data, _df_com, and the parameter names, _mi_names().
 
-    def _mi_constraints(self, r_matrix):
-        lc = FormulaManager().get_linear_constraints(r_matrix, self._mi_names())
+    def _mi_constraints(self, r_matrix, method):
+        lc = FormulaManager().get_linear_constraints(
+            r_matrix, self._mi_names(), func=f"{type(self).__name__}.{method}"
+        )
         return lc.constraint_matrix, lc.constraint_values.ravel()
 
     def _mi_rubin(self, r_matrix):
@@ -1545,7 +1557,7 @@ class _MIInferenceMixin:
         use_t = bool_like(use_t, "use_t", strict=True, optional=True)
         if use_t is None:
             use_t = self.use_t
-        r_matrix, q_matrix = self._mi_constraints(r_matrix)
+        r_matrix, q_matrix = self._mi_constraints(r_matrix, "t_test")
         effect = r_matrix @ np.asarray(self.params)
         if use_t:
             if cov_p is not None:
@@ -1615,6 +1627,10 @@ class _MIInferenceMixin:
            f_test pools the fits to the imputed data sets.  Before, it
            raised an exception.
         """
+        # matched here, so that the messages name f_test
+        r_matrix = _match_constraint_labels(
+            r_matrix, self._mi_names(), f"{type(self).__name__}.f_test"
+        )
         return self.wald_test(
             r_matrix, cov_p=cov_p, invcov=invcov, use_f=True, scalar=True
         )
@@ -1722,7 +1738,7 @@ class _MIInferenceMixin:
         scalar = bool_like(scalar, "scalar", strict=True)
         if use_f is None:
             use_f = self.use_t
-        r_matrix, q_matrix = self._mi_constraints(r_matrix)
+        r_matrix, q_matrix = self._mi_constraints(r_matrix, "wald_test")
         rbq = r_matrix @ np.asarray(self.params) - q_matrix
         k = r_matrix.shape[0]
         if use_f:

@@ -14,6 +14,7 @@ from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
 from scipy.linalg import block_diag
+from scipy.special import gammaln, xlogy
 
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.gam.gam_cross_validation.cross_validators import KFold
@@ -37,7 +38,8 @@ from statsmodels.gam.smooth_basis import (
     UnivariateCubicSplines,
     UnivariatePolynomialSmoother,
 )
-from statsmodels.genmod.families.family import Gaussian, Poisson
+from statsmodels.genmod.families.family import Binomial, Gamma, Gaussian, Poisson
+from statsmodels.genmod.families.links import Log
 from statsmodels.genmod.generalized_linear_model import GLM, lm
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools.linalg import matrix_sqrt
@@ -1183,6 +1185,97 @@ def test_select_penweight_history_criterion():
     for i in [0, nfev // 2, nfev - 1]:
         res = GLMGam(y, exog, smoother=smoother, alpha=history["alpha"][i]).fit()
         assert_allclose(history["criterion"][i], res.gcv, rtol=1e-8)
+
+
+def _deviance(family, y, mu, weights):
+    # the deviance of each family in closed form
+    if isinstance(family, Gaussian):
+        dev = (y - mu) ** 2
+    elif isinstance(family, Poisson):
+        dev = 2 * (xlogy(y, y / mu) - (y - mu))
+    elif isinstance(family, Binomial):
+        dev = -2 * (xlogy(y, mu) + xlogy(1 - y, 1 - mu))
+    else:
+        dev = 2 * (-np.log(y / mu) + (y - mu) / mu)
+    return weights @ dev
+
+
+@pytest.mark.parametrize("kind", [None, "freq_weights", "var_weights"])
+@pytest.mark.parametrize(
+    "family",
+    [Gaussian(), Poisson(), Binomial(), Gamma(link=Log())],
+    ids=["gaussian", "poisson", "binomial", "gamma"],
+)
+def test_gcv_deviance(family, kind):
+    # gcv is n * deviance / (n - edf)**2 for every family, with frequency
+    # weights counted in n. Before, it was scale / (1 - edf / n), which is
+    # the same for the Gaussian family, where the deviance is the sum of
+    # squared residuals, but used the fixed scale 1 for the Poisson and
+    # binomial families and the Pearson chi-squared scale for the others.
+    rng = np.random.default_rng(20261221)
+    nobs = 120
+    x = np.sort(rng.uniform(0, 1, nobs))
+    signal = np.sin(2 * np.pi * x)
+    if isinstance(family, Gaussian):
+        y = signal + rng.normal(0, 0.3, nobs)
+    elif isinstance(family, Poisson):
+        y = rng.poisson(np.exp(1 + signal)).astype(float)
+    elif isinstance(family, Binomial):
+        y = (rng.uniform(size=nobs) < 1 / (1 + np.exp(-2 * signal))).astype(float)
+    else:
+        y = rng.gamma(4.0, np.exp(1 + signal) / 4.0)
+    weights = rng.integers(1, 4, nobs).astype(float)
+    kwds = {} if kind is None else {kind: weights}
+    smoother = BSplines(x, df=[8], degree=[3], constraints="center")
+    exog = np.ones((nobs, 1))
+    res = GLMGam(y, exog, smoother=smoother, alpha=[0.5], family=family, **kwds).fit()
+    n = weights.sum() if kind == "freq_weights" else nobs
+    dev_weights = weights if kwds else np.ones(nobs)
+    deviance = _deviance(family, y, res.fittedvalues, dev_weights)
+    edf = res.hat_matrix_trace
+    assert_allclose(res.gcv, n * deviance / (n - edf) ** 2, rtol=1e-10)
+    if isinstance(family, Gaussian):
+        # unchanged, scale / (1 - edf / n) with scale = SSR / (n - edf)
+        assert_allclose(res.gcv, res.scale / (1 - edf / n), rtol=1e-14)
+
+
+def test_select_penweight_gcv_poisson():
+    # For a family with the fixed scale 1, gcv was 1 / (1 - edf / n), which
+    # does not depend on the residuals and is smallest for the most
+    # smoothing, so that criterion="gcv" selected the largest alpha, at the
+    # limit exp(20) times the scale alpha, and a linear fit. The gcv of the
+    # deviance selects about the smoothing that the aic selects.
+    rng = np.random.default_rng(20261221)
+    nobs = 200
+    x = np.sort(rng.uniform(0, 1, nobs))
+    y = rng.poisson(np.exp(1 + np.sin(2 * np.pi * x))).astype(float)
+    smoother = BSplines(x, df=[10], degree=[3], constraints="center")
+    exog = np.ones((nobs, 1))
+    model = GLMGam(y, exog, smoother=smoother, alpha=[1.0], family=Poisson())
+    # the limit of alpha, W is mu at the starting mu of the iterations
+    mu = (y + y.mean()) / 2
+    s_diag = np.diag(smoother.smoothers[0].cov_der2)
+    xwx_diag = np.sum(mu[:, None] * smoother.basis**2, axis=0)
+    alpha_max = xwx_diag.mean() / s_diag.mean() * np.exp(20)
+
+    results = {}
+    for criterion in ["gcv", "aic"]:
+        alpha = model.select_penweight(criterion, method="nm", disp=False)[0]
+        assert alpha[0] < 1e-6 * alpha_max
+        results[criterion] = GLMGam(
+            y, exog, smoother=smoother, alpha=alpha, family=Poisson()
+        ).fit()
+    # about the same effective degrees of freedom, more than the 2 of a line
+    edf_gcv = results["gcv"].hat_matrix_trace
+    assert edf_gcv > 4
+    assert_allclose(edf_gcv, results["aic"].hat_matrix_trace, rtol=0.1)
+    # The aic is the unbiased risk criterion, deviance + 2 * edf, up to a
+    # constant that does not depend on alpha
+    constant = -2 * np.sum(xlogy(y, y) - y - gammaln(y + 1))
+    for res in results.values():
+        assert_allclose(
+            res.aic, res.deviance + 2 * res.hat_matrix_trace + constant, rtol=1e-12
+        )
 
 
 def test_spl_s():

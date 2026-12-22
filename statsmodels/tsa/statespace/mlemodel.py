@@ -169,6 +169,17 @@ def _pinv_rank(matrix):
 # that 0.01 is about 0.14 standard errors.
 _GAIN_TOLERANCE = 0.01
 
+# The convergence check uses a trial point that the transformation of the
+# parameters moves far from the step (see MLEModel._polish) only if the
+# increase of the loglikelihood there is at most _GAIN_RATIO times the
+# predicted increase. In 217 default fits of state space models, with the data
+# in units from 1e-3 to 1e3, the increases found without this limit were at
+# most 2.2 times the predicted increase. Near the bound of 1 of an
+# autoregressive coefficient, where the step moved it to -1 and the
+# loglikelihood there was evaluated inaccurately, the increase found was 106
+# times the predicted increase.
+_GAIN_RATIO = 10.0
+
 # The polish of a fit (see MLEModel.fit) takes at most _POLISH_STEPS steps of
 # the outer product of gradients, as long as they are predicted to increase
 # the loglikelihood by more than _POLISH_TOLERANCE, and then at most
@@ -860,7 +871,10 @@ class MLEModel(tsbase.TimeSeriesModel):
         from the estimate and shortened up to 5 times, looks for a point with
         a higher loglikelihood, and if one is higher by more than 0.01, the
         fit is polished (see below) or, if it is not, a ConvergenceWarning is
-        issued.
+        issued. Near a bound, the transformation of the parameters (see
+        `transform_params`) can move them far from the step, to where the
+        loglikelihood may be evaluated inaccurately, so that such a point is
+        only used if it is higher by at most 10 times the predicted increase.
         ``mle_retvals`` has the predicted increase as "predicted_gain" (nan if
         a score is not finite) and the increase found as "found_gain" (nan if
         the step was not tried or did not increase the loglikelihood). An
@@ -1125,8 +1139,10 @@ class MLEModel(tsbase.TimeSeriesModel):
             of the points that increases the loglikelihood, of the steps ``t *
             d`` from `unconstrained` with ``t = 1, 1/2, ..., 1/32``, where d
             is the step ``A^+ g`` of the transformed parameters, mapped to the
-            untransformed parameters. Otherwise, or if none of them increases
-            the loglikelihood, nan.
+            untransformed parameters. A point that the transformation moves
+            far from the step (see `_polish`) is only used if the increase
+            there is at most _GAIN_RATIO times `predicted`. Otherwise, or if
+            none of them increases the loglikelihood, nan.
 
         Notes
         -----
@@ -1139,22 +1155,38 @@ class MLEModel(tsbase.TimeSeriesModel):
         estimate is the maximum. So the increase is only reported as found
         if a point that has it exists. The steps are taken in the
         untransformed parameters of the optimizer, so that every point is
-        valid.
+        valid. Near a bound of the transformation, the mapped step can move
+        the parameters far beyond the step, for example an autoregressive
+        coefficient from 1 to -1, where the loglikelihood can be evaluated
+        inaccurately and far higher than at the maximum, or a variance near 0
+        to a larger one, where the loglikelihood can be higher. The polish
+        does not try such a point. The check uses it, unlike the polish, if
+        the increase there is at most _GAIN_RATIO times the predicted
+        increase, so that a real increase is reported and a spurious one,
+        which is far larger, is not.
         """
         predicted, point, value = self._opg_step(
-            params, unconstrained, llf, _GAIN_TOLERANCE
+            params,
+            unconstrained,
+            llf,
+            _GAIN_TOLERANCE,
+            linear=True,
+            max_ratio=_GAIN_RATIO,
         )
         self.update(params, transformed=True, includes_fixed=True)
         found = np.nan if point is None else float(value - llf)
         return predicted, found
 
-    def _opg_step(self, params, unconstrained, llf, tolerance, linear=False):
+    def _opg_step(
+        self, params, unconstrained, llf, tolerance, linear=False, max_ratio=None
+    ):
         # The step of `_remaining_gain`, tried if the predicted increase is
         # above `tolerance`. Returns the predicted increase, the untransformed
         # free parameters of the point found (None if there is none) and the
         # loglikelihood there (nan if there is no point). With `linear`, a
         # point is only used if the transformation moves the parameters about
-        # as the step intends (see `_polish`).
+        # as the step intends (see `_polish`), or, if `max_ratio` is given, if
+        # the increase there is at most `max_ratio` times the predicted one.
         k_params = len(params)
         free = (
             np.asarray(self._free_params_index)
@@ -1202,26 +1234,34 @@ class MLEModel(tsbase.TimeSeriesModel):
                         error = constrain(point) - start - t * step
                         return error @ information @ error <= predicted * t**2 / 2
 
-                point, value = self._gain_along(unconstrained, ustep, llf, follows)
+                max_gain = None if max_ratio is None else max_ratio * predicted
+                point, value = self._gain_along(
+                    unconstrained, ustep, llf, follows, max_gain
+                )
         return predicted, point, value
 
-    def _gain_along(self, unconstrained, ustep, llf, follows=None):
+    def _gain_along(self, unconstrained, ustep, llf, follows=None, max_gain=None):
         # The first of the points ``unconstrained + t * ustep``, t = 1, 1/2,
         # ..., 1/32, where the loglikelihood is higher than `llf`, and the
         # loglikelihood there, or None and nan. If `follows` is given, a point
-        # is only tried if ``follows(point, t)`` is True. A trial point is
-        # only compared with the estimate, and it can be far from it, so that
-        # its warnings are of no interest, and a point where the model cannot
-        # be evaluated is skipped.
+        # is only tried if ``follows(point, t)`` is True, or, if `max_gain` is
+        # given, it is also used if the loglikelihood there is higher than
+        # `llf` by at most `max_gain`. A trial point is only compared with the
+        # estimate, and it can be far from it, so that its warnings are of no
+        # interest, and a point where the model cannot be evaluated is
+        # skipped.
         for t in 0.5 ** np.arange(6):
             point = unconstrained + t * ustep
             try:
                 with np.errstate(all="ignore"), warnings.catch_warnings():
                     warnings.simplefilter("ignore")
-                    if follows is not None and not follows(point, t):
+                    limited = follows is not None and not follows(point, t)
+                    if limited and max_gain is None:
                         continue
                     value = self.loglike(point, transformed=False, includes_fixed=False)
             except (np.linalg.LinAlgError, ValueError):
+                continue
+            if limited and not value - llf <= max_gain:
                 continue
             if np.isfinite(value) and value > llf:
                 return point, float(value)
@@ -3337,9 +3377,9 @@ class MLEModel(tsbase.TimeSeriesModel):
 
         # Standardize the dimensions of the initial state
         if initial_state is not None:
-            initial_state = np.array(initial_state)
-            if initial_state.ndim < 2:
-                initial_state = np.atleast_2d(initial_state).T
+            initial_state = array_like(
+                initial_state, "initial_state", dtype=None, mindim=2
+            )
 
         # Construct a model that represents the simulation period
         end = min(self.nobs, iloc + nsimulations)
@@ -5306,9 +5346,9 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             # initialization): mean + L z, with L the lower triangular Cholesky
             # factor, where a pivot that is not positive (a singular matrix,
             # e.g. with states known exactly) gives a zero column
-            initial_state = np.array(initial_state)
-            if initial_state.ndim < 2:
-                initial_state = np.atleast_2d(initial_state).T
+            initial_state = array_like(
+                initial_state, "initial_state", dtype=None, mindim=2
+            )
             cov = self.predicted_state_cov[:, :, iloc]
             chol = np.zeros_like(cov)
             for j in range(len(cov)):
@@ -5424,8 +5464,9 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         return irfs
 
     def _apply(self, mod, refit=False, fit_kwargs=None):
-        if fit_kwargs is None:
-            fit_kwargs = {}
+        # A copy, so that the start parameters and covariance arguments set
+        # below do not change the dictionary of the caller
+        fit_kwargs = {} if fit_kwargs is None else dict(fit_kwargs)
 
         if refit:
             fit_kwargs.setdefault("start_params", self.params)
@@ -6024,6 +6065,14 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         fit_kwargs : dict, optional
             Keyword arguments to pass to `fit` (if `refit=True`) or `filter` /
             `smooth`.
+
+            .. versionchanged:: 0.16.0
+
+               The dictionary is not changed. The covariance of these results
+               (without ``refit``) or their parameters (as ``start_params``,
+               with ``refit=True``) were added to it, so that a later call
+               with it could raise an error or, with ``refit=True``, report
+               that covariance instead of the one of the new fit.
         copy_initialization : bool, optional
             Whether or not to copy the initialization from the current results
             set to the new model. Default is False
@@ -6175,6 +6224,12 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             New observations of exogenous regressors, if applicable.
         fit_kwargs : dict, optional
             Keyword arguments to pass to `filter` or `smooth`.
+
+            .. versionchanged:: 0.16.0
+
+               The dictionary is not changed. The covariance of these results
+               was added to it, so that a later call with it raised a
+               ValueError.
         **kwargs
             Keyword arguments may be used to modify model specification
             arguments when created the new model object.
@@ -6307,6 +6362,14 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         fit_kwargs : dict, optional
             Keyword arguments to pass to `fit` (if `refit=True`) or `filter` /
             `smooth`.
+
+            .. versionchanged:: 0.16.0
+
+               The dictionary is not changed. The covariance of these results
+               (without ``refit``) or their parameters (as ``start_params``,
+               with ``refit=True``) were added to it, so that a later call
+               with it could raise an error or, with ``refit=True``, report
+               that covariance instead of the one of the new fit.
         copy_initialization : bool, optional
             Whether or not to copy the initialization from the current results
             set to the new model. Default is False

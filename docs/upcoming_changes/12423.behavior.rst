@@ -1,0 +1,6 @@
+- The empirical likelihood tests and confidence intervals in
+  ``statsmodels.emplike`` and ``OLSResults.el_test``/``conf_int_el`` run their
+  searches in units of the standard errors or the standard deviation of the
+  data, so that results no longer depend on the units of the data; the defaults
+  of ``ci_mean``'s ``epsilon``, ``gamma_low`` and ``gamma_high`` are relative
+  to the data. :pr:`12423`

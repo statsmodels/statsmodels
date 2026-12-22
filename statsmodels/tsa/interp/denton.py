@@ -186,9 +186,7 @@ def dentonm(indicator, benchmark, freq="aq", **kwargs):
         )
 
     # check arrays and make 2d
-    indicator = array_like(indicator, "indicator")
-    if indicator.ndim == 1:
-        indicator = indicator[:, None]
+    indicator = array_like(indicator, "indicator", mindim=2)
     benchmark = array_like(benchmark, "benchmark", mindim=0)
     if benchmark.ndim == 1:
         benchmark = benchmark[:, None]

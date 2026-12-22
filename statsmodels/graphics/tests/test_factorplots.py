@@ -1,9 +1,14 @@
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
+import pandas as pd
 from pandas import Series
 import pytest
 
+from statsmodels import option_context
 from statsmodels.graphics.factorplots import _recode, interaction_plot
+from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 
 try:
     from matplotlib.colors import to_rgba
@@ -294,3 +299,107 @@ class TestInteractionPlot:
             series.index.values,
             err_msg="_recode changed the index",
         )
+
+
+# Labelled inputs. x, trace and response are matched by label whatever the
+# option future.match_labels says: pandas aligned them with the union of their
+# indexes, partly by label and partly by position. The expected lines are
+# those of the inputs put in order by hand.
+LABEL_INDEX = pd.Index([f"r{i}" for i in range(24)])
+LABEL_PERM = np.random.default_rng(1221).permutation(24)
+
+
+def _interaction_label_data():
+    rng = np.random.default_rng(20261221)
+    x = np.repeat(["lo", "hi"], 12)
+    trace = np.tile(["a", "b", "c"], 8)
+    response = np.arange(24.0) ** 1.5 + rng.standard_normal(24)
+    return x, trace, response
+
+
+def _lines(x, trace, response):
+    fig = interaction_plot(x, trace, response)
+    lines = {line.get_label(): line.get_xydata() for line in fig.axes[0].lines}
+    plt.close(fig)
+    return lines
+
+
+def _assert_lines_equal(actual, expected):
+    assert list(actual) == list(expected)
+    for key in expected:
+        assert_allclose(actual[key], expected[key], rtol=1e-12)
+
+
+def _interaction_cases(case):
+    x, trace, response = _interaction_label_data()
+    labelled = [pd.Series(v, index=LABEL_INDEX) for v in (x, trace, response)]
+    if case == "response reordered":
+        labelled[2] = labelled[2].iloc[LABEL_PERM]
+    elif case == "trace and response reordered":
+        labelled[1] = labelled[1].iloc[LABEL_PERM]
+        labelled[2] = labelled[2].iloc[LABEL_PERM]
+    elif case == "array x":
+        labelled[0] = x
+        labelled[2] = labelled[2].iloc[LABEL_PERM]
+    elif case == "default index":
+        labelled[1] = pd.Series(trace)
+    elif case == "named x":
+        labelled[0] = labelled[0].rename("level")
+        labelled[2] = labelled[2].iloc[LABEL_PERM]
+    elif case == "shuffled default index":
+        labelled = [pd.Series(v) for v in (x, trace, response)]
+        labelled[2] = labelled[2].iloc[LABEL_PERM]
+    return labelled
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "identical",
+        "response reordered",
+        "trace and response reordered",
+        "array x",
+        "default index",
+        "named x",
+        "shuffled default index",
+    ],
+)
+def test_interaction_plot_labels(close_figures, case, option):
+    expected = _lines(*_interaction_label_data())
+    inputs = _interaction_cases(case)
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        actual = _lines(*inputs)
+    _assert_lines_equal(actual, expected)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("option", [False, True])
+def test_interaction_plot_labels_different(close_figures, option):
+    x, trace, response = _interaction_label_data()
+    other = pd.Index([f"s{i}" for i in range(24)])
+    with option_context("future.match_labels", option):
+        with pytest.raises(ValueError, match=r"response\.index and x\.index"):
+            interaction_plot(
+                pd.Series(x, index=LABEL_INDEX),
+                pd.Series(trace, index=LABEL_INDEX),
+                pd.Series(response, index=other),
+            )
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_interaction_plot_labels_categorical(close_figures):
+    # A categorical trace keeps its dtype
+    x, trace, response = _interaction_label_data()
+    categories = pd.Categorical(trace, categories=["a", "b", "c"])
+    actual = _lines(
+        pd.Series(x, index=LABEL_INDEX),
+        pd.Series(categories, index=LABEL_INDEX).iloc[LABEL_PERM],
+        pd.Series(response, index=LABEL_INDEX),
+    )
+    _assert_lines_equal(actual, _lines(x, trace, response))

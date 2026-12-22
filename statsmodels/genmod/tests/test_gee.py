@@ -257,11 +257,13 @@ class TestGEE:
             model.mean_deriv_exog(model.exog, result.params.values)
 
     def test_margins_ordinal_three_categories(self):
-        # The marginal effects of OrdinalGEE average the derivatives
-        # p_j (1 - p_j) b of P(y > c_j) = expit(a_j + x'b) over the
-        # observations and the thresholds c_j. For more than two categories
-        # they have rows for the threshold indicators, which is deprecated.
-        # The second regressor is a count, treated as continuous by default.
+        # The marginal effects of a response with three categories have one
+        # column per category, the derivatives of the probabilities
+        # F(a_{j-1} + x'b) - F(a_j + x'b) of the categories averaged over the
+        # observations. They had rows for the threshold indicators and
+        # averaged the derivatives of P(y > c_j) over the thresholds, with a
+        # FutureWarning. The second regressor is a count, treated as
+        # continuous by default.
         rng = np.random.default_rng(3297)
         n = 120
         exog = np.column_stack((rng.standard_normal(n), rng.integers(0, 5, size=n)))
@@ -269,20 +271,16 @@ class TestGEE:
         endog = np.digitize(latent, [-1.5, -0.2])
         groups = np.repeat(np.arange(n // 3), 3)
         result = gee.OrdinalGEE(endog, exog, groups).fit()
-        msg = "more than two response categories is deprecated"
-        with pytest.warns(FutureWarning, match=msg):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
             marg = result.get_margeff()
+        assert marg.margeff.shape == (2, 3)
 
         params = np.asarray(result.params)
         prob = 1 / (1 + np.exp(-(params[:2] + (exog @ params[2:])[:, None])))
-        expected = (prob * (1 - prob)).mean() * params
-        assert_allclose(marg.margeff, expected, rtol=1e-10)
-
-        # the docstring of GEEResults.get_margeff, with the deprecation
-        doc = gee.OrdinalGEEResults.get_margeff.__doc__
-        summary = "Get marginal effects of the fitted model\n\n"
-        assert doc.startswith(summary + ".. deprecated:: 0.16.0\n")
-        assert "\nParameters\n----------\nat : " in doc
+        dens = np.column_stack((np.zeros(n), prob * (1 - prob), np.zeros(n)))
+        dprob = (dens[:, :-1] - dens[:, 1:]).mean(0)
+        assert_allclose(marg.margeff, params[2:, None] * dprob, rtol=1e-10)
 
     @pytest.mark.parametrize(
         "kwargs",
@@ -4138,6 +4136,148 @@ def test_unstructured_incomplete():
     assert_allclose(m.cov_struct.dep_params, cov, 0.05, 0.5)
 
 
+def _fixed_corr_data(family):
+    # Groups with 1 to 4 of the time positions 0, ..., 3
+    rng = np.random.default_rng(8312)
+    ngrp = 60
+    tl = [
+        np.sort(rng.choice(4, size=rng.integers(1, 5), replace=False))
+        for _ in range(ngrp)
+    ]
+    t = np.concatenate(tl)
+    g = np.repeat(np.arange(ngrp), [len(ix) for ix in tl])
+    x = np.column_stack((np.ones(len(t)), rng.normal(size=len(t))))
+    if isinstance(family, families.Poisson):
+        y = rng.poisson(np.exp(x @ [0.2, 0.3])).astype(float)
+    else:
+        y = x @ [1, 0.5] + rng.normal(size=len(t))
+    corr = np.array(
+        [
+            [1, 0.5, 0.25, 0.1],
+            [0.5, 1, 0.4, 0.2],
+            [0.25, 0.4, 1, 0.3],
+            [0.1, 0.2, 0.3, 1],
+        ]
+    )
+    return y, x, g, t, corr
+
+
+@pytest.mark.parametrize("family", [families.Gaussian(), families.Poisson()])
+def test_fixed_matches_unstructured_no_update(family):
+    y, x, g, t, corr = _fixed_corr_data(family)
+
+    m1 = gee.GEE(y, x, g, time=t, family=family, cov_struct=cov_struct.Fixed(corr))
+    r1 = m1.fit()
+
+    m2 = gee.GEE(
+        y,
+        x,
+        g,
+        time=t,
+        family=family,
+        cov_struct=cov_struct.Unstructured(),
+        update_dep=False,
+    )
+    m2.cov_struct.dep_params = corr
+    r2 = m2.fit()
+
+    assert_allclose(r1.params, r2.params, rtol=1e-10)
+    assert_allclose(r1.bse, r2.bse, rtol=1e-10)
+    assert_allclose(r1.scale, r2.scale, rtol=1e-10)
+    assert_equal(m1.cov_struct.dep_params, corr)
+    assert "Fixed correlation structure" in m1.cov_struct.summary()
+    r1.summary()
+
+
+def test_fixed_gaussian_gls():
+    # Gaussian GEE with a fixed correlation is GLS with a sandwich covariance
+    y, x, g, t, corr = _fixed_corr_data(families.Gaussian())
+    r = gee.GEE(y, x, g, time=t, cov_struct=cov_struct.Fixed(corr)).fit()
+
+    blocks = []
+    for i in np.unique(g):
+        s = g == i
+        blocks.append((x[s], y[s], np.linalg.inv(corr[np.ix_(t[s], t[s])])))
+    bread = sum(xi.T @ ri @ xi for xi, _, ri in blocks)
+    params = np.linalg.solve(bread, sum(xi.T @ ri @ yi for xi, yi, ri in blocks))
+    meat = 0
+    for xi, yi, ri in blocks:
+        u = xi.T @ ri @ (yi - xi @ params)
+        meat = meat + np.outer(u, u)
+    bread_inv = np.linalg.inv(bread)
+
+    assert_allclose(r.params, params, rtol=1e-10)
+    assert_allclose(r.cov_params(), bread_inv @ meat @ bread_inv, rtol=1e-8)
+
+
+def test_fixed_poisson_estimating_equations():
+    # The fitted params solve the GEE estimating equations
+    y, x, g, t, corr = _fixed_corr_data(families.Poisson())
+    r = gee.GEE(
+        y, x, g, time=t, family=families.Poisson(), cov_struct=cov_struct.Fixed(corr)
+    ).fit(ctol=1e-12)
+
+    scores = []
+    for i in np.unique(g):
+        s = g == i
+        mu = np.exp(x[s] @ r.params)
+        vmat = corr[np.ix_(t[s], t[s])] * np.sqrt(np.outer(mu, mu))
+        scores.append((x[s] * mu[:, None]).T @ np.linalg.solve(vmat, y[s] - mu))
+
+    # the sum is 0 relative to the size of its terms
+    size = np.abs(scores).sum(0)
+    assert_allclose(np.sum(scores, 0) / size, 0, atol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "dtype", [bool, np.int8, np.uint8, np.intp, np.float32, np.float64]
+)
+def test_fixed_corr_dtypes(dtype):
+    # the identity is the only valid correlation matrix of integers
+    y, x, g, t, _ = _fixed_corr_data(families.Gaussian())
+    corr = np.eye(4)
+    r1 = gee.GEE(y, x, g, time=t, cov_struct=cov_struct.Fixed(corr.astype(dtype))).fit()
+    r2 = gee.GEE(y, x, g, time=t, cov_struct=cov_struct.Fixed(corr)).fit()
+    assert_allclose(r1.params, r2.params, rtol=1e-12)
+    assert_allclose(r1.bse, r2.bse, rtol=1e-12)
+
+
+def test_fixed_corr_float32():
+    # correlations that float32 holds exactly
+    y, x, g, t, _ = _fixed_corr_data(families.Gaussian())
+    corr = 0.5 ** np.abs(np.subtract.outer(np.arange(4), np.arange(4)))
+    r1 = gee.GEE(
+        y, x, g, time=t, cov_struct=cov_struct.Fixed(corr.astype(np.float32))
+    ).fit()
+    r2 = gee.GEE(y, x, g, time=t, cov_struct=cov_struct.Fixed(corr)).fit()
+    assert_allclose(r1.params, r2.params, rtol=1e-12)
+    assert_allclose(r1.bse, r2.bse, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "corr, msg",
+    [
+        (np.ones((2, 3)), "square"),
+        ([[1, 0.5], [0.4, 1]], "symmetric"),
+        ([[2, 0.5], [0.5, 1]], "diagonal"),
+        ([[1, 1.5], [1.5, 1]], "positive definite"),
+        # singular, with a computed smallest eigenvalue slightly above 0
+        ([[1, 1, 0.6], [1, 1, 0.6], [0.6, 0.6, 1]], "positive definite"),
+    ],
+)
+def test_fixed_invalid_corr(corr, msg):
+    with pytest.raises(ValueError, match=msg):
+        cov_struct.Fixed(corr)
+
+
+def test_fixed_time_out_of_range():
+    y, x, g, t, corr = _fixed_corr_data(families.Gaussian())
+    with pytest.raises(ValueError, match="time has a value"):
+        gee.GEE(y, x, g, time=t, cov_struct=cov_struct.Fixed(corr[:3, :3]))
+    with pytest.raises(ValueError, match="time has a value"):
+        gee.GEE(y, x, g, time=t - 1, cov_struct=cov_struct.Fixed(corr))
+
+
 def test_ar_covsolve():
 
     rs = np.random.RandomState(123)
@@ -4932,7 +5072,7 @@ def test_small_sample_cov_naive_not_finite(cov_type):
 def _margeff_model(model_class, use_t=False):
     endog, exog, groups = _small_cluster_data()
     if model_class is gee.OrdinalGEE:
-        # two categories, get_margeff with more is deprecated
+        # two categories, with one column of marginal effects
         endog = np.digitize(endog, [1.0])
         mod = gee.OrdinalGEE(endog, exog[:, 1:], groups)
     else:
@@ -6425,3 +6565,324 @@ def test_exchangeable_bias_correction_weights():
     )
     with pytest.raises(NotImplementedError, match="weights"):
         model.fit()
+
+
+def _ordinal_margeff_model(link="logit", **kwargs):
+    # clustered data with an ordinal response with four categories and a
+    # continuous covariate x, a dummy d and a count c, see
+    # gee_ordinal_margeff_multgee.R
+    path = Path(__file__).parent / "results" / "gee_ordinal_margeff_multgee.csv"
+    data = pd.read_csv(path)
+    links = {
+        "logit": families.links.Logit(),
+        "probit": families.links.Probit(),
+        "cauchy": families.links.Cauchy(),
+        "cloglog": families.links.CLogLog(),
+        "loglog": families.links.LogLog(),
+    }
+    family = families.Binomial(link=links[link])
+    return gee.OrdinalGEE(
+        data["y"],
+        data[["x", "d", "c"]],
+        data["id"],
+        time=data["time"],
+        family=family,
+        **kwargs,
+    )
+
+
+def _ordinal_results_at(model, params, cov):
+    # results of the model at the given parameters and covariance
+    res = gee.OrdinalGEEResults(
+        model,
+        params,
+        cov,
+        1.0,
+        attr_kwds={"cov_type": "robust", "cov_params_default": cov},
+    )
+    assert_allclose(res.cov_params(), cov, rtol=1e-15)
+    return res
+
+
+def _ordinal_margeff_multgee_cases():
+    path = Path(__file__).parent / "results"
+    ref = pd.read_csv(path / "gee_ordinal_margeff_multgee_effects.csv")
+    keys = ["fit", "at", "method", "discrete"]
+    return [
+        pytest.param(
+            dict(zip(keys, key, strict=True)), group, id="-".join(map(str, key))
+        )
+        for key, group in ref.groupby(keys, sort=False)
+    ]
+
+
+@pytest.mark.parametrize("case, ref", _ordinal_margeff_multgee_cases())
+def test_margeff_ordinal_multgee(case, ref):
+    # The marginal effects of R's marginaleffects on fits of
+    # multgee::ordLORgee, with two working association structures, at their
+    # estimates and robust covariance, see gee_ordinal_margeff_multgee.R.
+    # ordLORgee models
+    # F^-1(P(y <= c_j)) = beta_j0 + x * beta, so that the parameters of
+    # OrdinalGEE are its coefficients with the opposite sign, which leaves
+    # the covariance unchanged.
+    path = Path(__file__).parent / "results"
+    coefs = pd.read_csv(path / "gee_ordinal_margeff_multgee_params.csv")
+    coefs = coefs.loc[coefs["fit"] == case["fit"]]
+    cov = coefs[[f"cov{i}" for i in range(1, 7)]].to_numpy()
+    model = _ordinal_margeff_model(link=case["fit"].split("_")[0])
+    res = _ordinal_results_at(model, -coefs["param"].to_numpy(), cov)
+    discrete = case["discrete"]
+    marg = res.get_margeff(
+        at=case["at"], method=case["method"], dummy=discrete, count=discrete
+    )
+    assert marg.margeff.shape == (3, 4)
+
+    rows = [["x", "d", "c"].index(term) for term in ref["term"]]
+    cols = ref["category"].to_numpy()
+    # rtol: R differentiates x by forward differences, which agree with the
+    # analytic effects to about 3e-8, and the effects with respect to the
+    # parameters by Richardson extrapolation. The changes of the dummy and
+    # the count and their standard errors are exact up to that
+    # extrapolation. The standard errors of x nest the two differences and
+    # agree to about 5e-7.
+    rtol, se_rtol = (1e-8, 1e-8) if discrete else (1e-7, 2e-6)
+    assert_allclose(marg.margeff[rows, cols], ref["estimate"], rtol=rtol)
+    assert_allclose(marg.margeff_se[rows, cols], ref["std_error"], rtol=se_rtol)
+    if case["method"] == "dydx":
+        # the probabilities sum to one, so that the effects sum to zero.
+        # atol: zero up to rounding, the effects are about 0.1.
+        assert_allclose(marg.margeff.sum(1), 0, atol=1e-12)
+
+
+@pytest.fixture(scope="module", params=["logit", "probit"])
+def ordinal_ordered_model(request):
+    # With OrdinalIndependence the estimating equations are the score
+    # equations of OrderedModel, so that both fits agree. OrderedModel
+    # models P(y <= c_j) = F(t_j - x'b) and OrdinalGEE P(y > c_j) =
+    # F(a_j + x'b), so that t_j = -a_j for a symmetric F. The parameters of
+    # OrderedModel are b, t_0 and log(t_j - t_{j-1}).
+    #
+    # The covariances do not agree: the robust covariance of OrdinalGEE has
+    # the expected information as its bread, the cluster covariance of
+    # OrderedModel the observed information, which differ by up to 3% here.
+    # The standard errors are compared with those of OrderedModel at the
+    # covariance of OrdinalGEE, transformed by the delta method, which is
+    # exact for the delta method standard errors of the marginal effects.
+    from statsmodels.base.model import LikelihoodModelResults
+    from statsmodels.miscmodels.ordinal_model import OrderedModel, OrderedResults
+
+    link = request.param
+    model = _ordinal_margeff_model(
+        link=link, cov_struct=cov_struct.OrdinalIndependence()
+    )
+    res = model.fit(ctol=1e-12)
+    om_model = OrderedModel(model.endog_orig, model.exog_orig, distr=link)
+    res_om = om_model.fit(method="newton", tol=1e-12, disp=0)
+
+    params = np.asarray(res.params)
+    om_thresh = om_model.transform_threshold_params(res_om.params)[1:-1]
+    # rtol: both fits are solved to 1e-12
+    assert_allclose(np.r_[-om_thresh, res_om.params[:3]], params, rtol=1e-8)
+
+    thresh = -params[:3]
+    om_params = np.r_[params[3:], thresh[0], np.log(np.diff(thresh))]
+    # the derivative of om_params with respect to params
+    jac = np.zeros((6, 6))
+    jac[:3, 3:] = np.eye(3)
+    jac[3, 0] = -1
+    jac[4:, :3] = (np.eye(3)[1:] - np.eye(3)[:-1]) / -np.diff(thresh)[:, None]
+    om_cov = jac @ np.asarray(res.cov_params()) @ jac.T
+    mlefit = LikelihoodModelResults(om_model, om_params, normalized_cov_params=om_cov)
+    return res, res_om, OrderedResults(om_model, mlefit)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"at": at, "method": method}
+        for at in ["overall", "mean", "median", "zero"]
+        for method in ["dydx", "eyex", "dyex", "eydx"]
+        # the elasticities with respect to x are zero at x = 0
+        if not (at == "zero" and method in ("eyex", "dyex"))
+    ]
+    + [
+        {"dummy": True},
+        {"count": True},
+        {"dummy": True, "count": True, "method": "eydx"},
+        {"dummy": True, "count": True, "at": "mean"},
+        {"atexog": {0: 1.0}},
+    ],
+)
+def test_margeff_ordinal_ordered_model(ordinal_ordered_model, kwargs):
+    # The marginal effects are those of the OrderedModel fit, and their
+    # standard errors those of OrderedModel at the same covariance
+    res, res_om, res_om_cov = ordinal_ordered_model
+    marg = res.get_margeff(**kwargs)
+    assert marg.margeff.shape == (3, 4)
+    # rtol: both fits are solved to 1e-12
+    assert_allclose(marg.margeff, res_om.get_margeff(**kwargs).margeff, rtol=1e-8)
+    marg_om = res_om_cov.get_margeff(**kwargs)
+    assert_allclose(marg.margeff, marg_om.margeff, rtol=1e-12)
+    # rtol: the derivatives of the effects of continuous covariates with
+    # respect to the parameters are complex step derivatives here and
+    # forward differences for OrderedModel, with a relative error of about
+    # 3e-7
+    assert_allclose(marg.margeff_se, marg_om.margeff_se, rtol=1e-6)
+    cov = marg_om.margeff_cov
+    # atol: the forward differences give an absolute error of up to about
+    # 5e-7 times the largest covariance, which is about 1e-3, also for the
+    # covariances close to zero
+    assert_allclose(marg.margeff_cov, cov, rtol=1e-6, atol=1e-6 * np.abs(cov).max())
+
+
+def _ordinal_avg_effects(model, params, exog, h=1e-4):
+    # the average derivative of the probabilities with respect to each
+    # regressor, by central differences of predict
+    effects = []
+    for k in range(exog.shape[1]):
+        up, down = exog.copy(), exog.copy()
+        up[:, k] += h
+        down[:, k] -= h
+        deriv = (model.predict(params, up) - model.predict(params, down)) / (2 * h)
+        effects.append(deriv.mean(0))
+    return np.array(effects)
+
+
+@pytest.mark.parametrize(
+    "link, start_params",
+    [
+        ("cauchy", None),
+        ("cloglog", None),
+        # The GEE iterations diverge from the default start, a logit fit.
+        # The start is the maximum likelihood estimate, rounded, of
+        # OrderedModel with distr=stats.gumbel_l, which is the same model
+        # with thresholds -a.
+        ("loglog", [0.5, -0.1, -0.8, 0.4, -0.5, 0.2]),
+    ],
+)
+def test_margeff_ordinal_links(link, start_params):
+    # Links not covered by R and OrderedModel above: Cauchy, whose inverse
+    # does not take complex values, so that the derivative of the effects
+    # with respect to the parameters falls back to finite differences, and
+    # the asymmetric CLogLog and LogLog. The effects are the average
+    # derivatives of the predicted probabilities, and their covariance is
+    # J V J' with J the derivative of the effects with respect to the
+    # parameters, both by numerical differences.
+    from statsmodels.tools.numdiff import approx_fprime
+
+    model = _ordinal_margeff_model(link=link)
+    res = model.fit(start_params=start_params)
+    params = np.asarray(res.params)
+    exog = np.asarray(model.exog_orig, dtype=float)
+    marg = res.get_margeff()
+    assert marg.margeff.shape == (3, 4)
+
+    expected = _ordinal_avg_effects(model, params, exog)
+    # rtol: central differences
+    assert_allclose(marg.margeff, expected, rtol=1e-7)
+
+    def effects(p):
+        return _ordinal_avg_effects(model, p, exog).ravel("F")
+
+    jac = approx_fprime(params, effects, epsilon=1e-4, centered=True)
+    cov = jac @ np.asarray(res.cov_params()) @ jac.T
+    # rtol: nested central differences here, and forward differences for
+    # the Jacobian of get_margeff with the Cauchy link, which differ by up
+    # to about 1e-6. atol: the covariances close to zero have an absolute
+    # error of up to about 1e-8 times the largest covariance.
+    assert_allclose(marg.margeff_cov, cov, rtol=1e-5, atol=1e-7 * np.abs(cov).max())
+    se = np.sqrt(np.diag(cov)).reshape(3, 4, order="F")
+    assert_allclose(marg.margeff_se, se, rtol=1e-6)
+
+
+def test_margeff_ordinal_at_all():
+    res = _ordinal_margeff_model().fit()
+    marg = res.get_margeff(at="all")
+    assert marg.margeff.shape == (len(res.model.exog_orig), 3, 4)
+    # (f(a_{j-1} + x'b) - f(a_j + x'b)) b at each observation, with f the
+    # logistic density and f = 0 below the smallest and for the largest
+    # category
+    params = np.asarray(res.params)
+    exog = np.asarray(res.model.exog_orig)
+    dens = stats.logistic.pdf(params[:3] + (exog @ params[3:])[:, None])
+    dens = np.column_stack([np.zeros(len(exog)), dens, np.zeros(len(exog))])
+    expected = (dens[:, :-1] - dens[:, 1:])[:, None, :] * params[3:, None]
+    assert_allclose(marg.margeff, expected, rtol=1e-10)
+    assert_allclose(res.get_margeff().margeff, marg.margeff.mean(0), rtol=1e-10)
+    with pytest.raises(ValueError, match="Only margeff are available"):
+        marg.summary_frame()
+
+
+@pytest.mark.parametrize("use_t", [False, True])
+def test_margeff_ordinal_summary(use_t):
+    res = _ordinal_margeff_model().fit(use_t=use_t)
+    marg = res.get_margeff()
+
+    frame = marg.summary_frame(alpha=0.1)
+    names = ["x", "d", "c"]
+    ynames = ["y=1.0", "y=2.0", "y=3.0", "y=4.0"]
+    assert list(frame.index.get_level_values("endog")) == list(np.repeat(ynames, 3))
+    assert list(frame.index.get_level_values("exog")) == names * 4
+    stat = "t" if use_t else "z"
+    assert frame.columns[2] == stat
+    assert frame.columns[3] == f"Pr(>|{stat}|)"
+    # the columns of each category are those of its column of the results
+    ci_frame = marg.conf_int(0.1)
+    expected = np.column_stack(
+        [
+            a.ravel("F")
+            for a in [
+                marg.margeff,
+                marg.margeff_se,
+                marg.tvalues,
+                marg.pvalues,
+                ci_frame[:, 0],
+                ci_frame[:, 1],
+            ]
+        ]
+    )
+    assert_allclose(frame.to_numpy(), expected, rtol=1e-12)
+
+    dist = stats.t(res.df_resid_inference) if use_t else stats.norm
+    assert_allclose(marg.pvalues, 2 * dist.sf(np.abs(marg.tvalues)), rtol=1e-12)
+    ci = marg.conf_int()
+    assert ci.shape == (3, 2, 4)
+    q = dist.ppf(0.975)
+    assert_allclose(ci[:, 0], marg.margeff - q * marg.margeff_se, rtol=1e-12)
+    assert_allclose(ci[:, 1], marg.margeff + q * marg.margeff_se, rtol=1e-12)
+
+    # One table per category: a header with the name of the category in its
+    # first cell, then one row per variable. The effect is printed with 4
+    # decimals and the other columns with 3, so each is compared with the
+    # value rounded to half a unit of the last digit.
+    table = marg.summary(alpha=0.1).tables[1].data
+    block = len(names) + 1
+    assert len(table) == len(ynames) * block
+    for eq, yname in enumerate(ynames):
+        header, *rows = table[eq * block : (eq + 1) * block]
+        assert [cell.strip() for cell in header] == [
+            yname,
+            "dy/dx",
+            "std err",
+            stat,
+            f"P>|{stat}|",
+            "[0.05",
+            "0.95]",
+        ]
+        assert [row[0].strip() for row in rows] == names
+        cells = np.asarray([row[1:] for row in rows], dtype=float)
+        assert_allclose(cells[:, 0], marg.margeff[:, eq], rtol=0, atol=5e-5)
+        assert_allclose(cells[:, 1], marg.margeff_se[:, eq], rtol=0, atol=5e-4)
+        assert_allclose(cells[:, 2], marg.tvalues[:, eq], rtol=0, atol=5e-4)
+        assert_allclose(cells[:, 3], marg.pvalues[:, eq], rtol=0, atol=5e-4)
+        assert_allclose(cells[:, 4:], marg.conf_int(0.1)[:, :, eq], rtol=0, atol=5e-4)
+
+
+def test_margeff_ordinal_offset():
+    # The effects would depend on the offset, which OrderedModel's margins
+    # do not have
+    model = _ordinal_margeff_model()
+    offset = np.linspace(-0.2, 0.2, len(model.endog_orig))
+    res = _ordinal_margeff_model(offset=offset).fit()
+    with pytest.raises(NotImplementedError, match="Margins with offset"):
+        res.get_margeff()

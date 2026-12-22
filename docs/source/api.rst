@@ -120,6 +120,9 @@ Tools
 .. autosummary::
 
    ~statsmodels.__init__.test
+   ~statsmodels.set_option
+   ~statsmodels.get_option
+   ~statsmodels.option_context
    ~statsmodels.tools.tools.add_constant
    ~statsmodels.iolib.smpickle.load_pickle
    ~statsmodels.tools.print_version.show_versions

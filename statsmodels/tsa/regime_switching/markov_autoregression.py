@@ -13,6 +13,7 @@ import numpy as np
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools.sm_exceptions import EstimationWarning
+from statsmodels.tools.validation import int_like
 from statsmodels.tsa.regime_switching import markov_regression, markov_switching
 from statsmodels.tsa.statespace.tools import (
     constrain_stationary_univariate,
@@ -170,6 +171,7 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
                  switching_exog=False, switching_variance=False,
                  dates=None, freq=None, missing="none"):
 
+        order = int_like(order, "order")
         if order < 1:
             raise ValueError("The order of the autoregression must be at least 1.")
 

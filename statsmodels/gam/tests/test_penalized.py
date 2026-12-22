@@ -748,6 +748,15 @@ class TestGAMMPGBSPoisson(CheckGAMMixin):
         assert_allclose(res1.deviance, res2.deviance, rtol=1e-8)
         assert_allclose(res1.df_resid, res2.residual_df, rtol=1e-8)
 
+    def test_gcv(self):
+        # GCV score of the deviance, n * deviance / (n - edf)**2, from mgcv
+        # 1.9.4 with the same knots and smoothing parameters sp,
+        # gam(city.mpg ~ fuel + drive + s(weight, bs="bs", k=12)
+        #     + s(hp, bs="bs", k=10), family=quasipoisson, sp=sp),
+        # and the same with family=poisson, scale=-1, method="GCV.Cp".
+        # Before, gcv was 1 / (1 - edf / n) = 1.0423, without the residuals.
+        assert_allclose(self.res1.gcv, 0.201072354646362, rtol=1e-7)
+
     def test_smooth(self):
         res1 = self.res1
         res2 = self.res2

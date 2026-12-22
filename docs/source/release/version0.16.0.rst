@@ -17,6 +17,19 @@ deprecations and enhancements that were merged into ``main`` after the
 ``v0.15.0`` tag (2026-08-27). Most changes correct results or error messages
 that were wrong or unhelpful in 0.15.0.
 
+.. important::
+
+   **Labelled pandas inputs will be matched by label.** Most functions that
+   pair two or more pandas inputs, such as two ``Series`` of counts or a
+   ``Series`` of weights next to a model's data, pair them by position and
+   ignore their labels. After statsmodels 0.18 is released, the same labels
+   in another order are matched by label and different labels raise a
+   ``ValueError``. Until then the old pairing stays the default, with a
+   ``LabelMatchingWarning`` wherever the new rule would change a result;
+   ``statsmodels.set_option("future.match_labels", True)``, or the
+   environment variable ``STATSMODELS_FUTURE_MATCH_LABELS=1``, turns the new
+   rule on now. See :ref:`labelled_inputs`.
+
 statsmodels 0.16.0 requires Python 3.11, NumPy 2.0, SciPy 1.14 and pandas
 2.2.3 or later. See `Minimum dependency versions raised`_ below.
 

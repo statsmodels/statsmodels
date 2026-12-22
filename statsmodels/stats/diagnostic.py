@@ -51,6 +51,7 @@ from statsmodels.tools.validation import (
     float_like,
     int_like,
     is_int_like,
+    match_by_labels,
     string_like,
 )
 from statsmodels.tsa.tsatools import lagmat
@@ -714,6 +715,10 @@ def pesaran_timmermann(actual, predicted, alternative="two-sided"):
        of Predictive Performance." Journal of Business & Economic Statistics
        10, no. 4 (1992): 461-465.
     """
+    m = match_by_labels(
+        actual, predicted, names=["actual", "predicted"], func="pesaran_timmermann"
+    )
+    actual, predicted = m.arrays
     actual = array_like(actual, "actual", ndim=1)
     predicted = array_like(predicted, "predicted", ndim=1)
     alternative = string_like(
@@ -1279,6 +1284,10 @@ def acorr_lm(
     cov_kwds = {} if cov_kwds is None else cov_kwds
     cov_kwds = dict_like(cov_kwds, "cov_kwds")
     result_object = bool_like(result_object, "result_object", optional=True)
+    # A NumPy integer such as int8 keeps its dtype when it is subtracted from
+    # the number of observations and overflows there
+    if is_int_like(ddof, strict=True):
+        ddof = int(ddof)
     nobs = resid.shape[0]
     if period is not None and nlags is None:
         maxlag = min(nobs // 5, 2 * period)
@@ -1632,6 +1641,10 @@ def het_breuschpagan(resid, exog_het, robust=True):
     .. [3] Koenker, R. (1981). "A note on studentizing a test for
        heteroskedasticity". Journal of Econometrics 17 (1): 107-112.
     """
+    m = match_by_labels(
+        resid, exog_het, names=["resid", "exog_het"], func="het_breuschpagan"
+    )
+    resid, exog_het = m.arrays
     x = array_like(exog_het, "exog_het", ndim=2)
     _check_het_test(x, "The Breusch-Pagan")
     y = array_like(resid, "resid", ndim=1) ** 2
@@ -1683,6 +1696,8 @@ def het_white(resid, exog, interaction_terms=True):
     .. [1] Greene, William H. Econometric analysis. 5th Edition. Pearson Education, 2002.
     .. [2] Damodar N. Gujarati, Basic Econometrics, section 11.5. Pg 387.
     """
+    m = match_by_labels(resid, exog, names=["resid", "exog"], func="het_white")
+    resid, exog = m.arrays
     x = array_like(exog, "exog", ndim=2)
     y = array_like(resid, "resid", ndim=2, shape=(x.shape[0], 1))
     _check_het_test(x, "White's heteroskedasticity")
@@ -1839,6 +1854,8 @@ def het_goldfeldquandt(
        released.
     """
     result_object = bool_like(result_object, "result_object", optional=True)
+    m = match_by_labels(y, x, names=["y", "x"], func="het_goldfeldquandt")
+    y, x = m.arrays
     x = array_like(x, "x", dtype=np.floating, mindim=0, allow_complex=False)
     y = array_like(y, "y", dtype=np.floating, allow_complex=False)  # **2
     if x.ndim != 2:
@@ -2445,6 +2462,8 @@ def linear_lm(resid, exog, func=None):
         def func(x):
             return np.power(x, 2)
 
+    m = match_by_labels(resid, exog, names=["resid", "exog"], func="linear_lm")
+    resid, exog = m.arrays
     exog = array_like(exog, "exog", dtype=np.floating)
     exog_aux = np.column_stack((exog, func(exog[:, 1:])))
 
@@ -2506,6 +2525,8 @@ def spec_white(resid, exog):
        estimator and a direct test for heteroscedasticity. Econometrica, 48:
        817-838.
     """
+    m = match_by_labels(resid, exog, names=["resid", "exog"], func="spec_white")
+    resid, exog = m.arrays
     x = array_like(exog, "exog", ndim=2)
     e = array_like(resid, "resid", ndim=1)
     if x.shape[1] < 2 or not np.any(np.ptp(x, 0) == 0.0):

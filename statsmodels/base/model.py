@@ -15,7 +15,7 @@ from statsmodels.base.data import handle_data
 from statsmodels.base.optimizer import Optimizer
 import statsmodels.base.wrapper as wrap
 from statsmodels.formula import handle_formula_data
-from statsmodels.formula._manager import FormulaManager
+from statsmodels.formula._manager import FormulaManager, _match_constraint_labels
 from statsmodels.stats.contrast import (
     ContrastResults,
     WaldTestResults,
@@ -35,7 +35,13 @@ from statsmodels.tools.sm_exceptions import (
     ValueWarning,
 )
 from statsmodels.tools.tools import nan_dot, recipr
-from statsmodels.tools.validation import array_like, bool_like, float_like, is_int_like
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    float_like,
+    is_int_like,
+    match_by_labels,
+)
 from statsmodels.tools.validation.validation import _check_complex
 
 ERROR_INIT_KWARGS = False
@@ -48,7 +54,15 @@ _model_params_doc = """Parameters
         A nobs x k array where `nobs` is the number of observations and `k`
         is the number of regressors. An intercept is not included by default
         and should be added by the user. See
-        :func:`statsmodels.tools.add_constant`."""
+        :func:`statsmodels.tools.add_constant`. The rows of pandas `endog`
+        and `exog` are matched by their index, see :ref:`labelled_inputs`.
+
+        .. versionchanged:: 0.16.0
+
+           pandas `endog` and `exog` whose index has the same labels in
+           another order are matched by label, and a default index is paired
+           by position with the index of the other. Before, any difference
+           between the indexes raised an exception."""
 
 _missing_param_doc = """\
 missing : str, optional
@@ -66,6 +80,14 @@ _extra_param_doc = """
         formula interface."""
 
 
+def _constraint_names(results):
+    # The names of the parameters that constraints refer to in t_test,
+    # wald_test and cov_params
+    if results.params.ndim == 2:
+        return [f"y{i[0]}_{i[1]}" for i in results.model.data.cov_names]
+    return results.model.data.cov_names
+
+
 def _exog_is_one_column(model):
     # Whether the exog of model has one column, so that 1-d exog in predict
     # holds one value per observation. remove_data deletes exog and keeps
@@ -75,6 +97,141 @@ def _exog_is_one_column(model):
     if model.exog is None:
         return model._k_exog_cols == 1
     return model.exog.ndim == 1 or model.exog.shape[1] == 1
+
+
+def _exog_row_labels(exog, one_row):
+    """
+    The labels of the rows of the exog given to ``predict`` or ``get_prediction``
+
+    Parameters
+    ----------
+    exog : array_like
+        The exog given to ``get_prediction``, after the formula transform.
+    one_row : bool
+        True if a 1-d `exog` is one row, the values of the explanatory
+        variables of one observation, and not one column.
+
+    Returns
+    -------
+    Index, list or None
+        The index of a DataFrame or of a Series that is a column. A Series
+        that is one row, whose index holds the names of the explanatory
+        variables, is labelled by its name, or by position (None) if it has
+        no name. None for other inputs.
+    """
+    if isinstance(exog, pd.Series) and one_row:
+        return None if exog.name is None else [exog.name]
+    row_labels = getattr(exog, "index", None)
+    if callable(row_labels):
+        # list.index
+        row_labels = None
+    return row_labels
+
+
+def _match_params(model, values, func, name="start_params"):
+    """
+    Match the index of a Series of parameter values to the parameter names
+
+    With the option ``future.match_labels`` off, the values are returned
+    unchanged, with a ``LabelMatchingWarning`` where matching would change
+    them. Values that are not a Series, and models without parameter names,
+    are returned unchanged.
+    """
+    if not isinstance(values, pd.Series):
+        return values
+    names = getattr(getattr(model, "data", None), "param_names", None)
+    if names is None:
+        return values
+    return match_by_labels(
+        values,
+        names=[name],
+        func=func,
+        reference=pd.Index(list(names)),
+        reference_name="the parameter names",
+        stacklevel=None,
+    ).arrays[0]
+
+
+def _match_predict_exog(model, exog, func):
+    """
+    Match the columns of a pandas exog for prediction to those of the model
+
+    The reference is the columns of the pandas exog of the model. A model
+    whose exog was an array has no labels, and its exog for prediction is
+    used by position. A Series is one row whose index is matched, unless the
+    model has one column of exog, where it holds the rows.
+    """
+    if not isinstance(exog, (pd.Series, pd.DataFrame)):
+        return exog
+    if hasattr(model, "exog_orig"):
+        # OrdinalGEE and NominalGEE expand the exog that they are given
+        orig_exog = model.exog_orig
+    else:
+        orig_exog = getattr(getattr(model, "data", None), "orig_exog", None)
+    if not isinstance(orig_exog, pd.DataFrame):
+        return exog
+    if isinstance(exog, pd.Series) and _exog_is_one_column(model):
+        return exog
+    return match_by_labels(
+        exog,
+        names=["exog"],
+        func=func,
+        reference=orig_exog.columns,
+        reference_name="the columns of exog of the model",
+        axis=1 if isinstance(exog, pd.DataFrame) else 0,
+        stacklevel=None,
+    ).arrays[0]
+
+
+def _predict_row_labels(model, exog):
+    """
+    The row labels of the exog of a prediction
+
+    The index of a DataFrame exog, or of a Series exog of a model with one
+    column, or the row labels of the model if exog is None. None for arrays
+    and for a Series that is one row of exog. Labels given with
+    ``row_labels`` only relabel the output and are not used.
+    """
+    if exog is None:
+        labels = getattr(model.data, "row_labels", None)
+    elif isinstance(exog, pd.DataFrame) or (
+        isinstance(exog, pd.Series) and _exog_is_one_column(model)
+    ):
+        labels = exog.index
+    else:
+        labels = None
+    return labels if isinstance(labels, pd.Index) else None
+
+
+def _match_predict_rows(kwargs, row_labels, func):
+    """
+    Match the index of pandas offset and exposure to the rows of a prediction
+
+    `row_labels` is the index of the exog of the prediction, or of the model
+    if exog is not given, see ``_predict_row_labels``; None, as for array
+    exog, pairs them by position. The values in `kwargs` are replaced, by
+    arrays if they are matched.
+    """
+    if row_labels is None or not isinstance(row_labels, pd.Index):
+        return kwargs
+    keys = [
+        key
+        for key in ("offset", "exposure")
+        if isinstance(kwargs.get(key), (pd.Series, pd.DataFrame))
+    ]
+    if not keys:
+        return kwargs
+    kwargs = dict(kwargs)
+    for key in keys:
+        kwargs[key] = match_by_labels(
+            kwargs[key],
+            names=[key],
+            func=func,
+            reference=row_labels,
+            reference_name="the rows of exog",
+            stacklevel=None,
+        ).arrays[0]
+    return kwargs
 
 
 class Model:
@@ -96,6 +253,11 @@ class Model:
     already stored in numpy arrays and it is changed then `endog` and `exog`
     will change as well.
     """
+
+    # The names of the inputs other than endog and exog that have one row for
+    # each observation, whose labels from_formula matches to the rows of the
+    # data
+    _row_inputs = ()
 
     # Maximum number of endogenous variables when using a formula
     # Default is 1, which is more common. Override in models when needed
@@ -165,6 +327,12 @@ class Model:
 
     def _handle_data(self, endog, exog, missing, hasconst, **kwargs):
         data = handle_data(endog, exog, missing, hasconst, **kwargs)
+        index = getattr(endog, "index", None)
+        nobs = getattr(data.endog, "shape", (None,))[0]
+        if isinstance(index, pd.Index) and len(index) != nobs:
+            # the labels of the rows before the rows with missing values were
+            # dropped, which groups for the covariance can refer to
+            data._row_labels_all = index
         # kwargs arrays could have changed, easier to just attach here
         for key in kwargs:
             if key in ["model_spec", "formula"]:  # leave attached to data
@@ -303,6 +471,20 @@ class Model:
                 "model_spec": model_spec,
             }
         )
+        row_inputs = [name for name in cls._row_inputs if name in kwargs]
+        if row_inputs:
+            # The inputs with a row for each observation are matched to the
+            # rows of the data, before rows with missing values are dropped
+            from statsmodels.base.data import _match_extra_rows
+
+            kwargs.update(
+                _match_extra_rows(
+                    f"{cls.__name__}.from_formula",
+                    data,
+                    {name: kwargs[name] for name in row_inputs},
+                    square=("sigma",),
+                )
+            )
         mod = cls(endog, exog, *args, **kwargs)
         mod.formula = formula
         # since we got a dataframe, attach the original
@@ -454,7 +636,8 @@ class LikelihoodModel(Model):
         ----------
         start_params : array_like, optional
             Initial guess of the solution for the loglikelihood maximization.
-            The default is an array of zeros.
+            The default is an array of zeros. The index of a Series is
+            matched to the parameter names, see :ref:`labelled_inputs`.
         method : str, optional
             The `method` determines which solver from `scipy.optimize`
             is used, and it can be chosen from among the following strings:
@@ -666,6 +849,7 @@ class LikelihoodModel(Model):
 
         Hinv = None  # JP error if full_output=0, Hinv not defined
 
+        start_params = _match_params(self, start_params, f"{type(self).__name__}.fit")
         if start_params is None:
             if hasattr(self, "start_params"):
                 start_params = self.start_params
@@ -1381,17 +1565,23 @@ class Results:
         if hasattr(model, "k_constant"):
             self.k_constant = model.k_constant
 
-    def _transform_predict_exog(self, exog, transform=True):
+    def _transform_predict_exog(self, exog, transform=True, func=None):
 
         exog = _check_complex(exog, "exog")
         is_pandas = _is_using_pandas(exog, None)
         exog_index = None
         if is_pandas:
-            if exog.ndim == 2 or _exog_is_one_column(self.model):
-                exog_index = exog.index
-            else:
-                exog_index = [exog.index.name]
+            # a Series that is one row is labelled by its name or by position
+            exog_index = _exog_row_labels(
+                exog, one_row=not _exog_is_one_column(self.model)
+            )
+            if exog_index is None:
+                exog_index = pd.RangeIndex(1)
 
+        if not (transform and hasattr(self.model, "formula")):
+            # the formula matches the columns by name
+            func = func or f"{type(self).__name__}.predict"
+            exog = _match_predict_exog(self.model, exog, func)
         if transform and hasattr(self.model, "formula") and (exog is not None):
             # allow both location of model_spec, see #7043
             model_spec = (
@@ -1447,7 +1637,19 @@ class Results:
         Parameters
         ----------
         exog : array_like, optional
-            The values for which you want to predict. see Notes below.
+            The values for which you want to predict. see Notes below. If
+            the model was not created from a formula, the columns of a
+            DataFrame are matched to the columns of the exog of the model,
+            and the index of a Series ``offset`` or ``exposure`` in
+            `kwargs` to the index of `exog`, see :ref:`labelled_inputs`.
+
+            .. versionchanged:: 0.16.0
+
+               The prediction for a Series that is one row of exog, with the
+               names of the explanatory variables as its index, is labelled
+               by the name of the Series, or 0 if it has no name, as in
+               ``get_prediction``. Before, it was labelled by the name of the
+               index of the Series, which is usually None.
         transform : bool, optional
             If the model was fit via a formula, do you want to pass
             exog through the formula. Default is True. E.g., if you fit
@@ -1495,7 +1697,12 @@ class Results:
            ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
            released.
         """
+        row_labels = _predict_row_labels(self.model, exog)
         exog, exog_index = self._transform_predict_exog(exog, transform=transform)
+        if not hasattr(self.model, "formula"):
+            kwargs = _match_predict_rows(
+                kwargs, row_labels, f"{type(self).__name__}.predict"
+            )
 
         predict_results = self.model.predict(self.params, exog, *args, **kwargs)
 
@@ -1807,7 +2014,9 @@ class LikelihoodModelResults(Results):
         Parameters
         ----------
         r_matrix : array_like, optional
-            Can be 1d, or 2d.  Can be used alone or with other.
+            Can be 1d, or 2d.  Can be used alone or with other. The columns
+            of a DataFrame, or the index of a Series, are matched to the
+            parameter names, see :ref:`labelled_inputs`.
         column : array_like, optional
             Must be used on its own.  Can be 0d or 1d see below.
         scale : float, optional
@@ -1818,7 +2027,9 @@ class LikelihoodModelResults(Results):
             read from `self.normalized_cov_params` or
             `self.cov_params_default`.
         other : array_like, optional
-            Can be used when r_matrix is specified.
+            Can be used when r_matrix is specified. The columns of a
+            DataFrame, or the index of a Series, are matched to the parameter
+            names.
 
         Returns
         -------
@@ -1883,6 +2094,12 @@ class LikelihoodModelResults(Results):
             else:
                 return cov_p[column[:, None], column]
         elif r_matrix is not None:
+            labelled = (pd.Series, pd.DataFrame)
+            if isinstance(r_matrix, labelled) or isinstance(other, labelled):
+                names = _constraint_names(self)
+                func = f"{type(self).__name__}.cov_params"
+                r_matrix = _match_constraint_labels(r_matrix, names, func, "r_matrix")
+                other = _match_constraint_labels(other, names, func, "other")
             r_matrix = np.asarray(r_matrix)
             if r_matrix.shape == ():
                 raise ValueError("r_matrix should be 1d or 2d")
@@ -1924,6 +2141,10 @@ class LikelihoodModelResults(Results):
               See the examples.
             - tuple : A tuple of arrays in the form (R, q). If q is given,
               can be either a scalar or a length p row vector.
+
+            The columns of a DataFrame R, or the index of a Series R, are
+            matched to the parameter names, and the index of a pandas q to the
+            index of a DataFrame R, see :ref:`labelled_inputs`.
 
         cov_p : array_like, optional
             An alternative estimate for the parameter covariance matrix.
@@ -1998,12 +2219,11 @@ class LikelihoodModelResults(Results):
         ==============================================================================
         """
         use_t = bool_like(use_t, "use_t", strict=True, optional=True)
-        if self.params.ndim == 2:
-            names = [f"y{i[0]}_{i[1]}" for i in self.model.data.cov_names]
-        else:
-            names = self.model.data.cov_names
+        names = _constraint_names(self)
         mgr = FormulaManager()
-        lc = mgr.get_linear_constraints(r_matrix, names)
+        lc = mgr.get_linear_constraints(
+            r_matrix, names, func=f"{type(self).__name__}.t_test"
+        )
         r_matrix, q_matrix = lc.constraint_matrix, lc.constraint_values
         num_ttests = r_matrix.shape[0]
         num_params = r_matrix.shape[1]
@@ -2073,6 +2293,10 @@ class LikelihoodModelResults(Results):
               See the examples.
             - tuple : A tuple of arrays in the form (R, q), ``q`` can be
               either a scalar or a length k row vector.
+
+            The columns of a DataFrame R, or the index of a Series R, are
+            matched to the parameter names, and the index of a pandas q to the
+            index of a DataFrame R, see :ref:`labelled_inputs`.
 
         cov_p : array_like, optional
             An alternative estimate for the parameter covariance matrix.
@@ -2147,6 +2371,12 @@ class LikelihoodModelResults(Results):
         >>> print(f_test)
         <F test: F=array([[ 144.17976065]]), p=6.322026217355609e-08, df_denom=9, df_num=3>
         """
+        parts = r_matrix if isinstance(r_matrix, tuple) else (r_matrix,)
+        if any(isinstance(part, (pd.Series, pd.DataFrame)) for part in parts):
+            # matched here, so that the messages name f_test
+            r_matrix = _match_constraint_labels(
+                r_matrix, _constraint_names(self), f"{type(self).__name__}.f_test"
+            )
         res = self.wald_test(
             r_matrix, cov_p=cov_p, invcov=invcov, use_f=True, scalar=True
         )
@@ -2177,6 +2407,10 @@ class LikelihoodModelResults(Results):
               See the examples.
             - tuple : A tuple of arrays in the form (R, q), ``q`` can be
               either a scalar or a length p row vector.
+
+            The columns of a DataFrame R, or the index of a Series R, are
+            matched to the parameter names, and the index of a pandas q to the
+            index of a DataFrame R, see :ref:`labelled_inputs`.
 
         cov_p : array_like, optional
             An alternative estimate for the parameter covariance matrix.
@@ -2225,14 +2459,13 @@ class LikelihoodModelResults(Results):
             # switch to use_t false if undefined
             use_f = hasattr(self, "use_t") and self.use_t
 
-        if self.params.ndim == 2:
-            names = [f"y{i[0]}_{i[1]}" for i in self.model.data.cov_names]
-        else:
-            names = self.model.data.cov_names
+        names = _constraint_names(self)
         params = self.params.ravel(order="F")
 
         mgr = FormulaManager()
-        lc = mgr.get_linear_constraints(r_matrix, names)
+        lc = mgr.get_linear_constraints(
+            r_matrix, names, func=f"{type(self).__name__}.wald_test"
+        )
         r_matrix, q_matrix = lc.constraint_matrix, lc.constraint_values
 
         if (

@@ -42,6 +42,7 @@ from statsmodels.base import _prediction_inference as pred
 from statsmodels.base._constraints import fit_constrained_wrap
 import statsmodels.base._parameter_inference as pinfer
 from statsmodels.base.data import handle_data  # for mnlogit
+from statsmodels.base.elastic_net import _match_alpha
 from statsmodels.base.l1_slsqp import fit_l1_slsqp
 import statsmodels.base.model as base
 from statsmodels.base.model import LikelihoodModel
@@ -60,7 +61,7 @@ from statsmodels.tools.sm_exceptions import (
     PerfectSeparationWarning,
     SpecificationWarning,
 )
-from statsmodels.tools.validation import array_like, bool_like, string_like
+from statsmodels.tools.validation import array_like, bool_like, is_int_like, string_like
 
 try:
     import cvxopt  # noqa:F401
@@ -438,7 +439,9 @@ class DiscreteModel(base.LikelihoodModel):
                The ``'l1'`` solver previously ignored the callback.
         alpha : float or array_like, optional
             Non-negative. The weight multiplying the l1 penalty term. If an
-            array, it must be the same size as the parameters.
+            array, it must be the same size as the parameters. The index of
+            a Series is matched to the parameter names, see
+            :ref:`labelled_inputs`.
         trim_mode : {'auto', 'size', 'off'}, optional
             If not 'off', trim (set to zero) parameters that would have been
             zero if the solver reached the theoretical minimum.
@@ -516,6 +519,11 @@ class DiscreteModel(base.LikelihoodModel):
         # Bundle up extra kwargs for the dictionary kwargs.  These are
         # passed through super(...).fit() as kwargs and unpacked at
         # appropriate times
+        if not isinstance(self, MultinomialModel):
+            # the parameters of multinomial models have no 1-d names
+            alpha = _match_alpha(
+                alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+            )
         alpha = np.array(alpha)
         assert alpha.min() >= 0
         kwargs["alpha"] = alpha
@@ -1156,6 +1164,9 @@ class MultinomialModel(BinaryModel):
 
 
 class CountModel(DiscreteModel):
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("offset", "exposure")
+
     def __init__(
         self,
         endog,
@@ -1167,6 +1178,15 @@ class CountModel(DiscreteModel):
         **kwargs,
     ):
         self._check_kwargs(kwargs)
+        from statsmodels.base.data import _match_extra_rows
+
+        extras = _match_extra_rows(
+            type(self).__name__,
+            endog,
+            {"offset": offset, "exposure": exposure},
+            kwargs,
+        )
+        offset, exposure = extras["offset"], extras["exposure"]
         super().__init__(
             endog,
             exog,
@@ -1870,7 +1890,12 @@ class Poisson(CountModel):
         from statsmodels.formula._manager import FormulaManager
 
         mgr = FormulaManager()
-        lc = mgr.get_linear_constraints(constraints, self.exog_names)
+        lc = mgr.get_linear_constraints(
+            constraints,
+            self.exog_names,
+            func=f"{type(self).__name__}.fit_constrained",
+            names="constraints",
+        )
 
         R, q = lc.constraint_matrix, lc.constraint_values
 
@@ -2292,6 +2317,10 @@ class GeneralizedPoisson(CountModel):
             check_rank=check_rank,
             **kwargs,
         )
+        # A NumPy integer such as uint8 keeps its dtype in the
+        # parameterization arithmetic and wraps around there
+        if is_int_like(p, strict=True):
+            p = int(p)
         self.parameterization = p - 1
         self.exog_names.append("alpha")
         self.k_extra = 1
@@ -2516,6 +2545,9 @@ class GeneralizedPoisson(CountModel):
     ):
 
         _validate_l1_method(method)
+        alpha = _match_alpha(
+            alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+        )
 
         if np.size(alpha) == 1 and alpha != 0:
             k_params = self.exog.shape[1] + self.k_extra
@@ -4890,6 +4922,9 @@ class NegativeBinomial(CountModel):
     ):
 
         _validate_l1_method(method)
+        alpha = _match_alpha(
+            alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+        )
 
         if self.loglike_method.startswith("nb") and (
             np.size(alpha) == 1 and alpha != 0
@@ -5038,6 +5073,10 @@ class NegativeBinomialP(CountModel):
             check_rank=check_rank,
             **kwargs,
         )
+        # A NumPy integer such as uint8 keeps its dtype in the
+        # parameterization arithmetic and wraps around there
+        if is_int_like(p, strict=True):
+            p = int(p)
         self.parameterization = p
         self.exog_names.append("alpha")
         self.k_extra = 1
@@ -5530,6 +5569,9 @@ class NegativeBinomialP(CountModel):
     ):
 
         _validate_l1_method(method)
+        alpha = _match_alpha(
+            alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+        )
 
         if np.size(alpha) == 1 and alpha != 0:
             k_params = self.exog.shape[1] + self.k_extra
@@ -6032,6 +6074,14 @@ class DiscreteResults(base.LikelihoodModelResults):
             .. versionchanged:: 0.16.0
 
                Without exog, the stored offset and exposure are now used.
+
+            .. versionchanged:: 0.16.0
+
+               A Series that is one row of exog, with the names of the
+               explanatory variables as its index, gives one prediction,
+               labelled by the name of the Series or by position. Before, the
+               prediction was labelled with the index of the Series, so that
+               ``summary_frame`` had one row per explanatory variable.
         transform : bool, optional
             If the model was fit via a formula, do you want to pass
             exog through the formula. Default is True. E.g., if you fit

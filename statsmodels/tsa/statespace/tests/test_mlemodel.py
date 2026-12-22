@@ -5186,15 +5186,13 @@ def test_fit_polish_steps_end_at_failed_point(monkeypatch):
     assert polish["llf_after"] - polish["llf_before"] > 1
 
 
-def test_fit_polish_step_follows_transformation():
-    # Near the bound of the autoregressive coefficient, the step of the
-    # untransformed parameters, mapped from the step of the transformed ones,
-    # moves it from 1 to -1. There the loglikelihood of this model, with the
-    # regression coefficients in the state, is evaluated inaccurately and is
-    # far higher than at the maximum. The polish does not take such a step.
+def _friedman_state_regression():
+    # The model of TestFriedmanStateRegression in test_sarimax, with the
+    # regression coefficients in the state. Its maximum is near the bound of 1
+    # of the autoregressive coefficient.
     data = results_sarimax.friedman2_mle["data"]
     exog = np.column_stack([np.ones(len(data["m2"])), data["m2"]]) / 10.0
-    mod = sarimax.SARIMAX(
+    return sarimax.SARIMAX(
         np.asarray(data["consump"]),
         exog=exog,
         order=(1, 0, 1),
@@ -5202,6 +5200,15 @@ def test_fit_polish_step_follows_transformation():
         simple_differencing=True,
         hamilton_representation=True,
     )
+
+
+def test_fit_polish_step_follows_transformation():
+    # Near the bound of the autoregressive coefficient, the step of the
+    # untransformed parameters, mapped from the step of the transformed ones,
+    # moves it from 1 to -1. There the loglikelihood of this model, with the
+    # regression coefficients in the state, is evaluated inaccurately and is
+    # far higher than at the maximum. The polish does not take such a step.
+    mod = _friedman_state_regression()
     params = np.array([0.999999, 0.253246, 100.793527])
     unconstrained = mod.untransform_params(params)
     llf = mod.loglike(params)
@@ -5218,3 +5225,85 @@ def test_fit_polish_step_follows_transformation():
         res = mod.fit(disp=False)
     assert res.params[0] > 0.9
     assert res.llf < -336
+
+
+@pytest.mark.parametrize("method", ["lbfgs", "bfgs"])
+def test_fit_converged_check_follows_transformation(method):
+    # At this estimate the autoregressive coefficient is near its bound of 1,
+    # and the loglikelihood is less than 0.001 below the maximum, found by
+    # Nelder-Mead from near it. The predicted increase is large, and the step
+    # of the check, mapped to the untransformed parameters, moves the
+    # coefficient to -1, where the loglikelihood is evaluated inaccurately and,
+    # on some platforms, far higher than at the maximum (as 0). The check
+    # reported this as an increase found, with a ConvergenceWarning, and a fit
+    # with "lbfgs" was polished. A point that the transformation moves far from
+    # the step is now only used if the increase there is at most 10 times the
+    # predicted one, which this one far exceeds.
+    mod = _friedman_state_regression()
+    params = np.array([0.999999, 0.295949, 96.223665])
+    llf = mod.loglike(params)
+    maximum = mod.loglike(np.array([0.9999904, 0.29595767, 96.26137251]))
+    assert 0 < maximum - llf < 1e-3
+    # Near -1, the loglikelihood is far lower
+    assert mod.loglike(np.r_[-0.999999, params[1:]]) < llf - 100
+    unconstrained = mod.untransform_params(params)
+    _, point, value = mod._opg_step(params, unconstrained, llf, 0.01)
+    # Whether the step without the guard finds a point depends on rounding
+    if point is not None:
+        assert mod.transform_params(point)[0] < -0.99
+        assert value - llf > 100
+    predicted, found = mod._remaining_gain(params, unconstrained, llf)
+    assert 1 < predicted < 10
+    assert np.isnan(found)
+    # The fits stop at the estimate, and the check finds no increase
+    tolerance = {"lbfgs": {"pgtol": 1e10}, "bfgs": {"gtol": 1e10}}[method]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res = mod.fit(start_params=params, method=method, disp=False, **tolerance)
+    retvals = res.mle_retvals
+    assert retvals["converged"]
+    assert_allclose(res.params, params, rtol=1e-12)
+    assert retvals["predicted_gain"] > 1
+    assert np.isnan(retvals["found_gain"])
+    if method == "lbfgs":
+        assert retvals["polish"] == {"ran": False}
+
+
+@pytest.mark.parametrize("method", ["lbfgs", "bfgs"])
+def test_fit_converged_check_gain_beyond_guard(method):
+    # At this estimate, where the default fit of these data ends on Linux, the
+    # variances are near 0, and the loglikelihood is far below the maximum.
+    # The step of the check moves the variance of the level much further than
+    # the step intends, so that the guard of the polish does not accept the
+    # point, but the loglikelihood there is higher by about 0.7, a tenth of
+    # the predicted increase. The check uses such a point if the increase is
+    # at most 10 times the predicted one, so that the fit warns, and the
+    # polish of a fit with "lbfgs" does not converge.
+    endog = np.log(macrodata.load_pandas().data["realgdp"].to_numpy()) * 0.001
+    mod = structural.UnobservedComponents(endog, "lltrend")
+    params = np.array(
+        [2.985402380992568e-14, 5.688557892257083e-11, 4.715481865962562e-13]
+    )
+    llf = mod.loglike(params)
+    # Near the maximum, found by Nelder-Mead in the logarithms of the
+    # variances, the loglikelihood is far higher
+    higher = np.array([1.09854151e-23, 5.64677479e-11, 9.17595581e-12])
+    assert mod.loglike(higher) - llf > 10
+    unconstrained = mod.untransform_params(params)
+    _, point, _ = mod._opg_step(params, unconstrained, llf, 0.01, linear=True)
+    assert point is None
+    predicted, found = mod._remaining_gain(params, unconstrained, llf)
+    assert 0.1 < found < predicted
+    # The fits stop at the estimate
+    tolerance = {"lbfgs": {"pgtol": 1e10}, "bfgs": {"gtol": 1e10}}[method]
+    match = "The optimizer reported convergence, but the estimate is short"
+    with pytest.warns(ConvergenceWarning, match=match):
+        res = mod.fit(start_params=params, method=method, disp=False, **tolerance)
+    retvals = res.mle_retvals
+    assert retvals["converged"]
+    assert retvals["found_gain"] > 0.1
+    if method == "lbfgs":
+        assert retvals["polish"]["ran"]
+        assert not retvals["polish"]["converged"]
+    else:
+        assert_allclose(res.params, params, rtol=1e-12)

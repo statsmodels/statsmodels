@@ -159,7 +159,8 @@ class DynamicFactorMQStates(dict):
         (global) factors, or a dictionary with:
 
         - keys : names of endogenous variables
-        - values : lists of factor names, or a single factor name as a str.
+        - values : lists of factor names, or a single factor name as a
+          non-empty str.
 
         If this is an integer, then the factor names will be 0, 1, ....
     factor_orders : int or dict
@@ -368,8 +369,11 @@ class DynamicFactorMQStates(dict):
                 factor_names = [f"{i}" for i in range(int(factors))]
             factors = dict.fromkeys(endog_names, factor_names[:])
         else:
-            # A single factor name may be given as a string
-            factors = {name: [value] if isinstance(value, str) else value
+            # A single factor name may be given as a string. An empty string
+            # names no factor, so that its variable is reported below as
+            # mapped to no factor, as an empty list is
+            factors = {name: [value] if isinstance(value, str) and value
+                       else value
                        for name, value in factors.items()}
         _factor_names = []
         for val in factors.values():
@@ -765,7 +769,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
 
         - keys : names of endogenous variables
         - values : lists (or tuples) of factor names, or a single factor name
-          as a str.
+          as a non-empty str.
 
         If this is an integer, then the factor names will be 0, 1, .... The
         default is a single factor that loads on all variables. Note that there
@@ -775,7 +779,8 @@ class DynamicFactorMQ(mlemodel.MLEModel):
 
            A str value in the dictionary is the name of one factor. It was
            split into its characters, so that "global" gave the factors "g",
-           "l", "o", "b" and "a".
+           "l", "o", "b" and "a". An empty str, which names no factor, raises
+           a ValueError as an empty list does.
     factor_orders : int or dict, optional
         Integer describing the order of the vector autoregression (VAR)
         governing all factor block dynamics or dictionary with:
@@ -2424,7 +2429,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         return self._loading_constraints[i]
 
     def fit(self, start_params=None, transformed=True, includes_fixed=False,
-            cov_type="none", cov_kwds=None, method="em", maxiter=500,
+            cov_type="none", cov_kwds=None, method="em", maxiter=None,
             tolerance=1e-6, em_initialization=True, mstep_method=None,
             full_output=1, disp=False, callback=None, return_params=False,
             optim_score=None, optim_complex_step=None, optim_hessian=None,
@@ -2498,7 +2503,16 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             available arguments and for the list of explicit arguments that the
             basin-hopping solver supports.
         maxiter : int, optional
-            The maximum number of iterations to perform.
+            The maximum number of iterations to perform. The default is 500,
+            except for the method "lbfgs", which uses the default of
+            `MLEModel.fit` (also 500). As there, a fit with "lbfgs" that does
+            not converge is then polished, which it is not if `maxiter` is
+            given (see the Notes of `MLEModel.fit`).
+
+            .. versionchanged:: 0.16.0
+
+               The default is None. A fit with "lbfgs" that does not converge
+               is polished.
         tolerance : float, optional
             Tolerance to use for convergence checking when using the EM
             algorithm. To set the tolerance for other methods, pass
@@ -2594,6 +2608,10 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         `llf_decrease_action` and `llf_decrease_tolerance` are used only with
         the EM algorithm.
         """
+        # MLEModel.fit polishes a fit with "lbfgs" that does not converge only
+        # if maxiter is not given, so that its default is left to it
+        if maxiter is None and method != "lbfgs":
+            maxiter = 500
         if method == "em":
             return self.fit_em(
                 start_params=start_params, transformed=transformed,
@@ -3710,18 +3728,42 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
             - `smoothed_cov`: a DataFrame with the smoothed estimates of the
               covariance matrix of the factors, or None if the results do not
               include smoothed output
+
+            If the data are not pandas objects, the estimates are ndarrays, as
+            in `states`: the estimates of the factors have the shape (nobs,
+            k_factors) and those of the covariance matrix (nobs, k_factors,
+            k_factors), with the factors in the order of the factor names.
+
+            .. versionchanged:: 0.16.0
+
+               The results of data that are not pandas objects have factor
+               estimates. They raised an AttributeError.
         """
         iloc = self.model._s.factors_L1
-        ix = np.array(self.model.state_names)[iloc].tolist()
+        if isinstance(self.data, PandasData):
+            ix = np.array(self.model.state_names)[iloc].tolist()
+
+            def mean(states):
+                return states.loc[:, ix]
+
+            def cov(states):
+                return states.loc[np.s_[ix, :], ix]
+        else:
+            def mean(states):
+                return states[:, iloc]
+
+            def cov(states):
+                return states[:, iloc[:, None], iloc]
+
+        states = self.states
         out = Bunch(
-            filtered=self.states.filtered.loc[:, ix],
-            filtered_cov=self.states.filtered_cov.loc[np.s_[ix, :], ix],
+            filtered=mean(states.filtered),
+            filtered_cov=cov(states.filtered_cov),
             smoothed=None, smoothed_cov=None)
         if self.smoothed_state is not None:
-            out.smoothed = self.states.smoothed.loc[:, ix]
+            out.smoothed = mean(states.smoothed)
         if self.smoothed_state_cov is not None:
-            out.smoothed_cov = (
-                self.states.smoothed_cov.loc[np.s_[ix, :], ix])
+            out.smoothed_cov = cov(states.smoothed_cov)
         return out
 
     def get_coefficients_of_determination(self, method="individual",
@@ -3752,7 +3794,15 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
             DataFrame with observed variables as the index and factors as the
             columns, with NaN for the factors that a variable does not load
             on. If method='joint', will be a Pandas Series with observed
-            variables as the index.
+            variables as the index. If the data are not pandas objects, the
+            observed variables are named as in `endog_names` of the model
+            ("y1", "y2", ..., or "y" for a single variable).
+
+            .. versionchanged:: 0.16.0
+
+               The results of data that are not pandas objects, and of a
+               single variable in a pandas Series or DataFrame, have R-squared
+               values. They raised an AttributeError and a TypeError.
 
         See Also
         --------
@@ -3769,17 +3819,21 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
 
         k_endog = self.model.k_endog
         k_factors = self.model.k_factors
-        ef_map = self.model._s.endog_factor_map
-        endog_names = self.model.endog_names
+        ef_map = self.model._s.endog_factor_map.to_numpy()
+        # A list also for a single variable, whose name is a str
+        endog_names = self.model._get_endog_names(as_string=False)
         factor_names = self.model.factor_names
+        # The factors in the order of the factor names, which is that of the
+        # columns of `endog_factor_map`
+        factors = np.asarray(self.factors[which])
 
         if method == "individual":
             coefficients = np.zeros((k_endog, k_factors))
 
             for i in range(k_factors):
-                exog = add_constant(self.factors[which].iloc[:, i])
+                exog = add_constant(factors[:, i])
                 for j in range(k_endog):
-                    if ef_map.iloc[j, i]:
+                    if ef_map[j, i]:
                         endog = self.filter_results.endog[j]
                         coefficients[j, i] = (
                             OLS(endog, exog, missing="drop").fit().rsquared)
@@ -3790,25 +3844,24 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
                                         columns=factor_names)
         elif method == "joint":
             coefficients = np.zeros((k_endog,))
-            exog = add_constant(self.factors[which])
+            exog = add_constant(factors)
             for j in range(k_endog):
                 endog = self.filter_results.endog[j]
-                ix = np.r_[True, ef_map.iloc[j]].tolist()
-                X = exog.loc[:, ix]
+                X = exog[:, np.r_[True, ef_map[j]]]
                 coefficients[j] = (
                     OLS(endog, X, missing="drop").fit().rsquared)
             coefficients = pd.Series(coefficients, index=endog_names)
         else:
             coefficients = np.zeros((k_endog, k_factors))
-            exog = add_constant(self.factors[which])
+            exog = add_constant(factors)
             for j in range(k_endog):
                 endog = self.filter_results.endog[j]
 
                 for i in range(k_factors):
-                    if self.model._s.endog_factor_map.iloc[j, i]:
-                        ix = np.r_[True, ef_map.iloc[j, :i + 1],
+                    if ef_map[j, i]:
+                        ix = np.r_[True, ef_map[j, :i + 1],
                                    [False] * (k_factors - i - 1)]
-                        X = exog.loc[:, ix.astype(bool).tolist()]
+                        X = exog[:, ix.astype(bool)]
                         coefficients[j, i] = (
                             OLS(endog, X, missing="drop").fit().rsquared)
                     else:

@@ -107,12 +107,18 @@ Statistics 90, no. 3 (2008): 414-427.
 import warnings
 
 import numpy as np
+import pandas as pd
 from scipy import linalg
 
 from statsmodels.stats.moment_helpers import se_cov
 from statsmodels.tools.grouputils import combine_indices, group_sums
 from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import array_like, int_like, string_like
+from statsmodels.tools.validation import (
+    array_like,
+    int_like,
+    match_by_labels,
+    string_like,
+)
 
 __all__ = [
     "cov_cluster",
@@ -977,6 +983,25 @@ def cov_crosssection_0(results, group):
     return cov
 
 
+def _match_rows(results, groups, names, func):
+    """
+    Pair group or time labels with the observations of the model of results
+
+    The reference labels are the row labels of the model, if it was built
+    from pandas data.
+    """
+    data = getattr(getattr(results, "model", None), "data", None)
+    m = match_by_labels(
+        *groups,
+        names=names,
+        func=func,
+        reference=getattr(data, "row_labels", None),
+        reference_name="the row labels of the model",
+        stacklevel=None,
+    )
+    return m.arrays
+
+
 def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
     """
     Cluster robust covariance matrix
@@ -993,6 +1018,10 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
         Cluster or group label of each observation. Labels that are not
         integers, e.g. strings, are recoded to integers. A single column,
         with shape (nobs, 1), is used as the 1-d array of labels.
+
+        .. versionchanged:: 0.16.0
+           Negative integer labels are accepted with
+           ``crv_type="cluster"``. They raised a ValueError.
     use_correction : bool, optional
         If True (default), apply the small sample correction.
 
@@ -1026,6 +1055,7 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
         lower=False,
     )
     # TODO: currently used version of groupsums requires 2d resid
+    (group,) = _match_rows(results, [group], ["group"], "cov_cluster")
 
     xu, hessian_inv, nobs, df_resid = _get_sandwich_arrays(results, cov_type="clu")
 
@@ -1044,6 +1074,10 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
         )
 
     if crv_type == "cluster":
+        if np.min(group) < 0:
+            # the group sums count labels with bincount, which needs labels
+            # that are not negative: use the codes of the sorted labels
+            group = np.unique(group, return_inverse=True)[1]
 
         scale = S_crosssection(xu, group)
         cov_c = _HCCM2(hessian_inv, scale)
@@ -1066,6 +1100,21 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
     return cov_c
 
 
+def _combine_groups(*groups):
+    """
+    Integer codes of the clusters formed by the intersection of groups
+
+    combine_indices views the stacked groups as records, which fails for
+    object arrays, e.g. a Series of strings. Each group enters by its integer
+    codes, in the order of its sorted labels, which form the same clusters as
+    the labels, in the same order.
+    """
+    codes = tuple(
+        np.unique(np.asarray(g), return_inverse=True)[1].ravel() for g in groups
+    )
+    return combine_indices(codes)[0]
+
+
 def cov_cluster_2groups(
     results, group, group2=None, use_correction=True, crv_type="cluster"
 ):
@@ -1077,12 +1126,22 @@ def cov_cluster_2groups(
     results : result instance
        result of a regression, uses results.model.exog and results.resid
        TODO: this should use wexog instead
-    group : ndarray
+    group : ndarray or DataFrame
        Group/cluster indicator for the first cluster dimension. If `group2`
-       is not given, `group` must be a 2-D array with two columns, one for
-       each cluster dimension.
+       is not given, `group` must be a 2-D array or a DataFrame with two
+       columns, one for each cluster dimension.
+
+       .. versionchanged:: 0.16.0
+
+          A DataFrame with two columns is accepted. It raised an error.
     group2 : ndarray, optional
        Group/cluster indicator for the second cluster dimension.
+
+       .. versionchanged:: 0.16.0
+
+          Labels in object arrays, e.g. a Series of strings or a DataFrame
+          with a column of strings, are accepted in `group` and `group2`.
+          They raised a TypeError.
     use_correction : bool, optional
        If true (default), then the small sample correction factor is used.
     crv_type : {"cluster"}, optional
@@ -1121,17 +1180,26 @@ def cov_cluster_2groups(
             "Use one-way clustering (a single `groups` array) with "
             "crv_type='cluster-crv3' or 'cluster-jk'."
         )
+    group, group2 = _match_rows(
+        results, [group, group2], ["group", "group2"], "cov_cluster_2groups"
+    )
     if group2 is None:
         if group.ndim != 2 or group.shape[1] != 2:
             raise ValueError(
                 "if group2 is not given, then groups needs to be "
                 "an array with two columns"
             )
-        group0 = group[:, 0]
-        group1 = group[:, 1]
+        if isinstance(group, pd.DataFrame):
+            # the columns as arrays with their own dtypes, as group and group2
+            group = tuple(group.iloc[:, i].to_numpy() for i in range(2))
+            group0, group1 = group
+        else:
+            group0 = group[:, 0]
+            group1 = group[:, 1]
     else:
-        group0 = group
-        group1 = group2
+        # arrays, as they are paired, so that cov_cluster does not pair them
+        group0 = np.asarray(group) if isinstance(group, pd.Series) else group
+        group1 = np.asarray(group2) if isinstance(group2, pd.Series) else group2
         group = (group0, group1)
     cov0 = cov_cluster(
         results, group0, use_correction=use_correction, crv_type=crv_type
@@ -1146,7 +1214,7 @@ def cov_cluster_2groups(
 
     cov01 = cov_cluster(
         results,
-        combine_indices(group)[0],
+        _combine_groups(group0, group1),
         use_correction=use_correction,
         crv_type=crv_type,
     )
@@ -1604,6 +1672,7 @@ def cov_nw_groupsum(
 
     """
     _check_panel_use_correction(use_correction)
+    (time,) = _match_rows(results, [time], ["time"], "cov_nw_groupsum")
 
     # the copies of a row are in its period and add up in the period sums
     xu, hessian_inv, nobs, df_resid = _get_sandwich_arrays(

@@ -1772,6 +1772,53 @@ def test_summary_measurement_variance_equation(k_endog):
     assert_allclose(res.params.iloc[-k_endog:], meas, rtol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "trend, trend_names",
+    [
+        ("c", ["intercept"]),
+        ("t", ["drift"]),
+        ("ct", ["intercept", "drift"]),
+        ([1, 0, 1], ["intercept", "trend.2"]),
+    ],
+    ids=["c", "t", "ct", "polynomial"],
+)
+def test_summary_trend_equation(trend, trend_names):
+    # Each equation table shows the trend terms of its own equation. The
+    # trend parameters are ordered by equation (intercept.inv, drift.inv,
+    # intercept.inc, ...), and with more than one trend term the tables
+    # showed the intercepts of all equations in the first table, the drifts
+    # in the second, and so on. The parameter values differ and are exact at
+    # the four decimals of the table.
+    rng = np.random.default_rng(20261223)
+    names = ["inv", "inc", "consump"]
+    endog = pd.DataFrame(rng.standard_normal((40, 3)), columns=names)
+    mod = varmax.VARMAX(endog, order=(1, 0), trend=trend)
+    k_trend = len(trend_names)
+    expected_names = [f"{term}.{name}" for name in names for term in trend_names]
+    assert_equal(mod.param_names[: 3 * k_trend], expected_names)
+    params = np.r_[
+        0.0625 * np.arange(1, 3 * k_trend + 1),
+        0.25 * np.eye(3).ravel(),
+        [1.0, 0.0, 1.0, 0.0, 0.0, 1.0],
+    ]
+    res = mod.smooth(params)
+    tables = {str(table.title): table for table in res.summary().tables}
+    for name in names:
+        table = tables[f"Results for equation {name}"]
+        # The trend and AR parameters of the equation
+        eq_names = [
+            param_name
+            for param_name in mod.param_names[: 3 * k_trend + 9]
+            if param_name.endswith(f".{name}")
+        ]
+        assert_equal(len(eq_names), k_trend + 3)
+        rows = table.data[1:]
+        labels = [row[0].strip() for row in rows]
+        assert_equal(labels, [param_name.rsplit(".", 1)[0] for param_name in eq_names])
+        values = [float(row[1]) for row in rows]
+        assert_allclose(values, res.params[eq_names].to_numpy(), rtol=1e-12)
+
+
 def test_univariate():
     # A univariate VAR(1) with a constant is the SARIMAX AR(1) with a constant
     # (the VARMAX parameter is the standard deviation of the error)

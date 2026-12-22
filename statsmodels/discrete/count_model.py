@@ -9,6 +9,7 @@ import warnings
 
 import numpy as np
 
+from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
 from statsmodels.discrete.discrete_model import (
@@ -65,6 +66,9 @@ class GenericZeroInflated(CountModel):
         A reference to the zero-inflated exogenous design.
     """
 
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("exog_infl", "offset", "exposure")
+
     # fit optimizes over log(alpha), the last parameter, if True, and returns
     # the zero-inflated Poisson estimate with alpha = 0 if that is better
     _fit_log_alpha = False
@@ -80,6 +84,11 @@ class GenericZeroInflated(CountModel):
         missing="none",
         **kwargs
     ):
+        from statsmodels.base.data import _match_extra_rows
+
+        exog_infl = _match_extra_rows(
+            type(self).__name__, endog, {"exog_infl": exog_infl}, kwargs
+        )["exog_infl"]
         super().__init__(
             endog, exog, offset=offset, exposure=exposure, missing=missing, **kwargs
         )
@@ -287,6 +296,9 @@ class GenericZeroInflated(CountModel):
     ):
 
         _validate_l1_method(method)
+        alpha = _match_alpha(
+            alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+        )
 
         if np.size(alpha) == 1 and alpha != 0:
             k_params = self.k_exog + self.k_inflate

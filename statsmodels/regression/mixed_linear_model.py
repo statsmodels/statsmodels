@@ -162,8 +162,9 @@ from scipy.optimize import minimize
 from scipy.stats.distributions import norm
 
 from statsmodels.base._penalties import Penalty
+from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
-from statsmodels.formula._manager import FormulaManager
+from statsmodels.formula._manager import FormulaManager, _match_constraint_labels
 from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval_env
 from statsmodels.tools import data as data_tools
 from statsmodels.tools._decorators import cache_readonly
@@ -789,6 +790,9 @@ class MixedLM(base.LikelihoodModel):
 
     """
 
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("groups", "exog_re")
+
     def __init__(
         self,
         endog,
@@ -808,6 +812,15 @@ class MixedLM(base.LikelihoodModel):
                     f"argument {x} not permitted for MixedLM initialization"
                 )
 
+        from statsmodels.base.data import _match_extra_rows
+
+        extras = _match_extra_rows(
+            type(self).__name__,
+            endog,
+            {"groups": groups, "exog_re": exog_re},
+            kwargs,
+        )
+        groups, exog_re = extras["groups"], extras["exog_re"]
         self.use_sqrt = use_sqrt
 
         # Some defaults, fit sets them again
@@ -910,9 +923,7 @@ class MixedLM(base.LikelihoodModel):
             # upstream
             # TODO: this is wrong and should be handled upstream wholly
             self.data.exog_re = exog_re
-            self.exog_re = array_like(exog_re, "exog_re")
-            if self.exog_re.ndim == 1:
-                self.exog_re = self.exog_re[:, None]
+            self.exog_re = array_like(exog_re, "exog_re", mindim=2)
             # Model dimensions
             # Number of random effect covariates
             self.k_re = self.exog_re.shape[1]
@@ -1442,7 +1453,16 @@ class MixedLM(base.LikelihoodModel):
             same weight is applied to all coefficients; if a vector,
             it contains a weight for each coefficient.  If method is a
             Penalty object, the weights are scaled by alpha.  For L1
-            regularization, the weights are used directly.
+            regularization, the weights are used directly.  The index of a
+            Series is matched to the names of the fixed effects, see
+            :ref:`labelled_inputs`.
+
+            .. versionchanged:: 0.16.0
+
+               For L1 regularization, a Series whose labels are not
+               integers is matched to the names of the fixed effects, and a
+               Series or an array with one value is the weight of every
+               fixed effect. Before, these raised an exception.
         ceps : positive real scalar, optional
             Fixed effects parameters smaller than this value
             in magnitude are treated as being zero.
@@ -1492,6 +1512,13 @@ class MixedLM(base.LikelihoodModel):
         """
         if isinstance(method, str) and (method.lower() != "l1"):
             raise ValueError("Invalid regularization method")
+        # L1 regularization reads alpha[j] by label
+        alpha = _match_alpha(
+            alpha,
+            self.exog_names,
+            f"{type(self).__name__}.fit_regularized",
+            lookup=not isinstance(method, Penalty),
+        )
 
         # If method is a smooth penalty just optimize directly.
         if isinstance(method, Penalty):
@@ -1500,6 +1527,15 @@ class MixedLM(base.LikelihoodModel):
             fit_kwargs.update({"fe_pen": method})
             return self.fit(start_params=start_params, **fit_kwargs)
 
+        if (
+            not np.isscalar(alpha)
+            and not isinstance(alpha, pd.Series)
+            and np.size(alpha) == 1
+            and self.k_fe != 1
+        ):
+            # an array with one value is the weight of every fixed effect, as
+            # a scalar is
+            alpha = np.asarray(alpha).ravel()[0]
         if np.isscalar(alpha):
             alpha = alpha * np.ones(self.k_fe, dtype=np.float64)
 
@@ -3675,7 +3711,9 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             A restriction matrix with one column per fixed effect, tested
             against zero, or linear restrictions on named fixed effects given
             as a comma-separated string or a list of strings. A
-            one-dimensional array is a single restriction.
+            one-dimensional array is a single restriction. The columns of a
+            DataFrame, or the index of a Series, are matched to the names of
+            the fixed effects, see :ref:`labelled_inputs`.
 
             .. versionchanged:: 0.16.0
                Accept string expressions for fixed-effect restrictions.
@@ -3721,6 +3759,10 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             r_matrix = constraints.constraint_matrix
             q_matrix = constraints.constraint_values
         else:
+            # the columns of a DataFrame are matched to the fixed effects
+            r_matrix = _match_constraint_labels(
+                r_matrix, self.model.exog_names, f"{type(self).__name__}.t_test"
+            )
             r_matrix = np.atleast_2d(array_like(r_matrix, "r_matrix", maxdim=2))
             if r_matrix.size == 0:
                 raise ValueError("r_matrix must not be empty")

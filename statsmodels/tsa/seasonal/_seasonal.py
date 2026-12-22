@@ -335,7 +335,7 @@ class DecomposeResult:
         if weights is None:
             weights = np.ones_like(observed)
             if isinstance(observed, pd.Series):
-                weights = pd.Series(weights, index=observed.index, name="weights")
+                weights = PandasWrapper(observed).wrap(weights, columns="weights")
         self._weights = weights
         self._resid = resid
         self._observed = observed

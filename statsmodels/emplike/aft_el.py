@@ -42,7 +42,9 @@ from .descriptive import (
     _legacy_arg,
     _legacy_number,
     _OptFuncts,
+    _warn_newton,
 )
+from .elregress import _param_units
 
 
 def _legacy_float_array(value, kinds="biuf"):
@@ -170,8 +172,11 @@ class OptAFT(_OptFuncts):
         est_vect = self.model.uncens_exog * (
             self.model.uncens_endog - np.dot(self.model.uncens_exog, test_params)
         )
-        eta_star = self._modif_newton(
-            np.zeros(self.model.nvar), est_vect, self.model._fit_weights
+        eta_star, self._converged = self._modif_newton(
+            np.zeros(self.model.nvar),
+            est_vect,
+            self.model._fit_weights,
+            return_converged=True,
         )
         denom = np.sum(self.model._fit_weights) + np.dot(eta_star, est_vect.T)
         self.new_weights = self.model._fit_weights / denom
@@ -257,7 +262,9 @@ class OptAFT(_OptFuncts):
             surv_point_mat = np.dot(
                 F.reshape(-1, 1), 1.0 / survivalprob[survidx].reshape(1, -1)
             )
-            surv_point_mat = add_constant(surv_point_mat)
+            # the column of ones is prepended even if a column is constant, as
+            # every column is for equal weights F
+            surv_point_mat = add_constant(surv_point_mat, has_constant="add")
             summed_wts = np.cumsum(surv_point_mat, axis=1)
             wts = summed_wts[np.int_(np.arange(uncens_nobs)), numcensbelow[uncensored]]
             # ^E step
@@ -655,6 +662,17 @@ class AFTResults(OptAFT):
 
                The statistic was returned without a warning.
 
+        ConvergenceWarning
+            If the Newton iteration for the Lagrange multiplier of the last
+            M step does not converge at the minimum over the parameters
+            that are not tested, so that the weights do not meet the
+            hypothesis.
+
+            .. versionchanged:: 0.16.0
+
+               The statistic, which is then not an empirical likelihood
+               ratio statistic, was returned without a warning.
+
         Notes
         -----
         The function will warn if the EM reaches the maxiter.  However, when
@@ -687,6 +705,30 @@ class AFTResults(OptAFT):
            Such `b0_vals` gave a large finite statistic, which depended on
            the iteration limit of the Newton iteration.
 
+        The optimization over the parameters that are not tested is run in
+        units of their least squares standard errors in the uncensored
+        observations, so that the statistic does not depend on the units of
+        the data.
+
+        .. versionchanged:: 0.16.0
+
+           The optimization had absolute tolerances, so that it stopped far
+           from the minimum for data in small units.
+
+        The EM starts from the empirical likelihood weights of
+        ``OLSResults.el_test`` of the uncensored observations, or from equal
+        weights if its Newton iteration does not converge.  If no weights
+        meet the hypothesis at the estimates of the parameters that are not
+        tested, the search over them also starts from those of that test,
+        at which weights do, and the smaller minimum at which the Newton
+        iteration converges is used.
+
+        .. versionchanged:: 0.16.0
+
+           The EM started from the weights of that test also when they did
+           not meet the hypothesis, which could be negative or not sum to 1,
+           and the search started from the estimates only.
+
         Examples
         --------
         >>> import statsmodels.api as sm
@@ -700,7 +742,7 @@ class AFTResults(OptAFT):
         Test that the slope is 0
 
         >>> res.test_beta([0], [1])
-        (np.float64(4.62348780567...), np.float64(0.03153704919...))
+        (np.float64(4.6234877...), np.float64(0.0315370...))
 
         Test the intercept and the slope jointly
 
@@ -749,12 +791,21 @@ class AFTResults(OptAFT):
             warnings.filterwarnings(
                 "ignore", "The Newton iteration", category=ConvergenceWarning
             )
-            llr, pval, new_weights = reg_model.el_test(
-                b0_vals, param_nums, return_weights=True, result_object=False
-            )  # Needs to be changed
+            llr, pval, new_weights, el_params = reg_model.el_test(
+                b0_vals,
+                param_nums,
+                return_weights=True,
+                ret_params=True,
+                result_object=True,
+            )
         km = self.model._make_km(endog, censors).flatten()  # when merged
         uncens_nobs = self.model.uncens_nobs
         F = np.asarray(new_weights).reshape(uncens_nobs)
+        # whether the Newton iteration of the uncensored test converged, so
+        # that its weights meet the hypothesis
+        start_converged = (
+            np.all(F > 0) and np.all(np.isfinite(F)) and abs(F.sum() - 1) <= 1e-8
+        )
         # Step 0 ^
         params = np.array(self.params)
         survidx = np.where(censors == 0)
@@ -765,6 +816,9 @@ class AFTResults(OptAFT):
             # meet b0_vals, with any nuisance parameters, and the EM has the
             # same estimating equations
             return np.inf, 0.0
+        if not start_converged:
+            # The weights only start the EM, which needs positive weights
+            F = np.full(uncens_nobs, 1.0 / uncens_nobs)
         if len(param_nums) == len(params):
             llr = self._EM_test(
                 [],
@@ -783,41 +837,65 @@ class AFTResults(OptAFT):
             )
             return llr, chi2.sf(llr, self.model.nvar)
         else:
-            x0 = np.delete(params, param_nums)
+            # The search is over the nuisance parameters in units of their
+            # standard errors, so that its steps and tolerances do not depend
+            # on the units of the data
+            units = np.delete(_param_units(uncens_endog, uncens_exog), param_nums)
+            x0 = np.delete(params, param_nums) / units
+            args = (
+                params,
+                param_nums,
+                b0_vals,
+                F,
+                survidx,
+                uncens_nobs,
+                numcensbelow,
+                km,
+                uncensored,
+                censored,
+                maxiter,
+                ftol,
+            )
+
+            def objective(scaled):
+                return self._EM_test(units * scaled, *args)
+
+            def search(start):
+                res = optimize.fmin(objective, start, full_output=1, disp=0)
+                # whether the Newton iteration converges at the minimum
+                objective(res[0])
+                return res, self._converged
+
             try:
-                res = optimize.fmin(
-                    self._EM_test,
-                    x0,
-                    (
-                        params,
-                        param_nums,
-                        b0_vals,
-                        F,
-                        survidx,
-                        uncens_nobs,
-                        numcensbelow,
-                        km,
-                        uncensored,
-                        censored,
-                        maxiter,
-                        ftol,
-                    ),
-                    full_output=1,
-                    disp=0,
-                )
-                # the minimum and the warning flag, the last of the output
-                llr, warnflag = res[1], res[-1]
-                if warnflag:
-                    warnings.warn(
-                        "The Nelder-Mead optimization over the nuisance "
-                        "parameters did not converge, so the statistic may "
-                        "be too large and the p-value too small.",
-                        ConvergenceWarning,
-                        stacklevel=2,
-                    )
-                return llr, chi2.sf(llr, len(param_nums))
+                objective(x0)
+                x0_converged = self._converged
+                res, converged = search(x0)
+                if not x0_converged and start_converged:
+                    # The uncensored test found weights that meet the
+                    # hypothesis at its nuisance parameters, which the EM
+                    # has as well, since its estimating equations are those
+                    # of the uncensored observations.  The search also
+                    # starts there, and the smaller minimum at which the
+                    # Newton iteration converges is kept.
+                    start = np.delete(np.ravel(el_params), param_nums) / units
+                    other, other_converged = search(start)
+                    if (other_converged, -other[1]) > (converged, -res[1]):
+                        res, converged = other, other_converged
             except np.linalg.LinAlgError:
                 return np.inf, 0
+            # the minimum and the warning flag, the last of the output
+            llr, warnflag = res[1], res[-1]
+            if warnflag:
+                warnings.warn(
+                    "The Nelder-Mead optimization over the nuisance "
+                    "parameters did not converge, so the statistic may "
+                    "be too large and the p-value too small.",
+                    ConvergenceWarning,
+                    stacklevel=2,
+                )
+            if not converged:
+                _warn_newton("the nuisance parameters")
+            return llr, chi2.sf(llr, len(param_nums))
 
     def ci_beta(self, param_num, beta_high, beta_low, sig=0.05):
         """
@@ -863,13 +941,23 @@ class AFTResults(OptAFT):
 
         If the user desires to verify the success of the optimization,
         it is recommended to test the limits using test_beta.
+
+        .. versionchanged:: 0.16.0
+
+           The tolerance of the search for the limits is relative to the
+           standard error of the parameter in the uncensored observations.
+           It was absolute, so that the limits were imprecise for data in
+           small units.
         """
         params = np.asarray(self.params)
         self.r0 = chi2.ppf(1 - sig, 1)
+        # the default tolerance of brentq in units of the standard error
+        units = _param_units(self.model.uncens_endog, self.model.uncens_exog)
+        xtol = 2e-12 * units[param_num]
         ll = optimize.brentq(
-            self._ci_limits_beta, beta_low, params[param_num], (param_num)
+            self._ci_limits_beta, beta_low, params[param_num], (param_num), xtol=xtol
         )
         ul = optimize.brentq(
-            self._ci_limits_beta, params[param_num], beta_high, (param_num)
+            self._ci_limits_beta, params[param_num], beta_high, (param_num), xtol=xtol
         )
         return ll, ul

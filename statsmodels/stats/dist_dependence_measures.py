@@ -22,7 +22,7 @@ from scipy.spatial.distance import pdist, squareform
 from scipy.stats import norm
 
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation import array_like, match_by_labels, string_like
 
 
 class DistDependStat(NamedTuple):
@@ -54,6 +54,19 @@ class DistDependStat(NamedTuple):
     dvar_x: float
     dvar_y: float
     S: float
+
+
+def _match_observations(x, y, func):
+    """Pair the observations (rows) of x and y"""
+    m = match_by_labels(x, y, names=["x", "y"], func=func, stacklevel=None)
+    return m.arrays
+
+
+def _as_arrays(x, y):
+    # converted as in distance_statistics, so that it does not pair them again
+    x = array_like(x, "x", dtype=np.floating, mindim=2, allow_complex=False)
+    y = array_like(y, "y", dtype=np.floating, mindim=2, allow_complex=False)
+    return x, y
 
 
 def distance_covariance_test(x, y, B=None, method="auto", rng=None):
@@ -178,6 +191,7 @@ def distance_covariance_test(x, y, B=None, method="auto", rng=None):
     # (test_statistic, pval, chosen_method)
 
     """
+    x, y = _match_observations(x, y, "distance_covariance_test")
     # a 1-d x or y is a single variable, a column
     x = array_like(x, "x", dtype=np.floating, mindim=2)
     y = array_like(y, "y", dtype=np.floating, mindim=2)
@@ -385,6 +399,7 @@ def distance_statistics(x, y, x_dist=None, y_dist=None):
     S=0.10892061635588891)
 
     """
+    x, y = _match_observations(x, y, "distance_statistics")
     # a 1-d x or y is a single variable, a column
     x = array_like(x, "x", dtype=np.floating, mindim=2, allow_complex=False)
     y = array_like(y, "y", dtype=np.floating, mindim=2, allow_complex=False)
@@ -475,7 +490,8 @@ def distance_covariance(x, y):
     0.007575063951951362
 
     """
-    return distance_statistics(x, y).distance_covariance
+    x, y = _match_observations(x, y, "distance_covariance")
+    return distance_statistics(*_as_arrays(x, y)).distance_covariance
 
 
 def distance_variance(x):
@@ -566,4 +582,5 @@ def distance_correlation(x, y):
     0.04060497840149489
 
     """
-    return distance_statistics(x, y).distance_correlation
+    x, y = _match_observations(x, y, "distance_correlation")
+    return distance_statistics(*_as_arrays(x, y)).distance_correlation

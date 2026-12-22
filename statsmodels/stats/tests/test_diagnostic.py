@@ -3831,3 +3831,17 @@ def test_compare_vuong_inconsistent_llf(vuong_models):
 
     with pytest.raises(ValueError, match="does not add up"):
         smsdia.compare_vuong(FakeResults(vuong_models["logit"]), vuong_models["probit"])
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+@pytest.mark.parametrize(
+    "func", [smsdia.acorr_lm, smsdia.het_arch], ids=["acorr_lm", "het_arch"]
+)
+def test_ddof_numpy_int_scalar(func, int_type):
+    # A NumPy integer ddof kept its dtype when it was subtracted from the
+    # number of observations. With 300 observations int8 and uint8 overflowed
+    resid = np.random.default_rng(13).standard_normal(300)
+    expected = func(resid, nlags=3, ddof=2, result_object=True)
+    res = func(resid, nlags=3, ddof=int_type(2), result_object=True)
+    assert_allclose(res.lm, expected.lm, rtol=1e-12)
+    assert_allclose(res.lmpval, expected.lmpval, rtol=1e-12)

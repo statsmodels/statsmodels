@@ -31,6 +31,7 @@ from statsmodels.tools.validation import (
     array_like,
     bool_like,
     float_like,
+    match_by_labels,
     string_like,
 )
 
@@ -361,6 +362,15 @@ def runstest_2samp(x, y=None, groups=None, correction=True):
        now raise a ``ValueError`` instead of returning a meaningless result
        or raising an unrelated error. Integer data with ties is accepted.
     """
+    if y is None and groups is not None:
+        m = match_by_labels(
+            groups,
+            names=["groups"],
+            func="runstest_2samp",
+            reference=x.index if isinstance(x, (pd.Series, pd.DataFrame)) else None,
+            reference_name="x.index",
+        )
+        groups = m.arrays[0]
     x = array_like(x, "x", ndim=1)
     correction = bool_like(correction, "correction")
     if y is not None:

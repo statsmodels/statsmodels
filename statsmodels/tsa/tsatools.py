@@ -14,6 +14,7 @@ from pandas.tseries.frequencies import to_offset
 from statsmodels.tools.data import _is_recarray, _is_using_pandas
 from statsmodels.tools.sm_exceptions import ValueWarning
 from statsmodels.tools.validation import (
+    PandasWrapper,
     array_like,
     bool_like,
     int_like,
@@ -524,7 +525,6 @@ def lagmat(
     x = array_like(x, "x", ndim=2, dtype=None, allow_complex=False)
     is_pandas = _is_using_pandas(orig, None) and use_pandas
     trim = "none" if trim is None else trim
-    trim = trim.lower()
     if is_pandas and trim in ("none", "backward"):
         raise ValueError(
             "trim cannot be 'none' or 'backward' when used on Series or DataFrames"
@@ -568,7 +568,7 @@ def lagmat(
         for lag in lag_indices:
             lag_str = str(lag)
             columns.extend([str(col) + ".L." + lag_str for col in x_columns])
-        lm = DataFrame(lm[:stopobs], index=x.index, columns=columns)
+        lm = PandasWrapper(x).wrap(lm[:stopobs], columns=columns)
         lags = lm.iloc[startobs:]
         if original in ("sep", "ex"):
             leads = lags[x_columns]
