@@ -51,6 +51,10 @@ from .mlemodel import (
 
 # Bounds of the damping parameter
 _PHI_BOUNDS = (0.8, 1.0)
+# The transformation of the ARMA parameters, x / sqrt(1 + x**2), is flat for
+# large x, where an optimizer can drift until x overflows and the parameters
+# are nan, so its argument is limited. 1e4 is within 5e-9 of the unit circle.
+_ARMA_BOUND = 1e4
 
 _box_cox = BoxCox()
 
@@ -69,6 +73,13 @@ def _constrain_bound(x, lower, upper):
 
 def _unconstrain_bound(x, lower, upper):
     return np.clip(x, lower, upper)
+
+
+def _clip_arma(x):
+    # Complex values, of complex-step derivatives, are not limited
+    if np.iscomplexobj(x):
+        return x
+    return np.clip(x, -_ARMA_BOUND, _ARMA_BOUND)
 
 
 def _trigonometric_seasonal(periods, harmonics):
@@ -797,12 +808,12 @@ class TBATSModel(InnovationsMLEModel):
         p, q = self.order
         if p and self.enforce_stationarity:
             constrained[i : i + p] = constrain_stationary_univariate(
-                unconstrained[i : i + p]
+                _clip_arma(unconstrained[i : i + p])
             )
         i += p
         if q and self.enforce_invertibility:
             constrained[i : i + q] = -constrain_stationary_univariate(
-                unconstrained[i : i + q]
+                _clip_arma(unconstrained[i : i + q])
             )
         i += q
         if not self.concentrate_scale:

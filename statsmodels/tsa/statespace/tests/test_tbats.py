@@ -1173,3 +1173,21 @@ def test_keyword_only_options():
         tbats_select(endog, None, False)
     # The options shared with MLEResults keep their positions
     assert_allclose(res.forecast(5, False), res.forecast(steps=5))
+
+
+def test_transform_params_large_arma():
+    # The transformation of the ARMA parameters is flat for large values,
+    # where an optimizer can drift until they overflow
+    mod = TBATSModel(DATA["macro"], order=(3, 1))
+    # The first coefficients, as several at the limit give a multiple root
+    first = [name in ("ar.L1", "ma.L1") for name in mod.param_names]
+    for value in (1e8, 1e200, np.inf, -np.inf):
+        unconstrained = np.where(first, value, 0.0)
+        params = mod.transform_params(unconstrained)
+        assert np.all(np.isfinite(params))
+        ar = params[[name.startswith("ar.") for name in mod.param_names]]
+        assert np.all(np.abs(np.roots(np.r_[1, -ar])) < 1)
+        assert not np.isnan(mod.loglike(params))
+    # Moderate values are unchanged
+    params = mod.start_params
+    assert_allclose(mod.transform_params(mod.untransform_params(params)), params)
