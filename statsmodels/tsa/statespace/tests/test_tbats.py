@@ -1,898 +1,434 @@
-r"""
-Tests for exponential smoothing models
+"""
+Tests for the TBATS model
 
-Notes
------
-
-These tests are primarily against the `fpp` functions `ses`, `holt`, and `hw`
-and against the `forecast` function `ets`. There are a couple of details about
-how these packages work that are relevant for the tests:
-
-Trend smoothing parameterization
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-Note that `fpp` and `ets` use
-different parameterizations for the trend smoothing parameter. Our
-implementation in `statespace.exponential_smoothing` uses the same
-parameterization as `ets`.
-
-The `fpp` package follows Holt's recursive equations directly, in which the
-trend updating is:
-
-.. math::
-
-    b_t = \beta^* (\ell_t - \ell_{t-1}) + (1 - \beta^*) b_{t-1}
-
-In our implementation, state updating is done by the Kalman filter, in which
-the trend updating equation is:
-
-.. math::
-
-    b_{t|t} = b_{t|t-1} + \beta (y_t - l_{t|t-1})
-
-by rewriting the Kalman updating equation in the form of Holt's method, we
-find that we must have :math:`\beta = \beta^* \alpha`. This is the same
-parameterization used by `ets`, which does not use the Kalman fitler but
-instead uses an innovations state space framework.
-
-Loglikelihood
-^^^^^^^^^^^^^
-
-The `ets` package has a `loglik` output value, but it does not compute the
-loglikelihood itself, but rather a version without the constant parameters. It
-appears to compute:
-
-.. math::
-
-    -\frac{n}{2} \log \left (\sum_{t=1}^n \varepsilon_t^2 \right)
-
-while the loglikelihood is:
-
-.. math::
-
-    -\frac{n}{2}
-    \log \left (2 \pi e \frac{1}{n} \sum_{t=1}^n \varepsilon_t^2 \right)
-
-See Hyndman et al. (2008), pages 68-69. In particular, the former equation -
-which is the value returned by `ets` - is -0.5 times equation (5.3), since for
-these models we have :math:`r(x_{t-1}) = 1`. The latter equation is the log
-of the likelihood formula given at the top of page 69.
-
-Confidence intervals
-^^^^^^^^^^^^^^^^^^^^
-
-The range of the confidence intervals depends on the estimated variance,
-sigma^2. In our default, we concentrate this variance out of the loglikelihood
-function, meaning that the default is to use the maximum likelihood estimate
-for forecasting purposes. forecast::ets uses a degree-of-freedom-corrected
-estimate of sigma^2, and so our default confidence bands will differ. To
-correct for this in the tests, we set `concentrate_scale=False` and use the
-estimated variance from forecast::ets.
-
-TODO: may want to add a parameter allowing specification of the variance
-      estimator.
-
-Author: Chad Fulton
-License: BSD-3
+The reference values are from the R function forecast::tbats (forecast 9.0.2,
+R 4.6.2), see results/tbats.R. R and statsmodels estimate the seed states
+differently (R does not re-estimate them at its final parameters), and their
+optimizers stop at different points, so the comparisons with R are made at
+R's parameters and seed states, with ``initialization_method="known"``.
 """
 
+import json
+from pathlib import Path
 
 import numpy as np
+from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
-import os
-
 import pytest
-from numpy.testing import assert_, assert_equal, assert_allclose
+from scipy.stats import norm
 
-from statsmodels.tsa.statespace.tbats import (
-    TBATSModel)
+from statsmodels import datasets
+from statsmodels.tools.numdiff import approx_fprime, approx_fprime_cs
+from statsmodels.tsa.statespace.tbats import TBATSModel, TBATSResults
 
-current_path = os.path.dirname(os.path.abspath(__file__))
-results_path = os.path.join(current_path, 'results')
-params_path = os.path.join(results_path, 'exponential_smoothing_params.csv')
-predict_path = os.path.join(results_path, 'exponential_smoothing_predict.csv')
-states_path = os.path.join(results_path, 'exponential_smoothing_states.csv')
-results_params = pd.read_csv(params_path, index_col=[0])
-results_predict = pd.read_csv(predict_path, index_col=[0])
-results_states = pd.read_csv(states_path, index_col=[0])
+RESULTS_PATH = Path(__file__).resolve().parent / "results"
 
-# R, fpp: oildata <- window(oil,start=1996,end=2007)
-oildata = pd.Series([
-    446.6565229, 454.4733065, 455.6629740, 423.6322388, 456.2713279,
-    440.5880501, 425.3325201, 485.1494479, 506.0481621, 526.7919833,
-    514.2688890, 494.2110193],
-    index=pd.period_range(start='1996', end='2007', freq='Y'))
+with (RESULTS_PATH / "results_tbats_R.json").open(encoding="utf-8") as f:
+    RESULTS_R = json.load(f)
 
-# R, fpp: air <- window(ausair,start=1990,end=2004)
-air = pd.Series([
-    17.553400, 21.860100, 23.886600, 26.929300, 26.888500,
-    28.831400, 30.075100, 30.953500, 30.185700, 31.579700,
-    32.577569, 33.477398, 39.021581, 41.386432, 41.596552],
-    index=pd.period_range(start='1990', end='2004', freq='Y'))
-
-# R, fpp: aust <- window(austourists,start=2005)
-aust = pd.Series([
-    41.727458, 24.041850, 32.328103, 37.328708, 46.213153,
-    29.346326, 36.482910, 42.977719, 48.901525, 31.180221,
-    37.717881, 40.420211, 51.206863, 31.887228, 40.978263,
-    43.772491, 55.558567, 33.850915, 42.076383, 45.642292,
-    59.766780, 35.191877, 44.319737, 47.913736],
-    index=pd.period_range(start='2005Q1', end='2010Q4', freq='Q-OCT'))
+CASES = list(RESULTS_R)
 
 
-class CheckTBATSModel:
-    @classmethod
-    def setup_class(cls, name, res):
-        cls.name = name
-        cls.res = res
-        cls.nobs = res.nobs
-        cls.nforecast = len(results_predict['%s_mean' % cls.name]) - cls.nobs
-        cls.forecast = res.get_forecast(cls.nforecast)
+def _load_data():
+    macro = datasets.macrodata.load_pandas().data
+    elec = datasets.elec_equip.load_pandas().data.iloc[:, 0]
+    co2 = datasets.co2.load_pandas().data["co2"]
+    multi = pd.read_csv(RESULTS_PATH / "tbats_multiple_seasonal.csv")
+    return {
+        "macro": np.log(macro["realgdp"].to_numpy()) * 400,
+        "elec": elec.to_numpy(),
+        "co2": co2.to_numpy()[-520:],
+        "multi": multi["y"].to_numpy(),
+    }
 
-    def test_fitted(self):
-        predicted = results_predict['%s_mean' % self.name]
-        assert_allclose(self.res.fittedvalues, predicted.iloc[:self.nobs], rtol=1e-4, atol=1e-3)
 
-    def test_output(self):
-        # There are two types of output, depending on some internal switch of
-        # fpp::ses that appears to depend on if parameters are estimated. If
-        # they are estimated, then llf and mse are available but sse is not.
-        # Otherwise, sse is available and the other two aren't.
-        has_llf = ~np.isnan(results_params[self.name]['llf'])
-        if has_llf:
-            assert_allclose(self.res.mse, results_params[self.name]['mse'], rtol=1e-4, atol=1e-3)
-            # As noted in the file docstring, `ets` does not return the actual
-            # loglikelihood, but instead a transformation of it. Here we
-            # compute that transformation based on our results, so as to
-            # compare with the `ets` output.
-            actual = -0.5 * self.nobs * np.log(np.sum(self.res.resid**2))
-            assert_allclose(actual, results_params[self.name]['llf'], rtol=1e-4, atol=1e-3)
-        else:
-            assert_allclose(self.res.sse, results_params[self.name]['sse'], rtol=1e-4, atol=1e-3)
+DATA = _load_data()
 
-    def test_forecasts(self):
-        # Forecast mean
-        predicted = results_predict['%s_mean' % self.name]
+
+def _as_list(value):
+    return [] if value is None else list(np.atleast_1d(value))
+
+
+def _spec(name):
+    # Model options and parameters of an R result
+    r = RESULTS_R[name]
+    periods = _as_list(r["seasonal_periods"])
+    ar, ma = _as_list(r["ar"]), _as_list(r["ma"])
+    trend = r["beta"] is not None
+    damped = trend and r["damping"] is not None and r["damping"] != 1
+    box_cox = r["lambda"] is not None
+    params = []
+    if box_cox:
+        params.append(r["lambda"])
+    params.append(r["alpha"])
+    if trend:
+        params.append(r["beta"])
+    if damped:
+        params.append(r["damping"])
+    for g1, g2 in zip(_as_list(r["gamma_one"]), _as_list(r["gamma_two"]), strict=True):
+        params += [g1, g2]
+    params += ar + ma
+    kwargs = {
+        "periods": periods or None,
+        "harmonics": _as_list(r["k"]) or None,
+        "order": (len(ar), len(ma)),
+        "trend": trend,
+        "damped_trend": damped,
+        "box_cox": box_cox,
+    }
+    seeds = np.atleast_1d(np.asarray(r["seed_states"], dtype=float))
+    # R lists the ARMA states, which start at zero, among the seed states
+    seeds = seeds[: seeds.size - len(ar) - len(ma)]
+    return DATA[name.split("_")[0]], kwargs, np.array(params), seeds
+
+
+def _known_results(name):
+    endog, kwargs, params, seeds = _spec(name)
+    mod = TBATSModel(
+        endog, initialization_method="known", initial_state=seeds, **kwargs
+    )
+    return mod, mod.smooth(params)
+
+
+def _box_cox(x, lmbda):
+    return np.log(x) if lmbda == 0 else (x**lmbda - 1) / lmbda
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_r_likelihood_and_errors(name):
+    r = RESULTS_R[name]
+    mod, res = _known_results(name)
+    nobs = mod.nobs
+    # R reports n log(SSE) - 2 (lambda - 1) sum(log y), the Gaussian
+    # loglikelihood without the constants
+    constant = nobs * (np.log(2 * np.pi) + 1 - np.log(nobs))
+    assert_allclose(-2 * res.llf - constant, r["likelihood"], rtol=1e-12)
+    assert_allclose(res.scale, r["variance"], rtol=1e-11)
+    # Errors on the Box-Cox scale
+    assert_allclose(res.resid, r["errors"], rtol=1e-9, atol=1e-10 * np.std(r["errors"]))
+    # R's fitted values are the inverse Box-Cox transformation of y - e
+    endog = mod.endog[:, 0]
+    if r["lambda"] is None:
+        expected = endog - np.asarray(r["errors"])
+    else:
+        lmbda = r["lambda"]
+        transformed = _box_cox(endog, lmbda) - np.asarray(r["errors"])
+        expected = (lmbda * transformed + 1) ** (1 / lmbda)
+    assert_allclose(res.fittedvalues, expected, rtol=1e-11)
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_r_forecast(name):
+    r = RESULTS_R[name]
+    _, res = _known_results(name)
+    assert_allclose(res.forecast(24), r["forecast"], rtol=1e-11)
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_r_components(name):
+    r = RESULTS_R[name]
+    mod, res = _known_results(name)
+    components = res.components
+    assert_allclose(components[:, 0], r["components"]["level"], rtol=1e-11)
+    i = 1
+    if mod.trend:
+        # The slope is near zero, so compare relative to the level
+        scale = np.max(np.abs(r["components"]["level"]))
         assert_allclose(
-            self.forecast.predicted_mean,
-            predicted.iloc[self.nobs:]
+            components[:, 1], r["components"]["slope"], rtol=0, atol=1e-13 * scale
+        )
+        i = 2
+    seasons = [key for key in r["components"] if key.startswith("season")]
+    scale = np.max(np.abs(r["components"]["level"]))
+    for key in seasons:
+        # R's seasonal component of period t is that of period t - 1
+        assert_allclose(
+            components[:-1, i], r["components"][key][1:], rtol=0, atol=1e-13 * scale
+        )
+        i += 1
+
+
+# R's forecast intervals of models with both a trend and seasonality do not
+# use the variance sigma2 (1 + sum c_j^2) of the h-step forecast error, with
+# c_j = w' F^(j-1) g (see test_forecast_variance), so they are not compared.
+INTERVAL_CASES = [
+    name for name in CASES if not (_spec(name)[1]["trend"] and _spec(name)[1]["periods"])
+]
+
+
+@pytest.mark.parametrize("name", INTERVAL_CASES)
+def test_r_forecast_intervals(name):
+    r = RESULTS_R[name]
+    _, res = _known_results(name)
+    forecast = res.get_forecast(24)
+    for level in (80, 95):
+        conf_int = forecast.conf_int(alpha=1 - level / 100)
+        assert_allclose(conf_int[:, 0], r[f"lower{level}"], rtol=1e-11)
+        assert_allclose(conf_int[:, 1], r[f"upper{level}"], rtol=1e-11)
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_forecast_variance(name):
+    mod, res = _known_results(name)
+    F, g, w = mod["F"], mod["g"][:, 0], mod["w"][0]
+    c = [1.0]
+    power = np.eye(F.shape[0])
+    for _ in range(23):
+        c.append(w @ power @ g)
+        power = F @ power
+    expected = res.scale * np.cumsum(np.square(c))
+    assert_allclose(res.get_forecast(24).var_pred_mean, expected, rtol=1e-12)
+
+
+def test_r_forecast_intervals_box_cox():
+    # The bounds of the intervals on the Box-Cox scale, transformed back, are
+    # those of R. With the trend and seasonality of this model, R's variances
+    # differ, so check that the 80% and 95% bounds give the same variance.
+    r = RESULTS_R["elec_boxcox"]
+    _, res = _known_results("elec_boxcox")
+    lmbda = r["lambda"]
+    fcast = _box_cox(np.asarray(r["forecast"]), lmbda)
+    var_r = {
+        level: ((_box_cox(np.asarray(r[f"upper{level}"]), lmbda) - fcast)
+                / norm.ppf(0.5 + level / 200)) ** 2
+        for level in (80, 95)
+    }
+    assert_allclose(var_r[80], var_r[95], rtol=1e-9)
+    # The point forecasts are the inverse transformation of the forecasts
+    predicted = res.get_forecast(24).predicted_mean
+    assert_allclose(res.forecast(24), (lmbda * predicted + 1) ** (1 / lmbda))
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_concentrated_seed_states(name):
+    endog, kwargs, params, seeds = _spec(name)
+    mod = TBATSModel(endog, **kwargs)
+    res = mod.filter(params)
+    assert_allclose(mod.loglike(params), res.llf, rtol=1e-13)
+    # The seed states are the least squares solution, so the errors are
+    # orthogonal to the regressors w' D^(t - 1) of the seed states
+    D = mod.D
+    w = [mod["w"][0]]
+    for _ in range(mod.nobs - 1):
+        w.append(w[-1] @ D)
+    w = np.array(w)[:, : mod.k_seed_states]
+    resid = np.asarray(res.resid)
+    scale = np.linalg.norm(w, axis=0) * np.linalg.norm(resid)
+    assert_allclose(w.T @ resid / scale, 0, atol=1e-9)
+    # and the likelihood is at least that of R's seed states
+    _, res_r = _known_results(name)
+    assert res.llf > res_r.llf
+    # The same seed states as known initial states give the same results
+    mod_known = TBATSModel(
+        endog,
+        initialization_method="known",
+        initial_state=res.initial_state,
+        **kwargs,
+    )
+    assert_allclose(mod_known.loglike(params), res.llf, rtol=1e-12)
+
+
+@pytest.mark.parametrize("name", ["macro_damped", "elec_arma21_boxcox"])
+def test_df_model_and_aic(name):
+    endog, kwargs, params, _ = _spec(name)
+    mod = TBATSModel(endog, **kwargs)
+    res = mod.filter(params)
+    # Parameters, the concentrated scale and the seed states
+    assert_equal(res.df_model, len(params) + 1 + mod.k_seed_states)
+    assert_allclose(res.aic, -2 * res.llf + 2 * res.df_model)
+    assert_allclose(res.llf, np.sum(res.llf_obs))
+
+
+@pytest.mark.parametrize("name", ["macro_damped", "elec_arma21_boxcox", "multi_ma1"])
+def test_complex_step_score(name):
+    endog, kwargs, params, _ = _spec(name)
+    mod = TBATSModel(endog, **kwargs)
+    score_cs = approx_fprime_cs(params, mod.loglike)
+    score_fd = approx_fprime(params, mod.loglike, centered=True)
+    scale = np.maximum(np.abs(score_fd), np.abs(mod.loglike(params)) * 1e-6)
+    # Central differences are accurate to about 1e-6
+    assert_allclose(score_cs / scale, score_fd / scale, atol=1e-4)
+
+
+def test_concentrate_scale():
+    endog, kwargs, params, _ = _spec("multi_arma")
+    mod = TBATSModel(endog, **kwargs)
+    res = mod.filter(params)
+    mod_scale = TBATSModel(endog, concentrate_scale=False, **kwargs)
+    assert mod_scale.param_names[-1] == "sigma2"
+    llf = mod_scale.loglike(np.r_[params, res.scale])
+    assert_allclose(llf, res.llf, rtol=1e-12)
+    assert mod_scale.loglike(np.r_[params, 2 * res.scale]) < llf
+
+
+def test_transform_params_roundtrip():
+    endog, kwargs, params, _ = _spec("elec_arma21_boxcox")
+    kwargs["damped_trend"] = True
+    params = np.insert(params, 3, 0.95)
+    mod = TBATSModel(endog, concentrate_scale=False, **kwargs)
+    params = np.r_[params, 0.01]
+    assert_allclose(mod.transform_params(mod.untransform_params(params)), params)
+    start = mod.start_params
+    assert_allclose(mod.transform_params(mod.untransform_params(start)), start)
+
+
+def test_not_admissible():
+    endog, kwargs, params, _ = _spec("macro_damped")
+    mod = TBATSModel(endog, **kwargs)
+    bad = params.copy()
+    bad[0] = 3.0
+    assert mod.loglike(bad) == -np.inf
+    mod = TBATSModel(endog, check_admissible=False, **kwargs)
+    assert np.isfinite(mod.loglike(params))
+
+
+def test_fit():
+    endog, kwargs, params, _ = _spec("macro_damped")
+    mod = TBATSModel(endog, **kwargs)
+    res = mod.fit(disp=False)
+    assert isinstance(res._results, TBATSResults)
+    assert res.mle_retvals["converged"]
+    assert res.llf >= mod.loglike(mod.start_params)
+    assert "TBATS(1, {0,0}," in str(res.summary())
+    assert_equal(mod.param_names, ["alpha", "beta", "phi"])
+
+
+def test_pandas():
+    endog, kwargs, params, _ = _spec("elec_boxcox")
+    index = pd.period_range("1995-01", periods=endog.size, freq="M")
+    endog = pd.Series(endog, index=index, name="elec")
+    seeds = _spec("elec_boxcox")[3]
+    mod = TBATSModel(
+        endog,
+        period_names=["year"],
+        initialization_method="known",
+        initial_state=seeds,
+        **kwargs,
+    )
+    res = mod.smooth(params)
+    assert isinstance(res.initial_state, pd.Series)
+    assert_equal(list(res.initial_state.index), mod.state_names[: mod.k_seed_states])
+    assert_equal(list(res.components.columns), ["level", "trend", "year"])
+    assert res.components.index.equals(index)
+    assert res.fittedvalues.index.equals(index)
+    fcast = res.forecast(12)
+    assert fcast.index[0] == index[-1] + 1
+    assert_allclose(fcast, RESULTS_R["elec_boxcox"]["forecast"][:12], rtol=1e-11)
+    assert "gamma1.year" in mod.param_names
+
+
+def test_simulate_box_cox():
+    endog, kwargs, params, _ = _spec("elec_boxcox")
+    mod = TBATSModel(endog, **kwargs)
+    res = mod.filter(params)
+    sim = res.simulate(24, anchor="end", rng=np.random.default_rng(0))
+    assert np.all(sim > 0)
+    # Without shocks, and with the innovation of the last state set to zero,
+    # the simulation is the forecast
+    sim = res.simulate(
+        24,
+        anchor="end",
+        measurement_shocks=np.zeros(24),
+        state_shocks=np.zeros(24),
+        initial_state=res.predicted_state[:, -1],
+    )
+    assert_allclose(sim, res.forecast(24))
+
+
+def test_known_initialization_missing(nullable_dtype):
+    endog, kwargs, params, seeds = _spec("macro_level")
+    endog = pd.Series(np.round(endog[:40] - 3100))
+    endog[5] = np.nan
+    mod = TBATSModel(endog, initialization_method="known", initial_state=[60.0])
+    expected = mod.loglike([1.2])
+    assert np.isfinite(expected)
+    mod = TBATSModel(
+        endog.astype(nullable_dtype),
+        initialization_method="known",
+        initial_state=[60.0],
+    )
+    assert_allclose(mod.loglike([1.2]), expected)
+
+
+@pytest.mark.parametrize(
+    "dtype", [np.int8, np.uint8, np.intp, np.float32, np.float64]
+)
+def test_endog_dtypes(dtype):
+    rng = np.random.default_rng(1234)
+    values = rng.integers(1, 100, size=80)
+    expected = TBATSModel(values.astype(np.float64), periods=[4], harmonics=[1])
+    expected = expected.loglike([0.2, 0.01, 0.02])
+    mod = TBATSModel(values.astype(dtype), periods=[4], harmonics=[1])
+    rtol = 1e-5 if dtype == np.float32 else 1e-12
+    assert_allclose(mod.loglike([0.2, 0.01, 0.02]), expected, rtol=rtol)
+
+
+def test_endog_bool():
+    values = np.random.default_rng(0).integers(0, 2, size=60).astype(bool)
+    mod = TBATSModel(values)
+    expected = TBATSModel(values.astype(np.float64)).loglike([0.1])
+    assert_allclose(mod.loglike([0.1]), expected, rtol=1e-12)
+
+
+def test_clone():
+    endog, kwargs, params, _ = _spec("multi_arma11_trend")
+    mod = TBATSModel(endog, **kwargs)
+    clone = mod.clone(endog[:400])
+    assert clone.nobs == 400
+    assert_equal(clone.param_names, mod.param_names)
+    assert_allclose(clone.periods, mod.periods)
+    mod = TBATSModel(endog[:50])
+    assert not mod.clone(endog[:40]).seasonal
+    with pytest.raises(NotImplementedError):
+        mod.clone(endog[:40], exog=np.ones(40))
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"damped_trend": True}, "damped_trend requires trend"),
+        ({"periods": [12]}, "harmonics is required"),
+        ({"periods": [12], "harmonics": [6]}, "2k"),
+        ({"periods": [12], "harmonics": [0]}, "2k"),
+        ({"periods": [12], "harmonics": [1.5]}, "one integer"),
+        ({"periods": [12, 7], "harmonics": [2]}, "one integer"),
+        ({"periods": [2], "harmonics": [1]}, "larger than 2"),
+        ({"harmonics": [2]}, "require periods"),
+        ({"periods": [12], "harmonics": [2], "period_names": ["a", "b"]}, "one name"),
+        ({"order": (1, -1)}, "non-negative"),
+        ({"box_cox_bounds": (1, 0)}, "lower < upper"),
+        ({"initialization_method": "known"}, "initial_state is required"),
+        ({"initial_state": [1.0]}, "initial_state requires"),
+        ({"initialization_method": "simple"}, "initialization_method"),
+    ],
+)
+def test_invalid_options(kwargs, match):
+    endog = DATA["elec"]
+    with pytest.raises(ValueError, match=match):
+        TBATSModel(endog, **kwargs)
+
+
+def test_invalid_order_type():
+    with pytest.raises(TypeError, match="order"):
+        TBATSModel(DATA["elec"], order=(1.5, 0))
+
+
+def test_invalid_endog():
+    with pytest.raises(ValueError, match="positive"):
+        TBATSModel(DATA["elec"] - 100, box_cox=True)
+    endog = DATA["elec"].copy()
+    endog[10] = np.nan
+    with pytest.raises(ValueError, match="missing values"):
+        TBATSModel(endog)
+    with pytest.raises(ValueError, match="initial_state"):
+        TBATSModel(
+            DATA["elec"], trend=True, initialization_method="known", initial_state=[1]
         )
 
-    def test_conf_int(self):
-        # Forecast confidence intervals
-        ci_95 = self.forecast.conf_int(alpha=0.05)
-        lower = results_predict['%s_lower' % self.name]
-        upper = results_predict['%s_upper' % self.name]
 
-        assert_allclose(ci_95['lower y'], lower.iloc[self.nobs:], rtol=1e-4, atol=1e-3)
-        assert_allclose(ci_95['upper y'], upper.iloc[self.nobs:], rtol=1e-4, atol=1e-3)
-
-    def test_initial_states(self):
-        mask = results_states.columns.str.startswith(self.name)
-        desired = results_states.loc[:, mask].dropna().iloc[0]
-        assert_allclose(self.res.initial_state.iloc[0], desired, rtol=1e-4, atol=1e-3)
-
-    def test_states(self):
-        mask = results_states.columns.str.startswith(self.name)
-        desired = results_states.loc[:, mask].dropna().iloc[1:]
-        assert_allclose(self.res.filtered_state[1:].T, desired, rtol=1e-4, atol=1e-3)
-
-    def test_misc(self):
-        mod = self.res.model
-        assert_equal(mod.k_params, len(mod.start_params))
-        assert_equal(mod.k_params, len(mod.param_names))
-
-        # Smoke test for summary creation
-        self.res.summary()
-
-
-# class TestSESFPPFixed02(CheckTBATSModel):
-#     @classmethod
-#     def setup_class(cls):
-#         # Test simple exponential smoothing (FPP: 7.1) against fpp::ses, with
-#         # a fixed coefficient 0.2 and simple initialization
-#         mod = TBATSModel(oildata, initialization_method='simple')
-#         res = mod.filter([results_params['oil_fpp1']['alpha']])
-
-#         super().setup_class('oil_fpp1', res)
-
-
-# class TestSESFPPFixed06(CheckTBATSModel):
-#     @classmethod
-#     def setup_class(cls):
-#         # Test simple exponential smoothing (FPP: 7.1) against fpp::ses, with
-#         # a fixed coefficient 0.6 and simple initialization
-#         mod = TBATSModel(oildata, initialization_method='simple')
-#         res = mod.filter([results_params['oil_fpp2']['alpha']])
-
-#         super().setup_class('oil_fpp2', res)
-
-
-# class TestSESFPPEstimated(CheckTBATSModel):
-#     @classmethod
-#     def setup_class(cls):
-#         # Test simple exponential smoothing (FPP: 7.1) against fpp::ses, with
-#         # estimated coefficients
-#         mod = TBATSModel(oildata, initialization_method='estimated',
-#                                    concentrate_scale=False)
-#         res = mod.filter([results_params['oil_fpp3']['alpha'],
-#                           results_params['oil_fpp3']['sigma2'],
-#                           results_params['oil_fpp3']['l0']])
-
-#         super().setup_class('oil_fpp3', res)
-
-
-# class TestSESETSEstimated(CheckTBATSModel):
-#     @classmethod
-#     def setup_class(cls):
-#         # Test simple exponential smoothing (FPP: 7.1) against forecast::ets,
-#         # with estimated coefficients
-#         mod = TBATSModel(oildata, initialization_method='estimated',
-#                                    concentrate_scale=False)
-#         res = mod.filter([results_params['oil_ets']['alpha'],
-#                           results_params['oil_ets']['sigma2'],
-#                           results_params['oil_ets']['l0']])
-
-#         super().setup_class('oil_ets', res)
-
-#     def test_mle_estimates(self):
-#         # Test that our fitted coefficients are at least as good as those from
-#         # `ets`
-#         mle_res = self.res.model.fit(disp=0)
-#         assert_(self.res.llf <= mle_res.llf)
-
-
-# class TestHoltFPPFixed(CheckTBATSModel):
-#     @classmethod
-#     def setup_class(cls):
-#         # Test Holt's linear trend method (FPP: 7.2) against fpp::holt,
-#         # with fixed coefficients and simple initialization
-
-#         mod = TBATSModel(air, trend=True, concentrate_scale=False,
-#                                    initialization_method='simple')
-#         # alpha, beta^*
-#         params = [results_params['air_fpp1']['alpha'],
-#                   results_params['air_fpp1']['beta_star'],
-#                   results_params['air_fpp1']['sigma2']]
-#         # beta = alpha * beta^*
-#         params[1] = params[0] * params[1]
-#         res = mod.filter(params)
-
-#         super().setup_class('air_fpp1', res)
-
-#     def test_conf_int(self):
-#         # Note: cannot test against the output of the `holt` command in this
-#         # case, as `holt` seems to have a bug: while it is parametrized in
-#         # terms of `beta_star`, its confidence intervals are computed as though
-#         # beta_star was actually beta = alpha * beta_star.
-#         # Instead, we'll compare against a direct computation as in
-#         # Hyndman et al. (2008) equation (6.1).
-#         j = np.arange(1, 14)
-#         alpha, beta, sigma2 = self.res.params
-#         c = np.r_[0, alpha + beta * j]
-#         se = (sigma2 * (1 + np.cumsum(c**2)))**0.5
-#         assert_allclose(self.forecast.se_mean, se)
-
-
-class TestHoltDampedFPPEstimated(CheckTBATSModel):
-    @classmethod
-    def setup_class(cls):
-        # Test Holt's linear trend method (FPP: 7.2) with a damped trend
-        # against fpp::holt, with estimated coefficients
-
-        mod = TBATSModel(air, trend=True, damped_trend=True,
-                                   concentrate_scale=False)
-        params = [results_params['air_fpp2']['sigma2'],
-                  results_params['air_fpp2']['alpha'],
-                  results_params['air_fpp2']['beta'],
-                  results_params['air_fpp2']['phi'],
-                  results_params['air_fpp2']['l0'],
-                  results_params['air_fpp2']['b0']]
-        res = mod.filter(params)
-
-        super().setup_class('air_fpp2', res)
-
-
-class TestHoltDampedETSEstimated(CheckTBATSModel):
-    @classmethod
-    def setup_class(cls):
-        # Test Holt's linear trend method (FPP: 7.2) with a damped trend
-        # against forecast::ets, with estimated coefficients
-
-        mod = TBATSModel(air, trend=True, damped_trend=True,
-                                   concentrate_scale=False)
-        params = [results_params['air_ets']['sigma2']
-                  ,results_params['air_ets']['alpha'],
-                  results_params['air_ets']['beta'],
-                  results_params['air_ets']['phi'],
-                  results_params['air_ets']['l0'],
-                  results_params['air_ets']['b0']]
-        res = mod.filter(params)
-
-        super().setup_class('air_ets', res)
-
-    def test_mle_estimates(self):
-        # Test that our fitted coefficients are at least as good as those from
-        # `ets`
-        mle_res = self.res.model.fit(disp=0)
-        assert_(self.res.llf <= mle_res.llf)
-
-
-# class TestHoltWintersFPPEstimated(CheckTBATSModel):
-#     @classmethod
-#     def setup_class(cls):
-#         # Test Holt-Winters seasonal method (FPP: 7.5) against fpp::hw,
-#         # with estimated coefficients
-
-#         mod = TBATSModel(aust, trend=True, seasonal=4,
-#                                    concentrate_scale=False)
-#         params = np.r_[
-#             results_params['aust_fpp1']['alpha'],
-#             results_params['aust_fpp1']['beta'],
-#             results_params['aust_fpp1']['gamma'],
-#             results_params['aust_fpp1']['sigma2'],
-#             results_params['aust_fpp1']['l0'],
-#             results_params['aust_fpp1']['b0'],
-#             results_params['aust_fpp1']['s0_0'],
-#             results_params['aust_fpp1']['s0_1'],
-#             results_params['aust_fpp1']['s0_2']]
-#         res = mod.filter(params)
-
-#         super().setup_class('aust_fpp1', res)
-
-
-# class TestHoltWintersETSEstimated(CheckTBATSModel):
-#     @classmethod
-#     def setup_class(cls):
-#         # Test Holt-Winters seasonal method (FPP: 7.5) against forecast::ets,
-#         # with estimated coefficients
-
-#         mod = TBATSModel(aust, trend=True, seasonal=4,
-#                                    concentrate_scale=False)
-#         params = np.r_[
-#             results_params['aust_ets1']['alpha'],
-#             results_params['aust_ets1']['beta'],
-#             results_params['aust_ets1']['gamma'],
-#             results_params['aust_ets1']['sigma2'],
-#             results_params['aust_ets1']['l0'],
-#             results_params['aust_ets1']['b0'],
-#             results_params['aust_ets1']['s0_0'],
-#             results_params['aust_ets1']['s0_1'],
-#             results_params['aust_ets1']['s0_2']]
-#         res = mod.filter(params)
-
-#         super().setup_class('aust_ets1', res)
-
-
-# class TestHoltWintersDampedETSEstimated(CheckTBATSModel):
-#     @classmethod
-#     def setup_class(cls):
-#         # Test Holt-Winters seasonal method (FPP: 7.5) with a damped trend
-#         # against forecast::ets, with estimated coefficients
-
-#         mod = TBATSModel(aust, trend=True, damped_trend=True,
-#                                    seasonal=4, concentrate_scale=False)
-#         params = np.r_[
-#             results_params['aust_ets2']['alpha'],
-#             results_params['aust_ets2']['beta'],
-#             results_params['aust_ets2']['gamma'],
-#             results_params['aust_ets2']['phi'],
-#             results_params['aust_ets2']['sigma2'],
-#             results_params['aust_ets2']['l0'],
-#             results_params['aust_ets2']['b0'],
-#             results_params['aust_ets2']['s0_0'],
-#             results_params['aust_ets2']['s0_1'],
-#             results_params['aust_ets2']['s0_2']]
-#         res = mod.filter(params)
-
-#         super().setup_class('aust_ets2', res)
-
-#     def test_mle_estimates(self):
-#         # Test that our fitted coefficients are at least as good as those from
-#         # `ets`
-#         mle_res = self.res.model.fit(disp=0, maxiter=100)
-#         assert_(self.res.llf <= mle_res.llf)
-
-
-# class TestHoltWintersNoTrendETSEstimated(CheckTBATSModel):
-#     @classmethod
-#     def setup_class(cls):
-#         # Test Holt-Winters seasonal method (FPP: 7.5) with no trend
-#         # against forecast::ets, with estimated coefficients
-
-#         mod = TBATSModel(aust, seasonal=4, concentrate_scale=False)
-#         params = np.r_[
-#             results_params['aust_ets3']['alpha'],
-#             results_params['aust_ets3']['gamma'],
-#             results_params['aust_ets3']['sigma2'],
-#             results_params['aust_ets3']['l0'],
-#             results_params['aust_ets3']['s0_0'],
-#             results_params['aust_ets3']['s0_1'],
-#             results_params['aust_ets3']['s0_2']]
-#         res = mod.filter(params)
-
-#         super().setup_class('aust_ets3', res)
-
-#     def test_conf_int(self):
-#         # `forecast::ets` seems to have a bug in this case related to the
-#         # seasonal component of the standard error computation. From
-#         # Hyndman et al. (2008) Table 6.2, "d_{j,m} = 1 if j = 0 (mod m) and
-#         # 0 otherwise". This implies that the seasonal effect on the standard
-#         # error computation should only start when the j = m (here m = 4) term
-#         # is included in the standard error computation, which happens at the
-#         # fifth forecast (h=5). However, `ets` is starting it at the fourth
-#         # forecast (h=4).
-#         # Instead, we'll compare against a direct computation as in
-#         # Hyndman et al. (2008) equation (6.1).
-#         j = np.arange(1, 5)
-#         alpha, gamma, sigma2 = self.res.params[:3]
-#         c = np.r_[0, alpha + gamma * ((j % 4) == 0).astype(int)]
-#         se = (sigma2 * (1 + np.cumsum(c**2)))**0.5
-#         assert_allclose(self.forecast.se_mean, se)
-
-#     def test_mle_estimates(self):
-#         # Test that our fitted coefficients are at least as good as those from
-#         # `ets`
-#         start_params = [0.5, 0.4, 4, 32, 2.3, -2, -9]
-#         mle_res = self.res.model.fit(start_params, disp=0, maxiter=100)
-#         assert_(self.res.llf <= mle_res.llf)
-
-
-# class CheckKnownInitialization:
-#     @classmethod
-#     def setup_class(cls, mod, start_params):
-#         # Base model, with estimated initialization
-#         # Note: we use start_params here that are pretty close to MLE so that
-#         # tests run quicker.
-#         cls.mod = mod
-#         cls.start_params = start_params
-#         endog = mod.data.orig_endog
-#         cls.res = cls.mod.fit(start_params, disp=0, maxiter=100)
-
-#         # Get the estimated initial parameters
-#         cls.initial_level = cls.res.params.get('initial_level', None)
-#         cls.initial_trend = cls.res.params.get('initial_trend', None)
-#         cls.initial_seasonal = None
-#         if cls.mod.seasonal:
-#             cls.initial_seasonal = (
-#                 [cls.res.params['initial_seasonal']]
-#                 + [cls.res.params['initial_seasonal.L%d' % i]
-#                    for i in range(1, cls.mod.seasonal_periods - 1)])
-
-#         # Get the estimated parameters
-#         cls.params = cls.res.params[:'initial_level'].drop('initial_level')
-#         cls.init_params = cls.res.params['initial_level':]
-
-#         # Create a model with the given known initialization
-#         cls.known_mod = cls.mod.clone(endog, initialization_method='known',
-#                                       initial_level=cls.initial_level,
-#                                       initial_trend=cls.initial_trend,
-#                                       initial_seasonal=cls.initial_seasonal)
-
-#     def test_given_params(self):
-#         # Test fixed initialization with given parameters
-#         # And filter with the given other parameters
-#         known_res = self.known_mod.filter(self.params)
-
-#         assert_allclose(known_res.llf, self.res.llf)
-#         assert_allclose(known_res.predicted_state, self.res.predicted_state)
-#         assert_allclose(known_res.predicted_state_cov,
-#                         self.res.predicted_state_cov)
-#         assert_allclose(known_res.filtered_state, self.res.filtered_state)
-
-#     def test_estimated_params(self):
-#         # Now fit the original model with a fixed initial_level and make sure
-#         # that it gives the same result as the fitted second model
-#         fit_res1 = self.mod.fit_constrained(
-#             self.init_params.to_dict(), start_params=self.start_params,
-#             includes_fixed=True, disp=0)
-#         fit_res2 = self.known_mod.fit(
-#             self.start_params[:'initial_level'].drop('initial_level'), disp=0)
-
-#         assert_allclose(
-#             fit_res1.params[:'initial_level'].drop('initial_level'),
-#             fit_res2.params)
-#         assert_allclose(fit_res1.llf, fit_res2.llf)
-#         assert_allclose(fit_res1.scale, fit_res2.scale)
-#         assert_allclose(fit_res1.predicted_state, fit_res2.predicted_state)
-#         assert_allclose(fit_res1.predicted_state_cov,
-#                         fit_res2.predicted_state_cov)
-#         assert_allclose(fit_res1.filtered_state, fit_res2.filtered_state)
-
-
-# class TestSESKnownInitialization(CheckKnownInitialization):
-#     @classmethod
-#     def setup_class(cls):
-#         mod = TBATSModel(oildata)
-#         start_params = pd.Series([0.8, 440.], index=mod.param_names)
-#         super().setup_class(mod, start_params)
-
-
-# class TestHoltKnownInitialization(CheckKnownInitialization):
-#     @classmethod
-#     def setup_class(cls):
-#         mod = TBATSModel(air, trend=True)
-
-#         start_params = pd.Series(
-#             [0.95, 0.0005, 15., 1.5], index=mod.param_names)
-#         super().setup_class(mod, start_params)
-
-
-# class TestHoltDampedKnownInitialization(CheckKnownInitialization):
-#     @classmethod
-#     def setup_class(cls):
-#         mod = TBATSModel(air, trend=True, damped_trend=True)
-#         start_params = pd.Series(
-#             [0.9, 0.0005, 0.9, 14., 2.], index=mod.param_names)
-#         super().setup_class(mod, start_params)
-
-
-# class TestHoltWintersKnownInitialization(CheckKnownInitialization):
-#     @classmethod
-#     def setup_class(cls):
-#         mod = TBATSModel(aust, trend=True, seasonal=4)
-#         start_params = pd.Series(
-#             [0.0005, 0.0004, 0.5, 33., 0.4, 2.5, -2., -9.],
-#             index=mod.param_names)
-#         super().setup_class(mod, start_params)
-
-
-# class TestHoltWintersDampedKnownInitialization(CheckKnownInitialization):
-#     @classmethod
-#     def setup_class(cls):
-#         mod = TBATSModel(air, trend=True, damped_trend=True,
-#                                    seasonal=4)
-#         start_params = pd.Series(
-#             [0.0005, 0.0004, 0.0005, 0.95, 17.0, 1.5, -0.2, 0.1, 0.4],
-#             index=mod.param_names)
-#         super().setup_class(mod, start_params)
-
-
-# class TestHoltWintersNoTrendKnownInitialization(CheckKnownInitialization):
-#     @classmethod
-#     def setup_class(cls):
-#         mod = TBATSModel(aust, seasonal=4)
-#         start_params = pd.Series(
-#             [0.5, 0.49, 30., 2., -2, -9], index=mod.param_names)
-#         super().setup_class(mod, start_params)
-
-
-# class CheckHeuristicInitialization:
-#     @classmethod
-#     def setup_class(cls, mod):
-#         cls.mod = mod
-#         cls.res = cls.mod.filter(cls.mod.start_params)
-
-#         # Save the heuristic values
-#         init_heuristic = np.r_[cls.mod._initial_level]
-#         if cls.mod.trend:
-#             init_heuristic = np.r_[init_heuristic, cls.mod._initial_trend]
-#         if cls.mod.seasonal:
-#             init_heuristic = np.r_[init_heuristic, cls.mod._initial_seasonal]
-#         cls.init_heuristic = init_heuristic
-
-#         # Create a model with the given known initialization
-#         endog = cls.mod.data.orig_endog
-#         initial_seasonal = cls.mod._initial_seasonal
-#         cls.known_mod = cls.mod.clone(endog, initialization_method='known',
-#                                       initial_level=cls.mod._initial_level,
-#                                       initial_trend=cls.mod._initial_trend,
-#                                       initial_seasonal=initial_seasonal)
-#         cls.known_res = cls.mod.filter(cls.mod.start_params)
-
-
-# class TestSESHeuristicInitialization(CheckHeuristicInitialization):
-#     @classmethod
-#     def setup_class(cls):
-#         mod = TBATSModel(oildata, initialization_method='heuristic')
-#         super().setup_class(mod)
-
-#     def test_heuristic(self):
-#         # See Hyndman et al. (2008), section 2.6
-#         nobs = 10
-#         exog = np.c_[np.ones(nobs), np.arange(nobs) + 1]
-#         desired = np.linalg.pinv(exog).dot(oildata.values[:nobs])[0]
-#         assert_allclose(self.init_heuristic, desired)
-
-
-# class TestHoltHeuristicInitialization(CheckHeuristicInitialization):
-#     @classmethod
-#     def setup_class(cls):
-#         mod = TBATSModel(air, trend=True,
-#                                    initialization_method='heuristic')
-#         super().setup_class(mod)
-
-#     def test_heuristic(self):
-#         # See Hyndman et al. (2008), section 2.6
-#         nobs = 10
-#         exog = np.c_[np.ones(nobs), np.arange(nobs) + 1]
-#         desired = np.linalg.pinv(exog).dot(air.values[:nobs])
-#         assert_allclose(self.init_heuristic, desired)
-
-
-# class TestHoltDampedHeuristicInitialization(CheckHeuristicInitialization):
-#     @classmethod
-#     def setup_class(cls):
-#         mod = TBATSModel(air, trend=True, damped_trend=True,
-#                                    initialization_method='heuristic')
-#         super().setup_class(mod)
-
-#     def test_heuristic(self):
-#         TestHoltHeuristicInitialization.test_heuristic(self)
-
-
-# class TestHoltWintersHeuristicInitialization(CheckHeuristicInitialization):
-#     @classmethod
-#     def setup_class(cls):
-#         mod = TBATSModel(aust, trend=True, seasonal=4,
-#                                    initialization_method='heuristic')
-#         super().setup_class(mod)
-
-#     def test_heuristic(self):
-#         # See Hyndman et al. (2008), section 2.6
-
-#         # Get trend from 2x4 MA filter
-#         trend = (aust[:20].rolling(4).mean()
-#                           .rolling(2).mean().shift(-2).dropna())
-#         nobs = 10
-#         exog = np.c_[np.ones(nobs), np.arange(nobs) + 1]
-#         desired = np.linalg.pinv(exog).dot(trend[:nobs])
-#         if not self.mod.trend:
-#             desired = desired[:1]
-
-#         # Get seasonal initial states
-#         detrended = aust - trend
-#         initial_seasonal = np.nanmean(detrended.values.reshape(6, 4), axis=0)
-#         # The above command gets seasonals for observations 1, 2, 3, 4.
-#         # Lagging these four periods gives us initial seasonals for lags
-#         # L3, L2, L1, L0, but the state vector is ordered L0, L1, L2, L3, so we
-#         # need to reverse the order of this vector.
-#         initial_seasonal = initial_seasonal[::-1]
-#         desired = np.r_[desired, initial_seasonal - np.mean(initial_seasonal)]
-
-#         assert_allclose(self.init_heuristic, desired)
-
-
-# class TestHoltWintersDampedHeuristicInitialization(
-#         CheckHeuristicInitialization):
-#     @classmethod
-#     def setup_class(cls):
-#         mod = TBATSModel(aust, trend=True, damped_trend=True,
-#                                    seasonal=4,
-#                                    initialization_method='heuristic')
-#         super().setup_class(mod)
-
-#     def test_heuristic(self):
-#         TestHoltWintersHeuristicInitialization.test_heuristic(self)
-
-
-# class TestHoltWintersNoTrendHeuristicInitialization(
-#         CheckHeuristicInitialization):
-#     @classmethod
-#     def setup_class(cls):
-#         mod = TBATSModel(aust, seasonal=4,
-#                                    initialization_method='heuristic')
-#         super().setup_class(mod)
-
-#     def test_heuristic(self):
-#         TestHoltWintersHeuristicInitialization.test_heuristic(self)
-
-
-# def test_concentrated_initialization():
-#     # Compare a model where initialization is concentrated out versus
-#     # numarical maximum likelihood estimation
-#     mod1 = TBATSModel(oildata, initialization_method='concentrated')
-#     mod2 = TBATSModel(oildata)
-
-#     # First, fix the other parameters at a particular value
-#     res1 = mod1.filter([0.1])
-#     res2 = mod2.fit_constrained({'smoothing_level': 0.1}, disp=0)
-
-#     # Alternatively, estimate the remaining parameters
-#     res1 = mod1.fit(disp=0)
-#     res2 = mod2.fit(disp=0)
-
-#     assert_allclose(res1.llf, res2.llf)
-#     assert_allclose(res1.initial_state, res2.initial_state, rtol=1e-5)
-
-
-class CheckConcentratedInitialization:
-    @classmethod
-    def setup_class(cls, mod, start_params=None, atol=0, rtol=1e-7):
-        # Note: because of the different computations methods (linear
-        # regression in the concentrated case versus numerical MLE in the base
-        # case), we have relatively large tolerances for these tests,
-        # particularly when the other parameters are estimated, and we specify
-        # start parameters relatively close to the MLE to avoid problems with
-        # the methods finding different local maxima.
-        cls.start_params = start_params
-        cls.atol = atol
-        cls.rtol = rtol
-
-        # Compare a model where initialization is concentrated out versus
-        # numarical maximum likelihood estimation
-        cls.mod = mod
-        cls.conc_mod = mod.clone(mod.data.orig_endog,
-                                 initialization_method='concentrated')
-
-        # Generate some fixed parameters
-        cls.params = pd.Series([0.5, 0.2, 0.2, 0.95], index=[
-            'smoothing_level', 'smoothing_trend', 'smoothing_seasonal',
-            'damping_trend'])
-
-        drop = []
-        if not cls.mod.trend:
-            drop += ['smoothing_trend', 'damping_trend']
-        elif not cls.mod.damped_trend:
-            drop += ['damping_trend']
-        if not cls.mod.seasonal:
-            drop += ['smoothing_seasonal']
-        cls.params.drop(drop, inplace=True)
-
-    def test_given_params(self):
-        # First, fix the other parameters at a particular value
-        # (for the non-concentrated model, we need to fit the inital values
-        # directly by MLE)
-        res = self.mod.fit_constrained(self.params.to_dict(), disp=0)
-        conc_res = self.conc_mod.filter(self.params.values)
-
-        assert_allclose(conc_res.llf, res.llf, atol=self.atol, rtol=self.rtol)
-        assert_allclose(conc_res.initial_state, res.initial_state,
-                        atol=self.atol, rtol=self.rtol)
-
-    def test_estimated_params(self):
-        # Alternatively, estimate the remaining parameters
-        res = self.mod.fit(self.start_params, disp=0, maxiter=100)
-        np.set_printoptions(suppress=True)
-        conc_res = self.conc_mod.fit(self.start_params[:len(self.params)],
-                                     disp=0)
-
-        assert_allclose(conc_res.llf, res.llf, atol=self.atol, rtol=self.rtol)
-        assert_allclose(conc_res.initial_state, res.initial_state,
-                        atol=self.atol, rtol=self.rtol)
-
-
-# class TestSESConcentratedInitialization(CheckConcentratedInitialization):
-#     @classmethod
-#     def setup_class(cls):
-#         mod = TBATSModel(oildata)
-#         start_params = pd.Series([0.85, 447.], index=mod.param_names)
-#         super().setup_class(mod, start_params=start_params, rtol=1e-5)
-
-
-# class TestHoltConcentratedInitialization(CheckConcentratedInitialization):
-#     @classmethod
-#     def setup_class(cls):
-#         mod = TBATSModel(air, trend=True)
-#         start_params = pd.Series(
-#             [0.95, 0.0005, 15., 1.5], index=mod.param_names)
-#         super().setup_class(mod, start_params=start_params, rtol=1e-4)
-
-
-# class TestHoltDampedConcentratedInitialization(
-#         CheckConcentratedInitialization):
-#     @classmethod
-#     def setup_class(cls):
-#         mod = TBATSModel(air, trend=True, damped_trend=True)
-#         start_params = pd.Series(
-#             [0.95, 0.0005,  0.9, 15.,  2.5], index=mod.param_names)
-#         super().setup_class(mod, start_params=start_params, rtol=1e-1)
-
-
-# class TestHoltWintersConcentratedInitialization(
-#         CheckConcentratedInitialization):
-#     @classmethod
-#     def setup_class(cls):
-#         mod = TBATSModel(aust, trend=True, seasonal=4)
-#         start_params = pd.Series(
-#             [0.0005, 0.0004, 0.0002, 33., 0.4, 2.2, -2., -9.3],
-#             index=mod.param_names)
-#         super().setup_class(mod, start_params=start_params, rtol=1e-3)
-
-
-# class TestHoltWintersDampedConcentratedInitialization(
-#         CheckConcentratedInitialization):
-#     @classmethod
-#     def setup_class(cls):
-#         mod = TBATSModel(aust, trend=True, damped_trend=True,
-#                                    seasonal=4)
-#         start_params = pd.Series(
-#             [0.0005, 0.0004, 0.0005, 0.95, 17.0, 1.5, -0.2, 0.1, 0.4],
-#             index=mod.param_names)
-#         super().setup_class(mod, start_params=start_params, rtol=1e-1)
-
-
-# class TestHoltWintersNoTrendConcentratedInitialization(
-#         CheckConcentratedInitialization):
-#     @classmethod
-#     def setup_class(cls):
-#         mod = TBATSModel(aust, seasonal=4)
-#         start_params = pd.Series(
-#             [0.5, 0.49, 32., 2.3, -2.1, -9.3], index=mod.param_names)
-#         super().setup_class(mod, start_params=start_params, rtol=1e-4)
-
-
-# class TestMultiIndex(CheckTBATSModel):
-#     @classmethod
-#     def setup_class(cls):
-#         oildata_copy = oildata.copy()
-#         oildata_copy.name = ("oil", "data")
-#         mod = TBATSModel(oildata_copy,
-#                                    initialization_method='simple')
-#         res = mod.filter([results_params['oil_fpp2']['alpha']])
-
-#         super().setup_class('oil_fpp2', res)
-
-#     def test_conf_int(self):
-#         # Forecast confidence intervals
-#         ci_95 = self.forecast.conf_int(alpha=0.05)
-#         lower = results_predict['%s_lower' % self.name]
-#         upper = results_predict['%s_upper' % self.name]
-#         assert_allclose(ci_95["lower ('oil', 'data')"], lower.iloc[self.nobs:])
-#         assert_allclose(ci_95["upper ('oil', 'data')"], upper.iloc[self.nobs:])
-
-
-# def test_invalid():
-#     # Tests for invalid model specifications that raise ValueErrors
-#     with pytest.raises(
-#             ValueError, match='Cannot have a seasonal period of 1.'):
-#         mod = TBATSModel(aust, seasonal=1)
-
-#     with pytest.raises(TypeError, match=(
-#             'seasonal must be integer_like'
-#             r' \(int or np.integer, but not bool or timedelta64\) or None')):
-#         mod = TBATSModel(aust, seasonal=True)
-
-#     with pytest.raises(
-#             ValueError, match='Invalid initialization method "invalid".'):
-#         mod = TBATSModel(aust, initialization_method='invalid')
-
-#     with pytest.raises(ValueError, match=(
-#             '`initial_level` argument must be provided'
-#             ' when initialization method is set to'
-#             ' "known".')):
-#         mod = TBATSModel(aust, initialization_method='known')
-
-#     with pytest.raises(ValueError, match=(
-#             '`initial_trend` argument must be provided'
-#             ' for models with a trend component when'
-#             ' initialization method is set to "known".')):
-#         mod = TBATSModel(
-#             aust, trend=True, initialization_method='known', initial_level=0)
-
-#     with pytest.raises(ValueError, match=(
-#             '`initial_seasonal` argument must be provided'
-#             ' for models with a seasonal component when'
-#             ' initialization method is set to "known".')):
-#         mod = TBATSModel(
-#             aust, seasonal=4, initialization_method='known', initial_level=0)
-
-#     for arg in ['initial_level', 'initial_trend', 'initial_seasonal']:
-#         msg = ('Cannot give `%s` argument when initialization is "estimated"'
-#                % arg)
-#         with pytest.raises(ValueError, match=msg):
-#             mod = TBATSModel(aust, **{arg: 0})
-
-#     with pytest.raises(ValueError, match=(
-#             'Invalid length of initial seasonal values. Must be'
-#             ' one of s or s-1, where s is the number of seasonal'
-#             ' periods.')):
-#         mod = TBATSModel(
-#             aust, seasonal=4, initialization_method='known', initial_level=0,
-#             initial_seasonal=0)
-
-#     with pytest.raises(NotImplementedError,
-#                        match='TBATSModel does not support `exog`.'):
-#         mod = TBATSModel(aust)
-#         mod.clone(aust, exog=air)
-
-
-# def test_parameterless_model(reset_randomstate):
-#     # GH 6687
-#     x = np.cumsum(np.random.standard_normal(1000))
-#     ses = TBATSModel(x, initial_level=x[0],
-#                                initialization_method="known")
-#     with ses.fix_params({'smoothing_level': 0.5}):
-#         res = ses.fit()
-#     assert np.isnan(res.bse).all()
-#     assert res.fixed_params == ["smoothing_level"]
+@pytest.mark.matplotlib
+def test_plot_components(close_figures):
+    _, res = _known_results("multi_arma")
+    fig = res.plot_components()
+    # observed, level, two seasonal periods, ARMA error and residuals
+    assert len(fig.axes) == 6
