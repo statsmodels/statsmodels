@@ -10,7 +10,6 @@ import warnings
 import numpy as np
 import pandas as pd
 from scipy.linalg import block_diag
-from scipy.special import expit, logit
 from scipy.stats import norm
 
 from statsmodels.base.data import PandasData
@@ -56,11 +55,19 @@ _box_cox = BoxCox()
 
 
 def _constrain_bound(x, lower, upper):
-    return expit(x) * (upper - lower) + lower
+    # A bounded parameter is optimized on its own scale, and is on its bound
+    # outside of it, where loglike subtracts a penalty (see
+    # TBATSModel._bound_penalty). A logistic map would make the likelihood
+    # flat near the bound, where Nelder-Mead does not converge.
+    if np.real(x) < lower:
+        return lower
+    if np.real(x) > upper:
+        return upper
+    return x
 
 
 def _unconstrain_bound(x, lower, upper):
-    return logit((x - lower) / (upper - lower))
+    return np.clip(x, lower, upper)
 
 
 def _trigonometric_seasonal(periods, harmonics):
@@ -548,6 +555,27 @@ class TBATSModel(InnovationsMLEModel):
             scale.append(0.01)
         return np.array(scale)
 
+    def _bound_penalty(self, params, includes_fixed):
+        # The distance of the bounded unconstrained parameters outside of
+        # their bounds, where transform_params puts them on the bound
+        params = np.asarray(params)
+        if not includes_fixed and self._has_fixed_params:
+            full = np.full(len(self.param_names), np.nan)
+            full[self._free_params_index] = np.real(params)
+            params = full
+        penalty = 0.0
+        bounds = []
+        if self.box_cox:
+            bounds.append((0, *self.box_cox_bounds))
+        if self.damped_trend:
+            bounds.append((self.param_names.index("phi"), *_PHI_BOUNDS))
+        for i, lower, upper in bounds:
+            # Fixed parameters are NaN here, and are not penalized
+            x = np.real(params[i]) * self._param_scale[i]
+            if not np.isnan(x):
+                penalty += max(lower - x, 0.0) + max(x - upper, 0.0)
+        return penalty
+
     @property
     def start_params(self):
         """(array) Starting parameters for maximum likelihood estimation."""
@@ -756,9 +784,16 @@ class TBATSModel(InnovationsMLEModel):
             *args,
             **kwargs,
         )
+        penalty = 0.0
+        if not transformed:
+            penalty = self.nobs * self._bound_penalty(params, includes_fixed)
+            if not np.isfinite(penalty):
+                return -np.inf
         params = self.handle_params(
             params, transformed=transformed, includes_fixed=includes_fixed
         )
+        if not np.all(np.isfinite(params)):
+            return -np.inf
         if self.check_admissible:
             self._update_matrices(params)
             if not self._check_admissible():
@@ -772,7 +807,7 @@ class TBATSModel(InnovationsMLEModel):
         )
         if self.box_cox:
             llf = llf + np.sum(self._box_cox_jacobian(params))
-        return llf
+        return llf - penalty
 
     @Appender(MLEModel.loglikeobs.__doc__)
     def loglikeobs(

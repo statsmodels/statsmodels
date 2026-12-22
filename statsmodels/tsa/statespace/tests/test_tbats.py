@@ -355,6 +355,37 @@ def test_transform_params_roundtrip():
     assert_allclose(mod.transform_params(mod.untransform_params(start)), start)
 
 
+@pytest.mark.parametrize("bound", ["lambda", "phi"])
+def test_parameters_on_bound(bound):
+    # Estimates on a bound (lambda = 0 is common, and was the optimum of
+    # daily electricity demand) have finite unconstrained values, and fit
+    # starts from them; the loglikelihood is lower outside of the bounds
+    endog, kwargs, params, _ = _spec("elec_boxcox")
+    kwargs["damped_trend"] = True
+    mod = TBATSModel(endog, **kwargs)
+    # lambda, alpha, beta, phi, gamma
+    params = np.insert(params, 3, 0.98)
+    index = mod.param_names.index(bound)
+    params[index] = 0.0 if bound == "lambda" else 1.0
+    unconstrained = mod.untransform_params(params)
+    assert np.all(np.isfinite(unconstrained))
+    assert_allclose(mod.transform_params(unconstrained), params)
+    res = mod.fit(start_params=params, disp=False)
+    assert np.isfinite(res.llf)
+    assert res.llf >= mod.loglike(params)
+    # Outside of the bounds, the parameter is on the bound and the
+    # loglikelihood is lower
+    llf = mod.loglike(unconstrained, transformed=False)
+    outside = unconstrained.copy()
+    outside[index] += -1.0 if bound == "lambda" else 1.0
+    assert_allclose(mod.transform_params(outside), params)
+    assert mod.loglike(outside, transformed=False) < llf
+    outside[index] = np.nan
+    assert mod.loglike(outside, transformed=False) == -np.inf
+    outside[index] = -np.inf if bound == "lambda" else np.inf
+    assert mod.loglike(outside, transformed=False) == -np.inf
+
+
 def test_not_admissible():
     endog, kwargs, params, _ = _spec("macro_damped")
     mod = TBATSModel(endog, **kwargs)
