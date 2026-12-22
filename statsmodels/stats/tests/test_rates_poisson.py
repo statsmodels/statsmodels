@@ -3026,6 +3026,54 @@ def test_nonequivalence_poisson_title_and_hypotheses():
     assert "Non-equivalence" in res.title
 
 
+_NONEQUIV_COUNTS = {
+    "rate1-larger": (60, 51, 30, 54),
+    "rate1-smaller": (30, 54, 60, 51),
+}
+_NONEQUIV_MARGINS = [("ratio", 0.8, 1.25), ("diff", -0.2, 0.2)]
+
+
+@pytest.mark.parametrize("compare, low, upp", _NONEQUIV_MARGINS)
+@pytest.mark.parametrize("order", ["rate1-larger", "rate1-smaller"])
+def test_nonequivalence_poisson_statistic_of_smaller_pvalue(order, compare, low, upp):
+    # the statistic was the one of the one-sided test with the larger p-value,
+    # while the p-value is twice the smaller one-sided p-value
+    counts = _NONEQUIV_COUNTS[order]
+    res = nonequivalence_poisson_2indep(*counts, low, upp, compare=compare)
+    kwds = {"method": "score", "compare": compare}
+    at_low = smr.test_poisson_2indep(*counts, value=low, alternative="smaller", **kwds)
+    at_upp = smr.test_poisson_2indep(*counts, value=upp, alternative="larger", **kwds)
+    # a larger rate1 rejects at the upper margin, a smaller one at the lower
+    expected, other = (at_upp, at_low) if order == "rate1-larger" else (at_low, at_upp)
+    assert expected.pvalue < 0.01
+    assert other.pvalue > 0.99
+    assert_allclose(res.statistic, expected.statistic, rtol=1e-13)
+    assert_allclose(res.pvalue, 2 * expected.pvalue, rtol=1e-13)
+
+
+@pytest.mark.parametrize("compare, low, upp", _NONEQUIV_MARGINS)
+def test_nonequivalence_poisson_statistic_of_smaller_pvalue_vectorized(
+    compare, low, upp
+):
+    # one element rejects at each margin: each gets the statistic of its own
+    # one-sided test with the smaller p-value
+    cases = [_NONEQUIV_COUNTS["rate1-larger"], _NONEQUIV_COUNTS["rate1-smaller"]]
+    # count1, exposure1, count2 and exposure2 as arrays
+    arrays = [np.array(x) for x in zip(*cases, strict=True)]
+    res = nonequivalence_poisson_2indep(*arrays, low, upp, compare=compare)
+    kwds = {"method": "score", "compare": compare}
+    at_upp = smr.test_poisson_2indep(*cases[0], value=upp, alternative="larger", **kwds)
+    at_low = smr.test_poisson_2indep(
+        *cases[1], value=low, alternative="smaller", **kwds
+    )
+    assert_allclose(res.statistic, [at_upp.statistic, at_low.statistic], rtol=1e-13)
+    assert_allclose(res.pvalue, [2 * at_upp.pvalue, 2 * at_low.pvalue], rtol=1e-13)
+    # the same as the scalar tests, element by element
+    for i, counts in enumerate(cases):
+        scalar = nonequivalence_poisson_2indep(*counts, low, upp, compare=compare)
+        assert_allclose(res.statistic[i], scalar.statistic, rtol=1e-13)
+
+
 @pytest.mark.parametrize(
     "kwds, power_ref",
     [
