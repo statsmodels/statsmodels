@@ -803,14 +803,33 @@ class AutoReg(tsa_model.TimeSeriesModel):
             _exog = _to_float(exog)
         else:
             _exog = array_like(exog, "exog", ndim=2, optional=True)
-        if isinstance(exog_oos, pd.DataFrame):
-            _exog_oos = _to_float(exog_oos)
-        else:
-            _exog_oos = array_like(exog_oos, "exog_oos", ndim=2, optional=True)
+        _exog_oos = self._oos_array(exog_oos)
         start = 0 if start is None else start
         end = self.endog.shape[0] - 1 if end is None else end
         start, end, num_oos, _ = self._get_prediction_index(start, end)
         return params, _exog, _exog_oos, start, end, num_oos
+
+    @staticmethod
+    def _oos_array(exog_oos):
+        if isinstance(exog_oos, pd.DataFrame):
+            return _to_float(exog_oos)
+        return array_like(exog_oos, "exog_oos", ndim=2, optional=True)
+
+    def _match_exog_oos(self, exog_oos, converted, num_oos, k_exog=None):
+        """
+        Match the labels of exog_oos, as passed, to the forecasts
+
+        Called once the checks of exog_oos have passed. Returns `converted`,
+        exog_oos as the checks left it, or exog_oos converted again after
+        its rows (and columns, if `k_exog` is given) were reordered.
+        """
+        if num_oos == 0 or not isinstance(exog_oos, (pd.Series, pd.DataFrame)):
+            return converted
+        # The rows of exog_oos are the periods after the sample
+        matched = self._match_new_exog(exog_oos, len(exog_oos), "exog_oos", k_exog)
+        if matched is exog_oos:
+            return converted
+        return self._oos_array(matched)
 
     def _parse_dynamic(self, dynamic, start):
         if isinstance(dynamic, (str, bytes, pd.Timestamp, dt.datetime, pd.Period)):
@@ -896,6 +915,17 @@ class AutoReg(tsa_model.TimeSeriesModel):
             model was created, and at least as many rows as the number of
             out-of-sample forecasts.
 
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the forecasts. After statsmodels 0.18 is released, its index
+               is matched to the index of these periods (if the model has a
+               date or range index) and the columns of a DataFrame to the
+               exog names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
+
         Returns
         -------
         predictions : ndarray or Series
@@ -903,6 +933,7 @@ class AutoReg(tsa_model.TimeSeriesModel):
             forecasts.
         """
 
+        exog_oos_in = exog_oos
         params, exog, exog_oos, start, end, num_oos = self._prepare_prediction(
             params, exog, exog_oos, start, end
         )
@@ -937,6 +968,9 @@ class AutoReg(tsa_model.TimeSeriesModel):
                     "but must have at least {0}."
                 )
                 raise ValueError(msg.format(num_oos, exog_oos.shape[0]))
+            exog_oos = self._match_exog_oos(
+                exog_oos_in, exog_oos, num_oos, self.exog.shape[1]
+            )
 
         if is_bool_like(dynamic, strict=True):
             dynamic = bool(dynamic)
@@ -1569,6 +1603,17 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
             model was created, and at least as many rows as the number of
             out-of-sample forecasts.
 
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the forecasts. After statsmodels 0.18 is released, its index
+               is matched to the index of these periods (if the model has a
+               date or range index) and the columns of a DataFrame to the
+               exog names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
+
         Returns
         -------
         PredictionResults
@@ -1624,6 +1669,17 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         exog : array_like, optional
             Exogenous values to use out-of-sample. Must have same number of
             columns as original exog data and at least `steps` rows
+
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the forecasts. After statsmodels 0.18 is released, its index
+               is matched to the index of these periods (if the model has a
+               date or range index) and the columns of a DataFrame to the
+               exog names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
 
         Returns
         -------

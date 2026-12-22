@@ -845,6 +845,16 @@ class ARDL(AutoReg):
                another order gave wrong forecasts. Values for a 1-d array
                or Series exog raised an IndexError. Column names of
                different types, such as 0 and "b", raised a TypeError.
+
+            .. deprecated:: 0.16.0
+
+               The rows of a Series or DataFrame are paired with the periods
+               after the sample by position, with a ``LabelMatchingWarning``
+               where matching by label would change the forecasts. After
+               statsmodels 0.18 is released, its index is matched to the
+               index of these periods (if the model has a date or range
+               index), as it is now with the option ``future.match_labels``
+               (see :ref:`labelled_inputs`).
         fixed : array_like, optional
             A replacement fixed array.  Must have the same shape as the
             fixed data array used when the model was created.
@@ -860,6 +870,7 @@ class ARDL(AutoReg):
             Array of out of in-sample predictions and / or out-of-sample
             forecasts.
         """
+        exog_oos_in = exog_oos
         params, exog, exog_oos, start, end, num_oos = self._prepare_prediction(
             params, exog, exog_oos, start, end
         )
@@ -947,6 +958,11 @@ class ARDL(AutoReg):
                     f"fixed_oos must have at least {num_oos} observations "
                     f"to produce {num_oos} forecasts."
                 )
+        if exog_oos is not None:
+            # check_exog selected the columns of a DataFrame by name
+            matched = self._match_exog_oos(exog_oos_in, exog_oos, num_oos)
+            if matched is not exog_oos:
+                exog_oos = check_exog(matched, "exog_oos", self.data.orig_exog, False)
         # Extend exog_oos if fcast is valid for horizon but no exog_oos given
         if self.exog is not None and exog_oos is None and num_oos:
             exog_oos = np.full((num_oos, self.exog.shape[1]), np.nan)
@@ -1229,6 +1245,16 @@ class ARDLResults(AutoRegResults):
                another order gave wrong forecasts. Values for a 1-d array
                or Series exog raised an IndexError. Column names of
                different types, such as 0 and "b", raised a TypeError.
+
+            .. deprecated:: 0.16.0
+
+               The rows of a Series or DataFrame are paired with the periods
+               after the sample by position, with a ``LabelMatchingWarning``
+               where matching by label would change the forecasts. After
+               statsmodels 0.18 is released, its index is matched to the
+               index of these periods (if the model has a date or range
+               index), as it is now with the option ``future.match_labels``
+               (see :ref:`labelled_inputs`).
         fixed : array_like, optional
             Fixed values to use out-of-sample. Must have same number of
             columns as original fixed data and at least `steps` rows
@@ -1492,6 +1518,16 @@ class ARDLResults(AutoRegResults):
                another order gave wrong forecasts. Values for a 1-d array
                or Series exog raised an IndexError. Column names of
                different types, such as 0 and "b", raised a TypeError.
+
+            .. deprecated:: 0.16.0
+
+               The rows of a Series or DataFrame are paired with the periods
+               after the sample by position, with a ``LabelMatchingWarning``
+               where matching by label would change the forecasts. After
+               statsmodels 0.18 is released, its index is matched to the
+               index of these periods (if the model has a date or range
+               index), as it is now with the option ``future.match_labels``
+               (see :ref:`labelled_inputs`).
         fixed : array_like, optional
             A replacement fixed array.  Must have the same shape as the
             fixed data array used when the model was created.

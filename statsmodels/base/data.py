@@ -65,7 +65,9 @@ def _match_endog_exog(endog, exog):
     # the sizes are checked later
     if len(endog) == len(labels) and not endog.index.equals(labels):
         endog = endog.set_axis(labels, axis=0)
-    if len(exog) == len(labels) and not exog.index.equals(labels):
+    # also when the labels are equal: reordered rows have the labels of endog
+    # without its freq, which a time series model reads from exog
+    if len(exog) == len(labels) and exog.index is not labels:
         exog = exog.set_axis(labels, axis=0)
     return endog, exog
 

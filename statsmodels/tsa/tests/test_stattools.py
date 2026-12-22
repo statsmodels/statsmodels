@@ -19,6 +19,7 @@ import pytest
 from scipy import stats
 from scipy.interpolate import interp1d
 
+from statsmodels import option_context
 from statsmodels.datasets import macrodata, modechoice, nile, randhie, sunspots
 from statsmodels.regression.linear_model import OLS, yule_walker
 from statsmodels.tools.sm_exceptions import (
@@ -27,6 +28,7 @@ from statsmodels.tools.sm_exceptions import (
     EstimationWarning,
     InfeasibleTestError,
     InterpolationWarning,
+    LabelMatchingWarning,
     MissingDataError,
     SingularMatrixWarning,
 )
@@ -5873,3 +5875,133 @@ def test_leybourne_bool_arlags(arlags):
     x = np.random.default_rng(20261126).standard_normal(200).cumsum()
     with pytest.raises(ValueError, match="arlags must be an integer"):
         leybourne(x, arlags=arlags)
+
+
+# Labelled inputs. The series are paired by position, with a
+# LabelMatchingWarning where matching the others to the index of the first
+# changes the result, and matched with the option future.match_labels on. The
+# expected values are those of the series put in order by hand.
+def _label_series():
+    rng = np.random.default_rng(20261221)
+    nobs = 60
+    x = rng.standard_normal(nobs)
+    y = 0.6 * np.r_[0.0, x[:-1]] + rng.standard_normal(nobs)
+    walk = rng.standard_normal(nobs).cumsum()
+    cointegrated = 0.8 * walk + rng.standard_normal(nobs)
+    forecast_a = y + 0.8 * rng.standard_normal(nobs)
+    forecast_b = y + 1.2 * rng.standard_normal(nobs)
+    return {
+        "ccovf": [x, y],
+        "ccf": [x, y],
+        "pccf": [x, y],
+        "coint": [walk, cointegrated],
+        "diebold_mariano_test": [y, forecast_a, forecast_b],
+        "clark_west_test": [y, forecast_a, forecast_b],
+    }
+
+
+def _label_statistic(res):
+    return np.array([res.statistic, res.pvalue])
+
+
+LABEL_SITES = {
+    "ccovf": lambda *s: ccovf(*s)[:6],
+    "ccf": lambda *s: ccf(*s, nlags=6),
+    "pccf": lambda *s: pccf(*s, nlags=4),
+    "coint": lambda *s: np.array(coint(*s)[:2]),
+    "diebold_mariano_test": lambda *s: _label_statistic(diebold_mariano_test(*s)),
+    "clark_west_test": lambda *s: _label_statistic(clark_west_test(*s)),
+}
+LABEL_INDEX = pd.Index([f"t{i}" for i in range(60)])
+LABEL_PERM = np.random.default_rng(1221).permutation(60)
+
+
+def _label_call(site, series):
+    return LABEL_SITES[site](*series)
+
+
+def _labelled(values, index=LABEL_INDEX):
+    return [pd.Series(v, index=index) for v in values]
+
+
+def _reorder_last(series):
+    return series[:-1] + [series[-1].iloc[LABEL_PERM]]
+
+
+def _check_label_warnings(record):
+    found = [w for w in record if issubclass(w.category, LabelMatchingWarning)]
+    assert len(found) == 1
+    assert found[0].filename == __file__
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize(
+    "case", ["arrays", "identical", "default index", "default first", "list"]
+)
+@pytest.mark.parametrize("site", list(LABEL_SITES))
+def test_labelled_series_unchanged(site, case, option):
+    values = _label_series()[site]
+    expected = _label_call(site, values)
+    if case == "identical":
+        series = _labelled(values)
+    elif case == "default index":
+        series = _labelled(values[:1]) + _labelled(values[1:], None)
+    elif case == "default first":
+        series = _labelled(values[:1], None) + _labelled(values[1:])
+    elif case == "list":
+        series = _labelled(values[:1]) + [list(v) for v in values[1:]]
+    else:
+        series = values
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        actual = _label_call(site, series)
+    assert_allclose(actual, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("default", [False, True], ids=["labels", "default index"])
+@pytest.mark.parametrize("site", list(LABEL_SITES))
+def test_labelled_series_reordered(site, default):
+    values = _label_series()[site]
+    index = None if default else LABEL_INDEX
+    reordered = _reorder_last(_labelled(values, index))
+    positional = _label_call(site, [np.asarray(s) for s in reordered])
+    with pytest.warns(LabelMatchingWarning, match=f"{site} pairs") as record:
+        actual = _label_call(site, reordered)
+    _check_label_warnings(record)
+    assert_allclose(actual, positional, rtol=1e-12)
+    with option_context("future.match_labels", True):
+        actual = _label_call(site, reordered)
+    assert_allclose(actual, _label_call(site, values), rtol=1e-12)
+    assert not np.allclose(positional, _label_call(site, values))
+
+
+@pytest.mark.parametrize("site", list(LABEL_SITES))
+def test_labelled_series_different(site):
+    values = _label_series()[site]
+    other = pd.Index([f"s{i}" for i in range(60)])
+    series = _labelled(values[:-1]) + _labelled(values[-1:], other)
+    with pytest.warns(LabelMatchingWarning, match="different labels") as record:
+        actual = _label_call(site, series)
+    _check_label_warnings(record)
+    assert_allclose(actual, _label_call(site, values), rtol=1e-12)
+    with option_context("future.match_labels", True):
+        with pytest.raises(ValueError, match="different labels"):
+            _label_call(site, series)
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_coint_labelled_dataframe(option):
+    walk, cointegrated = _label_series()["coint"]
+    other = np.random.default_rng(5).standard_normal(60).cumsum()
+    y1 = pd.DataFrame({"a": cointegrated, "b": other}, index=LABEL_INDEX)
+    y0 = pd.Series(walk, index=LABEL_INDEX)
+    reordered = y1.iloc[LABEL_PERM]
+    expected = coint(walk, y1.to_numpy())[:2]
+    positional = coint(walk, reordered.to_numpy())[:2]
+    with option_context("future.match_labels", option):
+        if option:
+            actual = coint(y0, reordered)[:2]
+        else:
+            with pytest.warns(LabelMatchingWarning, match="coint pairs"):
+                actual = coint(y0, reordered)[:2]
+    assert_allclose(actual, expected if option else positional, rtol=1e-12)

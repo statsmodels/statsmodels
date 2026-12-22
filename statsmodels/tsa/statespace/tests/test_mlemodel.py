@@ -24,12 +24,15 @@ import pytest
 from scipy import stats
 from scipy.linalg import solve_discrete_lyapunov
 
+from statsmodels import option_context
 from statsmodels.datasets import macrodata, nile
 from statsmodels.iolib.summary import Summary
+from statsmodels.regression.recursive_ls import RecursiveLS
 from statsmodels.tools.numdiff import approx_fprime, approx_hess3
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     HessianInversionWarning,
+    LabelMatchingWarning,
     PrecisionWarning,
     ValueWarning,
 )
@@ -5307,3 +5310,209 @@ def test_fit_converged_check_gain_beyond_guard(method):
         assert not retvals["polish"]["converged"]
     else:
         assert_allclose(res.params, params, rtol=1e-12)
+
+
+# Labelled out-of-sample exog. The rows of a Series or DataFrame exog are the
+# periods after the sample and its columns the exog of the model. They are
+# paired by position, with a LabelMatchingWarning where matching them to the
+# index of these periods and to the exog names of the model changes the
+# result, and matched with the option future.match_labels on. The expected
+# values are those of the exog put in order by hand.
+LABEL_NOBS = 40
+LABEL_STEPS = 3
+LABEL_MODELS = [
+    "SARIMAX",
+    "UnobservedComponents",
+    "VARMAX",
+    "DynamicFactor",
+    "RecursiveLS",
+]
+LABEL_CALLS = {
+    "forecast": lambda res, exog: res.forecast(LABEL_STEPS, exog=exog),
+    "get_forecast": lambda res, exog: res.get_forecast(
+        LABEL_STEPS, exog=exog
+    ).predicted_mean,
+    "predict": lambda res, exog: res.predict(
+        start=LABEL_NOBS, end=LABEL_NOBS + LABEL_STEPS - 1, exog=exog
+    ),
+    "get_prediction": lambda res, exog: res.get_prediction(
+        start=LABEL_NOBS - 2, end=LABEL_NOBS + LABEL_STEPS - 1, exog=exog
+    ).predicted_mean,
+    "simulate": lambda res, exog: res.simulate(
+        LABEL_STEPS, anchor="end", exog=exog, rng=np.random.default_rng(0)
+    ),
+}
+
+
+def _label_data(default_index=False):
+    rng = np.random.default_rng(20261221)
+    index = pd.date_range("2000-01-01", periods=LABEL_NOBS, freq="MS")
+    future = pd.date_range(index[-1], periods=LABEL_STEPS + 1, freq="MS")[1:]
+    if default_index:
+        index = pd.RangeIndex(LABEL_NOBS)
+        future = pd.RangeIndex(LABEL_NOBS, LABEL_NOBS + LABEL_STEPS)
+    exog = pd.DataFrame(
+        rng.standard_normal((LABEL_NOBS, 2)), index=index, columns=["a", "b"]
+    )
+    endog = 0.5 + exog["a"] - 0.5 * exog["b"] + rng.standard_normal(LABEL_NOBS)
+    endog2 = pd.DataFrame(
+        {"y1": endog, "y2": 0.3 * endog + rng.standard_normal(LABEL_NOBS)}
+    )
+    exog_new = pd.DataFrame(
+        [[1.0, 0.5], [2.0, -1.0], [3.0, 0.2]], index=future, columns=["a", "b"]
+    )
+    return endog.rename("y"), endog2, exog, exog_new
+
+
+def _label_results(name, default_index=False):
+    endog, endog2, exog, _ = _label_data(default_index)
+    if name == "SARIMAX":
+        mod = sarimax.SARIMAX(endog, exog=exog, order=(1, 0, 0))
+    elif name == "UnobservedComponents":
+        mod = structural.UnobservedComponents(endog, "llevel", exog=exog)
+    elif name == "VARMAX":
+        mod = varmax.VARMAX(endog2, exog=exog, order=(1, 0))
+    elif name == "DynamicFactor":
+        mod = dynamic_factor.DynamicFactor(
+            endog2, exog=exog, k_factors=1, factor_order=1
+        )
+    else:
+        return RecursiveLS(endog, exog).fit()
+    return mod.smooth(mod.start_params)
+
+
+@pytest.fixture(scope="module")
+def label_results():
+    return {name: _label_results(name) for name in LABEL_MODELS}
+
+
+def _check_label_warnings(record):
+    found = [w for w in record if issubclass(w.category, LabelMatchingWarning)]
+    assert len(found) == 1
+    assert found[0].filename == __file__
+
+
+@pytest.mark.parametrize("how", ["rows", "columns"])
+@pytest.mark.parametrize(
+    "model, call",
+    [
+        (model, call)
+        for model in LABEL_MODELS
+        for call in LABEL_CALLS
+        # RecursiveLS cannot simulate out of sample with new exog
+        if (model, call) != ("RecursiveLS", "simulate")
+    ],
+)
+def test_oos_exog_reordered(label_results, model, call, how):
+    res = label_results[model]
+    exog = _label_data()[3]
+    reordered = exog.iloc[::-1] if how == "rows" else exog[["b", "a"]]
+    positional = LABEL_CALLS[call](res, reordered.to_numpy())
+    pattern = rf"{type(res._results).__name__}\.{call} pairs"
+    with pytest.warns(LabelMatchingWarning, match=pattern) as record:
+        actual = LABEL_CALLS[call](res, reordered)
+    _check_label_warnings(record)
+    assert_allclose(actual, positional, rtol=1e-12)
+    expected = LABEL_CALLS[call](res, exog)
+    with option_context("future.match_labels", True):
+        actual = LABEL_CALLS[call](res, reordered)
+    assert_allclose(actual, expected, rtol=1e-12)
+    assert not np.allclose(positional, expected)
+
+
+@pytest.mark.parametrize("how", ["rows", "columns"])
+def test_oos_exog_different_labels(label_results, how):
+    res = label_results["SARIMAX"]
+    exog = _label_data()[3]
+    if how == "rows":
+        other = exog.set_axis(pd.date_range("1990-01-01", periods=3, freq="MS"))
+    else:
+        other = exog.set_axis(["c", "d"], axis=1)
+    with pytest.warns(LabelMatchingWarning, match="different labels") as record:
+        actual = res.forecast(LABEL_STEPS, exog=other)
+    _check_label_warnings(record)
+    assert_allclose(actual, res.forecast(LABEL_STEPS, exog=exog), rtol=1e-12)
+    with option_context("future.match_labels", True):
+        with pytest.raises(ValueError, match="different labels"):
+            res.forecast(LABEL_STEPS, exog=other)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize(
+    "case", ["identical", "default index", "array", "list", "longer", "fewer columns"]
+)
+def test_oos_exog_unchanged(label_results, case, option):
+    res = label_results["SARIMAX"]
+    exog = _label_data()[3]
+    expected = res.forecast(LABEL_STEPS, exog=exog.to_numpy())
+    if case == "identical":
+        new = exog
+    elif case == "default index":
+        new = exog.reset_index(drop=True)
+    elif case == "array":
+        new = exog.to_numpy()
+    elif case == "list":
+        new = exog.to_numpy().tolist()
+    elif case == "longer":
+        # The shape error is raised before any label is looked at
+        new = pd.concat([exog, exog.iloc[::-1]])
+    else:
+        new = exog.iloc[::-1, :1]
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        if case in ("longer", "fewer columns"):
+            with pytest.raises(ValueError, match="Provided exogenous values"):
+                res.forecast(LABEL_STEPS, exog=new)
+            return
+        actual = res.forecast(LABEL_STEPS, exog=new)
+    assert_allclose(actual, expected, rtol=1e-12)
+
+
+def test_oos_exog_series():
+    # A Series exog: its rows are matched, it has no columns
+    endog, _, exog, exog_new = _label_data()
+    mod = sarimax.SARIMAX(endog, exog=exog["a"], order=(1, 0, 0))
+    res = mod.smooth(mod.start_params)
+    reordered = exog_new["a"].iloc[::-1]
+    with pytest.warns(LabelMatchingWarning, match="forecast pairs") as record:
+        actual = res.forecast(LABEL_STEPS, exog=reordered)
+    _check_label_warnings(record)
+    assert_allclose(actual, res.forecast(LABEL_STEPS, exog=reordered.to_numpy()))
+    with option_context("future.match_labels", True):
+        actual = res.forecast(LABEL_STEPS, exog=reordered)
+    assert_allclose(actual, res.forecast(LABEL_STEPS, exog=exog_new["a"]))
+
+
+def test_oos_exog_default_index_model():
+    # The forecast index of a model with a default index is used only for an
+    # exog whose index has the same labels
+    mod = sarimax.SARIMAX(*_label_data(True)[::2], order=(1, 0, 0))
+    res = mod.smooth(mod.start_params)
+    exog = _label_data(True)[3]
+    reordered = exog.iloc[::-1]
+    with pytest.warns(LabelMatchingWarning, match="forecast pairs") as record:
+        actual = res.forecast(LABEL_STEPS, exog=reordered)
+    _check_label_warnings(record)
+    positional = res.forecast(LABEL_STEPS, exog=reordered.to_numpy())
+    assert_allclose(actual, positional, rtol=1e-12)
+    expected = res.forecast(LABEL_STEPS, exog=exog)
+    dates = exog.set_axis(pd.date_range("2000-01-01", periods=3, freq="MS"))
+    with option_context("future.match_labels", True):
+        assert_allclose(res.forecast(LABEL_STEPS, exog=reordered), expected)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            actual = res.forecast(LABEL_STEPS, exog=dates.iloc[::-1])
+    assert_allclose(actual, positional, rtol=1e-12)
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_oos_exog_generated_index(option):
+    # Without an index, the rows are paired by position
+    endog, _, exog, exog_new = _label_data()
+    mod = sarimax.SARIMAX(endog.to_numpy(), exog=exog.to_numpy(), order=(1, 0, 0))
+    res = mod.smooth(mod.start_params)
+    reordered = exog_new.iloc[::-1]
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        actual = res.forecast(LABEL_STEPS, exog=reordered)
+    assert_allclose(actual, res.forecast(LABEL_STEPS, exog=reordered.to_numpy()))

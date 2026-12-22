@@ -1539,6 +1539,17 @@ class VARProcess:
             and constant terms, needed to produce forecasts of `steps`
             periods ahead.
 
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the forecasts. After statsmodels 0.18 is released, its index
+               is matched to the index of these periods (if the model has a
+               date or range index) and the columns of a DataFrame to the
+               exog names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
+
         Returns
         -------
         forecasts : ndarray (steps x neqs)
@@ -1577,6 +1588,11 @@ class VARProcess:
                 "Please provide an exog_future argument to the forecast method."
             )
 
+        if exog_future is not None and steps > 0:
+            # The rows of exog_future are the periods after the sample
+            exog_future = self.model._match_new_exog(
+                exog_future, steps, "exog_future", self.k_exog_user
+            )
         exog_future = array_like(exog_future, "exog_future", optional=True, ndim=2)
         if exog_future is not None:
             if exog_future.shape[0] != steps:
@@ -1669,6 +1685,17 @@ steps ({steps}) observations.
             Forecast values of the exogenous variables. Should include
             constant, trend, etc. as needed, including extrapolating out
             of sample.
+
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the forecasts. After statsmodels 0.18 is released, its index
+               is matched to the index of these periods (if the model has a
+               date or range index) and the columns of a DataFrame to the
+               exog names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
 
         Returns
         -------

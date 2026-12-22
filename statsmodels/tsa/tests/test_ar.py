@@ -7,6 +7,7 @@ from __future__ import annotations
 import datetime as dt
 from itertools import product
 from typing import NamedTuple
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal
@@ -16,12 +17,14 @@ from pandas.testing import assert_series_equal
 import pytest
 from scipy import stats
 
+from statsmodels import option_context
 from statsmodels.datasets import macrodata, sunspots
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import OLS
 from statsmodels.stats.diagnostic import acorr_ljungbox
 from statsmodels.tools.sm_exceptions import (
     EstimationWarning,
+    LabelMatchingWarning,
     SpecificationWarning,
     ValueWarning,
 )
@@ -2070,3 +2073,115 @@ def test_predict_dynamic_numpy_bool(ar2, dynamic, expected):
     assert_allclose(pred, res.predict(start=10, dynamic=expected), rtol=1e-12)
     other = res.predict(start=10, dynamic=not expected)
     assert np.max(np.abs(pred - other)) > 1e-3
+
+
+# Labelled exog_oos. Its rows are the periods after the sample and its columns
+# the exog of the model. They are paired by position, with a
+# LabelMatchingWarning where matching them to the index of these periods and
+# to the exog names of the model changes the forecasts, and matched with the
+# option future.match_labels on.
+AR_LABEL_CALLS = {
+    "forecast": lambda res, exog: res.forecast(3, exog=exog),
+    "predict": lambda res, exog: res.predict(start=60, end=62, exog_oos=exog),
+    "get_prediction": lambda res, exog: res.get_prediction(
+        start=58, end=62, exog_oos=exog
+    ).predicted_mean,
+}
+
+
+def _ar_label_data():
+    rng = np.random.default_rng(20261221)
+    index = date_range("2000-01-01", periods=60, freq="MS")
+    exog = pd.DataFrame(
+        rng.standard_normal((60, 2)), index=index, columns=["a", "b"]
+    )
+    endog = exog["a"] - 0.5 * exog["b"] + rng.standard_normal(60)
+    future = date_range(index[-1], periods=6, freq="MS")[1:]
+    new = pd.DataFrame(
+        rng.standard_normal((5, 2)), index=future, columns=["a", "b"]
+    )
+    return endog, exog, new
+
+
+def _check_label_warnings(record):
+    found = [w for w in record if issubclass(w.category, LabelMatchingWarning)]
+    assert [w.filename for w in found] == [__file__]
+
+
+@pytest.mark.parametrize("rows", [3, 5])
+@pytest.mark.parametrize("how", ["rows", "columns"])
+@pytest.mark.parametrize("call", list(AR_LABEL_CALLS))
+def test_exog_oos_labels_reordered(call, how, rows):
+    endog, exog, new = _ar_label_data()
+    res = AutoReg(endog, 2, exog=exog).fit()
+    new = new.iloc[:rows]
+    reordered = new.iloc[::-1] if how == "rows" else new[["b", "a"]]
+    positional = AR_LABEL_CALLS[call](res, reordered.to_numpy())
+    pattern = rf"AutoRegResults\.{call} pairs"
+    with pytest.warns(LabelMatchingWarning, match=pattern) as record:
+        actual = AR_LABEL_CALLS[call](res, reordered)
+    _check_label_warnings(record)
+    assert_allclose(actual, positional, rtol=1e-12)
+    expected = AR_LABEL_CALLS[call](res, new)
+    with option_context("future.match_labels", True):
+        actual = AR_LABEL_CALLS[call](res, reordered)
+    assert_allclose(actual, expected, rtol=1e-12)
+    assert not np.allclose(positional, expected)
+
+
+@pytest.mark.parametrize("how", ["rows", "columns"])
+def test_exog_oos_labels_different(how):
+    endog, exog, new = _ar_label_data()
+    res = AutoReg(endog, 2, exog=exog).fit()
+    new = new.iloc[:3]
+    if how == "rows":
+        other = new.set_axis(date_range("1990-01-01", periods=3, freq="MS"))
+    else:
+        other = new.set_axis(["c", "d"], axis=1)
+    with pytest.warns(LabelMatchingWarning, match="different labels") as record:
+        actual = res.forecast(3, exog=other)
+    _check_label_warnings(record)
+    assert_allclose(actual, res.forecast(3, exog=new), rtol=1e-12)
+    with option_context("future.match_labels", True):
+        with pytest.raises(ValueError, match="different labels"):
+            res.forecast(3, exog=other)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("case", ["identical", "default index", "array", "in sample"])
+def test_exog_oos_labels_unchanged(case, option):
+    endog, exog, new = _ar_label_data()
+    res = AutoReg(endog, 2, exog=exog).fit()
+    new = new.iloc[:3]
+    expected = res.forecast(3, exog=new.to_numpy())
+    exog_oos = {
+        "identical": new,
+        "default index": new.reset_index(drop=True),
+        "array": new.to_numpy(),
+        "in sample": new.iloc[::-1],
+    }[case]
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        if case == "in sample":
+            # exog_oos is not used without out-of-sample forecasts
+            actual = res.predict(start=50, end=59, exog_oos=exog_oos)
+            expected = res.predict(start=50, end=59)
+        else:
+            actual = res.forecast(3, exog=exog_oos)
+    assert_allclose(actual, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_exog_oos_labels_series(option):
+    endog, exog, new = _ar_label_data()
+    res = AutoReg(endog, 1, exog=exog["a"]).fit()
+    reordered = new["a"].iloc[:3].iloc[::-1]
+    with option_context("future.match_labels", option):
+        if option:
+            actual = res.forecast(3, exog=reordered)
+            expected = res.forecast(3, exog=new["a"].iloc[:3])
+        else:
+            with pytest.warns(LabelMatchingWarning, match="forecast pairs"):
+                actual = res.forecast(3, exog=reordered)
+            expected = res.forecast(3, exog=reordered.to_numpy())
+    assert_allclose(actual, expected, rtol=1e-12)

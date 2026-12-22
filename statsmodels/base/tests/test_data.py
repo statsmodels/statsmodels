@@ -25,6 +25,7 @@ from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.othermod.betareg import BetaModel
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.sm_exceptions import LabelMatchingWarning, MissingDataError
+from statsmodels.tsa.statespace.sarimax import SARIMAX
 
 # FIXME: do not leave commented-out, enable or move/remove
 # class TestDates:
@@ -1880,3 +1881,21 @@ def test_endog_exog_reordered_dates_and_arrays():
     res = OLS(endog, exog.iloc[perm].to_numpy()).fit()
     expected = OLS(endog.to_numpy(), exog.iloc[perm].to_numpy()).fit()
     assert_allclose(res.params, expected.params, rtol=1e-10)
+
+
+def test_endog_exog_reordered_keeps_freq():
+    # Reordered exog had the dates of endog without their freq, so that a
+    # time series model, which reads the dates from exog, inferred the freq
+    # with a ValueWarning
+    endog, exog, perm = _labelled_endog_exog()
+    dates = pd.date_range("2000-01-01", periods=len(endog), freq="MS")
+    endog, exog = endog.set_axis(dates), exog.set_axis(dates)
+    _, matched = sm_data._match_endog_exog(endog, exog.iloc[perm])
+    assert matched.index.freq == dates.freq
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        mod = SARIMAX(endog, exog=exog.iloc[perm], order=(1, 0, 0))
+    assert mod._index.equals(dates)
+    assert mod._index.freq == dates.freq
+    expected = SARIMAX(endog, exog=exog, order=(1, 0, 0))
+    assert_equal(mod.exog, expected.exog)
