@@ -11,8 +11,9 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels import option_context
 from statsmodels.imputation import ros
-from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.tools.sm_exceptions import LabelMatchingWarning, ValueWarning
 
 
 def load_basic_data():
@@ -1580,3 +1581,66 @@ class Test_ROS_OnlyDL_GT_MaxUncen(Test_NoOp_ZeroND):
         10.0,
     ]
     cen = ([False] * N) + [True, True]
+
+
+# The censorship is matched with the observations by label. pandas aligned
+# them in the frame: the same labels in another order gave the observations
+# in sorted label order, and other labels or a default index next to labels
+# raised the error about missing values.
+ROS_OBS = np.array([5.0, 1.0, 3.0, 2.0, 4.0, 1.5])
+ROS_CEN = np.array([False, True, False, False, False, True])
+ROS_LABELS = ["e", "a", "d", "b", "f", "c"]
+ROS_PERM = np.array([3, 5, 0, 4, 1, 2])
+
+
+def _ros_label_cases():
+    # observations, censorship, index of the result (None: raises)
+    obs = pd.Series(ROS_OBS, index=ROS_LABELS)
+    cen = pd.Series(ROS_CEN, index=ROS_LABELS)
+    default = pd.RangeIndex(6)
+    return {
+        "identical": (obs, cen, obs.index),
+        "reordered": (obs, cen.iloc[ROS_PERM], obs.index),
+        "different": (obs, cen.set_axis(list("uvwxyz")), None),
+        "default index": (obs, cen.reset_index(drop=True), obs.index),
+        "default observations": (obs.reset_index(drop=True), cen, default),
+        "shuffled default": (
+            pd.Series(ROS_OBS),
+            pd.Series(ROS_CEN[ROS_PERM], index=ROS_PERM),
+            default,
+        ),
+        "ndarray": (obs, ROS_CEN, obs.index),
+    }
+
+
+@pytest.mark.parametrize("match_labels", [False, True])
+@pytest.mark.parametrize("case", list(_ros_label_cases()))
+def test_impute_ros_labels(case, match_labels):
+    obs, cen, index = _ros_label_cases()[case]
+    with option_context("future.match_labels", match_labels):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            if index is None:
+                msg = "impute_ros: censorship.index and observations.index have"
+                with pytest.raises(ValueError, match=msg):
+                    ros.impute_ros(obs, cen)
+                return
+            result = ros.impute_ros(obs, cen, as_array=False)
+            final = ros.impute_ros(obs, cen)
+    expected = ros.impute_ros(ROS_OBS, ROS_CEN)
+    npt.assert_allclose(final, expected, rtol=1e-14)
+    pd.testing.assert_index_equal(result.index, index)
+    npt.assert_allclose(result["final"].to_numpy(), expected, rtol=1e-14)
+    assert_equal(result["cen"].to_numpy(), ROS_CEN)
+
+
+def test_impute_ros_labels_regression():
+    # pandas sorted the observations by label, and imputed values were
+    # assigned to the wrong observations
+    obs = pd.Series(ROS_OBS, index=ROS_LABELS)
+    cen = pd.Series(ROS_CEN, index=ROS_LABELS).iloc[ROS_PERM]
+    result = ros.impute_ros(obs, cen, as_array=False)
+    assert list(result.index) == ROS_LABELS
+    npt.assert_allclose(
+        ros.impute_ros(obs, cen), ros.impute_ros(ROS_OBS, ROS_CEN), rtol=1e-14
+    )

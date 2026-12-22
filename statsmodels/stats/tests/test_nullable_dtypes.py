@@ -161,8 +161,10 @@ GOF = {
     "chisquare_effectsize": lambda c: gof.chisquare_effectsize(
         c(_frame(5, 2, 7, [(0, 1)]) + 1), c(_frame(5, 2, 8) + 1)
     ),
+    # the rows of expected are in another order, paired by position
     "powerdiscrepancy": lambda c: gof.powerdiscrepancy(
-        c(_frame(5, 2, 7) + 1), c(_frame(5, 2, 7).iloc[::-1] + 1)
+        c(_frame(5, 2, 7) + 1),
+        c(_frame(5, 2, 7).iloc[::-1].reset_index(drop=True) + 1),
     ),
 }
 
