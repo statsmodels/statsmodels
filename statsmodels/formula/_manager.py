@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
+from decimal import Decimal
+import itertools
+import math
 import os
+import re
 from typing import Any, Literal, NamedTuple
 import warnings
 
@@ -181,16 +185,120 @@ def _restore_rows(matrix, index, pandas):
     return formulaic.ModelMatrix(matrix.to_numpy(), spec=spec)
 
 
-def _formulaic_unary_minus(constraints):
-    """
-    Rewrite a minus directly after "=" or "," so that formulaic can parse it.
+# A number in scientific notation, as Python writes it
+_SCIENTIFIC_NUMBER = re.compile(r"(?:\d+\.?\d*|\.\d+)[eE][+-]?\d+")
 
-    formulaic reads "=" or "," followed by "-", also with spaces between
-    them, as one unknown operator. A 0 is inserted after the "=" or ",", so
-    that "x = -0.7" becomes "x = 0 -0.7" and "x = 1, -z = 2" becomes
-    "x = 1, 0 -z = 2", which formulaic parses to the same constraints as
-    patsy parses the original. formulaic's tokenizer finds the operators, so
-    names that contain a "=" or "," followed by "-", such as
+
+def _formulaic_tokens(constraints):
+    """
+    Return formulaic's tokens of the constraints and the span of each.
+
+    The span of a token, ``(start, end)`` with ``end`` excluded, runs from
+    its start to the start of the next token, without the whitespace between
+    them. formulaic's ``source_end`` of a quoted name, such as "`a b`",
+    misses the closing backtick.
+    """
+    tokens = list(formulaic.parser.algos.tokenize(constraints))
+    starts = [token.source_start for token in tokens] + [len(constraints)]
+    spans = [
+        (start, start + len(constraints[start:stop].rstrip()))
+        for start, stop in itertools.pairwise(starts)
+    ]
+    return tokens, spans
+
+
+def _formulaic_numbers(constraints):
+    """
+    Write the numbers in scientific notation in decimal notation for formulaic.
+
+    formulaic's tokenizer splits "1e-3" into the name "1e", the operator "-"
+    and the value 3, and reads "1e3" as a name. Each such number is written
+    in decimal notation with the digits of the shortest representation of its
+    float, so that "x = 1e-3" becomes "x = 0.001" and "x = 1.5E+2" becomes
+    "x = 150", which formulaic reads as the same float. formulaic's tokenizer
+    finds the names, so a number in a name, such as "np.clip(x, 1e-3, 1)", or
+    a quoted name, such as "`1e3`", is left unchanged, and so is a number too
+    large for a float.
+
+    Parameters
+    ----------
+    constraints : str
+        The constraints, separated by commas.
+
+    Returns
+    -------
+    str
+        The constraints with the numbers in decimal notation.
+    """
+    tokens, spans = _formulaic_tokens(constraints)
+    token_ends = {end for _, end in spans}
+    name = formulaic.parser.types.Token.Kind.NAME
+    pieces = []
+    last = 0
+    for token, (start, _) in zip(tokens, spans, strict=True):
+        if token.kind is not name or start < last:
+            continue
+        match = _SCIENTIFIC_NUMBER.match(constraints, start)
+        # The number must end where a token ends, so that "1e-3x" is not read
+        # as the number 1e-3 followed by x
+        if match is None or match.end() not in token_ends:
+            continue
+        value = float(match.group())
+        if not math.isfinite(value):
+            continue
+        pieces.append(constraints[last : match.start()])
+        pieces.append(format(Decimal(repr(value)), "f"))
+        last = match.end()
+    return "".join(pieces) + constraints[last:]
+
+
+def _formulaic_paren(token):
+    """Return 1 for an opening parenthesis, -1 for a closing one, else 0."""
+    if token.kind is not formulaic.parser.types.Token.Kind.CONTEXT:
+        return 0
+    return {"(": 1, ")": -1}.get(token.token, 0)
+
+
+def _formulaic_operand_end(tokens, start):
+    """
+    Return the index of the last token of the operand that starts at start.
+
+    The operand is a name, a value or a term in parentheses. None if there is
+    no operand at start.
+    """
+    kind = formulaic.parser.types.Token.Kind
+    if start >= len(tokens):
+        return None
+    if tokens[start].kind in (kind.NAME, kind.VALUE, kind.PYTHON):
+        return start
+    if _formulaic_paren(tokens[start]) != 1:
+        return None
+    depth = 0
+    for k in range(start, len(tokens)):
+        depth += _formulaic_paren(tokens[k])
+        if depth == 0:
+            return k
+    return None
+
+
+def _formulaic_signs(constraints):
+    """
+    Rewrite the signs after an operator so that formulaic can parse them.
+
+    formulaic's tokenizer joins an operator and the signs that follow it,
+    also with spaces between them, into one operator that it does not know,
+    such as "=-" in "x = -0.7", "+-" in "x + -z", "*-" in "2 * -z" or "=+"
+    in "x = +0.7". The signs that follow the operator are combined into one
+    and put in parentheses with the term that they apply to, a minus kept
+    and a plus dropped, so that "x = -0.7" becomes "x = (-0.7)", "x + -z"
+    becomes "x + (-z)", "x = 1, -z = 2" becomes "x = 1, (-z) = 2" and
+    "x = +0.7" becomes "x = (0.7)". As with patsy, the term includes the
+    products and quotients that follow it, so that "z / -2 * 3 = x" becomes
+    "z / (-2 * 3) = x" and "z / +2 * 3 = x" becomes "z / (2 * 3) = x".
+    formulaic parses the result to the same constraints as patsy parses the
+    original. Signs at the start of a term without an operator before it are
+    combined into one, which formulaic parses. formulaic's tokenizer finds
+    the operators, so names that contain operators and signs, such as
     "np.clip(x, -1, 1)", are left unchanged.
 
     Parameters
@@ -201,18 +309,53 @@ def _formulaic_unary_minus(constraints):
     Returns
     -------
     str
-        The constraints with "0" inserted after each "=" or "," that is
-        directly followed by a minus.
+        The constraints with the signs rewritten.
     """
-    operator = formulaic.parser.types.Token.Kind.OPERATOR
-    positions = [
-        token.source_start + 1
-        for token in formulaic.parser.algos.tokenize(constraints)
-        if token.kind is operator and token.token in ("=-", ",-")
-    ]
-    for pos in reversed(positions):
-        constraints = constraints[:pos] + " 0" + constraints[pos:]
-    return constraints
+    kind = formulaic.parser.types.Token.Kind
+    tokens, spans = _formulaic_tokens(constraints)
+    replace = {}
+    close = defaultdict(int)
+    for i, token in enumerate(tokens):
+        if token.kind is not kind.OPERATOR or len(token.token) < 2:
+            continue
+        prev = tokens[i - 1] if i > 0 else None
+        # The first operator is binary if it follows an operand
+        binary = prev is not None and (
+            prev.kind in (kind.NAME, kind.VALUE, kind.PYTHON)
+            or _formulaic_paren(prev) == -1
+        )
+        operator = token.token[0] if binary else ""
+        signs = token.token[len(operator) :]
+        if set(signs) - {"+", "-"}:
+            # Operators such as "==" are left for formulaic to report
+            continue
+        sign = "-" if signs.count("-") % 2 == 1 else ""
+        if not binary:
+            # formulaic parses a single sign at the start of a term
+            replace[i] = sign
+            continue
+        # The signs apply to the operand and the products and quotients that
+        # follow it, as with patsy, which matters after a division
+        end = _formulaic_operand_end(tokens, i + 1)
+        while end is not None and end + 1 < len(tokens):
+            following = tokens[end + 1]
+            if following.kind is not kind.OPERATOR or following.token[0] not in "*/":
+                break
+            end = _formulaic_operand_end(tokens, end + 2)
+        if end is None:
+            continue
+        replace[i] = f"{operator} ({sign}"
+        close[end] += 1
+    if not replace:
+        return constraints
+    # Each token is followed by its closing parentheses and the whitespace
+    # before the next token
+    pieces = [constraints[: spans[0][0]]]
+    for k, (start, end) in enumerate(spans):
+        stop = spans[k + 1][0] if k + 1 < len(spans) else len(constraints)
+        pieces.append(replace.get(k, constraints[start:end]) + ")" * close[k])
+        pieces.append(constraints[end:stop])
+    return "".join(pieces)
 
 
 class _FormulaOption:
@@ -858,10 +1001,12 @@ class FormulaManager:
 
             .. versionchanged:: 0.16.0
 
-               With formulaic, a minus sign directly after "=" or "," is
-               accepted and negates the term that follows, as with patsy,
-               for example "x = -0.7" or "x = 0.7, -z = 0.1". It raised a
-               FormulaSyntaxError.
+               With formulaic, a sign directly after an operator, "=" or ","
+               is accepted, for example "x = -0.7", "x = 0.7, -z = 0.1",
+               "x + -z = 0", "x = 2 * -z" or "x = +0.7", and so are numbers
+               in scientific notation, such as "x = 1e-3". They give the same
+               constraints as with patsy. They raised a FormulaSyntaxError or
+               a KeyError.
         variable_names : sequence of str
             The ordered list of variable names.
         func : str, optional
@@ -917,7 +1062,7 @@ class FormulaManager:
             else:
                 _constraints = constraints
             if isinstance(_constraints, str):
-                _constraints = _formulaic_unary_minus(_constraints)
+                _constraints = _formulaic_signs(_formulaic_numbers(_constraints))
             if isinstance(_constraints, tuple):
                 _constraints = (
                     _constraints[0],
