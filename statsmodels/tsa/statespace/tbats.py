@@ -1,379 +1,216 @@
 """
-Trigonometric, Box-Cox, ARMA Error, Trend and Seasonal (TBATS) Model
+Trigonometric seasonal, Box-Cox, ARMA errors, trend and seasonal (TBATS) model
 
 Author: Leoyzen Liu
 License: Simplified-BSD
 """
 
-from __future__ import absolute_import, division, print_function
-
-from statsmodels.tools.docstring_helpers import Appender
-
-from collections import OrderedDict
-from warnings import warn
-
 import numpy as np
-from numpy.linalg import LinAlgError
 import pandas as pd
-from scipy import linalg
+from scipy.linalg import block_diag
+from scipy.special import expit, logit
 
 from statsmodels.base.data import PandasData
-from statsmodels.base.model import LikelihoodModel
 from statsmodels.base.transform import BoxCox
 import statsmodels.base.wrapper as wrap
-from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.iolib.summary import forg
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.iolib.tableformatting import fmt_params
-from statsmodels.regression.linear_model import OLS
-from statsmodels.robust.robust_linear_model import RLM
-from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.eval_measures import aic
-from statsmodels.tools.sm_exceptions import EstimationWarning, ValueWarning
-from statsmodels.tools.tools import Bunch, add_constant
-from statsmodels.tools.validation.validation import (
+from statsmodels.tools._lstsq import QRSVD
+from statsmodels.tools.docstring_helpers import Appender
+from statsmodels.tools.validation import (
     array_like,
     bool_like,
     float_like,
+    int_like,
+    is_int_like,
     string_like,
 )
-from statsmodels.tsa.seasonal import seasonal_decompose
 from statsmodels.tsa.statespace.tools import (
-    companion_matrix,
     constrain_stationary_univariate,
     unconstrain_stationary_univariate,
 )
 
-from .innovations import InnnovationsMLEModel
-from .kalman_filter import (
-    INVERT_UNIVARIATE,
-    MEMORY_CONSERVE,
-    MEMORY_NO_FORECAST,
-    MEMORY_NO_FORECAST_MEAN,
-    SOLVE_LU,
-)
+from .innovations import InnovationsMLEModel
+from .kalman_filter import MEMORY_CONSERVE, MEMORY_NO_FORECAST
 from .mlemodel import MLEModel, MLEResults, MLEResultsWrapper, _handle_args
-from .tools import fourier
+
+# Bounds of the damping parameter
+_PHI_BOUNDS = (0.8, 1.0)
+
+_box_cox = BoxCox()
 
 
-def constrain_bound(x, lower=1e-6, upper=1 - 1e-6):
-    from scipy.special import expit
-
-    if upper <= lower:
-        return lower
+def _constrain_bound(x, lower, upper):
     return expit(x) * (upper - lower) + lower
 
 
-def unconstrain_bound(x, lower=1e-6, upper=1 - 1e-6):
-    from scipy.special import logit
-
-    if upper <= lower:
-        return logit(lower)
-
-    x = (x - lower) / (upper - lower)
-    return logit(x)
+def _unconstrain_bound(x, lower, upper):
+    return logit((x - lower) / (upper - lower))
 
 
-def constrain_scale(x, lower=1e-6, upper=1 - 1e-6):
-    from scipy.special import expit
-
-    _x = expit(x)
-    _xs = _x * (upper - lower) + lower
-    return _x / _xs
-
-
-def unconstrain_scale(x, lower=1e-6, upper=1 - 1e-6):
-    from scipy.special import logit
-
-    s = np.sum(x)
-    s = (np.sum(x) - lower) / (upper - lower)
-    return logit(x / s)
-
-
-class PeriodWrapper(object):
-    def __init__(self, name, attribute, dtype=np.float32, multiple=False):
-        self.name = name
-        self.attribute = attribute
-        self._attribute = "_" + attribute
-        self._multiple = multiple
-        self.dtype = dtype
-
-    def __set__(self, obs, val):
-        if val is None:
-            k_periods = 0
-        elif np.isscalar(val):
-            if self._multiple:
-                val = np.asarray([val], dtype=self.dtype)
-            else:
-                val = self.dtype(val)
-            k_periods = 1
-        else:
-            if self._multiple:
-                val = np.asarray(val, dtype=self.dtype)
-            else:
-                msg = "%s must be a scalar of %s"
-                raise ValueError(msg % (self.name, self.dtype))
-            k_periods = len(val)
-        setattr(obs, "k_periods", k_periods)
-        setattr(obs, self._attribute, val)
-        setattr(obs, "period_names", [f"Seasonal{i}" for i in range(k_periods)])
-
-    def __get__(self, obj, objtype):
-        return getattr(obj, self._attribute, None)
-
-
-def _tbats_seasonal_matrix(periods, k, dtype=np.float64):
-    n_period = len(periods)
-    n_k = len(k)
-    tau = 2 * np.sum(k)
-    if n_k != n_period:
-        raise ValueError
+def _trigonometric_seasonal(periods, harmonics):
+    # Design and transition blocks of the trigonometric seasonal states,
+    # ordered as s_1, ..., s_k, s*_1, ..., s*_k for each period
     design = []
     transition = []
-    for m, k in zip(periods, k):
-        design = np.append(design, np.r_[np.ones(k), np.zeros(k)])
-        lmbda = [2 * np.pi * (j + 1) / m for j in range(k)]
+    for m, k in zip(periods, harmonics, strict=True):
+        design.append(np.r_[np.ones(k), np.zeros(k)])
+        lmbda = 2 * np.pi * np.arange(1, k + 1) / m
         c = np.diag(np.cos(lmbda))
         s = np.diag(np.sin(lmbda))
-        A = np.bmat([[c, s], [-s, c]])
-        transition.append(A)
-    return tau, design.astype(dtype), linalg.block_diag(*transition).astype(dtype)
+        transition.append(np.block([[c, s], [-s, c]]))
+    return np.concatenate(design), block_diag(*transition)
 
 
-def _bats_seasonal_matrix(periods):
-    periods = np.asarray(periods, dtype="int")
-    design = []
-    transition = []
-    tau = np.sum(periods)
-    for m in periods:
-        design = np.append(design, np.r_[np.zeros(m - 1), 1])
-        A = np.transpose(companion_matrix(int(m)))
-        A[0, -1] = 1
-        transition.append(A)
-    return tau, design, linalg.block_diag(*transition).astype("int")
+def _seed_regressors(w, D, nobs):
+    # Rows w' D^t, t = 0, ..., nobs - 1, by repeated doubling
+    out = w[None, :]
+    power = D
+    while out.shape[0] < nobs:
+        out = np.concatenate([out, out @ power])
+        power = power @ power
+    return out[:nobs]
 
 
-def _k_f_test(x, periods, ks, exog=None, weights=None, robust=False):
-    for i, (period, k) in enumerate(zip(periods, ks)):
-        if exog is None:
-            exog = fourier(x, period, k, name="Seasonal" + str(i))
-        else:
-            exog = exog.join(
-                fourier(x, period, k, name="Seasonal" + str(i)), how="outer"
-            )
-    # if not wls:
-    res = OLS(x, add_constant(exog, prepend=False)).fit(cov_kwd={"use_t": True})
-    # else:
-    # if weights is None and robust:
-    #     weights = RLM(x, add_constant(exog)).weights
-    # res = GLM(x, add_constant(exog), weights=weights, missing="drop").fit()
-    return res
-
-
-def seasonal_fourier_k_select_ic(
-    y, periods, ic="aic", grid_search=False, restrict_periods=True
-):
-    periods = np.asarray(periods)
-    ks = np.ones_like(periods, dtype=int)
-    _ic = lambda obj: getattr(obj, ic)
-    result = {}
-    max_k = np.ones_like(ks)
-
-    for i, period in enumerate(periods):
-
-        max_k[i] = period // 2
-        if restrict_periods and i != 0:
-            current_k = 2
-            while current_k <= max_k[i]:
-                if period % current_k != 0:
-                    current_k += 1
-                    continue
-
-                latter = period / current_k
-
-                if np.any(periods[:i] % latter == 0):
-                    max_k[i] = current_k - 1
-                    break
-
-                current_k += 1
-    print(max_k)
-    resid = y
-    current_resid = None
-    last_diff = np.inf
-    for i, period in enumerate(periods):
-        base_test = _k_f_test(resid, (period,), (1,))
-        min_ic = _ic(base_test)
-        current_resid = base_test.resid
-        # start search from 2
-        current_k = 2
-        while current_k <= max_k[i]:
-            _ks = ks.copy()
-            _ks[i] = current_k
-            try:
-                test = _k_f_test(resid, periods, _ks)
-                current_ic = _ic(test)
-                ic_diff = np.abs(min_ic - current_ic)
-                result.update({str(tuple(_ks.tolist())): current_ic})
-                if test.f_pvalue > 0.001:
-                    # not significant, continue searching
-                    current_k += 1
-                    continue
-                if current_ic <= min_ic:
-                    last_diff = ic_diff
-                    min_k = current_k
-                    ks[i] = min_k
-                    min_ic = current_ic
-                    current_resid = test.resid
-                elif ic_diff < last_diff:
-                    last_diff = ic_diff
-                    # minor up, try one step more
-                    continue
-                elif not grid_search:
-                    break
-            except (ValueError, LinAlgError) as e:
-                break
-            finally:
-                current_k += 1
-        resid = current_resid
-    print(ks, result)
-    return ks
-
-
-def _initialization_simple(
-    endog, trend=False, seasonal=False, seasonal_periods=None, seasonal_harmonics=None
-):
-    # See Section 7.6 of Hyndman and Athanasopoulos
-    nobs = len(endog)
-    initial_trend = None
-    initial_seasonal = None
-
-    # Non-seasonal
-    if seasonal is None or not seasonal:
-        initial_level = endog[0]
-    # Seasonal
-    else:
-        m = int(max(seasonal_periods))
-        if nobs < 2 * m:
-            raise ValueError(
-                "Cannot compute initial seasonals using"
-                " heuristic method with less than two full"
-                " seasonal cycles in the data."
-            )
-
-        initial_level = np.mean(endog[:m])
-
-        if trend is not None:
-            initial_trend = (pd.Series(endog).diff(m)[m : 2 * m] / m).mean()
-
-        seasonal_resid = endog[:m] - initial_level
-        initial_seasonal = _k_f_test(
-            seasonal_resid, seasonal_periods, seasonal_harmonics
-        ).params[:-1]
-
-    return initial_level, initial_trend, initial_seasonal
-
-
-class TBATSModel(InnnovationsMLEModel, BoxCox):
+class TBATSModel(InnovationsMLEModel):
     r"""
-    Trigonometric, Box-Cox, ARMA Error, Trend and Seasonal(TBATS)
+    Trigonometric seasonal, Box-Cox, ARMA errors, trend and seasonal model
 
-    This model incorporates BoxCox transformations, Fourier representations
-    with time varying coefﬁcients, and ARMA error correction.
+    .. versionadded:: 0.16.0
 
     Parameters
     ----------
-    periods:   iterable of float or None or array, optional
-        The period of the seasonal component. Default is None. Can be multiple
-    k:  int or None, optional, should be same length of periods.
-        The number of Fourier series paris(West & Harrison, 1997),(Harvey, 1989)
-    order:  iterable, optional
-        The (p,q) order of the model for the number of AR parameters, and MA parameters of error.
-    period_names:    iterable or None, optional
-        The names used for periods, should be the same length of periods
-
-    use_exact_diffuse : bool, optional
-        Whether or not to use exact diffuse initialization for non-stationary
-        states. Default is False (in which case approximate diffuse
-        initialization is used).
+    endog : array_like
+        The observed time-series process :math:`y`.
+    periods : array_like, optional
+        The lengths of the seasonal periods, which need not be integers. Each
+        must be larger than 2. The default is a model without seasonality.
+    harmonics : array_like of int, optional
+        The number of harmonics :math:`k_i` of each seasonal period. Required
+        if `periods` is given, with one value for each period, and
+        :math:`2 k_i` must be smaller than the period.
+    order : tuple of int, optional
+        The order (p, q) of the ARMA model of the errors. Default is (0, 0).
+    trend : bool, optional
+        Whether to include a trend. Default is False.
+    damped_trend : bool, optional
+        Whether to damp the trend. Requires `trend`. Default is False.
+    box_cox : bool, optional
+        Whether to estimate a Box-Cox transformation of `endog`, which must
+        then be positive. Default is False.
+    box_cox_bounds : tuple of float, optional
+        The lower and upper bound of the Box-Cox parameter. Default is
+        (0, 1).
+    initialization_method : {"concentrated", "known"}, optional
+        How the initial (seed) states are set. "concentrated" (the default)
+        computes them by least squares at each set of parameters, as in
+        De Livera, Hyndman and Snyder (2011), so that the likelihood is
+        concentrated with respect to them. "known" uses `initial_state`.
+    initial_state : array_like, optional
+        The initial level, trend and seasonal states, in the order of
+        ``state_names``, without the ARMA states, which start at zero.
+        Required if `initialization_method` is "known".
+    concentrate_scale : bool, optional
+        Whether to concentrate the variance of the errors out of the
+        likelihood. Default is True.
+    enforce_stationarity : bool, optional
+        Whether to transform the AR parameters to enforce stationarity of the
+        AR component of the errors. Default is True.
+    enforce_invertibility : bool, optional
+        Whether to transform the MA parameters to enforce invertibility of
+        the MA component of the errors. Default is True.
+    check_admissible : bool, optional
+        Whether the loglikelihood is -inf at parameters for which the model
+        is not forecastable, that is, at which an eigenvalue of the discount
+        matrix :math:`D = F - g w'` has a modulus of 1.01 or more. Default is
+        True.
+    period_names : sequence of str, optional
+        The names of the seasonal periods, used in the parameter and state
+        names. Default is "seasonal" for one period and "seasonal1",
+        "seasonal2", ... for more.
+    dates : array_like of datetime, optional
+        An array-like object of datetime objects. If a pandas object is given
+        for `endog`, it is assumed to have a DateIndex.
+    freq : str, optional
+        The frequency of the time-series. A pandas offset or 'B', 'D', 'W',
+        'M', 'A', or 'Q'. This is optional if dates are given.
 
     See Also
     --------
     statsmodels.tsa.statespace.tbats.TBATSResults
-    statsmodels.tsa.statespace.mlemodel.MLEModel
+    statsmodels.tsa.statespace.exponential_smoothing.ExponentialSmoothing
+    statsmodels.tsa.exponential_smoothing.ets.ETSModel
 
     Notes
     -----
-
-    These models take the general form (see [1]_ Chapter 2.2 for all details)
-
-    .. math::
-        y^{(\omega)}_t = l_{t-1} + \phi b_{t-1} + \sum^{T}_{i=1}s^{(i)}_{t-m_i} + d_t
-
-    **Box-Cox**
-
-    To avoid the problems with non-linear models, Box-Cox transformation is introduced
-    to allow some types of non-linearity.
+    The model is (see [1]_)
 
     .. math::
-        y^{(\omega)}_t = \begin{cases}
-        \frac{y^\omega_t - 1}{\omega};\quad \omega \ne 0 \\
-        log{y_t};\quad\omega = 0
-        \end{cases}
 
-    The notation :math:`y^{(\omega)}_t ` is used to represent Box-Cox transformed
-    observations with the parameter :math:`\omega`,
-    where :math:`y_t` is the observation at time :math:`t`.
+        y^{(\omega)}_t & = l_{t-1} + \phi b_{t-1}
+            + \sum_{i=1}^{T} s^{(i)}_{t-1} + d_t \\
+        l_t & = l_{t-1} + \phi b_{t-1} + \alpha d_t \\
+        b_t & = \phi b_{t-1} + \beta d_t \\
+        s^{(i)}_t & = \sum_{j=1}^{k_i} s^{(i)}_{j,t} \\
+        s^{(i)}_{j,t} & = s^{(i)}_{j,t-1} \cos \lambda^{(i)}_j
+            + s^{*(i)}_{j,t-1} \sin \lambda^{(i)}_j + \gamma^{(i)}_1 d_t \\
+        s^{*(i)}_{j,t} & = -s^{(i)}_{j,t-1} \sin \lambda^{(i)}_j
+            + s^{*(i)}_{j,t-1} \cos \lambda^{(i)}_j + \gamma^{(i)}_2 d_t \\
+        d_t & = \sum_{i=1}^p \varphi_i d_{t-i}
+            + \sum_{i=1}^q \theta_i \varepsilon_{t-i} + \varepsilon_t
 
-    **Level & Trend**
+    where :math:`y^{(\omega)}_t` is the Box-Cox transformation of
+    :math:`y_t` with parameter :math:`\omega`, :math:`l_t` is the level,
+    :math:`b_t` the trend, :math:`s^{(i)}_t` the seasonal component of
+    period :math:`m_i` with :math:`k_i` harmonics,
+    :math:`\lambda^{(i)}_j = 2 \pi j / m_i`, :math:`d_t` an ARMA(p, q)
+    process and :math:`\varepsilon_t \sim N(0, \sigma^2)`. Without
+    `damped_trend`, :math:`\phi = 1`. The long-run trend of [1]_ is zero.
 
-    The trend component is a dynamic extension of a regression model that
-    includes an intercept and linear time-trend. It can be written:
+    The parameters are, in this order, the Box-Cox parameter ``lambda``,
+    ``alpha``, ``beta``, ``phi``, ``gamma1.<period name>`` and
+    ``gamma2.<period name>`` for each period, ``ar.L<i>``, ``ma.L<i>`` and,
+    if the scale is not concentrated, ``sigma2``. The smoothing parameters
+    are not restricted to (0, 1); instead, the loglikelihood is -inf when the
+    model is not forecastable (see `check_admissible`). ``phi`` is restricted
+    to (0.8, 1).
 
-    .. math::
-        l = l_{t-1} + \phi b_{t-1} + \alpha d_t \\
-        b_t = (1-\phi)b + \phi b_{t-1} + \beta d_t
+    The model is written in the innovations form of `InnovationsMLEModel`
+    and filtered with the Kalman filter. The likelihood includes the Jacobian
+    of the Box-Cox transformation, so it is the likelihood of the
+    untransformed `endog`. With the concentrated initialization, the
+    likelihood is the profile likelihood with respect to the seed states,
+    which are counted as parameters in ``df_model`` (and so in the
+    information criteria).
 
-    where the level is a generalization of the intercept term that can
-    dynamically vary across time, and the trend is a generalization of the
-    time-trend such that the slope can dynamically vary across time.
-
-    :math:`l_t` is the is the local level in period :math:`t`,
-    :math:`b` is the long-run trend,
-    :math:`b_t` is the short-run trend in period :math:`t`.
-
-    :math:`\alpha, \beta` are smoothing parameters for level and trend.
-    :math:`\phi` is daping parameter for damped trend.
-
-    The damping factor is included in the level and measurement equations
-    as well as the trend equation for consistency with [2]_,
-    but identical predictions are obtained if it is excluded
-    from the level and measurement equations.
-
-    **Trigonometric Season**
-
-    .. math::
-        s^{(i)}_t = s^{(i)}_{t-m_i} + \gamma_id_t \\
-
-    :math:`\gamma_i` for :math:`i=1,...,T` are seasonal smoothing parameters.
-
-    **ARMA Error**
-
-    .. math::
-        d_t = \sum^p_{i=1}\psi_id_{t-i} + \sum^q_{i-1}\theta_i\epsilon_{t-i}+\epsilon_t
-
-    :math:`d_t` denotes an ARMA(p, q) process and :math:`\epsilon_t` is a Gaussian
-    white noise process with zero mean and constant variance :math:`\sigma^2`.
-
+    The R function ``forecast::tbats`` [2]_ estimates the same model. With
+    the same parameters and seed states, the errors, likelihood and
+    forecasts agree. R does not re-estimate the seed states at the final
+    parameters, so its seed states and likelihood differ from those of the
+    concentrated initialization. ``forecast::tbats`` also selects the number
+    of harmonics, the ARMA order and the components of the model; this model
+    estimates the given specification.
 
     References
     ----------
-    .. [1] Alysha M De Livera, Rob J Hyndman and Ralph D snyder. 2010
-       Forecasting time series with complex seasonal patterns using exponential smoothing.
-       MONASH University.
-    """
+    .. [1] De Livera, A. M., Hyndman, R. J. and Snyder, R. D. (2011).
+       Forecasting time series with complex seasonal patterns using
+       exponential smoothing. Journal of the American Statistical
+       Association, 106(496), 1513-1527.
+    .. [2] Hyndman, R. J. et al. forecast: Forecasting functions for time
+       series and linear models. R package.
 
-    periods = PeriodWrapper("Seasonal Periods", "periods", np.float64, multiple=True)
+    Examples
+    --------
+    >>> import statsmodels.api as sm
+    >>> from statsmodels.tsa.statespace.tbats import TBATSModel
+    >>> data = sm.datasets.elec_equip.load().data
+    >>> mod = TBATSModel(data, periods=[12], harmonics=[3], trend=True)
+    >>> res = mod.fit(disp=False)
+    >>> fcast = res.forecast(12)
+    """
 
     def __init__(
         self,
@@ -381,939 +218,474 @@ class TBATSModel(InnnovationsMLEModel, BoxCox):
         periods=None,
         harmonics=None,
         order=(0, 0),
-        period_names=None,
         trend=False,
         damped_trend=False,
         box_cox=False,
-        exog=None,
-        mle_regression=True,
+        box_cox_bounds=(0.0, 1.0),
+        initialization_method="concentrated",
+        initial_state=None,
+        concentrate_scale=True,
         enforce_stationarity=True,
         enforce_invertibility=True,
-        concentrate_scale=True,
-        initialization_method="concentrated",
-        initial_level=None,
-        initial_trend=None,
-        initial_seasonal=None,
-        bounds=None,
-        biasadj=True,
         check_admissible=True,
-        **kwargs,
+        period_names=None,
+        dates=None,
+        freq=None,
     ):
-
         # Model options
-        self.seasonal = periods is not None
-        self.trend = trend
-        self.boxcox = bool_like(box_cox, "boxcox")
+        self.trend = bool_like(trend, "trend")
         self.damped_trend = bool_like(damped_trend, "damped_trend")
-        self.mle_regression = bool_like(mle_regression, "mle_regression")
-        self.autoregressive = order != (0, 0)
-        self.ar_order = order[0]
-        self.ma_order = order[1]
-        self.periods = periods
-        self.harmonics = harmonics
-        self.order = order
+        if self.damped_trend and not self.trend:
+            raise ValueError("damped_trend requires trend.")
+        self.box_cox = bool_like(box_cox, "box_cox")
         self.concentrate_scale = bool_like(concentrate_scale, "concentrate_scale")
-        self.initialization_method = string_like(
-            initialization_method, "initialization_method"
-        ).lower()
         self.enforce_stationarity = bool_like(
             enforce_stationarity, "enforce_stationarity"
         )
         self.enforce_invertibility = bool_like(
             enforce_invertibility, "enforce_invertibility"
         )
-        self.biasadj = bool_like(biasadj, "biasadj")
         self.check_admissible = bool_like(check_admissible, "check_admissible")
-        self.bounds = bounds
-        if self.bounds is None:
-            self.bounds = (
-                [(1e-4, 1 - 1e-4)] * 2
-                + [(0.8, 0.9999)]
-                + [(1e-6, 1 - 1e-6)]
-                + [(-1, 2)]
-            )
-
-        # level alpha for
-        k_states = 1
-
-        # Exogenous component
-        self.k_exog = 0
-        if exog is not None:
-            exog_is_using_pandas = _is_using_pandas(exog, None)
-            if not exog_is_using_pandas:
-                exog = np.asarray(exog)
-
-            # Make sure we have 2-dimensional array
-            if exog.ndim == 1:
-                if not exog_is_using_pandas:
-                    exog = exog[:, None]
-                else:
-                    exog = pd.DataFrame(exog)
-
-            self.k_exog = exog.shape[1]
-        self.regression = self.k_exog > 0
-
-        if periods is not None:
-            self.seasonal = True
-            self.harmonics = harmonics
-            self.k_harmonics = int(2 * np.sum(self.harmonics))
-            k_states += self.k_harmonics
-            self.max_period = max(self.periods)
-            if period_names is not None:
-                self.period_names = period_names
-        else:
-            self.seasonal = False
-            self.k_harmonics = 0
-            self.max_period = 0
-            self.periods = tuple()
-            self.harmonics = tuple()
-
-        if self.trend:
-            k_states += 1
-
-        self.autoregressive = np.sum(order) != 0
-        self.order = order
-
-        p, q = self.order
-
-        if self.autoregressive:
-            k_states += p + q
-
-        # cached $$\epsilon$
-        self.k_hidden_states = 1
-
-        k_states = (
-            # self.k_hidden_states
-            +1  # level
-            + self.trend
-            + self.k_harmonics
-            + np.sum(self.order)
-            + (not self.mle_regression) * self.k_exog
+        self.initialization_method = string_like(
+            initialization_method,
+            "initialization_method",
+            options=("concentrated", "known"),
         )
-        k_posdef = 1
 
-        if self.boxcox and self.initialization_method not in ("concentrated", "estimated"):
-            raise ValueError(f"{initialization_method} is not support when boxcox enabled.")
-
-        if self.initialization_method not in [
-            "concentrated",
-            "estimated",
-            "simple",
-            "heuristic",
-            "known",
-        ]:
+        bounds = array_like(box_cox_bounds, "box_cox_bounds", ndim=1, shape=(2,))
+        lower = float_like(bounds[0], "box_cox_bounds")
+        upper = float_like(bounds[1], "box_cox_bounds")
+        if not lower < upper:
             raise ValueError(
-                'Invalid initialization method "%s".' % initialization_method
+                "box_cox_bounds must be (lower, upper) with lower < upper."
             )
+        self.box_cox_bounds = (lower, upper)
 
-        if self.initialization_method == "known":
-            if initial_level is None:
-                raise ValueError(
-                    "`initial_level` argument must be provided"
-                    " when initialization method is set to"
-                    ' "known".'
-                )
-            if initial_trend is None and self.trend:
-                raise ValueError(
-                    "`initial_trend` argument must be provided"
-                    " for models with a trend component when"
-                    ' initialization method is set to "known".'
-                )
-            if initial_seasonal is None and self.seasonal:
-                raise ValueError(
-                    "`initial_seasonal` argument must be provided"
-                    " for models with a seasonal component when"
-                    ' initialization method is set to "known".'
-                )
+        # ARMA order
+        order = array_like(order, "order", ndim=1, shape=(2,), dtype=None)
+        p = int_like(order[0], "order", strict=True)
+        q = int_like(order[1], "order", strict=True)
+        if p < 0 or q < 0:
+            raise ValueError("The ARMA orders must be non-negative.")
+        self.order = (p, q)
 
-        # init = Initialization(k_states, "known", constant=np.zeros(k_states))
-        # Initialize the model base
+        # Seasonal periods and harmonics
+        self.seasonal = periods is not None
+        if self.seasonal:
+            periods = array_like(periods, "periods", ndim=1)
+            if periods.size == 0 or np.any(periods <= 2):
+                raise ValueError("Each seasonal period must be larger than 2.")
+            if harmonics is None:
+                raise ValueError("harmonics is required if periods is given.")
+            harmonics = array_like(harmonics, "harmonics", ndim=1, dtype=None)
+            if harmonics.shape != periods.shape or not all(
+                is_int_like(k) for k in harmonics
+            ):
+                raise ValueError("harmonics must have one integer for each period.")
+            harmonics = harmonics.astype(np.intp)
+            if np.any(harmonics < 1) or np.any(2 * harmonics >= periods):
+                raise ValueError(
+                    "Each number of harmonics k must be at least 1, with 2k "
+                    "smaller than its period."
+                )
+            if period_names is None:
+                if periods.size == 1:
+                    period_names = ["seasonal"]
+                else:
+                    period_names = [
+                        f"seasonal{i}" for i in range(1, periods.size + 1)
+                    ]
+            period_names = [str(name) for name in period_names]
+            if len(period_names) != periods.size:
+                raise ValueError("period_names must have one name for each period.")
+        elif harmonics is not None or period_names is not None:
+            raise ValueError("harmonics and period_names require periods.")
+        else:
+            periods = np.empty(0)
+            harmonics = np.empty(0, dtype=np.intp)
+            period_names = []
+        self.periods = periods
+        self.harmonics = harmonics
+        self.period_names = period_names
+        self.k_periods = periods.size
+        self.k_harmonics = int(2 * np.sum(harmonics))
+
+        # State layout: level, trend, seasonal, AR and MA states
+        self._level_state_offset = 0
+        self._trend_state_offset = 1 if self.trend else None
+        self._seasonal_state_offset = 1 + self.trend
+        self._ar_state_offset = self._seasonal_state_offset + self.k_harmonics
+        self._ma_state_offset = self._ar_state_offset + p
+        k_states = self._ma_state_offset + q
+        # The states with a seed value; the ARMA states start at zero
+        self.k_seed_states = self._ar_state_offset
+
         super().__init__(
-            endog=endog,
-            exog=exog,
-            k_states=k_states,
-            k_posdef=k_posdef,
+            endog,
+            k_states,
             initialization="known",
             constant=np.zeros(k_states + 1),
             stationary_cov=np.zeros((k_states + 1, k_states + 1)),
-            **kwargs,
+            dates=dates,
+            freq=freq,
         )
-        self._initial_state = None
-        self._need_recompute_state = True
+        if self.k_endog != 1:
+            raise ValueError("endog must be univariate.")
+        endog = self.endog[:, 0]
+        missing_endog = np.isnan(endog)
+        if self.box_cox and not np.all(endog[~missing_endog] > 0):
+            raise ValueError("box_cox requires positive endog.")
+        if self.initialization_method == "concentrated" and np.any(missing_endog):
+            raise ValueError(
+                "The concentrated initialization does not allow missing values "
+                'in endog. Use initialization_method="known".'
+            )
+
+        if self.initialization_method == "known":
+            if initial_state is None:
+                raise ValueError(
+                    'initial_state is required if initialization_method is "known".'
+                )
+            initial_state = array_like(
+                initial_state, "initial_state", ndim=1, shape=(self.k_seed_states,)
+            )
+        elif initial_state is not None:
+            raise ValueError('initial_state requires initialization_method="known".')
+        self.initial_state = initial_state
+        self._seed_states = initial_state
+
+        if self.box_cox:
+            self._log_endog = np.where(missing_endog, 0.0, np.log(endog))
+            self._box_cox_lambda = None
 
         if self.concentrate_scale:
             self.ssm.filter_concentrated = True
+            self.ssm["state_cov", 0, 0] = 1.0
 
-        if box_cox:
-            if np.any(self.data.endog <= 0):
-                warn("To use boxcox transformation the endog must be positive")
-                self.boxcox = False
-            else:
-                # use to calculate loglikeobs when using boxcox
-                self.data.log_endog = np.log(self.data.endog)
-                self._boxcox_lambda = 1
-        else:
-            self.boxcox = False
+        self._setup_matrices()
 
-        self.setup()
+        self._init_keys += [
+            "periods",
+            "harmonics",
+            "order",
+            "trend",
+            "damped_trend",
+            "box_cox",
+            "box_cox_bounds",
+            "initialization_method",
+            "initial_state",
+            "concentrate_scale",
+            "enforce_stationarity",
+            "enforce_invertibility",
+            "check_admissible",
+            "period_names",
+            "dates",
+            "freq",
+        ]
 
-    @property
-    def state_names(self):
-        # if self.seasonal:
-        #     state_names += [f"sasonal{i}" for i in range(1, len(self.periods) + 1)]
-        state_names = ["level"]
-        if self.trend:
-            state_names += ["trend"]
-        if self.seasonal:
-            state_names += [
-                f"seasonal{i}.S{j}"
-                for i, k in enumerate(self.harmonics, start=1)
-                for j in range(1, k + 1)
-            ]
-            state_names += [
-                f"seasonal{i}.C{j}"
-                for i, k in enumerate(self.harmonics, start=1)
-                for j in range(1, k + 1)
-            ]
-        if self.ar_order:
-            state_names += [f"ar.L{i}" for i in range(1, self.ar_order + 1)]
-        if self.ma_order:
-            state_names += [f"ma.L{i}" for i in range(1, self.ma_order + 1)]
-
-        # hidden cached \epsilon
-        state_names += ["error"]
-        return state_names
+    def _get_init_kwds(self):
+        kwds = super()._get_init_kwds()
+        if not self.seasonal:
+            kwds["periods"] = None
+            kwds["harmonics"] = None
+            kwds["period_names"] = None
+        return kwds
 
     @property
     def _res_classes(self):
         return {"fit": (TBATSResults, TBATSResultsWrapper)}
 
-    @Appender(LikelihoodModel.initialize.__doc__)
-    def initialize(self):
-        super().initialize()
-        # cached components
-        # offset = self.k_hidden_states
-        offset = 0
+    def clone(self, endog, exog=None, **kwargs):
+        """
+        Clone the model with new data and optionally a new specification
 
-        # level
-        self._level_state_offset = offset
-        offset += 1
+        Parameters
+        ----------
+        endog : array_like
+            The observed time-series process :math:`y`.
+        exog : None
+            Not supported; giving `exog` raises NotImplementedError.
+        **kwargs
+            Keyword arguments to pass to the new model constructor. Those
+            that are not specified are copied from the specification of the
+            current model.
 
-        # trend
+        Returns
+        -------
+        TBATSModel
+        """
+        if exog is not None:
+            raise NotImplementedError("TBATSModel does not support exog.")
+        return self._clone_from_init_kwds(endog, **kwargs)
+
+    def _setup_matrices(self):
+        # The parts of w, F and g that do not depend on the parameters
+        level = self._level_state_offset
+        self["w", 0, level] = 1.0
+        self["F", level, level] = 1.0
         if self.trend:
-            self._trend_state_offset = offset
-            ## dampping trend
-            offset += 1
-
+            i = self._trend_state_offset
+            self["w", 0, i] = 1.0
+            self["F", i - 1 : i + 1, i] = 1.0
         if self.seasonal:
-            tau = self.k_harmonics
-            self._seasonal_state_offset = offset
-            offset += tau
-
-        self._arma_state_offset = offset
-        if self.autoregressive:
-            p, q = self.order
-            if p:
-                self._ar_state_offset = offset
-                offset += p
-            if q:
-                self._ma_state_offset = offset
-                offset += q
-
-    def setup(self):
-
-        self.parameters = OrderedDict()
-        self.parameters_obs_intercept = OrderedDict()
-
-        offset = 0
-
-        if self.concentrate_scale:
-            self["cov"] = 1
-        else:
-            self.parameters["state_var"] = 1
-
-        if self.boxcox:
-            self.parameters["boxcox"] = 1
-
-        # Level Setup
-        self.parameters["level_alpha"] = 1
-        self["w", 0, offset] = 1.0
-        self["F", offset, offset] = 1.0
-        # self["selection", 0, 0] = 1
-        offset += 1
-
-        # Trend Setup
-        if self.trend:
-            self.parameters["trend_beta"] = 1
-            # self.parameters["trend_intercept"] = 1
-
-            self["w", 0, offset] = 1
-            self["F", offset - 1 : offset + 1, offset] = 1
-            offset += 1
-            if self.damped_trend:
-                self.parameters["damped_trend"] = 1
-
-        if self.seasonal:
-            tau, season_design, season_transition = _tbats_seasonal_matrix(
-                self.periods, self.harmonics
-            )
-            self["w", 0, offset : offset + tau] = season_design
-            self["F", offset : offset + tau, offset : offset + tau] = season_transition
-            self.parameters["seasonal_gamma"] = 2 * self.k_periods
-            offset += tau
-
-        if self.autoregressive:
-            p, q = self.order
-            if p:
-                start = self._ar_state_offset
-                if p > 1:
-                    np.fill_diagonal(
-                        self["F", start + 1 : start + p, start : start + p], 1
-                    )
-                self["g", start, 0] = 1
-                # self["state_cov", start, start] = 1
-                # self["selection", start, start] = 1
-                self.parameters["ar_coeff"] = p
-                start += p
-            if q:
-                start = self._ma_state_offset
-                if q > 1:
-                    np.fill_diagonal(
-                        self["F", start + 1 : start + q, start : start + q], 1
-                    )
-                self["g", start, 0] = 1
-                # self["state_cov", start, start] = 1
-                self.parameters["ma_coef"] = q
-
-        if self.regression:
-            if self.mle_regression:
-                self.parameters_obs_intercept["reg_coeff"] = self.k_exog
-            else:
-                design = np.repeat(self.ssm["design", :, :, 0], self.nobs, axis=0)
-                self.ssm["design"] = design.transpose()[np.newaxis, :, :]
-                self.ssm["design", 0, offset : offset + self.k_exog, :] = (
-                    self.exog.transpose()
-                )
-                self.ssm[
-                    "transition",
-                    offset : offset + self.k_exog,
-                    offset : offset + self.k_exog,
-                ] = np.eye(self.k_exog)
-
-                offset += self.k_exog
-
-        self.parameters.update(self.parameters_obs_intercept)
-
-        self.k_obs_intercept = sum(self.parameters_obs_intercept.values())
-        self.k_params = sum(self.parameters.values())
-
-    def _initialize_constant_statespace(self, initial_state):
-        # Note: this should be run after `update` has already put any new
-        # parameters into the transition matrix, since it uses the transition
-        # matrix explicitly.
-
-        # Due to timing differences, the state space representation integrates
-        # the trend into the level in the "predicted_state" (only the
-        # "filtered_state" corresponds to the timing of the exponential
-        # smoothing models)
-        self._initial_state = initial_state
-        constant = np.zeros_like(self.initialization.constant, dtype=self.ssm.dtype)
-        constant[:initial_state.shape[0]] = initial_state.astype(self.ssm.dtype)
-
-        self.initialization.constant = constant
-
-    def _initialize_stationary_cov_statespace(self):
-        R = self.ssm["selection"]
-        Q = self.ssm["state_cov"]
-        self.initialization.stationary_cov = R.dot(Q).dot(R.T)
-
-    def _compute_concentrated_states(self, params, *args, **kwargs):
-        # Apply the usual filter, but keep forecasts
-        kwargs["conserve_memory"] = MEMORY_CONSERVE & ~MEMORY_NO_FORECAST_MEAN
-        # Compute the initial state vector
-        # super().loglike(params, *args, **kwargs)
-        self.ssm._filter(conserve_memory=MEMORY_CONSERVE & ~MEMORY_NO_FORECAST_MEAN)
-        # self.ssm.loglike(**kwargs)
-        y_tilde = np.array(self.ssm._kalman_filter.forecast_error, copy=True)
-
-        # print(self.ssm._kalman_filter.converged, self.ssm._kalman_filter.period_converged)
-        dtype = self.ssm.dtype
-        Z = self["w"].astype(dtype)
-
-        # g = self["g"]
-        # F = self["F"]
-        # y = np.array(self.ssm.endog, copy=True, dtype=dtype)
-        # y_tilde = np.zeros_like(y)
-        # y_hat = np.zeros_like(y)
-        # x0 = np.zeros((self.k_states - 1, 1), dtype=dtype)
-        # # print(Z.dtype, F.dtype, g.dtype, y.dtype, y_tilde.dtype, y_hat.dtype, x0.dtype)
-        # _tbats_recursive_compute(Z, F, g, y, y_tilde, y_hat, x0)
-
-        y_tilde = y_tilde[0]
-
-        # De Livera et al. (2011)
-        # cutoff_offset = self.k_hidden_states
-        # T = self["transition", cutoff_offset:, cutoff_offset:]
-        # R = self._internal_selection
-        # # g = self["selection", cutoff_offset:]
-        # # R = g.dot(self["state_cov"]).dot(g.T)
-        # Z = self._internal_design
-        # T = self["F"]
-        # R = self["g"]
-        # Z = self["w"]
-
-        # D = T - R.dot(Z)
-        D = self.D.astype(dtype)
-        w = np.zeros((self.nobs, Z.shape[-1]), dtype=dtype)
-        # print(D.dtype, Z.dtype, w.dtype)
-        w[0, :] = Z[0, :]
-        for i in range(self.nobs - 1):
-            w[i + 1] = w[i].dot(D)
-
-        if self.autoregressive:
-            # remove arma bits
-            # offset = np.sum(self.order)
-            w = w[:, : self._arma_state_offset]
-
-        # this makes sure that coefficient for all zeroes dimension will be zero
-        # without this calculated coefficient may be very large and unrealistic
-        # w[np.isclose(w, 0)] = 0
-        # for i in range(w.shape[1]):
-        #     if np.allclose(w[:, i], 0):
-        #         w[:, i] = 0
-        # print(self._ar_state_offset, R.shape)
-        # raise
-
-        # ensure nan is not conclude
-        nan_mask = np.any(np.isnan(w) | np.isinf(w), axis=1) | (
-            np.isnan(y_tilde) | np.isinf(y_tilde)
-        )
-        if np.all(nan_mask):
-            warn("something wrong with parameter, all weights being nan", ValueWarning)
-            return np.zeros((w.shape[0], 1))
-        elif np.any(nan_mask):
-            y_tilde = y_tilde[~nan_mask]
-            w = w[~nan_mask]
-
-        # constant is needed in auther's implementation
-        # w = add_constant(w, prepend=False)
-        w = w
-        # mod_ols = GLM(y_tilde, w, missing="drop")
-        # mod_ols = OLS(y_tilde, w, missing="drop")
-        # mod_ols = RLM(y_tilde, w, missing="drop")
-
-        # res_ols = mod_ols.fit()
-        # return res_ols.params
-        p, *_ = linalg.lstsq(w, y_tilde)
-        return p
-
-    @cache_readonly
-    def _optim_param_scale(self):
-        scale = []
-        if not self.concentrate_scale:
-            scale += [0.01]
-        if self.boxcox:
-            scale += [0.001]
-        # scale += [1]  # alpha scale
-        scale += [0.01]
-        if self.trend:
-            # scale += [1]  # beta scale
-            scale += [0.01]
-            if self.damped_trend:
-                scale += [0.01]  # phi scale
-        if self.k_harmonics > 0:
-            scale += [1e-5] * self.k_periods * 2  # seasonal parameters scale
-        if self.autoregressive:
-            scale += [0.1] * np.sum(self.order)  # ARMA parameters scale
-        _scale = np.r_[scale]
-        return _scale.astype(self.ssm.dtype)
+            design, transition = _trigonometric_seasonal(self.periods, self.harmonics)
+            s = slice(self._seasonal_state_offset, self._ar_state_offset)
+            self["w", 0, s] = design
+            self["F", s, s] = transition
+        p, q = self.order
+        for offset, n in ((self._ar_state_offset, p), (self._ma_state_offset, q)):
+            if n:
+                self["g", offset, 0] = 1.0
+            for i in range(1, n):
+                self["F", offset + i, offset + i - 1] = 1.0
 
     @property
-    def start_params(self):
-        if not hasattr(self, "parameters"):
-            return []
-
-        # Make sure starting parameters aren't beyond or right on the bounds
-        bounds = [(x[0] + 1e-3, x[1] - 1e-3) for x in self.bounds]
-
-        _start_params = {}
-
-        endog = self.endog
-        exog = self.exog
-        total_periods = np.sum(self.periods)
-
-        if not self.concentrate_scale:
-            _start_params["state_var"] = 1
-
-        if np.any(np.isnan(endog)):
-            mask = ~np.isnan(endog).squeeze()
-            endog = endog[~np.isnan(endog)]
-            if exog is not None:
-                exog = exog[mask]
-
-        if self.boxcox:
-            if self.seasonal:
-                window_length = int(max(self.periods))
-            else:
-                window_length = 4
-            endog, _start_params["boxcox"] = self.transform_boxcox(
-                self.endog[:, 0], bounds=bounds[4], window_length=window_length
-            )
-        else:
-            endog = self.endog[:, 0]
-
-        if total_periods > 16:
-            _start_params["level_alpha"] = 0.09
-            # _start_params["level_alpha"] = 1e-6
-        else:
-            _start_params["level_alpha"] = 0.09
-
-        # trend beta
+    def state_names(self):
+        """(list of str) The names of the states, with the innovation last."""
+        names = ["level"]
         if self.trend:
-            if total_periods > 16:
-                # _start_params["trend_beta"] = 5e-7
-                _start_params["trend_beta"] = 0.05
-            else:
-                _start_params["trend_beta"] = 0.05
-            if self.damped_trend:
-                _start_params["damped_trend"] = np.clip(0.999, *bounds[2])
-
-        # seasonal gammas
-        if self.seasonal:
-            n = self.k_periods
-            # _start_params["seasonal_gamma"] = [0.001] * n * 2
-            _start_params["seasonal_gamma"] = []
-            for i, k in enumerate(self.harmonics):
-                # _start_params["seasonal_gamma"].extend([0.001 / k / 10**i] * 2)
-                _start_params["seasonal_gamma"].extend([0.001] * 2)
-
-        # Regression
-        if self.regression and self.mle_regression:
-            _start_params["reg_coeff"] = [0.1]
-
-        # AR
-        if self.autoregressive:
-            p, q = self.order
-            # avoid transition to be singular
-            if p:
-                _start_params["ar_coeff"] = [0] * p
-            if q:
-                _start_params["ma_coef"] = [0] * q
-
-        start_params = []
-        for key in self.parameters.keys():
-            if np.isscalar(_start_params[key]):
-                start_params.append(_start_params[key])
-            else:
-                start_params.extend(_start_params[key])
-        return np.asarray(start_params, dtype=self.ssm.dtype)
+            names.append("trend")
+        for name, k in zip(self.period_names, self.harmonics, strict=True):
+            names += [f"{name}.s{j}" for j in range(1, k + 1)]
+            names += [f"{name}.s*{j}" for j in range(1, k + 1)]
+        p, q = self.order
+        names += [f"arma.d.L{i}" for i in range(p)]
+        names += [f"arma.e.L{i}" for i in range(q)]
+        # The hidden state of the innovations form
+        names.append("innovation")
+        return names
 
     @property
     def param_names(self):
-
-        if not hasattr(self, "parameters"):
-            return []
-        param_names = []
+        """(list of str) List of human readable parameter names."""
+        names = []
+        if self.box_cox:
+            names.append("lambda")
+        names.append("alpha")
+        if self.trend:
+            names.append("beta")
+        if self.damped_trend:
+            names.append("phi")
+        for name in self.period_names:
+            names += [f"gamma1.{name}", f"gamma2.{name}"]
         p, q = self.order
-        for key in self.parameters.keys():
-            if key == "state_var":
-                param_names.append("state.var")
-            elif key == "level_alpha":
-                param_names.append("alpha.level")
-            elif key == "trend_beta":
-                param_names.append("beta.trend")
-            # elif key == "trend_intercept":
-            #     param_names.append("intercept.trend")
-            elif key == "damped_trend":
-                param_names.append("phi.damped_trend")
-            elif key == "seasonal_gamma":
-                for i, name in enumerate(self.period_names, 1):
-                    param_names.append(f"gamma1.{name}")
-                    param_names.append(f"gamma2.{name}")
-            elif key == "ar_coeff":
-                for i in range(p):
-                    param_names.append(f"ar.L{i + 1:d}.coefs")
-            elif key == "boxcox":
-                param_names.append("lambda.boxcox")
-            elif key == "ma_coef":
-                for i in range(q):
-                    param_names.append(f"ma.L{i + 1:d}.coefs")
-            elif key == "reg_coeff":
-                param_names += [
-                    f"beta.{self.exog_names[i]}.coefs" for i in range(self.k_exog)
-                ]
-            else:
-                param_names.append(key)
-        return param_names
+        names += [f"ar.L{i}" for i in range(1, p + 1)]
+        names += [f"ma.L{i}" for i in range(1, q + 1)]
+        if not self.concentrate_scale:
+            names.append("sigma2")
+        return names
+
+    @property
+    def _param_scale(self):
+        # Scale of the parameters in the optimization, so that a step of the
+        # optimizer changes each parameter by a sensible amount
+        scale = []
+        if self.box_cox:
+            scale.append(0.001)
+        scale.append(0.01)
+        if self.trend:
+            scale.append(0.01)
+        if self.damped_trend:
+            scale.append(0.01)
+        scale += [1e-5] * 2 * self.k_periods
+        scale += [0.1] * sum(self.order)
+        if not self.concentrate_scale:
+            scale.append(0.01)
+        return np.array(scale)
+
+    @property
+    def start_params(self):
+        """(array) Starting parameters for maximum likelihood estimation."""
+        params = []
+        endog = self.endog[:, 0]
+        if self.box_cox:
+            lower, upper = self.box_cox_bounds
+            window = int(np.max(self.periods)) if self.seasonal else 4
+            _, lmbda = _box_cox.transform_boxcox(
+                endog[~np.isnan(endog)], bounds=(lower, upper), window_length=window
+            )
+            margin = 0.01 * (upper - lower)
+            params.append(np.clip(lmbda, lower + margin, upper - margin))
+        params.append(0.09)
+        if self.trend:
+            params.append(0.05)
+        if self.damped_trend:
+            params.append(0.98)
+        params += [0.001] * 2 * self.k_periods
+        params += [0.0] * sum(self.order)
+        if not self.concentrate_scale:
+            params.append(1.0 if self.box_cox else np.nanvar(endog))
+        return np.array(params, dtype=float)
 
     @Appender(MLEModel.transform_params.__doc__)
     def transform_params(self, unconstrained):
-        unconstrained = np.array(unconstrained, ndmin=1) * self._optim_param_scale
-        constrained = np.zeros_like(unconstrained)
-
-        offset = 0
-        # print(unconstrained)
-
-        # # Positive parameters: obs_cov, state_cov
-        if not self.concentrate_scale:
-            constrained[offset] = unconstrained[offset] ** 2
-            offset += 1
-
-        if self.boxcox:
-            # constrained[offset] = _ensure_bound_constrait(unconstrained[offset])
-            bc_lower, bc_upper = self.bounds[4]
-            constrained[offset] = constrain_bound(
-                unconstrained[offset], lower=bc_lower, upper=bc_upper
+        unconstrained = np.array(unconstrained, ndmin=1) * self._param_scale
+        constrained = unconstrained.copy()
+        i = 0
+        if self.box_cox:
+            constrained[i] = _constrain_bound(unconstrained[i], *self.box_cox_bounds)
+            i += 1
+        i += 1 + self.trend
+        if self.damped_trend:
+            constrained[i] = _constrain_bound(unconstrained[i], *_PHI_BOUNDS)
+            i += 1
+        i += 2 * self.k_periods
+        p, q = self.order
+        if p and self.enforce_stationarity:
+            constrained[i : i + p] = constrain_stationary_univariate(
+                unconstrained[i : i + p]
             )
-            offset += 1
-
-        # # Level Alpha
-        # ## we use constrains from Table 2 for stability (Hyndman et al. 2007)
-        # ## using usual region for now
-        low, high = self.bounds[0]
-        # alpha = constrain_bound(unconstrained[offset], lower=low, upper=high)
-        alpha = unconstrained[offset]
-        constrained[offset] = alpha
-        offset += 1
-
-        if self.trend:
-            low, high = self.bounds[1]
-            high = min(high, alpha)
-            beta = unconstrained[offset]
-            # constrained[offset] = constrain_bound(beta, lower=low, upper=high)
-            constrained[offset] = beta
-
-            offset += 1
-
-            if self.damped_trend:
-                low, high = self.bounds[2]
-                # 0 < phi <= 1
-                phi = unconstrained[offset]
-                constrained[offset] = constrain_bound(phi, lower=low, upper=high)
-                offset += 1
-
-        if self.seasonal:
-            # low, high = self.bounds[3]
-            # high = min(high, (1 - alpha) / self.k)
-            num_k = 2 * self.k_periods
-            # _s = np.s_[offset:offset + num_k:2]
-            _s = np.s_[offset : offset + num_k]
-            # constrained[_s] = constrain_bound(unconstrained[_s], -1 + 1e-6, 1 - 1e-6)
-            constrained[_s] = unconstrained[_s]
-            offset += num_k
-
-        if self.autoregressive:
-            p, q = self.order
-            if p > 0:
-                if self.enforce_stationarity:
-                    constrained[offset : offset + p] = constrain_stationary_univariate(
-                        unconstrained[offset : offset + p]
-                    )
-                else:
-                    constrained[offset : offset + p] = unconstrained[
-                        offset : offset + p
-                    ]
-                offset += p
-
-            if q > 0:
-                if self.enforce_invertibility:
-                    constrained[offset : offset + q] = -constrain_stationary_univariate(
-                        unconstrained[offset : offset + q]
-                    )
-                else:
-                    constrained[offset : offset + q] = unconstrained[
-                        offset : offset + q
-                    ]
-                offset += q
-
-        constrained[offset:] = unconstrained[offset:]
+        i += p
+        if q and self.enforce_invertibility:
+            constrained[i : i + q] = -constrain_stationary_univariate(
+                unconstrained[i : i + q]
+            )
+        i += q
+        if not self.concentrate_scale:
+            constrained[i] = unconstrained[i] ** 2
         return constrained
 
     @Appender(MLEModel.untransform_params.__doc__)
     def untransform_params(self, constrained):
         constrained = np.array(constrained, ndmin=1)
-        unconstrained = np.zeros_like(constrained)
-
-        offset = 0
-
-        # Positive parameters: z, state_cov
-        if not self.concentrate_scale:
-            unconstrained[0] = constrained[0] ** 0.5
-            offset += 1
-
-        if self.boxcox:
-            bc_lower, bc_upper = self.bounds[4]
-            unconstrained[offset] = unconstrain_bound(
-                constrained[offset], lower=bc_lower, upper=bc_upper
+        unconstrained = constrained.copy()
+        i = 0
+        if self.box_cox:
+            unconstrained[i] = _unconstrain_bound(constrained[i], *self.box_cox_bounds)
+            i += 1
+        i += 1 + self.trend
+        if self.damped_trend:
+            unconstrained[i] = _unconstrain_bound(constrained[i], *_PHI_BOUNDS)
+            i += 1
+        i += 2 * self.k_periods
+        p, q = self.order
+        if p and self.enforce_stationarity:
+            unconstrained[i : i + p] = unconstrain_stationary_univariate(
+                constrained[i : i + p]
             )
-            offset += 1
+        i += p
+        if q and self.enforce_invertibility:
+            unconstrained[i : i + q] = unconstrain_stationary_univariate(
+                -constrained[i : i + q]
+            )
+        i += q
+        if not self.concentrate_scale:
+            unconstrained[i] = constrained[i] ** 0.5
+        return unconstrained / self._param_scale
 
-        # alpha
-        low, high = self.bounds[0]
-        alpha = constrained[offset]
-        unconstrained[offset] = alpha
-        offset += 1
-
+    def _update_matrices(self, params):
+        # Put the parameters into w, F, g and the state covariance
+        i = 0
+        if self.box_cox:
+            lmbda = params[i]
+            i += 1
+            # Bind the transformed endog when lambda changes, also from a
+            # complex lambda of complex-step differentiation to a real one
+            last = self._box_cox_lambda
+            if last is None or lmbda != last or np.iscomplexobj(lmbda) != np.iscomplexobj(last):
+                endog, _ = _box_cox.transform_boxcox(self.endog[:, 0], lmbda)
+                self.ssm.bind(endog)
+                self._box_cox_lambda = lmbda
+        alpha = params[i]
+        i += 1
         if self.trend:
-            low, high = self.bounds[1]
-            high = min(high, alpha)
-            unconstrained[offset] = constrained[offset]
-            offset += 1
-            if self.damped_trend:
-                low, high = self.bounds[2]
-                unconstrained[offset] = unconstrain_bound(
-                    constrained[offset], lower=low, upper=high
-                )
-                offset += 1
-
+            beta = params[i]
+            i += 1
+        if self.damped_trend:
+            phi = params[i]
+            i += 1
         if self.seasonal:
-            low, high = self.bounds[3]
-            num_k = 2 * len(self.periods)
-            _s = np.s_[offset : offset + num_k]
-            unconstrained[_s] = constrained[_s]
-            # unconstrained[_s] = unconstrain_bound(constrained[_s], -1 + 1e-6, 1 - 1e-6)
-            offset += num_k
+            gammas = params[i : i + 2 * self.k_periods].reshape(-1, 2)
+            i += 2 * self.k_periods
+            gamma = np.concatenate(
+                [
+                    np.repeat(g, k)
+                    for pair, k in zip(gammas, self.harmonics, strict=True)
+                    for g in pair
+                ]
+            )
+        p, q = self.order
+        arma = params[i : i + p + q]
+        i += p + q
 
-        if self.autoregressive:
-            p, q = self.order
-            if p > 0:
-                if self.enforce_stationarity:
-                    unconstrained[offset : offset + p] = (
-                        unconstrain_stationary_univariate(
-                            constrained[offset : offset + p]
-                        )
-                    )
-                else:
-                    unconstrained[offset : offset + p] = constrained[
-                        offset : offset + p
-                    ]
-                offset += p
+        # Smoothing and damping parameters
+        self["g", self._level_state_offset, 0] = alpha
+        if self.trend:
+            j = self._trend_state_offset
+            self["g", j, 0] = beta
+            if self.damped_trend:
+                self["w", 0, j] = phi
+                self["F", j - 1 : j + 1, j] = phi
+        if self.seasonal:
+            seasonal = slice(self._seasonal_state_offset, self._ar_state_offset)
+            self["g", seasonal, 0] = gamma
 
-            if q > 0:
-                if self.enforce_invertibility:
-                    unconstrained[offset : offset + q] = (
-                        unconstrain_stationary_univariate(
-                            -constrained[offset : offset + q]
-                        )
-                    )
-                else:
-                    unconstrained[offset : offset + q] = constrained[
-                        offset : offset + q
-                    ]
-                offset += q
-        unconstrained[offset:] = constrained[offset:]
-        return unconstrained / self._optim_param_scale
+        # The ARMA error d_t enters the measurement equation, the AR state and,
+        # through the smoothing parameters, the level, trend and seasonal states
+        if p + q:
+            s = slice(self._ar_state_offset, self._ma_state_offset + q)
+            self["w", 0, s] = arma
+            self["F", self._level_state_offset, s] = alpha * arma
+            if self.trend:
+                self["F", self._trend_state_offset, s] = beta * arma
+            if self.seasonal:
+                self["F", seasonal, s] = gamma[:, None] * arma[None, :]
+            if p:
+                self["F", self._ar_state_offset, s] = arma
 
-    def _reset_boxcox_lambda(self, lmbda):
-        endog_touse, _ = self.transform_boxcox(
-            self.endog, lmbda, bounds=self.bounds[-1]
+        # The variance of the innovation, the only random part of the
+        # initial state
+        if not self.concentrate_scale:
+            self.ssm["state_cov", 0, 0] = params[i]
+        stationary_cov = np.zeros(
+            (self.k_states, self.k_states), dtype=self.ssm["state_cov"].dtype
         )
-        self.ssm.bind(endog_touse)
-        self.ssm._representations.clear()
-        self.ssm._statespaces.clear()
+        stationary_cov[-1, -1] = self.ssm["state_cov", 0, 0]
+        self.ssm.initialization.stationary_cov = stationary_cov
+
+    def _compute_seed_states(self, complex_step=False):
+        # De Livera et al. (2011), Section 3.4: with zero seed states the
+        # one-step errors are y_tilde, and the seed states are the least
+        # squares coefficients of y_tilde on the rows w' D^(t - 1)
+        dtype = self.ssm["transition"].dtype
+        self.ssm.initialization.constant = np.zeros(self.k_states, dtype=dtype)
+        kfilter = self.ssm._filter(
+            conserve_memory=MEMORY_CONSERVE & ~MEMORY_NO_FORECAST,
+            complex_step=complex_step,
+        )
+        y_tilde = np.array(kfilter.forecast_error[0], copy=True)
+        w = _seed_regressors(self["w"][0], self.D, self.nobs)
+        w = w[:, : self.k_seed_states]
+        if np.iscomplexobj(w) or np.iscomplexobj(y_tilde):
+            # Solve without conjugation, so that the seed states are analytic
+            # in the parameters, as complex-step differentiation requires
+            return np.linalg.solve(w.T @ w, w.T @ y_tilde)
+        return QRSVD(w).solve(y_tilde)
 
     @Appender(MLEModel.update.__doc__)
-    def update(
-        self, params, transformed=True, includes_fixed=False, complex_step=False
-    ):
+    def update(self, params, transformed=True, includes_fixed=False, complex_step=False):
         params = super().update(
             params, transformed=transformed, includes_fixed=includes_fixed
         )
-        param_offset = 0
-        state_offset = 0
-        s_dtype = params.dtype
+        self._update_matrices(params)
+        if self.initialization_method == "known":
+            seeds = self.initial_state
+        elif self.check_admissible and not self._check_admissible():
+            # The seed states are not defined, and loglike is -inf
+            seeds = np.zeros(self.k_seed_states)
+        else:
+            seeds = self._compute_seed_states(complex_step=complex_step)
+        self._seed_states = seeds
+        constant = np.zeros(self.k_states, dtype=np.result_type(seeds, params))
+        constant[: self.k_seed_states] = seeds
+        self.ssm.initialization.constant = constant
+        return params
 
-        # cov
-        if not self.concentrate_scale:
-            cov = params[0]
-            # self["obs_cov", 0, 0] = cov
-            np.fill_diagonal(self["state_cov"], cov)
-            # self["state_cov", 0, 0] = cov
-            param_offset += 1
-
-        if self.boxcox:
-            self._boxcox_lambda = params[param_offset]
-            self._reset_boxcox_lambda(self._boxcox_lambda)
-            param_offset += 1
-
-        # level alpha
-        alpha = params[param_offset]
-        param_offset += 1
-        self["g", self._level_state_offset, 0] = alpha
-        state_offset += 1
-
-        if self.trend:
-            beta = params[param_offset]
-            param_offset += 1
-
-            # self["selection", matrix_offset, 0] = beta
-            self["g", self._trend_state_offset, 0] = beta
-
-            # assign intercept b for trend
-            # self["state_intercept", 1] = b
-            # state_offset += 1
-
-            # damped
-            if self.damped_trend:
-                phi = params[param_offset]
-
-                _offset = self._trend_state_offset
-                self["F", _offset - 1 : _offset + 1, _offset] = phi
-                self["w", 0, _offset] = phi
-                # store in internal design matrix
-                param_offset += 1
-
-        # Seasonal gamma
-        if self.seasonal:
-            n = self.k_periods
-            tau = self.k_harmonics
-            gamma = params[param_offset : param_offset + 2 * n]
-            param_offset += 2 * n
-            _offset = self._seasonal_state_offset
-
-            j = 0
-            gamma_selection = []
-            # gamma_design = np.zeros(tau)
-            for i, k in enumerate(self.harmonics, 1):
-                gamma_selection = np.r_[
-                    gamma_selection, np.repeat(gamma[2 * i - 2 : 2 * i], k)
-                ]
-                j += 2 * k
-
-            self["g", _offset : _offset + tau, 0] = gamma_selection.astype(s_dtype)
-
-            state_offset += tau
-
-        # if self.autoregressive:
-        p, q = self.order
-        # AR
-        if p:
-            ar = params[param_offset : param_offset + p]
-            param_offset += p
-            s = np.s_[self._ar_state_offset : self._ar_state_offset + p]
-
-            self["w", 0, s] = ar
-            # # self["design", 0, col_indice+1] = 1
-
-            self["F", 0, s] = alpha * ar
-            if self.trend:
-                self["F", 1, s] = beta * ar
-            if self.seasonal:
-                self["F", self._seasonal_state_offset : self._ar_state_offset, s] = (
-                    gamma_selection[:, None] * ar
-                )
-
-            self["F", self._ar_state_offset, s] = ar
-            state_offset += p
-
-        # MA
-        if q:
-            ma = params[param_offset : param_offset + q]
-            s = np.s_[self._ma_state_offset:self._ma_state_offset + q]
-            self["w", 0, s] = ma
-            self["F", 0, s] = alpha * ma
-            if self.trend:
-                self["F", 1, s] = beta * ma
-            if self.seasonal:
-                self["F", self._seasonal_state_offset:self._arma_state_offset, s] = (
-                    gamma_selection[:, None] * ma
-                )
-            if p:
-                self["F", self._ar_state_offset, s] = ma
-
-            # # the change apply into internal design
-            # self["g", state_offset, 0] = 1
-            param_offset += q
-
-        if self.regression and self.mle_regression and True:
-            self.ssm["obs_intercept"] = np.dot(
-                self.data.exog, params[param_offset : param_offset + self.k_exog]
-            )[None, :]
-            param_offset += self.k_exog
-
-        self._need_recompute_state = True
-        self._initialize_stationary_cov_statespace()
-
-    @Appender(MLEModel.filter.__doc__)
-    def filter(
-        self,
-        params,
-        *args,
-        transformed=True,
-        includes_fixed=False,
-        complex_step=False,
-        cov_type=None,
-        cov_kwds=None,
-        return_ssm=False,
-        results_class=None,
-        results_wrapper_class=None,
-        low_memory=False,
-        **kwargs,
-    ):
-        if self.initialization_method == "concentrated":
-            if self._need_recompute_state:
-                initial_states = self._compute_concentrated_states(
-                    params, *args, **kwargs
-                )
-                self._need_recompute_state = False
-            else:
-                initial_states = self._initial_state
-            self._initialize_constant_statespace(initial_states)
-
-        results = super().filter(
-            params,
-            transformed=transformed,
-            includes_fixed=includes_fixed,
-            complex_step=complex_step,
-            cov_type=cov_type,
-            cov_kwds=cov_kwds,
-            return_ssm=return_ssm,
-            results_class=results_class,
-            results_wrapper_class=results_wrapper_class,
-            low_memory=low_memory,
-            **kwargs,
-        )
-
-        if self.initialization_method == "concentrated":
-            self.ssm.initialization.constant = np.zeros(self.k_states)
-        return results
-
-    @Appender(MLEModel.smooth.__doc__)
-    def smooth(
-        self,
-        params,
-        *args,
-        cov_type=None,
-        cov_kwds=None,
-        return_ssm=False,
-        results_class=None,
-        results_wrapper_class=None,
-        **kwargs,
-    ):
-        if self.initialization_method == "concentrated":
-            if self._need_recompute_state:
-                initial_states = self._compute_concentrated_states(
-                    params, *args, **kwargs
-                )
-                self._need_recompute_state = False
-            else:
-                initial_states = self._initial_state
-            self._initialize_constant_statespace(initial_states)
-
-        results = super().smooth(
-            params,
-            *args,
-            cov_type=cov_type,
-            cov_kwds=cov_kwds,
-            return_ssm=return_ssm,
-            results_class=results_class,
-            results_wrapper_class=results_wrapper_class,
-            **kwargs,
-        )
-
-        if self.initialization_method == "concentrated":
-            self.ssm.initialization.constant = np.zeros(self.k_states)
-        return results
+    def _box_cox_jacobian(self, params):
+        # The log of the Jacobian of the Box-Cox transformation of each period
+        jacobian = (params[0] - 1) * self._log_endog
+        jacobian[: self.ssm.loglikelihood_burn] = 0
+        return jacobian
 
     @Appender(MLEModel.loglike.__doc__)
     def loglike(self, params, *args, **kwargs):
@@ -1323,880 +695,350 @@ class TBATSModel(InnnovationsMLEModel, BoxCox):
             *args,
             **kwargs,
         )
-
         params = self.handle_params(
             params, transformed=transformed, includes_fixed=includes_fixed
         )
-        self.update(
-            params, transformed=True, includes_fixed=True, complex_step=complex_step
+        if self.check_admissible:
+            self._update_matrices(params)
+            if not self._check_admissible():
+                return -np.inf
+        llf = super().loglike(
+            params,
+            transformed=True,
+            includes_fixed=True,
+            complex_step=complex_step,
+            **kwargs,
         )
+        if self.box_cox:
+            llf = llf + np.sum(self._box_cox_jacobian(params))
+        return llf
 
-        if complex_step:
-            kwargs["inversion_method"] = INVERT_UNIVARIATE | SOLVE_LU
+    @Appender(MLEModel.loglikeobs.__doc__)
+    def loglikeobs(
+        self,
+        params,
+        transformed=True,
+        includes_fixed=False,
+        complex_step=False,
+        **kwargs,
+    ):
+        params = self.handle_params(
+            params, transformed=transformed, includes_fixed=includes_fixed
+        )
+        llf_obs = super().loglikeobs(
+            params,
+            transformed=True,
+            includes_fixed=True,
+            complex_step=complex_step,
+            **kwargs,
+        )
+        if self.box_cox:
+            llf_obs = llf_obs + self._box_cox_jacobian(params)
+        return llf_obs
 
-        if self.check_admissible and not self._check_admissible():
-            warn("model is not admissible. parameters maybe unstable")
-            return -(10**10)
+    def fit(self, start_params=None, method="nm", maxiter=None, **kwargs):
+        """
+        Fit the model by maximum likelihood
 
-        if self.initialization_method == "concentrated":
-            initial_states = self._compute_concentrated_states(
-                params,
-                transformed=True,
-                includes_fixed=includes_fixed,
-                complex_step=complex_step,
-            )
-            # initial_states = self._compute_concentrated_states(params, *args, **kwargs)
-            self._need_recompute_state = False
-            self._initialize_constant_statespace(initial_states)
-            loglike = self.ssm.loglike()
-            # reset the initial constant
-            self.ssm.initialization.constant = np.zeros(self.k_states)
-        else:
-            loglike = super().loglike(params, *args, **kwargs)
-        # if self.initialization_method == "concentrated":
-        #     try:
-        #         initial_states = self._compute_concentrated_states(params, *args, **kwargs)
-        #         self._need_recompute_state = False
-        #         self._initialize_constant_statespace(initial_states)
-        #     except ValueError:
-        #         warn(
-        #             "model is not admissive. parameters maybe unstable"
-        #         )
-        #         return -(10**10)
-        #     loglike = self.ssm.loglike()
-        #     # reset the initial constant
-        #     self.ssm.initialization.constant = np.zeros(self.k_states)
-        # else:
-        #     loglike = super().loglike(params, *args, **kwargs)
+        Parameters
+        ----------
+        start_params : array_like, optional
+            Initial guess of the parameters. Default is `start_params`.
+        method : str, optional
+            The optimizer, see `MLEModel.fit`. Default is "nm" (Nelder-Mead),
+            since the likelihood is -inf at parameters that are not
+            admissible.
+        maxiter : int, optional
+            The maximum number of iterations. Default is 1000 times the
+            number of parameters.
+        **kwargs
+            Passed to `MLEModel.fit`.
 
-        # Koopman, Shephard, and Doornik recommend maximizing the average
-        # likelihood to avoid scale issues, but the averaging is done
-        # automatically in the base model `fit` method
+        Returns
+        -------
+        TBATSResults
+            The results of the fit.
 
-        if self.boxcox:
-            loglike += (self._boxcox_lambda - 1) * np.nansum(
-                self.data.log_endog[self.loglikelihood_burn :]
-            )
-
-        return loglike
-
-    @Appender(MLEModel.fit.__doc__)
-    def fit(self, *args, **kwargs):
-        kwargs.setdefault("method", "nm")
-        kwargs.setdefault("maxiter", (self.k_params * 200) ** 2)
-        return super().fit(*args, **kwargs)
-
-    @Appender(BoxCox.untransform_boxcox.__doc__)
-    def untransform_boxcox(self, x, lmbda, method="naive", variance=None):
-        if method != "biasadj":
-            return super().untransform_boxcox(x, lmbda, method)
-
-        # Now compute the regression components as described in
-        # De Livera et al. (2011), equation (12b).
-        assert variance is not None, "variance should be provided when method='biasadj'"
-        if np.isclose(lmbda, 0.0):
-            return np.exp(x) * (1 + 0.5 * variance)
-        else:
-            t = lmbda * x + 1
-            return np.power(t, 1 / lmbda) * (
-                1 + 0.5 * variance * (1 - lmbda) / np.power(t, 2)
-            )
+        See Also
+        --------
+        statsmodels.tsa.statespace.mlemodel.MLEModel.fit
+        """
+        if maxiter is None:
+            maxiter = 1000 * len(self.param_names)
+        return super().fit(
+            start_params=start_params, method=method, maxiter=maxiter, **kwargs
+        )
 
 
 class TBATSResults(MLEResults):
     """
-    Class to hold results from fitting an unobserved components model.
+    Results from fitting a TBATS model
+
+    .. versionadded:: 0.16.0
 
     Parameters
     ----------
-    model : UnobservedComponents instance
-        The fitted model instance
+    model : TBATSModel
+        The fitted model instance.
+    params : ndarray
+        The fitted parameters.
+    filter_results : FilterResults or SmootherResults
+        The output of the Kalman filter or smoother.
+    cov_type : str, optional
+        The type of covariance matrix estimator.
+    **kwargs
+        Passed to `MLEResults`.
 
     Attributes
     ----------
-    specification : dictionary
-        Dictionary including all attributes from the unobserved components
-        model instance.
+    initial_state : Series or ndarray
+        The seed states at the parameters.
+    specification : dict
+        The options of the model.
 
     See Also
     --------
-    statsmodels.tsa.statespace.kalman_filter.FilterResults
+    statsmodels.tsa.statespace.tbats.TBATSModel
     statsmodels.tsa.statespace.mlemodel.MLEResults
+
+    Notes
+    -----
+    `resid` are the one-step-ahead errors of the Box-Cox transformed
+    `endog`. `fittedvalues`, `predict`, `forecast` and `simulate` are on the
+    scale of `endog`: the inverse Box-Cox transformation of the values of the
+    transformed model, which is the median, not the mean, of the forecast
+    distribution. `get_prediction` and `get_forecast` are on the transformed
+    scale; transform the bounds of their confidence intervals with the
+    inverse Box-Cox transformation to get intervals for `endog`.
     """
 
     def __init__(self, model, params, filter_results, cov_type=None, **kwargs):
         super().__init__(model, params, filter_results, cov_type, **kwargs)
 
-        self.df_resid = np.inf  # attribute required for wald tests
-
-        # Save _init_kwds
-        self._init_kwds = self.model._get_init_kwds()
-        if model.autoregressive:
-            initial_state_slice = np.s_[:model._ar_state_offset]
-        else:
-            initial_state_slice = np.s_[:-1]
-        self.initial_state = model._initial_state[:model._arma_state_offset]
-
+        seeds = np.real(np.asarray(model._seed_states))
+        names = model.state_names[: model.k_seed_states]
         if isinstance(self.data, PandasData):
-            # index = self.data.row_labels
-            self.initial_state = pd.DataFrame(
-                [self.initial_state],
-                columns=model.state_names[initial_state_slice],
-            )
-            # if model._index_dates and model._index_freq is not None:
-            #     self.initial_state.index = index.shift(-1)[:1]
+            self.initial_state = pd.Series(seeds, index=names, name="initial_state")
+        else:
+            self.initial_state = seeds
+        self._box_cox_lambda = float(np.real(params[0])) if model.box_cox else None
 
-        self.specification = Bunch(
-            **{
-                # Model options
-                "level": True,
-                "k_hidden_states": self.model.k_hidden_states,
-                "trend": self.model.trend,
-                "seasonal": self.model.seasonal,
-                "arma_order": self.model.order,
-                "boxcox": self.model.boxcox,
-                "damped_trend": self.model.damped_trend,
-                "autoregressive": self.model.autoregressive,
-                "concentrate_scale": self.model.concentrate_scale,
-                "biasadj": self.model.biasadj,
-            }
-        )
+        # The seed states are estimated with the concentrated initialization
+        if model.initialization_method == "concentrated":
+            self.df_model = self.df_model + model.k_seed_states
+            self.df_resid = self.nobs_effective - self.df_model
+
+        self.specification = {
+            "periods": model.periods,
+            "harmonics": model.harmonics,
+            "order": model.order,
+            "trend": model.trend,
+            "damped_trend": model.damped_trend,
+            "box_cox": model.box_cox,
+            "initialization_method": model.initialization_method,
+            "concentrate_scale": model.concentrate_scale,
+        }
+
+    def _untransform(self, x):
+        if self._box_cox_lambda is None:
+            return x
+        return _box_cox.untransform_boxcox(x, self._box_cox_lambda)
 
     @cache_readonly
-    def fittedvalues(self):
-        fittedvalues = super().fittedvalues
-        if self.model.boxcox:
-            _fittedvalues = self.model.untransform_boxcox(
-                fittedvalues, self.model._boxcox_lambda
-            )
-            if isinstance(fittedvalues, PandasData):
-                fittedvalues = pd.Series(_fittedvalues, index=fittedvalues.index)
-            else:
-                fittedvalues = _fittedvalues
-        return fittedvalues
+    def llf_obs(self):
+        """
+        (ndarray) The value of the log-likelihood function of each period.
+        """
+        llf_obs = super().llf_obs
+        if self.model.box_cox:
+            llf_obs = llf_obs + self.model._box_cox_jacobian(self.params)
+        return llf_obs
 
     @cache_readonly
     def llf(self):
         """
         (float) The value of the log-likelihood function evaluated at `params`.
         """
-        return self.model.loglike(self.params)
+        llf = super().llf
+        if self.model.box_cox:
+            llf = llf + np.sum(self.model._box_cox_jacobian(self.params))
+        return llf
 
     @cache_readonly
-    def compact_llf(self):
-        r"""
-        the simply loglikelihood  value absent inessential constants
-
-        :math:`equiv_llf = -(nlog(SSE) - 2 * (\omega - 1) * log(y))`
+    def fittedvalues(self):
         """
-        llf = self.nobs * np.log(
-            np.sum(
-                self.filter_results.forecasts_error[0, self.loglikelihood_burn :] ** 2
-            )
-        )
-        if self.specification.boxcox:
-            llf -= (
-                2
-                * (self.model._boxcox_lambda - 1)
-                * np.nansum(self.model.data.log_endog[self.loglikelihood_burn :])
-            )
-        return -llf
+        (array) The one-step-ahead predictions on the scale of `endog`.
+        """
+        return self._untransform(super().fittedvalues)
 
-    @property
-    def level(self):
-        offset = self.model._level_state_offset
-        out = Bunch(
-            filtered=self.filtered_state[offset],
-            filtered_cov=self.filtered_state_cov[offset, offset],
-            smoothed=None,
-            smoothed_cov=None,
-            offset=0,
-        )
-        if self.smoothed_state is not None:
-            out.smoothed = self.smoothed_state[offset]
-        if self.smoothed_state_cov is not None:
-            out.smoothed_cov = self.smoothed_state_cov[offset, offset]
+    def _component_names(self):
+        model = self.model
+        names = ["level"]
+        if model.trend:
+            names.append("trend")
+        names += list(model.period_names)
+        if sum(model.order):
+            names.append("arma_error")
+        return names
 
+    @cache_readonly
+    def components(self):
+        """
+        (DataFrame or ndarray) The level, trend, seasonal and ARMA components
+
+        The components of each period after its observation: the level, the
+        trend, the sum of the seasonal states :math:`s_j` of each period and
+        the ARMA error :math:`d_t`, on the scale of the Box-Cox transformed
+        `endog`. Given the seed states, they are determined by the
+        observations, so filtered and smoothed values are the same.
+        """
+        model = self.model
+        # x_{t-1} of period t is the predicted state of period t, and x_t
+        # that of period t + 1
+        states = np.real(self.filter_results.predicted_state[:-1].T)
+        current = states[1:]
+        out = [current[:, model._level_state_offset]]
+        if model.trend:
+            out.append(current[:, model._trend_state_offset])
+        offset = model._seasonal_state_offset
+        for k in model.harmonics:
+            out.append(current[:, offset : offset + k].sum(axis=1))
+            offset += 2 * k
+        p, q = model.order
+        if p + q:
+            start = (
+                model.box_cox + 1 + model.trend + model.damped_trend
+                + 2 * model.k_periods
+            )
+            arma = np.real(self.params[start : start + p + q])
+            s = slice(model._ar_state_offset, model._ma_state_offset + q)
+            error = np.real(self.filter_results.forecasts_error[0])
+            out.append(states[:-1, s] @ arma + error)
+        out = np.column_stack(out)
+        if isinstance(self.data, PandasData):
+            return pd.DataFrame(
+                out, index=self.data.row_labels, columns=self._component_names()
+            )
         return out
 
-    @cache_readonly
-    def resid(self):
-        """
-        (array) The model residuals. An (nobs x k_endog) array.
-        """
-        # This is a (k_endog x nobs array; don't want to squeeze in case of
-        # the corner case where nobs = 1 (mostly a concern in the predict or
-        # forecast functions, but here also to maintain consistency)
-        resid = self.data.endog - self.fittedvalues
-        if resid.shape[0] == 1:
-            resid = resid[0, :]
-        else:
-            resid = resid.T
-        return resid
-
-    @cache_readonly
-    def aic(self):
-        return aic(self.llf, self.nobs, self.params.nonzero()[0].shape[0])
-
-    @cache_readonly
-    def mape(self):
-        return np.nanmean(
-            np.abs(self.resid / self.fittedvalues)[self.loglikelihood_burn :]
+    @Appender(MLEResults.predict.__doc__)
+    def predict(
+        self,
+        start=None,
+        end=None,
+        dynamic=False,
+        information_set="predicted",
+        signal_only=False,
+        **kwargs,
+    ):
+        prediction = super().predict(
+            start=start,
+            end=end,
+            dynamic=dynamic,
+            information_set=information_set,
+            signal_only=signal_only,
+            **kwargs,
         )
+        return self._untransform(prediction)
 
-    @cache_readonly
-    def mae(self):
-        return np.nanmean(np.abs(self.resid)[self.loglikelihood_burn :])
+    @Appender(MLEResults.simulate.__doc__)
+    def simulate(self, nsimulations, *args, **kwargs):
+        sim = super().simulate(nsimulations, *args, **kwargs)
+        return self._untransform(sim)
 
-    @property
-    def trend(self):
+    def _model_name(self):
+        model = self.model
+        lmbda = f"{self._box_cox_lambda:.3f}" if model.box_cox else "1"
+        phi = "-"
+        if model.damped_trend:
+            phi = f"{np.real(self.params[model.param_names.index('phi')]):.3f}"
+        p, q = model.order
+        name = f"TBATS({lmbda}, {{{p},{q}}}, {phi}"
+        if model.seasonal:
+            seasons = ", ".join(
+                f"<{m:g},{k}>"
+                for m, k in zip(model.periods, model.harmonics, strict=True)
+            )
+            name += f", {{{seasons}}}"
+        return name + ")"
+
+    @Appender(MLEResults.summary.__doc__)
+    def summary(self, alpha=0.05, start=None):
+        summary = super().summary(alpha=alpha, start=start, model_name=self._model_name())
+        model = self.model
+        names = model.state_names[: model.k_seed_states]
+        header = [f"initialization method: {model.initialization_method}"]
+        data = [[forg(value, prec=4)] for value in np.asarray(self.initial_state)]
+        summary.tables.append(SimpleTable(data, header, names, txt_fmt=fmt_params))
+        return summary
+
+    def plot_components(
+        self, observed=True, resid=True, figsize=None, legend_loc="upper left"
+    ):
         """
-        Estimates of of unobserved trend component
+        Plot the components of the model
+
+        Parameters
+        ----------
+        observed : bool, optional
+            Whether to plot the observed series and the one-step-ahead
+            predictions. Default is True.
+        resid : bool, optional
+            Whether to plot the residuals. Default is True.
+        figsize : tuple of float, optional
+            The size of the figure.
+        legend_loc : str, optional
+            The location of the legends. Default is "upper left".
 
         Returns
         -------
-        out: Bunch
-            Has the following attributes:
-
-            - `filtered`: a time series array with the filtered estimate of
-                          the component
-            - `filtered_cov`: a time series array with the filtered estimate of
-                          the variance/covariance of the component
-            - `smoothed`: a time series array with the smoothed estimate of
-                          the component
-            - `smoothed_cov`: a time series array with the smoothed estimate of
-                          the variance/covariance of the component
-            - `offset`: an integer giving the offset in the state vector where
-                        this component begins
+        Figure
+            The figure, with one plot for each component.
         """
-        # If present, trend is always the second component of the state vector
-        # (because level is always present if trend is present)
-        out = None
-        spec = self.specification
-        if spec.trend:
-            offset = self.model._trend_state_offset
-            # offset = int(spec.level)
-            out = Bunch(
-                filtered=self.filtered_state[offset],
-                filtered_cov=self.filtered_state_cov[offset, offset],
-                smoothed=None,
-                smoothed_cov=None,
-                offset=offset,
-            )
-            if self.smoothed_state is not None:
-                out.smoothed = self.smoothed_state[offset]
-            if self.smoothed_state_cov is not None:
-                out.smoothed_cov = self.smoothed_state_cov[offset, offset]
-        return out
-
-    @property
-    def seasonal(self):
-        out = None
-        spec = self.specification
-        if spec.seasonal:
-            k = self.model.harmonics
-            offset = self.model._seasonal_state_offset
-            # offset = int(spec.level + spec.trend)
-            filtered_state = []
-            filtered_state_cov = []
-            smoothed_state = []
-            smoothed_state_cov = []
-            for i in k:
-                filtered_state.append(self.filtered_state[offset : offset + i].sum(0))
-                filtered_state_cov.append(
-                    self.filtered_state_cov[offset : offset + i, offset : offset + i]
-                    .sum(0)
-                    .sum(0)
-                )
-                if self.smoothed_state is not None:
-                    smoothed_state.append(
-                        self.smoothed_state[offset : offset + i].sum(0)
-                    )
-                if self.smoothed_state_cov is not None:
-                    smoothed_state_cov.append(
-                        self.smoothed_state_cov[
-                            offset : offset + i, offset : offset + i
-                        ]
-                        .sum(0)
-                        .sum(0)
-                    )
-                offset += 2 * i
-            out = Bunch(
-                filtered=np.array(filtered_state),
-                filtered_cov=np.array(filtered_state_cov),
-                smoothed=np.array(smoothed_state),
-                smoothed_cov=smoothed_state_cov,
-                offset=offset,
-            )
-        return out
-
-    @property
-    def arma_error(self):
-        out = None
-        spec = self.specification
-        if spec.autoregressive:
-            p, q = self.model.order
-            offset = int(self.model._arma_state_offset)
-
-            s = []
-            if p > 0:
-                s = np.r_[s, offset]
-            elif q > 0:
-                s = np.r_[s, offset]
-
-            s = s.astype(int)
-
-            filtered = self.filtered_state[s].sum(axis=0)
-            filtered_cov = self.filtered_state_cov[s, s].sum(axis=0)
-            out = Bunch(
-                filtered=filtered,
-                filtered_cov=filtered_cov,
-                smoothed=None,
-                smoothed_cov=None,
-                offset=offset,
-            )
-
-            if self.smoothed_state is not None:
-                out.smoothed = self.smoothed_state[s].sum(axis=0)
-            if self.smoothed_state_cov is not None:
-                out.smoothed_cov = self.smoothed_state_cov[s, s].sum(axis=0)
-        return out
-
-    def plot_components(
-        self,
-        which=None,
-        alpha=0.05,
-        start=None,
-        end=None,
-        observed=True,
-        level=True,
-        trend=True,
-        seasonal=True,
-        autoregressive=True,
-        resid=True,
-        figsize=None,
-        legend_loc="upper left",
-        biasadj=None,
-    ):
-
-        from pandas.plotting import register_matplotlib_converters
-        from scipy.stats import norm
-
         from statsmodels.graphics.utils import _import_mpl
 
         plt = _import_mpl()
-        register_matplotlib_converters()
-
-        # Determine which results we have
-        if which is None:
-            which = "filtered" if self.smoothed_state is None else "smoothed"
-
-        spec = self.specification
-        biasadj = biasadj if biasadj is not None else spec.biasadj
-        boxcox_method = "biasadj" if biasadj else "naive"
-        components = OrderedDict(
-            [
-                ("level", level and spec.level),
-                ("trend", trend and spec.trend),
-                ("arma_error", autoregressive and spec.autoregressive),
-            ]
-        )
-
-        seasonal = seasonal and spec.seasonal
-
-        llb = self.filter_results.loglikelihood_burn
-
-        # Number of plots
-        k_plots = observed + np.sum(list(components.values())) + resid
-        if seasonal:
-            k_plots += len(self.model.periods)
-
-        # Get dates, if applicable
-        if hasattr(self.data, "dates") and self.data.dates is not None:
-            dates = self.data.dates._mpl_repr()
-            start = self.model._get_index_loc(start)[0] if start else llb
-            if isinstance(start, slice):
-                start = start.start
-            end = self.model._get_index_loc(end)[0] if end else None
-            if isinstance(end, slice):
-                end = end.stop
-            xlim = (dates[start], dates[end or -1])
+        observed = bool_like(observed, "observed")
+        resid = bool_like(resid, "resid")
+        names = self._component_names()
+        components = np.asarray(self.components)
+        if isinstance(self.data, PandasData):
+            index = self.data.row_labels
         else:
-            dates = np.arange(len(self.resid))
-            xlim = (0, len(self.resid) - 1)
-
-        # Get the critical value for confidence intervals
-        critical_value = norm.ppf(1 - alpha / 2.0)
-
-        plot_idx = 0
-        fig, axes = plt.subplots(k_plots, 1, figsize=figsize, sharex=True)
+            index = np.arange(self.nobs)
+        k_plots = observed + len(names) + resid
+        fig, axes = plt.subplots(
+            k_plots, 1, figsize=figsize, sharex=True, squeeze=False
+        )
+        axes = list(axes[:, 0])
         if observed:
-            ax = axes[plot_idx]
-            plot_idx += 1
-
-            # Plot the observed dataset
+            ax = axes.pop(0)
+            ax.plot(index, self.model.endog[:, 0], color="k", label="Observed")
             ax.plot(
-                dates[start:end],
-                self.data.endog[start:end],
-                color="k",
-                label="Observed",
-            )
-
-            # Get the predicted values and confidence intervals
-            predict = self.filter_results.forecasts[0]
-            predict_cov = self.filter_results.forecasts_error_cov[0, 0]
-            std_errors = np.sqrt(predict_cov)
-            ci_lower = predict - critical_value * std_errors
-            ci_upper = predict + critical_value * std_errors
-
-            if spec.boxcox:
-                lmbda = self.model._boxcox_lambda
-                predict = self.model.untransform_boxcox(
-                    predict, lmbda, method=boxcox_method, variance=predict_cov
-                )
-                ci_lower = self.model.untransform_boxcox(
-                    ci_lower, lmbda, method=boxcox_method, variance=predict_cov
-                )
-                ci_upper = self.model.untransform_boxcox(
-                    ci_upper, lmbda, method=boxcox_method, variance=predict_cov
-                )
-
-            # Plot
-            ax.plot(
-                dates[start:end], predict[start:end], label="One-step-ahead predictions"
-            )
-            ci_poly = ax.fill_between(
-                dates[start:end], ci_lower[start:end], ci_upper[start:end], alpha=0.2
-            )
-            ci_label = "$%.3g \\%%$ confidence interval" % ((1 - alpha) * 100)
-
-            # Proxy artist for fill_between legend entry
-            # See e.g. http://matplotlib.org/1.3.1/users/legend_guide.html
-            p = plt.Rectangle((0, 0), 1, 1, fc=ci_poly.get_facecolor()[0])
-
-            # Legend
-            handles, labels = ax.get_legend_handles_labels()
-            handles.append(p)
-            labels.append(ci_label)
-            ax.legend(handles, labels, loc=legend_loc)
-
-            ax.set_title("Predicted vs observed")
-            ax.set_xlim(xlim)
-
-        for component, is_plotted in components.items():
-            if not is_plotted:
-                continue
-
-            ax = axes[plot_idx]
-            plot_idx += 1
-
-            component_bunch = getattr(self, component)
-
-            # Check for a valid estimation type
-            if which not in component_bunch:
-                raise ValueError("Invalid type of state estimate.")
-
-            # Get the predicted values
-            value = component_bunch[which]
-
-            # Plot
-            state_label = "%s (%s)" % (component.title(), which)
-            ax.plot(dates[start:end], value[start:end], label=state_label)
-
-            ax.set_title("%s component" % component.title())
-            ax.set_xlim(xlim)
-
-        if seasonal:
-            component_bunch = self.seasonal
-
-            for i, (m, k, name) in enumerate(
-                zip(self.model.periods, self.model.harmonics, self.model.period_names)
-            ):
-                ax = axes[plot_idx]
-                plot_idx += 1
-
-                # Get the predicted values
-                value = component_bunch[which][i]
-
-                # Plot
-                state_label = "%s(%s, %s)" % (name, m, k)
-                ax.plot(dates[start:end], value[start:end], label=state_label)
-
-                ax.set_title(state_label + " component")
-                ax.set_xlim(xlim)
-
-        if resid:
-            ax = axes[plot_idx]
-            plot_idx += 1
-
-            value = self.resid
-            ax.vlines(
-                dates[start:end], [0], value[start:end], color="C0", label="Remainder"
+                index,
+                np.asarray(self.fittedvalues),
+                label="One-step-ahead predictions",
             )
             ax.legend(loc=legend_loc)
-
+            ax.set_title("Predicted vs observed")
+        for i, name in enumerate(names):
+            ax = axes.pop(0)
+            ax.plot(index, components[:, i])
+            ax.set_title(f"{name} component")
+        if resid:
+            ax = axes.pop(0)
+            ax.vlines(index, 0, np.asarray(self.resid), color="C0", label="Residuals")
+            ax.legend(loc=legend_loc)
             ax.set_title("Residuals")
-            ax.set_xlim(xlim)
-            # ax.set_ylabel('Remainder')
-
-        # Add a note if first observations excluded
-        if llb > 0:
-            text = (
-                "Note: The first %d observations are not shown, due to"
-                " approximate diffuse initialization."
-            )
-            fig.text(0.02, 0.02, text % llb, fontsize="large")
-
         fig.tight_layout()
         return fig
-
-    @Appender(MLEResults.forecast.__doc__)
-    def forecast(self, steps=1, **kwargs):
-        forecast_values = super().forecast(steps, **kwargs)
-        if self.model.boxcox:
-            forecast_values = self.model.untransform_boxcox(
-                forecast_values, self.model._boxcox_lambda
-            )
-
-        return forecast_values
-
-    @Appender(MLEResults.simulate.__doc__)
-    def simulate(
-        self,
-        nsimulations,
-        measurement_shocks=None,
-        state_shocks=None,
-        initial_state=None,
-        anchor=None,
-        repetitions=None,
-        exog=None,
-        extend_model=None,
-        extend_kwargs=None,
-        pretransformed_measurement_shocks=True,
-        pretransformed_state_shocks=True,
-        pretransformed_initial_state=True,
-        random_state=None,
-        **kwargs,
-    ):
-        sim = super().simulate(
-            nsimulations,
-            measurement_shocks,
-            state_shocks,
-            initial_state,
-            anchor,
-            repetitions,
-            exog,
-            extend_model,
-            extend_kwargs,
-            pretransformed_measurement_shocks,
-            pretransformed_state_shocks,
-            pretransformed_initial_state,
-            random_state,
-            **kwargs,
-        )
-        if self.model.boxcox:
-            sim[:] = self.model.untransform_boxcox(sim, self.model._boxcox_lambda)
-
-        return sim
-
-    @Appender(MLEResults.summary.__doc__)
-    def summary(
-        self, alpha=0.05, start=None, separate_params=True, title=None, **kwargs
-    ):
-        from statsmodels.iolib.summary import summary_params
-
-        spec = self.specification
-
-        summary = super().summary(
-            alpha=alpha,
-            start=start,
-            model_name="TBATS",
-            display_params=not separate_params,
-            title=title,
-        )
-        if separate_params:
-
-            def make_table(self, mask, title, strip_end=True):
-                res = (
-                    self,
-                    self.params[mask],
-                    self.bse[mask],
-                    self.zvalues[mask],
-                    self.pvalues[mask],
-                    self.conf_int(alpha)[mask],
-                )
-                param_names = [
-                    ".".join(name.split(".")[:-1]) if strip_end else name
-                    for name in np.array(self.data.param_names)[mask].tolist()
-                ]
-
-                return summary_params(
-                    res,
-                    yname=None,
-                    xname=param_names,
-                    alpha=alpha,
-                    use_t=False,
-                    title=title,
-                )
-
-            offset = 0
-            # Main Params
-            mask = list()
-            if not self.specification.concentrate_scale:
-                mask.append(offset)
-                offset += 1
-            if self.specification.boxcox:
-                mask.append(offset)
-                offset += 1
-            table = make_table(self, mask, title, strip_end=False)
-            summary.tables.append(table)
-
-            # Level  & Trend
-            mask = [offset]
-            offset += 1
-            title = "Level"
-
-            # Trend
-            if self.specification.trend:
-                mask.append(offset)
-                offset += 1
-                title += " & Trend"
-
-                if self.specification.damped_trend:
-                    mask.append(offset)
-                    offset += 1
-
-            table = make_table(self, mask, title, strip_end=False)
-            summary.tables.append(table)
-
-            # Seasonal
-            if self.specification.seasonal:
-                for period, k, name in zip(
-                    self.model.periods, self.model.harmonics, self.model.period_names
-                ):
-                    mask = [offset, offset + 1]
-                    offset += 2
-                    title = name + "({:.2f}, {:.0f})".format(period, k)
-                    table = make_table(self, mask, title)
-                    summary.tables.append(table)
-
-            if self.specification.autoregressive:
-                p, q = self.model.order
-                table = make_table(
-                    self,
-                    np.arange(offset, offset + p + q),
-                    "ARMA Error" + str(self.model.order),
-                )
-                offset += p + q
-                summary.tables.append(table)
-
-        # if self.model.initialization_method != "estimated":
-        params = np.array(self.initial_state)
-        if params.ndim > 1:
-            params = params[0]
-        if isinstance(self.initial_state, PandasData):
-            names = self.initial_state.columns
-        else:
-            if spec.autoregressive:
-                names = self.model.state_names[:self.model._arma_state_offset]
-            else:
-                names = self.model.state_names
-        param_header = [
-            "initialization method: %s" % self.model.initialization_method
-        ]
-        params_stubs = names
-        params_data = [[forg(params[i], prec=4)] for i in range(len(params))]
-
-        initial_state_table = SimpleTable(
-            params_data, param_header, params_stubs, txt_fmt=fmt_params
-        )
-        summary.tables.append(initial_state_table)
-
-        return summary
 
 
 class TBATSResultsWrapper(MLEResultsWrapper):
     _attrs = {}
-    _wrap_attrs = wrap.union_dicts(MLEResultsWrapper._attrs, _attrs)
+    _wrap_attrs = wrap.union_dicts(MLEResultsWrapper._wrap_attrs, _attrs)
     _methods = {}
-    _wrap_methods = wrap.union_dicts(MLEResultsWrapper._methods, _methods)
+    _wrap_methods = wrap.union_dicts(MLEResultsWrapper._wrap_methods, _methods)
 
 
 wrap.populate_wrapper(TBATSResultsWrapper, TBATSResults)
-
-
-def _safe_tbats_fit(endog, model_kw, fit_kw, model_class=TBATSModel, **kwargs):
-    try:
-        mod = model_class(endog, **model_kw)
-        sp = kwargs.pop("start_params", None)
-        if sp is not None:
-            _sp = mod.start_params
-            # we assume the order is correct
-            _sp[: sp.shape[0]] = sp
-            sp = _sp
-        res = mod.fit(start_params=sp, **fit_kw)
-        return res
-    except LinAlgError as e:
-        # SVD convergence failure on badly misspecified models
-        warn(f"LinAlgError: {str(e)}, {model_kw}, {fit_kw}", RuntimeWarning)
-        return
-    except Exception as e:  # no idea what happened
-        print(f"error fits models, error: {e}", model_kw, fit_kw)
-        # raise e
-        # raise e
-        return None
-        # print(e.with_traceback())
-        # return
-
-
-def tbats_k_order_select_ic(
-    y,
-    periods,
-    use_trend=None,
-    use_box_cox=None,
-    damped_trend=None,
-    max_ar=5,
-    max_ma=5,
-    ic="aic",
-    model_class=TBATSModel,
-    return_params=False,
-    restrict_periods=True,
-    **kwargs,
-):
-    from functools import partial
-    from statsmodels.tsa.stattools import arma_order_select_ic
-
-    model_kw = kwargs.get("model_kw", {})
-    fit_kw = kwargs.get("fit_kw", {})
-
-    # default model_kw
-    model_kw.setdefault("trend", False if use_trend is None else use_trend)
-    model_kw.setdefault("damped_trend", False if damped_trend is None else damped_trend)
-    model_kw.setdefault("box_cox", False if use_box_cox is None else use_box_cox)
-    model_kw.setdefault("order", (0, 0))
-
-    # default fit_kw
-    # we use low_memory mode to save memory
-    fit_kw.setdefault("low_memory", True)
-
-    grid_search = kwargs.pop("grid_search", False)
-
-    periods = np.asarray(periods)
-    periods.sort()
-    n_periods = periods.size
-
-    ks = np.ones(n_periods, dtype=int)
-    data = np.asarray(y)
-
-    model_kw["periods"] = periods
-    model_kw["harmonics"] = ks
-
-    calc_aic = partial(_safe_tbats_fit, y, fit_kw=fit_kw, model_class=model_class)
-
-    _ic = lambda obj: getattr(obj, ic) if obj is not None else -np.inf
-
-    if np.any(data <= 0) or use_box_cox is not True:
-        model_kw["box_cox"] = False
-        y2 = data.copy()
-    elif use_box_cox is True:
-        bounds = model_kw.get("bounds", (-1, 2))
-        window_length = int(max(periods))
-        y2, *_ = BoxCox().transform_boxcox(
-            data, bounds=bounds, window_length=window_length
-        )
-        # y2 = np.log(data)
-        model_kw["box_cox"] = True
-
-    decomp_mod = seasonal_decompose(
-        y2, period=int(np.max(periods)), extrapolate_trend="freq"
-    )
-    ks = seasonal_fourier_k_select_ic(
-        decomp_mod.seasonal,
-        periods,
-        grid_search=grid_search,
-        ic=ic,
-        restrict_periods=restrict_periods,
-    )
-    model_kw["harmonics"] = ks
-    resid = decomp_mod.resid
-
-    # baseline
-    best_model = calc_aic(model_kw=model_kw)
-    min_ic = _ic(best_model)
-
-    # Use Trend
-    if use_trend is None:
-        model_kw["trend"] = True
-        mod = calc_aic(model_kw=model_kw)
-        if mod and _ic(mod) < min_ic:
-            best_model = mod
-            min_ic = _ic(mod)
-            if damped_trend is None:
-                model_kw["damped_trend"] = True
-                mod = calc_aic(model_kw=model_kw)
-                if mod and _ic(mod) < min_ic:
-                    model_kw["damped_trend"] = True
-                    best_model = mod
-                    min_ic = _ic(mod)
-                else:
-                    model_kw["damped_trend"] = False
-        else:
-            model_kw["trend"] = False
-
-    elif use_trend is True:
-        # alread set, continue
-        pass
-    else:
-        model_kw["trend"] = False
-
-    # best_order = (0, 0)
-    # ar_range = np.arange(0, max_ar + 1)
-    # ma_range = np.arange(0, max_ma + 1)
-    # for ma in ma_range:
-    #     for ar in ar_range:
-    #         if (ar, ma) == (0, 0):
-    #             continue
-    #         model_kw["order"] = (ar, ma)
-    #         mod = calc_aic(model_kw=model_kw, start_params=best_model.params)
-    #         if mod and _ic(mod) < min_ic:
-    #             best_model = mod
-    #             min_ic = _ic(mod)
-    #             best_order = (ar, ma)
-    # model_kw["order"] = best_order
-    # print(f"resid best arma order: {best_order}")
-
-    # arma process
-    # print(best_model.resid)
-    arma_result = arma_order_select_ic(
-        best_model.resid,
-        max_ar=max_ar,
-        max_ma=max_ma,
-        ic=ic,
-        model_kw=dict(trend="n", concentrate_scale=True, missing="drop"),
-    )[ic].fillna(np.inf)
-    # we manually handle the result because sometimes there will be nan in results.
-    delta = np.ascontiguousarray(np.abs(arma_result.min().min() - arma_result))
-    ncols = delta.shape[1]
-    loc = np.argmin(delta)
-    order = (loc // ncols, loc % ncols)
-    # print(arma_result)
-
-    print(f"resid best arma order: {order}")
-    if order != (0, 0):
-        model_kw["order"] = order
-        mod = calc_aic(model_kw=model_kw)
-        if mod is not None:
-            print(f"arima {ic}: {_ic(mod)} for {order}, current best {ic}: {min_ic}")
-        if mod and _ic(mod) < min_ic:
-            best_model = mod
-            min_ic = _ic(mod)
-        else:
-            model_kw["order"] = (0, 0)
-    model_kw.update(k=ks)
-
-    if return_params:
-        return model_kw
-    elif not fit_kw.get("low_memory", True):
-        return model_kw, best_model
-    else:
-        return model_kw, best_model.model.smooth(best_model.params)

@@ -21,6 +21,7 @@ __all__ = [
     "MarkovRegression",
     "STLForecast",
     "SimpleExpSmoothing",
+    "TBATSModel",
     "UnobservedComponents",
     "acf",
     "acovf",
@@ -93,6 +94,7 @@ from .statespace.dynamic_factor import DynamicFactor
 from .statespace.dynamic_factor_mq import DynamicFactorMQ
 from .statespace.sarimax import SARIMAX
 from .statespace.structural import UnobservedComponents
+from .statespace.tbats import TBATSModel
 from .statespace.varmax import VARMAX
 from .stattools import (
     acf,
