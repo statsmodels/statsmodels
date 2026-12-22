@@ -1384,6 +1384,39 @@ def test_spec_white_error():
         smsdia.spec_white(rs.standard_normal(100), rs.standard_normal((100, 2)))
 
 
+def test_het_white_badly_scaled_regressors():
+    # The auxiliary regression of het_white includes the squares of the
+    # regressors. With GDP in dollars its rank was decided on the unscaled
+    # design, which was treated as rank-deficient, and het_white returned a
+    # negative LM statistic with a nan p-value. GH 9465
+    rng = np.random.default_rng(20261222)
+    nobs = 1000
+    gdp = np.exp(rng.uniform(np.log(1e9), np.log(2e13), nobs))
+    rate = rng.uniform(0.0, 0.15, nobs)
+    exog = np.column_stack([np.ones(nobs), gdp, rate])
+    endog = 2.0 + 3e-13 * gdp - 4.0 * rate
+    endog += rng.standard_normal(nobs) * (1 + 5 * rate)
+    scale = np.linalg.norm(exog, axis=0)
+    resid = endog - exog @ (
+        np.linalg.lstsq(exog / scale, endog, rcond=None)[0] / scale
+    )
+    lm, lm_pvalue, fval, f_pvalue = smsdia.het_white(resid, exog)
+    # n R^2 of the squared residuals on the scaled White regressors
+    white = np.column_stack(
+        [np.ones(nobs), gdp, rate, gdp**2, gdp * rate, rate**2]
+    )
+    white /= np.linalg.norm(white, axis=0)
+    e2 = resid**2
+    fitted = white @ np.linalg.lstsq(white, e2, rcond=None)[0]
+    rsquared = 1 - np.sum((e2 - fitted) ** 2) / np.sum((e2 - e2.mean()) ** 2)
+    df_model, df_resid = 5, nobs - 6
+    fval_expected = rsquared / df_model / ((1 - rsquared) / df_resid)
+    assert_allclose(lm, nobs * rsquared, rtol=1e-8)
+    assert_allclose(lm_pvalue, stats.chi2.sf(nobs * rsquared, df_model), rtol=1e-6)
+    assert_allclose(fval, fval_expected, rtol=1e-8)
+    assert_allclose(f_pvalue, stats.f.sf(fval_expected, df_model, df_resid), rtol=1e-6)
+
+
 def test_linear_lm_direct():
     rs = np.random.RandomState(38342002)
     endog = rs.standard_normal(500)

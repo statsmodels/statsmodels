@@ -14,7 +14,7 @@ from statsmodels.formula._manager import HAVE_FORMULAIC, HAVE_PATSY, FormulaMana
 from statsmodels.iolib.summary import Summary
 from statsmodels.othermod.betareg import BetaModel
 from statsmodels.tools.numdiff import approx_fprime, approx_hess3
-from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.tools.sm_exceptions import ConvergenceWarning, ValueWarning
 
 from .results import results_betareg as resultsb
 
@@ -721,7 +721,10 @@ class TestBetaIncome:
         # is needed because remove_data changes the model.
         formula = "I(food/income) ~ income + persons"
         exog_prec = FormulaManager().get_matrices("~ persons", income)
-        res = BetaModel.from_formula(formula, income, exog_precision=exog_prec).fit()
+        # Newton, as in setup_class: whether BFGS reports convergence on these
+        # data depends on the BLAS kernel
+        mod = BetaModel.from_formula(formula, income, exog_precision=exog_prec)
+        res = mod.fit(method="newton")
         params = np.asarray(res.params)
         new = pd.DataFrame({"income": [30.0, 50, 70, 90], "persons": [1, 2, 4, 6]})
         exog_new = np.column_stack([np.ones(4), new["income"], new["persons"]])
@@ -1193,7 +1196,13 @@ def test_score_hessian_factor_links(mean_link, precision_link):
 )
 def test_fit_matches_direct_mle(mean_link, precision_link):
     mod, params, loglike_obs = _link_case(mean_link, precision_link)
-    res = mod.fit()
+    # BFGS can stop where rounding of the log-likelihood prevents progress.
+    # Whether its gradient is then below the tolerance depends on the last
+    # bits of the start values, and so on the BLAS kernel. The estimate is
+    # checked against a second optimizer below.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        res = mod.fit()
 
     def nll(p):
         return -loglike_obs(p).sum()

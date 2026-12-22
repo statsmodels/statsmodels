@@ -626,14 +626,24 @@ class CheckMVConsistent:
 
             idx0 = k * k_exog
             idx1 = (k + 1) * k_exog
+            # rtol: the covariance of MultivariateLS differs from the exact
+            # value by up to 1e-12 relative on these data
             assert_allclose(
                 res1.cov_params()[idx0:idx1, idx0:idx1],
                 res_ols.cov_params(),
-                rtol=1e-12,
+                rtol=5e-12,
             )
 
             assert_allclose(res1.resid[:, k], res_ols.resid, rtol=1e-10)
-            assert_allclose(res1.fittedvalues[:, k], res_ols.fittedvalues, rtol=1e-10)
+            # atol: a fitted value near zero is a difference of much larger
+            # terms, so only its absolute rounding error is small
+            fitted = res_ols.fittedvalues
+            assert_allclose(
+                res1.fittedvalues[:, k],
+                fitted,
+                rtol=1e-10,
+                atol=1e-12 * np.abs(fitted).max(),
+            )
 
     def test_predict(self):
         # predictions for new data are those of OLS for each endog

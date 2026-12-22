@@ -1319,7 +1319,8 @@ def test_compare_nesting_matches_ols_rank(nested_ols, method, scale):
     full = OLS(y, design).fit(method=method)
     restricted = OLS(y, z).fit(method=method)
 
-    # Fit OLS on the same block-scaled design used for the nesting check.
+    # OLS on the combined design finds the extra direction, and the nesting
+    # check decides the rank of the combined design by the same rule.
     combined = np.column_stack(
         (design / np.linalg.norm(design), z / np.linalg.norm(z))
     )
@@ -5246,6 +5247,122 @@ def test_ill_conditioned_full_rank_not_flagged(method):
         warnings.simplefilter("error", SingularMatrixWarning)
         mod.fit(method=method)
     assert mod.rank == k
+
+
+def _gdp_in_dollars_data(nobs, seed):
+    # A cross-country regression with GDP in current US dollars next to a
+    # constant and a rate. The column norms differ by about 1e13, and so do
+    # the singular values of the design, but the design is far from
+    # rank-deficient once its columns are scaled to unit norm.
+    rng = np.random.default_rng(seed)
+    gdp = np.exp(rng.uniform(np.log(1e9), np.log(2e13), nobs))
+    rate = rng.uniform(0.0, 0.15, nobs)
+    exog = np.column_stack([np.ones(nobs), gdp, rate])
+    endog = 2.0 + 3e-13 * gdp - 4.0 * rate + rng.standard_normal(nobs)
+    return endog, exog
+
+
+def _scaled_lstsq(exog, endog):
+    # least squares from the design with columns scaled to unit norm, which
+    # is well conditioned in these tests
+    scale = np.linalg.norm(exog, axis=0)
+    return np.linalg.lstsq(exog / scale, endog, rcond=None)[0] / scale
+
+
+@pytest.mark.parametrize("method", ["pinv", "qr"])
+def test_rank_of_badly_scaled_design(method):
+    # The rank was decided on the singular values of the unscaled design. With
+    # GDP in dollars the smallest is about 1e-14 times the largest, below the
+    # cutoff max(nobs, k) * eps, and the design was treated as having rank 1
+    # with all parameters wrong. GH 9465
+    nobs = 1000
+    endog, exog = _gdp_in_dollars_data(nobs, 20261222)
+    mod = OLS(endog, exog)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", SingularMatrixWarning)
+        res = mod.fit(method=method)
+    assert mod.rank == 3
+    assert res.df_model == 2
+    assert res.df_resid == nobs - 3
+    assert_allclose(res.params, _scaled_lstsq(exog, endog), rtol=1e-10)
+    scale = np.linalg.norm(exog, axis=0)
+    scaled = exog / scale
+    cov = np.linalg.inv(scaled.T @ scaled) / np.outer(scale, scale)
+    assert_allclose(res.normalized_cov_params, cov, rtol=1e-10)
+    # a change of units only rescales the parameters and standard errors
+    units = np.array([1.0, 1e-9, 100.0])
+    res_units = OLS(endog, exog * units).fit(method=method)
+    assert res_units.model.rank == 3
+    assert_allclose(res_units.params, res.params / units, rtol=1e-10)
+    assert_allclose(res_units.bse, res.bse / units, rtol=1e-10)
+
+
+@pytest.mark.parametrize("method", ["pinv", "qr"])
+def test_rank_deficient_badly_scaled_design_min_norm(method):
+    # The constant equals the sum of the two group dummies, GDP in dollars is
+    # not collinear with them. The rank is 3, and the parameters are the
+    # minimum-norm solution of the unscaled design: the group means and the
+    # slope are identified, and the constant is a third of the sum of the two
+    # group means.
+    nobs = 1000
+    rng = np.random.default_rng(20261223)
+    group = rng.integers(0, 2, nobs).astype(float)
+    gdp = np.exp(rng.uniform(np.log(1e9), np.log(2e13), nobs))
+    exog = np.column_stack([np.ones(nobs), group, 1 - group, gdp])
+    endog = 1.0 + 0.5 * group + 3e-13 * gdp + rng.standard_normal(nobs)
+    mod = OLS(endog, exog)
+    with pytest.warns(SingularMatrixWarning):
+        res = mod.fit(method=method)
+    assert mod.rank == 3
+    assert res.df_resid == nobs - 3
+    mean1, mean2, slope = _scaled_lstsq(exog[:, 1:], endog)
+    const = (mean1 + mean2) / 3
+    expected = np.array([const, mean1 - const, mean2 - const, slope])
+    assert_allclose(res.params, expected, rtol=1e-10)
+
+
+def test_df_before_fit_uses_rank_of_fit():
+    # The degrees of freedom read before fit used the rank of the unscaled
+    # and unweighted exog, and fit then kept them. GH 9465
+    nobs = 1000
+    endog, exog = _gdp_in_dollars_data(nobs, 20261224)
+    mod = OLS(endog, exog)
+    assert mod.df_model == 2
+    assert mod.df_resid == nobs - 3
+    res = mod.fit()
+    assert (res.df_model, res.df_resid) == (2, nobs - 3)
+    # A group that has weight zero has a dummy that is zero in the whitened
+    # design, which fit treats as rank-deficient
+    rng = np.random.default_rng(20261225)
+    group = (np.arange(nobs) % 4 == 0).astype(float)
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal(nobs), group])
+    endog = exog @ [1.0, 2.0, 3.0] + rng.standard_normal(nobs)
+    mod = WLS(endog, exog, weights=1.0 - group)
+    df_before = (mod.df_model, mod.df_resid)
+    with pytest.warns(SingularMatrixWarning):
+        res = mod.fit()
+    assert mod.rank == 2
+    assert df_before == (1, nobs - 2)
+    assert (res.df_model, res.df_resid) == df_before
+
+
+def test_compare_nested_badly_scaled_regressors():
+    # The nesting check decided the rank of the combined design of the two
+    # models on its unscaled columns, and with GDP in dollars it warned that
+    # nested models were not nested
+    nobs = 1000
+    endog, exog = _gdp_in_dollars_data(nobs, 20261226)
+    full = OLS(endog, exog).fit()
+    restricted = OLS(endog, exog[:, :2]).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fval, _, df_diff = full.compare_f_test(restricted)
+        lr, _, _ = full.compare_lr_test(restricted)
+    assert df_diff == 1
+    ssr_full = np.sum((endog - exog @ _scaled_lstsq(exog, endog)) ** 2)
+    ssr_restr = np.sum((endog - exog[:, :2] @ _scaled_lstsq(exog[:, :2], endog)) ** 2)
+    assert_allclose(fval, (ssr_restr - ssr_full) / (ssr_full / (nobs - 3)), rtol=1e-8)
+    assert_allclose(lr, nobs * np.log(ssr_restr / ssr_full), rtol=1e-8)
 
 
 @pytest.mark.parametrize("value", [0.0, 101.37, 123.456])
