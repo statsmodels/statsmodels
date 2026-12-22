@@ -86,13 +86,18 @@ def _trigonometric_seasonal(periods, harmonics):
 
 
 def _seed_regressors(w, D, nobs):
-    # Rows w' D^t, t = 0, ..., nobs - 1, by repeated doubling
-    out = w[None, :]
+    # Rows w' D^t, t = 0, ..., nobs - 1, by repeated doubling: the rows
+    # m, ..., 2m - 1 are the rows 0, ..., m - 1 times D^m
+    out = np.empty((nobs, w.shape[0]), dtype=np.result_type(w, D))
+    out[0] = w
+    rows = 1
     power = D
-    while out.shape[0] < nobs:
-        out = np.concatenate([out, out @ power])
+    while rows < nobs:
+        n = min(rows, nobs - rows)
+        out[rows : rows + n] = out[:n] @ power
+        rows += n
         power = power @ power
-    return out[:nobs]
+    return out
 
 
 def _innovations_errors(y, w, F, g, x0):
