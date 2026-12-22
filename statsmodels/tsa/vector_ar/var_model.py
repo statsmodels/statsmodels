@@ -924,6 +924,10 @@ class VAR(TimeSeriesModel):
            the model's ``exog_names`` wrong and pandas results raise an
            error.
         """
+        # A NumPy integer such as int8 keeps its dtype in the lag arithmetic
+        # and overflows there
+        if is_int_like(maxlags, strict=True):
+            maxlags = int(maxlags)
         lags = maxlags
         trend = string_like(
             trend, "trend", options=("c", "ct", "ctt", "n"), lower=False
@@ -1121,6 +1125,10 @@ class VAR(TimeSeriesModel):
             lag orders considered, at most one warning is raised for the
             whole call, rather than one per affected lag order.
         """
+        # A NumPy integer such as int8 keeps its dtype in the lag arithmetic
+        # and overflows there
+        if is_int_like(maxlags, strict=True):
+            maxlags = int(maxlags)
         ntrend = len(trend) if trend.startswith("c") else 0
         max_estimable = (self.n_totobs - self.neqs - ntrend) // (1 + self.neqs)
         if maxlags is None:

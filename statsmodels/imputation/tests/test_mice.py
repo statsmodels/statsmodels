@@ -1578,3 +1578,18 @@ def test_mice_keeps_index():
     assert result.params.shape[0] == 3
     assert_equal(mid.data.index.values, df.index.values)
     assert mid.data.index.has_duplicates
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+def test_k_pmm_numpy_int_scalar(int_type):
+    # A NumPy integer k_pmm kept its dtype in the donor arithmetic. uint8
+    # wrapped around in -k_pmm, so that other donors were drawn
+    rng = np.random.default_rng(8)
+    x1 = rng.standard_normal(200)
+    df = pd.DataFrame({"x1": x1, "x2": x1 + rng.standard_normal(200)})
+    df.loc[rng.uniform(size=200) < 0.2, "x2"] = np.nan
+    expected = mice.MICEData(df, k_pmm=5, rng=np.random.default_rng(11))
+    expected.update_all(2)
+    imp = mice.MICEData(df, k_pmm=int_type(5), rng=np.random.default_rng(11))
+    imp.update_all(2)
+    assert_allclose(imp.data, expected.data, rtol=1e-12)

@@ -21,7 +21,7 @@ from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     HessianInversionWarning,
 )
-from statsmodels.tools.validation import dict_like, string_like
+from statsmodels.tools.validation import dict_like, is_int_like, string_like
 import statsmodels.tsa.base.tsa_model as tsbase
 import statsmodels.tsa.tsatools as tsa
 from statsmodels.tsa.vector_ar import util
@@ -332,6 +332,10 @@ class SVAR(tsbase.TimeSeriesModel):
                 "fit sets start_params (from A_guess and B_guess), method "
                 "(solver), maxiter and disp."
             )
+        # A NumPy integer such as int8 keeps its dtype in the lag arithmetic
+        # and overflows there
+        if is_int_like(maxlags, strict=True):
+            maxlags = int(maxlags)
         lags = maxlags
         if ic is not None:
             selections = VAR(self.endog).select_order(maxlags=maxlags, trend=trend)

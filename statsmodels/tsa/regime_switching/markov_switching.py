@@ -557,6 +557,10 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         # Properties
         self.k_regimes = k_regimes
         self.tvtp = exog_tvtp is not None
+        # A NumPy integer such as int8 keeps its dtype in the index
+        # arithmetic and overflows there
+        if is_int_like(order, strict=True):
+            order = int(order)
         # The order of the model may be overridden in subclasses
         self.order = order
 

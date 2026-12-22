@@ -1155,6 +1155,14 @@ class VECM(tsbase.TimeSeriesModel):
         self.y = self.endog.T
         self.exog_coint = exog_coint
         self.neqs = self.endog.shape[1]
+        # A NumPy integer such as int8 keeps its dtype in the index
+        # arithmetic and overflows there
+        if is_int_like(k_ar_diff, strict=True):
+            k_ar_diff = int(k_ar_diff)
+        if is_int_like(seasons, strict=True):
+            seasons = int(seasons)
+        if is_int_like(first_season, strict=True):
+            first_season = int(first_season)
         self.k_ar = k_ar_diff + 1
         self.k_ar_diff = k_ar_diff
         if coint_rank < 0:

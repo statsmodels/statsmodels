@@ -1816,3 +1816,25 @@ def test_ar2_with_zero_second_lag_equals_ar1(trend, switching_variance):
         res1.smoothed_marginal_probabilities,
         rtol=1e-8,
     )
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+def test_order_numpy_int_scalar(int_type):
+    # A NumPy integer order kept its dtype in the index arithmetic. With 300
+    # observations int8 overflowed, and uint8 wrapped around, so that
+    # fittedvalues raised NotImplementedError
+    rng = np.random.default_rng(3)
+    endog = 1.0 + 2.0 * ((np.arange(300) // 25) % 2) + rng.standard_normal(300)
+    mod = markov_autoregression.MarkovAutoregression(endog, k_regimes=2, order=2)
+    params = mod.start_params
+    expected = mod.smooth(params)
+    res = markov_autoregression.MarkovAutoregression(
+        endog, k_regimes=2, order=int_type(2)
+    ).smooth(params)
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+    assert_allclose(
+        res.smoothed_marginal_probabilities,
+        expected.smoothed_marginal_probabilities,
+        rtol=1e-12,
+    )
+    assert_allclose(res.fittedvalues, expected.fittedvalues, rtol=1e-12)

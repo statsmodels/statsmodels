@@ -61,7 +61,7 @@ from statsmodels.tools.sm_exceptions import (
     PerfectSeparationWarning,
     SpecificationWarning,
 )
-from statsmodels.tools.validation import array_like, bool_like, string_like
+from statsmodels.tools.validation import array_like, bool_like, is_int_like, string_like
 
 try:
     import cvxopt  # noqa:F401
@@ -2317,6 +2317,10 @@ class GeneralizedPoisson(CountModel):
             check_rank=check_rank,
             **kwargs,
         )
+        # A NumPy integer such as uint8 keeps its dtype in the
+        # parameterization arithmetic and wraps around there
+        if is_int_like(p, strict=True):
+            p = int(p)
         self.parameterization = p - 1
         self.exog_names.append("alpha")
         self.k_extra = 1
@@ -5069,6 +5073,10 @@ class NegativeBinomialP(CountModel):
             check_rank=check_rank,
             **kwargs,
         )
+        # A NumPy integer such as uint8 keeps its dtype in the
+        # parameterization arithmetic and wraps around there
+        if is_int_like(p, strict=True):
+            p = int(p)
         self.parameterization = p
         self.exog_names.append("alpha")
         self.k_extra = 1

@@ -127,7 +127,13 @@ from statsmodels.stats.contrast import ContrastResults
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import ValueWarning
 from statsmodels.tools.tools import maybe_unwrap_results
-from statsmodels.tools.validation import bool_like, dict_like, int_like, string_like
+from statsmodels.tools.validation import (
+    bool_like,
+    dict_like,
+    int_like,
+    is_int_like,
+    string_like,
+)
 
 _mice_data_example_1 = """
     >>> imp = mice.MICEData(data)
@@ -278,6 +284,10 @@ class MICEData:
 
         self.rng = check_random_state(rng)
         self.regularized = {}
+        # A NumPy integer such as uint8 keeps its dtype in the donor
+        # arithmetic and wraps around there
+        if is_int_like(k_pmm, strict=True):
+            k_pmm = int(k_pmm)
         # The default number of PMM donors, and the numbers set for single
         # variables with set_imputer
         self.k_pmm = k_pmm

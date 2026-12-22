@@ -2892,3 +2892,24 @@ def test_vecm_missing_exog_coint_raise_and_length():
     assert_allclose(res.det_coef_coint, expected.det_coef_coint, rtol=1e-12)
     with pytest.raises(ValueError, match="exog_coint must have as many rows"):
         VECM(endog, exog_coint=exog_coint[1:], missing="drop")
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+@pytest.mark.parametrize("name", ["k_ar_diff", "seasons", "first_season"])
+def test_options_numpy_int_scalar(name, int_type):
+    # A NumPy integer kept its dtype in the index arithmetic. With 200
+    # observations int8 overflowed and uint8 wrapped around, so that fit or
+    # predict raised
+    rng = np.random.default_rng(1)
+    trend = np.cumsum(rng.standard_normal(200))
+    data = trend[:, None] * [1.0, 1.0, 0.5] + rng.standard_normal((200, 3))
+    options = {"k_ar_diff": 2, "seasons": 4, "first_season": 1}
+    expected = VECM(data, coint_rank=1, deterministic="co", **options).fit()
+    options[name] = int_type(options[name])
+    res = VECM(data, coint_rank=1, deterministic="co", **options).fit()
+    assert_allclose(res.alpha, expected.alpha, rtol=1e-12)
+    assert_allclose(res.beta, expected.beta, rtol=1e-12)
+    assert_allclose(res.gamma, expected.gamma, rtol=1e-12)
+    assert_allclose(res.det_coef, expected.det_coef, rtol=1e-12)
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+    assert_allclose(res.predict(steps=3), expected.predict(steps=3), rtol=1e-12)
