@@ -163,7 +163,9 @@ def _full_rank_exog_extra(exog, exog_extra, tol=1e-7):
         columns of `exog_extra` are in the span of `exog`.
     """
     # a 1-d exog_extra is a single column
-    exog_extra = array_like(exog_extra, "exog_extra", dtype=None, maxdim=2, ndim=2)
+    exog_extra = array_like(
+        exog_extra, "exog_extra", dtype=np.floating, maxdim=2, ndim=2
+    )
     if exog_extra.shape[0] != exog.shape[0]:
         raise ValueError(
             "exog_extra must have the same number of rows as exog, "

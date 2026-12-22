@@ -22,7 +22,7 @@ from statsmodels.tools.sm_exceptions import (
     OutputWarning,
     SingularMatrixWarning,
 )
-from statsmodels.tools.validation import bool_like, string_like
+from statsmodels.tools.validation import array_like, bool_like, string_like
 
 
 class CovStruct:
@@ -1137,6 +1137,8 @@ class Autoregressive(CovStruct):
         self._order = []
         designx = []
         for time in model.time_li:
+            # differences of unsigned integer times wrap around
+            time = array_like(time, "time", dtype=np.floating)
             n = time.shape[0]
             dist = np.zeros((n, n))
             for j1 in range(n):

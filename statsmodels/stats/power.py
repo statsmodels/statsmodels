@@ -2688,6 +2688,8 @@ class FTestAnovaPower(Power):
         k_groups = _check_complex(k_groups, "k_groups")
         # update start values for root finding
         if k_groups is not None:
+            # k_groups * 10 of a small integer k_groups wraps around
+            k_groups = _to_float(k_groups)
             self.start_ttp["nobs"] = k_groups * 10
             self.start_bqexp["nobs"] = {"low": k_groups * 2, "start_upp": k_groups * 10}
         # first attempt at special casing
