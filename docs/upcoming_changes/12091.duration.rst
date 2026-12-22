@@ -1,0 +1,6 @@
+- ``PHReg``, ``PHReg.predict``, ``PHRegResults.predict`` and ``SurvfuncRight``
+  accept lists, tuples and pandas Series for their array arguments, which
+  raised before. A list of string ``strata`` in ``predict`` gave NaN
+  predictions, a Series ``endog`` or ``offset`` with an index other than 0,
+  ..., n - 1 raised a ``KeyError``, and ``SurvfuncRight`` did not detect entry
+  times after the event times when they were given as lists. :pr:`12091`

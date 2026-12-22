@@ -1,0 +1,5 @@
+- The missing data page no longer shows ``OLS`` returning NaN parameters
+  for NaN in ``endog``, which now raises a ``MissingDataError``. It says
+  which models check the data. The ``stats_poisson`` example notebook uses
+  ``alpha=0.999999`` in ``tolerance_int_poisson`` instead of ``alpha=1``,
+  which raises a ``ValueError``. :pr:`10608`

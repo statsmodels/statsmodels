@@ -1,0 +1,5 @@
+- The docstrings of ``powerdiscrepancy`` (a negative ``axis`` counts from the
+  end), ``runstest_2samp`` (``groups`` can have any two distinct labels) and
+  the ``fit_constrained`` methods of ``GLMGam`` and ``LogitGam`` (the
+  ``versionchanged`` note is part of the Notes section) are corrected.
+  :pr:`11410`

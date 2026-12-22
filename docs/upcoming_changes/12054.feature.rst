@@ -1,0 +1,4 @@
+- Add the ``fair_pt`` dataset, the 601 respondents of the Psychology Today
+  survey used by Fair (1978), with the number of affairs in the past year as a
+  count. Its CSV file was shipped in the ``fair`` folder but could not be
+  loaded. :pr:`12054`

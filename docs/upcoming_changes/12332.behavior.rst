@@ -1,0 +1,3 @@
+- ``mahalanobis`` with a DataFrame ``cov_inv`` returns an ndarray, as
+  documented, instead of a Series, which had an object dtype for pandas
+  nullable dtypes. :pr:`12332`

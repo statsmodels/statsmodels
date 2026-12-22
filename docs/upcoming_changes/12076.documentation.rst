@@ -1,0 +1,5 @@
+- Correct the docstring of ``score_test`` of GLM and the discrete models: the
+  HC0 test uses nobs times the sample covariance of the scores of the
+  observations, which is centered and has the divisor nobs - 1, and
+  ``k_constraints`` of the results of ``fit_constrained`` is used by default.
+  :pr:`12076`

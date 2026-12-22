@@ -1,0 +1,2 @@
+- ``test_poisson_2indep`` and ``confint_poisson_2indep`` document array_like
+  counts and name the methods that need scalar counts. :pr:`11763`

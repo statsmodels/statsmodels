@@ -1,0 +1,5 @@
+- :class:`~statsmodels.robust.scale.Huber` accepts a scalar ``mu`` or
+  ``initscale`` for data with more than one column, and for any ``axis`` of
+  data with more dimensions, and uses it for every slice. It raised a
+  ``ValueError`` ("cannot reshape array of size 1"). Both arguments are
+  checked with ``array_like``. :issue:`550`, :pr:`11690`

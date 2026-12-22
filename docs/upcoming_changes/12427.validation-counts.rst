@@ -1,0 +1,3 @@
+- ``rank_compare_2ordinal`` raises a ``ValueError`` if ``count1`` and
+  ``count2`` have different numbers of categories. A single count gave ``prob1
+  = 0.5``, and other lengths a broadcasting error. :pr:`12427`

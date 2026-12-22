@@ -1,0 +1,4 @@
+- ``ProbPlot.sample_percentiles`` and the points of ``ProbPlot.ppplot`` apply
+  ``loc`` and ``scale`` of a distribution that is not fitted once. They were
+  applied twice, so ``ppplot`` was wrong whenever ``loc`` was not 0 or
+  ``scale`` was not 1. :pr:`11518`

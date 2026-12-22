@@ -1,0 +1,9 @@
+- ``GLM`` copies a ``Binomial`` family instance, so that each model keeps its
+  own number of trials. A ``Binomial`` instance used for a model with a
+  two-column (successes, failures) endog kept those trials, and another model
+  with the same instance, or results read after it, used them: the deviance,
+  log-likelihood and estimated scale were wrong, and so were the standard
+  errors with an estimated scale and the parameters when the fit did not
+  converge. Models with their own family instance are unchanged.
+  ``model.family`` is a copy of the ``Binomial`` instance that was passed.
+  :pr:`11792`

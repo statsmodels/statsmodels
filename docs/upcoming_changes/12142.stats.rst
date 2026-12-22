@@ -1,0 +1,3 @@
+- The result title of :func:`~statsmodels.stats.rates.nonequivalence_poisson_2indep`
+  said "Equivalence test", and its docstring gave the hypotheses of ``compare="diff"``
+  of the equivalence test. :pr:`12142`

@@ -1,0 +1,5 @@
+- ``ClaytonCopula.cdf``, ``pdf`` and ``logpdf`` are correct for negative
+  ``theta``. The cdf is zero where ``sum(u**(-theta)) - d + 1`` is negative,
+  and the bivariate pdf is zero and the bivariate logpdf is ``-inf`` outside of
+  the support. They returned incorrect values or nan there. Results for
+  positive ``theta`` are unchanged. :issue:`7647`, :pr:`12013`

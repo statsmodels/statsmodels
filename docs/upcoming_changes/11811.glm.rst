@@ -1,0 +1,3 @@
+- ``GLMResults.info_criteria`` raises a ``ValueError`` for a ``crit`` other
+  than ``"aic"``, ``"bic"`` or ``"qaic"`` (not case sensitive); it returned
+  None. :pr:`11811`

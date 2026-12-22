@@ -1,0 +1,3 @@
+- ``SCADSmoothed.deriv`` and ``ConstraintsPenalty.deriv`` with a
+  ``restriction`` and array ``weights`` apply the weights to the restricted
+  parameters. They raised or returned a wrong gradient. :pr:`12186`

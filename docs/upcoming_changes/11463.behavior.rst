@@ -1,0 +1,3 @@
+- Tables of ``summary2`` show booleans as ``True`` and ``False``.
+  The ``Converged:`` entry of the ``summary2`` of maximum
+  likelihood models showed ``1.0000`` or ``0.0000``. :pr:`11463`

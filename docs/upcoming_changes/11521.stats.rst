@@ -1,0 +1,5 @@
+- ``ProbPlot``, ``qqplot`` and ``qqplot_2samples`` accept ``array_like`` data.
+  A list raised ``AttributeError``. A single column, such as a one-column
+  DataFrame, is treated as 1-d: it was not sorted, so the plot, the percentiles
+  and the reference lines were wrong. Data with more than one column raise.
+  ``ProbPlot.data`` is an ndarray for Series input. :pr:`11521`

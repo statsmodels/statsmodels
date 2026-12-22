@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Created on Tue Apr  7 11:31:21 2020
 
@@ -8,6 +7,7 @@ License: BSD-3
 """
 
 import numpy as np
+
 from statsmodels.tools.testing import Holder
 
 """
@@ -54,7 +54,7 @@ exk1_metafor.vi = np.array([
     ])
 exk1_metafor.X = np.array([
     1, 1, 1, 1, 1, 1, 1, 1, 1
-    ]).reshape(9, 1, order='F')
+    ]).reshape(9, 1, order="F")
 
 exk1_metafor.yi_f = np.array([
     61, 61.4, 62.21, 62.3, 62.34, 62.6, 62.7, 62.84, 65.9
@@ -64,7 +64,7 @@ exk1_metafor.vi_f = np.array([
     ])
 exk1_metafor.X_f = np.array([
     1, 1, 1, 1, 1, 1, 1, 1, 1
-    ]).reshape(9, 1, order='F')
+    ]).reshape(9, 1, order="F")
 
 exk1_metafor.M = np.array([
     0.907895309224248, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1.91539530922425, 0, 0, 0, 0,
@@ -73,7 +73,7 @@ exk1_metafor.M = np.array([
     0, 0, 0, 0, 0, 0, 1.26789530922425, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0.772995309224248, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.727895309224248, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 2.52789530922425
-    ]).reshape(9, 9, order='F')
+    ]).reshape(9, 9, order="F")
 
 exk1_metafor.ids = np.array([
     1, 2, 3, 4, 5, 6, 7, 8, 9
@@ -81,9 +81,9 @@ exk1_metafor.ids = np.array([
 exk1_metafor.slab = np.array([
     1, 2, 3, 4, 5, 6, 7, 8, 9
     ])
-exk1_metafor.measure = 'GEN'
-exk1_metafor.method = 'PM'
-exk1_metafor.test = 'z'
+exk1_metafor.measure = "GEN"
+exk1_metafor.method = "PM"
+exk1_metafor.test = "z"
 exk1_metafor.s2w = 1
 exk1_metafor.btt = 1
 exk1_metafor.digits = np.array([
@@ -91,14 +91,14 @@ exk1_metafor.digits = np.array([
     ])
 exk1_metafor.level = 0.05
 exk1_metafor.add = 0.5
-exk1_metafor.to = 'only0'
+exk1_metafor.to = "only0"
 exk1_metafor.fit_stats = np.array([
     -12.722152033808, 21.73438033144, 29.4443040676159, 29.8387532222884,
     31.4443040676159, -11.7892200590463, 23.5784401180925, 27.5784401180925,
     27.7373232014522, 29.9784401180925
-    ]).reshape(5, 2, order='F')
+    ]).reshape(5, 2, order="F")
 
-exk1_metafor.model = 'rma.uni'
+exk1_metafor.model = "rma.uni"
 
 
 # > res = rma(y, v, data=dat, method="DL", control=list(tol=1e-9))
@@ -227,6 +227,127 @@ exk1_fe_hksj.I2 = 67.744403741711
 exk1_fe_hksj.H2 = 3.10023721772938
 
 
+"""
+Random effects results with truncated and non-truncated DerSimonian-Laird tau2,
+computed with R metafor 5.2.1 (R 4.6.1). I2 is in percent in metafor.
+
+ex_trunc: data from GH#10520, the DL estimate of tau2 is negative before
+truncation (Q < k - 1), so metafor truncates tau2 at zero and reports I2 = 0
+and H2 = 1.
+
+> library(metafor)
+> y <- c(0.30, 0.32, 0.28, 0.31)
+> v <- c(0.04, 0.09, 0.05, 0.06)
+> res <- rma(yi=y, vi=v, method="DL", control=list(tol=1e-9))
+> res_hksj <- rma(yi=y, vi=v, method="DL", test="knha", control=list(tol=1e-9))
+> res_fe <- rma(yi=y, vi=v, method="FE", control=list(tol=1e-9))
+
+ex_het6: heterogeneous data with six studies, tau2 is positive.
+
+> y <- c(0.1, 0.5, 0.9, 0.3, 1.2, -0.2)
+> v <- c(0.02, 0.05, 0.03, 0.04, 0.06, 0.02)
+> res <- rma(yi=y, vi=v, method="DL", control=list(tol=1e-9))
+> res_hksj <- rma(yi=y, vi=v, method="DL", test="knha", control=list(tol=1e-9))
+> res_fe <- rma(yi=y, vi=v, method="FE", control=list(tol=1e-9))
+
+The values are res$beta (b, beta), res$se, res$zval, res$pval, res$ci.lb,
+res$ci.ub, res$vb, res$tau2, res$k, res$QE, res$QEp, res$I2 and res$H2.
+"""
+
+ex_trunc_dl = Holder()
+ex_trunc_dl.b = 0.299847328244275
+ex_trunc_dl.beta = 0.299847328244275
+ex_trunc_dl.se = 0.117219699774685
+ex_trunc_dl.zval = 2.55799433730534
+ex_trunc_dl.pval = 0.0105277806585048
+ex_trunc_dl.ci_lb = 0.0701009384072952
+ex_trunc_dl.ci_ub = 0.529593718081254
+ex_trunc_dl.vb = 0.0137404580152672
+ex_trunc_dl.tau2 = 0
+ex_trunc_dl.k = 4
+ex_trunc_dl.QE = 0.0141094147582697
+ex_trunc_dl.QEp = 0.999556141280558
+ex_trunc_dl.I2 = 0
+ex_trunc_dl.H2 = 1
+
+
+ex_trunc_dl_hksj = Holder()
+ex_trunc_dl_hksj.b = 0.299847328244275
+ex_trunc_dl_hksj.beta = 0.299847328244275
+ex_trunc_dl_hksj.se = 0.00803886022406153
+ex_trunc_dl_hksj.zval = 37.2997315398999
+ex_trunc_dl_hksj.pval = 4.23868364280877e-05
+ex_trunc_dl_hksj.ci_lb = 0.274264087225518
+ex_trunc_dl_hksj.ci_ub = 0.325430569263032
+ex_trunc_dl_hksj.vb = 6.46232737019986e-05
+ex_trunc_dl_hksj.tau2 = 0
+ex_trunc_dl_hksj.k = 4
+ex_trunc_dl_hksj.QE = 0.0141094147582697
+ex_trunc_dl_hksj.QEp = 0.999556141280558
+ex_trunc_dl_hksj.I2 = 0
+ex_trunc_dl_hksj.H2 = 1
+
+
+ex_trunc_fe = Holder()
+ex_trunc_fe.b = 0.299847328244275
+ex_trunc_fe.beta = 0.299847328244275
+ex_trunc_fe.se = 0.117219699774685
+ex_trunc_fe.ci_lb = 0.0701009384072952
+ex_trunc_fe.ci_ub = 0.529593718081254
+ex_trunc_fe.vb = 0.0137404580152672
+ex_trunc_fe.tau2 = 0
+ex_trunc_fe.k = 4
+ex_trunc_fe.QE = 0.0141094147582697
+ex_trunc_fe.QEp = 0.999556141280558
+
+
+ex_het6_dl = Holder()
+ex_het6_dl.b = 0.447162534860818
+ex_het6_dl.beta = 0.447162534860818
+ex_het6_dl.se = 0.209510916454647
+ex_het6_dl.zval = 2.1343161608365
+ex_het6_dl.pval = 0.0328169092565566
+ex_het6_dl.ci_lb = 0.0365286842417307
+ex_het6_dl.ci_ub = 0.857796385479906
+ex_het6_dl.vb = 0.0438948241136659
+ex_het6_dl.tau2 = 0.227531760435572
+ex_het6_dl.k = 6
+ex_het6_dl.QE = 40.7179487179487
+ex_het6_dl.QEp = 1.06978337016814e-07
+ex_het6_dl.I2 = 87.72040302267
+ex_het6_dl.H2 = 8.14358974358975
+
+
+ex_het6_dl_hksj = Holder()
+ex_het6_dl_hksj.b = 0.447162534860818
+ex_het6_dl_hksj.beta = 0.447162534860818
+ex_het6_dl_hksj.se = 0.210290539192247
+ex_het6_dl_hksj.zval = 2.12640348243162
+ex_het6_dl_hksj.pval = 0.0867985740290505
+ex_het6_dl_hksj.ci_lb = -0.0934065053929395
+ex_het6_dl_hksj.ci_ub = 0.987731575114576
+ex_het6_dl_hksj.vb = 0.0442221108737662
+ex_het6_dl_hksj.tau2 = 0.227531760435572
+ex_het6_dl_hksj.k = 6
+ex_het6_dl_hksj.QE = 40.7179487179487
+ex_het6_dl_hksj.QEp = 1.06978337016814e-07
+ex_het6_dl_hksj.I2 = 87.72040302267
+ex_het6_dl_hksj.H2 = 8.14358974358975
+
+
+ex_het6_fe = Holder()
+ex_het6_fe.b = 0.32051282051282
+ex_het6_fe.beta = 0.32051282051282
+ex_het6_fe.se = 0.0716114874039433
+ex_het6_fe.ci_lb = 0.180156884321748
+ex_het6_fe.ci_ub = 0.460868756703893
+ex_het6_fe.vb = 0.00512820512820513
+ex_het6_fe.tau2 = 0
+ex_het6_fe.k = 6
+ex_het6_fe.QE = 40.7179487179487
+ex_het6_fe.QEp = 1.06978337016814e-07
+
+
 # effect size for proportions, metafor `escalc` function
 
 # > library(metafor)
@@ -336,7 +457,7 @@ results_or_dl_hk.event_c = np.array([
 results_or_dl_hk.n_c = np.array([
     22, 35, 68, 20, 32, 94, 50, 55, 25, 35, 208, 141, 32, 15, 18, 19, 75
     ])
-results_or_dl_hk.method = 'Inverse'
+results_or_dl_hk.method = "Inverse"
 results_or_dl_hk.incr = 0.5
 results_or_dl_hk.Q_CMH = 24.9044036917599
 results_or_dl_hk.df_Q_CMH = 1
@@ -435,9 +556,9 @@ results_or_dl_hk.upper_tau2 = 0.45893520964914
 results_or_dl_hk.tau = 0.0409682583383086
 results_or_dl_hk.lower_tau = 0
 results_or_dl_hk.upper_tau = 0.677447569668045
-results_or_dl_hk.method_tau_ci = 'J'
-results_or_dl_hk.sign_lower_tau = ''
-results_or_dl_hk.sign_upper_tau = ''
+results_or_dl_hk.method_tau_ci = "J"
+results_or_dl_hk.sign_lower_tau = ""
+results_or_dl_hk.sign_upper_tau = ""
 results_or_dl_hk.H = 1.00565197331206
 results_or_dl_hk.lower_H = 1
 results_or_dl_hk.upper_H = 1.43793739981697
@@ -448,24 +569,24 @@ results_or_dl_hk.Rb = 0.0117679262339789
 results_or_dl_hk.lower_Rb = 0
 results_or_dl_hk.upper_Rb = 0.725656377301252
 results_or_dl_hk.approx_TE = np.array([
- '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''
+ "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""
     ])
 results_or_dl_hk.approx_seTE = np.array([
- '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''
+ "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""
     ])
-results_or_dl_hk.sm = 'OR'
+results_or_dl_hk.sm = "OR"
 results_or_dl_hk.level = 0.95
 results_or_dl_hk.level_comb = 0.95
 results_or_dl_hk.df_hakn = 16
-results_or_dl_hk.method_tau = 'DL'
-results_or_dl_hk.method_bias = 'score'
-results_or_dl_hk.title = ''
-results_or_dl_hk.complab = ''
-results_or_dl_hk.outclab = ''
-results_or_dl_hk.label_e = 'Experimental'
-results_or_dl_hk.label_c = 'Control'
-results_or_dl_hk.label_left = ''
-results_or_dl_hk.label_right = ''
+results_or_dl_hk.method_tau = "DL"
+results_or_dl_hk.method_bias = "score"
+results_or_dl_hk.title = ""
+results_or_dl_hk.complab = ""
+results_or_dl_hk.outclab = ""
+results_or_dl_hk.label_e = "Experimental"
+results_or_dl_hk.label_c = "Control"
+results_or_dl_hk.label_left = ""
+results_or_dl_hk.label_right = ""
 results_or_dl_hk.data = np.array([
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 34, 72, 22,
     70, 183, 26, 61, 36, 45, 246, 386, 59, 45, 14, 26, 74, 22, 35, 68, 20, 32,
@@ -483,10 +604,10 @@ results_or_dl_hk.data = np.array([
     208, 141, 32, 15, 18, 19, 75, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
     14, 15, 16, 17, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
     0.5, 0.5, 0.5, 0.5, 0.5, 0.5
-    ]).reshape(17, 17, order='F')
+    ]).reshape(17, 17, order="F")
 
-results_or_dl_hk.byseparator = ' = '
+results_or_dl_hk.byseparator = " = "
 results_or_dl_hk.pscale = 1
 results_or_dl_hk.irscale = 1
-results_or_dl_hk.irunit = 'person-years'
-results_or_dl_hk.version = '4.11-0'
+results_or_dl_hk.irunit = "person-years"
+results_or_dl_hk.version = "4.11-0"

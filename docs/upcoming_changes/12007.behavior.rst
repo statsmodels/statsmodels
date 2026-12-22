@@ -1,0 +1,4 @@
+- ``BernsteinDistribution.rvs`` returns the draws in random order. The rows
+  were sorted by the grid cell that they were drawn from, so that the first
+  rows were not a random sample of the distribution; the draws for a given seed
+  change. :pr:`12007`

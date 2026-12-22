@@ -1,0 +1,6 @@
+- ``DescStat`` and the ``predict`` methods of ``ELOriginRegress`` and
+  ``emplikeAFT`` accept pandas data with nullable dtypes (such as ``Float64``,
+  ``Int64`` and pyarrow dtypes) and treat missing values (``pd.NA``) like NaN;
+  before, the methods of the ``DescStat`` result, such as ``mv_test_mean``,
+  raised ``TypeError`` or ``AttributeError``, and the ``predict`` methods
+  returned object arrays. :issue:`12267`, :pr:`12311`

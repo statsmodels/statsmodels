@@ -1,0 +1,12 @@
+- The cross-validated bandwidths (``cv_ls``, ``cv_ml``) of the unordered
+  variables of
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariate` and
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariateConditional`
+  use the number of levels of the full data in the Aitchison-Aitken kernel,
+  and start the search at half the upper bound of the bandwidth, so that they
+  do not depend on how the levels are coded. A level that occurs once
+  disappeared from the leave-one-out sample, so the kernel used one level
+  fewer; for example, a variable with two levels of 10 observations and one of
+  1 gave a ``cv_ls`` bandwidth of 0.234 instead of 0.148. The bandwidths
+  change when a level occurs once, and slightly when relabeling the levels
+  changed them before. :pr:`11867`

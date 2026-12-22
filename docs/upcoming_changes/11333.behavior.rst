@@ -1,0 +1,8 @@
+- :class:`~statsmodels.tsa.ardl.ARDL`,
+  :class:`~statsmodels.tsa.ardl.UECM` and
+  :func:`~statsmodels.tsa.ardl.ardl_select_order` raise a
+  ``ValueError`` that names the duplicated names when the column names
+  of a DataFrame ``exog`` are not unique. ARDL built wrong regressors
+  for such an ``exog`` without an error (lags of different columns
+  labelled as the lags of one), ``ardl_select_order`` selected its
+  model from them, and UECM raised a broadcasting error. :pr:`11333`

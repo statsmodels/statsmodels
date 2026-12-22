@@ -1,0 +1,5 @@
+- ``summary_col`` treats a str ``fixed_effects`` as one name
+  instead of one per character, accepts any sequence of results
+  and of names (tuples, arrays, ``Index``, ``Series``), and
+  raises ``ValueError`` for empty ``results`` and for fewer
+  ``model_names`` than results. :pr:`11471`

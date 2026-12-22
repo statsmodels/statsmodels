@@ -1,0 +1,3 @@
+- ``SimpleTable`` accepts NumPy arrays and pandas ``Index`` and
+  ``Series`` objects as ``headers`` and ``stubs``, as documented.
+  They raised ``ValueError``. :pr:`11435`

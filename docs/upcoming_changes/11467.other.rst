@@ -1,0 +1,4 @@
+- ``summary_params`` of ``statsmodels.iolib.summary2`` accepts
+  an array, ``Index`` or ``Series`` as ``xname``, which raised
+  ``ValueError``, and raises ``TypeError`` for a str
+  ``alpha``. :pr:`11467`

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 This module implements maximum likelihood-based estimation (MLE) of
 Gaussian regression models for finite-dimensional observations made on
@@ -14,21 +13,32 @@ The mean structure is specified as a linear model.  The covariance
 parameters depend on covariates via a link function.
 """
 
+import collections
+import warnings
+
 import numpy as np
 import pandas as pd
-import patsy
-import statsmodels.base.model as base
-from statsmodels.regression.linear_model import OLS
-import collections
 from scipy.optimize import minimize
+
+import statsmodels.base.model as base
+from statsmodels.formula._manager import FormulaManager
+from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval_env
 from statsmodels.iolib import summary2
+from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.numdiff import approx_fprime
-import warnings
+from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    MissingDataError,
+    ValueWarning,
+)
+from statsmodels.tools.validation import array_like, bool_like, int_like
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 
 class ProcessCovariance:
     r"""
-    A covariance model for a process indexed by a real parameter.
+    A covariance model for a process indexed by a real parameter
 
     An implementation of this class is based on a positive definite
     correlation function h that maps real numbers to the interval [0,
@@ -39,7 +49,7 @@ class ProcessCovariance:
 
     def get_cov(self, time, sc, sm):
         """
-        Returns the covariance matrix for given time values.
+        Returns the covariance matrix for given time values
 
         Parameters
         ----------
@@ -51,14 +61,28 @@ class ProcessCovariance:
         sm : array_like
             The smoothness parameters for the observation.  See class
             docstring for details.
+
+        Returns
+        -------
+        ndarray
+            The pxp covariance matrix for the given time values.
         """
         raise NotImplementedError
 
     def jac(self, time, sc, sm):
         """
-        The Jacobian of the covariance with respect to the parameters.
+        The Jacobian of the covariance with respect to the parameters
 
-        See get_cov for parameters.
+        Parameters
+        ----------
+        time : array_like
+            The time points for the observations.  If len(time) = p,
+            a pxp covariance matrix is returned.
+        sc : array_like
+            The scaling parameters for the observations.
+        sm : array_like
+            The smoothness parameters for the observation.  See class
+            docstring for details.
 
         Returns
         -------
@@ -74,7 +98,7 @@ class ProcessCovariance:
 
 class GaussianCovariance(ProcessCovariance):
     r"""
-    An implementation of ProcessCovariance using the Gaussian kernel.
+    An implementation of ProcessCovariance using the Gaussian kernel
 
     This class represents a parametric covariance model for a Gaussian
     process as described in the work of Paciorek et al. cited below.
@@ -104,23 +128,31 @@ class GaussianCovariance(ProcessCovariance):
     ----------
     .. [1] Paciorek, C. J. and Schervish, M. J. (2006). Spatial modeling using
         a new class of nonstationary covariance functions. Environmetrics,
-        17:483–506.
+        17:483-506.
         https://papers.nips.cc/paper/2350-nonstationary-covariance-functions-for-gaussian-process-regression.pdf
+
     """
 
     def get_cov(self, time, sc, sm):
+        # ufunc.outer does not take pandas objects
+        time = np.asarray(time, dtype=float)
+        sc = np.asarray(sc, dtype=float)
+        sm = np.asarray(sm, dtype=float)
 
         da = np.subtract.outer(time, time)
         ds = np.add.outer(sm, sm) / 2
 
         qmat = da * da / ds
         cm = np.exp(-qmat / 2) / np.sqrt(ds)
-        cm *= np.outer(sm, sm)**0.25
+        cm *= np.outer(sm, sm) ** 0.25
         cm *= np.outer(sc, sc)
 
         return cm
 
     def jac(self, time, sc, sm):
+        # Positional indexing and powers below need arrays
+        time = np.asarray(time, dtype=float)
+        sm = np.asarray(sm, dtype=float)
 
         da = np.subtract.outer(time, time)
         ds = np.add.outer(sm, sm) / 2
@@ -129,7 +161,7 @@ class GaussianCovariance(ProcessCovariance):
         qmat = daa / ds
         p = len(time)
         eqm = np.exp(-qmat / 2)
-        sm4 = np.outer(sm, sm)**0.25
+        sm4 = np.outer(sm, sm) ** 0.25
         cmx = eqm * sm4 / sds
         dq0 = -daa / ds**2
         di = np.zeros((p, p))
@@ -146,18 +178,18 @@ class GaussianCovariance(ProcessCovariance):
             dtop = -0.5 * eqm * dq0 * di
             b = dtop / sds - eqm * dbottom / ds
             c = eqm / sds
-            v = 0.25 * sm**0.25 / sm[i]**0.75
+            v = 0.25 * sm**0.25 / sm[i] ** 0.75
             fi *= 0
             fi[i, :] = v
             fi[:, i] = v
-            fi[i, i] = 0.5 / sm[i]**0.5
+            fi[i, i] = 0.5 / sm[i] ** 0.5
             b = c * fi + b * sm4
             b *= scc
             jsm.append(b)
 
         # Derivatives with respect to the scaling parameters.
         jsc = []
-        for i in range(0, len(sc)):
+        for i in range(len(sc)):
             b = np.zeros((p, p))
             b[i, :] = cmx[i, :] * sc
             b[:, i] += cmx[:, i] * sc
@@ -166,8 +198,7 @@ class GaussianCovariance(ProcessCovariance):
         return jsc, jsm
 
 
-def _check_args(endog, exog, exog_scale, exog_smooth, exog_noise, time,
-                groups):
+def _check_args(endog, exog, exog_scale, exog_smooth, exog_noise, time, groups):
 
     v = [
         len(endog),
@@ -175,30 +206,118 @@ def _check_args(endog, exog, exog_scale, exog_smooth, exog_noise, time,
         exog_scale.shape[0],
         exog_smooth.shape[0],
         len(time),
-        len(groups)
+        len(groups),
     ]
 
     if exog_noise is not None:
         v.append(exog_noise.shape[0])
 
     if min(v) != max(v):
-        msg = ("The leading dimensions of all array arguments " +
-               "must be equal.")
+        msg = "The leading dimensions of all array arguments " + "must be equal."
         raise ValueError(msg)
+
+
+def _null_rows(x):
+    # True for the rows of x that have a missing value
+    if not hasattr(x, "dtype"):
+        x = np.asarray(x, dtype=object)
+    mask = pd.isna(np.asarray(x))
+    if mask.ndim > 1:
+        mask = mask.reshape(mask.shape[0], -1).any(axis=1)
+    return mask
+
+
+def _take_rows(x, keep):
+    if hasattr(x, "iloc"):
+        return x.iloc[keep]
+    return np.asarray(x)[keep]
+
+
+def _handle_missing(endog, exog, extra, missing, missing_idx):
+    """
+    Drop the rows with missing values from all the array arguments.
+
+    `extra` maps the names of the other array arguments (exog_scale,
+    exog_smooth, exog_noise, time and groups) to their values.  The
+    base class assumes that two-dimensional extra arrays are square, so
+    ProcessMLE handles missing values itself.  `missing_idx` marks the
+    rows that a formula already dropped from endog and exog; the extra
+    arrays still have these rows.
+    """
+    if missing not in ("none", "drop", "raise"):
+        raise ValueError(
+            f"missing must be one of 'none', 'drop', or 'raise', got {missing!r}"
+        )
+    if missing == "none":
+        return endog, exog, extra
+
+    present = [v for v in extra.values() if v is not None]
+    if missing_idx is None:
+        nobs = len(endog)
+        dropped = np.zeros(nobs, dtype=bool)
+        lengths = [len(v) for v in present]
+        if exog is not None:
+            lengths.append(len(exog))
+    else:
+        dropped = np.asarray(missing_idx, dtype=bool)
+        nobs = len(dropped)
+        lengths = [len(v) for v in present]
+    if any(n != nobs for n in lengths):
+        # The base class and _check_args report the mismatch
+        return endog, exog, extra
+
+    null = np.zeros(nobs, dtype=bool)
+    for v in present:
+        null |= _null_rows(v)
+    if missing_idx is None:
+        null |= _null_rows(endog)
+        if exog is not None:
+            null |= _null_rows(exog)
+
+    if not (null.any() or dropped.any()):
+        return endog, exog, extra
+    if missing == "raise" and null.any():
+        raise MissingDataError("NaNs were encountered in the data")
+
+    keep = ~(null | dropped)
+    if not keep.any():
+        raise MissingDataError(
+            "All observations were dropped because of missing values"
+        )
+    extra = {k: None if v is None else _take_rows(v, keep) for k, v in extra.items()}
+    keep_mean = keep[~dropped]
+    endog = _take_rows(endog, keep_mean)
+    if exog is not None:
+        exog = _take_rows(exog, keep_mean)
+    return endog, exog, extra
+
+
+def _restore_missing_rows(mat, missing_mask):
+    # Put back the rows of a formula's design matrix that were dropped for
+    # missing values, as rows of NaN, so that they line up with the data
+    mat = np.asarray(mat, dtype=float)
+    if missing_mask is None:
+        return mat
+    missing_mask = np.asarray(missing_mask, dtype=bool)
+    if not missing_mask.any():
+        return mat
+    out = np.full((len(missing_mask),) + mat.shape[1:], np.nan)
+    out[~missing_mask] = mat
+    return out
 
 
 class ProcessMLE(base.LikelihoodModel):
     """
-    Fit a Gaussian mean/variance regression model.
+    Fit a Gaussian mean/variance regression model
 
     This class fits a one-dimensional Gaussian process model with
     parametrized mean and covariance structures to grouped data.  For
     each group, there is an independent realization of a latent
     Gaussian process indexed by an observed real-valued time
-    variable..  The data consist of the Gaussian process observed at a
+    variable.  The data consist of the Gaussian process observed at a
     finite number of `time` values.
 
-    The process mean and variance can be lined to covariates.  The
+    The process mean and variance can be linked to covariates.  The
     mean structure is linear in the covariates.  The covariance
     structure is non-stationary, and is defined parametrically through
     'scaling', and 'smoothing' parameters.  The covariance of the
@@ -224,33 +343,81 @@ class ProcessMLE(base.LikelihoodModel):
         The design matrix for the scaling structure
     exog_smooth : array_like
         The design matrix for the smoothness structure
-    exog_noise : array_like
+    exog_noise : None or array_like
         The design matrix for the additive white noise. The
         linear predictor is the log of the white noise standard
         deviation.  If None, there is no additive noise (the
         process is observed directly).
-    time : array_like (1-dimensional)
+    time : array_like, 1d
         The univariate index values, used to calculate distances
         between observations in the same group, which determines
         their correlations.
-    groups : array_like (1-dimensional)
+    groups : array_like, 1d
         The group values.
-    cov : a ProcessCovariance instance
+    cov : ProcessCovariance instance, optional
         Defaults to GaussianCovariance.
+    missing : {"none", "drop", "raise"}, optional
+        Available options are ``"none"``, ``"drop"``, and ``"raise"``. If
+        ``"none"``, no NaN checking is done. If ``"drop"``, any
+        observations with missing values in `endog`, `exog`, `exog_scale`,
+        `exog_smooth`, `exog_noise`, `time`, or `groups` are dropped. If
+        ``"raise"``, an error is raised. Default is ``"none"``.
+
+        .. versionchanged:: 0.16.0
+
+           Rows with missing values in any of the model's arrays are
+           dropped together; previously an error was raised whenever a
+           value was missing.
+    **kwargs
+        Additional keyword arguments passed to the model constructor.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``exog_scale``, ``exog_smooth``, ``exog_noise`` or ``time`` with a
+       nonzero imaginary part is deprecated and gives a ``FutureWarning``. It will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
+
     """
 
-    def __init__(self,
-                 endog,
-                 exog,
-                 exog_scale,
-                 exog_smooth,
-                 exog_noise,
-                 time,
-                 groups,
-                 cov=None,
-                 **kwargs):
+    def __init__(
+        self,
+        endog,
+        exog,
+        exog_scale,
+        exog_smooth,
+        exog_noise,
+        time,
+        groups,
+        cov=None,
+        **kwargs,
+    ):
 
-        super(ProcessMLE, self).__init__(
+        exog_scale = _check_complex(exog_scale, "exog_scale")
+        exog_smooth = _check_complex(exog_smooth, "exog_smooth")
+        exog_noise = _check_complex(exog_noise, "exog_noise")
+        missing = kwargs.get("missing", "none")
+        # Model.from_formula sets missing_idx for rows already dropped from endog/exog
+        missing_idx = kwargs.pop("missing_idx", None)
+        extra = {
+            "exog_scale": exog_scale,
+            "exog_smooth": exog_smooth,
+            "exog_noise": exog_noise,
+            "time": time,
+            "groups": groups,
+        }
+        endog, exog, extra = _handle_missing(endog, exog, extra, missing, missing_idx)
+        exog_scale = extra["exog_scale"]
+        exog_smooth = extra["exog_smooth"]
+        exog_noise = extra["exog_noise"]
+        time = extra["time"]
+        time = _check_complex(time, "time")
+        groups = extra["groups"]
+        # The rows with missing values are already dropped
+        kwargs["missing"] = "none"
+
+        super().__init__(
             endog,
             exog,
             exog_scale=exog_scale,
@@ -258,26 +425,39 @@ class ProcessMLE(base.LikelihoodModel):
             exog_noise=exog_noise,
             time=time,
             groups=groups,
-            **kwargs)
+            **kwargs,
+        )
 
         self._has_noise = exog_noise is not None
+
+        # The model keeps these as given; they are indexed by position below,
+        # so pandas objects are converted
+        self.time = np.asarray(self.time)
+        self.exog_scale = array_like(self.exog_scale, "exog_scale", dtype=np.floating)
+        self.exog_smooth = array_like(
+            self.exog_smooth, "exog_smooth", dtype=np.floating
+        )
+        if self._has_noise:
+            self.exog_noise = array_like(
+                self.exog_noise, "exog_noise", dtype=np.floating
+            )
 
         # Create parameter names
         xnames = []
         if hasattr(exog, "columns"):
             xnames = list(exog.columns)
         else:
-            xnames = ["Mean%d" % j for j in range(exog.shape[1])]
+            xnames = [f"Mean{j:d}" for j in range(self.exog.shape[1])]
 
         if hasattr(exog_scale, "columns"):
             xnames += list(exog_scale.columns)
         else:
-            xnames += ["Scale%d" % j for j in range(exog_scale.shape[1])]
+            xnames += [f"Scale{j:d}" for j in range(self.exog_scale.shape[1])]
 
         if hasattr(exog_smooth, "columns"):
             xnames += list(exog_smooth.columns)
         else:
-            xnames += ["Smooth%d" % j for j in range(exog_smooth.shape[1])]
+            xnames += [f"Smooth{j:d}" for j in range(self.exog_smooth.shape[1])]
 
         if self._has_noise:
             if hasattr(exog_noise, "columns"):
@@ -285,7 +465,7 @@ class ProcessMLE(base.LikelihoodModel):
                 xnames += list(exog_noise.columns)
             else:
                 # If numpy-like, create default names
-                xnames += ["Noise%d" % j for j in range(exog_noise.shape[1])]
+                xnames += [f"Noise{j:d}" for j in range(self.exog_noise.shape[1])]
 
         self.data.param_names = xnames
 
@@ -293,11 +473,18 @@ class ProcessMLE(base.LikelihoodModel):
             cov = GaussianCovariance()
         self.cov = cov
 
-        _check_args(endog, exog, exog_scale, exog_smooth, exog_noise,
-                    time, groups)
+        _check_args(
+            self.endog,
+            self.exog,
+            self.exog_scale,
+            self.exog_smooth,
+            self.exog_noise,
+            self.time,
+            self.groups,
+        )
 
-        groups_ix = collections.defaultdict(lambda: [])
-        for i, g in enumerate(groups):
+        groups_ix = collections.defaultdict(list)
+        for i, g in enumerate(self.groups):
             groups_ix[g].append(i)
         self._groups_ix = groups_ix
 
@@ -310,89 +497,164 @@ class ProcessMLE(base.LikelihoodModel):
         if self._has_noise:
             self.k_noise = self.exog_noise.shape[1]
 
+        # All parameters are estimated: mean, scaling, smoothness and noise.
+        # Set here, since the results class would otherwise derive df_resid
+        # from df_model without subtracting the constant and warn
+        k_params = self.k_exog + self.k_scale + self.k_smooth
+        if self._has_noise:
+            k_params += self.k_noise
+        self.df_model = float(k_params - self.k_constant)
+        self.df_resid = float(self.endog.shape[0] - k_params)
+
     def _split_param_names(self):
         xnames = self.data.param_names
         q = 0
-        mean_names = xnames[q:q+self.k_exog]
+        mean_names = xnames[q : q + self.k_exog]
         q += self.k_exog
-        scale_names = xnames[q:q+self.k_scale]
+        scale_names = xnames[q : q + self.k_scale]
         q += self.k_scale
-        smooth_names = xnames[q:q+self.k_smooth]
+        smooth_names = xnames[q : q + self.k_smooth]
 
         if self._has_noise:
-            q += self.k_noise
-            noise_names = xnames[q:q+self.k_noise]
+            q += self.k_smooth
+            noise_names = xnames[q : q + self.k_noise]
         else:
             noise_names = []
 
         return mean_names, scale_names, smooth_names, noise_names
 
     @classmethod
-    def from_formula(cls,
-                     formula,
-                     data,
-                     subset=None,
-                     drop_cols=None,
-                     *args,
-                     **kwargs):
+    def from_formula(
+        cls,
+        formula,
+        data,
+        subset=None,
+        drop_cols=None,
+        *,
+        scale_formula,
+        smooth_formula,
+        time,
+        groups,
+        noise_formula=None,
+        cov=None,
+        eval_env=None,
+        **kwargs,
+    ):
+        """
+        Create a ProcessMLE model instance using a formula.
 
-        if "scale_formula" in kwargs:
-            scale_formula = kwargs["scale_formula"]
-        else:
-            raise ValueError("scale_formula is a required argument")
+        Parameters
+        ----------
+        formula : str
+            The formula for the mean structure, used to construct
+            `exog`.
+        data : array_like
+            The data to which the formulas are applied.
+        subset : array_like, optional
+            Not currently supported, must be None if provided.
+        drop_cols : array_like, optional
+            Not currently supported, must be None if provided.
+        scale_formula : str
+            The formula for the scaling structure.
+        smooth_formula : str
+            The formula for the smoothness structure.
+        time : array_like or str
+            The univariate index values used to calculate distances
+            between observations in the same group. If a string, this is
+            the name of a column in `data`.
+        groups : array_like or str
+            The group values. If a string, this is the name of a column in
+            `data`.
+        noise_formula : str, optional
+            The formula for the (log) standard deviation of the
+            additive white noise. If not provided, the model does not
+            include additive white noise.
+        cov : ProcessCovariance, optional
+            The covariance model of the process. Defaults to
+            GaussianCovariance.
 
-        if "smooth_formula" in kwargs:
-            smooth_formula = kwargs["smooth_formula"]
-        else:
-            raise ValueError("smooth_formula is a required argument")
+            .. versionchanged:: 0.16.0
 
-        if "noise_formula" in kwargs:
-            noise_formula = kwargs["noise_formula"]
-        else:
-            noise_formula = None
+               It is used. Before, it was ignored and GaussianCovariance
+               was always used.
+        eval_env : int or dict, optional
+            The namespace in which variables of the formulas that are not
+            in `data` are looked up. None (the default) or 1 is the
+            namespace that calls ``from_formula``, an integer k the
+            namespace k stack frames above it, -1 an empty namespace, and a
+            dict maps names to values.
 
-        if "time" in kwargs:
-            time = kwargs["time"]
-        else:
-            raise ValueError("time is a required argument")
+            .. versionadded:: 0.16.0
 
-        if "groups" in kwargs:
-            groups = kwargs["groups"]
-        else:
-            raise ValueError("groups is a required argument")
+               It was ignored, and only variables in `data` were found.
+        **kwargs
+            Other keyword arguments, for example `hasconst` and `missing`,
+            are passed to the model. By default, ``from_formula`` uses
+            ``missing="drop"``.
 
+            .. versionchanged:: 0.16.0
+
+               They were ignored. ``missing`` now handles missing values
+               across all formulas, `time`, and `groups` instead of raising
+               an error.
+
+        Returns
+        -------
+        ProcessMLE
+            The model instance.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The arguments after `drop_cols` are keyword-only and part of the
+           signature. A missing required argument raises a TypeError
+           (before, a ValueError), and further positional arguments, which
+           were ignored, raise a TypeError.
+        """
         if subset is not None:
-            warnings.warn("'subset' is ignored")
+            warnings.warn("'subset' is ignored", ValueWarning, stacklevel=2)
 
         if drop_cols is not None:
-            warnings.warn("'drop_cols' is ignored")
+            warnings.warn("'drop_cols' is ignored", ValueWarning, stacklevel=2)
 
         if isinstance(time, str):
             time = np.asarray(data[time])
 
         if isinstance(groups, str):
             groups = np.asarray(data[groups])
+        mgr = FormulaManager()
+        formula_env = get_matrices_eval_env(eval_env)
+        # Drop the rows with missing values, and record which they are
+        na_action = mgr.get_na_action(action="drop")
+        exog_scale = mgr.get_matrices(
+            scale_formula, data, eval_env=formula_env, na_action=na_action
+        )
+        scale_model_spec = mgr.spec
+        scale_names = list(scale_model_spec.column_names)
+        exog_scale = _restore_missing_rows(exog_scale, mgr.missing_mask)
 
-        exog_scale = patsy.dmatrix(scale_formula, data)
-        scale_design_info = exog_scale.design_info
-        scale_names = scale_design_info.column_names
-        exog_scale = np.asarray(exog_scale)
-
-        exog_smooth = patsy.dmatrix(smooth_formula, data)
-        smooth_design_info = exog_smooth.design_info
-        smooth_names = smooth_design_info.column_names
-        exog_smooth = np.asarray(exog_smooth)
+        exog_smooth = mgr.get_matrices(
+            smooth_formula, data, eval_env=formula_env, na_action=na_action
+        )
+        smooth_model_spec = mgr.spec
+        smooth_names = list(smooth_model_spec.column_names)
+        exog_smooth = _restore_missing_rows(exog_smooth, mgr.missing_mask)
 
         if noise_formula is not None:
-            exog_noise = patsy.dmatrix(noise_formula, data)
-            noise_design_info = exog_noise.design_info
-            noise_names = noise_design_info.column_names
-            exog_noise = np.asarray(exog_noise)
+            exog_noise = mgr.get_matrices(
+                noise_formula, data, eval_env=formula_env, na_action=na_action
+            )
+            noise_model_spec = mgr.spec
+            noise_names = list(noise_model_spec.column_names)
+            exog_noise = _restore_missing_rows(exog_noise, mgr.missing_mask)
         else:
-            exog_noise, noise_design_info, noise_names, exog_noise =\
-                None, None, [], None
+            exog_noise, noise_model_spec, noise_names = None, None, []
 
-        mod = super(ProcessMLE, cls).from_formula(
+        # The formula is evaluated one stack frame further down
+        kwargs["eval_env"] = eval_env
+        advance_eval_env(kwargs)
+        mod = super().from_formula(
             formula,
             data=data,
             subset=None,
@@ -400,39 +662,57 @@ class ProcessMLE(base.LikelihoodModel):
             exog_smooth=exog_smooth,
             exog_noise=exog_noise,
             time=time,
-            groups=groups)
+            groups=groups,
+            cov=cov,
+            **kwargs,
+        )
 
-        mod.data.scale_design_info = scale_design_info
-        mod.data.smooth_design_info = smooth_design_info
+        mod.data.scale_model_spec = scale_model_spec
+        mod.data.smooth_model_spec = smooth_model_spec
 
         if mod._has_noise:
-            mod.data.noise_design_info = noise_design_info
+            mod.data.noise_model_spec = noise_model_spec
 
-        mod.data.param_names = (mod.exog_names + scale_names +
-                                smooth_names + noise_names)
+        mod.data.param_names = mod.exog_names + scale_names + smooth_names + noise_names
 
         return mod
 
     def unpack(self, z):
         """
-        Split the packed parameter vector into blocks.
-        """
+        Split the packed parameter vector into blocks
 
+        Parameters
+        ----------
+        z : array_like
+            The packed parameter vector.
+
+        Returns
+        -------
+        mnpar : ndarray
+            The mean parameters.
+        scpar : ndarray
+            The scaling parameters.
+        smpar : ndarray
+            The smoothness parameters.
+        nopar : ndarray
+            The white noise standard deviation parameters. Empty if the
+            model does not include additive white noise.
+        """
         # Mean parameters
         pm = self.exog.shape[1]
         mnpar = z[0:pm]
 
         # Standard deviation parameters
         pv = self.exog_scale.shape[1]
-        scpar = z[pm:pm + pv]
+        scpar = z[pm : pm + pv]
 
         # Smoothness parameters
         ps = self.exog_smooth.shape[1]
-        smpar = z[pm + pv:pm + pv + ps]
+        smpar = z[pm + pv : pm + pv + ps]
 
         # Observation white noise standard deviation.
         # Empty if has_noise = False.
-        nopar = z[pm + pv + ps:]
+        nopar = z[pm + pv + ps :]
 
         return mnpar, scpar, smpar, nopar
 
@@ -451,7 +731,7 @@ class ProcessMLE(base.LikelihoodModel):
 
     def loglike(self, params):
         """
-        Calculate the log-likelihood function for the model.
+        Calculate the log-likelihood function for the model
 
         Parameters
         ----------
@@ -460,14 +740,15 @@ class ProcessMLE(base.LikelihoodModel):
 
         Returns
         -------
-        The log-likelihood value at the given parameter point.
+        float
+            The log-likelihood value at the given parameter point.
 
         Notes
         -----
         The mean, scaling, and smoothing parameters are packed into
         a vector.  Use `unpack` to access the component vectors.
-        """
 
+        """
         mnpar, scpar, smpar, nopar = self.unpack(params)
 
         # Residuals
@@ -484,7 +765,7 @@ class ProcessMLE(base.LikelihoodModel):
             no = np.exp(np.dot(self.exog_noise, nopar))
 
         # Get the log-likelihood
-        ll = 0.
+        ll = 0.0
         for _, ix in self._groups_ix.items():
 
             # Get the covariance matrix for this person.
@@ -492,7 +773,7 @@ class ProcessMLE(base.LikelihoodModel):
 
             # The variance of the additive noise, if present.
             if self._has_noise:
-                cm.flat[::cm.shape[0] + 1] += no[ix]**2
+                cm.flat[:: cm.shape[0] + 1] += no[ix] ** 2
 
             re = resid[ix]
             ll -= 0.5 * np.linalg.slogdet(cm)[1]
@@ -505,7 +786,7 @@ class ProcessMLE(base.LikelihoodModel):
 
     def score(self, params):
         """
-        Calculate the score function for the model.
+        Calculate the score function for the model
 
         Parameters
         ----------
@@ -514,14 +795,15 @@ class ProcessMLE(base.LikelihoodModel):
 
         Returns
         -------
-        The score vector at the given parameter point.
+        ndarray
+            The score vector at the given parameter point.
 
         Notes
         -----
         The mean, scaling, and smoothing parameters are packed into
         a vector.  Use `unpack` to access the component vectors.
-        """
 
+        """
         mnpar, scpar, smpar, nopar = self.unpack(params)
         pm, pv, ps = len(mnpar), len(scpar), len(smpar)
 
@@ -556,7 +838,7 @@ class ProcessMLE(base.LikelihoodModel):
             if self._has_noise:
                 no_i = no[ix]
                 exog_noise_i = self.exog_noise[ix, :]
-                cm.flat[::cm.shape[0] + 1] += no[ix]**2
+                cm.flat[:: cm.shape[0] + 1] += no[ix] ** 2
 
             cmi = np.linalg.inv(cm)
 
@@ -573,24 +855,22 @@ class ProcessMLE(base.LikelihoodModel):
             scx = sc_i[:, None] * exog_scale_i
             for i, _ in enumerate(ix):
                 jq = np.sum(jacv[i] * qm)
-                score[pm:pm + pv] += jq * scx[i, :]
-                score[pm:pm + pv] -= 0.5 * np.sum(jacv[i] * cmi) * scx[i, :]
+                score[pm : pm + pv] += jq * scx[i, :]
+                score[pm : pm + pv] -= 0.5 * np.sum(jacv[i] * cmi) * scx[i, :]
 
             # The derivatives for the smoothness parameters.
             smx = sm_i[:, None] * exog_smooth_i
             for i, _ in enumerate(ix):
                 jq = np.sum(jacs[i] * qm)
-                score[pm + pv:pm + pv + ps] += jq * smx[i, :]
-                score[pm + pv:pm + pv + ps] -= (
-                         0.5 * np.sum(jacs[i] * cmi) * smx[i, :])
+                score[pm + pv : pm + pv + ps] += jq * smx[i, :]
+                score[pm + pv : pm + pv + ps] -= 0.5 * np.sum(jacs[i] * cmi) * smx[i, :]
 
             # The derivatives with respect to the standard deviation parameters
             if self._has_noise:
-                sno = no_i[:, None]**2 * exog_noise_i
-                score[pm + pv + ps:] -= np.dot(cmi.flat[::cm.shape[0] + 1],
-                                               sno)
+                sno = no_i[:, None] ** 2 * exog_noise_i
+                score[pm + pv + ps :] -= np.dot(cmi.flat[:: cm.shape[0] + 1], sno)
                 bm = np.dot(cmi, np.dot(rx, cmi))
-                score[pm + pv + ps:] += np.dot(bm.flat[::bm.shape[0] + 1], sno)
+                score[pm + pv + ps :] += np.dot(bm.flat[:: bm.shape[0] + 1], sno)
 
         if self.verbose:
             print("|G|=", np.sqrt(np.sum(score * score)))
@@ -598,35 +878,81 @@ class ProcessMLE(base.LikelihoodModel):
         return score
 
     def hessian(self, params):
-
-        hess = approx_fprime(params, self.score)
-        return hess
-
-    def fit(self, start_params=None, method=None, maxiter=None,
-            **kwargs):
         """
-        Fit a grouped Gaussian process regression using MLE.
+        Calculate the Hessian matrix of the log-likelihood
 
         Parameters
         ----------
-        start_params : array_like
-            Optional starting values.
-        method : str or array of str
-            Method or sequence of methods for scipy optimize.
-        maxiter : int
-            The maximum number of iterations in the optimization.
+        params : array_like
+            The packed parameters for the model.
 
         Returns
         -------
-        An instance of ProcessMLEResults.
+        ndarray
+            The Hessian matrix at the given parameter point, the numerical
+            (central difference) derivative of `score`, symmetrized.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The derivative is a central difference, and the result is
+           symmetric. It was a forward difference, which is less accurate
+           and not symmetric.
         """
+        hess = approx_fprime(params, self.score, centered=True)
+        return (hess + hess.T) / 2
+
+    def fit(self, start_params=None, method=None, maxiter=None, **kwargs):
+        """
+        Fit a grouped Gaussian process regression using MLE
+
+        Parameters
+        ----------
+        start_params : array_like, optional
+            Optional starting values.
+        method : str or list of str, optional
+            Method or sequence of methods for scipy optimize. Each method
+            starts from the estimates of the previous one. The default is
+            ``["powell", "bfgs"]``.
+        maxiter : int or array_like, optional
+            The maximum number of iterations in the optimization. A sequence
+            gives the maximum for each method in `method`, in turn.
+        **kwargs
+            The keywords ``verbose`` (bool, print the log-likelihood and the
+            norm of the score at each evaluation) and ``minim_opts`` (dict,
+            the `options` of :func:`scipy.optimize.minimize`) are used. Other
+            keyword arguments are ignored and warn.
+
+            .. deprecated:: 0.16.0
+
+               Keyword arguments other than ``verbose`` and ``minim_opts``
+               are deprecated and will raise a TypeError in statsmodels
+               0.17.0. They were silently ignored.
+
+        Returns
+        -------
+        ProcessMLEResults
+            The fitted results instance.
+        """
+        unknown = sorted(set(kwargs) - {"verbose", "minim_opts"})
+        if unknown:
+            warnings.warn(
+                "ProcessMLE.fit does not use the keyword arguments "
+                f"{', '.join(unknown)}, which are ignored. Unknown keyword "
+                "arguments are deprecated and will raise a TypeError in "
+                "statsmodels 0.17.0.",
+                FutureWarning,
+                stacklevel=2,
+            )
 
         if "verbose" in kwargs:
             self.verbose = kwargs["verbose"]
 
         minim_opts = {}
         if "minim_opts" in kwargs:
-            minim_opts = kwargs["minim_opts"]
+            # A copy: maxiter is added below
+            minim_opts = dict(kwargs["minim_opts"])
 
         if start_params is None:
             start_params = self._get_start()
@@ -638,9 +964,11 @@ class ProcessMLE(base.LikelihoodModel):
 
         for j, meth in enumerate(method):
 
-            if meth not in ("powell",):
+            if meth.lower() not in ("powell", "nelder-mead", "cobyla", "cobyqa"):
+
                 def jac(x):
                     return -self.score(x)
+
             else:
                 jac = None
 
@@ -655,15 +983,16 @@ class ProcessMLE(base.LikelihoodModel):
                 method=meth,
                 x0=start_params,
                 jac=jac,
-                options=minim_opts)
+                options=minim_opts,
+            )
 
             if not f.success:
                 msg = "Fitting did not converge"
-                if jac is not None:
-                    msg += ", |gradient|=%.6f" % np.sqrt(np.sum(f.jac**2))
+                if getattr(f, "jac", None) is not None:
+                    msg += f", |gradient|={np.sqrt(np.sum(f.jac**2)):.6f}"
                 if j < len(method) - 1:
-                    msg += ", trying %s next..." % method[j+1]
-                warnings.warn(msg)
+                    msg += f", trying {method[j + 1]} next..."
+                warnings.warn(msg, ConvergenceWarning, stacklevel=2)
 
             if np.isfinite(f.x).all():
                 start_params = f.x
@@ -671,7 +1000,7 @@ class ProcessMLE(base.LikelihoodModel):
         hess = self.hessian(f.x)
         try:
             cov_params = -np.linalg.inv(hess)
-        except Exception:
+        except np.linalg.LinAlgError:
             cov_params = None
 
         class rslt:
@@ -687,10 +1016,9 @@ class ProcessMLE(base.LikelihoodModel):
 
         return rslt
 
-    def covariance(self, time, scale_params, smooth_params, scale_data,
-                   smooth_data):
+    def covariance(self, time, scale_params, smooth_params, scale_data, smooth_data):
         """
-        Returns a Gaussian process covariance matrix.
+        Returns a Gaussian process covariance matrix
 
         Parameters
         ----------
@@ -703,16 +1031,17 @@ class ProcessMLE(base.LikelihoodModel):
         smooth_params : array_like
             The regression parameters for the smoothing part
             of the covariance structure.
-        scale_data : DataFrame
+        scale_data : array_like
             The data used to determine the scale parameter,
             must have len(time) rows.
-        smooth_data : DataFrame
+        smooth_data : array_like
             The data used to determine the smoothness parameter,
             must have len(time) rows.
 
         Returns
         -------
-        A covariance matrix.
+        ndarray
+            The covariance matrix.
 
         Notes
         -----
@@ -724,14 +1053,24 @@ class ProcessMLE(base.LikelihoodModel):
 
         The covariance is only for the Gaussian process and does not include
         the white noise variance.
-        """
 
-        if not hasattr(self.data, "scale_design_info"):
-            sca = np.dot(scale_data, scale_params)
-            smo = np.dot(smooth_data, smooth_params)
+        """
+        if not hasattr(self.data, "scale_model_spec"):
+            # scale and smooth use a log link to preserve positivity (see
+            # class docstring), matching loglike/score's sc = exp(exog_scale
+            # @ scpar) and sm = exp(exog_smooth @ smpar) and the formula
+            # branch just below -- this branch previously omitted the
+            # exp(), so it silently returned wrong (and sometimes
+            # NaN-producing, via a negative "ds" in GaussianCovariance.
+            # get_cov) results for any non-formula-constructed model.
+            sca = np.exp(np.dot(_to_float(scale_data), scale_params))
+            smo = np.exp(np.dot(_to_float(smooth_data), smooth_params))
         else:
-            sc = patsy.dmatrix(self.data.scale_design_info, scale_data)
-            sm = patsy.dmatrix(self.data.smooth_design_info, smooth_data)
+            mgr = FormulaManager()
+            sc = mgr.get_matrices(self.data.scale_model_spec, scale_data, pandas=False)
+            sm = mgr.get_matrices(
+                self.data.smooth_model_spec, smooth_data, pandas=False
+            )
             sca = np.exp(np.dot(sc, scale_params))
             smo = np.exp(np.dot(sm, smooth_params))
 
@@ -739,39 +1078,45 @@ class ProcessMLE(base.LikelihoodModel):
 
     def predict(self, params, exog=None, *args, **kwargs):
         """
-        Obtain predictions of the mean structure.
+        Obtain predictions of the mean structure
 
         Parameters
         ----------
         params : array_like
             The model parameters, may be truncated to include only mean
             parameters.
-        exog : array_like
+        exog : array_like, optional
             The design matrix for the mean structure.  If not provided,
             the model's design matrix is used.
-        """
+        *args
+            Additional positional arguments, accepted for API compatibility.
+        **kwargs
+            Additional keyword arguments, accepted for API compatibility.
 
+        Returns
+        -------
+        ndarray
+            The predicted values of the mean structure.
+        """
         if exog is None:
             exog = self.exog
-        elif hasattr(self.data, "design_info"):
+        elif hasattr(self.data, "model_spec"):
             # Run the provided data through the formula if present
-            exog = patsy.dmatrix(self.data.design_info, exog)
+            mgr = FormulaManager()
+            exog = mgr.get_matrices(self.data.model_spec, exog)
 
         if len(params) > exog.shape[1]:
-            params = params[0:exog.shape[1]]
+            params = params[0 : exog.shape[1]]
 
-        return np.dot(exog, params)
+        return np.dot(_to_float(exog), params)
 
 
 class ProcessMLEResults(base.GenericLikelihoodModelResults):
-    """
-    Results class for Gaussian process regression models.
-    """
+    """Results class for Gaussian process regression models"""
 
     def __init__(self, model, mlefit):
 
-        super(ProcessMLEResults, self).__init__(
-            model, mlefit)
+        super().__init__(model, mlefit)
 
         pa = model.unpack(mlefit.params)
 
@@ -791,18 +1136,44 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
             self.k_noise = self.model.exog_noise.shape[1]
 
     def predict(self, exog=None, transform=True, *args, **kwargs):
+        """
+        Return predicted values for the mean structure.
 
+        Parameters
+        ----------
+        exog : array_like, optional
+            The design matrix for the mean structure. If None, the
+            model's design matrix is used.
+        transform : bool, optional
+            Not used, retained for compatibility with the parent
+            class. A warning is issued if set to False.
+        *args
+            Additional positional arguments, accepted for API
+            compatibility, but ignored.
+        **kwargs
+            Additional keyword arguments, accepted for API
+            compatibility, but ignored.
+
+        Returns
+        -------
+        ndarray
+            The predicted values of the mean structure.
+        """
         if not transform:
-            warnings.warn("'transform=False' is ignored in predict")
+            warnings.warn(
+                "'transform=False' is ignored in predict", ValueWarning, stacklevel=2
+            )
 
         if len(args) > 0 or len(kwargs) > 0:
-            warnings.warn("extra arguments ignored in 'predict'")
+            warnings.warn(
+                "extra arguments ignored in 'predict'", ValueWarning, stacklevel=2
+            )
 
         return self.model.predict(self.params, exog)
 
     def covariance(self, time, scale, smooth):
         """
-        Returns a fitted covariance matrix.
+        Returns a fitted covariance matrix
 
         Parameters
         ----------
@@ -818,7 +1189,8 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
 
         Returns
         -------
-        A covariance matrix.
+        ndarray
+            The covariance matrix.
 
         Notes
         -----
@@ -827,18 +1199,39 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
         respective scaling and smoothing formulas used to fit the model.
         Otherwise, `scale` and `smooth` should be data arrays whose
         columns align with the fitted scaling and smoothing parameters.
-        """
 
-        return self.model.covariance(time, self.scale_params,
-                                     self.smooth_params, scale, smooth)
+        """
+        return self.model.covariance(
+            time, self.scale_params, self.smooth_params, scale, smooth
+        )
 
     def covariance_group(self, group):
+        """
+        Returns the fitted covariance matrix for a group.
 
+        Parameters
+        ----------
+        group : object
+            The group label, as it appears in the `groups` array or
+            column that was used to fit the model.
+
+        Returns
+        -------
+        ndarray
+            The fitted covariance matrix for the observations
+            belonging to `group`.
+
+        Raises
+        ------
+        ValueError
+            If `group` is not one of the group labels used to fit the
+            model.
+        """
         # Check if the group exists, since _groups_ix is a
         # DefaultDict use len instead of catching a KeyError.
         ix = self.model._groups_ix[group]
         if len(ix) == 0:
-            msg = "Group '%s' does not exist" % str(group)
+            msg = f"Group '{group!s}' does not exist"
             raise ValueError(msg)
 
         scale_data = self.model.exog_scale[ix, :]
@@ -850,18 +1243,138 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
         smooth_data = pd.DataFrame(smooth_data, columns=smooth_names)
         time = self.model.time[ix]
 
-        return self.model.covariance(time,
-                                     self.scale_params,
-                                     self.smooth_params,
-                                     scale_data,
-                                     smooth_data)
+        return self.model.covariance(
+            time, self.scale_params, self.smooth_params, scale_data, smooth_data
+        )
+
+    def bootstrap(self, nrep=100, method=None, disp=False, store=True, rng=None):
+        """
+        Group bootstrap to get mean and variance of the estimator
+
+        Parameters
+        ----------
+        nrep : int, optional
+            Number of bootstrap replications.
+        method : str or list of str, optional
+            The optimization method or methods of ``ProcessMLE.fit`` for the
+            replications. The default is the default of ``fit``.
+        disp : bool, optional
+            If true, then the log-likelihood and the norm of the score are
+            printed at each evaluation of the optimizations (``verbose`` in
+            ``fit``).
+        store : bool, optional
+            If true, then parameter estimates for all bootstrap iterations
+            are attached in self.bootstrap_results.
+        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            If `rng` is None, a new ``Generator`` is created using fresh
+            entropy from the operating system. If `rng` is an int or array
+            of ints, a new ``Generator`` is created, seeded with `rng`. If
+            `rng` is already a ``Generator`` or ``RandomState`` instance,
+            that instance is used.
+
+        Returns
+        -------
+        mean : ndarray
+            Mean of parameter estimates over bootstrap replications.
+        std : ndarray
+            Standard deviation of parameter estimates over bootstrap
+            replications.
+        results : ndarray
+            Parameter estimates for each bootstrap replication, one row per
+            replication.
+
+        Notes
+        -----
+        The observations of a group are dependent and the groups are
+        independent, so each replication resamples whole groups: it draws as
+        many groups as the model has, with replacement, and fits the model
+        to the observations of the drawn groups. A group that is drawn more
+        than once enters as that many groups. The replications use the
+        covariance model of this model and the default start values of
+        ``fit``.
+
+        .. versionchanged:: 0.16.0
+
+           The groups are resampled. Before, the observations were resampled
+           as if they were independent, which repeats time points within a
+           group, and the default method ``"nm"`` is not a method of ``fit``,
+           so that the bootstrap raised an exception.
+        """
+        nrep = int_like(nrep, "nrep")
+        if nrep < 1:
+            raise ValueError("nrep must be a positive integer")
+        disp = bool_like(disp, "disp")
+        store = bool_like(store, "store")
+        rng = check_random_state(rng)
+        model = self.model
+        codes, labels = pd.factorize(np.asarray(model.groups))
+        n_groups = len(labels)
+        group_rows = [np.flatnonzero(codes == k) for k in range(n_groups)]
+        results = []
+        for _ in range(nrep):
+            rows = [group_rows[k] for k in rng.choice(n_groups, size=n_groups)]
+            idx = np.concatenate(rows)
+            groups = np.repeat(np.arange(n_groups), [len(ix) for ix in rows])
+            exog_noise = model.exog_noise[idx] if model._has_noise else None
+            mod = type(model)(
+                model.endog[idx],
+                model.exog[idx],
+                model.exog_scale[idx],
+                model.exog_smooth[idx],
+                exog_noise,
+                model.time[idx],
+                groups,
+                cov=model.cov,
+            )
+            results.append(mod.fit(method=method, verbose=disp).params)
+        results = np.array(results)
+        if store:
+            self.bootstrap_results = results
+        return results.mean(0), results.std(0), results
 
     def summary(self, yname=None, xname=None, title=None, alpha=0.05):
+        """
+        Summarize the fitted Gaussian process regression model.
 
+        Parameters
+        ----------
+        yname : str, optional
+            Not used, retained for compatibility with other summary
+            methods.
+        xname : list of str, optional
+            Not used, retained for compatibility with other summary
+            methods.
+        title : str, optional
+            Title for the summary. If not None, this replaces the
+            default title.
+        alpha : float, optional
+            Significance level for the confidence intervals.
+
+        Returns
+        -------
+        Summary
+            A summary instance that holds the summary tables and
+            text, which can be printed or converted to various output
+            formats.
+
+        Notes
+        -----
+        The z statistics, p-values and confidence intervals use the normal
+        distribution.
+
+        .. versionchanged:: 0.16.0
+
+           The columns of the z statistics and p-values are labelled "z" and
+           "P>|z|". They were labelled "tvalues" and "P>|t|", although they
+           use the normal distribution.
+        """
         df = pd.DataFrame()
 
-        typ = (["Mean"] * self.k_exog + ["Scale"] * self.k_scale +
-               ["Smooth"] * self.k_smooth)
+        typ = (
+            ["Mean"] * self.k_exog
+            + ["Scale"] * self.k_scale
+            + ["Smooth"] * self.k_smooth
+        )
         if self._has_noise:
             typ += ["SD"] * self.k_noise
         df["Type"] = typ
@@ -870,16 +1383,18 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
 
         try:
             df["std err"] = np.sqrt(np.diag(self.cov_params()))
-        except Exception:
+        except (AttributeError, TypeError, ValueError, np.linalg.LinAlgError):
             df["std err"] = np.nan
 
         from scipy.stats.distributions import norm
-        df["tvalues"] = df.coef / df["std err"]
-        df["P>|t|"] = 2 * norm.sf(np.abs(df.tvalues))
+
+        # The parameters are asymptotically normal
+        df["z"] = df.coef / df["std err"]
+        df["P>|z|"] = 2 * norm.sf(np.abs(df["z"]))
 
         f = norm.ppf(1 - alpha / 2)
-        df["[%.3f" % (alpha / 2)] = df.coef - f * df["std err"]
-        df["%.3f]" % (1 - alpha / 2)] = df.coef + f * df["std err"]
+        df[f"[{alpha / 2:.3f}"] = df.coef - f * df["std err"]
+        df[f"{1 - alpha / 2:.3f}]"] = df.coef + f * df["std err"]
 
         df.index = self.model.data.param_names
 

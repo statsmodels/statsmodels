@@ -1,0 +1,4 @@
+- Explain in :meth:`~statsmodels.multivariate.manova.MANOVA.mv_test` that, with
+  an interaction, the main-effect tests depend on the contrast coding, and
+  that Sum or Helmert coding gives the type III tests of R's ``car::Anova``.
+  :issue:`8713`, :pr:`11858`

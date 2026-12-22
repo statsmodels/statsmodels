@@ -1,0 +1,6 @@
+- ``score_test`` with ``hypothesis="separate"`` of GLM and the discrete models
+  ignored that the unrestricted parameters are estimated, so the z-statistics
+  were too small and the p-values too large. The z-statistic of a restricted
+  parameter now uses the variance of its score at the constrained estimates;
+  for one omitted variable its square is the joint score statistic.
+  :pr:`12089`

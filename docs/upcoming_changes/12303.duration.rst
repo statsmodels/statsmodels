@@ -1,0 +1,12 @@
+- ``PHReg.predict``, ``CumIncidenceRight`` and ``survdiff`` accept pandas data
+  with nullable dtypes (such as ``Float64``, ``Int64``, ``boolean`` and pyarrow
+  dtypes) and treat missing values (``pd.NA``) like NaN; they raised
+  ``TypeError`` before for an ``exog`` DataFrame with such columns
+  (``PHReg.predict`` with the default ``pred_type="lhr"`` returned an object
+  array) and for a ``boolean`` ``status`` or ``strata`` of ``survdiff`` with
+  missing values. :issue:`12267`, :pr:`12303`
+- ``CumIncidenceRight`` with ``dimred=False`` and the default ``kernel="sum"``
+  gives the result of the float64 data for an ``exog`` of unsigned integers
+  (such as ``uint8``), where it gave NaN cumulative incidences before, and
+  accepts a ``bool`` ``exog``, which raised ``TypeError``.
+  :issue:`12267`, :pr:`12303`

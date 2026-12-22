@@ -1,0 +1,6 @@
+- The docstrings of ``savetxt``, ``get_file_obj``, ``save_pickle``
+  and ``load_pickle`` in ``statsmodels.iolib`` say what a file
+  argument can be (a path, an object with an ``open`` method, or an
+  open file object, which is not closed), which dimensions ``X`` of
+  ``savetxt`` can have and what ``names`` defaults to, and what
+  ``load_pickle`` returns. :pr:`11425`

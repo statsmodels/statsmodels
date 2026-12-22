@@ -1,0 +1,3 @@
+- ``qqline`` reads the ``--`` and ``-.`` line styles of ``fmt``. ``fmt="k--"``
+  drew a solid line and ``fmt="r-."`` a solid line with ``.`` markers.
+  :pr:`11520`

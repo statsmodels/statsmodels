@@ -1,20 +1,20 @@
-from statsmodels.distributions.copula.copulas import (
-    CopulaDistribution)
-
+from statsmodels.distributions.copula import depfunc_ev, transforms
 from statsmodels.distributions.copula.archimedean import (
-    ArchimedeanCopula, FrankCopula, ClaytonCopula, GumbelCopula)
-import statsmodels.distributions.copula.transforms as transforms
-
-from statsmodels.distributions.copula.elliptical import (
-    GaussianCopula, StudentTCopula)
-
+    ArchimedeanCopula,
+    ClaytonCopula,
+    FrankCopula,
+    GumbelCopula,
+)
+from statsmodels.distributions.copula.copulas import CopulaDistribution
+from statsmodels.distributions.copula.elliptical import GaussianCopula, StudentTCopula
 from statsmodels.distributions.copula.extreme_value import (
-    ExtremeValueCopula)
-import statsmodels.distributions.copula.depfunc_ev as depfunc_ev
-
+    ExtremeValueCopula,
+    copula_bv_ev,
+)
 from statsmodels.distributions.copula.other_copulas import (
-    IndependenceCopula, rvs_kernel)
-
+    IndependenceCopula,
+    rvs_kernel,
+)
 
 __all__ = [
     "ArchimedeanCopula",
@@ -26,7 +26,8 @@ __all__ = [
     "GumbelCopula",
     "IndependenceCopula",
     "StudentTCopula",
+    "copula_bv_ev",
     "depfunc_ev",
-    "transforms",
-    "rvs_kernel"
+    "rvs_kernel",
+    "transforms"
 ]

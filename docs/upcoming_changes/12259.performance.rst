@@ -1,0 +1,6 @@
+- The score residuals of ``PHReg`` and the ``score_residuals`` and
+  ``martingale_residuals`` of its results, which also give the robust
+  covariance of a model fit with ``groups``, sum over the risk sets of all
+  failure times at once instead of looping over the failure times, which took
+  a time quadratic in the number of observations. The residuals do not change
+  beyond rounding. :pr:`12259`

@@ -1,0 +1,3 @@
+- ``GLM.fit_regularized`` with ``L1_wt=0`` warns with a ``ConvergenceWarning``
+  when the optimizer fails, also for ``opt_method="newton-cg"`` and
+  ``"trust-constr"``, which raised a ``TypeError``. :pr:`11808`

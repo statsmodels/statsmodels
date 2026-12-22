@@ -1,0 +1,6 @@
+- ``NominalGEE.predict`` returns the probabilities of all response
+  categories, with one row per observation and the reference category (the
+  largest) in the last column, as ``MNLogit.predict`` does.
+  ``which="linear"`` returns the log odds against the reference category.
+  ``predict`` of the results of a formula model accepts a data frame.
+  :issue:`11928`, :pr:`11929`

@@ -1,0 +1,4 @@
+- ``PHReg.predict`` with a DataFrame ``exog`` and ``cov_params`` returns the
+  standard errors as an ndarray, as ``PHRegResults.predict`` does, instead
+  of a Series, and gives NaN instead of 0 for the rows of ``exog`` with
+  NaN. :pr:`12330`

@@ -1,0 +1,4 @@
+- ``PickandDependence.deriv2`` of a scalar ``t`` returns a scalar, as the
+  closed form derivatives do, instead of an array of shape (1,). An array ``t``
+  of shape (1,) or (n, 1) raised an IndexError; the result now has the shape of
+  ``t``. :pr:`12019`

@@ -1,0 +1,4 @@
+- ``cov_tyler_regularized`` in ``statsmodels.robust.covariance`` accepts a
+  float ``maxiter`` such as ``100.0``, which raised a ``TypeError``, and
+  checks that ``data`` is 2-D and that ``start_cov`` has the shape
+  ``(k_vars, k_vars)``. :pr:`11630`

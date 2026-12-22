@@ -1,11 +1,11 @@
 """RAND Health Insurance Experiment Data"""
 from statsmodels.datasets import utils as du
 
-__docformat__ = 'restructuredtext'
+__docformat__ = "restructuredtext"
 
-COPYRIGHT   = """This is in the public domain."""
-TITLE       = __doc__
-SOURCE      = """
+COPYRIGHT = """This is in the public domain."""
+TITLE = __doc__
+SOURCE = """
 The data was collected by the RAND corporation as part of the Health
 Insurance Experiment (HIE).
 
@@ -13,8 +13,8 @@ http://www.rand.org/health/projects/hie.html
 
 This data was used in::
 
-    Cameron, A.C. amd Trivedi, P.K. 2005.  `Microeconometrics: Methods
-        and Applications,` Cambridge: New York.
+    Cameron, A.C. and Trivedi, P.K. 2005.  *Microeconometrics: Methods
+        and Applications*, Cambridge: New York.
 
 And was obtained from: <http://cameron.econ.ucdavis.edu/mmabook/mmadata.html>
 
@@ -23,18 +23,18 @@ here contains only a subset of the original data.  The data varies slightly
 compared to that reported in Cameron and Trivedi.
 """
 
-DESCRSHORT  = """The RAND Co. Health Insurance Experiment Data"""
+DESCRSHORT = """The RAND Co. Health Insurance Experiment Data"""
 
-DESCRLONG   = """"""
+DESCRLONG = DESCRSHORT
 
-NOTE        = """::
+NOTE = """::
 
     Number of observations - 20,190
     Number of variables - 10
     Variable name definitions::
 
         mdvis   - Number of outpatient visits to an MD
-        lncoins - ln(coinsurance + 1), 0 <= coninsurance <= 100
+        lncoins - ln(coinsurance + 1), 0 <= coinsurance <= 100
         idp     - 1 if individual deductible plan, 0 otherwise
         lpi     - ln(max(1, annual participation incentive payment))
         fmde    - 0 if idp = 1; ln(max(1, MDE/(0.01 coinsurance))) otherwise
@@ -44,6 +44,10 @@ NOTE        = """::
         hlthf   - 1 if self-rated health is fair
         hlthp   - 1 if self-rated health is poor
         (Omitted category is excellent self-rated health)
+
+    lncoins is computed from the coinsurance rate (coins) of the source
+    data. For 4,855 of the 5,249 observations in an individual deductible
+    plan (idp = 1) it differs from the source's own log coinsurance (logc).
 """
 
 
@@ -54,7 +58,8 @@ def load():
     Returns
     -------
     Dataset
-        See DATASET_PROPOSAL.txt for more information.
+        A `Dataset` instance with ``data``, ``names``, ``endog``, ``exog``,
+        ``endog_name`` and ``exog_name`` attributes.
 
     Notes
     -----
@@ -71,7 +76,8 @@ def load_pandas():
     Returns
     -------
     Dataset
-        See DATASET_PROPOSAL.txt for more information.
+        A `Dataset` instance with ``data``, ``names``, ``endog``, ``exog``,
+        ``endog_name`` and ``exog_name`` attributes.
 
     Notes
     -----
@@ -82,4 +88,4 @@ def load_pandas():
 
 
 def _get_data():
-    return du.load_csv(__file__, 'randhie.csv')
+    return du.load_csv(__file__, "randhie.csv")

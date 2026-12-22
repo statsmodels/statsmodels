@@ -1,0 +1,1 @@
+- Added methods to ``StratifiedTable`` for calculating pooled risk ratios and common risk differences with confidence intervals, as well as testing common risk differences. The new estimates and confidence intervals are also included in ``summary()``. :pr:`10254`

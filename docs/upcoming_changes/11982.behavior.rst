@@ -1,0 +1,5 @@
+- The probability of a zero count of ``NegativeBinomialP`` with ``p`` other
+  than 2, used by the truncated and hurdle models, was that of the NB-2 model.
+  ``predict`` of ``TruncatedLFNegativeBinomialP`` with ``which="mean"``, and
+  of ``HurdleCountModel`` with a negative binomial count model and ``p`` other
+  than 2, returned wrong values without a warning. :pr:`11982`

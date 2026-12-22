@@ -1,0 +1,2 @@
+- ``test_chisquare_binning`` raises ValueError for more bins than observations;
+  it returned nan with RuntimeWarnings. :pr:`11779`

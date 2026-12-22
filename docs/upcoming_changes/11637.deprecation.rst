@@ -1,0 +1,7 @@
+- Predictions of a :class:`~statsmodels.othermod.betareg.BetaModel` created
+  with ``exog_precision`` for a new ``exog`` with as many rows as the data
+  but without ``exog_precision``, which combine the new ``exog`` with the
+  precision of the estimation rows, are deprecated. They give the same
+  result as before with a ``FutureWarning``, and will raise a ``ValueError``
+  after statsmodels 0.18 is released. Pass ``exog_precision`` for new data.
+  :pr:`11637`

@@ -1,0 +1,6 @@
+- GEE with the ``Stationary`` dependence structure and ``grid=True`` works
+  when a group has no more observations than ``max_lag``, as in unbalanced
+  longitudinal data. Such a group made the dependence parameters, the
+  estimates and their standard errors NaN, or raised a ``ValueError``. Results
+  when every group has more than ``max_lag`` observations are unchanged.
+  :pr:`11718`

@@ -1,0 +1,5 @@
+- ``bootstrap`` of the results of a
+  :class:`~statsmodels.base.model.GenericLikelihoodModel` created with a
+  ``loglike`` function raises a ``NotImplementedError`` that says that the
+  function, which uses the original data, cannot be refit on the bootstrap
+  samples. It raised an ``AttributeError``. :pr:`11614`

@@ -1,0 +1,5 @@
+- ``emplikeAFT`` pairs a Series or DataFrame ``exog`` and a Series ``censors``
+  with ``endog``, and ``DescStatMV.mv_test_mean`` a Series ``mu_array`` with
+  the columns of ``endog``, by position, and they give a
+  ``LabelMatchingWarning`` where matching by label, which they will do after
+  statsmodels 0.18 is released, would change the result. :pr:`12448`

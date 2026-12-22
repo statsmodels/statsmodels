@@ -1,0 +1,4 @@
+- ``OrdinalGEE`` and ``NominalGEE`` use ``constraint``, ``update_dep`` and
+  ``weights``, which they ignored without a warning, and accept ``dep_data``,
+  which raised an error about ``exposure``. Results of models given
+  ``constraint``, ``update_dep`` or ``weights`` change. :pr:`11709`

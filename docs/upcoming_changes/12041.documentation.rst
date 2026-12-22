@@ -1,0 +1,9 @@
+- Correct the descriptions of the bundled datasets in ``statsmodels.datasets``
+  so that they match the data: the numbers of observations and variables and
+  the variable names of anes96, ccard, china_smoking, co2, elec_equip, elnino,
+  heart, interest_inflation, longley, modechoice, spector, star98 and
+  sunspots, the year of the cpunish executions (1997), and the timing of cpi,
+  m1, pop and tbilrate in macrodata; the ``load`` docstrings of star98 and
+  sunspots no longer name attributes that the returned ``Dataset`` does not
+  have. The guide to adding a dataset describes the current layout of a
+  dataset module. :pr:`12041`

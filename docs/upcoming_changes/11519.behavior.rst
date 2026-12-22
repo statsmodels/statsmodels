@@ -1,0 +1,3 @@
+- ``ProbPlot.sample_quantiles`` always standardizes the data when ``fit=True``.
+  If the fitted ``loc`` was exactly 0 or the fitted ``scale`` exactly 1,
+  ``qqplot`` drew the raw data against standardized quantiles. :pr:`11519`

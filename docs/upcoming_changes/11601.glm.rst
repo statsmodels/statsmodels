@@ -1,0 +1,4 @@
+- :class:`~statsmodels.miscmodels.count.PoissonZiGMLE` can be created
+  without ``exog``, the documented default, and then has a constant and the
+  inflation parameter ``zi`` as parameters. It raised an ``AttributeError``.
+  :pr:`11601`

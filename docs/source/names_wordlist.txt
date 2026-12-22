@@ -50,6 +50,7 @@ Bronwyn
 Broyden
 Brunner
 Burnham
+Capitanio
 Caratelli
 Chadrasekhar
 Chakraborty
@@ -85,6 +86,7 @@ Elsevier
 Engle
 Escanciano
 Ezequiel
+Faddy
 Fama
 Famoye
 Fayçal

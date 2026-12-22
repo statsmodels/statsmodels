@@ -1,0 +1,3 @@
+- ``Grouping`` accepts a pandas Series whose index does not
+  start at the label 0; it raised a ``KeyError``, or warned on
+  pandas 2.x for a string index. :pr:`11366`

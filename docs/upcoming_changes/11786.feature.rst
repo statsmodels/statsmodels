@@ -1,0 +1,3 @@
+- ``BinomialBayesMixedGLM.from_formula`` takes ``vcp_names`` and ``vc_names``
+  to name the variance components and the random effects, as
+  ``PoissonBayesMixedGLM.from_formula`` does. :pr:`11786`

@@ -1,0 +1,5 @@
+- Testing several discrete variables together with
+  :meth:`~statsmodels.nonparametric.kernel_regression.KernelReg.sig_test` is
+  deprecated, because the combined statistic is not a valid joint test. It
+  gives a ``FutureWarning`` and will raise a ``ValueError`` after statsmodels
+  0.18 is released; test the discrete variables one at a time. :pr:`11872`

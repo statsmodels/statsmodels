@@ -1,0 +1,3 @@
+- ``seasonal_diagnostic_plot`` accepts the decomposition of a NumPy array, for
+  example ``STL(y, period=12).fit()`` or ``seasonal_decompose(y, period=12)``
+  with an array ``y``. It raised ``AttributeError``. :pr:`11531`

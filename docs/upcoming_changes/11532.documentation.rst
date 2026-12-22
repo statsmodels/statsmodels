@@ -1,0 +1,6 @@
+- The docstrings of ``plot_corr``, ``plot_corr_grid``, ``scatter_ellipse`` and
+  the helpers of ``statsmodels.graphics.utils`` are corrected: the first name
+  of ``ynames`` is at the top, ``plot_corr_grid`` shows names only on the left
+  column and the bottom panels, the default names of ``scatter_ellipse`` are
+  ``var0``, ``var1``, ..., and ``keep_ticks`` and ``level`` are described.
+  :pr:`11532`
