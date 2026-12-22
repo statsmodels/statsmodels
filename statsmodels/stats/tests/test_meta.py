@@ -7,6 +7,7 @@ License: BSD-3
 """
 
 import io
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
@@ -14,6 +15,7 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels import option_context
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.regression.linear_model import WLS
 from statsmodels.stats.meta_analysis import (
@@ -24,6 +26,7 @@ from statsmodels.stats.meta_analysis import (
     effectsize_2proportions,
     effectsize_smd,
 )
+from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 
 from .results import results_meta
 
@@ -1179,3 +1182,182 @@ def test_fit_tau_iterative_loose_atol_positive_start():
     )
     assert converged_het is True
     assert_allclose(tau2_het, 0.9 + 1e-4, rtol=1e-12, atol=0)
+
+
+# Labelled inputs, see docs/source/labelled_inputs.rst: the inputs of
+# combine_effects, effectsize_smd and effectsize_2proportions are matched by
+# label whatever the option future.match_labels. pandas aligned them before.
+
+STUDIES = ["s3", "s1", "s5", "s2", "s4"]
+OTHER = ["u", "v", "w", "x", "y"]
+PERM = np.array([2, 0, 4, 1, 3])
+EFF = np.array([0.5, 0.8, 0.3, 1.1, 0.6])
+VAR = np.array([0.1, 0.2, 0.05, 0.3, 0.15])
+
+
+def _label_cases(first, second):
+    # first, second, then the values of first and second matched by hand and
+    # their labels, the reference labels (None: raises)
+    x1 = pd.Series(first, index=STUDIES)
+    x2 = pd.Series(second, index=STUDIES)
+    labels = pd.Index(STUDIES)
+    return {
+        "identical": (x1, x2, first, second, labels),
+        "reordered": (x1, x2.iloc[PERM], first, second, labels),
+        "different": (x1, x2.set_axis(OTHER), None, None, None),
+        "default index": (x1, x2.reset_index(drop=True), first, second, labels),
+        "default first": (x1.reset_index(drop=True), x2, first, second, labels),
+        "shuffled default": (
+            pd.Series(first),
+            pd.Series(second[PERM], index=PERM),
+            first[PERM],
+            second[PERM],
+            pd.Index(PERM),
+        ),
+        "ndarray": (x1, second, first, second, labels),
+        "arrays": (first, second, first, second, None),
+    }
+
+
+EFFECT_CASES = _label_cases(EFF, VAR)
+
+
+@pytest.mark.parametrize("match_labels", [False, True])
+@pytest.mark.parametrize("method_re", ["iterated", "dl"])
+@pytest.mark.parametrize("case", list(EFFECT_CASES))
+# pandas 3 warns that the positional axis of Series.sum in
+# _fit_tau_iterative becomes keyword-only (not part of this test)
+@pytest.mark.filterwarnings(
+    "ignore:Starting with pandas version 4.0:DeprecationWarning"
+)
+def test_combine_effects_labels(case, method_re, match_labels):
+    effect, variance, eff, var, labels = EFFECT_CASES[case]
+    if case == "shuffled default":
+        # the labels of effect are the reference, so that variance is
+        # reordered
+        eff, var, labels = EFF, VAR, pd.RangeIndex(5)
+    with option_context("future.match_labels", match_labels):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            if eff is None:
+                with pytest.raises(ValueError, match="different labels"):
+                    combine_effects(effect, variance, method_re=method_re)
+                return
+            res = combine_effects(effect, variance, method_re=method_re)
+    expected = combine_effects(eff, var, method_re=method_re)
+    for attr in ("mean_effect_fe", "mean_effect_re", "tau2", "q"):
+        assert_allclose(getattr(res, attr), getattr(expected, attr), rtol=1e-13)
+    # the rows of the samples are in the order of effect, also for the
+    # variances, weights and confidence intervals
+    assert_allclose(
+        res.summary_frame().to_numpy(),
+        expected.summary_frame().to_numpy(),
+        rtol=1e-13,
+    )
+    assert_allclose(np.asarray(res.sd_eff), np.sqrt(var), rtol=1e-13)
+    if labels is not None:
+        # a RangeIndex of the labels equals the integer index of the results
+        pd.testing.assert_index_equal(res.eff_w_fe.index, labels, exact="equiv")
+
+
+def test_combine_effects_labels_regression():
+    # pandas aligned the inputs with a union: other labels and a default
+    # index gave a mean effect of 0 with method_re="dl" and raised a
+    # ValueError otherwise, and labels in another order mixed the rows of
+    # summary_frame
+    effect = pd.Series(EFF, index=STUDIES)
+    variance = pd.Series(VAR, index=STUDIES)
+    expected = combine_effects(EFF, VAR, method_re="dl")
+    res = combine_effects(effect, variance.reset_index(drop=True), method_re="dl")
+    assert_allclose(res.mean_effect_fe, expected.mean_effect_fe, rtol=1e-13)
+    with pytest.raises(ValueError, match=r"combine_effects: variance\.index"):
+        combine_effects(effect, variance.set_axis(OTHER), method_re="dl")
+    res = combine_effects(effect, variance.iloc[PERM], method_re="dl")
+    assert_allclose(
+        res.summary_frame()["sd_eff"].to_numpy(),
+        expected.summary_frame()["sd_eff"].to_numpy(),
+        rtol=1e-13,
+    )
+
+
+SMD_CASES = _label_cases(np.array([1.0, 2.0, 0.5, 1.5, 3.0]), EFF + 1)
+SMD_SD = np.array([1.0, 1.5, 0.8, 1.2, 2.0])
+SMD_NOBS = np.array([20.0, 30.0, 25.0, 40.0, 35.0])
+
+
+@pytest.mark.parametrize("match_labels", [False, True])
+@pytest.mark.parametrize("case", list(SMD_CASES))
+def test_effectsize_smd_labels(case, match_labels):
+    # mean1 and mean2 vary, the other inputs are arrays paired by position
+    # with the reference order
+    mean1, mean2, m1, m2, labels = SMD_CASES[case]
+    args = (SMD_SD, SMD_NOBS, mean2, SMD_SD[::-1], SMD_NOBS[::-1])
+    with option_context("future.match_labels", match_labels):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            if m1 is None:
+                with pytest.raises(ValueError, match="different labels"):
+                    effectsize_smd(mean1, *args)
+                return
+            res = effectsize_smd(mean1, *args)
+    expected = effectsize_smd(m1, SMD_SD, SMD_NOBS, m2, SMD_SD[::-1], SMD_NOBS[::-1])
+    for actual, desired in zip(res, expected, strict=True):
+        assert_allclose(np.asarray(actual), desired, rtol=1e-13)
+        if labels is None:
+            assert isinstance(actual, np.ndarray)
+        else:
+            pd.testing.assert_index_equal(actual.index, labels)
+
+
+def test_effectsize_smd_labels_regression():
+    # pandas aligned the inputs: the results were in sorted label order for
+    # labels in another order and nan for a default index next to labels
+    mean1 = pd.Series(SMD_CASES["arrays"][0], index=STUDIES)
+    mean2 = SMD_CASES["arrays"][1]
+    expected = effectsize_smd(mean1.to_numpy(), SMD_SD, SMD_NOBS, mean2, 1.0, 30.0)
+    res = effectsize_smd(mean1, SMD_SD, SMD_NOBS, pd.Series(mean2), 1.0, 30.0)
+    assert_allclose(res[0].to_numpy(), expected[0], rtol=1e-13)
+    sd1 = pd.Series(SMD_SD, index=STUDIES).iloc[PERM]
+    res = effectsize_smd(mean1, sd1, SMD_NOBS, mean2, 1.0, 30.0)
+    pd.testing.assert_index_equal(res[0].index, pd.Index(STUDIES))
+    assert_allclose(res[0].to_numpy(), expected[0], rtol=1e-13)
+
+
+COUNT1 = np.array([3.0, 8.0, 5.0, 0.0, 12.0])
+COUNT2 = np.array([4.0, 5.0, 9.0, 2.0, 10.0])
+NOBS = np.array([20.0, 30.0, 25.0, 15.0, 40.0])
+PROP_CASES = _label_cases(COUNT1, COUNT2)
+
+
+@pytest.mark.parametrize("match_labels", [False, True])
+@pytest.mark.parametrize("statistic", ["diff", "odds-ratio"])
+@pytest.mark.parametrize("case", list(PROP_CASES))
+def test_effectsize_2proportions_labels(case, statistic, match_labels):
+    count1, count2, c1, c2, labels = PROP_CASES[case]
+    kwds = {"statistic": statistic, "zero_correction": 0.5}
+    with option_context("future.match_labels", match_labels):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            if c1 is None:
+                with pytest.raises(ValueError, match="different labels"):
+                    effectsize_2proportions(count1, NOBS, count2, NOBS + 5, **kwds)
+                return
+            res = effectsize_2proportions(count1, NOBS, count2, NOBS + 5, **kwds)
+    expected = effectsize_2proportions(c1, NOBS, c2, NOBS + 5, **kwds)
+    for actual, desired in zip(res, expected, strict=True):
+        assert_allclose(np.asarray(actual), desired, rtol=1e-13)
+        if labels is None:
+            assert isinstance(actual, np.ndarray)
+        else:
+            pd.testing.assert_index_equal(actual.index, labels)
+
+
+def test_effectsize_2proportions_labels_regression():
+    # pandas raised "Can only compare identically-labeled Series objects"
+    count1 = pd.Series(COUNT1, index=STUDIES)
+    nobs = pd.Series(NOBS, index=STUDIES)
+    expected = effectsize_2proportions(COUNT1, NOBS, COUNT2, NOBS)
+    res = effectsize_2proportions(count1, nobs, pd.Series(COUNT2), nobs)
+    assert_allclose(res[0].to_numpy(), expected[0], rtol=1e-13)
+    res = effectsize_2proportions(count1, nobs.iloc[PERM], COUNT2, NOBS)
+    assert_allclose(res[0].to_numpy(), expected[0], rtol=1e-13)
