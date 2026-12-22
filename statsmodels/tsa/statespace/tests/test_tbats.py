@@ -19,7 +19,8 @@ from scipy.stats import norm
 
 from statsmodels import datasets
 from statsmodels.tools.numdiff import approx_fprime, approx_fprime_cs
-from statsmodels.tsa.statespace.tbats import TBATSModel, TBATSResults
+from statsmodels.tsa.statespace.mlemodel import MLEResults
+from statsmodels.tsa.statespace.tbats import TBATSModel, TBATSResults, tbats_select
 
 RESULTS_PATH = Path(__file__).resolve().parent / "results"
 
@@ -152,7 +153,9 @@ def test_r_components(name):
 # use the variance sigma2 (1 + sum c_j^2) of the h-step forecast error, with
 # c_j = w' F^(j-1) g (see test_forecast_variance), so they are not compared.
 INTERVAL_CASES = [
-    name for name in CASES if not (_spec(name)[1]["trend"] and _spec(name)[1]["periods"])
+    name
+    for name in CASES
+    if not (_spec(name)[1]["trend"] and _spec(name)[1]["periods"])
 ]
 
 
@@ -177,26 +180,106 @@ def test_forecast_variance(name):
         c.append(w @ power @ g)
         power = F @ power
     expected = res.scale * np.cumsum(np.square(c))
-    assert_allclose(res.get_forecast(24).var_pred_mean, expected, rtol=1e-12)
+    forecast = res.get_forecast(24)
+    assert_allclose(forecast.transformed_var, expected, rtol=1e-12)
+    if not mod.box_cox:
+        assert_allclose(forecast.var_pred_mean, expected, rtol=1e-12)
 
 
-def test_r_forecast_intervals_box_cox():
-    # The bounds of the intervals on the Box-Cox scale, transformed back, are
-    # those of R. With the trend and seasonality of this model, R's variances
-    # differ, so check that the 80% and 95% bounds give the same variance.
-    r = RESULTS_R["elec_boxcox"]
-    _, res = _known_results("elec_boxcox")
+def _r_transformed_var(r):
+    # The variance of R's forecasts of the transformed series, from its 95%
+    # intervals
     lmbda = r["lambda"]
     fcast = _box_cox(np.asarray(r["forecast"]), lmbda)
-    var_r = {
-        level: ((_box_cox(np.asarray(r[f"upper{level}"]), lmbda) - fcast)
-                / norm.ppf(0.5 + level / 200)) ** 2
-        for level in (80, 95)
-    }
-    assert_allclose(var_r[80], var_r[95], rtol=1e-9)
-    # The point forecasts are the inverse transformation of the forecasts
-    predicted = res.get_forecast(24).predicted_mean
-    assert_allclose(res.forecast(24), (lmbda * predicted + 1) ** (1 / lmbda))
+    upper = _box_cox(np.asarray(r["upper95"]), lmbda)
+    return ((upper - fcast) / norm.ppf(0.975)) ** 2
+
+
+@pytest.mark.parametrize("name", ["elec_boxcox", "elec_arma21_boxcox"])
+def test_r_forecast_intervals_box_cox(name):
+    # R's intervals are the inverse Box-Cox transformation of normal intervals
+    # of the transformed series. Its variances differ in models with a trend
+    # and seasonality, as these are, so check that the 80% and 95% intervals
+    # give the same variance, and our intervals against our variance.
+    r = RESULTS_R[name]
+    lmbda = r["lambda"]
+    _, res = _known_results(name)
+    fcast = _box_cox(np.asarray(r["forecast"]), lmbda)
+    upper80 = _box_cox(np.asarray(r["upper80"]), lmbda)
+    var_r80 = ((upper80 - fcast) / norm.ppf(0.9)) ** 2
+    assert_allclose(var_r80, _r_transformed_var(r), rtol=1e-9)
+    forecast = res.get_forecast(24)
+    mean = forecast.transformed_mean
+    assert_allclose(_box_cox(forecast.predicted_mean, lmbda), mean, rtol=1e-12)
+    assert_allclose(forecast.predicted_mean, r["forecast"], rtol=1e-11)
+    for alpha in (0.2, 0.05):
+        half = norm.ppf(1 - alpha / 2) * np.sqrt(forecast.transformed_var)
+        expected = np.column_stack([mean - half, mean + half])
+        conf_int = forecast.conf_int(alpha=alpha)
+        assert_allclose(_box_cox(conf_int, lmbda), expected, rtol=1e-12)
+    # The variance of the delta method
+    slope = (lmbda * mean + 1) ** (1 / lmbda - 1)
+    assert_allclose(
+        forecast.var_pred_mean, forecast.transformed_var * slope**2, rtol=1e-12
+    )
+    frame = forecast.summary_frame(alpha=0.05)
+    assert_allclose(frame["mean_ci_lower"], conf_int[:, 0], rtol=1e-13)
+    assert_allclose(frame["mean_se"], np.sqrt(forecast.var_pred_mean), rtol=1e-13)
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_r_bias_adjust(name):
+    r = RESULTS_R[name]
+    _, res = _known_results(name)
+    forecast = res.forecast(24, bias_adjust=True)
+    if r["lambda"] is None:
+        # The mean is the median
+        assert_allclose(forecast, r["forecast_biasadj"], rtol=1e-11)
+        return
+    # The approximation of R, with R's variance
+    lmbda = r["lambda"]
+    fcast = _box_cox(np.asarray(r["forecast"]), lmbda)
+    base = lmbda * fcast + 1
+    var_r = _r_transformed_var(r)
+    expected = np.asarray(r["forecast"]) * (1 + var_r * (1 - lmbda) / (2 * base**2))
+    assert_allclose(expected, r["forecast_biasadj"], rtol=1e-11)
+    # and with ours
+    prediction = res.get_forecast(24, bias_adjust=True)
+    var = prediction.transformed_var
+    expected = np.asarray(r["forecast"]) * (1 + var * (1 - lmbda) / (2 * base**2))
+    assert_allclose(forecast, expected, rtol=1e-10)
+    assert_allclose(prediction.predicted_mean, forecast, rtol=1e-15)
+    # The intervals do not change
+    assert_allclose(prediction.conf_int(), res.get_forecast(24).conf_int(), rtol=1e-15)
+    # In-sample predictions use the one-step variance
+    predicted = res.predict(bias_adjust=True)
+    fitted = res.fittedvalues
+    base = lmbda * _box_cox(fitted, lmbda) + 1
+    expected = fitted * (1 + res.scale * (1 - lmbda) / (2 * base**2))
+    assert_allclose(predicted, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_r_seasonally_adjusted(name):
+    r = RESULTS_R[name]
+    mod, res = _known_results(name)
+    endog = mod.endog[:, 0]
+    if not mod.seasonal:
+        assert_allclose(res.seasonally_adjusted, endog, rtol=1e-15)
+        return
+    if r["lambda"] is None:
+        assert_allclose(res.seasonally_adjusted, r["seasadj"], rtol=1e-11)
+        return
+    # With the Box-Cox transformation, R subtracts the inverse transformation
+    # of the seasonal component from endog. Here, it is removed on the
+    # transformed scale; the seasonal component is that of R.
+    lmbda = r["lambda"]
+    season = np.asarray(r["components"]["season"])
+    inv_season = (lmbda * season + 1) ** (1 / lmbda)
+    assert_allclose(endog - inv_season, r["seasadj"], rtol=1e-11)
+    transformed = _box_cox(endog, lmbda) - season
+    expected = (lmbda * transformed + 1) ** (1 / lmbda)
+    assert_allclose(res.seasonally_adjusted, expected, rtol=1e-10)
 
 
 @pytest.mark.parametrize("name", CASES)
@@ -293,6 +376,48 @@ def test_fit():
     assert_equal(mod.param_names, ["alpha", "beta", "phi"])
 
 
+@pytest.mark.parametrize(
+    "name, expected",
+    [
+        ("macro_level", "TBATS(1, {0,0}, -)"),
+        ("macro_trend", "TBATS(1, {0,0}, 1)"),
+        ("macro_damped", "TBATS(1, {0,0}, 0.984)"),
+        ("elec_arma21_boxcox", "TBATS(0.17, {2,1}, 1, {<12,4>})"),
+        ("multi_ma1", "TBATS(1, {0,1}, -, {<7,2>, <30.44,3>})"),
+    ],
+)
+def test_model_name(name, expected):
+    # The format of as.character() of forecast::tbats
+    _, res = _known_results(name)
+    assert res._model_name() == expected
+    assert expected in str(res.summary())
+
+
+def test_fit_trend():
+    # Nelder-Mead stopped early without the restart; the fit is better than
+    # R's estimates, which use other seed states
+    endog, kwargs, params, _ = _spec("macro_trend")
+    mod = TBATSModel(endog, **kwargs)
+    res = mod.fit(disp=False)
+    assert res.llf > mod.loglike(params)
+    fixed = mod.fit_constrained({"beta": 0.1}, disp=False)
+    assert_allclose(fixed.params[1], 0.1)
+    assert fixed.llf <= res.llf
+
+
+def test_fit_invalid():
+    endog, kwargs, params, _ = _spec("macro_damped")
+    mod = TBATSModel(endog, **kwargs)
+    bad = params.copy()
+    bad[0] = 3.0
+    with pytest.raises(ValueError, match="not admissible"):
+        mod.fit(start_params=bad, disp=False)
+    with pytest.raises(ValueError, match="restarts"):
+        mod.fit(restarts=-1, disp=False)
+    with pytest.raises(ValueError, match="return_params"):
+        mod.fit(return_params=True, disp=False)
+
+
 def test_pandas():
     endog, kwargs, params, _ = _spec("elec_boxcox")
     index = pd.period_range("1995-01", periods=endog.size, freq="M")
@@ -350,9 +475,7 @@ def test_known_initialization_missing(nullable_dtype):
     assert_allclose(mod.loglike([1.2]), expected)
 
 
-@pytest.mark.parametrize(
-    "dtype", [np.int8, np.uint8, np.intp, np.float32, np.float64]
-)
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8, np.intp, np.float32, np.float64])
 def test_endog_dtypes(dtype):
     rng = np.random.default_rng(1234)
     values = rng.integers(1, 100, size=80)
@@ -430,5 +553,307 @@ def test_invalid_endog():
 def test_plot_components(close_figures):
     _, res = _known_results("multi_arma")
     fig = res.plot_components()
-    # observed, level, two seasonal periods, ARMA error and residuals
-    assert len(fig.axes) == 6
+    # observed, level, two seasonal periods and the ARMA error
+    assert len(fig.axes) == 5
+    assert fig.axes[0].get_ylabel() == "observed"
+    fig = res.plot_components(observed=False, resid=True)
+    assert len(fig.axes) == 5
+    assert fig.axes[-1].get_ylabel() == "residuals"
+    _, res = _known_results("elec_boxcox")
+    fig = res.plot_components()
+    assert [ax.get_ylabel() for ax in fig.axes] == [
+        "transformed",
+        "level",
+        "trend",
+        "seasonal",
+    ]
+    line = fig.axes[0].get_lines()[0]
+    assert_allclose(line.get_ydata(), _box_cox(DATA["elec"], res.params[0]))
+
+
+@pytest.mark.matplotlib
+def test_plot_forecast(close_figures):
+    import matplotlib.pyplot as plt
+
+    _, res = _known_results("elec_boxcox")
+    fig = res.plot_forecast(24, history=48)
+    ax = fig.axes[0]
+    lines = ax.get_lines()
+    assert_equal(len(lines[0].get_xdata()), 48)
+    assert_allclose(lines[-1].get_ydata(), res.forecast(24))
+    assert [text.get_text() for text in ax.get_legend().get_texts()] == [
+        "95%",
+        "80%",
+        "forecast",
+    ]
+    fig, ax = plt.subplots()
+    out = res.plot_forecast(12, alpha=0.1, ax=ax, method="simulated", rng=0)
+    assert out is fig
+    # Monthly periods
+    endog, kwargs, params, seeds = _spec("elec_boxcox")
+    index = pd.period_range("1995-01", periods=endog.size, freq="M")
+    mod = TBATSModel(
+        pd.Series(endog, index=index),
+        initialization_method="known",
+        initial_state=seeds,
+        **kwargs,
+    )
+    res_pandas = mod.smooth(params)
+    fig = res_pandas.plot_forecast(12)
+    lines = fig.axes[0].get_lines()
+    assert_allclose(lines[-1].get_ydata(), res.forecast(12))
+    fig = res_pandas.plot_components()
+    assert len(fig.axes) == 4
+    with pytest.raises(ValueError, match="alpha"):
+        res.plot_forecast(12, alpha=1.5)
+    with pytest.raises(ValueError, match="history"):
+        res.plot_forecast(12, history=0)
+
+
+@pytest.mark.parametrize("name", ["multi_arma", "macro_damped"])
+def test_prediction_without_box_cox(name):
+    # Without the Box-Cox transformation, the predictions are those of
+    # MLEResults
+    _, res = _known_results(name)
+    for kwargs in ({"start": 10, "end": res.nobs + 9}, {"dynamic": 20}):
+        prediction = res.get_prediction(**kwargs)
+        expected = MLEResults.get_prediction(res._results, **kwargs)
+        assert_allclose(prediction.predicted_mean, expected.predicted_mean)
+        assert_allclose(prediction.var_pred_mean, expected.var_pred_mean)
+        assert_allclose(prediction.conf_int(), expected.conf_int())
+        assert_allclose(prediction.transformed_mean, expected.predicted_mean)
+        assert prediction.simulations is None
+        assert prediction.method == "exact"
+
+
+def _simulated_and_exact(res, **kwargs):
+    exact = res.get_prediction(**kwargs)
+    simulated = res.get_prediction(
+        method="simulated", simulate_repetitions=20000, rng=1234, **kwargs
+    )
+    return exact, simulated
+
+
+@pytest.mark.parametrize("concentrate_scale", [True, False])
+def test_simulated_intervals(concentrate_scale):
+    endog, kwargs, params, seeds = _spec("elec_arma21_boxcox")
+    mod = TBATSModel(
+        endog,
+        initialization_method="known",
+        initial_state=seeds,
+        concentrate_scale=concentrate_scale,
+        **kwargs,
+    )
+    if concentrate_scale:
+        res = mod.smooth(params)
+    else:
+        scale = (
+            TBATSModel(
+                endog, initialization_method="known", initial_state=seeds, **kwargs
+            )
+            .smooth(params)
+            .scale
+        )
+        res = mod.smooth(np.r_[params, scale])
+    # Ten in-sample periods and 24 forecasts
+    nobs = res.nobs
+    exact, simulated = _simulated_and_exact(res, start=nobs - 10, end=nobs + 23)
+    assert simulated.method == "simulated"
+    assert_equal(simulated.simulations.shape, (34, 20000))
+    assert_allclose(simulated.predicted_mean, exact.predicted_mean, rtol=1e-15)
+    # The quantiles of 20000 draws are within about 2% of the exact ones
+    for alpha in (0.2, 0.05):
+        assert_allclose(
+            simulated.conf_int(alpha=alpha), exact.conf_int(alpha=alpha), rtol=0.02
+        )
+    assert_allclose(simulated.var_pred_mean, exact.var_pred_mean, rtol=0.05)
+    # Forecasts that start after the end of the sample are the end of the
+    # simulated paths
+    forecast = res.get_prediction(
+        start=nobs + 3,
+        end=nobs + 23,
+        method="simulated",
+        simulate_repetitions=20000,
+        rng=1234,
+    )
+    assert_equal(forecast.simulations.shape, (21, 20000))
+    assert_allclose(forecast.conf_int(), exact.conf_int()[13:], rtol=0.02)
+
+
+def test_simulated_intervals_bootstrap():
+    _, res = _known_results("elec_boxcox")
+    lmbda = res.params[0]
+    forecast = res.get_forecast(
+        3, method="simulated", simulate_repetitions=500, bootstrap=True, rng=0
+    )
+    # The first forecast is the forecast plus a residual
+    mean = forecast.transformed_mean[0]
+    draws = _box_cox(forecast.simulations[0], lmbda) - mean
+    resid = np.asarray(res.resid)
+    distance = np.min(np.abs(draws[:, None] - resid[None, :]), axis=1)
+    assert_allclose(distance, 0, atol=1e-10 * np.std(resid))
+    same = res.get_forecast(
+        3, method="simulated", simulate_repetitions=500, bootstrap=True, rng=0
+    )
+    assert_allclose(same.simulations, forecast.simulations, rtol=1e-15)
+
+
+def test_simulated_intervals_pandas():
+    endog, kwargs, params, seeds = _spec("elec_boxcox")
+    index = pd.period_range("1995-01", periods=endog.size, freq="M")
+    endog = pd.Series(endog, index=index, name="elec")
+    mod = TBATSModel(
+        endog, initialization_method="known", initial_state=seeds, **kwargs
+    )
+    res = mod.smooth(params)
+    forecast = res.get_forecast(6, method="simulated", rng=0)
+    assert forecast.simulations.index.equals(forecast.predicted_mean.index)
+    assert forecast.predicted_mean.index[0] == index[-1] + 1
+    conf_int = forecast.conf_int()
+    assert list(conf_int.columns) == ["lower elec", "upper elec"]
+    assert forecast.summary_frame().index.equals(conf_int.index)
+
+
+def test_simulated_intervals_invalid():
+    _, res = _known_results("macro_damped")
+    with pytest.raises(ValueError, match="at least 2"):
+        res.get_forecast(3, method="simulated", simulate_repetitions=1)
+    with pytest.raises(NotImplementedError, match="simulated"):
+        res.get_prediction(dynamic=10, method="simulated")
+    with pytest.raises(NotImplementedError, match="simulated"):
+        res.get_prediction(information_set="smoothed", method="simulated")
+    with pytest.raises(ValueError, match="method"):
+        res.get_forecast(3, method="bootstrap")
+
+
+@pytest.mark.parametrize("initialization_method", ["concentrated", "known"])
+def test_append_extend_apply(initialization_method):
+    endog, kwargs, params, seeds = _spec("multi_arma")
+    initial_state = seeds if initialization_method == "known" else None
+    mod = TBATSModel(
+        endog[:700],
+        initialization_method=initialization_method,
+        initial_state=initial_state,
+        **kwargs,
+    )
+    res = mod.smooth(params)
+    # The full sample with the seed states of res
+    full = TBATSModel(
+        endog,
+        initialization_method="known",
+        initial_state=np.asarray(res.initial_state),
+        **kwargs,
+    ).smooth(params)
+    # append keeps the seed states, so the original periods do not change
+    appended = res.append(endog[700:])
+    assert_allclose(appended.fittedvalues[:700], res.fittedvalues, rtol=1e-12)
+    assert_allclose(appended.fittedvalues, full.fittedvalues, rtol=1e-12)
+    assert_allclose(appended.llf, full.llf, rtol=1e-12)
+    # extend starts from the states at the end of the sample, ARMA states
+    # included
+    extended = res.extend(endog[700:])
+    assert extended.nobs == 30
+    assert_allclose(extended.fittedvalues, full.fittedvalues[700:], rtol=1e-11)
+    assert_allclose(extended.forecast(10), full.forecast(10), rtol=1e-11)
+    assert_allclose(extended.resid, full.resid[700:], atol=1e-9)
+    # apply has the initialization of the model, unless copied
+    applied = res.apply(endog)
+    assert applied.model.initialization_method == initialization_method
+    copied = res.apply(endog, copy_initialization=True)
+    assert_allclose(copied.fittedvalues, full.fittedvalues, rtol=1e-12)
+    if initialization_method == "concentrated":
+        refit = TBATSModel(endog, **kwargs).smooth(params)
+        assert_allclose(applied.llf, refit.llf, rtol=1e-12)
+
+
+def test_append_refit():
+    endog, kwargs, params, _ = _spec("macro_damped")
+    res = TBATSModel(endog[:180], **kwargs).fit(disp=False)
+    refit = res.append(endog[180:], refit=True, fit_kwargs={"disp": False})
+    assert refit.model.initialization_method == "concentrated"
+    assert refit.nobs == endog.size
+    expected = TBATSModel(endog, **kwargs).fit(start_params=res.params, disp=False)
+    assert_allclose(refit.llf, expected.llf, rtol=1e-8)
+    copied = res.append(
+        endog[180:], refit=True, copy_initialization=True, fit_kwargs={"disp": False}
+    )
+    assert copied.model.initialization_method == "known"
+    assert_allclose(copied.initial_state, res.initial_state)
+
+
+def test_full_initial_state():
+    # All of the states but the innovation, ARMA states included
+    endog, kwargs, params, seeds = _spec("multi_arma")
+    mod, res = _known_results("multi_arma")
+    state = np.r_[seeds, np.zeros(sum(mod.order))]
+    full = TBATSModel(
+        endog, initialization_method="known", initial_state=state, **kwargs
+    ).smooth(params)
+    assert_allclose(full.llf, res.llf, rtol=1e-13)
+    assert_equal(len(full.initial_state), mod.k_states - 1)
+    with pytest.raises(ValueError, match=r"13 elements .* or 16"):
+        TBATSModel(
+            endog, initialization_method="known", initial_state=state[:-1], **kwargs
+        )
+
+
+def test_tbats_select():
+    endog = DATA["macro"]
+    sel = tbats_select(endog, box_cox=False, max_order=(1, 1))
+    candidates = sel.candidates
+    # No trend, a trend, a damped trend, and one with ARMA errors at most
+    assert_equal(
+        list(candidates.columns[:5]),
+        ["box_cox", "trend", "damped_trend", "harmonics", "order"],
+    )
+    assert len(candidates) in (3, 4)
+    assert_equal(list(candidates["trend"][:3]), [False, True, True])
+    assert_equal(list(candidates["damped_trend"][:3]), [False, False, True])
+    assert_allclose(sel.results.aic, candidates["aic"].min())
+    assert sel.model is sel.results.model
+    assert "TBATS(1" in repr(sel)
+    # Each candidate is the fit of its model
+    expected = TBATSModel(endog, trend=True).fit(disp=False)
+    assert_allclose(candidates["aic"][1], expected.aic, rtol=1e-10)
+
+
+@pytest.mark.slow
+def test_tbats_select_harmonics():
+    sel = tbats_select(
+        DATA["multi"],
+        periods=[7, 30.4375],
+        box_cox=False,
+        trend=False,
+        max_harmonics=2,
+        max_order=(1, 1),
+    )
+    candidates = sel.candidates
+    # Each period starts at one harmonic, and they are added one at a time,
+    # period by period
+    harmonics = list(candidates["harmonics"])
+    assert harmonics[:3] == [(1, 1), (2, 1), (2, 2)]
+    assert all(k <= 2 for pair in harmonics for k in pair)
+    assert_allclose(sel.results.aic, candidates["aic"].min())
+    # A model with ARMA errors starts from the selected model, which it
+    # nests, so it is worse by at most the penalty of its parameters
+    last = candidates.iloc[-1]
+    if last["order"] != (0, 0):
+        best = candidates["aic"].iloc[:-1].min()
+        assert last["aic"] <= best + 2 * sum(last["order"])
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"damped_trend": True, "trend": False}, "damped_trend requires trend"),
+        ({"max_harmonics": 2}, "max_harmonics requires periods"),
+        ({"periods": [12], "max_harmonics": [2, 3]}, "max_harmonics"),
+        ({"periods": [12], "max_harmonics": 0}, "max_harmonics"),
+        ({"periods": [2]}, "larger than 2"),
+        ({"max_order": (1, -1)}, "non-negative"),
+        ({"ic": "sic"}, "ic"),
+    ],
+)
+def test_tbats_select_invalid(kwargs, match):
+    with pytest.raises(ValueError, match=match):
+        tbats_select(DATA["elec"], **kwargs)

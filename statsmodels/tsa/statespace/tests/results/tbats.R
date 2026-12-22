@@ -6,6 +6,9 @@
 # significant digits. "components" are the columns of tbats.components()
 # without the observed series; its "season" columns are the seasonal component
 # of the previous period (the part of the one-step forecast).
+# "forecast_biasadj" are the forecasts with biasadj = TRUE, the approximate
+# mean instead of the median after the inverse Box-Cox transformation, and
+# "seasadj" is seasadj() of the fit (only for seasonal models).
 #
 # Only the fitted values, parameters and forecasts that forecast::tbats
 # produces are used; no code from forecast (GPL) is copied to statsmodels.
@@ -50,7 +53,11 @@ extract <- function(fit, h = 24) {
     lower80 = as.numeric(fc$lower[, 1]),
     upper80 = as.numeric(fc$upper[, 1]),
     lower95 = as.numeric(fc$lower[, 2]),
-    upper95 = as.numeric(fc$upper[, 2])
+    upper95 = as.numeric(fc$upper[, 2]),
+    forecast_biasadj = as.numeric(
+      forecast(fit, h = h, level = c(80, 95), biasadj = TRUE)$mean),
+    seasadj = if (is.null(fit$seasonal.periods)) NA else
+      as.numeric(seasadj(fit))
   )
 }
 

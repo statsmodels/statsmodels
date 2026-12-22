@@ -64,6 +64,7 @@ __all__ = [
     "seasonal_decompose",
     "statespace",
     "stattools",
+    "tbats_select",
     "tsatools",
     "var",
     "x13_arima_analysis",
@@ -94,7 +95,7 @@ from .statespace.dynamic_factor import DynamicFactor
 from .statespace.dynamic_factor_mq import DynamicFactorMQ
 from .statespace.sarimax import SARIMAX
 from .statespace.structural import UnobservedComponents
-from .statespace.tbats import TBATSModel
+from .statespace.tbats import TBATSModel, tbats_select
 from .statespace.varmax import VARMAX
 from .stattools import (
     acf,

@@ -5,10 +5,13 @@ Author: Leoyzen Liu
 License: Simplified-BSD
 """
 
+import warnings
+
 import numpy as np
 import pandas as pd
 from scipy.linalg import block_diag
 from scipy.special import expit, logit
+from scipy.stats import norm
 
 from statsmodels.base.data import PandasData
 from statsmodels.base.transform import BoxCox
@@ -19,9 +22,12 @@ from statsmodels.iolib.tableformatting import fmt_params
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._lstsq import QRSVD
 from statsmodels.tools.docstring_helpers import Appender
+from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import ConvergenceWarning, EstimationWarning
 from statsmodels.tools.validation import (
     array_like,
     bool_like,
+    dict_like,
     float_like,
     int_like,
     is_int_like,
@@ -34,7 +40,14 @@ from statsmodels.tsa.statespace.tools import (
 
 from .innovations import InnovationsMLEModel
 from .kalman_filter import MEMORY_CONSERVE, MEMORY_NO_FORECAST
-from .mlemodel import MLEModel, MLEResults, MLEResultsWrapper, _handle_args
+from .mlemodel import (
+    MLEModel,
+    MLEResults,
+    MLEResultsWrapper,
+    PredictionResults,
+    PredictionResultsWrapper,
+    _handle_args,
+)
 
 # Bounds of the damping parameter
 _PHI_BOUNDS = (0.8, 1.0)
@@ -74,6 +87,44 @@ def _seed_regressors(w, D, nobs):
     return out[:nobs]
 
 
+def _plot_index(index):
+    # matplotlib plots dates, not periods
+    if isinstance(index, pd.PeriodIndex):
+        return index.to_timestamp()
+    return index
+
+
+def _inv_box_cox(x, lmbda):
+    # The inverse Box-Cox transformation. A value below the range of the
+    # transformation, which the lower bound of a normal interval can be, maps
+    # to the limit of the range (0 for lmbda > 0, infinity for lmbda < 0)
+    if np.isclose(lmbda, 0.0):
+        return np.exp(x)
+    base = np.maximum(lmbda * np.asarray(x) + 1, 0.0)
+    with np.errstate(divide="ignore"):
+        return base ** (1 / lmbda)
+
+
+def _inv_box_cox_mean(mean, var, lmbda):
+    # The mean of the inverse Box-Cox transformation of a variable with the
+    # given mean and variance, to second order: f(m) + f''(m) var / 2
+    if np.isclose(lmbda, 0.0):
+        return np.exp(mean) * (1 + var / 2)
+    base = np.maximum(lmbda * np.asarray(mean) + 1, 0.0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        curvature = (1 - lmbda) / (2 * base**2)
+    return _inv_box_cox(mean, lmbda) * (1 + var * curvature)
+
+
+def _inv_box_cox_derivative(x, lmbda):
+    # The derivative of the inverse Box-Cox transformation
+    if np.isclose(lmbda, 0.0):
+        return np.exp(x)
+    base = np.maximum(lmbda * np.asarray(x) + 1, 0.0)
+    with np.errstate(divide="ignore"):
+        return base ** (1 / lmbda - 1)
+
+
 class TBATSModel(InnovationsMLEModel):
     r"""
     Trigonometric seasonal, Box-Cox, ARMA errors, trend and seasonal model
@@ -109,9 +160,10 @@ class TBATSModel(InnovationsMLEModel):
         De Livera, Hyndman and Snyder (2011), so that the likelihood is
         concentrated with respect to them. "known" uses `initial_state`.
     initial_state : array_like, optional
-        The initial level, trend and seasonal states, in the order of
-        ``state_names``, without the ARMA states, which start at zero.
-        Required if `initialization_method` is "known".
+        The initial states :math:`x_0`, in the order of ``state_names``:
+        either the level, trend and seasonal states, with ARMA states that
+        start at zero, or all of the states but the innovation. Required if
+        `initialization_method` is "known".
     concentrate_scale : bool, optional
         Whether to concentrate the variance of the errors out of the
         likelihood. Default is True.
@@ -140,6 +192,7 @@ class TBATSModel(InnovationsMLEModel):
     See Also
     --------
     statsmodels.tsa.statespace.tbats.TBATSResults
+    statsmodels.tsa.statespace.tbats.tbats_select
     statsmodels.tsa.statespace.exponential_smoothing.ExponentialSmoothing
     statsmodels.tsa.exponential_smoothing.ets.ETSModel
 
@@ -177,8 +230,8 @@ class TBATSModel(InnovationsMLEModel):
     model is not forecastable (see `check_admissible`). ``phi`` is restricted
     to (0.8, 1).
 
-    The model is written in the innovations form of `InnovationsMLEModel`
-    and filtered with the Kalman filter. The likelihood includes the Jacobian
+    The model is written in the innovations form and filtered with the
+    Kalman filter. The likelihood includes the Jacobian
     of the Box-Cox transformation, so it is the likelihood of the
     untransformed `endog`. With the concentrated initialization, the
     likelihood is the profile likelihood with respect to the seed states,
@@ -191,7 +244,7 @@ class TBATSModel(InnovationsMLEModel):
     parameters, so its seed states and likelihood differ from those of the
     concentrated initialization. ``forecast::tbats`` also selects the number
     of harmonics, the ARMA order and the components of the model; this model
-    estimates the given specification.
+    estimates the given specification, and `tbats_select` selects one.
 
     References
     ----------
@@ -292,9 +345,7 @@ class TBATSModel(InnovationsMLEModel):
                 if periods.size == 1:
                     period_names = ["seasonal"]
                 else:
-                    period_names = [
-                        f"seasonal{i}" for i in range(1, periods.size + 1)
-                    ]
+                    period_names = [f"seasonal{i}" for i in range(1, periods.size + 1)]
             period_names = [str(name) for name in period_names]
             if len(period_names) != periods.size:
                 raise ValueError("period_names must have one name for each period.")
@@ -346,9 +397,13 @@ class TBATSModel(InnovationsMLEModel):
                 raise ValueError(
                     'initial_state is required if initialization_method is "known".'
                 )
-            initial_state = array_like(
-                initial_state, "initial_state", ndim=1, shape=(self.k_seed_states,)
-            )
+            initial_state = array_like(initial_state, "initial_state", ndim=1)
+            if initial_state.shape[0] not in (self.k_seed_states, k_states):
+                raise ValueError(
+                    f"initial_state must have {self.k_seed_states} elements "
+                    f"(the seed states) or {k_states} (all of the states but "
+                    f"the innovation), got {initial_state.shape[0]}."
+                )
         elif initial_state is not None:
             raise ValueError('initial_state requires initialization_method="known".')
         self.initial_state = initial_state
@@ -582,7 +637,11 @@ class TBATSModel(InnovationsMLEModel):
             # Bind the transformed endog when lambda changes, also from a
             # complex lambda of complex-step differentiation to a real one
             last = self._box_cox_lambda
-            if last is None or lmbda != last or np.iscomplexobj(lmbda) != np.iscomplexobj(last):
+            if (
+                last is None
+                or lmbda != last
+                or np.iscomplexobj(lmbda) != np.iscomplexobj(last)
+            ):
                 endog, _ = _box_cox.transform_boxcox(self.endog[:, 0], lmbda)
                 self.ssm.bind(endog)
                 self._box_cox_lambda = lmbda
@@ -663,7 +722,9 @@ class TBATSModel(InnovationsMLEModel):
         return QRSVD(w).solve(y_tilde)
 
     @Appender(MLEModel.update.__doc__)
-    def update(self, params, transformed=True, includes_fixed=False, complex_step=False):
+    def update(
+        self, params, transformed=True, includes_fixed=False, complex_step=False
+    ):
         params = super().update(
             params, transformed=transformed, includes_fixed=includes_fixed
         )
@@ -677,7 +738,7 @@ class TBATSModel(InnovationsMLEModel):
             seeds = self._compute_seed_states(complex_step=complex_step)
         self._seed_states = seeds
         constant = np.zeros(self.k_states, dtype=np.result_type(seeds, params))
-        constant[: self.k_seed_states] = seeds
+        constant[: seeds.shape[0]] = seeds
         self.ssm.initialization.constant = constant
         return params
 
@@ -736,7 +797,7 @@ class TBATSModel(InnovationsMLEModel):
             llf_obs = llf_obs + self._box_cox_jacobian(params)
         return llf_obs
 
-    def fit(self, start_params=None, method="nm", maxiter=None, **kwargs):
+    def fit(self, start_params=None, method="nm", maxiter=None, restarts=1, **kwargs):
         """
         Fit the model by maximum likelihood
 
@@ -751,13 +812,23 @@ class TBATSModel(InnovationsMLEModel):
         maxiter : int, optional
             The maximum number of iterations. Default is 1000 times the
             number of parameters.
+        restarts : int, optional
+            The largest number of times the optimizer restarts from its
+            solution, while the loglikelihood improves. Nelder-Mead can stop
+            early when its simplex collapses. Default is 1.
         **kwargs
-            Passed to `MLEModel.fit`.
+            Passed to `MLEModel.fit`. ``return_params=True`` is not supported.
 
         Returns
         -------
         TBATSResults
             The results of the fit.
+
+        Raises
+        ------
+        ValueError
+            If the loglikelihood is not finite at `start_params`, for example
+            because they are not admissible.
 
         See Also
         --------
@@ -765,9 +836,41 @@ class TBATSModel(InnovationsMLEModel):
         """
         if maxiter is None:
             maxiter = 1000 * len(self.param_names)
-        return super().fit(
+        restarts = int_like(restarts, "restarts")
+        if restarts < 0:
+            raise ValueError("restarts must be non-negative.")
+        if kwargs.get("return_params", False):
+            raise ValueError("return_params=True is not supported.")
+        if start_params is None:
+            # As in MLEModel.fit, the default includes any fixed parameters
+            start_params = self.start_params
+            kwargs.update(transformed=True, includes_fixed=True)
+        llf = self.loglike(
+            start_params,
+            transformed=kwargs.get("transformed", True),
+            includes_fixed=kwargs.get("includes_fixed", False),
+        )
+        if not np.isfinite(llf):
+            raise ValueError(
+                "The loglikelihood is not finite at start_params, which are "
+                "not admissible (see check_admissible)."
+            )
+        res = super().fit(
             start_params=start_params, method=method, maxiter=maxiter, **kwargs
         )
+        # The estimates are transformed and include any fixed parameters
+        kwargs.update(transformed=True, includes_fixed=True)
+        for _ in range(restarts):
+            new = super().fit(
+                start_params=res.params, method=method, maxiter=maxiter, **kwargs
+            )
+            # Stop when the restart does not improve the fit
+            improved = new.llf > res.llf + 1e-6 * abs(res.llf)
+            if new.llf > res.llf:
+                res = new
+            if not improved:
+                break
+        return res
 
 
 class TBATSResults(MLEResults):
@@ -803,20 +906,19 @@ class TBATSResults(MLEResults):
 
     Notes
     -----
-    `resid` are the one-step-ahead errors of the Box-Cox transformed
-    `endog`. `fittedvalues`, `predict`, `forecast` and `simulate` are on the
-    scale of `endog`: the inverse Box-Cox transformation of the values of the
-    transformed model, which is the median, not the mean, of the forecast
-    distribution. `get_prediction` and `get_forecast` are on the transformed
-    scale; transform the bounds of their confidence intervals with the
-    inverse Box-Cox transformation to get intervals for `endog`.
+    `resid` and `components` are on the scale of the Box-Cox transformed
+    `endog`. `fittedvalues`, `predict`, `forecast`, `get_prediction`,
+    `get_forecast`, `simulate` and `seasonally_adjusted` are on the scale of
+    `endog`: the inverse Box-Cox transformation of the values of the
+    transformed model. The predictions are the median of the predictive
+    distribution, or with ``bias_adjust=True`` its mean.
     """
 
     def __init__(self, model, params, filter_results, cov_type=None, **kwargs):
         super().__init__(model, params, filter_results, cov_type, **kwargs)
 
         seeds = np.real(np.asarray(model._seed_states))
-        names = model.state_names[: model.k_seed_states]
+        names = model.state_names[: seeds.shape[0]]
         if isinstance(self.data, PandasData):
             self.initial_state = pd.Series(seeds, index=names, name="initial_state")
         else:
@@ -840,9 +942,23 @@ class TBATSResults(MLEResults):
         }
 
     def _untransform(self, x):
+        # The inverse Box-Cox transformation, which keeps pandas labels
         if self._box_cox_lambda is None:
             return x
-        return _box_cox.untransform_boxcox(x, self._box_cox_lambda)
+        values = _inv_box_cox(np.asarray(x), self._box_cox_lambda)
+        if isinstance(x, pd.Series):
+            return pd.Series(values, index=x.index, name=x.name)
+        if isinstance(x, pd.DataFrame):
+            return pd.DataFrame(values, index=x.index, columns=x.columns)
+        return values
+
+    def _transformed_endog(self):
+        # endog on the scale of the model, Box-Cox transformed if it is
+        endog = self.model.endog[:, 0]
+        if self._box_cox_lambda is None:
+            return endog
+        endog, _ = _box_cox.transform_boxcox(endog, self._box_cox_lambda)
+        return endog
 
     @cache_readonly
     def llf_obs(self):
@@ -907,7 +1023,10 @@ class TBATSResults(MLEResults):
         p, q = model.order
         if p + q:
             start = (
-                model.box_cox + 1 + model.trend + model.damped_trend
+                model.box_cox
+                + 1
+                + model.trend
+                + model.damped_trend
                 + 2 * model.k_periods
             )
             arma = np.real(self.params[start : start + p + q])
@@ -921,7 +1040,38 @@ class TBATSResults(MLEResults):
             )
         return out
 
-    @Appender(MLEResults.predict.__doc__)
+    @cache_readonly
+    def seasonally_adjusted(self):
+        """
+        (ndarray or Series) `endog` without its seasonal component
+
+        The seasonal component of period :math:`t` is the seasonal part of its
+        one-step-ahead prediction, :math:`\\sum_i s^{(i)}_{t-1}`. It is
+        removed on the scale of the Box-Cox transformed `endog`, and the
+        result is transformed back. Without seasonality, this is `endog`.
+
+        Without the Box-Cox transformation, this is ``seasadj`` of the R
+        package forecast. With it, ``seasadj`` subtracts the inverse
+        transformation of the seasonal component from `endog`, while the
+        seasonal component is removed here on the transformed scale, on which
+        it is additive.
+        """
+        model = self.model
+        endog = self._transformed_endog()
+        if model.seasonal:
+            # x_{t-1} of period t is the predicted state of period t
+            states = np.real(self.filter_results.predicted_state[:-1, :-1])
+            rows = []
+            offset = model._seasonal_state_offset
+            for k in model.harmonics:
+                rows += list(range(offset, offset + k))
+                offset += 2 * k
+            endog = endog - states[rows].sum(axis=0)
+        out = self._untransform(endog)
+        if isinstance(self.data, PandasData):
+            return pd.Series(out, index=self.data.row_labels, name=self.data.ynames)
+        return out
+
     def predict(
         self,
         start=None,
@@ -929,34 +1079,483 @@ class TBATSResults(MLEResults):
         dynamic=False,
         information_set="predicted",
         signal_only=False,
+        bias_adjust=False,
         **kwargs,
     ):
-        prediction = super().predict(
+        r"""
+        In-sample prediction and out-of-sample forecasting
+
+        Parameters
+        ----------
+        start : int, str, or datetime, optional
+            Zero-indexed observation number at which to start forecasting,
+            i.e., the first forecast is start. Can also be a date string to
+            parse or a datetime type. Default is the zeroth observation.
+        end : int, str, or datetime, optional
+            Zero-indexed observation number at which to end forecasting,
+            i.e., the last forecast is end. Can also be a date string to
+            parse or a datetime type. Default is the last observation in the
+            sample.
+        dynamic : bool, int, str, or datetime, optional
+            Integer offset relative to `start` at which to begin dynamic
+            prediction, or a date. See `MLEResults.predict`.
+        information_set : {"predicted", "filtered", "smoothed"}, optional
+            The information set to condition each prediction on. Default is
+            "predicted". See `MLEResults.predict`.
+        signal_only : bool, optional
+            Whether to predict only the signal, without the innovation and
+            the ARMA error. Default is False.
+        bias_adjust : bool, optional
+            Whether to return the mean of the predictive distribution of
+            `endog` instead of its median. They differ only with the Box-Cox
+            transformation. Default is False.
+        **kwargs
+            Passed to `get_prediction`.
+
+        Returns
+        -------
+        ndarray or Series
+            The predictions, on the scale of `endog`.
+
+        See Also
+        --------
+        get_prediction
+            Predictions and prediction intervals.
+        """
+        prediction = self.get_prediction(
             start=start,
             end=end,
             dynamic=dynamic,
             information_set=information_set,
             signal_only=signal_only,
+            bias_adjust=bias_adjust,
             **kwargs,
         )
-        return self._untransform(prediction)
+        return prediction.predicted_mean
+
+    def forecast(self, steps=1, signal_only=False, bias_adjust=False, **kwargs):
+        r"""
+        Out-of-sample forecasts
+
+        Parameters
+        ----------
+        steps : int, str, or datetime, optional
+            If an integer, the number of steps to forecast from the end of the
+            sample. Can also be a date string to parse or a datetime type.
+            Default is 1.
+        signal_only : bool, optional
+            Whether to forecast only the signal, without the innovation and
+            the ARMA error. Default is False.
+        bias_adjust : bool, optional
+            Whether to return the mean of the forecast distribution of `endog`
+            instead of its median. They differ only with the Box-Cox
+            transformation. Default is False.
+        **kwargs
+            Passed to `get_prediction`.
+
+        Returns
+        -------
+        ndarray or Series
+            The forecasts, on the scale of `endog`.
+
+        See Also
+        --------
+        get_forecast
+            Forecasts and prediction intervals.
+        """
+        return super().forecast(
+            steps, signal_only=signal_only, bias_adjust=bias_adjust, **kwargs
+        )
+
+    def get_prediction(
+        self,
+        start=None,
+        end=None,
+        dynamic=False,
+        information_set="predicted",
+        signal_only=False,
+        index=None,
+        method="exact",
+        bias_adjust=False,
+        simulate_repetitions=1000,
+        bootstrap=False,
+        rng=None,
+        **kwargs,
+    ):
+        r"""
+        In-sample prediction and out-of-sample forecasting with intervals
+
+        Parameters
+        ----------
+        start : int, str, or datetime, optional
+            Zero-indexed observation number at which to start forecasting,
+            i.e., the first forecast is start. Can also be a date string to
+            parse or a datetime type. Default is the zeroth observation.
+        end : int, str, or datetime, optional
+            Zero-indexed observation number at which to end forecasting,
+            i.e., the last forecast is end. Can also be a date string to
+            parse or a datetime type. Default is the last observation in the
+            sample.
+        dynamic : bool, int, str, or datetime, optional
+            Integer offset relative to `start` at which to begin dynamic
+            prediction, or a date. See `MLEResults.get_prediction`. Only
+            with `method` "exact".
+        information_set : {"predicted", "filtered", "smoothed"}, optional
+            The information set to condition each prediction on. Default is
+            "predicted". Only "predicted" with `method` "simulated".
+        signal_only : bool, optional
+            Whether to predict only the signal, without the innovation and
+            the ARMA error. Default is False. Only with `method` "exact".
+        index : array_like, optional
+            Optional index to use for the new results object.
+        method : {"exact", "simulated"}, optional
+            How the prediction intervals are computed. "exact" (the default)
+            uses the normal distribution of the predictions of the
+            transformed `endog`; "simulated" uses the quantiles of simulated
+            values of `endog`.
+        bias_adjust : bool, optional
+            Whether `predicted_mean` is the mean of the predictive
+            distribution of `endog` instead of its median. They differ only
+            with the Box-Cox transformation. Default is False.
+        simulate_repetitions : int, optional
+            The number of simulated values of each period with `method`
+            "simulated", at least 2. Default is 1000.
+        bootstrap : bool, optional
+            Whether the simulations draw the innovations from the residuals
+            instead of the normal distribution. Default is False.
+        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            The random number generator of the simulations. If None, a new
+            ``Generator`` is created with fresh entropy from the operating
+            system; an int or array of ints seeds a new ``Generator``.
+        **kwargs
+            Passed to `MLEResults.get_prediction`.
+
+        Returns
+        -------
+        TBATSPredictionResults
+            The predictions and prediction intervals, on the scale of `endog`.
+
+        See Also
+        --------
+        get_forecast
+            Out-of-sample forecasts and prediction intervals.
+
+        Notes
+        -----
+        With the Box-Cox transformation, the predictions of the transformed
+        `endog` are normal. The bounds of the "exact" prediction intervals of
+        `endog` are the inverse transformation of the bounds of their
+        intervals, so they keep their coverage. The predicted mean is the
+        inverse transformation of the predictions, the median of the
+        predictive distribution, or with `bias_adjust`, a second-order
+        approximation of its mean. The variance and standard error of the
+        predicted mean are those of the delta method.
+
+        With `method` "simulated", the in-sample predictions draw one
+        innovation for each period, and the forecasts simulate paths from the
+        end of the sample. The bounds of the intervals are quantiles of the
+        simulated values, and their variance is the variance of the
+        predictions. The predicted mean does not change.
+        """
+        method = string_like(method, "method", options=("exact", "simulated"))
+        bias_adjust = bool_like(bias_adjust, "bias_adjust")
+        bootstrap = bool_like(bootstrap, "bootstrap")
+        simulated = method == "simulated"
+        if simulated:
+            simulate_repetitions = int_like(
+                simulate_repetitions, "simulate_repetitions"
+            )
+            if simulate_repetitions < 2:
+                raise ValueError("simulate_repetitions must be at least 2.")
+            if dynamic is not False or information_set != "predicted" or signal_only:
+                raise NotImplementedError(
+                    'method="simulated" supports only one-step in-sample '
+                    'predictions (dynamic=False, information_set="predicted") '
+                    "of endog (signal_only=False) and forecasts."
+                )
+        prediction = (
+            super()
+            .get_prediction(
+                start=start,
+                end=end,
+                dynamic=dynamic,
+                information_set=information_set,
+                signal_only=signal_only,
+                index=index,
+                **kwargs,
+            )
+            ._results
+        )
+        simulations = None
+        if simulated:
+            simulations = self._simulate_predictions(
+                prediction, start, end, index, simulate_repetitions, bootstrap, rng
+            )
+        return TBATSPredictionResultsWrapper(
+            TBATSPredictionResults(
+                prediction,
+                box_cox_lambda=self._box_cox_lambda,
+                bias_adjust=bias_adjust,
+                simulations=simulations,
+            )
+        )
+
+    def get_forecast(
+        self, steps=1, signal_only=False, method="exact", bias_adjust=False, **kwargs
+    ):
+        r"""
+        Out-of-sample forecasts and prediction intervals
+
+        Parameters
+        ----------
+        steps : int, str, or datetime, optional
+            If an integer, the number of steps to forecast from the end of the
+            sample. Can also be a date string to parse or a datetime type.
+            Default is 1.
+        signal_only : bool, optional
+            Whether to forecast only the signal, without the innovation and
+            the ARMA error. Default is False.
+        method : {"exact", "simulated"}, optional
+            How the prediction intervals are computed. Default is "exact".
+            See `get_prediction`.
+        bias_adjust : bool, optional
+            Whether `predicted_mean` is the mean of the forecast distribution
+            of `endog` instead of its median. Default is False.
+        **kwargs
+            Passed to `get_prediction`, for example `simulate_repetitions`,
+            `bootstrap` and `rng` of simulated intervals.
+
+        Returns
+        -------
+        TBATSPredictionResults
+            The forecasts and prediction intervals, on the scale of `endog`.
+
+        See Also
+        --------
+        get_prediction
+            Predictions, forecasts and prediction intervals.
+        """
+        return super().get_forecast(
+            steps,
+            signal_only=signal_only,
+            method=method,
+            bias_adjust=bias_adjust,
+            **kwargs,
+        )
+
+    def _simulate_predictions(
+        self, prediction, start, end, index, repetitions, bootstrap, rng
+    ):
+        # Simulated values of the transformed endog of each prediction: the
+        # one-step prediction plus an innovation for in-sample periods, and
+        # paths from the end of the sample for the forecasts
+        model = self.model
+        start = 0 if start is None else start
+        start, end, out_of_sample, _ = model._get_prediction_index(start, end, index)
+        npredictions = prediction._predicted_mean.shape[0]
+        n_in_sample = max(end - start + 1, 0)
+        n_forecasts = npredictions - n_in_sample
+        rng = check_random_state(rng)
+        if bootstrap:
+            resid = np.real(self.filter_results.forecasts_error[0])
+            resid = resid[np.isfinite(resid)]
+
+            def draw(size):
+                return rng.choice(resid, size=size)
+
+        else:
+            # The variance of the innovation, which includes a concentrated
+            # scale
+            sigma = np.sqrt(np.real(self.filter_results.state_cov[0, 0, 0]))
+
+            def draw(size):
+                return sigma * rng.standard_normal(size)
+
+        out = np.empty((npredictions, repetitions))
+        mean = np.real(prediction._predicted_mean)
+        out[:n_in_sample] = mean[:n_in_sample, None] + draw((n_in_sample, repetitions))
+        if n_forecasts:
+            model.update(self.params, transformed=True, includes_fixed=True)
+            w = np.real(model["w"])
+            F = np.real(model["F"])
+            g = np.real(model["g"])
+            x = np.real(self.filter_results.predicted_state[:-1, -1])
+            x = np.repeat(x[:, None], repetitions, axis=1)
+            paths = np.empty((out_of_sample, repetitions))
+            for h in range(out_of_sample):
+                shock = draw(repetitions)
+                paths[h] = w[0] @ x + shock
+                x = F @ x + g * shock
+            # Forecasts that start after the end of the sample skip the
+            # first steps of the paths
+            out[n_in_sample:] = paths[out_of_sample - n_forecasts :]
+        return self._untransform(out)
 
     @Appender(MLEResults.simulate.__doc__)
     def simulate(self, nsimulations, *args, **kwargs):
         sim = super().simulate(nsimulations, *args, **kwargs)
         return self._untransform(sim)
 
+    def _seed_state_kwargs(self, kwargs):
+        # Keyword arguments of a new model that starts from the seed states
+        # of these results
+        kwargs.setdefault("initialization_method", "known")
+        kwargs.setdefault("initial_state", np.asarray(self.initial_state))
+        return kwargs
+
+    def append(
+        self,
+        endog,
+        exog=None,
+        refit=False,
+        fit_kwargs=None,
+        copy_initialization=False,
+        **kwargs,
+    ):
+        """
+        Recreate the results object with new data appended to the original data
+
+        Parameters
+        ----------
+        endog : array_like
+            New observations from the modeled time-series process.
+        exog : None
+            Not supported.
+        refit : bool, optional
+            Whether to re-fit the parameters, and with the concentrated
+            initialization the seed states, using the new dataset. Default is
+            False.
+        fit_kwargs : dict, optional
+            Keyword arguments to pass to `fit` (if `refit=True`) or `filter`
+            / `smooth`.
+        copy_initialization : bool, optional
+            Whether the new model starts from the seed states of these
+            results also with `refit`. Default is False.
+        **kwargs
+            Keyword arguments to pass to the constructor of the new model.
+
+        Returns
+        -------
+        TBATSResults
+            The results of the model with the appended data.
+
+        See Also
+        --------
+        statsmodels.tsa.statespace.mlemodel.MLEResults.append
+
+        Notes
+        -----
+        Without `refit`, the seed states, like the parameters, are those of
+        these results (``initialization_method="known"``), so the results of
+        the original periods do not change.
+        """
+        copy_initialization = bool_like(copy_initialization, "copy_initialization")
+        refit = bool_like(refit, "refit")
+        if copy_initialization or not refit:
+            kwargs = self._seed_state_kwargs(kwargs)
+        return super().append(
+            endog, exog=exog, refit=refit, fit_kwargs=fit_kwargs, **kwargs
+        )
+
+    def apply(
+        self,
+        endog,
+        exog=None,
+        refit=False,
+        fit_kwargs=None,
+        copy_initialization=False,
+        **kwargs,
+    ):
+        """
+        Apply the fitted parameters to new data unrelated to the original data
+
+        Parameters
+        ----------
+        endog : array_like
+            The observations of the new dataset.
+        exog : None
+            Not supported.
+        refit : bool, optional
+            Whether to re-fit the parameters using the new dataset. Default is
+            False.
+        fit_kwargs : dict, optional
+            Keyword arguments to pass to `fit` (if `refit=True`) or `filter`
+            / `smooth`.
+        copy_initialization : bool, optional
+            Whether the new model starts from the seed states of these
+            results. Default is False: the new model has the initialization
+            of this model, so with the concentrated initialization, its seed
+            states are those of the new data.
+        **kwargs
+            Keyword arguments to pass to the constructor of the new model.
+
+        Returns
+        -------
+        TBATSResults
+            The results of the model applied to the new data.
+
+        See Also
+        --------
+        statsmodels.tsa.statespace.mlemodel.MLEResults.apply
+        """
+        if bool_like(copy_initialization, "copy_initialization"):
+            kwargs = self._seed_state_kwargs(kwargs)
+        return super().apply(
+            endog, exog=exog, refit=refit, fit_kwargs=fit_kwargs, **kwargs
+        )
+
+    def extend(self, endog, exog=None, fit_kwargs=None, **kwargs):
+        """
+        Recreate the results object for new data that extends the original data
+
+        Parameters
+        ----------
+        endog : array_like
+            New observations from the modeled time-series process.
+        exog : None
+            Not supported.
+        fit_kwargs : dict, optional
+            Keyword arguments to pass to `filter` or `smooth`.
+        **kwargs
+            Keyword arguments to pass to the constructor of the new model.
+
+        Returns
+        -------
+        TBATSResults
+            The results of the new observations, which start from the states
+            at the end of the original data.
+
+        See Also
+        --------
+        statsmodels.tsa.statespace.mlemodel.MLEResults.extend
+        """
+        # The new model starts from x_n, the states after the last
+        # observation, including the ARMA states
+        kwargs.setdefault("initialization_method", "known")
+        kwargs.setdefault(
+            "initial_state", np.real(self.filter_results.predicted_state[:-1, -1])
+        )
+        return super().extend(endog, exog=exog, fit_kwargs=fit_kwargs, **kwargs)
+
     def _model_name(self):
+        # The name of R's forecast::tbats: Box-Cox parameter, ARMA order,
+        # damping parameter (1 for a trend without damping, - for no trend)
+        # and the period and harmonics of each seasonal component
         model = self.model
-        lmbda = f"{self._box_cox_lambda:.3f}" if model.box_cox else "1"
+        lmbda = "1"
+        if model.box_cox:
+            lmbda = f"{np.round(self._box_cox_lambda, 3):g}"
         phi = "-"
         if model.damped_trend:
-            phi = f"{np.real(self.params[model.param_names.index('phi')]):.3f}"
+            value = np.real(self.params[model.param_names.index("phi")])
+            phi = f"{np.round(value, 3):g}"
+        elif model.trend:
+            phi = "1"
         p, q = model.order
         name = f"TBATS({lmbda}, {{{p},{q}}}, {phi}"
         if model.seasonal:
             seasons = ", ".join(
-                f"<{m:g},{k}>"
+                f"<{np.round(m, 2):g},{k}>"
                 for m, k in zip(model.periods, model.harmonics, strict=True)
             )
             name += f", {{{seasons}}}"
@@ -964,36 +1563,35 @@ class TBATSResults(MLEResults):
 
     @Appender(MLEResults.summary.__doc__)
     def summary(self, alpha=0.05, start=None):
-        summary = super().summary(alpha=alpha, start=start, model_name=self._model_name())
+        summary = super().summary(
+            alpha=alpha, start=start, model_name=self._model_name()
+        )
         model = self.model
-        names = model.state_names[: model.k_seed_states]
+        names = model.state_names[: np.size(self.initial_state)]
         header = [f"initialization method: {model.initialization_method}"]
         data = [[forg(value, prec=4)] for value in np.asarray(self.initial_state)]
         summary.tables.append(SimpleTable(data, header, names, txt_fmt=fmt_params))
         return summary
 
-    def plot_components(
-        self, observed=True, resid=True, figsize=None, legend_loc="upper left"
-    ):
+    def plot_components(self, observed=True, resid=False, figsize=None):
         """
-        Plot the components of the model
+        Plot the decomposition of the model into its components
 
         Parameters
         ----------
         observed : bool, optional
-            Whether to plot the observed series and the one-step-ahead
-            predictions. Default is True.
+            Whether to plot the observed series, Box-Cox transformed if the
+            model is. Default is True.
         resid : bool, optional
-            Whether to plot the residuals. Default is True.
+            Whether to plot the residuals. Default is False.
         figsize : tuple of float, optional
             The size of the figure.
-        legend_loc : str, optional
-            The location of the legends. Default is "upper left".
 
         Returns
         -------
         Figure
-            The figure, with one plot for each component.
+            The figure, with one plot for the observed series and each
+            component in `components`.
         """
         from statsmodels.graphics.utils import _import_mpl
 
@@ -1003,34 +1601,101 @@ class TBATSResults(MLEResults):
         names = self._component_names()
         components = np.asarray(self.components)
         if isinstance(self.data, PandasData):
-            index = self.data.row_labels
+            index = _plot_index(self.data.row_labels)
         else:
             index = np.arange(self.nobs)
-        k_plots = observed + len(names) + resid
-        fig, axes = plt.subplots(
-            k_plots, 1, figsize=figsize, sharex=True, squeeze=False
-        )
-        axes = list(axes[:, 0])
+        series = []
         if observed:
-            ax = axes.pop(0)
-            ax.plot(index, self.model.endog[:, 0], color="k", label="Observed")
-            ax.plot(
-                index,
-                np.asarray(self.fittedvalues),
-                label="One-step-ahead predictions",
-            )
-            ax.legend(loc=legend_loc)
-            ax.set_title("Predicted vs observed")
-        for i, name in enumerate(names):
-            ax = axes.pop(0)
-            ax.plot(index, components[:, i])
-            ax.set_title(f"{name} component")
+            name = "observed" if self._box_cox_lambda is None else "transformed"
+            series.append((name, self._transformed_endog()))
+        series += [(name, components[:, i]) for i, name in enumerate(names)]
         if resid:
-            ax = axes.pop(0)
-            ax.vlines(index, 0, np.asarray(self.resid), color="C0", label="Residuals")
-            ax.legend(loc=legend_loc)
-            ax.set_title("Residuals")
+            series.append(("residuals", np.real(np.asarray(self.resid))))
+        fig, axes = plt.subplots(
+            len(series), 1, figsize=figsize, sharex=True, squeeze=False
+        )
+        for ax, (name, values) in zip(axes[:, 0], series, strict=True):
+            ax.plot(index, values, color="k", linewidth=1)
+            ax.set_ylabel(name)
+        fig.suptitle(f"Decomposition by {self._model_name()} model")
         fig.tight_layout()
+        return fig
+
+    def plot_forecast(
+        self,
+        steps=1,
+        alpha=(0.2, 0.05),
+        history=None,
+        ax=None,
+        figsize=None,
+        **kwargs,
+    ):
+        """
+        Plot the forecasts and their prediction intervals
+
+        Parameters
+        ----------
+        steps : int, str, or datetime, optional
+            If an integer, the number of steps to forecast from the end of the
+            sample. Can also be a date string to parse or a datetime type.
+            Default is 1.
+        alpha : float or array_like of float, optional
+            The significance level of each prediction interval, shaded from
+            the narrowest. Default is (0.2, 0.05), the 80% and 95% intervals.
+        history : int, optional
+            The number of observations at the end of the sample to plot.
+            Default is all of them.
+        ax : Axes, optional
+            The axes to plot on. Default is a new figure.
+        figsize : tuple of float, optional
+            The size of a new figure.
+        **kwargs
+            Passed to `get_forecast`, for example `method` or `bias_adjust`.
+
+        Returns
+        -------
+        Figure
+            The figure of the axes.
+        """
+        from statsmodels.graphics.utils import create_mpl_ax
+
+        alpha = array_like(alpha, "alpha", ndim=1)
+        if np.any((alpha <= 0) | (alpha >= 1)):
+            raise ValueError("Each alpha must be between 0 and 1.")
+        history = int_like(history, "history", optional=True)
+        if history is not None and history < 1:
+            raise ValueError("history must be positive.")
+        if ax is None and figsize is not None:
+            fig, ax = create_mpl_ax()
+            fig.set_size_inches(figsize)
+        else:
+            fig, ax = create_mpl_ax(ax)
+        forecast = self.get_forecast(steps, **kwargs)
+        mean = forecast.predicted_mean
+        endog = self.model.endog[:, 0]
+        if isinstance(self.data, PandasData):
+            index = _plot_index(self.data.row_labels)
+            forecast_index = _plot_index(mean.index)
+        else:
+            index = np.arange(self.nobs)
+            forecast_index = np.arange(self.nobs, self.nobs + len(mean))
+        start = 0 if history is None else max(self.nobs - history, 0)
+        ax.plot(index[start:], endog[start:], color="k", linewidth=1)
+        # The widest interval first and lightest, so that the narrower ones
+        # are on top and darker
+        for i, level in enumerate(np.sort(alpha)):
+            ci = np.asarray(forecast.conf_int(alpha=level))
+            shade = 0.85 - 0.3 * i / max(len(alpha) - 1, 1)
+            ax.fill_between(
+                forecast_index,
+                ci[:, 0],
+                ci[:, 1],
+                color=str(shade),
+                label=f"{1 - level:.0%}",
+            )
+        ax.plot(forecast_index, np.asarray(mean), color="C0", label="forecast")
+        ax.legend(loc="upper left")
+        ax.set_title(f"Forecasts from {self._model_name()}")
         return fig
 
 
@@ -1042,3 +1707,474 @@ class TBATSResultsWrapper(MLEResultsWrapper):
 
 
 wrap.populate_wrapper(TBATSResultsWrapper, TBATSResults)
+
+
+class TBATSPredictionResults(PredictionResults):
+    """
+    Predictions of a TBATS model on the scale of `endog`
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    prediction : PredictionResults
+        The predictions of the transformed `endog`, as given by
+        `MLEResults.get_prediction`.
+    box_cox_lambda : float, optional
+        The Box-Cox parameter. Default is no transformation.
+    bias_adjust : bool, optional
+        Whether `predicted_mean` is the mean of the predictive distribution
+        instead of its median. Default is False.
+    simulations : ndarray, optional
+        Simulated values of `endog` of each prediction, shaped
+        (npredictions, repetitions), for simulated prediction intervals.
+
+    Attributes
+    ----------
+    method : str
+        "exact" or "simulated", how the prediction intervals are computed.
+    bias_adjust : bool
+        Whether `predicted_mean` is the mean of the predictive distribution.
+    box_cox_lambda : float or None
+        The Box-Cox parameter, None without the transformation.
+
+    See Also
+    --------
+    statsmodels.tsa.statespace.tbats.TBATSResults.get_prediction
+
+    Notes
+    -----
+    Without the Box-Cox transformation and simulations, these are the
+    predictions of `MLEResults.get_prediction`. See
+    `TBATSResults.get_prediction` for the other cases.
+    """
+
+    def __init__(
+        self, prediction, box_cox_lambda=None, bias_adjust=False, simulations=None
+    ):
+        # The predictions of the transformed endog, which are changed below
+        self.__dict__.update(prediction.__dict__)
+        self.box_cox_lambda = box_cox_lambda
+        self.bias_adjust = bias_adjust
+        self.method = "exact" if simulations is None else "simulated"
+        self._simulations = simulations
+        mean = self._predicted_mean
+        var = self._var_pred_mean
+        self._transformed_mean = mean
+        self._transformed_var = var
+        if box_cox_lambda is not None:
+            if bias_adjust:
+                self._predicted_mean = _inv_box_cox_mean(mean, var, box_cox_lambda)
+            else:
+                self._predicted_mean = _inv_box_cox(mean, box_cox_lambda)
+            slope = _inv_box_cox_derivative(mean, box_cox_lambda)
+            self._var_pred_mean = var * slope**2
+        if simulations is not None:
+            self._var_pred_mean = simulations.var(axis=1, ddof=1)
+
+    @property
+    def transformed_mean(self):
+        """(ndarray or Series) The predictions of the transformed `endog`"""
+        return self._wrap_pandas(self._transformed_mean, "transformed_mean")
+
+    @property
+    def transformed_var(self):
+        """(ndarray or Series) The variance of `transformed_mean`"""
+        return self._wrap_pandas(self._transformed_var, "transformed_var")
+
+    @property
+    def simulations(self):
+        """
+        (ndarray, DataFrame or None) The simulated values of `endog`
+
+        One row for each prediction and one column for each repetition, or
+        None if the prediction intervals are not simulated.
+        """
+        if self._simulations is None:
+            return None
+        if self._use_pandas:
+            return pd.DataFrame(self._simulations, index=self._row_labels)
+        return self._simulations
+
+    def conf_int(self, method="endpoint", alpha=0.05, **kwds):
+        """
+        Prediction intervals of `endog`
+
+        Parameters
+        ----------
+        method : str, optional
+            Not used. Present for compatibility.
+        alpha : float, optional
+            The significance level of the intervals. Default is 0.05, the
+            95% intervals.
+        **kwds
+            Not used. Present for compatibility.
+
+        Returns
+        -------
+        ndarray or DataFrame
+            The lower and upper bounds of the interval of each prediction.
+        """
+        if self.box_cox_lambda is None and self._simulations is None:
+            return super().conf_int(method=method, alpha=alpha, **kwds)
+        alpha = float_like(alpha, "alpha")
+        if not 0 < alpha < 1:
+            raise ValueError("alpha must be between 0 and 1.")
+        if self._simulations is not None:
+            lower = np.quantile(self._simulations, alpha / 2, axis=1)
+            upper = np.quantile(self._simulations, 1 - alpha / 2, axis=1)
+        else:
+            var = np.array(self._transformed_var, dtype=float, copy=True)
+            # Rounding can make a zero variance negative
+            var[var < 0] = np.nan
+            half = norm.ppf(1 - alpha / 2) * np.sqrt(var)
+            lower = _inv_box_cox(self._transformed_mean - half, self.box_cox_lambda)
+            upper = _inv_box_cox(self._transformed_mean + half, self.box_cox_lambda)
+        conf_int = np.column_stack([lower, upper])
+        if self._row_labels is not None:
+            name = self.model.data.ynames
+            conf_int = pd.DataFrame(
+                conf_int,
+                index=self.row_labels,
+                columns=[f"lower {name}", f"upper {name}"],
+            )
+        return conf_int
+
+
+class TBATSPredictionResultsWrapper(PredictionResultsWrapper):
+    _attrs = {}
+    _wrap_attrs = wrap.union_dicts(PredictionResultsWrapper._wrap_attrs, _attrs)
+    _methods = {}
+    _wrap_methods = wrap.union_dicts(PredictionResultsWrapper._wrap_methods, _methods)
+
+
+wrap.populate_wrapper(TBATSPredictionResultsWrapper, TBATSPredictionResults)
+
+
+class TBATSSelectionResults:
+    """
+    The model selected by `tbats_select`
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    results : TBATSResults
+        The results of the selected model.
+    candidates : DataFrame
+        The specification and information criterion of each fitted model.
+    ic : str
+        The information criterion of the selection.
+
+    Attributes
+    ----------
+    model : TBATSModel
+        The selected model.
+    results : TBATSResults
+        The results of the selected model.
+    candidates : DataFrame
+        One row for each fitted model, in the order of the fits, with its
+        options ``box_cox``, ``trend``, ``damped_trend``, ``harmonics`` and
+        ``order``, and its information criterion.
+    ic : str
+        The information criterion of the selection.
+
+    See Also
+    --------
+    statsmodels.tsa.statespace.tbats.tbats_select
+    """
+
+    def __init__(self, results, candidates, ic):
+        self.results = results
+        self.model = results.model
+        self.candidates = candidates
+        self.ic = ic
+
+    def __repr__(self):
+        return (
+            f"{self.__class__.__name__}(model={self.results._model_name()}, "
+            f"{self.ic}={getattr(self.results, self.ic):.4f}, "
+            f"candidates={len(self.candidates)})"
+        )
+
+
+def tbats_select(
+    endog,
+    periods=None,
+    *,
+    box_cox=None,
+    trend=None,
+    damped_trend=None,
+    arma_errors=True,
+    max_harmonics=None,
+    max_order=(4, 2),
+    ic="aic",
+    period_names=None,
+    fit_kwargs=None,
+    dates=None,
+    freq=None,
+):
+    """
+    Select the specification of a TBATS model by an information criterion
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    endog : array_like
+        The observed time-series process :math:`y`, without missing values.
+    periods : array_like, optional
+        The lengths of the seasonal periods, see `TBATSModel`. The default is
+        a model without seasonality.
+    box_cox : bool, optional
+        Whether to use the Box-Cox transformation. The default, None, tries
+        models with and without it if `endog` is positive.
+    trend : bool, optional
+        Whether to include a trend. The default, None, tries models with and
+        without it.
+    damped_trend : bool, optional
+        Whether to damp the trend. The default, None, tries models with and
+        without damping if the model has a trend.
+    arma_errors : bool, optional
+        Whether to try ARMA errors in the selected model. Default is True.
+    max_harmonics : int or array_like of int, optional
+        The largest number of harmonics of each period, one value for all
+        periods or one for each. The number of harmonics :math:`k` of a period
+        :math:`m` is also limited by :math:`2k < m`. Default is no further
+        limit.
+    max_order : tuple of int, optional
+        The largest orders (p, q) of the ARMA errors. Default is (4, 2).
+    ic : {"aic", "aicc", "bic", "hqic"}, optional
+        The information criterion that selects the model. Default is "aic".
+    period_names : sequence of str, optional
+        The names of the seasonal periods, see `TBATSModel`.
+    fit_kwargs : dict, optional
+        Keyword arguments passed to `TBATSModel.fit`. ``disp`` is False
+        unless given.
+    dates : array_like of datetime, optional
+        An array-like object of datetime objects. If a pandas object is given
+        for `endog`, it is assumed to have a DateIndex.
+    freq : str, optional
+        The frequency of the time-series. A pandas offset or 'B', 'D', 'W',
+        'M', 'A', or 'Q'. This is optional if dates are given.
+
+    Returns
+    -------
+    TBATSSelectionResults
+        The selected model, its results and the table of all fitted models.
+
+    See Also
+    --------
+    statsmodels.tsa.statespace.tbats.TBATSModel
+    statsmodels.tsa.stattools.arma_order_select_ic
+
+    Notes
+    -----
+    The selection is similar to that of De Livera, Hyndman and Snyder
+    (2011). For each combination of the Box-Cox transformation, the trend and
+    its damping, the number of harmonics of each period, in the order of
+    `periods`, starts at 1 and grows by one while the information criterion
+    falls. Of these models, the one with the smallest information criterion
+    is kept. With `arma_errors`, the ARMA order of its errors is selected by
+    `arma_order_select_ic` on its residuals, and the model with ARMA errors
+    replaces it if its information criterion is smaller.
+
+    Each candidate is a full maximum likelihood estimation, so the selection
+    can take long for long series or many periods. Restricting `box_cox`,
+    `trend`, `damped_trend` and `max_harmonics` reduces the number of
+    candidates.
+
+    References
+    ----------
+    .. [1] De Livera, A. M., Hyndman, R. J. and Snyder, R. D. (2011).
+       Forecasting time series with complex seasonal patterns using
+       exponential smoothing. Journal of the American Statistical
+       Association, 106(496), 1513-1527.
+
+    Examples
+    --------
+    >>> import statsmodels.api as sm
+    >>> from statsmodels.tsa.statespace.tbats import tbats_select
+    >>> data = sm.datasets.elec_equip.load().data
+    >>> sel = tbats_select(data, periods=[12], box_cox=False, arma_errors=False)
+    >>> sel.candidates
+    >>> fcast = sel.results.forecast(12)
+    """
+    from statsmodels.tsa.arima.model import ARIMA
+    from statsmodels.tsa.stattools import arma_order_select_ic
+
+    box_cox = bool_like(box_cox, "box_cox", optional=True)
+    trend = bool_like(trend, "trend", optional=True)
+    damped_trend = bool_like(damped_trend, "damped_trend", optional=True)
+    arma_errors = bool_like(arma_errors, "arma_errors")
+    ic = string_like(ic, "ic", options=("aic", "aicc", "bic", "hqic"))
+    max_order = array_like(max_order, "max_order", ndim=1, shape=(2,), dtype=None)
+    max_order = tuple(int_like(order, "max_order", strict=True) for order in max_order)
+    if min(max_order) < 0:
+        raise ValueError("max_order must be non-negative.")
+    fit_kwargs = dict_like(fit_kwargs, "fit_kwargs", optional=True)
+    fit_kwargs = {} if fit_kwargs is None else dict(fit_kwargs)
+    fit_kwargs.setdefault("disp", False)
+    if damped_trend and trend is False:
+        raise ValueError("damped_trend requires trend.")
+
+    # The largest number of harmonics of each period, with 2k < m
+    if periods is not None:
+        periods = array_like(periods, "periods", ndim=1)
+        if periods.size == 0 or np.any(periods <= 2):
+            raise ValueError("Each seasonal period must be larger than 2.")
+        max_k = np.ceil(periods / 2).astype(np.intp) - 1
+        if max_harmonics is not None:
+            limit = array_like(max_harmonics, "max_harmonics", ndim=1, dtype=None)
+            if limit.size == 1:
+                limit = np.repeat(limit, periods.size)
+            if limit.shape != periods.shape or not all(
+                is_int_like(k) and k >= 1 for k in limit
+            ):
+                raise ValueError(
+                    "max_harmonics must be a positive integer, or one for each period."
+                )
+            max_k = np.minimum(max_k, limit.astype(np.intp))
+        max_k = [int(k) for k in max_k]
+    elif max_harmonics is not None:
+        raise ValueError("max_harmonics requires periods.")
+
+    # The model checks endog, and gives it as an array
+    base = TBATSModel(
+        endog,
+        periods=periods,
+        harmonics=None if periods is None else [1] * len(max_k),
+        period_names=period_names,
+        dates=dates,
+        freq=freq,
+    )
+    if box_cox is None:
+        box_cox_options = [False, True] if np.all(base.endog > 0) else [False]
+    else:
+        box_cox_options = [box_cox]
+    if trend is None:
+        trend_options = [True] if damped_trend else [False, True]
+    else:
+        trend_options = [trend]
+
+    candidates = []
+
+    def fit(start_params=None, **spec):
+        mod = TBATSModel(
+            endog,
+            periods=periods,
+            period_names=period_names,
+            dates=dates,
+            freq=freq,
+            **spec,
+        )
+        # The parameters of a model with fewer harmonics are not always
+        # admissible with more
+        if start_params is not None and not np.isfinite(mod.loglike(start_params)):
+            start_params = None
+        res = mod.fit(start_params=start_params, **fit_kwargs)
+        value = getattr(res, ic)
+        harmonics = None if periods is None else tuple(int(k) for k in mod.harmonics)
+        candidates.append(
+            {
+                "box_cox": mod.box_cox,
+                "trend": mod.trend,
+                "damped_trend": mod.damped_trend,
+                "harmonics": harmonics,
+                "order": mod.order,
+                ic: value,
+            }
+        )
+        return res, value
+
+    best, best_value = None, np.inf
+    for use_box_cox in box_cox_options:
+        for use_trend in trend_options:
+            if not use_trend:
+                damped_options = [False]
+            elif damped_trend is None:
+                damped_options = [False, True]
+            else:
+                damped_options = [damped_trend]
+            for damped in damped_options:
+                spec = {
+                    "box_cox": use_box_cox,
+                    "trend": use_trend,
+                    "damped_trend": damped,
+                }
+                if periods is None:
+                    res, value = fit(**spec)
+                else:
+                    harmonics = [1] * len(max_k)
+                    res, value = fit(harmonics=harmonics, **spec)
+                    for i in range(len(max_k)):
+                        while harmonics[i] < max_k[i]:
+                            trial = list(harmonics)
+                            trial[i] += 1
+                            # The parameters do not depend on the harmonics
+                            trial_res, trial_value = fit(
+                                start_params=res.params, harmonics=trial, **spec
+                            )
+                            if not trial_value < value:
+                                break
+                            harmonics, res, value = trial, trial_res, trial_value
+                if value < best_value:
+                    best, best_value = res, value
+
+    if arma_errors and max(max_order) > 0:
+        resid = np.real(np.asarray(best.resid))
+        # The ARMA models of the residuals are auxiliary, and some of their
+        # fits do not converge
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", ConvergenceWarning)
+            warnings.simplefilter("ignore", EstimationWarning)
+            selection = arma_order_select_ic(
+                resid, max_ar=max_order[0], max_ma=max_order[1], ic=ic, trend="n"
+            )
+            order = tuple(int(o) for o in getattr(selection, f"{ic}_min_order"))
+            if order != (0, 0):
+                arma = ARIMA(resid, order=(order[0], 0, order[1]), trend="n").fit()
+        if order != (0, 0):
+            mod = best.model
+            spec = {
+                "box_cox": mod.box_cox,
+                "trend": mod.trend,
+                "damped_trend": mod.damped_trend,
+                "order": order,
+            }
+            if periods is not None:
+                spec["harmonics"] = list(mod.harmonics)
+            # Start from the selected model, with the ARMA model of its
+            # residuals or, if that fits worse, without ARMA errors, which is
+            # the selected model. The ARMA parameters are the last ones.
+            arma_mod = TBATSModel(
+                endog,
+                periods=periods,
+                period_names=period_names,
+                dates=dates,
+                freq=freq,
+                **spec,
+            )
+            start = np.r_[best.params, np.zeros(sum(order))]
+            # The estimates can be on the boundary of the admissible
+            # parameters, where rounding makes them inadmissible in the larger
+            # model; smaller smoothing parameters move them inside
+            smoothing = np.array(
+                [
+                    name in ("alpha", "beta") or name.startswith("gamma")
+                    for name in arma_mod.param_names
+                ]
+            )
+            for factor in (1.0, 1 - 1e-6, 0.999, 0.99):
+                shrunk = np.where(smoothing, factor * start, start)
+                if np.isfinite(arma_mod.loglike(shrunk)):
+                    start = shrunk
+                    break
+            starts = [np.r_[best.params, arma.arparams, arma.maparams], start]
+            llfs = [arma_mod.loglike(start) for start in starts]
+            res, value = fit(start_params=starts[int(np.argmax(llfs))], **spec)
+            if value < best_value:
+                best, best_value = res, value
+
+    candidates = pd.DataFrame(candidates)
+    return TBATSSelectionResults(best, candidates, ic)
