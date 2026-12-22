@@ -7,7 +7,7 @@ License: Simplified-BSD
 
 from __future__ import absolute_import, division, print_function
 
-from statsmodels.compat.pandas import Appender
+from statsmodels.tools.docstring_helpers import Appender
 
 from collections import OrderedDict
 from warnings import warn
@@ -28,7 +28,7 @@ from statsmodels.iolib.tableformatting import fmt_params
 from statsmodels.regression.linear_model import OLS
 from statsmodels.robust.robust_linear_model import RLM
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.decorators import cache_readonly
+from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.eval_measures import aic
 from statsmodels.tools.sm_exceptions import EstimationWarning, ValueWarning
 from statsmodels.tools.tools import Bunch, add_constant
@@ -45,7 +45,6 @@ from statsmodels.tsa.statespace.tools import (
     unconstrain_stationary_univariate,
 )
 
-from ._tbats_tools import _tbats_recursive_compute, _tbats_w_caculation
 from .innovations import InnnovationsMLEModel
 from .kalman_filter import (
     INVERT_UNIVARIATE,
@@ -770,10 +769,9 @@ class TBATSModel(InnnovationsMLEModel, BoxCox):
         D = self.D.astype(dtype)
         w = np.zeros((self.nobs, Z.shape[-1]), dtype=dtype)
         # print(D.dtype, Z.dtype, w.dtype)
-        _tbats_w_caculation(D, Z[0, :], w)
-        # w[0, :] = Z[0, :]
-        # for i in range(self.nobs - 1):
-        #     w[i + 1] = w[i].dot(D)
+        w[0, :] = Z[0, :]
+        for i in range(self.nobs - 1):
+            w[i + 1] = w[i].dot(D)
 
         if self.autoregressive:
             # remove arma bits
