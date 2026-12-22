@@ -1,0 +1,3 @@
+- ``month_plot`` and ``quarter_plot`` use the values of a pandas Series given
+  as ``x`` together with ``dates``. The values were aligned on the dates and
+  were all missing, so the lines were empty. :pr:`11528`

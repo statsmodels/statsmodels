@@ -1,0 +1,2 @@
+- ``cy_kim_smoother_log`` converts integer probabilities to double instead of
+  raising a ``ValueError``. :pr:`12240`

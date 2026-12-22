@@ -1,0 +1,4 @@
+- ``SimpleTable.pad`` of ``statsmodels.iolib.table`` is
+  deprecated; use the ``pad`` function of the same module. It
+  gives a ``FutureWarning``, and will be removed after
+  statsmodels 0.18 is released. :pr:`11439`

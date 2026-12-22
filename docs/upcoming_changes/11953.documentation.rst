@@ -1,0 +1,6 @@
+- Correct the docstrings of the count model diagnostics in
+  ``statsmodels.discrete.diagnostic`` and
+  ``statsmodels.discrete._diagnostics_count``: ``y_max`` of
+  ``PoissonDiagnostic`` and ``CountDiagnostic.probs_predicted`` are
+  documented, ``test_poisson_dispersion`` documents the values of ``method``,
+  and the references of the zero-inflation tests are corrected. :pr:`11953`

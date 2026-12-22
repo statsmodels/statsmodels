@@ -1,0 +1,23 @@
+- ``combine_effects`` with Series or DataFrame inputs and
+  ``method_re="iterated"``, the default, or ``"pm"`` no longer gives a
+  ``Pandas4Warning`` in each iteration. The weights were summed with a
+  positional axis, which pandas deprecates. :pr:`12427`
+- ``powerdiscrepancy`` uses a 1-d ``expected`` as the bins of a single series
+  of a 2-d ``observed``, as for several series. A single column with ``axis=0``
+  returned one statistic for each bin, and a single row with ``axis=1`` raised
+  an ``AxisError``. :pr:`12427`
+- ``cov_cluster_2groups`` accepts a DataFrame with the two groups in its
+  columns if ``group2`` is not given. It raised an ``InvalidIndexError``. :pr:`12427`
+- ``SquareTable``, ``Table2x2`` and ``mcnemar`` accept DataFrames whose row and
+  column labels cannot be sorted together, such as strings and integers. The
+  union of the labels is in the order of first appearance, the row labels and
+  then the other column labels. It raised a ``TypeError`` with a message that
+  depended on the hash seed. Labels that can be sorted are sorted as before. :pr:`12427`
+- ``cov_cluster_2groups`` accepts group labels in object arrays, such as a
+  Series of strings or a DataFrame with a column of strings, also as the
+  ``groups`` of ``fit(cov_type="cluster")``. It raised a ``TypeError``. :pr:`12427`
+- ``compare_lm_test`` and ``compare_lr_test(large_sample=True)`` of a fit with
+  two-way clustering accept group labels in object arrays, such as a DataFrame
+  with a column of strings. They raised a ``TypeError``. :pr:`12427`
+- ``cov_cluster``, ``cov_cluster_2groups`` and ``fit(cov_type="cluster")``
+  accept negative integer group labels. They raised a ``ValueError``. :pr:`12427`

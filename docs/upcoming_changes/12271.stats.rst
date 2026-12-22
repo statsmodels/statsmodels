@@ -1,0 +1,7 @@
+- ``test_poisson_2indep`` with ``method="wald-log"`` or ``"score-log"`` raises
+  ValueError for a zero count, and so do ``tost_poisson_2indep`` and
+  ``nonequivalence_poisson_2indep``. Before, "wald-log" returned nan and
+  "score-log" returned an infinite statistic with p-value 0, for example for
+  counts (5, 0). ``confint_poisson_2indep(method="score-log")`` raises the
+  same ValueError instead of returning nan. For a zero ``count2`` the ratio
+  of the rates is inf, without a RuntimeWarning. :pr:`12271`

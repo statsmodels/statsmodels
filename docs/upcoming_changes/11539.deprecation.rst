@@ -1,0 +1,6 @@
+- ``plot_corr_grid`` with the default ``normcolor=False`` warns when the
+  matrices do not have the same smallest and largest value. Each panel is
+  colored with the range of its matrix but the colorbar is that of the first
+  panel. After statsmodels 0.18 is released all panels will use the range of
+  all matrices. Pass the limits in the warning as ``normcolor`` to get this
+  now. :pr:`11539`

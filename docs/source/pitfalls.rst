@@ -31,10 +31,10 @@ to fit a model using different fit function arguments.
 For example, this works without problem because we are not keeping the results
 instance for further use ::
 
-  mod = AR(endog)
+  mod = VAR(endog)
   aic = []
   for lag in range(1,11):
-      res = mod.fit(maxlag=lag)
+      res = mod.fit(maxlags=lag)
       aic.append(res.aic)
 
 
@@ -108,7 +108,7 @@ relative to Poisson, that is the true model has the same dispersion as Poisson
 or is underdispersed, is inconsistent with the overdispersion assumption of
 the Negative Binomial distribution. The loglikelihood and its derivatives, as
 implemented in statsmodels, cannot be evaluated for dispersion parameter at
-zero dispersion or in a positve neighborhood of zero dispersion.
+zero dispersion or in a positive neighborhood of zero dispersion.
 
 Zero inflated models currently use either Logit or Probit as model for
 inflation. This means that no inflation is at the boundary of the parameter

@@ -1,0 +1,5 @@
+- With the formulaic engine, linear constraint strings with a minus sign
+  directly after ``=`` or ``,``, such as ``"x = -0.7"``, ``"x + z = -1"``
+  or ``"x = 0.7, -z = 0.1"``, give the same constraints as with patsy.
+  They raised ``FormulaSyntaxError``, so string ``t_test``, ``f_test`` and
+  ``wald_test`` failed without patsy. :pr:`12363`

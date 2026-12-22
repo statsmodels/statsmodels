@@ -1,0 +1,4 @@
+- Correct and complete the docstrings of ``GMM``, ``GMMResults``, ``IVGMM``
+  and ``NonlinearIVGMM``: their parameters and attributes, the weights methods
+  of ``fit`` and their options, ``fititer``, ``calc_weightmatrix``, ``jtest``
+  and ``compare_j``. :pr:`11909`

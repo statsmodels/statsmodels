@@ -1,0 +1,9 @@
+- ``GEE`` with ``Autoregressive(grid=False)`` computes the distances between
+  observations from their times converted to floating point. The differences of
+  uint8 times wrapped around when the rows of a group were not in the order of
+  their times, which gave a wrong dependence parameter, parameters and standard
+  errors. :pr:`12425`
+- ``score_test`` of GLM and discrete model results converts ``exog_extra`` to
+  floating point. The squares of an int8 ``exog_extra`` with values of 12 or
+  more wrapped around, which could raise
+  ``LinAlgError: SVD did not converge``. :pr:`12425`

@@ -1,0 +1,6 @@
+- The deprecated :class:`~statsmodels.miscmodels.try_mlecov.MLEGLS` names
+  its parameters ``ar.L1``, ..., ``ma.L1``, ... and ``sigma`` from ``nar``
+  and ``nma``. Every fit has ``df_model`` 0 and ``df_resid`` equal to
+  ``nobs`` less the number of parameters, so ``aic`` and ``bic`` no longer
+  count every parameter twice, and ``fit_invertible`` and refits no longer
+  warn about ``df_model`` and ``df_resid``. :pr:`11640`

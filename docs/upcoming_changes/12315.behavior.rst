@@ -1,0 +1,9 @@
+- ``dentonm`` and ``qqline`` compute ``float32`` data in double precision.
+  ``qqline``, ``dentonm`` and ``samplesize_rank_compare_onetail`` use the real
+  part of complex data with a nonzero imaginary part, with NumPy's
+  ``ComplexWarning`` after the ``FutureWarning`` for such data; they computed
+  with the complex values before. :pr:`12315`
+- A scalar given to ``multinomial_proportions_confint``, ``effectsize_oneway``,
+  ``samplesize_rank_compare_onetail``, ``prob_larger_2ordinal`` or
+  ``CustomKernel.density`` is used as one value instead of raising ``TypeError``
+  or ``IndexError``. :pr:`12315`

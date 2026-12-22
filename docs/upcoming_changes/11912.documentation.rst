@@ -1,0 +1,3 @@
+- The docstrings of the kernel classes of ``KDEUnivariate`` give each kernel's
+  formula and support, and the returns of ``density``, ``density_var`` and
+  ``density_confint``, whose ``alpha`` is the significance level. :pr:`11912`

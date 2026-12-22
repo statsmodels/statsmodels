@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 
 Created on Sun Jun 30 20:25:22 2013
@@ -6,14 +5,14 @@ Created on Sun Jun 30 20:25:22 2013
 Author: Josef Perktold
 """
 
-import pytest
 import numpy as np
 from numpy.testing import assert_allclose
+import pytest
+from scipy import optimize, stats
 
-from statsmodels.tools.tools import add_constant
-from statsmodels.tools.testing import Holder
 from statsmodels.miscmodels.tmodel import TLinearModel
-
+from statsmodels.tools.testing import Holder
+from statsmodels.tools.tools import add_constant
 
 mm = Holder()
 mm.date_label = ["Apr.1982",  "Apr.1983", "Apr.1984", "Apr.1985", "Apr.1986",
@@ -101,16 +100,27 @@ class CheckTLinearModelMixin:
         fittedvalues = res1.predict()
         resid = res1.model.endog - fittedvalues
         assert_allclose(fittedvalues, res2.loc_fit.fitted_values, rtol=0.00025)
-        assert_allclose(resid, res2.loc_fit.residuals, atol=2e-6) #rtol=0.00036)
-        #TODO: no resid available as attribute
-        #assert_allclose(res1.resid, res2.loc_fit.residuals)
-        #assert_allclose(res1.fittedvalues, res2.loc_fit.fitted_values)
+        assert_allclose(resid, res2.loc_fit.residuals, atol=2e-6)  # rtol=0.00036)
+        # TODO: no resid available as attribute
+        # assert_allclose(res1.resid, res2.loc_fit.residuals)
+        # assert_allclose(res1.fittedvalues, res2.loc_fit.fitted_values)
+
+    def test_predict_exog(self):
+        res1 = self.res1
+        exog = add_constant(np.array([-0.05, 0.0, 0.1]))
+        k_vars = exog.shape[1]
+        assert_allclose(res1.predict(exog), exog @ res1.params[:k_vars], rtol=1e-12)
+        assert_allclose(
+            res1.model.predict(res1.params, exog=exog),
+            res1.params[0] + res1.params[1] * exog[:, 1],
+            rtol=1e-12,
+        )
 
     def test_formula(self):
         res1 = self.res1
         resf = self.resf
         # converges slightly differently why?
-        assert_allclose(res1.params, resf.params,  atol=1e-4) #rtol=2e-5,
+        assert_allclose(res1.params, resf.params,  atol=1e-4)  # rtol=2e-5,
         assert_allclose(res1.bse, resf.bse, rtol=5e-5)
 
         assert_allclose(res1.model.endog, resf.model.endog, rtol=1e-10)
@@ -140,6 +150,16 @@ class CheckTLinearModelMixin:
         resf.f_test(contr)
 
 
+@pytest.mark.parametrize("fix_df", [False, 3])
+def test_no_print(capsys, fix_df):
+    # creating and fitting the model does not write to stdout
+    exog = add_constant(mm.CRSP)
+    mod = TLinearModel(mm.m_marietta, exog, fix_df=fix_df)
+    mod.fit(method="bfgs", disp=False)
+    captured = capsys.readouterr()
+    assert captured.out == ""
+
+
 class TestTModel(CheckTLinearModelMixin):
 
     @classmethod
@@ -147,15 +167,29 @@ class TestTModel(CheckTLinearModelMixin):
         endog = mm.m_marietta
         exog = add_constant(mm.CRSP)
         mod = TLinearModel(endog, exog)
-        res = mod.fit(method='bfgs', disp=False)
-        modf = TLinearModel.from_formula("price ~ CRSP",
-                                data={"price":mm.m_marietta, "CRSP":mm.CRSP})
-        resf = modf.fit(method='bfgs', disp=False)
+        res = mod.fit(method="bfgs", disp=False)
+        with pytest.warns(DeprecationWarning, match="Using"):
+            modf = TLinearModel.from_formula(
+                "price ~ CRSP", data={"price": mm.m_marietta, "CRSP": mm.CRSP}
+            )
+        resf = modf.fit(method="bfgs", disp=False)
         from .results_tmodel import res_t_dfest as res2
         cls.res2 = res2
         cls.res1 = res  # take from module scope temporarily
         cls.resf = resf
         cls.k_extra = 2
+
+    def test_loglike(self):
+        # log-likelihood of the t distribution with location exog @ beta
+        mod = self.res1.model
+        params = np.array([-0.005, 1.2, 4.0, 0.05])
+        loc = params[0] + params[1] * mm.CRSP
+        llobs = stats.t.logpdf(mm.m_marietta, params[2], loc=loc, scale=params[3])
+        assert_allclose(mod.nloglikeobs(params), -llobs, rtol=1e-12)
+        assert_allclose(mod.loglike(params), llobs.sum(), rtol=1e-12)
+        # the sign of the scale is ignored
+        params[3] *= -1
+        assert_allclose(mod.loglike(params), llobs.sum(), rtol=1e-12)
 
 
 class TestTModelFixed:
@@ -165,17 +199,44 @@ class TestTModelFixed:
         endog = mm.m_marietta
         exog = add_constant(mm.CRSP)
         mod = TLinearModel(endog, exog, fix_df=3)
-        res = mod.fit(method='bfgs', disp=False)
-        modf = TLinearModel.from_formula("price ~ CRSP",
-                                data={"price":mm.m_marietta, "CRSP":mm.CRSP},
-                                fix_df=3)
-        resf = modf.fit(method='bfgs', disp=False)
-        #TODO: no reference results yet
-        #from results_tmodel import res_t_dfest as res2
-        #cls.res2 = res2
+        res = mod.fit(method="bfgs", disp=False)
+        with pytest.warns(DeprecationWarning, match="Using"):
+            modf = TLinearModel.from_formula(
+                "price ~ CRSP", data={"price": mm.m_marietta, "CRSP": mm.CRSP}, fix_df=3
+            )
+        resf = modf.fit(method="bfgs", disp=False)
+        # TODO: no reference results yet
+        # from results_tmodel import res_t_dfest as res2
+        # cls.res2 = res2
         cls.res1 = res  # take from module scope temporarily
         cls.resf = resf
         cls.k_extra = 1
+
+    def test_loglike(self):
+        # df is fixed at 3, the parameters are (const, slope, scale)
+        mod = self.res1.model
+        assert mod.exog_names == ["const", "x1", "scale"]
+        params = np.array([-0.005, 1.2, 0.05])
+        loc = params[0] + params[1] * mm.CRSP
+        llobs = stats.t.logpdf(mm.m_marietta, 3, loc=loc, scale=params[2])
+        assert_allclose(mod.loglike(params), llobs.sum(), rtol=1e-12)
+
+    def test_fit(self):
+        # direct maximization of the t log-likelihood with df = 3
+        def nloglike(params):
+            loc = params[0] + params[1] * mm.CRSP
+            return -stats.t.logpdf(mm.m_marietta, 3, loc=loc, scale=params[2]).sum()
+
+        res1 = self.res1
+        res_direct = optimize.minimize(
+            nloglike, [0.0, 1.0, 0.05], method="BFGS", options={"gtol": 1e-8}
+        )
+        # agreement limited by the convergence tolerance of both optimizers
+        assert_allclose(res1.params, res_direct.x, rtol=1e-4)
+        assert_allclose(res1.llf, -res_direct.fun, rtol=1e-9)
+        nobs = len(mm.m_marietta)
+        assert res1.df_resid == nobs - 3
+        assert_allclose(self.resf.params, res1.params, rtol=1e-4)
 
     @pytest.mark.smoke
     def test_smoke(self):  # TODO: break into well-scoped tests

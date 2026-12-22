@@ -1,0 +1,4 @@
+- :class:`~statsmodels.genmod.qif.QIF` works with ``missing="drop"``, and
+  ``QIF.from_formula`` with data that has missing values. Both raised a
+  ``ValueError`` that ``groups`` and ``endog`` have different lengths.
+  :pr:`11722`

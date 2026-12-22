@@ -1,0 +1,3 @@
+- ``TransfGumbel.deriv2`` works for a non-integer ``theta``. It returned a
+  complex number for a scalar ``t`` and nan with an "invalid value" warning for
+  an array ``t``. The Gumbel copula was not affected. :pr:`12021`

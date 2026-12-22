@@ -1,0 +1,4 @@
+- Document that the truncated count models drop the observations at or below
+  the truncation point, how ``y_values`` is used, and that
+  ``HurdleCountModel`` does not support ``offset`` and ``exposure``.
+  :pr:`11981`

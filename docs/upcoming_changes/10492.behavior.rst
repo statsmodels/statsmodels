@@ -1,0 +1,7 @@
+- Reducing ``df_resid`` on the model or results to account for absorbed
+  fixed effects now increases the small sample correction for
+  ``cov_type="cluster"`` and ``"hac-*"`` and the corresponding ``cov_*``
+  functions in ``statsmodels.stats.sandwich_covariance``. Among the ``"HC*"``
+  estimators, ``"HC1"`` already uses ``df_resid``. Models fitted with
+  frequency weights retain the ``nobs - k_params`` correction.
+  :issue:`9253`, :pr:`10492`

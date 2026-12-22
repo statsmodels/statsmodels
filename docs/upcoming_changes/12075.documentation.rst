@@ -1,0 +1,6 @@
+- Correct the options documented in ``fit_l1_slsqp``, the solver of
+  ``fit_regularized`` with ``method="l1"`` of the discrete models: the penalty
+  weight is read from ``alpha_rescaled``, the default ``acc`` is 1e-10,
+  ``retall`` prints the iterations instead of returning them, and
+  ``qc_verbose`` adds the report of the optimality check to the warning.
+  :pr:`12075`

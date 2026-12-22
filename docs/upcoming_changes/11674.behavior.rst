@@ -1,0 +1,5 @@
+- :meth:`~statsmodels.genmod.generalized_linear_model.GLMResults.get_distribution`
+  uses ``exposure`` and ``offset`` of new observations in the predicted mean.
+  They were passed to ``predict`` by position, so an ``offset`` was used as
+  the exposure, an array ``exposure`` raised a ``ValueError`` and a scalar
+  ``exposure`` was ignored. :pr:`11674`

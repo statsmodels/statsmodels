@@ -1,0 +1,4 @@
+- ``vcp_p`` and ``fe_p`` of ``BinomialBayesMixedGLM`` and
+  ``PoissonBayesMixedGLM`` (and of their ``from_formula``) raise a
+  ``ValueError`` for 0 or NaN, which gave NaN or infinite log posteriors and a
+  fit of zeros. :pr:`11789`

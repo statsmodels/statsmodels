@@ -1,0 +1,7 @@
+- ``QIF`` estimates the scale from the Pearson residuals, as ``GLM`` does,
+  instead of the raw residuals, so ``QIFResults.scale`` changes for ``Gamma``,
+  ``InverseGaussian`` and the other families with an estimated scale except
+  ``Gaussian``; the scale of ``Binomial`` and ``Poisson`` stays 1, and the
+  parameters and standard errors do not change. ``QIF.estimate_scale`` called
+  before ``fit`` uses the number of columns of ``exog`` as degrees of freedom;
+  it used the second row of ``exog`` and returned an array. :pr:`11816`

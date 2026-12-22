@@ -1,11 +1,12 @@
 import numpy as np
 
-from statsmodels.tools.validation import PandasWrapper, array_like
+from statsmodels.tools.validation import PandasWrapper, array_like, float_like
+from statsmodels.tsa.filters.filtertools import CycleTrendResult
 
 # the data is sampled quarterly, so cut-off frequency of 18
 
 # Wn is normalized cut-off freq
-#Cutoff frequency is that frequency where the magnitude response of the filter
+# Cutoff frequency is that frequency where the magnitude response of the filter
 # is sqrt(1/2.). For butter, the normalized cutoff frequency Wn must be a
 # number between  0 and 1, where 1 corresponds to the Nyquist frequency, p
 # radians per sample.
@@ -14,37 +15,46 @@ from statsmodels.tools.validation import PandasWrapper, array_like
 # NOTE: uses a loop, could probably be sped-up for very large datasets
 def cffilter(x, low=6, high=32, drift=True):
     """
-    Christiano Fitzgerald asymmetric, random walk filter.
+    Christiano Fitzgerald asymmetric, random walk filter
 
     Parameters
     ----------
     x : array_like
         The 1 or 2d array to filter. If 2d, variables are assumed to be in
         columns.
-    low : float
+    low : float, optional
         Minimum period of oscillations. Features below low periodicity are
         filtered out. Default is 6 for quarterly data, giving a 1.5 year
         periodicity.
-    high : float
+    high : float, optional
         Maximum period of oscillations. Features above high periodicity are
         filtered out. Default is 32 for quarterly data, giving an 8 year
         periodicity.
-    drift : bool
-        Whether or not to remove a trend from the data. The trend is estimated
-        as np.arange(nobs)*(x[-1] - x[0])/(len(x)-1).
+    drift : bool, optional
+        Whether to remove the drift line
+        ``np.arange(nobs) * (x[-1] - x[0]) / (nobs - 1)``, where nobs is the
+        number of observations, from x before filtering. The default is True.
+        The drift line is zero at the first observation and ``x[-1] - x[0]``
+        at the last.
 
     Returns
     -------
-    cycle : array_like
-        The features of x between the periodicities low and high.
-    trend : array_like
-        The trend in the data with the cycles removed.
+    CycleTrendResult
+        A result object with fields:
+
+        cycle : ndarray, Series, or DataFrame
+            The features of x between the periodicities low and high.
+        trend : ndarray, Series, or DataFrame
+            The series that is filtered less the cycle. If drift is True, the
+            series that is filtered is x less the drift line, so the trend
+            does not contain the drift line, and cycle + trend + drift line
+            is x. If drift is False, cycle + trend is x.
 
     See Also
     --------
     statsmodels.tsa.filters.bk_filter.bkfilter
         Baxter-King filter.
-    statsmodels.tsa.filters.bk_filter.hpfilter
+    statsmodels.tsa.filters.hp_filter.hpfilter
         Hodrick-Prescott filter.
     statsmodels.tsa.seasonal.seasonal_decompose
         Decompose a time series using moving averages.
@@ -61,8 +71,8 @@ def cffilter(x, low=6, high=32, drift=True):
     >>> import statsmodels.api as sm
     >>> import pandas as pd
     >>> dta = sm.datasets.macrodata.load_pandas().data
-    >>> index = pd.DatetimeIndex(start='1959Q1', end='2009Q4', freq='Q')
-    >>> dta.set_index(index, inplace=True)
+    >>> index = pd.period_range('1959Q1', '2009Q3', freq='Q')
+    >>> dta = dta.set_axis(index)
 
     >>> cf_cycles, cf_trend = sm.tsa.filters.cffilter(dta[["infl", "unemp"]])
 
@@ -73,12 +83,19 @@ def cffilter(x, low=6, high=32, drift=True):
 
     .. plot:: plots/cff_plot.py
     """
-    #TODO: cythonize/vectorize loop?, add ability for symmetric filter,
+    # TODO: cythonize/vectorize loop?, add ability for symmetric filter,
     #      and estimates of theta other than random walk.
-    if low < 2:
+    low = float_like(low, "low")
+    high = float_like(high, "high")
+    if not low >= 2:
         raise ValueError("low must be >= 2")
+    if not low < high:
+        raise ValueError(
+            f"low ({low}) must be less than high ({high}); the filter passes "
+            "oscillations with periods between the two"
+        )
     pw = PandasWrapper(x)
-    x = array_like(x, 'x', ndim=2)
+    x = array_like(x, "x", ndim=2)
     nobs, nseries = x.shape
     a = 2*np.pi/high
     b = 2*np.pi/low
@@ -101,12 +118,6 @@ def cffilter(x, low=6, high=32, drift=True):
 
     cycle, trend = y.squeeze(), x.squeeze() - y
 
-    return pw.wrap(cycle, append='cycle'), pw.wrap(trend, append='trend')
-
-
-if __name__ == "__main__":
-    import statsmodels as sm
-    dta = sm.datasets.macrodata.load().data[['infl','tbilrate']].view((float,2))[1:]
-    cycle, trend = cffilter(dta, 6, 32, drift=True)
-    dta = sm.datasets.macrodata.load().data['tbilrate'][1:]
-    cycle2, trend2 = cffilter(dta, 6, 32, drift=True)
+    return CycleTrendResult(
+        pw.wrap(cycle, append="cycle"), pw.wrap(trend, append="trend")
+    )

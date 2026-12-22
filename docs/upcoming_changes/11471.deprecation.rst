@@ -1,0 +1,6 @@
+- More ``model_names`` than results in ``summary_col``, empty
+  values that are not sequences (``0``, ``False``, ``""``) for
+  its sequence arguments, and flags that are not bools are
+  deprecated.
+  They are used as before and give a ``FutureWarning``, and will raise
+  an error after statsmodels 0.18 is released. :pr:`11471`

@@ -1,0 +1,4 @@
+- The index of the ``statecrime`` dataset has no trailing space in "Kansas",
+  "Kentucky" and "Montana", so ``data.loc["Kansas"]`` works and plots that
+  label points by state show the names without a space. Selecting those rows
+  by the old labels, with the space, raises a ``KeyError``. :pr:`12045`

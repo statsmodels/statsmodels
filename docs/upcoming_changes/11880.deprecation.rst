@@ -1,0 +1,4 @@
+- ``movorder``, ``movmean``, ``movvar``, ``movmoment`` and ``expandarr`` of
+  ``statsmodels.sandbox.tsa.movstat`` are deprecated and will be removed in
+  statsmodels 0.18.0. Use the filters of ``scipy.ndimage`` or pandas' rolling
+  windows; some results are known to have the wrong length. :pr:`11880`

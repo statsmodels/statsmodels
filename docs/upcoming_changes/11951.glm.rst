@@ -1,0 +1,4 @@
+- The results of ``Poisson.fit_constrained`` with a robust ``cov_type`` report
+  that ``cov_type``, its ``cov_kwds`` and its "Covariance Type" in the
+  summary. The standard errors were robust, but the results said "nonrobust".
+  :pr:`11951`

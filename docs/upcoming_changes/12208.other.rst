@@ -1,0 +1,12 @@
+- ``params_transform_univariate`` in
+  ``statsmodels.base._prediction_inference`` uses ``transform`` as an alias
+  of ``link``, as documented. Before, ``transform`` was ignored, and
+  ``transform`` without ``link`` raised ``AttributeError``. :issue:`2699`, :pr:`12208`
+- ``get_prediction_linear`` in ``statsmodels.base._prediction_inference``
+  uses the ``index`` it is given to select the covariance of the parameters
+  of exog. Before, it replaced it with the first parameters, which gave
+  wrong standard errors when the parameters of exog are not the first ones.
+  ``get_prediction`` does not pass ``index``, so its results do not change. :pr:`12208`
+- The verbose report of the optimality check that
+  ``fit_regularized(method="l1", qc_verbose=True)`` adds to its
+  ``ConvergenceWarning`` keeps its first header line. :pr:`12208`

@@ -1,0 +1,4 @@
+- ``GMM`` converts a pandas ``instrument`` to an array, as ``endog`` and
+  ``exog`` are. With a DataFrame instrument, a fit warned about 1,000 times
+  with pandas 3 (``Pandas4Warning``), and the estimates differed from those of
+  an ndarray. :pr:`11907`

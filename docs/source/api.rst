@@ -28,6 +28,7 @@ Regression
    ~statsmodels.regression.linear_model.WLS
    ~statsmodels.regression.linear_model.GLS
    ~statsmodels.regression.linear_model.GLSAR
+   ~statsmodels.regression.penalized.TheilGLS
    ~statsmodels.regression.recursive_ls.RecursiveLS
    ~statsmodels.regression.rolling.RollingOLS
    ~statsmodels.regression.rolling.RollingWLS
@@ -94,6 +95,7 @@ Other Models
    ~statsmodels.duration.survfunc.SurvfuncRight
    ~statsmodels.duration.hazard_regression.PHReg
    ~statsmodels.regression.quantile_regression.QuantReg
+   ~statsmodels.regression.quantile_regression.QuantRegSmoothed
    ~statsmodels.robust.robust_linear_model.RLM
    ~statsmodels.othermod.betareg.BetaModel
 
@@ -118,6 +120,9 @@ Tools
 .. autosummary::
 
    ~statsmodels.__init__.test
+   ~statsmodels.set_option
+   ~statsmodels.get_option
+   ~statsmodels.option_context
    ~statsmodels.tools.tools.add_constant
    ~statsmodels.iolib.smpickle.load_pickle
    ~statsmodels.tools.print_version.show_versions
@@ -140,6 +145,7 @@ Statistics and Tests
    ~statsmodels.tsa.stattools.ccovf
    ~statsmodels.tsa.stattools.coint
    ~statsmodels.tsa.stattools.kpss
+   ~statsmodels.tsa.stattools.leybourne
    ~statsmodels.tsa.stattools.pacf
    ~statsmodels.tsa.stattools.pacf_ols
    ~statsmodels.tsa.stattools.pacf_yw
@@ -198,6 +204,7 @@ Filters and Decompositions
    ~statsmodels.tsa.seasonal.MSTL
    ~statsmodels.tsa.filters.bk_filter.bkfilter
    ~statsmodels.tsa.filters.cf_filter.cffilter
+   ~statsmodels.tsa.filters.hamilton_filter.hamilton_filter
    ~statsmodels.tsa.filters.hp_filter.hpfilter
 
 Markov Regime Switching Models
@@ -254,6 +261,7 @@ details.
    ~statsmodels.formula.api.wls
    ~statsmodels.formula.api.ols
    ~statsmodels.formula.api.glsar
+   ~statsmodels.formula.api.theilgls
    ~statsmodels.formula.api.mixedlm
    ~statsmodels.formula.api.glm
    ~statsmodels.formula.api.gee

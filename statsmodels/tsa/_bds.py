@@ -17,6 +17,8 @@ LeBaron, Blake. 1997.
 Studies in Nonlinear Dynamics & Econometrics 2 (2) (January 1).
 """
 
+import warnings
+
 import numpy as np
 from scipy import stats
 
@@ -29,32 +31,60 @@ def distance_indicators(x, epsilon=None, distance=1.5):
 
     Parameters
     ----------
-    x : 1d array
+    x : array_like
         observations of time series for which heaviside distance indicators
-        are calculated
-    epsilon : scalar, optional
-        the threshold distance to use in calculating the heaviside indicators
-    distance : scalar, optional
+        are calculated. Must be 1-D.
+
+        .. deprecated:: 0.16.0
+
+           Input with more than one dimension is deprecated. After
+           statsmodels 0.18 is released, a column with shape (nobs, 1)
+           will give the result of the 1-D series, and other input with
+           more than one dimension will raise a ValueError.
+    epsilon : float, optional
+        the threshold distance to use in calculating the heaviside
+        indicators. If not provided, computed as ``distance`` times the
+        standard deviation of ``x``
+    distance : float, optional
         if epsilon is omitted, specifies the distance multiplier to use when
         computing it
 
     Returns
     -------
-    indicators : 2d array
-        matrix of distance threshold indicators
+    indicators : ndarray
+        The (nobs, nobs) boolean matrix of distance threshold indicators,
+        which is True where the absolute difference of two observations is
+        less than ``epsilon``.
 
     Notes
     -----
-    Since this can be a very large matrix, use np.int8 to save some space.
+    Since this can be a very large matrix, it is stored as bool to save
+    some space.
     """
-    x = array_like(x, 'x')
+    x = array_like(x, "x")
+    if x.ndim > 1:
+        # A column gives an (nobs, nobs, 1) array, and k columns the
+        # indicators of each column with one epsilon, (nobs, nobs, k)
+        if x.ndim == 2 and x.shape[1] == 1:
+            future = (
+                "After statsmodels 0.18 is released, a column with shape "
+                "(nobs, 1) will give the (nobs, nobs) result of the 1-D series."
+            )
+        else:
+            future = "It will raise a ValueError after statsmodels 0.18 is released."
+        warnings.warn(
+            f"x must be 1-D. Passing an array with {x.ndim} dimensions is "
+            f"deprecated. {future}",
+            FutureWarning,
+            stacklevel=2,
+        )
 
     if epsilon is not None and epsilon <= 0:
         raise ValueError("Threshold distance must be positive if specified."
-                         " Got epsilon of %f" % epsilon)
+                         f" Got epsilon of {epsilon:f}")
     if distance <= 0:
         raise ValueError("Threshold distance must be positive."
-                         " Got distance multiplier %f" % distance)
+                         f" Got distance multiplier {distance:f}")
 
     # TODO: add functionality to select epsilon optimally
     # TODO: and/or compute for a range of epsilons in [0.5*s, 2.0*s]?
@@ -69,7 +99,7 @@ def correlation_sum(indicators, embedding_dim):
     """
     Calculate a correlation sum
 
-    Useful as an estimator of a correlation integral
+    Useful as an estimator of a correlation integral.
 
     Parameters
     ----------
@@ -82,13 +112,13 @@ def correlation_sum(indicators, embedding_dim):
     -------
     corrsum : float
         Correlation sum
-    indicators_joint
+    indicators_joint : ndarray
         matrix of joint-distance-threshold indicators
     """
     if not indicators.ndim == 2:
-        raise ValueError('Indicators must be a matrix')
+        raise ValueError("Indicators must be a matrix")
     if not indicators.shape[0] == indicators.shape[1]:
-        raise ValueError('Indicator matrix must be symmetric (square)')
+        raise ValueError("Indicator matrix must be symmetric (square)")
 
     if embedding_dim == 1:
         indicators_joint = indicators
@@ -107,7 +137,7 @@ def correlation_sums(indicators, max_dim):
 
     Parameters
     ----------
-    indicators : 2d array
+    indicators : ndarray
         matrix of distance threshold indicators
     max_dim : int
         maximum embedding dimension
@@ -115,7 +145,8 @@ def correlation_sums(indicators, max_dim):
     Returns
     -------
     corrsums : ndarray
-        Correlation sums
+        The correlation sums for the embedding dimensions 1, ..., max_dim,
+        of shape (1, max_dim).
     """
 
     corrsums = np.zeros((1, max_dim))
@@ -140,8 +171,11 @@ def _var(indicators, max_dim):
 
     Returns
     -------
-    variances : float
-        Variance of BDS effect
+    variances : ndarray
+        Variance of the BDS effect for each embedding dimension from 2 to
+        max_dim.
+    k : float
+        Intermediate probability estimate used in the variance calculation.
     """
     nobs = len(indicators)
     corrsum_1dim, _ = correlation_sum(indicators, 1)
@@ -169,22 +203,26 @@ def bds(x, max_dim=2, epsilon=None, distance=1.5):
 
     Parameters
     ----------
-    x : ndarray
+    x : array_like
         Observations of time series for which bds statistics is calculated.
-    max_dim : int
+    max_dim : int, optional
         The maximum embedding dimension.
-    epsilon : {float, None}, optional
+    epsilon : float, optional
         The threshold distance to use in calculating the correlation sum.
+        If not provided, computed as ``distance`` times the standard
+        deviation of ``x``.
     distance : float, optional
         Specifies the distance multiplier to use when computing the test
         statistic if epsilon is omitted.
 
     Returns
     -------
-    bds_stat : float
-        The BDS statistic.
-    pvalue : float
-        The p-values associated with the BDS statistic.
+    bds_stat : ndarray
+        The BDS statistic for each embedding dimension 2, ..., max_dim, of
+        shape (max_dim - 1,). It is 0-dimensional if max_dim is 2.
+    pvalue : ndarray
+        The p-values associated with the BDS statistic, of the same shape
+        as ``bds_stat``.
 
     Notes
     -----
@@ -201,12 +239,12 @@ def bds(x, max_dim=2, epsilon=None, distance=1.5):
     required to calculate the m-histories:
     x_t^m = (x_t, x_{t-1}, ... x_{t-(m-1)})
     """
-    x = array_like(x, 'x', ndim=1)
+    x = array_like(x, "x", ndim=1)
     nobs_full = len(x)
 
     if max_dim < 2 or max_dim >= nobs_full:
         raise ValueError("Maximum embedding dimension must be in the range"
-                         " [2,len(x)-1]. Got %d." % max_dim)
+                         f" [2,len(x)-1]. Got {max_dim:d}.")
 
     # Cache the indicators
     indicators = distance_indicators(x, epsilon, distance)

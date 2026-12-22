@@ -1,0 +1,5 @@
+- The docstring of ``GLM.fit_regularized`` states the defaults of ``alpha`` (0,
+  no penalty) and ``refit`` (False), and that the defaults of the
+  ``elastic_net`` options apply to the coordinate descent that is used for
+  ``L1_wt`` other than 0. With ``L1_wt=0``, ``maxiter``, ``cnvrg_tol``,
+  ``zero_tol`` and ``refit`` are ignored. :pr:`10567`

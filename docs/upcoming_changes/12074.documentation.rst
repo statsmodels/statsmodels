@@ -1,0 +1,4 @@
+- Correct the docstring of ``LikelihoodModelResults``: ``params`` is an
+  ndarray that is 2-dimensional for models with several equations, such as
+  ``MNLogit``, and the keyword arguments ``use_t``, ``cov_type`` and
+  ``cov_kwds`` are documented. :pr:`12074`

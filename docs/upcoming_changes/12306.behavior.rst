@@ -1,0 +1,5 @@
+- ``cov2corr``, ``corr2cov`` and ``se_cov`` convert a masked array or another
+  subclass of ndarray to an ndarray, so a mask is ignored (masked values are
+  used like the others) and the result is an ndarray. ``corr2cov`` of an
+  integer ``corr`` and ``std`` is floating point, and ``se_cov`` of an ``int8``
+  or ``uint8`` covariance is no longer computed in half precision. :pr:`12306`

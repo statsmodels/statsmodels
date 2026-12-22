@@ -1,0 +1,3 @@
+- The summary of ``ConditionalPoisson`` results is titled "Conditional Poisson
+  Model Regression Results" instead of "Conditional Logit Model Regression
+  Results". :pr:`11970`

@@ -1,0 +1,6 @@
+- ``ConditionalMNLogit`` results count only the ``exog.shape[1] * (k_cat - 1)``
+  estimated parameters in ``aic``, ``bic`` and ``info_criteria``. They also
+  counted ``k_cat - 1`` intercepts, which the conditional model does not
+  have, so ``aic`` falls by ``2 * (k_cat - 1)`` and ``bic`` by
+  ``(k_cat - 1) * log(nobs)``. The model's ``k_params`` is the number of
+  parameters; it was ``exog.shape[1]``. :pr:`12419`

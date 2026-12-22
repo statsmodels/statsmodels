@@ -1,0 +1,5 @@
+- Models no longer raise ``ValueError: The indices for endog and exog are not
+  aligned`` when pandas ``endog`` and ``exog`` hold the same row labels in
+  another order, or one of them has the default index: ``exog`` is reordered to
+  ``endog`` or paired by position. Other labels still raise, with a message
+  that names them. :pr:`12430`

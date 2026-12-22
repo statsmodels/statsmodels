@@ -1,0 +1,14 @@
+- ``DescStatUV.test_var``, ``DescStatUV.test_kurt``,
+  ``DescStatUV.test_joint_skew_kurt``, ``DescStatMV.test_corr``,
+  ``ANOVA.compute_ANOVA`` and, when every parameter is tested,
+  ``OLSResults.el_test``, ``OriginResults.el_test`` and
+  ``AFTResults.test_beta`` return a statistic of ``inf``, a p-value of 0 and
+  nan weights for a hypothesis that no positive weights on the observations
+  meet, where the empirical likelihood ratio is 0. Such hypotheses are a
+  variance that is negative or larger than the square of half the range, an
+  excess kurtosis below -2 or below the squared skewness minus 2, a
+  correlation outside [-1, 1], a common mean outside the range of a group
+  (``compute_ANOVA`` then reports a nan common mean), or regression
+  parameters outside the convex hull of the estimating equations. These
+  tests returned a large finite statistic that depended on the iteration
+  limit of the Newton iteration for the Lagrange multiplier. :pr:`12360`

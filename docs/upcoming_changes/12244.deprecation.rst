@@ -1,0 +1,24 @@
+- Complex data with a nonzero imaginary part are deprecated in more functions
+  and classes: ``BoxCox.transform_boxcox`` and ``BoxCox.untransform_boxcox``,
+  ``ate_ipw``, ``MixtureDistribution.pdf`` and ``MixtureDistribution.cdf``,
+  ``median``, ``cov_weighted`` and ``CovM`` in ``robust.covariance``,
+  ``scale_trimmed``, ``scale_tau``, ``estimate_location``,
+  ``corr_nearest_factor``, ``cov_nearest_factor_homog``, ``cov_nearest``,
+  ``corr_nearest``, ``corr_clipped``, ``cov2corr``, ``se_cov``,
+  ``combine_effects``, ``corr_quadrant``, ``FactoredPSDMatrix``,
+  ``GaussianMultivariateKernel.call``, ``S_white_simple``, ``S_hac_simple``,
+  ``S_nw_panel``, ``sumofsq``, ``fdrcorrection``, ``fdrcorrection_twostage``,
+  ``Contrast``, ``wald_test_noncent_generic``, ``procrustes``,
+  ``target_rotation``, ``rotate_factors``, ``rv_discrete_float``,
+  ``prob_larger_ordinal_choice``, ``prob_larger_2ordinal``,
+  ``cov_multinomial``, ``var_multinomial``, ``ztest``, ``zconfint``, ``ztost``,
+  ``trim_mean``, ``TrimmedMean`` in ``stats.robust_compare``, ``lilliefors``,
+  the breakpoints ``x`` of ``StepFunction``, ``ECDF``, ``ECDFDiscrete``,
+  ``BernsteinDistribution``, ``BernsteinDistributionUV``,
+  ``CumIncidenceRight``, the ``density`` method of the kernels in
+  ``nonparametric.kde_kernels``, and the asymmetric kernels ``kernel_pdf_*``
+  and ``kernel_cdf_*`` used by ``pdf_kernel_asym`` and ``cdf_kernel_asym``.
+  Most of them returned complex results without a warning, and some dropped the
+  imaginary part with only a ``ComplexWarning``. They give a ``FutureWarning``
+  and will raise a ``TypeError`` after statsmodels 0.18 is released.
+  :pr:`12244`

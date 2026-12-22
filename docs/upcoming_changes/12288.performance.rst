@@ -1,0 +1,5 @@
+- ``ConditionalLogit`` evaluates the groups with exactly one event, as in
+  matched case-control and discrete-choice data, together by group size
+  instead of one group at a time, so that the log-likelihood, score, fit
+  and regularized fit of data with many such groups are much faster. The
+  results are unchanged up to rounding. :pr:`12288`

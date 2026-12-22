@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """ Pickand's dependence functions as generators for EV-copulas
 
 
@@ -11,15 +10,44 @@ License: BSD-3
 
 import numpy as np
 from scipy import stats
-from statsmodels.tools.numdiff import _approx_fprime_cs_scalar, approx_hess
+
+from statsmodels.tools.numdiff import (
+    _approx_fprime_cs_scalar,
+    _approx_fprime_scalar,
+    approx_hess,
+)
+from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _to_float
 
 
 class PickandDependence:
+    """Base class for Pickands dependence functions for EV-copulas.
+
+    Subclasses implement ``evaluate`` (the dependence function itself) and
+    may override ``deriv`` and ``deriv2`` with closed-form derivatives;
+    otherwise these fall back to numerical differentiation.
+    """
 
     def __call__(self, *args, **kwargs):
         return self.evaluate(*args, **kwargs)
 
     def evaluate(self, t, *args):
+        """Evaluate the Pickands dependence function.
+
+        Parameters
+        ----------
+        t : array_like
+            Value(s) in [0, 1] at which the dependence function is
+            evaluated.
+        *args
+            Shape parameters of the dependence function. The number and
+            meaning of these depends on the specific dependence function.
+
+        Returns
+        -------
+        ndarray or float
+            Value(s) of the Pickands dependence function at `t`.
+        """
         raise NotImplementedError
 
     def deriv(self, t, *args):
@@ -27,43 +55,63 @@ class PickandDependence:
 
         implemented through numerical differentiation
         """
-        t = np.atleast_1d(t)
-        return _approx_fprime_cs_scalar(t, self.evaluate)
+        if not args:
+            t = np.atleast_1d(t)
+            return _approx_fprime_cs_scalar(t, self.evaluate)
+        # Complex step derivatives need an evaluate that accepts complex
+        # arguments, the t distribution of scipy (TEV) does not.
+        return _approx_fprime_scalar(t, self.evaluate, args=args, centered=True)
 
     def deriv2(self, t, *args):
         """Second derivative of the dependence function
 
         implemented through numerical differentiation
         """
-        if np.size(t) == 1:
-            d2 = approx_hess([t], self.evaluate, args=args)[0]
-        else:
-            d2 = np.array([approx_hess([ti], self.evaluate, args=args)[0, 0]
-                           for ti in t])
+        t = np.asarray(t)
+        d2 = np.array([approx_hess([ti], self.evaluate, args=args)[0, 0]
+                       for ti in t.ravel()]).reshape(t.shape)
         return d2
 
 
 class AsymLogistic(PickandDependence):
-    '''asymmetric logistic model of Tawn 1988
+    """asymmetric logistic model of Tawn 1988
 
     special case: a1=a2=1 : Gumbel
 
     restrictions:
      - theta in (0,1]
      - a1, a2 in [0,1]
-    '''
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `theta` is converted to double in `deriv2`. With a uint8
+       `theta` the result could be wrong.
+    """
     k_args = 3
 
-    def _check_args(self, a1, a2, theta):
-        condth = (theta > 0) and (theta <= 1)
-        conda1 = (a1 >= 0) and (a1 <= 1)
-        conda2 = (a2 >= 0) and (a2 <= 1)
-        return condth and conda1 and conda2
-
     def evaluate(self, t, a1, a2, theta):
+        """Evaluate the asymmetric logistic Pickands dependence function.
 
-        # if not np.all(_check_args(a1, a2, theta)):
-        #    raise ValueError('invalid args')
+        Parameters
+        ----------
+        t : array_like
+            Value(s) in [0, 1] at which the dependence function is
+            evaluated.
+        a1 : float
+            Asymmetry parameter, restricted to [0, 1].
+        a2 : float
+            Asymmetry parameter, restricted to [0, 1].
+        theta : float
+            Dependence parameter, restricted to (0, 1].
+
+        Returns
+        -------
+        ndarray or float
+            Value(s) of the Pickands dependence function at `t`.
+        """
+        t = array_like(t, "t", dtype=None, mindim=0)
 
         transf = (1 - a2) * (1-t)
         transf += (1 - a1) * t
@@ -72,6 +120,7 @@ class AsymLogistic(PickandDependence):
         return transf
 
     def deriv(self, t, a1, a2, theta):
+        t = array_like(t, "t", dtype=None, mindim=0)
         b = theta
 
         d1 = ((a1 * (a1 * t)**(1/b - 1) - a2 * (a2 * (1 - t))**(1/b - 1)) *
@@ -79,6 +128,8 @@ class AsymLogistic(PickandDependence):
         return d1
 
     def deriv2(self, t, a1, a2, theta):
+        theta = _to_float(theta)
+        t = array_like(t, "t", dtype=None, mindim=0)
         b = theta
         d2 = ((1 - b) * (a1 * t)**(1/b) * (a2 * (1 - t))**(1/b) *
               ((a1 * t)**(1/b) + (a2 * (1 - t))**(1/b))**(b - 2)
@@ -90,25 +141,45 @@ transform_tawn = AsymLogistic()
 
 
 class AsymNegLogistic(PickandDependence):
-    '''asymmetric negative logistic model of Joe 1990
+    """asymmetric negative logistic model of Joe 1990
 
     special case:  a1=a2=1 : symmetric negative logistic of Galambos 1978
 
     restrictions:
      - theta in (0,inf)
      - a1, a2 in (0,1]
-    '''
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `theta` is converted to double. With a uint8 `theta` the
+       results could be wrong.
+    """
     k_args = 3
 
-    def _check_args(self, a1, a2, theta):
-        condth = (theta > 0)
-        conda1 = (a1 > 0) and (a1 <= 1)
-        conda2 = (a2 > 0) and (a2 <= 1)
-        return condth and conda1 and conda2
-
     def evaluate(self, t, a1, a2, theta):
-        # if not np.all(self._check_args(a1, a2, theta)):
-        #     raise ValueError('invalid args')
+        """Evaluate the asymmetric negative logistic dependence function.
+
+        Parameters
+        ----------
+        t : array_like
+            Value(s) in [0, 1] at which the dependence function is
+            evaluated.
+        a1 : float
+            Asymmetry parameter, restricted to (0, 1].
+        a2 : float
+            Asymmetry parameter, restricted to (0, 1].
+        theta : float
+            Dependence parameter, restricted to (0, inf).
+
+        Returns
+        -------
+        ndarray or float
+            Value(s) of the Pickands dependence function at `t`.
+        """
+        theta = _to_float(theta)
+        t = array_like(t, "t", dtype=None, mindim=0)
 
         a1, a2 = a2, a1
         transf = 1 - ((a1 * (1-t))**(-1./theta) +
@@ -116,6 +187,8 @@ class AsymNegLogistic(PickandDependence):
         return transf
 
     def deriv(self, t, a1, a2, theta):
+        theta = _to_float(theta)
+        t = array_like(t, "t", dtype=None, mindim=0)
         a1, a2 = a2, a1
         m1 = -1 / theta
         m2 = m1 - 1
@@ -128,6 +201,8 @@ class AsymNegLogistic(PickandDependence):
         return d1
 
     def deriv2(self, t, a1, a2, theta):
+        theta = _to_float(theta)
+        t = array_like(t, "t", dtype=None, mindim=0)
         b = theta
         a1, a2 = a2, a1
         a1tp = (a1 * (1 - t))**(1/b)
@@ -145,7 +220,7 @@ transform_joe = AsymNegLogistic()
 
 
 class AsymMixed(PickandDependence):
-    '''asymmetric mixed model of Tawn 1988
+    """asymmetric mixed model of Tawn 1988
 
     special case:  k=0, theta in [0,1] : symmetric mixed model of
         Tiago de Oliveira 1980
@@ -155,23 +230,48 @@ class AsymMixed(PickandDependence):
      - theta + 3*k > 0
      - theta + k <= 1
      - theta + 2*k <= 1
-    '''
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `theta` is converted to double in `deriv`. With a uint8
+       `theta` the result could be wrong.
+    """
     k_args = 2
 
-    def _check_args(self, theta, k):
-        condth = (theta >= 0)
-        cond1 = (theta + 3*k > 0) and (theta + k <= 1) and (theta + 2*k <= 1)
-        return condth & cond1
-
     def evaluate(self, t, theta, k):
+        """Evaluate the asymmetric mixed Pickands dependence function.
+
+        Parameters
+        ----------
+        t : array_like
+            Value(s) in [0, 1] at which the dependence function is
+            evaluated.
+        theta : float
+            Dependence parameter, restricted to theta > 0 (jointly with
+            `k`, see class restrictions).
+        k : float
+            Shape parameter, restricted jointly with `theta`, see class
+            restrictions.
+
+        Returns
+        -------
+        ndarray or float
+            Value(s) of the Pickands dependence function at `t`.
+        """
+        t = array_like(t, "t", dtype=None, mindim=0)
         transf = 1 - (theta + k) * t + theta * t*t + k * t**3
         return transf
 
     def deriv(self, t, theta, k):
+        theta = _to_float(theta)
+        t = array_like(t, "t", dtype=None, mindim=0)
         d_dt = - (theta + k) + 2 * theta * t + 3 * k * t**2
         return d_dt
 
     def deriv2(self, t, theta, k):
+        t = array_like(t, "t", dtype=None, mindim=0)
         d2_dt2 = 2 * theta + 6 * k * t
         return d2_dt2
 
@@ -181,32 +281,64 @@ transform_tawn2 = AsymMixed()
 
 
 class AsymBiLogistic(PickandDependence):
-    '''bilogistic model of Coles and Tawn 1994, Joe, Smith and Weissman 1992
+    """bilogistic model of Coles and Tawn 1994, Joe, Smith and Weissman 1992
 
     restrictions:
      - (beta, delta) in (0,1)^2 or
      - (beta, delta) in (-inf,0)^2
 
     not vectorized because of numerical integration
-    '''
+    """
     k_args = 2
 
-    def _check_args(self, beta, delta):
-        cond1 = (beta > 0) and (beta <= 1) and (delta > 0) and (delta <= 1)
-        cond2 = (beta < 0) and (delta < 0)
-        return cond1 | cond2
-
     def evaluate(self, t, beta, delta):
-        # if not np.all(_check_args(beta, delta)):
-        #    raise ValueError('invalid args')
+        """Evaluate the bilogistic Pickands dependence function.
+
+        Not vectorized in `t` because of the numerical integration.
+
+        Parameters
+        ----------
+        t : float
+            Value in [0, 1] at which the dependence function is evaluated.
+        beta : float
+            Shape parameter, jointly restricted with `delta` to either
+            (0, 1) or (-inf, 0).
+        delta : float
+            Shape parameter, jointly restricted with `beta` to either
+            (0, 1) or (-inf, 0).
+
+        Returns
+        -------
+        float
+            Value of the Pickands dependence function at `t`.
+        """
+
+        def _term1(w):
+            return (1 - beta) * np.power(w, -beta) * (1-t)
+
+        def _term2(w):
+            return (1 - delta) * np.power(1-w, -delta) * t
 
         def _integrant(w):
-            term1 = (1 - beta) * np.power(w, -beta) * (1-t)
-            term2 = (1 - delta) * np.power(1-w, -delta) * t
-            return np.maximum(term1, term2)
+            return np.maximum(_term1(w), _term2(w))
+
+        def _diff(w):
+            return _term1(w) - _term2(w)
 
         from scipy.integrate import quad
-        transf = quad(_integrant, 0, 1)[0]
+        from scipy.optimize import brentq
+
+        # The two terms are monotonic in opposite directions and cross at
+        # most once. The integrand has a kink at the crossing that the
+        # adaptive quadrature misses if it is close to a boundary, where the
+        # terms are singular. Integrate each side of the kink separately.
+        lower, upper = 1e-300, 1 - 1e-16
+        if _diff(lower) * _diff(upper) < 0:
+            w_cross = brentq(_diff, lower, upper, xtol=1e-14)
+            transf = (quad(_integrant, 0, w_cross)[0] +
+                      quad(_integrant, w_cross, 1)[0])
+        else:
+            transf = quad(_integrant, 0, 1)[0]
         return transf
 
 
@@ -214,38 +346,50 @@ transform_bilogistic = AsymBiLogistic()
 
 
 class HR(PickandDependence):
-    '''model of Huesler Reiss 1989
+    """Model of Huesler Reiss 1989
 
-    special case:  a1=a2=1 : symmetric negative logistic of Galambos 1978
+    The dependence function is
+
+    A(t) = (1 - t) Phi(lamda + log((1 - t) / t) / (2 lamda)) +
+           t Phi(lamda - log((1 - t) / t) / (2 lamda))
+
+    where Phi is the standard normal cdf. The limit lamda -> 0 is complete
+    dependence and the limit lamda -> inf is independence.
 
     restrictions:
-     - lambda in (0,inf)
-    '''
+     - lamda in (0,inf)
+    """
     k_args = 1
 
-    def _check_args(self, lamda):
-        cond = (lamda > 0)
-        return cond
-
     def evaluate(self, t, lamda):
-        # if not np.all(self._check_args(lamda)):
-        #    raise ValueError('invalid args')
+        """Evaluate the Huesler-Reiss Pickands dependence function.
+
+        Parameters
+        ----------
+        t : array_like
+            Value(s) in [0, 1] at which the dependence function is
+            evaluated.
+        lamda : float
+            Dependence parameter, restricted to (0, inf).
+
+        Returns
+        -------
+        ndarray or float
+            Value(s) of the Pickands dependence function at `t`.
+        """
+        t = array_like(t, "t", dtype=None, mindim=0)
 
         term = np.log((1. - t) / t) * 0.5 / lamda
 
         from scipy.stats import norm
+
         # use special if I want to avoid stats import
         transf = ((1 - t) * norm._cdf(lamda + term) +
                   t * norm._cdf(lamda - term))
         return transf
 
-    def _derivs(self, t, lamda, order=(1, 2)):
-        if not isinstance(order, (int, np.integer)):
-            if (1 in order) and (2 in order):
-                order = -1
-            else:
-                raise ValueError("order should be 1, 2, or (1,2)")
-
+    def _derivs(self, t, lamda, order):
+        t = array_like(t, "t", dtype=None, mindim=0)
         dn = 1 / np.sqrt(2 * np.pi)
         a = lamda
         g = np.log((1. - t) / t) * 0.5 / a
@@ -263,25 +407,18 @@ class HR(PickandDependence):
         fd1n = np.exp(-tn**2 / 2) * dn  # stats.norm.pdf(t)
         fd2n = -fd1n * tn
 
-        if order in (1, -1):
+        if order == 1:
             # d1 = g'(t) (-t f'(a - g(t)) - (t - 1) f'(a + g(t))) + f(a - g(t))
             #      - f(a + g(t))
-            d1 = gd1 * (-t * fd1n - (t - 1) * fd1p) + fn - fp
-        if order in (2, -1):
-            # d2 = g'(t)^2 (t f''(a - g(t)) - (t - 1) f''(a + g(t))) +
-            #     (-(t - 1) g''(t) - 2 g'(t)) f'(a + g(t)) -
-            #     (t g''(t) + 2 g'(t)) f'(a - g(t))
-            d2 = (gd1**2 * (t * fd2n - (t - 1) * fd2p) +
-                  (-(t - 1) * gd2 - 2 * gd1) * fd1p -
-                  (t * gd2 + 2 * gd1) * fd1n
-                  )
+            return gd1 * (-t * fd1n - (t - 1) * fd1p) + fn - fp
 
-        if order == 1:
-            return d1
-        elif order == 2:
-            return d2
-        elif order == -1:
-            return (d1, d2)
+        # d2 = g'(t)^2 (t f''(a - g(t)) - (t - 1) f''(a + g(t))) +
+        #     (-(t - 1) g''(t) - 2 g'(t)) f'(a + g(t)) -
+        #     (t g''(t) + 2 g'(t)) f'(a - g(t))
+        return (gd1**2 * (t * fd2n - (t - 1) * fd2p) +
+                (-(t - 1) * gd2 - 2 * gd1) * fd1p -
+                (t * gd2 + 2 * gd1) * fd1n
+                )
 
     def deriv(self, t, lamda):
         return self._derivs(t, lamda, 1)
@@ -295,26 +432,38 @@ transform_hr = HR()
 
 # def transform_tev(t, rho, df):
 class TEV(PickandDependence):
-    '''t-EV model of Demarta and McNeil 2005
+    """t-EV model of Demarta and McNeil 2005
 
     restrictions:
      - rho in (-1,1)
      - x > 0
-    '''
+    """
     k_args = 2
 
-    def _check_args(self, rho, df):
-        x = df  # alias, Genest and Segers use chi, copual package uses df
-        cond1 = (x > 0)
-        cond2 = (rho > 0) and (rho < 1)
-        return cond1 and cond2
-
     def evaluate(self, t, rho, df):
+        """Evaluate the t-EV Pickands dependence function.
+
+        Parameters
+        ----------
+        t : array_like
+            Value(s) in [0, 1] at which the dependence function is
+            evaluated.
+        rho : float
+            Correlation parameter, restricted to (-1, 1).
+        df : float
+            Degrees of freedom parameter (denoted ``x`` or ``chi`` in
+            some references), restricted to > 0.
+
+        Returns
+        -------
+        ndarray or float
+            Value(s) of the Pickands dependence function at `t`.
+        """
+        t = array_like(t, "t", dtype=None, mindim=0)
         x = df  # alias, Genest and Segers use chi, copual package uses df
-        # if not np.all(self, _check_args(rho, x)):
-        #    raise ValueError('invalid args')
 
         from scipy.stats import t as stats_t
+
         # use special if I want to avoid stats import
 
         term1 = (np.power(t/(1.-t), 1./x) - rho)  # for t

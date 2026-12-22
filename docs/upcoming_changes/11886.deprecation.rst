@@ -1,0 +1,4 @@
+- ``median_test_ksample``, ``TotalRunsProb`` and ``RunsProb`` of
+  ``statsmodels.sandbox.stats.runs`` are deprecated and will be removed in
+  statsmodels 0.18.0. ``median_test_ksample`` is known to use wrong degrees of
+  freedom; use ``scipy.stats.median_test``. :pr:`11886`

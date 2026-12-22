@@ -1,0 +1,3 @@
+- ``TukeyHSDResults.plot_simultaneous`` has a ``vertical`` option that puts the
+  groups on the x axis with vertical intervals of the group means. Based on
+  :pr:`9102`. :pr:`11942`
