@@ -231,6 +231,10 @@ def proportion_confint(
        A pandas ``count`` or ``nobs`` with a single value next to a longer one
        broadcasts like a scalar, whatever its label. A single ``count`` used to raise.
 
+       A pandas ``count`` that ``nobs`` broadcasts to a larger shape, such as a
+       Series of the columns of a DataFrame ``nobs``, gives a result labelled by
+       ``count`` on the axes it spans and numbered on the others. It used to raise.
+
     Parameters
     ----------
     count : {int or float, array_like}
@@ -460,13 +464,20 @@ def proportion_confint(
     elif alternative == "smaller":
         ci_upp = np.ones(np.shape(ci_low))
     if is_pandas:
-        container = pd.Series if isinstance(count, pd.Series) else pd.DataFrame
-        kwargs = {"index": count.index}
-        if (
-            isinstance(count, pd.DataFrame)
-            and np.shape(ci_low)[1] == count.shape[1]
-        ):
-            kwargs["columns"] = count.columns
+        # count labels the axes of the result that it spans. An axis that count
+        # is broadcast along, as next to a larger nobs, is numbered from 0
+        shape = np.shape(ci_low)
+        if isinstance(count, pd.Series) and len(shape) == 2:
+            # like a 1-d array, a Series spans the columns of a 2-d result
+            container = pd.DataFrame
+            kwargs = {"columns": count.index}
+        else:
+            container = pd.Series if isinstance(count, pd.Series) else pd.DataFrame
+            kwargs = {}
+            if shape[0] == count.shape[0]:
+                kwargs["index"] = count.index
+            if isinstance(count, pd.DataFrame) and shape[1] == count.shape[1]:
+                kwargs["columns"] = count.columns
         ci_low = container(ci_low, **kwargs)
         ci_upp = container(ci_upp, **kwargs)
     if is_scalar:
@@ -2084,6 +2095,9 @@ def proportions_chisquare(count, nobs, value=None):
 
        A pandas ``value`` with a single value next to longer ``count`` and ``nobs``
        broadcasts like a scalar, whatever its label. It used to raise.
+
+       A pandas ``value`` broadcasts against ``nobs`` as in NumPy. A Series of the
+       columns of a 2-d ``count`` and ``nobs`` used to raise.
     """
     # a single value broadcasts like a scalar also with the option off
     count, nobs, value = _match_elementwise(
@@ -2127,6 +2141,9 @@ def proportions_chisquare(count, nobs, value=None):
         # would be 0 and the p-value nan
         raise ValueError("value must be provided for a 1-sample test")
     if value is not None:
+        if isinstance(value, (pd.Series, pd.DataFrame)):
+            # a pandas value broadcasts against nobs as in NumPy
+            value = value.to_numpy()
         expected = np.column_stack((nobs * value, nobs * (1 - value)))
         ddof = n_rows - 1
     else:

@@ -4254,6 +4254,102 @@ def test_labels_single_value_chisquare(index, option):
     _assert_same(res, smprop.proportions_chisquare(count, nobs, value=0.3))
 
 
+def _frame(values):
+    return pd.DataFrame(np.c_[values, values[::-1]], index=LAB, columns=["u", "v"])
+
+
+_SERIES_OF_COLUMNS = {
+    "columns": ["u", "v"],
+    "reordered": ["v", "u"],
+    "default": pd.RangeIndex(2),
+}
+
+
+@pytest.mark.parametrize("method", ["normal", "beta", "binom_test"])
+@pytest.mark.parametrize("labels", list(_SERIES_OF_COLUMNS))
+def test_labels_confint_series_of_columns(labels, method):
+    # A Series count of the columns of a DataFrame nobs is paired with the
+    # columns by position with the option off, as NumPy pairs a 1-d array with
+    # the last axis. The result is labelled by count on the columns and
+    # numbered on the rows; it used to raise
+    count, nobs = _series(COUNT[:2], _SERIES_OF_COLUMNS[labels]), _frame(NOBS)
+    low, upp = smprop.proportion_confint(COUNT[:2], nobs.to_numpy(), method=method)
+    expected = (
+        pd.DataFrame(low, columns=count.index),
+        pd.DataFrame(upp, columns=count.index),
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        res_array = smprop.proportion_confint(count, nobs.to_numpy(), method=method)
+        if labels != "reordered":
+            res = smprop.proportion_confint(count, nobs, method=method)
+    if labels == "reordered":
+        text = "nobs.columns has the labels of count.index"
+        with pytest.warns(LabelMatchingWarning, match=text):
+            res = smprop.proportion_confint(count, nobs, method=method)
+    _assert_same(res, expected)
+    _assert_same(res_array, expected)
+    # by label with the option on; a default index is paired by position
+    with option_context(OPTION, True):
+        res_on = smprop.proportion_confint(count, nobs, method=method)
+    by_label = count.loc[["u", "v"]] if labels == "reordered" else count
+    expected_on = smprop.proportion_confint(
+        by_label.to_numpy(), nobs.to_numpy(), method=method
+    )
+    for result, values in zip(res_on, expected_on, strict=True):
+        frame = pd.DataFrame(values, index=LAB, columns=["u", "v"])
+        pd.testing.assert_frame_equal(result.loc[:, ["u", "v"]], frame)
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_labels_confint_broadcast_count(option):
+    # A pandas count broadcast to a larger shape by an array nobs labels the
+    # axes it spans; the others are numbered. It used to raise
+    nobs = np.array(NOBS)[:, None]
+    count = _series(COUNT)
+    with option_context(OPTION, option):
+        res = smprop.proportion_confint(count, nobs)
+        low_frame, _ = smprop.proportion_confint(_frame(COUNT).iloc[:1], nobs)
+    expected = smprop.proportion_confint(np.array(COUNT), nobs)
+    _assert_same(res, tuple(pd.DataFrame(x, columns=LAB) for x in expected))
+    expected = smprop.proportion_confint(np.array([[3.0, 6.0]]), nobs)[0]
+    _assert_same(low_frame, pd.DataFrame(expected, columns=["u", "v"]))
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pd.Series([0.2, 0.3], index=["u", "v"]),
+        pd.Series([0.3, 0.2], index=["v", "u"]),
+        pd.Series([0.2, 0.3]),
+        pd.DataFrame([[0.2, 0.3]], columns=["u", "v"]),
+        pd.DataFrame([[0.2], [0.3], [0.1], [0.25]], index=LAB),
+    ],
+    ids=["columns", "reordered", "default", "row", "column"],
+)
+def test_labels_chisquare_value_broadcast(value):
+    # A pandas value broadcasts against nobs as in NumPy with the option off,
+    # such as a Series of the columns of DataFrames count and nobs; it used to
+    # raise
+    count, nobs = _frame(COUNT), _frame(NOBS)
+    expected = smprop.proportions_chisquare(
+        count.to_numpy(), nobs.to_numpy(), value=value.to_numpy()
+    )
+    reordered = list(value.index) == ["v", "u"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        res_array = smprop.proportions_chisquare(
+            count.to_numpy(), nobs.to_numpy(), value=value
+        )
+        if not reordered:
+            res = smprop.proportions_chisquare(count, nobs, value=value)
+    if reordered:
+        with pytest.warns(LabelMatchingWarning, match="value.index has the labels"):
+            res = smprop.proportions_chisquare(count, nobs, value=value)
+    _assert_same(res, expected)
+    _assert_same(res_array, expected)
+
+
 _ZTESTS = {
     "proportions_ztest": smprop.proportions_ztest,
     "proportions_ztost": _partial(smprop.proportions_ztost, low=-0.1, upp=0.1),
