@@ -9,17 +9,14 @@ import warnings
 
 import numpy as np
 from scipy.linalg import toeplitz
-from scipy.optimize import minimize
+from scipy.optimize import OptimizeResult, minimize
 
 from statsmodels.tools.sm_exceptions import SpecificationWarning
 from statsmodels.tools.tools import Bunch
 from statsmodels.tools.validation import int_like
 from statsmodels.tools.validation.validation import _check_complex
 from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
-from statsmodels.tsa.arima.estimators.hannan_rissanen import (
-    _validate_fixed_params,
-    hannan_rissanen,
-)
+from statsmodels.tsa.arima.estimators.hannan_rissanen import hannan_rissanen
 from statsmodels.tsa.arima.params import SARIMAXParams
 from statsmodels.tsa.arima.specification import SARIMAXSpecification
 from statsmodels.tsa.innovations import arma_innovations
@@ -330,10 +327,13 @@ def innovations_mle(
            with ``maxiter=100`` was added to them.
     fixed_params : dict, optional
         Dictionary of parameter names and fixed values. Keys must be valid
-        AR or MA parameter names as returned by
-        ``SARIMAXSpecification.param_names`` (e.g., ``{"ar.L1": 0.5}``).
-        ``sigma2`` may not be fixed. Default is None, which fixes no
+        parameter names as returned by ``SARIMAXSpecification.param_names``
+        (e.g., ``{"ar.L1": 0.5}``). Default is None, which fixes no
         parameters.
+
+        .. versionchanged:: 0.16.0
+
+           ``sigma2`` can be fixed. It was an invalid name before.
 
     Returns
     -------
@@ -397,7 +397,8 @@ def innovations_mle(
     )
     endog = spec.endog
 
-    fixed_params = _validate_fixed_params(fixed_params, spec.param_names)
+    fixed_params = {} if fixed_params is None else fixed_params
+    spec.validate_fixed_params(fixed_params)
     param_names = spec.param_names
     fixed_ix = np.array(
         [i for i, name in enumerate(param_names) if name in fixed_params],
@@ -512,7 +513,21 @@ def innovations_mle(
     options = minimize_kwargs.get("options")
     minimize_kwargs["options"] = {} if options is None else dict(options)
     minimize_kwargs["options"].setdefault("maxiter", 100)
-    minimize_results = minimize(obj, unconstrained_start_params, **minimize_kwargs)
+    if len(free_ix) > 0:
+        minimize_results = minimize(
+            obj, unconstrained_start_params, **minimize_kwargs
+        )
+    else:
+        # All parameters are fixed, so there is nothing to minimize
+        minimize_results = OptimizeResult(
+            x=np.zeros(0),
+            fun=obj(np.zeros(0)),
+            success=True,
+            status=0,
+            message="All parameters are fixed.",
+            nit=0,
+            nfev=1,
+        )
 
     # TODO: show warning if convergence failed.
 
