@@ -1,0 +1,4 @@
+- ``SARIMAX`` with ``simple_differencing=True`` and an integer index (not a
+  ``RangeIndex``) keeps the labels of the differenced observations, as with a
+  ``RangeIndex``. With more than one difference, such as a seasonal difference,
+  predictions and forecasts had labels that were too small. :pr:`12426`

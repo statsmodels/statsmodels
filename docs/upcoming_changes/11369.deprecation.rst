@@ -1,0 +1,3 @@
+- ``grouputils.GroupSorted.lag_indices`` is deprecated and will be
+  removed after statsmodels 0.18 is released. Compute the positions
+  from ``groupidx`` instead. :pr:`11369`

@@ -1,0 +1,2 @@
+- ``plot_fit``, ``plot_regress_exog`` and ``summary_table`` accept ``GLS``
+  results; they raised a ``TypeError``. :pr:`11876`

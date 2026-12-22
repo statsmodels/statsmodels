@@ -4,22 +4,21 @@ Yule-Walker method for estimating AR(p) model parameters.
 Author: Chad Fulton
 License: BSD-3
 """
-from statsmodels.compat.pandas import deprecate_kwarg
-
 from statsmodels.regression import linear_model
 from statsmodels.tools.tools import Bunch
+from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
 from statsmodels.tsa.arima.params import SARIMAXParams
 from statsmodels.tsa.arima.specification import SARIMAXSpecification
 
 
-@deprecate_kwarg("unbiased", "adjusted")
 def yule_walker(endog, ar_order=0, demean=True, adjusted=False):
     """
     Estimate AR parameters using Yule-Walker equations.
 
     Parameters
     ----------
-    endog : array_like or SARIMAXSpecification
+    endog : array_like
         Input time series array, assumed to be stationary.
     ar_order : int, optional
         Autoregressive order. Default is 0.
@@ -29,16 +28,20 @@ def yule_walker(endog, ar_order=0, demean=True, adjusted=False):
     adjusted : bool, optional
         Whether to use the adjusted autocovariance estimator, which uses
         n - h degrees of freedom rather than n. For some processes this option
-        may  result in a non-positive definite autocovariance matrix. Default
+        may result in a non-positive definite autocovariance matrix. Default
         is False.
 
     Returns
     -------
-    parameters : SARIMAXParams object
-        Contains the parameter estimates from the final iteration.
-    other_results : Bunch
-        Includes one component, `spec`, which is the `SARIMAXSpecification`
-        instance corresponding to the input arguments.
+    ARMAEstimationResult
+        A result object with fields:
+
+        parameters : SARIMAXParams object
+            Contains the parameter estimates from the final iteration.
+        other_results : Bunch
+            Includes one component, `spec`, which is the
+            `SARIMAXSpecification` instance corresponding to the input
+            arguments.
 
     Notes
     -----
@@ -49,28 +52,36 @@ def yule_walker(endog, ar_order=0, demean=True, adjusted=False):
     For a description of the effect of the adjusted estimate of the
     autocovariance function, see 2.4.2 of [1]_.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Brockwell, Peter J., and Richard A. Davis. 2016.
        Introduction to Time Series and Forecasting. Springer.
     """
+    endog = _check_complex(endog, "endog")
     spec = SARIMAXSpecification(endog, ar_order=ar_order)
     endog = spec.endog
     p = SARIMAXParams(spec=spec)
 
     if not spec.is_ar_consecutive:
-        raise ValueError('Yule-Walker estimation unavailable for models with'
-                         ' seasonal or non-consecutive AR orders.')
+        raise ValueError("Yule-Walker estimation unavailable for models with"
+                         " seasonal or non-consecutive AR orders.")
 
     # Estimate parameters
-    method = 'adjusted' if adjusted else 'mle'
+    method = "adjusted" if adjusted else "mle"
     p.ar_params, sigma = linear_model.yule_walker(
-        endog, order=ar_order, demean=demean, method=method)
+        endog, order=ar_order, demean=demean, method=method,
+        result_object=False)
     p.sigma2 = sigma**2
 
     # Construct other results
     other_results = Bunch({
-        'spec': spec,
+        "spec": spec,
     })
 
-    return p, other_results
+    return ARMAEstimationResult(p, other_results)

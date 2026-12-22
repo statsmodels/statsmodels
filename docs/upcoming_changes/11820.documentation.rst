@@ -1,0 +1,8 @@
+- The Notes of
+  :meth:`~statsmodels.tsa.holtwinters.HoltWintersResults.simulate`
+  define the symbols of the simulation equations and say that the
+  coefficient of the innovation in the trend equation is
+  ``smoothing_level * smoothing_trend``. The Notes of
+  :meth:`~statsmodels.tsa.forecasting.theta.ThetaModelResults.prediction_intervals`
+  and ``plot_predict`` say how multiplicative seasonal adjustment
+  scales the intervals. :pr:`11820`

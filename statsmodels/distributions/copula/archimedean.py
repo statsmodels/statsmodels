@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Created on Fri Jan 29 19:19:45 2021
 
@@ -6,79 +5,293 @@ Author: Josef Perktold
 License: BSD-3
 
 """
+
+from statsmodels.compat.pandas import deprecate_kwarg
+
 import sys
 
 import numpy as np
-from scipy import stats, integrate, optimize
+from scipy import integrate, optimize, stats
+
+from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _to_float
 
 from . import transforms
 from .copulas import Copula
-from statsmodels.tools.rng_qrng import check_random_state
+
+
+def _debye(alpha):
+    # EPSILON = np.finfo(np.float32).eps
+    EPSILON = np.finfo(np.float64).eps * 100
+
+    def integrand(t):
+        return np.squeeze(t / (np.exp(t) - 1))
+
+    _alpha = np.squeeze(alpha)
+    # The integral from 50 to infinity is less than 1e-20.
+    upper = min(_alpha, 50)
+    debye_value = integrate.quad(integrand, EPSILON, upper)[0] / _alpha
+    return debye_value
+
+
+def _debyem1_expansion(x):
+    """Debye function minus 1, Taylor series approximation around zero
+
+    function is not used
+    """
+    x = np.asarray(x)
+    # Expansion derived using Wolfram alpha
+    dm1 = (
+        -x / 4
+        + x**2 / 36
+        - x**4 / 3600
+        + x**6 / 211680
+        - x**8 / 10886400
+        + x**10 / 526901760
+        - x**12 * 691 / 16999766784000
+    )
+    return dm1
+
+
+def tau_frank(theta):
+    """Kendall's tau for Frank Copula
+
+    This uses a Taylor series for abs(theta) <= 1.
+
+    Parameters
+    ----------
+    theta : float
+        Parameter of the Frank copula. (not vectorized)
+
+    Returns
+    -------
+    tau : float
+        Kendall's tau for given theta.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `theta` is converted to double. An int8 or uint8 `theta` between -1
+       and 1 raised an OverflowError, larger int8 and uint8 values were computed in
+       half precision, and larger int16 values in single precision.
+    """
+
+    # an integer theta overflows in the expansion, and np.fabs of an int8
+    # is a float16
+    theta = _to_float(theta)
+    if -1 <= theta <= 1:
+        return _tau_frank_expansion(theta)
+
+    # D_1(-x) = D_1(x) + x/2, so Kendall's tau is odd in theta.
+    magnitude = np.fabs(theta)
+    debye_value = _debye(magnitude)
+    tau = 1 + 4 * (debye_value - 1) / magnitude
+    return np.copysign(tau, theta)
+
+
+def _tau_frank_expansion(x):
+    x = np.asarray(x)
+    # expansion derived using wolfram alpha
+    # agrees better with R copula for x<=1, maybe even for larger theta
+    tau = (
+        x / 9
+        - x**3 / 900
+        + x**5 / 52920
+        - x**7 / 2721600
+        + x**9 / 131725440
+        - x**11 * 691 / 4249941696000
+    )
+    return tau
 
 
 class ArchimedeanCopula(Copula):
+    """Base class for Archimedean copulas
 
-    def __init__(self, transform, theta=None):
-        super().__init__(d=2)
+    Parameters
+    ----------
+    transform : instance of transformation class
+        Archimedean generator with required methods including first and second
+        derivatives
+    args : tuple, optional
+        Copula parameters. Copula parameters can be either provided
+        when creating the instance or as arguments when calling methods.
+    k_dim : int, optional
+        Dimension, number of components in the multivariate random variable.
+        Currently only bivariate copulas are verified. Support for more than
+        2 dimension is incomplete.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer parameters in `args` are converted to double. With small integer
+       types, such as int8, uint8 or int16, the results could be wrong.
+    """
+
+    def __init__(self, transform, args=(), k_dim=2):
+        super().__init__(k_dim=k_dim)
+        self.args = args
         self.transform = transform
+        self.k_args = 1
+
+    def _handle_args(self, args):
+        # TODO: how to we handle non-tuple args? two we allow single values?
+        # Model fit might give an args that can be empty
+        if isinstance(args, np.ndarray):
+            args = tuple(args)  # handles empty arrays, unpacks otherwise
+        if not isinstance(args, tuple):
+            # could still be a scalar or numpy scalar
+            args = (args,)
+        if len(args) == 0 or args == (None,):
+            # second condition because we converted None to tuple
+            args = self.args
+        # small integer types overflow or wrap around in the generators
+        return tuple(_to_float(arg) for arg in args)
+
+    def _handle_u(self, u):
+        u = array_like(u, "u", dtype=np.floating)
+        if u.shape[-1] != self.k_dim:
+            import warnings
+
+            warnings.warn(
+                "u has different dimension than k_dim. "
+                "This will raise exception in future versions",
+                FutureWarning,
+                stacklevel=2,
+            )
+
+        return u
 
     def cdf(self, u, args=()):
-        '''evaluate cdf of multivariate Archimedean copula
-        '''
-        """Evaluate CDF of multivariate Archimedean copula."""
+        """Evaluate cdf of Archimedean copula.
+
+        Parameters
+        ----------
+        u : array_like
+            Values of random bivariate random variable, each defined on
+            [0, 1], for which cdf is computed. The second (or last)
+            dimension should be the same as the dimension of the random
+            variable, e.g., 2 for bivariate copula.
+        args : tuple, optional
+            Copula parameters. If empty, then the copula parameters will be
+            taken from the ``args`` attribute created when initializing the
+            instance.
+
+        Returns
+        -------
+        ndarray
+            Copula cdf evaluated at points ``u``.
+        """
+        args = self._handle_args(args)
+        u = self._handle_u(u)
         axis = -1
         phi = self.transform.evaluate
         phi_inv = self.transform.inverse
         cdfv = phi_inv(phi(u, *args).sum(axis), *args)
         # clip numerical noise
         out = cdfv if isinstance(cdfv, np.ndarray) else None
-        cdfv = np.clip(cdfv, 0., 1., out=out)  # inplace if possible
+        cdfv = np.clip(cdfv, 0.0, 1.0, out=out)  # inplace if possible
         return cdfv
 
     def pdf(self, u, args=()):
-        '''evaluate cdf of multivariate Archimedean copula
-        '''
-        """Evaluate PDF of multivariate Archimedean copula."""
+        """Evaluate pdf of Archimedean copula.
+
+        Parameters
+        ----------
+        u : array_like
+            Values of random bivariate random variable, each defined on
+            [0, 1], for which pdf is computed. The second (or last)
+            dimension should be the same as the dimension of the random
+            variable, e.g., 2 for bivariate copula.
+        args : tuple, optional
+            Copula parameters. If empty, then the copula parameters will be
+            taken from the ``args`` attribute created when initializing the
+            instance.
+
+        Returns
+        -------
+        ndarray
+            Copula pdf evaluated at points ``u``.
+        """
+        u = self._handle_u(u)
+        args = self._handle_args(args)
         axis = -1
-        u = np.asarray(u)
-        if u.shape[-1] > 2:
-            msg = "pdf is currently only available for bivariate copula"
-            raise ValueError(msg)
-        # phi = self.transform.evaluate
-        # phi_inv = self.transform.inverse
+
         phi_d1 = self.transform.deriv
-        phi_d2 = self.transform.deriv2
+        if u.shape[-1] == 2:
+            psi_d = self.transform.deriv2_inverse
+        elif u.shape[-1] == 3:
+            psi_d = self.transform.deriv3_inverse
+        elif u.shape[-1] == 4:
+            psi_d = self.transform.deriv4_inverse
+        else:
+            # will raise NotImplementedError if not available
+            k = u.shape[-1]
 
-        cdfv = self.cdf(u, args=args)
+            def psi_d(*args):
+                return self.transform.derivk_inverse(k, *args)
 
-        pdfv = - np.product(phi_d1(u, *args), axis)
-        pdfv *= phi_d2(cdfv, *args)
-        pdfv /= phi_d1(cdfv, *args)**3
+        psi = self.transform.evaluate(u, *args).sum(axis)
 
-        return pdfv
+        pdfv = np.prod(phi_d1(u, *args), axis)
+        pdfv *= psi_d(psi, *args)
+
+        # use abs, I'm not sure yet about where to add signs
+        return np.abs(pdfv)
 
     def logpdf(self, u, args=()):
-        '''evaluate cdf of multivariate Archimedean copula
-        '''
-        """Evaluate log PDF of multivariate Archimedean copula."""
-        # TODO: replace by formulas, and exp in pdf
+        """Evaluate log pdf of multivariate Archimedean copula.
+
+        Parameters
+        ----------
+        u : array_like
+            Values of random bivariate random variable, each defined on
+            [0, 1], for which log-pdf is computed. The second (or last)
+            dimension should be the same as the dimension of the random
+            variable, e.g., 2 for bivariate copula.
+        args : tuple, optional
+            Copula parameters. If empty, then the copula parameters will be
+            taken from the ``args`` attribute created when initializing the
+            instance.
+
+        Returns
+        -------
+        ndarray
+            Copula log-pdf evaluated at points ``u``.
+        """
+
+        u = self._handle_u(u)
+        args = self._handle_args(args)
         axis = -1
-        u = np.asarray(u)
-        if u.shape[-1] > 2:
-            msg = "pdf is currently only available for bivariate copula"
-            raise ValueError(msg)
 
         phi_d1 = self.transform.deriv
-        phi_d2 = self.transform.deriv2
+        if u.shape[-1] == 2:
+            psi_d = self.transform.deriv2_inverse
+        elif u.shape[-1] == 3:
+            psi_d = self.transform.deriv3_inverse
+        elif u.shape[-1] == 4:
+            psi_d = self.transform.deriv4_inverse
+        else:
+            # will raise NotImplementedError if not available
+            k = u.shape[-1]
 
-        cdfv = self.cdf(u, args=args)
+            def psi_d(*args):
+                return self.transform.derivk_inverse(k, *args)
+
+        psi = self.transform.evaluate(u, *args).sum(axis)
 
         # I need np.abs because derivatives are negative,
         # is this correct for mv?
         logpdfv = np.sum(np.log(np.abs(phi_d1(u, *args))), axis)
-        logpdfv += np.log(np.abs(phi_d2(cdfv, *args) / phi_d1(cdfv, *args)**3))
+        logpdfv += np.log(np.abs(psi_d(psi, *args)))
 
         return logpdfv
+
+    def _arg_from_tau(self, tau):
+        # for generic compat
+        return self.theta_from_tau(tau)
 
 
 class ClaytonCopula(ArchimedeanCopula):
@@ -93,38 +306,222 @@ class ClaytonCopula(ArchimedeanCopula):
 
     with :math:`\theta\in[-1,\infty)\backslash\{0\}`.
 
+    Parameters
+    ----------
+    theta : float, optional
+        Parameter of the copula, must be > -1 and != 0. If not provided,
+        then the copula parameter must be provided as ``args`` when calling
+        methods.
+    k_dim : int, optional
+        Dimension, number of components in the multivariate random
+        variable.
+
+    Notes
+    -----
+    The method ``rvs`` requires ``theta > 0``.
+
+    .. versionchanged:: 0.16.0
+
+       An integer `theta`, and integer parameters in `args`, are converted to
+       double. With an int8, uint8 or int16 `theta` the results could be wrong.
     """
 
-    def __init__(self, theta=1):
-        super().__init__(transforms.TransfClayton(), theta=theta)
+    def __init__(self, theta=None, k_dim=2):
+        if theta is not None:
+            args = (theta,)
+        else:
+            args = ()
+        super().__init__(transforms.TransfClayton(), args=args, k_dim=k_dim)
 
-        if theta <= -1 or theta == 0:
-            raise ValueError('Theta must be > -1 and !=0')
+        if theta is not None:
+            if theta <= -1 or theta == 0:
+                raise ValueError("Theta must be > -1 and !=0")
         self.theta = theta
 
-    def random(self, n=1, random_state=None):
-        rng = check_random_state(random_state)
-        x = rng.random((n, 2))
-        v = stats.gamma(1. / self.theta).rvs(size=(n, 1), random_state=rng)
-        return (1 - np.log(x) / v) ** (-1. / self.theta)
+    @deprecate_kwarg("random_state", "rng")
+    def rvs(self, nobs=1, args=(), rng=None):
+        """Generate random variates from the copula.
 
-    def pdf(self, u):
-        a = (self.theta + 1) * np.prod(u, axis=1) ** -(self.theta + 1)
-        b = np.sum(u ** -self.theta, axis=1) - 1
-        c = -(2 * self.theta + 1) / self.theta
-        return a * b ** c
+        Parameters
+        ----------
+        nobs : int, optional
+            Number of samples to generate from the copula. Default is 1.
+        args : tuple, optional
+            Arguments for copula parameters. The number of arguments depends
+            on the copula.
+        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            If `rng` is None, a new ``Generator`` is created using fresh
+            entropy from the operating system. If `rng` is an int or array
+            of ints, a new ``Generator`` is created, seeded with `rng`. If
+            `rng` is already a ``Generator`` or ``RandomState`` instance,
+            that instance is used.
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            .. deprecated:: 0.15
 
-    def cdf(self, u):
-        return (np.sum(u ** (-self.theta), axis=1) - 1) ** (-1.0 / self.theta)
+               random_state has been deprecated. In-line with SPEC-007, use
+               rng for passing a random number generator or seed.
+
+        Returns
+        -------
+        sample : ndarray of shape (nobs, k_dim)
+            Sample from the copula.
+        """
+        rng = check_random_state(rng)
+        (th,) = self._handle_args(args)
+        x = rng.random((nobs, self.k_dim))
+        v = stats.gamma(1.0 / th).rvs(size=(nobs, 1), random_state=rng)
+        if self.k_dim != 2:
+            rv = (1 - np.log(x) / v) ** (-1.0 / th)
+        else:
+            rv = self.transform.inverse(-np.log(x) / v, th)
+        return rv
+
+    def pdf(self, u, args=()):
+        """Evaluate pdf of the Clayton copula.
+
+        Parameters
+        ----------
+        u : array_like
+            Values of random bivariate random variable, each defined on
+            [0, 1], for which pdf is computed. Bivariate case uses a
+            closed-form expression; for higher dimensions the generic
+            Archimedean pdf is used.
+        args : tuple, optional
+            Copula parameters. If empty, then the copula parameters will be
+            taken from the ``args`` attribute created when initializing the
+            instance.
+
+        Returns
+        -------
+        ndarray
+            Copula pdf evaluated at points ``u``.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+           The bivariate pdf is zero where the cdf is zero, which is the
+           case for negative ``theta``. Previously it returned incorrect
+           values or nan there.
+        """
+        u = self._handle_u(u)
+        (th,) = self._handle_args(args)
+        if u.shape[-1] == 2:
+            a = (th + 1) * np.prod(u, axis=-1) ** -(th + 1)
+            b = np.sum(u**-th, axis=-1) - 1
+            c = -(2 * th + 1) / th
+            # for theta < 0 the support is the region where b > 0
+            inside = b > 0
+            pdf = np.where(inside, a * np.where(inside, b, 1.0) ** c, 0.0)
+            return pdf[()]
+        else:
+            return super().pdf(u, args)
+
+    def logpdf(self, u, args=()):
+        """Evaluate log-pdf of the Clayton copula.
+
+        Parameters
+        ----------
+        u : array_like
+            Values of random bivariate random variable, each defined on
+            [0, 1], for which log-pdf is computed.
+        args : tuple, optional
+            Copula parameters. If empty, then the copula parameters will be
+            taken from the ``args`` attribute created when initializing the
+            instance.
+
+        Returns
+        -------
+        ndarray
+            Copula log-pdf evaluated at points ``u``.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+           The bivariate log-pdf is ``-inf`` where the pdf is zero, which is
+           the case for negative ``theta``. Previously it returned
+           incorrect values or nan there.
+        """
+        u = self._handle_u(u)
+        (th,) = self._handle_args(args)
+        if u.shape[-1] == 2:
+            b = np.sum(u**-th, axis=-1) - 1
+            # for theta < 0 the support is the region where b > 0
+            inside = b > 0
+            logb = np.log(np.where(inside, b, 1.0))
+            logpdf = (
+                np.log(th + 1)
+                - (th + 1) * np.sum(np.log(u), axis=-1)
+                - (2 + 1 / th) * logb
+            )
+            return np.where(inside, logpdf, -np.inf)[()]
+        else:
+            return super().logpdf(u, args=args)
+
+    def cdf(self, u, args=()):
+        """Evaluate cdf of the Clayton copula.
+
+        Parameters
+        ----------
+        u : array_like
+            Values of random bivariate random variable, each defined on
+            [0, 1], for which cdf is computed.
+        args : tuple, optional
+            Copula parameters. If empty, then the copula parameters will be
+            taken from the ``args`` attribute created when initializing the
+            instance.
+
+        Returns
+        -------
+        ndarray
+            Copula cdf evaluated at points ``u``.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+           The cdf is zero where ``sum(u**(-theta)) - d + 1`` is negative,
+           which is possible for negative ``theta``. Previously it returned
+           incorrect values or nan there.
+        """
+        u = self._handle_u(u)
+        (th,) = self._handle_args(args)
+        d = u.shape[-1]  # self.k_dim
+        base = np.sum(u ** (-th), axis=-1) - d + 1
+        return np.maximum(base, 0.0) ** (-1.0 / th)
 
     def tau(self, theta=None):
+        """Kendall's tau as a function of the copula parameter theta.
+
+        Joe (2014), p. 168.
+
+        Parameters
+        ----------
+        theta : float, optional
+            Copula parameter. If not given, then ``self.theta`` is used.
+
+        Returns
+        -------
+        float
+            Kendall's tau corresponding to `theta`.
+        """
         # Joe 2014 p. 168
         if theta is None:
             theta = self.theta
 
         return theta / (theta + 2)
 
-    def _theta_from_tau(self, tau):
+    def theta_from_tau(self, tau):
+        """Compute the copula parameter theta from Kendall's tau.
+
+        Parameters
+        ----------
+        tau : float
+            Kendall's tau.
+
+        Returns
+        -------
+        float
+            Copula parameter theta corresponding to `tau`.
+        """
         return 2 * tau / (1 - tau)
 
 
@@ -136,120 +533,293 @@ class FrankCopula(ArchimedeanCopula):
     .. math::
 
         C_\theta(\mathbf{u}) = -\frac{1}{\theta} \log \left[ 1-
-        \frac{ \prod_j (1-\exp(- \theta u_j)) }{ (1 - \exp(-\theta)-1)^{d -
+        \frac{ \prod_j (1-\exp(- \theta u_j)) }{ (1 - \exp(-\theta))^{d -
         1} } \right]
 
     with :math:`\theta\in \mathbb{R}\backslash\{0\}, \mathbf{u} \in [0, 1]^d`.
 
+    Parameters
+    ----------
+    theta : float, optional
+        Parameter of the copula, must be != 0. If not provided, then the
+        copula parameter must be provided as ``args`` when calling methods.
+    k_dim : int, optional
+        Dimension, number of components in the multivariate random
+        variable.
+
+    Notes
+    -----
+    The method ``rvs`` requires ``theta > 0``.
+
+    .. versionchanged:: 0.16.0
+
+       An integer `theta`, and integer parameters in `args`, are converted to
+       double. With an int8, uint8 or int16 `theta` the results could be wrong.
     """
 
-    def __init__(self, theta=2):
-        super().__init__(transforms.TransfFrank(), theta=theta)
+    def __init__(self, theta=None, k_dim=2):
+        if theta is not None:
+            args = (theta,)
+        else:
+            args = ()
+        super().__init__(transforms.TransfFrank(), args=args, k_dim=k_dim)
 
-        if theta == 0:
-            raise ValueError('Theta must be !=0')
+        if theta is not None:
+            if theta == 0:
+                raise ValueError("Theta must be !=0")
         self.theta = theta
 
-    def _handle_args(self, args):
-        if args == () or args is None:
-            theta = self.theta
-        else:
-            theta = args[0]
-        return theta
+    @deprecate_kwarg("random_state", "rng")
+    def rvs(self, nobs=1, args=(), rng=None):
+        """Generate random variates from the copula.
 
-    def random(self, n=1, random_state=None):
-        rng = check_random_state(random_state)
-        x = rng.random((n, 2))
-        v = stats.logser.rvs(1. - np.exp(-self.theta),
-                             size=(n, 1), random_state=rng)
+        Parameters
+        ----------
+        nobs : int, optional
+            Number of samples to generate from the copula. Default is 1.
+        args : tuple, optional
+            Arguments for copula parameters. The number of arguments depends
+            on the copula.
+        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            If `rng` is None, a new ``Generator`` is created using fresh
+            entropy from the operating system. If `rng` is an int or array
+            of ints, a new ``Generator`` is created, seeded with `rng`. If
+            `rng` is already a ``Generator`` or ``RandomState`` instance,
+            that instance is used.
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            .. deprecated:: 0.15
 
-        return -1. / self.theta * np.log(1.
-                                         + np.exp(-(-np.log(x) / v))
-                                         * (np.exp(-self.theta) - 1.))
+               random_state has been deprecated. In-line with SPEC-007, use
+               rng for passing a random number generator or seed.
+
+        Returns
+        -------
+        sample : ndarray of shape (nobs, k_dim)
+            Sample from the copula.
+        """
+        rng = check_random_state(rng)
+        (th,) = self._handle_args(args)
+        x = rng.random((nobs, self.k_dim))
+        v = stats.logser.rvs(1.0 - np.exp(-th), size=(nobs, 1), random_state=rng)
+
+        return -1.0 / th * np.log(1.0 + np.exp(-(-np.log(x) / v)) * (np.exp(-th) - 1.0))
 
     # explicit BV formulas copied from Joe 1997 p. 141
     # todo: check expm1 and log1p for improved numerical precision
 
     def pdf(self, u, args=()):
-        u = np.atleast_2d(u)
-        th = self._handle_args(args)
-        if u.shape[-1] != 2:
-            return super().pdf(u)
+        """Evaluate pdf of the Frank copula.
 
-        g_ = np.exp(-th * np.sum(u, axis=1)) - 1
+        Parameters
+        ----------
+        u : array_like
+            Values of random bivariate random variable, each defined on
+            [0, 1], for which pdf is computed. Bivariate case uses a
+            closed-form expression; for higher dimensions the generic
+            Archimedean pdf is used.
+        args : tuple, optional
+            Copula parameters. If empty, then the copula parameters will be
+            taken from the ``args`` attribute created when initializing the
+            instance.
+
+        Returns
+        -------
+        ndarray
+            Copula pdf evaluated at points ``u``.
+        """
+        u = self._handle_u(u)
+        (th,) = self._handle_args(args)
+        if u.shape[-1] != 2:
+            return super().pdf(u, th)
+
+        g_ = np.exp(-th * np.sum(u, axis=-1)) - 1
         g1 = np.exp(-th) - 1
 
         num = -th * g1 * (1 + g_)
-        aux = np.prod(np.exp(-th * u) - 1, axis=1) + g1
-        den = aux ** 2
+        aux = np.prod(np.exp(-th * u) - 1, axis=-1) + g1
+        den = aux**2
         return num / den
 
     def cdf(self, u, args=()):
-        u = np.atleast_2d(u)
-        th = self._handle_args(args)
-        dim = u.shape[-1]
-        if dim != 2:
-            return super().cdf(u)
+        """Evaluate cdf of the Frank copula.
 
-        num = np.prod(1 - np.exp(- th * u), axis=1)
+        Parameters
+        ----------
+        u : array_like
+            Values of random bivariate random variable, each defined on
+            [0, 1], for which cdf is computed.
+        args : tuple, optional
+            Copula parameters. If empty, then the copula parameters will be
+            taken from the ``args`` attribute created when initializing the
+            instance.
+
+        Returns
+        -------
+        ndarray
+            Copula cdf evaluated at points ``u``.
+        """
+        u = self._handle_u(u)
+        (th,) = self._handle_args(args)
+        dim = u.shape[-1]
+
+        num = np.prod(1 - np.exp(-th * u), axis=-1)
         den = (1 - np.exp(-th)) ** (dim - 1)
 
         return -1.0 / th * np.log(1 - num / den)
 
     def logpdf(self, u, args=()):
-        u = np.atleast_2d(u)
-        th = self._handle_args(args)
+        """Evaluate log-pdf of the Frank copula.
+
+        Parameters
+        ----------
+        u : array_like
+            Values of random bivariate random variable, each defined on
+            [0, 1], for which log-pdf is computed. Bivariate case uses a
+            closed-form expression; for higher dimensions the generic
+            Copula log-pdf, ``log(self.pdf(...))``, is used.
+        args : tuple, optional
+            Copula parameters. If empty, then the copula parameters will be
+            taken from the ``args`` attribute created when initializing the
+            instance.
+
+        Returns
+        -------
+        ndarray
+            Copula log-pdf evaluated at points ``u``.
+        """
+        u = self._handle_u(u)
+        (th,) = self._handle_args(args)
         if u.shape[-1] == 2:
             # bivariate case
             u1, u2 = u[..., 0], u[..., 1]
             b = 1 - np.exp(-th)
             pdf = np.log(th * b) - th * (u1 + u2)
-            pdf -= 2 * np.log(b - (1 - np.exp(- th * u1)) *
-                              (1 - np.exp(- th * u2)))
+            pdf -= 2 * np.log(b - (1 - np.exp(-th * u1)) * (1 - np.exp(-th * u2)))
             return pdf
         else:
-            super().logpdf(u)
+            # for now use generic from base Copula class, log(self.pdf(...))
+            # we skip Archimedean logpdf, that uses numdiff
+            return super().logpdf(u, args)
 
     def cdfcond_2g1(self, u, args=()):
-        u = np.atleast_2d(u)
-        th = self._handle_args(args)
+        """Conditional cdf of second component given the value of first.
+
+        Parameters
+        ----------
+        u : array_like
+            Values of bivariate random variable, each defined on [0, 1],
+            at which the conditional cdf is evaluated.
+        args : tuple, optional
+            Copula parameters. If empty, then the copula parameters will be
+            taken from the ``args`` attribute created when initializing the
+            instance.
+
+        Returns
+        -------
+        ndarray
+            Conditional cdf of the second component given the first,
+            evaluated at ``u``.
+        """
+        u = self._handle_u(u)
+        (th,) = self._handle_args(args)
         if u.shape[-1] == 2:
             # bivariate case
             u1, u2 = u[..., 0], u[..., 1]
-            cdfc = np.exp(- th * u1)
-            cdfc /= np.expm1(-th) / np.expm1(- th * u2) + np.expm1(- th * u1)
+            cdfc = np.exp(-th * u1)
+            cdfc /= np.expm1(-th) / np.expm1(-th * u2) + np.expm1(-th * u1)
             return cdfc
         else:
-            raise NotImplementedError
+            raise NotImplementedError("u needs to be bivariate (2 columns)")
 
     def ppfcond_2g1(self, q, u1, args=()):
+        """Conditional ppf (quantile) of second component given first.
+
+        Parameters
+        ----------
+        q : array_like
+            Values of the conditional cdf, in [0, 1], for which the
+            conditional ppf (quantile) is computed.
+        u1 : array_like
+            Values of the first component on which the second component is
+            conditioned. The last dimension must have length 1, i.e. ``u1``
+            is a column.
+        args : tuple, optional
+            Copula parameters. If empty, then the copula parameters will be
+            taken from the ``args`` attribute created when initializing the
+            instance.
+
+        Returns
+        -------
+        ndarray
+            Conditional ppf of the second component given the first,
+            evaluated at ``q``.
+        """
+        q = array_like(q, "q", mindim=0)
         u1 = np.asarray(u1)
-        th = self._handle_args(args)
+        (th,) = self._handle_args(args)
         if u1.shape[-1] == 1:
             # bivariate case, conditional on value of first variable
-            ppfc = - np.log(1 + np.expm1(- th) /
-                            ((1 / q - 1) * np.exp(-th * u1) + 1)) / th
+            ppfc = (
+                -np.log(1 + np.expm1(-th) / ((1 / q - 1) * np.exp(-th * u1) + 1)) / th
+            )
 
             return ppfc
         else:
-            raise NotImplementedError
+            raise NotImplementedError("u needs to be bivariate (2 columns)")
 
-    def _theta_from_tau(self, tau):
+    def tau(self, theta=None):
+        """Kendall's tau as a function of the copula parameter theta.
+
+        Joe (2014), p. 166.
+
+        .. versionchanged:: 0.16.0
+           Corrected the evaluation for negative parameters below -1 and
+           avoided overflow for large-magnitude parameters.
+
+        Parameters
+        ----------
+        theta : float, optional
+            Copula parameter. If not given, then ``self.theta`` is used.
+
+        Returns
+        -------
+        float
+            Kendall's tau corresponding to `theta`.
+        """
+        # Joe 2014 p. 166
+        if theta is None:
+            theta = self.theta
+
+        return tau_frank(theta)
+
+    def theta_from_tau(self, tau):
+        """Compute the copula parameter theta from Kendall's tau.
+
+        Parameters
+        ----------
+        tau : float
+            Kendall's tau.
+
+        Returns
+        -------
+        float
+            Copula parameter theta corresponding to `tau`, found
+            numerically by least squares.
+        """
         MIN_FLOAT_LOG = np.log(sys.float_info.min)
         MAX_FLOAT_LOG = np.log(sys.float_info.max)
-        EPSILON = np.finfo(np.float32).eps
 
         def _theta_from_tau(alpha):
-            def debye(t):
-                return t / (np.exp(t) - 1)
+            return self.tau(theta=alpha) - tau
 
-            debye_value = integrate.quad(debye, EPSILON, alpha)[0] / alpha
-            return 4 * (debye_value - 1) / alpha + 1 - tau
+        # avoid start=1, because break in tau approximation method
+        start = 0.5 if tau < 0.11 else 2
 
-        result = optimize.least_squares(_theta_from_tau, 1, bounds=(
-            MIN_FLOAT_LOG, MAX_FLOAT_LOG))
-        self.theta = result.x[0]
-        return self.theta
+        result = optimize.least_squares(
+            _theta_from_tau, start, bounds=(MIN_FLOAT_LOG, MAX_FLOAT_LOG)
+        )
+        theta = result.x[0]
+        return theta
 
 
 class GumbelCopula(ArchimedeanCopula):
@@ -264,51 +834,199 @@ class GumbelCopula(ArchimedeanCopula):
 
     with :math:`\theta\in[1,\infty)`.
 
+    Parameters
+    ----------
+    theta : float, optional
+        Parameter of the copula, must be > 1. If not provided, then the
+        copula parameter must be provided as ``args`` when calling methods.
+        The Gumbel copula with ``theta = 1`` is the independence copula,
+        use :class:`IndependenceCopula` for it.
+    k_dim : int, optional
+        Dimension, number of components in the multivariate random
+        variable.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer `theta`, and integer parameters in `args`, are converted to
+       double. With a uint8 `theta` the results could be wrong.
     """
 
-    def __init__(self, theta=2):
-        super().__init__(transforms.TransfGumbel(), theta=theta)
+    def __init__(self, theta=None, k_dim=2):
+        if theta is not None:
+            args = (theta,)
+        else:
+            args = ()
+        super().__init__(transforms.TransfGumbel(), args=args, k_dim=k_dim)
 
-        if theta <= 1:
-            raise ValueError('Theta must be > 1')
+        if theta is not None:
+            if theta <= 1:
+                raise ValueError("Theta must be > 1")
         self.theta = theta
 
-    def random(self, n=1, random_state=None):
-        rng = check_random_state(random_state)
-        x = rng.random((n, 2))
+    @deprecate_kwarg("random_state", "rng")
+    def rvs(self, nobs=1, args=(), rng=None):
+        """Generate random variates from the copula.
+
+        Parameters
+        ----------
+        nobs : int, optional
+            Number of samples to generate from the copula. Default is 1.
+        args : tuple, optional
+            Arguments for copula parameters. The number of arguments depends
+            on the copula.
+        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            If `rng` is None, a new ``Generator`` is created using fresh
+            entropy from the operating system. If `rng` is an int or array
+            of ints, a new ``Generator`` is created, seeded with `rng`. If
+            `rng` is already a ``Generator`` or ``RandomState`` instance,
+            that instance is used.
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            .. deprecated:: 0.15
+
+               random_state has been deprecated. In-line with SPEC-007, use
+               rng for passing a random number generator or seed.
+
+        Returns
+        -------
+        sample : ndarray of shape (nobs, k_dim)
+            Sample from the copula.
+        """
+        rng = check_random_state(rng)
+        (th,) = self._handle_args(args)
+        x = rng.random((nobs, self.k_dim))
         v = stats.levy_stable.rvs(
-            1. / self.theta, 1., 0,
-            np.cos(np.pi / (2 * self.theta)) ** self.theta,
-            size=(n, 1), random_state=rng
+            1.0 / th,
+            1.0,
+            0,
+            np.cos(np.pi / (2 * th)) ** th,
+            size=(nobs, 1),
+            random_state=rng,
         )
-        return np.exp(-(-np.log(x) / v) ** (1. / self.theta))
 
-    def pdf(self, u):
-        xy = -np.log(u)
-        xy_theta = xy ** self.theta
+        if self.k_dim != 2:
+            rv = np.exp(-((-np.log(x) / v) ** (1.0 / th)))
+        else:
+            rv = self.transform.inverse(-np.log(x) / v, th)
+        return rv
 
-        sum_xy_theta = np.sum(xy_theta, axis=1)
-        sum_xy_theta_theta = sum_xy_theta ** (1.0 / self.theta)
+    def pdf(self, u, args=()):
+        """Evaluate pdf of the Gumbel copula.
 
-        a = np.exp(-sum_xy_theta_theta)
-        b = sum_xy_theta_theta + self.theta - 1.0
-        c = sum_xy_theta ** (1.0 / self.theta - 2)
-        d = np.prod(xy, axis=1) ** (self.theta - 1.0)
-        e = np.prod(u, axis=1) ** (- 1.0)
+        Parameters
+        ----------
+        u : array_like
+            Values of random bivariate random variable, each defined on
+            [0, 1], for which pdf is computed. Bivariate case uses a
+            closed-form expression; for higher dimensions the generic
+            Archimedean pdf is used.
+        args : tuple, optional
+            Copula parameters. If empty, then the copula parameters will be
+            taken from the ``args`` attribute created when initializing the
+            instance.
 
-        return a * b * c * d * e
+        Returns
+        -------
+        ndarray
+            Copula pdf evaluated at points ``u``.
+        """
+        u = self._handle_u(u)
+        (th,) = self._handle_args(args)
+        if u.shape[-1] == 2:
+            xy = -np.log(u)
+            xy_theta = xy**th
 
-    def cdf(self, u):
-        h = np.sum((-np.log(u)) ** self.theta, axis=1)
-        cdf = np.exp(-h ** (1.0 / self.theta))
+            sum_xy_theta = np.sum(xy_theta, axis=-1)
+            sum_xy_theta_theta = sum_xy_theta ** (1.0 / th)
+
+            a = np.exp(-sum_xy_theta_theta)
+            b = sum_xy_theta_theta + th - 1.0
+            c = sum_xy_theta ** (1.0 / th - 2)
+            d = np.prod(xy, axis=-1) ** (th - 1.0)
+            e = np.prod(u, axis=-1) ** (-1.0)
+
+            return a * b * c * d * e
+        else:
+            return super().pdf(u, args)
+
+    def cdf(self, u, args=()):
+        """Evaluate cdf of the Gumbel copula.
+
+        Parameters
+        ----------
+        u : array_like
+            Values of random bivariate random variable, each defined on
+            [0, 1], for which cdf is computed.
+        args : tuple, optional
+            Copula parameters. If empty, then the copula parameters will be
+            taken from the ``args`` attribute created when initializing the
+            instance.
+
+        Returns
+        -------
+        ndarray
+            Copula cdf evaluated at points ``u``.
+        """
+        u = self._handle_u(u)
+        (th,) = self._handle_args(args)
+        h = np.sum((-np.log(u)) ** th, axis=-1)
+        cdf = np.exp(-(h ** (1.0 / th)))
         return cdf
 
+    def logpdf(self, u, args=()):
+        """Evaluate log-pdf of the Gumbel copula.
+
+        Parameters
+        ----------
+        u : array_like
+            Values of random bivariate random variable, each defined on
+            [0, 1], for which log-pdf is computed.
+        args : tuple, optional
+            Copula parameters. If empty, then the copula parameters will be
+            taken from the ``args`` attribute created when initializing the
+            instance.
+
+        Returns
+        -------
+        ndarray
+            Copula log-pdf evaluated at points ``u``.
+        """
+        # we skip Archimedean logpdf, that uses numdiff
+        return super().logpdf(u, args=args)
+
     def tau(self, theta=None):
+        """Kendall's tau as a function of the copula parameter theta.
+
+        Joe (2014), p. 172.
+
+        Parameters
+        ----------
+        theta : float, optional
+            Copula parameter. If not given, then ``self.theta`` is used.
+
+        Returns
+        -------
+        float
+            Kendall's tau corresponding to `theta`.
+        """
         # Joe 2014 p. 172
         if theta is None:
             theta = self.theta
 
         return (theta - 1) / theta
 
-    def _theta_from_tau(self, tau):
+    def theta_from_tau(self, tau):
+        """Compute the copula parameter theta from Kendall's tau.
+
+        Parameters
+        ----------
+        tau : float
+            Kendall's tau.
+
+        Returns
+        -------
+        float
+            Copula parameter theta corresponding to `tau`.
+        """
         return 1 / (1 - tau)

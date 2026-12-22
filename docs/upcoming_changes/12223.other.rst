@@ -1,0 +1,4 @@
+- ``emplikeAFT`` accepts pandas objects and lists for ``endog``, ``exog`` and
+  ``censors``, and a boolean ``censors``, which raised an ``AttributeError`` or
+  a ``TypeError``. The results are the same as for arrays.
+  ``AFTResults.test_beta`` accepts a scalar or a tuple ``param_nums``. :pr:`12223`

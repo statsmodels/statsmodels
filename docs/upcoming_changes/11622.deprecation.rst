@@ -1,0 +1,5 @@
+- ``PoissonGMLE.predict_distribution`` without ``params``, which used the
+  parameters of a results instance attached to the model by hand as
+  ``result``, is deprecated. It gives the same result as before with a
+  ``FutureWarning``, and ``params`` will be required after statsmodels 0.18
+  is released. :pr:`11622`

@@ -1,0 +1,3 @@
+- ``Summary.add_extra_txt`` of ``statsmodels.iolib.summary``
+  treats a str as one line, instead of one line per character,
+  and raises ``TypeError`` for a line that is not a str. :pr:`11482`

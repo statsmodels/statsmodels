@@ -1,0 +1,9 @@
+- The significance tests,
+  :meth:`~statsmodels.nonparametric.kernel_regression.KernelReg.sig_test` of
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelReg` and the
+  tests ``TestRegCoefC`` and ``TestRegCoefD``, refit the regression with the
+  kernels of the model, ``ckertype``, ``okertype`` and ``ukertype``. They
+  refit with the default kernels, so the test statistic and its bootstrap
+  distribution were those of another estimator when the model used other
+  kernels. Results do not change for models with the default kernels.
+  :pr:`11837`

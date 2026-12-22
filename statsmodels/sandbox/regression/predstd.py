@@ -1,31 +1,64 @@
-'''Additional functions
+"""Additional functions
 
 prediction standard errors and confidence intervals
 
 
 A: josef pktd
-'''
+"""
+
+import warnings
 
 import numpy as np
 from scipy import stats
 
+
+def _warn_deprecated(name, replacement):
+    warnings.warn(
+        f"statsmodels.sandbox.regression.predstd.{name} is deprecated and will "
+        f"be removed in statsmodels 0.18.0. Use {replacement} "
+        "instead.",
+        FutureWarning,
+        stacklevel=3,
+    )
+
+
 def atleast_2dcol(x):
-    ''' convert array_like to 2d from 1d or 0d
+    """convert array_like to 2d from 1d or 0d
+
+    .. deprecated:: 0.16.0
+
+       ``atleast_2dcol`` is deprecated and will be removed in statsmodels
+       0.18.0. Use
+       ``statsmodels.tools.validation.array_like(x, "x", ndim=2)`` instead.
 
     not tested because not used
-    '''
+    """
+    _warn_deprecated(
+        "atleast_2dcol", 'statsmodels.tools.validation.array_like(x, "x", ndim=2)'
+    )
     x = np.asarray(x)
-    if (x.ndim == 1):
+    if x.ndim == 1:
         x = x[:, None]
-    elif (x.ndim == 0):
+    elif x.ndim == 0:
         x = np.atleast_2d(x)
-    elif (x.ndim > 0):
-        raise ValueError('too many dimensions')
+    elif x.ndim > 0:
+        raise ValueError("too many dimensions")
     return x
 
 
 def wls_prediction_std(res, exog=None, weights=None, alpha=0.05):
-    '''calculate standard deviation and confidence interval for prediction
+    """calculate standard deviation and confidence interval for prediction
+
+    .. deprecated:: 0.16.0
+
+       ``wls_prediction_std`` is deprecated and will be removed in
+       statsmodels 0.18.0. Use
+       ``res.get_prediction(exog, weights=weights)``, its ``se_obs`` and the
+       columns ``obs_ci_lower`` and ``obs_ci_upper`` of its
+       ``summary_frame(alpha=alpha)`` instead. Unlike ``get_prediction``,
+       ``wls_prediction_std`` always uses the t distribution with
+       ``res.df_resid`` degrees of freedom for the interval, also when
+       ``res.use_t`` is False.
 
     applies to WLS and OLS, not to general GLS,
     that is independently but not identically distributed observations
@@ -57,7 +90,7 @@ def wls_prediction_std(res, exog=None, weights=None, alpha=0.05):
     res.cov_params() : covariance matrix of parameter estimates
 
     If exog is 1d, then it is interpreted as one observation,
-    i.e. a row vector.
+    i.e., a row vector.
 
     testing status: not compared with other packages
 
@@ -66,10 +99,15 @@ def wls_prediction_std(res, exog=None, weights=None, alpha=0.05):
 
     Greene p.111 for OLS, extended to WLS by analogy
 
-    '''
+    """
+    _warn_deprecated(
+        "wls_prediction_std",
+        "res.get_prediction(exog, weights=weights), its se_obs and the columns "
+        "obs_ci_lower and obs_ci_upper of its summary_frame(alpha=alpha)",
+    )
     # work around current bug:
     #    fit does not attach results to model, predict broken
-    #res.model.results
+    # res.model.results
 
     covb = res.cov_params()
     if exog is None:
@@ -80,22 +118,21 @@ def wls_prediction_std(res, exog=None, weights=None, alpha=0.05):
     else:
         exog = np.atleast_2d(exog)
         if covb.shape[1] != exog.shape[1]:
-            raise ValueError('wrong shape of exog')
+            raise ValueError("wrong shape of exog")
         predicted = res.model.predict(res.params, exog)
         if weights is None:
-            weights = 1.
+            weights = 1.0
         else:
             weights = np.asarray(weights)
             if weights.size > 1 and len(weights) != exog.shape[0]:
-                raise ValueError('weights and exog do not have matching shape')
-
+                raise ValueError("weights and exog do not have matching shape")
 
     # full covariance:
-    #predvar = res3.mse_resid + np.diag(np.dot(X2,np.dot(covb,X2.T)))
+    # predvar = res3.mse_resid + np.diag(np.dot(X2,np.dot(covb,X2.T)))
     # predication variance only
-    predvar = res.mse_resid/weights + (exog * np.dot(covb, exog.T).T).sum(1)
+    predvar = res.mse_resid / weights + (exog * np.dot(covb, exog.T).T).sum(1)
     predstd = np.sqrt(predvar)
-    tppf = stats.t.isf(alpha/2., res.df_resid)
+    tppf = stats.t.isf(alpha / 2.0, res.df_resid)
     interval_u = predicted + tppf * predstd
     interval_l = predicted - tppf * predstd
     return predstd, interval_l, interval_u

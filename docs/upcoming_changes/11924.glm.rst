@@ -1,0 +1,4 @@
+- ``ZeroInflatedNegativeBinomialP.fit`` with the default start values converges
+  on typical zero-inflated, overdispersed counts instead of ending with a NaN
+  log-likelihood. The start values are taken from a ``ZeroInflatedPoisson``
+  fit with a moment estimate of ``alpha``. :issue:`9156`, :pr:`11924`

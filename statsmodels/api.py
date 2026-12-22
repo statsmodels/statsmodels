@@ -1,74 +1,100 @@
-# -*- coding: utf-8 -*-
-# flake8: noqa
-
 __all__ = [
-    "iolib",
-    "datasets",
-    "tools",
-    "add_constant",
-    "categorical",
-    "regression",
-    "OLS",
-    "GLS",
-    "WLS",
-    "GLSAR",
-    "RecursiveLS",
-    "QuantReg",
-    "MixedLM",
-    "genmod",
-    "GLM",
     "GEE",
-    "OrdinalGEE",
-    "NominalGEE",
-    "families",
-    "cov_struct",
-    "BinomialBayesMixedGLM",
-    "PoissonBayesMixedGLM",
-    "robust",
+    "GLM",
+    "GLS",
+    "GLSAR",
+    "MANOVA",
+    "MI",
+    "MICE",
+    "OLS",
+    "PCA",
+    "QIF",
     "RLM",
-    "Poisson",
-    "Logit",
-    "Probit",
-    "MNLogit",
-    "NegativeBinomial",
+    "WLS",
+    "BayesGaussMI",
+    "BinomialBayesMixedGLM",
+    "ConditionalLogit",
+    "ConditionalMNLogit",
+    "ConditionalPoisson",
+    "Factor",
+    "GLMGam",
     "GeneralizedPoisson",
+    "HurdleCountModel",
+    "Logit",
+    "MICEData",
+    "MNLogit",
+    "MixedLM",
+    "MultivariateLS",
+    "NegativeBinomial",
     "NegativeBinomialP",
+    "NominalGEE",
+    "OrdinalGEE",
+    "PHReg",
+    "Poisson",
+    "PoissonBayesMixedGLM",
+    "ProbPlot",
+    "Probit",
+    "QuantReg",
+    "QuantRegSmoothed",
+    "RecursiveLS",
+    "SurvfuncRight",
+    "TheilGLS",
+    "TruncatedLFGeneralizedPoisson",
+    "TruncatedLFNegativeBinomialP",
+    "TruncatedLFPoisson",
+    "VCSpec",
+    "ZeroInflatedGeneralizedPoisson",
     "ZeroInflatedNegativeBinomialP",
     "ZeroInflatedPoisson",
-    "ZeroInflatedGeneralizedPoisson",
-    "tsa",
-    "SurvfuncRight",
-    "PHReg",
-    "MICE",
-    "MICEData",
-    "BayesGaussMI",
-    "MI",
-    "nonparametric",
-    "distributions",
-    "test",
-    "GLMGam",
-    "gam",
-    "show_versions",
-    "webdoc",
-    "qqplot",
-    "stats",
-    "graphics",
-    "emplike",
-    "PCA",
-    "MANOVA",
-    "formula",
-    "multivariate",
-    "Factor",
-    "qqplot_2samples",
-    "qqline",
-    "ProbPlot",
-    "duration",
     "__version__",
+    "__version_info__",
+    "add_constant",
+    "cov_struct",
+    "datasets",
+    "distributions",
+    "duration",
+    "emplike",
+    "families",
+    "formula",
+    "gam",
+    "genmod",
+    "get_option",
+    "graphics",
+    "impute_ros",
+    "iolib",
+    "load",
+    "load_pickle",
+    "multivariate",
+    "nonparametric",
+    "option_context",
+    "qqline",
+    "qqplot",
+    "qqplot_2samples",
+    "regression",
+    "robust",
+    "set_option",
+    "show_versions",
+    "stats",
+    "test",
+    "tools",
+    "tsa",
+    "webdoc"
 ]
 
 
+from statsmodels._version import (
+    version as __version__,
+    version_tuple as __version_info__,
+)
+
 from . import datasets, distributions, iolib, regression, robust, tools
 from .__init__ import test
+from ._options import get_option, option_context, set_option
+from .discrete.conditional_models import (
+    ConditionalLogit,
+    ConditionalMNLogit,
+    ConditionalPoisson,
+)
 from .discrete.count_model import (
     ZeroInflatedGeneralizedPoisson,
     ZeroInflatedNegativeBinomialP,
@@ -83,6 +109,12 @@ from .discrete.discrete_model import (
     Poisson,
     Probit,
 )
+from .discrete.truncated_model import (
+    HurdleCountModel,
+    TruncatedLFGeneralizedPoisson,
+    TruncatedLFNegativeBinomialP,
+    TruncatedLFPoisson,
+)
 from .duration import api as duration
 from .duration.hazard_regression import PHReg
 from .duration.survfunc import SurvfuncRight
@@ -94,6 +126,7 @@ from .genmod import api as genmod
 from .genmod.api import (
     GEE,
     GLM,
+    QIF,
     BinomialBayesMixedGLM,
     NominalGEE,
     OrdinalGEE,
@@ -105,26 +138,24 @@ from .graphics import api as graphics
 from .graphics.gofplots import ProbPlot, qqline, qqplot, qqplot_2samples
 from .imputation.bayes_mi import MI, BayesGaussMI
 from .imputation.mice import MICE, MICEData
+from .imputation.ros import impute_ros
 from .iolib.smpickle import load_pickle
 from .multivariate import api as multivariate
 from .multivariate.factor import Factor
 from .multivariate.manova import MANOVA
+from .multivariate.multivariate_ols import MultivariateLS
 from .multivariate.pca import PCA
 from .nonparametric import api as nonparametric
 from .regression.linear_model import GLS, GLSAR, OLS, WLS
-from .regression.mixed_linear_model import MixedLM
-from .regression.quantile_regression import QuantReg
+from .regression.mixed_linear_model import MixedLM, VCSpec
+from .regression.penalized import TheilGLS
+from .regression.quantile_regression import QuantReg, QuantRegSmoothed
 from .regression.recursive_ls import RecursiveLS
 from .robust.robust_linear_model import RLM
 from .stats import api as stats
 from .tools.print_version import show_versions
-from .tools.tools import add_constant, categorical
+from .tools.tools import add_constant
 from .tools.web import webdoc
 from .tsa import api as tsa
 
 load = load_pickle
-
-from ._version import get_versions
-
-__version__ = get_versions()["version"]
-del get_versions

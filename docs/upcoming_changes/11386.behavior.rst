@@ -1,0 +1,6 @@
+- :meth:`~statsmodels.tsa.vector_ar.irf.IRAnalysis.err_band_sz1` raises a
+  ``ValueError`` when ``repl`` is less than ``periods`` and ``component``
+  selects one of the zero eigenvalues of the covariance matrix of the
+  simulated responses. With fewer replications than ``periods`` that matrix
+  has rank ``repl - 1`` at most, and the band was built from an eigenvector
+  of a zero eigenvalue, which is not determined. :pr:`11386`

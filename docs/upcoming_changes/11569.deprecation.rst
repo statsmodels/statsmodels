@@ -1,0 +1,6 @@
+- ``tukeybiweight_mvmean_eff_km`` in ``statsmodels.robust.tools``, a table
+  of tuning constants rounded to two decimals that nothing in statsmodels
+  uses and whose entries for ``k=10`` are inaccurate, is deprecated and
+  will be removed after statsmodels 0.18 is released. Accessing it gives a
+  ``FutureWarning``. Use ``tukeybiweight_mvmean_eff`` for the tuning
+  constant of the multivariate biweight M-estimator. :pr:`11569`

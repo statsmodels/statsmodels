@@ -8,6 +8,7 @@ Background
    :maxdepth: 1
 
    endog_exog
+   labelled_inputs
    api-structure
    example_formulas
    pitfalls
@@ -27,6 +28,7 @@ Regression and Linear Models
    discretemod
    mixed_glm
    anova
+   other_models
 
 Time Series Analysis
 --------------------
@@ -59,6 +61,7 @@ Statistics and Tools
    stats
    contingency_tables
    imputation
+   treatment
    emplike
    distributions
    graphics

@@ -1,0 +1,4 @@
+- The sandbox page says that the sandbox is deprecated and gives, for each
+  sandbox module, the new location of the code that moved and the replacement
+  of the deprecated names. The nonparametric and distributions pages no longer
+  refer to sandbox code that no longer exists. :pr:`11915`

@@ -1,0 +1,4 @@
+- ``from_formula`` of ``ConditionalLogit`` and ``ConditionalPoisson`` uses
+  ``subset`` and ``drop_cols``, which it ignored without a warning, so a model
+  fit with ``subset`` used all rows. An array given as ``groups`` has one
+  value per selected row. :pr:`11966`

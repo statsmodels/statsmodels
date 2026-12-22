@@ -1,0 +1,6 @@
+- ``llnull`` of :class:`~statsmodels.miscmodels.ordinal_model.OrderedModel`
+  results with an ``offset`` is the loglikelihood of the null model fitted
+  with the offset. It was evaluated at thresholds from the observed category
+  frequencies, which are the null estimates only without an offset, so
+  ``llnull`` was too small and ``llr``, ``llr_pvalue`` and ``prsquared`` too
+  large. Results without an offset are unchanged. :pr:`11555`

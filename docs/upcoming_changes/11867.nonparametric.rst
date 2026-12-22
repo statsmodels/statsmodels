@@ -1,0 +1,7 @@
+- The ``cdf``, ``sf`` and ``cumhazard`` of
+  :class:`~statsmodels.nonparametric.kde.KDEUnivariate` use the closed-form
+  integrals of the kernels. The numerical integration exceeded 1 by up to 5e-6
+  for the bounded kernels, so that ``cumhazard`` was nan in the right tail,
+  and took up to 9 seconds for 300 observations. ``cdf`` and ``sf`` are in [0,
+  1], and ``cumhazard`` is inf where ``sf`` is 0. The constant of the tricube
+  kernel is exactly 70/81. :issue:`3400`, :pr:`11867`

@@ -1,0 +1,5 @@
+- With multiple smooth variables, ``GLMGamResults.predict`` and
+  ``GLMGamResults.get_prediction`` now accept a 1-D ``exog_smooth`` with
+  one value per variable for a single observation instead of raising
+  ``IndexError``. With one smooth variable, a 1-D array still supplies one
+  value per observation. :pr:`12135`

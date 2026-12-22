@@ -1,0 +1,6 @@
+- :meth:`~statsmodels.tsa.ardl.ARDL.predict`, and so ``predict``,
+  ``forecast``, ``get_prediction`` and ``plot_predict`` of
+  :class:`~statsmodels.tsa.ardl.ARDLResults`, raised "AttributeError:
+  'NoneType' object has no attribute 'ndim'" for an ``exog`` or
+  ``exog_oos`` of a model without exog. They raise a ``ValueError``
+  that says that the model has no exog variables. :pr:`11335`

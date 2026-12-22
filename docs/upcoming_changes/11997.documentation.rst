@@ -1,0 +1,7 @@
+- Document the count distributions ``genpoisson_p``, ``zipoisson``,
+  ``zigenpoisson``, ``zinegbin``, ``truncatedpoisson`` and ``truncatednegbin``,
+  which had a one-line docstring: their parameters and allowed values,
+  probability mass functions, means and variances. The docstring of
+  ``genpoisson_p`` says that for a negative ``alpha`` the pmf is cut off where
+  it reaches zero and is not rescaled, so that the probabilities sum to
+  slightly less than one. :pr:`11997`

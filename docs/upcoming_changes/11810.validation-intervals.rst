@@ -1,0 +1,4 @@
+- ``GlobalOddsRatio`` raises a ``ValueError`` for an ``endog_type`` other than
+  "ordinal" or "nominal", and a ``TypeError`` if it is not a string. Before,
+  any other value, such as "ordered" or "Ordinal", was used as "nominal". The
+  value is no longer case sensitive. :pr:`11810`

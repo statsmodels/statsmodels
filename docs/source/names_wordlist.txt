@@ -50,6 +50,7 @@ Bronwyn
 Broyden
 Brunner
 Burnham
+Capitanio
 Caratelli
 Chadrasekhar
 Chakraborty
@@ -85,6 +86,7 @@ Elsevier
 Engle
 Escanciano
 Ezequiel
+Faddy
 Fama
 Famoye
 Fayçal
@@ -327,3 +329,13 @@ tagoma
 zveryansky
 Řehůřek
 郭飞
+Aparicio
+Sipols
+Juselius
+Pickand
+Archimedean
+kendall
+spearmans
+Escribano
+Pesaran
+Archimedean

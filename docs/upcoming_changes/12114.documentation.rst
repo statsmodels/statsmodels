@@ -1,0 +1,2 @@
+- ``GLMGamResults.predict`` documents that it returns a Series for a model
+  created with ``from_formula`` and an ndarray otherwise. :pr:`12114`

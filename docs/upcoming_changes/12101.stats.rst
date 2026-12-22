@@ -1,0 +1,2 @@
+- The empirical likelihood ``ANOVA`` accepts groups given as lists or as
+  columns, which raised in ``compute_ANOVA``. :pr:`12101`

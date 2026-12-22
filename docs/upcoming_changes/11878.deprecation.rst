@@ -1,0 +1,4 @@
+- Every public name of ``statsmodels.sandbox.panel`` is deprecated and will be
+  removed in statsmodels 0.18.0. Use ``GLS`` with a block diagonal ``sigma``,
+  or ``GEE``, for ``ShortPanelGLS`` and ``ShortPanelGLS2``. Some of the
+  helpers are known to be wrong. :pr:`11878`

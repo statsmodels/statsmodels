@@ -1,0 +1,3 @@
+- ``statsmodels.tools.catadd.add_indep`` uses the columns of a
+  DataFrame; it silently returned wrong columns, or raised a
+  ``KeyError`` for string column labels. :pr:`11355`

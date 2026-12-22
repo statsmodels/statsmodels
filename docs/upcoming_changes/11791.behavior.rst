@@ -1,0 +1,9 @@
+- The log-likelihood of the ``Binomial`` family is divided by ``scale``, as
+  for ``Poisson`` and ``NegativeBinomial``. ``scale`` was ignored, so a
+  Binomial GLM fit with a scale other than 1 (``scale="X2"``, ``"dev"`` or a
+  number) reported the log-likelihood at scale 1. Its ``llf``, ``llnull``,
+  ``aic``, ``bic``, ``info_criteria("aic")`` and ``info_criteria("bic")``,
+  ``pseudo_rsquared("cs")`` and the log-likelihood in the summary change, and
+  ``GLM.loglike`` with such a scale now has ``GLM.score`` as its gradient.
+  Fits with the default scale of 1, the parameters and the standard errors are
+  unchanged. :pr:`11791`

@@ -1,107 +1,314 @@
-from distutils.version import LooseVersion
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from contextlib import contextmanager
+import string
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import numpy as np
+from packaging.version import Version, parse
 import pandas as pd
-from pandas.util._decorators import (
-    deprecate_kwarg,
-    Appender,
-    Substitution,
-    cache_readonly,
-)
+from pandas import testing
+from pandas.api.types import is_numeric_dtype
+from pandas.tseries import offsets as frequencies
+from pandas.tseries.frequencies import to_offset
+from pandas.util._decorators import deprecate_kwarg as pd_deprecate_kwarg
 
+from statsmodels.tools.docstring_helpers import Substitution
+
+if TYPE_CHECKING:
+    from typing import TypeAlias
+
+
+FuncType: TypeAlias = Callable[..., Any]
+F = TypeVar("F", bound=FuncType)
 __all__ = [
+    "PD_LT_3",
+    "PD_LT_3_1_0",
+    "Substitution",
     "assert_frame_equal",
     "assert_index_equal",
     "assert_series_equal",
+    "call_cached_func",
     "data_klasses",
-    "frequencies",
-    "is_numeric_dtype",
-    "testing",
-    "cache_readonly",
     "deprecate_kwarg",
-    "Appender",
-    "Substitution",
+    "frequencies",
+    "get_cached_doc",
+    "get_cached_func",
+    "is_float_index",
+    "is_int_index",
+    "is_numeric_dtype",
     "make_dataframe",
-    "to_numpy",
-    "pandas_lt_1_0_0",
+    "testing",
+    "to_period_offset",
 ]
 
-version = LooseVersion(pd.__version__)
+version = parse(pd.__version__)
 
-pandas_lt_1_0_0 = version < LooseVersion("1.0.0")
-
-try:
-    from pandas.api.types import is_numeric_dtype
-except ImportError:
-    from pandas.core.common import is_numeric_dtype
-
-try:
-    from pandas.tseries import offsets as frequencies
-except ImportError:
-    from pandas.tseries import frequencies
+PD_LT_3_1_0 = version < Version("3.0.99")
+PD_LT_3 = version < Version("2.99.99")
 
 data_klasses = (pd.Series, pd.DataFrame)
-
-try:
-    import pandas.testing as testing
-except ImportError:
-    import pandas.util.testing as testing
 
 assert_frame_equal = testing.assert_frame_equal
 assert_index_equal = testing.assert_index_equal
 assert_series_equal = testing.assert_series_equal
 
-try:
-    from pandas._testing import makeDataFrame as make_dataframe
-except ImportError:
-    import string
 
-    def rands_array(nchars, size, dtype="O"):
-        """
-        Generate an array of byte strings.
-        """
-        rands_chars = np.array(
-            list(string.ascii_letters + string.digits), dtype=(np.str_, 1)
-        )
-        retval = (
-            np.random.choice(rands_chars, size=nchars * np.prod(size))
-            .view((np.str_, nchars))
-            .reshape(size)
-        )
-        if dtype is None:
-            return retval
-        else:
-            return retval.astype(dtype)
-
-    def make_dataframe():
-        """
-        Simple verion of pandas._testing.makeDataFrame
-        """
-        n = 30
-        k = 4
-        index = pd.Index(rands_array(nchars=10, size=n), name=None)
-        data = {
-            c: pd.Series(np.random.randn(n), index=index)
-            for c in string.ascii_uppercase[:k]
-        }
-
-        return pd.DataFrame(data)
+@contextmanager
+def _infer_freq_returns_offset():
+    """Context manager that requests offset return values from infer_freq"""
+    # pandas 3.1 changes the return value of infer_freq
+    try:
+        with pd.option_context("future.infer_freq_returns_offset", True):
+            yield
+    except pd.errors.OptionError:
+        # in older versions the option is not available and a str is returned
+        yield
 
 
-def to_numpy(po: pd.DataFrame) -> np.ndarray:
+def infer_freq(index) -> str | None:
     """
-    Workaround legacy pandas lacking to_numpy
+    Infer the frequency string of a datetime index
 
     Parameters
     ----------
-    po : Pandas obkect
+    index : DatetimeIndex or TimedeltaIndex
+        The dates or time deltas to infer the frequency of.
+
+    Returns
+    -------
+    str or None
+        The inferred frequency string, or None if it cannot be inferred.
+    """
+    # pandas 3.1 changes the return value of infer_freq
+    with _infer_freq_returns_offset():
+        freq = pd.infer_freq(index)
+
+    # new pandas versions returns BaseOffset
+    if not isinstance(freq, str) and freq is not None:
+        return freq.freqstr
+    return freq
+
+
+def is_int_index(index: pd.Index) -> bool:
+    """
+    Check if an index is integral
+
+    Parameters
+    ----------
+    index : Index
+        The index to check.
+
+    Returns
+    -------
+    bool
+        True if `index` is an Index with a NumPy integer dtype. False for
+        other dtypes, including the nullable integer dtypes of pandas, and
+        for a value that is not an Index.
+    """
+    return (
+        isinstance(index, pd.Index)
+        and isinstance(index.dtype, np.dtype)
+        and np.issubdtype(index.dtype, np.integer)
+    )
+
+
+def is_float_index(index: pd.Index) -> bool:
+    """
+    Check if an index is floating
+
+    Parameters
+    ----------
+    index : Index
+        The index to check.
+
+    Returns
+    -------
+    bool
+        True if `index` is an Index with a NumPy floating dtype. False for
+        other dtypes, including the nullable floating dtypes of pandas, and
+        for a value that is not an Index.
+    """
+    return (
+        isinstance(index, pd.Index)
+        and isinstance(index.dtype, np.dtype)
+        and np.issubdtype(index.dtype, np.floating)
+    )
+
+
+def rands_array(generator, nchars, size):
+    """
+    Generate an array of random strings
+
+    Parameters
+    ----------
+    generator : numpy.random.Generator
+        A NumPy random generator.
+    nchars : int
+        The number of characters in each string.
+    size : int
+        The number of strings.
 
     Returns
     -------
     ndarray
-        A numpy array
+        An array of `size` random strings of letters and digits.
     """
-    try:
-        return po.to_numpy()
-    except AttributeError:
-        return po.values
+    rands_chars = np.array(
+        list(string.ascii_letters + string.digits), dtype=(np.str_, 1)
+    )
+    return generator.choice(rands_chars, size=nchars * size).view((np.str_, nchars))
+
+
+def make_dataframe(generator=None):
+    """
+    Simple version of pandas._testing.makeDataFrame
+
+    Parameters
+    ----------
+    generator : numpy.random.Generator, optional
+        A NumPy random generator. If None, ``np.random.default_rng()`` is
+        used.
+
+    Returns
+    -------
+    DataFrame
+        A DataFrame with 30 rows and 4 columns of standard normal data.
+    """
+    if generator is None:
+        generator = np.random.default_rng()
+    n = 30
+    k = 4
+    index = pd.Index(rands_array(generator=generator, nchars=10, size=n), name=None)
+    data = {
+        c: pd.Series(generator.standard_normal(n), index=index)
+        for c in string.ascii_uppercase[:k]
+    }
+
+    return pd.DataFrame(data)
+
+
+def get_cached_func(cached_prop):
+    """
+    Get the underlying function of a cached property
+
+    Parameters
+    ----------
+    cached_prop : cache_readonly
+        A cached property instance.
+
+    Returns
+    -------
+    callable
+        The wrapped function.
+    """
+    return cached_prop.fget
+
+
+def call_cached_func(cached_prop, *args, **kwargs):
+    """
+    Call the underlying function of a cached property
+
+    Parameters
+    ----------
+    cached_prop : cache_readonly
+        A cached property instance.
+    *args
+        Positional arguments passed to the underlying function.
+    **kwargs
+        Keyword arguments passed to the underlying function.
+
+    Returns
+    -------
+    object
+        The result of calling the underlying function.
+    """
+    f = get_cached_func(cached_prop)
+    return f(*args, **kwargs)
+
+
+def get_cached_doc(cached_prop) -> str | None:
+    """
+    Get the docstring of the underlying function of a cached property
+
+    Parameters
+    ----------
+    cached_prop : cache_readonly
+        A cached property instance.
+
+    Returns
+    -------
+    str or None
+        The docstring of the underlying function.
+    """
+    return get_cached_func(cached_prop).__doc__
+
+
+def to_period_offset(freq):
+    """
+    Convert the frequency of a PeriodIndex to a DateOffset
+
+    Parameters
+    ----------
+    freq : str, datetime.timedelta, or DateOffset
+        The frequency. A string is a period alias, such as "M" or "Q-DEC".
+
+    Returns
+    -------
+    DateOffset
+        The offset of the frequency.
+
+    Notes
+    -----
+    pandas 2.2 deprecates period aliases such as "M" as offset aliases, and
+    pandas 3 rejects them, unless ``is_period=True`` is passed to
+    ``to_offset``.
+    """
+    return to_offset(freq, is_period=True)
+
+
+def deprecate_kwarg(
+    old_arg_name: str,
+    new_arg_name: str | None,
+    mapping: Mapping[Any, Any] | Callable[[Any], Any] | None = None,
+    stacklevel: int = 2,
+) -> Callable[[F], F]:
+    """
+    Decorator to deprecate a keyword argument of a function
+
+    Parameters
+    ----------
+    old_arg_name : str
+        Name of argument in function to deprecate.
+    new_arg_name : str or None
+        Name of preferred argument in function. Use None to raise warning
+        that ``old_arg_name`` keyword is deprecated.
+    mapping : dict or callable, optional
+        If mapping is present, use it to translate old arguments to
+        new arguments. A callable must do its own value checking;
+        values not found in a dict will be raised as-is.
+    stacklevel : int, optional
+        How far up the stack the warning is to be logged.
+
+    Returns
+    -------
+    callable
+        A decorator that wraps the decorated function to warn on use of
+        the deprecated keyword.
+    """
+    if PD_LT_3:
+        return pd_deprecate_kwarg(
+            old_arg_name=old_arg_name,
+            new_arg_name=new_arg_name,
+            mapping=mapping,
+            stacklevel=stacklevel,
+        )
+    else:
+        return pd_deprecate_kwarg(
+            klass=FutureWarning,
+            old_arg_name=old_arg_name,
+            new_arg_name=new_arg_name,
+            mapping=mapping,
+            stacklevel=stacklevel,
+        )

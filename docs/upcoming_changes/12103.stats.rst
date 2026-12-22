@@ -1,0 +1,2 @@
+- ``ELOriginRegress`` accepts a list ``exog``, which raised an
+  ``AttributeError``. :pr:`12103`

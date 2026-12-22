@@ -1,0 +1,5 @@
+- ``GLMGam.fit`` warns with ``PerfectSeparationWarning`` and returns the
+  results when the fitted mean equals ``endog``, for example for an exact fit
+  or perfectly separated binary data, as GLM does. Before, it raised
+  ``PerfectSeparationError``, also with ``method="bfgs"``, whose start values
+  come from PIRLS. :pr:`12216`

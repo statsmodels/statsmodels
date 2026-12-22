@@ -1,0 +1,3 @@
+- ``exog_name`` of the ``heart`` dataset is ``"age"``, the name of its
+  ``exog``. It was ``["censors", "age"]``, although ``censors`` is a separate
+  attribute. :pr:`12052`

@@ -1,4 +1,4 @@
-'''
+"""
 
 Which Archimedean is Best?
 Extreme Value copulas formulas are based on Genest 2009
@@ -9,214 +9,109 @@ References
 Genest, C., 2009. Rank-based inference for bivariate extreme-value
 copulas. The Annals of Statistics, 37(5), pp.2990-3022.
 
-'''
+"""
+
+from statsmodels.compat.pandas import deprecate_kwarg
+
 from abc import ABC, abstractmethod
 
 import numpy as np
 from scipy import stats
-from scipy.special import expm1
 
 from statsmodels.graphics import utils
-from statsmodels.tools.rng_qrng import check_random_state
-
-
-def copula_bv_indep(u, v):
-    '''independent bivariate copula
-    '''
-    return u*v
-
-
-def copula_bv_min(u, v):
-    '''comonotonic bivariate copula
-    '''
-    return np.minimum(u, v)
-
-
-def copula_bv_max(u, v):
-    '''countermonotonic bivariate copula
-    '''
-    return np.maximum(u + v - 1, 0)
-
-
-def copula_bv_clayton(u, theta):
-    '''Clayton or Cook, Johnson bivariate copula
-    '''
-    u, v = u
-    if isinstance(theta, tuple) and len(theta) == 1:
-        theta = theta[0]
-
-    if not theta > 0:
-        raise ValueError('theta needs to be strictly positive')
-
-    return np.power(np.power(u, -theta) + np.power(v, -theta) - 1, -theta)
-
-
-def copula_bv_frank(u, v, theta):
-    '''Cook, Johnson bivariate copula
-    '''
-    if not theta > 0:
-        raise ValueError('theta needs to be strictly positive')
-    cdfv = -np.log(1 + expm1(-theta*u) * expm1(-theta*v) / expm1(-theta))/theta
-    cdfv = np.minimum(cdfv, 1)  # necessary for example if theta=100
-    return cdfv
-
-
-def copula_bv_gauss(u, v, rho):
-    raise NotImplementedError
-
-
-def copula_bv_t(u, v, rho, df):
-    raise NotImplementedError
-
-
-# Archimedean Copulas through generator functions
-# ===============================================
-
-
-def copula_bv_archimedean(u, v, transform, args=()):
-    '''
-    '''
-    phi = transform.evaluate
-    phi_inv = transform.inverse
-    cdfv = phi_inv(phi(u, *args) + phi(v, *args), *args)
-    return cdfv
-
-
-def copula_mv_archimedean(u, transform, args=(), axis=-1):
-    '''generic multivariate Archimedean copula
-    '''
-    phi = transform.evaluate
-    phi_inv = transform.inverse
-    cdfv = phi_inv(phi(u, *args).sum(axis), *args)
-    return cdfv
-
-
-def copula_power_mv_archimedean(u, transform, alpha, beta, args=(), axis=-1):
-    '''generic multivariate Archimedean copula with additional power transforms
-
-    Nelson p.144, equ. 4.5.2
-    '''
-
-    def phi(u, alpha, beta, args=()):
-        return np.power(transform.evaluate(np.power(u, alpha), *args), beta)
-
-    def phi_inv(t, alpha, beta, args=()):
-        return np.power(transform.evaluate(np.power(t, 1. / beta), *args),
-                        1. / alpha)
-
-    cdfv = phi_inv(phi(u, *args).sum(axis), *args)
-    return cdfv
-
-
-# ==========================================================================
-
-# define dictionary of copulas by names and aliases
-copulanamesbv = {'indep': copula_bv_indep,
-                 'i': copula_bv_indep,
-                 'min': copula_bv_min,
-                 'max': copula_bv_max,
-                 'clayton': copula_bv_clayton,
-                 'cookjohnson': copula_bv_clayton,
-                 'cj': copula_bv_clayton,
-                 'frank': copula_bv_frank,
-                 'gauss': copula_bv_gauss,
-                 'normal': copula_bv_gauss,
-                 't': copula_bv_t}
-
-
-class CopulaDistributionBivariate:
-    """Bivariate copula.
-
-    might be obsolete,
-    see CopulaDistribution for multivariate distribution class
-
-    Instantiation needs the arguments, cop_args, that are required for copula
-    """
-    def __init__(self, marginalcdfs, copula, copargs=()):
-        if copula in copulanamesbv:
-            self.copula = copulanamesbv[copula]
-        else:
-            self.copula = copula
-
-        # no checking done on marginals
-        self.marginalcdfs = marginalcdfs
-        self.copargs = copargs
-
-    def cdf(self, xy, args=None):
-        '''xx needs to be iterable, instead of x,y for extension to multivariate
-        '''
-        x, y = xy
-        if args is None:
-            args = self.copargs
-        return self.copula(self.marginalcdfs[0](x), self.marginalcdfs[1](y),
-                           *args)
+from statsmodels.graphics.utils import _import_mpl
+from statsmodels.tools.validation import array_like
 
 
 class CopulaDistribution:
-    """Multivariate copula.
-
-    Instantiation needs the arguments, cop_args, that are required for copula
+    """Multivariate copula distribution
 
     Parameters
     ----------
+    copula : :class:`Copula` instance
+        An instance of :class:`Copula`, e.g., :class:`GaussianCopula`,
+        :class:`FrankCopula`, etc.
     marginals : list of distribution instances
         Marginal distributions.
-    copula : instance of copula class
-    copargs : tuple
-        Parameters for copula
+    cop_args : tuple, optional
+        Parameters for the copula.
 
     Notes
     -----
-    experimental, argument handling not yet finalized
+    Status: experimental, argument handling may still change
 
     """
-    def __init__(self, marginals, copula, copargs=()):
-        if copula in copulanamesbv:
-            self.copula = copulanamesbv[copula]
-        else:
-            # assume it's an appropriate copula class
-            self.copula = copula
+
+    def __init__(self, copula, marginals, cop_args=()):
+
+        self.copula = copula
 
         # no checking done on marginals
         self.marginals = marginals
-        self.copargs = copargs
+        self.cop_args = cop_args
         self.k_vars = len(marginals)
 
-    def random(self, nobs=1, random_state=None):
-        """Draw `n` in the half-open interval ``[0, 1)``.
-
-        Sample the joint distribution.
+    @deprecate_kwarg("random_state", "rng")
+    def rvs(self, nobs=1, cop_args=None, marg_args=None, rng=None):
+        """Draw random samples from the joint (copula) distribution.
 
         Parameters
         ----------
-        n : int, optional
+        nobs : int, optional
             Number of samples to generate in the parameter space.
             Default is 1.
-        random_state : {None, int, `numpy.random.Generator`}, optional
-            If `seed` is None the `numpy.random.Generator` singleton is used.
-            If `seed` is an int, a new ``Generator`` instance is used,
-            seeded with `seed`.
-            If `seed` is already a ``Generator`` instance then that instance is
-            used.
+        cop_args : tuple, optional
+            Copula parameters. If None, then the copula parameters will be
+            taken from the ``cop_args`` attribute created when initializing
+            the instance.
+        marg_args : list of tuples, optional
+            Parameters for the marginal distributions. It can be None if none
+            of the marginal distributions have parameters, otherwise it needs
+            to be a list of tuples with the same length has the number of
+            marginal distributions. The list can contain empty tuples for
+            marginal distributions that do not take parameter arguments.
+        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            If `rng` is None, a new ``Generator`` is created using fresh
+            entropy from the operating system. If `rng` is an int or array
+            of ints, a new ``Generator`` is created, seeded with `rng`. If
+            `rng` is already a ``Generator`` or ``RandomState`` instance,
+            that instance is used.
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            .. deprecated:: 0.15
+
+               random_state has been deprecated. In-line with SPEC-007, use
+               rng for passing a random number generator or seed.
 
         Returns
         -------
-        sample : array_like (n, d)
-            Sample from the joint distribution.
+        sample : ndarray of shape (nobs, k_vars)
+            Sample from the joint distribution, with marginals transformed
+            to the distributions in ``self.marginals``.
 
+        Notes
+        -----
+        The random samples are generated by creating a sample with uniform
+        margins from the copula, and using ``ppf`` to convert uniform margins
+        to the one specified by the marginal distribution.
+
+        See Also
+        --------
+        statsmodels.tools.rng_qrng.check_random_state
         """
-        rng = check_random_state(random_state)
-        if self.copula is None:
-            # this means marginals are independents
-            sample = rng.random((nobs, len(self.marginals)))
-        else:
-            sample = self.copula.random(nobs, random_state=random_state)
+        if cop_args is None:
+            cop_args = self.cop_args
+        if marg_args is None:
+            marg_args = [()] * self.k_vars
+
+        sample = self.copula.rvs(nobs=nobs, args=cop_args, rng=rng)
 
         for i, dist in enumerate(self.marginals):
-            sample[:, i] = dist.ppf(0.5 + (1 - 1e-10) * (sample[:, i] - 0.5))
+            sample[:, i] = dist.ppf(
+                0.5 + (1 - 1e-10) * (sample[:, i] - 0.5), *marg_args[i]
+            )
         return sample
 
-    def cdf(self, y, args=None):
+    def cdf(self, y, cop_args=None, marg_args=None):
         """CDF of copula distribution.
 
         Parameters
@@ -225,85 +120,143 @@ class CopulaDistribution:
             Values of random variable at which to evaluate cdf.
             If 2-dimensional, then components of multivariate random variable
             need to be in columns
-        args : tuple
-            Copula parameters.
-            Warning: interface for parameters will still change.
+        cop_args : tuple, optional
+            Copula parameters. If None, then the copula parameters will be
+            taken from the ``cop_args`` attribute created when initializing
+            the instance.
+        marg_args : list of tuples, optional
+            Parameters for the marginal distributions. It can be None if none
+            of the marginal distributions have parameters, otherwise it needs
+            to be a list of tuples with the same length has the number of
+            marginal distributions. The list can contain empty tuples for
+            marginal distributions that do not take parameter arguments.
 
         Returns
         -------
-        cdf values
+        ndarray
+            CDF values evaluated at ``y``.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``y`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
 
         """
-        y = np.asarray(y)
-        if args is None:
-            args = self.copargs
+        y = array_like(y, "y", dtype=np.floating, allow_complex=False)
+        if cop_args is None:
+            cop_args = self.cop_args
+        if marg_args is None:
+            marg_args = [()] * y.shape[-1]
 
         cdf_marg = []
         for i in range(self.k_vars):
-            cdf_marg.append(self.marginals[i].cdf(y[..., i]))
+            cdf_marg.append(self.marginals[i].cdf(y[..., i], *marg_args[i]))
 
         u = np.column_stack(cdf_marg)
         if y.ndim == 1:
             u = u.squeeze()
-        return self.copula.cdf(u, args)
+        return self.copula.cdf(u, cop_args)
 
-    def pdf(self, y, args=None):
+    def pdf(self, y, cop_args=None, marg_args=None):
         """PDF of copula distribution.
 
         Parameters
         ----------
         y : array_like
-            Values of random variable at which to evaluate cdf.
+            Values of random variable at which to evaluate pdf.
             If 2-dimensional, then components of multivariate random variable
             need to be in columns
-        args : tuple
-            Copula parameters.
-            Warning: interface for parameters will still change.
+        cop_args : tuple, optional
+            Copula parameters. If None, then the copula parameters will be
+            taken from the ``cop_args`` attribute created when initializing
+            the instance.
+        marg_args : list of tuples, optional
+            Parameters for the marginal distributions. It can be None if none
+            of the marginal distributions have parameters, otherwise it needs
+            to be a list of tuples with the same length has the number of
+            marginal distributions. The list can contain empty tuples for
+            marginal distributions that do not take parameter arguments.
 
         Returns
         -------
-        pdf values
-        """
-        return np.exp(self.logpdf(y, args=args))
+        ndarray
+            PDF values evaluated at ``y``.
 
-    def logpdf(self, y, args=None):
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``y`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
+        """
+        return np.exp(self.logpdf(y, cop_args=cop_args, marg_args=marg_args))
+
+    def logpdf(self, y, cop_args=None, marg_args=None):
         """Log-pdf of copula distribution.
 
         Parameters
         ----------
         y : array_like
-            Values of random variable at which to evaluate cdf.
+            Values of random variable at which to evaluate log-pdf.
             If 2-dimensional, then components of multivariate random variable
             need to be in columns
-        args : tuple
-            Copula parameters.
-            Warning: interface for parameters will still change.
+        cop_args : tuple, optional
+            Copula parameters. If None, then the copula parameters will be
+            taken from the ``cop_args`` attribute created when initializing
+            the instance.
+        marg_args : list of tuples, optional
+            Parameters for the marginal distributions. It can be None if none
+            of the marginal distributions have parameters, otherwise it needs
+            to be a list of tuples with the same length has the number of
+            marginal distributions. The list can contain empty tuples for
+            marginal distributions that do not take parameter arguments.
 
         Returns
         -------
-        log-pdf values
+        ndarray
+            Log-pdf values evaluated at ``y``.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Complex ``y`` with a nonzero imaginary part is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+           released.
 
         """
-        y = np.asarray(y)
-        if args is None:
-            args = self.copargs
+        y = array_like(y, "y", dtype=np.floating, allow_complex=False)
+        if cop_args is None:
+            cop_args = self.cop_args
+        if marg_args is None:
+            marg_args = tuple([()] * y.shape[-1])
 
         lpdf = 0.0
         cdf_marg = []
         for i in range(self.k_vars):
-            lpdf += self.marginals[i].logpdf(y[..., i])
-            cdf_marg.append(self.marginals[i].cdf(y[..., i]))
+            lpdf += self.marginals[i].logpdf(y[..., i], *marg_args[i])
+            cdf_marg.append(self.marginals[i].cdf(y[..., i], *marg_args[i]))
 
         u = np.column_stack(cdf_marg)
         if y.ndim == 1:
             u = u.squeeze()
 
-        lpdf += self.copula.logpdf(u, args)
+        lpdf += self.copula.logpdf(u, cop_args)
         return lpdf
 
 
 class Copula(ABC):
     r"""A generic Copula class meant for subclassing.
+
+    Parameters
+    ----------
+    k_dim : int, optional
+        Dimension, number of components in the multivariate random
+        variable.
 
     Notes
     -----
@@ -321,8 +274,8 @@ class Copula(ABC):
 
     1. Sample :math:`V \sim F = LS^{−1}(\phi)`.
     2. Sample i.i.d. :math:`X_i \sim U[0,1], i \in \{1,...,d\}`.
-    3. Return:math:`(U_1,..., U_d)`, where :math:`U_i = \phi(−\log(X_i)/V), i
-       \in \{1, ...,d\}`.
+    3. Return :math:`(U_1,..., U_d)`, where
+       :math:`U_i = \phi(−\log(X_i)/V), i \in \{1, ...,d\}`.
 
     Detailed properties of each copula can be found in [3]_.
 
@@ -343,7 +296,7 @@ class Copula(ABC):
     References
     ----------
     .. [1] Marshall AW, Olkin I. “Families of Multivariate Distributions”,
-      Journal of the American Statistical Association, 83, 834–841, 1988.
+      Journal of the American Statistical Association, 83, 834-841, 1988.
     .. [2] Marius Hofert. "Sampling Archimedean copulas",
       Universität Ulm, 2008.
     .. [3] Harry Joe. "Dependence Modeling with Copulas", Monographs on
@@ -351,58 +304,130 @@ class Copula(ABC):
 
     """
 
-    def __init__(self, d):
-        self.d = d
+    def __init__(self, k_dim=2):
+        self.k_dim = k_dim
 
-    def random(self, nobs=1, random_state=None):
+    @deprecate_kwarg("random_state", "rng")
+    def rvs(self, nobs=1, args=(), rng=None):
         """Draw `n` in the half-open interval ``[0, 1)``.
 
         Marginals are uniformly distributed.
 
         Parameters
         ----------
-        n : int, optional
+        nobs : int, optional
             Number of samples to generate from the copula. Default is 1.
-        random_state : {None, int, `numpy.random.Generator`}, optional
-            If `seed` is None the `numpy.random.Generator` singleton is used.
-            If `seed` is an int, a new ``Generator`` instance is used,
-            seeded with `seed`.
-            If `seed` is already a ``Generator`` instance then that instance is
-            used.
+        args : tuple, optional
+            Arguments for copula parameters. The number of arguments depends
+            on the copula.
+        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            If `rng` is None, a new ``Generator`` is created using fresh
+            entropy from the operating system. If `rng` is an int or array
+            of ints, a new ``Generator`` is created, seeded with `rng`. If
+            `rng` is already a ``Generator`` or ``RandomState`` instance,
+            that instance is used.
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            .. deprecated:: 0.15
+
+               random_state has been deprecated. In-line with SPEC-007, use
+               rng for passing a random number generator or seed.
 
         Returns
         -------
-        sample : array_like (nobs, d)
+        sample : ndarray of shape (nobs, k_dim)
             Sample from the copula.
 
+        See Also
+        --------
+        statsmodels.tools.rng_qrng.check_random_state
         """
         raise NotImplementedError
 
     @abstractmethod
-    def pdf(self, u):
-        """Probability density function."""
+    def pdf(self, u, args=()):
+        """Probability density function of copula.
 
-    def logpdf(self, u):
-        """Log of the PDF."""
-        return np.log(self.pdf(u))
+        Parameters
+        ----------
+        u : array_like, 2-D
+            Points of random variables in unit hypercube at which method is
+            evaluated.
+            The second (or last) dimension should be the same as the dimension
+            of the random variable, e.g., 2 for bivariate copula.
+        args : tuple, optional
+            Arguments for copula parameters. The number of arguments depends
+            on the copula.
+
+        Returns
+        -------
+        pdf : ndarray, (nobs,)
+            Copula pdf evaluated at points ``u``.
+        """
+
+    def logpdf(self, u, args=()):
+        """Log of copula pdf, loglikelihood.
+
+        Parameters
+        ----------
+        u : array_like, 2-D
+            Points of random variables in unit hypercube at which method is
+            evaluated.
+            The second (or last) dimension should be the same as the dimension
+            of the random variable, e.g., 2 for bivariate copula.
+        args : tuple, optional
+            Arguments for copula parameters. The number of arguments depends
+            on the copula.
+
+        Returns
+        -------
+        logpdf : ndarray, (nobs,)
+            Copula log-pdf evaluated at points ``u``.
+        """
+        return np.log(self.pdf(u, *args))
 
     @abstractmethod
-    def cdf(self, u):
-        """Cumulative density function."""
+    def cdf(self, u, args=()):
+        """Cumulative distribution function evaluated at points u.
 
-    def plot_scatter(self, sample=None, nobs=None, random_state=None, ax=None):
+        Parameters
+        ----------
+        u : array_like, 2-D
+            Points of random variables in unit hypercube at which method is
+            evaluated.
+            The second (or last) dimension should be the same as the dimension
+            of the random variable, e.g., 2 for bivariate copula.
+        args : tuple, optional
+            Arguments for copula parameters. The number of arguments depends
+            on the copula.
+
+        Returns
+        -------
+        cdf : ndarray, (nobs,)
+            Copula cdf evaluated at points ``u``.
+        """
+
+    @deprecate_kwarg("random_state", "rng")
+    def plot_scatter(self, sample=None, nobs=500, rng=None, ax=None):
         """Sample the copula and plot.
 
         Parameters
         ----------
-        n : int, optional
-            Number of samples to generate from the copula. Default is 1.
-        random_state : {None, int, `numpy.random.Generator`}, optional
-            If `seed` is None the `numpy.random.Generator` singleton is used.
-            If `seed` is an int, a new ``Generator`` instance is used,
-            seeded with `seed`.
-            If `seed` is already a ``Generator`` instance then that instance is
-            used.
+        sample : array_like, optional
+            The sample to plot.  If not provided (the default), a sample
+            is generated.
+        nobs : int, optional
+            Number of samples to generate from the copula.
+        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            If `rng` is None, a new ``Generator`` is created using fresh
+            entropy from the operating system. If `rng` is an int or array
+            of ints, a new ``Generator`` is created, seeded with `rng`. If
+            `rng` is already a ``Generator`` or ``RandomState`` instance,
+            that instance is used.
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            .. deprecated:: 0.15
+
+               random_state has been deprecated. In-line with SPEC-007, use
+               rng for passing a random number generator or seed.
         ax : AxesSubplot, optional
             If given, this subplot is used to plot in instead of a new figure
             being created.
@@ -412,20 +437,30 @@ class Copula(ABC):
         fig : Figure
             If `ax` is None, the created figure.  Otherwise the figure to which
             `ax` is connected.
-        sample : array_like (n, d)
+        sample : ndarray of shape (nobs, k_dim)
             Sample from the copula.
 
+        See Also
+        --------
+        statsmodels.tools.rng_qrng.check_random_state
         """
-        if self.d != 2:
+        if self.k_dim != 2:
             raise ValueError("Can only plot 2-dimensional Copula.")
 
         if sample is None:
-            sample = self.random(nobs=nobs, random_state=random_state)
+            sample = self.rvs(nobs=nobs, rng=rng)
+        else:
+            sample = array_like(sample, "sample", ndim=2)
+            if sample.shape[1] < 2:
+                raise ValueError(
+                    "sample must have at least two columns, but has shape "
+                    f"{sample.shape}"
+                )
 
         fig, ax = utils.create_mpl_ax(ax)
         ax.scatter(sample[:, 0], sample[:, 1])
-        ax.set_xlabel('u')
-        ax.set_ylabel('v')
+        ax.set_xlabel("u")
+        ax.set_ylabel("v")
 
         return fig, sample
 
@@ -447,16 +482,21 @@ class Copula(ABC):
             `ax` is connected.
 
         """
-        from matplotlib import pyplot as plt
-        if self.d != 2:
+        plt = _import_mpl()
+
+        if self.k_dim != 2:
             import warnings
-            warnings.warn("Plotting 2-dimensional Copula.")
+
+            warnings.warn(
+                "Plotting 2-dimensional Copula.", RuntimeWarning, stacklevel=2
+            )
 
         n_samples = 100
 
         eps = 1e-4
-        uu, vv = np.meshgrid(np.linspace(eps, 1 - eps, n_samples),
-                             np.linspace(eps, 1 - eps, n_samples))
+        uu, vv = np.meshgrid(
+            np.linspace(eps, 1 - eps, n_samples), np.linspace(eps, 1 - eps, n_samples)
+        )
         points = np.vstack([uu.ravel(), vv.ravel()]).T
 
         data = self.pdf(points).T.reshape(uu.shape)
@@ -467,53 +507,86 @@ class Copula(ABC):
 
         vticks = np.linspace(min_, max_, num=ticks_nbr)
         range_cbar = [min_, max_]
-        cs = ax.contourf(uu, vv, data, vticks,
-                         antialiased=True, vmin=range_cbar[0],
-                         vmax=range_cbar[1])
+        cs = ax.contourf(
+            uu,
+            vv,
+            data,
+            vticks,
+            antialiased=True,
+            vmin=range_cbar[0],
+            vmax=range_cbar[1],
+        )
 
         ax.set_xlabel("u")
         ax.set_ylabel("v")
         ax.set_xlim(0, 1)
         ax.set_ylim(0, 1)
-        ax.set_aspect('equal')
+        ax.set_aspect("equal")
         cbar = plt.colorbar(cs, ticks=vticks)
-        cbar.set_label('p')
+        cbar.set_label("p")
         fig.tight_layout()
 
         return fig
 
-    def tau_simulated(self, nobs=1024, random_state=None):
-        """Empirical Kendall's tau.
+    @deprecate_kwarg("random_state", "rng")
+    def tau_simulated(self, nobs=1024, rng=None):
+        """Kendall's tau based on simulated samples.
+
+        Parameters
+        ----------
+        nobs : int, optional
+            Number of samples to generate from the copula.
+        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            If `rng` is None, a new ``Generator`` is created using fresh
+            entropy from the operating system. If `rng` is an int or array
+            of ints, a new ``Generator`` is created, seeded with `rng`. If
+            `rng` is already a ``Generator`` or ``RandomState`` instance,
+            that instance is used.
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            .. deprecated:: 0.15
+
+               random_state has been deprecated. In-line with SPEC-007, use
+               rng for passing a random number generator or seed.
 
         Returns
         -------
         tau : float
             Kendall's tau.
-
         """
-        x = self.random(nobs, random_state=random_state)
+        x = self.rvs(nobs, rng=rng)
         return stats.kendalltau(x[:, 0], x[:, 1])[0]
 
-    def fit_theta(self, x):
-        """Compute ``theta`` using empirical Kendall's tau on sample data.
+    def fit_corr_param(self, data):
+        """Copula correlation parameter using Kendall's tau of sample data.
 
         Parameters
         ----------
-        x : array_like
+        data : array_like
             Sample data used to fit `theta` using Kendall's tau.
 
         Returns
         -------
-        theta : float
-            Theta.
-
+        corr_param : float
+            Correlation parameter of the copula, ``theta`` in Archimedean and
+            pearson correlation in elliptical.
+            If k_dim > 2, then average tau is used.
         """
-        tau = stats.kendalltau(x[:, 0], x[:, 1])[0]
-        self.theta = self._theta_from_tau(tau)
-        return self.theta
+        x = array_like(data, "data", dtype=np.floating)
 
-    def _theta_from_tau(self, tau):
-        """Compute ``theta`` from tau.
+        if x.shape[1] == 2:
+            tau = stats.kendalltau(x[:, 0], x[:, 1])[0]
+        else:
+            k = self.k_dim
+            taus = [
+                stats.kendalltau(x[..., i], x[..., j])[0]
+                for i in range(k)
+                for j in range(i + 1, k)
+            ]
+            tau = np.mean(taus)
+        return self._arg_from_tau(tau)
+
+    def _arg_from_tau(self, tau):
+        """Compute correlation parameter from tau.
 
         Parameters
         ----------
@@ -522,8 +595,9 @@ class Copula(ABC):
 
         Returns
         -------
-        theta : float
-            Theta.
+        corr_param : float
+            Correlation parameter of the copula, ``theta`` in Archimedean and
+            pearson correlation in elliptical.
 
         """
         raise NotImplementedError

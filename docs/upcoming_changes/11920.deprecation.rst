@@ -1,0 +1,6 @@
+- ``reg_type="lc"`` of
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelCensoredReg` is
+  deprecated: the model could be constructed, but ``fit``, ``r_squared`` and
+  ``cv_ls`` bandwidth selection raised a ``TypeError``. It gives a
+  ``FutureWarning`` and will raise a ``ValueError`` after statsmodels 0.18 is
+  released. :pr:`11920`

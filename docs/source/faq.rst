@@ -55,7 +55,7 @@ You might also try cleaning up your source directory by running:
 .. code-block:: bash
 
     pip uninstall statsmodels
-    python setup.py clean
+    git clean -xfd
 
 And then attempting to re-compile. If you want to be more aggressive, you
 could also reset git to a prior version by:
@@ -81,4 +81,4 @@ You may find answers for questions that have not yet been added here on GitHub
 under the `FAQ issues tag <https://github.com/statsmodels/statsmodels/labels/FAQ>`_.
 If not, please ask your question on stackoverflow using the
 `statsmodels tag <https://stackoverflow.com/questions/tagged/statsmodels>`_ or
-on the `mailing list <https://groups.google.com/forum/#!forum/pystatsmodels>`_.
+on the `mailing list <https://groups.google.com/g/pystatsmodels>`_.

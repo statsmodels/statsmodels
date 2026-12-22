@@ -1,0 +1,4 @@
+- ``binom_test`` with the two-sided alternative raised a ``TypeError`` with
+  SciPy 1.15 and older when ``count`` or ``nobs`` was a float with an integral
+  value, such as ``30.0``. Such values are now passed to
+  ``scipy.stats.binomtest`` as integers. :pr:`12260`

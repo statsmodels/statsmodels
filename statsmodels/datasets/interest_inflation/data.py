@@ -1,7 +1,7 @@
 """(West) German interest and inflation rate 1972-1998"""
 from statsmodels.datasets import utils as du
 
-__docformat__ = 'restructuredtext'
+__docformat__ = "restructuredtext"
 
 COPYRIGHT = """..."""  # TODO
 TITLE = __doc__
@@ -17,9 +17,10 @@ inflation rate 1972Q2 - 1998Q4
 
 
 NOTE = """::
+
     Number of Observations - 107
 
-    Number of Variables - 2
+    Number of Variables - 4
 
     Variable name definitions::
 
@@ -29,9 +30,6 @@ NOTE = """::
         R         - nominal long term interest rate
 """
 
-variable_names = ["Dp", "R"]
-first_season = 1  # 1 stands for: first observation in Q2 (0 would mean Q1)
-
 
 def load():
     """
@@ -40,7 +38,12 @@ def load():
     Returns
     -------
     Dataset
-        See DATASET_PROPOSAL.txt for more information.
+        A `Dataset` instance with ``data`` and ``names`` attributes.
+
+        .. versionchanged:: 0.16.0
+
+           ``names`` is a list of str, as for the other datasets. It was a
+           pandas Index.
 
     Notes
     -----
@@ -51,14 +54,33 @@ def load():
 
 
 def load_pandas():
+    """
+    Load the West German interest/inflation data and return a Dataset class.
+
+    Returns
+    -------
+    Dataset
+        A `Dataset` instance with ``data`` and ``names`` attributes.
+
+        .. versionchanged:: 0.16.0
+
+           ``names`` is a list of str, as for the other datasets. It was a
+           pandas Index.
+
+    Notes
+    -----
+    The interest_inflation Dataset instance does not contain endog and exog
+    attributes.
+    """
     data = _get_data()
-    names = data.columns
+    names = list(data.columns)
     dataset = du.Dataset(data=data, names=names)
     return dataset
 
 
 def _get_data():
-    return du.load_csv(__file__, 'E6.csv', convert_float=True)
+    return du.load_csv(__file__, "E6.csv", convert_float=True)
+
 
 def __str__():
     return "e6"

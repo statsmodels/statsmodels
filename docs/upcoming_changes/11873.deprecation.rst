@@ -1,0 +1,4 @@
+- The ``func`` argument of
+  :meth:`~statsmodels.nonparametric.kernel_regression.KernelReg.aic_hurvich`
+  is not used and is deprecated. Passing it gives a ``FutureWarning``; it will
+  be removed after statsmodels 0.18 is released. :pr:`11873`

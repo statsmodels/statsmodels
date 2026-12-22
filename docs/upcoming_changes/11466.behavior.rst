@@ -1,0 +1,5 @@
+- Tables of ``summary2`` show integers as integers: for example
+  ``No. Iterations: 5`` instead of ``5.0000`` in the ``summary2``
+  of maximum likelihood models, integer ``info_dict`` values of
+  ``summary_col``, and the integer degrees of freedom of
+  ``CanCorr.summary()`` and ``MANOVA.mv_test().summary()``. :pr:`11466`

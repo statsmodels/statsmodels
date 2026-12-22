@@ -1,0 +1,9 @@
+- Correct docstrings in ``statsmodels.robust.covariance``: add docstrings
+  to ``mad0`` and ``median``; the result of ``cov_ogk`` has no ``loc``
+  field, ``reweight=False`` skips the reweighting as ``None`` does, and
+  ``scale_factor_raw`` is applied only if ``rescale_raw`` is true;
+  ``cov_weighted`` does not accept ``"det"`` for ``weights_cov``;
+  ``weights_mvt`` takes squared Mahalanobis distances;
+  :class:`~statsmodels.robust.covariance.CovM` implements only
+  ``method="S"``; and ``CovDetMCD.fit`` accepts ``h=None`` and uses
+  ``options_start``, as does ``CovDetS.fit``. :pr:`11578`

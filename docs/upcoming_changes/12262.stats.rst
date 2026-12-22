@@ -1,0 +1,4 @@
+- ``distance_covariance_test`` returns a statistic of 0 and a p-value of 1,
+  without a warning, when ``x`` or ``y`` is constant. The asymptotic method
+  returned nan for both, and the empirical method warned and fell back to the
+  asymptotic p-value, nan. :pr:`12262`

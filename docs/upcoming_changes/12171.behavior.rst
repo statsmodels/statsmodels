@@ -1,0 +1,10 @@
+- ``anova_lm`` with three or more models computes the p-values of all
+  comparisons with the residual degrees of freedom of the largest model, whose
+  scale it uses. Each row used its own, so all p-values but the last were
+  wrong. :pr:`12171`
+- ``fdrcorrection_twostage``, and ``multipletests`` with "fdr_tsbh" and
+  "fdr_tsbky", use a boolean ``maxiter`` as documented: True iterates until
+  convergence and False is the two-stage method. They gave the results of
+  ``maxiter=1`` and ``maxiter=0``. :pr:`12171`
+- ``anova_lm`` raises NotImplementedError for ``robust`` with a Type I table or
+  a comparison of models, where it was ignored. :pr:`12171`

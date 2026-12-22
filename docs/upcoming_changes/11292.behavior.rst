@@ -1,0 +1,7 @@
+- :meth:`~statsmodels.tsa.forecasting.theta.ThetaModelResults.prediction_intervals`
+  and :meth:`~statsmodels.tsa.forecasting.theta.ThetaModelResults.plot_predict`
+  of a multiplicatively adjusted Theta model now scale the interval widths by
+  the seasonal factor of each forecast period. The intervals were too narrow
+  for factors above one and too wide for factors below one. Models with
+  additive adjustment or ``deseasonalize=False`` give the same intervals as
+  before. :pr:`11292`

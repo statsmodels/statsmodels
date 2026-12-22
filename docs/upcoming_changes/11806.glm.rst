@@ -1,0 +1,4 @@
+- The results of ``GLM.fit`` with a method other than ``"IRLS"`` have a
+  ``converged`` attribute, the convergence flag of the optimizer, and keep
+  ``mle_retvals`` also with the deprecated ``full_output=False``. Reading
+  ``converged`` of such results raised an ``AttributeError``. :pr:`11806`

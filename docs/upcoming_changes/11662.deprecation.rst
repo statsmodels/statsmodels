@@ -1,0 +1,7 @@
+- ``CanCorr.from_formula`` is deprecated. It creates the model as before
+  with a ``FutureWarning``, and will be removed after statsmodels 0.18 is
+  released. A formula with an intercept makes ``exog`` collinear, a formula
+  with more than one endog variable is refused, and
+  ``from_formula(...).fit()`` raises, so only a formula with one endog
+  variable and no intercept works. Create the model from ``endog`` and
+  ``exog``. :pr:`11662`
