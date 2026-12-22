@@ -42,6 +42,7 @@ from statsmodels.base import _prediction_inference as pred
 from statsmodels.base._constraints import fit_constrained_wrap
 import statsmodels.base._parameter_inference as pinfer
 from statsmodels.base.data import handle_data  # for mnlogit
+from statsmodels.base.elastic_net import _match_alpha
 from statsmodels.base.l1_slsqp import fit_l1_slsqp
 import statsmodels.base.model as base
 from statsmodels.base.model import LikelihoodModel
@@ -438,7 +439,9 @@ class DiscreteModel(base.LikelihoodModel):
                The ``'l1'`` solver previously ignored the callback.
         alpha : float or array_like, optional
             Non-negative. The weight multiplying the l1 penalty term. If an
-            array, it must be the same size as the parameters.
+            array, it must be the same size as the parameters. The index of
+            a Series is matched to the parameter names, see
+            :ref:`labelled_inputs`.
         trim_mode : {'auto', 'size', 'off'}, optional
             If not 'off', trim (set to zero) parameters that would have been
             zero if the solver reached the theoretical minimum.
@@ -516,6 +519,11 @@ class DiscreteModel(base.LikelihoodModel):
         # Bundle up extra kwargs for the dictionary kwargs.  These are
         # passed through super(...).fit() as kwargs and unpacked at
         # appropriate times
+        if not isinstance(self, MultinomialModel):
+            # the parameters of multinomial models have no 1-d names
+            alpha = _match_alpha(
+                alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+            )
         alpha = np.array(alpha)
         assert alpha.min() >= 0
         kwargs["alpha"] = alpha
@@ -2521,6 +2529,9 @@ class GeneralizedPoisson(CountModel):
     ):
 
         _validate_l1_method(method)
+        alpha = _match_alpha(
+            alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+        )
 
         if np.size(alpha) == 1 and alpha != 0:
             k_params = self.exog.shape[1] + self.k_extra
@@ -4895,6 +4906,9 @@ class NegativeBinomial(CountModel):
     ):
 
         _validate_l1_method(method)
+        alpha = _match_alpha(
+            alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+        )
 
         if self.loglike_method.startswith("nb") and (
             np.size(alpha) == 1 and alpha != 0
@@ -5535,6 +5549,9 @@ class NegativeBinomialP(CountModel):
     ):
 
         _validate_l1_method(method)
+        alpha = _match_alpha(
+            alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+        )
 
         if np.size(alpha) == 1 and alpha != 0:
             k_params = self.exog.shape[1] + self.k_extra

@@ -12,6 +12,7 @@ import numpy as np
 from scipy import optimize
 from scipy.linalg import block_diag
 
+from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
 from statsmodels.discrete.discrete_model import (
@@ -275,6 +276,9 @@ class TruncatedLFGeneric(CountModel):
             alpha=0, trim_mode="auto", auto_trim_tol=0.01, size_trim_tol=1e-4,
             qc_tol=0.03, **kwargs):
 
+        alpha = _match_alpha(
+            alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+        )
         if np.size(alpha) == 1 and alpha != 0:
             # do not penalize the extra parameter if alpha is a scalar
             alpha = alpha * np.concatenate(
@@ -910,6 +914,9 @@ class _RCensoredGeneric(CountModel):
             alpha=0, trim_mode="auto", auto_trim_tol=0.01, size_trim_tol=1e-4,
             qc_tol=0.03, **kwargs):
 
+        alpha = _match_alpha(
+            alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+        )
         if np.size(alpha) == 1 and alpha != 0:
             k_params = self.exog.shape[1]
             alpha = alpha * np.ones(k_params)
@@ -1296,7 +1303,9 @@ class HurdleCountModel(CountModel):
             parameters. For example, a hurdle model with 3 exog variables,
             ``zerodist="poisson"`` and ``dist="negbin"`` takes an `alpha` of
             length 7, whose last entry is the weight on the main model's
-            shape parameter.
+            shape parameter. The index of a Series is matched to the names
+            of the parameters of the fitted model, see
+            :ref:`labelled_inputs`.
         trim_mode : {'auto', 'size', 'off'}, optional
             If not 'off', trim (set to zero) parameters that would have been
             zero if the solver reached the theoretical minimum.
@@ -1380,6 +1389,13 @@ class HurdleCountModel(CountModel):
 
         k_zero = self._k_zero
         k_params = k_zero + self.k_exog + self.k_extra2
+        # the names of the parameters of the fitted model
+        names = ["zm_" + name for name in self.model1.exog_names]
+        alpha = _match_alpha(
+            alpha,
+            names + list(self.model2.exog_names),
+            f"{type(self).__name__}.fit_regularized",
+        )
         if np.size(alpha) == 1:
             # Do not penalize extra parameters if alpha is a scalar
             alpha = float_like(alpha, "alpha") * np.concatenate([

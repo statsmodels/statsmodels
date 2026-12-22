@@ -162,6 +162,7 @@ from scipy.optimize import minimize
 from scipy.stats.distributions import norm
 
 from statsmodels.base._penalties import Penalty
+from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
 from statsmodels.formula._manager import FormulaManager, _match_constraint_labels
 from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval_env
@@ -1440,7 +1441,16 @@ class MixedLM(base.LikelihoodModel):
             same weight is applied to all coefficients; if a vector,
             it contains a weight for each coefficient.  If method is a
             Penalty object, the weights are scaled by alpha.  For L1
-            regularization, the weights are used directly.
+            regularization, the weights are used directly.  The index of a
+            Series is matched to the names of the fixed effects, see
+            :ref:`labelled_inputs`.
+
+            .. versionchanged:: 0.16.0
+
+               For L1 regularization, a Series whose labels are not
+               integers is matched to the names of the fixed effects, and a
+               Series or an array with one value is the weight of every
+               fixed effect. Before, these raised an exception.
         ceps : positive real scalar, optional
             Fixed effects parameters smaller than this value
             in magnitude are treated as being zero.
@@ -1490,6 +1500,13 @@ class MixedLM(base.LikelihoodModel):
         """
         if isinstance(method, str) and (method.lower() != "l1"):
             raise ValueError("Invalid regularization method")
+        # L1 regularization reads alpha[j] by label
+        alpha = _match_alpha(
+            alpha,
+            self.exog_names,
+            f"{type(self).__name__}.fit_regularized",
+            lookup=not isinstance(method, Penalty),
+        )
 
         # If method is a smooth penalty just optimize directly.
         if isinstance(method, Penalty):
@@ -1498,6 +1515,15 @@ class MixedLM(base.LikelihoodModel):
             fit_kwargs.update({"fe_pen": method})
             return self.fit(start_params=start_params, **fit_kwargs)
 
+        if (
+            not np.isscalar(alpha)
+            and not isinstance(alpha, pd.Series)
+            and np.size(alpha) == 1
+            and self.k_fe != 1
+        ):
+            # an array with one value is the weight of every fixed effect, as
+            # a scalar is
+            alpha = np.asarray(alpha).ravel()[0]
         if np.isscalar(alpha):
             alpha = alpha * np.ones(self.k_fe, dtype=np.float64)
 
