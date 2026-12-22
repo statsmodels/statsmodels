@@ -1722,6 +1722,45 @@ def test_cov_params_large_units(
     assert "singular" not in str(res.summary())
 
 
+def test_hessian_small_units(austourists, ets_austourists_fit_results_R):
+    # Rescaling the data by c rescales the initial states by c, the Hessian
+    # accordingly, and the loglikelihood by a constant. The steps of the
+    # numerical Hessians were at least those of a parameter of 0.1, far too
+    # large for the initial states of data in small units: for this model of
+    # data scaled by 1e-6, the complex-step Hessian was 0.14% off and the
+    # centered finite-difference Hessian 1.9% (now 1e-10 and 0.3%).
+    results_R = ets_austourists_fit_results_R[True][short_model_name("add", "add", "add")]
+    params = np.array(get_params_from_R(results_R))
+    hessians = {}
+    for scale in [1, 1e-6]:
+        model = ETSModel(
+            scale * np.asarray(austourists),
+            error="add",
+            trend="add",
+            damped_trend=True,
+            seasonal="add",
+            seasonal_periods=4,
+        )
+        d = np.array(
+            [scale if p.startswith("initial") else 1 for p in model.param_names]
+        )
+        for complex_step in [True, False]:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", PrecisionWarning)
+                hessian = model.hessian(
+                    params * d,
+                    approx_complex_step=complex_step,
+                    approx_centered=True,
+                )
+            hessians[scale, complex_step] = hessian * np.outer(d, d)
+    # The complex-step Hessian of the data in natural units is accurate to
+    # rounding. The numerical errors scale with the largest element.
+    expected = hessians[1, True]
+    for complex_step, tol in [(True, 1e-8), (False, 1e-2)]:
+        atol = tol * np.max(np.abs(expected))
+        assert_allclose(hessians[1e-6, complex_step], expected, rtol=0, atol=atol)
+
+
 @pytest.mark.parametrize(
     "trend, seasonal, damped",
     [("add", None, False), ("add", "mul", False), ("add", "mul", True)],

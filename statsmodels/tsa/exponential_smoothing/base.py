@@ -1,12 +1,9 @@
-import warnings
 
 import numpy as np
 import pandas as pd
 
 from statsmodels.base.data import PandasData
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.numdiff import _get_epsilon, approx_fprime, approx_hess_cs
-from statsmodels.tools.sm_exceptions import PrecisionWarning
 from statsmodels.tsa.base.mlemodel import _MLEModelBase, _MLEResultsBase
 from statsmodels.tsa.statespace.tools import (
     _COV_NOT_PSD_MESSAGE,
@@ -66,6 +63,10 @@ class StateSpaceMLEModel(_MLEModelBase):
         """The number of parameters in the model"""
         return len(self.param_names)
 
+    @property
+    def _nobs_loglike(self):
+        return self.nobs_effective
+
     def _wrap_data(self, data, start_idx, end_idx, names=None, index=None):
         # TODO: check if this is reasonable for statespace
         # squeezing data: data may be:
@@ -82,46 +83,6 @@ class StateSpaceMLEModel(_MLEModelBase):
             else:
                 data = pd.DataFrame(data, index=index, columns=names)
         return data
-
-    def _score_finite_difference(self, params, approx_centered=False,
-                                 **kwargs):
-        kwargs["transformed"] = True
-        return approx_fprime(params, self.loglike, kwargs=kwargs,
-                             centered=approx_centered)
-
-    def _hessian_finite_difference(self, params, approx_centered=False,
-                                   **kwargs):
-        params = np.array(params, ndmin=1)
-
-        warnings.warn("Calculation of the Hessian using finite differences"
-                      " is usually subject to substantial approximation"
-                      " errors.",
-                      PrecisionWarning,
-                      stacklevel=3,
-                      )
-
-        if not approx_centered:
-            epsilon = _get_epsilon(params, 3, None, len(params))
-        else:
-            epsilon = _get_epsilon(params, 4, None, len(params)) / 2
-        hessian = approx_fprime(params, self._score_finite_difference,
-                                epsilon=epsilon, kwargs=kwargs,
-                                centered=approx_centered)
-
-        # MLEModel divides by nobs - loglikelihood_burn of its Kalman filter
-        return hessian / (self.nobs_effective)
-
-    def _hessian_complex_step(self, params, **kwargs):
-        """Hessian matrix computed by second-order complex-step differentiation on the `loglike` function"""
-        # the default epsilon can be too small
-        epsilon = _get_epsilon(params, 3., None, len(params))
-        kwargs["transformed"] = True
-        kwargs["complex_step"] = True
-        hessian = approx_hess_cs(
-            params, self.loglike, epsilon=epsilon, kwargs=kwargs)
-
-        # MLEModel divides by nobs - loglikelihood_burn of its Kalman filter
-        return hessian / (self.nobs_effective)
 
 
 class StateSpaceMLEResults(_MLEResultsBase):

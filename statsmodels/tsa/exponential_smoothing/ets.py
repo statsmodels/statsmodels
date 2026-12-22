@@ -1483,6 +1483,36 @@ class ETSModel(base.StateSpaceMLEModel):
         xhat = np.zeros((self.nobs, self._k_states_internal), dtype=params.dtype)
         return self._loglike_internal(np.asarray(params), yhat, xhat)
 
+    def _one_step_errors(self, params):
+        # The one-step predictions and the (relative) errors at the
+        # parameters, which may be complex for complex-step differentiation
+        params = self._internal_params(np.asarray(params))
+        yhat = np.zeros(self.nobs, dtype=params.dtype)
+        xhat = np.zeros((self.nobs, self._k_states_internal), dtype=params.dtype)
+        self._loglike_internal(params, yhat, xhat)
+        data = np.asarray(self.endog, dtype=yhat.dtype)
+        return yhat, self._residuals(yhat, data=data)
+
+    @contextlib.contextmanager
+    def _loglikeobs_for_steps(self, params, **kwargs):
+        # loglike concentrates out the variance of the errors. With the
+        # variance held at its estimate at params, the loglikelihoods of the
+        # observations sum to loglike at params, and so do their first
+        # derivatives there, as the derivative of loglike with respect to the
+        # variance is zero at its estimate.
+        _, resid = self._one_step_errors(np.real(np.asarray(params)))
+        variance = np.mean(resid**2)
+
+        def loglikeobs(params):
+            yhat, resid = self._one_step_errors(params)
+            llf_obs = -0.5 * np.log(2 * np.pi * variance) - resid**2 / (2 * variance)
+            if self.error == "mul":
+                # log|yhat|, keeping the imaginary part of a complex step
+                llf_obs = llf_obs - np.log(yhat * np.sign(yhat.real))
+            return llf_obs
+
+        yield loglikeobs
+
     def _residuals(self, yhat, data=None):
         """Calculates residuals of a prediction"""
         if data is None:
@@ -1648,6 +1678,12 @@ class ETSModel(base.StateSpaceMLEModel):
            For models with multiplicative errors, the complex-step Hessian
            missed the derivatives of the term ``sum(log|yhat|)`` of the
            loglikelihood, which gave wrong standard errors.
+
+           The step of a parameter below 0.1 in absolute value is that of the
+           larger of the parameter and its scale in one observation (the
+           inverse of the root mean square of its scores), if that scale is
+           below 0.1. Before, it was always that of a parameter of 0.1, which
+           is far too large for the initial states of data in small units.
         """
         method = kwargs.get("method", "approx")
 
@@ -1695,6 +1731,12 @@ class ETSModel(base.StateSpaceMLEModel):
            For models with multiplicative errors, the complex-step score
            missed the derivatives of the term ``sum(log|yhat|)`` of the
            loglikelihood, which gave wrong standard errors.
+
+           The step of a parameter below 0.1 in absolute value is that of the
+           larger of the parameter and its scale in one observation (the
+           inverse of the root mean square of its scores), if that scale is
+           below 0.1. Before, it was always that of a parameter of 0.1, which
+           is far too large for the initial states of data in small units.
         """
         method = kwargs.get("method", "approx")
 

@@ -9,13 +9,15 @@ standardized residuals.
 """
 
 import contextlib
+import warnings
 
 import numpy as np
 from scipy.stats import norm
 
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.eval_measures import aic, aicc, bic, hqic
-from statsmodels.tools.numdiff import approx_fprime_cs
+from statsmodels.tools.numdiff import approx_fprime, approx_fprime_cs, approx_hess_cs
+from statsmodels.tools.sm_exceptions import PrecisionWarning
 from statsmodels.tools.tools import _pinv_rank
 from statsmodels.tools.validation import string_like
 import statsmodels.tsa.base.tsa_model as tsbase
@@ -241,6 +243,82 @@ class _MLEModelBase(tsbase.TimeSeriesModel):
             result = wrapper_class(res)
         return result
 
+    @property
+    def _nobs_loglike(self):
+        """
+        The number of observations in the loglikelihood
+
+        The numerical Hessians are divided by it.
+        """
+        raise NotImplementedError
+
+    @contextlib.contextmanager
+    def _loglikeobs_for_steps(self, params, **kwargs):
+        """
+        The loglikelihood of each observation, for the steps of derivatives
+
+        Yields a function of the parameters that returns the loglikelihood of
+        each observation, called with the parameters near `params` (and
+        `kwargs` given to `loglike`), whose scores give the scale of each
+        parameter in one observation, or None if the model has none. Then the
+        steps are floored at 0.1.
+        """
+        yield None
+
+    def _step_floor(self, params, loglikeobs, complex_step, centered=False):
+        # The smaller of 0.1 and the scale of each parameter in one
+        # observation, the inverse of the root mean square of its scores.
+        # Unlike a fixed floor of 0.1, this floor follows the units of the
+        # data. A parameter that does not change the loglikelihood keeps 0.1.
+        if loglikeobs is None:
+            return np.full(params.shape, 0.1)
+        if complex_step:
+            score_obs = approx_fprime_cs(
+                params, loglikeobs, epsilon=_relative_epsilon(params, 2)
+            )
+        else:
+            score_obs = approx_fprime(
+                params,
+                loglikeobs,
+                epsilon=_relative_epsilon(params, 3 if centered else 2),
+                centered=centered,
+            )
+        with np.errstate(divide="ignore"):
+            scale = np.sqrt(self._nobs_loglike / np.sum(score_obs**2, axis=0))
+        return np.fmin(0.1, scale)
+
+    def _finite_difference_epsilon(self, params, s, centered=False, **kwargs):
+        """
+        Steps of finite-difference derivatives of the loglikelihood
+
+        The steps are ``EPS**(1/s) * max(|params|, floor)``, relative to the
+        parameters as given (`kwargs` are passed to `loglike`). Steps
+        relative to a parameter that is zero, or close to zero, would be so
+        small that rounding errors dominate, so they are floored by the
+        smaller of 0.1 and the scale of the parameter in one observation, the
+        inverse of the root mean square of its scores. These scores are finite
+        differences with steps relative to the parameters (those of a
+        parameter of 0.1 for a parameter that is zero). Unlike a fixed floor of
+        0.1, this floor follows the units of the data. It only matters for
+        parameters below 0.1 in absolute value.
+        """
+        params = np.array(params, ndmin=1)
+        floor = np.full(params.shape, 0.1)
+        small = np.abs(params) < 0.1
+        if np.any(small):
+            with self._loglikeobs_for_steps(params, **kwargs) as loglikeobs:
+                if loglikeobs is not None:
+
+                    def loglikeobs_small(small_params):
+                        full_params = params.copy()
+                        full_params[small] = small_params
+                        return loglikeobs(full_params)
+
+                    floor[small] = self._step_floor(
+                        params[small], loglikeobs_small, False, centered=centered
+                    )
+        return _relative_epsilon(params, s, floor=floor)
+
     def _score_complex_step(self, params, **kwargs):
         # the default epsilon can be too small
         # inversion_method = INVERT_UNIVARIATE | SOLVE_LU
@@ -248,6 +326,67 @@ class _MLEModelBase(tsbase.TimeSeriesModel):
         kwargs["transformed"] = True
         kwargs["complex_step"] = True
         return approx_fprime_cs(params, self.loglike, epsilon=epsilon, kwargs=kwargs)
+
+    def _score_finite_difference(self, params, approx_centered=False, **kwargs):
+        kwargs["transformed"] = True
+        epsilon = self._finite_difference_epsilon(
+            params, 3 if approx_centered else 2, centered=approx_centered, **kwargs
+        )
+        return approx_fprime(
+            params,
+            self.loglike,
+            epsilon=epsilon,
+            kwargs=kwargs,
+            centered=approx_centered,
+        )
+
+    def _hessian_finite_difference(self, params, approx_centered=False, **kwargs):
+        params = np.array(params, ndmin=1)
+
+        warnings.warn(
+            "Calculation of the Hessian using finite differences"
+            " is usually subject to substantial approximation"
+            " errors.",
+            PrecisionWarning,
+            stacklevel=2,
+        )
+
+        if not approx_centered:
+            epsilon = self._finite_difference_epsilon(params, 3, **kwargs)
+        else:
+            epsilon = (
+                self._finite_difference_epsilon(params, 4, centered=True, **kwargs) / 2
+            )
+        hessian = approx_fprime(
+            params,
+            self._score_finite_difference,
+            epsilon=epsilon,
+            kwargs=kwargs,
+            centered=approx_centered,
+        )
+
+        return hessian / self._nobs_loglike
+
+    def _hessian_complex_step(self, params, **kwargs):
+        """
+        Hessian matrix computed by second-order complex-step differentiation
+        on the `loglike` function
+        """
+        params = np.array(params, ndmin=1)
+        kwargs["transformed"] = True
+        kwargs["complex_step"] = True
+        # The second derivatives difference complex-step first derivatives
+        # over real steps, which must be small relative to the scale on which
+        # the loglikelihood changes with a parameter. That scale depends on the
+        # units of the data (the variance of data in small units can be far
+        # below 0.1, the usual floor of the steps), so the floor is lowered to
+        # the scale of each parameter in one observation.
+        with self._loglikeobs_for_steps(params, **kwargs) as loglikeobs:
+            floor = self._step_floor(params, loglikeobs, True)
+        epsilon = _relative_epsilon(params, 3, floor=floor)
+        hessian = approx_hess_cs(params, self.loglike, epsilon=epsilon, kwargs=kwargs)
+
+        return hessian / self._nobs_loglike
 
     @property
     def start_params(self):
