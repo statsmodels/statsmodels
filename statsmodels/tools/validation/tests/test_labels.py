@@ -1,3 +1,6 @@
+from statsmodels.compat.pandas import deprecate_kwarg
+
+import builtins
 import dataclasses
 import linecache
 import types
@@ -11,11 +14,16 @@ from pandas.testing import assert_frame_equal, assert_index_equal, assert_series
 import pytest
 
 from statsmodels import option_context
-from statsmodels.tools.sm_exceptions import LabelMatchingWarning
+from statsmodels.tools.sm_exceptions import (
+    LabelMatchingWarning,
+    _public_entry,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.validation import LabelMatch, is_default_index, match_by_labels
 from statsmodels.tools.validation.labels import (
     _inputs_paired,
     _match_elementwise,
+    _match_to_first,
     _wrap_results,
 )
 
@@ -996,3 +1004,248 @@ def test_wrap_results_elementwise(option, always):
     assert_series_equal(res.statistic, expected)
     assert res.pvalue is values
     assert res.method == "t"
+
+
+def _warn():
+    warnings.warn("here", UserWarning, stacklevel=_stacklevel_outside_statsmodels())
+
+
+def _entry():
+    return _public_entry()
+
+
+def _init(self, new=None):
+    self.entry = _entry()
+
+
+def _method(self, new=None):
+    _warn()
+    return _entry()
+
+
+def _nested_method(self):
+    return self.method()
+
+
+def _pair(self, x, y):
+    return match_by_labels(x, y, names=["x", "y"], stacklevel=None)
+
+
+def _pair_elementwise(self, x, y):
+    return _match_elementwise(x, y, names=["x", "y"])
+
+
+def _pair_to_first(self, x, y):
+    return _match_to_first(x, y, names=["x", "y"])
+
+
+def _function():
+    return _entry()
+
+
+def _decorated():
+    # The functions above as statsmodels code, with methods wrapped by the
+    # deprecate_kwarg of pandas, as KernelReg and the simulate methods of the
+    # state space models are
+    namespace = {
+        "__name__": "statsmodels.tools.validation._decorated",
+        "__builtins__": builtins,
+        "warnings": warnings,
+        "_stacklevel_outside_statsmodels": _stacklevel_outside_statsmodels,
+        "_public_entry": _public_entry,
+        "match_by_labels": match_by_labels,
+        "_match_elementwise": _match_elementwise,
+        "_match_to_first": _match_to_first,
+    }
+
+    def rebuild(func, name):
+        code = func.__code__.replace(co_name=name)
+        namespace[name] = types.FunctionType(code, namespace, name, func.__defaults__)
+        return namespace[name]
+
+    rebuild(_warn, "_warn")
+    rebuild(_entry, "_entry")
+    function = rebuild(_function, "function")
+    deprecated = deprecate_kwarg("old", "new")
+    methods = {
+        "__init__": deprecated(rebuild(_init, "__init__")),
+        "method": deprecated(rebuild(_method, "method")),
+        "nested": rebuild(_nested_method, "nested"),
+        "pair": rebuild(_pair, "pair"),
+        "pair_elementwise": rebuild(_pair_elementwise, "pair_elementwise"),
+        "pair_to_first": rebuild(_pair_to_first, "pair_to_first"),
+    }
+    return type("Model", (), methods), function
+
+
+
+def test_stacklevel_skips_pandas_decorators():
+    # The frames of the decorator of pandas are skipped like statsmodels code
+    model = _decorated()[0]()
+    with pytest.warns(UserWarning, match="here") as record:
+        model.method()
+    assert record[0].filename == __file__
+    with pytest.warns(UserWarning, match="here") as record:
+        model.nested()
+    assert record[0].filename == __file__
+    assert _stacklevel_outside_statsmodels() == 1
+
+
+def test_public_entry():
+    model_class, function = _decorated()
+    model = model_class()
+    # The method called, also through another method and the decorator; the
+    # stack level counts the frames from the function that asks
+    with pytest.warns(UserWarning, match="here"):
+        name, level = model.method()
+    assert name == "Model.method"
+    assert level == 4
+    with pytest.warns(UserWarning, match="here"):
+        assert model.nested()[0] == "Model.nested"
+    assert model.entry[0] == "Model"
+    assert function() == ("function", 3)
+    assert _public_entry() == ("test_public_entry", 1)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("call", ["pair", "pair_elementwise", "pair_to_first"])
+def test_func_none_names_the_public_function(call, option):
+    model = _decorated()[0]()
+    other = pd.Series([1.0, 2.0, 3.0], index=["x", "y", "z"])
+    with option_context(OPTION, option), warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        try:
+            getattr(model, call)(X, Y)
+        except ValueError:
+            pytest.fail("Reordered labels raised")
+        with pytest.raises(ValueError, match=rf"^Model\.{call}: y\.index and"):
+            with option_context(OPTION, True):
+                getattr(model, call)(X, other)
+    if not option:
+        assert len(rec) == 1
+        assert str(rec[0].message).startswith(f"Model.{call} pairs labelled")
+        assert rec[0].filename == __file__
+    else:
+        assert not rec
+
+
+def test_match_by_labels_func_type():
+    with pytest.raises(TypeError, match="func"):
+        match_by_labels(X, Y, names=["x", "y"], func=1)
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_match_to_first(option):
+    # The others are matched to the index of the first input
+    z = pd.DataFrame({"u": [3.0, 1.0, 2.0]}, index=["c", "a", "b"])
+    with option_context(OPTION, option), warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        m = _match_to_first(X, Y, None, z, names=["x", "y", "w", "z"], func="g")
+    assert m.matched is option
+    assert_index_equal(m.labels, X.index)
+    assert m.arrays[1] is None
+    if option:
+        assert not rec
+        assert_series_equal(m.arrays[0], Y.loc[ABC])
+        assert_frame_equal(m.arrays[2], z.loc[ABC])
+    else:
+        assert m.arrays[0] is Y
+        assert m.arrays[2] is z
+        assert len(rec) == 1
+        assert rec[0].filename == __file__
+        message = str(rec[0].message)
+        assert message.startswith("g pairs labelled inputs")
+        assert "y.index has the labels of x.index in another order" in message
+        assert "z.index has the labels of x.index in another order" in message
+
+
+def test_match_to_first_without_index():
+    # Without an index of the first input, the others are matched to each
+    # other; the reference name is that of the first input
+    z = pd.Series([3.0, 1.0, 2.0], index=["c", "a", "b"])
+    with option_context(OPTION, True):
+        m = _match_to_first(np.zeros(3), X, z, names=["x", "y", "z"], func="g")
+        assert_series_equal(m.arrays[1], z.loc[ABC])
+        with pytest.raises(ValueError, match=r"g: y\.index and x\.index have"):
+            other = pd.Series([1.0, 2.0, 3.0], index=list("pqr"))
+            _match_to_first(X, other, names=["x", "y"], func="g")
+
+
+def test_match_to_first_axis_always():
+    cov = pd.DataFrame(np.eye(3), index=["c", "a", "b"], columns=["b", "c", "a"])
+    with option_context(OPTION, False), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        m = _match_to_first(
+            X, cov, names=["x", "cov"], func="g", axis=(0, 1), always=True
+        )
+    assert m.matched
+    assert_frame_equal(m.arrays[0], cov.loc[ABC, ABC])
+
+
+def test_match_to_first_stacklevel():
+    with option_context(OPTION, False), pytest.warns(LabelMatchingWarning) as rec:
+        _match_to_first(X, Y, names=["x", "y"], func="g", stacklevel=1)
+    assert rec[0].filename == __file__
+    with pytest.raises(ValueError, match="names must be a sequence"):
+        _match_to_first(X, Y, names=["x"], func="g")
+    with pytest.raises(TypeError, match="stacklevel"):
+        _match_to_first(X, Y, names=["x", "y"], func="g", stacklevel=1.5)
+
+
+SAME_SHAPE_UNPAIRED = {
+    "Series and DataFrame": (FRAME.iloc[:, 0], FRAME.T.set_axis(["b", "a"])),
+    "other lengths": (X, Y.iloc[:2]),
+    "single value": (X, Y.iloc[:1]),
+    "scalar": (X, 2.0),
+    "first scalar": (2.0, Y),
+}
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("case", list(SAME_SHAPE_UNPAIRED))
+def test_elementwise_same_shape_unpaired(case, option):
+    # Inputs of different dimensions or lengths are paired by position
+    # without a warning and returned as given
+    arrays = SAME_SHAPE_UNPAIRED[case]
+    with option_context(OPTION, option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        m = elementwise(*arrays, same_shape=True)
+    assert m.matched is option
+    assert all(a is b for a, b in zip(m.arrays, arrays, strict=True))
+    assert m.labels is None
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_elementwise_same_shape_dataframes(option):
+    # The columns of DataFrames of the same width, and then the rows, are
+    # matched; for other widths only the rows
+    other = FRAME.loc[["c", "a", "b"], ["v", "u"]]
+    with option_context(OPTION, option), warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        m = elementwise(FRAME, other, same_shape=True)
+    if option:
+        assert not rec
+        assert_frame_equal(m.arrays[1], FRAME)
+    else:
+        assert [str(w.message).count("x1.") for w in rec] == [1, 1]
+        assert "x1.columns" in str(rec[0].message)
+        assert "x1.index" in str(rec[1].message)
+    wide = pd.DataFrame(np.ones((3, 3)), index=["c", "a", "b"], columns=list("pqr"))
+    with option_context(OPTION, option), warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        m = elementwise(FRAME, wide, same_shape=True)
+    if option:
+        assert not rec
+        assert_frame_equal(m.arrays[1], wide.loc[ABC])
+    else:
+        assert len(rec) == 1
+        assert "x1.index has the labels of x0.index" in str(rec[0].message)
+    # Without same_shape the columns of other widths are compared
+    with option_context(OPTION, True):
+        with pytest.raises(ValueError, match=r"x1\.columns and x0\.columns"):
+            elementwise(FRAME, wide)
+
+
+def test_elementwise_same_shape_type():
+    with pytest.raises(TypeError, match="same_shape"):
+        elementwise(X, Y, same_shape=1)

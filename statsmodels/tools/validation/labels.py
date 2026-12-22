@@ -21,6 +21,7 @@ from pandas.api.types import is_integer_dtype
 from statsmodels._options import get_option
 from statsmodels.tools.sm_exceptions import (
     LabelMatchingWarning,
+    _public_entry,
     _stacklevel_outside_statsmodels,
 )
 
@@ -232,7 +233,7 @@ def _make_wrap(
 def match_by_labels(
     *arrays: Any,
     names: Sequence[str],
-    func: str,
+    func: str | None = None,
     reference: Any = None,
     reference_name: str | None = None,
     axis: int | tuple[int, int] | list = 0,
@@ -254,10 +255,13 @@ def match_by_labels(
         are returned unchanged.
     names : sequence of str
         The argument names of `arrays`, one for each, used in messages.
-    func : str
+    func : str, optional
         The name of the calling function as users see it, such as
         ``"confint_proportions_2indep"`` or ``"TTestIndPower.power"``, used
-        in messages.
+        in messages. None uses the name of the statsmodels function that the
+        first caller outside statsmodels called, skipping the results
+        wrappers and decorators: ``Class.method`` for a method, the class
+        name for ``__init__`` and the function name otherwise.
     reference : array_like, optional
         The reference labels, for example the parameter names of a model,
         the row labels of its data or a forecast index. If not given, the
@@ -301,8 +305,8 @@ def match_by_labels(
         order with duplicate labels. Also if `names` or `axis` does not fit
         the number of inputs, or if `stacklevel` is smaller than 1.
     TypeError
-        If `func`, `names` or `reference_name` is not a string, `always` is
-        not a bool or `stacklevel` is not an int.
+        If `func` is not a string or None, `names` or `reference_name` is not
+        a string, `always` is not a bool or `stacklevel` is not an int.
 
     Warns
     -----
@@ -383,7 +387,7 @@ def match_by_labels(
     >>> difference(x, y.to_numpy())
     array([-29.,  -8., -17.])
     """
-    func = string_like(func, "func", lower=False)
+    func = string_like(func, "func", optional=True, lower=False)
     if isinstance(names, str) or len(names) != len(arrays):
         raise ValueError("names must be a sequence with one name for each array")
     names = [string_like(name, "names", lower=False) for name in names]
@@ -431,6 +435,9 @@ def match_by_labels(
         issues.append((kind, pos, ax, labels, indexer))
 
     matched = always or bool(get_option(_OPTION))
+    if issues and func is None:
+        # only messages use the name
+        func = _public_entry()[0]
     if issues and not matched:
         clauses = []
         for kind, pos, ax, labels, _ in issues:
@@ -484,6 +491,66 @@ def match_by_labels(
             reordered[pos] = reordered[pos].take(indexer, axis=ax)
         arrays = tuple(reordered)
     return LabelMatch(arrays, target, _make_wrap(arrays, specs, target), matched)
+
+
+def _match_to_first(
+    first: Any,
+    *others: Any,
+    names: Sequence[str],
+    func: str | None = None,
+    axis: int | tuple[int, int] | list = 0,
+    always: bool = False,
+    stacklevel: int | None = None,
+) -> LabelMatch:
+    """
+    Pair inputs with the rows of a first input by label or by position
+
+    For inputs with one row for each row of another input, such as the exog
+    of a model next to endog, the status next to survival times or weights
+    next to observations: :func:`match_by_labels` with the index of the
+    first input as the reference.
+
+    Parameters
+    ----------
+    first : object
+        The input whose index is the reference, if it is a Series or a
+        DataFrame. Otherwise the other inputs are matched to each other.
+    *others : object
+        The inputs paired with `first`, as given. None is passed through.
+    names : sequence of str
+        The argument names of `first` and of `others`, used in messages.
+    func : str, optional
+        The name of the function that users call, see :func:`match_by_labels`.
+    axis : {0, 1, (0, 1)} or list, optional
+        The labels of `others` that are matched, see :func:`match_by_labels`.
+    always : bool, optional
+        Match by label whatever the option ``future.match_labels`` says.
+    stacklevel : int or None, optional
+        The stack level of the warning, counted from the calling function.
+        The default, None, points at the first caller outside statsmodels.
+
+    Returns
+    -------
+    LabelMatch
+        The result of :func:`match_by_labels` for `others`, matched to the
+        index of `first`, which messages call ``"<name of first>.index"``.
+    """
+    if isinstance(names, str) or len(names) != len(others) + 1:
+        raise ValueError("names must be a sequence with one name for each input")
+    stacklevel = int_like(stacklevel, "stacklevel", optional=True, strict=True)
+    if stacklevel is not None:
+        # counted from the function that calls this one
+        stacklevel += 1
+    return match_by_labels(
+        *others,
+        names=list(names[1:]),
+        func=func,
+        reference=first.index if isinstance(first, _PANDAS) else None,
+        reference_name=f"{string_like(names[0], 'names', lower=False)}.index",
+        axis=axis,
+        always=always,
+        stacklevel=stacklevel,
+    )
 
 
 def _unchanged(result: Any) -> Any:
@@ -544,11 +611,12 @@ def _wrap_2d(rows: pd.Index | None, columns: pd.Index | None) -> Callable[[Any],
 def _match_elementwise(
     *arrays: Any,
     names: Sequence[str],
-    func: str,
+    func: str | None = None,
     reference: Any = None,
     reference_name: str | None = None,
     always: bool = False,
     scalars: bool = False,
+    same_shape: bool = False,
     stacklevel: int | None = None,
 ) -> LabelMatch:
     """
@@ -568,8 +636,9 @@ def _match_elementwise(
         The inputs that the function pairs elementwise, as given.
     names : sequence of str
         The argument names of `arrays`, used in messages.
-    func : str
-        The name of the function that users call, used in messages.
+    func : str, optional
+        The name of the function that users call, used in messages. None
+        uses the name of the function called, see :func:`match_by_labels`.
     reference, reference_name : optional
         The reference labels of the first axis of the result (the index of a
         Series, or of a DataFrame) and their description, see
@@ -580,6 +649,14 @@ def _match_elementwise(
         Use a single value next to larger inputs as a scalar also if the
         inputs are not matched by label, for functions that raise or align
         with a union for such an input otherwise.
+    same_shape : bool, optional
+        Match labels only between inputs of the same shape on an axis: if the
+        inputs differ in their number of dimensions or in their length (the
+        first axis), they are all paired by position, without a warning, and
+        the columns of DataFrames are matched only if all have the same
+        width. For functions that convert their inputs to arrays and leave
+        the shapes to NumPy, so that a single value, an input that
+        broadcasts and inputs that do not fit are used as before.
     stacklevel : int or None, optional
         The stack level of the warning, counted from the calling function.
         The default, None, points at the first caller outside statsmodels.
@@ -629,6 +706,12 @@ def _match_elementwise(
     if not any(isinstance(x, _PANDAS) for x in arrays):
         # nothing to match, for example in a root finding
         return LabelMatch(arrays, None, _unchanged, matched)
+    if bool_like(same_shape, "same_shape", strict=True):
+        shapes = [np.shape(x) for x in arrays]
+        lead = shapes[0]
+        if any(not s or len(s) != len(lead) or s[0] != lead[0] for s in shapes):
+            # paired by position, as the shapes are left to NumPy
+            return LabelMatch(arrays, None, _unchanged, matched)
     inputs = list(arrays)
     shape = _broadcast_shape(inputs)
     if shape is not None and math.prod(shape) > 1:
@@ -662,6 +745,15 @@ def _match_elementwise(
         owns = [own_axis(x, axis) for x in inputs]
         if all(own is None for own in owns):
             continue
+        if same_shape and axis > 0:
+            # the columns of DataFrames of different widths are not matched
+            widths = {
+                x.shape[own]
+                for x, own in zip(inputs, owns, strict=True)
+                if own is not None
+            }
+            if len(widths) > 1:
+                continue
         first = axis == 0
         match = match_by_labels(
             *(None if own is None else x for x, own in zip(inputs, owns, strict=True)),

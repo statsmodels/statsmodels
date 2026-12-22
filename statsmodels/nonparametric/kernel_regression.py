@@ -38,6 +38,7 @@ import warnings
 import numpy as np
 
 from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation.labels import _match_to_first
 
 from ._kernel_base import (
     EstimatorSettings,
@@ -278,6 +279,14 @@ class KernelReg(GenericKDE):
        Complex data with a nonzero imaginary part are deprecated and give a
        ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
        released.
+
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame `exog` is paired with `endog` by position,
+       with a ``LabelMatchingWarning`` where matching it by label would
+       change the result. After statsmodels 0.18 is released, its index is
+       matched to the index of `endog`, as it is now with the option
+       ``future.match_labels`` (see :ref:`labelled_inputs`).
     """
 
     # The leave-one-out criterion at a bandwidth for which an estimate has no
@@ -311,6 +320,9 @@ class KernelReg(GenericKDE):
         _check_kernels(ckertype=ckertype, okertype=okertype, ukertype=ukertype)
 
         self.k_vars = len(self.var_type)
+        (exog,) = _match_to_first(
+            endog, exog, names=["endog", "exog"], func=type(self).__name__
+        ).arrays
         self.endog = _adjust_data(endog, 1, "endog")[:, 0]
         self.exog = _adjust_data(exog, self.k_vars, "exog")
         self.data = np.column_stack((self.endog, self.exog))
@@ -1384,6 +1396,14 @@ class KernelCensoredReg(KernelReg):
        Complex data with a nonzero imaginary part are deprecated and give a
        ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
        released.
+
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame `exog` is paired with `endog` by position,
+       with a ``LabelMatchingWarning`` where matching it by label would
+       change the result. After statsmodels 0.18 is released, its index is
+       matched to the index of `endog`, as it is now with the option
+       ``future.match_labels`` (see :ref:`labelled_inputs`).
     """
 
     @deprecate_kwarg("seed", "rng")
@@ -1422,6 +1442,9 @@ class KernelCensoredReg(KernelReg):
         _check_kernels(ckertype=ckertype, okertype=okertype, ukertype=ukertype)
 
         self.k_vars = len(self.var_type)
+        (exog,) = _match_to_first(
+            endog, exog, names=["endog", "exog"], func=type(self).__name__
+        ).arrays
         self.endog = _adjust_data(endog, 1, "endog")[:, 0]
         self.exog = _adjust_data(exog, self.k_vars, "exog")
         self.data = np.column_stack((self.endog, self.exog))

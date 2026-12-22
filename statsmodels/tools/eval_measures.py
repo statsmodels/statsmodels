@@ -11,6 +11,7 @@ License: BSD-3
 import numpy as np
 
 from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.labels import _match_elementwise
 from statsmodels.tools.validation.validation import _to_float
 
 
@@ -70,7 +71,23 @@ def mse(x1, x2, axis=0):
        Integer and boolean inputs are now converted to float64, so results for
        narrow integer types such as int16 and uint8 are no longer wrong.
 
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame ``x2`` is paired with ``x1`` by position, with
+       a ``LabelMatchingWarning`` where matching it by label would change
+       the result. After statsmodels 0.18 is released, its index and the
+       columns of a DataFrame are matched to those of ``x1``, as they are
+       now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
+
     """
+    x1, x2 = _match_elementwise(
+        x1, x2, names=["x1", "x2"], func="mse", same_shape=True
+    ).arrays
+    return _mse(x1, x2, axis)
+
+
+def _mse(x1, x2, axis):
     x1 = array_like(x1, "x1", mindim=None)
     x2 = array_like(x2, "x2", mindim=None)
     return np.mean((x1 - x2) ** 2, axis=axis)
@@ -105,8 +122,20 @@ def rmse(x1, x2, axis=0):
        Integer and boolean inputs are now converted to float64, so results for
        narrow integer types such as int16 and uint8 are no longer wrong.
 
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame ``x2`` is paired with ``x1`` by position, with
+       a ``LabelMatchingWarning`` where matching it by label would change
+       the result. After statsmodels 0.18 is released, its index and the
+       columns of a DataFrame are matched to those of ``x1``, as they are
+       now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
+
     """
-    return np.sqrt(mse(x1, x2, axis=axis))
+    x1, x2 = _match_elementwise(
+        x1, x2, names=["x1", "x2"], func="rmse", same_shape=True
+    ).arrays
+    return np.sqrt(_mse(x1, x2, axis))
 
 
 def rmspe(y, y_hat, axis=0, zeros=np.nan):
@@ -147,7 +176,19 @@ def rmspe(y, y_hat, axis=0, zeros=np.nan):
        producing results that were ``sqrt(100)`` times too small.  Results
        are now 10 times larger than in previous versions.
 
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame ``y_hat`` is paired with ``y`` by position, with a
+       ``LabelMatchingWarning`` where matching it by label would change
+       the result. After statsmodels 0.18 is released, its index and the
+       columns of a DataFrame are matched to those of ``y``, as they are
+       now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
+
     """
+    y, y_hat = _match_elementwise(
+        y, y_hat, names=["y", "y_hat"], func="rmspe", same_shape=True
+    ).arrays
     y_hat = array_like(y_hat, "y_hat", mindim=None)
     y = array_like(y, "y", mindim=None)
     error = y - y_hat
@@ -187,7 +228,19 @@ def maxabs(x1, x2, axis=0):
        Integer and boolean inputs are now converted to float64, so results for
        narrow integer types such as int16 and uint8 are no longer wrong.
 
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame ``x2`` is paired with ``x1`` by position, with
+       a ``LabelMatchingWarning`` where matching it by label would change
+       the result. After statsmodels 0.18 is released, its index and the
+       columns of a DataFrame are matched to those of ``x1``, as they are
+       now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
+
     """
+    x1, x2 = _match_elementwise(
+        x1, x2, names=["x1", "x2"], func="maxabs", same_shape=True
+    ).arrays
     x1 = array_like(x1, "x1", mindim=None)
     x2 = array_like(x2, "x2", mindim=None)
     absdiff = np.abs(x1 - x2)
@@ -226,7 +279,19 @@ def meanabs(x1, x2, axis=0):
        Integer and boolean inputs are now converted to float64, so results for
        narrow integer types such as int16 and uint8 are no longer wrong.
 
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame ``x2`` is paired with ``x1`` by position, with
+       a ``LabelMatchingWarning`` where matching it by label would change
+       the result. After statsmodels 0.18 is released, its index and the
+       columns of a DataFrame are matched to those of ``x1``, as they are
+       now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
+
     """
+    x1, x2 = _match_elementwise(
+        x1, x2, names=["x1", "x2"], func="meanabs", same_shape=True
+    ).arrays
     x1 = array_like(x1, "x1", mindim=None)
     x2 = array_like(x2, "x2", mindim=None)
     return np.mean(np.abs(x1 - x2), axis=axis)
@@ -261,7 +326,19 @@ def medianabs(x1, x2, axis=0):
        Integer and boolean inputs are now converted to float64, so results for
        narrow integer types such as int16 and uint8 are no longer wrong.
 
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame ``x2`` is paired with ``x1`` by position, with
+       a ``LabelMatchingWarning`` where matching it by label would change
+       the result. After statsmodels 0.18 is released, its index and the
+       columns of a DataFrame are matched to those of ``x1``, as they are
+       now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
+
     """
+    x1, x2 = _match_elementwise(
+        x1, x2, names=["x1", "x2"], func="medianabs", same_shape=True
+    ).arrays
     x1 = array_like(x1, "x1", mindim=None)
     x2 = array_like(x2, "x2", mindim=None)
     return np.median(np.abs(x1 - x2), axis=axis)
@@ -296,7 +373,19 @@ def bias(x1, x2, axis=0):
        Integer and boolean inputs are now converted to float64, so results for
        narrow integer types such as int16 and uint8 are no longer wrong.
 
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame ``x2`` is paired with ``x1`` by position, with
+       a ``LabelMatchingWarning`` where matching it by label would change
+       the result. After statsmodels 0.18 is released, its index and the
+       columns of a DataFrame are matched to those of ``x1``, as they are
+       now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
+
     """
+    x1, x2 = _match_elementwise(
+        x1, x2, names=["x1", "x2"], func="bias", same_shape=True
+    ).arrays
     x1 = array_like(x1, "x1", mindim=None)
     x2 = array_like(x2, "x2", mindim=None)
     return np.mean(x1 - x2, axis=axis)
@@ -331,7 +420,19 @@ def medianbias(x1, x2, axis=0):
        Integer and boolean inputs are now converted to float64, so results for
        narrow integer types such as int16 and uint8 are no longer wrong.
 
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame ``x2`` is paired with ``x1`` by position, with
+       a ``LabelMatchingWarning`` where matching it by label would change
+       the result. After statsmodels 0.18 is released, its index and the
+       columns of a DataFrame are matched to those of ``x1``, as they are
+       now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
+
     """
+    x1, x2 = _match_elementwise(
+        x1, x2, names=["x1", "x2"], func="medianbias", same_shape=True
+    ).arrays
     x1 = array_like(x1, "x1", mindim=None)
     x2 = array_like(x2, "x2", mindim=None)
     return np.median(x1 - x2, axis=axis)
@@ -368,7 +469,19 @@ def vare(x1, x2, ddof=0, axis=0):
        Integer and boolean inputs are now converted to float64, so results for
        narrow integer types such as int16 and uint8 are no longer wrong.
 
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame ``x2`` is paired with ``x1`` by position, with
+       a ``LabelMatchingWarning`` where matching it by label would change
+       the result. After statsmodels 0.18 is released, its index and the
+       columns of a DataFrame are matched to those of ``x1``, as they are
+       now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
+
     """
+    x1, x2 = _match_elementwise(
+        x1, x2, names=["x1", "x2"], func="vare", same_shape=True
+    ).arrays
     x1 = array_like(x1, "x1", mindim=None)
     x2 = array_like(x2, "x2", mindim=None)
     return np.var(x1 - x2, ddof=ddof, axis=axis)
@@ -405,7 +518,19 @@ def stde(x1, x2, ddof=0, axis=0):
        Integer and boolean inputs are now converted to float64, so results for
        narrow integer types such as int16 and uint8 are no longer wrong.
 
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame ``x2`` is paired with ``x1`` by position, with
+       a ``LabelMatchingWarning`` where matching it by label would change
+       the result. After statsmodels 0.18 is released, its index and the
+       columns of a DataFrame are matched to those of ``x1``, as they are
+       now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
+
     """
+    x1, x2 = _match_elementwise(
+        x1, x2, names=["x1", "x2"], func="stde", same_shape=True
+    ).arrays
     x1 = array_like(x1, "x1", mindim=None)
     x2 = array_like(x2, "x2", mindim=None)
     return np.std(x1 - x2, ddof=ddof, axis=axis)
@@ -456,7 +581,19 @@ def iqr(x1, x2, axis=0):
        Integer and boolean inputs are now converted to float64, so results for
        narrow integer types such as int16 and uint8 are no longer wrong.
 
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame ``x2`` is paired with ``x1`` by position, with
+       a ``LabelMatchingWarning`` where matching it by label would change
+       the result. After statsmodels 0.18 is released, its index and the
+       columns of a DataFrame are matched to those of ``x1``, as they are
+       now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
+
     """
+    x1, x2 = _match_elementwise(
+        x1, x2, names=["x1", "x2"], func="iqr", same_shape=True
+    ).arrays
     x1 = array_like(x1, "x1", mindim=None)
     x2 = array_like(x2, "x2", mindim=None)
     xdiff = x1 - x2

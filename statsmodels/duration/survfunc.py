@@ -4,6 +4,7 @@ from scipy.stats.distributions import chi2, norm
 
 from statsmodels.graphics import utils
 from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation.labels import _match_to_first
 
 
 def _calc_survfunc_right(time, status, weights=None, entry=None, compress=True,
@@ -359,6 +360,15 @@ class CumIncidenceRight:
     proportional hazards regressions, so integer weights do not give the
     same estimate as repeating each row.
 
+    .. deprecated:: 0.16.0
+
+       Series or DataFrames `status`, `freq_weights` and `exog` are paired
+       with `time` by position, with a ``LabelMatchingWarning`` where
+       matching them by label would change the result. After statsmodels
+       0.18 is released, their index is matched to the index of `time`, as
+       it is now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
+
     References
     ----------
     The Stata stcompet procedure:
@@ -391,6 +401,15 @@ class CumIncidenceRight:
     ):
 
         kernel = string_like(kernel, "kernel", options=("sum", "product"))
+        # The rows of the other inputs are the observations of time
+        status, freq_weights, exog = _match_to_first(
+            time,
+            status,
+            freq_weights,
+            exog,
+            names=["time", "status", "freq_weights", "exog"],
+            func="CumIncidenceRight",
+        ).arrays
         time = self.time = array_like(time, "time", dtype=None, allow_complex=False)
         _checkargs(time, status, None, freq_weights, None)
         status = self.status = np.asarray(status)
@@ -566,6 +585,15 @@ class SurvfuncRight:
        imaginary part is deprecated and gives a ``FutureWarning``. It will raise a
        ``TypeError`` after statsmodels 0.18 is released.
 
+    .. deprecated:: 0.16.0
+
+       Series or DataFrames `status`, `entry`, `freq_weights` and `exog`
+       are paired with `time` by position, with a ``LabelMatchingWarning``
+       where matching them by label would change the result. After
+       statsmodels 0.18 is released, their index is matched to the index
+       of `time`, as it is now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
+
     References
     ----------
     D. Zeng (2004).  Estimating marginal survival function by
@@ -579,6 +607,16 @@ class SurvfuncRight:
                  kernel="sum"):
 
         kernel = string_like(kernel, "kernel", options=("sum", "product"))
+        # The rows of the other inputs are the observations of time
+        status, entry, freq_weights, exog = _match_to_first(
+            time,
+            status,
+            entry,
+            freq_weights,
+            exog,
+            names=["time", "status", "entry", "freq_weights", "exog"],
+            func="SurvfuncRight",
+        ).arrays
         # Convert before the checks, which need arrays
         time = self.time = array_like(time, "time", dtype=None, allow_complex=False)
         status = self.status = array_like(
@@ -988,8 +1026,26 @@ def survdiff(time, status, group, weight_type=None, strata=None,
        Complex ``entry`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
+
+    .. deprecated:: 0.16.0
+
+       Series `status`, `group`, `strata` and `entry` are paired with `time`
+       by position, with a ``LabelMatchingWarning`` where matching them by
+       label would change the result. After statsmodels 0.18 is released,
+       their index is matched to the index of `time`, as it is now with the
+       option ``future.match_labels`` (see :ref:`labelled_inputs`).
     """
 
+    # The rows of the other inputs are the observations of time
+    status, group, strata, entry = _match_to_first(
+        time,
+        status,
+        group,
+        strata,
+        entry,
+        names=["time", "status", "group", "strata", "entry"],
+        func="survdiff",
+    ).arrays
     time = np.asarray(time)
     status = array_like(status, "status", dtype=np.floating)
     entry = array_like(

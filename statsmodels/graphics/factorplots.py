@@ -5,10 +5,12 @@ Authors:    Josef Perktold, Skipper Seabold, Denis A. Engemann
 from statsmodels.compat.python import lrange
 
 import numpy as np
+import pandas as pd
 
 from statsmodels.graphics import utils
 from statsmodels.graphics.plottools import rainbow
 from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation.labels import _match_to_first
 from statsmodels.tools.validation.validation import _check_complex
 
 
@@ -90,6 +92,17 @@ def interaction_plot(
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+    .. versionchanged:: 0.16.0
+
+       Series `x`, `trace` and `response` are matched by label, and paired
+       by position with arrays and with a default index (see
+       :ref:`labelled_inputs`). Indexes with different labels raise a
+       ``ValueError``. Before, pandas aligned them with the union of their
+       indexes, which paired the observations wrongly when an array `x`, or
+       an unnamed `x` with string levels, was used with Series whose labels
+       were in different orders, and raised an unclear ``ValueError`` when
+       the indexes had different labels or one was the default index.
+
     Examples
     --------
     >>> import numpy as np
@@ -135,6 +148,16 @@ def interaction_plot(
     ax.set_ylabel(ylabel)
     ax.set_xlabel(xlabel)
 
+    # The observations are matched by label whatever the option says:
+    # pandas aligned them partly by label and partly by position
+    trace, response = _match_to_first(
+        x,
+        trace,
+        response,
+        names=["x", "trace", "response"],
+        func="interaction_plot",
+        always=True,
+    ).arrays
     x_values = x_levels = None
     x_array = array_like(x, "x", dtype=None, ndim=1)
     if isinstance(x_array[0], str):
@@ -143,7 +166,14 @@ def interaction_plot(
         x = _recode(x, dict(zip(x_levels, x_values, strict=True)))
 
     response = _check_complex(response, "response")
-    data = DataFrame(dict(x=x, trace=trace, response=response))
+    # Paired by position, keeping the dtypes of Series
+    data = DataFrame(
+        {
+            "x": _values(x),
+            "trace": _values(trace),
+            "response": _values(response),
+        }
+    )
     plot_data = data.groupby(["trace", "x"]).aggregate(func).reset_index()
 
     # return data
@@ -206,6 +236,11 @@ def interaction_plot(
         ax.set_xticks(x_values)
         ax.set_xticklabels(x_levels)
     return fig
+
+
+def _values(obj):
+    """The values of a `pandas.Series`, or `obj` itself"""
+    return obj.array if isinstance(obj, pd.Series) else obj
 
 
 def _series_name(obj, default):

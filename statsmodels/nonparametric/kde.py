@@ -20,6 +20,7 @@ from typing import NamedTuple
 import warnings
 
 import numpy as np
+import pandas as pd
 from scipy import integrate, optimize, special
 
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
@@ -29,6 +30,7 @@ from statsmodels.tools.validation import (
     array_like,
     bool_like,
     float_like,
+    match_by_labels,
     string_like,
 )
 
@@ -261,6 +263,10 @@ class KDEUnivariate:
     """
 
     def __init__(self, endog):
+        # The index of endog, to which the weights of fit are matched
+        self._endog_index = None
+        if isinstance(endog, (pd.Series, pd.DataFrame)):
+            self._endog_index = endog.index
         self.endog = array_like(endog, "endog", ndim=1, contiguous=True)
 
     def fit(
@@ -333,6 +339,15 @@ class KDEUnivariate:
                Weights in a single column are flattened; they gave a 2-d
                density and wrong values from `evaluate`. Weights with more
                than one column raise ``ValueError``.
+
+            .. deprecated:: 0.16.0
+
+               A Series `weights` is paired with the observations of
+               `endog` by position, with a ``LabelMatchingWarning`` where
+               matching it by label would change the result. After
+               statsmodels 0.18 is released, its index is matched to the
+               index of `endog`, as it is now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
         gridsize : int, optional
             The number of grid points. If None, max(nobs, 512) is used with
             FFT and max(nobs, 50) without. With FFT, the number is rounded up
@@ -367,6 +382,17 @@ class KDEUnivariate:
                 bw = float_like(bw, "bw")
                 if not bw > 0:
                     raise ValueError(f"bw must be positive, got {bw}")
+        # The weights are those of the observations of endog
+        index = getattr(self, "_endog_index", None)
+        if index is not None and len(index) != len(self.endog):
+            index = None
+        weights = match_by_labels(
+            weights,
+            names=["weights"],
+            func="KDEUnivariate.fit",
+            reference=index,
+            reference_name="endog.index",
+        ).arrays[0]
         weights = array_like(weights, "weights", ndim=1, optional=True)
         clip = array_like(clip, "clip", shape=(2,))
 
