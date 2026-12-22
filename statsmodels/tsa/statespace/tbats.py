@@ -223,8 +223,9 @@ def _innovations_loglike(model, params, errors=_innovations_errors, update=True)
     y_tilde = errors(y, w, F, g, np.zeros(k))
     # The rows w' D^(t-1)
     regressors = _seed_regressors(w, model.D, model.nobs)
-    if model.initialization_method == "known":
-        x0 = np.asarray(model.initial_state)
+    fixed = model._fixed_seeds()
+    if fixed is not None:
+        x0 = np.asarray(fixed)
         regressors = regressors[:, : x0.shape[0]]
     else:
         regressors = regressors[:, : model.k_seed_states]
@@ -313,11 +314,14 @@ class TBATSModel(InnovationsMLEModel):
     box_cox_bounds : tuple of float, optional
         The lower and upper bound of the Box-Cox parameter. Default is
         (0, 1).
-    initialization_method : {"concentrated", "known"}, optional
+    initialization_method : {"concentrated", "start", "known"}, optional
         How the initial (seed) states are set. "concentrated" (the default)
         computes them by least squares at each set of parameters, as in
         De Livera, Hyndman and Snyder (2011), so that the likelihood is
-        concentrated with respect to them. "known" uses `initial_state`.
+        concentrated with respect to them. "start" computes them by least
+        squares once, at `start_params`, and keeps them fixed, as R's
+        ``forecast::tbats`` does: estimates are closer to R's and fits are
+        faster, but the likelihood is lower. "known" uses `initial_state`.
     initial_state : array_like, optional
         The initial states :math:`x_0`, in the order of ``state_names``:
         either the level, trend and seasonal states, with ARMA states that
@@ -461,7 +465,7 @@ class TBATSModel(InnovationsMLEModel):
         self.initialization_method = string_like(
             initialization_method,
             "initialization_method",
-            options=("concentrated", "known"),
+            options=("concentrated", "start", "known"),
         )
 
         bounds = array_like(box_cox_bounds, "box_cox_bounds", ndim=1, shape=(2,))
@@ -546,10 +550,10 @@ class TBATSModel(InnovationsMLEModel):
         self._has_missing = bool(np.any(missing_endog))
         if self.box_cox and not np.all(endog[~missing_endog] > 0):
             raise ValueError("box_cox requires positive endog.")
-        if self.initialization_method == "concentrated" and np.any(missing_endog):
+        if self.initialization_method != "known" and np.any(missing_endog):
             raise ValueError(
-                "The concentrated initialization does not allow missing values "
-                'in endog. Use initialization_method="known".'
+                f'initialization_method="{self.initialization_method}" does not '
+                'allow missing values in endog. Use initialization_method="known".'
             )
 
         if self.initialization_method == "known":
@@ -578,6 +582,9 @@ class TBATSModel(InnovationsMLEModel):
             self.ssm["state_cov", 0, 0] = 1.0
 
         self._setup_matrices()
+        # The seed states of initialization_method="start", computed once all
+        # of the model is set up
+        self._start_seeds = None
 
         self._init_keys += [
             "periods",
@@ -597,6 +604,17 @@ class TBATSModel(InnovationsMLEModel):
             "dates",
             "freq",
         ]
+        if self.initialization_method == "start":
+            # The least squares seed states at the start parameters
+            self._update_matrices(self.start_params)
+            self._start_seeds = np.real(self._compute_seed_states())
+            self._seed_states = self._start_seeds
+
+    def _fixed_seeds(self):
+        # The seed states that do not depend on the parameters, or None
+        if self.initialization_method == "known":
+            return self.initial_state
+        return self._start_seeds
 
     def _get_init_kwds(self):
         kwds = super()._get_init_kwds()
@@ -920,13 +938,13 @@ class TBATSModel(InnovationsMLEModel):
             params, transformed=transformed, includes_fixed=includes_fixed
         )
         self._update_matrices(params)
-        if self.initialization_method == "known":
-            seeds = self.initial_state
-        elif self.check_admissible and not self._check_admissible():
-            # The seed states are not defined, and loglike is -inf
-            seeds = np.zeros(self.k_seed_states)
-        else:
-            seeds = self._compute_seed_states(complex_step=complex_step)
+        seeds = self._fixed_seeds()
+        if seeds is None:
+            if self.check_admissible and not self._check_admissible():
+                # The seed states are not defined, and loglike is -inf
+                seeds = np.zeros(self.k_seed_states)
+            else:
+                seeds = self._compute_seed_states(complex_step=complex_step)
         self._seed_states = seeds
         constant = np.zeros(self.k_states, dtype=np.result_type(seeds, params))
         constant[: seeds.shape[0]] = seeds
@@ -1138,8 +1156,8 @@ class TBATSResults(MLEResults):
             self.initial_state = seeds
         self._box_cox_lambda = float(np.real(params[0])) if model.box_cox else None
 
-        # The seed states are estimated with the concentrated initialization
-        if model.initialization_method == "concentrated":
+        # The seed states are estimated unless they are known
+        if model.initialization_method != "known":
             self.df_model = self.df_model + model.k_seed_states
             self.df_resid = self.nobs_effective - self.df_model
 
@@ -2122,6 +2140,7 @@ def tbats_select(
     max_harmonics=None,
     max_order=(4, 2),
     ic="aic",
+    initialization_method="concentrated",
     period_names=None,
     fit_kwargs=None,
     dates=None,
@@ -2159,6 +2178,9 @@ def tbats_select(
         The largest orders (p, q) of the ARMA errors. Default is (4, 2).
     ic : {"aic", "aicc", "bic", "hqic"}, optional
         The information criterion that selects the model. Default is "aic".
+    initialization_method : {"concentrated", "start"}, optional
+        How the seed states of each model are set, see `TBATSModel`. Default
+        is "concentrated".
     period_names : sequence of str, optional
         The names of the seasonal periods, see `TBATSModel`.
     fit_kwargs : dict, optional
@@ -2221,6 +2243,11 @@ def tbats_select(
     damped_trend = bool_like(damped_trend, "damped_trend", optional=True)
     arma_errors = bool_like(arma_errors, "arma_errors")
     ic = string_like(ic, "ic", options=("aic", "aicc", "bic", "hqic"))
+    initialization_method = string_like(
+        initialization_method,
+        "initialization_method",
+        options=("concentrated", "start"),
+    )
     max_order = array_like(max_order, "max_order", ndim=1, shape=(2,), dtype=None)
     max_order = tuple(int_like(order, "max_order", strict=True) for order in max_order)
     if min(max_order) < 0:
@@ -2276,6 +2303,7 @@ def tbats_select(
         mod = TBATSModel(
             endog,
             periods=periods,
+            initialization_method=initialization_method,
             period_names=period_names,
             dates=dates,
             freq=freq,

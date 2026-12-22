@@ -364,7 +364,7 @@ def test_transform_params_roundtrip():
 
 
 @pytest.mark.parametrize("name", CASES)
-@pytest.mark.parametrize("initialization", ["concentrated", "known"])
+@pytest.mark.parametrize("initialization", ["concentrated", "start", "known"])
 @pytest.mark.parametrize("concentrate_scale", [True, False])
 @pytest.mark.parametrize(
     "errors", [_innovations_errors, _innovations_errors_loop, innovations_errors]
@@ -374,6 +374,8 @@ def test_innovations_loglike(name, initialization, concentrate_scale, errors):
     endog, kwargs, params, seeds = _spec(name)
     if initialization == "known":
         kwargs.update(initialization_method="known", initial_state=seeds)
+    else:
+        kwargs.update(initialization_method=initialization)
     mod = TBATSModel(endog, concentrate_scale=concentrate_scale, **kwargs)
     if not concentrate_scale:
         params = np.r_[params, RESULTS_R[name]["variance"]]
@@ -674,6 +676,8 @@ def test_invalid_endog():
     endog[10] = np.nan
     with pytest.raises(ValueError, match="missing values"):
         TBATSModel(endog)
+    with pytest.raises(ValueError, match="missing values"):
+        TBATSModel(endog, initialization_method="start")
     with pytest.raises(ValueError, match="initial_state"):
         TBATSModel(
             DATA["elec"], trend=True, initialization_method="known", initial_state=[1]
@@ -857,7 +861,7 @@ def test_simulated_intervals_invalid():
         res.get_forecast(3, method="bootstrap")
 
 
-@pytest.mark.parametrize("initialization_method", ["concentrated", "known"])
+@pytest.mark.parametrize("initialization_method", ["concentrated", "start", "known"])
 def test_append_extend_apply(initialization_method):
     endog, kwargs, params, seeds = _spec("multi_arma")
     initial_state = seeds if initialization_method == "known" else None
@@ -895,6 +899,48 @@ def test_append_extend_apply(initialization_method):
     if initialization_method == "concentrated":
         refit = TBATSModel(endog, **kwargs).smooth(params)
         assert_allclose(applied.llf, refit.llf, rtol=1e-12)
+
+
+@pytest.mark.parametrize("name", ["macro_trend", "macro_level"])
+def test_start_initialization_r(name):
+    # forecast::tbats computes the seed states once, by least squares at its
+    # starting values, which are start_params for these models, and keeps
+    # them fixed
+    endog, kwargs, params, seeds = _spec(name)
+    mod = TBATSModel(endog, initialization_method="start", **kwargs)
+    assert_allclose(mod._start_seeds, seeds, rtol=1e-10)
+    nobs = mod.nobs
+    constant = nobs * (np.log(2 * np.pi) + 1 - np.log(nobs))
+    likelihood = -2 * mod.loglike(params) - constant
+    assert_allclose(likelihood, RESULTS_R[name]["likelihood"], rtol=1e-12)
+
+
+def test_start_initialization():
+    endog, kwargs, params, _ = _spec("co2_weekly")
+    mod = TBATSModel(endog, initialization_method="start", **kwargs)
+    # The least squares seed states at start_params
+    concentrated = TBATSModel(endog, **kwargs)
+    concentrated.update(concentrated.start_params)
+    seeds = np.asarray(concentrated._seed_states)
+    assert_allclose(mod._start_seeds, seeds, rtol=1e-12)
+    # They do not change with the parameters, and the loglikelihood is that of
+    # known seed states, which is lower than the concentrated one
+    known = TBATSModel(
+        endog, initialization_method="known", initial_state=seeds, **kwargs
+    )
+    assert_allclose(mod.loglike(params), known.loglike(params), rtol=1e-12)
+    assert mod.loglike(params) < concentrated.loglike(params)
+    res = mod.smooth(params)
+    assert_allclose(res.initial_state, seeds, rtol=1e-12)
+    assert_allclose(mod._start_seeds, seeds, rtol=1e-12)
+    # The seed states are estimated, so they count in the information criteria
+    conc_res = concentrated.smooth(params)
+    assert res.df_model == conc_res.df_model
+    # A clone computes the seed states of its own data
+    clone = mod.clone(endog[:300])
+    assert clone.initialization_method == "start"
+    expected = TBATSModel(endog[:300], initialization_method="start", **kwargs)
+    assert_allclose(clone._start_seeds, expected._start_seeds, rtol=1e-12)
 
 
 def test_append_refit():
@@ -948,6 +994,21 @@ def test_tbats_select():
     assert_allclose(candidates["aic"][1], expected.aic, rtol=1e-10)
 
 
+def test_tbats_select_start_initialization():
+    endog = DATA["macro"]
+    sel = tbats_select(
+        endog,
+        box_cox=False,
+        trend=True,
+        max_order=(0, 0),
+        initialization_method="start",
+    )
+    assert sel.model.initialization_method == "start"
+    expected = TBATSModel(endog, trend=True, initialization_method="start")
+    expected = expected.fit(disp=False)
+    assert_allclose(sel.candidates["aic"][0], expected.aic, rtol=1e-10)
+
+
 @pytest.mark.slow
 def test_tbats_select_harmonics():
     sel = tbats_select(
@@ -983,6 +1044,7 @@ def test_tbats_select_harmonics():
         ({"periods": [2]}, "larger than 2"),
         ({"max_order": (1, -1)}, "non-negative"),
         ({"ic": "sic"}, "ic"),
+        ({"initialization_method": "known"}, "initialization_method"),
     ],
 )
 def test_tbats_select_invalid(kwargs, match):
