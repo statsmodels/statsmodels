@@ -697,13 +697,19 @@ def test_fit_unknown_kwargs_warn(kwargs, names):
     # Unknown keywords were silently ignored; they will raise in 0.17.0.
     # verbose and minim_opts are used and do not warn.
     mod = ProcessMLE(*_fit_data())
+    # BFGS stops close to its gradient tolerance, so whether the fits warn
+    # that they did not converge depends on rounding (on Windows and Pyodide)
     with warnings.catch_warnings():
         warnings.simplefilter("error", FutureWarning)
+        warnings.simplefilter("ignore", ConvergenceWarning)
         expected = mod.fit(method="bfgs", minim_opts={"gtol": 1e-6}, verbose=False)
     match = f"keyword arguments {names}, which"
-    with pytest.warns(FutureWarning, match=match) as rec:
-        res = mod.fit(method="bfgs", minim_opts={"gtol": 1e-6}, **kwargs)
-    # The fit can also warn that it did not converge, as it does on Windows
+    # pytest.warns records the ConvergenceWarning and emits it again on exit,
+    # where this filter ignores it
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        with pytest.warns(FutureWarning, match=match) as rec:
+            res = mod.fit(method="bfgs", minim_opts={"gtol": 1e-6}, **kwargs)
     future = [w for w in rec if issubclass(w.category, FutureWarning)]
     assert len(future) == 1
     assert future[0].filename == __file__
