@@ -16,7 +16,7 @@ from statsmodels.tools.numdiff import (
     approx_hess_cs,
 )
 from statsmodels.tools.sm_exceptions import PrecisionWarning
-from statsmodels.tools.tools import _pinv_extended_scaled
+from statsmodels.tools.tools import _pinv_rank
 from statsmodels.tools.validation import string_like
 import statsmodels.tsa.base.tsa_model as tsbase
 from statsmodels.tsa.statespace.tools import (
@@ -470,17 +470,15 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
 
         if len(self.fixed_params) > 0:
             mask = np.ix_(self._free_params_index, self._free_params_index)
-            if len(self.fixed_params) < self.k_params:
-                (tmp, singular_values) = _pinv_extended_scaled(evaluated_hessian[mask])
-            else:
-                tmp, singular_values = np.nan, [np.nan]
+            (tmp, rank) = _pinv_rank(evaluated_hessian[mask])
             neg_cov = np.zeros_like(evaluated_hessian) * np.nan
             neg_cov[mask] = tmp
         else:
-            (neg_cov, singular_values) = _pinv_extended_scaled(evaluated_hessian)
+            (neg_cov, rank) = _pinv_rank(evaluated_hessian)
 
         self.model.update(self.params, transformed=True, includes_fixed=True)
-        self._rank = np.linalg.matrix_rank(np.diag(singular_values))
+        if self._rank is None:
+            self._rank = rank
         return -neg_cov
 
     @cache_readonly

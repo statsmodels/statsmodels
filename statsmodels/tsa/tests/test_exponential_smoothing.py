@@ -3535,6 +3535,27 @@ def test_fit_after_fit_with_fixed_params(oildata, how, user_bounds):
     assert_allclose(res.llf, expected.llf, rtol=1e-10)
 
 
+def test_fit_constrained_every_param_fixed(oildata):
+    # With every parameter fixed, the covariance matrix is NaN with rank 0, as
+    # for the state space models, and the summary does not say that it could
+    # not be calculated or that it is singular
+    model = ETSModel(oildata, trend="add")
+    params = model.fit(disp=False, param_index="integer").params
+    res = model.fit_constrained(
+        dict(zip(model.param_names, params, strict=True)),
+        disp=False,
+        param_index="integer",
+    )
+    assert res.fixed_params == model.param_names
+    assert_allclose(res.params, params, rtol=1e-15)
+    assert np.isnan(np.asarray(res.cov_params())).all()
+    assert np.isnan(np.asarray(res.bse)).all()
+    assert "could not be calculated" not in res.cov_kwds["description"]
+    text = res.summary().as_text()
+    assert "could not be calculated" not in text
+    assert "singular" not in text
+
+
 def test_fit_after_initialization_method_change(austourists):
     # The initial states of a heuristic fit were added to the bounds, so an
     # estimated fit after set_initialization_method("estimated") kept them
