@@ -4229,8 +4229,6 @@ def test_labels_warn_output_type():
     )
     for res_i, exp_i in zip(res, expected, strict=True):
         pd.testing.assert_series_equal(res_i, pd.Series(exp_i, index=["a", "b"]))
-<<<<<<< 05df8badd8
-=======
 
 
 @pytest.mark.parametrize("option", [False, True])
@@ -4285,4 +4283,3 @@ def test_labels_ztest_more_than_two_samples(site, kind, labels, option):
         warnings.simplefilter("error", LabelMatchingWarning)
         with pytest.raises(NotImplementedError, match="more than two samples"):
             _ZTESTS[site](count=count, nobs=nobs)
->>>>>>> 03f59f8121

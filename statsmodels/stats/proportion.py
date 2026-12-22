@@ -228,6 +228,9 @@ def proportion_confint(
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+       A pandas ``count`` or ``nobs`` with a single value next to a longer one
+       broadcasts like a scalar, whatever its label. A single ``count`` used to raise.
+
     Parameters
     ----------
     count : {int or float, array_like}
@@ -307,8 +310,9 @@ def proportion_confint(
        "Interval Estimation for a Binomial Proportion", Statistical
        Science 16 (2): 101-133. doi:10.1214/ss/1009213286.
     """
+    # a single value broadcasts like a scalar also with the option off
     match = _match_elementwise(
-        count, nobs, names=["count", "nobs"], func="proportion_confint"
+        count, nobs, names=["count", "nobs"], func="proportion_confint", scalars=True
     )
     count, nobs = match.arrays
     alpha = _check_complex(alpha, "alpha")
@@ -2077,13 +2081,18 @@ def proportions_chisquare(count, nobs, value=None):
        Complex ``count``, ``nobs`` and ``value`` with a nonzero imaginary part are
        deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
        statsmodels 0.18 is released.
+
+       A pandas ``value`` with a single value next to longer ``count`` and ``nobs``
+       broadcasts like a scalar, whatever its label. It used to raise.
     """
+    # a single value broadcasts like a scalar also with the option off
     count, nobs, value = _match_elementwise(
         count,
         nobs,
         value,
         names=["count", "nobs", "value"],
         func="proportions_chisquare",
+        scalars=True,
     ).arrays
     # double count, so that the table is double also for float32 input. The
     # real part of a complex count is used: the FutureWarning of its
