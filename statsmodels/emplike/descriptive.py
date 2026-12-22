@@ -325,6 +325,33 @@ def _inside_hull(est_vect):
     return _hull_margin(est_vect) > np.sqrt(np.finfo(float).eps)
 
 
+def _line_sign(endog):
+    """
+    The sign of the slope of points on a line
+
+    Parameters
+    ----------
+    endog : ndarray
+        The data, with two columns that are not constant.
+
+    Returns
+    -------
+    float
+        1.0 or -1.0 if the points are on a line, the sign of its slope, and
+        nan if they are not.  Every weighting of points on a line has the
+        correlation of that sign.
+
+    Notes
+    -----
+    The points are on a line if the standardized data have a rank of 1,
+    which does not depend on the units.
+    """
+    std = (endog - endog.mean(0)) / endog.std(0)
+    if np.linalg.matrix_rank(std) < 2:
+        return float(np.sign(np.sum(std[:, 0] * std[:, 1])))
+    return np.nan
+
+
 def _concordance(x, y):
     """
     The common sign of the products of the differences of pairs
@@ -1297,20 +1324,40 @@ class _OptFuncts:
         -------
         llr : float
             The log-likelihood of the correlation coefficient holding nuisance
-            parameters constant.  It is inf if a variance is negative, which
-            no weights give, or if the Newton iteration returns negative
-            weights, so that the search rejects such values.
+            parameters constant.  It is inf if a variance is not positive,
+            which no weights give unless a column is constant, or if the
+            Newton iteration returns negative weights, so that the search
+            rejects such values.
+
+        Notes
+        -----
+        With ``u`` and ``v`` the data standardized with the nuisance means
+        and variances, ``s`` the sign of `corr0` (1 for 0) and
+        ``d = v - s * u``, the estimating equations are ``u``, ``d``,
+        ``u**2 - 1``, ``d * (d + 2 * s * u)``, which is ``v**2 - u**2``, and
+        ``d**2 - 2 * (1 - s * corr0)``, which is
+        ``u**2 + v**2 - 2 - 2 * s * (u * v - corr0)``.  They are invertible
+        linear combinations of those of the two means, the two variances and
+        the correlation, so that the same weights meet them.  For data near
+        a line ``s * u * v``, ``u**2`` and ``v**2`` are nearly equal, so
+        that the equations of the variances and the correlation are nearly
+        linearly dependent and their differences lose precision, while
+        ``d`` and ``d**2`` keep the distance from the line.
         """
-        if nuis_params[1] < 0 or nuis_params[3] < 0:
+        if nuis_params[1] <= 0 or nuis_params[3] <= 0:
             return np.inf
-        mu1_data, mu2_data = (endog - nuis_params[::2]).T
-        sig1_data = mu1_data**2 - nuis_params[1]
-        sig2_data = mu2_data**2 - nuis_params[3]
-        correl_data = (mu1_data * mu2_data) - corr0 * (
-            nuis_params[1] * nuis_params[3]
-        ) ** 0.5
+        std_data = (endog - nuis_params[::2]) / np.sqrt(nuis_params[1::2])
+        u_data = std_data[:, 0]
+        sign = -1.0 if corr0 < 0 else 1.0
+        diff = std_data[:, 1] - sign * u_data
         est_vect = np.column_stack(
-            (mu1_data, sig1_data, mu2_data, sig2_data, correl_data)
+            (
+                u_data,
+                diff,
+                u_data**2 - 1,
+                diff * (diff + 2 * sign * u_data),
+                diff**2 - 2 * (1 - sign * corr0),
+            )
         )
         eta_star, self._converged = self._modif_newton(
             x0, est_vect, weights0, return_converged=True
@@ -2678,7 +2725,9 @@ class DescStatMV(_OptFuncts):
 
         It is also the case for every `corr0` if a column is constant, since
         every weighting of it has a variance of 0, so that no weights have a
-        correlation.
+        correlation.  If the data are on a line and `corr0` is the sign of its
+        slope, every weighting has the correlation `corr0`, and the statistic
+        is 0 with equal weights.
 
         .. versionchanged:: 0.16.0
 
@@ -2693,9 +2742,9 @@ class DescStatMV(_OptFuncts):
         the sample means and variances, it also starts from those of equal
         weights mixed with a pair of observations.  The smallest minimum at
         which the Newton iteration for the Lagrange multiplier converges is
-        used, and the search is restarted there, up to 10 times, while it
-        stops at its iteration limit.  The search can still stop at a local
-        minimum that is not the smallest.
+        used, and the search is restarted there, once and then, up to 10
+        times, while it stops at its iteration limit.  The search can still
+        stop at a local minimum that is not the smallest.
 
         .. versionchanged:: 0.16.0
 
@@ -2709,6 +2758,20 @@ class DescStatMV(_OptFuncts):
            The search over the means and the variances rejects negative
            variances.  It tried them with a RuntimeWarning about the square
            root of a negative number.
+
+        For data near a line the estimating equations of the variances and
+        the correlation are combined so that they keep the distance from the
+        line, and the restarts are in coordinates relative to the line, in
+        which the statistic changes at similar rates, so that the search is
+        not stretched along it.
+
+        .. versionchanged:: 0.16.0
+
+           For data with one less the absolute value of the sample
+           correlation below about 1e-7, the statistic lost its precision,
+           and could be about 0 at a `corr0` that is not the sample
+           correlation.  The search, stretched along the line, stopped a few
+           percent above the minimum for one less the correlation of 1e-9.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         nobs = self.nobs
@@ -2717,15 +2780,21 @@ class DescStatMV(_OptFuncts):
             raise NotImplementedError("Correlation matrix not yet implemented")
         mean = endog.mean(0)
         var = endog.var(0)
-        if np.any(np.all(endog == endog[0], axis=0)):
+        constant = np.any(np.all(endog == endog[0], axis=0))
+        line_sign = np.nan if constant else _line_sign(endog)
+        if constant:
             # Every weighting of a constant column has a variance of 0, so
             # that no weights have a correlation
             llr = np.inf
             self.new_weights = np.full(nobs, np.nan)
+        elif corr0 == line_sign:
+            # every weighting of points on a line has the correlation corr0,
+            # so that equal weights maximize the likelihood
+            llr = 0.0
+            self.new_weights = np.full(nobs, 1.0 / nobs)
         else:
             sign = _concordance(endog[:, 0], endog[:, 1])
-            # the rank of the standardized data does not depend on the units
-            collinear = np.linalg.matrix_rank((endog - mean) / np.sqrt(var)) < 2
+            collinear = not np.isnan(line_sign)
             impossible = (
                 # the Cauchy-Schwarz inequality
                 abs(corr0) > 1
@@ -2750,8 +2819,45 @@ class DescStatMV(_OptFuncts):
                     units * params, corr0, endog, nobs, x0, weights0
                 )
 
-            def search(start):
-                res = optimize.fmin(objective, start, full_output=1, disp=0)
+            # Near a line the statistic changes fast across it and slowly
+            # along it, so that the search, stretched along the line, can
+            # stop short of a minimum.  The restarts are in the coordinates
+            # 1 + m0, v0, 1 + (m1 - s * m0) / h and 1 + (v1 - v0) / h, where
+            # m0, m1, v0 and v1 are the means and the variances of the data
+            # standardized with the sample means and variances, z0 and z1,
+            # s is the sign of the sample correlation and h the standard
+            # deviation of z1 - s * z0, in which it changes at similar rates.
+            std = (endog - mean) / np.sqrt(var)
+            sample_coords = mean / np.sqrt(var)
+            corr_sign = -1.0 if np.mean(std[:, 0] * std[:, 1]) < 0 else 1.0
+            # 0 only for points on a line, for which every correlation tested
+            # is impossible, so that there are no restarts
+            spread = np.std(std[:, 1] - corr_sign * std[:, 0])
+
+            def to_params(coords):
+                m0 = coords[0] - 1
+                m1 = corr_sign * m0 + spread * (coords[2] - 1)
+                v1 = coords[1] + spread * (coords[3] - 1)
+                means = sample_coords + np.array([m0, m1])
+                return np.array([means[0], coords[1], means[1], v1])
+
+            def to_coords(params):
+                m0, m1 = params[::2] - sample_coords
+                v0, v1 = params[1::2]
+                diff_m = (m1 - corr_sign * m0) / spread
+                return np.array([1 + m0, v0, 1 + diff_m, 1 + (v1 - v0) / spread])
+
+            def search(start, line=False):
+                if line:
+                    res = optimize.fmin(
+                        lambda coords: objective(to_params(coords)),
+                        to_coords(start),
+                        full_output=1,
+                        disp=0,
+                    )
+                    res = (to_params(res[0]),) + res[1:]
+                else:
+                    res = optimize.fmin(objective, start, full_output=1, disp=0)
                 # whether the Newton iteration converges at the minimum
                 objective(res[0])
                 return res, self._converged
@@ -2774,16 +2880,17 @@ class DescStatMV(_OptFuncts):
                         other, other_converged = search(start / units)
                         if (other_converged, -other[1]) > (converged, -res[1]):
                             res, converged = other, other_converged
-                # Nelder-Mead can stop at its iteration limit, so that it is
-                # restarted where it stopped, up to 10 times, until it
-                # converges
+                # Nelder-Mead can stop short of a minimum, near a line or at
+                # its iteration limit, so that it is restarted where it
+                # stopped, in the coordinates relative to the line, once and
+                # then while it stops at its iteration limit, up to 10 times
                 for _ in range(10):
-                    if not res[-1]:
-                        break
-                    other, other_converged = search(res[0])
+                    other, other_converged = search(res[0], line=True)
                     if (other_converged, -other[1]) < (converged, -res[1]):
                         break
                     res, converged = other, other_converged
+                    if not res[-1]:
+                        break
             # the minimum and the warning flag, the last of the output
             llr = objective(res[0])
             if not self._converged and impossible:
@@ -2853,13 +2960,11 @@ class DescStatMV(_OptFuncts):
                 "column is constant: no weights give a correlation, and "
                 "test_corr is inf for every value."
             )
-        # the rank of the standardized data does not depend on the units
-        mean = endog.mean(0)
-        if np.linalg.matrix_rank((endog - mean) / endog.std(0)) < 2:
+        line_sign = _line_sign(endog)
+        if not np.isnan(line_sign):
             # every weighting of points on a line has the correlation of the
             # sign of its slope, the only value in the interval
-            sign = float(np.sign(np.sum((endog[:, 0] - mean[0]) * endog[:, 1])))
-            return sign, sign
+            return line_sign, line_sign
         self.r0 = chi2.ppf(1 - sig, 1)
         point_est = np.corrcoef(endog[:, 0], endog[:, 1])[0, 1]
         if upper_bound is None:

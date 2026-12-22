@@ -1063,8 +1063,7 @@ def test_corr_on_line(slope, corr0):
         warnings.simplefilter("error")
         res = DescStat(xy).test_corr(corr0, return_weights=True)
     assert_allclose(res.llr, 0, atol=1e-10)
-    # the nuisance parameters are those Nelder-Mead ends at, close to the
-    # sample values
+    # so that equal weights maximize the likelihood
     assert_allclose(res.weights, np.full(10, 0.1), rtol=1e-6)
 
 
@@ -1208,6 +1207,93 @@ def test_ci_corr_nearly_collinear(slope):
     for limit in (low, high):
         res = desc.test_corr(limit, result_object=True)
         assert_allclose(res.llr, stats.chi2.ppf(0.95, 1), rtol=1e-6)
+
+
+def near_line(slope, scale=0.1):
+    # 20 points near a line, with a sample correlation of 0.99897 in absolute
+    # value for a scale of 0.1
+    x = np.random.default_rng(3).standard_normal(20)
+    noise = np.random.default_rng(4).standard_normal(20)
+    return np.column_stack([x, slope * x + 1 + scale * noise])
+
+
+def near_line_corr(slope, scale):
+    """
+    One less the absolute value of the correlation of points near a line
+
+    Returns a function of the weights, computed from the residual variance of
+    the noise on x, which keeps its precision near the line.
+    """
+    xy = near_line(slope, scale)
+    x = xy[:, 0]
+    noise = (xy[:, 1] - slope * x - 1) / scale
+
+    def one_minus_abs_corr(w):
+        x_dev = x - w @ x
+        noise_dev = noise - w @ noise
+        var_x = w @ x_dev**2
+        var_noise = w @ noise_dev**2
+        cov = w @ (x_dev * noise_dev)
+        var_y = slope**2 * var_x + 2 * slope * scale * cov + scale**2 * var_noise
+        q = scale**2 * (var_x * var_noise - cov**2) / (var_x * var_y)
+        # 1 - sqrt(1 - q)
+        return q / (1 + np.sqrt(1 - q))
+
+    return one_minus_abs_corr
+
+
+def near_line_brute_force(one_minus_abs_corr, target, nobs):
+    # -2 log empirical likelihood ratio by brute force over the weights, from
+    # equal weights; random starts give the same minimum.  Before 1.16 SciPy's
+    # SLSQP warns when a step leaves the bounds and clips it; the constraints
+    # are checked below.
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore", "Values in x were outside bounds", RuntimeWarning
+        )
+        res = optimize.minimize(
+            lambda w: -2 * np.sum(np.log(nobs * w)),
+            np.full(nobs, 1.0 / nobs),
+            method="SLSQP",
+            bounds=[(1e-12, 1)] * nobs,
+            constraints=[
+                {"type": "eq", "fun": lambda w: w.sum() - 1},
+                {"type": "eq", "fun": lambda w: one_minus_abs_corr(w) / target - 1},
+            ],
+            options={"ftol": 1e-15, "maxiter": 2000},
+        )
+    assert_allclose(res.x.sum(), 1, rtol=1e-10)
+    assert_allclose(one_minus_abs_corr(res.x), target, rtol=1e-10)
+    return res.fun
+
+
+@pytest.mark.parametrize("factor", [0.5, 2.0, 3.0])
+@pytest.mark.parametrize("slope", [2.0, -2.0])
+@pytest.mark.parametrize("scale", [1e-3, 1e-4])
+def test_corr_near_line(scale, slope, factor):
+    # Points with one less the absolute value of the sample correlation of
+    # 1.04e-7 for a scale of 1e-3 and 1.04e-9 for 1e-4.  Written with the
+    # variances and the covariance, the estimating equations lost their
+    # precision, so that the weights did not have the correlation corr0 and
+    # the statistic was about 0 for a factor of 0.5.  With the equations
+    # fixed, the search over the means and the variances, stretched along the
+    # line, still stopped 2% to 5% above the minimum for a scale of 1e-4.
+    xy = near_line(slope, scale)
+    nobs = len(xy)
+    one_minus_abs_corr = near_line_corr(slope, scale)
+    sample = np.corrcoef(xy.T)[0, 1]
+    equal = np.full(nobs, 1.0 / nobs)
+    assert_allclose(one_minus_abs_corr(equal), 1 - abs(sample), rtol=1e-5)
+    assert 0.104 < one_minus_abs_corr(equal) / scale**2 < 0.105
+    corr0 = np.sign(slope) * (1 - factor * one_minus_abs_corr(equal))
+    # exact, so that corr0 is the correlation tested
+    target = 1 - abs(corr0)
+    res = DescStat(xy).test_corr(corr0, result_object=True)
+    # the reweighted data have the correlation corr0
+    assert_allclose(res.weights.sum(), 1, rtol=1e-12)
+    assert_allclose(one_minus_abs_corr(res.weights), target, rtol=1e-8)
+    brute = near_line_brute_force(one_minus_abs_corr, target, nobs)
+    assert_allclose(res.llr, brute, rtol=1e-6)
 
 
 def corr_brute_force(xy, corr0, starts=40):
