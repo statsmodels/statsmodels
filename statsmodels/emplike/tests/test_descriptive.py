@@ -1067,6 +1067,27 @@ def test_corr_on_line(slope, corr0):
     assert_allclose(res.weights, np.full(10, 0.1), rtol=1e-6)
 
 
+@pytest.mark.parametrize("scale", [1.0, 1e-3])
+@pytest.mark.parametrize("slope", [2.0, -2.0])
+def test_corr_one_not_on_line(slope, scale):
+    # The Cauchy-Schwarz inequality is an equality only for proportional
+    # deviations, so that positive weights give a correlation of 1 or -1 only
+    # to points on a line, and the statistic is inf.  It was large with a
+    # ConvergenceWarning for a scale of 1, 1275 for the positive slope, and
+    # 0.37 and 0.49 without a warning for 1e-3.
+    xy = near_line(slope, scale)
+    one_minus_abs_corr = near_line_corr(slope, scale)
+    rng = np.random.default_rng(0)
+    for _ in range(5):
+        assert one_minus_abs_corr(rng.dirichlet(np.ones(len(xy)))) > 0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(xy).test_corr(np.sign(slope), return_weights=True)
+    assert res.llr == np.inf
+    assert res.pvalue == 0
+    assert np.all(np.isnan(res.weights))
+
+
 def test_corr_not_found_warns():
     # Weights on points close to a line have a correlation close to 1. No
     # weights with a correlation of 0.3 are found, which is not known to be

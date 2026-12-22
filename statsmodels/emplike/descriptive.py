@@ -2712,16 +2712,23 @@ class DescStatMV(_OptFuncts):
         no positive weights give the correlation `corr0`, and the test
         statistic is infinite: ``llr`` is ``inf``, the p-value is 0 and the
         weights are nan.  This is the case if the absolute value of `corr0`
-        is larger than 1, if the data are on a line and `corr0` is not the
-        sign of its slope, and if no pair of observations has a negative
-        product of the differences of the two variables while some pair has
-        a positive one and `corr0` is not positive, or the reverse.
+        is larger than 1, or is 1 and the data are not on a line, if the data
+        are on a line and `corr0` is not the sign of its slope, and if no
+        pair of observations has a negative product of the differences of
+        the two variables while some pair has a positive one and `corr0` is
+        not positive, or the reverse.
 
         .. versionchanged:: 0.16.0
 
            Such a `corr0` gave a large finite statistic, which depended on
            the iteration limit of the Newton iteration for the Lagrange
            multiplier.
+
+        .. versionchanged:: 0.16.0
+
+           A `corr0` of 1 or -1 for data that are not on a line gave a large
+           finite statistic with a ``ConvergenceWarning``, or for data near a
+           line a small one without a warning.
 
         It is also the case for every `corr0` if a column is constant, since
         every weighting of it has a variance of 0, so that no weights have a
@@ -2796,8 +2803,9 @@ class DescStatMV(_OptFuncts):
             sign = _concordance(endog[:, 0], endog[:, 1])
             collinear = not np.isnan(line_sign)
             impossible = (
-                # the Cauchy-Schwarz inequality
-                abs(corr0) > 1
+                # the Cauchy-Schwarz inequality, an equality only for points on
+                # a line, whose correlation of the sign of the slope is above
+                abs(corr0) >= 1
                 # every weighting has a covariance of the sign of every pair
                 or sign * corr0 < 0
                 or (sign != 0 and corr0 == 0)
