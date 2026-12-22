@@ -9,12 +9,14 @@ import json
 import pickle
 import subprocess
 import sys
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
 
+from statsmodels import option_context
 from statsmodels.base import data as sm_data
 from statsmodels.discrete.discrete_model import Logit
 from statsmodels.formula import handle_formula_data, options as formula_options
@@ -22,7 +24,7 @@ from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.othermod.betareg import BetaModel
 from statsmodels.regression.linear_model import OLS
-from statsmodels.tools.sm_exceptions import MissingDataError
+from statsmodels.tools.sm_exceptions import LabelMatchingWarning, MissingDataError
 
 # FIXME: do not leave commented-out, enable or move/remove
 # class TestDates:
@@ -407,9 +409,15 @@ def test_alignment():
     data = dict(const=np.ones_like(lint), lrealgdp=realgdp, lint=lint)
     exog = pd.DataFrame(data)
 
-    # TODO: which index do we get??
-    with pytest.raises(ValueError):
-        OLS(endog, exog)
+    # exog has the default index 0, ..., n - 1, which is paired by position
+    # with the index of endog and gets its labels
+    res = OLS(endog, exog).fit()
+    assert res.fittedvalues.index.equals(endog.index)
+    expected = OLS(endog.to_numpy(), exog.to_numpy()).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    # other labels raise
+    with pytest.raises(ValueError, match="different labels"):
+        OLS(endog, exog.set_axis(exog.index + 2))
 
 
 @pytest.mark.parametrize("use_pandas", [False, True])
@@ -1747,3 +1755,128 @@ def test_formula_pickle_dropped_and_reordered(monkeypatch):
     _, _, pkl = formula_pickle(monkeypatch, drop_and_reverse)
     with pytest.raises(ValueError, match="model was estimated with"):
         pickle.loads(pkl)
+
+
+def _labelled_endog_exog():
+    rng = np.random.default_rng(5129)
+    nobs = 30
+    labels = [f"r{i}" for i in range(nobs)]
+    exog = pd.DataFrame(
+        {
+            "const": 1.0,
+            "x1": rng.standard_normal(nobs),
+            "x2": rng.standard_normal(nobs),
+        },
+        index=labels,
+    )
+    endog = pd.Series(
+        exog.to_numpy() @ [1.0, 0.5, -0.3] + rng.standard_normal(nobs),
+        index=labels,
+        name="y",
+    )
+    return endog, exog, rng.permutation(nobs)
+
+
+LABELLED_MODELS = {
+    "OLS": lambda endog, exog, **kw: OLS(endog, exog, **kw).fit(),
+    "GLM": lambda endog, exog, **kw: GLM(endog, exog, **kw).fit(),
+    "Logit": lambda endog, exog, **kw: Logit(
+        (endog > endog.median()).astype(float), exog, **kw
+    ).fit(disp=0),
+}
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("which", ["exog", "endog"])
+@pytest.mark.parametrize("model", list(LABELLED_MODELS))
+def test_endog_exog_reordered(model, which, option):
+    # The same labels in another order are matched to the order of endog,
+    # regardless of the option; before, they raised
+    fit = LABELLED_MODELS[model]
+    endog, exog, perm = _labelled_endog_exog()
+    if which == "endog":
+        endog = endog.iloc[perm]
+    expected = fit(endog, exog.loc[endog.index])
+    with option_context("future.match_labels", option):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            res = fit(endog, exog.iloc[perm] if which == "exog" else exog)
+    assert_series_equal(res.params, expected.params, rtol=1e-10)
+    # the rows follow endog
+    assert_series_equal(res.fittedvalues, expected.fittedvalues, rtol=1e-10)
+    assert list(res.fittedvalues.index) == list(endog.index)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("model", list(LABELLED_MODELS))
+def test_endog_exog_different_labels(model, option):
+    endog, exog, _ = _labelled_endog_exog()
+    other = exog.set_axis([f"z{i}" for i in range(len(exog))])
+    msg = (
+        "The indices for endog and exog are not aligned: exog.index and "
+        "endog.index have different labels"
+    )
+    with option_context("future.match_labels", option):
+        with pytest.raises(ValueError, match=msg):
+            LABELLED_MODELS[model](endog, other)
+        # also when only the number of rows differs
+        with pytest.raises(ValueError, match=msg):
+            LABELLED_MODELS[model](endog, exog.iloc[:-1])
+        with pytest.raises(ValueError, match="cannot be matched because the labels"):
+            dup = list(exog.index[:-1]) + [exog.index[0]]
+            LABELLED_MODELS[model](endog.set_axis(dup), exog.set_axis(dup).iloc[::-1])
+
+
+@pytest.mark.parametrize("default", ["endog", "exog", "both-shuffled"])
+@pytest.mark.parametrize("model", list(LABELLED_MODELS))
+def test_endog_exog_default_index(model, default):
+    # A default index is paired by position and gets the labels of the other,
+    # unless both are 0, 1, ..., n - 1, which are matched by label
+    fit = LABELLED_MODELS[model]
+    endog, exog, perm = _labelled_endog_exog()
+    expected = fit(endog, exog)
+    if default == "endog":
+        res = fit(endog.reset_index(drop=True), exog)
+        labels = exog.index
+    elif default == "exog":
+        res = fit(endog, exog.reset_index(drop=True))
+        labels = endog.index
+    else:
+        endog = endog.reset_index(drop=True)
+        res = fit(endog, exog.reset_index(drop=True).iloc[perm])
+        expected = fit(endog, exog.reset_index(drop=True))
+        labels = endog.index
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        assert_allclose(res.params, expected.params, rtol=1e-10)
+    assert_allclose(res.fittedvalues, expected.fittedvalues, rtol=1e-10)
+    assert list(res.fittedvalues.index) == list(labels)
+
+
+@pytest.mark.parametrize("model", ["OLS", "GLM"])
+def test_endog_exog_reordered_missing_drop(model):
+    # The rows are matched before the rows with missing values are dropped
+    fit = LABELLED_MODELS[model]
+    endog, exog, perm = _labelled_endog_exog()
+    endog.iloc[3] = np.nan
+    exog.iloc[7, 1] = np.nan
+    expected = fit(endog, exog, missing="drop")
+    res = fit(endog, exog.iloc[perm], missing="drop")
+    assert res.nobs == len(endog) - 2
+    assert_series_equal(res.params, expected.params, rtol=1e-10)
+    assert_series_equal(res.fittedvalues, expected.fittedvalues, rtol=1e-10)
+    with pytest.raises(MissingDataError):
+        fit(endog, exog.iloc[perm], missing="raise")
+
+
+def test_endog_exog_reordered_dates_and_arrays():
+    endog, exog, perm = _labelled_endog_exog()
+    dates = pd.date_range("2000-01-01", periods=len(endog), freq="D")
+    endog, exog = endog.set_axis(dates), exog.set_axis(dates)
+    res = OLS(endog, exog.iloc[perm]).fit()
+    assert_series_equal(res.params, OLS(endog, exog).fit().params, rtol=1e-10)
+    assert res.fittedvalues.index.equals(dates)
+    # arrays have no labels and are paired by position
+    res = OLS(endog, exog.iloc[perm].to_numpy()).fit()
+    expected = OLS(endog.to_numpy(), exog.iloc[perm].to_numpy()).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-10)

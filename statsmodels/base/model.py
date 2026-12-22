@@ -54,7 +54,15 @@ _model_params_doc = """Parameters
         A nobs x k array where `nobs` is the number of observations and `k`
         is the number of regressors. An intercept is not included by default
         and should be added by the user. See
-        :func:`statsmodels.tools.add_constant`."""
+        :func:`statsmodels.tools.add_constant`. The rows of pandas `endog`
+        and `exog` are matched by their index, see :ref:`labelled_inputs`.
+
+        .. versionchanged:: 0.16.0
+
+           pandas `endog` and `exog` whose index has the same labels in
+           another order are matched by label, and a default index is paired
+           by position with the index of the other. Before, any difference
+           between the indexes raised an exception."""
 
 _missing_param_doc = """\
 missing : str, optional
