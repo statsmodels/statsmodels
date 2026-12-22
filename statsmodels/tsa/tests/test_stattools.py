@@ -5327,6 +5327,56 @@ class TestLeybourneMcCabe:
         leybourne(mdl, arlags=arlags, regression=regression, method="mle")
         assert_allclose(fits[-1].llf, llf, rtol=1e-8)
 
+    @pytest.mark.parametrize(
+        "name, arlags, regression",
+        [("SP500", None, "c"), ("BAA", None, "ct"), ("DSP500", 4, "c")],
+    )
+    def test_mle_var99_other_root(self, monkeypatch, name, arlags, regression):
+        # The ARIMA fit of method="mle" does not enforce invertibility, and
+        # the likelihood has the same maximum at the MA coefficient theta and
+        # at 1 / theta (with the variance scaled by theta ** 2), with the
+        # same residuals. var99 uses the invertible root, so a fit that ends
+        # at the other one gives the same statistic. var99 used |theta|, and
+        # the statistic changed by a factor theta ** 2 (from 59836 to 669 for
+        # SP500). The fits of SP500 and BAA end at the invertible root, that
+        # of DSP500 with four lags at the other one.
+        from statsmodels.tsa.arima.model import ARIMA
+
+        mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath(f"{name}.csv")))
+        kwargs = dict(arlags=arlags, regression=regression, method="mle")
+        fits = []
+        fit = ARIMA.fit
+
+        def other_root_fit(self, *args, method_kwargs=None, **kwargs):
+            # fit adds keys to method_kwargs, so each fit gets a copy
+            res = fit(self, *args, method_kwargs=dict(method_kwargs), **kwargs)
+            start_params = np.array(res.params, copy=True)
+            loc = self.param_names.index("ma.L1")
+            theta = start_params[loc]
+            start_params[loc] = 1 / theta
+            start_params[-1] *= theta**2
+            res_other = fit(
+                self,
+                *args,
+                start_params=start_params,
+                method_kwargs=dict(method_kwargs),
+                **kwargs,
+            )
+            fits.append((res, res_other))
+            return res_other
+
+        expected = leybourne(mdl, varest="var99", **kwargs)
+        monkeypatch.setattr(ARIMA, "fit", other_root_fit)
+        res = leybourne(mdl, varest="var99", **kwargs)
+        res_fit, res_other = fits[-1]
+        # The fit from the other root ends there, at the same maximum
+        theta, theta_other = res_fit.maparams[0], res_other.maparams[0]
+        assert_allclose(theta * theta_other, 1.0, rtol=1e-4)
+        assert_allclose(res_other.llf, res_fit.llf, rtol=1e-10)
+        # Both fits stop at the optimizer's tolerance
+        assert_allclose(res[0], expected[0], rtol=1e-6)
+        assert res[2] == expected[2]
+
     def test_dun_results(self):
         mdl_file = Path(self.run_dir).joinpath("DUN.csv")
         mdl = np.asarray(pd.read_csv(mdl_file))
