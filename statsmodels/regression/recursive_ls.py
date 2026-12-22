@@ -19,6 +19,7 @@ from statsmodels.tools.docstring import Docstring, Parameter
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.tools import Bunch
 from statsmodels.tools.validation import is_int_like
+from statsmodels.tsa.statespace.initialization import Initialization
 from statsmodels.tsa.statespace.mlemodel import (
     MLEModel,
     MLEResults,
@@ -34,6 +35,15 @@ _cusum_squares_scalars = np.array([
     [-0.6698868, -0.6700069, -0.6701218, -0.6702672, -0.6703724],
     [-0.5816458, -0.7351697, -0.8858694, -1.0847745, -1.2365861]
 ])
+
+
+def _check_no_fit_kwargs(fit_kwargs):
+    # RecursiveLS.fit has no options
+    if fit_kwargs:
+        raise TypeError(
+            "RecursiveLS.fit takes no arguments, so fit_kwargs must be empty."
+            f" Got {sorted(fit_kwargs)}."
+        )
 
 
 class RecursiveLS(MLEModel):
@@ -109,6 +119,9 @@ class RecursiveLS(MLEModel):
 
         self.k_exog = exog.shape[1]
 
+        # The constraints as given, which clone passes on
+        self.constraints = constraints
+
         # Handle constraints
         self.k_constraints = 0
         self._r_matrix = self._q_matrix = None
@@ -147,6 +160,10 @@ class RecursiveLS(MLEModel):
         # Initialize the state space representation
         super().__init__(
             endog, k_states=self.k_exog, exog=exog, **kwargs)
+
+        # The arguments that clone copies to the new model, besides the
+        # data: the constraints and the state space options
+        self._init_keys += ["constraints"] + list(kwargs.keys())
 
         # Use univariate filtering by default
         self.ssm.filter_univariate = True
@@ -207,6 +224,35 @@ class RecursiveLS(MLEModel):
         return super(MLEModel, cls).from_formula(formula, data, subset,
                                                  constraints=constraints,
                                                  **kwargs)
+
+    def clone(self, endog, exog=None, **kwargs):
+        """
+        Clone the model with new data and optionally new specification
+
+        Parameters
+        ----------
+        endog : array_like
+            The observed time-series process :math:`y`.
+        exog : array_like
+            Array of exogenous regressors for the new data, shaped nobs x k.
+        **kwargs
+            Keyword arguments to pass to the new model constructor, such as
+            `constraints`. Those that are not specified are copied from the
+            specification of the current model.
+
+        Returns
+        -------
+        RecursiveLS
+
+        Notes
+        -----
+        .. versionadded:: 0.16.0
+
+           Before, clone raised NotImplementedError, and so did the methods
+           of the results that need it: `append`, `extend`, `apply`, and
+           `simulate` with `exog` beyond the end of the sample.
+        """
+        return self._clone_from_init_kwds(endog, exog=exog, **kwargs)
 
     def _validate_can_fix_params(self, param_names):
         raise ValueError("Linear constraints on coefficients should be given"
@@ -745,6 +791,41 @@ class RecursiveLSResults(MLEResults):
             return self.centered_tss / (self.df_resid + self.df_model - 1)
         else:
             return self.uncentered_tss / (self.df_resid + self.df_model)
+
+    def _apply(self, mod, refit=False, fit_kwargs=None):
+        # The coefficients are the state of the model and the scale is
+        # concentrated out, so there are no parameters to keep: the results
+        # for the data of `mod` are those of its fit, whether or not `refit`
+        # is True
+        _check_no_fit_kwargs(fit_kwargs)
+        return mod.fit()
+
+    def _extend(self, mod, fit_kwargs):
+        # The recursions continue from the last predicted state, so that the
+        # coefficients are those of the sample and the new observations
+        # together. Its covariance includes the scale of these results,
+        # which is kept
+        if self.model.k_constraints:
+            raise NotImplementedError(
+                "Cannot yet extend the results of a model with constraints."
+            )
+        _check_no_fit_kwargs(fit_kwargs)
+        mod.ssm.timing_init_filtered = False
+        mod.ssm.initialization = Initialization(
+            mod.k_states,
+            "known",
+            constant=self.predicted_state[..., -1],
+            stationary_cov=self.predicted_state_cov[..., -1],
+        )
+        with mod.ssm.fixed_scale(self.scale):
+            return mod.smooth()
+
+    def _get_append_model(self, endog, exog, history_start, clone_kwargs):
+        if self.model.k_constraints:
+            raise NotImplementedError(
+                "Cannot yet append observations to a model with constraints."
+            )
+        return super()._get_append_model(endog, exog, history_start, clone_kwargs)
 
     def _check_exog_orientation(self, exog, out_of_sample):
         # `design` has shape (k_exog, steps) but `exog` is (steps, k_exog), and
