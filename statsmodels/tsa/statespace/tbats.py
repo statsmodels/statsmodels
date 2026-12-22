@@ -37,6 +37,7 @@ from statsmodels.tsa.statespace.tools import (
     unconstrain_stationary_univariate,
 )
 
+from ._tbats import innovations_errors as _compiled_innovations_errors
 from .innovations import InnovationsMLEModel
 from .kalman_filter import MEMORY_CONSERVE, MEMORY_NO_FORECAST
 from .mlemodel import (
@@ -168,7 +169,7 @@ def _innovations_errors_loop(y, w, F, g, x0):
     return errors
 
 
-def _innovations_loglike(model, params, errors=_innovations_errors):
+def _innovations_loglike(model, params, errors=_innovations_errors, update=True):
     r"""
     Loglikelihood of a TBATS model from the recursion of the errors
 
@@ -182,8 +183,12 @@ def _innovations_loglike(model, params, errors=_innovations_errors):
     params : ndarray
         The transformed parameters, including any fixed ones.
     errors : callable, optional
-        The recursion of the errors, `_innovations_errors` (default) or
-        `_innovations_errors_loop`.
+        The recursion of the errors: `_innovations_errors` (default),
+        `_innovations_errors_loop` or the compiled
+        `_tbats.innovations_errors`, which takes C-contiguous float64 arrays.
+    update : bool, optional
+        Whether to put the parameters into the matrices of the model and to
+        check that it is admissible. False if the caller has done it.
 
     Returns
     -------
@@ -200,15 +205,16 @@ def _innovations_loglike(model, params, errors=_innovations_errors):
     the least squares coefficients of :math:`\\tilde{y}_t` on the rows
     :math:`w' D^{t-1}`, and the errors follow without a second pass.
     """
-    model._update_matrices(params)
-    if model.check_admissible and not model._check_admissible():
-        return -np.inf
-    y = model.ssm.endog[0]
+    if update:
+        model._update_matrices(params)
+        if model.check_admissible and not model._check_admissible():
+            return -np.inf
+    y = np.ascontiguousarray(model.ssm.endog[0])
     if np.any(np.isnan(y)):
         raise ValueError("The recursion does not allow missing values in endog.")
-    w = model["w"][0]
-    F = model["F"]
-    g = model["g"][:, 0]
+    w = np.ascontiguousarray(model["w"][0])
+    F = np.ascontiguousarray(model["F"])
+    g = np.ascontiguousarray(model["g"][:, 0])
     k = w.shape[0]
     # The errors of the recursion from a zero initial state
     y_tilde = errors(y, w, F, g, np.zeros(k))
@@ -534,6 +540,7 @@ class TBATSModel(InnovationsMLEModel):
             raise ValueError("endog must be univariate.")
         endog = self.endog[:, 0]
         missing_endog = np.isnan(endog)
+        self._has_missing = bool(np.any(missing_endog))
         if self.box_cox and not np.all(endog[~missing_endog] > 0):
             raise ValueError("box_cox requires positive endog.")
         if self.initialization_method == "concentrated" and np.any(missing_endog):
@@ -941,13 +948,28 @@ class TBATSModel(InnovationsMLEModel):
             self._update_matrices(params)
             if not self._check_admissible():
                 return -np.inf
-        llf = super().loglike(
-            params,
-            transformed=True,
-            includes_fixed=True,
-            complex_step=complex_step,
-            **kwargs,
-        )
+        if (
+            not self._has_missing
+            and not kwargs
+            and not complex_step
+            and not np.iscomplexobj(params)
+        ):
+            # The recursion of the errors, in one pass, in place of the two
+            # passes of the Kalman filter, which is needed for missing values
+            # and complex-step differentiation
+            if not self.check_admissible:
+                self._update_matrices(params)
+            llf = _innovations_loglike(
+                self, params, errors=_compiled_innovations_errors, update=False
+            )
+        else:
+            llf = super().loglike(
+                params,
+                transformed=True,
+                includes_fixed=True,
+                complex_step=complex_step,
+                **kwargs,
+            )
         if self.box_cox:
             llf = llf + np.sum(self._box_cox_jacobian(params))
         return llf - penalty

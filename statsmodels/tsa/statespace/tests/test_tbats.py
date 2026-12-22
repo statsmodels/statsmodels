@@ -19,7 +19,8 @@ from scipy.stats import norm
 
 from statsmodels import datasets
 from statsmodels.tools.numdiff import approx_fprime, approx_fprime_cs
-from statsmodels.tsa.statespace.mlemodel import MLEResults
+from statsmodels.tsa.statespace._tbats import innovations_errors
+from statsmodels.tsa.statespace.mlemodel import MLEModel, MLEResults
 from statsmodels.tsa.statespace.tbats import (
     TBATSModel,
     TBATSResults,
@@ -365,7 +366,9 @@ def test_transform_params_roundtrip():
 @pytest.mark.parametrize("name", CASES)
 @pytest.mark.parametrize("initialization", ["concentrated", "known"])
 @pytest.mark.parametrize("concentrate_scale", [True, False])
-@pytest.mark.parametrize("errors", [_innovations_errors, _innovations_errors_loop])
+@pytest.mark.parametrize(
+    "errors", [_innovations_errors, _innovations_errors_loop, innovations_errors]
+)
 def test_innovations_loglike(name, initialization, concentrate_scale, errors):
     # The recursion of the errors gives the loglikelihood of the Kalman filter
     endog, kwargs, params, seeds = _spec(name)
@@ -375,9 +378,13 @@ def test_innovations_loglike(name, initialization, concentrate_scale, errors):
     if not concentrate_scale:
         params = np.r_[params, RESULTS_R[name]["variance"]]
     jacobian = np.sum(mod._box_cox_jacobian(params)) if mod.box_cox else 0.0
-    expected = mod.loglike(params)
-    actual = _innovations_loglike(mod, params, errors=errors) + jacobian
-    assert_allclose(actual, expected, rtol=1e-12)
+    # The loglikelihood of the Kalman filter, without the Jacobian
+    expected = MLEModel.loglike(mod, params)
+    assert_allclose(
+        _innovations_loglike(mod, params, errors=errors), expected, rtol=1e-12
+    )
+    # TBATSModel.loglike uses the compiled recursion
+    assert_allclose(mod.loglike(params), expected + jacobian, rtol=1e-12)
     # The errors, from the seed states of the Kalman filter
     res = mod.filter(params)
     w, F, g = mod["w"][0], mod["F"], mod["g"][:, 0]
@@ -393,10 +400,49 @@ def test_innovations_loglike(name, initialization, concentrate_scale, errors):
     step = np.zeros(params.shape[0], dtype=complex)
     step[index] = 1e-20j
     expected = mod.loglike(params + step, complex_step=True)
+    if errors is innovations_errors:
+        # The compiled recursion is for float64 only
+        return
     actual = _innovations_loglike(mod, params + step, errors=errors)
     # The derivative is small relative to the terms of the loglikelihood,
     # so that its relative rounding error is larger
     assert_allclose(actual.imag, expected.imag, rtol=1e-8)
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_loglike_without_admissibility_check(name):
+    # The compiled recursion updates the matrices also without the check
+    endog, kwargs, params, _ = _spec(name)
+    mod = TBATSModel(endog, check_admissible=False, **kwargs)
+    jacobian = np.sum(mod._box_cox_jacobian(params)) if mod.box_cox else 0.0
+    expected = MLEModel.loglike(mod, params) + jacobian
+    # The matrices of other parameters
+    other = mod.start_params
+    other_jacobian = np.sum(mod._box_cox_jacobian(other)) if mod.box_cox else 0.0
+    other_expected = MLEModel.loglike(mod, other) + other_jacobian
+    assert_allclose(mod.loglike(params), expected, rtol=1e-12)
+    assert_allclose(mod.loglike(other), other_expected, rtol=1e-12)
+
+
+def test_loglike_missing_values():
+    # The Kalman filter with missing values: the variance of the errors
+    # after a missing value is larger than the scale
+    endog, kwargs, params, seeds = _spec("macro_trend")
+    endog = np.array(endog, dtype=float)
+    endog[10] = np.nan
+    mod = TBATSModel(
+        endog, initialization_method="known", initial_state=seeds, **kwargs
+    )
+    assert_allclose(mod.loglike(params), MLEModel.loglike(mod, params), rtol=1e-12)
+    with pytest.raises(ValueError, match="missing values"):
+        _innovations_loglike(mod, params)
+
+
+def test_innovations_errors_shapes():
+    with pytest.raises(ValueError, match="conforming"):
+        innovations_errors(
+            np.zeros(3), np.zeros(2), np.zeros((2, 2)), np.zeros(1), np.zeros(2)
+        )
 
 
 def test_innovations_loglike_not_admissible():
