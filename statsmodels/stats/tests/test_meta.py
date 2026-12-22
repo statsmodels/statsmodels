@@ -1227,7 +1227,9 @@ def test_fit_tau_iterative_loose_atol_positive_start():
 
 STUDIES = ["s3", "s1", "s5", "s2", "s4"]
 OTHER = ["u", "v", "w", "x", "y"]
-PERM = np.array([2, 0, 4, 1, 3])
+# positions and, in the case "shuffled default", labels: int64 as pandas
+# creates integer labels, also where the default integer of NumPy is int32
+PERM = np.array([2, 0, 4, 1, 3], dtype=np.int64)
 EFF = np.array([0.5, 0.8, 0.3, 1.1, 0.6])
 VAR = np.array([0.1, 0.2, 0.05, 0.3, 0.15])
 
