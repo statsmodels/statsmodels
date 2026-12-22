@@ -2424,7 +2424,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         return self._loading_constraints[i]
 
     def fit(self, start_params=None, transformed=True, includes_fixed=False,
-            cov_type="none", cov_kwds=None, method="em", maxiter=500,
+            cov_type="none", cov_kwds=None, method="em", maxiter=None,
             tolerance=1e-6, em_initialization=True, mstep_method=None,
             full_output=1, disp=False, callback=None, return_params=False,
             optim_score=None, optim_complex_step=None, optim_hessian=None,
@@ -2498,7 +2498,16 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             available arguments and for the list of explicit arguments that the
             basin-hopping solver supports.
         maxiter : int, optional
-            The maximum number of iterations to perform.
+            The maximum number of iterations to perform. The default is 500,
+            except for the method "lbfgs", which uses the default of
+            `MLEModel.fit` (also 500). As there, a fit with "lbfgs" that does
+            not converge is then polished, which it is not if `maxiter` is
+            given (see the Notes of `MLEModel.fit`).
+
+            .. versionchanged:: 0.16.0
+
+               The default is None. A fit with "lbfgs" that does not converge
+               is polished.
         tolerance : float, optional
             Tolerance to use for convergence checking when using the EM
             algorithm. To set the tolerance for other methods, pass
@@ -2594,6 +2603,10 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         `llf_decrease_action` and `llf_decrease_tolerance` are used only with
         the EM algorithm.
         """
+        # MLEModel.fit polishes a fit with "lbfgs" that does not converge only
+        # if maxiter is not given, so that its default is left to it
+        if maxiter is None and method != "lbfgs":
+            maxiter = 500
         if method == "em":
             return self.fit_em(
                 start_params=start_params, transformed=transformed,
