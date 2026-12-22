@@ -958,6 +958,31 @@ def test_ci_scale(unscaled_intervals, attr, test, power, scale):
         assert_allclose(res.llr, stats.chi2.ppf(0.95, 1), rtol=1e-6)
 
 
+@pytest.mark.parametrize("scale", [1e-9, 1e-6, 1e-3, 1e3, 1e9])
+@pytest.mark.parametrize("method", ["gamma", "nested-brent"])
+def test_ci_mean_scale(method, scale):
+    # The limits are scaled with the data. The tolerances of the root finders
+    # and the default epsilon and bounds of the multiplier for "gamma" were
+    # absolute: at a scale of 1e-6 the "gamma" limits were 3.4e-7 off, at
+    # 1e-9 and 1e9 they raised a ValueError, and at 1e-9 the "nested-brent"
+    # limits were 2e-3 off.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ci = DescStat(scale * SCALE_DATA).ci_mean(method=method)
+    assert_allclose(np.array(ci) / scale, el_mean_ci(SCALE_DATA, 0.05), rtol=1e-10)
+
+
+@pytest.mark.parametrize("scale", [1e-6, 1e3, 1e6])
+def test_test_mean_scale(scale):
+    # The tolerance of the root finder for the multiplier was absolute, so
+    # that at a scale of 1e3 the weights were 2e-9 off
+    ref = DescStat(SCALE_DATA).test_mean(0.3, return_weights=True)
+    res = DescStat(scale * SCALE_DATA).test_mean(0.3 * scale, return_weights=True)
+    assert_allclose(res.llr, el_mean_llr(SCALE_DATA, 0.3), rtol=1e-12)
+    assert_allclose(res.weights, ref.weights, rtol=1e-12)
+    assert_allclose(res.weights @ (scale * SCALE_DATA), 0.3 * scale, rtol=1e-12)
+
+
 @pytest.mark.parametrize(
     "nobs, seed, corr0", [(8, 0, 0.5), (8, 2, 0.0), (15, 2, -0.5), (40, 1, -0.5)]
 )

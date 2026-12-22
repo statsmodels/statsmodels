@@ -29,6 +29,7 @@ from statsmodels.emplike.descriptive import (
     _int_positions,
     _legacy_arg,
 )
+from statsmodels.emplike.elregress import _param_units
 from statsmodels.regression.linear_model import OLS, RegressionResults
 
 # When descriptive merged, this will be changed
@@ -93,6 +94,14 @@ class ELOriginRegress:
         -------
         OriginResults
             Empirical likelihood regression results class.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The search for the parameters is run in units of their least
+           squares standard errors.  It had absolute tolerances, so that the
+           parameters depended on the units of the data.
         """
         exog_with = add_constant(self.exog, prepend=True)
         restricted_model = OLS(self.endog, exog_with)
@@ -474,9 +483,19 @@ class OriginResults(RegressionResults):
             The lower confidence limit.
         upperl : float
             The upper confidence limit.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The tolerance of the search for the limits is relative to the
+           standard error of the parameter.  It was absolute, so that the
+           limits were imprecise for data in small units.
         """
         r0 = chi2.ppf(1 - sig, 1)
         param_num = np.array([param_num])
+        # the default tolerance of brentq in units of the standard error
+        xtol = 2e-12 * _param_units(self.model.endog, self.model.exog)[param_num[0]]
         if upper_bound is None:
             ci = np.asarray(self.model.fit().conf_int(.0001))
             upper_bound = (np.squeeze(ci[param_num])[1])
@@ -496,6 +515,6 @@ class OriginResults(RegressionResults):
             return val.llr - r0
 
         _param = np.squeeze(self.params[param_num])
-        lowerl = optimize.brentq(f, np.squeeze(lower_bound), _param)
-        upperl = optimize.brentq(f, _param, np.squeeze(upper_bound))
+        lowerl = optimize.brentq(f, np.squeeze(lower_bound), _param, xtol=xtol)
+        upperl = optimize.brentq(f, _param, np.squeeze(upper_bound), xtol=xtol)
         return (lowerl, upperl)

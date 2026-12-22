@@ -46,7 +46,11 @@ from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
 from statsmodels.emplike.descriptive import _inside_hull
-from statsmodels.emplike.elregress import _ELRegOpts, _subset_impossible
+from statsmodels.emplike.elregress import (
+    _ELRegOpts,
+    _param_units,
+    _subset_impossible,
+)
 
 # need import in module instead of lazily to copy `__doc__`
 from statsmodels.regression._prediction import PredictionResults
@@ -4996,6 +5000,16 @@ class OLSResults(RegressionResults):
            Such `b0_vals` gave a large finite statistic, which depended on
            the iteration limit of the Newton iteration.
 
+        The optimization over the nuisance parameters is run in units of
+        their least squares standard errors, so that the statistic does not
+        depend on the units of the data.
+
+        .. versionchanged:: 0.16.0
+
+           The optimization had absolute tolerances, so that it stopped far
+           from the minimum for data in small units and took steps of the
+           size of the parameters.
+
         Examples
         --------
         >>> import statsmodels.api as sm
@@ -5046,7 +5060,13 @@ class OLSResults(RegressionResults):
             pval = stats.chi2.sf(llr, len(param_nums))
             weights = opt_fun_inst.new_weights if return_weights else None
         else:
-            x0 = np.delete(params, param_nums)
+            # The search is over the nuisance parameters in units of their
+            # standard errors, so that its steps and tolerances do not depend
+            # on the units of the data
+            units = np.delete(
+                _param_units(self.model.endog, self.model.exog), param_nums
+            )
+            x0 = np.delete(params, param_nums) / units
             args = (
                 param_nums,
                 self.model.endog,
@@ -5057,26 +5077,26 @@ class OLSResults(RegressionResults):
                 b0_vals,
                 stochastic_exog,
             )
+
+            def objective(scaled):
+                return opt_fun_inst._opt_nuis_regress(units * scaled, *args)
+
             if method == "nm":
                 opt = optimize.fmin(
-                    opt_fun_inst._opt_nuis_regress,
+                    objective,
                     x0,
                     maxfun=10000,
                     maxiter=10000,
                     full_output=1,
                     disp=0,
-                    args=args,
                 )
             else:
-                opt = optimize.fmin_powell(
-                    opt_fun_inst._opt_nuis_regress, x0, full_output=1, disp=0,
-                    args=args,
-                )
+                opt = optimize.fmin_powell(objective, x0, full_output=1, disp=0)
             # the minimum and the warning flag, the last of the full output
             llr, warnflag = opt[1], opt[-1]
             # the weights and the parameters at the minimum, not at the last
             # point that was tried
-            opt_fun_inst._opt_nuis_regress(opt[0], *args)
+            objective(opt[0])
             if not opt_fun_inst._converged and _subset_impossible(
                 self.model.endog, self.model.exog, param_nums, b0_vals
             ):
@@ -5208,12 +5228,19 @@ class OLSResults(RegressionResults):
         (>50), the starting parameters of the interior minimization need
         to be changed.
 
+        .. versionchanged:: 0.16.0
+
+           The tolerance of the search for the limits is relative to the
+           standard error of the parameter.  It was absolute, so that the
+           limits were imprecise for data in small units.
         """
         r0 = stats.chi2.ppf(1 - sig, 1)
         if upper_bound is None:
             upper_bound = self.conf_int(0.01)[param_num][1]
         if lower_bound is None:
             lower_bound = self.conf_int(0.01)[param_num][0]
+        # the default tolerance of brenth in units of the standard error
+        xtol = 2e-12 * _param_units(self.model.endog, self.model.exog)[param_num]
 
         def f(b0):
             return (
@@ -5227,8 +5254,8 @@ class OLSResults(RegressionResults):
                 - r0
             )
 
-        lowerl = optimize.brenth(f, lower_bound, self.params[param_num])
-        upperl = optimize.brenth(f, self.params[param_num], upper_bound)
+        lowerl = optimize.brenth(f, lower_bound, self.params[param_num], xtol=xtol)
+        upperl = optimize.brenth(f, self.params[param_num], upper_bound, xtol=xtol)
         #  ^ Seems to be faster than brentq in most cases
         return (lowerl, upperl)
 

@@ -13,7 +13,7 @@ from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.tools import add_constant
 
 from .results.el_results import OriginResults
-from .test_regression import el_llr
+from .test_regression import el_llr, el_profile
 
 
 class GenRes:
@@ -474,3 +474,33 @@ def test_el_test_outside_hull(stochastic_exog):
     assert out.pvalue == 0
     assert out.weights.shape == (60,)
     assert np.all(np.isnan(out.weights))
+
+
+@pytest.mark.parametrize("scale", [1e-6, 1e-3, 1e3])
+def test_fit_scale(scale):
+    # Multiplying the response by a scale multiplies the slope and the limits
+    # of its interval by it. The search over the slope with the intercept
+    # restricted to 0 had absolute tolerances: the slope divided by the scale
+    # was 0.0035188273 at a scale of 1 and 0.0035185653 at 1e3, and the
+    # limits at 1e-6 were 3e-5 off.
+    data = cancer.load()
+    endog = np.asarray(data.endog)
+    exog = np.asarray(data.exog)
+    ref_llr, ref_params = el_profile(endog, add_constant(exog), [0], [0.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = ELOriginRegress(scale * endog, exog).fit()
+        ci = res.conf_int_el(1)
+    # the slope maximizes the empirical likelihood with the intercept 0,
+    # within the tolerance of the search, 1e-4 standard errors
+    bse = OLS(endog, add_constant(exog)).fit().bse
+    assert res.params[0] == 0
+    assert_allclose((res.params[1] / scale - ref_params[1]) / bse[1], 0, atol=1e-3)
+    assert_allclose(res.llr, ref_llr, rtol=1e-8)
+    # MATLAB, see OriginResults in results/el_results.py
+    assert_allclose(res.params / scale, OriginResults().test_params, rtol=1e-4)
+    ref_ci = ELOriginRegress(endog, exog).fit().conf_int_el(1)
+    assert_allclose(np.array(ci) / scale, ref_ci, rtol=1e-8)
+    for limit in ci:
+        out = res.el_test([limit], [1], result_object=True)
+        assert_allclose(out.llr, stats.chi2.ppf(0.95, 1), rtol=1e-6)

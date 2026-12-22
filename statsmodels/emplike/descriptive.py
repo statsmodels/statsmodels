@@ -1251,7 +1251,11 @@ class DescStatUV(_OptFuncts):
         else:
             eta_min = (1.0 - (1.0 / nobs)) / (self.mu0 - max(endog))
             eta_max = (1.0 - (1.0 / nobs)) / (self.mu0 - min(endog))
-            eta_star = optimize.brentq(self._find_eta, eta_min, eta_max)
+            # the default tolerance of brentq in the units of the multiplier,
+            # the inverse of those of the data
+            eta_star = optimize.brentq(
+                self._find_eta, eta_min, eta_max, xtol=2e-12 / (endog.std() or 1.0)
+            )
             new_weights = (1.0 / nobs) * 1.0 / (1.0 + eta_star * (endog - self.mu0))
             llr = -2 * np.sum(np.log(nobs * new_weights))
             pval = chi2.sf(llr, 1)
@@ -1265,9 +1269,9 @@ class DescStatUV(_OptFuncts):
         self,
         sig=0.05,
         method="gamma",
-        epsilon=10**-8,
-        gamma_low=-(10**10),
-        gamma_high=10**10,
+        epsilon=None,
+        gamma_low=None,
+        gamma_high=None,
     ):
         """
         Returns the confidence interval for the mean
@@ -1296,46 +1300,85 @@ class DescStatUV(_OptFuncts):
             the mean and the maximum (minimum) of the data by which the
             search stops short of the maximum (minimum).  This is to protect
             against the likelihood ratio being zero at the maximum
-            (minimum) value of the data.
+            (minimum) value of the data.  Default is 1e-8.
 
             When using 'gamma', amount to decrease (increase) the
             minimum (maximum) by to start the search for gamma.
             If function returns f(a) and f(b) must have different signs,
-            consider lowering epsilon.
+            consider lowering epsilon.  Default is 1e-8 times the standard
+            deviation of the data.
+
+            .. versionchanged:: 0.16.0
+
+               The default for 'gamma' is relative to the standard deviation
+               of the data.  It was 1e-8 in the units of the data.
 
         gamma_low : float, optional
             Lower bound for gamma when finding lower limit.
             If function returns f(a) and f(b) must have different signs,
-            consider lowering gamma_low.
+            consider lowering gamma_low.  Default is the smallest observation
+            less 1e10 times the standard deviation of the data.
+
+            .. versionchanged:: 0.16.0
+
+               The default is relative to the data.  It was -1e10.
 
         gamma_high : float, optional
             Upper bound for gamma when finding upper limit.
             If function returns f(a) and f(b) must have different signs,
-            consider raising gamma_high.
+            consider raising gamma_high.  Default is the largest observation
+            plus 1e10 times the standard deviation of the data.
+
+            .. versionchanged:: 0.16.0
+
+               The default is relative to the data.  It was 1e10.
 
         Returns
         -------
         Interval : tuple of float
             Confidence interval for the mean
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The tolerances of the root finders are relative to the standard
+           deviation of the data.  They were absolute, so that the limits
+           were imprecise for data in small units.
         """
         endog = self.endog
         sig = 1 - sig
+        # the default tolerance of brentq in the units of the data
+        std = endog.std() or 1.0
+        xtol = 2e-12 * std
         if method == "nested-brent":
+            if epsilon is None:
+                epsilon = 1e-8
             self.r0 = chi2.ppf(sig, 1)
             middle = np.mean(endog)
             epsilon_u = (max(endog) - np.mean(endog)) * epsilon
             epsilon_l = (np.mean(endog) - min(endog)) * epsilon
-            ulim = optimize.brentq(self._ci_limits_mu, middle, max(endog) - epsilon_u)
-            llim = optimize.brentq(self._ci_limits_mu, middle, min(endog) + epsilon_l)
+            ulim = optimize.brentq(
+                self._ci_limits_mu, middle, max(endog) - epsilon_u, xtol=xtol
+            )
+            llim = optimize.brentq(
+                self._ci_limits_mu, middle, min(endog) + epsilon_l, xtol=xtol
+            )
             return llim, ulim
 
         if method == "gamma":
+            if epsilon is None:
+                epsilon = 1e-8 * std
+            if gamma_low is None:
+                gamma_low = min(endog) - 1e10 * std
+            if gamma_high is None:
+                gamma_high = max(endog) + 1e10 * std
             self.r0 = chi2.ppf(sig, 1)
             gamma_star_l = optimize.brentq(
-                self._find_gamma, gamma_low, min(endog) - epsilon
+                self._find_gamma, gamma_low, min(endog) - epsilon, xtol=xtol
             )
             gamma_star_u = optimize.brentq(
-                self._find_gamma, max(endog) + epsilon, gamma_high
+                self._find_gamma, max(endog) + epsilon, gamma_high, xtol=xtol
             )
             weights_low = ((endog - gamma_star_l) ** -1) / np.sum(
                 (endog - gamma_star_l) ** -1
