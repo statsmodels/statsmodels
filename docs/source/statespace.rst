@@ -372,17 +372,22 @@ TBATS Models
 The `TBATSModel` class implements the trigonometric seasonal, Box-Cox, ARMA
 errors, trend and seasonal (TBATS) model of De Livera, Hyndman and Snyder
 (2011), for series with one or more seasonal periods, which need not be
-integers. It is a "single source of error" (SSOE) model, written in the
-innovations form of `InnovationsMLEModel` and filtered with the Kalman filter.
-The number of harmonics of each period, the ARMA order of the errors and the
-components of the model are given; they are not selected automatically.
+integers. It is a "single source of error" (SSOE) model in the innovations
+form, filtered with the Kalman filter. `TBATSModel` estimates a given
+specification; `tbats_select` selects the Box-Cox transformation, the trend,
+its damping, the number of harmonics of each period and the ARMA order of the
+errors by an information criterion. Forecasts and prediction intervals are on
+the scale of the data, also with the Box-Cox transformation, and can be
+simulated.
 
 .. autosummary::
    :toctree: generated/
 
    tbats.TBATSModel
    tbats.TBATSResults
-   innovations.InnovationsMLEModel
+   tbats.TBATSPredictionResults
+   tbats.tbats_select
+   tbats.TBATSSelectionResults
 
 A very brief code snippet follows:
 
@@ -397,6 +402,10 @@ A very brief code snippet follows:
        damped_trend=True, box_cox=True, order=(1, 0))
    res = mod.fit()
    fcast = res.forecast(30)
+
+   # Select the specification by AIC
+   sel = sm.tsa.statespace.tbats_select(endog, periods=[7, 30.4375])
+   fcast = sel.results.get_forecast(30).summary_frame()
 
 Custom state space models
 ^^^^^^^^^^^^^^^^^^^^^^^^^

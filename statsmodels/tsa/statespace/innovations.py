@@ -16,7 +16,7 @@ class InnovationsMLEModel(MLEModel):
     r"""
     Innovations state space model for maximum likelihood estimation
 
-    .. versionadded:: 0.16.0
+    The base class of `TBATSModel`. It is not part of the public API.
 
     Parameters
     ----------

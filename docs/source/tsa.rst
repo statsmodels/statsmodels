@@ -242,6 +242,7 @@ state space framework.
 
    statespace.tbats.TBATSModel
    statespace.tbats.TBATSResults
+   statespace.tbats.tbats_select
 
 See the notebook `Exponential Smoothing
 <examples/notebooks/generated/exponential_smoothing.ipynb>`_
