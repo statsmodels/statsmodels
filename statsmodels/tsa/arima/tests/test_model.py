@@ -31,6 +31,7 @@ from statsmodels.tools.sm_exceptions import (
     LabelMatchingWarning,
 )
 from statsmodels.tsa.arima.estimators.burg import burg
+from statsmodels.tsa.arima.estimators.gls import gls
 from statsmodels.tsa.arima.estimators.hannan_rissanen import hannan_rissanen
 from statsmodels.tsa.arima.estimators.innovations import innovations, innovations_mle
 from statsmodels.tsa.arima.estimators.statespace import statespace
@@ -88,7 +89,7 @@ def test_invalid():
         mod.fit(method="not_a_method")
 
     # Can only use certain methods with fixed parameters
-    # (e.g., 'statespace' and 'hannan-rissanen')
+    # ('statespace', 'hannan_rissanen' and 'innovations_mle')
     with mod.fix_params({"ar.L1": 0.5}):
         with pytest.raises(ValueError):
             mod.fit(method="yule_walker")
@@ -1374,3 +1375,106 @@ def test_oos_exog_labels(trend, how):
         with warnings.catch_warnings():
             warnings.simplefilter("error", LabelMatchingWarning)
             res.forecast(3, exog=new.reset_index(drop=True))
+
+
+def _fixed_params_model(trend, order=(1, 0, 1), **kwargs):
+    rng = np.random.default_rng(20261222)
+    nobs = 150
+    exog = pd.DataFrame(
+        {"feat": rng.standard_normal(nobs), "other": rng.standard_normal(nobs)}
+    )
+    errors = arma_generate_sample([1, -0.5], [1, 0.3], nobs, distrvs=rng.standard_normal)
+    endog = pd.Series(1.0 + 0.5 * exog["feat"].to_numpy() + errors, name="y")
+    return ARIMA(endog, exog=exog, order=order, trend=trend, **kwargs)
+
+
+@pytest.mark.parametrize("method", ["innovations_mle", "statespace"])
+@pytest.mark.parametrize("trend", ["c", "n"])
+@pytest.mark.parametrize(
+    "fixed_params",
+    [
+        {"feat": 0.5},
+        {"ar.L1": 0.4},
+        {"ma.L1": 0.2, "feat": 0.5},
+        {"sigma2": 1.5, "other": 0.0},
+    ],
+    ids=str,
+)
+def test_fixed_params_gls_state_space(method, trend, fixed_params):
+    # With regression effects, the fit uses GLS, unless the method is the
+    # default, state space. The maximum likelihood estimates are those of the
+    # constrained state space fit.
+    mod = _fixed_params_model(trend)
+    with mod.fix_params(fixed_params):
+        res = mod.fit(method=method, gls=True)
+        expected = mod.fit()
+    assert res.fit_details.converged
+    assert_allclose(res.params, expected.params, rtol=1e-3, atol=1e-3)
+    assert_allclose(res.llf, expected.llf, rtol=1e-5)
+    for name, value in fixed_params.items():
+        assert_allclose(res.params[name], value, rtol=1e-12)
+    assert list(res.params.index) == list(expected.params.index)
+
+
+@pytest.mark.parametrize("trend", ["c", "ct"])
+def test_fixed_params_hannan_rissanen_gls(trend):
+    # With a trend, the fit of Hannan-Rissanen uses GLS
+    mod = _fixed_params_model(trend)
+    fixed_params = {"feat": 0.5, "ar.L1": 0.4}
+    with mod.fix_params(fixed_params):
+        res = mod.fit(method="hannan_rissanen")
+    for name, value in fixed_params.items():
+        assert_allclose(res.params[name], value, rtol=1e-12)
+    # The estimates of the GLS estimator, which names the columns of an array
+    # x1, x2, ...
+    names = mod.exog_names
+    desired = gls(
+        mod.endog,
+        exog=pd.DataFrame(mod.exog, columns=names),
+        order=(1, 0, 1),
+        include_constant=False,
+        arma_estimator="hannan_rissanen",
+        fixed_params=fixed_params,
+    ).parameters
+    assert_allclose(res.params, desired.params, rtol=1e-10)
+    assert abs(res.params["ma.L1"] - 0.3) < 0.3
+
+
+def test_fixed_params_innovations_mle():
+    # Without regression effects, innovations_mle is called directly
+    endog, _ = _arma11_data(200)
+    mod = ARIMA(endog, order=(1, 0, 1), trend="n")
+    fixed_params = {"ar.L1": 0.4}
+    with mod.fix_params(fixed_params):
+        res = mod.fit(method="innovations_mle")
+        expected = mod.fit()
+    desired = innovations_mle(
+        endog, order=(1, 0, 1), demean=False, fixed_params=fixed_params
+    ).parameters
+    assert_allclose(res.params, desired.params, rtol=1e-10)
+    assert_allclose(res.params, expected.params, rtol=1e-3, atol=1e-3)
+    assert_allclose(res.params[0], 0.4)
+
+
+@pytest.mark.parametrize("method", ["yule_walker", "burg", "innovations"])
+@pytest.mark.parametrize("trend", ["n", "c"])
+def test_fixed_params_unsupported_methods(method, trend):
+    # These methods cannot fix parameters
+    endog, _ = _arma11_data(100)
+    order = (0, 0, 1) if method == "innovations" else (1, 0, 0)
+    mod = ARIMA(endog, order=order, trend=trend)
+    with mod.fix_params({mod.param_names[-2]: 0.5}):
+        with pytest.raises(
+            ValueError, match="only the methods .* can be used; got '" + method
+        ):
+            mod.fit(method=method)
+
+
+def test_fixed_params_gls_integrated():
+    # The fixed parameters of a differenced model with a trend
+    mod = _fixed_params_model("t", order=(1, 1, 0))
+    fixed_params = {"drift": 0.01, "ar.L1": 0.3}
+    with mod.fix_params(fixed_params):
+        with pytest.warns(UserWarning, match="differenced"):
+            res = mod.fit(method="innovations_mle")
+    assert_allclose(res.params[["drift", "ar.L1"]], [0.01, 0.3])

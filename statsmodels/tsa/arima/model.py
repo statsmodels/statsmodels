@@ -8,6 +8,7 @@ License: BSD-3
 import warnings
 
 import numpy as np
+import pandas as pd
 
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools.data import _is_using_pandas
@@ -313,7 +314,16 @@ class ARIMA(sarimax.SARIMAX):
             options include 'statespace', 'innovations_mle', 'hannan_rissanen',
             'burg', 'innovations', and 'yule_walker'. Not all options are
             available for every specification (for example 'yule_walker' can
-            only be used with AR(p) models).
+            only be used with AR(p) models). If parameters were fixed with the
+            `fix_params` method, only 'statespace', 'innovations_mle' and
+            'hannan_rissanen' can be used.
+
+            .. versionchanged:: 0.16.0
+
+               Parameters can be fixed with 'innovations_mle', and with
+               'statespace', 'innovations_mle' and 'hannan_rissanen' if the
+               model has regression effects (``exog`` or a trend) and GLS is
+               used.
         method_kwargs : dict, optional
             Arguments to pass to the fit function for the parameter estimator
             described by the `method` argument.
@@ -396,7 +406,9 @@ class ARIMA(sarimax.SARIMAX):
             method = "statespace"
 
         # Can only use fixed parameters with the following methods
-        methods_with_fixed_params = ["statespace", "hannan_rissanen"]
+        methods_with_fixed_params = [
+            "statespace", "hannan_rissanen", "innovations_mle"
+        ]
         if self._has_fixed_params and method not in methods_with_fixed_params:
             raise ValueError(
                 "When parameters have been fixed, only the methods "
@@ -475,16 +487,18 @@ class ARIMA(sarimax.SARIMAX):
             # Note: both GLS and statespace are able to handle models with
             # integration, so we don't need to difference endog or exog here.
             if has_exog and (gls or (gls is None and method != "statespace")):
+                exog = self.exog
+                fixed_params = None
                 if self._has_fixed_params:
-                    raise NotImplementedError(
-                        "GLS estimation is not yet implemented for the case "
-                        "with fixed parameters."
-                    )
+                    fixed_params = self._fixed_params.copy()
+                    # GLS names the columns of an array x1, x2, ..., but the
+                    # fixed parameters use the names of the model
+                    exog = pd.DataFrame(exog, columns=self.exog_names)
                 p, fit_details = estimate_gls(
-                    self.endog, exog=self.exog, order=self.order,
+                    self.endog, exog=exog, order=self.order,
                     seasonal_order=self.seasonal_order, include_constant=False,
                     arma_estimator=method, arma_estimator_kwargs=method_kwargs,
-                    **gls_kwargs)
+                    fixed_params=fixed_params, **gls_kwargs)
             elif method != "statespace":
                 raise ValueError("If `exog` is given and GLS is disabled"
                                  " (`gls=False`), then the only valid"
