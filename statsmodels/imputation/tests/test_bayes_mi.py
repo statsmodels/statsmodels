@@ -693,3 +693,21 @@ def test_priors_labels_unchanged(case, option):
         warnings.simplefilter("error", LabelMatchingWarning)
         actual = _bayes_label_update(frame, *priors)
     assert_allclose(actual, _bayes_label_update(data, mean_prior, cov_prior))
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+def test_cov_prior_df_numpy_int_scalar(int_type):
+    # A NumPy integer cov_prior_df kept its dtype when the number of
+    # observations was added. With 300 observations int8 and uint8 overflowed
+    rng = np.random.default_rng(9)
+    x = rng.standard_normal((300, 3))
+    x[:, 1] += x[:, 0]
+    x[rng.uniform(size=300) < 0.2, 1] = np.nan
+    expected = BayesGaussMI(x, cov_prior_df=3, rng=np.random.default_rng(12))
+    imp = BayesGaussMI(x, cov_prior_df=int_type(3), rng=np.random.default_rng(12))
+    for _ in range(3):
+        expected.update()
+        imp.update()
+    assert_allclose(imp.mean, expected.mean, rtol=1e-12)
+    assert_allclose(imp.cov, expected.cov, rtol=1e-12)
+    assert_allclose(imp.data, expected.data, rtol=1e-12)

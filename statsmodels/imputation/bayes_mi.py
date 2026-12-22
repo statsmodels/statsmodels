@@ -8,7 +8,7 @@ from statsmodels.imputation.mice import (
     _MIInferenceMixin,
 )
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like, match_by_labels
+from statsmodels.tools.validation import array_like, is_int_like, match_by_labels
 
 
 class BayesGaussMI:
@@ -154,6 +154,10 @@ class BayesGaussMI:
             cov_prior = np.eye(p)
         self.cov_prior = cov_prior
 
+        # A NumPy integer such as int8 keeps its dtype when the number of
+        # observations is added and overflows there
+        if is_int_like(cov_prior_df, strict=True):
+            cov_prior_df = int(cov_prior_df)
         # Degrees of freedom for the (inverse Wishart) covariance prior
         self.cov_prior_df = cov_prior_df
 
