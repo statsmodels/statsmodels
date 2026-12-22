@@ -1,0 +1,5 @@
+- ``RecursiveLS`` implements ``clone``, so the ``append``, ``extend`` and
+  ``apply`` methods of its results, and ``simulate`` with ``exog`` for periods
+  after the sample, work instead of raising ``NotImplementedError``.
+  ``simulate`` also works for models with constraints, where it raised a
+  ``ValueError`` even within the sample. :pr:`12435`
