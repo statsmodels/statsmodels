@@ -740,15 +740,17 @@ def test_select_penweight_scale_alpha_zero_penalty():
         alpha=[1.0, 1.0],
         freq_weights=freq_weights,
     )
-    _, fit_res_one, _ = model.select_penweight(
-        start_params=np.ones(2), method="nm", disp=False
-    )
     _, _, history = model.select_penweight(method="nm", disp=False)
     quadratic = smoother.smoothers[1]
     xwx = np.sum(freq_weights * quadratic.basis[:, 1] ** 2)
     alpha_scale = xwx / quadratic.cov_der2[1, 1]
-    assert_allclose(history["alpha"][0], [1.0, 1.0], rtol=1e-15)
-    assert_allclose(history["alpha"][fit_res_one[3]], [1.0, alpha_scale], rtol=1e-12)
+    alphas = np.asarray(history["alpha"])
+    assert_allclose(alphas[0], [1.0, 1.0], rtol=1e-15)
+    # The second search starts at the scale alpha. Its position in the history
+    # is the number of evaluations of the first search, which changes with
+    # the rounding of the criterion, so it is found by its value.
+    start = np.isclose(alphas, [1.0, alpha_scale], rtol=1e-12, atol=0).all(axis=1)
+    assert start.any()
 
 
 def test_select_penweight_kfold_cost_cv_iterator():
