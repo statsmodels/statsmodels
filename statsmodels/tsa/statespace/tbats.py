@@ -212,9 +212,7 @@ def _innovations_loglike(model, params, errors=_innovations_errors, update=True)
     y = np.ascontiguousarray(model.ssm.endog[0])
     if np.any(np.isnan(y)):
         raise ValueError("The recursion does not allow missing values in endog.")
-    w = np.ascontiguousarray(model["w"][0])
-    F = np.ascontiguousarray(model["F"])
-    g = np.ascontiguousarray(model["g"][:, 0])
+    w, F, g = (np.ascontiguousarray(a) for a in model._innovations_matrices())
     k = w.shape[0]
     # The errors of the recursion from a zero initial state
     y_tilde = errors(y, w, F, g, np.zeros(k))
@@ -891,7 +889,7 @@ class TBATSModel(InnovationsMLEModel):
             complex_step=complex_step,
         )
         y_tilde = np.array(kfilter.forecast_error[0], copy=True)
-        w = _seed_regressors(self["w"][0], self.D, self.nobs)
+        w = _seed_regressors(self._innovations_matrices()[0], self.D, self.nobs)
         w = w[:, : self.k_seed_states]
         if np.iscomplexobj(w) or np.iscomplexobj(y_tilde):
             # Solve without conjugation, so that the seed states are analytic

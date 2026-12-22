@@ -112,6 +112,14 @@ class InnovationsMLEModel(MLEModel):
         matrix, index, natural = self._innovations_key(key)
         return self.ssm[matrix][index].reshape(natural)
 
+    def _innovations_matrices(self):
+        # Views of w (k,), F (k, k) and g (k,) in the system matrices, without
+        # the index translation of model["w"] etc., for the time-invariant
+        # matrices of the innovations form
+        design = self.ssm["design"]
+        transition = self.ssm["transition"]
+        return design[0, :-1], transition[:-1, :-1], transition[:-1, -1]
+
     @property
     def D(self):
         r"""
@@ -120,7 +128,8 @@ class InnovationsMLEModel(MLEModel):
         The state of period :math:`t` depends on the initial state
         through :math:`D^t`.
         """
-        return self["F"] - self["g"] @ self["w"]
+        w, F, g = self._innovations_matrices()
+        return F - np.outer(g, w)
 
     def _check_admissible(self, tol=1e-2):
         # The model is forecastable when the eigenvalues of D are inside the
