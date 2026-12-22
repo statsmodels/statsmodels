@@ -2370,6 +2370,8 @@ def test_ncf_functions(convert):
         # small positive nc, which is not the central F distribution
         (30.0, 20, 0.5, 2.58857548467828861e-8),
         (60.0, 100, 0.5, 2.00108488503259645e-27),
+        # 1 - cdf returned 0.0 here, #11684
+        (453.51790614753963, 30, 2.0, 9.9999999999976344154e-26),
     ],
 )
 def test_ncf_sf_upper_tail(x, dfd, nc, expected):
@@ -2395,6 +2397,66 @@ def test_ncf_sf_nc_sequence(nc):
     # the comparison nc == 0 needs an array, not a list or a tuple
     expected = [2.6128192243443702e-37, 1.3841058819707835982e-28]
     assert_allclose(smp.ncf_sf(100.0, 5, 100, nc), expected, rtol=1e-10, atol=0)
+
+
+@pytest.mark.parametrize(
+    "q, dfn, dfd, nc, expected",
+    [
+        # 70-digit reference values (mpmath: the survival function as a
+        # Poisson mixture of regularized incomplete beta functions, solved
+        # for 1 - q with q the double). ncfdtri is off by 8e-8 at
+        # q = 1 - 1e-10 and by 5e-2 at the largest double below 1, and
+        # returns 1e100 from q = 1 - 1e-10 on in SciPy 1.14, #11684
+        (0.9, 5, 30, 2.0, 2.8283966091941907598),
+        (0.999, 5, 30, 2.0, 7.3854046619558199417),
+        (0.9999999999, 5, 30, 2.0, 38.111694075465117663),
+        (0.99999999999999, 5, 30, 2.0, 77.294241900963418072),
+        (0.9999999999999999, 5, 30, 2.0, 107.14182777038221047),
+        (0.99, 3, 10, 1.0, 8.5398848069344506384),
+        (0.999999999999, 2, 20, 30.0, 788.93498698186309137),
+        (0.999999999999, 10, 100, 10.0, 17.971237006607493527),
+        (0.75, 4, 12, 0.5, 1.744919109195778581),
+    ],
+)
+def test_ncf_ppf_upper_tail(q, dfn, dfd, nc, expected):
+    res = smp.ncf_ppf(q, dfn, dfd, nc)
+    assert isinstance(res, float)
+    assert_allclose(res, expected, rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("convert", [list, np.asarray, pd.Series])
+def test_ncf_ppf_both_tails(convert):
+    # q <= 0.5 goes through ncfdtri, which is only accurate to about 1e-5 in
+    # SciPy 1.14, and q > 0.5 through the survival function
+    res = smp.ncf_ppf(convert([0.05, 0.5, 0.9, 0.9999999999]), 5, 30, 2.0)
+    assert isinstance(res, pd.Series if convert is pd.Series else np.ndarray)
+    res = np.asarray(res)
+    assert_allclose(res[:2], [0.32629368715073358927, 1.2646483431750017652], rtol=5e-5)
+    assert_allclose(res[2:], [2.8283966091941907598, 38.111694075465117663], rtol=1e-12)
+
+
+def test_ncf_ppf_broadcast_and_dataframe():
+    # the rows of q hold both tails, the columns are two noncentralities
+    q = np.array([[0.1], [0.9]])
+    res = smp.ncf_ppf(q, 5, 30, np.array([2.0, 10.0]))
+    expected = [
+        [0.45949204371324430432, 1.2914425142992417459],
+        [2.8283966091941907598, 5.5571190403257998788],
+    ]
+    assert_allclose(res[0], expected[0], rtol=5e-5)
+    assert_allclose(res[1], expected[1], rtol=1e-12)
+    frame = pd.DataFrame({"a": [0.05, 0.9], "b": [0.5, 0.9999999999]}, index=["x", "y"])
+    res = smp.ncf_ppf(frame, 5, 30, 2.0)
+    assert isinstance(res, pd.DataFrame)
+    assert_array_equal(res.index, frame.index)
+    assert_array_equal(res.columns, frame.columns)
+    assert_allclose(res.loc["y"], [2.8283966091941907598, 38.111694075465117663], rtol=1e-12)
+
+
+def test_ncf_ppf_boundaries():
+    # q = 1 is inf, also in SciPy 1.14, where ncfdtri returns nan
+    res = smp.ncf_ppf([0.0, 1.0, 1.5, -0.1, np.nan], 5, 30, 2.0)
+    assert_array_equal(res, [0.0, np.inf, np.nan, np.nan, np.nan])
 
 
 @pytest.mark.parametrize(
