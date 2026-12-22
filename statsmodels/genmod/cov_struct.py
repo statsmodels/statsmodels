@@ -371,6 +371,73 @@ class Unstructured(CovStruct):
         return f"Estimated covariance structure:\n{self.dep_params}"
 
 
+class Fixed(Unstructured):
+    """
+    A fixed working correlation matrix given by the user.
+
+    As for `Unstructured`, a `time` argument of integer dtype must be
+    provided when creating the GEE. It gives the row and column of the
+    correlation matrix that belong to each observation. The correlation
+    matrix is not estimated.
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    corr : array_like
+        The working correlation matrix of the observations at all time
+        positions. It must be symmetric and positive definite, with ones on
+        the diagonal.
+
+    See Also
+    --------
+    Unstructured
+        Estimates the correlation matrix instead.
+    """
+
+    def __init__(self, corr):
+
+        super().__init__()
+        corr = array_like(corr, "corr", ndim=2)
+        if corr.shape[0] != corr.shape[1]:
+            raise ValueError("corr must be a square matrix")
+        if not np.allclose(corr, corr.T) or not np.allclose(np.diag(corr), 1):
+            raise ValueError("corr must be symmetric with ones on the diagonal")
+        # relative to rounding error, so that singular matrices are rejected
+        eigs = np.linalg.eigvalsh(corr)
+        if eigs[0] <= len(corr) * np.finfo(float).eps * eigs[-1]:
+            raise ValueError("corr must be positive definite")
+        self._corr = corr
+
+    @Appender(CovStruct.initialize.__doc__)
+    def initialize(self, model):
+
+        super().initialize(model)
+        time = self.model.time[:, 0]
+        if time.min() < 0 or time.max() >= self._corr.shape[0]:
+            raise ValueError(
+                f"time has a value outside 0, ..., {self._corr.shape[0] - 1}"
+            )
+        self.dep_params = self._corr.copy()
+
+    @Appender(CovStruct.update.__doc__)
+    def update(self, params):
+        # the correlation is fixed
+        pass
+
+    def summary(self):
+        """
+        Return a text summary of the fixed correlation matrix.
+
+        Returns
+        -------
+        str
+            The fixed correlation matrix of the observations at all time
+            positions.
+        """
+        return f"Fixed correlation structure:\n{self.dep_params}"
+
+
 class Exchangeable(CovStruct):
     """
     An exchangeable working dependence structure.
