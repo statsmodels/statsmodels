@@ -1644,3 +1644,67 @@ def test_impute_ros_labels_regression():
     npt.assert_allclose(
         ros.impute_ros(obs, cen), ros.impute_ros(ROS_OBS, ROS_CEN), rtol=1e-14
     )
+
+
+def _censorship_cases():
+    rng = np.random.default_rng(20261222)
+    obs = np.round(rng.lognormal(size=12), 3)
+    # three censored observations: ROS
+    ros_cens = np.zeros(12, dtype=bool)
+    ros_cens[[3, 5, 8]] = True
+    # two uncensored observations, fewer than min_uncensored=3: substitution
+    sub_cens = np.ones(12, dtype=bool)
+    sub_cens[[2, 7]] = False
+    return obs, {
+        "ros": ros_cens,
+        "substitution": sub_cens,
+        "none": np.zeros(12, dtype=bool),
+    }
+
+
+def _as_kind(cens, kind):
+    if kind == "Int64":
+        return pd.array(cens.astype(int), dtype="Int64")
+    if kind == "object":
+        return cens.astype(object)
+    return cens.astype(kind)
+
+
+@pytest.mark.parametrize("method", ["ros", "substitution", "none"])
+@pytest.mark.parametrize("kind", ["int64", "uint8", "float64", "Int64", "object"])
+def test_impute_ros_numeric_censorship(method, kind):
+    # Numbers that are all 0 or 1 and bools of object dtype are used as
+    # bools. With 0/1 numbers, substitution halved the observations labelled
+    # 0 and 1 instead of the censored ones, and ROS raised a KeyError, as it
+    # did for bools of object dtype (TypeError for floats).
+    obs, cases = _censorship_cases()
+    cens = cases[method]
+    expected = ros.impute_ros(obs, cens, min_uncensored=3)
+    res = ros.impute_ros(obs, _as_kind(cens, kind), min_uncensored=3)
+    assert_equal(res, expected)
+
+    df = pd.DataFrame({"obs": obs, "cen": _as_kind(cens, kind)})
+    res_df = ros.impute_ros("obs", "cen", df=df, min_uncensored=3, as_array=False)
+    assert_equal(res_df["final"].to_numpy(), expected)
+    assert res_df["cen"].dtype == bool
+    assert_equal(res_df["cen"].to_numpy(), cens)
+    # the DataFrame of the caller is not changed
+    assert df["cen"].dtype == _as_kind(cens, kind).dtype
+
+
+@pytest.mark.parametrize(
+    "cens",
+    [
+        np.array([0, 2] * 6),
+        np.array([0.0, 0.5] * 6),
+        np.array([0.0, np.nan] * 6),
+        pd.array([0, None] * 6, dtype="Int64"),
+        np.array(["a", "b"] * 6, dtype=object),
+        np.array([True, None] * 6, dtype=object),
+    ],
+    ids=["two", "half", "nan", "Int64-NA", "strings", "object-None"],
+)
+def test_impute_ros_invalid_censorship(cens):
+    obs, _ = _censorship_cases()
+    with pytest.raises(ValueError, match="censorship must be bools"):
+        ros.impute_ros(obs, cens)
