@@ -21,12 +21,18 @@ from typing import NamedTuple
 import warnings
 
 import numpy as np
+import pandas as pd
 from scipy import optimize
 from scipy.stats import chi2, kurtosis, norm, skew
 
 from statsmodels.graphics import utils
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import array_like, bool_like, is_int_like
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    is_int_like,
+    match_by_labels,
+)
 from statsmodels.tools.validation.validation import _check_complex
 
 
@@ -2436,6 +2442,10 @@ class DescStatMV(_OptFuncts):
     """
 
     def __init__(self, endog):
+        # The columns of endog, to which mu_array of mv_test_mean is matched
+        self._endog_columns = None
+        if isinstance(endog, pd.DataFrame):
+            self._endog_columns = endog.columns
         endog = array_like(endog, "endog", dtype=np.floating, allow_complex=False)
         self.endog = endog
         self.nobs = endog.shape[0]
@@ -2455,6 +2465,15 @@ class DescStatMV(_OptFuncts):
 
                Lists and other array_like values are accepted. Only an
                ndarray was accepted before.
+
+            .. deprecated:: 0.16.0
+
+               A Series `mu_array` is paired with the columns of `endog`
+               by position, with a ``LabelMatchingWarning`` where matching
+               it by label would change the result. After statsmodels 0.18
+               is released, its index is matched to the columns of a
+               DataFrame `endog`, as it is now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
 
         return_weights : bool, optional
             If True, returns the weights that maximize the
@@ -2516,6 +2535,17 @@ class DescStatMV(_OptFuncts):
            with a p-value close to 0 and weights that did not sum to 1.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
+        # The elements of mu_array are the means of the columns of endog
+        columns = getattr(self, "_endog_columns", None)
+        if columns is not None and len(columns) != self.endog.shape[1]:
+            columns = None
+        mu_array = match_by_labels(
+            mu_array,
+            names=["mu_array"],
+            func="DescStatMV.mv_test_mean",
+            reference=columns,
+            reference_name="endog.columns",
+        ).arrays[0]
         mu_array = array_like(mu_array, "mu_array", ndim=1)
         endog = self.endog
         nobs = self.nobs

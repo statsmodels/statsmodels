@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 from scipy import optimize, stats
 
+from statsmodels import option_context
 from statsmodels.datasets import heart
 from statsmodels.emplike.aft_el import emplikeAFT
 from statsmodels.regression.linear_model import OLS, WLS
@@ -13,6 +14,7 @@ from statsmodels.tools import add_constant
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     IterationLimitWarning,
+    LabelMatchingWarning,
 )
 
 from .results.el_results import AFTRes
@@ -552,3 +554,84 @@ def test_beta_warns_without_newton_convergence():
     assert all(w.filename == __file__ for w in rec)
     assert np.isfinite(llr)
     assert_allclose(pval, stats.chi2.sf(llr, 1), rtol=1e-12)
+
+
+# Labelled inputs. exog and censors are paired with endog by position, with a
+# LabelMatchingWarning where matching their index to the index of endog
+# changes the result, and matched with the option future.match_labels on.
+LABEL_INDEX = pd.Index([f"r{i}" for i in range(30)])
+LABEL_PERM = np.random.default_rng(1221).permutation(30)
+
+
+def _aft_label_data():
+    rng = np.random.default_rng(20261221)
+    exog = np.column_stack([np.ones(30), rng.standard_normal(30)])
+    endog = 0.5 + 0.8 * exog[:, 1] + 0.3 * rng.standard_normal(30)
+    censors = (rng.uniform(size=30) < 0.8).astype(float)
+    return {"endog": endog, "exog": exog, "censors": censors}
+
+
+def _aft_label_params(data):
+    return emplikeAFT(data["endog"], data["exog"], data["censors"]).fit().params
+
+
+def _aft_labelled(data, index=LABEL_INDEX):
+    return {
+        "endog": pd.Series(data["endog"], index=index),
+        "exog": pd.DataFrame(data["exog"], index=index),
+        "censors": pd.Series(data["censors"], index=index),
+    }
+
+
+@pytest.mark.parametrize("default", [False, True], ids=["labels", "default index"])
+@pytest.mark.parametrize("name", ["exog", "censors"])
+def test_labels_reordered(name, default):
+    data = _aft_label_data()
+    labelled = _aft_labelled(data, None if default else LABEL_INDEX)
+    labelled[name] = labelled[name].iloc[LABEL_PERM]
+    positional = dict(data)
+    positional[name] = data[name][LABEL_PERM]
+    expected_off = _aft_label_params(positional)
+    with pytest.warns(LabelMatchingWarning, match="emplikeAFT pairs") as rec:
+        actual = _aft_label_params(labelled)
+    found = [w for w in rec if issubclass(w.category, LabelMatchingWarning)]
+    assert [w.filename for w in found] == [__file__]
+    assert_allclose(actual, expected_off, rtol=1e-12)
+    expected = _aft_label_params(data)
+    with option_context("future.match_labels", True):
+        actual = _aft_label_params(labelled)
+    assert_allclose(actual, expected, rtol=1e-12)
+    assert not np.allclose(expected_off, expected)
+
+
+@pytest.mark.parametrize("name", ["exog", "censors"])
+def test_labels_different(name):
+    data = _aft_label_data()
+    labelled = _aft_labelled(data)
+    labelled[name] = labelled[name].set_axis([f"s{i}" for i in range(30)])
+    with pytest.warns(LabelMatchingWarning, match="different labels"):
+        actual = _aft_label_params(labelled)
+    assert_allclose(actual, _aft_label_params(data), rtol=1e-12)
+    with option_context("future.match_labels", True):
+        with pytest.raises(ValueError, match="different labels"):
+            _aft_label_params(labelled)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize(
+    "case", ["identical", "default index", "arrays", "endog array"]
+)
+def test_labels_unchanged(case, option):
+    data = _aft_label_data()
+    labelled = _aft_labelled(data)
+    if case == "default index":
+        labelled["censors"] = pd.Series(data["censors"])
+    elif case == "arrays":
+        labelled["exog"] = data["exog"]
+        labelled["censors"] = data["censors"]
+    elif case == "endog array":
+        labelled["endog"] = data["endog"]
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        actual = _aft_label_params(labelled)
+    assert_allclose(actual, _aft_label_params(data), rtol=1e-12)

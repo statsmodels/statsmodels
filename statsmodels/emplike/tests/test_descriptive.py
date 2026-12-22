@@ -9,6 +9,7 @@ import pytest
 from scipy import optimize, stats
 from scipy.spatial import ConvexHull, Delaunay
 
+from statsmodels import option_context
 from statsmodels.datasets import star98
 from statsmodels.emplike.descriptive import (
     DescStat,
@@ -17,7 +18,7 @@ from statsmodels.emplike.descriptive import (
     EmpLikeTestResult,
     _OptFuncts,
 )
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.sm_exceptions import ConvergenceWarning, LabelMatchingWarning
 
 from .results.el_results import DescStatRes
 from .test_regression import el_llr
@@ -1545,3 +1546,72 @@ def test_newton_small_weights(power):
     )
     assert converged
     assert_allclose(1 / (20 + z @ eta), el_llr(z)[1], rtol=1e-8)
+
+
+# Labelled mu_array. Its elements are paired with the columns of endog by
+# position, with a LabelMatchingWarning where matching its index to the
+# columns of endog changes the result, and matched with the option
+# future.match_labels on.
+def _mv_label_data():
+    rng = np.random.default_rng(20261221)
+    endog = rng.standard_normal((40, 3)) + [0.1, 0.2, 0.3]
+    return endog, np.array([0.0, 0.3, 0.1])
+
+
+def _mv_label_test(endog, mu_array):
+    res = DescStatMV(endog).mv_test_mean(mu_array, result_object=True)
+    return np.array([res.llr, res.pvalue])
+
+
+@pytest.mark.parametrize("default", [False, True], ids=["labels", "default index"])
+def test_mv_test_mean_labels_reordered(default):
+    endog, mu = _mv_label_data()
+    labels = [0, 1, 2] if default else ["a", "b", "c"]
+    frame = pd.DataFrame(endog, columns=labels)
+    mu_l = pd.Series(mu, index=labels).iloc[[2, 0, 1]]
+    positional = _mv_label_test(endog, mu_l.to_numpy())
+    pattern = "DescStatMV.mv_test_mean pairs"
+    with pytest.warns(LabelMatchingWarning, match=pattern) as rec:
+        actual = _mv_label_test(frame, mu_l)
+    found = [w for w in rec if issubclass(w.category, LabelMatchingWarning)]
+    assert [w.filename for w in found] == [__file__]
+    assert_allclose(actual, positional, rtol=1e-12)
+    with option_context("future.match_labels", True):
+        actual = _mv_label_test(frame, mu_l)
+    assert_allclose(actual, _mv_label_test(endog, mu), rtol=1e-12)
+    assert not np.allclose(positional, actual)
+
+
+def test_mv_test_mean_labels_different():
+    endog, mu = _mv_label_data()
+    frame = pd.DataFrame(endog, columns=["a", "b", "c"])
+    mu_l = pd.Series(mu, index=["x", "y", "z"])
+    with pytest.warns(LabelMatchingWarning, match="different labels"):
+        actual = _mv_label_test(frame, mu_l)
+    assert_allclose(actual, _mv_label_test(endog, mu), rtol=1e-12)
+    with option_context("future.match_labels", True):
+        with pytest.raises(ValueError, match="different labels"):
+            _mv_label_test(frame, mu_l)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize(
+    "case", ["identical", "default index", "array", "endog array", "list"]
+)
+def test_mv_test_mean_labels_unchanged(case, option):
+    endog, mu = _mv_label_data()
+    frame = pd.DataFrame(endog, columns=["a", "b", "c"])
+    mu_l = pd.Series(mu, index=["a", "b", "c"])
+    if case == "default index":
+        mu_l = pd.Series(mu)
+    elif case == "array":
+        mu_l = mu
+    elif case == "endog array":
+        # Without columns, the elements are paired by position
+        frame, mu_l, mu = endog, mu_l[["c", "a", "b"]], mu[[2, 0, 1]]
+    elif case == "list":
+        mu_l = list(mu)
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        actual = _mv_label_test(frame, mu_l)
+    assert_allclose(actual, _mv_label_test(endog, mu), rtol=1e-12)

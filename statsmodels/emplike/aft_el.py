@@ -24,6 +24,7 @@ Statistics. 14:3, 643-656.
 import warnings
 
 import numpy as np
+import pandas as pd
 
 # from elregress import ElReg
 from scipy import optimize
@@ -36,6 +37,7 @@ from statsmodels.tools.sm_exceptions import (
     IterationLimitWarning,
 )
 from statsmodels.tools.validation import array_like, float_like, int_like
+from statsmodels.tools.validation.labels import _match_to_first
 
 from .descriptive import (
     _check_test_values,
@@ -45,6 +47,34 @@ from .descriptive import (
     _warn_newton,
 )
 from .elregress import _param_units
+
+
+def _match_observations(endog, exog, censors):
+    """
+    Match the rows of exog and censors to the index of endog
+
+    Only Series and DataFrames with one row for each row of exog are
+    matched. Other forms are left to the checks of emplikeAFT.
+    """
+    try:
+        nobs = len(exog)
+    except TypeError:
+        return exog, censors
+
+    def fits(value):
+        return isinstance(value, (pd.Series, pd.DataFrame)) and len(value) == nobs
+
+    new_exog, new_censors = _match_to_first(
+        endog if fits(endog) else None,
+        exog if fits(exog) else None,
+        censors if fits(censors) else None,
+        names=["endog", "exog", "censors"],
+        func="emplikeAFT",
+    ).arrays
+    return (
+        new_exog if fits(exog) else exog,
+        new_censors if fits(censors) else censors,
+    )
 
 
 def _legacy_float_array(value, kinds="biuf"):
@@ -347,6 +377,15 @@ class emplikeAFT:
            ``FutureWarning`` and will raise a ``ValueError`` after
            statsmodels 0.18 is released.
 
+        .. deprecated:: 0.16.0
+
+           A Series or DataFrame `exog` and a Series `censors` are paired
+           with `endog` by position, with a ``LabelMatchingWarning`` where
+           matching them by label would change the result. After
+           statsmodels 0.18 is released, their index is matched to the
+           index of `endog`, as it is now with the option
+           ``future.match_labels`` (see :ref:`labelled_inputs`).
+
     Attributes
     ----------
     nobs : int
@@ -392,6 +431,8 @@ class emplikeAFT:
     """
 
     def __init__(self, endog, exog, censors):
+        # The rows of exog and censors are the observations of endog
+        exog, censors = _match_observations(endog, exog, censors)
         exog = _legacy_arg(
             exog,
             "exog",
