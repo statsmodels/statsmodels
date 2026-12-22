@@ -36,7 +36,12 @@ from scipy import stats
 from statsmodels import iolib
 from statsmodels.tools import sm_exceptions
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import array_like, float_like, string_like
+from statsmodels.tools.validation import (
+    array_like,
+    float_like,
+    match_by_labels,
+    string_like,
+)
 from statsmodels.tools.validation.validation import _check_complex
 
 
@@ -291,6 +296,23 @@ class Table:
 
         if col_scores is None:
             col_scores = np.arange(self.table.shape[1])
+        # the scores are paired with the rows and columns of the table
+        if isinstance(self.table_orig, pd.DataFrame):
+            func = f"{type(self).__name__}.test_ordinal_association"
+            row_scores = match_by_labels(
+                row_scores,
+                names=["row_scores"],
+                func=func,
+                reference=self.table_orig.index,
+                reference_name="the rows of the table",
+            ).arrays[0]
+            col_scores = match_by_labels(
+                col_scores,
+                names=["col_scores"],
+                func=func,
+                reference=self.table_orig.columns,
+                reference_name="the columns of the table",
+            ).arrays[0]
         row_scores = np.asarray(row_scores)
         col_scores = np.asarray(col_scores)
 
@@ -1176,6 +1198,12 @@ class StratifiedTable:
             if any(np.asarray(x).shape != (2, 2) for x in tables):
                 m = "If `tables` is a list, all of its elements should be 2x2"
                 raise ValueError(m)
+            # the rows and the columns of the tables are paired
+            names = [f"tables[{i}]" for i in range(len(tables))]
+            for axis in (1, 0):
+                tables = match_by_labels(
+                    *tables, names=names, func="StratifiedTable", axis=axis
+                ).arrays
 
             # Create a data cube
             table = np.dstack(tables).astype(np.float64)

@@ -113,7 +113,12 @@ from scipy import linalg
 from statsmodels.stats.moment_helpers import se_cov
 from statsmodels.tools.grouputils import combine_indices, group_sums
 from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import array_like, int_like, string_like
+from statsmodels.tools.validation import (
+    array_like,
+    int_like,
+    match_by_labels,
+    string_like,
+)
 
 __all__ = [
     "cov_cluster",
@@ -978,6 +983,25 @@ def cov_crosssection_0(results, group):
     return cov
 
 
+def _match_rows(results, groups, names, func):
+    """
+    Pair group or time labels with the observations of the model of results
+
+    The reference labels are the row labels of the model, if it was built
+    from pandas data.
+    """
+    data = getattr(getattr(results, "model", None), "data", None)
+    m = match_by_labels(
+        *groups,
+        names=names,
+        func=func,
+        reference=getattr(data, "row_labels", None),
+        reference_name="the row labels of the model",
+        stacklevel=None,
+    )
+    return m.arrays
+
+
 def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
     """
     Cluster robust covariance matrix
@@ -1031,6 +1055,7 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
         lower=False,
     )
     # TODO: currently used version of groupsums requires 2d resid
+    (group,) = _match_rows(results, [group], ["group"], "cov_cluster")
 
     xu, hessian_inv, nobs, df_resid = _get_sandwich_arrays(results, cov_type="clu")
 
@@ -1155,6 +1180,9 @@ def cov_cluster_2groups(
             "Use one-way clustering (a single `groups` array) with "
             "crv_type='cluster-crv3' or 'cluster-jk'."
         )
+    group, group2 = _match_rows(
+        results, [group, group2], ["group", "group2"], "cov_cluster_2groups"
+    )
     if group2 is None:
         if group.ndim != 2 or group.shape[1] != 2:
             raise ValueError(
@@ -1169,8 +1197,9 @@ def cov_cluster_2groups(
             group0 = group[:, 0]
             group1 = group[:, 1]
     else:
-        group0 = group
-        group1 = group2
+        # arrays, as they are paired, so that cov_cluster does not pair them
+        group0 = np.asarray(group) if isinstance(group, pd.Series) else group
+        group1 = np.asarray(group2) if isinstance(group2, pd.Series) else group2
         group = (group0, group1)
     cov0 = cov_cluster(
         results, group0, use_correction=use_correction, crv_type=crv_type
@@ -1643,6 +1672,7 @@ def cov_nw_groupsum(
 
     """
     _check_panel_use_correction(use_correction)
+    (time,) = _match_rows(results, [time], ["time"], "cov_nw_groupsum")
 
     # the copies of a row are in its period and add up in the period sums
     xu, hessian_inv, nobs, df_resid = _get_sandwich_arrays(

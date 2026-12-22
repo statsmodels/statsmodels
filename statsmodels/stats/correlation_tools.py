@@ -23,7 +23,12 @@ from statsmodels.tools.sm_exceptions import (
     iteration_limit_doc,
 )
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import array_like, bool_like, string_like
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    match_by_labels,
+    string_like,
+)
 from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 
@@ -1371,6 +1376,10 @@ def kernel_covariance(exog, loc, groups, kernel=None, bw=None):
         https://arxiv.org/pdf/1507.08017.pdf
     """
 
+    m = match_by_labels(
+        exog, loc, groups, names=["exog", "loc", "groups"], func="kernel_covariance"
+    )
+    exog, loc, groups = m.arrays
     exog = array_like(exog, "exog", dtype=np.floating)
     # 1-d loc is a single coordinate, a column
     loc = array_like(loc, "loc", dtype=np.floating, mindim=2)
