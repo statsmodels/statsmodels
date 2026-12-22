@@ -1284,6 +1284,10 @@ def acorr_lm(
     cov_kwds = {} if cov_kwds is None else cov_kwds
     cov_kwds = dict_like(cov_kwds, "cov_kwds")
     result_object = bool_like(result_object, "result_object", optional=True)
+    # A NumPy integer such as int8 keeps its dtype when it is subtracted from
+    # the number of observations and overflows there
+    if is_int_like(ddof, strict=True):
+        ddof = int(ddof)
     nobs = resid.shape[0]
     if period is not None and nlags is None:
         maxlag = min(nobs // 5, 2 * period)
