@@ -1,0 +1,4 @@
+- ``OriginResults.el_test`` used one degree of freedom for every regressor,
+  whatever the number of tested slopes, so a test of some of the slopes of a
+  model with several regressors had a p-value that was too large. It now uses
+  one degree of freedom per tested slope. :pr:`12104`

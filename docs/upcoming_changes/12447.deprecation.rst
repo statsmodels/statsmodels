@@ -1,0 +1,10 @@
+- The time series models and functions that pair a Series or DataFrame by
+  position give a ``LabelMatchingWarning`` where matching by label, which they
+  will do after statsmodels 0.18 is released, would change the result: the
+  out-of-sample ``exog`` of ``forecast``, ``predict``, ``get_forecast``,
+  ``get_prediction``, ``simulate`` and ``impulse_responses`` of the state space
+  models, ``exog_oos`` of ``AutoReg`` and ``ARDL``, ``exog_future`` of
+  ``VARResults.forecast`` and ``forecast_interval``, ``exog_tvtp``, and
+  ``exog`` with a trend, of ``MarkovRegression`` and ``MarkovAutoregression``,
+  the second series of ``ccovf``, ``ccf``, ``pccf`` and ``coint``, and the
+  forecasts of ``diebold_mariano_test`` and ``clark_west_test``. :pr:`12447`

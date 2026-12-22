@@ -1,0 +1,12 @@
+- The docstrings of
+  :func:`~statsmodels.tsa.arima.estimators.innovations.innovations`,
+  :class:`~statsmodels.tsa.exponential_smoothing.ets.ETSModel`,
+  :func:`~statsmodels.tsa.filters.filtertools.recursive_filter`,
+  :func:`~statsmodels.tsa.filters.filtertools.convolution_filter`,
+  :func:`~statsmodels.tsa.filters.hp_filter.hpfilter`,
+  :class:`~statsmodels.tsa.statespace.sarimax.SARIMAX`,
+  :func:`~statsmodels.tsa.stattools.grangercausalitytests`,
+  :func:`~statsmodels.tsa.stattools.diebold_mariano_test` and
+  :meth:`~statsmodels.tsa.vector_ar.svar_model.SVARResults.fevd`
+  describe the methods without comparing them with other software.
+  :pr:`11379`

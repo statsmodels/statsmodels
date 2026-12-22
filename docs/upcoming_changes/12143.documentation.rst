@@ -1,0 +1,2 @@
+- The examples in the docstring of :class:`~statsmodels.tsa.ardl.UECM` passed a list
+  as ``lags``, which ``UECM`` does not accept. :pr:`12143`

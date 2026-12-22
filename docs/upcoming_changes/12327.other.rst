@@ -1,0 +1,5 @@
+- ``plot_partregress`` with formulas accepts missing values in only some of
+  the variables, and labels the points with ``obs_labels=True`` when rows are
+  dropped. Both raised a ``ValueError``. :pr:`12327`
+- ``qqplot`` and ``ProbPlot`` with ``line="r"`` or ``fit=True`` accept data
+  with NaN values. They raised. :pr:`12327`

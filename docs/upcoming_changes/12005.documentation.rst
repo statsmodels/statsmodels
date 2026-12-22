@@ -1,0 +1,9 @@
+- Correct the docstrings of ``BernsteinDistribution`` and of the grid tools in
+  ``statsmodels.distributions.tools``: ``from_data`` describes the bins and the
+  cdf grid and that values outside [0, 1] raise a ValueError, ``marginal``
+  returns the components in the order of the distribution and not of ``idx``,
+  ``cdf`` and ``pdf`` of ``BernsteinDistributionUV`` return the shape of ``x``,
+  ``frequencies_fromdata`` is not limited to bivariate data, and the shapes
+  returned by ``cdf2prob_grid``, ``average_grid`` and
+  ``nearest_matrix_margins`` (which warns with a ConvergenceWarning) are
+  documented. :pr:`12005`

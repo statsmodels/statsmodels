@@ -1,16 +1,16 @@
-from statsmodels.tools._testing import PytestTester
+from statsmodels.tools._test_runner import PytestTester
 
 from .python import (
-    PY37,
-    asunicode, asbytes, asstr,
-    lrange, lzip, lmap, lfilter,
-    iteritems, iterkeys, itervalues,
+    lmap,
+    lrange,
+    lzip,
 )
 
-__all__ = ['PY37',
-           'asunicode', 'asbytes', 'asstr',
-           'lrange', 'lzip', 'lmap', 'lfilter',
-           'iteritems', 'iterkeys', 'itervalues',
-           'test']
+__all__ = [
+    "lmap",
+    "lrange",
+    "lzip",
+    "test",
+]
 
 test = PytestTester()

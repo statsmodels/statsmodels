@@ -1,0 +1,3 @@
+- The non-parametric tests section of the statistics page no longer lists
+  ``mcnemar`` and ``symmetry_bowker`` under
+  ``statsmodels.sandbox.stats.runs``, which no longer has them. :pr:`11887`

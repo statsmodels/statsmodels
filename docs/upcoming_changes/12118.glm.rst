@@ -1,0 +1,3 @@
+- The ``criterion`` list in the history returned by
+  ``GLMGam.select_penweight`` was always empty. It now holds the criterion of
+  each fit. :pr:`12118`

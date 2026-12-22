@@ -1,0 +1,6 @@
+- ``innovations_mle``, the ``statespace`` ARMA estimator and ``append``,
+  ``extend`` and ``apply`` of state space results, such as ``ARIMAResults``,
+  no longer change the dictionaries passed to them, also when these are
+  nested in the ``method_kwargs`` of ``ARIMA.fit``. A second ``append`` with
+  the same ``fit_kwargs`` raised a ``ValueError``, and a refit with it after
+  a call without refit reported the covariance of the original results. :pr:`12420`

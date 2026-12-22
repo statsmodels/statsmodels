@@ -1,0 +1,4 @@
+- A non-empty str as ``headers`` or ``stubs`` of ``SimpleTable``,
+  which is split into characters, is deprecated. It is used as
+  before and gives a ``FutureWarning``, and will raise a
+  ``TypeError`` after statsmodels 0.18 is released. :pr:`11435`

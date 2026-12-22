@@ -117,7 +117,7 @@ arbitrary trend polynomials.
    sarimax.SARIMAXResults
 
 For an example of the use of this model, see the
-`SARIMAX example notebook <examples/notebooks/generated/statespace_sarimax_stata.html>`__
+`SARIMAX example notebook <examples/notebooks/generated/statespace_sarimax_stata.ipynb>`_
 or the very brief code snippet below:
 
 
@@ -168,7 +168,7 @@ The `UnobservedComponents` class is another example of a statespace model.
    structural.UnobservedComponents
    structural.UnobservedComponentsResults
 
-For examples of the use of this model, see the `example notebook <examples/notebooks/generated/statespace_structural_harvey_jaeger.html>`__ or a notebook on using the unobserved components model to `decompose a time series into a trend and cycle <examples/notebooks/generated/statespace_cycles.html>`__ or the very brief code snippet below:
+For examples of the use of this model, see the `example notebook <examples/notebooks/generated/statespace_structural_harvey_jaeger.ipynb>`_ or a notebook on using the unobserved components model to `decompose a time series into a trend and cycle <examples/notebooks/generated/statespace_cycles.ipynb>`_ or the very brief code snippet below:
 
 .. code-block:: python
 
@@ -215,7 +215,7 @@ The `VARMAX` class is an example of a multivariate statespace model.
    varmax.VARMAX
    varmax.VARMAXResults
 
-For an example of the use of this model, see the `VARMAX example notebook <examples/notebooks/generated/statespace_varmax.html>`__ or the very brief code snippet below:
+For an example of the use of this model, see the `VARMAX example notebook <examples/notebooks/generated/statespace_varmax.ipynb>`_ or the very brief code snippet below:
 
 .. code-block:: python
 
@@ -237,21 +237,27 @@ For an example of the use of this model, see the `VARMAX example notebook <examp
    print(res_var1.summary())
 
    # Construct impulse responses
-   irfs = res_ll.impulse_responses(steps=10)
+   irfs = res_var1.impulse_responses(steps=10)
 
 Dynamic Factor Models
 ^^^^^^^^^^^^^^^^^^^^^
 
-The `DynamicFactor` class is another example of a multivariate statespace
-model.
+Statsmodels has two classes that support dynamic factor models:
+`DynamicFactorMQ` and `DynamicFactor`. Each of these models has strengths, but
+in general the `DynamicFactorMQ` class is recommended. This is because it fits
+parameters using the Expectation-Maximization (EM) algorithm, which is more
+robust and can handle including hundreds of observed series. In addition, it
+allows customization of which variables load on which factors. However, it does
+not yet support including exogenous variables, while `DynamicFactor` does
+support that feature.
 
 .. autosummary::
    :toctree: generated/
 
-   dynamic_factor.DynamicFactor
-   dynamic_factor.DynamicFactorResults
+   dynamic_factor_mq.DynamicFactorMQ
+   dynamic_factor_mq.DynamicFactorMQResults
 
-For an example of the use of this model, see the `Dynamic Factor example notebook <examples/notebooks/generated/statespace_dfm_coincident.html>`__ or the very brief code snippet below:
+For an example of the `DynamicFactorMQ` class, see the very brief code snippet below:
 
 .. code-block:: python
 
@@ -261,20 +267,33 @@ For an example of the use of this model, see the `Dynamic Factor example noteboo
    # Load your dataset
    endog = pd.read_csv('your/dataset/here.csv')
 
-   # Fit a local level model
-   mod_dfm = sm.tsa.DynamicFactor(endog, k_factors=1, factor_order=2)
-   # Note that mod_dfm is an instance of the DynamicFactor class
+   # Create a dynamic factor model
+   mod_dfm = sm.tsa.DynamicFactorMQ(endog, factors=1, factor_orders=2)
+   # Note that mod_dfm is an instance of the DynamicFactorMQ class
 
-   # Fit the model via maximum likelihood
+   # Fit the model via maximum likelihood, using the EM algorithm
    res_dfm = mod_dfm.fit()
-   # Note that res_dfm is an instance of the DynamicFactorResults class
+   # Note that res_dfm is an instance of the DynamicFactorMQResults class
 
    # Show the summary of results
-   print(res_ll.summary())
+   print(res_dfm.summary())
 
    # Show a plot of the r^2 values from regressions of
    # individual estimated factors on endogenous variables.
-   fig_dfm = res_ll.plot_coefficients_of_determination()
+   fig_dfm = res_dfm.plot_coefficients_of_determination()
+
+
+The `DynamicFactor` class is suitable for models with a smaller number of
+observed variables
+
+.. autosummary::
+   :toctree: generated/
+
+   dynamic_factor.DynamicFactor
+   dynamic_factor.DynamicFactorResults
+
+For an example of the use of the `DynamicFactor` model, see the
+`Dynamic Factor example notebook <examples/notebooks/generated/statespace_dfm_coincident.ipynb>`_
 
 Linear Exponential Smoothing Models
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -360,9 +379,10 @@ likelihood fitting functionality for estimation and results output.
 
    mlemodel.MLEModel
    mlemodel.MLEResults
+   mlemodel.PredictionResults
 
 For a basic example demonstrating creating and estimating a custom state space
-model, see the `Local Linear Trend example notebook <examples/notebooks/generated/statespace_local_linear_trend.html>`__.
+model, see the `Local Linear Trend example notebook <examples/notebooks/generated/statespace_local_linear_trend.ipynb>`_.
 For a more sophisticated example, see the source code for the `SARIMAX` and
 `SARIMAXResults` classes, which are built by extending `MLEModel` and
 `MLEResults`.
@@ -701,6 +721,20 @@ the example below, we use the `extend` method.
   # based on parameters computed using only the training sample
   print(test_results.sse)
 
+
+Understanding the Impact of Data Revisions
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Statespace model results expose a :meth:`~mlemodel.MLEResults.news` method that
+can be used to understand the impact of news (the unexpected component of new
+observations) and data revisions on the estimates of variables of interest.
+
+.. autosummary::
+   :toctree: generated/
+
+   news.NewsResults
+
+
 Additional options and tools
 ----------------------------
 
@@ -779,6 +813,29 @@ documentation for the full list of available attributes.
    representation.Representation
    representation.FrozenRepresentation
 
+The `Initialization` class specifies how the initial state distribution
+(mean and covariance) is constructed for a `Representation`, and it supports
+combining different initialization types (`known`, `diffuse`,
+`approximate_diffuse`, or `stationary`) across different blocks of the state
+vector. The `stationary` initialization needs a transition matrix without a
+unit root. At a unit root the filter raises a ``LinAlgError`` and
+``MLEModel.loglike`` returns ``-inf``; use `approximate_diffuse` or `diffuse`
+for such models. For an explosive transition matrix, with an eigenvalue
+outside the unit circle, the initial state covariance is the solution of the
+discrete Lyapunov equation, which is not a covariance matrix if it has a
+negative eigenvalue. The filter starts from it, and the loglikelihood of the
+filter output is NaN where a forecast error variance is not positive, while
+``MLEModel.loglike`` returns ``-inf``, so that fits do not end at such
+parameters. A simulation that draws the
+initial state from the initialization, and the simulation smoother, raise a
+``LinAlgError``; a simulation from a given initial state does not use the
+initial state covariance.
+
+.. autosummary::
+   :toctree: generated/
+
+   initialization.Initialization
+
 The `KalmanFilter` class is a subclass of Representation that provides
 filtering capabilities. Once the state space representation matrices have been
 constructed, the :py:meth:`filter <kalman_filter.KalmanFilter.filter>`
@@ -792,9 +849,11 @@ dimensions, etc.) but it also holds the filtering output, including the
 loglikelihood (see the class documentation for the full list of available
 results). It also provides a
 :py:meth:`predict <kalman_filter.FilterResults.predict>` method, which allows
-in-sample prediction or out-of-sample forecasting. A similar method,
-:py:meth:`predict <kalman_filter.FilterResults.get_prediction>`, provides
-additional prediction or forecasting results, including confidence intervals.
+in-sample prediction or out-of-sample forecasting. The results of a fitted
+model (`MLEResults`) provide a similar method,
+:py:meth:`get_prediction <mlemodel.MLEResults.get_prediction>`, which also
+gives additional prediction or forecasting results, including confidence
+intervals.
 
 .. autosummary::
    :toctree: generated/
@@ -838,7 +897,7 @@ sampling.
 
    simulation_smoother.SimulationSmoother
    simulation_smoother.SimulationSmoothResults
-
+   cfa_simulation_smoother.CFASimulationSmoother
 
 Statespace Tools
 ----------------

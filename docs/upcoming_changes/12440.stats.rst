@@ -1,0 +1,27 @@
+- In ``statsmodels.stats.proportion``, ``binom_test``, ``binom_tost``,
+  ``binom_tost_reject_interval`` and ``power_binom_tost`` raised for labelled
+  ``count`` and ``nobs`` (or ``low`` and ``upp``) without identical labels;
+  ``proportion_effectsize``, ``std_prop``, ``samplesize_confint_proportion``,
+  ``score_test_proportions_2indep``, ``power_ztost_prop`` and
+  ``samplesize_proportions_2indep_onetail`` aligned their inputs by label, with
+  NaN or misleading errors for other labels and results in sorted label order,
+  and paired some inputs by position; and ``confint_proportions_2indep`` and
+  ``power_proportions_2indep`` used their inputs partly by label and partly by
+  position. They now match labelled inputs by label, see
+  :ref:`labelled_inputs`. A Series next to a DataFrame is paired with the
+  columns, as NumPy pairs a 1-d array with the last axis; pandas raised or gave
+  NaN for some arguments. :pr:`12440`
+- ``proportion_confint`` with a pandas ``count`` and ``proportions_chisquare``
+  with a pandas ``value`` in ``statsmodels.stats.proportion`` raised a
+  ``ValueError`` when that input had a single value next to longer inputs. The
+  single value now broadcasts like a scalar, whatever its label. :pr:`12440`
+- ``proportion_confint`` in ``statsmodels.stats.proportion`` raised a
+  ``ValueError`` for a pandas ``count`` that ``nobs`` broadcasts to a larger
+  shape, such as a Series of the columns of a DataFrame ``nobs``, and
+  ``proportions_chisquare`` raised one for a pandas ``value`` of that kind,
+  such as a Series of the columns of a 2-d ``count`` and ``nobs``. Both now
+  pair these inputs by position, as with arrays: ``proportion_confint`` labels
+  the axes of the result that ``count`` spans and numbers the others. :pr:`12440`
+- ``proportions_chisquare`` in ``statsmodels.stats.proportion`` raised a
+  ``TypeError`` for a list or a tuple ``value``, though ``value`` is documented
+  as array_like. It now works like an array with the same values. :pr:`12440`

@@ -1,0 +1,8 @@
+- Predictions of a :class:`~statsmodels.othermod.betareg.BetaModel` created
+  with ``exog_precision`` for a new ``exog`` without ``exog_precision`` raise
+  a ``ValueError`` if ``exog`` has another number of rows than the data.
+  They used the precision of the estimation rows and were wrong, or raised a
+  broadcasting error. This applies to ``predict`` with
+  ``which="precision"``, ``"linear-precision"`` or ``"var"``,
+  ``get_prediction`` of these statistics, ``get_distribution_params`` and
+  ``get_distribution``. :pr:`11637`

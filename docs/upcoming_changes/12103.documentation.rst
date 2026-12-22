@@ -1,0 +1,4 @@
+- Correct the docstrings of ``OriginResults``: ``llr`` and ``est_llr`` are -2
+  times the log likelihood ratio, the intercept is restricted to 0, the
+  example loads an existing dataset, and the default bounds of ``conf_int_el``
+  are described. :pr:`12103`

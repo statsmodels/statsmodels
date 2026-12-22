@@ -1,0 +1,4 @@
+- ``ARIMA.fit`` no longer changes the ``method_kwargs`` dictionary it is
+  given. A second fit with the same dictionary raised a ``ValueError``, and
+  ``arma_order_select_ic`` with ``method_kwargs`` in ``fit_kw`` gave NaN
+  information criteria for every order after the first. :pr:`12404`

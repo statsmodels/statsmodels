@@ -1,0 +1,10 @@
+- :meth:`~statsmodels.tsa.statespace.dynamic_factor_mq.DynamicFactorMQ.fit_em`,
+  and so ``fit``, now uses the univariate Kalman filter in its EM
+  iterations and for its results. With the default EM
+  initialization and idiosyncratic AR(1) terms, the forecast error
+  covariance matrix of the first period is singular when every
+  series is observed in that period, and the estimates, the number
+  of iterations and the loglikelihood depended on rounding: start
+  parameters that differed in their last digits could give very
+  different estimates and loglikelihoods. Results of other models
+  change by rounding only. :pr:`11775`

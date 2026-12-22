@@ -1,74 +1,101 @@
 """
 Compatibility tools for differences between Python 2 and 3
 """
+
+import platform
 import sys
 
-PY37 = (sys.version_info[:2] == (3, 7))
+PYTHON_IMPL_WASM = sys.platform == "emscripten" or platform.machine() in [
+    "wasm32",
+    "wasm64",
+]
 
-asunicode = lambda x, _: str(x)  # noqa:E731
+__all__ = [
+    "PYTHON_IMPL_WASM",
+    "asbytes",
+    "lmap",
+    "lrange",
+    "lzip",
+]
 
 
 def asbytes(s):
+    """
+    Convert a string to bytes using latin1 encoding
+
+    Parameters
+    ----------
+    s : bytes or str
+        The value to convert.
+
+    Returns
+    -------
+    bytes
+        The bytes representation of `s`.
+    """
     if isinstance(s, bytes):
         return s
-    return s.encode('latin1')
-
-
-def asstr(s):
-    if isinstance(s, str):
-        return s
-    return s.decode('latin1')
+    return s.encode("latin1")
 
 
 # list-producing versions of the major Python iterating functions
 def lrange(*args, **kwargs):
+    """
+    A list-producing version of range
+
+    Parameters
+    ----------
+    *args
+        Positional arguments passed to ``range``.
+    **kwargs
+        Keyword arguments passed to ``range``.
+
+    Returns
+    -------
+    list
+        The values produced by ``range``.
+    """
     return list(range(*args, **kwargs))
 
 
 def lzip(*args, **kwargs):
-    return list(zip(*args, **kwargs))
+    """
+    A list-producing version of zip
+
+    Parameters
+    ----------
+    *args
+        Positional arguments passed to ``zip``.
+    **kwargs
+        Keyword arguments passed to ``zip``.
+
+    Returns
+    -------
+    list
+        The values produced by ``zip``.
+
+    Raises
+    ------
+    ValueError
+        If the iterables do not all have the same length.
+    """
+    return list(zip(*args, strict=True, **kwargs))
 
 
 def lmap(*args, **kwargs):
-    return list(map(*args, **kwargs))
-
-
-def lfilter(*args, **kwargs):
-    return list(filter(*args, **kwargs))
-
-
-def iteritems(obj, **kwargs):
-    """replacement for six's iteritems for Python2/3 compat
-       uses 'iteritems' if available and otherwise uses 'items'.
-
-       Passes kwargs to method.
     """
-    func = getattr(obj, "iteritems", None)
-    if not func:
-        func = obj.items
-    return func(**kwargs)
+    A list-producing version of map
 
+    Parameters
+    ----------
+    *args
+        Positional arguments passed to ``map``.
+    **kwargs
+        Keyword arguments passed to ``map``.
 
-def iterkeys(obj, **kwargs):
-    func = getattr(obj, "iterkeys", None)
-    if not func:
-        func = obj.keys
-    return func(**kwargs)
-
-
-def itervalues(obj, **kwargs):
-    func = getattr(obj, "itervalues", None)
-    if not func:
-        func = obj.values
-    return func(**kwargs)
-
-
-def with_metaclass(meta, *bases):
-    """Create a base class with a metaclass."""
-    # This requires a bit of explanation: the basic idea is to make a dummy
-    # metaclass for one level of class instantiation that replaces itself with
-    # the actual metaclass.
-    class metaclass(meta):
-        def __new__(cls, name, this_bases, d):
-            return meta(name, bases, d)
-    return type.__new__(metaclass, 'temporary_class', (), {})
+    Returns
+    -------
+    list
+        The values produced by ``map``.
+    """
+    return list(map(*args, **kwargs))

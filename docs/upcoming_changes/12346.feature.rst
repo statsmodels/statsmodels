@@ -1,0 +1,7 @@
+- ``cov_type="hac-groupsum"`` (Driscoll and Kraay) of the linear regression
+  models, ``GLM``, the discrete models and the other maximum likelihood
+  models accepts the panel unit of each observation as ``groups`` in
+  ``cov_kwds``. With it, the degrees of freedom of the df correction are the
+  number of distinct units minus one in any order of the rows, so that long
+  data no longer have to be stacked by unit. Rows that the model dropped for
+  missing values are dropped from ``groups`` as from ``time``. :pr:`12346`

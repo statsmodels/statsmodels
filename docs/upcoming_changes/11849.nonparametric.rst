@@ -1,0 +1,5 @@
+- ``bw`` of
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariateConditional`
+  is optional. The default ``None`` selects ``"normal_reference"``, as
+  documented and as in ``KDEMultivariate``. Omitting ``bw`` raised a
+  ``TypeError``. :issue:`3933`, :pr:`11849`

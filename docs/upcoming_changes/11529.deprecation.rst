@@ -1,0 +1,5 @@
+- ``month_plot`` and ``quarter_plot`` warn when ``ylabel`` is not given and
+  ``x`` has a name. After statsmodels 0.18 is released the name will be the
+  label of the y-axis; the docstring said so but the y-axis was not labeled.
+  Pass ``ylabel`` to choose the label, or ``ylabel=""`` for no label.
+  :pr:`11529`

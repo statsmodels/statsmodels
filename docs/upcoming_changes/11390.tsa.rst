@@ -1,0 +1,11 @@
+- ``predict``, ``get_prediction`` and the other prediction methods of
+  the state space models, such as
+  :class:`~statsmodels.tsa.statespace.sarimax.SARIMAX`, warned with a
+  ``ValueWarning`` that dynamic prediction has no effect only when
+  ``dynamic`` began two or more periods after the last prediction, or
+  after the first out-of-sample period, not when it began right after
+  them. The results of
+  :class:`~statsmodels.tsa.forecasting.stl.STLForecast` warned that
+  dynamic prediction from an out-of-sample period began after the end
+  of prediction; they warn that it begins in the out-of-sample period.
+  The predictions do not change. :pr:`11390`

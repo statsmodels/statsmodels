@@ -1,0 +1,4 @@
+- ``OLSInfluence.plot_influence`` with the default ``external=None`` plots the
+  externally studentized residuals once the leave-one-observation-out results
+  are computed, as documented. It always plotted the internally studentized
+  residuals. :pr:`11781`

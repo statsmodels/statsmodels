@@ -1,0 +1,7 @@
+- Correct docstrings in ``statsmodels.stats.sandwich_covariance``,
+  ``covariance`` and ``correlation_tools``: ``cov_hc0`` and ``cov_hc1`` return
+  the covariance matrix, not the standard errors; ``cov_white_simple`` with its
+  default correction is HC1 for OLS, not HC0; ``cov_cluster`` accepts group
+  labels of any type; ``FactoredPSDMatrix.solve`` and ``decorrelate`` return a
+  DataFrame for a DataFrame; and the ``method`` values of
+  ``transform_corr_normal``. :pr:`11746`

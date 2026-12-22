@@ -1,0 +1,7 @@
+- ``RegressionResults.compare_lm_test`` (and ``compare_lr_test`` with
+  ``large_sample=True``) uses the HAC kernel of the results instead of
+  always the Bartlett kernel, checks that the models are nested with a
+  scale-free relative tolerance, and accepts a restricted model fit with
+  pandas data. :issue:`1787`, :pr:`11445`
+- ``get_robustcov_results(cov_type="hac-groupsum")`` accepts ``time`` as a
+  list, tuple or Series, as documented. :pr:`11445`

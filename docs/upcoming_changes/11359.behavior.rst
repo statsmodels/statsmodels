@@ -1,0 +1,7 @@
+- The default ``threshold`` of ``statsmodels.tools.linalg.matrix_sqrt``
+  is ``n * eps * max(s)``, relative to the largest singular value,
+  as OLS uses for the rank of the design. It was 1e-15, so the
+  result depended on the scale of the matrix. GAMs whose design
+  is rank deficient return the minimum norm solution with a
+  ``SingularMatrixWarning``; their parameters were decided by
+  rounding errors. :pr:`11359`

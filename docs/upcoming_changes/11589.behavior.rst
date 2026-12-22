@@ -1,0 +1,7 @@
+- :func:`~statsmodels.multivariate.factor_rotation.promax`, and so
+  ``FactorResults.rotate("promax")``, raised the varimax loadings to the
+  power ``k - 1`` instead of ``k`` in its target, so that with the default
+  ``k=2`` it returned the varimax rotation. The target is now the varimax
+  loadings raised to the power ``k`` with their signs kept, and the default
+  is ``k=4``, so the promax results change. A ``k`` that is not positive
+  raises ``ValueError``. :pr:`11589`

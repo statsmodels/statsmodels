@@ -1,0 +1,53 @@
+- ``constrain_stationary_univariate``, ``constrain_stationary_multivariate``
+  and ``solve_discrete_lyapunov`` in ``tsa.statespace.tools``, the ``bind``
+  method of the state space representation, ``varfilter``,
+  ``VarmaPoly.reduceform``, ``acf_to_acorr`` and ``sumofsq`` convert integer
+  and boolean input to double, so their results for such input change. For
+  example, ``constrain_stationary_univariate`` of the int64 array ``[1, 2]``
+  returned ``[0, 0]`` instead of ``[-1.34, -0.89]``, and a ``KalmanFilter``
+  with small integer data and system matrices, such as int8, filtered in single
+  precision. :pr:`12237`
+- ``contrastfromcols``, ``kernel_covariance``, ``FactoredPSDMatrix``,
+  ``cov2corr``, ``transform_corr_normal``, ``proportion_effectsize``,
+  ``local_fdr``, ``cov_multinomial``, ``nct_sf``, ``S_white_simple``,
+  ``S_hac_simple``, ``S_nw_panel``, ``anova_generic`` and ``combine_effects``
+  convert integer and boolean input to double, so their results for small
+  integer input change: products overflowed, negatives of unsigned values
+  wrapped around, and square roots were half precision. ``cov_nearest``,
+  ``FactoredPSDMatrix`` and ``local_fdr`` raised for some integer input.
+  :pr:`12237`
+- The link and variance functions of the GLM families, when they are called
+  directly, and ``Tweedie.loglike_obs`` with ``eql=True`` convert integer and
+  boolean arguments to double, so their results for small integer arrays
+  change: exp and log of int8 and uint8 values were half precision, integer
+  powers overflowed, for example in ``Power(2)`` and in the derivatives of the
+  ``NegativeBinomial`` link, and negatives of unsigned values wrapped around.
+  Fits of ``GLM`` and ``GEE`` do not change. :pr:`12237`
+- ``PolynomialSmoother``, ``CubicSplines``, their univariate versions and
+  ``get_knots_bsplines`` convert integer data to double. Powers of small
+  integer data, such as years stored as int16, overflowed, and the domain
+  transform of the cubic splines and the range of equally spaced knots wrapped
+  around. :pr:`12237`
+- ``cov_gk1``, ``cov_gk``, ``cov_weighted`` and ``mahalanobis`` in
+  ``robust.covariance``, ``gaussian``, ``gaussian_convolution``,
+  ``gaussian_cdf``, ``tricube``, ``wang_ryzin`` and ``wang_ryzin_reg`` in
+  ``nonparametric.kernels``, and ``BoxCox.transform_boxcox`` convert integer
+  and boolean data to double. Sums, differences and cross products of small
+  integer data overflowed or wrapped around, ``mahalanobis`` raised for an int8
+  ``cov``, and the Box-Cox log of int8 and uint8 data was half precision.
+  :pr:`12237`
+- ``violinplot`` and ``beanplot``, ``dot_plot`` and ``mosaic`` convert integer
+  data to double. With ``cutoff_type="abs"`` the violins of uint8 data were
+  drawn over the wrong range, the interval ends of ``dot_plot`` wrapped around
+  for uint8 counts, and the tiles and colors of a ``mosaic`` of uint8 counts
+  were wrong; int8 counts raised. :pr:`12237`
+- ``bic``, ``hqic``, ``aic_sigma``, ``aicc_sigma``, ``bic_sigma`` and
+  ``hqic_sigma`` in ``statsmodels.tools.eval_measures`` convert an integer
+  ``nobs`` and ``sigma2`` to double. The log of int8 and uint8 values was half
+  precision. :pr:`12237`
+- Where integer and boolean data are converted to double, the integer and
+  boolean columns of a ``DataFrame`` are converted too, for example in
+  ``sumofsq`` and ``cov_weighted``, and the ``Log`` link converts an integer
+  pandas ``Series``. The squares and cross products of small integer
+  ``DataFrame`` columns overflowed, and ``Log`` of an int8 or uint8 ``Series``
+  was half precision. :pr:`12237`

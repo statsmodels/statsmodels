@@ -1,0 +1,9 @@
+- Correct the docstrings of ``ECDF``, ``StepFunction``, ``ExpandedNormal``,
+  ``cumulant_from_moments``, ``mixture_rvs`` and ``MixtureDistribution``: ``x``
+  and ``y`` of ``StepFunction`` are 1-dimensional, ``cum`` of
+  ``ExpandedNormal`` holds the cumulants (not the skewness and kurtosis) and at
+  least two and at most six are needed, ``cumulant_from_moments`` handles the
+  orders 1 to 4, the mixture functions take a sequence of continuous
+  ``scipy.stats`` distributions (not frozen ones) and one dict of ``loc``,
+  ``scale`` and ``args`` for each, and ``MixtureDistribution.pdf`` and ``cdf``
+  return a float for a scalar ``x``. :pr:`11992`

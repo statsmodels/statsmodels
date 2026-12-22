@@ -1,0 +1,4 @@
+- ``fit(cov_type="hac-groupsum")`` of ``GLM``, the discrete models and the
+  other maximum likelihood models accepts ``time`` in ``cov_kwds`` as a
+  pandas Series, a list or a tuple, as documented. Only an ndarray worked;
+  the others raised a ``ValueError``. :pr:`12328`

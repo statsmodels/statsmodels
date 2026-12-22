@@ -1,0 +1,3 @@
+- ``impute_ros`` accepts integer observations. Substitution raised a
+  ``TypeError``, and the log of int8 observations was half precision.
+  :pr:`12213`

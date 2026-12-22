@@ -1,0 +1,4 @@
+- ``nancount``, ``nanptp``, ``nanuss``, ``nanpercentile``, ``nankurtosis``,
+  ``nanskewness``, ``MISSING`` and ``QUANTILES`` of
+  ``statsmodels.stats.descriptivestats``, and ``TableDist.critv_bounds``, are
+  deprecated and will be removed in statsmodels 0.18.0. :pr:`12175`

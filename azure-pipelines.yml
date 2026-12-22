@@ -1,7 +1,17 @@
 # https://docs.microsoft.com/en-us/azure/devops/pipelines/process/templates?view=azure-devops#passing-parameters
 
 trigger:
-- master
+  # Pushes to main that arrive while a run of main is in progress are
+  # built together in one run when it finishes, not one run per merge.
+  batch: true
+  branches:
+    include: [main]
+schedules:
+- cron: "0 6 * * 1"   # Each Monday at 06:00 UTC
+  displayName: Weekly scheduled run
+  branches:
+    include: [main, maintenance/0.13.x]
+  always: true
 
 variables:
   MKL_NUM_THREADS: 1
@@ -10,19 +20,21 @@ variables:
   VML_NUM_THREADS: 1
   OPENBLAS_NUM_THREADS: 1
   PYTHONHASHSEED: 0 # Ensure tests are correctly gathered by xdist
+  USE_MATPLOTLIB: true
 
 jobs:
-- template: tools/ci/azure_template.yml
+
+- template: tools/ci/azure/azure_template_posix.yml
   parameters:
     name: Linux
-    vmImage: ubuntu-18.04
+    vmImage: ubuntu-latest
 
-- template: tools/ci/azure_template.yml
+- template: tools/ci/azure/azure_template_posix.yml
   parameters:
     name: macOS
-    vmImage: macOS-10.14
+    vmImage: macOS-latest
 
-- template: tools/ci/azure_template.yml
+- template: tools/ci/azure/azure_template_windows.yml
   parameters:
     name: Windows
-    vmImage: vs2017-win2016
+    vmImage: windows-latest

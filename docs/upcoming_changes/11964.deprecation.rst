@@ -1,0 +1,5 @@
+- The unfinished ``Margins`` class and the ``margeff`` function of
+  ``statsmodels.discrete.discrete_margins``, which cannot be used, are
+  deprecated and give a ``FutureWarning``. They will be removed after
+  statsmodels 0.18 is released. ``DiscreteMargins`` is not affected.
+  :pr:`11964`

@@ -1,0 +1,3 @@
+- Document the ``offset`` of ``ConditionalLogit`` and ``ConditionalPoisson``,
+  the arguments and return value of their ``fit_regularized``, and
+  ``ConditionalResults``. :pr:`11965`

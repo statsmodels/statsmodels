@@ -1,0 +1,5 @@
+- ``OaxacaBlinder.two_fold`` with ``two_fold_type="neumark"`` returns the
+  decomposition of Neumark (1988), whose reference coefficients come from
+  the pooled regression without the group indicator, also in the bootstrap
+  standard errors. It ran the pooled decomposition, which includes the group
+  indicator, so its results change. :pr:`12266`

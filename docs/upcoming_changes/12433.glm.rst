@@ -1,0 +1,4 @@
+- ``GLM.fit_regularized`` with ``L1_wt`` greater than 0 accepts ``alpha`` as a
+  Series labelled by the parameter names, in any order, or as a Series or an
+  array with one value; it raised ``KeyError`` or ``IndexError``. The same
+  holds for ``ConditionalLogit.fit_regularized``. :pr:`12433`

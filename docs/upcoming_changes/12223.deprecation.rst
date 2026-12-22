@@ -1,0 +1,11 @@
+- Arguments of emplike's ``ANOVA.compute_ANOVA``, ``OriginResults.el_test``,
+  ``AFTResults.test_beta`` and ``emplikeAFT`` given in a form that is not a
+  valid value but gave the same result as one issue a ``FutureWarning`` and
+  will raise after statsmodels 0.18 is released: ``mu`` and ``mu_start`` given
+  as a bool or as a list, tuple or array of one number or bool; ``ftol`` and
+  ``maxiter`` given as a bool or a one-element array, a ``maxiter`` that is not
+  an integer (such as 30.5 or ``inf``), a single ``b0_vals`` for several
+  ``param_nums`` and ``b0_vals`` given as a row in ``test_beta``;
+  ``param_nums=[True]`` in ``el_test``; ``return_weights`` values other than
+  True, False, 0 and 1; and in ``emplikeAFT`` an array ``endog`` or a
+  ``censors`` given as a row, and an ``exog`` with more than two dimensions. :pr:`12223`

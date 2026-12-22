@@ -1,0 +1,5 @@
+- ``grouputils.group_sums_dummy`` computes the group sums with a
+  scipy sparse array as the dummy, including the output of
+  ``dummy_sparse``. It raised a ``ValueError``, or returned an
+  element-wise product when the numbers of groups, observations
+  and columns were equal. :pr:`11367`

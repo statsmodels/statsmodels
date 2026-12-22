@@ -1,0 +1,8 @@
+- Correct the docstrings of the copula classes: ``Copula.pdf``, ``logpdf`` and
+  ``cdf`` return one value per observation, the formula of the Frank copula cdf
+  is corrected, ``StudentTCopula`` needs ``df`` to be used,
+  ``IndependenceCopula`` raises for ``args`` only in ``rvs`` and ignores them
+  in the other methods, the Gumbel copula with ``theta = 1`` is the
+  independence copula, and ``rvs`` of ``ClaytonCopula`` and ``FrankCopula``
+  requires ``theta > 0``. The ``random_state`` argument is documented under its
+  own name. :pr:`12012`

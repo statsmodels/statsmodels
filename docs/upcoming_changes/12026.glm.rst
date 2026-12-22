@@ -1,0 +1,5 @@
+- ``summary()`` and ``llnull`` of the discrete models no longer emit a
+  ``HessianInversionWarning`` when the Hessian of the constant-only null
+  model is singular, as for a ``ZeroInflatedNegativeBinomialP`` model whose
+  null model needs no inflation. Only the log-likelihood of the null model
+  is used. :pr:`12026`

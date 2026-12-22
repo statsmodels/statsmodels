@@ -1,0 +1,24 @@
+- With ``freq_weights``, ``cov_type="hac-groupsum"`` of ``GLM`` gives the
+  standard errors of the data with each row repeated by its weight. The
+  scores were divided by the square root of the weights before they were
+  summed within periods, so the standard errors were too small, also without
+  lags and without a small sample correction. :issue:`2827`, :pr:`12362`
+- With ``freq_weights``, the small sample corrections of ``cov_type="HAC"``,
+  ``"hac-panel"`` and ``"hac-groupsum"``, and of ``cov_white_simple``, count
+  the sum of the weights instead of the rows. :issue:`2827`, :pr:`12362`
+- With ``freq_weights`` that are the same in all rows of each unit,
+  ``cov_type="hac-panel"`` counts each unit as many times as its weight, as
+  for the data with each unit repeated by its weight as new units. The
+  cluster correction uses the sum of the weights of the units, and with
+  ``df_correction``, which is on by default, ``df_resid_inference`` is the
+  sum of the weights of the units minus one instead of the number of units
+  minus one. This changes the t and F distributions with ``use_t=True`` also
+  where the standard errors do not change (``maxlags=0`` and
+  ``use_correction=False``). :issue:`2827`, :pr:`12362`
+- A copy of a row cannot be a later period of a time series, so with
+  ``freq_weights``, ``cov_type="HAC"`` with lags requires the same weight in
+  all rows, and ``"hac-panel"`` with lags or ``use_correction="cluster"``
+  the same weight in all rows of a unit. Other weights raise a
+  ``ValueError`` instead of giving standard errors that no data with
+  repeated rows have. The ``SpecificationWarning`` "cov_type not fully
+  supported with freq_weights" is no longer issued. :issue:`2827`, :pr:`12362`

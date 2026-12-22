@@ -1,0 +1,9 @@
+- :class:`~statsmodels.robust.resistant_linear_model.RLMDetS` did not
+  return the S-estimate: its weights used the M-scale times
+  ``sqrt(nobs / df_resid)``, so that the estimate did not minimize the
+  M-scale. The weights now use the M-scale that the results report, which
+  divides the sum of ``rho`` by ``nobs - k_params``.
+  :class:`~statsmodels.robust.resistant_linear_model.RLMDetSMM` uses the
+  same scale, also in its second stage if ``scale_binding`` is false.
+  Results of both change; for the stackloss data the coefficients change by
+  up to 0.013. :pr:`11572`

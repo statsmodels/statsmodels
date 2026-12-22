@@ -1,0 +1,4 @@
+- A ``Summary`` of ``statsmodels.iolib.summary`` without tables is
+  printed as its extra text in every format instead of raising
+  ``IndexError``, and ``table_extend`` raises ``ValueError`` for
+  an empty list instead of ``UnboundLocalError``. :pr:`11470`

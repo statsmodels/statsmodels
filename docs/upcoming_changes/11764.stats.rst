@@ -1,0 +1,14 @@
+- ``DescrStatsW.ztest_mean`` raises ValueError for an unknown ``alternative``,
+  like ``ttest_mean``; it raised UnboundLocalError. Both accept the deprecated
+  short forms of ``alternative`` with a FutureWarning, like ``ztest``.
+  :pr:`11764`
+- Lists and tuples are accepted in ``ttost_paired``, in ``ddof`` of ``ztest``
+  and ``zconfint``, in ``convert_effectsize_fsqu`` and in the margins of
+  ``equivalence_oneway``. They raised TypeError. :pr:`11764`
+- ``convert_effectsize_fsqu`` converts ``f2=0`` and ``eta2=1`` to ``eta2=0``
+  and ``f2=inf`` without a ZeroDivisionError or RuntimeWarning, so
+  ``confint_effectsize_oneway`` no longer warns when the lower limit is zero.
+  :pr:`11764`
+- ``ttest_ind`` accepts ``weights=None``, the same as the default. :pr:`11764`
+- ``rank_compare_2ordinal`` accepts counts as a single column. :pr:`11764`
+- The error message of ``scale_transform`` lists "identity". :pr:`11764`

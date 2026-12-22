@@ -1,0 +1,4 @@
+- ``transform_corr_normal`` with the default ``possdef=True`` returns the
+  clipped and rescaled matrix (``corr_clipped``) when a Kendall, quadrant or
+  Spearman transform is not positive semidefinite; the option had no effect.
+  :pr:`12177`

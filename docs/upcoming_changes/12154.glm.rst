@@ -1,0 +1,5 @@
+- Discrete models now call the supplied ``callback`` after each iteration of
+  ``fit_regularized(method="l1")`` instead of ignoring it. The callback
+  receives only the model parameters, not the solver's auxiliary variables,
+  and skips preliminary fits used to obtain starting values.
+  :issue:`12153`, :pr:`12154`

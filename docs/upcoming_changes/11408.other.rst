@@ -1,0 +1,2 @@
+- ``drop_missing`` in ``statsmodels.tools.tools`` accepts a negative
+  ``axis``. It raised an ``AxisError``. :pr:`11408`

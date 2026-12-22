@@ -1,0 +1,5 @@
+- ``k_pmm`` of ``MICEData.set_imputer`` set the number of donors of predictive
+  mean matching for every variable, and its default of 20 did so on every
+  call. It now applies to the variable of the call only, and its default keeps
+  that variable's number. Imputations change only for code that called
+  ``set_imputer``. :pr:`12125`

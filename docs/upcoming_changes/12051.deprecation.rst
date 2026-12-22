@@ -1,0 +1,6 @@
+- Reading ``endog``, ``exog``, ``endog_name`` or ``exog_name`` of the
+  ``engel`` dataset emits a ``FutureWarning``. They are income and food
+  expenditure, the reverse of the Engel curve, and will be swapped after
+  statsmodels 0.18 is released. Use ``data["foodexp"]`` and
+  ``data[["income"]]`` to get the new split now. Using only ``data`` does not
+  warn. :pr:`12051`

@@ -1,0 +1,5 @@
+- ``get_margeff`` of ``OrdinalGEE`` and ``NominalGEE`` results with a binary
+  response accepts ``dummy=True`` and ``count=True``. It raised
+  ``NotImplementedError`` ("offset and exposure not supported") although no
+  offset was given, because these models had an offset of zeros. Without an
+  offset of the user their ``offset`` is now None. :pr:`11804`

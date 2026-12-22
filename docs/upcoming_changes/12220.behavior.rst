@@ -1,0 +1,4 @@
+- ``TreatmentEffect`` raises a ``ValueError`` when the treatment has values
+  other than 0 and 1 (a boolean indicator is still accepted). Before, a
+  treatment coded, for example, 1 and 2 was accepted, and ``ipw``, ``aipw``
+  and ``aipw_wls`` returned wrong estimates without a warning. :pr:`12220`

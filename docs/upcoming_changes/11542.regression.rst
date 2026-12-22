@@ -1,0 +1,3 @@
+- ``abline_plot`` draws the horizontal and vertical lines of ``horiz`` and
+  ``vert``. Both raised ``AttributeError``, and a value of 0 was ignored.
+  :pr:`11542`

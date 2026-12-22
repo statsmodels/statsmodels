@@ -11,17 +11,15 @@ Cleveland, W.S. (1979) "Robust Locally Weighted Regression and Smoothing
 Scatterplots". Journal of the American Statistical Association 74 (368): 829-836.
 """
 
-cimport numpy as np
-import numpy as np
-from cpython cimport bool
 cimport cython
-
-# there's no fmax in math.h with windows SDK apparently
-cdef inline double fmax(double x, double y): return x if x >= y else y
+import numpy as np
+cimport numpy as np
+from libc.math cimport NAN, fabs, fmax, sqrt
 
 DTYPE = np.double
 ctypedef np.double_t DTYPE_t
-cdef double NAN = float("NaN")
+
+np.import_array()
 
 def lowess(np.ndarray[DTYPE_t, ndim = 1] endog,
            np.ndarray[DTYPE_t, ndim = 1] exog,
@@ -30,8 +28,10 @@ def lowess(np.ndarray[DTYPE_t, ndim = 1] endog,
            double frac = 2.0 / 3.0,
            Py_ssize_t it = 3,
            double delta = 0.0,
-           bint given_xvals = False):
-    """lowess(endog, exog, frac=2.0/3.0, it=3, delta=0.0)
+           bint given_xvals = 0):
+    """
+    lowess(endog, exog, xvals, resid_weights, frac=2/3, it=3, delta=0, given_xvals=False)
+
     LOWESS (Locally Weighted Scatterplot Smoothing)
 
     A lowess function that outs smoothed estimates of endog
@@ -43,8 +43,10 @@ def lowess(np.ndarray[DTYPE_t, ndim = 1] endog,
         The y-values of the observed points
     exog : 1-D numpy array
         The x-values of the observed points. exog has to be increasing.
+    xvals : ndarray, 1d
+        The x-values of the points at which to perform the regression
     resid_weights : 1-D numpy array
-        The weightings of the observed points
+        The initial weightings of the observed points based off residuals
     frac : float
         Between 0 and 1. The fraction of the data used
         when estimating each y-value.
@@ -64,9 +66,9 @@ def lowess(np.ndarray[DTYPE_t, ndim = 1] endog,
         A numpy array with two columns. The first column
         is the sorted x values and the second column the
         associated estimated y-values.
-    resid_weights: numpy array
-        A numpy array with the residual weights on the data points
-        computed from the iterations performed
+    resid_weights: ndarray
+        A numpy array containing the final residual weightings
+        of the data points
 
     Notes
     -----
@@ -126,7 +128,7 @@ def lowess(np.ndarray[DTYPE_t, ndim = 1] endog,
     This gives a similar comparison for when it is 0 vs not.
 
     >>> import numpy as np
-    >>> import scipy.stats as stats
+    >>> from scipy import stats
     >>> import statsmodels.api as sm
     >>> lowess = sm.nonparametric.lowess
     >>> x = np.random.uniform(low = -2*np.pi, high = 2*np.pi, size=500)
@@ -136,14 +138,14 @@ def lowess(np.ndarray[DTYPE_t, ndim = 1] endog,
 
     """
     cdef:
-        Py_ssize_t n
+        Py_ssize_t j
         int k
         Py_ssize_t robiter, i, left_end, right_end
-        int last_fit_i,
+        np.npy_intp n, out_n, last_fit_i
         np.ndarray[DTYPE_t, ndim = 1] x, y
         np.ndarray[DTYPE_t, ndim = 1] y_fit
         np.ndarray[DTYPE_t, ndim = 1] weights
-        DTYPE_t xval
+        DTYPE_t xval, radius, x_range
 
     y = endog   # now just alias
     x = exog
@@ -152,8 +154,10 @@ def lowess(np.ndarray[DTYPE_t, ndim = 1] endog,
     if not 0 <= frac <= 1:
            raise ValueError("Lowess `frac` must be in the range [0,1]!")
 
-    n = x.shape[0]
-    out_n = xvals.shape[0]
+    n = np.PyArray_DIMS(x)[0]
+    out_n = np.PyArray_DIMS(xvals)[0]
+    # x is sorted
+    x_range = x[n - 1] - x[0] if n > 0 else 0.0
 
     # The number of neighbors in each regression.
     # round up if close to integer
@@ -166,7 +170,8 @@ def lowess(np.ndarray[DTYPE_t, ndim = 1] endog,
     if k > n:
         k = n
 
-    y_fit = np.zeros(out_n, dtype = DTYPE)
+    y_fit = np.empty(out_n)
+    weights = np.empty(n)
 
     it += 1 # Add one to it for initial run.
     for robiter in range(it):
@@ -174,7 +179,9 @@ def lowess(np.ndarray[DTYPE_t, ndim = 1] endog,
         last_fit_i = -1
         left_end = 0
         right_end = k
-        y_fit = np.zeros(out_n, dtype = DTYPE)
+        # Reinitialize y_fit each iteration
+        for j in range(out_n):
+            y_fit[j] = 0.0
 
         # 'do' Fit y[i]'s 'until' the end of the regression
         while True:
@@ -182,7 +189,8 @@ def lowess(np.ndarray[DTYPE_t, ndim = 1] endog,
             xval  = xvals[i]
 
             # Re-initialize the weights for each point xval.
-            weights = np.zeros(n, dtype = DTYPE)
+            for j in range(n):
+                weights[j] = 0.0
 
             # Describe the neighborhood around the current xval.
             left_end, right_end, radius = update_neighborhood(x, xval, n,
@@ -197,7 +205,7 @@ def lowess(np.ndarray[DTYPE_t, ndim = 1] endog,
 
             # If ok, run the regression
             calculate_y_fit(x, y, i, xval, y_fit, weights, left_end, right_end,
-                            reg_ok, fill_with_nans=given_xvals)
+                            reg_ok, x_range, fill_with_nans=given_xvals)
 
             # If we skipped some points (because of how delta was set), go back
             # and fit them by linear interpolation.
@@ -213,16 +221,21 @@ def lowess(np.ndarray[DTYPE_t, ndim = 1] endog,
 
         # Calculate residual weights
         if not given_xvals:
-            resid_weights = calculate_residual_weights(y, y_fit)
+            new_resid_weights = calculate_residual_weights(y, y_fit)
+            if new_resid_weights is None:
+                # The fit is exact for at least half of the points: stop,
+                # and keep the weights of this fit
+                break
+            resid_weights = new_resid_weights
 
-    return (np.array([xvals, y_fit]).T, resid_weights)
+    return np.array([xvals, y_fit]).T, resid_weights
 
 
-def update_neighborhood(np.ndarray[DTYPE_t, ndim = 1] x,
-                        DTYPE_t xval,
-                        Py_ssize_t n,
-                        Py_ssize_t left_end,
-                        Py_ssize_t right_end):
+cpdef update_neighborhood(const double[::1] x,
+                          double xval,
+                          Py_ssize_t n,
+                          Py_ssize_t left_end,
+                          Py_ssize_t right_end):
     """
     Find the indices bounding the k-nearest-neighbors of the current point.
 
@@ -269,8 +282,7 @@ def update_neighborhood(np.ndarray[DTYPE_t, ndim = 1] x,
     # neighborhood the same for the remaining xvals.
     while True:
         if right_end < n:
-
-            if (xval > (x[left_end] + x[right_end]) / 2.0):
+            if xval > ((x[left_end] + x[right_end]) / 2.0):
                 left_end += 1
                 right_end += 1
             else:
@@ -282,7 +294,7 @@ def update_neighborhood(np.ndarray[DTYPE_t, ndim = 1] x,
 
     return left_end, right_end, radius
 
-cdef bool calculate_weights(np.ndarray[DTYPE_t, ndim = 1] x,
+cdef bint calculate_weights(np.ndarray[DTYPE_t, ndim = 1] x,
                             np.ndarray[DTYPE_t, ndim = 1] weights,
                             np.ndarray[DTYPE_t, ndim = 1] resid_weights,
                             DTYPE_t xval,
@@ -325,9 +337,16 @@ cdef bool calculate_weights(np.ndarray[DTYPE_t, ndim = 1] x,
 
     cdef:
         np.ndarray[DTYPE_t, ndim = 1] x_j = x[left_end:right_end]
-        np.ndarray[DTYPE_t, ndim = 1] dist_i_j = np.abs(x_j - xval) / radius
-        bint reg_ok = True
+        np.ndarray[DTYPE_t, ndim = 1] dist_i_j
+        bint reg_ok = 1  # True
         double sum_weights
+        int num_nonzero_weights = 0
+
+    if radius == 0.0:
+        # All neighbors are tied with xval
+        return calculate_tied_weights(x, weights, resid_weights, xval,
+                                      left_end, right_end)
+    dist_i_j = np.abs(x_j - xval) / radius
 
     # Assign the distance measure to the weights, then apply the tricube
     # function to change in-place.
@@ -338,14 +357,16 @@ cdef bool calculate_weights(np.ndarray[DTYPE_t, ndim = 1] x,
                                       resid_weights[left_end:right_end])
 
     sum_weights = np.sum(weights[left_end:right_end])
+    for j in range(left_end, right_end):
+        num_nonzero_weights += weights[j] > 1e-12
 
-    if sum_weights <= 0.0 or (np.sum(weights[left_end:right_end] != 0) == 1):
-        # 2nd condition checks if only 1 local weight is non-zero, which
-        # will give a divisor of zero in calculate_y_fit
-        # see 1960
-        reg_ok = False
-    else:
-        weights[left_end:right_end] = weights[left_end:right_end] / sum_weights
+    if num_nonzero_weights == 0:
+        # No point has a positive weight (see 1960). One is enough (see
+        # 7337): if the x-values of the points with positive weight are
+        # (nearly) the same, calculate_y_fit uses their weighted mean.
+        return 0  # False
+    for j in range(left_end, right_end):
+        weights[j] /= sum_weights
 
     return reg_ok
 
@@ -359,7 +380,8 @@ cdef void calculate_y_fit(np.ndarray[DTYPE_t, ndim = 1] x,
                           Py_ssize_t left_end,
                           Py_ssize_t right_end,
                           bint reg_ok,
-                          bint fill_with_nans = False):
+                          double x_range,
+                          bint fill_with_nans = 0):
     """
     Calculate smoothed/fitted y-value by weighted regression.
 
@@ -388,6 +410,8 @@ cdef void calculate_y_fit(np.ndarray[DTYPE_t, ndim = 1] x,
         If True, at least some points have positive weight, and the
         regression will be run. If False, the regression is skipped
         and y_fit[i] is set to equal y[i].
+    x_range : float
+        The range of the input x-values, max(x) - min(x).
     fill_with_nans: bool
         If True, values with no valid regression will be filled with NaN
         Otherwise, we use the original value in `y` of that point.
@@ -399,10 +423,15 @@ cdef void calculate_y_fit(np.ndarray[DTYPE_t, ndim = 1] x,
 
     Notes
     -----
-    No regression function (e.g. lstsq) is called. Instead "projection
+    No regression function (e.g., lstsq) is called. Instead "projection
     vector" p_i_j is calculated, and y_fit[i] = sum(p_i_j * y[j]) = y_fit[i]
     for j s.t. x[j] is in the neighborhood of xval. p_i_j is a function of
     the weights, xval, and its neighbors.
+
+    If the weighted standard deviation of the x-values in the neighborhood
+    is at most 0.001 * x_range, for example if only one point has a positive
+    weight, the slope of the regression is not defined or not well
+    determined, and y_fit[i] is the weighted mean of the y-values.
     """
 
     cdef:
@@ -416,18 +445,119 @@ cdef void calculate_y_fit(np.ndarray[DTYPE_t, ndim = 1] x,
             # Fill a bad regression with the original value
             # only possible when not using xvals distinct from x
             y_fit[i] = y[i]
+    elif x[left_end] == xval and x[right_end - 1] == xval:
+        # All neighbors are tied with xval: the weighted mean of every point
+        # at xval, with the weights of calculate_tied_weights
+        for j in range(left_end, tied_right_end(x, xval, right_end)):
+            y_fit[i] += weights[j] * y[j]
     else:
         for j in range(left_end, right_end):
             sum_weighted_x += weights[j] * x[j]
         for j in range(left_end, right_end):
             weighted_sqdev_x += weights[j] * (x[j] - sum_weighted_x) ** 2
+        if sqrt(weighted_sqdev_x) <= 0.001 * x_range:
+            # The x-values with positive weight are (nearly) the same, and
+            # the fit is their weighted mean. An absolute floor of
+            # weighted_sqdev_x took a slope from rounding errors or from a
+            # pair of nearly tied x-values.
+            for j in range(left_end, right_end):
+                y_fit[i] += weights[j] * y[j]
+            return
         for j in range(left_end, right_end):
             p_i_j = weights[j] * (1.0 + (xval - sum_weighted_x) *
                              (x[j] - sum_weighted_x) / weighted_sqdev_x)
             y_fit[i] += p_i_j * y[j]
 
-cdef void interpolate_skipped_fits(np.ndarray[DTYPE_t, ndim = 1] xvals,
-                                   np.ndarray[DTYPE_t, ndim = 1] y_fit,
+
+cdef Py_ssize_t tied_right_end(const double[::1] x,
+                               double xval,
+                               Py_ssize_t right_end):
+    """
+    Extend a neighborhood of points tied with xval to every point at xval.
+
+    update_neighborhood stops shifting the neighborhood as soon as its
+    left-most point is at xval, so a neighborhood of points tied with xval
+    starts at the first point at xval and only needs to be extended to the
+    right.
+
+    Parameters
+    ----------
+    x : 1-D numpy array
+        The sorted input x-values.
+    xval : float
+        The x-value of the point currently being fit.
+    right_end : indexing integer
+        The index of the right-most point in the neighborhood
+        of xval. Non-inclusive, s.t. the neighborhood is
+        x[left_end] <= x < x[right_end].
+
+    Returns
+    -------
+    right_end : indexing integer
+        One more than the index of the last point at xval.
+    """
+    cdef Py_ssize_t n = x.shape[0]
+
+    while right_end < n and x[right_end] == xval:
+        right_end += 1
+    return right_end
+
+
+cdef bint calculate_tied_weights(np.ndarray[DTYPE_t, ndim = 1] x,
+                                 np.ndarray[DTYPE_t, ndim = 1] weights,
+                                 np.ndarray[DTYPE_t, ndim = 1] resid_weights,
+                                 DTYPE_t xval,
+                                 Py_ssize_t left_end,
+                                 Py_ssize_t right_end):
+    """
+    Calculate weights when all neighbors are tied with xval
+
+    The neighborhood has radius zero, so the distance weights are not
+    defined, and the local linear fit reduces to a weighted mean of the
+    points at xval. Every point at xval gets its residual weight, also the
+    points to the right of the neighborhood, so that the fit does not depend
+    on the order of tied points.
+
+    Parameters
+    ----------
+    x : 1-D numpy array
+        The sorted input x-values.
+    weights : 1-D numpy array
+        The vector of regression weights.
+    resid_weights : 1-D numpy array
+        The vector of residual weights from the last iteration.
+    xval : float
+        The x-value of the point currently being fit.
+    left_end : indexing integer
+        The index of the left-most point in the neighborhood of xval.
+    right_end : indexing integer
+        The index of the right-most point in the neighborhood
+        of xval. Non-inclusive, s.t. the neighborhood is
+        x[left_end] <= x < x[right_end].
+
+    Returns
+    -------
+    reg_ok : bool
+        If True, some points at xval have positive weight. Also, changes
+        elements of weights in-place, so that the weights sum to one.
+    """
+    cdef:
+        Py_ssize_t j
+        double sum_weights = 0.0
+
+    right_end = tied_right_end(x, xval, right_end)
+    for j in range(left_end, right_end):
+        weights[j] = resid_weights[j]
+        sum_weights += weights[j]
+    if sum_weights <= 0.0:
+        return 0  # False
+    for j in range(left_end, right_end):
+        weights[j] /= sum_weights
+    return 1  # True
+
+
+cdef void interpolate_skipped_fits(const double[::1] xvals,
+                                   double[::1] y_fit,
                                    Py_ssize_t i,
                                    Py_ssize_t last_fit_i):
     """
@@ -453,19 +583,25 @@ cdef void interpolate_skipped_fits(np.ndarray[DTYPE_t, ndim = 1] xvals,
         Values changed in-place.
     """
 
-    cdef np.ndarray[DTYPE_t, ndim = 1] a
+    cdef:
+        double[::1] a_view
+        Py_ssize_t j
+        Py_ssize_t offset = last_fit_i + 1
+        Py_ssize_t n = i - offset
+        double denom, a
 
-    a = xvals[(last_fit_i + 1): i] - xvals[last_fit_i]
-    a =  a / (xvals[i] - xvals[last_fit_i])
-    y_fit[(last_fit_i + 1): i] = a * y_fit[i] + (1.0 - a) * y_fit[last_fit_i]
+    denom = xvals[i] - xvals[last_fit_i]
+    for j in range(n):
+        a = (xvals[offset + j] - xvals[last_fit_i]) / denom
+        y_fit[offset+j] = a * y_fit[i] + (1.0 - a) * y_fit[last_fit_i]
 
 
-def update_indices(np.ndarray[DTYPE_t, ndim = 1] xvals,
-                   np.ndarray[DTYPE_t, ndim = 1] y_fit,
-                   double delta,
-                   Py_ssize_t i,
-                   Py_ssize_t out_n,
-                   Py_ssize_t last_fit_i):
+cpdef update_indices(const double[::1] xvals,
+                     double[::1] y_fit,
+                     double delta,
+                     Py_ssize_t i,
+                     Py_ssize_t out_n,
+                     Py_ssize_t last_fit_i):
     """
     Update the counters of the local regression.
 
@@ -497,7 +633,6 @@ def update_indices(np.ndarray[DTYPE_t, ndim = 1] xvals,
     -----
     The relationship between the outputs is s.t. xvals[i+1] >
     xvals[last_fit_i] + delta.
-
     """
     cdef:
         Py_ssize_t k
@@ -532,8 +667,7 @@ def update_indices(np.ndarray[DTYPE_t, ndim = 1] xvals,
     return i, last_fit_i
 
 
-def calculate_residual_weights(np.ndarray[DTYPE_t, ndim = 1] y,
-                              np.ndarray[DTYPE_t, ndim = 1] y_fit):
+cpdef np.ndarray calculate_residual_weights(const double[::1] y, const double[::1] y_fit):
     """
     Calculate residual weights for the next `robustifying` iteration.
 
@@ -547,29 +681,48 @@ def calculate_residual_weights(np.ndarray[DTYPE_t, ndim = 1] y,
 
     Returns
     -------
-    resid_weights: 1-D numpy array
+    resid_weights: 1-D numpy array or None
         The vector of residual weights, to be used in the
-        next iteration of regressions.
+        next iteration of regressions. None if 6 times the median
+        absolute residual is less than 1e-7 times the mean absolute
+        residual, so that the scale of the residuals is effectively
+        zero and the iterations should stop.
     """
+    cdef:
+        Py_ssize_t j
+        np.npy_intp n = y.size
+        np.ndarray std_resid = np.empty(n)
+        double median, scale, sum_resid = 0.0
+        double* std_resid_data = <double *>np.PyArray_DATA(std_resid)
 
-    std_resid = np.abs(y - y_fit)
-    median = np.median(std_resid)
-    if median == 0:
-        std_resid[std_resid > 0] = 1
+    for j in range(n):
+        std_resid_data[j] = fabs(y[j] - y_fit[j])
+        sum_resid += std_resid_data[j]
+
+    median = <double>np.median(std_resid)
+    scale = 6.0 * median
+    if scale < 1e-7 * sum_resid / n:
+        # A median of rounding errors would give most points weight 0
+        return None
+    if scale == 0:
+        # All residuals are zero
+        for j in range(n):
+            std_resid_data[j] = 0.0
     else:
-        std_resid /= 6.0 * median
+        for j in range(n):
+            std_resid_data[j] /= scale
 
     # Some trimming of outlier residuals.
-    std_resid[std_resid >= 1.0] = 1.0
-    #std_resid[std_resid >= 0.999] = 1.0
-    #std_resid[std_resid <= 0.001] = 0.0
+    for j in range(n):
+        if std_resid_data[j] > 1:
+            std_resid_data[j] = 1.0
+    # std_resid[std_resid >= 0.999] = 1.0
+    # std_resid[std_resid <= 0.001] = 0.0
 
-    resid_weights = bisquare(std_resid)
-
-    return resid_weights
+    return bisquare(std_resid)
 
 
-cdef void tricube(np.ndarray[DTYPE_t, ndim = 1] x):
+cdef void tricube(double[::1] x):
     """
     The tri-cubic function (1 - x**3)**3. Used to weight neighboring
     points along the x-axis based on their distance to the current point.
@@ -587,13 +740,18 @@ cdef void tricube(np.ndarray[DTYPE_t, ndim = 1] x):
 
     # fast_array_cube is an elementwise, in-place cubed-power
     # operator.
+    cdef:
+        np.npy_intp n = x.size
+        Py_ssize_t j
+        double tmp
+
     fast_array_cube(x)
-    x[:] = np.negative(x)
-    x += 1
+    for j in range(n):
+        x[j] = 1.0 - x[j]
     fast_array_cube(x)
 
 
-cdef void fast_array_cube(np.ndarray[DTYPE_t, ndim = 1] x):
+cdef void fast_array_cube(double[::1] x):
     """
     A fast, elementwise, in-place cube operator. Called by the
     tricube function.
@@ -606,12 +764,17 @@ cdef void fast_array_cube(np.ndarray[DTYPE_t, ndim = 1] x):
     -------
     Nothing. Changes array elements in-place.
     """
+    cdef:
+        np.npy_intp n = x.size
+        Py_ssize_t j
+        double tmp
 
-    x2 = x*x
-    x *= x2
+    for j in range(n):
+        tmp = x[j]
+        x[j] = tmp * tmp * tmp
 
 
-def bisquare(np.ndarray[DTYPE_t, ndim = 1] x):
+cpdef np.ndarray bisquare(const double[::1] x):
     """
     The bi-square function (1 - x**2)**2.
 
@@ -628,5 +791,15 @@ def bisquare(np.ndarray[DTYPE_t, ndim = 1] x):
     -------
     A 1-D numpy array of residual weights.
     """
+    cdef:
+        np.npy_intp n = x.size
+        np.ndarray out = <np.ndarray>np.empty(n)
+        double* out_data = <double *>np.PyArray_DATA(out)
+        Py_ssize_t j
+        double tmp
 
-    return (1.0 - x**2)**2
+    for j in range(n):
+        tmp = 1.0 - x[j] * x[j]
+        out_data[j] = tmp * tmp
+
+    return out

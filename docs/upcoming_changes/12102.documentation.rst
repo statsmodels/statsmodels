@@ -1,0 +1,4 @@
+- Correct the docstrings of the descriptive empirical likelihood classes:
+  ``ci_mean`` spells its method "nested-brent" and lists the accepted values,
+  the default bounds of ``ci_var`` are described, and ``mv_mean_contour``
+  documents its return. :pr:`12102`

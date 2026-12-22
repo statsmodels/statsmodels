@@ -1,0 +1,4 @@
+- ``BayesGaussMI`` filled in the missing values of the caller's array, or of a
+  DataFrame without copy-on-write, with its draws, so later analyses of the
+  same data saw no missing values. The data are now copied; the imputations
+  are unchanged. :pr:`12120`

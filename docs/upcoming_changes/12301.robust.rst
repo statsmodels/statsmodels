@@ -1,0 +1,6 @@
+- ``MultivariateLS.predict``, ``Factor`` with ``corr`` and
+  ``FactorResults.factor_scoring`` accept pandas data with nullable dtypes
+  (such as ``Float64``, ``Int64`` and pyarrow dtypes) and treat missing values
+  (``pd.NA``) like NaN; before, ``predict`` and ``factor_scoring`` returned
+  object arrays, and the ``fit`` of ``Factor`` with such a ``corr`` raised
+  ``TypeError``. :issue:`12267`, :pr:`12301`

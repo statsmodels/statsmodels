@@ -1,0 +1,5 @@
+- ``DynamicFactor.transform_params`` and ``untransform_params`` with
+  ``error_var=True`` use the error covariance given by the parameters being
+  transformed instead of that of the last update. ``fit`` of a model that had
+  not been updated raised ``LinAlgError``, and other fits depended on earlier
+  calls; fits of models with VAR errors can change. :pr:`12395`

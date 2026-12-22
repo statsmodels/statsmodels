@@ -1,0 +1,4 @@
+- Models and functions that take array-like input now accept pandas nullable
+  dtypes, such as ``Float64`` and ``Int64``, and give the same results as for the
+  equivalent ``float64`` data, with ``pd.NA`` treated as missing. :issue:`12267`,
+  :pr:`12289`

@@ -1,0 +1,7 @@
+- ``statsmodels.robust.hubers_scale`` and
+  ``statsmodels.robust.scale.hubers_scale``, a shared
+  :class:`~statsmodels.robust.scale.HuberScale` instance with the default
+  constants that nothing in statsmodels uses, are deprecated and will be
+  removed after statsmodels 0.18 is released. Accessing them gives a
+  ``FutureWarning``; use ``HuberScale()`` instead. ``hubers_scale`` is no
+  longer in ``statsmodels.robust.__all__``. :pr:`11626`

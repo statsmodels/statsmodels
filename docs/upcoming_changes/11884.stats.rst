@@ -1,0 +1,4 @@
+- The continuity correction of the runs test, used with fewer than 50
+  observations by ``Runs.runs_test``, ``runstest_1samp`` and
+  ``runstest_2samp``, added 0.5 to a difference between the number of runs and
+  its mean in (-0.5, 0.5) instead of setting it to 0. :pr:`11884`
