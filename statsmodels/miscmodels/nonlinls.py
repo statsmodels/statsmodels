@@ -10,6 +10,7 @@ import numpy as np
 from scipy import optimize
 
 from statsmodels.base.model import Model
+from statsmodels.tools.validation import int_like
 
 
 class Results:
@@ -356,8 +357,8 @@ class NonlinearLS(Model):  # or subclass a model
             Number of random starting values to try.
         rvs_generator : callable, optional
             Function to generate random starting values given a `size`
-            keyword. If None, `numpy.random.uniform` with low=-10, high=10
-            is used.
+            keyword. If None, uniform draws between -10 and 10 from a new
+            `numpy.random.Generator` are used.
         nparams : int, optional
             Number of parameters. If None, `self.nparams` is used.
 
@@ -365,21 +366,34 @@ class NonlinearLS(Model):  # or subclass a model
         -------
         ndarray
             Array with one row per try, containing the fitted parameters,
-            residual, and other `leastsq` output concatenated with the
-            random starting values used.
-        """
+            the integer flag ``ier`` of `scipy.optimize.leastsq` (1, 2, 3
+            or 4 if a solution was found) and the starting values, so with
+            ``2 * nparams + 1`` columns.
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           ``fit_random`` raised for every input before. The default
+           starting values are drawn from a new `numpy.random.Generator`
+           instead of the global NumPy random state.
+        """
+        ntries = int_like(ntries, "ntries")
+        nparams = int_like(nparams, "nparams", optional=True)
         if nparams is None:
             nparams = self.nparams
         if rvs_generator is None:
-            rvs = np.random.uniform(low=-10, high=10, size=(ntries, nparams))
+            rng = np.random.default_rng()
+            rvs = rng.uniform(low=-10, high=10, size=(ntries, nparams))
         else:
             rvs = rvs_generator(size=(ntries, nparams))
 
-        results = np.array([np.r_[self.fit_minimal(rv), rv] for rv in rvs])
+        results = []
+        for rv in rvs:
+            params, ier = self.fit_minimal(rv)
+            results.append(np.r_[params, ier, rv])
         # selct best results and check how many solutions are within 1e-6 of best
-        # not sure what leastsq returns
-        return results
+        return np.array(results)
 
     def jac_predict(self, params):
         """

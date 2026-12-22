@@ -1,0 +1,4 @@
+- :class:`~statsmodels.stats.multicomp.MultiComparison`,
+  :class:`~statsmodels.stats.multicomp.TukeyHSDResults` and
+  :func:`~statsmodels.stats.multicomp.tukeyhsd` leave the sandbox;
+  ``TukeyHSDResults`` is new in ``statsmodels.stats.multicomp``. :pr:`11892`

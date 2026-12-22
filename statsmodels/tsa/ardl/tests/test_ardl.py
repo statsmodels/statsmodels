@@ -11,11 +11,15 @@ from pandas.testing import assert_index_equal
 import pytest
 from scipy import stats
 
+from statsmodels import option_context
 from statsmodels.datasets import danish_data, longley
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import OLS
 from statsmodels.stats.diagnostic import acorr_ljungbox
-from statsmodels.tools.sm_exceptions import SpecificationWarning
+from statsmodels.tools.sm_exceptions import (
+    LabelMatchingWarning,
+    SpecificationWarning,
+)
 from statsmodels.tsa.ar_model import AutoReg
 from statsmodels.tsa.ardl import model as ardl_model
 from statsmodels.tsa.ardl.model import (
@@ -2069,6 +2073,35 @@ def test_ardl_missing_values():
         ARDL(y_nan, 1, x, 1, missing="x")
 
 
+@pytest.mark.parametrize("fixed_type", ["ndarray", "dataframe"])
+@pytest.mark.parametrize("nan_in", ["endog", "exog"])
+def test_ardl_missing_drop_fixed(fixed_type, nan_in):
+    # missing="drop" drops the rows with NaN in endog or exog from fixed too
+    y, x = _contract_ardl_data()
+    z = np.random.default_rng(20261220).standard_normal((120, 2))
+    if fixed_type == "dataframe":
+        z = pd.DataFrame(z, columns=["z0", "z1"])
+    y, x = y.copy(), x.copy()
+    if nan_in == "endog":
+        y[[5, 60]] = np.nan
+    else:
+        x[[7, 60], [0, 1]] = np.nan
+    keep = np.isfinite(y) & np.isfinite(x).all(axis=1)
+    z_keep = z[keep]
+    mod = ARDL(y, 1, x, 1, fixed=z, missing="drop")
+    expected = ARDL(y[keep], 1, x[keep], 1, fixed=z_keep)
+    assert mod.exog_names == expected.exog_names
+    assert_allclose(mod.fit().params, expected.fit().params, rtol=1e-12)
+    # A fixed with only the kept rows works as before
+    res = ARDL(y, 1, x, 1, fixed=z_keep, missing="drop").fit()
+    assert_allclose(res.params, expected.fit().params, rtol=1e-12)
+    # UECM.from_ardl uses the model's endog, exog and fixed
+    uecm = UECM.from_ardl(mod)
+    uecm_expected = UECM.from_ardl(expected)
+    assert uecm.exog_names == uecm_expected.exog_names
+    assert_allclose(uecm.fit().params, uecm_expected.fit().params, rtol=1e-12)
+
+
 @pytest.mark.parametrize("form", ["ndarray", "list", "dataframe", "1d", "series"])
 def test_ardl_fixed_input_forms(form):
     # fixed is documented as array_like and is included without lags
@@ -3420,3 +3453,45 @@ def test_ardl_predict_dynamic_does_not_modify_model(method, dynamic, start):
     assert_allclose(after, before, rtol=1e-12)
     fresh = ARDL(y, [1, 2], x, 1, trend="c").fit()
     assert_allclose(after, fresh.predict(start, 20), rtol=1e-12)
+
+
+@pytest.mark.parametrize("rows", [3, 5])
+@pytest.mark.parametrize("call", ["forecast", "predict"])
+def test_exog_oos_labels(call, rows):
+    # The rows of a labelled exog_oos are paired with the forecast periods by
+    # position, with a warning where matching them by label changes the
+    # forecasts. Its columns are selected by name.
+    rng = np.random.default_rng(20261221)
+    index = pd.date_range("2000-01-01", periods=60, freq="MS")
+    exog = pd.DataFrame(
+        rng.standard_normal((60, 2)), index=index, columns=["a", "b"]
+    )
+    endog = exog["a"] - 0.5 * exog["b"] + rng.standard_normal(60)
+    future = pd.date_range(index[-1], periods=rows + 1, freq="MS")[1:]
+    new = pd.DataFrame(
+        rng.standard_normal((rows, 2)), index=future, columns=["a", "b"]
+    )
+    res = ARDL(endog, 1, exog, 1).fit()
+
+    def predict(exog_oos):
+        if call == "forecast":
+            return res.forecast(3, exog=exog_oos)
+        return res.predict(start=60, end=62, exog_oos=exog_oos)
+
+    reordered = new.iloc[::-1]
+    with pytest.warns(LabelMatchingWarning, match=f"ARDLResults.{call}") as rec:
+        actual = predict(reordered)
+    found = [w for w in rec if issubclass(w.category, LabelMatchingWarning)]
+    assert [w.filename for w in found] == [__file__]
+    positional = predict(reordered.set_axis(new.index))
+    assert_allclose(actual, positional, rtol=1e-12)
+    with option_context("future.match_labels", True):
+        actual = predict(reordered)
+        assert_allclose(actual, predict(new), rtol=1e-12)
+        other = new.set_axis(pd.date_range("1990-01-01", periods=rows, freq="MS"))
+        with pytest.raises(ValueError, match="different labels"):
+            predict(other)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            actual = predict(reordered[["b", "a"]].reset_index(drop=True))
+    assert_allclose(actual, positional, rtol=1e-12)

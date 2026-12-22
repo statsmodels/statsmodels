@@ -14,6 +14,50 @@ from scipy import stats
 
 from statsmodels.distributions.copula.copulas import Copula
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation.validation import _to_float
+
+
+def _spearmans_rho_t(corr, df, n=400):
+    """Spearman's rho of the bivariate Student t copula.
+
+    Parameters
+    ----------
+    corr : float
+        Correlation coefficient of the bivariate t distribution.
+    df : float
+        Degrees of freedom of the t distribution.
+    n : int
+        Number of Gauss-Legendre nodes in each of the two integrals.
+
+    Returns
+    -------
+    float
+        Spearman's rho, ``12 E[F(X) F(Y)] - 3`` where ``F`` is the cdf of
+        the univariate t distribution and ``(X, Y)`` is bivariate t.
+
+    Notes
+    -----
+    The conditional distribution of ``Y`` given ``X = x`` is a location-scale
+    t distribution with ``df + 1`` degrees of freedom, with location
+    ``corr * x`` and squared scale ``(df + x**2) * (1 - corr**2) / (df + 1)``.
+    The expectation is computed as a double integral over the unit square,
+    in the quantile of ``X`` and in the quantile of the conditional
+    distribution, using Gauss-Legendre quadrature. The absolute error is
+    smaller than 1e-5 for ``df >= 1``.
+    """
+    if abs(corr) >= 1:
+        return float(np.sign(corr))
+    nodes, weights = np.polynomial.legendre.leggauss(n)
+    prob = (nodes + 1) / 2
+    weights = weights / 2
+    x = stats.t.ppf(prob, df)
+    q = stats.t.ppf(prob, df + 1)
+    scale = np.sqrt((df + x**2) * (1 - corr**2) / (df + 1))
+    arg = corr * x[:, None] + scale[:, None] * q[None, :]
+    # expected value of F(Y) given X = x
+    cond = stats.t.cdf(arg, df) @ weights
+    return float(12 * np.sum(weights * prob * cond) - 3)
 
 
 class EllipticalCopula(Copula):
@@ -94,7 +138,7 @@ class EllipticalCopula(Copula):
             Copula pdf evaluated at points ``u``.
         """
         self._handle_args(args)
-        ppf = self.distr_uv.ppf(u)
+        ppf = self.distr_uv.ppf(_to_float(u))
         mv_pdf_ppf = self.distr_mv.pdf(ppf)
 
         return mv_pdf_ppf / np.prod(self.distr_uv.pdf(ppf), axis=-1)
@@ -132,7 +176,7 @@ class EllipticalCopula(Copula):
             Copula cdf evaluated at points ``u``.
         """
         self._handle_args(args)
-        ppf = self.distr_uv.ppf(u)
+        ppf = self.distr_uv.ppf(_to_float(u))
         rng = check_random_state(rng)
         try:
             # Modern SciPy supports this and is needed to avoid global random state
@@ -157,6 +201,7 @@ class EllipticalCopula(Copula):
         """
         if corr is None:
             corr = self.corr
+        corr = array_like(corr, "corr", mindim=0)
         if corr.shape == (2, 2):
             corr = corr[0, 1]
         rho = 2 * np.arcsin(corr) / np.pi
@@ -176,6 +221,7 @@ class EllipticalCopula(Copula):
             Pearson correlation coefficient for given tau in elliptical
             copula. This can be used as parameter for an elliptical copula.
         """
+        tau = array_like(tau, "tau", mindim=0)
         corr = np.sin(tau * np.pi / 2)
         return corr
 
@@ -195,7 +241,7 @@ class EllipticalCopula(Copula):
             (k_dim == 2) this is a scalar; if k_dim > 2, then the full
             k_dim x k_dim matrix of pairwise correlations is returned.
         """
-        x = np.asarray(data)
+        x = array_like(data, "data", dtype=np.floating)
 
         if x.shape[1] == 2:
             tau = stats.kendalltau(x[:, 0], x[:, 1])[0]
@@ -291,10 +337,10 @@ class GaussianCopula(EllipticalCopula):
 
         Returns
         -------
-        lower : float
+        lower : int
             Lower tail dependence coefficient, always 0 for the Gaussian
             copula.
-        upper : float
+        upper : int
             Upper tail dependence coefficient, always 0 for the Gaussian
             copula.
         """
@@ -316,8 +362,10 @@ class StudentTCopula(EllipticalCopula):
         bivariate case, ``corr`` can be a scalar and is then considered as
         the correlation coefficient. If ``corr`` is None, then the scatter
         matrix is the identity matrix.
-    df : float, optional
-        Degrees of freedom of the multivariate t distribution.
+    df : float
+        Degrees of freedom of the multivariate t distribution. The default
+        ``None`` creates an instance that cannot be used, ``df`` is required
+        to use the methods of the copula.
     k_dim : int, optional
         Dimension, number of components in the multivariate random variable.
 
@@ -330,6 +378,11 @@ class StudentTCopula(EllipticalCopula):
     The ``args`` keyword is provided for a consistent interface across
     copulas.
 
+    .. versionchanged:: 0.16.0
+
+       An integer `df` is converted to double. With an int8, uint8 or int16
+       `df` the results could be wrong.
+
     References
     ----------
     .. [1] Joe, Harry, 2014, Dependence modeling with copulas. CRC press.
@@ -338,6 +391,8 @@ class StudentTCopula(EllipticalCopula):
 
     def __init__(self, corr=None, df=None, k_dim=2):
         super().__init__(k_dim=k_dim)
+        # small integer types overflow in the t distributions
+        df = _to_float(df)
         if corr is None:
             corr = np.eye(k_dim)
         elif k_dim == 2 and np.size(corr) == 1:
@@ -379,27 +434,36 @@ class StudentTCopula(EllipticalCopula):
         """
         Bivariate Spearman's rho based on correlation coefficient.
 
-        Joe (2014) p. 182
-
         Parameters
         ----------
-        corr : float, optional
+        corr : float or array_like, optional
             Pearson correlation. If corr is None, then the correlation will be
-            taken from the copula attribute.
+            taken from the copula attribute. A 2 by 2 matrix is replaced by
+            its off-diagonal element.
 
         Returns
         -------
         float or ndarray
             Spearman's rho that corresponds to pearson correlation in the
-            elliptical copula.
+            Student t copula with the degrees of freedom of the copula.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+           Spearman's rho is computed by numerical integration for the
+           degrees of freedom of the copula. Previously the formula of the
+           Gaussian copula, ``6 * arcsin(corr / 2) / pi`` was used which is
+           the limit for infinite degrees of freedom. The absolute error of
+           the numerical integration is smaller than 1e-5.
         """
         if corr is None:
             corr = self.corr
+        corr = np.asarray(corr)
         if corr.shape == (2, 2):
             corr = corr[0, 1]
 
-        tau = 6 * np.arcsin(corr / 2) / np.pi
-        return tau
+        rho = np.vectorize(_spearmans_rho_t, otypes=[float])(corr, self.df)
+        return rho[()]
 
     def dependence_tail(self, corr=None):
         """
@@ -424,6 +488,7 @@ class StudentTCopula(EllipticalCopula):
         """
         if corr is None:
             corr = self.corr
+        corr = array_like(corr, "corr", mindim=0)
         if corr.shape == (2, 2):
             corr = corr[0, 1]
 

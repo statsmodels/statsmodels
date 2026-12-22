@@ -1,0 +1,4 @@
+- ``GMM`` and ``GMMResults``, for models defined by moment conditions, leave
+  the sandbox for the new module :mod:`statsmodels.base.gmm`, and ``IVGMM``,
+  ``NonlinearIVGMM`` and ``IVGMMResults`` for
+  :mod:`statsmodels.regression.gmm`. :pr:`11911`

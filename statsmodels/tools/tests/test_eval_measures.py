@@ -5,12 +5,14 @@ Created on Tue Nov 08 22:28:48 2011
 """
 
 from contextlib import ExitStack, contextmanager
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
 import pytest
 
+from statsmodels import option_context
 from statsmodels.tools.eval_measures import (
     aic,
     aic_sigma,
@@ -32,6 +34,7 @@ from statsmodels.tools.eval_measures import (
     stde,
     vare,
 )
+from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 from statsmodels.tools.testing import warns_or_none
 
 
@@ -60,22 +63,25 @@ def test_eval_measures():
     loc = np.where(x != 0)
     err[loc] /= x[loc]
     err[np.where(x == 0)] = np.nan
-    expected = np.sqrt(np.nanmean(err**2, 0) * 100)
+    expected = np.sqrt(np.nanmean(err**2, 0)) * 100
     assert_almost_equal(rmspe(x, y), expected)
     err[np.where(np.isnan(err))] = 0.0
-    expected = np.sqrt(np.nanmean(err**2, 0) * 100)
+    expected = np.sqrt(np.nanmean(err**2, 0)) * 100
     assert_almost_equal(rmspe(x, y, zeros=0), expected)
+
+    # a 10 % prediction error must produce 10.0
+    assert_almost_equal(rmspe(np.array([100.0, 100.0]), np.array([90.0, 110.0])), 10.0)
 
     # integer input must not truncate the percentage errors
     y_int, y_hat_int = np.array([2, 4]), np.array([1, 3])
-    expected = np.sqrt(np.mean(np.array([1 / 2, 1 / 4]) ** 2) * 100)
+    expected = np.sqrt(np.mean(np.array([1 / 2, 1 / 4]) ** 2)) * 100
     assert_almost_equal(rmspe(y_int, y_hat_int), expected)
     assert_almost_equal(rmspe(y_int, y_hat_int), rmspe(y_int * 1.0, y_hat_int))
     # a zero in integer y uses ``zeros``, nan could not be stored in an int array
     y_int = np.array([0, 4])
-    assert_almost_equal(rmspe(y_int, y_hat_int), np.sqrt((1 / 4) ** 2 * 100))
+    assert_almost_equal(rmspe(y_int, y_hat_int), np.sqrt((1 / 4) ** 2) * 100)
     assert_almost_equal(
-        rmspe(y_int, y_hat_int, zeros=0), np.sqrt(np.mean([0, (1 / 4) ** 2]) * 100)
+        rmspe(y_int, y_hat_int, zeros=0), np.sqrt(np.mean([0, (1 / 4) ** 2])) * 100
     )
 
     assert_equal(maxabs(x, y), np.array([14.0, 15.0, 16.0, 17.0, 18.0]))
@@ -310,3 +316,175 @@ def test_iqr_keeps_singleton_dimensions(axis, expected_shape):
     assert res.shape == expected_shape
     expected = iqr(x1[:, 0], x2[:, 0], axis=0 if axis == 0 else -1)
     assert_allclose(res, np.expand_dims(expected, 1 if axis == -1 else 0), rtol=1e-14)
+
+
+@pytest.mark.parametrize(
+    "dtype, x1, x2",
+    [
+        pytest.param(
+            np.int16, [1000, 2000, 3000], [1000, 1000, 1000], id="int16"
+        ),
+        pytest.param(np.uint8, [1, 2, 3], [3, 2, 1], id="uint8"),
+        pytest.param(
+            np.bool_, [True, False, True], [False, False, True], id="bool"
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "measure",
+    [bias, iqr, maxabs, meanabs, medianabs, medianbias, mse, rmse, rmspe, vare, stde],
+)
+def test_measures_narrow_integer_input(measure, dtype, x1, x2):
+    # The difference, or its square, used to be computed in the input dtype,
+    # so it wrapped around for narrow integer types, GH 11500
+    x1 = np.array(x1, dtype=dtype)
+    x2 = np.array(x2, dtype=dtype)
+    expected = measure(x1.astype(np.float64), x2.astype(np.float64))
+    res = measure(x1, x2)
+    assert_allclose(res, expected, rtol=1e-14)
+    assert np.asarray(res).dtype == np.float64
+
+
+@pytest.mark.filterwarnings("ignore:the matrix subclass")
+def test_rmspe_matrix_input():
+    # array_like converts a subclass to an ndarray, as np.asarray does, so the
+    # flat iterator of a 2-D matrix no longer raises, GH 11502
+    x1 = np.matrix([[1.0, 2.0], [3.0, 4.0]])
+    x2 = np.matrix([[1.5, 2.5], [3.5, 4.5]])
+    expected = rmspe(np.asarray(x1), np.asarray(x2))
+    assert_equal(rmspe(x1, x2), expected)
+
+
+# Labelled inputs. x2 is paired with x1 by position, with a
+# LabelMatchingWarning where matching its index (and the columns of a
+# DataFrame) to those of x1 changes the result, and matched with the option
+# future.match_labels on. The expected values are those of the inputs put in
+# order by hand.
+LABEL_FUNCS = [
+    mse,
+    rmse,
+    rmspe,
+    maxabs,
+    meanabs,
+    medianabs,
+    bias,
+    medianbias,
+    vare,
+    stde,
+    iqr,
+]
+LABEL_INDEX = pd.Index([f"r{i}" for i in range(25)])
+LABEL_PERM = np.random.default_rng(1221).permutation(25)
+
+
+def _label_values():
+    rng = np.random.default_rng(20261221)
+    return 3 + rng.standard_normal(25), 3 + rng.standard_normal(25)
+
+
+def _check_label_warnings(record, count=1):
+    found = [w for w in record if issubclass(w.category, LabelMatchingWarning)]
+    assert [w.filename for w in found] == [__file__] * count
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize(
+    "case", ["identical", "default index", "array", "list", "length 1"]
+)
+@pytest.mark.parametrize("func", LABEL_FUNCS)
+def test_labels_unchanged(func, case, option):
+    x1, x2 = _label_values()
+    expected = func(x1, x2)
+    s1 = pd.Series(x1, index=LABEL_INDEX)
+    s2 = {
+        "identical": pd.Series(x2, index=LABEL_INDEX),
+        "default index": pd.Series(x2),
+        "array": x2,
+        "list": list(x2),
+        # broadcast, paired by position
+        "length 1": pd.Series(x2[:1], index=["r3"]),
+    }[case]
+    if case == "length 1":
+        expected = func(x1, x2[:1])
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        actual = func(s1, s2)
+    assert_allclose(actual, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("default", [False, True], ids=["labels", "default index"])
+@pytest.mark.parametrize("func", LABEL_FUNCS)
+def test_labels_reordered(func, default):
+    x1, x2 = _label_values()
+    index = None if default else LABEL_INDEX
+    s1 = pd.Series(x1, index=index)
+    s2 = pd.Series(x2, index=index).iloc[LABEL_PERM]
+    positional = func(x1, x2[LABEL_PERM])
+    with pytest.warns(LabelMatchingWarning, match=f"{func.__name__} pairs") as rec:
+        actual = func(s1, s2)
+    _check_label_warnings(rec)
+    assert_allclose(actual, positional, rtol=1e-12)
+    with option_context("future.match_labels", True):
+        actual = func(s1, s2)
+    assert_allclose(actual, func(x1, x2), rtol=1e-12)
+    if func is not bias:
+        # The mean of the differences does not depend on how they are paired
+        assert not np.allclose(positional, func(x1, x2))
+
+
+@pytest.mark.parametrize("func", LABEL_FUNCS)
+def test_labels_different(func):
+    x1, x2 = _label_values()
+    s1 = pd.Series(x1, index=LABEL_INDEX)
+    s2 = pd.Series(x2, index=[f"s{i}" for i in range(25)])
+    with pytest.warns(LabelMatchingWarning, match="different labels") as rec:
+        actual = func(s1, s2)
+    _check_label_warnings(rec)
+    assert_allclose(actual, func(x1, x2), rtol=1e-12)
+    with option_context("future.match_labels", True):
+        with pytest.raises(ValueError, match="different labels"):
+            func(s1, s2)
+
+
+@pytest.mark.parametrize("axis", [0, 1, None])
+@pytest.mark.parametrize("how", ["rows", "columns", "both"])
+@pytest.mark.parametrize("func", [mse, iqr])
+def test_labels_dataframes(func, how, axis):
+    # The rows and the columns are matched, whatever the axis of the result
+    rng = np.random.default_rng(20261221)
+    columns = ["a", "b", "c"]
+    df1 = pd.DataFrame(rng.standard_normal((25, 3)), LABEL_INDEX, columns)
+    df2 = pd.DataFrame(rng.standard_normal((25, 3)), LABEL_INDEX, columns)
+    reordered = df2
+    if how in ("rows", "both"):
+        reordered = reordered.iloc[LABEL_PERM]
+    if how in ("columns", "both"):
+        reordered = reordered[["c", "a", "b"]]
+    positional = func(df1.to_numpy(), reordered.to_numpy(), axis=axis)
+    count = 2 if how == "both" else 1
+    with pytest.warns(LabelMatchingWarning, match=f"{func.__name__} pairs") as rec:
+        actual = func(df1, reordered, axis=axis)
+    _check_label_warnings(rec, count)
+    assert_allclose(actual, positional, rtol=1e-12)
+    expected = func(df1.to_numpy(), df2.to_numpy(), axis=axis)
+    with option_context("future.match_labels", True):
+        actual = func(df1, reordered, axis=axis)
+    assert isinstance(actual, (float, np.ndarray))
+    assert_allclose(actual, expected, rtol=1e-12)
+
+
+def test_labels_dataframe_column_broadcast():
+    # A single column is broadcast against the columns, its rows are matched
+    rng = np.random.default_rng(20261221)
+    df1 = pd.DataFrame(rng.standard_normal((25, 3)), LABEL_INDEX, ["a", "b", "c"])
+    col = pd.DataFrame({"z": rng.standard_normal(25)}, index=LABEL_INDEX)
+    reordered = col.iloc[LABEL_PERM]
+    with pytest.warns(LabelMatchingWarning, match="mse pairs"):
+        actual = mse(df1, reordered)
+    assert_allclose(actual, mse(df1.to_numpy(), reordered.to_numpy()))
+    with option_context("future.match_labels", True):
+        actual = mse(df1, reordered)
+        assert_allclose(actual, mse(df1.to_numpy(), col.to_numpy()))
+        other = df1.set_axis(["x", "y", "z"], axis=1)
+        with pytest.raises(ValueError, match="different labels"):
+            mse(df1, other)

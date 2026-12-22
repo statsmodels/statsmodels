@@ -1,0 +1,4 @@
+- The docstring of ``Tweedie.loglike_obs`` states that, with ``eql=True``, the
+  log-likelihood is an approximation of the density for positive ``endog``, so
+  the log-likelihood, AIC and BIC are not comparable with those of
+  ``eql=False`` or of another family. :pr:`11238`

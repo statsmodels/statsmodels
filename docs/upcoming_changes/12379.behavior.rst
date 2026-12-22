@@ -1,0 +1,7 @@
+- The tests, confidence and tolerance intervals and power functions of
+  ``statsmodels.stats.rates`` return Series or DataFrames, with the index of
+  the pandas arguments, for pandas input, also for the result attributes
+  that repeat an argument. Pandas arguments are used by position; Series
+  with different indexes give ndarray results. Before, most results were
+  ndarrays, and ``test_poisson`` and some interval methods aligned Series
+  by label. :pr:`12379`

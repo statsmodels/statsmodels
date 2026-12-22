@@ -2,6 +2,7 @@ from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -684,6 +685,179 @@ def test_get_linear_constraints_empty_list(engine):
     mgr = FormulaManager(engine=engine)
     with pytest.raises(ValueError, match="Constraints must be non-empty"):
         mgr.get_linear_constraints([], ["Intercept", "x1"])
+
+
+@pytest.mark.parametrize(
+    "constraint, matrix, values",
+    [
+        ("x1 = -0.7", [[0, 1, 0]], [-0.7]),
+        ("x1 = - 0.7", [[0, 1, 0]], [-0.7]),
+        ("x1 = -x2", [[0, 1, 1]], [0]),
+        ("x1 + x2 = -1", [[0, 1, 1]], [-1]),
+        ("x1 = -2 * x2 + 1", [[0, 1, 2]], [1]),
+        ("x1 = 0.7, -x2 = 0.1", [[0, 1, 0], [0, 0, -1]], [0.7, 0.1]),
+        ("x1 = 0.7,-x2 = 0.1", [[0, 1, 0], [0, 0, -1]], [0.7, 0.1]),
+        (["x1 = -0.7", "-x2 = 0.1"], [[0, 1, 0], [0, 0, -1]], [-0.7, 0.1]),
+        # Accepted by both engines before
+        ("x1 - x2 = 0", [[0, 1, -1]], [0]),
+        ("x1 = 1 - x2", [[0, 1, 1]], [1]),
+        ("-x1 = 0.7", [[0, -1, 0]], [0.7]),
+        ("x1 = (-0.7)", [[0, 1, 0]], [-0.7]),
+    ],
+)
+def test_get_linear_constraints_unary_minus(engine, constraint, matrix, values):
+    # formulaic raised FormulaSyntaxError for a minus directly after "=" or ","
+    names = ["Intercept", "x1", "x2"]
+    lc = FormulaManager(engine=engine).get_linear_constraints(constraint, names)
+    np.testing.assert_allclose(lc.constraint_matrix, matrix)
+    np.testing.assert_allclose(
+        lc.constraint_values, np.asarray(values, dtype=float)[:, None]
+    )
+
+
+def test_get_linear_constraints_unary_minus_names(engine):
+    # A "," or "-" inside a name is part of the name, not an operator
+    names = ["Intercept", "C(g)[T.b]", "np.clip(x, -1, 1)", "x.1"]
+    lc = FormulaManager(engine=engine).get_linear_constraints(
+        "np.clip(x, -1, 1) = -C(g)[T.b], x.1 = -0.5", names
+    )
+    np.testing.assert_allclose(lc.constraint_matrix, [[0, 1, 1, 0], [0, 0, 0, 1]])
+    np.testing.assert_allclose(lc.constraint_values, [[0], [-0.5]])
+
+
+SIGNS_AND_NUMBERS = [
+    # A sign after any operator
+    ("x1 + -x2 = 0", [[0, 1, -1]], [0]),
+    ("x1 = 2 * -x2", [[0, 1, 2]], [0]),
+    ("x1 = +0.7", [[0, 1, 0]], [0.7]),
+    ("x1 - -x2 = 0", [[0, 1, 1]], [0]),
+    ("x1 - - x2 = 0", [[0, 1, 1]], [0]),
+    ("x1 = +-x2", [[0, 1, 1]], [0]),
+    ("x1 = --x2", [[0, 1, -1]], [0]),
+    ("--x1 = 1", [[0, 1, 0]], [1]),
+    ("x1 = 0.7, +x2 = -0.1", [[0, 1, 0], [0, 0, 1]], [0.7, -0.1]),
+    ("x1 = -(x2 + 1)", [[0, 1, 1]], [-1]),
+    ("x1 = x2 / -2", [[0, 1, 0.5]], [0]),
+    # A sign applies to the products and quotients that follow it
+    ("x2 / -2 * 4 = x1", [[0, -1, -0.125]], [0]),
+    ("x2 / +2 * 4 = x1", [[0, -1, 0.125]], [0]),
+    ("x2 / - -2 * 4 = x1", [[0, -1, 0.125]], [0]),
+    ("x1 = 2 * -x2 * -3 + 1", [[0, 1, -6]], [1]),
+    ("x1 + -x2 * 2 = 1", [[0, 1, -2]], [1]),
+    # Numbers in scientific notation
+    ("x1 = 1e-3", [[0, 1, 0]], [0.001]),
+    ("x1 = 1e3", [[0, 1, 0]], [1000]),
+    ("x1 = 1.5E+2", [[0, 1, 0]], [150]),
+    ("x1 = .5e-3 * x2", [[0, 1, -0.0005]], [0]),
+    ("2e-1 * x1 = -1e-30", [[0, 0.2, 0]], [-1e-30]),
+    ("x1 = 2 * -1e-3 * x2", [[0, 1, 0.002]], [0]),
+    ("x1 = 0.30000000000000004e1", [[0, 1, 0]], [3.0000000000000004]),
+]
+
+
+@pytest.mark.parametrize("constraint, matrix, values", SIGNS_AND_NUMBERS)
+def test_get_linear_constraints_signs_and_numbers(engine, constraint, matrix, values):
+    # formulaic raised FormulaSyntaxError for a sign after an operator other
+    # than "=" and "," (unknown operators "+-", "*-", "=+"), and KeyError for
+    # a number in scientific notation ("1e" read as a name)
+    names = ["Intercept", "x1", "x2"]
+    lc = FormulaManager(engine=engine).get_linear_constraints(constraint, names)
+    np.testing.assert_allclose(lc.constraint_matrix, matrix, rtol=1e-15)
+    np.testing.assert_allclose(
+        lc.constraint_values, np.asarray(values, dtype=float)[:, None], rtol=1e-15
+    )
+
+
+@require_patsy
+@require_formulaic
+@pytest.mark.parametrize(
+    "constraint",
+    [case[0] for case in SIGNS_AND_NUMBERS]
+    + ["x1 = -0.7", "x1 = 0.7, -x2 = 0.1", "x1 = -2 * x2 + 1", "-x1 = 1e2"],
+)
+def test_get_linear_constraints_signs_and_numbers_engines(constraint):
+    # Both engines give the same floats
+    names = ["Intercept", "x1", "x2"]
+    lc_p = FormulaManager(engine="patsy").get_linear_constraints(constraint, names)
+    lc_f = FormulaManager(engine="formulaic").get_linear_constraints(constraint, names)
+    np.testing.assert_array_equal(lc_f.constraint_matrix, lc_p.constraint_matrix)
+    np.testing.assert_array_equal(lc_f.constraint_values, lc_p.constraint_values)
+
+
+def test_get_linear_constraints_signs_and_numbers_names(engine):
+    # Signs and numbers inside a name are part of the name
+    names = ["Intercept", "np.clip(x, -1e-3, 1)", "x.1"]
+    lc = FormulaManager(engine=engine).get_linear_constraints(
+        "np.clip(x, -1e-3, 1) = 2 * -x.1, x.1 = +1e-3", names
+    )
+    np.testing.assert_allclose(lc.constraint_matrix, [[0, 1, 2], [0, 0, 1]])
+    np.testing.assert_allclose(lc.constraint_values, [[0], [0.001]], rtol=1e-15)
+
+
+@require_formulaic
+def test_get_linear_constraints_signs_quoted_names():
+    # formulaic's quoted names keep their backticks, also a name such as 1e3
+    names = ["Intercept", "a b", "1e3", "x"]
+    lc = FormulaManager(engine="formulaic").get_linear_constraints(
+        "x = -`a b` * 2 + `1e3`, `1e3` = 1e3 * -x", names
+    )
+    np.testing.assert_allclose(lc.constraint_matrix, [[0, 2, -1, 1], [0, 0, 1, 1000]])
+    np.testing.assert_allclose(lc.constraint_values, [[0], [0]])
+
+
+@require_formulaic
+@pytest.mark.parametrize(
+    "constraint, operator",
+    [("x1 = -", "=-"), ("x1 = 2 * -", "*-"), ("x1 == x2", "=="), ("x1 = *-x2", "=*-")],
+)
+def test_get_linear_constraints_signs_invalid(constraint, operator):
+    # Invalid operators are not rewritten, and formulaic reports them
+    from formulaic.errors import FormulaSyntaxError
+
+    message = re.escape(f"Unknown operator '{operator}'")
+    with pytest.raises(FormulaSyntaxError, match=message):
+        FormulaManager(engine="formulaic").get_linear_constraints(
+            constraint, ["Intercept", "x1", "x2"]
+        )
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+def test_t_test_wald_test_unary_minus(engine, monkeypatch):
+    # String t_test and wald_test raised FormulaSyntaxError with formulaic
+    import statsmodels.formula.api as smf
+
+    monkeypatch.setattr(statsmodels.formula.options, "formula_engine", engine)
+    rng = np.random.default_rng(0)
+    data = pd.DataFrame(
+        {
+            "y": rng.standard_normal(50),
+            "x1": rng.standard_normal(50),
+            "x2": rng.standard_normal(50),
+            "g": rng.choice(["a", "b"], 50),
+        }
+    )
+    res = smf.ols("y ~ x1 + np.clip(x2, -1, 1) + C(g)", data).fit()
+    names = list(res.model.exog_names)
+    params = np.asarray(res.params)
+    cov = np.asarray(res.cov_params())
+    r_matrix = np.zeros((2, len(names)))
+    r_matrix[0, names.index("x1")] = 1
+    r_matrix[1, names.index("np.clip(x2, -1, 1)")] = 1
+    r_matrix[1, names.index("C(g)[T.b]")] = 1
+    q_matrix = np.array([-0.7, 0.0])
+    diff = r_matrix @ params - q_matrix
+    r_cov = r_matrix @ cov @ r_matrix.T
+
+    constraints = "x1 = -0.7, np.clip(x2, -1, 1) = -C(g)[T.b]"
+    tt = res.t_test(constraints)
+    np.testing.assert_allclose(tt.effect, r_matrix @ params, rtol=1e-12)
+    np.testing.assert_allclose(
+        np.ravel(tt.tvalue), diff / np.sqrt(np.diag(r_cov)), rtol=1e-10
+    )
+    wt = res.wald_test(constraints, use_f=False, scalar=True)
+    np.testing.assert_allclose(
+        wt.statistic, diff @ np.linalg.solve(r_cov, diff), rtol=1e-10
+    )
 
 
 @no_formulaic

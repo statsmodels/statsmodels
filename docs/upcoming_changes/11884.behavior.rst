@@ -1,0 +1,4 @@
+- With the default ``correction=True`` and fewer than 50 observations, the
+  runs tests return z = 0 and a p-value of 1 when the number of runs is within
+  0.5 of its mean, about 15% of samples of 20 observations under the null
+  hypothesis. Their statistics and p-values change. :pr:`11884`

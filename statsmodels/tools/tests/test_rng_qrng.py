@@ -1,3 +1,5 @@
+from statsmodels.compat.scipy import SEED_RNG
+
 import contextlib
 import warnings
 
@@ -64,7 +66,7 @@ def test_generator_instance_passthrough():
 def test_qmc_engine_passthrough():
     if not hasattr(stats, "qmc"):
         pytest.skip("scipy.stats.qmc not available")
-    engine = stats.qmc.Sobol(d=2, seed=0)
+    engine = stats.qmc.Sobol(d=2, **{SEED_RNG: 0})
     out = check_random_state(engine)
     assert out is engine
 

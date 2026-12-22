@@ -1,0 +1,4 @@
+- ``Probit`` with a pandas Series as ``offset`` can be fit with the default
+  Newton method, which raised a ``ValueError``. The ``offset`` of ``Logit``
+  and ``Probit`` and the ``offset`` of their ``predict`` are converted to an
+  ndarray. :pr:`11974`

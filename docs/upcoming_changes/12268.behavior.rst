@@ -1,0 +1,9 @@
+- The bootstrap standard errors of ``OaxacaBlinder.two_fold``,
+  ``three_fold`` and ``variance`` are the standard deviation of all
+  replications by default. They were the standard deviation without the 1%
+  smallest and largest replications (``conf=0.99``), which understates the
+  standard error, by about 6.5% when the replications are normally
+  distributed, so the default standard errors rise. A ``conf`` below 1
+  drops the same number of replications at each end and divides their
+  standard deviation by that of the standard normal distribution
+  truncated at its ``1 - conf`` and ``conf`` quantiles. :pr:`12268`

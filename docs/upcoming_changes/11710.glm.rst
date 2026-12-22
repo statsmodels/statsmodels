@@ -1,0 +1,3 @@
+- ``OrdinalGEE.from_formula`` and ``NominalGEE.from_formula`` work with data
+  that has missing values, whose rows are dropped by default. They raised a
+  ``ValueError``. :pr:`11710`

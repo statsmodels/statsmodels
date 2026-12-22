@@ -89,3 +89,19 @@ def test_fit_kwargs():
         p.params, cov_type="oim"
     )
     assert_allclose(res.bse, expected.bse, rtol=1e-8)
+
+
+def test_fit_kwargs_unchanged():
+    # disp=0 was added to the dictionary of the caller
+    endog = lake.copy()
+    endog = endog - endog.mean()
+    fit_kwargs = {"maxiter": 100}
+    p, _ = statespace(
+        endog, order=(1, 0, 0), include_constant=False, fit_kwargs=fit_kwargs
+    )
+    assert fit_kwargs == {"maxiter": 100}
+    p2, _ = statespace(
+        endog, order=(1, 0, 0), include_constant=False, fit_kwargs=fit_kwargs
+    )
+    assert fit_kwargs == {"maxiter": 100}
+    assert_allclose(p2.params, p.params, rtol=1e-13)

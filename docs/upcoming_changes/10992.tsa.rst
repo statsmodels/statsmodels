@@ -1,0 +1,5 @@
+- ``VARResults.plot_forecast`` swapped the lower and upper forecast bands in
+  its call to the plotting function, so the legend entry "Forc 2 STD err"
+  belonged to the lower band. It belongs to the upper band. The two bands
+  have the same style, so only the legend handle and the order of the lines
+  of the axes change. :pr:`10992`

@@ -1,6 +1,7 @@
 import numpy as np
 
 from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation.validation import _check_complex
 
 from . import utils
 
@@ -105,6 +106,15 @@ def dot_plot(points, intervals=None, lines=None, sections=None,
     `points`, `intervals`, `lines`, `sections`, `styles` must all have
     the same length whenever present.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `points` are converted to double. The interval ends of small
+       integer points, such as uint8 counts, wrapped around.
+
+       Complex ``points`` or ``intervals`` with a nonzero imaginary part is deprecated
+       and gives a ``FutureWarning``. It will raise a ``TypeError`` after statsmodels
+       0.18 is released.
+
     References
     ----------
     .. [1] Cleveland, William S. (1993). "Visualizing Data". Hobart Press.
@@ -130,12 +140,14 @@ def dot_plot(points, intervals=None, lines=None, sections=None,
     from matplotlib import transforms
 
     # Convert to numpy arrays if that is not what we are given.
-    points = np.asarray(points)
+    points = array_like(points, "points", dtype=np.floating)
 
     def asarray_or_none(x):
         return None if x is None else np.asarray(x)
 
-    intervals = asarray_or_none(intervals)
+    intervals = array_like(intervals, "intervals", dtype=np.floating, optional=True)
+    points = _check_complex(points, "points")
+    intervals = _check_complex(intervals, "intervals")
     lines = asarray_or_none(lines)
     sections = asarray_or_none(sections)
     styles = asarray_or_none(styles)

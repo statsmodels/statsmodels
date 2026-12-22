@@ -116,6 +116,15 @@ def pytest_configure(config):
     except ImportError:
         # Tests are required to run without matplotlib
         pass
+    if PYTHON_IMPL_WASM:
+        # The Pyodide build of matplotlib 3.10 takes the int coordinates and
+        # sizes that its own Agg backend passes for floats, and so warns on
+        # every figure that is drawn, whatever the plotting code does
+        config.addinivalue_line(
+            "filterwarnings",
+            "ignore:The (x|y|width|height) parameter as float was deprecated in "
+            "Matplotlib 3.10:DeprecationWarning",
+        )
 
 
 @pytest.fixture
@@ -158,6 +167,36 @@ def close_figures():
 
     yield close
     close()
+
+
+@pytest.fixture(
+    params=[
+        "Float64",
+        "Float32",
+        "Int64",
+        "UInt8",
+        "double[pyarrow]",
+        "int64[pyarrow]",
+    ]
+)
+def nullable_dtype(request):
+    """
+    A pandas dtype that holds missing values as ``pd.NA``
+
+    The masked dtypes of pandas and the pyarrow dtypes. The pyarrow dtypes are
+    skipped if pyarrow is not installed. Each holds small non-negative
+    integers exactly, so tests use such values stored as float64 and convert
+    them with ``astype``, which turns NaN into NA. The result is then compared
+    with the result of the float64 data, for example
+
+    def test_some_function(nullable_dtype):
+        x = pd.Series([1.0, 3.0, np.nan, 2.0])
+        expected = some_function(x)
+        assert_allclose(some_function(x.astype(nullable_dtype)), expected)
+    """
+    if "pyarrow" in request.param:
+        pytest.importorskip("pyarrow")
+    return request.param
 
 
 # This is a special hook that converts all xfail marks to have strict=False

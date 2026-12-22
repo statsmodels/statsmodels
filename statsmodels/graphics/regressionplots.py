@@ -19,6 +19,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
+from scipy import stats
 from scipy.stats import chi2
 
 from statsmodels.formula._manager import FormulaManager
@@ -27,7 +28,6 @@ from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.graphics import utils
 from statsmodels.nonparametric.smoothers_lowess import lowess
 from statsmodels.regression.linear_model import GLS, OLS, WLS
-from statsmodels.sandbox.regression.predstd import wls_prediction_std
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.tools import maybe_unwrap_results
 from statsmodels.tools.validation import array_like, bool_like
@@ -69,6 +69,14 @@ __all__ = [
 def _high_leverage(results):
     # TODO: replace 1 with k_constant
     return 2.0 * (results.df_model + 1) / results.nobs
+
+
+def _obs_prediction_interval(results):
+    # 95% prediction interval of a new observation at each fitted value. It
+    # uses the t distribution with df_resid degrees of freedom also when
+    # use_t is False, as the plots did before they used get_prediction.
+    half = stats.t.isf(0.025, results.df_resid) * results.get_prediction().se_obs
+    return results.fittedvalues - half, results.fittedvalues + half
 
 
 def add_lowess(ax, lines_idx=0, frac=0.2, *, exog=None, endog=None, **lowess_kwargs):
@@ -130,11 +138,18 @@ def add_ellipse(x, y, ax=None, alpha=0.95, **ellipse_kwargs):
     -------
     Figure
         The figure that holds the instance.
-    """
-    fig, ax = utils.create_mpl_ax(ax)
 
-    x = np.asarray(x)
-    y = np.asarray(y)
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` or ``y`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+    """
+    x = array_like(x, "x", dtype=np.floating, allow_complex=False)
+    y = array_like(y, "y", dtype=np.floating, allow_complex=False)
+    fig, ax = utils.create_mpl_ax(ax)
 
     if x.size != y.size:
         raise ValueError("x and y must be the same size")
@@ -251,7 +266,7 @@ def plot_fit(results, exog_idx, y_true=None, ax=None, vlines=True, **kwargs):
         x1, results.fittedvalues[x1_argsort], "D", color="r", label="fitted", **kwargs
     )
     if vlines is True:
-        _, iv_l, iv_u = wls_prediction_std(results)
+        iv_l, iv_u = _obs_prediction_interval(results)
         ax.vlines(
             x1, iv_l[x1_argsort], iv_u[x1_argsort], linewidth=1, color="k", alpha=0.7
         )
@@ -320,7 +335,7 @@ def plot_regress_exog(results, exog_idx, fig=None):
     # maybe add option for wendog, wexog
     y_name = results.model.endog_names
     x1 = results.model.exog[:, exog_idx]
-    prstd, iv_l, iv_u = wls_prediction_std(results)
+    iv_l, iv_u = _obs_prediction_interval(results)
 
     ax = fig.add_subplot(2, 2, 1)
     ax.plot(x1, results.model.endog, "o", color="b", alpha=0.9, label=y_name)
@@ -499,6 +514,13 @@ def plot_partregress(
     multiple regression. The individual points can be used to assess the
     influence of points on the estimated coefficient.
 
+    .. versionchanged:: 0.16.0
+
+       When the variables are formulas evaluated on a DataFrame, only the
+       rows without missing values in any of them are used; previously each
+       formula dropped only its own incomplete rows, which misaligned the
+       points and changed the slope.
+
     Examples
     --------
     Load the Statewide Crime data set and plot partial regression of the rate
@@ -529,18 +551,29 @@ def plot_partregress(
     title_kwargs = {} if title_kwargs is None else title_kwargs
     fig, ax = utils.create_mpl_ax(ax)
 
+    mgr = FormulaManager()
+    if isinstance(exog_others, list) and all(isinstance(e, str) for e in exog_others):
+        exog_others = "+".join(exog_others)
+    formulas = [f for f in (endog, exog_i, exog_others) if isinstance(f, str)]
+    if len(formulas) > 1 and isinstance(data, pd.DataFrame):
+        # Each formula drops the rows with missing values in its own
+        # variables. Use only the rows that all formulas keep, so that the
+        # points are the observations of one regression.
+        rows = pd.RangeIndex(data.shape[0])
+        by_position = data.set_axis(rows)
+        for formula in formulas:
+            kept = mgr.get_matrices(formula, by_position, eval_env=eval_env).index
+            rows = rows.intersection(kept)
+        data = data.iloc[rows]
+
     # strings, use patsy to transform to data
     if isinstance(endog, str):
         endog = FormulaManager().get_matrices(
             endog + "-1", data, eval_env=eval_env, pandas=False
         )
 
-    mgr = FormulaManager()
     if isinstance(exog_others, str):
         RHS = mgr.get_matrices(exog_others, data, eval_env=eval_env, pandas=False)
-    elif isinstance(exog_others, list) and all(isinstance(e, str) for e in exog_others):
-        RHS = "+".join(exog_others)
-        RHS = mgr.get_matrices(RHS, data, eval_env=eval_env, pandas=False)
     else:
         RHS = exog_others
     RHS_isemtpy = False
@@ -1352,8 +1385,17 @@ def ceres_resids(results, focus_exog, frac=0.66, cond_means=None):
     column of exog (except the focus column) against the focus column.
 
     Currently only supports GLM, GEE, and OLS models.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``cond_means`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
+    cond_means = array_like(
+        cond_means, "cond_means", dtype=np.floating, optional=True, allow_complex=False
+    )
     model = results.model
 
     if not isinstance(model, (GLM, GEE, OLS)):

@@ -13,15 +13,31 @@ from scipy import linalg
 from scipy.linalg import toeplitz
 
 from statsmodels.base.model import GenericLikelihoodModel
+from statsmodels.tools.validation import int_like
 from statsmodels.tsa.arima_process import (
     ArmaProcess,
     arma_acovf,
 )
 
 
+def _warn_deprecated(name, alternative):
+    warnings.warn(
+        f"{name} is deprecated and will be removed after statsmodels 0.18 is "
+        f"released. {alternative}",
+        FutureWarning,
+        stacklevel=3,
+    )
+
+
 def mvn_loglike_sum(x, sigma):
     """
     Loglikelihood of multivariate normal, concentrated version
+
+    .. deprecated:: 0.16.0
+
+       mvn_loglike_sum is deprecated and will be removed after statsmodels
+       0.18 is released. The log-likelihood of OLS and GLS results is
+       ``llf``.
 
     Copied from GLS and adjusted names. Not sure why this differs from
     `mvn_loglike`.
@@ -39,6 +55,10 @@ def mvn_loglike_sum(x, sigma):
     float
         The concentrated log likelihood.
     """
+    _warn_deprecated(
+        "mvn_loglike_sum",
+        "Use the llf of the OLS or GLS results instead.",
+    )
     nobs = len(x)
     nobs2 = nobs / 2.0
     SSR = (x**2).sum()
@@ -88,6 +108,12 @@ def mvn_loglike_chol(x, sigma):
     """
     Loglikelihood of multivariate normal, using a Cholesky factor
 
+    .. deprecated:: 0.16.0
+
+       mvn_loglike_chol is deprecated and will be removed after statsmodels
+       0.18 is released. Use
+       ``scipy.stats.multivariate_normal(cov=sigma).logpdf(x)``.
+
     Assumes x is 1d, (nobs,) and sigma is 2d (nobs, nobs).
 
     Brute force from formula, no checking of correct inputs. Use of inv
@@ -112,6 +138,10 @@ def mvn_loglike_chol(x, sigma):
     """
     # see numpy thread
     # Sturla: sqmahal = (cx*cho_solve(cho_factor(S),cx.T).T).sum(axis=1)
+    _warn_deprecated(
+        "mvn_loglike_chol",
+        "Use scipy.stats.multivariate_normal(cov=sigma).logpdf(x) instead.",
+    )
     sigmainv = np.linalg.inv(sigma)
     cholsigmainv = np.linalg.cholesky(sigmainv).T
     x_whitened = np.dot(cholsigmainv, x)
@@ -134,6 +164,12 @@ def mvn_nloglike_obs(x, sigma):
     """
     Negative loglikelihood of multivariate normal for each observation
 
+    .. deprecated:: 0.16.0
+
+       mvn_nloglike_obs is deprecated and will be removed after statsmodels
+       0.18 is released. The sum is
+       ``-scipy.stats.multivariate_normal(cov=sigma).logpdf(x)``.
+
     Assumes x is 1d, (nobs,) and sigma is 2d (nobs, nobs).
 
     Brute force from formula, no checking of correct inputs. Use of inv
@@ -152,6 +188,10 @@ def mvn_nloglike_obs(x, sigma):
         The negative log likelihood contribution of each observation,
         shape (nobs,).
     """
+    _warn_deprecated(
+        "mvn_nloglike_obs",
+        "The sum is -scipy.stats.multivariate_normal(cov=sigma).logpdf(x).",
+    )
     # see numpy thread
     # Sturla: sqmahal = (cx*cho_solve(cho_factor(S),cx.T).T).sum(axis=1)
 
@@ -203,6 +243,12 @@ def getpoly(self, params):
     """
     Return the AR and MA lag polynomials for a model instance
 
+    .. deprecated:: 0.16.0
+
+       getpoly is deprecated and will be removed after statsmodels 0.18 is
+       released. Use ``numpy.polynomial.Polynomial`` with the lag polynomial
+       coefficients.
+
     Parameters
     ----------
     self : MLEGLS
@@ -218,6 +264,10 @@ def getpoly(self, params):
     numpy.polynomial.Polynomial
         The MA lag polynomial.
     """
+    _warn_deprecated(
+        "getpoly",
+        "Use numpy.polynomial.Polynomial with the lag polynomial coefficients.",
+    )
     ar = np.r_[[1], -params[:self.nar]]
     ma = np.r_[[1], params[-self.nma:]]
     import numpy.polynomial as poly
@@ -233,11 +283,21 @@ class MLEGLS(GenericLikelihoodModel):
     This class is a pattern for small sample GLS-like models. Intended use
     for loglikelihood of initial observations for ARMA.
 
+    The keyword arguments ``nar`` and ``nma``, the AR and MA orders, are
+    needed to evaluate the model. The parameters are the AR coefficients,
+    the MA coefficients and the standard deviation of the errors, named
+    ``ar.L1``, ..., ``ma.L1``, ... and ``sigma``.
+
     Notes
     -----
     This might be missing the error variance. Does it assume error is
     distributed N(0,1)? Maybe extend to mean handling, or assume it is
     already removed.
+
+    .. versionchanged:: 0.16.0
+
+       The parameters are named, so that refitting a model does not warn
+       about df_model and df_resid.
     """
 
     def __init__(self, *args, **kwargs):
@@ -250,7 +310,18 @@ class MLEGLS(GenericLikelihoodModel):
             FutureWarning,
             stacklevel=2,
         )
+        nar = int_like(kwargs.get("nar"), "nar", optional=True)
+        nma = int_like(kwargs.get("nma"), "nma", optional=True)
+        if nar is not None and nma is not None:
+            # the names give the number of parameters, so that fit does not
+            # add names and change df_resid after the first fit
+            kwargs.update(nar=nar, nma=nma)
+            names = [f"ar.L{i}" for i in range(1, nar + 1)]
+            names += [f"ma.L{i}" for i in range(1, nma + 1)]
+            kwargs.setdefault("extra_params_names", names + ["sigma"])
         super().__init__(*args, **kwargs)
+        # number of observations, the size of the covariance matrix in loglike
+        self.nobs = self.endog.shape[0]
 
     def _params2cov(self, params, nobs):
         """

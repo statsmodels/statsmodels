@@ -16,14 +16,32 @@ changes to code by josef-pktd:
 from statsmodels.compat.python import lrange
 
 from itertools import combinations
+import warnings
 
 import numpy as np
+
+
+def _deprecated(name, replacement):
+    # stacklevel 3: the caller of the deprecated function or class
+    warnings.warn(
+        f"statsmodels.sandbox.tools.cross_val.{name} is deprecated and will be "
+        f"removed in statsmodels 0.18.0. Use {replacement} "
+        "instead.",
+        FutureWarning,
+        stacklevel=3,
+    )
 
 
 class LeaveOneOut:
     """
     Leave-One-Out cross validation iterator:
     Provides train/test indexes to split data in train test sets
+
+    .. deprecated:: 0.16.0
+
+       ``LeaveOneOut`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``sklearn.model_selection.LeaveOneOut``
+       instead.
     """
 
     def __init__(self, n):
@@ -51,6 +69,7 @@ class LeaveOneOut:
         TRAIN: [ True False] TEST: [False  True]
         [[1 2]] [[3 4]] [1] [2]
         """
+        _deprecated(type(self).__name__, "sklearn.model_selection.LeaveOneOut")
         self.n = n
 
     def __iter__(self):
@@ -69,6 +88,11 @@ class LeavePOut:
     """
     Leave-P-Out cross validation iterator:
     Provides train/test indexes to split data in train test sets
+
+    .. deprecated:: 0.16.0
+
+       ``LeavePOut`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``sklearn.model_selection.LeavePOut`` instead.
     """
 
     def __init__(self, n, p):
@@ -99,6 +123,7 @@ class LeavePOut:
         TRAIN: [ True False  True False] TEST: [False  True False  True]
         TRAIN: [ True  True False False] TEST: [False False  True  True]
         """
+        _deprecated(type(self).__name__, "sklearn.model_selection.LeavePOut")
         self.n = n
         self.p = p
 
@@ -120,6 +145,14 @@ class KFold:
     """
     K-Folds cross validation iterator:
     Provides train/test indexes to split data in train test sets
+
+    .. deprecated:: 0.16.0
+
+       ``KFold`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use ``sklearn.model_selection.KFold`` instead. It is known
+       to return empty test folds, whose training set is the whole sample,
+       when ``(k - 1) * ceil(n / k) >= n``, for example for ``n=10`` and
+       ``k=6``.
     """
 
     def __init__(self, n, k):
@@ -150,6 +183,7 @@ class KFold:
         -----
         All the folds have size trunc(n/k), the last one has the complementary
         """
+        _deprecated(type(self).__name__, "sklearn.model_selection.KFold")
         assert k > 0, ValueError("cannot have k below 1")
         assert k < n, ValueError(f"cannot have k={k:d} greater than {n:d}")
         self.n = n
@@ -177,6 +211,12 @@ class LeaveOneLabelOut:
     """
     Leave-One-Label_Out cross-validation iterator:
     Provides train/test indexes to split data in train test sets
+
+    .. deprecated:: 0.16.0
+
+       ``LeaveOneLabelOut`` is deprecated and will be removed in
+       statsmodels 0.18.0. Use
+       ``sklearn.model_selection.LeaveOneGroupOut`` instead.
     """
 
     def __init__(self, labels):
@@ -210,6 +250,7 @@ class LeaveOneLabelOut:
         [3 4]] [[5 6]
         [7 8]] [1 2] [1 2]
         """
+        _deprecated(type(self).__name__, "sklearn.model_selection.LeaveOneGroupOut")
         self.labels = labels
 
     def __iter__(self):
@@ -229,7 +270,14 @@ def split(train_indexes, test_indexes, *args):
     """
     For each arg return a train and test subsets defined by indexes provided
     in train_indexes and test_indexes
+
+    .. deprecated:: 0.16.0
+
+       ``split`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use indexing, ``arg[train_indexes]`` and
+       ``arg[test_indexes]``, instead.
     """
+    _deprecated("split", "indexing, arg[train_indexes] and arg[test_indexes],")
     ret = []
     for arg in args:
         arg = np.asanyarray(arg)
@@ -240,15 +288,6 @@ def split(train_indexes, test_indexes, *args):
     return ret
 
 
-"""
- >>> cv = cross_val.LeaveOneLabelOut(X, y) # y making y optional and
-possible to add other arrays of the same shape[0] too
- >>> for X_train, y_train, X_test, y_test in cv:
- ...      print np.sqrt((model.fit(X_train, y_train).predict(X_test)
-- y_test) ** 2).mean())
-"""
-
-
 #
 # below: Author: josef-pktd
 
@@ -257,6 +296,13 @@ class KStepAhead:
     """
     KStepAhead cross validation iterator:
     Provides fit/test indexes to split data in sequential sets
+
+    .. deprecated:: 0.16.0
+
+       ``KStepAhead`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``sklearn.model_selection.TimeSeriesSplit``
+       instead. It is known to stop one split early, so that the last
+       observation is never in a test set.
     """
 
     def __init__(self, n, k=1, start=None, kall=True, return_slice=True):
@@ -303,6 +349,7 @@ class KStepAhead:
         TRAIN: [ True False] TEST: [False  True]
         [[1 2]] [[3 4]] [1] [2]
         """
+        _deprecated(type(self).__name__, "sklearn.model_selection.TimeSeriesSplit")
         self.n = n
         self.k = k
         if start is None:

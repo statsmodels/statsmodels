@@ -15,8 +15,16 @@ from statsmodels.discrete.discrete_model import Logit
 from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.regression._prediction import PredictionResults, get_prediction
-from statsmodels.regression.linear_model import OLS, WLS
-from statsmodels.sandbox.regression.predstd import wls_prediction_std
+from statsmodels.regression.linear_model import GLS, OLS, WLS
+
+
+def _obs_prediction(res, exog=None, weights=None, alpha=0.05):
+    # standard error and interval of the prediction of a new observation
+    pred = res.get_prediction(exog, weights=weights)
+    frame = pred.summary_frame(alpha=alpha)
+    lower = frame["obs_ci_lower"].to_numpy()
+    upper = frame["obs_ci_upper"].to_numpy()
+    return pred.se_obs, lower, upper
 
 
 def test_predict_se():
@@ -44,7 +52,7 @@ def test_predict_se():
     predvar = res2.mse_resid + (x2 * np.dot(covb, x2.T).T).sum(1)
     predstd = np.sqrt(predvar)
 
-    prstd, iv_l, iv_u = wls_prediction_std(res2)
+    prstd, iv_l, iv_u = _obs_prediction(res2)
     np.testing.assert_almost_equal(prstd, predstd, 15)
 
     # stats.t.isf(0.05/2., 50 - 2)
@@ -53,8 +61,8 @@ def test_predict_se():
     np.testing.assert_allclose(iv_u, res2.fittedvalues + ci_half, rtol=1e-9)
     np.testing.assert_allclose(iv_l, res2.fittedvalues - ci_half, rtol=1e-9)
 
-    prstd, iv_l, iv_u = wls_prediction_std(res2, x2[:3, :])
-    np.testing.assert_equal(prstd, prstd[:3])
+    prstd, iv_l, iv_u = _obs_prediction(res2, x2[:3, :])
+    assert_allclose(prstd, predstd[:3], rtol=1e-13)
     np.testing.assert_allclose(iv_u, res2.fittedvalues[:3] + ci_half[:3], rtol=1e-9)
     np.testing.assert_allclose(iv_l, res2.fittedvalues[:3] - ci_half[:3], rtol=1e-9)
 
@@ -66,7 +74,7 @@ def test_predict_se():
     predvar = res3.mse_resid * w + (x2 * np.dot(covb, x2.T).T).sum(1)
     predstd = np.sqrt(predvar)
 
-    prstd, iv_l, iv_u = wls_prediction_std(res3)
+    prstd, iv_l, iv_u = _obs_prediction(res3)
     np.testing.assert_almost_equal(prstd, predstd, 15)
 
     # stats.t.isf(0.05/2., 50 - 2)
@@ -75,33 +83,33 @@ def test_predict_se():
     np.testing.assert_allclose(iv_u, res3.fittedvalues + ci_half, rtol=1e-9)
     np.testing.assert_allclose(iv_l, res3.fittedvalues - ci_half, rtol=1e-9)
 
-    # testing shapes of exog
-    prstd, iv_l, iv_u = wls_prediction_std(res3, x2[-1:, :], weights=3.0)
-    np.testing.assert_equal(prstd, prstd[-1])
-    prstd, iv_l, iv_u = wls_prediction_std(res3, x2[-1, :], weights=3.0)
-    np.testing.assert_equal(prstd, prstd[-1])
+    # testing shapes of exog, with weight 3 for the new observations
+    predstd_w3 = np.sqrt(res3.mse_resid / 3.0 + (x2 * np.dot(covb, x2.T).T).sum(1))
+    prstd, iv_l, iv_u = _obs_prediction(res3, x2[-1:, :], weights=3.0)
+    assert_allclose(prstd, predstd_w3[-1:], rtol=1e-13)
+    prstd, iv_l, iv_u = _obs_prediction(res3, x2[-1, :], weights=3.0)
+    assert_allclose(prstd, predstd_w3[-1:], rtol=1e-13)
 
-    prstd, iv_l, iv_u = wls_prediction_std(res3, x2[-2:, :], weights=3.0)
-    np.testing.assert_equal(prstd, prstd[-2:])
+    prstd, iv_l, iv_u = _obs_prediction(res3, x2[-2:, :], weights=3.0)
+    assert_allclose(prstd, predstd_w3[-2:], rtol=1e-13)
 
-    prstd, iv_l, iv_u = wls_prediction_std(res3, x2[-2:, :], weights=[3, 3])
-    np.testing.assert_equal(prstd, prstd[-2:])
+    prstd, iv_l, iv_u = _obs_prediction(res3, x2[-2:, :], weights=[3, 3])
+    assert_allclose(prstd, predstd_w3[-2:], rtol=1e-13)
 
-    prstd, iv_l, iv_u = wls_prediction_std(res3, x2[:3, :])
-    np.testing.assert_equal(prstd, prstd[:3])
+    prstd, iv_l, iv_u = _obs_prediction(res3, x2[:3, :])
+    assert_allclose(prstd, predstd[:3], rtol=1e-13)
     np.testing.assert_allclose(iv_u, res3.fittedvalues[:3] + ci_half[:3], rtol=1e-9)
     np.testing.assert_allclose(iv_l, res3.fittedvalues[:3] - ci_half[:3], rtol=1e-9)
 
     # use wrong size for exog
-    # prstd, iv_l, iv_u = wls_prediction_std(res3, x2[-1,0], weights=3.)
     with pytest.raises(ValueError):
-        wls_prediction_std(res3, x2[-1, 0], weights=3.0)
+        _obs_prediction(res3, x2[-1, 0], weights=3.0)
 
     # check some weight values
-    sew1 = wls_prediction_std(res3, x2[-3:, :])[0] ** 2
+    sew1 = _obs_prediction(res3, x2[-3:, :])[0] ** 2
     for wv in np.linspace(0.5, 3, 5):
 
-        sew = wls_prediction_std(res3, x2[-3:, :], weights=1.0 / wv)[0] ** 2
+        sew = _obs_prediction(res3, x2[-3:, :], weights=1.0 / wv)[0] ** 2
         np.testing.assert_allclose(sew, sew1 + res3.scale * (wv - 1))
 
 
@@ -134,7 +142,14 @@ class TestWLSPrediction:
 
     def test_ci(self):
         res_wls = self.res_wls
-        prstd, iv_l, iv_u = wls_prediction_std(res_wls)
+        # direct calculation of the prediction of a new observation
+        exog = res_wls.model.exog
+        covb = res_wls.cov_params()
+        predvar = res_wls.mse_resid / res_wls.model.weights
+        prstd = np.sqrt(predvar + (exog * np.dot(covb, exog.T).T).sum(1))
+        ci_half = sp_stats.t.isf(0.025, res_wls.df_resid) * prstd
+        iv_l = res_wls.fittedvalues - ci_half
+        iv_u = res_wls.fittedvalues + ci_half
         pred_res = get_prediction(res_wls)
         ci = pred_res.conf_int(obs=True)
 
@@ -302,6 +317,46 @@ def test_predict_remove_data():
     assert_allclose(scalar, series)
 
 
+@pytest.mark.parametrize("sigma_kind", ["scalar", "1d", "2d"])
+def test_gls_prediction_sigma(sigma_kind):
+    # in sample the variance of the predicted residual is scale * Sigma_ii,
+    # as for WLS with weights 1 / Sigma_ii
+    rng = np.random.default_rng(20261205)
+    nobs = 15
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal(nobs)])
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(nobs)
+    var_rel = rng.uniform(0.5, 3.0, nobs)
+    if sigma_kind == "scalar":
+        var_rel = np.full(nobs, 2.5)
+        sigma = 2.5
+    elif sigma_kind == "1d":
+        sigma = var_rel
+    else:
+        lag = np.abs(np.subtract.outer(np.arange(nobs), np.arange(nobs)))
+        sd = np.sqrt(var_rel)
+        sigma = sd[:, None] * 0.4**lag * sd[None, :]
+    res = GLS(endog, exog, sigma=sigma).fit()
+    pred = res.get_prediction()
+    var_mean = np.einsum("ij,jk,ik->i", exog, res.cov_params(), exog)
+    assert_allclose(pred.var_pred_mean, var_mean, rtol=1e-12)
+    assert_allclose(pred.var_resid, res.scale * var_rel, rtol=1e-12)
+    assert_allclose(
+        pred.se_obs, np.sqrt(var_mean + res.scale * var_rel), rtol=1e-12
+    )
+    if sigma_kind != "2d":
+        # a diagonal sigma is WLS with weights 1 / sigma
+        res_wls = WLS(endog, exog, weights=1 / var_rel).fit()
+        assert_allclose(pred.se_obs, res_wls.get_prediction().se_obs, rtol=1e-10)
+
+    # new exog: weight 1 unless weights are given
+    pred_new = res.get_prediction(exog[:2])
+    assert_allclose(pred_new.var_resid, res.scale, rtol=1e-12)
+    pred_new = res.get_prediction(exog[:2], weights=[2.0, 4.0])
+    assert_allclose(
+        pred_new.var_resid, res.scale / np.array([2.0, 4.0]), rtol=1e-12
+    )
+
+
 def test_prediction_results_t_test():
     from scipy import stats as sp_stats
 
@@ -448,6 +503,33 @@ def test_get_prediction_formula_series_exog():
     params = np.linalg.lstsq(exog[:, :2], endog, rcond=None)[0]
     assert_allclose(pred.predicted_mean, exog[:4, :2] @ params, rtol=1e-10)
     assert_equal(pred.summary_frame().index.to_numpy(), new.index.to_numpy())
+
+
+class _OLSScaledPredict(OLS):
+    # a model whose predict takes an extra keyword, for pred_kwds
+    def predict(self, params, exog=None, factor=1.0):
+        return factor * super().predict(params, exog)
+
+
+@pytest.mark.parametrize("positional", [False, True])
+def test_get_prediction_pred_kwds(positional):
+    endog, exog = _ols_prediction_data()
+    res = _OLSScaledPredict(endog, exog).fit()
+    new = exog[:5]
+    if positional:
+        pred = res.get_prediction(new, True, None, None, {"factor": 2.0})
+    else:
+        pred = res.get_prediction(new, pred_kwds={"factor": 2.0})
+    params = np.linalg.lstsq(exog, endog, rcond=None)[0]
+    assert_allclose(pred.predicted_mean, 2.0 * new @ params, rtol=1e-10)
+    assert_allclose(
+        res.get_prediction(new, pred_kwds=None).predicted_mean,
+        new @ params,
+        rtol=1e-10,
+    )
+    # pred_kwds is the only keyword beyond the documented ones
+    with pytest.raises(TypeError, match="factor"):
+        res.get_prediction(new, factor=2.0)
 
 
 def test_get_prediction_row_labels_and_weights():

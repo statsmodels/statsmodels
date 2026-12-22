@@ -1,11 +1,14 @@
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
+import ast
 from concurrent.futures.process import BrokenProcessPool
 from itertools import combinations
 import os
 import pickle
+import re
 import sys
 import types
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
@@ -36,6 +39,13 @@ data = elnino.load()
 data.raw_data = np.asarray(data.raw_data)
 labels = data.raw_data[:, 0].astype(int)
 data = data.raw_data[:, 1:]
+
+# GH 3790: the normal reference bandwidths of the principal component scores
+# of the data change after statsmodels 0.18, test_hdr_normal_reference_warning
+# tests the warning
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:The normal reference bandwidths of hdrboxplot:FutureWarning"
+)
 
 
 @pytest.mark.skipif(
@@ -500,6 +510,25 @@ def test_hdr_bw(close_figures):
         pytest.xfail("Multiprocess randomly crashes in Windows testing")
 
 
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_hdr_normal_reference_warning(close_figures):
+    # GH 3790: the warning points at the caller of hdrboxplot and gives the
+    # current bandwidths, which silence it and give the same result
+    kwargs = {"rng": 12345, "kernel_rng": 1234567, "n_jobs": 1}
+    with pytest.warns(FutureWarning, match="bandwidths of hdrboxplot") as rec:
+        _, hdr = hdrboxplot(data[:, :4], **kwargs)
+    assert len(rec) == 1
+    assert rec[0].filename == __file__
+    bw = ast.literal_eval(re.search(r"bw=(\[.*?\])", str(rec[0].message)).group(1))
+    assert len(bw) == 2
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        _, explicit = hdrboxplot(data[:, :4], bw=bw, **kwargs)
+    assert_allclose(explicit.median, hdr.median, rtol=1e-12)
+    assert_allclose(explicit.hdr_50, hdr.hdr_50, rtol=1e-12)
+
+
 @pytest.mark.skipif(
     PYTHON_IMPL_WASM, reason="Multiprocessing is not supported in WASM/Pyodide"
 )
@@ -553,7 +582,10 @@ def _hdr_one_component_by_grid(curves, kernel_rng):
     factors = pca.factors
     # curve(f) = intercept + f * slope, exactly
     slope, intercept = np.polyfit(factors[:, 0], pca.project(), 1)
-    kde = KDEMultivariate(factors, var_type="c", rng=kernel_rng)
+    # the normal reference bandwidth of the factor changes after statsmodels
+    # 0.18 (GH 3790), as the one of hdrboxplot
+    with pytest.warns(FutureWarning, match="normal reference bandwidths of this"):
+        kde = KDEMultivariate(factors, var_type="c", rng=kernel_rng)
     pdf = kde.pdf(factors)
 
     def level(coverage):

@@ -1,8 +1,15 @@
 from statsmodels.compat.scipy import (
+    BASINHOPPING_RNG,
+    RANDOM_STATE_RNG,
+    SEED_RNG,
     SP_LT_2,
+    SP_LT_115,
+    SP_LT_116,
+    SP_LT_118,
     _mquantiles,
     _mquantiles_numpy,
     _next_regular,
+    apply_where,
     csr_array,
     dia_array,
     diags_array,
@@ -14,7 +21,12 @@ import warnings
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pytest
-from scipy import sparse
+import scipy
+from scipy import optimize, sparse, stats
+from scipy.sparse.linalg import svds
+from scipy.special import gammaln
+
+from statsmodels.distributions.discrete import zipoisson
 
 PROBS = np.array([0, 0.001, 0.01, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99, 0.999, 1])
 
@@ -56,6 +68,114 @@ def test_sparse_array_classes(make, expected):
         value = make()
     assert isinstance(value, sparse.spmatrix if SP_LT_2 else sparse.sparray)
     assert_allclose(value.toarray(), expected, rtol=1e-15)
+
+
+def test_version_flags():
+    version = tuple(int(part) for part in scipy.__version__.split(".")[:2])
+    assert SP_LT_115 is (version < (1, 15))
+    assert SP_LT_116 is (version < (1, 16))
+    assert SP_LT_118 is (version < (1, 18))
+    assert SP_LT_2 is (version < (2, 0))
+
+
+@pytest.mark.parametrize("seed", [1234, 4321])
+def test_basinhopping_rng(seed):
+    # basinhopping accepts the keyword without a warning, and the seed sets
+    # the random displacements, so the points evaluated
+    def run(seed):
+        evaluated = []
+
+        def func(x):
+            evaluated.append(float(x[0]))
+            return float((x[0] - 1.0) ** 2)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            optimize.basinhopping(func, [3.0], niter=3, **{BASINHOPPING_RNG: seed})
+        return evaluated
+
+    first = run(seed)
+    assert_equal(run(seed), first)
+    other = run(seed + 1)
+    assert len(other) != len(first) or not np.allclose(other, first)
+
+
+@pytest.mark.parametrize("rng", [1234, np.random.default_rng(1234)])
+def test_rng_keywords(rng):
+    # The keywords are accepted without a warning. Only the nightly SciPy 2
+    # warns about the old names, and SciPy 1.14 has no other names.
+    def func(x):
+        return float(np.sum((x - 0.3) ** 2))
+
+    matrix = sparse.csr_array(np.random.default_rng(0).random((6, 6)))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = optimize.differential_evolution(
+            func, [(0, 1)] * 2, maxiter=2, **{SEED_RNG: rng}
+        )
+        # svds of SciPy 1.17 fails with an int before NumPy 2.2
+        svds(matrix, 2, **{RANDOM_STATE_RNG: np.random.default_rng(1234)})
+        stats.qmc.Sobol(d=2, **{SEED_RNG: rng})
+    assert result.x.shape == (2,)
+
+
+def test_rng_keywords_randomstate():
+    # A RandomState is the default of the basinhopping options. SciPy passes
+    # rng to numpy.random.default_rng, which takes a RandomState from NumPy 2.2,
+    # so NumPy 2.0 and 2.1 need the old names. Sobol needs a SeedSequence,
+    # which a RandomState does not have.
+    def func(x):
+        return float(np.sum((x - 0.3) ** 2))
+
+    rs = np.random.RandomState(1234)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        optimize.differential_evolution(func, [(0, 1)] * 2, maxiter=2, **{SEED_RNG: rs})
+        optimize.basinhopping(func, [3.0], niter=3, **{BASINHOPPING_RNG: rs})
+
+
+@pytest.mark.parametrize("other", ["scalar", "array", "f2"])
+def test_apply_where(other):
+    x = np.array([-2.0, 0.0, 0.5, 3.0])
+    w = np.array([0.1, 0.2, 0.3, 0.4])
+    cond = x > 0
+    seen = []
+
+    def f1(a, b):
+        seen.append(a.copy())
+        return np.log(a) * b
+
+    if other == "f2":
+        res = apply_where(cond, (x, w), f1, lambda a, b: a + b)
+        alternative = x + w
+    else:
+        fill_value = -1.0 if other == "scalar" else np.log(w)
+        res = apply_where(cond, (x, w), f1, fill_value=fill_value)
+        alternative = np.broadcast_to(fill_value, x.shape)
+    expected = alternative.copy()
+    expected[cond] = np.log(x[cond]) * w[cond]
+    assert_allclose(res, expected, rtol=1e-15)
+    # f1 is only evaluated where cond is True
+    assert len(seen) == 1
+    assert_equal(seen[0], x[cond])
+
+
+def test_apply_where_broadcast():
+    x = np.array([[1.0, -1.0], [4.0, 2.0]])
+    scale = np.asarray(2.0)
+    res = apply_where(x > 0, (x, scale), lambda a, s: np.sqrt(a) * s, fill_value=0.0)
+    assert_allclose(res, [[2.0, 0.0], [4.0, 2.0 * np.sqrt(2.0)]], rtol=1e-15)
+
+
+def test_apply_where_zipoisson():
+    # The zero-inflated Poisson log pmf, which uses apply_where
+    x = np.array([0.0, 1.0, 2.0, 0.0, 5.0])
+    mu = np.array([1.5, 1.5, 0.5, 3.0, 3.0])
+    w = 0.25
+    expected = np.log(1 - w) + x * np.log(mu) - gammaln(x + 1) - mu
+    zero = x == 0
+    expected[zero] = np.log(w + (1 - w) * np.exp(-mu[zero]))
+    assert_allclose(zipoisson.logpmf(x, mu, w), expected, rtol=1e-13)
 
 
 def test_next_regular():

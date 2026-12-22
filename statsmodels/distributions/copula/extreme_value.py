@@ -8,27 +8,59 @@ License: BSD-3
 
 import numpy as np
 
+from statsmodels.tools.validation import array_like
+
 from .copulas import Copula
 
 
 def copula_bv_ev(u, transform, args=()):
-    """generic bivariate extreme value copula
+    r"""
+    Evaluate the cdf of a bivariate extreme value copula.
 
     Parameters
     ----------
-    u : tuple
-        Pair ``(u, v)`` of values in [0, 1] at which the copula is
-        evaluated.
-    transform : instance of transformation class
-        Pickand's dependence function with required methods including
-        first and second derivatives.
+    u : sequence of float or ndarray
+        The values ``(u, v)``, each in [0, 1], at which the cdf is
+        evaluated: two floats, two arrays of the same shape, or an array of
+        shape (2, n) with ``u`` in the first row and ``v`` in the second.
+    transform : callable
+        The Pickands dependence function A, called as
+        ``transform(t, *args)``, for example an instance of one of the
+        classes in :mod:`statsmodels.distributions.copula.depfunc_ev`.
     args : tuple, optional
-        Optional copula parameters, passed to `transform`.
+        The parameters of the dependence function, passed to `transform`.
 
     Returns
     -------
-    ndarray
-        CDF values at evaluation points.
+    float or ndarray
+        The values of the cdf.
+
+    See Also
+    --------
+    ExtremeValueCopula
+        The extreme value copula. Its ``cdf`` method takes ``u`` and ``v``
+        in the columns of an array.
+
+    Notes
+    -----
+    The cdf of the bivariate extreme value copula with the Pickands
+    dependence function A is
+
+    .. math::
+
+       C(u, v) = \exp\left(\log(u v) \,
+                 A\left(\frac{\log(u)}{\log(u v)}\right)\right)
+
+    .. versionadded:: 0.16.0
+
+       Available from ``statsmodels.distributions.copula.api``.
+
+    Examples
+    --------
+    >>> from statsmodels.distributions.copula.api import copula_bv_ev, depfunc_ev
+    >>> cdf = copula_bv_ev((0.3, 0.6), depfunc_ev.HR(), args=(2.0,))
+    >>> print(f"{cdf:.6f}")
+    0.186426
     """
     u, v = u
     return np.exp(np.log(u * v) * (transform(np.log(u)/np.log(u*v), *args)))
@@ -58,12 +90,14 @@ class ExtremeValueCopula(Copula):
     - AsymNegLogistic
     - AsymMixed
     - HR
+    - TEV, using numerical derivatives of the dependence function
 
-    TEV and AsymBiLogistic currently do not have required derivatives for pdf.
+    AsymBiLogistic currently does not have the required derivatives for pdf.
 
     See Also
     --------
-    dep_func_ev
+    statsmodels.distributions.copula.depfunc_ev
+        Pickands dependence functions.
 
     """
 
@@ -107,7 +141,7 @@ class ExtremeValueCopula(Copula):
             CDF values at evaluation points.
         """
         # currently only Bivariate
-        u, v = np.asarray(u).T
+        u, v = array_like(u, "u", dtype=np.floating).T
         args = self._handle_args(args)
         cdfv = np.exp(np.log(u * v) *
                       self.transform(np.log(u)/np.log(u*v), *args))
@@ -133,7 +167,7 @@ class ExtremeValueCopula(Copula):
             PDF values at evaluation points.
         """
         tr = self.transform
-        u1, u2 = np.asarray(u).T
+        u1, u2 = array_like(u, "u", dtype=np.floating).T
         args = self._handle_args(args)
 
         log_u12 = np.log(u1 * u2)
@@ -169,15 +203,45 @@ class ExtremeValueCopula(Copula):
         return np.log(self.pdf(u, args=args))
 
     def conditional_2g1(self, u, args=()):
-        """conditional distribution
+        """Conditional distribution of the second variable given the first.
 
-        not yet implemented
+        Not yet implemented.
 
-        C2|1(u2|u1) := ∂C(u1, u2) / ∂u1 = C(u1, u2) / u1 * (A(t) − t A'(t))
+        The conditional distribution is
 
-        where t = np.log(v)/np.log(u*v)
+        C2|1(u2|u1) := ∂C(u1, u2) / ∂u1
+                     = C(u1, u2) / u1 * (A(t) + (1 - t) A'(t))
+
+        where t = log(u1) / log(u1 u2) and A is the Pickands dependence
+        function.
+
+        Parameters
+        ----------
+        u : array_like
+            Values of the bivariate random variable.
+        args : tuple, optional
+            Required parameters for the copula.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
         """
         raise NotImplementedError
 
     def fit_corr_param(self, data):
+        """Estimate the copula parameters from data.
+
+        Not yet implemented.
+
+        Parameters
+        ----------
+        data : array_like
+            Observations of the bivariate random variable.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
         raise NotImplementedError

@@ -51,6 +51,7 @@ from statsmodels.tools.validation import (
     float_like,
     int_like,
     is_int_like,
+    match_by_labels,
     string_like,
 )
 from statsmodels.tsa.tsatools import lagmat
@@ -98,7 +99,7 @@ def _check_nested_exog(small, large):
     Parameters
     ----------
     small : ndarray
-        exog from smaller model
+        exog from smaller model, with no more columns than large
     large : ndarray
         exog from larger model
 
@@ -108,8 +109,6 @@ def _check_nested_exog(small, large):
         True if small is nested by large
     """
 
-    if small.shape[1] > large.shape[1]:
-        return False
     coef = np.linalg.lstsq(large, small, rcond=None)[0]
     err = small - large @ coef
     return np.linalg.matrix_rank(np.c_[large, err]) == large.shape[1]
@@ -147,7 +146,20 @@ def _check_nested_results(results_x, results_z):
 
 
 class NonNestedTestResult(NamedTuple):
-    """Result of :func:`compare_cox` and :func:`compare_j`."""
+    """
+    Result of :func:`compare_cox` and :func:`compare_j`.
+
+    Parameters
+    ----------
+    statistic : float
+        The test statistic, a z statistic for the Cox test and a t statistic
+        for the J test.
+    pvalue : float
+        The two-sided p-value of the statistic.
+    res_store : ResultsStore or None
+        An instance of a dummy class with intermediate results attached as
+        attributes, if ``store`` was True, otherwise None.
+    """
 
     statistic: float
     pvalue: float
@@ -423,6 +435,13 @@ class VuongTestResult(NamedTuple):
     Result of :func:`compare_vuong`.
 
     .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    statistic : float
+        Vuong z-statistic. Positive values favor the first model.
+    pvalue : float
+        P-value for the chosen alternative.
     """
 
     statistic: float
@@ -696,6 +715,10 @@ def pesaran_timmermann(actual, predicted, alternative="two-sided"):
        of Predictive Performance." Journal of Business & Economic Statistics
        10, no. 4 (1992): 461-465.
     """
+    m = match_by_labels(
+        actual, predicted, names=["actual", "predicted"], func="pesaran_timmermann"
+    )
+    actual, predicted = m.arrays
     actual = array_like(actual, "actual", ndim=1)
     predicted = array_like(predicted, "predicted", ndim=1)
     alternative = string_like(
@@ -856,6 +879,33 @@ def compare_encompassing(results_x, results_z, cov_type="nonrobust", cov_kwds=No
     )
 
 
+def _warn_non_integer(value, name):
+    """
+    Warn if an array of integers was given with non-integer values
+
+    Parameters
+    ----------
+    value : array_like
+        The values as given, after their conversion to an integer array,
+        which truncated any non-integer values, has been checked.
+    name : str
+        The name of the parameter, used in the warning.
+    """
+    value = np.asarray(value)
+    if value.dtype.kind != "f":
+        return
+    non_integer = value[value != np.trunc(value)]
+    if non_integer.size:
+        warnings.warn(
+            f"{name} must be integers, but contains {non_integer.tolist()}. "
+            "Non-integer values are truncated to integers, and non-integer "
+            f"{name} will raise a ValueError in statsmodels 0.18.0. Pass "
+            f"integer {name} to silence this warning.",
+            FutureWarning,
+            stacklevel=3,
+        )
+
+
 def acorr_ljungbox(
     x,
     lags=None,
@@ -891,6 +941,13 @@ def acorr_ljungbox(
             A ``ValueError`` is raised if lags is empty or contains a value
             below 1. Previously lag 0 and negative lags silently reported the
             statistic of another lag or failed with an unrelated error.
+
+        .. deprecated:: 0.16.0
+
+            Non-integer values in a list or array of lags, such as 1.5 in
+            ``[1.5, 3]``, are truncated to integers and issue a
+            ``FutureWarning``. Non-integer lags will raise a ``ValueError`` in
+            statsmodels 0.18.0.
     boxpierce : bool, default False
         If true, then additional to the results of the Ljung-Box test also the
         Box-Pierce test results are returned.
@@ -1051,6 +1108,7 @@ def acorr_ljungbox(
                 f"lags must be positive integers, got {lags} (nobs={nobs})"
             )
         lags = np.arange(1, lags + 1)
+    lags_given = lags
     lags = array_like(lags, "lags", dtype="int")
     if lags.size == 0:
         raise ValueError(
@@ -1071,6 +1129,7 @@ def acorr_ljungbox(
             f"The maximum lag ({maxlag}) must be smaller than the number "
             f"of observations ({nobs})"
         )
+    _warn_non_integer(lags_given, "lags")
 
     # normalize by nobs not (nobs-nlags)
     # SS: unbiased=False is default now
@@ -1102,6 +1161,20 @@ def acorr_ljungbox(
 class LMTestResult(NamedTuple):
     """
     Result of :func:`acorr_lm`, :func:`het_arch`, and  :func:`acorr_breusch_godfrey`.
+
+    Parameters
+    ----------
+    lm : float
+        Lagrange multiplier test statistic.
+    lmpval : float
+        The p-value of the Lagrange multiplier test.
+    fval : float
+        The F statistic of the F test, an alternative version of the same test.
+    fpval : float
+        The p-value of the F test.
+    res_store : ResultsStore or None
+        An instance of a dummy class with intermediate results attached as
+        attributes, if ``store`` was True, otherwise None.
     """
 
     lm: float
@@ -1211,6 +1284,10 @@ def acorr_lm(
     cov_kwds = {} if cov_kwds is None else cov_kwds
     cov_kwds = dict_like(cov_kwds, "cov_kwds")
     result_object = bool_like(result_object, "result_object", optional=True)
+    # A NumPy integer such as int8 keeps its dtype when it is subtracted from
+    # the number of observations and overflows there
+    if is_int_like(ddof, strict=True):
+        ddof = int(ddof)
     nobs = resid.shape[0]
     if period is not None and nlags is None:
         maxlag = min(nobs // 5, 2 * period)
@@ -1271,8 +1348,13 @@ def het_arch(
 
     Parameters
     ----------
-    resid : ndarray
-        residuals from an estimation, or time series
+    resid : array_like
+        residuals from an estimation, or time series, 1-d or a column with
+        shape (nobs, 1).
+
+        .. versionchanged:: 0.16.0
+
+           A list or a tuple is accepted. It used to raise a TypeError.
     nlags : int, default None
         Highest lag to use.
     store : bool, default False
@@ -1324,6 +1406,7 @@ def het_arch(
     -----
     verified against R:FinTS::ArchTest
     """
+    resid = array_like(resid, "resid", ndim=1)
     return acorr_lm(
         resid**2, nlags=nlags, store=store, ddof=ddof, result_object=result_object
     )
@@ -1558,6 +1641,10 @@ def het_breuschpagan(resid, exog_het, robust=True):
     .. [3] Koenker, R. (1981). "A note on studentizing a test for
        heteroskedasticity". Journal of Econometrics 17 (1): 107-112.
     """
+    m = match_by_labels(
+        resid, exog_het, names=["resid", "exog_het"], func="het_breuschpagan"
+    )
+    resid, exog_het = m.arrays
     x = array_like(exog_het, "exog_het", ndim=2)
     _check_het_test(x, "The Breusch-Pagan")
     y = array_like(resid, "resid", ndim=1) ** 2
@@ -1609,6 +1696,8 @@ def het_white(resid, exog, interaction_terms=True):
     .. [1] Greene, William H. Econometric analysis. 5th Edition. Pearson Education, 2002.
     .. [2] Damodar N. Gujarati, Basic Econometrics, section 11.5. Pg 387.
     """
+    m = match_by_labels(resid, exog, names=["resid", "exog"], func="het_white")
+    resid, exog = m.arrays
     x = array_like(exog, "exog", ndim=2)
     y = array_like(resid, "resid", ndim=2, shape=(x.shape[0], 1))
     _check_het_test(x, "White's heteroskedasticity")
@@ -1628,7 +1717,22 @@ def het_white(resid, exog, interaction_terms=True):
 
 
 class GoldfeldQuandtResult(NamedTuple):
-    """Result of :func:`het_goldfeldquandt`."""
+    """
+    Result of :func:`het_goldfeldquandt`.
+
+    Parameters
+    ----------
+    fval : float
+        The F statistic, the ratio of the residual variances of the second and
+        the first subsample.
+    pval : float
+        The p-value of the F statistic for the chosen alternative.
+    ordering : str
+        The alternative used, "increasing", "decreasing" or "two-sided".
+    res_store : ResultsStore or None
+        An instance of a dummy class with intermediate results attached as
+        attributes, if ``store`` was True, otherwise None.
+    """
 
     fval: float
     pval: float
@@ -1658,17 +1762,17 @@ def het_goldfeldquandt(
     y : array_like
         endogenous variable
     x : array_like
-        exogenous variable, regressors
+        exogenous variable, regressors, 2-d with shape (nobs, k)
     idx : int, default None
         column index of variable according to which observations are
         sorted for the split
-    split : {int, float}, default None
+    split : int or float, default None
         If an integer, this is the index at which sample is split.
         If a float in 0<split<1 then split is interpreted as fraction
         of the observations in the first sample. If None, uses nobs//2.
-    drop : {int, float}, default None
+    drop : int or float, default None
         If this is not None, then observations are dropped from the middle
-        part of the sorted series. If 0<split<1 then split is interpreted
+        part of the sorted series. If 0<drop<1 then drop is interpreted
         as fraction of the number of observations to be dropped.
         Note: Currently, observations are dropped between split and
         split+drop, where split and drop are the indices (given by rounding
@@ -1716,10 +1820,10 @@ def het_goldfeldquandt(
     Raises
     ------
     ValueError
-        If ``split`` is not between 0 and the number of observations, if
-        ``split + drop`` is not smaller than the number of observations, or if
-        a subsample does not have more observations than the rank of its
-        regressors.
+        If ``x`` is not 2-d, if ``split`` is not between 0 and the number of
+        observations, if ``split + drop`` is not smaller than the number of
+        observations, or if a subsample does not have more observations than
+        the rank of its regressors.
 
     Notes
     -----
@@ -1742,11 +1846,25 @@ def het_goldfeldquandt(
        residual degrees of freedom.
 
     Results are identical to R, but the drop option is defined differently.
-    (sorting by idx not tested yet)
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``y`` or ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
     result_object = bool_like(result_object, "result_object", optional=True)
-    x = np.asarray(x)
-    y = np.asarray(y)  # **2
+    m = match_by_labels(y, x, names=["y", "x"], func="het_goldfeldquandt")
+    y, x = m.arrays
+    x = array_like(x, "x", dtype=np.floating, mindim=0, allow_complex=False)
+    y = array_like(y, "y", dtype=np.floating, allow_complex=False)  # **2
+    if x.ndim != 2:
+        # a 1-d x failed when its shape was unpacked
+        raise ValueError(
+            "x must be a 2-d array with one column per regressor, but has "
+            f"ndim {x.ndim}. Pass a single regressor as a column with shape "
+            "(nobs, 1)."
+        )
     nobs, nvars = x.shape
     split_given = split
     if split is None:
@@ -1866,16 +1984,23 @@ def linear_reset(
     ----------
     res : RegressionResults
         A results instance from a linear regression.
-    power : {int, list[int]}, default 3
+    power : int or list of int, default 3
         The maximum power to include in the model, if an integer. Includes
         powers 2, 3, ..., power. If an list of integers, includes all powers
         in the list.
+
+        .. deprecated:: 0.16.0
+
+           Non-integer values in a list of powers, such as 2.5 in
+           ``[2.5, 3]``, are truncated to integers and issue a
+           ``FutureWarning``. Non-integer powers will raise a ``ValueError``
+           in statsmodels 0.18.0.
 
         .. versionchanged:: 0.16.0
 
            A float with an integral value, such as 3.0, is the maximum power,
            as an int is.
-    test_type : str, default "fitted"
+    test_type : {"fitted", "exog", "princomp"}, default "fitted"
         The type of augmentation to use:
 
         * "fitted" : (default) Augment regressors with powers of fitted values.
@@ -1954,12 +2079,14 @@ def linear_reset(
             raise ValueError("power must be >= 2")
         power = np.arange(2, power + 1, dtype=int)
     else:
+        power_given = power
         try:
             power = np.array(power, dtype=int)
         except Exception as exc:
             raise ValueError("power must be an integer or list of integers") from exc
         if power.ndim != 1 or len(set(power)) != power.shape[0] or (power < 2).any():
             raise ValueError("power must contains distinct integers all >= 2")
+        _warn_non_integer(power_given, "power")
     exog = res.model.exog
     if test_type == "fitted":
         aug = np.asarray(res.fittedvalues)[:, None]
@@ -2003,6 +2130,35 @@ def linear_reset(
     return res.wald_test(r_mat, use_f=use_f, scalar=True)
 
 
+def _check_order_by(order_by, nobs):
+    """
+    Check that order_by holds each position 0, 1, ..., nobs - 1 once
+
+    Parameters
+    ----------
+    order_by : array_like
+        The positions of the observations in the order to use.
+    nobs : int
+        The number of observations.
+
+    Returns
+    -------
+    ndarray
+        order_by as an integer array.
+    """
+    nobs = int(nobs)
+    order_by = array_like(order_by, "order_by", ndim=1, dtype=None)
+    if order_by.shape[0] != nobs or not np.array_equal(
+        np.sort(order_by), np.arange(nobs)
+    ):
+        raise ValueError(
+            "order_by must contain each position 0, 1, ..., nobs - 1 "
+            f"(nobs={nobs}) exactly once, a permutation such as np.argsort(x) "
+            "that orders the observations by x."
+        )
+    return order_by.astype(np.intp)
+
+
 def linear_harvey_collier(res, order_by=None, skip=None):
     """
     Harvey Collier test for linearity
@@ -2015,8 +2171,15 @@ def linear_harvey_collier(res, order_by=None, skip=None):
         A results instance from a linear regression.
     order_by : array_like, default None
         Integer array specifying the order of the residuals. If not provided,
-        the order of the residuals is not changed. If provided, must have
-        the same number of observations as the endogenous variable.
+        the order of the residuals is not changed. If provided, it holds the
+        position of each observation in the order to use, a permutation of
+        0, 1, ..., nobs - 1 such as ``np.argsort(x)`` to order by ``x``.
+
+        .. versionchanged:: 0.16.0
+
+           An array that is not such a permutation raises a ValueError.
+           Non-integer values used to be truncated and repeated positions
+           used to repeat observations.
     skip : int, default None
         The number of observations to use for initial OLS, if None then skip is
         set equal to the number of regressors (columns in exog).
@@ -2064,11 +2227,23 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
         A results instance from a linear regression.
     frac : float, default 0.5
         The fraction of the data to include in the center model.
-    order_by : {ndarray, str, list[str]}, optional
-        If an ndarray, the values in the array are used to sort the
-        observations. If a string or a list of strings, these are interpreted
-        as column name(s) which are then used to lexicographically sort the
-        data.
+    order_by : ndarray, Series, list of int, str or list of str, optional
+        If an ndarray, or a Series or a list of integers with one element per
+        observation, it holds the position of each observation in the order
+        to use, a permutation of 0, 1, ..., nobs - 1 such as ``np.argsort(x)``
+        to order by ``x``. If a string or a list of strings, these are
+        interpreted as column name(s) which are then used to
+        lexicographically sort the data.
+
+        .. versionchanged:: 0.16.0
+
+           An ndarray that is not such a permutation raises a ValueError.
+           Non-integer values used to be truncated and repeated positions
+           used to repeat observations.
+
+           A Series or a list of integers with one element per observation
+           holds positions, as an ndarray does. It used to be read as column
+           names, which raised an error.
     use_distance : bool, default False
         Flag indicating whether the data should be ordered by the Mahalanobis
         distance to the exog centroid (the multivariate mean). This makes the
@@ -2094,8 +2269,10 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
 
     Notes
     -----
-    This test assumes residuals are homoskedastic and may reject a correct
-    linear specification if the residuals are heteroskedastic.
+    For results without weights or ``sigma`` (``OLS``, ``GLSAR`` and ``GLS``
+    with ``sigma=None``), this test assumes residuals are homoskedastic and
+    may reject a correct linear specification if the residuals are
+    heteroskedastic.
 
     The subset model of a ``WLS`` result is a ``WLS`` model with the weights
     of the observations in the subset, and that of a ``GLS`` result is a
@@ -2107,11 +2284,12 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
 
     .. versionchanged:: 0.16.0
 
-        The subset model of a ``WLS`` or ``GLS`` result was estimated by OLS,
-        which ignored the weights or ``sigma`` of the model, although the sum
-        of squared residuals of the full sample is weighted. The statistic and
-        the p-value change for results of ``WLS`` and ``GLS`` but not for those
-        of ``OLS`` and ``GLSAR``.
+        The subset model of a ``WLS`` result, or of a ``GLS`` result with a
+        ``sigma``, was estimated by OLS, which ignored the weights or
+        ``sigma``, although the sum of squared residuals of the full sample is
+        weighted. The statistic and the p-value of these results change in
+        general; those of ``OLS``, ``GLSAR`` and ``GLS`` without ``sigma`` do
+        not.
 
     When ``use_distance`` is True the observations are ordered by their
     Mahalanobis distance to the centroid of ``exog``. Using the centroid (the
@@ -2145,8 +2323,18 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
     if order_by is not None and use_distance:
         raise ValueError("order_by and use_distance cannot be simultaneously used.")
     if order_by is not None:
-        if isinstance(order_by, np.ndarray):
-            order_by = array_like(order_by, "order_by", ndim=1, dtype="int")
+        positions = isinstance(order_by, np.ndarray)
+        if isinstance(order_by, (pd.Series, list)):
+            # integers, one for each observation, are positions as in an
+            # ndarray; other lists hold column names
+            values = np.asarray(order_by)
+            positions = (
+                values.ndim == 1
+                and values.shape[0] == nobs
+                and values.dtype.kind in "iu"
+            )
+        if positions:
+            order_by = _check_order_by(order_by, nobs)
         else:
             if isinstance(order_by, str):
                 order_by = [order_by]
@@ -2262,13 +2450,21 @@ def linear_lm(resid, exog, func=None):
     regression of the residuals on the combined original and transformed
     regressors. The Null hypothesis is that the linear specification is
     correct.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean ``exog`` are converted to double before ``func``
+       is applied. The squares of small integer data overflowed and gave a
+       wrong test.
     """
     if func is None:
 
         def func(x):
             return np.power(x, 2)
 
-    exog = np.asarray(exog)
+    m = match_by_labels(resid, exog, names=["resid", "exog"], func="linear_lm")
+    resid, exog = m.arrays
+    exog = array_like(exog, "exog", dtype=np.floating)
     exog_aux = np.column_stack((exog, func(exog[:, 1:])))
 
     nobs, k_vars = exog.shape
@@ -2329,6 +2525,8 @@ def spec_white(resid, exog):
        estimator and a direct test for heteroscedasticity. Econometrica, 48:
        817-838.
     """
+    m = match_by_labels(resid, exog, names=["resid", "exog"], func="spec_white")
+    resid, exog = m.arrays
     x = array_like(exog, "exog", ndim=2)
     e = array_like(resid, "resid", ndim=1)
     if x.shape[1] < 2 or not np.any(np.ptp(x, 0) == 0.0):
@@ -2382,8 +2580,15 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
         used for confidence interval in cusum graph.
     order_by : array_like, default None
         Integer array specifying the order of the residuals. If not provided,
-        the order of the residuals is not changed. If provided, must have
-        the same number of observations as the endogenous variable.
+        the order of the residuals is not changed. If provided, it holds the
+        position of each observation in the order to use, a permutation of
+        0, 1, ..., nobs - 1 such as ``np.argsort(x)`` to order by ``x``.
+
+        .. versionchanged:: 0.16.0
+
+           An array that is not such a permutation raises a ValueError.
+           Non-integer values used to be truncated and repeated positions
+           used to repeat observations.
 
     Returns
     -------
@@ -2432,11 +2637,9 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
         raise TypeError("res a regression results instance")
     y = res.model.endog
     x = res.model.exog
-    order_by = array_like(
-        order_by, "order_by", dtype="int", optional=True, ndim=1, shape=(y.shape[0],)
-    )
     # intialize with skip observations
     if order_by is not None:
+        order_by = _check_order_by(order_by, y.shape[0])
         x = x[order_by]
         y = y[order_by]
 
@@ -2609,12 +2812,21 @@ def breaks_cusumolsresid(resid, ddof=0):
     From examples it looks like there is little power for standard cusum if
     exog (other than constant) have mean zero.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean ``resid`` are converted to double. The sum of
+       squares of small integer data overflowed and gave a wrong statistic.
+
+       Complex ``resid`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     Ploberger, Werner, and Walter Kramer. “The Cusum Test with OLS Residuals.”
     Econometrica 60, no. 2 (March 1992): 271-285.
     """
-    resid = np.asarray(resid).ravel()
+    resid = array_like(resid, "resid", dtype=np.floating, allow_complex=False).ravel()
     nobs = len(resid)
     nobssigma2 = (resid**2).sum()
     if ddof > 0:

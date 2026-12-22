@@ -1,0 +1,3 @@
+- ``cochrans_q`` raises ValueError for data with fewer than two columns. One
+  column gave a statistic and p-value of nan with a RuntimeWarning, no columns
+  an IndexError. :pr:`11761`

@@ -8,8 +8,8 @@ TITLE = __doc__
 SOURCE = """
 http://www.ngdc.noaa.gov/stp/solar/solarda3.html
 
-The original dataset contains monthly data on sunspot activity in the file
-./src/sunspots_yearly.dat.  There is also sunspots_monthly.dat.
+The original dataset contains yearly data on sunspot activity in the file
+./src/sunspots_yearly.dat.  There is also monthly data in sunspots_monthly.dat.
 """
 
 DESCRSHORT = """Yearly (1700-2008) data on sunspots from the National
@@ -20,12 +20,13 @@ DESCRLONG = DESCRSHORT
 NOTE = """::
 
     Number of Observations - 309 (Annual 1700 - 2008)
-    Number of Variables - 1
+    Number of Variables - 2
     Variable name definitions::
 
+        YEAR        - The year
         SUNACTIVITY - Number of sunspots for each year
 
-    The data file contains a 'YEAR' variable that is not returned by load.
+    endog is SUNACTIVITY with YEAR as its index.
 """
 
 
@@ -41,9 +42,8 @@ def load_pandas():
 
     Notes
     -----
-    This dataset only contains data for one variable, so the attributes
-    data, raw_data, and endog are all the same variable.  There is no exog
-    attribute defined.
+    endog is the SUNACTIVITY column of data with YEAR as its index. There
+    is no exog attribute defined.
     """
     data = _get_data()
     # TODO: time series
@@ -65,9 +65,8 @@ def load():
 
     Notes
     -----
-    This dataset only contains data for one variable, so the attributes
-    data, raw_data, and endog are all the same variable.  There is no exog
-    attribute defined.
+    endog is the SUNACTIVITY column of data with YEAR as its index. There
+    is no exog attribute defined.
     """
     return load_pandas()
 

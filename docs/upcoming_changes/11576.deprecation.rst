@@ -1,0 +1,6 @@
+- The ``return_fmt`` argument of
+  :meth:`~statsmodels.robust.robust_linear_model.RLMResults.summary`, which
+  has never had an effect, is deprecated. Passing any value gives a
+  ``FutureWarning``, and the argument will be removed after statsmodels
+  0.18 is released. The returned summary converts itself with
+  ``as_text``, ``as_html``, ``as_latex`` and ``as_csv``. :pr:`11576`

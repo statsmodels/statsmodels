@@ -21,7 +21,6 @@ import pytest
 
 from statsmodels.datasets import longley
 from statsmodels.regression.linear_model import OLS
-from statsmodels.sandbox.regression.gmm import IV2SLS
 from statsmodels.tools import tools
 from statsmodels.tools.tools import pinv_extended
 
@@ -603,7 +602,6 @@ class TestEnsure2d:
         assert_equal(results[1], None)
 
     def test_3d_raises(self):
-        # IV2SLS uses _ensure_2d for the instruments
-        instrument = self.ndarray.reshape((100, 2, 2))
+        x = self.ndarray.reshape((100, 2, 2))
         with pytest.raises(ValueError, match="x must be 1 or 2-dimensional"):
-            IV2SLS(self.ndarray[:, 0], self.ndarray[:, 1:], instrument)
+            tools._ensure_2d(x, True)

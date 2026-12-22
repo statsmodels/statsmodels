@@ -1,5 +1,3 @@
-from statsmodels.compat.pandas import MONTH_END, QUARTER_END
-
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
@@ -35,7 +33,7 @@ def _without_freq(index):
         ),
         pytest.param(
             month_plot,
-            pd.date_range("2000-01-31", periods=36, freq=MONTH_END),
+            pd.date_range("2000-01-31", periods=36, freq="ME"),
             id="month-end",
         ),
         pytest.param(
@@ -55,7 +53,7 @@ def _without_freq(index):
         ),
         pytest.param(
             quarter_plot,
-            pd.date_range("2000-03-31", periods=36, freq=QUARTER_END),
+            pd.date_range("2000-03-31", periods=36, freq="QE"),
             id="quarter-end",
         ),
         pytest.param(

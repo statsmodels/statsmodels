@@ -587,6 +587,89 @@ def test_data_ndim():
         ProbPlot(np.arange(10.0).reshape(5, 2))
 
 
+def _data_with_nan():
+    rng = np.random.default_rng(12267)
+    x = rng.normal(loc=5.0, scale=2.0, size=40)
+    x_nan = x.copy()
+    x_nan[[3, 17, 28]] = np.nan
+    return x_nan, np.delete(x, [3, 17, 28])
+
+
+@pytest.mark.parametrize("fit", [False, True])
+def test_data_nan_ignored(fit):
+    # NaN values are ignored: the result is that of the other values
+    x_nan, x = _data_with_nan()
+    pp_nan = ProbPlot(x_nan, fit=fit)
+    pp = ProbPlot(x, fit=fit)
+    assert pp_nan.nobs == pp.nobs == 37
+    assert_allclose(pp_nan.fit_params, pp.fit_params, rtol=1e-12)
+    for attr in [
+        "sorted_data",
+        "theoretical_percentiles",
+        "theoretical_quantiles",
+        "sample_quantiles",
+        "sample_percentiles",
+    ]:
+        assert_allclose(getattr(pp_nan, attr), getattr(pp, attr), rtol=1e-12)
+
+
+def test_data_na_ignored(nullable_dtype):
+    # pd.NA is ignored as NaN is
+    import pandas as pd
+
+    x = pd.Series([3.0, 1.0, np.nan, 4.0, 1.0, 5.0, np.nan, 9.0, 2.0, 6.0])
+    pp_na = ProbPlot(x.astype(nullable_dtype))
+    pp = ProbPlot(x.dropna().to_numpy())
+    assert pp_na.nobs == pp.nobs == 8
+    assert_allclose(pp_na.sample_quantiles, pp.sample_quantiles, rtol=1e-12)
+    assert_allclose(pp_na.theoretical_quantiles, pp.theoretical_quantiles, rtol=1e-12)
+
+
+METHOD_LINES = [
+    (method, line)
+    for method in ("qqplot", "probplot", "ppplot")
+    for line in (None, "45", "s", "r", "q")
+    # "s" and "q" are deprecated in ppplot
+    if not (method == "ppplot" and line in ("s", "q"))
+]
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("fit", [False, True])
+@pytest.mark.parametrize("method, line", METHOD_LINES)
+def test_plot_data_nan_ignored(close_figures, method, line, fit):
+    # the points and every reference line are those of the data without NaN
+    x_nan, x = _data_with_nan()
+    if method == "qqplot":
+        figs = [qqplot(data, line=line, fit=fit) for data in (x_nan, x)]
+    else:
+        figs = [
+            getattr(ProbPlot(data, fit=fit), method)(line=line) for data in (x_nan, x)
+        ]
+    lines_nan, lines = (fig.axes[0].lines for fig in figs)
+    assert len(lines_nan) == len(lines) == (1 if line is None else 2)
+    assert lines_nan[0].get_xydata().shape == (37, 2)
+    for line_nan, line_ in zip(lines_nan, lines, strict=True):
+        assert_allclose(line_nan.get_xydata(), line_.get_xydata(), rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_qqplot_2samples_nan_ignored(close_figures):
+    # the sample sizes and quantiles are those of the data without NaN
+    x_nan, x = _data_with_nan()
+    y = np.random.default_rng(12268).standard_t(5, size=50)
+    y_nan = y.copy()
+    y_nan[[0, 9]] = np.nan
+    fig_nan = qqplot_2samples(x_nan, y_nan, line="r")
+    fig = qqplot_2samples(x, np.delete(y, [0, 9]), line="r")
+    lines_nan, lines = fig_nan.axes[0].lines, fig.axes[0].lines
+    assert lines_nan[0].get_xydata().shape == (37, 2)
+    for line_nan, line_ in zip(lines_nan, lines, strict=True):
+        assert_allclose(line_nan.get_xydata(), line_.get_xydata(), rtol=1e-12)
+
+
 def test_invalid_dist_config(close_figures):
     # GH 4226
     data = sm.datasets.longley.load()

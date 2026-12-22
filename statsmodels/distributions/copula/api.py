@@ -7,7 +7,10 @@ from statsmodels.distributions.copula.archimedean import (
 )
 from statsmodels.distributions.copula.copulas import CopulaDistribution
 from statsmodels.distributions.copula.elliptical import GaussianCopula, StudentTCopula
-from statsmodels.distributions.copula.extreme_value import ExtremeValueCopula
+from statsmodels.distributions.copula.extreme_value import (
+    ExtremeValueCopula,
+    copula_bv_ev,
+)
 from statsmodels.distributions.copula.other_copulas import (
     IndependenceCopula,
     rvs_kernel,
@@ -23,6 +26,7 @@ __all__ = [
     "GumbelCopula",
     "IndependenceCopula",
     "StudentTCopula",
+    "copula_bv_ev",
     "depfunc_ev",
     "rvs_kernel",
     "transforms"

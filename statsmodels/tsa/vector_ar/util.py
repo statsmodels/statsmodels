@@ -302,7 +302,15 @@ def acf_to_acorr(acf):
     -------
     ndarray
         Autocorrelation function with the same shape as `acf`.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `acf` are converted to double. The autocorrelations of int8
+       and uint8 autocovariances were computed in half precision.
     """
+    acf = array_like(acf, "acf", dtype=np.floating, mindim=0)
     diag = np.diag(acf[0])
     # numpy broadcasting sufficient
     return acf / np.sqrt(np.outer(diag, diag))

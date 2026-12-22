@@ -1,5 +1,3 @@
-from statsmodels.compat.pandas import QUARTER_END
-
 import ast
 import datetime as dt
 import importlib.util
@@ -18,7 +16,6 @@ from numpy.testing import (
 import pandas as pd
 import pytest
 
-from statsmodels.sandbox.tsa.fftarma import ArmaFft
 from statsmodels.tools.docstring import NumpyDocString
 from statsmodels.tsa.arima.model import ARIMA
 from statsmodels.tsa.arima_process import (
@@ -248,12 +245,15 @@ def test_spectrum(ar, ma):
     nfreq = 20
     w = np.linspace(0, np.pi, nfreq, endpoint=False)
 
-    arma = ArmaFft(ar, ma, 20)
-    spdr, wr = arma.spdroots(w)
-    spdp, wp = arma.spdpoly(w, 200)
-    spdd, wd = arma.spddirect(nfreq * 2)
-    assert_equal(w, wr)
-    assert_equal(w, wp)
+    wr, spdr = arma_periodogram(ar, ma, worN=w, normalization="2pi")
+    # MA representation truncated at 200 lags, evaluated at exp(1j * w)
+    hw = np.polynomial.Polynomial(arma2ma(ar, ma, 200))(np.exp(1j * w))
+    spdp = np.real_if_close(hw * hw.conj() * 0.5 / np.pi)
+    # FFT of the lag polynomials, zero-padded to 2 * nfreq points
+    hw = np.fft.fft(ma, nfreq * 2) / np.fft.fft(ar, nfreq * 2)
+    spdd = np.abs(hw) ** 2 * 0.5 / np.pi
+    wd = np.fft.fftfreq(nfreq * 2) * 2 * np.pi
+    assert_allclose(wr, w, rtol=1e-14)
     assert_almost_equal(w, wd[:nfreq], decimal=14)
     assert_almost_equal(
         spdr,
@@ -271,11 +271,12 @@ def test_spectrum(ar, ma):
 
 @pytest.mark.parametrize("ar", arlist)
 @pytest.mark.parametrize("ma", malist)
-def test_armafft(ar, ma):
-    # test other methods
-    arma = ArmaFft(ar, ma, 20)
-    ac1 = arma.invpowerspd(1024)[:10]
-    ac2 = arma.acovf(10)[:10]
+def test_acovf_inverse_fft(ar, ma):
+    # the autocovariances are the inverse FFT of the spectral density
+    hw = np.fft.fft(ma, 1024) / np.fft.fft(ar, 1024)
+    ac1 = np.fft.ifft(hw * hw.conj()).real[:10]
+    ac2 = arma_acovf(ar, ma, 10)
+    # atol: the autocovariances of a pure MA process are 0 beyond its order
     assert_allclose(ac1, ac2, atol=1e-15, err_msg=f"acovf not equal for {ar}, {ma}")
 
 
@@ -653,7 +654,7 @@ def test_from_estimation(d, seasonal):
     ar = [0.8] if not seasonal else [0.8, 0, 0, 0.2, -0.16]
     ma = [0.4] if not seasonal else [0.4, 0, 0, 0.2, -0.08]
     ap = ArmaProcess.from_coeffs(ar, ma, 500)
-    idx = pd.date_range(dt.datetime(1900, 1, 1), periods=500, freq=QUARTER_END)
+    idx = pd.date_range(dt.datetime(1900, 1, 1), periods=500, freq="QE")
     rs = np.random.RandomState(12345111)
     data = ap.generate_sample(500, distrvs=rs.standard_normal)
     if d == 1:
@@ -1415,6 +1416,28 @@ def test_from_roots_empty_2d_deprecated():
         process = ArmaProcess.from_roots(arroots=np.zeros((0, 2)))
     assert_allclose(process.ar, [1.0], rtol=1e-15)
     assert_allclose(process.ma, [1.0], rtol=1e-15)
+
+
+def test_from_roots_conjugate_pairs_real():
+    # Complex roots in conjugate pairs give a polynomial with real coefficients
+    ar = np.array([1.0, -0.5, 0.25])
+    ma = np.array([1.0, 0.4, 0.3])
+    expected = ArmaProcess(ar, ma)
+    assert np.iscomplexobj(expected.arroots)
+    assert np.iscomplexobj(expected.maroots)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        process = ArmaProcess.from_roots(expected.maroots, expected.arroots)
+    assert not np.iscomplexobj(process.ar)
+    assert_allclose(process.ar, ar, rtol=1e-12)
+    assert_allclose(process.ma, ma, rtol=1e-12)
+
+
+def test_from_roots_complex_polynomial_deprecated():
+    # A complex root without its conjugate gives complex coefficients, which
+    # are deprecated like other complex data
+    with pytest.warns(FutureWarning, match="^ar is complex"):
+        ArmaProcess.from_roots(arroots=[2.0 + 1.0j])
 
 
 @pytest.mark.parametrize("form", COEFFICIENT_FORMS)

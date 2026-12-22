@@ -19,7 +19,11 @@ from statsmodels.tools.sm_exceptions import PrecisionWarning
 from statsmodels.tools.tools import _pinv_extended_scaled
 from statsmodels.tools.validation import string_like
 import statsmodels.tsa.base.tsa_model as tsbase
-from statsmodels.tsa.statespace.tools import _safe_cond
+from statsmodels.tsa.statespace.tools import (
+    _COV_NOT_PSD_MESSAGE,
+    _cov_params_not_psd,
+    _safe_cond,
+)
 from statsmodels.tsa.stattools._stattools import (
     breakvar_heteroskedasticity_test,
 )
@@ -925,6 +929,8 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
                 f" with condition number {_safe_cond(cov_params):6.3g}. Standard errors may be"
                 " unstable."
             )
+        if _cov_params_not_psd(self):
+            etext.append(_COV_NOT_PSD_MESSAGE)
 
         if etext:
             etext = [

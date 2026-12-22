@@ -1,0 +1,9 @@
+- The asymmetric kernel density estimators
+  :func:`~statsmodels.nonparametric.kernels_asymmetric.pdf_kernel_asym` and
+  :func:`~statsmodels.nonparametric.kernels_asymmetric.cdf_kernel_asym`, and
+  the ``kernel_pdf_*`` and ``kernel_cdf_*`` functions of
+  ``statsmodels.nonparametric.kernels_asymmetric``, raise a ``ValueError`` for
+  a ``bw`` that is not positive or is nan, and for an unknown ``kernel_type``,
+  whose message lists the kernel names. The estimate was nan, or a
+  ``ZeroDivisionError`` or a ``KeyError`` was raised. A ``bw`` that is not a
+  number, such as None or a str, raises a ``TypeError``. :pr:`11862`

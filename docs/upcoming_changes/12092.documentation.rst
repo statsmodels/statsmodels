@@ -1,0 +1,6 @@
+- Correct the docstrings of ``PHReg`` and ``PHRegResults``:
+  ``get_distribution`` returns one distribution with a row for each case,
+  ``fit_regularized`` returns a ``RegularizedResultsWrapper`` unless ``refit``
+  is True, ``baseline_cumulative_hazard_function`` is a dict keyed by stratum,
+  and the default ``yname`` of ``summary`` is the name of ``endog``.
+  :pr:`12092`

@@ -10,6 +10,8 @@ from numpy.testing import assert_, assert_allclose, assert_equal
 import pytest
 
 from statsmodels import datasets
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.testing import warns_or_none
 from statsmodels.tsa.statespace import (
     dynamic_factor,
     initialization,
@@ -461,7 +463,10 @@ def test_varmax_validate():
         assert_equal(mod3._fixed_params_index, [1, 2])
         assert_equal(mod3._free_params_index, [0, 3])
 
-    res3 = mod3.fit_constrained(constraints, start_params=[0, 1.0], disp=False)
+    # Only the fixed parameters of the results are checked: the optimizer
+    # need not converge, and does not on Pyodide
+    with warns_or_none(ConvergenceWarning, match="Maximum Likelihood optimization"):
+        res3 = mod3.fit_constrained(constraints, start_params=[0, 1.0], disp=False)
     assert_(res3._has_fixed_params)
     assert_equal(res3._fixed_params, constraints)
     assert_equal(res3._fixed_params_index, [1, 2])

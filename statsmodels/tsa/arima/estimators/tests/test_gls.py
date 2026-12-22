@@ -1,4 +1,5 @@
 from contextlib import nullcontext
+import copy
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
@@ -496,3 +497,30 @@ def test_gls_input_forms(form):
     p, _ = gls(endog, exog, order=(1, 0, 0), arma_estimator="yule_walker")
     expected, _ = gls(x, exog, order=(1, 0, 0), arma_estimator="yule_walker")
     assert_allclose(p.params, expected.params, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "arma_estimator, arma_estimator_kwargs",
+    [
+        ("innovations_mle", {"minimize_kwargs": {"method": "BFGS"}}),
+        ("innovations_mle", {"minimize_kwargs": {"options": {"gtol": 1e-6}}}),
+        ("statespace", {"fit_kwargs": {"maxiter": 100}}),
+    ],
+)
+def test_arma_estimator_kwargs_unchanged(arma_estimator, arma_estimator_kwargs):
+    # The ARMA estimators added options with maxiter, or disp=0, to the
+    # dictionaries nested in arma_estimator_kwargs
+    endog = lake.copy()
+    exog = np.c_[np.ones_like(endog), np.arange(1, len(endog) + 1) * 1.0]
+    original = copy.deepcopy(arma_estimator_kwargs)
+    kwargs = {
+        "exog": exog,
+        "order": (1, 0, 1),
+        "arma_estimator": arma_estimator,
+        "arma_estimator_kwargs": arma_estimator_kwargs,
+    }
+    p, _ = gls(endog, **kwargs)
+    assert arma_estimator_kwargs == original
+    p2, _ = gls(endog, **kwargs)
+    assert arma_estimator_kwargs == original
+    assert_allclose(p2.params, p.params, rtol=1e-13)

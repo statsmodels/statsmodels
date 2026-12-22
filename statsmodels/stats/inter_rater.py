@@ -46,6 +46,7 @@ from statsmodels.tools.validation import (
     array_like,
     float_like,
     int_like,
+    match_by_labels,
     string_like,
 )
 
@@ -125,7 +126,7 @@ def aggregate_raters(data, n_cat=None):
     categories : ndarray, (n_category_levels,)
         Contains the category levels.
     """
-    data = np.asarray(data)
+    data = array_like(data, "data", dtype=None)
     n_rows = data.shape[0]
     if n_cat is None:
         # I could add int conversion (reverse_index) to np.unique
@@ -259,6 +260,14 @@ def fleiss_kappa(table, method="fleiss"):
     kappa : float
         Fleiss's or Randolph's kappa statistic for inter rater agreement.
 
+    Raises
+    ------
+    ValueError
+        If the table is not 2-d, if the subjects do not all have the same
+        number of ratings, or if the method is not known.
+    TypeError
+        If the method is not a string.
+
     Notes
     -----
     No variance or hypothesis tests yet.
@@ -292,7 +301,7 @@ def fleiss_kappa(table, method="fleiss"):
     """
 
     method = string_like(method, "method")
-    table = 1.0 * np.asarray(table)
+    table = array_like(table, "table", dtype=np.floating, mindim=0)
     if table.ndim != 2:
         # without the 2-d check a 1-d table crashed with a bare
         # "not enough values to unpack" from the shape assignment
@@ -305,7 +314,11 @@ def fleiss_kappa(table, method="fleiss"):
     n_rater = table.sum(1)
     n_rat = n_rater.max()
     # assume fully ranked
-    assert n_total == n_sub * n_rat
+    if np.any(n_rater != n_rat):
+        raise ValueError(
+            "every subject (row of table) must have the same number of "
+            f"ratings, got between {n_rater.min():g} and {n_rat:g}"
+        )
 
     # marginal frequency  of categories
     p_cat = table.sum(0) / n_total
@@ -854,6 +867,23 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
     >>> print(f"{cohens_kappa(table_rare, return_results=False):.4f}")
     0.0658
     '''
+    # the columns (the categories of the second rater) are paired with the
+    # rows, and the weights with both
+    m = match_by_labels(
+        table, table, names=["table", "table"], func="cohens_kappa", axis=[0, 1]
+    )
+    by_rows, by_columns = m.arrays
+    table = by_rows if by_rows is not table else by_columns
+    if weights is not None and m.labels is not None:
+        axis = (0, 1) if np.ndim(weights) == 2 else 0
+        weights = match_by_labels(
+            weights,
+            names=["weights"],
+            func="cohens_kappa",
+            reference=m.labels,
+            reference_name="the categories of table",
+            axis=axis,
+        ).arrays[0]
     table = array_like(table, "table", shape=(None, None))  # avoid integer division
     if table.shape[0] != table.shape[1]:
         raise ValueError(
@@ -1061,7 +1091,9 @@ class KappaResults(ResultsBunch):
     std_kappa : float
         Standard deviation of kappa.
     alpha : float
-        One-sided probability for confidence interval.
+        One-sided probability for confidence interval. The default is 0.025,
+        for a 95% interval. Another value can be given when the results are
+        created.
     kappa_low : float
         Lower (1-alpha) confidence limit.
     kappa_upp : float
@@ -1092,7 +1124,8 @@ class KappaResults(ResultsBunch):
     def _initialize(self):
         if "alpha" not in self:
             self["alpha"] = 0.025
-            self["alpha_ci"] = _int_ifclose(100 - 0.025 * 200)[1]
+        # the coverage in percent of the interval, printed by __str__
+        self["alpha_ci"] = _int_ifclose(100 - self["alpha"] * 200)[1]
         self["std_kappa"] = np.sqrt(self["var_kappa"])
         self["std_kappa0"] = np.sqrt(self["var_kappa0"])
 

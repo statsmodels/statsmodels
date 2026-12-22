@@ -1,0 +1,6 @@
+- The Notes of :class:`~statsmodels.robust.norms.StudentT` give the
+  efficiency of the default tuning constant, 99.3% at the normal
+  distribution for ``c=2.3849`` and ``df=4`` (2.3849 is the 95% constant for
+  ``df=1``), the 95% constants for ``df=1`` and ``df=4``, and how to compute
+  the constant for another efficiency with ``tuning_m_cov_eff``.
+  :pr:`11627`

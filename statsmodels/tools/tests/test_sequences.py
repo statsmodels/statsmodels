@@ -1,3 +1,5 @@
+from statsmodels.compat.scipy import SEED_RNG
+
 import importlib
 import sys
 import warnings
@@ -91,7 +93,8 @@ def test_halton_scipy(sequences, start_index, bounded):
     # The unscrambled Halton sequence of scipy starts with the point 0, which
     # halton skips, so it returns the points start_index + 1, ...
     dim, n_sample = 5, 40
-    expected = qmc.Halton(d=dim, scramble=False).random(start_index + n_sample + 1)
+    halton = qmc.Halton(d=dim, scramble=False, **{SEED_RNG: 0})
+    expected = halton.random(start_index + n_sample + 1)
     expected = expected[start_index + 1 :]
     bounds = None
     if bounded:

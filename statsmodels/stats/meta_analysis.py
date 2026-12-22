@@ -16,6 +16,8 @@ from scipy import stats
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.tools.sm_exceptions import InvalidTestWarning
 from statsmodels.tools.validation import float_like, string_like
+from statsmodels.tools.validation.labels import _match_elementwise
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,9 +104,8 @@ class CombineResults:
             Number of observations used for degrees of freedom computation.
             Only used if use_t is true.
         ci_func : None or callable, optional
-            User provided function to compute confidence intervals.
-            This is not used yet and will allow using non-standard confidence
-            intervals.
+            User-provided function to compute confidence intervals. It receives
+            ``alpha`` and, when available, ``use_t`` as keyword arguments.
 
         Returns
         -------
@@ -116,22 +117,33 @@ class CombineResults:
         -----
         CombineResults currently only has information from the combine_effects
         function, which does not provide details about individual samples.
+
+        The intervals are cached for each ``alpha`` and ``use_t``. A call that
+        supplies ``nobs`` or ``ci_func`` replaces the cached intervals, so that
+        later calls without them, and ``summary_array``, ``summary_frame`` and
+        ``plot_forest``, return the intervals of the most recent call.
+
+        .. versionchanged:: 0.16.0
+
+           Calls that supply ``nobs`` or ``ci_func`` recompute the intervals
+           even if intervals for the same ``alpha`` and ``use_t`` are cached.
+           With ``use_t=None``, the cache uses the result's ``use_t`` setting.
         """
         # this is a bit messy, we don't have enough information about
         # computing conf_int already in results for other than normal
         # TODO: maybe there is a better
-        if (alpha, use_t) in self.cache_ci:
-            return self.cache_ci[(alpha, use_t)]
-
         if use_t is None:
             use_t = self.use_t
+
+        if nobs is None and ci_func is None and (alpha, use_t) in self.cache_ci:
+            return self.cache_ci[(alpha, use_t)]
 
         if ci_func is not None:
             kwds = {"use_t": use_t} if use_t is not None else {}
             ci_eff = ci_func(alpha=alpha, **kwds)
             self.ci_sample_distr = "ci_func"
         else:
-            if use_t is False:
+            if use_t is not None and not use_t:
                 crit = stats.norm.isf(alpha / 2)
                 self.ci_sample_distr = "normal"
             elif nobs is not None:
@@ -198,7 +210,7 @@ class CombineResults:
         if use_t is None:
             use_t = self.use_t
 
-        if use_t is False:
+        if use_t is not None and not use_t:
             crit = stats.norm.isf(alpha / 2)
         else:
             crit = stats.t.isf(alpha / 2, self.df_resid)
@@ -393,8 +405,26 @@ def effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2):
     This does not have options yet.
     It uses standardized mean difference with bias correction as effect size.
 
-    This currently does not use np.asarray, all computations are possible in
-    pandas.
+    Lists and tuples are converted to arrays, arrays and pandas objects are used
+    as they are and the results have the same type. Series and DataFrames are
+    matched by label (see :ref:`labelled_inputs`).
+
+    .. versionchanged:: 0.16.0
+
+       Series and DataFrames are matched by their index: the same labels in
+       another order are reordered to the first labels that are not a default
+       index, other labels raise a ``ValueError``, and a default index is paired
+       by position. pandas aligned them, so that the results were in sorted
+       label order for labels in another order and nan for other labels or a
+       default index next to labels.
+
+       NumPy integer and boolean sample sizes are converted to double. The bias
+       correction of int8 and uint8 sample sizes overflowed, which gave wrong effect
+       sizes or nan.
+
+       Complex ``mean1``, ``sd1``, ``nobs1``, ``mean2``, ``sd2`` and ``nobs2`` with a
+       nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -429,12 +459,35 @@ def effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2):
         Chapman & Hall/CRC Biostatistics Series.
         Boca Raton: CRC Press/Taylor & Francis Group.
     """
+    m = _match_elementwise(
+        mean1,
+        sd1,
+        nobs1,
+        mean2,
+        sd2,
+        nobs2,
+        names=["mean1", "sd1", "nobs1", "mean2", "sd2", "nobs2"],
+        func="effectsize_smd",
+        always=True,
+    )
+    mean1, sd1, nobs1, mean2, sd2, nobs2 = m.arrays
+    mean1 = _check_complex(mean1, "mean1")
+    sd1 = _check_complex(sd1, "sd1")
+    nobs1 = _check_complex(nobs1, "nobs1")
+    mean2 = _check_complex(mean2, "mean2")
+    sd2 = _check_complex(sd2, "sd2")
+    nobs2 = _check_complex(nobs2, "nobs2")
     # TODO: not used yet, design and options ?
     # k = len(mean1)
     # if row_names is None:
     #    row_names = list(range(k))
     # crit = stats.norm.isf(alpha / 2)
     # var_diff_uneq = sd1**2 / nobs1 + sd2**2 / nobs2
+    # NumPy integer sample sizes overflow in nobs1 + nobs2 and 4 * nobs - 9
+    mean1, sd1, nobs1, mean2, sd2, nobs2 = (
+        _to_float(np.asarray(v) if isinstance(v, (list, tuple)) else v)
+        for v in (mean1, sd1, nobs1, mean2, sd2, nobs2)
+    )
     var_diff = (sd1**2 * (nobs1 - 1) + sd2**2 * (nobs2 - 1)) / (nobs1 + nobs2 - 2)
     sd_diff = np.sqrt(var_diff)
     nobs = nobs1 + nobs2
@@ -454,7 +507,16 @@ def effectsize_2proportions(
     Parameters
     ----------
     count1, nobs1, count2, nobs2 : array_like
-        Data for two samples.
+        Data for two samples. Series and DataFrames are matched by label (see
+        :ref:`labelled_inputs`).
+
+        .. versionchanged:: 0.16.0
+
+           Series and DataFrames are matched by their index: the same labels
+           in another order are reordered to the first labels that are not a
+           default index, other labels raise a ``ValueError``, and a default
+           index is paired by position. Labels in another order, other labels
+           and a default index next to labels raised a pandas ``ValueError``.
     statistic : {"diff", "odds-ratio", "risk-ratio", "arcsin"}, optional
         Statistic for the comparison of two proportions.
         Effect sizes for "odds-ratio" and "risk-ratio" are in logarithm.
@@ -504,6 +566,12 @@ def effectsize_2proportions(
     Lists and tuples are converted to arrays, arrays and pandas objects are used
     as they are and the results have the same type.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``count1``, ``nobs1``, ``count2`` and ``nobs2`` with a nonzero imaginary
+       part are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
+       after statsmodels 0.18 is released.
+
     See Also
     --------
     statsmodels.stats.contingency_tables
@@ -519,6 +587,20 @@ def effectsize_2proportions(
         Treatment Effect in Meta-Analysis with Zero Cells. Statistics in
         Medicine 28 (5): 721-38.
     """
+    m = _match_elementwise(
+        count1,
+        nobs1,
+        count2,
+        nobs2,
+        names=["count1", "nobs1", "count2", "nobs2"],
+        func="effectsize_2proportions",
+        always=True,
+    )
+    count1, nobs1, count2, nobs2 = m.arrays
+    count1 = _check_complex(count1, "count1")
+    nobs1 = _check_complex(nobs1, "nobs1")
+    count2 = _check_complex(count2, "count2")
+    nobs2 = _check_complex(nobs2, "nobs2")
 
     statistic = string_like(
         statistic,
@@ -553,7 +635,8 @@ def effectsize_2proportions(
         # treatment arm continuity correction, Sweeting et al 2004 and
         # Ruecker et al 2009, section 3.2: the constants added to the cells of
         # each arm are proportional to the size of that arm and add up to one
-        nobs_t = nobs1 + nobs2
+        # nobs1 + nobs2 of small integer sample sizes wraps around
+        nobs_t = _to_float(nobs1) + _to_float(nobs2)
         cc1 = nobs1 / nobs_t
         cc2 = nobs2 / nobs_t
     elif zero_correction == "clip":
@@ -617,14 +700,33 @@ def combine_effects(
     Combining effect sizes for effect sizes using meta-analysis
 
     Lists and tuples are converted to arrays, arrays and pandas objects are
-    used as they are.
+    used as they are. A single column, an (n, 1) array or a one-column
+    DataFrame, is used as a 1-d array or a Series.
 
     Parameters
     ----------
     effect : array_like
-        Mean of effect size measure for all samples.
+        Mean of effect size measure for all samples, at least two.
+
+        .. versionchanged:: 0.16.0
+
+            A single sample raises ValueError, and a single column is
+            used as 1-d. A single sample gave nan with warnings, a column
+            gave results that were arrays or wrong.
     variance : array_like
         Variance of mean or effect size measure for all samples.
+
+        .. versionchanged:: 0.16.0
+
+            Series and DataFrames `effect` and `variance` are matched by their
+            index: the same labels in another order are reordered to the
+            labels of `effect`, other labels raise a ``ValueError``, and a
+            default index is paired by position (see :ref:`labelled_inputs`).
+            pandas aligned them, so that other labels or a default index next
+            to labels gave a mean effect of 0 with ``method_re="dl"`` or
+            ``"chi2"`` and raised a ``ValueError`` otherwise, and the rows of
+            ``summary_frame`` mixed the two orders for labels in another
+            order.
     method_re : {"iterated", "pm", "chi2", "dl"}, optional
         Method that is used to compute the between random effects variance.
         "iterated" or "pm" uses Paule and Mandel method to iteratively
@@ -639,11 +741,24 @@ def combine_effects(
         based on the normal distribution. If use_t is True, then the results
         instance stores this choice as its `use_t` attribute and it is used
         when computing confidence intervals with the t-distribution.
+
+        .. versionchanged:: 0.16.0
+
+            Other false values than False, such as 0 or numpy.False_, here
+            and in the methods of the results give normal confidence
+            intervals. They gave t intervals.
     alpha : float in (0, 1), optional
         Significance level, default is 0.05, for the confidence intervals.
     **kwds
         Additional keyword arguments passed to the function that estimates
         the random effects variance if ``method_re`` is "iterated" or "pm".
+
+        .. versionchanged:: 0.16.0
+
+            The iteration no longer returns 0 when it starts above the
+            solution of the estimating equation, a negative ``tau2_start``
+            raises ``ValueError``, and a ``tau2_start`` that is not a real
+            number raises ``TypeError``.
 
     Returns
     -------
@@ -686,6 +801,10 @@ def combine_effects(
         Previously a negative ``tau2`` was used, which could produce a random
         effects mean outside the range of the effects.
 
+        Complex ``effect`` and ``variance`` with a nonzero imaginary part are deprecated
+        and give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+        0.18 is released.
+
     The attributes ``h2`` and ``i2`` of the results are ``q / (k - 1)`` and
     ``1 - 1 / h2``, where ``q`` is the test statistic of the homogeneity test
     and ``k`` is the number of studies. They are floored at their lower bounds,
@@ -704,6 +823,11 @@ def combine_effects(
         computed more accurately when effect estimates share a large common
         offset.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `effect` and `variance` are converted to double. The standard
+       errors of int8 and uint8 variances were computed in half precision.
+
     References
     ----------
     Borenstein, Michael. 2009. Introduction to Meta-Analysis.
@@ -714,12 +838,39 @@ def combine_effects(
         Boca Raton: CRC Press/Taylor & Francis Group.
     """
 
+    # no new local variable, since the results hold all local variables. A
+    # one-column DataFrame is a 1-d sample, also for the matching
+    effect, variance = _match_elementwise(
+        *(
+            v.iloc[:, 0] if isinstance(v, pd.DataFrame) and v.shape[1] == 1 else v
+            for v in (effect, variance)
+        ),
+        names=["effect", "variance"],
+        func="combine_effects",
+        reference=(
+            effect.index if isinstance(effect, (pd.Series, pd.DataFrame)) else None
+        ),
+        reference_name="effect.index",
+        always=True,
+    ).arrays
     # lists and tuples are converted so that the computations below work, arrays
     # and pandas objects are used as they are
+    effect = _check_complex(effect, "effect")
+    variance = _check_complex(variance, "variance")
     effect, variance = (
-        np.asarray(v) if isinstance(v, (list, tuple)) else v for v in (effect, variance)
+        _to_float(np.asarray(v) if isinstance(v, (list, tuple)) else v)
+        for v in (effect, variance)
+    )
+    # a single column is a 1-d sample, a Series for a one-column DataFrame
+    effect, variance = (
+        (v.iloc[:, 0] if isinstance(v, pd.DataFrame) else v[:, 0])
+        if np.ndim(v) == 2 and v.shape[1] == 1
+        else v
+        for v in (effect, variance)
     )
     k = len(effect)
+    if k < 2:
+        raise ValueError(f"combine_effects needs at least two samples, got {k}")
     if row_names is None:
         row_names = list(range(k))
     alpha = float_like(alpha, "alpha")
@@ -813,26 +964,37 @@ def _fit_tau_iterative(eff, var_eff, tau2_start=0, atol=1e-5, maxiter=50):
     converged : bool
         True if iteration has converged.
     """
+    tau2_start = float_like(tau2_start, "tau2_start")
+    if tau2_start < 0:
+        raise ValueError(f"tau2_start must be non-negative, got {tau2_start}")
     tau2 = tau2_start
     k = eff.shape[0]
     converged = False
     for _ in range(maxiter):
         w = 1 / (var_eff + tau2)
-        m = w.dot(eff) / w.sum(0)
+        m = w.dot(eff) / w.sum(axis=0)
         resid_sq = (eff - m) ** 2
         q_w = w.dot(resid_sq)
         # estimating equation
         ee = q_w - (k - 1)
-        if ee < 0:
-            tau2 = 0
-            converged = 0
-            break
         if np.allclose(ee, 0, atol=atol):
+            if tau2 > 0 and ee < 0:
+                w0 = 1 / var_eff
+                m0 = w0.dot(eff) / w0.sum(axis=0)
+                if w0.dot((eff - m0) ** 2) <= k - 1:
+                    tau2 = 0.0
+            converged = True
+            break
+        if ee < 0 and tau2 == 0:
             converged = True
             break
         # update tau2
-        delta = ee / (w**2).dot(resid_sq)
-        tau2 += delta
+        denom = (w**2).dot(resid_sq)
+        if denom == 0:
+            tau2 = 0.0
+            continue
+        delta = ee / denom
+        tau2 = max(0.0, tau2 + delta)
 
     return tau2, converged
 
@@ -859,7 +1021,7 @@ def _fit_tau_mm(eff, var_eff, weights):
     """
     w = weights
 
-    m = w.dot(eff) / w.sum(0)
+    m = w.dot(eff) / w.sum(axis=0)
     resid_sq = (eff - m) ** 2
     q_w = w.dot(resid_sq)
     w_t = w.sum()

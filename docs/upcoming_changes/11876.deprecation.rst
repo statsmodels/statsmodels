@@ -1,0 +1,4 @@
+- ``wls_prediction_std`` and ``atleast_2dcol`` of
+  ``statsmodels.sandbox.regression.predstd`` are deprecated and will be
+  removed in statsmodels 0.18.0. Use ``get_prediction`` of the results and
+  ``array_like`` of ``statsmodels.tools.validation``. :pr:`11876`

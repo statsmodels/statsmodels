@@ -1,0 +1,4 @@
+- Correct the docstring of ``statsmodels.tsa.tsatools.add_lag``: ``lags`` was
+  rendered as part of the description of ``col`` instead of as a parameter,
+  and the columns of ``x`` are described as variables instead of
+  observations. :pr:`10440`

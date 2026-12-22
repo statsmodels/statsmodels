@@ -1,0 +1,4 @@
+- ``aic`` and ``bic`` of ``NegativeBinomial``, ``NegativeBinomialP`` and
+  ``GeneralizedPoisson`` results of a model without a constant count every
+  estimated parameter. The dispersion parameter was not counted, so ``aic``
+  was too small by 2. Models with a constant are unchanged. :pr:`11962`

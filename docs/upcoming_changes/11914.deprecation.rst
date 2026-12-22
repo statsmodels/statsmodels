@@ -1,0 +1,4 @@
+- The kernel classes of ``statsmodels.sandbox.nonparametric.kernels`` have
+  moved to ``statsmodels.nonparametric.kde_kernels``. The old names still
+  work, with a ``FutureWarning``, as subclasses that keep the deprecated
+  smoothing methods, and will be removed in statsmodels 0.18.0. :pr:`11914`

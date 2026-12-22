@@ -1,0 +1,4 @@
+- ``AFTResults.test_beta`` ignored ``maxiter`` when every parameter is tested
+  and stopped after 25 iterations. The default, 30, now applies, so a joint
+  test that needs 26 to 30 iterations converges where it warned before.
+  :pr:`12106`

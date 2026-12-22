@@ -162,7 +162,10 @@ cdef int {{prefix}}check1({{prefix}}KalmanFilter kfilter, {{cython_type}} foreca
 
 cdef int {{prefix}}check2({{prefix}}KalmanFilter kfilter, int i, {{cython_type}} forecast_error_cov):
     if not kfilter.converged:
-        kfilter.forecast_error_ipiv[i] = forecast_error_cov{{if combined_prefix == 'z'}}.real{{endif}} > kfilter.tolerance_diffuse
+        # A NaN variance is not a zero one: the observation is used, so that
+        # NaN carries through to the loglikelihood (as in the conventional
+        # filter) instead of the observation being left out
+        kfilter.forecast_error_ipiv[i] = not (forecast_error_cov{{if combined_prefix == 'z'}}.real{{endif}} <= kfilter.tolerance_diffuse)
     return kfilter.forecast_error_ipiv[i]
 
 cdef {{cython_type}} {{prefix}}forecast_error_cov_inv({{prefix}}KalmanFilter kfilter, {{prefix}}Statespace model, int i, {{cython_type}} forecast_error_cov):
@@ -457,10 +460,13 @@ cdef void {{prefix}}loglikelihood({{prefix}}KalmanFilter kfilter, {{prefix}}Stat
             {{combined_prefix}}log(2 * M_PI * forecast_error_cov)
         )
     )
+    # Square by multiplication: with C99 complex numbers, Cython computes
+    # z**2 with cpow, whose rounding error in the imaginary part does not
+    # shrink with a complex step, so complex-step derivatives were wrong
     if kfilter.filter_method & FILTER_CONCENTRATED:
-        kfilter._scale[0] = kfilter._scale[0] + kfilter._forecast_error[i]**2 * forecast_error_cov_inv
+        kfilter._scale[0] = kfilter._scale[0] + kfilter._forecast_error[i] * kfilter._forecast_error[i] * forecast_error_cov_inv
     else:
-        kfilter._loglikelihood[0] = kfilter._loglikelihood[0] - 0.5 * (kfilter._forecast_error[i]**2 * forecast_error_cov_inv)
+        kfilter._loglikelihood[0] = kfilter._loglikelihood[0] - 0.5 * (kfilter._forecast_error[i] * kfilter._forecast_error[i] * forecast_error_cov_inv)
 
 cdef int {{prefix}}updating_univariate({{prefix}}KalmanFilter kfilter, {{prefix}}Statespace model):
     # the updating step was performed in the forecast_univariate step

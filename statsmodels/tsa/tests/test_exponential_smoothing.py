@@ -2,14 +2,15 @@
 Author: Samuel Scherrer
 """
 
-from statsmodels.compat.pandas import QUARTER_END
 from statsmodels.compat.platform import PLATFORM_32, PLATFORM_LINUX32
+from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 from itertools import product
 import json
 import pathlib
 import pickle
 import re
+import warnings
 
 import numpy as np
 from numpy.testing import (
@@ -19,13 +20,16 @@ from numpy.testing import (
 )
 import pandas as pd
 import pytest
+from scipy.optimize import minimize
 import scipy.stats
 
+from statsmodels.datasets import nile
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.numdiff import approx_hess_cs
+from statsmodels.tools.numdiff import approx_hess3, approx_hess_cs
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
+    HessianInversionWarning,
     MissingDataError,
     PrecisionWarning,
 )
@@ -43,6 +47,15 @@ from statsmodels.tsa.exponential_smoothing.initialization import (
 )
 import statsmodels.tsa.statespace.exponential_smoothing as statespace
 from statsmodels.tsa.tests._contract import series_forms
+
+COV_NOT_PSD = "Covariance matrix is not positive semidefinite"
+# Many models here end their fit with a smoothing parameter at a bound, or are
+# smoothed at given parameters, where the covariance matrix of the parameters
+# is not positive semidefinite. The warning is tested in
+# test_cov_params_not_psd_warns.
+pytestmark = pytest.mark.filterwarnings(
+    f"ignore:{COV_NOT_PSD}:statsmodels.tools.sm_exceptions.HessianInversionWarning"
+)
 
 # This contains tests for the exponential smoothing implementation in
 # tsa/exponential_smoothing/ets.py.
@@ -272,7 +285,7 @@ def austourists():
         61.09776802,
         66.05576122,
     ]
-    index = pd.date_range("1999-01-01", "2015-12-31", freq=QUARTER_END)
+    index = pd.date_range("1999-01-01", "2015-12-31", freq="QE")
     return pd.Series(data, index)
 
 
@@ -849,6 +862,30 @@ def test_prediction_results(austourists_model_fit):
     assert np.all(~np.isnan(summary["mean"]))
 
 
+def test_prediction_results_endog_out_of_sample(austourists, monkeypatch):
+    # The observed values of the predictions are NaN out of the sample. They
+    # were an uninitialized array times NaN, which warns if the memory holds
+    # a signaling NaN. Here np.empty fills its arrays with one
+    model = ETSModel(austourists, error="add", trend="add")
+    # alpha, beta, initial level and trend
+    res = model.smooth([0.3, 0.1, 30.0, 0.5], param_index="names")
+    empty = np.empty
+
+    def empty_signaling_nan(*args, **kwargs):
+        out = empty(*args, **kwargs)
+        if out.dtype == np.float64:
+            out.view(np.uint64)[...] = 0x7FF0000000000001
+        return out
+
+    monkeypatch.setattr(np, "empty", empty_signaling_nan)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        pred = res.get_prediction(start=64, end=71)
+    monkeypatch.undo()
+    assert_allclose(pred.endog[:4], austourists.iloc[-4:], rtol=1e-15)
+    assert np.isnan(pred.endog[4:]).all()
+
+
 @pytest.fixture
 def statespace_comparison(austourists):
     ets_model = ETSModel(
@@ -1288,6 +1325,27 @@ GH8551_MODELS = [
         ["add", "mul"],
     )
 ]
+
+
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="needs the LinAlgError of a NaN matrix, which Pyodide does not raise")
+def test_cov_params_not_calculated_summary():
+    # With a NaN initial level the Hessian is not finite and the covariance
+    # matrix cannot be calculated. The summary says so, and does not report a
+    # singular covariance matrix with condition number NaN.
+    endog = np.random.default_rng(0).standard_normal(30) + 10
+    model = ETSModel(endog)
+    with warnings.catch_warnings():
+        # the loglikelihood of the complex-step Hessian at NaN
+        warnings.simplefilter("ignore", RuntimeWarning)
+        res = model.smooth([0.5, np.nan])
+    assert np.all(np.isnan(res.cov_params_default))
+    assert res.cov_kwds["description"].startswith(
+        "Covariance matrix could not be calculated"
+    )
+    with pytest.warns(UserWarning, match="subset of data"):
+        text = res.summary().as_text()
+    assert "Covariance matrix could not be calculated" in text
+    assert "singular or near-singular" not in text
 
 
 @pytest.mark.parametrize("data, error, trend, damped, seasonal", GH8551_MODELS)
@@ -2385,7 +2443,7 @@ def test_dates_freq_missing(austourists):
     # freq is the frequency of an index without one
     index = pd.DatetimeIndex(austourists.index.tolist())
     assert index.freq is None
-    res = ETSModel(pd.Series(values, index=index), freq=QUARTER_END)
+    res = ETSModel(pd.Series(values, index=index), freq="QE")
     assert (
         res.smooth(params, param_index="integer")
         .forecast(4)
@@ -3712,3 +3770,93 @@ def test_get_prediction_index(oildata, method):
     # the same values, none of them NaN
     assert np.isfinite(expected_frame.to_numpy()).all()
     assert_allclose(frame.to_numpy(), expected_frame.to_numpy(), rtol=1e-12)
+
+
+def test_cov_params_not_psd_warns():
+    # Data without a trend: the fit of the additive trend ends with the
+    # smoothing parameter of the trend at its lower bound (beta = 1e-4 *
+    # alpha), not at a maximum of the loglikelihood. At these rounded
+    # estimates the Hessian of the loglikelihood (central differences) has a
+    # positive eigenvalue, and the covariance matrix from the complex-step
+    # Hessian has a negative variance.
+    e = np.random.default_rng(0).standard_normal(60)
+    endog = 10 + np.cumsum(e) * 0.1 + e
+    model = ETSModel(endog, error="add", trend="add")
+    params = np.array([0.27, 0.27e-4, 10.14, 0.0026])
+    assert np.linalg.eigvalsh(approx_hess3(params, model.loglike))[-1] > 0
+    with pytest.warns(HessianInversionWarning, match=COV_NOT_PSD):
+        res = model.smooth(params)
+    assert np.diag(res.cov_params_default)[1] < 0
+    assert np.isnan(res.bse[1])
+    assert COV_NOT_PSD in res.summary().as_text()
+
+
+def test_cov_params_positive_definite_no_warning():
+    # Simple exponential smoothing at its rounded estimates, a maximum of the
+    # loglikelihood (negative definite central-difference Hessian)
+    rng = np.random.default_rng(12345)
+    e = rng.standard_normal(100)
+    level = 10 + np.cumsum(0.5 * e)
+    endog = np.r_[10, level[:-1]] + e
+    model = ETSModel(endog)
+    params = np.array([0.49, 9.19])
+    assert np.linalg.eigvalsh(approx_hess3(params, model.loglike))[-1] < 0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", HessianInversionWarning)
+        res = model.smooth(params)
+    assert COV_NOT_PSD not in res.summary().as_text()
+
+
+def test_simulate_deprecated_random_state():
+    # random_state was renamed to rng in 0.15 without keeping the old keyword,
+    # so it raised a TypeError instead of warning, also in get_prediction
+    endog = 10 + np.cumsum(np.random.default_rng(20261215).standard_normal(40))
+    res = ETSModel(endog, trend="add").smooth([0.5, 0.1, 10.0, 0.5])
+    with pytest.warns(FutureWarning, match="random_state"):
+        sim = res.simulate(5, repetitions=3, random_state=np.random.default_rng(7))
+    desired = res.simulate(5, repetitions=3, rng=np.random.default_rng(7))
+    assert_allclose(sim, desired)
+
+    with pytest.warns(FutureWarning, match="random_state"):
+        pred = res.get_prediction(
+            start=38,
+            end=42,
+            method="simulated",
+            simulate_repetitions=50,
+            random_state=np.random.default_rng(7),
+        )
+    desired = res.get_prediction(
+        start=38,
+        end=42,
+        method="simulated",
+        simulate_repetitions=50,
+        rng=np.random.default_rng(7),
+    )
+    assert_allclose(pred.summary_frame(), desired.summary_frame())
+
+
+def test_fit_lbfgs_default_tolerances():
+    # With pgtol=1e-8 and factr=10, L-BFGS-B reaches the maximum of the
+    # loglikelihood, which Nelder-Mead finds from the estimate. With pgtol=1e-5
+    # and factr=1e7, the defaults before 0.16.0, it stopped about 0.08 short,
+    # with an initial level 38 lower.
+    endog = nile.load_pandas().data["volume"].to_numpy().astype(float)
+    model = ETSModel(endog)
+    res = model.fit(disp=False)
+    assert res.mle_settings["pgtol"] == 1e-8
+    assert res.mle_settings["factr"] == 10.0
+    desired = minimize(
+        lambda params: -model.loglike(params),
+        res.params,
+        method="Nelder-Mead",
+        options={"xatol": 1e-10, "fatol": 1e-12, "maxiter": 10000},
+    )
+    # The loglikelihood is compared in absolute terms: its level is
+    # arbitrary, and 1e-6 is well below the difference of 0.08
+    assert_allclose(res.llf, -desired.fun, rtol=0, atol=1e-6)
+    assert_allclose(res.params, desired.x, rtol=1e-4)
+    # Tolerances that are given are used
+    previous = model.fit(disp=False, pgtol=1e-5, factr=1e7)
+    assert previous.mle_settings["pgtol"] == 1e-5
+    assert previous.mle_settings["factr"] == 1e7
+    assert -desired.fun - previous.llf > 0.05

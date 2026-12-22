@@ -18,6 +18,7 @@ License: BSD (3-clause)
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 from fractions import Fraction
+import warnings
 
 import numpy as np
 from numpy.testing import (
@@ -30,6 +31,7 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels import option_context
 from statsmodels.stats.weightstats import (
     CompareMeans,
     DescrStatsW,
@@ -40,6 +42,7 @@ from statsmodels.stats.weightstats import (
     ztest,
     ztost,
 )
+from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 from statsmodels.tools.testing import Holder
 
 
@@ -369,6 +372,9 @@ class CheckWeightstats1dMixin:
         assert_almost_equal(x1r.var(0, ddof=1), var1, 14)
         std1 = d1w.std_ddof(ddof=1)
         assert_almost_equal(x1r.std(0, ddof=1), std1, 14)
+        # weighted sum of squares of the deviations from the weighted mean
+        ss = ((x1r - x1r.mean(0)) ** 2).sum(0)
+        assert_allclose(d1w.sumsquares, ss, rtol=1e-13)
 
         assert_almost_equal(np.cov(x1r.T, bias=1 - d1w.ddof), d1w.cov, 14)
 
@@ -553,6 +559,18 @@ def test_ttest_ind_with_uneq_var():
 
 
 @pytest.mark.parametrize("usevar", ["pooled", "unequal"])
+def test_ttest_ind_weights_none(usevar):
+    # weights=None raised TypeError ("'NoneType' object is not subscriptable"),
+    # it is the same as the default (None, None), unit weights
+    a = [1.0, 2.0, 3.0, 4.0]
+    b = [1.1, 2.9, 4.2]
+    res = ttest_ind(a, b, usevar=usevar, weights=None)
+    res_sp = stats.ttest_ind(a, b, equal_var=usevar == "pooled")
+    assert_allclose(res[:2], res_sp, rtol=1e-12)
+    assert_allclose(res, ttest_ind(a, b, usevar=usevar), rtol=1e-15)
+
+
+@pytest.mark.parametrize("usevar", ["pooled", "unequal"])
 def test_ttest_ind_extreme_scale(usevar):
     # At this scale the deviations and their squares are finite, but their
     # weighted sum overflows. The variance and the test result are still
@@ -660,6 +678,52 @@ def test_ztest_ztost():
     res1a = CompareMeans(d1, d2).ztest_ind()
     assert_allclose(res1a[1], res2[1], rtol=0.03)
     assert_almost_equal(res1a, res1, decimal=12)
+
+
+def test_ztest_mean_alternative():
+    # mean 1.1 and standard error sqrt(0.74 / 4), the variance uses ddof=0
+    # and the standard error of the mean divides by nobs - 1
+    d1 = DescrStatsW([0.5, 1.5, 1.0, 2.5, 0.0])
+    zstat = 0.6 / np.sqrt(0.74 / 4)
+    for alternative, pvalue in [
+        ("two-sided", 2 * stats.norm.sf(zstat)),
+        ("larger", stats.norm.sf(zstat)),
+        ("smaller", stats.norm.cdf(zstat)),
+    ]:
+        res = d1.ztest_mean(0.5, alternative=alternative)
+        assert_allclose(res, (zstat, pvalue), rtol=1e-13)
+    # an unknown alternative raised UnboundLocalError
+    with pytest.raises(ValueError, match="alternative not recognized"):
+        d1.ztest_mean(0.5, alternative="bogus")
+
+
+@pytest.mark.parametrize(
+    "alias,canonical",
+    [("2-sided", "two-sided"), ("2s", "two-sided"), ("l", "larger"), ("s", "smaller")],
+)
+@pytest.mark.parametrize("method", ["ttest_mean", "ztest_mean"])
+def test_mean_test_alternative_deprecated_alias(method, alias, canonical):
+    # the deprecated short forms raised in ttest_mean (ValueError) and
+    # ztest_mean (UnboundLocalError) although ztest and the other functions
+    # accept them with a FutureWarning
+    d1 = DescrStatsW([0.5, 1.5, 1.0, 2.5, 0.0], weights=[1, 2, 1, 1, 3])
+    test = getattr(d1, method)
+    with pytest.warns(
+        FutureWarning,
+        match=(
+            f"alternative='{alias}' is a deprecated alias for "
+            rf"alternative='{canonical}' and will be removed after statsmodels "
+            r"0\.17 is released"
+        ),
+    ):
+        res_alias = test(0.5, alternative=alias)
+    res = test(0.5, alternative=canonical)
+    assert_allclose(res_alias, res, rtol=1e-15)
+    # the deprecated forms are case sensitive like in ztest, and a value that
+    # is not a string, also an unhashable one, raises the same ValueError
+    for value in [alias.upper(), [alias]]:
+        with pytest.raises(ValueError, match="alternative not recognized"):
+            test(0.5, alternative=value)
 
 
 # test for ztest and z confidence interval against R BSDA z.test
@@ -997,6 +1061,8 @@ def test_alternative_invalid():
     x1 = [1, 2, 3, 4, 5, 6, 2, 4, 6, 8]
     with pytest.raises(ValueError, match="alternative must be one of"):
         ztest(x1, value=3, alternative="bogus")
+    with pytest.raises(ValueError, match="alternative not recognized"):
+        DescrStatsW(x1).ttest_mean(3, alternative="bogus")
 
 
 def test_ttost_mean_matches_two_one_sided_ttests():
@@ -1278,6 +1344,37 @@ def test_quantile_probs_out_of_range():
     assert np.isfinite(q).all()
 
 
+@pytest.mark.parametrize("container", [list, tuple, np.array])
+def test_ztest_zconfint_ddof_array_like(container):
+    # ddof is array_like with one value per column, a list or tuple raised
+    # TypeError in nobs - ddof
+    rng = np.random.default_rng(4290315)
+    x1 = rng.standard_normal((20, 3))
+    x2 = rng.standard_normal((15, 3)) + 0.3
+    ddof = container([1.0, 0.0, 2.5])
+
+    # one sample: z = mean / sqrt(sum of squares / (nobs * (nobs - ddof)))
+    ss = ((x1 - x1.mean(0)) ** 2).sum(0)
+    zstat = x1.mean(0) / np.sqrt(ss / (20 * (20 - np.array([1.0, 0.0, 2.5]))))
+    assert_allclose(ztest(x1, ddof=ddof)[0], zstat, rtol=1e-13)
+
+    # each column with its own scalar ddof
+    res = {
+        usevar: ztest(x1, x2, value=0.1, ddof=ddof, usevar=usevar)
+        for usevar in ["pooled", "unequal"]
+    }
+    ci = zconfint(x1, x2, ddof=ddof)
+    ci1 = zconfint(x1, ddof=ddof)
+    for j, ddof_j in enumerate([1.0, 0.0, 2.5]):
+        for usevar in ["pooled", "unequal"]:
+            res_j = ztest(x1[:, j], x2[:, j], value=0.1, ddof=ddof_j, usevar=usevar)
+            assert_allclose(np.array(res[usevar])[:, j], res_j, rtol=1e-13)
+        ci_j = zconfint(x1[:, j], x2[:, j], ddof=ddof_j)
+        assert_allclose(np.array(ci)[:, j], ci_j, rtol=1e-13)
+        ci1_j = zconfint(x1[:, j], ddof=ddof_j)
+        assert_allclose(np.array(ci1)[:, j], ci1_j, rtol=1e-13)
+
+
 def test_ztest_zconfint_negative_ddof_raises():
     # a negative ddof previously inflated the denominator (nobs - ddof) and
     # silently shrank the estimated variance
@@ -1288,3 +1385,352 @@ def test_ztest_zconfint_negative_ddof_raises():
     with pytest.raises(ValueError, match="ddof must be non-negative"):
         zconfint(x1, x2, ddof=-5)
     assert np.isfinite(ztest(x1, x2)[1])
+
+
+# Hand computed with the definition in the quantile docstring. For data
+# 1, 2, 3, 4 and probs 0.25, 0.5, 0.75 the unweighted cumulative weights
+# are 1, 2, 3, 4, so each p * 4 falls on a cumulative weight and the quantile
+# is the midpoint (1.5, 2.5, 3.5). With weights 2, 1, 1, 2 the cumulative
+# weights are 2, 3, 4, 6 and the sum is 6: p * 6 = 1.5 < 2 gives 1, 3 is a
+# cumulative weight and gives (2 + 3) / 2 = 2.5, 4.5 lies in (4, 6) and gives 4.
+QUANTILE_PROBS = [0.25, 0.5, 0.75]
+QUANTILE_WEIGHTS = [
+    (None, np.array([1.5, 2.5, 3.5])),
+    (np.array([2.0, 1.0, 1.0, 2.0]), np.array([1.0, 2.5, 4.0])),
+]
+
+
+@pytest.mark.parametrize("weights, expected", QUANTILE_WEIGHTS)
+@pytest.mark.parametrize(
+    "data, name",
+    [
+        (pd.Series([1.0, 2.0, 3.0, 4.0], name="score"), "score"),
+        (pd.Series([1.0, 2.0, 3.0, 4.0]), None),
+        (np.array([1.0, 2.0, 3.0, 4.0]), None),
+    ],
+    ids=["named", "unnamed", "ndarray"],
+)
+def test_quantile_pandas_series_name_preserved(data, name, weights, expected):
+    result = DescrStatsW(data, weights).quantile(QUANTILE_PROBS)
+    assert isinstance(result, pd.Series)
+    assert result.name == name
+    assert result.index.name == "p"
+    assert_allclose(result.index.to_numpy(), QUANTILE_PROBS)
+    assert_allclose(result.to_numpy(), expected)
+
+
+@pytest.mark.parametrize("weights, expected", QUANTILE_WEIGHTS)
+def test_quantile_pandas_dataframe_columns_preserved(weights, expected):
+    # unsorted labels: the stored labels must not be sorted
+    values = np.column_stack([[1.0, 2.0, 3.0, 4.0], [10.0, 20.0, 30.0, 40.0]])
+    data = pd.DataFrame(values, columns=["b", "a"])
+    result = DescrStatsW(data, weights).quantile(QUANTILE_PROBS)
+    expected_frame = pd.DataFrame(
+        np.column_stack([expected, 10 * expected]),
+        columns=["b", "a"],
+        index=pd.Index(QUANTILE_PROBS, name="p"),
+    )
+    pd.testing.assert_frame_equal(result, expected_frame)
+
+
+def test_quantile_generic_labels_for_ndarray_unchanged():
+    data = np.array([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0]])
+    result = DescrStatsW(data).quantile([0.25, 0.75])
+    assert result.columns.tolist() == ["col1", "col2"]
+
+
+def test_quantile_pandas_multiindex_and_named_columns():
+    # unsorted labels: the stored labels must not be sorted
+    columns = pd.MultiIndex.from_tuples([("g", "b"), ("g", "a")], names=["grp", "var"])
+    data = pd.DataFrame([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0]], columns=columns)
+    result = DescrStatsW(data).quantile([0.25, 0.75])
+    assert isinstance(result.columns, pd.MultiIndex)
+    assert result.columns.names == ["grp", "var"]
+    assert result.columns.tolist() == columns.tolist()
+
+    named = pd.Index(["b", "a"], name="vars")
+    data = pd.DataFrame([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0]], columns=named)
+    result = DescrStatsW(data).quantile([0.25, 0.75])
+    assert result.columns.name == "vars"
+    assert result.columns.tolist() == ["b", "a"]
+
+
+class _NoInitDescrStatsW(DescrStatsW):
+    # a subclass that does not call super().__init__
+    def __init__(self, data):
+        self.data = np.asarray(data)
+        self.weights = np.ones(self.data.shape[0])
+        self.ddof = 0
+
+
+@pytest.mark.parametrize("ndim", [1, 2])
+def test_quantile_without_label_attributes(ndim):
+    # objects not created by __init__ of this version, for example unpickled
+    # from an earlier release, or subclasses that do not call super().__init__
+    data = np.array([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0], [4.0, 40.0]])
+    if ndim == 1:
+        data = data[:, 0]
+    result = _NoInitDescrStatsW(data).quantile([0.25, 0.75])
+    # generic labels, first column of the hand computed values 1.5, 3.5
+    first = result if ndim == 1 else result["col1"]
+    assert result.index.name == "p"
+    assert_allclose(first.to_numpy(), [1.5, 3.5])
+
+
+# Labelled inputs, see docs/source/labelled_inputs.rst. Weights are paired
+# with the rows of their data by position, with a LabelMatchingWarning where
+# matching by label would differ, and by label with the option
+# future.match_labels. The samples of ttost_paired and the inputs of the
+# private generic tests are always matched by label.
+
+LABELS = ["s3", "s1", "s5", "s2", "s6", "s4"]
+OTHER = ["u", "v", "w", "x", "y", "z"]
+LX1 = np.array([1.2, 0.4, 2.5, 1.9, 0.7, 1.4])
+LX2 = np.array([0.3, 1.1, 0.8, -0.2, 0.9, 0.5])
+LW = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+PERM = np.array([2, 0, 5, 1, 4, 3])
+
+
+def _flat(res):
+    if isinstance(res, tuple):
+        return np.hstack([_flat(r) for r in res])
+    return np.ravel(np.asarray(res, dtype=float))
+
+
+def _frame(x1, x2):
+    # 2-d data with the index of x1
+    if isinstance(x1, pd.Series):
+        return pd.DataFrame({"p": x1, "q": np.asarray(x2)}, index=x1.index)
+    return np.column_stack([x1, x2])
+
+
+def _compare_ttest(other, weights):
+    return DescrStatsW(LX1).get_compare(other, weights=weights).ttest_ind()
+
+
+WEIGHT_SITES = {
+    "DescrStatsW": lambda x1, x2, w: (
+        DescrStatsW(x1, weights=w).mean,
+        DescrStatsW(x1, weights=w).var,
+    ),
+    "DescrStatsW 2-d": lambda x1, x2, w: DescrStatsW(_frame(x1, x2), weights=w).mean,
+    "DescrStatsW.get_compare": lambda x1, x2, w: _compare_ttest(x1, w),
+    "ttest_ind weights[0]": lambda x1, x2, w: ttest_ind(x1, LX2, weights=(w, None)),
+    "ttest_ind weights[1]": lambda x1, x2, w: ttest_ind(LX2, x1, weights=(None, w)),
+    "ttost_ind": lambda x1, x2, w: ttost_ind(x1, x1 - 0.5, -1, 1, weights=(w, w)),
+    "CompareMeans.from_data": lambda x1, x2, w: CompareMeans.from_data(
+        x1, x1 - 0.5, weights1=w, weights2=w
+    ).ttest_ind(),
+    "ttost_paired": lambda x1, x2, w: ttost_paired(x1, x2, -1, 1, weights=w),
+}
+
+
+def _weight_cases():
+    # data index, weights, weights paired by position, weights paired by
+    # label (None: raises), whether the option off warns
+    w = pd.Series(LW, index=LABELS)
+    default = pd.RangeIndex(6)
+    return {
+        "identical": (LABELS, w, LW, LW, False),
+        "reordered": (LABELS, w.iloc[PERM], LW[PERM], LW, True),
+        "different": (LABELS, w.set_axis(OTHER), LW, None, True),
+        "default index": (LABELS, w.reset_index(drop=True), LW, LW, False),
+        "shuffled default": (
+            default,
+            pd.Series(LW[PERM], index=PERM),
+            LW[PERM],
+            LW,
+            True,
+        ),
+        "default data": (default, w, LW, LW, False),
+        "ndarray": (LABELS, LW, LW, LW, False),
+        "ndarray data": (None, w, LW, LW, False),
+    }
+
+
+WEIGHT_CASES = _weight_cases()
+
+
+def _data(index):
+    if index is None:
+        return LX1, LX2
+    return pd.Series(LX1, index=index), pd.Series(LX2, index=index)
+
+
+@pytest.mark.parametrize("case", list(WEIGHT_CASES))
+@pytest.mark.parametrize("site", list(WEIGHT_SITES))
+def test_weights_labels_option_off(site, case):
+    func = WEIGHT_SITES[site]
+    index, weights, by_position, _, warns = WEIGHT_CASES[case]
+    x1, x2 = _data(index)
+    expected = _flat(func(LX1, LX2, by_position))
+    if warns:
+        with pytest.warns(LabelMatchingWarning, match="pairs labelled") as record:
+            result = func(x1, x2, weights)
+        assert all(r.filename == __file__ for r in record)
+    else:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            result = func(x1, x2, weights)
+    assert_allclose(_flat(result), expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize("case", list(WEIGHT_CASES))
+@pytest.mark.parametrize("site", list(WEIGHT_SITES))
+def test_weights_labels_option_on(site, case):
+    func = WEIGHT_SITES[site]
+    index, weights, _, by_label, _ = WEIGHT_CASES[case]
+    x1, x2 = _data(index)
+    with option_context("future.match_labels", True):
+        if by_label is None:
+            with pytest.raises(ValueError, match="different labels"):
+                func(x1, x2, weights)
+            return
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            result = func(x1, x2, weights)
+    assert_allclose(_flat(result), _flat(func(LX1, LX2, by_label)), rtol=1e-13)
+
+
+def _pair_cases():
+    # x1, x2, then the values of x1 and x2 matched by hand and their labels,
+    # the reference labels (None: raises)
+    x1 = pd.Series(LX1, index=LABELS)
+    x2 = pd.Series(LX2, index=LABELS)
+    labels = pd.Index(LABELS)
+    return {
+        "identical": (x1, x2, LX1, LX2, labels),
+        "reordered": (x1, x2.iloc[PERM], LX1, LX2, labels),
+        "different": (x1, x2.set_axis(OTHER), None, None, None),
+        "default index": (x1, x2.reset_index(drop=True), LX1, LX2, labels),
+        "default first": (x1.reset_index(drop=True), x2, LX1, LX2, labels),
+        # the first labels that are not a default index are the reference
+        "shuffled default": (
+            pd.Series(LX1),
+            pd.Series(LX2[PERM], index=PERM),
+            LX1[PERM],
+            LX2[PERM],
+            pd.Index(PERM),
+        ),
+        "ndarray": (x1, LX2, LX1, LX2, labels),
+        "arrays": (LX1, LX2, LX1, LX2, None),
+    }
+
+
+PAIR_CASES = _pair_cases()
+
+
+@pytest.mark.parametrize("match_labels", [False, True])
+@pytest.mark.parametrize("transform", [None, stats.rankdata])
+@pytest.mark.parametrize("case", list(PAIR_CASES))
+def test_ttost_paired_labels(case, transform, match_labels):
+    # the samples are matched by label whatever the option
+    x1, x2, values1, values2, _ = PAIR_CASES[case]
+    with option_context("future.match_labels", match_labels):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            if values1 is None:
+                with pytest.raises(ValueError, match="different labels"):
+                    ttost_paired(x1, x2, -1, 1, transform=transform)
+                return
+            result = ttost_paired(x1, x2, -1, 1, transform=transform)
+    expected = ttost_paired(values1, values2, -1, 1, transform=transform)
+    assert_allclose(_flat(result), _flat(expected), rtol=1e-13)
+
+
+def _generic_calls():
+    from statsmodels.stats import weightstats as ws
+
+    # each pairs a labelled value (x1) with a second labelled input (x2), and
+    # an array (LW) by position
+    return {
+        "_tstat_generic": lambda x1, x2: ws._tstat_generic(
+            x1, x2, LW, 5, "two-sided", diff=0.1
+        ),
+        "_zstat_generic": lambda x1, x2: ws._zstat_generic(
+            x1, x2, LW, "larger", diff=0.1
+        ),
+        "_zstat_generic2": lambda x1, x2: ws._zstat_generic2(x1, x2 + 2, "smaller"),
+        "_tconfint_generic": lambda x1, x2: ws._tconfint_generic(
+            x1, x2 + 2, 5, 0.05, "two-sided"
+        ),
+        "_zconfint_generic": lambda x1, x2: ws._zconfint_generic(
+            x1, x2 + 2, 0.05, "two-sided"
+        ),
+    }
+
+
+GENERIC_CALLS = _generic_calls()
+
+
+@pytest.mark.parametrize("match_labels", [False, True])
+@pytest.mark.parametrize("case", list(PAIR_CASES))
+@pytest.mark.parametrize("name", list(GENERIC_CALLS))
+def test_generic_tests_labels(name, case, match_labels):
+    # The inputs are matched by label whatever the option; the results are
+    # Series with the reference labels if an input is a Series, and arrays
+    # otherwise
+    func = GENERIC_CALLS[name]
+    x1, x2, values1, values2, labels = PAIR_CASES[case]
+    with option_context("future.match_labels", match_labels):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            if values1 is None:
+                with pytest.raises(ValueError, match="different labels"):
+                    func(x1, x2)
+                return
+            result = func(x1, x2)
+    expected = func(values1, values2)
+    assert_allclose(_flat(result), _flat(expected), rtol=1e-13)
+    if labels is None:
+        assert isinstance(result[0], np.ndarray)
+    else:
+        assert isinstance(result[0], pd.Series)
+        pd.testing.assert_index_equal(result[0].index, labels)
+
+
+def test_ttost_paired_labels_regression():
+    # pandas aligned x1 - x2 with a union, which gave nan for a default index
+    # next to labels and for other labels
+    x1 = pd.Series(LX1, index=LABELS)
+    expected = ttost_paired(LX1, LX2, -1, 1)[0]
+    assert_allclose(ttost_paired(x1, pd.Series(LX2), -1, 1)[0], expected, rtol=1e-13)
+    with pytest.raises(ValueError, match=r"ttost_paired: x2\.index and x1\.index"):
+        ttost_paired(x1, pd.Series(LX2, index=OTHER), -1, 1)
+
+
+def test_weights_labels_warning_text():
+    x1 = pd.Series(LX1, index=LABELS)
+    weights = pd.Series(LW, index=LABELS).iloc[PERM]
+    msg = (
+        r"ttest_ind pairs labelled inputs by position\..*weights\[0\]\.index "
+        r"has the labels of x1\.index in another order and will be reordered"
+    )
+    with pytest.warns(LabelMatchingWarning, match=msg):
+        ttest_ind(x1, LX2, weights=(weights, None))
+
+
+@pytest.mark.parametrize("match_labels", [False, True])
+@pytest.mark.parametrize(
+    "columns, expected",
+    [
+        (["p", "q"], [0, 1]),
+        (["q", "p"], [1, 0]),
+        ([0, 1], [0, 1]),
+        (["p", "r"], None),
+    ],
+)
+def test_ttost_paired_labels_columns(columns, expected, match_labels):
+    # the columns of DataFrames are matched as their index; pandas aligned
+    # them in x1 - x2
+    x1 = pd.DataFrame({"p": LX1, "q": LX2}, index=LABELS)
+    values2 = np.column_stack([LX2[::-1], 0.5 * LX1])
+    x2 = pd.DataFrame(values2, index=LABELS, columns=columns)
+    with option_context("future.match_labels", match_labels):
+        if expected is None:
+            with pytest.raises(ValueError, match=r"x2\.columns and x1\.columns"):
+                ttost_paired(x1, x2, -1, 1)
+            return
+        result = ttost_paired(x1, x2, -1, 1)
+    desired = ttost_paired(x1.to_numpy(), values2[:, expected], -1, 1)
+    assert_allclose(_flat(result), _flat(desired), rtol=1e-13)

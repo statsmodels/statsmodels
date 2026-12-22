@@ -273,6 +273,104 @@ def test_mean_squares(const):
         assert_allclose(res.mse_total, np.var(endog, ddof=1), rtol=1e-10)
 
 
+
+@pytest.mark.parametrize(
+    "dtype",
+    [np.bool_, np.int8, np.uint8, np.intp, np.float32],
+    ids=lambda dt: np.dtype(dt).name,
+)
+def test_integer_data(dtype):
+    # Integer and boolean data are converted to double. Without a constant,
+    # rsquared uses the uncentered total sum of squares, which overflowed for
+    # small integer types
+    rng = np.random.default_rng(1218)
+    high = 1 if dtype is np.bool_ else 100
+    y = rng.integers(0, high, 100, endpoint=True)
+    x = rng.integers(0, high, (100, 2), endpoint=True)
+    res = RecursiveLS(y.astype(dtype), x.astype(dtype)).fit()
+    expected = RecursiveLS(y.astype(float), x.astype(float)).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    assert_allclose(res.uncentered_tss, expected.uncentered_tss, rtol=1e-10)
+    assert_allclose(res.rsquared, expected.rsquared, rtol=1e-10)
+    assert_allclose(res.llf, expected.llf, rtol=1e-10)
+
+def _missing_data(missing):
+    rng = np.random.default_rng(1234)
+    n = 50
+    x = np.column_stack([np.ones(n), rng.standard_normal((n, 2))])
+    y = x @ np.array([1.0, 2.0, 0.5]) + rng.standard_normal(n)
+    y[missing] = np.nan
+    return y, x
+
+
+# Missing values after the diffuse periods, and in them (which extends them)
+MISSING = [[10, 30], [0, 2, 30, 49]]
+
+
+@pytest.mark.parametrize("missing", MISSING)
+@pytest.mark.parametrize("const", [True, False])
+def test_missing_endog_against_ols(missing, const):
+    # The statistics count only the observed periods, as OLS with
+    # missing="drop". The missing periods counted with a zero recursive
+    # residual, and the sums of squares were nan.
+    y, x = _missing_data(missing)
+    if not const:
+        x = x[:, 1:]
+    res = RecursiveLS(y, x).fit()
+    mod_ols = OLS(y, x, missing="drop")
+    res_ols = mod_ols.fit()
+    assert_allclose(res.params, res_ols.params, rtol=1e-8)
+    assert_allclose(res.scale, res_ols.scale, rtol=1e-8)
+    assert res.df_resid == res_ols.df_resid
+    for name in (
+        "ssr",
+        "centered_tss",
+        "uncentered_tss",
+        "ess",
+        "rsquared",
+        "mse_model",
+        "mse_resid",
+        "mse_total",
+    ):
+        assert_allclose(getattr(res, name), getattr(res_ols, name), rtol=1e-8)
+    # The full loglikelihood with scale = ssr / df_resid, see test_ols
+    desired = mod_ols.loglike(res_ols.params, scale=res_ols.scale)
+    assert_allclose(res.llf_recursive, desired, rtol=1e-8)
+
+
+@pytest.mark.parametrize("missing", MISSING)
+@pytest.mark.parametrize("constraints", [None, "x2 = 0.5", "x1 + x2 = 2.5"])
+def test_missing_endog_cusum(missing, constraints):
+    # The CUSUM statistics at the observed periods are those of the sample
+    # without the missing periods, and they do not change in the missing
+    # periods. The standard deviation of the CUSUM included the zero
+    # residuals of the missing periods.
+    y, x = _missing_data(missing)
+    names = ["const", "x1", "x2"]
+    exog = pd.DataFrame(x, columns=names)
+    observed = ~np.isnan(y)
+    res = RecursiveLS(pd.Series(y), exog, constraints=constraints).fit()
+    res_drop = RecursiveLS(
+        pd.Series(y[observed]),
+        exog[observed].reset_index(drop=True),
+        constraints=constraints,
+    ).fit()
+    for name in ("ssr", "df_resid", "llf_recursive", "rsquared", "mse_total"):
+        assert_allclose(getattr(res, name), getattr(res_drop, name), rtol=1e-8)
+    d = max(res.nobs_diffuse, res.loglikelihood_burn)
+    cusum = res.cusum[observed[d:]]
+    cusum_squares = res.cusum_squares[observed[d:]]
+    assert cusum.shape == res_drop.cusum.shape
+    # atol: the CUSUM is a sum of residuals and is close to zero at times
+    assert_allclose(cusum, res_drop.cusum, rtol=1e-8, atol=1e-10)
+    assert_allclose(cusum_squares, res_drop.cusum_squares, rtol=1e-8)
+    missing_after = np.flatnonzero(~observed[d:])
+    missing_after = missing_after[missing_after > 0]
+    assert_allclose(
+        res.cusum[missing_after], res.cusum[missing_after - 1], rtol=1e-15
+    )
+
+
 def test_filter():
     # Basic test for filtering
     mod = RecursiveLS(endog, exog)
@@ -467,19 +565,57 @@ def test_plot_cusum_bounds(alpha, close_figures):
     # that a standard Brownian motion crosses a (1 + 2t) for some 0 <= t <= 1
     # is 2 [1 - Phi(3a) + exp(-4a^2) Phi(a)], which is alpha for the right a.
     # The value for alpha = 0.1 was 0.950 instead of 0.850.
+    # The statistic of period t = d + 1, ..., T is plotted at the date of
+    # period t, and the bounds are drawn from the first statistic to the
+    # last, so they start at the value of the line at d + 1. Their value at d
+    # was drawn at the date of period d + 1.
     res = RecursiveLS(endog, exog).fit()
     fig = res.plot_cusum(alpha=alpha)
     lines = fig.axes[0].get_lines()
     assert lines[1].get_label() == f"{int(alpha * 100)}% significance"
     upper, lower = lines[1].get_ydata(), lines[2].get_ydata()
+    xdata = lines[0].get_xdata()
+    assert list(lines[1].get_xdata()) == [xdata[0], xdata[-1]]
     d = res.nobs_diffuse
     scale = np.sqrt(res.nobs - d)
-    a = upper[0] / scale
-    assert_allclose(upper[1], 3 * a * scale, rtol=1e-12)
+    a = upper[1] / (3 * scale)
+    # The slope of the line is 2 a / sqrt(T - d) per period
+    assert_allclose(upper[0], a * scale + 2 * a / scale, rtol=1e-12)
     assert_allclose(lower, -upper, rtol=1e-12)
     prob = 2 * (norm.sf(3 * a) + np.exp(-4 * a**2) * norm.cdf(a))
     # a is tabulated to three decimals
     assert_allclose(prob, alpha, rtol=5e-3)
+
+
+@pytest.mark.thread_unsafe(reason="uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("dates", [True, False])
+def test_plot_cusum_squares_lines(dates, close_figures):
+    # The statistic of period t = d + 1, ..., T has expected value
+    # (t - d) / (T - d), from 1 / (T - d) to 1, and the bounds are that line
+    # plus and minus the critical value. The reference line ended at
+    # (T - d - 1) / (T - d).
+    if dates:
+        res = RecursiveLS(endog, exog).fit()
+    else:
+        res = RecursiveLS(endog.values, exog.values).fit()
+    fig = res.plot_cusum_squares()
+    lines = fig.axes[0].get_lines()
+    stat, ref, upper, lower = lines
+    d = res.nobs_diffuse
+    t = np.arange(d + 1, res.nobs + 1)
+    assert_allclose(stat.get_ydata(), res.cusum_squares, rtol=1e-12)
+    expected = (t - d) / (res.nobs - d)
+    assert_allclose(ref.get_ydata(), expected, rtol=1e-12)
+    assert_allclose(ref.get_ydata()[-1], 1.0, rtol=1e-12)
+    assert list(ref.get_xdata()) == list(stat.get_xdata())
+    xdata = stat.get_xdata()
+    assert list(upper.get_xdata()) == [xdata[0], xdata[-1]]
+    upper, lower = upper.get_ydata(), lower.get_ydata()
+    crit = (upper - lower) / 2
+    assert crit[0] > 0
+    assert_allclose(crit[1], crit[0], rtol=1e-12)
+    assert_allclose((upper + lower) / 2, expected[[0, -1]], rtol=1e-12)
 
 
 def test_from_formula():
@@ -512,6 +648,23 @@ def test_resid_recursive():
     res_ols = mod_ols.fit()
     desired_resid_recursive = recursive_olsresiduals(res_ols)[4][2:]
     assert_allclose(res.resid_recursive[2:], desired_resid_recursive)
+
+
+def test_llf_recursive_obs_large_residual():
+    # A recursive residual of about 70 standard deviations: the log of the
+    # normal density underflowed to -inf, the log density is finite
+    rng = np.random.default_rng(3)
+    n = 5000
+    x = np.column_stack([np.ones(n), rng.standard_normal(n)])
+    y = x @ np.array([1.0, 2.0]) + rng.standard_normal(n)
+    y[4000] += 1e4
+    res = RecursiveLS(y, x).fit()
+    resid = res.resid_recursive
+    scale = res.scale
+    assert np.max(np.abs(resid)) / np.sqrt(scale) > 40
+    desired = -0.5 * np.log(2 * np.pi * scale) - resid**2 / (2 * scale)
+    assert_allclose(res.llf_recursive_obs, desired, rtol=1e-12)
+    assert_allclose(res.llf_recursive, desired.sum(), rtol=1e-12)
 
 
 def test_recursive_olsresiduals_bad_input():
@@ -1088,3 +1241,173 @@ def test_get_prediction_docstring_parameters():
         elif name != "self":
             expected.append(name)
     assert documented == expected
+
+
+def _clone_data(use_pandas):
+    rng = np.random.default_rng(20261221)
+    nobs = 70
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal(nobs)])
+    endog = exog @ np.array([1.0, 0.5]) + rng.standard_normal(nobs)
+    if use_pandas:
+        index = pd.date_range("2000-01-01", periods=nobs, freq="MS")
+        endog = pd.Series(endog, index=index, name="y")
+        exog = pd.DataFrame(exog, index=index, columns=["const", "x1"])
+    return endog, exog
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+@pytest.mark.parametrize("constraints", [None, "x1 = 0.4"])
+def test_clone(use_pandas, constraints):
+    endog, exog = _clone_data(use_pandas)
+    mod = RecursiveLS(endog[:60], exog[:60], constraints=constraints)
+    res = mod.fit()
+    clone = mod.clone(endog[:60], exog=exog[:60])
+    assert isinstance(clone, RecursiveLS)
+    assert clone.constraints == constraints
+    assert_allclose(clone.fit().params, res.params, rtol=1e-12)
+    # The constraints of the clone can be changed
+    other = mod.clone(endog[:60], exog=exog[:60], constraints=None)
+    expected = RecursiveLS(endog[:60], exog[:60]).fit()
+    assert_allclose(other.fit().params, expected.params, rtol=1e-12)
+    with pytest.raises(ValueError, match="requires specifying a new exogenous"):
+        mod.clone(endog[:60])
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+def test_append_extend(use_pandas):
+    # The coefficients after appending or extending are those of the whole
+    # sample. append reruns the recursions on all observations, extend
+    # continues them from the end of the sample and keeps its scale.
+    endog, exog = _clone_data(use_pandas)
+    res = RecursiveLS(endog[:60], exog[:60]).fit()
+    full = RecursiveLS(endog, exog).fit()
+    for refit in [False, True]:
+        appended = res.append(endog[60:], exog=exog[60:], refit=refit)
+        assert_allclose(appended.params, full.params, rtol=1e-12)
+        assert_allclose(appended.cov_params(), full.cov_params(), rtol=1e-12)
+        assert_allclose(appended.llf, full.llf, rtol=1e-12)
+        assert_allclose(appended.resid_recursive, full.resid_recursive, atol=1e-12)
+    extended = res.extend(endog[60:], exog=exog[60:])
+    assert extended.nobs == 10
+    assert_allclose(extended.params, full.params, rtol=1e-12)
+    assert_allclose(extended.filtered_state, full.filtered_state[:, 60:], rtol=1e-12)
+    assert_allclose(
+        extended.cov_params(),
+        full.cov_params() * res.scale / full.scale,
+        rtol=1e-10,
+    )
+    assert_allclose(
+        extended.resid_recursive, full.resid_recursive[60:], rtol=1e-10, atol=1e-12
+    )
+    assert_allclose(
+        extended.forecast(2, exog=exog[-2:]),
+        full.forecast(2, exog=exog[-2:]),
+        rtol=1e-12,
+    )
+    if use_pandas:
+        pd.testing.assert_index_equal(appended.fittedvalues.index, endog.index)
+        pd.testing.assert_index_equal(extended.fittedvalues.index, endog.index[60:])
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+@pytest.mark.parametrize("constraints", [None, "x1 = 0.4"])
+def test_apply(use_pandas, constraints):
+    endog, exog = _clone_data(use_pandas)
+    res = RecursiveLS(endog[:60], exog[:60], constraints=constraints).fit()
+    expected = RecursiveLS(endog[10:], exog[10:], constraints=constraints).fit()
+    for refit in [False, True]:
+        applied = res.apply(endog[10:], exog=exog[10:], refit=refit)
+        assert_allclose(applied.params, expected.params, rtol=1e-12)
+        assert_allclose(applied.cov_params(), expected.cov_params(), rtol=1e-12)
+        assert_allclose(applied.llf, expected.llf, rtol=1e-12)
+    with pytest.raises(TypeError, match="fit_kwargs must be empty"):
+        res.apply(endog[10:], exog=exog[10:], fit_kwargs={"disp": False})
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+def test_simulate_exog(use_pandas):
+    # Without shocks, a simulation from the last predicted state with the
+    # exog of the new periods is the forecast
+    endog, exog = _clone_data(use_pandas)
+    res = RecursiveLS(endog[:60], exog[:60]).fit()
+    expected = res.forecast(3, exog=exog[60:63])
+    sim = res.simulate(
+        3,
+        anchor="end",
+        exog=exog[60:63],
+        measurement_shocks=np.zeros((3, 1)),
+        initial_state=res.predicted_state[:, -1],
+    )
+    assert_allclose(np.asarray(sim).ravel(), np.asarray(expected), rtol=1e-12)
+    if use_pandas:
+        pd.testing.assert_index_equal(sim.index, endog.index[60:63])
+    # With shocks, the mean and the variance of many simulations are those of
+    # the forecasts
+    sims = res.simulate(
+        3,
+        anchor="end",
+        exog=exog[60:63],
+        repetitions=20000,
+        rng=np.random.default_rng(20261221),
+    )
+    sims = np.asarray(sims).reshape(3, -1)
+    forecast = res.get_forecast(3, exog=exog[60:63])
+    se = np.sqrt(np.asarray(forecast.var_pred_mean))
+    assert_allclose(sims.mean(axis=1), np.asarray(expected), atol=0.05 * se.max())
+    assert_allclose(sims.std(axis=1), se, rtol=0.03)
+
+
+def test_append_extend_constraints():
+    endog, exog = _clone_data(False)
+    res = RecursiveLS(endog[:60], exog[:60], constraints="x1 = 0.4").fit()
+    with pytest.raises(NotImplementedError, match="append observations"):
+        res.append(endog[60:], exog=exog[60:])
+    with pytest.raises(NotImplementedError, match="extend the results"):
+        res.extend(endog[60:], exog=exog[60:])
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+@pytest.mark.parametrize("constraints", [None, "x1 = 0.4"])
+@pytest.mark.parametrize("anchor", ["start", 30, 57, "end"])
+def test_simulate_moments(use_pandas, constraints, anchor):
+    # From the anchor on, the coefficients are those predicted there, so the
+    # simulations have the mean x_t' a and the variance scale + x_t' P x_t,
+    # where a and P are the predicted state and its covariance at the anchor.
+    # Without constraints these are the moments of the dynamic predictions
+    # and of the forecasts. Simulations that go past the end of the sample
+    # use the exog of the new periods.
+    endog, exog = _clone_data(use_pandas)
+    res = RecursiveLS(endog[:60], exog[:60], constraints=constraints).fit()
+    iloc = {"start": 0, "end": 60}.get(anchor, anchor)
+    nsim = 6
+    new = exog[60 : iloc + nsim] if iloc + nsim > 60 else None
+    sims = res.simulate(
+        nsim, anchor=anchor, exog=new, repetitions=5000, rng=np.random.default_rng(0)
+    )
+    if use_pandas:
+        index = endog.index[iloc : iloc + nsim]
+        pd.testing.assert_index_equal(sims.index, index)
+    sims = np.asarray(sims).reshape(nsim, -1)
+    x = np.asarray(exog)[iloc : iloc + nsim]
+    a = res.predicted_state[:, iloc]
+    cov = res.predicted_state_cov[:, :, iloc]
+    mean = x @ a
+    var = res.scale + np.einsum("ti,ij,tj->t", x, cov, x)
+    assert_allclose(sims.mean(axis=1), mean, atol=0.05 * np.sqrt(var.max()))
+    assert_allclose(sims.var(axis=1), var, rtol=0.07)
+    if constraints is not None:
+        # The coefficient of x1 is 0.4 in all simulations after the start
+        if iloc > 0:
+            assert_allclose(cov[1], 0, atol=1e-10)
+            assert_allclose(a[1], 0.4, rtol=1e-10)
+        return
+    if iloc == 60:
+        pred = res.get_forecast(nsim, exog=new)
+    elif iloc > 0:
+        pred = res.get_prediction(
+            start=iloc, end=iloc + nsim - 1, dynamic=0, exog=new
+        )
+    else:
+        return
+    assert_allclose(np.asarray(pred.predicted_mean), mean, rtol=1e-10)
+    assert_allclose(np.asarray(pred.var_pred_mean), var, rtol=1e-10)

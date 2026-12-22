@@ -5,6 +5,8 @@ Created on Fri Aug 16 13:41:12 2013
 Author: Josef Perktold
 """
 
+from fractions import Fraction
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pytest
@@ -94,6 +96,77 @@ class Test_Trim:
         res1 = trim_mean(a, 2 / 6.0, axis=None)
         res2 = trim_mean(a.ravel(), 2 / 6.0)
         assert_equal(res1, res2)
+
+    def test_negative_proportion_raises(self):
+        # a negative proportion sliced from the end, trimboth(a, -0.1)
+        # returned only the largest observation and trim_mean its value,
+        # TrimmedMean and anova_oneway raised IndexError
+        a = np.arange(10.0)
+        with pytest.raises(ValueError, match="proportiontocut must be"):
+            trimboth(a, -0.1)
+        with pytest.raises(ValueError, match="proportiontocut must be"):
+            trim_mean(a, -0.1)
+        with pytest.raises(ValueError, match="proportiontocut must be"):
+            smo.scale_transform(a, center="trimmed", trim_frac=-0.1)
+        with pytest.raises(ValueError, match="fraction must be"):
+            TrimmedMean(a, -0.1)
+        with pytest.raises(ValueError, match="fraction must be"):
+            smo.anova_oneway([a, a + 1], trim_frac=-0.1)
+        # zero trims nothing
+        assert_equal(trimboth(a, 0), a)
+        assert_equal(trim_mean(a, 0), 4.5)
+        assert_equal(TrimmedMean(a, 0).mean_trimmed, 4.5)
+
+    @pytest.mark.parametrize(
+        "frac",
+        [0.25, np.float32(0.25), np.float64(0.25), np.array(0.25), Fraction(1, 4)],
+        ids=["float", "float32", "float64", "0-d array", "Fraction"],
+    )
+    def test_fraction_real_number(self, frac):
+        # Real numbers, NumPy scalars and 0-d arrays work as the float does:
+        # 12 * 0.25 = 3 observations are trimmed at each end
+        a = np.arange(12.0)
+        assert_allclose(trimboth(a, frac), np.arange(3.0, 9.0), rtol=1e-15)
+        assert_allclose(trim_mean(a, frac), 5.5, rtol=1e-15)
+        assert_allclose(TrimmedMean(a, frac).mean_trimmed, 5.5, rtol=1e-15)
+
+    def test_fraction_size1_array_deprecated(self):
+        # NumPy converted a size-1 array, with its own DeprecationWarning
+        a = np.arange(12.0)
+        frac = np.array([0.25])
+        match = "Passing proportiontocut of type ndarray is deprecated"
+        with pytest.warns(FutureWarning, match=match):
+            assert_allclose(trimboth(a, frac), np.arange(3.0, 9.0), rtol=1e-15)
+        with pytest.warns(FutureWarning, match=match):
+            assert_allclose(trim_mean(a, frac), 5.5, rtol=1e-15)
+        match = "Passing fraction of type ndarray is deprecated"
+        with pytest.warns(FutureWarning, match=match):
+            assert_allclose(TrimmedMean(a, frac).mean_trimmed, 5.5, rtol=1e-15)
+
+    @pytest.mark.parametrize(
+        "frac, error, match",
+        [
+            (np.nan, ValueError, "must be non-negative"),
+            (True, TypeError, "must be float_like"),
+            ("0.25", TypeError, "must be float_like"),
+            ([0.25], TypeError, "must be float_like"),
+        ],
+        ids=["nan", "bool", "str", "list"],
+    )
+    def test_fraction_invalid(self, frac, error, match):
+        # nan failed in int(nan * nobs), True trimmed everything ("Proportion
+        # too big"), and a str or list failed in the comparison with 0
+        a = np.arange(12.0)
+        with pytest.raises(error, match=f"proportiontocut {match}"):
+            trimboth(a, frac)
+        with pytest.raises(error, match=f"proportiontocut {match}"):
+            trim_mean(a, frac)
+        with pytest.raises(error, match=f"proportiontocut {match}"):
+            smo.scale_transform(a, center="trimmed", trim_frac=frac)
+        with pytest.raises(error, match=f"fraction {match}"):
+            TrimmedMean(a, frac)
+        with pytest.raises(error, match=f"fraction {match}"):
+            smo.anova_oneway([a, a + 1], trim_frac=frac)
 
 
 class TestTrimmedR1:
@@ -201,6 +274,13 @@ class TestTrimmedR1:
         tm2 = tm.reset_fraction(0.0)
         assert_equal(tm2.nobs_reduced, tm2.nobs)
 
+        # 18 observations: trimming 9 at each tail leaves none
+        with pytest.raises(ValueError, match="Proportion too big"):
+            TrimmedMean(tm.data[:18], 0.5)
+        tm3 = TrimmedMean(tm.data[:18], 0.45)
+        assert_equal(tm3.nobs_reduced, 2)
+        assert_allclose(tm3.mean_trimmed, np.sort(tm.data[:18])[8:10].mean())
+
     @pytest.mark.parametrize("axis", [0, 1])
     def test_vectorized(self, axis):
         tm = self.tm
@@ -237,6 +317,17 @@ class TestTrimmedR1:
         assert_allclose(s2, [s, s], rtol=1e-13)
         assert_allclose(pv2, [pv, pv], rtol=1e-13)
         assert_allclose(df2, df, rtol=1e-13)
+
+
+def test_scale_transform_invalid_transform_message():
+    # the message listed "exp", which is not an option, instead of identity
+    from statsmodels.stats.robust_compare import scale_transform
+
+    msg = "transform should be abs, square, identity or a callable"
+    with pytest.raises(ValueError, match=msg):
+        scale_transform(np.ones(3), transform=5)
+    x = np.array([1.0, 2.0, 4.0])
+    assert_allclose(scale_transform(x, transform="identity"), x - 2.0)
 
 
 class TestTrimmedRAnova:

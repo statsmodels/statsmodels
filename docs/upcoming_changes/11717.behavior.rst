@@ -1,0 +1,7 @@
+- The ``Exchangeable`` and ``Unstructured`` dependence structures of
+  :class:`~statsmodels.genmod.generalized_estimating_equations.GEE` use the
+  weights of the observations of each group. Group i used the weight of the
+  i-th observation of the data for all of its observations, so the dependence
+  parameters, estimates and standard errors of fits with unequal ``weights``
+  were wrong without a warning. These results change; fits without weights are
+  unchanged. :pr:`11717`

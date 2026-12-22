@@ -36,6 +36,7 @@ import pandas as pd
 from pandas import Index, MultiIndex
 
 import statsmodels.tools.data as data_util
+from statsmodels.tools.validation import array_like
 
 
 def combine_indices(groups, prefix="", sep=".", return_labels=False):
@@ -157,12 +158,16 @@ def group_sums(x, group, use_bincount=True):
     Both code paths previously disagreed on orientation (``use_bincount``
     returned ``(n_features, n_groups)``). They now both return
     ``(n_groups, n_features)`` so indexing by group id works (GH9921).
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
-    x = np.asarray(x)
+    x = array_like(x, "x", dtype=np.floating, mindim=2, allow_complex=False)
     group = np.asarray(group).squeeze()
-    if x.ndim == 1:
-        x = x[:, None]
-    elif x.ndim > 2 and use_bincount:
+    if x.ndim > 2 and use_bincount:
         raise ValueError("not implemented yet")
 
     if use_bincount:

@@ -141,7 +141,6 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
        less than the steps taken when the limit was reached.
 
     """
-    # TODO: rtol is missing, what does it do?
     left, right = low, upp  # alias
 
     # start_upp first because of possible sl = -1 > upp

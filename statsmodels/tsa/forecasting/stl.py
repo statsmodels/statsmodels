@@ -399,7 +399,8 @@ class STLForecastResults:
             # If `dynamic=False`, then no dynamic predictions
             dynamic = None
         nobs = self._nobs
-        dynamic, _ = _check_dynamic(dynamic, start, end, nobs)
+        # _check_dynamic takes the location after the last prediction
+        dynamic, _ = _check_dynamic(dynamic, start, end + out_of_sample + 1, nobs)
         in_sample_end = end + 1 if dynamic is None else dynamic
         seasonal = np.asarray(self._result.seasonal)
         predictions = seasonal[start:in_sample_end]

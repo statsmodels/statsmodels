@@ -1,0 +1,9 @@
+- ``test_poisson``, ``confint_poisson``, ``tolerance_int_poisson``,
+  ``confint_quantile_poisson``, ``test_poisson_2indep``,
+  ``tost_poisson_2indep``, ``nonequivalence_poisson_2indep``,
+  ``confint_poisson_2indep``, ``power_poisson_ratio_2indep``,
+  ``power_equivalence_poisson_2indep``, ``power_poisson_diff_2indep``,
+  ``power_negbin_ratio_2indep`` and ``power_equivalence_neginb_2indep`` in
+  ``statsmodels.stats.rates`` pair labelled inputs by position and give a
+  ``LabelMatchingWarning`` where matching them by label, which they will do
+  after statsmodels 0.18 is released, would change the result. :pr:`12436`

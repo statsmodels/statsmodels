@@ -1,0 +1,7 @@
+- :class:`~statsmodels.genmod.qif.QIF` uses a generalized inverse of the
+  covariance of the estimating equations, which is singular in a linear model
+  with an intercept with ``QIFAutoregressive``, or with ``QIFExchangeable``
+  and equal group sizes. Such fits raised ``LinAlgError`` or returned
+  meaningless estimates without a warning; their results change. QIF raises a
+  ``ValueError`` if there are not more groups than estimating equations, where
+  the fit stopped at the starting values. :pr:`11721`

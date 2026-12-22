@@ -1,0 +1,3 @@
+- :func:`~statsmodels.nonparametric.bandwidths.select_bandwidth` takes
+  ``weights`` and computes the rule-of-thumb bandwidths with the weighted
+  spread and the effective number of observations. :pr:`11933`

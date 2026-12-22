@@ -1,4 +1,3 @@
-from statsmodels.compat.pandas import FUTURE_STACK
 from statsmodels.compat.python import lzip
 
 from collections.abc import Mapping
@@ -377,7 +376,18 @@ def summary_model(results):
         dependent variable and the number of observations. Keys that
         cannot be constructed for the given results instance (for example
         because the underlying attribute does not exist) are omitted.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       "Df Model:" and "Df Residuals:" show degrees of freedom that are not
+       integers, such as the effective degrees of freedom of a penalized
+       model, with two decimals, as ``summary`` does. Before, they were
+       truncated to an integer.
     """
+    # summary imports this module
+    from statsmodels.iolib.summary import d_or_f
 
     def time_now(*args, **kwds):
         now = dt.datetime.now()
@@ -390,8 +400,8 @@ def summary_model(results):
     info["Dependent Variable:"] = lambda x: x.model.endog_names
     info["Date:"] = time_now
     info["No. Observations:"] = lambda x: f"{int(x.nobs):#6d}"
-    info["Df Model:"] = lambda x: f"{int(x.df_model):#6d}"
-    info["Df Residuals:"] = lambda x: f"{int(x.df_resid):#6d}"
+    info["Df Model:"] = lambda x: d_or_f(x.df_model)
+    info["Df Residuals:"] = lambda x: d_or_f(x.df_resid)
     info["Converged:"] = lambda x: x.mle_retvals["converged"]
     info["No. Iterations:"] = lambda x: x.mle_retvals["iterations"]
     info["Method:"] = lambda x: x.method
@@ -584,7 +594,7 @@ def _col_params(result, float_format="%.4f", stars=True, include_r2=False):
         res.loc[idx, res.columns[0]] = res.loc[idx, res.columns[0]] + "*"
     # Stack Coefs and Std.Errors
     res = res.iloc[:, :2]
-    res = res.stack(**FUTURE_STACK)
+    res = res.stack(future_stack=True)
 
     # Add R-squared
     if include_r2:

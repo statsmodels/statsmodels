@@ -1,0 +1,6 @@
+- When both regression designs are available, ``compare_f_test`` and
+  ``compare_lr_test(large_sample=False)`` now issue ``InvalidTestWarning``
+  for non-nested models but still return the test results. ``compare_lm_test`` and
+  ``compare_lr_test(large_sample=True)`` now raise ``ValueError`` for
+  previously undetected cases, including models with different responses.
+  :issue:`12164`, :pr:`12165`

@@ -1,0 +1,6 @@
+- Correct and complete the docstrings of the extreme value copulas and the
+  Archimedean generators: ``ExtremeValueCopula.conditional_2g1`` gives the
+  conditional distribution as C(u1, u2) / u1 * (A(t) + (1 - t) A'(t)) with t =
+  log(u1) / log(u1 u2), the dependence function of ``HR`` is given in terms of
+  ``lamda``, and the derivative methods of ``TransfClayton`` document their
+  parameters and return values. :pr:`12017`

@@ -1,0 +1,4 @@
+- ``TransfFrank.deriv`` and ``deriv2`` return the derivatives of the Frank
+  generator with the correct sign: the first derivative is negative and the
+  second positive. They returned the negatives. The cdf, pdf and logpdf of the
+  Frank copula do not change. :pr:`12020`

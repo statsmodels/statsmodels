@@ -1,6 +1,9 @@
-- :meth:`~statsmodels.tsa.holtwinters.HoltWintersResults.simulate` uses
-  ``smoothing_level * smoothing_trend`` as the coefficient of the innovation
-  in the trend equation, which is what the fitted Holt-Winters recursion
-  implies. It used ``smoothing_trend``, so simulated paths of models with a
-  trend, and intervals computed from them, were too wide. Results of
-  ``simulate`` for such models change. :pr:`11280`
+- :meth:`~statsmodels.tsa.holtwinters.HoltWintersResults.simulate` of a
+  Holt-Winters model with a trend (additive or multiplicative, damped or not)
+  gave paths that were too wide, and so were intervals computed from them.
+  With ``smoothing_level=0.4``, ``smoothing_trend=0.25`` and an additive
+  trend, the standard deviation of the simulated values 12 steps ahead was
+  about 1.9 times too large (the variance of step 12 was 47.7 times that of
+  step 1 instead of 13.1). Results of ``simulate`` change for models with a
+  trend, unless ``smoothing_level`` is 1 or ``smoothing_trend`` is 0, and are
+  unchanged for models without a trend. :pr:`11280`

@@ -1,0 +1,11 @@
+- Complex data are deprecated where data enter: ``endog`` and ``exog`` of
+  models other than state space models, the ``weights``, ``sigma``,
+  ``offset``, ``exposure``, ``freq_weights``, ``var_weights`` and instruments
+  of the models that have them, ``exog_precision`` of ``BetaModel.predict``,
+  the data of the kernel density and kernel regression classes, and the data
+  of ``durbin_watson``, ``breaks_cusumolsresid`` and ``impute_ros``. They give
+  a ``FutureWarning`` and will raise a ``TypeError`` after statsmodels 0.18 is
+  released; until then results do not change. No statistic is defined for
+  complex data: results were complex arrays, sums of squares were wrong for
+  data with a nonzero imaginary part, and results methods such as ``summary``
+  raised. :pr:`12233`

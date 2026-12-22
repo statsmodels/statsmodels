@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-from statsmodels.compat.pandas import (
-    call_cached_func,
-    to_numpy,
-)
+from statsmodels.compat.pandas import call_cached_func
 
 from collections.abc import Iterable, Sequence
 import datetime as dt
@@ -24,6 +21,7 @@ from statsmodels.tools.docstring import Docstring, remove_parameters
 from statsmodels.tools.docstring_helpers import Appender, Substitution
 from statsmodels.tools.sm_exceptions import EstimationWarning, SpecificationWarning
 from statsmodels.tools.validation import (
+    PandasWrapper,
     array_like,
     bool_like,
     int_like,
@@ -31,6 +29,7 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
+from statsmodels.tools.validation.validation import _check_complex, _to_float
 from statsmodels.tsa.arima_process import arma2ma
 from statsmodels.tsa.base import tsa_model
 from statsmodels.tsa.base.prediction import PredictionResults
@@ -86,7 +85,22 @@ AR.
 
 
 def sumofsq(x: np.ndarray, axis: int = 0) -> float | np.ndarray:
-    """Helper function to calculate sum of squares along first axis"""
+    """
+    Helper function to calculate sum of squares along first axis
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `x` are converted to double. The squares of small integer
+       data, such as int8, overflowed.
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+    """
+    x = _check_complex(x, "x")
+    x = _to_float(np.asarray(x) if isinstance(x, (list, tuple)) else x)
     return np.sum(x**2, axis=axis)
 
 
@@ -180,19 +194,19 @@ class AutoReg(tsa_model.TimeSeriesModel):
 
     >>> res = AutoReg(data, lags = [1, 11, 12]).fit()
     >>> print(out.format(res.aic, res.hqic, res.bic))
-    AIC: 5.945, HQIC: 5.970, BIC: 6.007
+    AIC: 2608.546, HQIC: 2615.940, BIC: 2627.015
 
     An alternative used seasonal dummies
 
     >>> res = AutoReg(data, lags=1, seasonal=True, period=11).fit()
     >>> print(out.format(res.aic, res.hqic, res.bic))
-    AIC: 6.017, HQIC: 6.080, BIC: 6.175
+    AIC: 2727.393, HQIC: 2746.782, BIC: 2775.885
 
     Finally, both the seasonal AR structure and dummies can be included
 
     >>> res = AutoReg(data, lags=[1, 11, 12], seasonal=True, period=11).fit()
     >>> print(out.format(res.aic, res.hqic, res.bic))
-    AIC: 5.884, HQIC: 5.959, BIC: 6.071
+    AIC: 2590.408, HQIC: 2612.589, BIC: 2645.814
     """
 
     _y: Float64Array
@@ -360,7 +374,7 @@ class AutoReg(tsa_model.TimeSeriesModel):
         self._k_ar = x.shape[1]
         deterministic = self._deterministics.in_sample()
         if deterministic.shape[1]:
-            x = np.c_[to_numpy(deterministic), x]
+            x = np.c_[deterministic.to_numpy(), x]
             deterministic_names = list(deterministic.columns)
             exog_names = deterministic_names + exog_names
         if self.exog is not None:
@@ -573,7 +587,7 @@ class AutoReg(tsa_model.TimeSeriesModel):
         x = np.zeros((add_forecasts, self._x.shape[1]))
         oos_exog = self._deterministics.out_of_sample(steps=add_forecasts)
         n_deterministic = oos_exog.shape[1]
-        x[:, :n_deterministic] = to_numpy(oos_exog)
+        x[:, :n_deterministic] = oos_exog.to_numpy()
         # skip the AR columns
         loc = n_deterministic + len(self._lags)
         if self.exog is not None:
@@ -786,17 +800,36 @@ class AutoReg(tsa_model.TimeSeriesModel):
         params = array_like(params, "params")
         assert isinstance(params, np.ndarray)
         if isinstance(exog, pd.DataFrame):
-            _exog = exog
+            _exog = _to_float(exog)
         else:
             _exog = array_like(exog, "exog", ndim=2, optional=True)
-        if isinstance(exog_oos, pd.DataFrame):
-            _exog_oos = exog_oos
-        else:
-            _exog_oos = array_like(exog_oos, "exog_oos", ndim=2, optional=True)
+        _exog_oos = self._oos_array(exog_oos)
         start = 0 if start is None else start
         end = self.endog.shape[0] - 1 if end is None else end
         start, end, num_oos, _ = self._get_prediction_index(start, end)
         return params, _exog, _exog_oos, start, end, num_oos
+
+    @staticmethod
+    def _oos_array(exog_oos):
+        if isinstance(exog_oos, pd.DataFrame):
+            return _to_float(exog_oos)
+        return array_like(exog_oos, "exog_oos", ndim=2, optional=True)
+
+    def _match_exog_oos(self, exog_oos, converted, num_oos, k_exog=None):
+        """
+        Match the labels of exog_oos, as passed, to the forecasts
+
+        Called once the checks of exog_oos have passed. Returns `converted`,
+        exog_oos as the checks left it, or exog_oos converted again after
+        its rows (and columns, if `k_exog` is given) were reordered.
+        """
+        if num_oos == 0 or not isinstance(exog_oos, (pd.Series, pd.DataFrame)):
+            return converted
+        # The rows of exog_oos are the periods after the sample
+        matched = self._match_new_exog(exog_oos, len(exog_oos), "exog_oos", k_exog)
+        if matched is exog_oos:
+            return converted
+        return self._oos_array(matched)
 
     def _parse_dynamic(self, dynamic, start):
         if isinstance(dynamic, (str, bytes, pd.Timestamp, dt.datetime, pd.Period)):
@@ -882,6 +915,17 @@ class AutoReg(tsa_model.TimeSeriesModel):
             model was created, and at least as many rows as the number of
             out-of-sample forecasts.
 
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the forecasts. After statsmodels 0.18 is released, its index
+               is matched to the index of these periods (if the model has a
+               date or range index) and the columns of a DataFrame to the
+               exog names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
+
         Returns
         -------
         predictions : ndarray or Series
@@ -889,6 +933,7 @@ class AutoReg(tsa_model.TimeSeriesModel):
             forecasts.
         """
 
+        exog_oos_in = exog_oos
         params, exog, exog_oos, start, end, num_oos = self._prepare_prediction(
             params, exog, exog_oos, start, end
         )
@@ -923,6 +968,9 @@ class AutoReg(tsa_model.TimeSeriesModel):
                     "but must have at least {0}."
                 )
                 raise ValueError(msg.format(num_oos, exog_oos.shape[0]))
+            exog_oos = self._match_exog_oos(
+                exog_oos_in, exog_oos, num_oos, self.exog.shape[1]
+            )
 
         if is_bool_like(dynamic, strict=True):
             dynamic = bool(dynamic)
@@ -1088,9 +1136,9 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
     @cache_readonly
     def aic(self):
         r"""
-        Akaike Information Criterion using Lutkepohl's definition
+        Akaike Information Criterion
 
-        :math:`-2 llf + \ln(nobs) (1 + df_{model})`
+        :math:`-2 llf + 2 (1 + df_{model})`
         """
         # This is based on loglike with dropped constant terms ?
         # Lutkepohl
@@ -1104,7 +1152,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
     @cache_readonly
     def hqic(self):
         r"""
-        Hannan-Quinn Information Criterion using Lutkepohl's definition
+        Hannan-Quinn Information Criterion
 
         :math:`-2 llf + 2 \ln(\ln(nobs)) (1 + df_{model})`
         """
@@ -1134,7 +1182,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         r"""
         Akaike Information Criterion with small sample correction
 
-        :math:`2.0 * df_{model} * nobs / (nobs - df_{model} - 1.0)`
+        :math:`-2 llf + 2 (1 + df_{model}) nobs / (nobs - df_{model} - 2)`
         """
         return eval_measures.aicc(self.llf, self.nobs, self.df_model + 1)
 
@@ -1555,6 +1603,17 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
             model was created, and at least as many rows as the number of
             out-of-sample forecasts.
 
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the forecasts. After statsmodels 0.18 is released, its index
+               is matched to the index of these periods (if the model has a
+               date or range index) and the columns of a DataFrame to the
+               exog names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
+
         Returns
         -------
         PredictionResults
@@ -1585,8 +1644,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
             # The requested window can start after the first recursive prediction.
             mean_var[-steps:] = variances[-len(mean_var) :]
         mean_var[np.isnan(mean)] = np.nan
-        if isinstance(mean, pd.Series):
-            mean_var = pd.Series(mean_var, index=mean.index)
+        mean_var = PandasWrapper(mean).wrap(mean_var)
         return PredictionResults(mean, mean_var)
 
     def forecast(self, steps=1, exog=None):
@@ -1611,6 +1669,17 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         exog : array_like, optional
             Exogenous values to use out-of-sample. Must have same number of
             columns as original exog data and at least `steps` rows
+
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the forecasts. After statsmodels 0.18 is released, its index
+               is matched to the index of these periods (if the model has a
+               date or range index) and the columns of a DataFrame to the
+               exog names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
 
         Returns
         -------
@@ -2162,7 +2231,12 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         if isinstance(existing.data.orig_exog, (pd.Series, pd.DataFrame)):
             exog = _check(existing.data.orig_exog, exog, "exog")
         elif exog is not None:
-            exog = _check(existing.exog, np.asarray(exog), "endog", use_pandas=False)
+            exog = _check(
+                existing.exog,
+                array_like(exog, "exog", ndim=2, dtype=np.floating),
+                "endog",
+                use_pandas=False,
+            )
         return self.apply(endog, exog, refit=refit, fit_kwargs=fit_kwargs)
 
 

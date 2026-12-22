@@ -23,6 +23,7 @@ DESCRSHORT = """US Macroeconomic Data for 1959Q1 - 2009Q3"""
 DESCRLONG = DESCRSHORT
 
 NOTE = """::
+
     Number of Observations - 203
 
     Number of Variables - 14
@@ -41,17 +42,21 @@ NOTE = """::
                     (Bil. of chained 2005 US$, seasonally adjusted annual rate)
         realdpi   - Real private disposable income (Bil. of chained 2005
                     US$, seasonally adjusted annual rate)
-        cpi       - End of the quarter consumer price index for all urban
-                    consumers: all items (1982-84 = 100, seasonally adjusted).
-        m1        - End of the quarter M1 nominal money stock (Seasonally
-                    adjusted)
-        tbilrate  - Quarterly monthly average of the monthly 3-month
-                    treasury bill: secondary market rate
+        cpi       - Consumer price index for all urban consumers: all items
+                    (1982-84 = 100, seasonally adjusted) of the first month
+                    of the next quarter (April for the first quarter).
+        m1        - M1 nominal money stock (seasonally adjusted) of the first
+                    month of the next quarter.
+        tbilrate  - Average of the monthly 3-month treasury bill: secondary
+                    market rate over the second and third months of the
+                    quarter and the first month of the next quarter
+                    (February - April for the first quarter).
         unemp     - Seasonally adjusted unemployment rate (%)
-        pop       - End of the quarter total population: all ages incl. armed
-                    forces over seas
-        infl      - Inflation rate (ln(cpi_{t}/cpi_{t-1}) * 400)
-        realint   - Real interest rate (tbilrate - infl)
+        pop       - Total population: all ages incl. armed forces over seas
+                    (millions) of the first month of the next quarter.
+        infl      - Inflation rate (ln(cpi_{t}/cpi_{t-1}) * 400), 0 in 1959q1
+        realint   - Real interest rate (tbilrate - infl, computed before
+                    rounding), 0 in 1959q1
 """
 
 

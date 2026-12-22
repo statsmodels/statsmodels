@@ -1,0 +1,4 @@
+- ``get_prediction`` with new ``exog`` and ``which="mean"`` works after
+  ``remove_data`` for ``Poisson``, ``NegativeBinomial``,
+  ``GeneralizedPoisson``, ``Logit``, ``Probit`` and ``GLM`` results. It
+  raised an ``AttributeError``. :pr:`11621`

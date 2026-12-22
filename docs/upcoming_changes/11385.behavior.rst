@@ -1,0 +1,32 @@
+- The stationary initialization of state space models, the default
+  of :class:`~statsmodels.tsa.statespace.sarimax.SARIMAX` with
+  ``enforce_stationarity=True``, of :class:`~statsmodels.tsa.statespace.varmax.VARMAX`
+  and :class:`~statsmodels.tsa.statespace.dynamic_factor.DynamicFactor`, and of the
+  autoregressive component of
+  :class:`~statsmodels.tsa.statespace.structural.UnobservedComponents`, uses the solution
+  of the discrete Lyapunov equation as the initial state covariance
+  also for an explosive transition matrix, with an eigenvalue outside
+  the unit circle, where it is not a covariance matrix. The Kalman
+  filter left out the observations whose forecast error variance was
+  not positive, so that ``filter``, ``smooth``, ``loglike`` and
+  ``loglikeobs`` reported a loglikelihood computed without them, for
+  example exactly 0.0 for a ``SARIMAX`` AR(1) model with a
+  coefficient of 1.2. The loglikelihood of these periods, and so the
+  loglikelihood of ``filter``, ``smooth`` and ``loglikeobs``, is now
+  NaN; it is unchanged where every forecast error variance is
+  positive. :meth:`~statsmodels.tsa.statespace.mlemodel.MLEModel.loglike` returns
+  ``-inf`` in this case, as at a unit root, so that fits with the
+  stationary initialization and ``enforce_stationarity=False``
+  (``VARMAX``, ``DynamicFactor``) no longer end at explosive
+  estimates with a meaningless loglikelihood. The default optimizer
+  can stop short of the maximum, while reporting convergence, when
+  its line search reaches such parameters;
+  ``enforce_stationarity=True`` avoids this. ``simulate`` without
+  ``initial_state``
+  or with ``pretransformed_initial_state=False``,
+  :meth:`~statsmodels.tsa.statespace.mlemodel.MLEResults.simulate` without
+  ``initial_state`` and the simulation smoother raise a
+  ``LinAlgError`` that names ``enforce_stationarity`` and a diffuse
+  initialization, instead of returning NaN or values drawn from a
+  matrix that is not a covariance matrix; a simulation from a given
+  initial state is not changed. :pr:`11385`

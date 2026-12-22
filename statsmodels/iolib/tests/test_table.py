@@ -838,3 +838,28 @@ def test_simple_table_csv_decoration():
         [[1.5, 2.5]], headers=["a", "b"], csv_fmt={"header_dec_below": "-"}
     )
     assert table.as_csv() == " a , b \n-------\n1.5,2.5"
+
+
+@pytest.mark.parametrize("kind", ["str labels", "int labels", "Float64", "mixed"])
+def test_simple_table_dataframe(kind):
+    # A DataFrame is the 2d array of its values, and its labels are not the
+    # headers or stubs. It raised a KeyError (str column labels) or a
+    # TypeError (int labels).
+    data = TABLE_DATA
+    kwargs_list = [{}, TABLE_KWARGS]
+    if kind == "mixed":
+        data = [["a", 3, 1.5], ["b", 4, 2.25]]
+        df = pd.DataFrame(data, columns=["name", "n", "x"], index=["i1", "i2"])
+        kwargs_list = [{}, {"headers": ["h1", "h2", "h3"], "stubs": ["s1", "s2"]}]
+    else:
+        columns = ["c1", "c2"] if kind == "str labels" else [0, 1]
+        df = pd.DataFrame(data, columns=columns, index=["i1", "i2"])
+        if kind == "Float64":
+            df = df.astype("Float64")
+    for kwargs in kwargs_list:
+        expected = SimpleTable(data, **kwargs)
+        actual = SimpleTable(df, **kwargs)
+        assert actual.as_text() == expected.as_text()
+        assert actual.as_csv() == expected.as_csv()
+        assert actual.as_html() == expected.as_html()
+        assert actual.as_latex_tabular() == expected.as_latex_tabular()

@@ -1,0 +1,8 @@
+- Correct the time series page ``tsa.rst``: it lists every ``method`` of
+  ``ARIMA.fit``, says that regression effects of exogenous variables are
+  estimated by GLS unless ``method="statespace"``, describes the estimators
+  and the use of the innovations algorithm as they are, and says that the
+  lagged and exogenous differences of an error correction model are
+  optional. The ``pitfalls`` example and the ARMA prediction plot use
+  ``VAR`` and ``ARIMA`` instead of the removed ``AR`` and ``ARMA``.
+  :pr:`10656`

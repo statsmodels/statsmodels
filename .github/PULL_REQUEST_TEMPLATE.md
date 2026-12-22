@@ -41,13 +41,14 @@ used.
 * When adding a new function, test values should usually be verified in another package (e.g., R/SAS/Stata).
 * When fixing a bug, you must add a test that would produce the bug in main and
   then show that it is fixed with the new code.
-* New code additions must be well formatted. Changes should pass ruff. You can
-  verify your changes are well formatted by running
+* New code additions must be well formatted. Changes must pass ruff. Check them by
+  running, from the root of the repository,
   ```
-  ruff check . --fix
+  ruff check .
   ```
-  assuming `ruff` is installed. While passing this test is not required, it is good practice and it help
-  improve code quality in `statsmodels`.
+  `ruff` is in the `lint` (and `dev`) dependency group. The `Lint` workflow runs the
+  same check on every pull request. Adding `--fix` corrects the problems that `ruff`
+  can fix automatically.
 * Docstring additions must render correctly, including escapes and LaTeX.
 * If AI tools were used to help write this PR, see the
   [AI Policy](https://www.statsmodels.org/devel/dev/ai-policy.html) for what disclosure

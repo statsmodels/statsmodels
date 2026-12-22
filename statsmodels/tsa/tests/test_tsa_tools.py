@@ -1,11 +1,6 @@
 """tests for some time series analysis functions"""
 
-from statsmodels.compat.pandas import (
-    QUARTER_END,
-    YEAR_END,
-    assert_frame_equal,
-    assert_series_equal,
-)
+from statsmodels.compat.pandas import assert_frame_equal, assert_series_equal
 
 import warnings
 
@@ -610,9 +605,9 @@ class TestLagmat:
 
 
 freqs = [
-    YEAR_END,
-    f"{YEAR_END}-MAR",
-    QUARTER_END,
+    "YE",
+    "YE-MAR",
+    "QE",
     "QS",
     "QS-APR",
     "W",
@@ -777,6 +772,29 @@ class TestDetrend:
             detrended,
             pd.DataFrame(detrended.values, columns=columns, index=index),
         )
+
+    @pytest.mark.parametrize("form", ["series", "dataframe", "dataframe-axis-1"])
+    def test_detrend_order_0_pandas_nan(self, form):
+        # A NaN makes its column NaN for pandas input as for an ndarray, and as
+        # with order >= 1. The pandas mean of order=0 skipped the NaN.
+        values = np.array(
+            [[1.0, 3.0], [4.0, 0.0], [np.nan, 6.0], [8.0, 2.0], [5.0, 7.0]]
+        )
+        axis = 0
+        if form == "series":
+            values = values[:, 0]
+            value = pd.Series(values, index=list("abcde"), name="one")
+        else:
+            value = pd.DataFrame(values, index=list("abcde"), columns=["one", "two"])
+            if form == "dataframe-axis-1":
+                values, value, axis = values.T, value.T, 1
+        expected = tools.detrend(values, order=0, axis=axis)
+        res = tools.detrend(value, order=0, axis=axis)
+        assert type(res) is type(value)
+        pd.testing.assert_index_equal(res.index, value.index)
+        if form != "series":
+            pd.testing.assert_index_equal(res.columns, value.columns)
+        assert_allclose(np.asarray(res), expected, rtol=1e-12)
 
     def test_detrend_dim_too_large(self):
         with pytest.raises(NotImplementedError):
