@@ -1,0 +1,3 @@
+- ``SlicedInverseReg.fit``, ``SlicedInverseReg.fit_regularized`` and
+  ``SlicedAverageVarianceEstimation.fit`` convert a NumPy integer ``slice_n``
+  to a Python int; an int8 or uint8 value raised an ``OverflowError``. :pr:`12444`
