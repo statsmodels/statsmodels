@@ -2,6 +2,8 @@
 statsmodels.tools.validation is deprecated and keeps the helpers of 0.15
 """
 
+from statsmodels.compat.python import PYTHON_IMPL_WASM
+
 import importlib
 import subprocess
 import sys
@@ -98,6 +100,7 @@ def test_unreleased_names_not_available(deprecated, name):
     assert callable(getattr(private, name))
 
 
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="no subprocesses in Pyodide")
 def test_statsmodels_does_not_import_it():
     # The public modules import the helpers from tools._validation
     code = (
