@@ -922,7 +922,7 @@ def test_validate_fixed_params_invalid_param_names(spec_params, fixed_params,
 @pytest.mark.parametrize("fixed_params", [None, [("ar.L1", 0.5)], 0.5])
 def test_validate_fixed_params_not_a_dict(fixed_params):
     spec = specification.SARIMAXSpecification(ar_order=1)
-    with pytest.raises(ValueError, match="must be a dictionary"):
+    with pytest.raises(TypeError, match="fixed_params must be a dict"):
         spec.validate_fixed_params(fixed_params)
 
 

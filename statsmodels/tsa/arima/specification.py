@@ -11,6 +11,7 @@ from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.validation import (
     PandasWrapper,
     array_like,
+    dict_like,
     is_int_like,
     string_like,
 )
@@ -1148,10 +1149,12 @@ class SARIMAXSpecification:
 
         Raises
         ------
+        TypeError
+            If `fixed_params` is not a dictionary.
         ValueError
-            If `fixed_params` is not a dictionary, includes names that are
-            not in `param_names`, or includes values that are not finite
-            real numbers or, for 'sigma2', are negative.
+            If `fixed_params` includes names that are not in `param_names`,
+            or includes values that are not finite real numbers or, for
+            'sigma2', are negative.
 
         Notes
         -----
@@ -1179,10 +1182,7 @@ class SARIMAXSpecification:
         values.
         """
         # 1. validate type
-        if not isinstance(fixed_params, dict):
-            raise ValueError(
-                "Invalid `fixed_params` argument: must be a dictionary."
-            )
+        fixed_params = dict_like(fixed_params, "fixed_params")
 
         if len(fixed_params) == 0:
             return

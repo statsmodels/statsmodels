@@ -756,7 +756,6 @@ def test_fixed_params_none_or_empty():
         ({"ar.L2": 0.5}, {}, "Invalid fixed parameter"),
         ({"ar.L1": np.nan}, {}, "includes NaN or Inf"),
         ({"sigma2": -1.0}, {}, "cannot be negative"),
-        ([("ar.L1", 0.5)], {}, "must be a dictionary"),
         (
             {"const": 1.0, "x1": 1.0, "x2": 1.0, "ar.L1": 0.5, "sigma2": 1.0},
             {},
@@ -782,6 +781,12 @@ def test_fixed_params_invalid(fixed_params, kwargs, match):
     kwargs = {"order": (1, 0, 0), "include_constant": False, **kwargs}
     with pytest.raises(ValueError, match=match):
         gls(endog, exog, fixed_params=fixed_params, **kwargs)
+
+
+def test_fixed_params_not_a_dict():
+    endog, exog = _fixed_params_data()
+    with pytest.raises(TypeError, match="fixed_params must be a dict"):
+        gls(endog, exog, order=(1, 0, 0), fixed_params=[("ar.L1", 0.5)])
 
 
 def test_fixed_params_arma_estimator_kwargs_fixed_params():

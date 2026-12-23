@@ -177,7 +177,6 @@ def test_fixed_params_none_or_empty():
         ({"ar.L2": 0.5}, {}, "Invalid fixed parameter"),
         ({"sigma2": 1.0}, {"concentrate_scale": True}, "Invalid fixed parameter"),
         ({"ar.L1": np.nan}, {}, "includes NaN or Inf"),
-        ([("ar.L1", 0.5)], {}, "must be a dictionary"),
     ],
     ids=str,
 )
@@ -185,3 +184,9 @@ def test_fixed_params_invalid(fixed_params, kwargs, match):
     endog = lake.copy()
     with pytest.raises(ValueError, match=match):
         statespace(endog, order=(1, 0, 0), fixed_params=fixed_params, **kwargs)
+
+
+def test_fixed_params_not_a_dict():
+    endog = lake.copy()
+    with pytest.raises(TypeError, match="fixed_params must be a dict"):
+        statespace(endog, order=(1, 0, 0), fixed_params=[("ar.L1", 0.5)])

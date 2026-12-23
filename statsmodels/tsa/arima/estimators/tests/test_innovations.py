@@ -731,7 +731,7 @@ def test_innovations_mle_fixed_params_invalid():
     with pytest.raises(ValueError, match="cannot be negative"):
         innovations_mle(endog, order=(1, 0, 1), fixed_params={"sigma2": -1.0})
 
-    with pytest.raises(ValueError, match="must be a dictionary"):
+    with pytest.raises(TypeError, match="fixed_params must be a dict"):
         innovations_mle(endog, order=(1, 0, 1), fixed_params=[("ar.L1", 0.5)])
 
     with pytest.raises(ValueError, match="Invalid fixed parameter"):
